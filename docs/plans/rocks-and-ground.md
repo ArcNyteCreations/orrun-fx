@@ -117,6 +117,9 @@ five detail levels (rocks export through Field to Mesh), matching new presets to
 - **Arc's look at the third pictures:** boulders too smooth, and set down instead of grown in. The scattered ones were built with 3 cm
   cells, which hold no chips; boulders and slabs now have finer cells, rougher faces and deeper textures by default, and Terrain
   presets place them at full detail. Granite and gneiss cliffs have rougher faces too. *Dirt round rocks* (terrain/banks.py) raises an uneven lip of earth and stones round each.
+- **Arc on the granite cliff:** "still bland, the rock is too smooth". The blocks cut from cliffs never got the textures' depth, only soft noise,
+  and a 1.5 m texture has no cracks to show 60 m away. *Cliff detail* lays scans of whole cliff faces over bare rock, as shape on the cut blocks too
+  (`Sheet.clad`), and `ground_heights` is compiled: the test cliff builds in 28 s with it (22 s without; 40 s before the kernel).
 - **Studio floor:** a light preset's grey floor cut through terrain that crosses height zero; a shot with terrain has none now.
 - **Solid view:** the plan first said it would be coloured by layers. It is not: no field shows its materials there.
 - **What the fresh check found** (acceptance 15): no broken feature. Tests were missing for the outline, shadows and contact of displaced

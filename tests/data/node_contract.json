@@ -8307,6 +8307,8 @@
     0.0,
     0.0
    ],
+   "crags": 1.0,
+   "crags_size": 1.0,
    "depth": 1.0,
    "dirt": "auto",
    "fine": 1.0,

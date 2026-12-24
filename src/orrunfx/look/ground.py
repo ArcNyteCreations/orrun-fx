@@ -29,6 +29,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import native
+
 LAYERS = 6  # layers a palette holds
 SIDE = 5  # weight samples a brick side, corners included
 HEX = 2.0  # lattice triangles a texture tile
@@ -70,6 +72,15 @@ MATERIALS = {
     "moss": Material("mossy_rock", 3.0, 0.110, (0.42, 0.42, 0.34), (0.8, 1.0, 0.55), grain=24.0),
     "lichen": Material("lichen_rock", 2.0, 0.076, (0.27, 0.22, 0.18), (1.7, 1.9, 1.7), grain=24.0),
 }
+# Whole cliff faces, metres wide, laid over a rock layer: their cracks and broken blocks are height, their light and dark (no
+# hue of their own) shades the rock's colour.
+CRAGS = {
+    "blocks": Material("marble_cliff_06", 8.14, 0.53, (0.735, 0.735, 0.735), grain=8.0),
+    "beds": Material("marble_cliff_03", 5.75, 0.53, (0.735, 0.735, 0.735), grain=6.0),
+}
+CRAG = "crag "  # before a crag's name among the materials
+CRAG_MEAN = 0.5  # a crag's mean brightness as its maps hold it: the shader's factor is 1 there
+CRAG_SALT = 18  # its lattice corners' offsets are not those of the layer under it
 MAPS = ("diff", "nor_gl", "arm", "disp")
 
 
@@ -84,8 +95,13 @@ class Layer:
     height: float = 1.0
     lift: float = 0.0
     fine: float = 1.0
+    crag: str = ""  # one of CRAGS laid over it
+    crags: float = 1.0  # how strongly
+    crag_size: float = 1.0  # x its own
 
     def __post_init__(self):
+        if self.crag and self.crag not in CRAGS:
+            raise ValueError(f"no crag {self.crag!r} (one of {', '.join(CRAGS)})")
         if self.material not in MATERIALS:
             raise ValueError(f"no ground material {self.material!r} (one of {', '.join(MATERIALS)})")
         object.__setattr__(self, "tint", tuple(float(v) for v in self.tint))
@@ -98,6 +114,27 @@ class Layer:
     def amp(self) -> float:
         """Metres its height map spans here."""
         return MATERIALS[self.material].height * self.scale * self.height
+
+    @property
+    def span(self) -> float:
+        """Metres its height spans with the crag's."""
+        return self.amp * (1 + abs(self.lift)) + (self.over[2] if self.crag else 0.0)
+
+    @property
+    def shade(self) -> float:
+        """How much the crag's light and dark count."""
+        return 0.75 * min(self.crags, 1.0)
+
+    @property
+    def over(self) -> tuple[str, float, float, float]:
+        """The crag laid over it: its maps' name, metres a tile, metres of height, height factor."""
+        m = CRAGS[self.crag]
+        size = self.scale * self.crag_size
+        return CRAG + self.crag, m.metres * size, m.height * size * self.height * self.crags, self.height * self.crags
+
+
+def _made_of(name: str) -> Material:
+    return CRAGS[name[len(CRAG):]] if name.startswith(CRAG) else MATERIALS[name]
 
 
 @dataclass
@@ -135,7 +172,7 @@ def files(material: str) -> dict[str, Path] | None:
     d = folder()
     if d is None:
         return None
-    out = {k: d / f"{MATERIALS[material].stem}_{k}_2k.jpg" for k in MAPS}
+    out = {k: d / f"{_made_of(material).stem}_{k}_2k.jpg" for k in MAPS}
     return out if all(p.is_file() for p in out.values()) else None
 
 
@@ -197,7 +234,7 @@ def _tile_noise(res: int, cells: int, seed: int, octaves: int = 5) -> np.ndarray
 
 def _stand_in(material: str, res: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Linear colour, slopes, roughness and height of the procedural stand-in."""
-    m = MATERIALS[material]
+    m = _made_of(material)
     seed = sum(ord(c) * (k + 1) for k, c in enumerate(material))
     h = _tile_noise(res, max(int(m.grain), 2), seed)
     h = (h - h.min()) / max(float(np.ptp(h)), 1e-6)
@@ -231,7 +268,7 @@ def maps(material: str, res: int = 1024) -> Maps:
 
 @functools.lru_cache(maxsize=24)
 def _maps(material: str, res: int, where: str | None) -> Maps:
-    m = MATERIALS[material]
+    m = _made_of(material)
     if where is None:
         col, slope, rough, h = _stand_in(material, min(res, 512))
     else:
@@ -246,6 +283,9 @@ def _maps(material: str, res: int, where: str | None) -> Maps:
         slope = np.stack([-n[..., 0] / nz, n[..., 1] / nz], -1)  # the green axis points up the picture, rows go down
         while len(h) > res:
             col, rough, h, slope = _half(col), _half(rough), _half(h), _half(slope)
+    if material.startswith(CRAG):
+        lum = col @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        col = np.repeat(np.minimum(lum * (CRAG_MEAN / float(lum.mean())), 1.0)[..., None], 3, -1).astype(np.float32)
     col = col * np.asarray(m.gain, np.float32)
     ca, nr = [], []
     mean = float(h.mean())
@@ -316,15 +356,28 @@ def _height_mip(material: str, res: int, where: str | None, k: int) -> np.ndarra
     return (m.ca[min(k, len(m.ca) - 1)][..., 3:].astype(np.float32) / 255)
 
 
-def _heights(material: str, res: int, lod: float, u, v) -> np.ndarray:
+def _laid(a, b, t: float, u, v, salt: int, use_native: bool | None = None) -> np.ndarray:
+    """Heights at (u, v), in tiles, laid without a repeat, ``t`` of the way from mip level ``a`` to ``b`` (n, n, 1)."""
+    if native.wants("ground_heights", use_native):
+        core = native._core
+        assert core is not None
+        return core.ground_heights(a[..., 0], b[..., 0], float(t), np.ascontiguousarray(u, np.float64), np.ascontiguousarray(v, np.float64), int(salt))
+    ci, cj, w = lattice(u, v)
+    out = np.zeros(len(u))
+    for q in range(3):
+        ox, oy = hash2(ci[q], cj[q], salt)
+        h = _bilinear(a, u + ox, v + oy)[:, 0]
+        out += w[q] * (h if t <= 0 else h * (1 - t) + _bilinear(b, u + ox, v + oy)[:, 0] * t)
+    return out
+
+
+def _heights(material: str, res: int, lod: float, u, v, salt: int) -> np.ndarray:
     f = files(material)
     where = None if f is None else str(f["diff"].parent)
     with _LOCK:
         k = int(min(max(lod, 0.0), 11.0))
         a, b = _height_mip(material, res, where, k), _height_mip(material, res, where, k + 1)
-    t = max(lod, 0.0) - k
-    out = _bilinear(a, u, v)[:, 0]
-    return out if t <= 0 else out * (1 - t) + _bilinear(b, u, v)[:, 0] * t
+    return _laid(a, b, max(lod, 0.0) - k, u, v, salt)
 
 
 def projections(up, n) -> np.ndarray:
@@ -346,23 +399,18 @@ def plane(p, axis: int):
     return p[:, 0], -p[:, 1]
 
 
-def layer_height(layer: Layer, k: int, p, proj, foot: float, res: int = 2048) -> np.ndarray:
-    """The layer's height map (0..1) at points ``p`` of palette slot ``k``, filtered to ``foot`` metres."""
-    size = len(maps(layer.material, res).ca[0])
-    lod = math.log2(max(foot, 1e-9) * size / layer.metres) if foot > 0 else 0.0
+def layer_height(material: str, metres: float, salt: int, p, proj, foot: float, res: int = 2048) -> np.ndarray:
+    """A material's height map (0..1), ``metres`` a tile, at points ``p``, filtered to ``foot`` metres. ``salt``: 3 x its slot in
+    the palette."""
+    size = len(maps(material, res).ca[0])
+    lod = math.log2(max(foot, 1e-9) * size / metres) if foot > 0 else 0.0
     out = np.zeros(len(p))
     for a in range(3):
         on = np.nonzero(proj[:, a] > 0)[0]
         if not len(on):
             continue
         u, v = plane(p[on], a)
-        u, v = u / layer.metres, v / layer.metres
-        ci, cj, w = lattice(u, v)
-        acc = np.zeros(len(on))
-        for q in range(3):
-            ox, oy = hash2(ci[q], cj[q], 3 * k + a)
-            acc += w[q] * _heights(layer.material, res, lod, u + ox, v + oy)
-        out[on] += acc * proj[on, a]
+        out[on] += _heights(material, res, lod, u / metres, v / metres, salt + a) * proj[on, a]
     return out
 
 
@@ -386,8 +434,11 @@ def displacement(layers, w, up, p, n, foot: float, res: int = 2048) -> np.ndarra
     for k, layer in enumerate(layers[: w.shape[1]]):
         on = np.nonzero(w[:, k] > CUT)[0]
         if len(on):
-            h[on, k] = layer_height(layer, k, p[on], proj[on], foot, res)
+            h[on, k] = layer_height(layer.material, layer.metres, 3 * k, p[on], proj[on], foot, res)
             d[on, k] = layer.amp * (h[on, k] - maps(layer.material, res).mean + layer.lift)
+            if layer.crag:
+                name, metres, amp, _ = layer.over
+                d[on, k] += amp * (layer_height(name, metres, 3 * k + CRAG_SALT, p[on], proj[on], foot, res) - maps(name, res).mean)
     return (blend(w, h) * d).sum(1)
 
 
@@ -400,35 +451,46 @@ def shade(layers, w, up, tint, p, n, foot: float, res: int = 2048) -> dict:
     proj = projections(up, n)
     m, K = w.shape
     h, c, r, g = np.zeros((m, K)), np.zeros((m, K, 3)), np.zeros((m, K)), np.zeros((m, K, 3))
+    over = np.zeros((m, K))
     for k, layer in enumerate(layers[:K]):
-        mp = maps(layer.material, res)
-        size = len(mp.ca[0])
-        lod = math.log2(max(foot, 1e-9) * size / layer.metres) if foot > 0 else 0.0
-        for a in range(3):
-            on = np.nonzero((w[:, k] > CUT) & (proj[:, a] > 0))[0]
-            if not len(on):
-                continue
-            u, v = plane(p[on], a)
-            u, v = u / layer.metres, v / layer.metres
-            ci, cj, lw = lattice(u, v)
-            for q in range(3):
-                ox, oy = hash2(ci[q], cj[q], 3 * k + a)
-                ca = _tri(mp.ca, lod, u + ox, v + oy, lambda t: np.concatenate(
-                    [_LUT[t[..., :3]], t[..., 3:].astype(np.float32) / 255], -1))
-                nr = _tri(mp.nr, lod, u + ox, v + oy, lambda t: t.astype(np.float32) / 255)
-                f = lw[q] * proj[on, a]
-                c[on, k] += ca[:, :3] * f[:, None]
-                h[on, k] += ca[:, 3] * f
-                r[on, k] += nr[:, 2] * f
-                g[on, k] += unplane(slopes(nr), a) * f[:, None]
+        parts = [(layer.material, layer.metres, layer.height, 3 * k)]
+        if layer.crag:
+            name, metres, amp, tall = layer.over
+            parts.append((name, metres, tall, 3 * k + CRAG_SALT))
+        for o, (name, metres, tall, salt) in enumerate(parts):
+            mp = maps(name, res)
+            lod = math.log2(max(foot, 1e-9) * len(mp.ca[0]) / metres) if foot > 0 else 0.0
+            light = np.zeros(m)
+            for a in range(3):
+                on = np.nonzero((w[:, k] > CUT) & (proj[:, a] > 0))[0]
+                if not len(on):
+                    continue
+                u, v = plane(p[on], a)
+                u, v = u / metres, v / metres
+                ci, cj, lw = lattice(u, v)
+                for q in range(3):
+                    ox, oy = hash2(ci[q], cj[q], salt + a)
+                    ca = _tri(mp.ca, lod, u + ox, v + oy, lambda t: np.concatenate(
+                        [_LUT[t[..., :3]], t[..., 3:].astype(np.float32) / 255], -1))
+                    nr = _tri(mp.nr, lod, u + ox, v + oy, lambda t: t.astype(np.float32) / 255)
+                    f = lw[q] * proj[on, a]
+                    g[on, k] += unplane(slopes(nr), a) * (f * tall * layer.fine)[:, None]
+                    if o:
+                        light[on] += ca[:, 0] * f
+                        over[on, k] += amp * (ca[:, 3] - mp.mean) * f
+                    else:
+                        c[on, k] += ca[:, :3] * f[:, None]
+                        h[on, k] += ca[:, 3] * f
+                        r[on, k] += nr[:, 2] * f
+            if o:
+                c[:, k] *= np.maximum(1 + layer.shade * (light / CRAG_MEAN - 1), 0)[:, None]
         c[:, k] *= np.asarray(layer.tint)
-        g[:, k] *= layer.height * layer.fine
     b = blend(w, h)
     amp = np.array([x.amp for x in layers[:K]])
     mean = np.array([maps(x.material, res).mean for x in layers[:K]])
     lift = 2.0 ** ((np.asarray(tint) - 0.5) * TINT)
     return {"colour": np.clip((c * b[..., None]).sum(1) * lift[:, None], 0, 1), "rough": (r * b).sum(1),
-            "height": ((h - mean) * amp * b).sum(1), "grad": (g * b[..., None]).sum(1)}
+            "height": (((h - mean) * amp + over) * b).sum(1), "grad": (g * b[..., None]).sum(1)}
 
 
 def slopes(nr) -> np.ndarray:
@@ -477,14 +539,15 @@ def corner_weights(values: np.ndarray, coord: np.ndarray, find) -> np.ndarray:
 
 # -- packing for the shader -----------------------------------------------------------------------------------------
 LAYER_DT = np.dtype([("tex", "<i4"), ("inv_m", "<f4"), ("amp", "<f4"), ("mean", "<f4"), ("tint", "<f4", 3),
-                     ("texel", "<f4"), ("height", "<f4"), ("pad", "<f4", 3)])
+                     ("texel", "<f4"), ("height", "<f4"), ("tex2", "<i4"), ("inv2", "<f4"), ("amp2", "<f4"), ("mean2", "<f4"),
+                     ("texel2", "<f4"), ("height2", "<f4"), ("light2", "<f4")])  # the crag over it (inv2 0: none)
 STORE_DT = np.dtype([("pal", "<i4"), ("n", "<i4"), ("first", "<i4"), ("base", "<i4"), ("cell", "<f4"), ("pad", "<f4", 3)])
 
 
 def pack(grounds: list, bases: list) -> dict:
     """The renderer's arrays for the scene's grounds in order (InstInfo.fx.w - 1) and their first brick rows, plus
     ``textures``: the materials in the order of the texture arrays' slices, and their side ``res``."""
-    names = list(dict.fromkeys(x.material for g in grounds for x in g.layers))
+    names = list(dict.fromkeys(n for g in grounds for x in g.layers for n in ((x.material, x.over[0]) if x.crag else (x.material,))))
     res = pick_res(len(names))
     tex = [maps(n, res) for n in names]
     res = max((len(t.ca[0]) for t in tex), default=1)
@@ -500,6 +563,10 @@ def pack(grounds: list, bases: list) -> dict:
             r["tex"], r["inv_m"], r["amp"] = names.index(x.material), 1.0 / x.metres, x.amp
             r["mean"], r["tint"], r["texel"] = tex[r["tex"]].mean, x.tint, x.metres / res
             r["height"] = x.height * x.fine
+            if x.crag:
+                name, metres, amp, tall = x.over
+                r["tex2"], r["inv2"], r["amp2"], r["mean2"] = names.index(name), 1.0 / metres, amp, tex[names.index(name)].mean
+                r["texel2"], r["height2"], r["light2"] = metres / res, tall * x.fine, x.shade
     w = np.concatenate([g.weights for g in grounds]).reshape(-1) if grounds else np.zeros(8, np.uint8)
     return {"g_gd_layer": lay, "g_gd_store": st, "g_gd_w": np.ascontiguousarray(w).view(np.uint32),
             "textures": names, "res": res}

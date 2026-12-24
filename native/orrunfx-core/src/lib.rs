@@ -26,6 +26,7 @@ mod concat;
 mod edges;
 mod fbx;
 mod gen;
+mod ground;
 mod images;
 mod lodsel;
 mod mesh;
@@ -469,6 +470,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solidmesh::voxel_fill, m)?)?;
     m.add_function(wrap_pyfunction!(quadfield::quad_positions, m)?)?;
     m.add_function(wrap_pyfunction!(noise::rock_waves, m)?)?;
+    m.add_function(wrap_pyfunction!(ground::ground_heights, m)?)?;
     m.add_function(wrap_pyfunction!(phasor::phasor_sums, m)?)?;
     m.add_function(wrap_pyfunction!(cliffs::cliff_cut, m)?)?;
     m.add_function(wrap_pyfunction!(fbx::fbx_scene, m)?)?;

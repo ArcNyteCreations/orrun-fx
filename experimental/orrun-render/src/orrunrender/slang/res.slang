@@ -38,7 +38,13 @@ struct GroundLayer    // ground surfaces (ground.slang, ground.py LAYER_DT): one
     float3 tint;
     float texel;      // metres a texel of mip 0
     float height;     // the layer's height factor (its slopes scale with it)
-    float3 pad;
+    int tex2;         // the crag laid over it: the same again, metres wide (inv2 0: none)
+    float inv2;
+    float amp2;
+    float mean2;
+    float texel2;
+    float height2;
+    float light2;     // how much its light and dark count
 };
 
 struct GroundStore    // one store's surface (ground.py STORE_DT)
