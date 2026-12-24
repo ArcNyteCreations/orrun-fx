@@ -311,3 +311,32 @@ def test_something_on_a_simulated_body_waits_until_the_simulation_is_known():
     e.attach_object("flag", to="crate")
     with pytest.raises(CommandError, match="not known yet"):
         e.animate_move("flag", to=[0, 0, 5], seconds=1)
+
+
+def test_several_objects_travel_as_one():
+    e = Engine()
+    a, b, hung = (e.add_shape(t, pos=p)["id"] for t, p in (("field_box", [0, 0, 0]), ("field_sphere", [3, 0, 0]), ("field_box", [0, 0, 4])))
+    e.attach_object([hung], a)
+    fps = e.scene.settings.fps
+    e.animate_move(b, by=[0, 1, 0], seconds=1, bob=1.0, bob_seconds=4)  # this one has a way already
+    was = {k: np.array(e.object_middle(k, fps)) for k in (a, b, hung)}
+    n = len(e.get_history()["undo"])
+    assert len(e.animate_objects([a, b, hung], [5, 0, 0], frame=fps, seconds=1)["moved"]) == 2, "what hangs on one of them rides along"
+    assert len(e.get_history()["undo"]) == n + 1
+    for k in (a, hung):
+        assert np.allclose(e.object_middle(k, fps), was[k], atol=1e-3), "nothing jumps"
+        assert np.allclose(e.object_middle(k, 2 * fps), was[k] + [5, 0, 0], atol=1e-3)
+    p = e.get_node(SO.end_of(e.scene.graph, b))["params"]
+    assert np.allclose(p["end"], was[b] + [5, 0, -1], atol=1e-3), "to the place, without the bob of that frame"
+    e.undo()
+    assert np.allclose(e.object_middle(a, 2 * fps), was[a], atol=1e-3)
+
+
+def test_when_one_of_several_cannot_travel_none_does():
+    e = Engine()
+    a = e.add_shape("field_box")["id"]
+    e.create_object("rigid_box", "Crate", half_extents=[0.5, 0.5, 0.5], position=[4, 0, 2])
+    before = e.scene.graph
+    with pytest.raises(CommandError, match="simulated"):
+        e.animate_objects([a, "Crate"], [1, 0, 0])
+    assert e.scene.graph == before
