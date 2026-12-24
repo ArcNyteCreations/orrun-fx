@@ -248,7 +248,9 @@ class MoveCommands:
         end = min(long, (len(a) - 1) / fps / k) if long else (len(a) - 1) / fps / k
         a = a.at(np.arange(max(1, math.floor(end * m.fps + 1e-6)) + 1) / m.fps * fps * k)
         if m.fresh:
-            turn = float(m.was.yaw[0]) - (float(a.yaw[0]) if m.c.keys else 0.0)  # put on again it starts at the same place
+            turn = float(m.was.yaw[0]) - (
+                float(a.yaw[0]) if m.c.keys else 0.0
+            )  # put on again it starts at the same place
             a = a.moved(turn, (0.0, 0.0, 0.0))
             a = a.moved(0.0, (*(m.start - a.pel[0, :2]), 0.0))
             a = M.plant(a, m.fps)
@@ -394,7 +396,9 @@ class MoveCommands:
         else:
             if not hasattr(obj, "lo"):
                 raise _err("people can't sit on people")
-            got = places.seat(self._find(str(seat)), obj, np.asarray(m.c.position, float), here, lowest, highest, b, yaw)
+            got = places.seat(
+                self._find(str(seat)), obj, np.asarray(m.c.position, float), here, lowest, highest, b, yaw
+            )
             if got is None:
                 raise _err(
                     f"{seat} has no level part between {lowest:.2f} and {highest:.2f} m high to sit on; give a point [x, y, z]"

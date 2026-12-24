@@ -360,7 +360,7 @@ def carry(b: Body, name: str) -> tuple[Acting, float]:
     rise = s * np.maximum(ball[..., 2], 0.0)
     v = np.linalg.norm(np.gradient(ball[..., :2], axis=0), axis=-1) * fps if len(p) > 1 else np.zeros(ball.shape[:2])
     # running, a foot stands for a few frames only and is never quite still
-    fast = name in ("jog", "run")
+    fast = name in ("jog", "run", "walk_rushed")
     down = (ball[..., 2] < (0.08 if fast else NEAR)) & (v < (0.6 if fast else STILL))
     for k in (0, 1):  # a flicker isn't a step
         for a, e in _runs(~down[:, k]):
@@ -943,7 +943,9 @@ def fit(
             bad = np.flatnonzero(cost > 4 * near + 1e-5)
             if not len(bad):
                 break
-            src = np.array([min((f for f in (f - 1, f + 1) if 0 <= f < F), key=lambda g: float(cost[int(g)])) for f in bad])
+            src = np.array(
+                [min((f for f in (f - 1, f + 1) if 0 <= f < F), key=lambda g: float(cost[int(g)])) for f in bad]
+            )
             q0 = Q[bad]
             q0[:, mine] = Q[src][:, mine]  # (the rest of the body stays this frame's)
             q2, e2 = solve_frames(lim, goals, T[bad], q0, iters=iters, tol=5e-4, slide="joints")
@@ -1113,7 +1115,8 @@ def fit(
         if not again:
             break
         if higher.any():
-            higher = gaussian_filter1d(maximum_filter1d(higher, 7, mode="nearest"), 2, mode="nearest")
+            rises, drops = (maximum_filter1d(np.maximum(x, 0.0), 7, mode="nearest") for x in (higher, -higher))
+            higher = gaussian_filter1d(rises - drops, 2, mode="nearest")
             pel[:, 2] += higher
             root[:, 2] += higher
     if first is not None:
@@ -1143,20 +1146,23 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, firs
               fps: float, pinned: bool) -> tuple[bool, np.ndarray]:  # fmt: skip
     """What to change where the solved legs miss a place in ``ball`` (F, 2, 3) a foot stands on by more than ``MISS``: at the
     end of a step the foot leaves earlier (``down``), else the place moves to where the foot did get (``ball``; at most 20 cm from ``first``), and a body
-    down too low comes up. Returns (anything changed, metres (F,) to come up). ``pinned``: the feet stood there before, so a
+    down too low comes up. Returns (anything changed, metres (F,) for the body to come up, or down). ``pinned``: the feet stood there before, so a
     foot steps over instead."""
     names = [b.ix["l_ball"], b.ix["r_ball"]]
     t = b.lim.world(Q, joints=names)[1][:, names]
     got = np.einsum("fab,fkb->fka", rz(yaw), t) + root[:, None]
     quick, moved = max(3, round(0.30 * fps)), False
     F = len(ball)
-    up = np.zeros(F)
+    up, sink = np.zeros(F), np.zeros(F)
     low = root[:, 2] + b.pelvis[2] < b.ankle_z + 0.97 * b.leg
     for k in (0, 1):
         off = (got - ball)[:, k]
         miss = np.linalg.norm(off, axis=1)
         under = np.maximum(b.ball_z - 0.004 - got[:, k, 2], 0.0)
-        up = np.maximum(up, np.where(low, np.maximum(np.where(down[:, k], 1.5 * (miss - MISS), 0.0), 1.5 * under), 0.0))
+        missed = np.where(down[:, k], 1.5 * (miss - MISS), 0.0)
+        up = np.maximum(up, np.where(low, np.maximum(missed, 1.5 * under), 0.0))
+        over = np.where(down[:, k], got[:, k, 2] - ball[:, k, 2], 0.0)  # legs too short to stand there from this high
+        sink = np.maximum(sink, np.where(over > MISS, 1.2 * over, 0.0))
         for lo, hi in _runs(down[:, k]):
             edge = min(quick, (hi - lo) // 2)
             for f, way, inside in ((hi, -1, hi < F - 1), (lo, 1, lo > 0)):
@@ -1191,6 +1197,7 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, firs
         val = np.repeat(np.array([by for _lo, _hi, by in held]), 2, 0)
         path = np.stack([np.interp(np.arange(F), knots, val[:, i]) for i in (0, 1)], 1)
         ball[:, k, :2] += np.where(fix.any(1)[:, None], fix, path)
+    up = np.where(up > 0, up, -sink)
     return moved or bool(up.any()), up
 
 

@@ -252,7 +252,7 @@ def hug(stand: np.ndarray) -> np.ndarray:
         chain = [at(f"{s}_{q}") for q in ("shoulder", "elbow", "wrist", "knuckle", "thumb")]
         # directions: to the person's own side, ahead, up
         open_ = [(0.62, 0.70, -0.28 + 0.3 * high), (0.30, 0.90, 0.10 + 0.25 * high)]
-        shut = [(0.42, 0.80, -0.30 + 0.42 * high), (-0.86, 0.50, -0.02 + 0.10 * high)]
+        shut = [(0.66, 0.62, -0.42 + 0.22 * high), (-0.72, 0.68, 0.10 + 0.08 * high)]
         bones = []
         for i in (0, 1):
             d = p[:, chain[i + 1]] - p[:, chain[i]]
