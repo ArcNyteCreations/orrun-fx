@@ -80,7 +80,7 @@ def showcase() -> dict:
     w.set_shading("lit")  # Paint mode itself goes to Rendered, on a real GPU
     housing(w)
     B.wait(w)
-    w.stage.mode_buttons["paint"].click()
+    w.stage.mode_actions["paint"].trigger()
     B.wait(w)
     view = vp.shading
     pm, cam = w.paint_mode, vp.camera

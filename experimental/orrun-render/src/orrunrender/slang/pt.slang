@@ -11,6 +11,7 @@
 
 import res;
 import field;
+import ground;
 import principled;
 import sampler;
 import rt;
@@ -19,6 +20,7 @@ import hair;
 import lights;
 import restir;
 import diffusion;
+import night;
 
 static const float RAY_EPS = 1.0e-4;
 
@@ -30,6 +32,7 @@ extern static const bool PT_LIVE = true;       // the viewport's frame (RT: G-bu
 extern static const bool PT_STRANDS = true;    // some strand piece (R.g_n_pieces)
 extern static const bool PT_PRINCIPLED = true; // some Principled material (R.g_mat_pidx)
 extern static const bool PT_SSS = true;        // some subsurface or skin material (R.g_mat_sss, R.g_mat_skb)
+extern static const bool PT_NIGHT = true;      // a night sky (R.g_night)
 extern static const bool PT_THIN = true;       // some thin-walled glass (R.g_thin)
 
 struct Frame
@@ -458,7 +461,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 if (dot(ln, d) < 0.0)
                 {
                     int lm = R.g_tris[hh.lamp].w;
-                    if (!tri_off)
+                    bool moon = PT_NIGHT && pdf_bsdf > 10.0 && t_v + hh.lamp_t > 5.0e5 && R.g_night[0].w > 0.0;  // as film.slang
+                    if (!tri_off && !moon)
                         radiance += beta * R.g_mat_emit[lm].xyz * lamp_factor(lm, o_v, d)
                                     * tri_mis(o_v, n_prev, hh.lamp, t_v + hh.lamp_t, abs(dot(ln, d)), pdf_bsdf);
                 }
@@ -467,11 +471,23 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             {
                 if (PT_LIVE && bounce == 0 && s == 0) gbuffer_write(pix, o + d * 1.0e6, float3(0.0), float3(1.0), -1);
                 radiance += beta * sky_rgb(d, env);
-                if (fr.sun_on != 0 && bounce > 0 && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
+                if (PT_NIGHT && R.g_night[0].w > 0.0 && (bounce == 0 || pdf_bsdf > 10.0))  // as film.slang
+                {
+                    NightRes nr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
+                    radiance += beta * night_rgb(nr, d, 2.0 * fr.cam_pos.w / float(fr.width));
+                }
+                bool moon_lamp = false;
+                if (PT_NIGHT && R.g_night[0].w > 0.0 && pdf_bsdf > 10.0)  // a mirror sees the moon itself, not its lamp
+                {
+                    NightRes mr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
+                    moon_lamp = night_moon_lamp(mr, fr.sun_dir.xyz);
+                }
+                if (fr.sun_on != 0 && bounce > 0 && !moon_lamp && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
                     radiance += beta * sun_rgb * rt_sun_mis(bounce, pdf_bsdf, p_sun_prev);
                 break;
             }
             float3 x = o + hh.t * d;
+            if (FIELD_GROUND) s_gd_foot = gd_foot(bounce, hh.t, 2.0 * tan_half / float(width));  // whatever was hit: the next bounce adds to it
             if (PT_STRANDS && hh.kind == 4)
             {
                 // FR8 strand: Huang 2022 near-field microfacet hair, pdf 1 for MIS as Cycles (render.py HAIR)
@@ -593,6 +609,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             if (PT_SSS && sss_w > 0.0)
             {
                 bp = bssrdf_params(albedo, R.g_mat_sss_r[m].xyz, ska, skb);
+                float pig = R.g_mat_skb[m].w;  // an added pigment (SkinParams.pigment): half on the way in, half out
+                if (skb.z > 0.0 && pig > 0.0) bp.epi = bp.epi - 0.5 * pig * log(clamp(albedo, float3(0.004), float3(1.0)));
                 float3 aeff = bp.a * epidermis(bp, 1.0);
                 if (PT_LIVE && bounce >= 1 && RT.on == 1)
                 {

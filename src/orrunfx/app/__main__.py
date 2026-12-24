@@ -430,6 +430,13 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return final_render.render_main(raw[1:])
+    if raw[:1] == ["--story"]:  # ... and the Story window's films (app/story_panel.py)
+        from ..components import activate
+        from ..interchange import cli
+
+        activate()
+        install_kernels()
+        return cli.main(["story", *raw[1:]])
     if raw[:1] == ["--filmpreview"]:  # ... and Rendered's film preview (orrunrender film_preview.py)
         from ..components import activate
         from .vk import rendered

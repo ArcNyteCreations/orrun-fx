@@ -133,7 +133,7 @@ def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
             st = resolve_stitch(getattr(sm, "stitch", None))
             if st is not None and st.gap > 0:
                 return f"garment {x.name!r}: laced seams (a gap that stays) need VBD"
-    sheets = [_sheet(p.material) for x in garments for p in x.panels] + [_sheet(x.material) for x in straps]
+    sheets = [_sheet(p.material) and mats.of_panel(p) for x in garments for p in x.panels] + [_sheet(x.material) for x in straps]
     sheets = [m for m in sheets if m is not None]
     for m in sheets:
         if m.stretch > SOFT_STRETCH_MAX or m.bend > SOFT_BEND_MAX:

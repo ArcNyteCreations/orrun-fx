@@ -1,0 +1,176 @@
+{
+ "format": {
+  "name": "orrun-scene",
+  "version": 35,
+  "app": "0.0.0"
+ },
+ "settings": {
+  "fps": 24.0,
+  "gravity": [
+   0.0,
+   0.0,
+   -9.81
+  ],
+  "seed": 0,
+  "device": null,
+  "cloth_backend": "auto",
+  "repeatable": false,
+  "sleep": true,
+  "cloth_groups": false,
+  "cloth_unified": false,
+  "sims_together": false,
+  "rigid_engine": "newton",
+  "hair_engine": "warp",
+  "cloth_unified_hung": false,
+  "open_water": false,
+  "tight_beds": false
+ },
+ "tank": null,
+ "rigid_boxes": [],
+ "breakables": [],
+ "metal_sheets": [],
+ "fluids": [],
+ "garments": [],
+ "straps": [],
+ "hardware": [],
+ "animated_boxes": [],
+ "mesh_colliders": [],
+ "snaps": [],
+ "gas_domains": [],
+ "gas_sources": [],
+ "characters": [
+  {
+   "name": "hero",
+   "package": "characters/biped/biped.usda",
+   "keys": [
+    {
+     "time": 0.0,
+     "pose": {
+      "upperarm.L": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     }
+    },
+    {
+     "time": 1.0,
+     "pose": {
+      "upperarm.L": [
+       80.0,
+       0.0,
+       40.0
+      ],
+      "lowerarm.L": [
+       60.0,
+       0.0,
+       0.0
+      ]
+     }
+    }
+   ],
+   "tier": "far",
+   "flesh": {},
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "output": "mesh",
+   "solver": "character",
+   "blend": "limits",
+   "muscles": {},
+   "activation": "keys",
+   "channels": {
+    "lowerarm.L.rx": [
+     [
+      24.0,
+      60.0,
+      "ease"
+     ]
+    ],
+    "lowerarm.L.ry": [
+     [
+      24.0,
+      0.0,
+      "ease"
+     ]
+    ],
+    "lowerarm.L.rz": [
+     [
+      24.0,
+      0.0,
+      "ease"
+     ]
+    ],
+    "upperarm.L.rx": [
+     [
+      0.0,
+      0.0,
+      "ease"
+     ],
+     [
+      24.0,
+      80.0,
+      "ease"
+     ]
+    ],
+    "upperarm.L.ry": [
+     [
+      0.0,
+      0.0,
+      "ease"
+     ],
+     [
+      24.0,
+      0.0,
+      "ease"
+     ]
+    ],
+    "upperarm.L.rz": [
+     [
+      0.0,
+      0.0,
+      "ease"
+     ],
+     [
+      24.0,
+      40.0,
+      "ease"
+     ]
+    ]
+   },
+   "fps": 24.0,
+   "layers": [
+    {
+     "name": "nod",
+     "mode": "add",
+     "weight": 0.5,
+     "mute": false,
+     "channels": {}
+    }
+   ]
+  }
+ ],
+ "hair": [],
+ "attachments": [],
+ "joints": [],
+ "coupling": [],
+ "markers": [],
+ "node_layout": {},
+ "graph": {
+  "nodes": {},
+  "links": []
+ },
+ "bricks": [],
+ "mpm_domains": [],
+ "mpm_bodies": [],
+ "render": {
+  "active_camera": "",
+  "options": {},
+  "viewing": {}
+ },
+ "liquid_bodies": [],
+ "weathers": [],
+ "forces": []
+}

@@ -328,7 +328,9 @@ def retarget(motion: Motion, lim, mapping: dict | None = None, iters: int = 6, c
     ground_t = float(min(t_rest[lb.tip, 2] for lb in tgt_limbs if lb.kind == "leg"))
     pel_s = P[:, sp] - np.array([0.0, 0.0, ground_s])
     pel_t = s_leg * pel_s + np.array([0.0, 0.0, ground_t])
-    pel_t[:, 2] += t_rest[tp, 2] - ground_t - s_leg * (motion.rest[sp, 2] - ground_s)  # the target's own hip height
+    # the target's own hip height; the source's is above its own rest feet: a BVH's rest often hangs from hips at zero
+    feet_s = float(min(motion.rest[lb.tip, 2] for lb in src_limbs if lb.kind == "leg"))
+    pel_t[:, 2] += t_rest[tp, 2] - ground_t - s_leg * (motion.rest[sp, 2] - feet_s)
     yaw = yaw_s.copy()
     root = pel_t - _rz_many(yaw) @ t_rest[tp]
 

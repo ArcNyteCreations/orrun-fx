@@ -148,7 +148,7 @@ def check_file(url: str, size: int, sha256: str) -> str | None:
             got = int(h.get("x-linked-size", "0") or 0)
             if got != size:
                 return f"size is now {got}, manifest says {size}"
-            if etag != sha256:
+            if len(etag) == 64 and etag != sha256:  # (a small file outside LFS shows its git id instead)
                 return f"sha256 is now {etag}, manifest says {sha256}"
             return None
         if code in (301, 302, 303, 307, 308) and "location" in h:

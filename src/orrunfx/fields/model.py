@@ -157,6 +157,16 @@ class FieldModel:
     def lipschitz(self) -> float:
         return float(self.recipe().lipschitz())
 
+    def scanned_cell(self) -> float:
+        """The finest cell of the scanned ground and rock in this field (fields/ground.py), inf when it has none. Bricks
+        coarser than that see their stones as jumps, which are no sharp edges."""
+        def finest(st) -> float:
+            own = float(st.cell) if getattr(st, "ground", None) is not None else np.inf
+            return min([own, *(finest(r) for r in getattr(st, "refs", ()))])
+
+        stores = [getattr(_external(n["ref"]), "store", None) for n in self._nodes.values() if n.get("kind") == "external"]
+        return min([finest(st) for st in stores if st is not None], default=np.inf)
+
     def cached(self, key, make):
         """A value derived from this field (a preview mesh), made once."""
         if key not in self._cache:

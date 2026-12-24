@@ -144,22 +144,19 @@ def test_hiding_and_soloing_shapes_changes_only_the_view(app, window):
     assert window.engine.field("cut").shapes() == ["hull", "port"]  # the scene never changed
 
 
-def test_the_shelf_shows_the_fields_tab_while_a_field_node_is_in_focus(app, window):
-    """Model: the shelf opens on its Fields tab while a field node is selected or displayed, each tile picks
-    that field tool, and the shelf goes back to the workspace's own setting once no field node is in focus."""
+def test_the_tool_column_holds_the_field_tools(app, window):
+    """Model: every field tool of the shelf's Fields tab is an icon in the tool column, and pressing it picks it."""
     from orrunfx.app import shelf as SH
 
     assert "Fields" in SH.TABS
     window.set_workspace("Layout")
-    before = window.shelf_visible()
     window.toggle_flag("cut", "display")
     wait(app, lambda: window.viewport.overlay_field is not None)
-    assert window.shelf_visible() and window.shelf.current_tab() == "Fields"
-    window.shelf.buttons["field_draw"].click()
+    assert not window.shelf_visible() and set(window.shelf.order("Fields")) <= set(window.stage.tool_buttons)
+    window.stage.tool_buttons["field_draw"].click()
     assert window.viewport.tool == "field" and window.viewport.field_kind == "draw"
     window.toggle_flag("cut", "display")  # nothing displayed now
     wait(app, lambda: window.viewport.overlay_field is None)
-    assert window.shelf_visible() == before
 
 
 def test_the_lens_lists_a_field_nodes_shapes_with_hide_solo_and_reorder(app, window):

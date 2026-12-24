@@ -145,6 +145,8 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
     if "hair" in sim.solvers:
         h = sim.solvers["hair"]
         s.hair = {name: h.segments(name) for name in h.solvers}
+    if not full:  # (a render draws every hair of the pose itself)
+        s.hair |= {name: c["hair"].segments() for name, c in s.characters.items() if c.get("hair") is not None}
     if "mpm" in sim.solvers:
         s.mpm, s.mpm_radius = mpm_view(sim.solvers["mpm"])
         s.mpm_surfaces = {k: st for k, st in sim.solvers["mpm"].surface_stores().items() if st is not None}

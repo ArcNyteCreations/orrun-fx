@@ -85,6 +85,13 @@ def _terrains() -> list[dict]:
     return [row(f"terrain:{k}", "terrain", p["label"], p["help"], tags=["landscape"]) for k, p in PRESETS.items()]
 
 
+def _rocks() -> list[dict]:
+    from ..rocks import presets as RP
+
+    return [row(f"rock:{k}", "object", RP.label(k), RP.about(k), tags=["rock", RP.group(k).lower()], group=f"Rocks: {RP.group(k).lower()}")
+            for k in RP.names()]
+
+
 PLANT_GROUPS = {"palm": "Trees", "grass": "Grass", "stem": "Flowers and low plants", "rosette": "Flowers and low plants", "vine": "Climbers", "mushroom": "Fungi and moss", "moss": "Fungi and moss"}
 
 
@@ -128,7 +135,7 @@ def _smart() -> list[dict]:
 
 @lru_cache(maxsize=1)
 def _built_in() -> tuple[dict, ...]:
-    return tuple(r for make in (_lighting, _effects, _weather, _forces, _covers, _terrains, _plants, _buildings, _starts, _smart) for r in make())
+    return tuple(r for make in (_lighting, _effects, _weather, _forces, _covers, _terrains, _rocks, _plants, _buildings, _starts, _smart) for r in make())
 
 
 def _shelf() -> list[dict]:
@@ -156,6 +163,30 @@ def _skies() -> list[dict]:
                 source=POLY, group="HDRIs", here=hdri_path(k) is not None) for k in HDRIS]
 
 
+@lru_cache(maxsize=1)
+def _prop_rows() -> tuple[tuple[tuple[str, ...], dict], ...]:
+    from . import props as P
+
+    out = []
+    for k, p in P.props().items():
+        about = " × ".join(f"{v:.2g}" if v < 1 else f"{v:.3g}" for v in p["size"]) + f" m. By {', '.join(p['by'])}"
+        if p.get("clips"):
+            about = f"Moves: {', '.join(p['clips'])}. {about}"
+        if p.get("note"):
+            about += f". {p['note']}"
+        homes = tuple(f"{p['files']}_{r}" for r in P.RESOLUTIONS)
+        out.append((homes, row(f"prop:{k}", "model", p["name"], about, tags=[p["what"], *p["tags"]], licence=p["licence"], source=P.site_of(k),
+                               group=p["group"], page=p["page"], size=p["size"], clips=p.get("clips", []))))
+    return tuple(out)
+
+
+def _props() -> list[dict]:
+    from . import props as P
+
+    disk = P.on_disk()
+    return [{**r, "here": any(h in disk for h in homes)} for homes, r in _prop_rows()]
+
+
 def _saved_row(a: dict) -> dict:
     last = a["versions"][-1]
     pic = os.path.join(a["home"], f"v{last['v']}", last["picture"]) if last["picture"] else ""
@@ -165,7 +196,7 @@ def _saved_row(a: dict) -> dict:
             "here": not last["missing"]}
 
 
-SOURCES: tuple[Callable[[], list[dict]], ...] = (lambda: list(_built_in()), _shelf, _node_assets, _skies)
+SOURCES: tuple[Callable[[], list[dict]], ...] = (lambda: list(_built_in()), _shelf, _node_assets, _skies, _props)
 _LOCK = threading.Lock()
 _saved: tuple[object, list[tuple[str, dict]]] = (None, [])
 

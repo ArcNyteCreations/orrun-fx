@@ -84,6 +84,10 @@ def light(e: Engine, key: str) -> None:
     else:
         forms(e)
     e.library_place(f"light:{key}")
+    night = e.scene.lighting.get("night")
+    if night:  # from near the ground, so that the sky and its first moon stand behind the forms
+        yaw = -night["moons"][0]["azimuth"] if night["moons"] else 0.0
+        look(e, [0.15, 0.0, 0.85], 3.4, yaw, -8.0 if key != "moonlit" else -12.0, 40.0)
 
 
 def hdri(e: Engine, key: str) -> None:
@@ -295,8 +299,20 @@ def terrain(e: Engine, key: str) -> None:
     import numpy as np
 
     e.library_place(f"terrain:{key}")
+    tile = next(k for k, n in e.scene.graph["nodes"].items() if n["type"] == "terrain_to_field")
+    for k, v in (("hero", False), ("size", 2600.0), ("cell", 4.0)):  # the lie of the land, not one field of it
+        e.set_node_param(tile, k, v)
     lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
-    look(e, (0.5 * (lo + hi)).tolist(), 1.35 * float(np.linalg.norm(hi - lo)), 32.0, 30.0)
+    look(e, (0.5 * (lo + hi)).tolist(), 1.05 * float(np.linalg.norm(hi - lo)), 32.0, 26.0)
+    e.apply_light_preset("clear_noon")
+
+
+def rock(e: Engine, key: str) -> None:
+    import numpy as np
+
+    e.library_place(f"rock:{key}")
+    lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
+    look(e, (0.5 * (lo + hi)).tolist(), 2.0 * float(np.linalg.norm(hi - lo)), 32.0, 14.0)
     e.apply_light_preset("golden_hour")
 
 
@@ -450,9 +466,29 @@ def place(e: Engine, key: str) -> None:
     e.apply_light_preset("partly_cloudy")
 
 
-MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
+def prop(e: Engine, key: str) -> None:
+    """A ready-made model on plain ground, by daylight, seen a little from above."""
+    from orrunfx.library import props as P
+
+    w, d, h = P.prop(key)["size"]
+    beast = bool(P.prop(key).get("clips"))
+    made = e.library_place(f"prop:{key}", resolution="1k")["nodes"][0]
+    if beast:  # seen in a stride, from its side
+        e.set_node_param(made, "motion", "walk")
+        e.set_node_param(made, "rotation", [0.0, 0.0, 20.0])
+    flat = h < 0.35 * max(w, d)
+    yaw, pitch = math.radians(28.0), math.radians(48.0 if flat else 16.0)
+    wide = w * math.cos(yaw) + d * math.sin(yaw)
+    high = h * math.cos(pitch) + (w * math.sin(yaw) + d * math.cos(yaw)) * math.sin(pitch)
+    fov = 24.0
+    far = 1.02 * max(high, wide * H / W) / (2 * math.tan(math.radians(fov / 2))) + 0.5 * max(w, d)
+    look(e, [0.0, 0.0, 0.47 * h], far, 28.0, 48.0 if flat else 16.0, fov)
+    e.apply_light_preset("partly_cloudy")
+
+
+MAKE = {"light": light, "smart": smart, "terrain": terrain, "rock": rock, "start": start, "effect": effect,
         "hdri": hdri, "cover": cover, "weather": weather, "force": force,
-        "plant": plant, "growth": growth, "life": life, "house": house, "ruin": ruin, "place": place}  # the quick ones first
+        "plant": plant, "growth": growth, "life": life, "prop": prop, "house": house, "ruin": ruin, "place": place}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:
@@ -480,8 +516,22 @@ def skies() -> None:
         store.activate()
 
 
+def surfaces() -> None:
+    """The scanned rock and ground surfaces; without them rocks and terrains are plain colours."""
+    from orrunfx.components import manifest, store
+    from orrunfx.fields.ground import scanned
+
+    store.activate()
+    if not scanned():
+        for name, why in store.install_many([manifest.load().get("ground-textures")]).items():
+            if why:
+                raise SystemExit(f"{name} did not download: {why}")
+        store.activate()
+
+
 def main(want: list[str]) -> int:
     skies()
+    surfaces()
     rows = [r["ref"] for p in MAKE for r in SRC.find() if r["ref"].startswith(f"{p}:")]
     if want:
         rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]

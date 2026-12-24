@@ -23,7 +23,8 @@ else reads that list:
 | `nedo` | NeDO (NVIDIA's learned cloth optimizer, pinned commit with its weights), in its own Python 3.13 environment with PyTorch (cu128) and Triton (triton-windows on Windows) | Orrun FX cloth: fast previews of soft garments (`solvers/cloth_nedo.py`; VBD takes over for the rest) | Apache-2.0 | optional download (Windows, Linux); runs as a subprocess, so the app carries no PyTorch | about 4 GB with PyTorch |
 | `blender` | Blender 5.3.1 (official build from blender.org) | compositing, reference renders (Cycles) in tests, the InsideOut add-on | GPL-3.0-or-later | a Blender you already have is found and used (shown as "found on this PC"); otherwise an optional download (Windows, Linux) | about 400 MB |
 | `uv` | uv (Astral): makes the audio tools' private Python environments | Orrun FX film audio | MIT or Apache-2.0 | inside the installer | about 25 MB |
-| `qwen3-tts` | Qwen3-TTS 1.7B VoiceDesign + Base, in its own environment | Orrun FX film audio (background voices) | Apache-2.0 | **hidden for now** (paused with film audio, B12): `orrunfx-components install qwen3-tts` still works; otherwise an optional download | about 12 GB with PyTorch |
+| `qwen3-tts` | Qwen3-TTS 1.7B VoiceDesign + Base (pinned revisions), in its own environment | Orrun FX: what characters say (`character_say`, docs/PEOPLE.md), background voices | Apache-2.0 | optional download | about 12 GB with PyTorch |
+| `audio2face` | NVIDIA Audio2Face-3D v3.0: the network and the face it was made on, run with ONNX Runtime on the processor | Orrun FX: lip sync (`character_say`, docs/PEOPLE.md) | NVIDIA Open Model License (commercial use allowed; use rules: you tick "I accept") | optional download | 741 MB |
 | `humaneness-vc` | LAION Humaneness Voice Converter (0.3B), in its own Python 3.13 environment | Orrun FX film audio (the default voice converter) | CC-BY-4.0 (credit LAION), Chatterbox parts MIT | **hidden for now** (paused with film audio, B12): `orrunfx-components install humaneness-vc` still works; otherwise an optional download | about 5 GB with PyTorch |
 | `meanvc` | MeanVC voice conversion (pinned commit) with its checkpoints | Orrun FX film audio (optional, for non-English lines) | Apache-2.0 | **hidden for now** (paused with film audio, B12): `orrunfx-components install meanvc` still works; otherwise an optional download; one file (`wavlm_large_finetune.pth`) you fetch from Google Drive and add with "Add file…" | about 6 GB with PyTorch |
 | `stable-audio-3-sfx` | Stable Audio 3 Small SFX, in its own environment | Orrun FX film audio (foley) | Stability AI Community License (free under US$1M revenue; you tick "I accept") | **hidden for now** (paused with film audio, B12): `orrunfx-components install stable-audio-3-sfx` still works; otherwise an optional download; gated, so it needs a Hugging Face token from an account that accepted the licence | about 8 GB with PyTorch |
@@ -35,6 +36,7 @@ else reads that list:
 | `oidn` | Intel Open Image Denoise 2.5.1 (RenderKit/oidn release): `OpenImageDenoise` + core, CPU, CUDA and HIP devices, oneTBB | film mode's denoiser (`orrunrender.oidn`, `FilmRenderer.denoised`): a clean picture from a few dozen samples a pixel, guided by the first hit's albedo and normal (`ORRUNFX_OIDN_DIR`) | Apache-2.0 | inside the installer (Windows); a download on Linux | 57 MB download (Windows), 67 MB (Linux); about 70 MB installed |
 | `hdri-overcast` | Kloofendal Overcast (Pure Sky) 2k, Radiance .hdr (Poly Haven, Greg Zaal) | film mode's default HDRI world (`orrunrender.envmap.default_hdri`, `Scene.set_env_map`): soft outdoor light for photographic look checks (`ORRUNFX_HDRI_DIR`) | CC0-1.0 | inside the installer | 4.3 MB |
 | `hdri-set` | Kloofendal 48d Partly Cloudy (Pure Sky), Qwantani Dusk 2 (Pure Sky), Studio Small 09, Photo Studio Loft Hall; 2k Radiance .hdr (Poly Haven: Greg Zaal, Jarod Guest, Sergej Majboroda) | the lighting presets' HDRI worlds (`orrunfx.look.lighting.HDRIS`; partly cloudy, dusk, small studio, loft studio; `ORRUNFX_HDRI_DIR`) | CC0-1.0 | downloaded on demand | 22.8 MB |
+| `ground-textures` | 15 photo-scanned surfaces and 2 whole cliff faces, 2k JPEG colour, normal, roughness and height (Poly Haven) | what terrain and rocks are made of, drawn and built into their bricks as real depth (`orrunrender.ground`, `ORRUNFX_GROUND_DIR`); without them plain procedural ones of the same colour | CC0-1.0 | downloaded on demand | 155 MB |
 
 Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Newton, Qt, numpy, scipy,
 manifold3d (Apache-2.0, exact mesh cuts for fracture), SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH
@@ -67,7 +69,7 @@ Orrun Drape, our own drape network (`pip install -e .[train]`, see [NEURAL_CLOTH
 runs the trained network with numpy, so users never download PyTorch for it. The weights are ours; they get
 an entry here (shipped inside the installer) in the change that first ships them.
 
-Not yet in the list, because no code uses them yet: Audio2Face-3D and the other models in the film audio
+Not yet in the list, because no code uses them yet: the other models in the film audio
 plan. Each gets an entry in the same change that starts using it.
 
 **Python tools** (`source = "python-tool"`): the audio tools pin clashing PyTorch versions, so each gets
@@ -80,7 +82,7 @@ an "Add file…" button. For gated models, give the window a Hugging Face read t
 
 **Hidden components** (`hidden = "why"`) belong to paused work: the setup window, the installer, the
 first-run offer and `orrunfx-components list` leave them out, but `orrunfx-components install <id>` still
-installs one and the app still uses one that is installed. For 0.1 the four film-audio models are hidden
+installs one and the app still uses one that is installed. For 0.1 three film-audio models are hidden
 (their Hugging Face requirements are not pinned yet, backlog B12).
 
 ComfyUI and the SDXL painting set (RealVisXL, ControlNet Union, IP-Adapter Plus, CLIP ViT-H) were dropped
@@ -91,6 +93,10 @@ before 0.1 (owner decision): the AI character painter will run its chosen model 
 Poly Haven and ambientCG (both CC0) and downloads a material's maps only when someone picks it, into
 `~/.orrunfx/paint/library` (`ORRUNFX_PAINT_LIBRARY` overrides). Nothing is fetched before that. The code is
 `orrunfx.paint.library`, under `[network]` in `components.toml`.
+
+**Ready-made models** (Library > Models: furniture, household things, tools, food, building parts) are content too: CC0 models from Poly
+Haven and Grab3D (animals and monsters), listed with every file's address, size and sha256 in `src/orrunfx/library/props.json`. One is downloaded when it is first placed, into
+`orrun-fx/models` in the app data folder (`ORRUNFX_PROPS_DIR` overrides). The code is `orrunfx.library.props`.
 
 ## Where things go
 

@@ -1,0 +1,29 @@
+# Move from here to there
+
+`animate_move` moves something from one place to another without setting keys:
+
+```python
+animate_move("ship", to=[40, 0, 25], seconds=6)                     # its middle goes there
+animate_move("ship", bend=[0, 0, 12], face="turn and tilt", front="+X")  # same move, now an arc, nose first
+animate_move("lantern", by=[0, 0, 0], bob=0.05, bob_seconds=4)      # floats on the spot
+```
+
+Call it again on something that nodes make to change only what you give. A camera, box or character has keys instead: a new call
+takes the place of what it did from its start frame on. Each call is one undo step.
+
+| What moves | How |
+|---|---|
+| A mesh, points, an effect | a **Move From Here To There** node after everything that shapes it |
+| A field model | a **Move Field From Here To There** node; renders bake the field once and place it at every frame, with motion blur |
+| A camera | position keys on its Camera Body; it keeps looking at its target |
+| An animated box | keys of its own |
+| A character | root keys; it slides, its legs do not walk |
+| A simulated body | refused: push it with a force (docs/FORCES.md) |
+
+Settings: Start, End and Bend (dots to drag in the view), Start Frame, Seconds, Ease and Ease At, Repeat (once, there and
+back, again and again), Turn, Face The Way with Front, Bob and Bob Every, and Its Point (which point of the thing travels).
+Along a bent way it keeps the speed the easing asks for. All of them are ordinary node settings, so they take keys and
+expressions too. The maths is in `core/move_nodes.py`, the command in `core/move_commands.py`.
+
+Blender does this with two keys and a graph editor, or a Follow Path constraint with a curve object; the same can still be
+done here (docs/ANIMATION.md, docs/EFFECTS.md).

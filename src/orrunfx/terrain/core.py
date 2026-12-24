@@ -26,6 +26,8 @@ import numpy as np
 from . import detail as _detail
 from . import grading as _grading
 from . import macro as M
+from . import heightmap as _heightmap
+from . import patterns as _patterns
 from . import phasor as _phasor
 from .fmath import bicubic, bilinear, fatan2, fexp, flog, smoothstep
 from .noise import fbm, ridged
@@ -51,8 +53,8 @@ MACRO_DEFAULTS = {
     "lake_min_depth": 1.0,  # m: shallower hollows are not drawn as water
     "lake_min_cells": 4,
 }
-SHAPE_STAGES = ("detail", "amplify", "strata", "noise")
-SURFACE_STAGES = ("climate", "material", "scatter")
+SHAPE_STAGES = ("detail", "amplify", "strata", "noise", "pattern", "image")
+SURFACE_STAGES = ("climate", "material", "scatter", "cliffs")  # cliffs: 3D, built with the bricks (cliffs.py)
 CHANNEL_AREA = 1.0e5  # m^2: above this a cell is a channel (no hillslope diffusion)
 MATERIALS = ("rock", "scree", "dirt", "grass", "sand", "snow")
 HIDDEN_LAYERS = ("gx", "gy")  # internal layers a raster or sample does not return
@@ -213,6 +215,10 @@ class Terrain:
                 h = h + strength * on * _strata(h, x, y, s, self.seed)
             elif k == "noise":
                 h = h + strength * _noise(x, y, s, self.seed)
+            elif k == "pattern":
+                h = _patterns.apply(h, x, y, s, self.seed, strength, self.extent(), step)
+            elif k == "image":
+                h = _heightmap.apply(h, x, y, s, strength)
         for f in self.features:  # roads flatten last, at full resolution
             if f["kind"] == "spline" and f["spline"] == "road":
                 h = _road(self, f, x, y, h)
@@ -489,13 +495,25 @@ def _strata(h, x, y, s, seed):
                                                                      3, salt=41)
     u = z / spacing
     f = np.floor(u)
+    vary = float(s.get("vary", 0.0))
+    deep = 1.0
+    if vary > 0:  # beds of their own thickness, some hard (a wall over a bench), some soft (a plain slope)
+        from ..rocks.noise import unit3
+
+        rnd = lambda i, k: unit3(i.astype(np.int64), np.full(i.shape, 17 + k, np.int64), np.zeros(i.shape, np.int64), int(seed) + 41)  # noqa: E731
+        edge = lambda i: i + 0.8 * vary * (rnd(i, 0) - 0.5)  # noqa: E731
+        f = f - (u < edge(f)) + (u >= edge(f + 1))
+        low, high = edge(f), edge(f + 1)
+        t = np.clip((u - low) / (high - low), 0.0, 1.0)
+        spacing = spacing * (high - low)
+        u, deep = f + t, 1.0 - vary * rnd(f, 1)
     t = u - f
     sharp = float(s.get("sharpness", 4.0))
     # a smooth step per band: flat bench, steep riser
     a = fexp(sharp * flog(t))
     b = fexp(sharp * flog(1.0 - t))
     step = a / (a + b)
-    return (f + step - u) * spacing * float(s.get("amount", 0.6))
+    return (f + step - u) * spacing * float(s.get("amount", 0.6)) * deep
 
 
 def _noise(x, y, s, seed):
@@ -540,7 +558,7 @@ def _road(t: Terrain, f: dict, x, y, h):
 
 
 def _surface(t: Terrain, out: dict) -> None:
-    """Climate, materials (and nothing for scatter: that is a point set) on a raster, in place."""
+    """Climate, materials (and nothing for scatter and cliffs: points, and a 3D shape) on a raster, in place."""
     climate = next((s for s in t.stages if s["kind"] == "climate"), None)
     mat = next((s for s in t.stages if s["kind"] == "material"), None)
     h, slope = out["height"], out["slope"]
@@ -560,6 +578,9 @@ def _surface(t: Terrain, out: dict) -> None:
     tree = float(m.get("grass_line", snow_line - 300.0 if climate else 1e9))
     rock = smoothstep(talus - 8.0, talus + 2.0, slope)
     scree = smoothstep(0.3, 3.0, out["debris"]) * (1.0 - rock) * smoothstep(8.0, 20.0, slope)
+    if m.get("dry"):  # no standing water: craters and quarries stay empty
+        out["water"] = np.full_like(h, np.nan)
+        out.pop("shore", None)
     water = out["water"]
     shore = out.pop("shore", None)
     lakeside = np.isfinite(water) | (False if shore is None else (h - shore) < 2.0)  # under water or just above it

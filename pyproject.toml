@@ -27,6 +27,7 @@ dependencies = [
   "pydantic-monty==1.7.0",  # code mode's script sandbox (run_script; MIT, Rust worker binary; docs/plans/ai-code-mode.md)
   "av>=16", # FFmpeg: video, JPEG, WebP, AVIF, DPX and JPEG 2000 renders, camera background video (render/picture.py; its FFmpeg is GPL-2.0-or-later)
   "OpenEXR>=3.4", # EXR files in every compression (render/picture.py; BSD-3)
+  "onnxruntime>=1.20",  # runs the lip sync network on the processor (audio/voice/lipsync.py; MIT)
   "slangpy==0.43.1",  # Slang on Vulkan: the renderer, the sims' GPU kit and mesh queries (unified/meshquery.py)
 ]
 

@@ -16,7 +16,7 @@ from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QToolButton
 
 from ..core.plant_commands import plant_chain
-from .draw_modes import DrawMode, _Box, _fit, _place_right
+from .draw_modes import DrawMode, _Box, _fit
 from .sculpt_mode import col
 from .ui_results import UiResults
 
@@ -326,4 +326,3 @@ class PlantBox(_Box):
         self.clear.setEnabled(any(n["type"] in ("plant_branches", "plant_trim") for k, n in m.engine.scene.graph.get("nodes", {}).items() if m.node and k in plant_chain(m.engine.scene.graph, m.node)))
         self.show()
         _fit(self)
-        _place_right(self, self.viewport, self.stage)
