@@ -123,6 +123,27 @@ struct OceanSim
 };
 static const int TILE = 4, MAP = 4;
 
+// Water coming in and going out through shapes (flip/taps.py)
+struct TapSim
+{
+    float* rows;     // TAP per flow, for every substep of the call
+    float* born;     // 6 per particle a metered or driven inflow gives in this call, in the order of their substeps: x, v
+    uint* first;     // per substep and one more: where its particles start in ``born``
+    int* places;     // 8 per place an inflow at rest keeps full: lattice cell 3, bucket, rank in it, its places, flow, the flow's places
+    uint* cells;     // per cell of those inflows' lattices: its bucket + 1, 0 outside the shape
+    uint* held;      // per bucket: particles in it; then 2 per flow: particles in its shape, places its buckets are short of
+    uint* who;       // the metered outflows' rows
+    float* grid;     // the models' distances
+    uint* spare;     // per particle: free to be used (or, going out: in the shape), then its prefix sum
+    uint* spare_sum;
+    uint* want;      // per particle that may come in this substep, then its prefix sum
+    uint* want_sum;
+    uint* place;
+    int* src;        // per cell: particles that came in here this substep less those taken out
+    uint* count;     // substep, metered outflow at work, no room for, kept full with, taken, free after the last fill, came in
+    int flows, room, n_places, n_held;
+};
+
 struct FlipSim
 {
     float* x;            // 3 per particle
@@ -177,6 +198,8 @@ struct FlipSim
     float still_drag;    // 1/m: a droplet's drag in still air (``drag`` is 0 where a gas solver gives it)
     MgSim* mg;           // the pressure solve's coarser grids, with ``multigrid``
     int sheet_by_mass;   // cloth meets the water at a point as one mass (see fl_p2g_sheet); 0: scenes before format 22
+    int n_flow;          // shapes water comes in or goes out through
+    TapSim* tap;
 };
 
 extension FlipSim
@@ -923,6 +946,7 @@ void fl_cells(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     if (ph >= 0.5)
     {
         float div = 0.0, surf = 0.0;
+        bool closed = true;  // no air next to it
         for (int d = 0; d < 6; d++)
         {
             int a = d >> 1;
@@ -937,6 +961,7 @@ void fl_cells(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
             if (pn >= 0.5) { diag += mob; cf |= 1u << (1 + d); }
             else
             {
+                closed = false;
                 float gw = mob * ghost(ph, pn);
                 diag += gw;
                 if (s.sigma > 0.0) surf += gw * surface_pressure(s, ci, nb, ph, pn, dt);
@@ -951,7 +976,16 @@ void fl_cells(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
             float over = max(ph - 1.0, 0.0);
             if (s.n_sed > 0)
                 over = min(over * s.sed->f[SFL * ci + 12], float(double(s.acc[ACC * ci + 6]) / double(s.mscale)) / s.rho_dx3);
-            float src = s.kappa * min(over, 0.5) / max(dt, s.relax);
+            float src = 0.0;
+            if (s.n_flow > 0 && s.tap->src[ci] != 0)
+            {
+                // water pushed in here makes the rest give way at once, and what was taken out draws it in
+                float q = float(s.tap->src[ci]) * 0.125;
+                if (q > 0.0 && !closed) q = min(q, over);
+                if (q > 0.0 || closed) src = q / dt;
+                over = max(over - max(q, 0.0), 0.0);
+            }
+            src += s.kappa * min(over, 0.5) / max(dt, s.relax);
             b = s.dx * s.dx * (src - div) + surf;
             ((Atomic<uint>*)(s.counts + C_LIQ)).add(1u);
         }
@@ -2333,11 +2367,11 @@ void push_out(FlipSim s, inout float3 x, inout float3 v)
     }
 }
 
-// in open water: is x in the cell over a floor? A shallow stream there is thinner than the phase field can show, but it
+// in open water, or water with taps: is x in the cell over a floor? A shallow stream there is thinner than the phase field can show, but it
 // is water, not drops: as drops it would lie in a heap no pressure spreads
 bool on_floor(FlipSim s, float3 x)
 {
-    if (s.has_ocean == 0 || (*s.ocean).tiled == 0) return false;
+    if (s.n_flow == 0 && (s.has_ocean == 0 || (*s.ocean).tiled == 0)) return false;
     SolidHit h = solid_at(s, x, s.dx, false);
     return h.hit && h.n.z > 0.5;
 }
@@ -2581,7 +2615,14 @@ void fw_move(uint3 t: SV_DispatchThreadID)
             v = (v + k * (u + f.rise * up)) / (1.0 + k);
         }
     }
-    x += dt * v;
+    // with taps no more than a cell at a time (a drop off a jet crosses a basin's floor in a frame)
+    int moves = s.n_flow > 0 ? clamp(int(ceil(length(v) * dt * s.inv_dx)), 1, 32) : 1;
+    for (int m = 1; m < moves; m++)
+    {
+        x += dt / float(moves) * v;
+        push_out(s, x, v);
+    }
+    x += dt / float(moves) * v;
     if (past && kind == 2)  // it stays on that surface
     {
         float at = ocean_top(*s.ocean, ocean_at(*s.ocean, x.xy));
@@ -2619,9 +2660,15 @@ void fw_new(uint3 t: SV_DispatchThreadID)
         if (j >= uint(f.cap)) return;
         uint c = uint(f.call) * 64u + k;
         float3 r = float3(rnd(uint(i), c, 1u), rnd(uint(i), c, 2u), rnd(uint(i), c, 3u)) - 0.5;
-        float3 q = x + r * s.dx + rnd(uint(i), c, 4u) * pc.dt * v;
+        float3 q = x + r * s.dx, u = v;
+        if (s.n_flow == 0) q += rnd(uint(i), c, 4u) * pc.dt * v;
+        else  // a jet's drop would be through a basin's floor by then: along the last cell of its way here, and out of what is solid
+        {
+            q -= rnd(uint(i), c, 4u) * min(pc.dt, s.dx / max(length(v), 1.0e-6)) * v;
+            push_out(s, q, u);
+        }
         float* p = f.b + FOAM * int(j);
-        p[0] = q.x; p[1] = q.y; p[2] = q.z; p[3] = v.x; p[4] = v.y; p[5] = v.z;
+        p[0] = q.x; p[1] = q.y; p[2] = q.z; p[3] = u.x; p[4] = u.y; p[5] = u.z;
         p[6] = f.life * (0.5 + rnd(uint(i), c, 5u));
         p[7] = 0.0;
     }
@@ -2743,4 +2790,265 @@ void fo_fill(uint3 t: SV_DispatchThreadID)
     st3(s.v, i, ocean_vel(o, q, p, ocean_top(o, q)) + ocean_inflow(o, p));
     for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
     s.flag[i] = LIQUID;
+}
+
+// --- taps, hoses and drains (flip/taps.py) ---------------------------------------------------------------------------
+// At the start of a substep new water goes into spare particles: what the taps give in it, and what an inflow at rest is
+// short of. Once the cells are known, drains take particles out.
+static const int TAP = 40;       // floats per flow and substep: middle 3, turn 4, half extents 3, 10 shape, 11 skin [m],
+                                 // 12 what it does now (0 nothing, 1 kept full, 2 takes all, 3 takes a number), 13 that number,
+                                 // 14..16 the velocity of the water put in, 17..19 its spin, 20 first of its lattice's cells,
+                                 // 21..23 the lattice's size, 24 first of its model's grid, 25..27 the grid's size, 28 its step
+
+float* tap_row(FlipSim s, int j)
+{
+    TapSim o = *s.tap;
+    return o.rows + TAP * (int(o.count[0] - 1u) * o.flows + j);
+}
+
+float3 tap_local(float* r, float3 x) { return quat_inv_rot(float4(r[3], r[4], r[5], r[6]), x - float3(r[0], r[1], r[2])); }
+
+bool tap_holds(FlipSim s, float* r, float3 x)
+{
+    float3 l = tap_local(r, x), h = float3(r[7], r[8], r[9]);
+    if (any(abs(l) > h)) return false;
+    float d;
+    int kind = int(r[10]);
+    if (kind == 1) d = (length(l / h) - 1.0) * min(h.x, min(h.y, h.z));
+    else if (kind == 2) d = max((length(l.xy / h.xy) - 1.0) * min(h.x, h.y), abs(l.z) - h.z);
+    else if (kind == 3)
+    {
+        int3 n = int3(int(r[25]), int(r[26]), int(r[27]));
+        float3 g = clamp(l / r[28] + 0.5 * float3(n - 1), float3(0.0), float3(n - 1) - 0.001);
+        int3 b = int3(g);
+        float3 f = g - float3(b);
+        float* v = s.tap->grid + int(r[24]);
+        d = 0.0;
+        for (int c = 0; c < 8; c++)
+        {
+            int3 e = int3(c & 1, (c >> 1) & 1, c >> 2);
+            float3 w = lerp(1.0 - f, f, float3(e));
+            int3 q = b + e;
+            d += w.x * w.y * w.z * v[q.x + n.x * (q.y + n.y * q.z)];
+        }
+    }
+    else d = max(abs(l.x) - h.x, max(abs(l.y) - h.y, abs(l.z) - h.z));
+    return d <= 0.0 && (r[11] <= 0.0 || d >= -r[11]);
+}
+
+[shader("compute")][numthreads(1, 1, 1)]
+void ft_tick(uint3 t: SV_DispatchThreadID)
+{
+    TapSim o = *pc.s.tap;
+    o.count[0] = o.count[0] + 1u;
+    o.count[1] = 0u;
+}
+
+[shader("compute")][numthreads(1, 1, 1)]
+void ft_next(uint3 t: SV_DispatchThreadID)
+{
+    TapSim o = *pc.s.tap;
+    o.count[1] = o.count[1] + 1u;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_empty(uint3 t: SV_DispatchThreadID)
+{
+    int i = int(t.x) + pc.off;
+    if (i < pc.s.tap->n_held + 2 * pc.s.tap->flows) pc.s.tap->held[i] = 0u;
+}
+
+// which particles are spare, and how full the inflows at rest are
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_spare(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    TapSim o = *s.tap;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n) return;
+    bool gone = s.flag[i] == DEAD;
+    o.spare[i] = gone ? 1u : 0u;
+    if (gone || o.n_places == 0) return;
+    float3 x = ld3(s.x, i);
+    for (int j = 0; j < o.flows; j++)
+    {
+        float* r = tap_row(s, j);
+        if (r[12] != 1.0) continue;
+        int3 n = int3(int(r[21]), int(r[22]), int(r[23]));
+        int3 c = int3(floor(tap_local(r, x) * 2.0 * s.inv_dx)) + (n >> 1);
+        if (any(c < 0) || any(c >= n)) continue;
+        uint b = o.cells[int(r[20]) + c.x + n.x * (c.y + n.y * c.z)];
+        if (b == 0u) continue;
+        ((Atomic<uint>*)(o.held + b - 1u)).add(1u);
+        ((Atomic<uint>*)(o.held + o.n_held + 2 * j)).add(1u);
+    }
+}
+
+// whether place j's bucket is short of it (which of its places that leaves changes with every substep)
+bool tap_short(FlipSim s, int j)
+{
+    TapSim o = *s.tap;
+    int* p = o.places + 8 * j;
+    float* r = tap_row(s, p[6]);
+    if (r[12] != 1.0) return false;
+    uint turn = hash3(uint(p[3]), o.count[0] + asuint(r[29]), 24u) % uint(p[5]);
+    return (uint(p[4]) + turn) % uint(p[5]) + o.held[p[3]] < uint(p[5]);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_short(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    TapSim o = *s.tap;
+    int j = int(t.x) + pc.off;
+    if (j < o.n_places && tap_short(s, j)) ((Atomic<uint>*)(o.held + o.n_held + 2 * o.places[8 * j + 6] + 1)).add(1u);
+}
+
+float3 tap_place(FlipSim s, int j)
+{
+    TapSim o = *s.tap;
+    int* p = o.places + 8 * j;
+    float* r = tap_row(s, p[6]);
+    uint at = o.count[0] + asuint(r[29]);
+    float3 u = float3(rnd(uint(j), at, 21u), rnd(uint(j), at, 22u), rnd(uint(j), at, 23u));
+    return float3(r[0], r[1], r[2]) + quat_rot(float4(r[3], r[4], r[5], r[6]), (float3(float(p[0]), float(p[1]), float(p[2])) + u) * 0.5 * s.dx);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_want(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    TapSim o = *s.tap;
+    int j = int(t.x) + pc.off;
+    uint step = o.count[0] - 1u;
+    if (j < o.room) { o.want[j] = uint(j) < o.first[step + 1u] - o.first[step] ? 1u : 0u; return; }
+    j -= o.room;
+    if (j >= o.n_places) return;
+    int* p = o.places + 8 * j;
+    o.want[o.room + j] = 0u;
+    if (!tap_short(s, j)) return;
+    // no more than all of the shape is short of: water that is only uneven would be packed ever tighter
+    uint has = o.held[o.n_held + 2 * p[6]], lack = o.held[o.n_held + 2 * p[6] + 1];
+    if (has >= uint(p[7]) || rnd(uint(j), o.count[0] + asuint(tap_row(s, p[6])[29]), 25u) * float(lack) >= float(uint(p[7]) - has)) return;
+    float3 x = tap_place(s, j);
+    if (!in_part(s, x) && !solid_at(s, x, 0.0, true).hit) o.want[o.room + j] = 1u;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_place(uint3 t: SV_DispatchThreadID)
+{
+    TapSim o = *pc.s.tap;
+    int j = int(t.x) + pc.off;
+    if (j < o.room + o.n_places && o.want[j] != 0u) o.place[o.want_sum[j]] = uint(j);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_fill(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    TapSim o = *s.tap;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n) return;
+    uint step = o.count[0] - 1u, given = o.first[step + 1u] - o.first[step];
+    int last = o.room + o.n_places - 1;
+    uint total = o.want_sum[last] + o.want[last];
+    if (i == 0)
+    {
+        uint have = o.spare_sum[s.n - 1] + o.spare[s.n - 1];
+        if (total > have) o.count[2] = o.count[2] + total - have;
+        o.count[3] = o.count[3] + total - given;
+        o.count[5] = have > total ? have - total : 0u;
+        o.count[6] = o.count[6] + total;
+    }
+    if (o.spare[i] == 0u || o.spare_sum[i] >= total) return;
+    int j = int(o.place[o.spare_sum[i]]);
+    float3 x, v;
+    if (j < o.room)
+    {
+        int k = int(o.first[step]) + j;
+        x = ld3(o.born, 2 * k);
+        v = ld3(o.born, 2 * k + 1);
+    }
+    else
+    {
+        float* r = tap_row(s, o.places[8 * (j - o.room) + 6]);
+        x = tap_place(s, j - o.room);
+        v = float3(r[14], r[15], r[16]) + cross(float3(r[17], r[18], r[19]), x - float3(r[0], r[1], r[2]));
+    }
+    st3(s.x, i, x);
+    st3(s.v, i, v);
+    for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
+    s.flag[i] = LIQUID;
+}
+
+void tap_source(FlipSim s, float3 x, int by)
+{
+    int ci = cell_index(s, floor_cell(s, x));
+    if (ci >= 0) ((Atomic<int>*)(s.tap->src + ci)).add(by);
+}
+
+// the cells the taps' water came into
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_push(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    TapSim o = *s.tap;
+    int j = int(t.x) + pc.off;
+    uint step = o.count[0] - 1u;
+    if (uint(j) < o.first[step + 1u] - o.first[step]) tap_source(s, ld3(o.born, 2 * (int(o.first[step]) + j)), 1);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_take(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    TapSim o = *s.tap;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n || s.flag[i] == DEAD) return;
+    float3 x = ld3(s.x, i);
+    for (int j = 0; j < o.flows; j++)
+    {
+        float* r = tap_row(s, j);
+        if (r[12] != 2.0 || !tap_holds(s, r, x)) continue;
+        s.flag[i] = DEAD;
+        st3(s.v, i, float3(0.0));
+        ((Atomic<uint>*)(o.count + 4)).add(1u);
+        return;
+    }
+}
+
+// a metered drain: the particles in it, counted, and as many as it takes of them, evenly through
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_in(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    TapSim o = *s.tap;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n) return;
+    float* r = tap_row(s, int(o.who[o.count[1]]));
+    o.spare[i] = r[12] == 3.0 && s.flag[i] != DEAD && tap_holds(s, r, ld3(s.x, i)) ? 1u : 0u;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_out(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    TapSim o = *s.tap;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n || o.spare[i] == 0u) return;
+    uint64_t n = uint64_t(o.spare_sum[s.n - 1] + o.spare[s.n - 1]);
+    uint64_t m = min(n, uint64_t(tap_row(s, int(o.who[o.count[1]]))[13]));
+    uint64_t k = uint64_t(o.spare_sum[i]);
+    if ((k + 1) * m / n == k * m / n) return;
+    if (s.flag[i] == LIQUID) tap_source(s, ld3(s.x, i), -1);
+    s.flag[i] = DEAD;
+    st3(s.v, i, float3(0.0));
+    ((Atomic<uint>*)(o.count + 4)).add(1u);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void ft_done(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    int bi = int(group_flat(gid));
+    if (bi < int(pc.s.counts[C_PREV])) pc.s.tap->src[bi * 64 + int(lt.x)] = 0;
 }

@@ -37,6 +37,7 @@ SHELL_LEAST = 3e-4  # metres: the shell's layers where skin touches skin (eyelid
 NOT_SKIN = re.compile(
     r"eye|cornea|iris|sclera|pupil|teeth|tooth|tongue|gum|mouth|lash|hair|brow|beard|tear|occlu|cloth|shirt|pant|short|"
     r"brief|underwear|bra\b|bikini|sock|shoe|boot|dress|skirt|glove|jacket|hat\b|glass|jewel|belt|metal|lens|nail", re.I)
+CLOTH = re.compile(r"cloth|shirt|pant|short|sock|dress|skirt|jacket|trouser|blouse|sweater|hoodie", re.I)
 IS_SKIN = re.compile(r"skin|body|head|face|torso|arm|leg|hand|foot|feet|limb|human", re.I)
 SAYS_SKIN = re.compile(r"(?<![a-z])skin(?![a-z])", re.I)  # the word itself outweighs a word that hides in a name
 
@@ -203,6 +204,17 @@ def _bake_skin(points, tris, look, sel, cell_mm, log):
     return st, steps
 
 
+def plain_cloth(m) -> list | None:
+    """The linear colour of a garment in one colour (None: anything else). It has nothing to bake and is drawn as the
+    sheet it is, like simulated cloth: a store has no room for a hem folded back on itself."""
+    from .look_read import _to_linear
+
+    c = np.asarray(m.colour)[..., :3].reshape(-1, 3)
+    if not CLOTH.search(m.name or "") or np.ptp(c, axis=0).max() > 0:
+        return None
+    return [round(float(x), 5) for x in _to_linear(c[:1] / 255.0)[0]]
+
+
 def _bake_part(points, tris, look, sel, log):
     from ..unified import colour as C
     from ..unified import materials as UM
@@ -281,7 +293,11 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
             add("skin", "skin", st, sel, steps)
         for i, k in enumerate(kinds):
             sel = np.nonzero((look.material == i) & ok)[0]
-            if k == "part" and len(sel):
+            if k == "part" and len(sel) and (cloth := plain_cloth(look.materials[i])) is not None:
+                ids, inv = np.unique(rep[tris[sel]], return_inverse=True)
+                arrays[f"ids{len(parts)}"], arrays[f"tris{len(parts)}"] = ids.astype(np.int32), inv.reshape(-1, 3).astype(np.int32)
+                parts.append({"name": look.materials[i].name, "kind": "cloth", "colour": cloth, "steps": 0, "bricks": 0})
+            elif k == "part" and len(sel):
                 add(look.materials[i].name or f"part {i}", "part", _bake_part(points, tris, look, sel, log), sel, 0)
         if not parts:
             raise ValueError("every part of the file is see-through")
@@ -352,7 +368,7 @@ class BodyLook:
             from .scan_skin import open_scan
 
             try:
-                self._stores = [open_scan(self.folder / p["store"]) for p in self.doc["parts"]]
+                self._stores = [open_scan(self.folder / p["store"]) if "store" in p else None for p in self.doc["parts"]]
             except (zipfile.BadZipFile, zlib.error, EOFError) as e:
                 raise ValueError(f"{self.folder}: damaged ({e})") from None
         return self._stores
@@ -392,17 +408,24 @@ class BodyLook:
         return self._bared[key]
 
     def posed_parts(self, posed: np.ndarray, shell_map, hidden=None) -> list[tuple[str, str, Any, Any]]:
-        """[(name, "skin" or "part", rest store, shell posed to ``posed``)]. ``shell_map``:
-        ``orrunrender.shell.ShellMap`` (the caller's: character code doesn't import the renderer). ``hidden``: (P,) points
-        under clothes, whose part of the shells is left out."""
+        """[(name, "skin" or "part", rest store, shell posed to ``posed``)], and for a plain garment (name, "cloth",
+        linear colour, (points, triangles)). ``shell_map``: ``orrunrender.shell.ShellMap`` (the caller's: character code
+        doesn't import the renderer). ``hidden``: (P,) points under an outfit, whose part of all this is left out."""
         import copy
 
         if len(posed) != len(self.rest):
             raise ValueError(f"the look has {len(self.rest):,} points, the body {len(posed):,}")
         if self._shells is None:
-            self._shells = [self._shell(k, p, shell_map) for k, p in enumerate(self.doc["parts"])]
+            self._shells = [self._shell(k, p, shell_map) if "store" in p else None for k, p in enumerate(self.doc["parts"])]
         out = []
         for k, (p, st) in enumerate(zip(self.doc["parts"], self.stores(), strict=True)):
+            if p["kind"] == "cloth":
+                ids, tris = self.arrays[f"ids{k}"], self.arrays[f"tris{k}"]
+                if hidden is not None:
+                    tris = tris[~hidden[ids][tris].all(1)]
+                if len(tris):
+                    out.append((p["name"], "cloth", p["colour"], (np.asarray(posed, np.float64)[ids], tris)))
+                continue
             sh = copy.copy(self._shells[k])  # the rest shell is shared; a pose replaces the posed arrays
             bare = None if hidden is None else self._bare(k, sh, hidden)
             if bare is not None and not bare.any():

@@ -58,6 +58,20 @@ def test_hidden_from_the_camera():
     assert np.allclose(img, [0, 1, 0], atol=1e-6)
 
 
+def test_passes_leave_out_what_the_camera_does_not_see():
+    """Depth and normal are those of the first thing seen behind two hidden walls, as deep as that thing really is."""
+    from orrunrender.slang.aov import render_layers
+
+    hidden, shown = Material(albedo=(1, 0, 0), seen=Visibility(camera=False)), Material(albedo=(0, 1, 0))
+    walls = [wall("a", 0, 0), wall("a2", 0.5, 0), wall("b", 1, 1, 3)]
+    through = render_layers(head_on(walls, [hidden, shown]), 1, seed=3)
+    alone = render_layers(head_on(walls[2:], [hidden, shown]), 1, seed=3)
+    full = render_layers(head_on(walls, [dataclasses.replace(hidden, seen=Visibility()), shown]), 1, seed=3)
+    for name in ("Depth", "Normal"):
+        assert np.allclose(np.asarray(through[name]), np.asarray(alone[name]), atol=1e-4), name
+    assert np.asarray(full["Depth"]).max() < np.asarray(through["Depth"]).min() - 0.9
+
+
 @pytest.mark.parametrize("kind", ["diffuse", "glossy", "transmission"])
 def test_hidden_from_one_kind_of_bounce(kind):
     """A bright wall behind the camera lights a surface of one kind; hiding it from that kind leaves only the sky's share,

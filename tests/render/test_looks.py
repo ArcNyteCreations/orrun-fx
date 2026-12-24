@@ -257,3 +257,34 @@ def test_light_profiles_match_cycles(tmp_path):
     k = t.cook(ctx, {"direction": None}, {**t.defaults, "file": str(tmp_path / "t.ies")})["value"]
     got = V.evaluate([k], len(want), {"P": np.array(list(want), float)})[0]
     assert got == pytest.approx(np.array(list(want.values())), rel=0.03)
+
+
+def sheet_of(*lobes):
+    """A sheet under a high sun, seen from above, with a look of these lobes: 24 x 24 pixels, 8 samples each."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang import FilmRenderer
+
+    g = matgraph(L.Shader(list(lobes)), {})
+    sc = Scene(camera=Camera(position=(0.0, 0.0, 2.0), target=(0.0, 0.0, 0.0), up=(0.0, 1.0, 0.0), fov_deg=20.0, width=24, height=24), max_bounces=2)
+    sc.materials = []
+    m = sc.add_material(bsdf=Principled())
+    sc.materials[m].graph = g
+    sc.add_mesh("sheet", [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], [[0, 1, 2], [0, 2, 3]], m)
+    sc.add_lamp(kind="sun", power=3.0)  # straight down
+    with FilmRenderer(sc, "vulkan") as r:
+        r.render(8, seed=3)
+        return np.asarray(r.image("srgb"), float)
+
+
+def test_every_layer_of_a_leaf_gets_its_light_in_every_sample():
+    """A leaf is a reflecting and a translucent layer. Lit in turns, half its samples would be dark and the rest twice as bright."""
+    from orrunfx.core import look_nodes  # noqa: F401
+
+    one = V.const((1.0, 1.0, 1.0))
+    top = L.Lobe(one, {"base": V.const((0.1, 0.3, 0.05)), "roughness": V.const(0.6), "ior": V.const(1.4)})
+    through = L.Lobe(one, {"base": V.const((0.2, 0.4, 0.1))}, "translucent")
+    alone, both = sheet_of(top), sheet_of(top, through)
+    assert both.mean((0, 1)) == pytest.approx(alone.mean((0, 1)), rel=0.02)  # the sun is on this side: nothing comes through
+    assert alone.mean() > 0.01
+    assert both.std((0, 1)).max() < 0.05 * both.mean()

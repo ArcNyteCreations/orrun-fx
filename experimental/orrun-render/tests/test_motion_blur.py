@@ -132,7 +132,10 @@ def test_moving_turning_field_equals_mean_of_stills():
 
 
 @gpu
-def test_deforming_mesh_equals_mean_of_stills():
+@pytest.mark.parametrize("copies, opens", [(None, 0.0), ("still", 0.0), ("moving", 0.0), ("moving", 1.0)])
+def test_deforming_mesh_equals_mean_of_stills(copies, opens):
+    """And so does a mesh that is drawn at two places, one turned and smaller, from one set of triangles, and when those places
+    move too, each its own way, with the shutter centred on the frame or opening on it."""
     from orrunrender.scene import Camera, Material, Mesh, Scene
 
     def quad(cx, h=0.3):
@@ -141,19 +144,27 @@ def test_deforming_mesh_equals_mean_of_stills():
     tri = np.array([[0, 1, 2], [0, 2, 3]])
     floor = Mesh("floor", np.array([[-3, 2, -3], [3, 2, -3], [3, 2, 3], [-3, 2, 3]], float), tri, 0)
 
-    def scene(v, prev=None, nxt=None, sh=0.0):
+    way = np.array([[0.0, 0.3, 0.5], [-0.4, 0.0, 0.3]])
+
+    def scene(v, prev=None, nxt=None, sh=0.0, at=0.0):
         me = Mesh("q", v, tri, 1, vertices_prev=prev, vertices_next=nxt)
+        if copies:
+            me.copies = np.stack([_rot_z(0.0, (-0.5, 0.0, 0.3)), _rot_z(160.0, (0.6, 0.5, -0.4), 0.7)])
+        if copies == "moving":
+            me.copies[:, :, 3] += at * way
+            me.copy_move = way if sh else None
         cam = Camera(position=(0, -4, 0), target=(0, 0, 0), up=(0, 0, 1), fov_deg=40, width=48, height=32)
         return Scene(camera=cam, materials=[Material(albedo=(0.8, 0.8, 0.8)), Material(albedo=(0.9, 0.2, 0.1))],
-                     meshes=[floor, me], environment=(1.0, 1.0, 1.0), shutter=sh)
+                     meshes=[floor, me], environment=(1.0, 1.0, 1.0), shutter=sh, shutter_position=opens)
 
-    img = _render(scene(quad(0.0), quad(-0.8, 0.1), quad(0.8, 0.5), 1.0), 64)  # slides and stretches
-    vk = M.vertex_keys(quad(0.0), quad(-0.8, 0.1), quad(0.8, 0.5), 1.0)
+    blurred = scene(quad(0.0), quad(-0.8, 0.1), quad(0.8, 0.5), 1.0)  # slides and stretches
+    img = _render(blurred, 64)
+    vk = M.vertex_keys(quad(0.0), quad(-0.8, 0.1), quad(0.8, 0.5), M.shutter_of(blurred))
     stills = []
     for tau in (np.arange(STILLS) + 0.5) / STILLS:
         x = tau * 2
         k = min(int(x), 1)
-        stills.append(_render(scene(vk[k] + (x - k) * (vk[k + 1] - vk[k])), 16))
+        stills.append(_render(scene(vk[k] + (x - k) * (vk[k + 1] - vk[k]), at=tau - 0.5 + 0.5 * opens), 16))
     _close(img, np.mean(stills, 0), 0.04)
 
 

@@ -254,3 +254,10 @@ def test_growing_up_keeps_the_rest(scene, monkeypatch, tmp_path):
     assert WD.make(c.package, c.outfit) is not None
     scene.undo()
     assert _who(scene, "Kid").package == before
+
+
+def test_older_scenes_open_undressed():
+    e = Engine()
+    assert e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format36-character-before-outfits.orrun"))["upgraded"]
+    c = _who(e, "hero")
+    assert c.outfit == {} and H.settings_of(c.hairstyle)["style"] == "bob"

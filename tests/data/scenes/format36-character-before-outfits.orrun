@@ -1,7 +1,7 @@
 {
  "format": {
   "name": "orrun-scene",
-  "version": 34,
+  "version": 36,
   "app": "0.0.0"
  },
  "settings": {
@@ -149,7 +149,14 @@
      "mute": false,
      "channels": {}
     }
-   ]
+   ],
+   "speech": [],
+   "hairstyle": {
+    "style": "bob",
+    "length": 0.8,
+    "melanin": 0.5,
+    "redness": 0.35
+   }
   }
  ],
  "hair": [],

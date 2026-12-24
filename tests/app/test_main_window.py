@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """UI tests: run headless (QT_QPA_PLATFORM=offscreen) on the CPU."""
 
+import importlib.util
 import os
 import time
 
+import numpy as np
 import pytest
 from orrunfx_testing import assert_fast, wait_until
 
@@ -467,3 +469,54 @@ def test_closing_a_window_mid_command_waits_for_it_before_winding_down(app):
     assert len(M._RUNNING_ON) == 1 and calls == []  # still running: held, nothing closed under it
     wait(app, lambda: not M._RUNNING_ON and calls, timeout=30)
     assert calls == [False]  # wound down once, after the thread stopped
+
+
+def test_taps_from_the_window(app, window, monkeypatch):
+    """A tap and a drain are drawn in the viewport, are picked there, and refuse a river's scene."""
+    if importlib.util.find_spec("slangpy") is None:
+        pytest.skip("water needs SlangPy")
+    monkeypatch.setattr(window, "_scene_changed", lambda target: None)  # the water itself is tests/flip's
+    window.new_scene()
+    wait(app, lambda: not window.busy)
+    for preset in ("tap", "drain"):
+        window.add_tap(preset)
+        wait(app, lambda: not window.busy)
+    names = [b.name for b in window.engine.scene.liquid_bodies]
+    assert len(names) == 2
+    window.select(names[0])
+    app.processEvents()
+    window.viewport.scene = window.engine.scene
+    drawn = window.viewport.force_lines()
+    assert len(drawn) == 2 and {token for _pts, (token, _s) in drawn} == {"select", "geo.points"}
+    from orrunfx.app.picking import pick
+
+    lo, hi = window.engine.scene.liquid_bodies[0].lo, window.engine.scene.liquid_bodies[0].hi
+    mid = np.add(lo, hi) / 2
+    assert pick(window.engine.scene, None, mid + (0.0, -2.0, 0.0), np.array([0.0, 1.0, 0.0])) == names[0]
+    window._edit(names[0], "on", None, False)
+    wait(app, lambda: not window.busy)
+    window.viewport.scene = window.engine.scene
+    assert min(s for _pts, (_t, s) in window.viewport.force_lines()) < 1.0  # shut: faint
+    window.engine.set_keyframe(names[0], "on", 0, 1)
+    window._edit(names[0], "on", None, False)  # keyed: the edit is a key on this frame, as for a number
+    wait(app, lambda: not window.busy)
+    assert window.engine.get_animation(names[0])["channels"]["on"]["keys"] == [[0, 0.0, "constant"]]
+    window.add_river()  # says why not
+    wait(app, lambda: not window.busy)
+    assert len(window.engine.scene.liquid_bodies) == 2
+
+
+def test_a_field_as_water_from_the_window(app, window, monkeypatch):
+    if importlib.util.find_spec("slangpy") is None:
+        pytest.skip("water needs SlangPy")
+    monkeypatch.setattr(window, "_scene_changed", lambda target: None)  # the water itself is tests/flip's
+    window.new_scene()
+    wait(app, lambda: not window.busy)
+    window.send("create_node", type="field_sphere", name="jug", params={"radius": 0.1, "center": [0, 0, 0.5]})
+    wait(app, lambda: not window.busy)
+    for act, flow in ((window.act_field_water, "body"), (window.act_field_pour, "inflow"), (window.act_field_drain, "outflow")):
+        window.selected_node = "jug"
+        act.trigger()
+        wait(app, lambda: not window.busy)
+        b = window.engine.scene.liquid_bodies[-1]
+        assert (b.flow, b.shape, b.model) == (flow, "model", "jug")

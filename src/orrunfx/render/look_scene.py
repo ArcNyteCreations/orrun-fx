@@ -91,6 +91,19 @@ def uv_tangents(P: np.ndarray, uv: np.ndarray, tris: np.ndarray, N: np.ndarray) 
     return U.unit(T, (1.0, 0.0, 0.0)), np.where(s < 0, -1.0, 1.0)
 
 
+def _by_point(geo, need: set) -> bool:
+    """Whether everything a look reads is the same at every corner of a point."""
+    if need & set(MADE) or geo.has_attrib("vertex", "N"):
+        return False
+    for k in need:
+        for c in ("vertex", "point", "prim"):  # in the order a corner looks for it
+            if geo.has_attrib(c, k) or k in geo.groups.get(c, {}):
+                if c != "point":
+                    return False
+                break
+    return True
+
+
 def meshes(name: str, geo) -> list:
     """The surfaces of ``geo`` as orrun.MeshItems, one for each material and look. Faces with no look of their own go
     through orrun._by_material: the scene's materials, or an imported file's."""
@@ -105,8 +118,11 @@ def meshes(name: str, geo) -> list:
         return []
     text = looks_on(geo)
     n = geo.count("prim")
-    mats, keys = (np.asarray([str(x) for x in geo.read("prim", k)]) if geo.has_attrib("prim", k) else np.full(n, "") for k in ("material", LOOK))
-    pair, which = np.unique(np.stack([mats, keys], 1), axis=0, return_inverse=True)
+    (mats, a), (keys, b) = (named(geo.read("prim", k)) if geo.has_attrib("prim", k) else ([""], np.zeros(n, np.int64)) for k in ("material", LOOK))
+    both, which = np.unique(a * len(keys) + b, return_inverse=True)
+    pair = [(mats[i // len(keys)], keys[i % len(keys)]) for i in both]
+    order = sorted(range(len(pair)), key=pair.__getitem__)  # (by name, whichever comes first in the geometry)
+    pair, which = [pair[i] for i in order], np.argsort(order)[which.reshape(-1)]
     P, vp, out = np.asarray(geo.P, float), geo.vertex_point, []
     for k, (m, key) in enumerate(pair):
         c = corners[which.reshape(-1)[prim] == k]
@@ -116,40 +132,57 @@ def meshes(name: str, geo) -> list:
         if key not in text:
             continue
         s, _more = L.load(text[key])
-        used, tris = np.unique(c, return_inverse=True)  # each corner on its own: an attribute may differ across an edge
         attrs = {}
         need = wanted(s) - set(look_code.SEEN)
-        here = U.Here(geo, "vertex")
+        welded = _by_point(geo, need)
+        # each corner on its own where an attribute may differ across an edge; else its point, which a plant's thousands of
+        # triangles share
+        used, tris = np.unique(vp[c] if welded else c, return_inverse=True)
+        cls = "point" if welded else "vertex"
+        at = used if welded else vp[used]  # the point of each
+        here = U.Here(geo, cls)
         for a in sorted(need - set(MADE)):
             v = here.find(a)
             if v is not None:
                 v = np.asarray(v, float)[used]
                 attrs[a] = np.clip(v, 0.0, None) ** 2.2 if a == "Cd" else v  # painted colours are as a screen shows them
         if geo.has_attrib("point", "N") or geo.has_attrib("vertex", "N"):
-            attrs["N"] = U.normals(geo, "vertex")[used]
+            attrs["N"] = U.normals(geo, cls)[used]
         tris = tris.reshape(-1, 3)
         if "sh_pointiness" in need:
-            attrs["sh_pointiness"] = pointiness(P, vp[c])[vp[used]]
+            attrs["sh_pointiness"] = pointiness(P, vp[c])[at]
         if "sh_island" in need:
-            attrs["sh_island"] = islands(len(P), vp[c])[vp[used]]
+            attrs["sh_island"] = islands(len(P), vp[c])[at]
         uv = here.find("uv")
         if uv is not None and need & {"sh_tangent", "sh_tangent_sign"}:
-            attrs["sh_tangent"], attrs["sh_tangent_sign"] = uv_tangents(P[vp[used]], np.asarray(uv, float)[used], tris, U.normals(geo, "vertex")[used])
-        out.append(MeshItem(f"{label}.{key[:6]}", P[vp[used]], tris, m or "plastic", look=text[key], attrs=attrs))
+            attrs["sh_tangent"], attrs["sh_tangent_sign"] = uv_tangents(P[at], np.asarray(uv, float)[used], tris, U.normals(geo, cls)[used])
+        fast = np.asarray(geo.read("point", "velocity"), float)[at] if geo.has_attrib("point", "velocity") else None
+        out.append(MeshItem(f"{label}.{key[:6]}", P[at], tris, m or "plastic", look=text[key], attrs=attrs, speed=fast))
     bare = np.array([key not in text for _m, key in pair])[which.reshape(-1)[prim]]
     if bare.any():
         out += _by_material(name, P, vp[corners[bare]], geo, prim[bare])
     return out
 
 
+def named(names) -> tuple[list[str], np.ndarray]:
+    """(the different names, which one each row has), quick for the long runs of one name that geometry comes in."""
+    a = np.asarray(names, object).reshape(-1)
+    if not len(a):
+        return [], np.zeros(0, np.int64)
+    cut = np.r_[0, np.flatnonzero(a[1:] != a[:-1]) + 1]
+    seen: dict[str, int] = {}
+    of = np.array([seen.setdefault(str(x), len(seen)) for x in a[cut]], np.int64)
+    return list(seen), np.repeat(of, np.diff(np.r_[cut, len(a)]))
+
+
 def shown_colours(geo, most: int = 256) -> dict[str, tuple]:
     """{look: its display colour} for views that draw a surface in one colour: the mean over some of its corners."""
     out = {}
-    keys = np.asarray([str(x) for x in geo.read("prim", LOOK)])
-    own = keys[geo.vertex_prim()]
+    names, which = named(geo.read("prim", LOOK))
+    which = which[geo.vertex_prim()]
     here = U.Here(geo, "vertex")
     for key, text in looks_on(geo).items():
-        at = np.nonzero(own == key)[0]
+        at = np.flatnonzero(which == names.index(key)) if key in names else ()
         if not len(at):
             continue
         at = at[:: max(1, len(at) // most)]
@@ -367,3 +400,27 @@ def finish(b) -> None:
             mat.seen = both(mat.seen, seen(b, s.seen))
         if s.lines:
             mat.line = line_style(s.lines, b.owners.get(i, ""), high, b.line_groups, given["film_gain"])
+    colours: dict[int, tuple] = {}
+    for me in b.sc.meshes:
+        if me.material in b.looks and (me.attrs or me.copy_attrs):
+            if me.material not in colours:
+                text, _sizes, _field, own = b.looks[me.material]
+                # (half of what goes through a sheet is on its far side)
+                v = L.seen_colour(L.Shader([x.times(V.const(0.5)) if x.mode == "translucent" else x for x in L.load(text)[0].lobes]))
+                colours[me.material] = V.with_attrs([v], {k: V.const(x) for k, x in {**given, **own}.items()})[0], V.attrs_of([v])
+            me.seen = seen_on(me, *colours[me.material])
+
+
+def seen_on(me, colour: Value, asks, most: int = 256) -> tuple | None:
+    """A mesh's own colour on the whole, where its look reads the colour from numbers that stand on the mesh or its copies."""
+    n, k = len(me.vertices), 1 if me.copies is None else len(me.copies)
+    each, some = np.linspace(0, n - 1, most).astype(int), np.arange(most) * 7919 % k
+    env = {a: np.asarray(x)[each] for a, x in (me.attrs or {}).items() if a in asks}
+    env |= {a: np.asarray(x)[some] for a, x in (me.copy_attrs or {}).items() if a in asks}
+    if not env:
+        return None
+    try:
+        c = np.nan_to_num(np.asarray(V.evaluate([colour], most, env)[0], float)).mean(0)
+    except (V.ValueError_, KeyError):
+        return None
+    return tuple(float(x) for x in np.clip(np.broadcast_to(c, 3), 0.0, 1.0))
