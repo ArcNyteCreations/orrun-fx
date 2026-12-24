@@ -51,6 +51,15 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
 | Hair: melanin, redness, random color, roughness, radial roughness, random roughness, offset | Hair Color and Curl |
 | Hair: coat, IOR, direct color, tint, absorption, cross-section shape (Huang) | missing: the renderer's fibres have a fixed IOR, round section and pigment only |
 
+## Definition (follow-up, asked 2026-12-23: "I like the colors, but we need skin definition")
+Goal: skin that reads as skin from a hand's width to a portrait. The first version's pores and lines were there but faint (contrast of 1.3 to
+2.8 % below 1 mm).
+- In: a Definition slider (Skin Surface version 2): deeper fine lines, and the 1 to 7 mm color differences of scanned faces.
+- Out: scars, tattoos, peach fuzz, color differences on the body at that size (no measurements), finer texels.
+- **D1** at 0, and in older scenes, the skin is bit for bit what it was.
+- **D2** on a face, pigment and blood swing as far as the scans' fitted noise, and twice as far at 2.
+- **D3** the same cheek with it on and off, side by side, for Arc.
+
 ## Acceptance
 - **A1** a new character's render shows its tone: the rendered skin within 3 dE of the color its nodes ask for.
 - **A2** the tone slider reaches L* 20 and 74, in even steps (each tenth within 1 L* of an even step).

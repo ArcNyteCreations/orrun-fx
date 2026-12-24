@@ -201,7 +201,7 @@ PIGMENT = {"colour": (0.36, 0.62, 0.27), "strength": 1.0, "patches": 0.0, "patch
 SHINE = {"roughness": 0.4}
 SETTINGS: dict[str, dict] = {"tone": TONE, "pigment": PIGMENT, "shine": SHINE, **MARK}
 # the surface settings of the whole skin, with Blender's names where it has them
-SURFACE: dict[str, Any] = {"pores": 1.0, "wrinkles": 1.0, "roughness": 0.5, "oiliness": 1.0, "ior": 1.44, "specular": 0.5, "specular_tint": (1.0, 1.0, 1.0),
+SURFACE: dict[str, Any] = {"pores": 1.0, "wrinkles": 1.0, "definition": 0.0, "roughness": 0.5, "oiliness": 1.0, "ior": 1.44, "specular": 0.5, "specular_tint": (1.0, 1.0, 1.0),
            "anisotropic": 0.0, "coat": 0.05, "coat_roughness": 0.5, "coat_ior": 1.44, "coat_tint": (1.0, 1.0, 1.0),
            "sheen": 0.0, "sheen_roughness": 0.5, "sheen_tint": (1.0, 1.0, 1.0), "film": 0.0, "film_ior": 1.33,
            "scatter": 1.0}  # fmt: skip
@@ -297,6 +297,9 @@ def place(layer: Layer, ref: Reference, mask: Callable[[np.ndarray, np.ndarray],
 PALM_PIGMENT = 0.0030
 # what a mark adds to the pigment (melanin fraction, share of the skin's own) at darkness 1, and how brown-black it is
 MARK_LOOK = {"freckles": (0.09, 0.8), "moles": (0.28, 0.5), "age spots": (0.06, 0.45)}
+# The face's unevenness 1 to 7 mm across at definition 1: how far ln melanin and ln blood swing, the median of forehead, cheek,
+# nose and chin on three scanned heads. The heads differ by 2 to 3 times.
+FACE_FINE = {"melanin_1200um": 0.276, "melanin_3mm": 0.201, "blood_1200um": 0.211, "blood_3mm": 0.22}
 ROUGH_LOOK = {"sebum": -0.22, "sweat": -0.12, "dryness": 0.22}  # what the skin's film does to its roughness
 _ROUGH_MEAN = -0.22 * 0.15 - 0.12 * 0.08 + 0.22 * 0.15  # at the film of plain skin
 
@@ -396,7 +399,12 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
     sk = SO.Skin(*own.T)  # values_at takes one number a point
     v = values_at(sk, w, at.p, seed, extra["old"], extra["sun"], at.vein, 0.0, 0.0, extra["uneven"], extra["veins"]).base  # ty: ignore[invalid-argument-type]
     v = v.astype(np.float64)
-    mel, eu, epi = v[:, 0], v[:, 1], v[:, 4]
+    mel, eu, blood, epi = v[:, 0], v[:, 1], v[:, 2], v[:, 4]
+    much = float({**SURFACE, **skin.surface}["definition"])
+    if much > 0 and np.any(w["face"] > 0):  # the unevenness the shipped maps leave out, a few millimetres across
+        f = much * w["face"] * (1 - w["lips"])
+        mel *= np.exp(f * (FACE_FINE["melanin_1200um"] * value_noise(at.p, 0.0012, seed, 8) + FACE_FINE["melanin_3mm"] * value_noise(at.p, 0.003, seed, 9)))
+        blood *= np.exp(f * (FACE_FINE["blood_1200um"] * value_noise(at.p, 0.0012, seed, 10) + FACE_FINE["blood_3mm"] * value_noise(at.p, 0.003, seed, 11)))
     pad = np.maximum(w["palm"], w["sole"])
     epi *= thick ** (1 - pad)
     mel *= thick**pad

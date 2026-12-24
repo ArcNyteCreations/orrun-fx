@@ -29,7 +29,9 @@ class SkinLook:
 
     @property
     def rgb(self) -> np.ndarray:
-        return _colours(self.package, os.stat(self.package).st_mtime_ns, self._key(), self.on.skin)
+        # one colour a vertex is too coarse for what Definition adds: it would only be speckle
+        skin = replace(self.on.skin, surface={**self.on.skin.surface, "definition": 0.0})
+        return _colours(self.package, os.stat(self.package).st_mtime_ns, self._key(), skin)
 
     def _key(self) -> str:
         s = {**R.SURFACE, **self.on.skin.surface}

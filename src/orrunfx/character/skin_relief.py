@@ -19,6 +19,9 @@ SLOW_R = 4  # texels across a tile for what changes slowly
 # Pores one can see on a cheek: 60-90 a cm2 of 0.16-0.22 mm2 each on most faces (Flament et al. 2015, doi 10.2147/CCID.S74401),
 # held at the largest size the recipe takes. Otberg's 200 openings a cm2 of 0.11 mm are too fine to see.
 CHEEK = (65.0, 0.22)
+# Definition 1 deepens the fine lines to what primary skin lines measure, 20-100 um (EEMCO's range, quoted in
+# pmc.ncbi.nlm.nih.gov/articles/PMC11202021): the recipe's 12 um on a face and 22 um elsewhere become 30 and 40.
+DEEPER = {"face": 1.5, "body": 0.8}
 PORE_MOST = 0.25  # mm: the largest the recipe takes
 
 
@@ -61,7 +64,7 @@ def bake_shape(src, st: B.BrickStore, rs: RM.RecipeSource, xf, box, brick, facin
     st.recipe = RM.store_extras(rs, xf, box)
 
 
-def wear(st: B.BrickStore, brick, facing, p, weights: dict[str, np.ndarray], r: int, age: float, pores: float, wrinkles: float, seed: int) -> None:
+def wear(st: B.BrickStore, brick, facing, p, weights: dict[str, np.ndarray], r: int, age: float, pores: float, wrinkles: float, seed: int, definition: float = 0.0) -> None:
     """The pores and wrinkles of one skin. ``p`` and ``weights`` are at the shape's texels, ``friction`` among them."""
     at, w = coarser(p, r), {k: coarser(v, r) for k, v in weights.items()}
     old = float(np.clip((age - 30.0) / 50.0, 0.0, 1.0))
@@ -73,6 +76,7 @@ def wear(st: B.BrickStore, brick, facing, p, weights: dict[str, np.ndarray], r: 
     wide = size * pores
     dens = np.where(wide > PORE_MOST, np.clip(dens * (wide / PORE_MOST) ** 2, 0, np.maximum(dens, 600.0)), dens)
     deep, cell = RM.relief_values(at, w, fr, old, seed)
+    deep = deep * (1 + definition * np.where(w["face"] > 0.4, DEEPER["face"], DEEPER["body"]) * (1 - np.clip(fr, 0, 1)))
     vals: dict[str, Any] = {
         "pores": np.stack([dens if pores > 0 else 0 * dens, np.clip(wide, 0.05, PORE_MOST)], 1),
         "relief": np.stack([np.clip(deep * wrinkles, 0.0, 0.1), np.clip(cell, 0.2, 1.0)], 1)}  # fmt: skip
