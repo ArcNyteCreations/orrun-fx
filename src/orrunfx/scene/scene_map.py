@@ -198,6 +198,13 @@ def _static_corners(obj) -> np.ndarray | None:
     if g("ground_center") is not None:  # weather: its patch of ground (the sky is kilometres wide)
         c, half = np.asarray(g("ground_center"), float), 0.5 * float(g("ground_size") or 0.0)
         return box(c - (half, half, 0.0), c + (half, half, 0.0))
+    if g("flow") is not None and g("attach_to"):
+        return None  # a tap: with the box it rides on
+    if g("flow") is not None and any(g("rotation") or ()):
+        from ..coupling.forces import _rotate
+
+        lo, hi = np.asarray(g("lo"), float), np.asarray(g("hi"), float)
+        return 0.5 * (lo + hi) + (box(lo, hi) - 0.5 * (lo + hi)) @ _rotate(g("rotation")).T
     if g("lo") is not None and g("hi") is not None:
         return box(g("lo"), g("hi"))
     if g("attach_to") is not None and g("solver") == "force":  # wind, a vortex or a magnet: where it stands
