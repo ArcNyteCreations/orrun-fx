@@ -139,3 +139,26 @@ def test_a_look_on_copies_goes_on_every_thing(engine):
     assert len(g.refs) == 1 and len(looks_on(g)) == 1
     r = I.realize(g)
     assert set(r.read("prim", "look")) == set(looks_on(r))
+
+
+def test_copies_take_random_turns_and_sizes_and_their_points_size():
+    def cook(n=6, **p):
+        e = Engine()
+        e.create_node("grid", "g", {"rows": 2, "columns": n})
+        e.create_node("box_mesh", "ball")
+        e.create_node("instance_on_points", "copies", p)
+        e.connect("g", "geometry", "copies", "points")
+        e.connect("ball", "geometry", "copies", "things")
+        return I.matrices(e.geometry("copies"))[:, :3, :3]
+
+    plain = cook()
+    np.testing.assert_allclose(plain, np.broadcast_to(np.eye(3), plain.shape))
+    M = cook(random_turn=360.0, random_size=0.5)
+    size = np.cbrt(np.linalg.det(M))
+    assert size.min() >= 0.5 and size.max() <= 1.5 and size.std() > 0.1
+    np.testing.assert_allclose(M[:, 2, 2], size)  # they turn about their own upright
+    assert (M[:, 0, 1] / size).std() > 0.3
+    np.testing.assert_array_equal(M, cook(random_turn=360.0, random_size=0.5))
+    assert not np.allclose(M, cook(random_turn=360.0, random_size=0.5, seed=1))
+    k = len(M)
+    np.testing.assert_allclose(cook(n=12, random_turn=360.0, random_size=0.5)[:k], M)  # more points: the first keep theirs

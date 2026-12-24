@@ -18,7 +18,7 @@ import time
 import numpy as np
 import slangpy as spy
 
-from .. import matgraph
+from .. import matgraph, night
 from .backend import is_cpu_adapter
 from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas, kept_pipeline, kept_program
 
@@ -80,6 +80,8 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol_rgb": np.zeros((2, 4), np.float32), "g_vol_lp": np.zeros(1, np.float32), "g_vol_lc": np.zeros(1, np.float32),
         "g_vol_li": np.zeros((1, 2), np.int32),
         "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
+        "g_night": np.zeros((9, 4), np.float32), "g_night_star": f4, "g_night_cell": np.zeros(1, np.int32),
+        "g_night_map": np.zeros(1, np.uint32),
         "g_portal": np.zeros((1, 4), np.float32), "g_cam": np.zeros((1, 4), np.float32),
         "g_vis": np.zeros((1, 4), np.int32), "g_line": np.zeros((2, 4), np.float32), "g_film_a": np.zeros((1, 4), np.float32),
         "g_mg_m": np.full((1, 4), -1, np.int32), "g_mg_u": np.zeros(1, np.float32), "g_mg_v": np.zeros(1, np.int32), "g_mg_a": f4,
@@ -227,7 +229,7 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     a["g_mat_sss_r"] = _f4([m.subsurface_radius for m in ms])
     ska, skb = skin_mod.skin_arrays([m.skin for m in ms], us)
     a["g_mat_ska"] = ska.astype(np.float32)
-    a["g_mat_skb"] = _f4(skb)
+    a["g_mat_skb"] = skb.astype(np.float32)
     tab = skin_mod.tables(us, getattr(scene, "skin_model", "layered"))
     # a = (baseline, eumelanin, pheomelanin, epidermis reduced scattering: 0 = the "absorbing" model)
     # b = (oxy-blood, deoxy-blood, dermis reduced scattering, how much of the epidermis scatters)
@@ -309,6 +311,7 @@ class FilmRenderer(SlangRenderer):
         self.has_motion = _moves(scene)
         # (and with a black hole, stars or glowing things: a separate first-hit pass sees none of them)
         effects = getattr(scene, "hole", None) is not None or getattr(scene, "stars", None) is not None \
+            or getattr(scene, "night", None) is not None \
             or bool(getattr(scene, "glows", None)) or bool(getattr(scene, "energy", None))
         self.use_guides = int((bool(guides) or self.has_motion or effects) and not spectral)
         self._src = scene
@@ -893,6 +896,9 @@ class FilmRenderer(SlangRenderer):
             a["g_bb_tab"] = volume_mod.bb_table()
         if self.has_stars:
             a["g_stars"] = stars.rows()
+        self.has_night = scene.night is not None
+        if self.has_night:
+            a.update(night.arrays(scene.night))
         portals = list(getattr(scene, "portals", ()) or ())
         self.has_portals = bool(portals)
         if portals:
@@ -1033,6 +1039,7 @@ class FilmRenderer(SlangRenderer):
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
                 "FEAT_HAIR": int(self.n_pieces > 0), "FEAT_WET": int(getattr(self, "has_wet", False)),
                 "FEAT_HOLE": int(getattr(self, "has_hole", False)), "FEAT_STARS": int(getattr(self, "has_stars", False)),
+                "FEAT_NIGHT": int(getattr(self, "has_night", False)),
                 "FEAT_GLOW": int(getattr(self, "has_glow", False)), "FEAT_ENERGY": int(getattr(self, "has_energy", False)),
                 "FEAT_PORTAL": int(getattr(self, "has_portals", False)),
                 "FEAT_VIS": int(self.has_vis or self.has_catcher), "FEAT_ALPHA": int(self.has_alpha),

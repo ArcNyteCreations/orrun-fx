@@ -90,31 +90,27 @@ def _inside(outer: QRect, inner: QRect) -> bool:
     return outer.contains(inner.topLeft()) and outer.contains(inner.bottomRight())
 
 
-def test_simulate_pins_graph_and_lens_right_and_the_ls_stay_whole_in_the_shot(win, app):
+def test_simulate_pins_the_graph_low_beside_the_whole_sidebar(win, app):
+    """The network under the shot, the settings in the sidebar beside both, the bottom arm whole under it."""
     w = win
     st = w.stage
-    model_l = (st.main_l.size(), st.view_l.size())
     w._stage_verb("Simulate")
     _settle(app)
     lay = st.pin_lay()
-    assert lay is not None and st.bench.edge == "right"
+    assert lay is not None and st.bench.edge == "bottom"
     assert st.pin_frame.isVisible() and st.pin_frame.geometry() == lay.frame
-    assert shot_share(lay, st.host.width(), st.host.height()) >= SHOT_FLOOR
-    shot = st.shot_rect()
-    for part in (st.main_l, st.view_l):  # both Ls inside what the shot keeps, never under the frame
-        assert _inside(shot, part.geometry()) and not part.geometry().intersects(lay.frame)
-    # whole: every view mode still on the leg (nothing pushed into its More menu), the arm as tall as before
-    assert st.view_more.isHidden() and st.view_l.arm.height() > 0
-    assert st.main_l.width() > 0 and model_l[0].width() > 0
-    assert {"Graph", "Lens"} <= set(w.stage_open)
+    room = st.region()
+    assert shot_share(lay, room.width(), room.height()) >= SHOT_FLOOR - 0.05  # the bottom arm's own strip aside
+    assert not lay.frame.intersects(st.main_l.leg.geometry().translated(st.main_l.pos()))
+    arm = st.view_l.arm_rect().toRect().translated(st.view_l.pos())
+    assert not lay.frame.intersects(arm) and room.contains(lay.frame), "clear of the bottom arm and the sidebar"
+    assert w.outliner.isVisible() and w.params.isVisible()
     d = st.drawers
     assert d["Graph"].is_open and d["Graph"].pinned and _inside(lay.frame, d["Graph"].geometry())
-    assert d["Lens"].is_open and _inside(lay.frame, d["Lens"].geometry())
-    assert not d["Graph"].geometry().intersects(d["Lens"].geometry())
     assert not d["Graph"].title.isVisibleTo(d["Graph"])  # the tab names it; one menu per frame, no per-panel x
     assert not d["Graph"].close_btn.isVisibleTo(d["Graph"])
     words = [b.text() for b in st.pin_frame.tab_buttons()]
-    assert words[:3] == ["Graph", "Spreadsheet", "Curves"]
+    assert words[:3] == ["Nodes", "Spreadsheet", "Curves"]
 
 
 def test_tabs_switch_panels_inside_a_group(win, app):
@@ -139,17 +135,16 @@ def test_frame_menu_floats_and_pins_to_the_other_edge(win, app):
     _settle(app)
     words = [a.text() for a in st.pin_frame.menu().actions() if a.text()]
     assert words[:3] == ["Float", "Pin right", "Pin bottom"] and "Close" in words
-    st.pin_to("bottom")
+    st.pin_to("right")
     _settle(app)
     lay = st.pin_lay()
-    assert lay is not None and st.bench.edge == "bottom"
-    assert lay.frame.left() >= st.main_l.x() + st.leg_width()  # right of the rail
-    assert _inside(st.shot_rect(), st.view_l.geometry())
+    assert lay is not None and st.bench.edge == "right"
+    assert st.region().contains(lay.frame) and not st.shot_rect().intersects(lay.frame)
     st.unpin()
     _settle(app)
     assert st.pin_lay() is None and not st.pin_frame.isVisible()
     assert st.drawers["Graph"].is_open and not st.drawers["Graph"].pinned  # back to a floating drawer
-    assert st.drawers["Lens"].is_open
+    assert st.side_on(), "the sidebar is no part of the frame"
 
 
 def test_benches_are_remembered_per_verb_and_leave_the_scene_alone(win, app):
@@ -191,34 +186,16 @@ def test_benches_are_remembered_per_verb_and_leave_the_scene_alone(win, app):
         again.close()
 
 
-def test_short_windows_fold_the_verb_words_to_icons(win, app):
-    """Wide but short (or wide system fonts): the verb leg folds to icons rather than run into the view L."""
+def test_short_windows_widen_the_tool_column_instead_of_running_into_the_bottom(win, app):
     w = win
     st = w.stage
-    w.resize(1920, 620)
-    _settle(app)
-    assert st.compact
-    view_arm_top = st.view_l.geometry().bottom() - T.TOKENS["l.arm"]
-    assert st.main_l.geometry().bottom() < view_arm_top  # the verb leg ends above the view L's arm
-    # from tall to short, whatever the font: words, then the folded groups as icons, then all icons, never the
-    # other way round, and the verb leg always ends above the view L's arm
-    seen = []
-    for h in range(1080, 600, -20):
+    for h in range(1080, 560, -60):
         w.resize(1920, h)
         _settle(app, 3)
-        state = "icons" if st.compact else "short" if st.groups_short else "words"
-        if not seen or seen[-1] != state:
-            seen.append(state)
-        assert st.main_l.geometry().bottom() < st.view_l.geometry().bottom() - T.TOKENS["l.arm"], h
-        if state == "short":
-            open_verbs = [b for b in st.verb_buttons.values() if b.isVisible()]
-            assert open_verbs and all(b.vertical and b.text() for b in open_verbs)
-            folded = [b for b in st.group_buttons.values() if b.isVisible()]
-            assert folded and all(not b.text() and not b.icon().isNull() for b in folded)
-    assert seen in (["words", "short", "icons"], ["short", "icons"]), seen
-    w.resize(1920, 1080)
-    _settle(app)
-    assert not st.compact
+        low = st.main_l.geometry().bottom()
+        assert low < st.view_l.geometry().bottom() - st.view_l.arm_h or \
+            st.main_l.x() + st.main_l.leg_w < st.view_l.x(), h
+        assert all(st.main_l.leg.rect().contains(b.geometry()) for b in st.tool_buttons.values()), h
 
 
 def test_small_windows_never_pin(win, app):
@@ -229,8 +206,7 @@ def test_small_windows_never_pin(win, app):
     _settle(app)
     st = w.stage
     assert st.pin_lay() is None and not st.pin_frame.isVisible()
-    assert st.compact  # legs as icons
-    assert st.shot_rect() == QRect(0, 0, st.host.width(), st.host.height())
+    assert st.shot_rect() == st.region()
     assert st.drawers["Graph"].is_open and not st.drawers["Graph"].pinned  # the floating drawer of today
 
 
@@ -245,7 +221,7 @@ def test_camera_reframes_the_subject_into_the_shot_not_cropped(win, app):
     centre = (np.asarray(lo) + np.asarray(hi)) / 2
     W, H = vp.width(), vp.height()
     before, _ = vp.camera.project(centre[None], W, H)
-    assert abs(before[0, 0] - W / 2) < W * 0.05
+    assert abs(before[0, 0] - w.stage.shot_rect().center().x()) < W * 0.05  # the middle of what the sidebar leaves
     w._stage_verb("Simulate")
     _settle(app)
     shot = w.stage.shot_rect()
@@ -283,42 +259,40 @@ def test_crossing_the_pinning_width_moves_panels_between_frame_and_drawers(win, 
     assert st.pin_lay() is not None and st.drawers["Graph"].pinned and st.drawers["Graph"].is_open
 
 
-def test_rail_groups_open_one_at_a_time_and_follow_the_lit_verb(win, app):
+def test_a_tab_opens_its_work_and_follows_it(win, app):
     w = win
     st = w.stage
-    from orrunfx.app.stage.window import GROUPS, VERBS
-
-    assert list(st.group_buttons) == list(GROUPS)
-    assert st.open_group == "BUILD" and st.verb_buttons["Model"].isVisible()
-    assert not st.group_buttons["BUILD"].isVisible() and st.group_buttons["MOTION"].isVisible()
-    st.group_buttons["MOTION"].click()  # a folded group opens; the open one folds to its button
+    for tab, button in st.tab_buttons.items():
+        button.click()
+        _settle(app)
+        assert button.isChecked() and [g for g, b in st.tab_buttons.items() if b.isChecked()] == [tab], tab
+    w._stage_verb("Dress")  # reached another way: its tab lights
     _settle(app)
-    assert st.verb_buttons["Simulate"].isVisible() and not st.verb_buttons["Model"].isVisible()
-    assert st.group_buttons["BUILD"].isVisible()
-    w._stage_verb("Dress")  # the lit verb's group opens
-    _settle(app)
-    assert st.open_group == "CHARACTER" and st.verb_buttons["Dress"].isChecked()
-    for v in VERBS:  # rail state matches what is built: Sculpt and Rig are live modes now
-        assert st.verb_buttons[v.name].ready == (v.workspace is not None)
-    assert st.verb_buttons["Sculpt"].ready and st.verb_buttons["Rig"].ready
+    assert st.tab_buttons["Simulation"].isChecked() and st.verb_buttons["Dress"].isChecked()
 
 
-def test_every_verb_fits_the_rail_at_768_high(app, tmp_path):
+@pytest.mark.parametrize("size", [(1366, 768), (1920, 1080)])
+def test_every_tool_of_every_tab_fits_the_left_leg(app, tmp_path, size):
     s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
     w = MainWindow(layout="stage", settings=s)
     w.show()
     app.processEvents()
-    w.resize(1366, 768)  # after show: showing may restore or maximize the window (Windows)
+    w.resize(*size)  # after show: showing may restore or maximize the window (Windows)
     _settle(app)
     st = w.stage
     try:
-        for g in st.group_buttons:
-            st.set_open_group(g)
-            st.show_soon(True)
+        for tab, button in st.tab_buttons.items():
+            button.click()
+            w._stage_sync()
             _settle(app)
-            assert st.main_l.geometry().bottom() < st.view_l.y(), g  # the rail ends above the bottom L
-            shown = [b for b in st.verb_buttons.values() if b.isVisible()]
-            assert shown and all(st.main_l.geometry().contains(b.mapTo(st.host, b.rect().center())) for b in shown)
+            leg = st.main_l.leg
+            shown = [b for b in (*st.verb_buttons.values(), *st.tool_buttons.values()) if not b.isHidden()]
+            assert shown, tab
+            for b in shown:
+                assert leg.rect().contains(b.geometry()), (tab, b.name())
+            # the leg's foot never runs into the bottom L
+            low = leg.mapTo(st.host, leg.rect().bottomRight())
+            assert low.y() < st.view_l.y() + st.view_l.height() - st.view_l.arm_h or low.x() < st.view_l.x(), tab
     finally:
         w.close()
         T.use_theme("classic")

@@ -455,6 +455,17 @@ def check_character(c) -> None:
         raise ValueError(f"character {c.name!r} is solved by the character solver")
     if not isinstance(c.flesh, dict):
         raise ValueError(f"character {c.name!r}: flesh holds solver settings by name")
+    from ..character.hairdo import settings_of
+
+    try:
+        settings_of(c.hairstyle)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"character {c.name!r}: {e}") from None
+    for x in c.speech:
+        if not isinstance(x, dict) or not {"name", "sound", "start"} <= set(x) or not isinstance(x["sound"], str):
+            raise ValueError(f"character {c.name!r}: a line of speech needs a name, a sound file and a start frame")
+        if not is_number(x["start"]) or x["start"] < 0 or not is_number(x.get("volume", 1.0)) or x.get("volume", 1.0) < 0:
+            raise ValueError(f"character {c.name!r}: a line's start and volume are numbers from 0 up")
     last = -math.inf
     for k in c.keys:
         if not is_number(k.time) or k.time < 0 or k.time <= last:

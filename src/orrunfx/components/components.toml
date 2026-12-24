@@ -167,11 +167,10 @@ modules = ["orrunfx.components.python_tool"]
 [[component]]
 id = "qwen3-tts"
 name = "Qwen3-TTS (voice design and cloning)"
-purpose = "Speaks background characters' lines, and designs reference voices for creatures."
-group = "Film audio"
+purpose = "Speaks characters' lines in a voice made up from your description, and designs reference voices for creatures."
+group = "Characters"
 product = "orrun-fx"
 required = false
-hidden = "paused with the film-audio work; its Hugging Face requirements are not pinned yet (backlog B12)"
 version = "qwen-tts 0.1.1, 1.7B models"
 licence = "Apache-2.0"
 licence_url = "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base"
@@ -182,12 +181,61 @@ source = "python-tool"
 python = "3.12"
 packages = ["qwen-tts==0.1.1", "torch", "torchaudio"]
 torch_backend = "cu128"
-hf = [{ repo = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign" }, { repo = "Qwen/Qwen3-TTS-12Hz-1.7B-Base" }]
+hf = [{ repo = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", revision = "5ecdb67327fd37bb2e042aab12ff7391903235d3" }, { repo = "Qwen/Qwen3-TTS-12Hz-1.7B-Base", revision = "fd4b254389122332181a7c3db7f27e918eec64e3" }]
 approx_size = 12_000_000_000
 dest = "{components}/qwen3-tts"
 env = { ORRUNFX_TTS_PYTHON = "{venv_python}", HF_HOME = "{hf_home}" }
 modules = ["orrunfx.audio.voice.tts"]
 pins = { "orrunfx.audio.voice.tts:DESIGN_MODEL" = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "orrunfx.audio.voice.tts:CLONE_MODEL" = "Qwen/Qwen3-TTS-12Hz-1.7B-Base" }
+
+[[component]]
+id = "audio2face"
+name = "Audio2Face-3D (NVIDIA)"
+purpose = "Lip sync: moves a character's face to a spoken line. Runs on the processor."
+group = "Characters"
+product = "orrun-fx"
+required = false
+version = "3.0"
+licence = "NVIDIA Open Model License"
+licence_url = "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/"
+homepage = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0"
+redistribute = true
+bundle = false
+accept_licence = true
+source = "url"
+dest = "{components}/audio2face"
+env = { ORRUNFX_A2F_DIR = "{dest}" }
+modules = ["orrunfx.audio.voice.lipsync"]
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/network.onnx"
+path = "network.onnx"
+sha256 = "db47c2701ca849de443c9e9f25657210f829a74fc458ee6fed603a8a501253a8"
+size = 724844664
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/bs_skin_Claire.npz"
+path = "bs_skin_Claire.npz"
+sha256 = "bcb1fde2c7384fe9ec3cf9932b0fdeeda01fe4a1e42bba3817bba14e7f1716d3"
+size = 15297809
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/bs_skin_config_Claire.json"
+path = "bs_skin_config_Claire.json"
+sha256 = "e2b508c5d17f1fb01c3a5b0292072d09e66e8c55bc23fcbe0c9aee8f8eae1713"
+size = 4667
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/model_data_Claire.npz"
+path = "model_data_Claire.npz"
+sha256 = "4f05331263fa609321335e55c20922f4d6709d33160d368c3b537f019429ea4f"
+size = 972958
+
+[[component.files]]
+url = "https://huggingface.co/nvidia/Audio2Face-3D-v3.0/resolve/b74132732fd9a9d29b237bec193ded64c9745e91/README.md"
+path = "README.md"
+sha256 = "cb824ad69b31f99e91f7f9b93ff0c19b5f00f296fdf0834ed359bb6191925905"
+size = 11146
 
 [[component]]
 id = "humaneness-vc"
@@ -308,6 +356,7 @@ pins = { "orrunfx.paint.ai_local:BASE_MODEL" = "stabilityai/stable-diffusion-xl-
 "orrunfx.components.store" = "resolves GitHub release assets for components"
 "orrunfx.paint.ai" = "Paint > AI texture: sends depth/normal pictures only to the image backend the person set up (their ComfyUI or local server, or a hosted API they ticked consent for); downloads no component"
 "orrunfx.paint.library" = "Paint > Free materials: reads Poly Haven's and ambientCG's public lists, and downloads the maps (CC0) of a material only when the person or an agent picks it; kept in ~/.orrunfx/paint/library"
+"orrunfx.library.props" = "Library > Models: downloads a ready-made model (CC0; Poly Haven and Grab3D, listed with sizes and sha256 in library/props.json) only when the person or an agent places it; kept in the app data folder under orrun-fx/models"
 "orrunfx.updates" = "Help > Check for Updates: reads this repository's GitHub release list to say whether a newer Orrun FX is out; downloads nothing"
 
 # ---------------------------------------------------------------------------------------------------
@@ -588,7 +637,7 @@ purpose = "The scanned rock, scree, soil, grass, sand and snow that terrain and 
 group = "Interface"
 product = "orrun-fx"
 required = false
-version = "2k"
+version = "2k.2"
 licence = "CC0-1.0"
 licence_url = "https://polyhaven.com/license"
 homepage = "https://polyhaven.com/textures/rock"
@@ -958,3 +1007,51 @@ url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_02/snow_02_d
 sha256 = "c3fe9fe26907138e23e685c53c43152858f27042b802931e0f71bc0c62286fdd"
 size = 432399
 path = "snow_02_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_03/marble_cliff_03_diff_2k.jpg"
+sha256 = "bfd6d3c0ccb10bd9c8d0d6a2383c678a1741603fd28df1bbc710098bebb30a28"
+size = 3068300
+path = "marble_cliff_03_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_03/marble_cliff_03_nor_gl_2k.jpg"
+sha256 = "205321bb1e4c02b5aeed946354f49549d5731b04d6b04c90c88831c9ff20f5a1"
+size = 2771168
+path = "marble_cliff_03_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_03/marble_cliff_03_arm_2k.jpg"
+sha256 = "16c94f0d0d722d84a4344d4883aaf6c2b05f1a45c0c59f39e52fdd8a8e1e5e3a"
+size = 2129659
+path = "marble_cliff_03_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_03/marble_cliff_03_disp_2k.jpg"
+sha256 = "d743e3d9d0472f3b1060b18f71f52e35f959588c7241b5bab690aa54387b1cfc"
+size = 619361
+path = "marble_cliff_03_disp_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_06/marble_cliff_06_diff_2k.jpg"
+sha256 = "3ba1b686726a8ca06e90851d7a773f66a7304cbb21eef4749c713a43c248dd2b"
+size = 3428856
+path = "marble_cliff_06_diff_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_06/marble_cliff_06_nor_gl_2k.jpg"
+sha256 = "c9414d0a1a4ad28e434bc4ba4583e3bd6d73239b492f5d1c8bc8c2205b09fa02"
+size = 3327872
+path = "marble_cliff_06_nor_gl_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_06/marble_cliff_06_arm_2k.jpg"
+sha256 = "e667a75bb9f8089d97732c4c2d9367f6b80f12da4e37aa1973e6eb715cbeab3d"
+size = 2446983
+path = "marble_cliff_06_arm_2k.jpg"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/marble_cliff_06/marble_cliff_06_disp_2k.jpg"
+sha256 = "dbcc76032673dd05c1d16636a3c75fe00c6fbc24229bf30a32134c44a9141198"
+size = 686081
+path = "marble_cliff_06_disp_2k.jpg"

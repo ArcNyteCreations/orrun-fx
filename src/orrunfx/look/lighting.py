@@ -21,10 +21,10 @@ import math
 import os
 from collections.abc import Callable
 from typing import Any
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from . import Atmosphere, Backdrop, Light, Look, Material, World, _rgb, blackbody_rgb
+from . import Atmosphere, Backdrop, Light, Look, Material, Moon, Night, World, _rgb, blackbody_rgb
 
 GROUPS = ("Studio", "Real world", "Epic", "Magical")
 TARGET_E = 3.0  # irradiance (W/m^2) that sits at exposure 0: a key of about 2000 lux (1 W/m^2 ~ 683 lux)
@@ -192,6 +192,7 @@ class Preset:
     view: str = "Standard"
     exposure: float | None = 0.0  # None: set from the light on the subject (skies and HDRIs)
     fog: Fog | None = None  # air you can see light in (beams, shafts, haze)
+    night: Night | None = None  # its moons' azimuths and the sky's turn are written for a camera that looks along +Y
     mood: float = 0.0  # stops added to the automatic exposure (exposure None): dusk and night stay darker than noon
 
 
@@ -302,9 +303,39 @@ _add(Preset("window", "Window daylight", "Real world",
             (Lamp("window", az=80.0, el=10.0, dist=1.0, size=0.6, size_y=0.9, kelvin=6500.0, e=3.0),),
             World(kind="const", color=(0.025, 0.022, 0.02)), backdrop=(0.1, 0.09, 0.08)))
 _add(Preset("moonlit", "Moonlit night", "Real world",
-            "A small cold moon high on one side, a near-black blue sky.",
-            (Lamp("moon", kind="sun", az=60.0, el=45.0, size=0.52, color=(0.62, 0.75, 1.0), e=3.0),),
-            World(kind="const", color=(0.002, 0.003, 0.006)), backdrop=None, floor=GROUND, exposure=-1.5))
+            "The moon in the shot, behind and to one side, among the stars: a cold rim, a faint blue fill.",
+            (Lamp("fill", az=35.0, el=35.0, dist=2.0, size=1.2, size_y=1.2, color=(0.45, 0.6, 1.0), e=0.5),),
+            World(kind="const", color=(0.004, 0.006, 0.012)), backdrop=None, floor=GROUND, exposure=-0.5,
+            night=Night(faintest=6.5, milky_way=0.35, moons=(
+                Moon(azimuth=14.0, elevation=15.0, size=1.6, phase=0.46, tilt=20.0, light=3.0, light_color=(0.62, 0.75, 1.0)),))))
+_add(Preset("starry_night", "Starry night", "Real world",
+            "No moon: a sky full of stars and the milky way standing behind the subject, dim blue light.",
+            (Lamp("fill", az=50.0, el=50.0, dist=2.0, size=1.5, size_y=1.5, color=(0.5, 0.65, 1.0), e=0.8),),
+            World(kind="const", color=(0.004, 0.006, 0.013)), backdrop=None, floor=GROUND, exposure=0.5,
+            night=Night(faintest=7.5, brightness=1.6, milky_way=1.8, milky_way_tilt=85.0, milky_way_turn=95.0, turn=0.0)))
+_add(Preset("giant_moon", "Giant moon", "Epic",
+            "A huge full moon low behind the subject: a silhouette with a bright rim.",
+            (Lamp("fill", az=30.0, el=25.0, dist=2.0, size=1.2, size_y=1.2, color=(0.5, 0.6, 1.0), e=0.35),),
+            World(kind="const", color=(0.004, 0.006, 0.014)), backdrop=None, floor=GROUND, exposure=-0.3,
+            night=Night(faintest=6.0, milky_way=0.2, haze=0.3, moons=(
+                Moon(azimuth=3.0, elevation=11.0, size=17.0, phase=0.49, brightness=1.4, color=(1.0, 0.93, 0.8), glow=0.5,
+                     glow_size=8.0, light=4.0, light_color=(0.8, 0.86, 1.0)),))))
+_add(Preset("two_moons", "Two moons", "Magical",
+            "A pale cratered moon and a small rust-red one over another world, each with its own light.",
+            (Lamp("fill", az=10.0, el=30.0, dist=2.0, size=1.2, size_y=1.2, color=(0.5, 0.6, 1.0), e=0.35),),
+            World(kind="const", color=(0.004, 0.006, 0.013)), backdrop=None, floor=GROUND, exposure=-0.4,
+            night=Night(seed=3, faintest=6.8, milky_way=0.8, moons=(
+                Moon("Pale", azimuth=-13.0, elevation=18.0, size=6.0, phase=0.36, tilt=25.0, surface="cratered", seed=1,
+                     light=2.6, light_color=(0.66, 0.78, 1.0)),
+                Moon("Rust", azimuth=11.0, elevation=11.0, size=2.4, phase=0.42, tilt=25.0, surface="smooth", seed=4,
+                     color=(1.0, 0.5, 0.3), color2=(0.45, 0.16, 0.1), light=1.2, light_color=(1.0, 0.5, 0.3))))))
+_add(Preset("deep_space", "Deep space", "Epic",
+            "Black space all round with stars below too, a banded giant close by and one hard white sun.",
+            (Lamp("sun", kind="sun", az=70.0, el=25.0, size=0.5, e=3.5),),
+            World(kind="const", color=(0.0004, 0.0004, 0.0006)), backdrop=None, floor=None, exposure=0.0,
+            night=Night(seed=8, faintest=8.0, haze=0.0, below_horizon=True, fade_in_daylight=False, milky_way=0.9, moons=(
+                Moon("Giant", azimuth=16.0, elevation=6.0, size=26.0, phase=0.3, tilt=200.0, surface="banded", seed=2,
+                     roll=20.0, color=(1.0, 0.9, 0.75), color2=(0.7, 0.4, 0.25), brightness=1.0, glow=0.05, dark_side=0.002),))))
 _add(Preset("candle", "Candle", "Real world",
             "A single 1850 K flame just below and in front of the face, the room black around it.",
             (Lamp("flame", kind="point", az=15.0, el=-15.0, dist=0.35, size=0.006, kelvin=1850.0, e=1.0),),
@@ -430,10 +461,33 @@ def build(name: str, lo=None, hi=None, eye=None, sky_sun: Callable | None = None
     floor = _albedo("floor", p.floor, 0.8) if p.floor is not None else None
     atmosphere = fog_of(p.fog, f) if p.fog is not None else None
     look = Look(view=p.view, exposure=p.exposure or 0.0, lights=lights, world=world, floor=floor, preset=name,
-                backdrop=backdrop, atmosphere=atmosphere)
+                backdrop=backdrop, atmosphere=atmosphere, night=turned_night(p.night, -f.yaw()) if p.night else None)
     if p.exposure is None:
         look = replace(look, exposure=round(auto_exposure(look, f, sky_sun) + p.mood, 2))
     return look
+
+
+def turned_night(n: Night, degrees: float) -> Night:
+    """``n`` with the moons ``degrees`` further clockwise round the horizon. (The stars stay: they turn about the pole.)"""
+    return replace(n, moons=tuple(replace(m, azimuth=(m.azimuth + degrees + 180.0) % 360.0 - 180.0) for m in n.moons))
+
+
+def star_fade(look: Look) -> float:
+    """How much of the stars a physical sky leaves: none by day, all once its sun is 14 degrees down."""
+    n, w = look.night, look.world
+    if n is None or not n.fade_in_daylight or w.kind != "sky":
+        return 1.0
+    t = min(max((-4.0 - w.sun_elevation) / 10.0, 0.0), 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def render_night(look: Look) -> dict | None:
+    """The look's night as the renderers draw it (``orrunrender.night``): off is None, and daylight puts the stars out."""
+    n = look.night
+    if n is None or not n.enabled:
+        return None
+    fade = star_fade(look)
+    return asdict(replace(n, brightness=n.brightness * fade, milky_way=n.milky_way * fade))
 
 
 def fog_of(fg: Fog, f: Frame) -> Atmosphere:
@@ -462,8 +516,8 @@ def auto_exposure(look: Look, f: Frame, sky_sun: Callable | None = None) -> floa
     toward_cam = tuple(-x for x in f.back)
     e = sum(li.irradiance_at(target) * max(_cos_to(li, target, toward_cam), 0.15) for li in look.lights
             if li.kind != "sun")
-    e += sum(li.irradiance_at(target) * max(-_dot(li.direction, toward_cam), 0.15) for li in look.lights
-             if li.kind == "sun")
+    e += sum(li.irradiance_at(target) * max(-_dot(li.direction, toward_cam), 0.15)
+             for li in [*look.lights, *look.moon_lights()] if li.kind == "sun")
     w = look.world
     if w.kind == "sky":
         from . import sky as S  # noqa: PLC0415
@@ -641,6 +695,7 @@ def render_dict(look: Look) -> tuple[dict, list[str]]:
                           "ground": (0.07, 0.07, 0.072), "strength": 1.0}
         else:
             d["world"] = {**w, "hdri": str(p)}
+    d["night"] = render_night(look)
     if d.get("backdrop"):
         d["floor"] = None
     d["lights"] = [x for x in d["lights"] if x.get("enabled", True)]

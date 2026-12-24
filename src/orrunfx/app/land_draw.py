@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout
 
 from ..render.node_look import NODE_TOKENS
 from ..core.plant_commands import SCATTERS, last_of, map_picture, marks_of
-from .draw_modes import DrawMode, _Box, _fit, _place_right
+from .draw_modes import DrawMode, _Box, _fit
 from .sculpt_mode import col
 
 TOOLS = (("move", "Move", "Move points and spots; pick one to change its own width and strength"), ("brush", "Brush", "Paint by hand"),
@@ -1004,4 +1004,3 @@ class LandPanel(_Box):
         self.bar.sync()
         self.show()
         _fit(self)
-        _place_right(self, self.viewport, self.stage)

@@ -165,6 +165,7 @@ def test_every_frame_of_an_animation_is_built_with_the_moving_camera(app, monkey
     e = Engine()
     e.new_scene()
     e.create_node("box_mesh", "b")
+    e.set_node_flag("b", "display", True)
     e.set_render_settings(width=16, height=16, spp=1, denoise=False, motion_blur=True,
                           camera={"eye": [4, 0, 1], "target": [0, 0, 0], "fov": 40})
     for f, x in ((1, 4.0), (5, 6.0)):
@@ -177,13 +178,19 @@ def test_every_frame_of_an_animation_is_built_with_the_moving_camera(app, monkey
         def _scrub(self, f):
             pass
 
+        def has_frame(self, f):
+            return False
+
+        def frame_at(self, f):
+            return None
+
         def _folder(self, key):
             return "/nowhere"
 
         def notice(self, text, ms):
             raise AssertionError(text)
 
-    def view(_viewport, engine, camera):
+    def view(_viewport, engine, camera, **_):
         shot = FR.O.shot_from_engine(engine)
         shot.camera = camera
         return shot
@@ -224,5 +231,32 @@ def test_a_final_takes_every_effect_whatever_is_displayed(app):
         assert any(m.name.startswith("ball") for m in sc.meshes)
         assert not any("missing" in n for n in notes), notes
         assert len({k for k, _g in shot.effects}) == len(shot.effects) == 6  # each once
+    finally:
+        w.close()
+
+
+def test_a_render_started_before_the_view_is_ready_takes_the_full_shape(app):
+    """Render pressed while the view still loads a field, or shows its quick bake: the full field, not the preview's dots."""
+    pytest.importorskip("orrunrender")
+    from orrunfx.app.field_store import live_field
+    from orrunfx.app.final_render import display_colour, shot_at
+    from orrunfx.core.commands import Engine
+    from orrunfx.render import orrun as O
+
+    e = Engine()
+    e.new_scene()
+    e.create_node("field_box", name="box")
+    e.set_node_flag("box", "display", True)
+    full = O.field_items(e, "box", 0)[0].store.cell
+    quick = live_field("box", e.field("box", frame=0), fine=False)
+    assert quick.store.cell > full
+    w = MainWindow(engine=e, end_frame=4)
+    try:
+        for live in (None, quick):
+            w.viewport.overlay_field, w.viewport.overlay_display = live, None
+            shot = shot_at(w.viewport, e)
+            assert [f.name for f in shot.fields] == ["box"] and shot.fields[0].store.cell == full
+            assert not shot.effects and not shot.meshes  # (no dots beside it)
+            assert shot.fields[0].colour == display_colour(w.viewport)
     finally:
         w.close()

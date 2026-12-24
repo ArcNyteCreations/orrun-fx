@@ -1,5 +1,7 @@
 """Ground surfaces: the shader against its numpy twin, and scenes that have none."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -35,11 +37,14 @@ def vulkan():
         pytest.skip("no Vulkan device (install mesa-vulkan-drivers)")
 
 
-def test_the_shader_and_the_builder_read_the_same_ground(view_dev):
+@pytest.mark.parametrize("crag", ["", "blocks"])  # with whole cliff faces laid over the rock too
+def test_the_shader_and_the_builder_read_the_same_ground(view_dev, crag):
     from orrunrender.slang.renderer import SlangRenderer
 
     sc = _scene()
     bs = sc.fields[0].bricks
+    first, *rest = bs.ground.layers
+    bs.ground.layers = [replace(first, crag=crag, crags=0.8, crag_size=1.5), *rest]
     lv = bs.levels[0]
     m = 1000
     rng = np.random.default_rng(3)
@@ -68,6 +73,7 @@ def test_the_shader_and_the_builder_read_the_same_ground(view_dev):
         assert np.percentile(np.abs(got[on, :3] - ref["colour"]), 99) < 2 / 255
         assert np.percentile(np.abs(got[on, 3] - ref["rough"]), 99) < 2 / 255
         amp = max(layer.amp for layer in bs.ground.layers)
+        amp += bs.ground.layers[0].over[2] if crag else 0.0
         assert np.percentile(np.abs(got[on, 7] - ref["height"]), 99) < 2 / 255 * amp
         assert np.percentile(np.abs(got[on, 4:7] - ref["grad"]), 99) < 0.03
         h = GD.displacement(bs.ground.layers, w[on, :6], w[on, 7], p[on], n[on], f, res)

@@ -1,0 +1,5 @@
+[
+ {"name": "stand", "file": "stand.bvh", "seconds": 18.0, "posture": true,
+  "about": "Standing at ease: weight shifts, breathing, small looks",
+  "credit": "100STYLE dataset (Ian Mason, Sebastian Starke, Taku Komura), CC BY 4.0, https://doi.org/10.5281/zenodo.8127870; cut to 18 s at 30 frames a second"}
+]

@@ -144,10 +144,9 @@ def test_leg_z_menu_and_heat_scale_in_the_stage_window(app):
             app.processEvents()
         st = win.stage
         assert list(st.view_buttons) == [k for k, *_ in SHADINGS]
-        assert all(st._words[b][1] in available() for b in st.view_buttons.values())
-        assert all(b.text() == "" and not b.icon().isNull() for b in st.view_buttons.values())  # folded: icons
-        leg = st.view_l.geometry()
-        assert leg.top() >= st.top_y() - 1  # the leg stays clear of the toolbar arm
+        assert all(b.glyph in available() for b in st.view_buttons.values())
+        assert all(b.toolTip() and b.accessibleName() for b in st.view_buttons.values())
+        assert not st.hud_right.geometry().intersects(st.main_l.leg.geometry())
         assert not st.heat_scale.isVisible()
         st.view_buttons["heatmap"].click()
         app.processEvents()
@@ -170,7 +169,7 @@ def test_leg_z_menu_and_heat_scale_in_the_stage_window(app):
         win.resize(1920, 1080)
         for _ in range(5):
             app.processEvents()
-        assert all(b.text() for b in st.view_buttons.values())  # wide: words again
+        assert all(b.isVisible() for b in st.view_buttons.values())
     finally:
         win.close()
         T.use_theme("classic")

@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Faces that move: the 52 ARKit shapes of a character package, posed on top of the skeleton.
+
+A package with a face has ``face.npz`` beside its root layer (``save``). ``Face.moves(weights)`` gives the rest-pose
+moves of the points it touches: shapes add up, eyeballs turn as round balls with the eyeLook weights, and lids slide
+over the eyeball instead of through it. ``turned`` takes those moves along with the skinned skeleton."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ..core.limits import index32
+
+FILE = "face.npz"
+VERSION = 1
+TURN = {"In": 32.0, "Out": 32.0, "Up": 25.0, "Down": 30.0}  # degrees of the eyeball at a full eyeLook weight
+LID_GAP = 2e-4  # metres a lid stays off the eyeball
+LID_OVER = 1.02  # of the eyeball's radius: the lids ride over the cornea too
+
+
+def save(package: str | Path, names: list[str], mesh) -> None:
+    arrays: dict[str, Any] = {"version": VERSION, "names": np.array(names), "ids": index32(mesh.face_ids, "face points"),
+              "moves": mesh.face.astype(np.float32), "points": len(mesh.points)}  # fmt: skip
+    for k, ((ids, centre, radius), lids) in enumerate(zip(mesh.eyes, mesh.lids, strict=True)):
+        arrays |= {f"eye{k}": ids.astype(np.int32), f"centre{k}": centre, f"radius{k}": radius, f"lids{k}": lids.astype(np.int32)}
+    arrays["rest"] = mesh.points.astype(np.float32)
+    np.savez_compressed(Path(package).parent / FILE, **arrays)
+
+
+class Face:
+    def __init__(self, path: Path):
+        with np.load(path) as z:
+            if int(z["version"]) != VERSION:
+                raise ValueError(f"{path}: face version {int(z['version'])} (this reads {VERSION})")
+            self.names = [str(n) for n in z["names"]]
+            self.index = {n: i for i, n in enumerate(self.names)}
+            rest = z["rest"].astype(np.float64)
+            eyes = [(z[f"eye{k}"], z[f"centre{k}"], float(z[f"radius{k}"]), z[f"lids{k}"]) for k in (0, 1)]
+            ids = z["ids"]
+            self.ids = np.unique(np.concatenate([ids, *(e[0] for e in eyes), *(e[3] for e in eyes)]))
+            shapes = np.zeros((len(self.names), len(self.ids), 3), np.float32)
+            shapes[:, np.searchsorted(self.ids, ids)] = z["moves"]
+        self.shapes = shapes.reshape(len(self.names), -1)
+        self.rest = rest[self.ids]
+        self.points = len(rest)
+        self.eyes = []
+        for e, c, r, lids in eyes:
+            at = np.searchsorted(self.ids, lids)
+            least = np.minimum(np.linalg.norm(self.rest[at] - c, axis=1), LID_OVER * r + LID_GAP)
+            self.eyes.append((np.searchsorted(self.ids, e), c, at, least))
+
+    def vector(self, weights: dict) -> np.ndarray:
+        w = np.zeros(len(self.names))
+        for n, v in weights.items():
+            i = self.index.get(n)
+            if i is not None:
+                w[i] = v
+        return np.clip(w, 0.0, 1.0)
+
+    def moves(self, w: np.ndarray) -> np.ndarray:
+        """(len(ids), 3) moves at rest for the 52 weights ``w``."""
+        out = (np.asarray(w, np.float32) @ self.shapes).reshape(-1, 3).astype(np.float64)
+        for k, (ball, c, lids, least) in enumerate(self.eyes):
+            side, sign = ("Left", 1.0) if k == 0 else ("Right", -1.0)
+            look = {d: w[self.index[f"eyeLook{d}{side}"]] * TURN[d] for d in TURN}
+            yaw = np.radians(sign * (look["Out"] - look["In"]))  # towards +X, the person's left
+            pitch = np.radians(look["Up"] - look["Down"])
+            out[ball] = (self.rest[ball] - c) @ _gaze(yaw, pitch).T + c - self.rest[ball]
+            x = self.rest[lids] + out[lids] - c
+            r = np.linalg.norm(x, axis=1)
+            out[lids] += x * (np.maximum(least / np.maximum(r, 1e-9), 1.0) - 1.0)[:, None]
+        return out
+
+
+def _gaze(yaw: float, pitch: float) -> np.ndarray:
+    """Turn of an eye that looks along -Y: up by ``pitch``, then towards +X by ``yaw``."""
+    cp, sp, cy, sy = np.cos(pitch), np.sin(pitch), np.cos(yaw), np.sin(yaw)
+    up = np.array([[1, 0, 0], [0, cp, sp], [0, -sp, cp]])
+    out = np.array([[cy, -sy, 0], [sy, cy, 0], [0, 0, 1]])
+    return out @ up
+
+
+def turned(face: Face, moves: np.ndarray, body, skeleton, world: np.ndarray) -> np.ndarray:
+    """The rest-pose moves carried by the skinned skeleton at ``world`` (J, 4, 4)."""
+    ji, jw = np.asarray(body.joint_indices)[face.ids], np.asarray(body.joint_weights)[face.ids]
+    m = np.asarray(world)[:, :3, :3] @ np.linalg.inv(np.asarray(skeleton.bind))[:, :3, :3]
+    r = np.einsum("nk,nkab->nab", jw, m[ji])
+    return np.einsum("nab,nb->na", r, moves)
+
+
+@lru_cache(maxsize=16)
+def _open(path: str, _stamp: int) -> Face:
+    return Face(Path(path))
+
+
+def find(package: str | Path) -> Face | None:
+    """The face of a character package, or None when it has none."""
+    f = Path(package).parent / FILE
+    try:
+        return _open(str(f), f.stat().st_mtime_ns)
+    except FileNotFoundError:
+        return None
+
+
+# -- what a character's face does ------------------------------------------------------------------------------------
+CHANNEL = "face:"  # a character channel (or layer channel) named face:jawOpen moves that shape, 0 to 1
+
+
+def plays(c) -> bool:
+    """Whether anything in the character's animation moves its face."""
+    return any(p.startswith(CHANNEL) for p in c.channels) or any(
+        p.startswith(CHANNEL) for ly in c.layers if not ly.get("mute") for p in ly["channels"])  # fmt: skip
+
+
+def weights_at(c, face: Face, t: float) -> np.ndarray:
+    """The 52 weights at ``t`` seconds: the character's own face channels, then its layers in order."""
+    from ..anim import layers as AL
+    from ..anim.curve import value_at
+
+    f = float(t) * float(c.fps)
+    names = {p for p in c.channels if p.startswith(CHANNEL)} | {p for p in AL.targets(c.layers) if p.startswith(CHANNEL)}
+    out = {}
+    for p in names:
+        v = float(value_at(c.channels[p], f)) if p in c.channels else 0.0
+        a, b = AL.affine(c.layers, p, f)
+        out[p[len(CHANNEL):]] = a * v + b
+    return face.vector(out)

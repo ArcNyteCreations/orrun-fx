@@ -46,7 +46,7 @@ from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch, movi
 from ..gas.grid import GridView
 from ..gas.grid import velocity as gas_velocity
 from ..cloth.hardware import hardware_boxes, mesh_surface
-from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Scene, Strap
+from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, RigidBox, Scene, Strap
 from .statics import add_static_colliders
 
 from ..core import determinism  # noqa: E402  (fast or repeatable; sets this module's option)
@@ -471,7 +471,7 @@ class ClothSolver:
 
             p, q = sample(o, 0.0)
             return wp.vec3(*p), wp.quat(*q)
-        return wp.vec3(*o.position), wp.quat_identity()
+        return wp.vec3(*o.position), wp.quat(*o.start_turn()) if isinstance(o, RigidBox) else wp.quat_identity()
 
     def _add_sheet(self, b, name, kind, rest_uv, flat, placed, tris, tri_mat, panel_ranges=None, edges=None, offset=0.0):
         """Add one sheet object. ``flat`` positions give the rest shape; ``placed`` the start pose."""
@@ -565,7 +565,8 @@ class ClothSolver:
             lo, hi = offs[i], offs[i + 1]
             flat[lo:hi] = place(gm.rest[lo:hi], p.position, p.rotation, 0.0)
             ranges[p.name] = (lo, hi)
-        tri_mat = [mats.sheet(g.panels[i].material) for i in gm.tri_panel]
+        fabrics = [mats.of_panel(p) for p in g.panels]
+        tri_mat = [fabrics[i] for i in gm.tri_panel]
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
         start = self._add_sheet(b, g.name, "garment", gm.rest, flat, gm.positions, gm.triangles, tri_mat, ranges, edges,
                                 offset=g.contact_offset)  # fmt: skip

@@ -197,16 +197,16 @@ def test_search_rows_have_accessible_text(stage):
 
 
 # -- B23, B25, B30, B31
-def test_side_drawers_resize_from_their_inner_edge(stage):
+def test_the_pattern_window_resizes_from_its_top_edge(stage):
     st = stage.stage
-    usual = st.drawer_width("Pattern", ["Pattern"])
-    st.resize_drawer("Pattern", usual + 120)
-    assert st.drawer_width("Pattern", ["Pattern"]) == usual + 120
-    st.resize_drawer("Pattern", 10_000)  # never covers the whole shot
-    assert st.drawer_width("Pattern", ["Pattern"]) < stage.viewport.width() - 200
+    stage.toggle_drawer("Pattern", True)
+    d = st.drawers["Pattern"]
+    usual = d.target.height()
+    st.resize_drawer("Pattern", usual + 60)
+    assert d.target.height() == usual + 60
     st.resize_drawer("Pattern", None)
-    assert st.drawer_width("Pattern", ["Pattern"]) == usual
-    assert st.drawers["Pattern"].on_grip(st.drawers["Pattern"].width() - 2)
+    assert d.target.height() == usual and d.on_grip(40, 2)
+    stage.toggle_drawer("Pattern", False)
 
 
 def test_pattern_bar_names_an_empty_garment_field(stage):

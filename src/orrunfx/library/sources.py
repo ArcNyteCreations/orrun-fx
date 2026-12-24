@@ -155,6 +155,30 @@ def _skies() -> list[dict]:
                 source=POLY, group="HDRIs", here=hdri_path(k) is not None) for k in HDRIS]
 
 
+@lru_cache(maxsize=1)
+def _prop_rows() -> tuple[tuple[tuple[str, ...], dict], ...]:
+    from . import props as P
+
+    out = []
+    for k, p in P.props().items():
+        about = " × ".join(f"{v:.2g}" if v < 1 else f"{v:.3g}" for v in p["size"]) + f" m. By {', '.join(p['by'])}"
+        if p.get("clips"):
+            about = f"Moves: {', '.join(p['clips'])}. {about}"
+        if p.get("note"):
+            about += f". {p['note']}"
+        homes = tuple(f"{p['files']}_{r}" for r in P.RESOLUTIONS)
+        out.append((homes, row(f"prop:{k}", "model", p["name"], about, tags=[p["what"], *p["tags"]], licence=p["licence"], source=P.site_of(k),
+                               group=p["group"], page=p["page"], size=p["size"], clips=p.get("clips", []))))
+    return tuple(out)
+
+
+def _props() -> list[dict]:
+    from . import props as P
+
+    disk = P.on_disk()
+    return [{**r, "here": any(h in disk for h in homes)} for homes, r in _prop_rows()]
+
+
 def _saved_row(a: dict) -> dict:
     last = a["versions"][-1]
     pic = os.path.join(a["home"], f"v{last['v']}", last["picture"]) if last["picture"] else ""
@@ -164,7 +188,7 @@ def _saved_row(a: dict) -> dict:
             "here": not last["missing"]}
 
 
-SOURCES: tuple[Callable[[], list[dict]], ...] = (lambda: list(_built_in()), _shelf, _node_assets, _skies)
+SOURCES: tuple[Callable[[], list[dict]], ...] = (lambda: list(_built_in()), _shelf, _node_assets, _skies, _props)
 _LOCK = threading.Lock()
 _saved: tuple[object, list[tuple[str, dict]]] = (None, [])
 

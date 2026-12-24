@@ -55,37 +55,25 @@ Reference look: the Gamma v3 mockups (`bible/v3/` in the project's design-round 
 Gamma v2, which v3 keeps while applying the judges' fixes. Shots of the real app for each phase are under
 `screens/2026-12-14-gamma-phase*/`. Mockups are a drawing aid; the app is the reference now.
 
-### Layout: two Ls on a frameless view
+### Layout: two glass Ls (Arc's layout, 2026-12-23)
 
-`stage/window.py` (`StageChrome`), `GlassL` in `stage/components.py`.
+`stage/window.py` (`StageChrome`), `stage/sidebar.py`, `stage/hud.py`. Plan: `docs/plans/two-ls-and-basics.md`. It came out of a
+round of bots and judges on the whole app, and replaces the sideways words, the edit box and the floating Lens.
 
-- **Frameless view.** The shot runs to every edge. No border, chamfer, corner ticks or outline around the view.
-- **Main L, top left: what you do.** Its arm is the toolbar (menus, scene name and saved state, Add, Undo, Redo,
-  Search, Find, the drawer toggles); its leg is the slim verb bar, words written sideways bottom to top. One piece
-  of glass, dense. The leg's **foot** shows the active verb's last-used tool, latched while its tools show; a
-  click shows or hides them.
-- **Tools fly out beside the verb.** The active verb's tools fly out as a tooth of the verb leg, level with the
-  verb (`StageChrome.tooth`, `set_flyout`): icon and word at full width, icons when compact. The verb picks the
-  tools, so the fly-out has no tabs or title row. Left cards and the edit box move right of it (`left_x`). This
-  bends the bible's "no second bar beside the main L": all three judges and the owner chose it (panels round,
-  2026-12-14), and it replaces the horizontal tool shelf in the view. When the verb's big panel is open (Pattern,
-  for Dress), its tools sit instead in a labelled row at the panel's foot, as if they grew out of it, and nothing
-  flies out beside the leg (panels round 2, owner, Vael's layout; `StageChrome.feet`).
-- **Mirrored L, bottom right: what you see.** Its arm shows the camera, the selection, cook state, cache, a mini
-  scrub ruler (`MiniRuler`), the frame number and Play; its leg the view modes, also sideways. The selection chip
-  walks the scene: ‹ chip › with "name · i of n" steps to the previous or next object without a list open. The bottom arm
-  starts a fifth of the way in, so the two Ls never close into a frame, and the top right and bottom left corners
-  stay empty.
-- **Panels float, or pin as a bench.** On the Stage panels are floating glass cards (see Drawer and panels). A
-  verb may pin its panels to one edge as a bench instead (see Benches); that is the only docking there is.
-- **Small windows.** Below 1400 px wide (`COMPACT_W`) both legs and the tool fly-out fold to icons. Every icon keeps
-  its word as its tooltip and accessible name and shows it on keyboard focus. On very narrow windows (200 % zoom on
-  1366 x 768, `tight`) Undo, Redo and Search fold to icons too and the bottom arm sheds the camera and cache
-  readouts first. At full width every primary control carries its word.
-- **Centre third.** At 1366 x 768 nothing enters the middle third of the view: not the frame, the tool fly-out, the edit
-  box or an open drawer (`tests/app/test_gamma_layout.py`, `test_gamma_selection.py`, `test_gamma_drawer.py`).
-- **Focus order.** Tab runs the toolbar arm, the verb leg, the bottom arm, then the view modes
-  (`StageChrome.focus_order()`).
+- **Top left L: what you do.** The workspaces run along the top (Layout, Modeling, Sculpting ... Rendering). The leg is the tools
+  of the workspace and mode, **icons only**, with the word as tooltip and accessible name. T folds the leg away.
+- **Bottom right L: what you have.** Thin along the bottom (panel buttons, playback, ruler, Start and End), it thickens into the
+  **sidebar**: the object list on top, the settings under it, page tabs down their left edge. N folds the sidebar away.
+- **Nothing pops up over the shot.** Picking an object fills the sidebar. A mode's brushes and settings are its Tool page
+  (`Sidebar.adopt`), never a card.
+- **The view's own controls are bare**: menus, view modes, axis ball, zoom, pan and camera sit on the shot with a soft shadow and
+  no panel (`stage/hud.py`), as in Blender.
+- **Panels rise from the bottom L** (Nodes, Timeline, Curves, Spreadsheet, Library, Map, Pattern) and stop at the sidebar, so a
+  node's settings can be changed with the graph open. Drag the top edge for height; Library, Map or Pattern can sit beside the
+  graph or the timeline.
+- **The list answers the view's keys** (Shift+D, G, R, S, I, X, F2), and a right click on a row opens the Object menu.
+- **The floor is off in a new scene** (overlays menu, Render page); the grid shows instead. Older scenes keep theirs.
+- **Controls answer.** Every button does something or says why not, and long work names itself in the status.
 
 ### Benches: pinned panels per verb
 
@@ -225,53 +213,20 @@ in the chrome, and a node editor that read as a flow builder. Stylesheets draw t
 - **Review shots**: `tests/app/gamma_shots.py` opens the real window at 2x and grabs the screen (menus included);
   the `ui-shots` workflow runs it on PRs that touch the look and uploads the pictures.
 
-### Selection and edit boxes
+### Selection
 
-`stage/selection.py` (placement, marks), `stage/editbox.py` (`EditBox`, `HoverBox`, `StageSelection`).
+`object_marks.py`, `object_ops.py`, `transform_panel.py`, `look_panel.py`.
 
-- **Marks.** A selected object gets a white outline with a dark keyline outside it and corner brackets, set
-  4 px outside its box (`BRACKET_OUT`) so they never draw over its edge.
-- **One edit box**, for the current selection only, on a thin leader line: name and type, a few scrub fields for
-  the most used values, a row of quick actions. The main action (Lens, every setting) sits on the side nearest the
-  object, where the leader meets the box (Vael, accepted).
-- **Placement.** The box **never covers its object** (owner, 2026-12-20). It keeps **48 px** of shot clear between
-  the brackets and the box (`GAP`) and takes the side with the most free room; if no side fits it looks for any
-  clear spot in the free view, and only parks at the window edge when nothing is clear (or the object covers
-  **40 %** of the free view, `PARK_COVER`). It slides clear of drawers, the pinned frame and the tool fly-out.
-  Checked over 200 placements and 200 camera poses (`tests/app/test_edit_box_clear.py`) and in the UI monkey.
-- **X-ray leader.** A line runs from the point you clicked on the object (kept as it moves) to the box: dashed
-  while it passes through the object, solid in the open, with a small ring at the click point and a dark
-  under-stroke so it reads on any shot. It never crosses the box's text or another panel (`xray_leader`).
-- **No pin.** The box has no pin button; dragging the header moves it for that selection, and it is dropped if the
-  new place would cover the object.
-- **Hover** shows a small read-only box (name and one or two values; no fields, no actions).
-- **Many selected.** Up to 8 (`MANY`) each keep small brackets inside one group bracket; past that each object gets
-  a dot at its centre, and the group bracket and the box's count carry the selection. The app has no multi-select
-  yet, so only the marks are built.
-- **Deeper editing stays in the Lens.**
+- A selected object has an orange outline in the view and its row lit in the list. Hover shows its name.
+- The sidebar starts with its name, then Transform, Look (material and colour), Physics (Collides) and the settings of the shape.
+- G, R and S move, turn and scale under the mouse, with X, Y, Z and typed numbers. Object > Cut Hole With, Join With and Keep
+  Overlap With list the other shapes.
 
-### Drawer and panels
+### Panels
 
 `Drawer` and `StageChrome.slots()` in `stage/window.py`; `Viewport.set_view_lift` in `viewport.py`.
 
-- **Timeline drawer** rises from the bottom arm in the same glass: it starts where the arm starts, ends at the
-  view-mode leg, and is at most a quarter of the window high (`DRAWER_MAX`), stopping at the centre third's lower
-  edge. Its ruler and tracks sit on a text bed. While it is open its toggle is latched. The playhead and frame
-  number never leave the bottom arm.
-- **The view lifts** by half the drawer's cover as it opens and comes back as it closes (Vael, accepted), so the
-  subject stays above it. The camera moves only on open and close (eased; instant with Reduce motion). Known
-  limit: a subject taller than the free view still runs under the toolbar when lifted.
-- **The Lens opens only on request** (panels round 2, owner 2026-12-14). Selecting an object never opens it: the
-  edit box beside the object is the answer to selection. The Lens opens from the edit box's Lens action, the
-  selection chip or the toolbar, and then follows the selection while it stays open. It never takes the keyboard
-  focus, and verbs do not open it. At 1366 x 768 the Lens and the edit box never show together: the edit box gives
-  way to marks only. There is no "Nothing selected" card.
-- **Find is the Lens's first page**, the scene's object list (Find in the toolbar, Window > Outliner), not a card
-  in the corner of its own. Objects can also be found from Search (Ctrl K).
-- **Side cards** float at the sides beside the arms, legs and the tool fly-out and are capped at the centre third.
-  They are **as tall as what they hold** (`Drawer.fit`: the Scene page its visible rows, the Lens its settings at
-  the card's width), growing with their content up to the side's room (owner, 2026-12-14: an empty Lens was a
-  tall empty slab). Pattern keeps the whole side.
+- The view lifts by half a bottom panel's cover as it opens and comes back as it closes, so the subject stays above it.
 - **Modals are rare**: only when work truly cannot go on. Never to ask for a name or a path.
 
 ### Dope sheet, Curves and the Lens's trays

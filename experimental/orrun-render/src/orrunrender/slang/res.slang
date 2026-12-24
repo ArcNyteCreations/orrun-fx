@@ -38,7 +38,13 @@ struct GroundLayer    // ground surfaces (ground.slang, ground.py LAYER_DT): one
     float3 tint;
     float texel;      // metres a texel of mip 0
     float height;     // the layer's height factor (its slopes scale with it)
-    float3 pad;
+    int tex2;         // the crag laid over it: the same again, metres wide (inv2 0: none)
+    float inv2;
+    float amp2;
+    float mean2;
+    float texel2;
+    float height2;
+    float light2;     // how much its light and dark count
 };
 
 struct GroundStore    // one store's surface (ground.py STORE_DT)
@@ -267,6 +273,11 @@ struct SceneRes
     // a black hole and the stars behind everything (orrunrender/hole.py BlackHole.rows, Stars.rows; hole.slang)
     StructuredBuffer<float4> g_hole;
     StructuredBuffer<float4> g_stars;
+    // the night sky (orrunrender/night.py arrays; night.slang)
+    StructuredBuffer<float4> g_night;
+    StructuredBuffer<float4> g_night_star;
+    StructuredBuffer<int> g_night_cell;
+    StructuredBuffer<uint> g_night_map;
     StructuredBuffer<float4> g_portal;    // see-through portals (portal.slang)
     StructuredBuffer<float4> g_cam;       // the film camera (lens.slang; orrunrender/lens.py rows)
     // film.slang FEAT_VIS: per material what it is hidden from (VIS_* bits), which light groups light it, which it lets by,

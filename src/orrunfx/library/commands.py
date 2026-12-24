@@ -12,11 +12,12 @@ from typing import TYPE_CHECKING, Any
 
 from . import files as F
 from . import objects as O
+from . import props as P
 from . import sources as SRC
 from . import store as S
 
 LIBRARY_COMMANDS = ("library_search", "library_info", "library_place", "library_save", "library_edit", "library_remove",
-                    "library_restore", "library_export", "library_import", "library_folders", "library_uses")
+                    "library_restore", "library_export", "library_import", "library_folders", "library_uses", "library_fetch")
 LIBRARY_CHANGES = ("library_place",)  # the scene; the others leave it as it is
 READY = ".ready"  # scenes with their files' real paths, made when one is opened (a cache: safe to delete)
 MODELS = (".gltf", ".glb")
@@ -33,7 +34,7 @@ def _err(msg) -> Exception:
 def _refuse(fn, *args, **kwargs) -> Any:
     try:
         return fn(*args, **kwargs)
-    except (S.LibraryError, F.FilesError) as e:
+    except (S.LibraryError, F.FilesError, P.PropError) as e:
         raise _err(e) from None
     except OSError as e:
         raise _err(f"the library could not be read or written: {e.strerror or e}") from None
@@ -216,7 +217,8 @@ class LibraryCommands:
     def library_place(self, ref: str, position: list | None = None, target: str = "", resolution: str = "2k") -> dict:
         """Add a library item to the scene, as one undo step. An object, model, effect or terrain stands with the
         middle of its underside at ``position`` [x, y, z] (default: where it was saved, or the origin). A material
-        paints the field node ``target`` (default: the shown one); a free one downloads its maps at ``resolution``.
+        paints the field node ``target`` (default: the shown one); a free one downloads its maps at ``resolution``,
+        and so does a ready-made model (prop:...: furniture, tools, animals) the first time.
         Lighting and skies light the shot. A scene opens in place of the open one, or with ``position`` joins it as
         a reference. ``ref`` may name a version (saved:<id>@2). A placed copy never changes when a newer version is
         saved. Returns what was made."""
@@ -354,6 +356,41 @@ class LibraryCommands:
         if not node:
             raise _err("choose a field to paint: a material needs an object made of a field (target)")
         return node
+
+    def _place_prop(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        """A ready-made model at its real size, drawn beside whatever is shown."""
+        from ..core.plant_commands import _show
+
+        it = P.prop(key)
+        P.fetch(key, res)
+        made: list[str] = []
+
+        def change(g):
+            made.append(g.add_node("library_model", g.unique_id(S._slug(it["name"])), {"item": key, "detail": P.fetched_as(key, res), "position": pos or [0.0, 0.0, 0.0]}))
+            show = _show(g, made[0])
+            if show != made[0]:
+                made.append(show)
+
+        self._edit(f"add {it['name']}", change)
+        return it["name"], {"nodes": made, "size": it["size"], **({"motions": it["clips"]} if it.get("clips") else {})}
+
+    def library_fetch(self, ref: str = "", resolution: str = "2k") -> dict:
+        """Download a ready-made model (``prop:...``) without placing it, at ``resolution`` (1k, 2k or 4k). Without ``ref``: every
+        model the open scene uses and this computer lacks, at the detail the scene asks for. Returns {fetched: names, unknown: the
+        names in the scene that the Library does not list, if any}."""
+        if ref:
+            prefix, _, key = str(ref).partition(":")
+            if prefix != "prop":
+                raise _err("only ready-made models (their refs begin with prop:) are fetched")
+            want, unknown = [(key, resolution)] if _refuse(P.path, key, resolution) is None else [], []
+        else:
+            used = {str(n["params"].get("item", "")).strip() for n in (self.scene.graph or {}).get("nodes", {}).values() if n["type"] == "library_model"}
+            want, unknown = P.missing(self.scene.graph), sorted(used - {""} - set(P.props()))
+        out = []
+        for key, res in want:
+            _refuse(P.fetch, key, res)
+            out.append(P.prop(key)["name"])
+        return {"fetched": out, **({"unknown": unknown} if unknown else {})}
 
     def _place_smart(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"smart:{key}")

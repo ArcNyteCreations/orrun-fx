@@ -78,6 +78,12 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
    exact build recipe is the `pyav-ffmpeg` repository of the PyAV project.
 10. **Shake recordings** (`src/orrunfx/camera/data`): curves from Camera Shakify, given to the public domain (CC0-1.0) by Ian
    Hubert and Nathan Vegdahl. Its Blender add-on is GPL-3.0-or-later; none of its code is used.
+11. **People** (`src/orrunfx/character/data`, NOTICE.md there): body, age and face shapes by the MakeHuman team and its ARKit
+   face set, all CC0-1.0; the standing motion is cut from the 100STYLE dataset (Ian Mason, Sebastian Starke, Taku Komura;
+   CC-BY-4.0, credited in `motions.json`, which `list_character_motions` shows). The NOTICE ships in the app.
+12. **Stars and the Moon** (`experimental/orrun-render/src/orrunrender/data`): the Moon from NASA's CGI Moon Kit (public domain);
+   `stars.npz`: positions, brightness and colours from the d3-celestial
+   catalogue (BSD-3-Clause, Olaf Frohn). The `NOTICE.md` beside it holds the licence and ships in the app.
 
 ### Components downloaded after install (not in the installer)
 
@@ -87,6 +93,7 @@ not part of the installer's notices; `components.toml` records each licence and 
 | Component | Licence | Note |
 | --- | --- | --- |
 | ZOZO contact solver (our build) | Apache-2.0 | Carries its own Python and CUDA runtime (NVIDIA EULA, redistributable). We publish it as a separate download, under `zozo-*` release tags. |
+| Audio2Face-3D v3.0 | NVIDIA Open Model License | Optional, for lip sync. Commercial use allowed; the user accepts its terms first. |
 | Blender | GPL-3.0-or-later | Optional, for comp/export checks. |
 | Paused film-audio models (Qwen3-TTS, Humaneness VC, MeanVC, Stable Audio 3 SFX) | Apache-2.0 / CC-BY-4.0 / Stability Community | `hidden`: not offered in rc.1. Stable Audio needs `accept_licence`. |
 

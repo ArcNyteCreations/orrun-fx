@@ -37,7 +37,7 @@ from .noise import fbm, gradient
 from .shapes import polyline_query
 from .view import SolidView
 
-VERSION = 1  # of the built ground: bump when the same settings give other bricks
+VERSION = 2  # of the built ground: bump when the same settings give other bricks
 BRICK = 8
 BASE = 0.2  # metres: under this cell the terrain's own height is read this fine and curved between (the rest is
 #             relief and texture, which have their own detail)
@@ -143,11 +143,16 @@ class Sheet:
                     return s
         return cl.skin((*x0, *x1))
 
+    def clad(self) -> float:
+        """Metres the rock's relief reaches either side of the cliffs' blocks (0: they are left plain)."""
+        rock = self.spec.layers[0]
+        return 0.7 * rock.span if self.cliffs is not None and rock.crag and self.spec.depth > 0 else 0.0
+
     def content(self) -> bytes:
         """What every tile depends on besides its place and its distance to the way."""
         if self._content is None:
             sp = {k: v for k, v in vars(self.spec).items() if k not in ("path", "max_bricks")}
-            self._content = repr((VERSION, self.t.key(), sorted(sp.items()), self.cells, os.environ.get("ORRUNFX_GROUND_DIR"))).encode()
+            self._content = repr((VERSION, self.t.key(), sorted(sp.items()), self.cells, FG.textures())).encode()
         return self._content
 
     def away(self, x, y) -> np.ndarray:
@@ -170,6 +175,14 @@ class Sheet:
                 W = L["materials"][on]
                 W = self._patches(W, x[on], y[on], c) if sp.patches > 0 else W
                 z[on] += sp.relief * (W * RELIEF).sum(-1) * self._relief(x[on], y[on], c)
+            if sp.depth > 0 and sp.layers[0].crag:  # bare rock's cracks and blocks are large enough to stand in
+                from ..look.ground import GEO_CELLS, displacement
+
+                bare = np.nonzero(on)[0][L["materials"][on][:, 0] > 0.05]
+                if len(bare):
+                    n = L["normal"][bare]
+                    d = displacement(sp.layers, L["materials"][bare], FG.up_of(n[:, 2]), np.stack([x, y, z], 1)[bare], n, GEO_CELLS * c)
+                    z[bare] += d / np.maximum(n[:, 2], 0.2)
             if self.banks is not None:
                 z[on] += self.banks.lift_at(x[on], y[on], c)
         return z, k
@@ -408,6 +421,7 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
     u = (ij - a) * BRICK
     o = np.arange(BRICK + 1)
     col = top[u[:, 1, None, None] + o[None, :, None], u[:, 0, None, None] + o[None, None, :]]
+    clad = sh.clad()  # metres the rock's own relief reaches on the cliffs' blocks
     pad = KEEP * cl
     wall = np.zeros(len(ij), bool)  # columns a cliff reaches: its blocks stand out of the ground's surface and into it
     zlo, zhi = col.min((1, 2)) - pad, col.max((1, 2)) + pad
@@ -417,7 +431,7 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
         if skin.any:
             half = 0.87 * BRICK * cl  # half a brick's diagonal
             wall, a_, b_ = skin.spans((ij[:, 0] + 0.5) * BRICK * cl, (ij[:, 1] + 0.5) * BRICK * cl, half)
-            zlo, zhi = np.where(wall, np.minimum(zlo, a_), zlo), np.where(wall, np.maximum(zhi, b_), zhi)
+            zlo, zhi = np.where(wall, np.minimum(zlo, a_ - clad), zlo), np.where(wall, np.maximum(zhi, b_ + clad), zhi)
     lo = np.floor((zlo - z0) / (BRICK * cl)).astype(np.int64)
     hi = np.floor((zhi - z0) / (BRICK * cl)).astype(np.int64)
     cnt = hi - lo + 1
@@ -429,7 +443,7 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
         on = np.nonzero(wall[r])[0]
         dm = skin.near(np.stack([(ij[r[on], 0] + 0.5) * BRICK * cl, (ij[r[on], 1] + 0.5) * BRICK * cl, zm[on]], 1))[0]
         a_, b_ = sh.cliffs.reach()
-        far[on] = (dm > b_ + half + pad) | (dm < -a_ - half - pad)
+        far[on] = (dm > b_ + half + pad + clad) | (dm < -a_ - half - pad - clad)
         far &= (zm - half > col.max((1, 2))[r] + pad) | (zm + half < col.min((1, 2))[r] - pad)
         r, kz = r[~far], kz[~far]
     if these is not None:
@@ -464,14 +478,18 @@ def _tile_bricks(sh: Sheet, k: int, lv: int, ij: np.ndarray, z0: float, these: n
             g, P = g[some], P[np.repeat(some, 8)]
             dc = sh.cliffs.carve(P, d[g][:, h8].ravel(), m[g][:, h8].ravel(), skin, cl).reshape(-1, 8)
             steep = np.maximum(CARVE_SLOPE * cl, (dc.max(1) - dc.min(1)) / 4)  # metres it may change in a cell
-            far = (np.abs(dc).min(1) > 3.5 * steep + pad) & (np.abs(np.sign(dc).sum(1)) == 8)
+            far = (np.abs(dc).min(1) > 3.5 * steep + pad + clad) & (np.abs(np.sign(dc).sum(1)) == 8)
             d[g[far]] = np.sign(dc[far, :1]) * 8 * cl
             skip[g[far]] = True
         on, band = on[~(skip | plain)[on]], band[~plain[band]]
         for q0 in range(0, len(on), 256):
             g = on[q0:q0 + 256]
             P = np.stack(np.broadcast_arrays(X[g][:, None, None, :], Y[g][:, None, :, None], z[g][:, :, None, None]), -1).reshape(-1, 3)
-            d[g] = sh.cliffs.carve(P, d[g].ravel(), m[g].ravel(), skin, cl).reshape(len(g), 512)
+            cut = sh.cliffs.carve(P, d[g].ravel(), m[g].ravel(), skin, cl)
+            if clad:
+                n_ = np.stack(np.gradient(cut.reshape(-1, 8, 8, 8), axis=(3, 2, 1)), -1).reshape(-1, 3)
+                cut = _clad(sh, P, cut, n_, m[g].ravel(), skin, cl)
+            d[g] = cut.reshape(len(g), 512)
     # blocks end in jumps, not slopes: a brick beside one is kept even when its own samples are all well inside
     keep = np.abs(d).min(1) <= np.where(wall[r], STEEP_KEEP, KEEP) * cl
     keep |= wall[r] & (d.min(1) < 0) & (d.max(1) > 0)
@@ -581,6 +599,23 @@ class _Tiles:
 TILES = _Tiles()
 
 
+def _clad(sh: Sheet, P, d, n, m, skin, cl: float) -> np.ndarray:
+    """The cut cliffs' distances ``d`` at ``P`` with the rock's own relief on their faces, laid on by the faces' slopes ``n``."""
+    from ..look.ground import GEO_CELLS, displacement
+
+    on = np.nonzero(np.abs(d) < sh.clad() + 4 * cl)[0]
+    if not len(on):
+        return d
+    hold = np.minimum(3 * m[on] * skin.at(P[on])[:, 5], 1)
+    on, hold = on[hold > 0], hold[hold > 0]
+    if not len(on):
+        return d
+    n = n[on] / np.maximum(np.linalg.norm(n[on], axis=1), 1e-9)[:, None]
+    d = d.copy()
+    d[on] -= hold * displacement(sh.spec.layers[:1], np.ones((len(on), 1)), FG.up_of(n[:, 2]), P[on], n, GEO_CELLS * cl)
+    return d
+
+
 def _beside(sh: Sheet, F: dict, u, xyz, inside, cl: float, skin) -> np.ndarray:
     """Which bricks that hold no surface themselves have one right at a side: a sample just outside is on the other side."""
     t = np.arange(BRICK)
@@ -592,7 +627,12 @@ def _beside(sh: Sheet, F: dict, u, xyz, inside, cl: float, skin) -> np.ndarray:
         x, y, z = (v[q0:q0 + 256, :1] + out[None, :, a] * cl for a, v in enumerate(xyz))
         at = (w[:, 1, None] + out[None, :, 1], w[:, 0, None] + out[None, :, 0])
         d = ((z - F["h"][at]) * F["nz"][at] - F["D"][at]).ravel()
-        d = sh.cliffs.carve(np.stack([x, y, z], -1).reshape(-1, 3), d, F["cliff"][at].ravel(), skin, cl)
+        P, m = np.stack([x, y, z], -1).reshape(-1, 3), F["cliff"][at].ravel()
+        ground, d = d, sh.cliffs.carve(P, d, m, skin, cl)
+        if sh.clad():
+            on = np.nonzero(np.abs(d) < sh.clad())[0]
+            n_ = np.stack([sh.cliffs.carve(P[on] + cl * np.eye(3)[a], ground[on], m[on], skin, cl) - d[on] for a in range(3)], 1)
+            d[on] = _clad(sh, P[on], d[on], n_, m[on], skin, cl)
         got[q0:q0 + 256] = ((d.reshape(len(w), -1) < 0) != inside[q0:q0 + 256, None]).any(1)
     return got
 

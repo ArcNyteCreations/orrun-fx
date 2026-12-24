@@ -125,16 +125,15 @@ class CamerasPanel(QWidget):
 
     def new_camera(self) -> None:
         self.win.send("create_camera", name=self.shot.currentText(), shot=self.shot.currentData(), subject=self.win.selected or "")
-        self._pick_new = True
+        self._pick_new = self.view.show_new = True
 
     def look_through(self) -> None:
         on = self.view.through is not None and getattr(self.view.vp.camera, "node", "") == self.camera()
         self.view.look(None if on else self.camera() or "")
 
     def to_view(self) -> None:
-        cam = self.view.vp.free_camera if self.view.vp.looking_through() else self.view.vp.camera
         if self.camera():
-            self.view._aim(self.camera(), cam)
+            self.view.place(self.camera())
         else:
             self.view.view_to_camera()
 

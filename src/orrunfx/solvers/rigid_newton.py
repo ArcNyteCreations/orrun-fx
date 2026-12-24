@@ -126,7 +126,7 @@ class NewtonRigidSolver:
             weld = getattr(o, "weld", "")
             if weld and (weld not in index or getattr(boxes[index[weld]], "weld", "")):
                 raise ValueError(f"rigid box {o.name!r} is welded to {weld!r}, which is not a free rigid box")
-            body = b.add_link(xform=wp.transform(o.position, wp.quat_identity()), label=o.name)
+            body = b.add_link(xform=wp.transform(o.position, wp.quat(*o.start_turn())), label=o.name)
             cfg = newton.ModelBuilder.ShapeConfig(density=o.density, mu=0.5)
             b.add_shape_box(body, hx=o.half_extents[0], hy=o.half_extents[1], hz=o.half_extents[2], cfg=cfg)
         # each free box floats on a free joint; a box welded to it hangs on a fixed joint in the same articulation
@@ -136,8 +136,8 @@ class NewtonRigidSolver:
             joints = [b.add_joint_free(child=k, label=f"{o.name}_free_joint")]
             for c in boxes:
                 if getattr(c, "weld", "") == o.name:
-                    rel = wp.vec3(*(np.array(c.position, float) - np.array(o.position, float)))
-                    joints.append(b.add_joint_fixed(k, index[c.name], parent_xform=wp.transform(rel, wp.quat_identity()),
+                    rel = wp.transform_inverse(wp.transform(o.position, wp.quat(*o.start_turn()))) * wp.transform(c.position, wp.quat(*c.start_turn()))
+                    joints.append(b.add_joint_fixed(k, index[c.name], parent_xform=rel,
                                                     child_xform=wp.transform_identity(), collision_filter_parent=True,
                                                     label=f"{c.name}_weld"))  # fmt: skip
             b.add_articulation(joints, label=f"{o.name}_articulation")
@@ -251,7 +251,7 @@ class NewtonRigidSolver:
         from ..destruction import build as D
         from ..destruction import joints as J
 
-        parts = {o.name: [J.box_part(i, o.position, o.half_extents)] for i, o in enumerate(boxes)
+        parts = {o.name: [J.box_part(i, o.position, o.half_extents, o.start_turn())] for i, o in enumerate(boxes)
                  if o in scene.rigid_boxes}
         for built in self.breakables:
             parts[built.name] = [J.hull_part(built.first_body + p.index, p.hull_vertices + p.centre)
@@ -276,6 +276,13 @@ class NewtonRigidSolver:
 
     def _add_tank(self, b, scene: Scene) -> None:
         add_static_colliders(b, scene, mu=0.5)
+        from ..rigid.field_parts import field_statics
+
+        for p in field_statics(scene):  # the shapes that collide
+            tris = np.array([(lp[0], lp[k], lp[k + 1]) for lp in p.hull.loops for k in range(1, len(lp) - 1)])
+            mesh = newton.Mesh(p.hull.verts.astype(np.float32), index32(tris, "hull faces", ravel=True), compute_inertia=False)
+            b.add_shape_convex_hull(-1, xform=wp.transform(tuple(p.position), wp.quat(*map(float, p.rotation))), mesh=mesh,
+                                    cfg=newton.ModelBuilder.ShapeConfig(mu=p.friction))
 
     def reset(self) -> None:
         if getattr(self, "_frozen", None) is not None and self._frozen.any():  # thaw what activity froze

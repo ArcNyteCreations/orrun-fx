@@ -189,6 +189,8 @@ def l_points(w: float, h: float, corner: str, arm: float, leg: float, cut: float
     The shape's outer line sits half a pixel in, on whole pixels, like chamfer_path's callers."""
     c = float(cut)
     x0, y0, x1, y1 = 0.5, 0.5, w - 0.5, h - 0.5
+    if h <= arm + 2:  # no leg: a plain bar with the same two cuts (the sidebar hidden, a workspace with no tools)
+        return [QPointF(*q) for q in ((x0 + c, y0), (x1, y0), (x1, y1 - c), (x1 - c, y1), (x0, y1), (x0, y0 + c))]
     if corner == "tl":
         ay, lx = y0 + arm, x0 + leg  # arm bottom, leg right edge
         ci = min(c, (x1 - lx) / 2, (y1 - ay) / 2) if c else 0.0

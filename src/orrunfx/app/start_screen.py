@@ -64,6 +64,7 @@ class Check:
     text: str
     action: str = ""  # button text, empty for none
     run: Callable[[], None] | None = None
+    tip: str = ""  # what a rest of the mouse says
 
 
 # -- recent scenes (kept in the app's settings, with a small thumbnail each) ------------------------
@@ -383,15 +384,20 @@ class StartScreen(QWidget):
             row.addWidget(dot)
             lab = QLabel(c.text)
             lab.setWordWrap(True)
+            lab.setToolTip(c.tip)
+            lab.ensurePolished()
+            lab.setMinimumHeight(lab.heightForWidth(240 - 8 - 8 - 48))  # a wrapped label is squeezed to two lines else
             row.addWidget(lab, 1)
-            if c.action and c.run is not None:
+            holder = QWidget()
+            rows = QVBoxLayout(holder)
+            rows.setSpacing(2)
+            rows.addLayout(row)
+            if c.action and c.run is not None:  # under the words: beside them it left four letters a line
                 fix = QPushButton(c.action)
                 fix.setObjectName("link")
                 fix.setCursor(Qt.PointingHandCursor)
                 fix.clicked.connect(lambda _=False, f=c.run: self._pick(f))
-                row.addWidget(fix)
-            holder = QWidget()
-            holder.setLayout(row)
+                rows.addWidget(fix, 0, Qt.AlignmentFlag.AlignLeft)
             right.addWidget(holder)
             self.check_rows.append(holder)
         right.addSpacing(10)

@@ -99,6 +99,13 @@ def membrane_lame(m: SheetMaterial) -> tuple[float, float]:
     return mu, lam
 
 
+def of_panel(panel) -> SheetMaterial:
+    """A pattern panel's fabric, bending as stiffly as the panel says (``stiffness`` times the fabric's own)."""
+    m = sheet(panel.material)
+    k = float(getattr(panel, "stiffness", 1.0))
+    return m if k == 1.0 else replace(m, bend=m.bend * k)
+
+
 def sheet(name: str, **overrides) -> SheetMaterial:
     """A sheet material by name, optionally with some properties changed."""
     try:

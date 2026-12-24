@@ -226,7 +226,12 @@ def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:
         if geo.has_attrib("point", "inside") and np.any(geo.attrib("point", "inside")):
             m.inside = np.ascontiguousarray(np.asarray(geo.attrib("point", "inside"), np.float32)[:len(P)])
         own = _own_lines(m, geo, len(P))
-        if not m.fine:
+        if geo.has_attrib("prim", "ready_made"):  # a horse of 300 000 faces would be nothing but lines (Wire still shows them)
+            ready = np.asarray(geo.read("prim", "ready_made"), bool).reshape(-1)
+            m.fine = m.fine or int(ready.sum()) > MAX_WIRED
+            own = ready if own is None else own | ready
+            m.edges = prim_edges(geo, len(P), ~own)
+        elif not m.fine:
             m.edges = prim_edges(geo, len(P), None if own is None else ~own)
     used = np.zeros(geo.count("point"), dtype=bool)
     if len(geo.vertex_point):

@@ -21,6 +21,7 @@ from dataclasses import asdict, is_dataclass
 
 import numpy as np
 
+from . import night
 from .principled import Principled
 from .scene import MAX_VOLUMES, EnvMap, Gaussians, Lamp, Material, Scene, Sky, quat_shining
 
@@ -237,6 +238,13 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
             notes.append(f"light {lamp.name!r}: only one sun is drawn; this one is left out")
             continue
         scene.lamps.append(lamp)
+    n = d.get("night")
+    if n:
+        n = _as_dict(n)
+        if n.get("enabled", True):
+            scene.night = night.plain(n)
+            for li in night.lamps(scene.night, any(x.kind == "sun" for x in scene.lamps)):
+                scene.lamps.append(lamp_from_look(li, space))
     a = d.get("atmosphere")
     if a:
         a = _as_dict(a)

@@ -50,7 +50,10 @@ orrunfx-shot render  shot.orrun --frames 1-240 --out renders/shot_####.exr
 orrunfx-shot render  shot.orrun --frames 1-240 --chunk 3/8 --skip-existing
 orrunfx-shot export  shot.orrun shot.abc --frames 1-240
 orrunfx-shot convert walk.fbx walk.usdc
+orrunfx-shot story   film.orrstory
 ```
+
+`story` makes the film of a story file: its shots, titles and sound as one video ([STORY.md](STORY.md)).
 
 - It prints one line of JSON, the result, on standard output, and its progress on standard error.
 - It exits with 0 when everything worked, 1 when anything failed (`"error"` in the JSON says what) and 2 for a wrong

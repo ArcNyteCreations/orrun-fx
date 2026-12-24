@@ -4,6 +4,7 @@ the ground, and detail along the camera's way (docs/plans/rocks-and-ground.md, a
 
 from __future__ import annotations
 
+import copy
 import pickle
 import time
 from dataclasses import replace
@@ -24,6 +25,7 @@ from orrunfx.terrain import patterns as PT
 from orrunfx.terrain import presets as TP
 from orrunfx.terrain.core import Terrain
 from orrunfx.terrain.images import write_png
+from orrunfx.terrain.scatter import point_layers
 
 SCENES = Path(__file__).resolve().parents[1] / "data" / "scenes"
 HERE = (-864.0, 40.0)  # a steep wall of the mesas preset
@@ -206,6 +208,68 @@ def test_cliffs_are_cut_only_where_it_is_steep_and_have_no_holes(mesas):
     np.testing.assert_allclose(_top(ref, gx[calm], gy[calm], lo, hi), _top(plain, gx[calm], gy[calm], lo, hi), atol=0.25)
 
 
+@pytest.mark.skipif(not native.has("cliff_cut"), reason="needs the compiled core (its CI job runs this): minutes with the twins")
+def test_cracks_of_whole_cliffs_are_shape_on_the_faces_and_leave_no_holes(mesas):
+    x, y = HERE
+    box, spec = (x - 40, y - 40, x + 40, y + 40), {"path": [([[x, y]], 0.0)], "near": 0.5, "radius": 200.0}
+    rock, *rest = FG.layers_of(TG.surfaces(mesas))
+    plain = _built(mesas, box, 1.0, **spec).refs[0]
+    ref = _built(mesas, box, 1.0, layers=(FG.cragged(rock, 1.0), *rest), **spec).refs[0]
+    assert open_sides(ref) == 0 and ref.lipschitz >= ref.measured_slope()
+    # points on the plain cliff's faces lie this far in or out of the cracked one
+    p = np.random.default_rng(0).uniform((x - 36, y - 36), (x + 36, y + 36), (4000, 2))
+    h = TG.reader(mesas, 0.25)(p[:, 0], p[:, 1])
+    p = np.c_[np.repeat(p, 20, 0), np.repeat(h, 20) + np.tile(np.linspace(-6, 2, 20), len(p))]
+    face = np.stack([plain.distance(p + e) - plain.distance(p - e) for e in 0.5 * np.eye(3)], 1)
+    n = face / np.maximum(np.linalg.norm(face, axis=1), 1e-9)[:, None]
+    cut = TC.Cliffs(mesas, mesas.stages[-1]).skin(box).at(p)[:, 5]
+    p = p[(np.abs(plain.distance(p)) < 0.15) & (np.abs(n[:, 2]) < 0.4) & (cut > 0.9)]
+    d = ref.distance(p) - plain.distance(p)
+    assert len(p) > 100 and 0.05 < d.std() < 0.6
+    assert np.abs(d).max() < 2 * FG.cragged(rock, 1.0).span + 0.5
+
+
+def test_bare_rock_between_the_cliffs_is_cracked_too_and_grass_is_not(hills):
+    layers = FG.layers_of(TG.surfaces(hills))
+    cragged = (FG.cragged(layers[0], 1.0), *layers[1:])
+    assert cragged[0].crag and FG.cragged(layers[4], 1.0) == layers[4]  # sand does not crack
+    x, y = (v.ravel() for v in np.meshgrid(*[np.linspace(-400, 400, 80)] * 2))
+    a, b = (TG.Sheet(hills, TG.GroundSpec(layers=la), [0.25]).stand(x, y)[0] for la in (layers, cragged))
+    rock = point_layers(hills, x, y, 0.25)["materials"][:, 0]
+    assert (rock == 0).any() and (rock > 0.5).any()
+    np.testing.assert_allclose(a[rock == 0], b[rock == 0], atol=1e-6)
+    assert np.abs(a - b)[rock > 0.5].max() > 0.1
+
+
+def test_a_file_from_before_cliff_detail_keeps_its_look():
+    g = G.Graph()
+    g.add_node("terrain_to_field", "ground")
+    assert g.nodes["ground"]["params"]["crags"] == 1.0
+    d = copy.deepcopy(g.data)
+    for k in ("crags", "crags_size"):
+        del d["nodes"]["ground"]["params"][k]
+    old = G.Graph(d)
+    old.validate()
+    assert old.nodes["ground"]["params"]["crags"] == 0.0
+
+
+def test_painted_ground_has_no_cracks():
+    """Field Paint bakes the field coarser than the fine ground: its stones must not be read as sharp edges."""
+    from orrunfx.unified.bricks import BrickStore
+
+    e = Engine()
+    e.create_node("terrain_macro", "land", {"size": 32, "cell": 2.0, "steps": 3, "uplift": 0.0, "base_relief": 1.5})
+    e.create_node("terrain_to_field", "ground", {"size": 8.0, "cell": 0.25, "near": 0.06, "radius": 2.0})
+    e.connect("land", "terrain", "ground", "terrain")
+    f = e.field("ground")
+    assert f.scanned_cell() < 0.0626
+    st = BrickStore.from_field(f, 0.19)
+    assert len(st.levels[0]) and not len(st.levels[0].edge_cell)
+    e.create_node("field_box", "box", {})
+    box = e.field("box")
+    assert box.scanned_cell() == np.inf and len(BrickStore.from_field(box, 0.1).levels[0].edge_cell)
+
+
 def test_scattered_rocks_stand_in_the_ground(hills):
     from orrunfx.rocks import presets as RP
     from orrunfx.rocks.bricks import build
@@ -373,6 +437,9 @@ def test_installing_the_scanned_surfaces_builds_the_ground_again(monkeypatch, tm
     (tmp_path / "x_disp_2k.jpg").write_bytes(b"")
     monkeypatch.setenv("ORRUNFX_GROUND_DIR", str(tmp_path))
     assert G.KEY_EXTRA["rock"](g, "r") != plain != G.KEY_EXTRA["terrain_to_field"](g, "r")
+    old = G.KEY_EXTRA["rock"](g, "r")  # a newer set of scans in the same folder counts as well
+    (tmp_path / "y_disp_2k.jpg").write_bytes(b"")
+    assert G.KEY_EXTRA["rock"](g, "r") != old
 
 
 @pytest.mark.parametrize("kind", ["fbm", "hybrid", "ridged_multi", "hetero", "multifractal", "billow"])

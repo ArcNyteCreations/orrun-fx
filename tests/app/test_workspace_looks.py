@@ -37,21 +37,15 @@ def test_review_is_for_watching(app, tmp_path):
         w.set_shading("solid")
         w.loop_btn.setChecked(False)
         w.set_workspace("FX")
-        assert w.shelf_visible()  # Simulate's tools float over the shot
+        assert not w.shelf_visible() and w.stage.tools  # Simulate's tools are icons in the tool column
         w.set_workspace("Review")
         app.processEvents()
         assert not w.shelf_visible() and w.viewport.shading in ("lit", "solid")
         assert w.loop_btn.isChecked() and w.realtime_btn.isChecked()
         assert not any(d.isVisible() for d in w.docks())
-        w.set_shelf_visible(True)  # remembered for Review only
-        w.set_workspace("FX")
-        assert w.shelf_visible()
-        w.set_shelf_visible(False)
-        w.set_workspace("Review")
-        assert w.shelf_visible()
-        w.set_workspace("FX")
-        assert not w.shelf_visible()
-        w.set_workspace("Layout")  # Model: the Add button is its tools, quiet at rest
+        w.set_shelf_visible(True)  # the whole shelf, as a window of its own
+        assert w.shelf_visible() and w.shelf.isWindow()
+        w.set_shelf_floating(False)
         assert not w.shelf_visible()
     finally:
         w.close()

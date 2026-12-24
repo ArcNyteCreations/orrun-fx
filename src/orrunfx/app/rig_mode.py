@@ -22,7 +22,7 @@ import math
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
@@ -135,20 +135,8 @@ class RigMode(QObject, BoneTools):
             if self.active and self.overlay is not None:
                 self.overlay.setGeometry(self.view.rect())
                 self.overlay.update()
-                box = getattr(self.win, "rig_panel", None)
-                if box is not None and box.isVisible() and not self._place_queued:
-                    self._place_queued = True
-                    QTimer.singleShot(0, self, self._place_box)
 
         self.view.on_painted = painted
-
-    _place_queued = False
-
-    def _place_box(self) -> None:
-        self._place_queued = False
-        box = getattr(self.win, "rig_panel", None)
-        if box is not None and box.isVisible():
-            box.place()
 
     # -- entering and leaving --------------------------------------------------------------------------------
     def enter(self) -> bool:
