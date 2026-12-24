@@ -281,6 +281,23 @@ def test_stones_gather_at_the_foot_of_cliffs(mesas):
         np.testing.assert_array_equal(part[0], got[0][10:30, 5:40])
 
 
+def test_things_stand_on_the_built_bank(mesas):
+    """``stand`` has the bank as the bricks have it, the bare rock's cracks under it included."""
+    from orrunfx.terrain.scatter import point_layers
+
+    layers = FG.layers_of(TG.surfaces(mesas))
+    spec = TG.GroundSpec(layers=(FG.cragged(layers[0], 1.0), *layers[1:]))
+    sh = TG.Sheet(mesas, spec, [0.25])
+    i, j = int((HERE[0] - 30) * 4), int((HERE[1] - 30) * 4)
+    f = sh.raw(0, i, j, 240, 240)
+    X, Y = np.meshgrid(np.arange(i, i + 240) * 0.25, np.arange(j, j + 240) * 0.25)
+    rock = point_layers(mesas, X.ravel(), Y.ravel(), 0.25)["materials"][:, 0].reshape(X.shape)
+    on = (sh.stones.bank(X, Y) > 0.2) & (f["nz"] > 0.7) & (rock > 0.5)  # where the bank covers bare rock
+    assert on.sum() > 200
+    off = sh.stand(X[on], Y[on])[0] - (f["h"] + f["D"] / f["nz"])[on]
+    assert np.median(np.abs(off)) < 0.01 and np.percentile(np.abs(off), 90) < 0.06
+
+
 def test_loose_pieces_are_the_same_in_any_box(mesas):
     s = TG.Sheet(mesas, TG.GroundSpec(), [0.25]).stones
     x, y = HERE
@@ -294,6 +311,7 @@ def test_loose_pieces_are_the_same_in_any_box(mesas):
     assert s.bank(whole["x"], whole["y"]).min() > 0
 
 
+@pytest.mark.skipif(not native.has("cliff_cut"), reason="needs the compiled core (its CI job runs this): a minute with the twins")
 def test_loose_pieces_lie_on_the_ground_not_on_the_walls(mesas):
     from orrunfx.rocks import presets as RP
     from orrunfx.rocks.bricks import build
@@ -312,6 +330,14 @@ def test_loose_pieces_lie_on_the_ground_not_on_the_walls(mesas):
     half = 0.5 * (hi - lo)[2] * np.linalg.norm(M[:, :, 0], axis=1)
     assert (np.abs(ctr[:, 2] - z) < 1.3 * half).all()  # neither in the air nor under the ground
     assert np.hypot(*lean[0].T).max() < TG.REST
+    # the coarser rings have theirs too, larger ones only
+    far, size = np.hypot(ctr[:, 0] - x, ctr[:, 1] - y), (hi - lo).max() * np.linalg.norm(M[:, :, 0], axis=1)
+    small = TG.sheet_of(mesas, box, 1.0, TG.GroundSpec(path=[([[x, y]], 0.0)], near=0.25, radius=6.0), [rock])[2][0]
+    c2 = np.einsum("nij,j->ni", small[:, :, :3], (lo + hi) / 2) + small[:, :, 3]
+    s2 = (hi - lo).max() * np.linalg.norm(small[:, :, 0], axis=1)
+    out = np.hypot(c2[:, 0] - x, c2[:, 1] - y) > 13
+    assert out.sum() > 3 and s2[out].min() > 0.74 and (far < 26).any()
+    assert abs((s2 > 1.5).sum() - (size > 1.5).sum()) <= 2  # the large ones lie there whatever the rings
     skin = sh.skin(np.array(box[:2]), np.array(box[2:]))
     assert skin.at(np.column_stack([ctr[:, :2], z]))[:, 5].max() < 0.1
 
