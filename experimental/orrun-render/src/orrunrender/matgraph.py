@@ -27,9 +27,11 @@ class MatGraph:
     rays: bool = False  # it asks for rays (matgraph.slang MG_RAYS)
     passes: bool = False  # some light goes straight through
     normal: str = ""  # the attribute that holds smooth normals
+    shared: list = field(default_factory=list)  # [(a uniform, numbers)]: the uniform and the next say where the numbers stand, held once for all looks
 
     def as_dict(self) -> dict:
-        return {**self.__dict__, "uniforms": np.asarray(self.uniforms, float).ravel().tolist()}
+        return {**self.__dict__, "uniforms": np.asarray(self.uniforms, float).ravel().tolist(),
+                "shared": [[int(k), np.asarray(a, float).ravel().tolist()] for k, a in self.shared]}
 
     @property
     def key(self) -> str:
@@ -92,13 +94,22 @@ def arrays(scene, which: list[int], per_copy_out: list | None = None) -> dict[st
     info = np.full((max(len(gs), 1), 4), -1, np.int32)
     nums: list[np.ndarray] = []
     at = 0
+    asks: list[tuple] = []
     for i, g in enumerate(gs):
         if g is None:
             continue
         u = np.asarray(g.uniforms, np.float32).ravel()
         info[i] = (which[i], at, 0, g.attrs.index(g.normal) if g.normal in g.attrs else -1)
-        nums.append(u)
+        nums.append(u.copy() if g.shared else u)
+        asks += [(nums[-1], k, a) for k, a in g.shared]
         at += len(u)
+    stands: dict[int, int] = {}
+    for u, k, a in asks:
+        if id(a) not in stands:
+            stands[id(a)] = at
+            nums.append(np.asarray(a, np.float32).ravel())
+            at += nums[-1].size
+        u[k], u[k + 1] = divmod(stands[id(a)], 1 << 20)
     first, rows, n = [], [], 0
     per_copy: list[tuple] = []  # by mesh: (first row of its copies, rows a copy, slots they hold)
     for m in scene.meshes:
