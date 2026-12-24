@@ -238,3 +238,16 @@ def test_the_pictures_of_a_render_share_one_graphics_device(vulkan, engine, tmp_
     engine.set_render_settings(width=16, height=16, spp=1, denoise=False, output=str(tmp_path / "k_##.png"))
     engine.render_final(frames="1-2")
     assert len(made) == 2 and len(cards) == 1 and O._CARD is None
+
+
+def test_motion_blur_follows_a_moved_field():
+    e = Engine()
+    fps = e.scene.settings.fps
+    e.create_node("field_box", name="hull")
+    r = e.animate_move("hull", by=[10, 0, 0], seconds=1, ease="steady")
+    e.set_node_flag(r["node"], "display")
+    shot = O.shot_from_engine(e, frame=int(fps / 2), field_cells=32)
+    scene, _ = O.build_motion_scene(shot, 64, 36, 0.5)
+    f = scene.fields[0]
+    steps = [f.matrix_next[0, 3] - f.matrix[0, 3], f.matrix[0, 3] - f.matrix_prev[0, 3]]
+    assert np.allclose(steps, 10 / fps, atol=1e-6)

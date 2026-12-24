@@ -267,6 +267,11 @@ struct SceneRes
     // a black hole and the stars behind everything (orrunrender/hole.py BlackHole.rows, Stars.rows; hole.slang)
     StructuredBuffer<float4> g_hole;
     StructuredBuffer<float4> g_stars;
+    // the night sky (orrunrender/night.py arrays; night.slang)
+    StructuredBuffer<float4> g_night;
+    StructuredBuffer<float4> g_night_star;
+    StructuredBuffer<int> g_night_cell;
+    StructuredBuffer<uint> g_night_map;
     StructuredBuffer<float4> g_portal;    // see-through portals (portal.slang)
     StructuredBuffer<float4> g_cam;       // the film camera (lens.slang; orrunrender/lens.py rows)
     // film.slang FEAT_VIS: per material what it is hidden from (VIS_* bits), which light groups light it, which it lets by,

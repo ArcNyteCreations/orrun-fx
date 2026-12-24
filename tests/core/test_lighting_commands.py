@@ -93,3 +93,84 @@ def test_final_renders_use_the_scene_lighting(e):
     assert shot_from_engine(e).look.preset in ("", None, "studio")
     e.apply_light_preset(name="window", subject="box")
     assert shot_from_engine(e).look.preset == "window"
+
+
+def test_night_and_moons(e, tmp_path):
+    e.set_lighting(night={"seed": 5, "milky_way": 2})
+    n = e.get_lighting()["night"]
+    assert n["seed"] == 5 and n["milky_way"] == 2.0 and not n["moons"]
+    e.add_moon(size=6, phase=0.3, surface="ice", color=[0.6, 0.8, 1.0])
+    e.add_moon(name="Red", elevation=40.0, light=0.4)
+    m = {x["name"]: x for x in e.get_lighting()["night"]["moons"]}
+    assert set(m) == {"Moon", "Red"} and m["Moon"]["size"] == 6.0 and m["Moon"]["surface"] == "ice"
+    assert m["Moon"]["azimuth"] == pytest.approx(0.0)  # ahead of a camera on the -Y side
+    e.set_moon(name="Red", rename="Rust", phase=0.75)
+    e.remove_moon(name="Moon")
+    assert [(x["name"], x["phase"]) for x in e.get_lighting()["night"]["moons"]] == [("Rust", 0.75)]
+    e.undo()
+    assert len(e.get_lighting()["night"]["moons"]) == 2
+    before = e.get_lighting()
+    e.save_scene(str(tmp_path / "n.orrun"))
+    f = Engine()
+    f.load_scene(str(tmp_path / "n.orrun"))
+    assert f.get_lighting() == before
+    for bad in ({"seed": 1.5}, {"faintest": 9.0}, {"catalog": "mars"}, {"moons": []}, {"bogus": 1}, {"stars": 3}, {"brightness": float("nan")}):
+        with pytest.raises(CommandError):
+            e.set_lighting(night=bad)
+    for bad in ({"phase": 2.0}, {"surface": "cheese"}, {"color": [1, 2]}, {"size": 0.0}, {"bogus": 1}, {"rename": "Moon"}):
+        with pytest.raises(CommandError):
+            e.set_moon(name="Rust", **bad)
+    with pytest.raises(CommandError, match="no moon"):
+        e.set_moon(name="nope", phase=0.1)
+    for i in range(6):
+        e.add_moon()
+    with pytest.raises(CommandError, match="at most 8"):
+        e.add_moon()
+    e.set_lighting(no_night=True)
+    assert e.get_lighting()["night"] is None
+
+
+def test_the_real_sky_of_a_place_and_time(e):
+    """Seattle, 2026-12-23 9:44 PM Pacific: a nearly full Moon high in the south, the sun far down (PyEphem 4.2.1)."""
+    g = e.set_sky_time(latitude=47.6, longitude=-122.3, date="2026-12-23", time="21:44", utc_offset=-8.0)
+    at, (m,) = g["sky_time"], g["night"]["moons"]
+    assert at["moon"]["elevation"] == pytest.approx(52.72, abs=0.05) and at["moon"]["lit"] > 0.99
+    assert m["elevation"] == pytest.approx(at["moon"]["elevation"], abs=1e-3) and 2.0 < m["light"] <= 3.0
+    assert g["night"]["catalog"] == "earth" and g["world"]["sun_elevation"] < -40.0
+    e.set_moon(name="Moon", size=5.0, color=[1.0, 0.5, 0.4])
+    noon = e.set_sky_time(latitude=47.6, longitude=-122.3, date="2026-06-21", time="13:10", utc_offset=-7.0)
+    assert noon["world"]["sun_elevation"] == pytest.approx(65.8, abs=0.2) and noon["night"]["moons"][0]["light"] == 0.0
+    assert tuple(noon["night"]["moons"][0]["color"]) == (1.0, 0.5, 0.4) and noon["exposure"] < g["exposure"] - 3.0
+    for bad in ({"date": "June"}, {"time": "25:00"}, {"latitude": 99.0}, {"time": "10:00+02:00"}):
+        with pytest.raises(CommandError):
+            e.set_sky_time(**{"latitude": 1.0, "longitude": 2.0, "date": "2026-06-21", "time": "10:00", **bad})
+
+
+def test_night_settings_and_the_renderers_are_the_same(monkeypatch):
+    from dataclasses import asdict
+    from pathlib import Path
+
+    from orrunfx.look import MOON_SURFACES, STAR_CATALOGS, Moon, Night
+
+    # its settings need numpy alone, so this runs where the renderer isn't installed
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "experimental" / "orrun-render" / "src"))
+    import orrunrender.night as R
+
+    ours = asdict(Night())
+    assert {k: v for k, v in R.DEFAULTS.items() if k != "time"} == {k: v for k, v in ours.items() if k in R.DEFAULTS}
+    assert set(ours) - set(R.DEFAULTS) == {"enabled", "fade_in_daylight"}
+    assert asdict(Moon()) == R.MOON and MOON_SURFACES == R.SURFACES and STAR_CATALOGS == R.CATALOGS
+
+
+def test_night_presets_turn_with_the_camera_and_stars_fade_by_day():
+    from dataclasses import replace
+
+    from orrunfx.look import Night, World
+    from orrunfx.look import lighting as LT
+
+    for name in ("moonlit", "starry_night", "giant_moon", "two_moons", "deep_space"):
+        assert LT.build(name).night is not None
+    a, b = LT.build("moonlit"), LT.build("moonlit", eye=(-5.0, 0.0, 1.0))  # a camera that looks along +X
+    assert (b.night.moons[0].azimuth - a.night.moons[0].azimuth) == pytest.approx(90.0)
+    d = [replace(a, night=Night(), world=World(kind="sky", sun_elevation=x)) for x in (10.0, -9.0, -20.0)]
+    assert LT.star_fade(d[0]) == 0.0 and LT.star_fade(d[1]) == pytest.approx(0.5) and LT.star_fade(d[2]) == 1.0

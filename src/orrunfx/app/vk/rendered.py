@@ -120,6 +120,13 @@ def render_colour(viewport, look) -> tuple[str, str]:
     return str(getattr(look, "view", "AgX")), "sRGB"
 
 
+def night_sky():
+    """orrunrender.night (Lit draws the final renderer's night sky through this promoted module)."""
+    from orrunrender import night
+
+    return night
+
+
 def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
     """An orrunrender Scene of the traced fields ``lives`` (field_store.LiveField) in ``colour`` (sRGB, or one for each), lit by
     ``look``'s sun and world (``colour`` may hold a look material's dict in place of a colour), with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film

@@ -96,6 +96,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "files": ("describe_file", "import_scene", "export_scene"),
     "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
             "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
+    "move": ("animate_move",),  # from here to there, without keys (docs/MOVE.md)
     "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "windows": ("list_windows", "create_window", "add_to_window", "move_in_window", "take_from_window"),  # game windows in the scene (docs/WINDOWS.md)
     "forces": ("list_force_presets", "create_force"),  # wind, vortex, magnet (docs/FORCES.md)
@@ -117,7 +118,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
                 "get_view_settings", "set_view_settings", "render_takes"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
-                 "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
+                 "remove_light", "add_moon", "set_moon", "remove_moon", "set_sky_time"),  # ... moons, a real place's sky; presets, lamps, world, sweep (docs/plans/lighting.md)
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
     "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)

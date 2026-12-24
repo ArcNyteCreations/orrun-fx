@@ -2383,5 +2383,6 @@ from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EF
 from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
+from . import move_nodes  # noqa: E402,F401  (registers Move, from here to there: docs/MOVE.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

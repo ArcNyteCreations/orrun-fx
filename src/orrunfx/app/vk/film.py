@@ -70,6 +70,9 @@ class FilmPass:
         self.shadow_n = 0
         self.t = {}
         self._kernels = {}
+        from .night_view import NightPass
+
+        self.night = NightPass(raster)
 
     # -- settings ----------------------------------------------------------------------------------------------
     def render_scale(self, w: int, h: int, settings: dict) -> int:
@@ -228,7 +231,8 @@ class FilmPass:
             "proj_xy": f4(float(proj[0, 0]), float(proj[1, 1]), 1.0 / W, 1.0 / H),
             "shadow_texel": 1.0 / shadow_n, "shadow_offset": shadow_offset(radius, shadow_n),
             "exposure": float(self.look.exposure_scale() * 2.0 ** view_widget.weather_view.stops()), "fade": max(1.5, cam.distance * 1.2) * 4.0,
-            "ss": int(ss), "fxaa": int(ss == 1), "has_shadow": 1})
+            "ss": int(ss), "fxaa": int(ss == 1), "has_shadow": 1,
+            "studio": 0.0 if self.look.night is not None and self.look.night.enabled else 1.0})
         weather = view_widget.weather_view
         block.update(weather.wet_block(spy, self.dev), haze=weather.haze())
         key = self.key_col()  # (clouds are lit by the whole key; what lies under them by what gets through)
@@ -256,6 +260,7 @@ class FilmPass:
             R.begin_targets(enc, [self.t["hdr"], self.t["nrm"]], self.t["depth"])
             R.set_camera(view, proj, eye, L)
             R.fullscreen("sky", State(depth_test=False, depth_write=False, normals=False))
+            self.night.draw(self.look, np.linalg.inv(vk_p @ view), 2.0 / (float(proj[0, 0]) * W), float(getattr(view_widget.snapshot, "time", 0.0) or 0.0), view_widget)
             if view_widget.floor_seen() and not view_widget.shows_sea():
                 R._draw("ground", State(normals=False), 6, {})
             tank_model = None

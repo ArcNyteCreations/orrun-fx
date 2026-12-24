@@ -59,6 +59,8 @@ class FieldItem:
     roughness: float | None = None
     look: str = ""  # a look made of nodes (core/looks.py dump)
     land: bool = False  # terrain: the ground is there already
+    matrix: Any = None  # (4, 4) where the store stands, for a field that moves as a whole (core/move_nodes.py)
+    near: tuple | None = None  # its matrices a frame before and a frame after, for motion blur
 
 
 @dataclass
@@ -769,7 +771,7 @@ def _fields(b: _Builder) -> None:
         mat = b.object_material(f.name, own, colour, f.roughness)
         if mat is None:
             mat = b.material(own, colour=colour, roughness=f.roughness)
-        b.field(f.name, f.store, mat, look=f.look)
+        b.field(f.name, f.store, mat, matrix=f.matrix, look=f.look)
 
 
 def _geometry(b: _Builder) -> None:
@@ -1084,6 +1086,9 @@ def _look(b: _Builder) -> None:
         from ..look.lighting import render_dict
 
         look_d, more = render_dict(look)
+        if look_d["night"]:  # the stars turn and twinkle with the shot
+            fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
+            look_d["night"]["time"] = b.shot.frame / max(fps, 1e-6)
         b.notes += more
         _, notes = apply_look(b.sc, look_d, names=[])
     else:
@@ -1239,14 +1244,18 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
     if shutter > 0.0 and (scene.glows or any(m.vertices_prev is not None or m.copy_move is not None for m in scene.meshes)):
         # (particles, curves and geometry with a "velocity" carry their own speed)
         scene.shutter = float(shutter)
-    if shutter <= 0.0 or (prev_snap is None and next_snap is None):
+    carried = any(f.near is not None for f in shot.fields)  # what Move carries moves without a simulation too
+    if shutter <= 0.0 or (prev_snap is None and next_snap is None and not carried):
         return scene, notes
     sides = []
     for snap, df in ((prev_snap, -1), (next_snap, 1)):
-        if snap is None:
+        if snap is None and carried:
+            snap = shot.snap
+        elif snap is None:
             sides.append(None)
             continue
-        other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap), frame=shot.frame + df, gas_vdb=None, gas_grids=None,
+        other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap) if snap is not None else None,
+                                    fields=[replace(f, matrix=f.near[(df + 1) // 2]) if f.near is not None else f for f in shot.fields], frame=shot.frame + df, gas_vdb=None, gas_grids=None,
                                     gas_volume=None, cloud_volume=None, falling=False, effects=[],
                                     camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
@@ -1258,7 +1267,7 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
 
 def has_content(scene) -> bool:
     return bool(scene.fields or scene.meshes or scene.volumes or scene.strands or scene.glows or scene.energy
-                or scene.portals or scene.hole or scene.stars)
+                or scene.portals or scene.hole or scene.stars or scene.night)
 
 
 # -- rendering ------------------------------------------------------------------------------------------------------
@@ -1606,7 +1615,7 @@ def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.nd
             sc = copy.copy(scene)
             sc.materials = [replace(dark, name=m.name, graph=mats[i][k]) if i in mats else replace(dark, name=m.name, opacity=m.opacity)
                             for i, m in enumerate(scene.materials)]
-            sc.lamps, sc.volumes, sc.glows, sc.energy, sc.portals, sc.hole, sc.stars = [], [], [], [], [], None, None
+            sc.lamps, sc.volumes, sc.glows, sc.energy, sc.portals, sc.hole, sc.stars, sc.night = [], [], [], [], [], None, None, None
             sc.environment, sc.env_map, sc.sky, sc.wet, sc.max_bounces = (0.0, 0.0, 0.0), None, None, None, -1  # (nothing past the first hit)
             r = FilmRenderer(sc, "vulkan", device=device)
             try:
@@ -1791,10 +1800,20 @@ def object_items(shot: Shot, node: str, engine, field_cells: int = 256) -> None:
         shot.notes.append(f"{node}: missing from the picture ({e})")
 
 
+def night_picture(night: dict, sun_taken: bool, width: int = 4096) -> tuple[list[dict], np.ndarray]:
+    """What a renderer without our night sky needs of it: (the moons' light as lamps of a look, the sky as an equirect
+    picture (h, w, 3) in linear light, rows from the top)."""
+    from orrunrender import night as N
+
+    n = N.plain(night)
+    return N.lamps(n, sun_taken), N.picture(n, width)
+
+
 def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list[FieldItem] | None:
     """The field that ``node`` makes at ``frame`` (its full bake); None when it makes none."""
     from ..core.field_nodes import view_bricks
     from ..core.import_nodes import store_instances, textured_parts
+    from ..core.move_nodes import unmoved
     from ..paint.export import whole_picture
 
     try:
@@ -1807,7 +1826,20 @@ def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list
     if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
         return [FieldItem(node, parts=[x for st, m in parts for x in store_instances(st, m)],
                           land=any(getattr(st, "terrain_tile", None) is not None for st, _m in parts))]
-    return [FieldItem(node, store=view_bricks(f, field_cells, True))]
+    f, matrix = unmoved(f)  # what Move carries is baked once and placed, not baked again at every frame
+    near = field_near(engine, node, frame) if matrix is not None else None
+    return [FieldItem(node, store=view_bricks(f, field_cells, True), matrix=matrix, near=near)]
+
+
+def field_near(engine, node: str, frame: float) -> tuple | None:
+    """Where Move has the node's field a frame before and a frame after ``frame``."""
+    from ..core.move_nodes import unmoved
+
+    try:
+        a, b = (unmoved(engine.field(node, frame=float(frame) + d))[1] for d in (-1.0, 1.0))
+    except Exception:  # noqa: BLE001 - it doesn't cook there: drawn sharp
+        return None
+    return None if a is None or b is None else (a, b)
 
 
 def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarray) -> list[MeshItem]:

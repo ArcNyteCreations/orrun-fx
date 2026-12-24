@@ -84,6 +84,10 @@ def light(e: Engine, key: str) -> None:
     else:
         forms(e)
     e.library_place(f"light:{key}")
+    night = e.scene.lighting.get("night")
+    if night:  # from near the ground, so that the sky and its first moon stand behind the forms
+        yaw = -night["moons"][0]["azimuth"] if night["moons"] else 0.0
+        look(e, [0.15, 0.0, 0.85], 3.4, yaw, -8.0 if key != "moonlit" else -12.0, 40.0)
 
 
 def hdri(e: Engine, key: str) -> None:

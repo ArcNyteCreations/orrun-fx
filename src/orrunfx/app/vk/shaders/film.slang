@@ -33,7 +33,8 @@ struct Film {
     int ss;  // supersampling factor of the HDR target (1 or 2)
     int fxaa;
     int has_shadow;
-    float2 pad;
+    float studio;  // the sky has a studio's big soft light in it (none at night)
+    float pad;
     Texture2D<float> shadow_map;
     SamplerComparisonState shadow_cmp;
     // rain on the ground (weather_view.py wet_block): height of the topmost surface and how wet it is, per column
@@ -61,7 +62,7 @@ float3 sky(float3 d) {
     float3 up = lerp(G.horizon.rgb, G.zenith.rgb, pow(clamp(z, 0.0, 1.0), 0.6));
     float3 dn = lerp(G.horizon.rgb, G.ground.rgb, pow(clamp(-z, 0.0, 1.0), 0.35));
     float3 c = z >= 0.0 ? up : dn;
-    c += float3(1.0, 0.97, 0.92) * 1.8 * pow(max(dot(d, normalize(float3(-0.45, 0.55, 0.70))), 0.0), 24.0);
+    c += G.studio * float3(1.0, 0.97, 0.92) * 1.8 * pow(max(dot(d, normalize(float3(-0.45, 0.55, 0.70))), 0.0), 24.0);
     return c;
 }
 

@@ -24,6 +24,7 @@ import numpy as np
 import slangpy as spy
 
 from .. import ground as GD
+from .. import night
 from . import ntc as NTC
 from .backend import is_cpu_adapter
 
@@ -1094,6 +1095,8 @@ class SlangRenderer:
         a = empty_arrays()
         light_arrays(self, scene, self._geo, a)
         self._copies(scene, a)
+        if scene.night is not None:
+            a.update(night.arrays(scene.night))
         if self.has_sss and scene.fields:  # skin tiles (FR6 float channels) for per-surface skin
             from .film import FilmRenderer
 
@@ -1196,7 +1199,7 @@ class SlangRenderer:
         """pt.slang's link-time switches for this scene (``still``): False for what it has none of."""
         return {"PT_LIVE": False, "PT_STRANDS": self.n_pieces > 0,
                 "PT_PRINCIPLED": any(m.bsdf is not None for m in self.scene.materials),
-                "PT_SSS": bool(self.has_sss), "PT_THIN": bool(self.flags["g_thin"])}
+                "PT_SSS": bool(self.has_sss), "PT_NIGHT": self.scene.night is not None, "PT_THIN": bool(self.flags["g_thin"])}
 
     # -- programs: every program that reads tiles links the neural tier's mode (field.slang NTC_MODE) ---------------
     def ntc_constants(self):
