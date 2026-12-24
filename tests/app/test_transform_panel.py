@@ -207,16 +207,18 @@ def test_search_offers_shapes_first_and_every_node(app, win):
     assert any(e.title == "Add sphere" for e in rank("ball", entries))
 
 
-def test_a_cloth_sheet_drapes_over_a_shape_that_collides(app, win):
+def test_a_cloth_sheet_drapes_over_a_shape_that_collides(app, win, monkeypatch):
     w = win
+    said = []
+    monkeypatch.setattr(w, "notice", lambda text, ms=5000: said.append(text))
     w.add_shape("field_sphere")
     settle(app, w)
     w.autocook_btn.setChecked(False)
     w.add_object("garment")
     settle(app, w)
-    assert "Collides" in w.notice_label.text() and "Sphere" in w.notice_label.text()
+    assert any("passes through Sphere until you tick Collides" in t for t in said)
     key = next(o["id"] for o in w.engine.list_objects()["objects"] if o["node"])
-    assert w.selected == "cloth1" or w.selected.startswith("cloth")
+    assert w.selected.startswith("cloth")
     w.ops.collides(key, True)
     settle(app, w)
     w.engine.step(16)

@@ -551,12 +551,36 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "flame_brightness": ParamSpec("Flame brightness", "×", 0.0, 10_000.0, 0.0, 400.0, 0.5, 2,
                                       help="How brightly the fire glows; it moves the same. Thin flames, "
                                            "such as a candle's, need more to show beside other lights"),
+        "combustion": ParamSpec("Burning", choices=("oxygen", "simple"),
+                                help="oxygen: fuel burns only where it meets air, as real fire does, with soot that "
+                                     "glows by its temperature; simple: fuel burns wherever it is hot (older shots)"),
+        "air": ParamSpec("Air motion", choices=("fast", "full"),
+                         help="fast: the air moves on voxels twice the size, smoke and fire keep theirs, so a step costs "
+                              "far less, but fans and jets only a few voxels wide push too weakly; full: the air is "
+                              "solved as finely as the fire"),
         "subgrid": ParamSpec("Subgrid turbulence", choices=("deardorff", "none"),
                              help="deardorff: heat and smoke mix into the air as in real turbulent plumes; "
                                   "none: only the grid mixes (hot columns rise without spreading)"),
         "advection": ParamSpec("Advection", choices=("conservative", "maccormack"),
                                help="conservative: smoke, heat and fuel keep their mass as they move; maccormack: "
                                     "the sharper backtrace of older shots, which loses smoke where it piles up"),
+        "time_scale": ParamSpec("Time scale", "×", 0.01, 100.0, 0.1, 4.0, 0.05, 2,
+                                help="Speed of the smoke and fire: 0.5 is slow motion, 2 twice as fast"),
+        "min_steps": ParamSpec("Min steps", "per frame", 1, 64, 1, 16, 1, 0, integer=True,
+                               help="Fewest gas steps per frame, for sources that move fast"),
+        "gravity_scale": ParamSpec("Gravity", "×", -10.0, 10.0, 0.0, 2.0, 0.05, 2,
+                                   help="The scene's gravity for this gas alone: 0 is weightless, 1 as the scene"),
+        "flame_vorticity": ParamSpec("Flame vorticity", "", 0.0, 20.0, 0.0, 2.0, 0.05, 2,
+                                     help="More small swirls in the flames only, on top of Vorticity"),
+        "smoke_color": ParamSpec("Smoke colour", "", 0.0, 1.0, 0.0, 1.0, 0.01, vector=True,
+                                 help="Tints the smoke; white keeps the look's own colour"),
+        "smoke_opacity": ParamSpec("Smoke thickness", "×", 0.0, 1000.0, 0.0, 4.0, 0.05, 2,
+                                   help="How thick the smoke looks; it moves the same"),
+        "smoke_scatter": ParamSpec("Smoke scattering", "", -0.95, 0.95, -0.9, 0.9, 0.05, 2,
+                                   help="Where light goes on inside smoke: above 0 forward (bright against the light), "
+                                        "0 every way, below 0 back"),
+        "flame_tint": ParamSpec("Flame tint", "", 0.0, 1.0, 0.0, 1.0, 0.01, vector=True,
+                                help="Colours the fire's light; white keeps the colour of its heat"),
     },
     "gas_source": {
         "center": ParamSpec("Centre", **_POS, help="Middle of the emitter (an offset in the body's frame when it rides on one)"),
@@ -569,8 +593,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "fuel": ParamSpec("Fuel", "", 0.0, 1000.0, 0.0, 5.0, 0.05, 2, help="Fuel it emits; hot fuel burns"),
         "velocity": ParamSpec("Push", "m/s", -500.0, 500.0, -20.0, 20.0, 0.1, vector=True,
                               help="Velocity it gives the gas"),
-        "mode": ParamSpec("Mode", choices=("max", "add"),
-                          help="max keeps the source topped up to its values; add pours that much in per second"),
+        "mode": ParamSpec("Mode", choices=("max", "add", "remove"),
+                          help="max keeps the source topped up to its values; add pours that much in per second; "
+                               "remove takes smoke and fire away inside the shape"),
         "noise": ParamSpec("Noise", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
                            help="Breaks the emission up with moving noise"),
         "noise_size": ParamSpec("Noise size", "m", 0.0001, 100.0, 0.01, 2.0, 0.01, 3, help="Size of the noise"),
@@ -583,9 +608,16 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                   help="Heat it pours in, as a fire's heat release rate (a campfire is about 50 kW). The "
                                        "plume is resolved when the voxel is below a fifth of D* = 0.06 Q^0.4 m "
                                        "(Q in kW): 2.5 cm for 6 kW, 6 cm for 50 kW"),
+        "fire_power": ParamSpec("Fire power", "kW", 0.0, 1.0e7, 0.0, 500.0, 1.0, 2,
+                                help="How strong a fire it feeds: a candle 0.07, a torch 5, a campfire 60, a burning "
+                                     "car 3000. It gives off the fuel for it; Heat lights it"),
         "inflow_turbulence": ParamSpec("Inflow turbulence", "", 0.0, 2.0, 0.0, 0.5, 0.01, 2,
                                        help="Swirl at the source as a fraction of its speed; 0.3 matches measured "
                                             "plumes (Shabbir & George)"),
+        "push_out": ParamSpec("Push outward", "m/s", -500.0, 500.0, -20.0, 20.0, 0.1, 2,
+                              help="Speed straight out of the shape's surface (below 0 pulls in), on top of Push"),
+        "ride_push": ParamSpec("Body's motion", "×", -10.0, 10.0, 0.0, 2.0, 0.05, 2,
+                               help="Share of the motion of the body it rides on that it hands the gas"),
     },
     "breakable": {
         "position": ParamSpec("Position", **_POS, help="Centre of the solid at frame 0"),
