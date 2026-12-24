@@ -11,6 +11,7 @@
   "main_window:act_import_scene": "opens a modal file dialog (the monkey's 'scene_file' step imports a test file by path)",
   "main_window:act_import_prop": "opens a modal file dialog (the monkey's 'prop' step imports a test prop by path)",
   "match_points:match_save_btn": "saves the scene (a file dialog when it has no name yet), the main window's own Save",
+  "story_panel:open_btn": "opens the finished film in the computer's own video player",
   "match_points:new_btn": "opens modal file dialogs (the monkey's 'a_match_points' step starts a match by path)",
   "main_window:act_import_scan": "opens a modal file dialog (the monkey's 'scan' step imports a test scan by path)",
   "main_window:act_import_body": "opens a modal file dialog (tests/character/test_import_body.py imports a body by path)",

@@ -191,6 +191,8 @@ class ScriptCommands:
         t0 = time.monotonic()
         prev_undo = list(self._undo)
         before = self._before  # the snapshot run_script's own guard took: the one undo step the script becomes
+        story = self.story
+        story_was = story.state() if story is not None else None
         calls: list[str] = []
         pictures: list[dict] = []
         notes: list[str] = []
@@ -287,6 +289,9 @@ class ScriptCommands:
             why = error or f"{failed[0]} (the script caught it, but a failed change still undoes the script)"
             if failed and error and "the script stops" not in error and "every change is undone" not in error:
                 why = f"{failed[0]}\n{error}"  # the script caught the failure, then failed otherwise
+            self.story = story  # a story is no part of the scene, but it is undone with it
+            if story is not None:
+                story.back_to(story_was)
             raise CommandError(f"run_script failed after {len(calls)} commands; every change it made is undone.\n"
                                f"{why}" + (f"\n--- log ---\n{log[-3000:]}" if log else ""))
         changed = len(self._undo) != len(prev_undo) or any(a is not b for a, b in zip(self._undo, prev_undo))
@@ -297,6 +302,8 @@ class ScriptCommands:
             self._undo[:] = prev_undo + [(step, before)]
             self._redo.clear()
             self._trim_undo()
+        if story is not None and self.story is story:
+            story.one_step(story_was, f"script: {(label or code.strip().splitlines()[0])[:80]}")
         try:
             value = _plain(value)
         except (TypeError, ValueError):

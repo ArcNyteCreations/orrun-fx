@@ -433,7 +433,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Spreadsheet | Have | Spreadsheet panel. |
 | Image editor, UV editor | Partial | Image view (`view_image.py`). UV layout box (view and checks) in Retopo mode; UV editing Missing. |
 | Text editor | Not planned | Script and edit through MCP and the agent panel. Python console: Unverified. |
-| Video sequencer | Undecided | |
+| Video sequencer | Have | Render > Story ([STORY.md](STORY.md)): shots, videos, pictures and titles in one video with sound. No layers (compositing stays in Blender); the rest it does less is listed there. |
 | File browser | Partial | File dialogs. |
 | Asset browser and asset libraries | Have | The Library (`LIBRARY.md`): drag in, save with versions, tags, bundles, shared folders. Node assets: `ASSETS.md`. |
 | Preferences | Have | `prefs.py`, `PREFERENCES.md`, remappable keymap. |
@@ -611,7 +611,7 @@ Reading the counts:
 7. **Selection and organisation**: multi-select, box select, collections, an outliner hierarchy.
 8. **UV editing, curves and text**: Model bench additions.
 9. **Force field types and soft body**: more nodes beside Wind and Vortex.
-10. **Owner decisions**: Grease Pencil, video sequencer, motion tracking and Line Art are Undecided and cost the most to
+10. **Owner decisions**: Grease Pencil, motion tracking and Line Art are Undecided and cost the most to
     add. They should be decided before any UI space is reserved for them.
 
 ### 6.3 What to do next

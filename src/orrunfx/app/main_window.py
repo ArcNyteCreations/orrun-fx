@@ -663,6 +663,7 @@ class MainWindow(QMainWindow):
         self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
         self.match_window = None  # File > Match Points, made when first opened
+        self.story_window = None  # Render > Story, made when first opened
         self._fitting = False
         self.character_show = "mesh"  # how characters show in the viewport: mesh, surfels or compare
         self.character_info: dict[str, dict] = {}  # what import_character told us, by character name
@@ -1081,8 +1082,10 @@ class MainWindow(QMainWindow):
                                 tip="Save the viewport as it looks now as a PNG")
         self.act_flipbook = A("Render Flipbook…", self.render_flipbook, None, "render_animation",
                               tip="Save every cooked frame of the play range as a PNG sequence, as the viewport shows it")
+        self.act_story = A("Story…", lambda: self.show_story(), None, "time",
+                           tip="Put shots in order, trim them, add titles, subtitles and sound, and make one video of them")
         self.render_menu = menu("Render", [self.act_render_image, self.act_render_animation, self.act_render_settings,
-                                           self.act_stop_render, None, self.act_save_image, self.act_flipbook])
+                                           self.act_stop_render, None, self.act_story, None, self.act_save_image, self.act_flipbook])
         self.export_menu.addSeparator()  # pictures are exports too (File > Export lists every file written)
         self.export_menu.addActions([self.act_save_image, self.act_flipbook])
         self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
@@ -5139,6 +5142,8 @@ class MainWindow(QMainWindow):
                   hint="A glTF, USD, FBX or Alembic prop in as a field with its textures; Rendered shows them"),
             Entry("Import Scanned Skin…", "File", lambda: self.import_scan_skin(),
                   hint="A scan in as a field whose skin is melanin, blood, hair and roughness maps"),
+            Entry("Story…", "Render", lambda: self.show_story(),
+                  hint="Shots, titles, subtitles and sound put together into one video"),
             Entry("Match Points…", "File", lambda: self.show_match_points(),
                   hint="The same named points on two bodies, to move a shape from one to the other"),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
@@ -7806,6 +7811,16 @@ class MainWindow(QMainWindow):
         self.match_window.raise_()
         self.match_window.activateWindow()
 
+    def show_story(self) -> None:
+        """Render > Story: shots put together into one video, in a window of its own."""
+        from .story_panel import StoryWindow
+
+        if self.story_window is None:
+            self.story_window = StoryWindow(self)
+        self.story_window.show()
+        self.story_window.raise_()
+        self.story_window.activateWindow()
+
     def import_scan_skin(self, path: str | None = None) -> None:
         """Import Scanned Skin: an OBJ or glTF scan in as a Scan Skin Import node. Its colour map is fitted to
         melanin, blood, hair and roughness maps (minutes for an 8k head; cached for the next open)."""
@@ -9826,6 +9841,13 @@ class MainWindow(QMainWindow):
         if not self._may_close():
             e.ignore()
             return
+        if self.ask_to_save and self.story_window is None and getattr(self.engine.story, "unsaved", False):
+            self.show_story()  # a script's story nobody has seen yet: ask in its own window
+        if self.story_window is not None:
+            if self.ask_to_save and not self.story_window.may_leave():
+                e.ignore()
+                return
+            self.story_window.shutdown()
         if self.match_window is not None:
             self.match_window.results.close()  # a body still being read must not land on a closed window
         self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)

@@ -452,6 +452,23 @@ bar = add_to_window(window=w["net"], part="bar", params={"label": "Health", "val
 set_keyframe(node=bar["node"], param="value", frame=30, value=80)
 ```
 
+### A film out of several shots
+
+`story_new` starts a story, a file of its own beside the scenes. Cards play one after the other; texts and sounds stay with a card or with the
+story. `story_options()` lists every setting. Look with `story_picture` before `story_export`: only missing scene frames are rendered, and
+`draft=True` is quick. `docs/STORY.md` has the rest.
+
+```python
+story_new("film.orrstory", width=1280, height=720)
+story_add(text="The Watcher", seconds=2)                       # no file: a title
+shot = story_add("street.orrun", first=0, last=47)              # a saved scene
+story_add("face.orrun", change="crossfade", change_seconds=0.5)
+story_text("Old Harbour, 05:40", card=shot["id"], start=0.3, seconds=1.4)
+story_sound("music.wav", volume=0.6, gives_way=9)
+story_picture(seconds=3.0, output="look.png")
+story_export(draft=True)
+```
+
 ### Forces: wind, vortex, magnet
 
 `create_force` puts a wind, a fan, a whirlwind, a whirlpool or a magnet in the scene. Every simulation near it feels it with no wiring: rigid bodies, cloth, hair, sand and snow, water, smoke. A force points along its own Z (`rotation` in degrees; `[0, 90, 0]` is +X, `[0, 0, 0]` up).
