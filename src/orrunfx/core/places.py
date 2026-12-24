@@ -55,10 +55,11 @@ class _Set:
         self.wire(f"{solid}.field {m}.field")
         return m
 
-    def box(self, name: str, size, center, soft: float = 0.012, rotation=(0.0, 0.0, 0.0), resolution: int = 72) -> str:
-        """A box with worn edges, as a mesh."""
+    def box(self, name: str, size, center, soft: float = 0.012, rotation=(0.0, 0.0, 0.0), resolution: int = 72,
+            worn: float = 0.0) -> str:
+        """A box with worn edges, as a mesh; ``worn``: metres its faces are eaten away."""
         self.node(name, "field_box", size=list(size), center=list(center), corner_radius=soft, rotation=list(rotation))
-        return self.mesh(name, resolution)
+        return self.mesh(self.worn(name, worn, 0.22) if worn else name, resolution)
 
     def rod(self, name: str, radius: float, height: float, center, rotation=(0.0, 0.0, 0.0), soft: float = 0.006, resolution: int = 72) -> str:
         self.node(name, "field_cylinder", radius=radius, height=height, center=list(center), rotation=list(rotation), edge_radius=soft)
@@ -82,6 +83,36 @@ class _Set:
         self.wire(f"{n['place']}.object {n['stretch']}.vector", f"{n['stretch']}.value {n['grain']}.at", f"{n['each']}.random {n['shift']}.a",
                   f"{n['grain']}.value {n['shift']}.c", f"{n['shift']}.value {n['colour']}.factor", f"{n['colour']}.colour {name}.colour",
                   f"{n['grain']}.value {n['relief']}.height", f"{n['relief']}.normal {name}.normal")
+        return name
+
+    def worn(self, solid: str, depth: float = 0.02, size: float = 0.16, seed: int = 0) -> str:
+        """``solid`` with its faces and edges eaten away by weather, as real shape."""
+        self.node(f"{solid}_worn", "field_texture_displace", source="noise", amplitude=depth, scale=size, octaves=5, seed=seed)
+        self.wire(f"{solid}.field {solid}_worn.field")
+        return f"{solid}_worn"
+
+    def weathered(self, name: str, dark, light, moss: float = 0.5, crust=(0.62, 0.6, 0.5), scale: float = 2.4, bump: float = 0.03, pits: float = 26.0,
+                  **kw: Any) -> str:
+        """Old stone: ``stuff`` with small pits, pale crusts of lichen, and moss where it faces up (``moss``: how much of that)."""
+        self.stuff(name, dark, light, scale=scale, bump=bump, **{"roughness": 0.95, "detail": 13.0, "vary": 0.18, "specular": 0.25, **kw})
+        n = {k: f"{name}_{k}" for k in ("place", "pits", "rough_height", "crust", "crust_where", "crusted", "facing", "up", "up_noise", "moss_where", "mossy", "grain", "relief", "colour")}
+        self.node(n["pits"], "value_voronoi", scale=pits, detail=2.0)
+        self.node(n["rough_height"], "value_math", operation="multiply_add", b=0.3)
+        self.node(n["crust"], "value_noise", scale=5.5, detail=9.0, roughness=0.72, distortion=0.8)
+        self.node(n["crust_where"], "value_range", from_low=0.55, from_high=0.62, to_high=0.75)
+        self.node(n["crusted"], "value_mix", colour_b=list(crust))
+        self.node(n["facing"], "look_face")
+        self.node(n["up"], "value_separate")
+        self.node(n["up_noise"], "value_math", operation="multiply_add", b=0.55)
+        self.node(n["moss_where"], "value_range", from_low=1.02 - 0.3 * moss, from_high=1.12 - 0.3 * moss, to_high=0.9)
+        self.node(n["mossy"], "value_mix", colour_b=[0.075, 0.095, 0.028])
+        self.wires = [w for w in self.wires if w not in (f"{n['grain']}.value {n['relief']}.height", f"{n['colour']}.colour {name}.colour")]
+        self.wire(f"{n['place']}.object {n['pits']}.at", f"{n['place']}.object {n['crust']}.at", f"{n['pits']}.distance {n['rough_height']}.a",
+                  f"{n['grain']}.value {n['rough_height']}.c", f"{n['rough_height']}.value {n['relief']}.height",
+                  f"{n['crust']}.value {n['crust_where']}.value", f"{n['crust_where']}.value {n['crusted']}.factor", f"{n['colour']}.colour {n['crusted']}.a",
+                  f"{n['facing']}.true_normal {n['up']}.value", f"{n['up']}.z {n['up_noise']}.a", f"{n['crust']}.value {n['up_noise']}.c",
+                  f"{n['up_noise']}.value {n['moss_where']}.value", f"{n['moss_where']}.value {n['mossy']}.factor", f"{n['crusted']}.value {n['mossy']}.a",
+                  f"{n['mossy']}.value {name}.colour")
         return name
 
     def wood(self, name: str, dark, light, along: str = "z", **kw: Any) -> str:
@@ -178,10 +209,24 @@ def _done(e: Engine) -> Scene:
     return e.scene
 
 
-def _land(e: Engine, preset: str, size: float, cell: float, fine: float) -> None:
-    """A terrain preset, its ground built finely where the camera stands."""
+def _land(e: Engine, preset: str, size: float, cell: float, fine: float, crags: float | None = None) -> None:
+    """A terrain preset, its ground built finely where the camera stands. ``crags``: above this height the slopes are cut by gullies
+    and broken into rock faces, for a mountain that is seen from afar."""
     e.create_node("terrain_preset", "land", {"preset": preset}, pos=[0.0, -400.0])
-    e.terrain_build(size=size, cell=cell, node="land", fine=fine, follow_camera=True)
+    last = "land"
+    if crags is not None:
+        k = _Set()
+        k.node("high_ground", "terrain_mask", source="altitude", lo=crags, hi=100000.0, soft=40.0)
+        k.node("gullies", "terrain_amplify", wavelength=150.0, amplitude=20.0, octaves=4, roughness=1.1, sharpness=2.0)
+        k.node("rock_bands", "terrain_strata", spacing=34.0, amount=0.55, sharpness=4.0, vary=1.0, warp=14.0, tilt=0.12, min_slope=0.35)
+        k.node("broken_rock", "terrain_noise", type="ridged", amplitude=4.0, scale=70.0, octaves=5, dimension=1.0, distortion=0.6)
+        k.node("land_snow", "terrain_climate", snow_line=1100.0, wind=270.0)
+        k.node("land_layers", "terrain_material", rock_slope=30.0, grass_line=800.0)
+        k.wire("land.terrain gullies.terrain", "high_ground.feature gullies.mask", "gullies.terrain rock_bands.terrain", "high_ground.feature rock_bands.mask", "rock_bands.terrain broken_rock.terrain", "high_ground.feature broken_rock.mask",
+               "broken_rock.terrain land_snow.terrain", "land_snow.terrain land_layers.terrain")
+        k.put(e, "break up the slopes")
+        last = "land_layers"
+    e.terrain_build(size=size, cell=cell, node=last, fine=fine, follow_camera=True)
     e.set_node_flag("terrain_build", "display", True)
 
 
@@ -291,14 +336,14 @@ def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = N
     """What is left of a stone hall in a meadow: two rows of columns, some broken, an arch at the end, morning haze between them."""
     e, k = _start(seed, device), _Set()
     x0, y0, z0 = RUIN
-    stone = k.stuff("old_stone", (0.27, 0.25, 0.2), (0.52, 0.48, 0.4), scale=1.3, roughness=0.92, bump=0.045, vary=0.25, detail=9.0)
+    stone = k.weathered("old_stone", (0.15, 0.135, 0.105), (0.4, 0.365, 0.29), moss=0.35)
     k.node("drum_round", "field_cylinder", radius=0.42, height=0.86, center=[0.0, 0.0, 0.43], edge_radius=0.035)
     k.node("flute", "field_cylinder", radius=0.06, height=1.2, center=[0.44, 0.0, 0.43])
     k.node("flutes", "field_radial", count=16)
     k.wire("flute.field flutes.field")
-    drum = k.dress(k.mesh(k.cut("drum", "drum_round", "flutes"), 112), stone, show=False)
-    foot = k.dress(k.box("column_foot", (1.15, 1.15, 0.6), (0.0, 0.0, -0.18), 0.04), stone, show=False)
-    head = k.dress(k.box("column_head", (1.1, 1.1, 0.32), (0.0, 0.0, 0.16), 0.05), stone, show=False)
+    drum = k.dress(k.mesh(k.worn(k.cut("drum", "drum_round", "flutes"), 0.03, 0.2), 176), stone, show=False)
+    foot = k.dress(k.box("column_foot", (1.15, 1.15, 0.6), (0.0, 0.0, -0.18), 0.04, resolution=144, worn=0.035), stone, show=False)
+    head = k.dress(k.box("column_head", (1.1, 1.1, 0.32), (0.0, 0.0, 0.16), 0.05, resolution=144, worn=0.04), stone, show=False)
 
     def column(name: str, at: tuple[float, float], drums: int, whole: bool, lean: float) -> None:
         k.node(f"{name}_drums", "copies_array", count=drums, move=[0.0, 0.0, 0.865], vary_move=[0.025, 0.025, 0.0], vary_turn=[0.0, 0.0, 40.0], seed=len(name) + drums)
@@ -319,15 +364,15 @@ def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = N
         n = k.node(f"fallen_drum_{i + 1}", "transform_geometry", translate=[x0 + dx, y0 + dy, z0 + 0.3], rotate=[tip, 0.0, turn])
         k.wire(f"{drum}.geometry {n}.geometry")
         k.shown.append(n)
-    k.dress(k.box("fallen_lintel", (0.6, 2.7, 0.55), (x0 + 1.35, y0 + 4.5, z0 + 0.22), 0.05, (7.0, -9.0, 28.0), 96), stone)
+    k.dress(k.box("fallen_lintel", (0.6, 2.7, 0.55), (x0 + 1.35, y0 + 4.5, z0 + 0.22), 0.05, (7.0, -9.0, 28.0), 224, worn=0.045), stone)
     # the end wall and its arch
     k.node("wall_block", "field_box", size=[7.4, 1.0, 5.4], center=[x0, y0 + 13.8, z0 + 2.1], corner_radius=0.06)
     k.node("arch_door", "field_box", size=[2.5, 1.6, 3.4], center=[x0, y0 + 13.8, z0 + 1.0])
     k.node("arch_round", "field_cylinder", radius=1.25, height=1.6, center=[x0, y0 + 13.8, z0 + 2.7], rotation=[90.0, 0.0, 0.0])
     k.node("break_left", "field_sphere", radius=2.5, center=[x0 - 4.2, y0 + 13.6, z0 + 5.2])
     k.node("break_right", "field_sphere", radius=1.7, center=[x0 + 3.9, y0 + 14.0, z0 + 5.4])
-    k.dress(k.mesh(k.cut("end_wall", "wall_block", "arch_door", "arch_round", "break_left", "break_right"), 200), stone)
-    slab = k.dress(k.box("slab", (1.3, 1.3, 0.22), (0.0, 0.0, 0.0), 0.03), stone, show=False)
+    k.dress(k.mesh(k.worn(k.cut("end_wall", "wall_block", "arch_door", "arch_round", "break_left", "break_right"), 0.07, 0.4), 320), stone)
+    slab = k.dress(k.box("slab", (1.3, 1.3, 0.22), (0.0, 0.0, 0.0), 0.03, resolution=144, worn=0.03), stone, show=False)
     k.copies("paving", slab, at=(x0 - 1.4, y0 - 1.2, z0 - 0.07), layout="grid", columns=3, count=33, gap=[1.4, 1.4, 1.0], vary_move=[0.05, 0.05, 0.05], vary_turn=[1.6, 1.6, 5.0], seed=8)
     k.put(e, "raise the ruin")
     _shot(e, (x0 + 0.6, y0 - 7.2, z0 + 1.9), (x0 - 0.1, y0 + 6.0, z0 + 2.2), 58.0, Look(
@@ -388,12 +433,12 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
     k.node("stars_shown", "effect_output")
     k.wire("stars.geometry stars_shown.geometry")
     k.put(e, "build the jetty")
-    moon = _light("moon", "sun", at(200.0, -120.0, 110.0), at(0.0, 0.0, 0.0), 0.6, 0.6, (0.62, 0.76, 1.0))
+    moon = _light("moon", "sun", at(70.0, -200.0, 95.0), at(0.0, 0.0, 0.0), 0.6, 0.6, (0.62, 0.76, 1.0))
     _shot(e, at(-3.5, -0.6, 2.15), at(16.0, 0.4, 1.5), 56.0, Look(
         exposure=1.5, lights=[moon, *lamps], world=World(kind="gradient", zenith=(0.0035, 0.006, 0.015), horizon=(0.011, 0.017, 0.032), ground=(0.002, 0.003, 0.004)),
         atmosphere=Atmosphere(visibility=1300.0, color=(0.9, 0.93, 1.0), anisotropy=0.5, height=2.5, base=level, noise=0.5, noise_scale=14.0,
                               lo=(-260.0, -260.0, level - 1.0), hi=(220.0, 180.0, level + 25.0))), spp=512)
-    _land(e, "glacial_valley", 2048.0, 4.0, 0.04)
+    _land(e, "glacial_valley", 2048.0, 2.0, 0.03, crags=LAKE + 30.0)
     # reeds beside the jetty: put down as things, since the ground does not know of a lake that is only a sheet
     r = _Set()
     r.node("reed", "plant", species="reed")
@@ -403,8 +448,16 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
         r.node(name, "scatter_things", name=name, density=5.0, size=wide, center=list(at(f, s, 0.0)), scale_low=0.6, scale_high=1.1, clump=0.6, clump_size=2.0, lean=6.0)
         r.wire(f"reed_grown.geometry {name}.things", f"land.terrain {name}.terrain")
         r.shown.append(name)
-    r.put(e, "plant the reeds", "reeds")
-    e.plants_add("boreal forest", climate="boreal", density=0.6, size=440.0, center=list(at(470.0, 0.0, 0.0)[:2]), seed=6, name="far_woods")
+    # and rough grass over the shore, thin where people walk to the jetty
+    r.node("shore_grass", "plant", species="meadow grass")
+    r.node("shore_grass_grown", "grow_plant", trunk=False)
+    r.wire("shore_grass.plant shore_grass_grown.plant")
+    for name, f, s, wide, many in (("grass_left", -1.5, -3.6, 6.5, 26.0), ("grass_right", 0.0, 6.0, 7.0, 26.0), ("grass_path", -1.0, 1.0, 5.0, 7.0)):
+        r.node(name, "scatter_things", name=name, density=many, size=wide, center=list(at(f, s, 0.0)), scale_low=0.25, scale_high=0.6, clump=0.5, clump_size=0.7, lean=10.0)
+        r.wire(f"shore_grass_grown.geometry {name}.things", f"land.terrain {name}.terrain")
+        r.shown.append(name)
+    r.put(e, "plant the shore", "shore_plants")
+    e.plants_add("boreal forest", climate="boreal", density=0.6, size=520.0, center=list(at(500.0, 0.0, 0.0)[:2]), seed=6, name="far_woods")
     return _done(e)
 
 
@@ -412,7 +465,7 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
     """A cavern with a hole in its roof: daylight falls through it onto mossy boulders beside a dark pool, and a fire out of sight
     warms the passage to the side."""
     e, k = _start(seed, device), _Set()
-    rock = k.stuff("cave_rock", (0.1, 0.085, 0.07), (0.27, 0.235, 0.195), scale=0.9, roughness=0.72, bump=0.09, vary=0.15, detail=10.0)
+    rock = k.weathered("cave_rock", (0.085, 0.072, 0.058), (0.26, 0.225, 0.185), moss=-1.0, crust=(0.34, 0.31, 0.26), scale=1.5, bump=0.16, pits=5.0, roughness=0.8)
     # the rock, and the rooms cut out of it, run together
     k.node("rock_mass", "field_box", size=[27.0, 34.0, 14.0], center=[0.0, 4.5, 3.5], corner_radius=0.5)
     for name, r, c in (("hall", 7.4, (0.0, 6.0, 0.9)), ("near_hall", 4.6, (-0.6, -3.4, 1.0)), ("side_hall", 4.4, (6.0, 9.5, 0.6)), ("back_hall", 4.0, (-5.0, 13.5, 0.7))):
@@ -423,10 +476,10 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
     k.node("roof_hole", "field_cylinder", radius=1.7, height=9.0, center=[0.6, 7.4, 10.0], edge_radius=0.3)
     k.node("pool_bed", "field_sphere", radius=5.4, center=[-2.2, 4.2, 3.9])
     k.cut("hollow", "rooms_flat", "roof_hole", "pool_bed", mode="union", seam="smooth", radius=0.8)
-    k.mesh(k.cut("cavern", "rock_mass", "hollow"), 288)
+    k.mesh(k.cut("cavern", "rock_mass", "hollow"), 384)
     # broken rock: big bulges and small ones, as real shape
     k.node("rock_place", "value_position")
-    k.node("bulges", "value_noise", scale=0.3, detail=6.0, roughness=0.5, distortion=0.3)
+    k.node("bulges", "value_noise", scale=0.3, detail=8.0, roughness=0.6, distortion=0.5)
     k.node("bulges_even", "value_vector_math", operation="subtract", b=[0.5, 0.5, 0.5])
     k.node("bulges_size", "value_vector_math", operation="multiply", b=[2.4, 2.4, 1.3])
     k.node("cavern_rough", "value_position_set")
@@ -435,9 +488,7 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
     k.dress("cavern_rough", rock, "cavern_look")
     # stalactites: cones whose tops are lost in the roof, so each comes out as far as the roof there lets it
     k.node("stalactite", "field_cone", bottom_radius=0.025, top_radius=0.42, height=4.6, center=[0.0, 0.0, 2.3])
-    k.node("stalactite_rings", "field_displace", pattern="bumps", amplitude=0.018, scale=0.14)
-    k.wire("stalactite.field stalactite_rings.field")
-    cone = k.dress(k.mesh("stalactite_rings", 128), rock, "stalactite_look", show=False)
+    cone = k.dress(k.mesh(k.worn("stalactite", 0.09, 0.42), 224), rock, "stalactite_look", show=False)
     for i, (x, y, z, n) in enumerate(((-4.2, 3.2, 4.9, 6), (-3.4, 7.4, 5.3, 7), (1.8, 9.2, 4.7, 5), (-2.4, -0.6, 4.7, 4))):
         k.node(f"stalactites_{i + 1}_row", "copies_array", count=n, move=[0.75, 0.12, 0.0], vary_move=[0.35, 0.8, 0.45], vary_scale=0.35, vary_turn=[2.0, 2.0, 180.0], seed=i + 1)
         k.node(f"stalactites_{i + 1}", "transform_geometry", translate=[x, y, z])

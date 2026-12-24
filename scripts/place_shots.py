@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import library_pictures as LP
 
-WANT = ("start:cottage_interior", "start:cave", "start:old_ruin", "start:night_lake", "start:mountain_morning",
+WANT = ("start:night_lake", "start:old_ruin", "start:cave", "start:cottage_interior", "start:mountain_morning",
         "light:god_rays", "light:stage_beams", "light:scifi_hangar", "light:stormy")
 WIDTH, HEIGHT, LINE = 1200, 800, 60_000
 
