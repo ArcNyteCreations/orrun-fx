@@ -501,11 +501,11 @@ def test_the_timeline_header_folds_only_what_does_not_fit(stage, app):
     w.resize(1920, 1080)
     w.stage.on_drawer("Timeline", True)
     wait_until(lambda: w.timeline.header.width() > 1050, 20, pump=app.processEvents)
-    w.timeline.header.resize(2400, w.timeline.header.height())  # room for all of it in any font (Windows CI's is far wider)
-    w._fit_headers()  # now: once events run, the window's layout gives the header its own width back
-    assert not any(x.isHidden() for x in (*w.timeline_menus, w.rate_label, w.time_label)), w.timeline.header.lay.sizeHint().width()
+    w.timeline.header.setFixedWidth(2400)  # room for all of it in any font (Windows CI's is far wider); a plain resize is undone
+    app.processEvents()                    # by the window's layout, at once when a folded group is shown again
+    assert not any(x.isHidden() for x in (*w.timeline_menus, w.rate_label, w.time_label)), w.timeline.header.width()
     assert w.timeline_more.isHidden()
-    w.timeline.header.resize(420, w.timeline.header.height())
+    w.timeline.header.setFixedWidth(420)
     app.processEvents()
     assert all(b.isHidden() for b in w.timeline_menus) and not w.timeline_more.isHidden()
     assert w.timeline.header.lay.sizeHint().width() < 700
