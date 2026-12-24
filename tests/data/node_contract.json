@@ -7810,7 +7810,8 @@
    "rocks"
   ],
   "outputs": [
-   "field"
+   "field",
+   "terrain"
   ],
   "params": {
    "at": [

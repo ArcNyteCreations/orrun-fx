@@ -154,6 +154,26 @@ class Sheet:
         """How far points count as from the lines."""
         return np.min([polyline_query(p, x, y)[0] + off for p, off in self.lines], axis=0)
 
+    def stand(self, x, y) -> tuple[np.ndarray, np.ndarray]:
+        """The height things stand at on the finished ground, its own bumps and the dirt round rocks included (a texture's
+        stones are not), and the ring each point is in."""
+        from .scatter import point_layers
+
+        sp, last = self.spec, len(self.cells) - 1
+        L = point_layers(self.t, x, y, 0.25)
+        z = np.array(L["height"], float)
+        k = (np.minimum(np.searchsorted(np.array(self.reach), self.away(x, y), side="right"), last) if self.lines
+             else np.full(len(z), last))
+        for ring in np.unique(k):  # a coarse ring leaves the small bumps out
+            on, c = k == ring, float(self.cells[ring])
+            if sp.relief > 0:
+                W = L["materials"][on]
+                W = self._patches(W, x[on], y[on], c) if sp.patches > 0 else W
+                z[on] += sp.relief * (W * RELIEF).sum(-1) * self._relief(x[on], y[on], c)
+            if self.banks is not None:
+                z[on] += self.banks.lift_at(x[on], y[on], c)
+        return z, k
+
     def _read(self, i0: int, j0: int, nx: int, ny: int, step: float) -> dict:
         """``Terrain.raster``'s height and materials, put together from squares that are worked out once: tiles, levels and rings
         read much of the same ground, and every sample is a function of its place alone."""
@@ -720,9 +740,9 @@ def _foot(st) -> float:
 def place_rocks(sh: Sheet, box, stores: list) -> tuple[list[np.ndarray], list[np.ndarray]]:
     """Per rock model the (n, 3, 4) matrices Terrain Scatter gives it, and the ground's (n, 2) slope there: each rock stands on the finished ground, sunk by the
     stage's share of its own height. Rocks too small for the ground's cell where they lie are left out."""
-    from .scatter import point_layers, scatter
+    from .scatter import scatter
 
-    t, sp = sh.t, sh.spec
+    t = sh.t
     lo = np.array([st.bounds()[0] for st in stores], np.float64)
     hi = np.array([st.bounds()[1] for st in stores], np.float64)
     big = np.max(hi - lo, axis=1)
@@ -754,22 +774,8 @@ def place_rocks(sh: Sheet, box, stores: list) -> tuple[list[np.ndarray], list[np
             continue
         which = pts["asset"] % len(stores)
         size = pts["pscale"]
-        L = point_layers(t, pos[:, 0], pos[:, 1], 0.25)
-        z = L["height"]
-        if sh.lines:
-            d = sh.away(pos[:, 0], pos[:, 1])
-            k = np.minimum(np.searchsorted(np.array(sh.reach), d, side="right"), len(sh.cells) - 1)
-        else:
-            k = np.full(len(pos), len(sh.cells) - 1)
-        c = np.array(sh.cells)[k]
-        keep = big[which] * size >= 2 * c
-        if sp.relief > 0:
-            z = z.copy()
-            for ring in np.unique(k):  # the ground's own bumps there: a coarse ring leaves the small ones out
-                on, cl = k == ring, float(sh.cells[ring])
-                x_, y_, W = pos[on, 0], pos[on, 1], L["materials"][on]
-                W = sh._patches(W, x_, y_, cl) if sp.patches > 0 else W
-                z[on] += sp.relief * (W * RELIEF).sum(-1) * sh._relief(x_, y_, cl)
+        z, k = sh.stand(pos[:, 0], pos[:, 1])
+        keep = big[which] * size >= 2 * np.array(sh.cells)[k]
         w, x, y, q = pts["orient"].T
         R = np.stack([1 - 2 * (y * y + q * q), 2 * (x * y - w * q), 2 * (x * q + w * y),
                       2 * (x * y + w * q), 1 - 2 * (x * x + q * q), 2 * (y * q - w * x),
@@ -791,6 +797,37 @@ def place_rocks(sh: Sheet, box, stores: list) -> tuple[list[np.ndarray], list[np
     return got, [np.concatenate(m) if m else np.zeros((0, 2)) for m in lean]
 
 
+def sheet_of(t: Terrain, box, cell: float, spec: GroundSpec, rocks=()) -> tuple[Sheet, bool, list, list]:
+    """The ground's sheet with the dirt round its rocks, whether it has fine rings, and where each rock model stands."""
+    hero = spec.path is not None and spec.near > 0 and spec.near < cell
+    rings, _ = ring_cells(spec.near, cell) if hero else ([], cell)
+    sh = Sheet(t, spec if hero else _without_path(spec), [*rings, cell])
+    sh.box = box
+    placed, lean = place_rocks(sh, box, list(rocks)) if len(rocks) else ([], [])
+    if hero and spec.banks > 0 and any(len(m) for m in placed):
+        sh.banks = Banks([Outline(st, _foot(st)) for st in rocks], placed, lean, spec.banks, t.seed)
+    return sh, hero, placed, lean
+
+
+class BuiltTerrain(Terrain):
+    """The same terrain, which also knows the ground that was built from it, so that plants and things stand on that."""
+
+    __slots__ = ("_sheet", "make")
+
+    def __init__(self, t: Terrain, make):
+        """``make()`` gives what ``sheet_of`` takes after the terrain; it is called when something first stands here."""
+        super().__init__(t.world, t.macro_params, t.features, t.stages)
+        self.make, self._sheet = make, None
+
+    def __reduce__(self):
+        return BuiltTerrain, (Terrain(self.world, self.macro_params, self.features, self.stages), self.make)
+
+    def stand(self, x, y) -> np.ndarray:
+        if self._sheet is None:
+            self._sheet = sheet_of(self, *self.make())[0]
+        return self._sheet.stand(np.asarray(x, float), np.asarray(y, float))[0]
+
+
 def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain", rocks=()):
     """The ground over ``box`` (x0, y0, x1, y1) as an assembly store, with ``rocks`` (stores) where the terrain's scatter
     stages put them. Its ``view_store()`` is the whole tile at the
@@ -798,20 +835,14 @@ def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain",
     from ..unified.bricks import BrickStore
 
     cell = float(cell)
-    hero = spec.path is not None and spec.near > 0 and spec.near < cell
-    rings, _ = ring_cells(spec.near, cell) if hero else ([], cell)
-    sh = Sheet(t, spec if hero else _without_path(spec), [*rings, cell])
+    sh, hero, placed, _ = sheet_of(t, box, cell, spec, rocks)
     far = len(sh.cells) - 1
-    sh.box = box
     i0, j0, nx, ny = region_indices(box, cell)
     H = t.raster(i0, j0, nx, ny, cell, surface=False)["height"]
     top = BRICK * cell * 64
     z0 = math.floor((float(H.min()) - 0.05 * float(np.ptp(H)) - 20 * cell - 5) / top) * top  # one floor for every ring
     total = 0
     refs = []
-    placed, lean = place_rocks(sh, box, list(rocks)) if len(rocks) else ([], [])
-    if hero and spec.banks > 0 and any(len(m) for m in placed):
-        sh.banks = Banks([Outline(st, _foot(st)) for st in rocks], placed, lean, spec.banks, t.seed)
     with ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, 8))) as pool:
         whole = _store(sh, far, _columns(sh, far, box, hole=False), z0, f"{name}.far", pool)
         if hero:

@@ -4,6 +4,7 @@ the ground, and detail along the camera's way (docs/plans/rocks-and-ground.md, a
 
 from __future__ import annotations
 
+import pickle
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -598,3 +599,30 @@ def test_no_dirt_where_the_ground_is_too_coarse_for_it():
     assert up.min() >= 0 and soil.max() <= 1 and up[:, X[0] > 0].mean() > 1.2 * up[:, X[0] < 0].mean()  # more on the uphill side
     assert b.lift(*np.meshgrid(np.arange(-8, 8) * 2.0, np.arange(-8, 8) * 2.0), 2.0) is None
     assert b.key(50, 50, 60, 60) == b"" and b.key(-1, -1, 1, 1)
+
+
+def test_plants_stand_on_the_built_ground_and_not_above_or_in_it():
+    from splatchar.model.recipe import EXTERNALS
+
+
+    e = Engine()
+    e.create_node("terrain_macro", "land", {"size": 64, "steps": 10})
+    e.create_node("rock", "stone", {"size": [1.2, 1.0, 0.8]})
+    e.create_node("terrain_scatter", "stones", {"spacing": 4.0, "density": 1.0})
+    e.create_node("terrain_to_field", "ground", {"size": 32.0, "cell": 1.0, "near": 0.0625, "radius": 5.0, "relief": 0.3, "depth": 0.0})
+    e.connect("land", "terrain", "stones", "terrain")
+    e.connect("stones", "terrain", "ground", "terrain")
+    e.connect("stone", "field", "ground", "rocks")
+    grown = e.plants_add("meadow", size=8.0)["nodes"]["plants"]
+    assert {"from": "ground", "out": "terrain", "to": grown, "in": "terrain"} in e.scene.graph["links"]
+    out = G.Graph(e.scene.graph).evaluate("ground")
+    t, plain = out["terrain"], G.Graph(e.scene.graph).evaluate("stones")["terrain"]
+    st = EXTERNALS[out["field"].nodes["ground"]["ref"]].store
+    x, y = np.random.default_rng(2).uniform(-3.0, 3.0, (2, 400))
+    z = t.stand(x, y)
+    smooth = TG.reader(plain, 0.25)(x, y)
+    assert np.abs(z - smooth).max() > 0.08  # else this shows nothing
+    off = np.abs(_top(st.refs[0], x, y, z.min() - 1.0, z.max() + 1.0) - z)
+    assert np.quantile(off, 0.95) < 0.02 and off.max() < 0.1, (np.quantile(off, 0.95), off.max())
+    again = pickle.loads(pickle.dumps(t))  # noqa: S301 - our own
+    assert np.array_equal(again.stand(x, y), z)

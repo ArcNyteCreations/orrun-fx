@@ -142,6 +142,8 @@ face stay, sink back or are gone. They are part of the ground and meet it withou
 - Not yet: meandering rivers, braids, deltas, coasts (T4); sims carving terrain (T5); a learned terrain prior (T6).
 - Only Alpine and Rolling hills are matched to elevation data; the other presets are made by eye.
 - The Solid shading mode shows the tile and its scattered rocks in clay, at the far cell, without the fine ground. Rendered, final renders, the map card and exports show the materials.
+- Plants and scattered things (docs/PLANTS.md) stand on the built ground, its bumps and the dirt round its rocks included, when
+  they are wired to the node's *Terrain* output. *Grow* and the Library do that for you.
 - Files made before the fine ground keep the first Terrain To Field Model and look as they did. *Upgrade* on the node moves
   it to the new one.
 

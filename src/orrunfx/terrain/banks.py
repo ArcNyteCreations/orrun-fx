@@ -94,17 +94,34 @@ class Banks:
             if a >= b or u >= v:
                 continue
             s = (slice(u, v), slice(a, b))
-            x, y = X[s], Y[s]
-            dx, dy = x - self.at[i, 0], y - self.at[i, 1]
-            B = self.back[i]
-            d = self.outlines[self.which[i]].at(B[0, 0] * dx + B[0, 1] * dy, B[1, 0] * dx + B[1, 1] * dy) * self.size[i]
-            w, high = self.wide[i], self.high[i]
-            # uneven all the way round, and higher where the slope brings earth down
-            n = gradient(x / (3.1 * w), y / (3.1 * w), self.seed, 941) + 0.5 * gradient(x / w, y / w, self.seed, 943)
-            q = np.maximum(np.hypot(x - m[0], y - m[1]), 1e-6)
-            hill = ((x - m[0]) * self.slope[i, 0] + (y - m[1]) * self.slope[i, 1]) / q
-            much = np.clip(0.72 + 0.75 * n + 1.3 * hill, 0.12, 1.9)
-            t = np.clip(d / (w * (0.55 + 0.45 * much)), 0, 1)
-            up[s] = np.maximum(up[s], f * high * much * (1 - t) ** 2 * (1 + 0.6 * t))
-            soil[s] = np.maximum(soil[s], f * (1 - smoothstep(0.2, 1.1, d / w - 0.7 * n)))
+            z, m = self._round(i, f, X[s], Y[s])
+            up[s], soil[s] = np.maximum(up[s], z), np.maximum(soil[s], m)
         return up, soil
+
+    def lift_at(self, x, y, c: float) -> np.ndarray:
+        """The metres of dirt at any points, as ``lift`` has them on a lattice of cells ``c``."""
+        up = np.zeros(len(x))
+        fade = np.clip(self.wide / (1.5 * c) - 1, 0, 1)
+        on = np.flatnonzero(fade > 0)
+        if len(on) and len(x):
+            from scipy.spatial import KDTree
+
+            for i, hit in zip(on, KDTree(np.stack([x, y], 1)).query_ball_point(self.mid[on][:, :2], self.r[on]), strict=True):
+                if hit:
+                    up[hit] = np.maximum(up[hit], self._round(i, fade[i], x[hit], y[hit])[0])
+        return up
+
+    def _round(self, i, f, x, y) -> tuple[np.ndarray, np.ndarray]:
+        """The dirt one rock has round it and how much it covers, at points."""
+        m = self.mid[i]
+        dx, dy = x - self.at[i, 0], y - self.at[i, 1]
+        B = self.back[i]
+        d = self.outlines[self.which[i]].at(B[0, 0] * dx + B[0, 1] * dy, B[1, 0] * dx + B[1, 1] * dy) * self.size[i]
+        w, high = self.wide[i], self.high[i]
+        # uneven all the way round, and higher where the slope brings earth down
+        n = gradient(x / (3.1 * w), y / (3.1 * w), self.seed, 941) + 0.5 * gradient(x / w, y / w, self.seed, 943)
+        q = np.maximum(np.hypot(x - m[0], y - m[1]), 1e-6)
+        hill = ((x - m[0]) * self.slope[i, 0] + (y - m[1]) * self.slope[i, 1]) / q
+        much = np.clip(0.72 + 0.75 * n + 1.3 * hill, 0.12, 1.9)
+        t = np.clip(d / (w * (0.55 + 0.45 * much)), 0, 1)
+        return f * high * much * (1 - t) ** 2 * (1 + 0.6 * t), f * (1 - smoothstep(0.2, 1.1, d / w - 0.7 * n))

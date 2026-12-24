@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import partial
 
 from ..fields import ground as FG
 from ..fields.ground import MATERIALS as FG_MATERIALS
@@ -504,7 +505,7 @@ def _v2_from_1(p: dict) -> dict:
 
 
 @node("terrain_to_field", "Terrain To Field Model", "terrain", "terrain", inputs=[TERRAIN_IN, FOCUS_IN, ROCKS_IN],
-      outputs=[FIELD_OUT], version=2, upgrade=_v2_from_1, params=_V2,
+      outputs=[FIELD_OUT, TERRAIN_OUT], version=2, upgrade=_v2_from_1, params=_V2,
       defaults={"center": (0.0, 0.0, 0.0), "size": 512.0, "cell": 2.0, "hero": True, "at": (0.0, 0.0, 0.0), "near": 0.02,
                 "radius": 6.0, "depth": 1.0, "midlevel": 0.5, "fine": 1.0, "texture_size": 1.0, "relief": 0.12, "relief_size": 3.0, "patches": 0.4, "tint": 0.35, "bands": 0.6, "banks": 1.0,
                 "max_bricks": 400_000, **{k: "auto" for k in _SURFACES}},
@@ -512,11 +513,11 @@ def _v2_from_1(p: dict) -> dict:
 def _terrain_to_field_2(ctx, inputs, p):
     """Builds a region of the terrain into bricks with its real surface: scanned rock, scree, soil, grass, sand and snow
     whose stones are geometry near the camera. Wire Follow Camera into Focus to keep the finest ground under a moving
-    camera, and rocks into Rocks to place them where Terrain Scatter says. Polygons only on export."""
+    camera, and rocks into Rocks to place them where Terrain Scatter says. Plants and things wired to its Terrain output
+    stand on this ground, bumps and all. Polygons only on export."""
     from splatchar.model.recipe import EXTERNALS
 
     from ..fields.model import FieldModel
-    from ..terrain import focus as TF
     from ..terrain import ground as TG
     from .import_nodes import StoreShape
 
@@ -535,24 +536,31 @@ def _terrain_to_field_2(ctx, inputs, p):
     shape = EXTERNALS.get("import-terrain-" + key)
     if shape is None:
         try:
-            lines = None
-            if p["hero"]:
-                runs = TF.parse(focus["path"]) if focus else []
-                lines = (TF.lines(runs, TG.reader(t, cell), float(p["radius"]), bool(focus["look_at"])) if runs
-                         else [([[float(p["at"][0]), float(p["at"][1])]], 0.0)])
-            spec = TG.GroundSpec(
-                path=lines, near=float(p["near"]), radius=float(p["radius"]), depth=float(p["depth"]), relief=float(p["relief"]),
-                relief_size=float(p["relief_size"]), patches=float(p["patches"]), tint=float(p["tint"]), bands=float(p["bands"]), banks=float(p["banks"]), max_bricks=int(p["max_bricks"]),
-                layers=FG.layers_of(TG.surfaces(t, [p[k] for k in _SURFACES]), scale=float(p["texture_size"]), height=float(p["depth"]),
-                                    midlevel=float(p["midlevel"]), fine=float(p["fine"])))
-            stores = []
-            for f in rocks:
-                stores += rock_stores(f)
-            st = TG.build(t, box, cell, spec, name=ctx.node_id, rocks=stores)
+            *what, stores = _ground_parts(t, box, dict(p), focus, rocks)
+            st = TG.build(t, *what, name=ctx.node_id, rocks=stores)
         except (TerrainError, ValueError) as e:
             raise GraphError(f"node {ctx.node_id!r}: {e}") from None
         shape = StoreShape(st, "terrain-" + key).register()
-    return {"field": FieldModel({ctx.node_id: {"kind": "external", "ref": shape.ref}}, ctx.node_id)}
+    return {"field": FieldModel({ctx.node_id: {"kind": "external", "ref": shape.ref}}, ctx.node_id),
+            "terrain": TG.BuiltTerrain(t, partial(_ground_parts, t, box, dict(p), focus, rocks))}
+
+
+def _ground_parts(t, box, p, focus, rocks) -> tuple:
+    """What the ground is built from: its box, far cell, surface and rock models."""
+    from ..terrain import focus as TF
+    from ..terrain import ground as TG
+
+    lines, cell = None, float(p["cell"])
+    if p["hero"]:
+        runs = TF.parse(focus["path"]) if focus else []
+        lines = (TF.lines(runs, TG.reader(t, cell), float(p["radius"]), bool(focus["look_at"])) if runs
+                 else [([[float(p["at"][0]), float(p["at"][1])]], 0.0)])
+    spec = TG.GroundSpec(
+        path=lines, near=float(p["near"]), radius=float(p["radius"]), depth=float(p["depth"]), relief=float(p["relief"]),
+        relief_size=float(p["relief_size"]), patches=float(p["patches"]), tint=float(p["tint"]), bands=float(p["bands"]), banks=float(p["banks"]), max_bricks=int(p["max_bricks"]),
+        layers=FG.layers_of(TG.surfaces(t, [p[k] for k in _SURFACES]), scale=float(p["texture_size"]), height=float(p["depth"]),
+                            midlevel=float(p["midlevel"]), fine=float(p["fine"])))
+    return box, cell, spec, [st for f in rocks for st in rock_stores(f)]
 
 
 def rock_stores(f) -> list:
