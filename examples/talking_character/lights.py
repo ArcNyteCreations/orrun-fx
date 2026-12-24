@@ -22,7 +22,7 @@ out = Path("slang-out").resolve()
 out.mkdir(exist_ok=True)
 t = time.time()
 e = clip.build()
-e.create_camera("Face", eye=EYE, target=[0.0, -0.02, 1.27], fov=11.0)
+e.create_camera("Face", eye=EYE, target=[0.0, -0.02, 1.21], fov=11.0)
 with O.one_card():
     for light in ("golden_hour", "portrait", "window", "overcast", "book_light"):
         e.apply_light_preset(light, subject="Girl", eye=EYE)
