@@ -1806,7 +1806,7 @@ class Graph:
                 st["summary_parts"] = self.summary_parts(k)
             st["summary"] = "".join(text for text, _ in st["summary_parts"])
             vals = run.values.get(k)
-            if vals is not None and self.type_of(k).name == "text_warning" and (g := vals.get("geometry")) is not None and g.has_attrib("detail", "note"):
+            if vals is not None and self.type_of(k).name in ("text_warning", "library_model") and (g := vals.get("geometry")) is not None and g.has_attrib("detail", "note"):
                 st["note"] = str(g.read("detail", "note")[0])  # what a Warn node has to say
                 st["summary_parts"], st["summary"] = [[st["note"], True]], st["note"]
             if vals is not None:
@@ -2377,5 +2377,6 @@ from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EF
 from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
+from . import model_nodes  # noqa: E402,F401  (registers the Library's ready-made models: docs/LIBRARY.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

@@ -50,6 +50,7 @@ from ..library import sources as SRC
 from ..library import store as S
 from ..library.commands import MODELS, SKIES, uses_in
 from ..library.files import size_text
+from ..library.props import bytes_of
 from . import icons
 from .glass_tokens import qcolor
 from .theme import TOKENS
@@ -569,9 +570,9 @@ class LibraryPanel(QWidget):
         if r["tags"]:
             lines.append("Tags: " + ", ".join(r["tags"][:10]))
         self.version.clear()
-        web = r["ref"].startswith("web:")
+        web = r["ref"].startswith(("web:", "prop:"))  # fetched when it is used
         if web:
-            lines.append(f"{r['size_m']:g} m across" + (" · downloaded" if r["here"] else ""))
+            lines.append((f"{r['size_m']:g} m across" if "size_m" in r else size_text(bytes_of(r["ref"][5:], self.res.currentText()))) + (" · downloaded" if r["here"] else ""))
         if r["saved"]:
             try:
                 a = S.get(r["ref"][6:])
@@ -675,17 +676,19 @@ class LibraryPanel(QWidget):
         elif prefix == "start":
             w.load_preset(key)
             S.used(ref)
+        elif prefix == "prop":
+            self._download(ref, key, "", position)
         else:
             args = {"ref": ref} if position is None else {"ref": ref, "position": [float(x) for x in position]}
             w.cancel_cook()
             w.stop()
             w.send_args("library_place", args)
 
-    def _download(self, ref: str, key: str, node: str) -> None:
+    def _download(self, ref: str, key: str, node: str, position: list[float] | None = None) -> None:
         if self.busy:
             self.says.setText("One download at a time: the last one is still coming")
             return
-        site, name = key.split("/", 1)
+        site, _, name = key.rpartition("/")
         res = self.res.currentText()
         self.busy = ref
         self.bar.setValue(0)
@@ -695,22 +698,34 @@ class LibraryPanel(QWidget):
 
         def get():
             from ..paint import library as L
+            from ..library import props as P
+
+            def moved(d, t):
+                self.results.post(self.bar.setValue, int(1000 * d / t) if t else 0)
 
             try:
-                L.fetch(site, name, res, lambda d, t: self.results.post(self.bar.setValue, int(1000 * d / t) if t else 0),
-                        self.stop)
-                self.results.post(self._fetched, ref, node, res, "")
+                if site:
+                    L.fetch(site, name, res, moved, self.stop)
+                else:
+                    P.fetch(name, res, moved, self.stop)
+                self.results.post(self._fetched, ref, node, res, "", position)
             except Exception as e:  # noqa: BLE001 - said in the panel
-                self.results.post(self._fetched, ref, node, res, str(e))
+                self.results.post(self._fetched, ref, node, res, str(e), position)
 
         self.pool.submit(get)
 
-    def _fetched(self, ref: str, node: str, res: str, error: str) -> None:
+    def _fetched(self, ref: str, node: str, res: str, error: str, position: list[float] | None = None) -> None:
         self.busy = ""
         self.bar.hide()
         self._picked()
         if error:
             self.says.setText(error)
+            return
+        if ref.startswith("prop:"):
+            self.says.setText("")
+            self.win.cancel_cook()
+            self.win.stop()
+            self.win.send_args("library_place", {"ref": ref, "resolution": res, **({"position": [float(x) for x in position]} if position is not None else {})})
             return
         site, name = ref[4:].split("/", 1)
         self.win.send_args("paint_library_add", {"node": node, "source": site, "material": name, "resolution": res})

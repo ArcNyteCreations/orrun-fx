@@ -1,5 +1,5 @@
 {
- "api": "1.18",
+ "api": "1.19",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2114,6 +2114,10 @@
    "all_versions": "optional",
    "path": "required",
    "refs": "required"
+  },
+  "library_fetch": {
+   "ref": "optional",
+   "resolution": "optional"
   },
   "library_folders": {
    "add": "optional",

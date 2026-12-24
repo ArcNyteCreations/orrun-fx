@@ -14,6 +14,10 @@ smart materials), the free materials of Poly Haven and ambientCG, skies, node as
   materials paint the shown field, a scene opens (dragged
   in, it joins the open scene as a reference). Each is one undo step. A node asset lands in the node editor. A free material is downloaded first, at the size
   you pick.
+- **Models** has furniture, household things, tools, food, lights, castle parts and more, all CC0, at their real size. The first time one is
+  used it is downloaded, at the size of pictures you pick (1k, 2k or 4k for close-ups). It lands as a **Model** node with handles to move and
+  turn it, its size, tint and detail, and for an animal its motion, speed and start. Wire it into Scatter Things for many. A scene
+  keeps the model's name; on a computer that lacks it, the node says so and `library_fetch` gets every model the scene needs.
 - **Save**: Save > Selected Objects takes the picked objects or nodes, what feeds them and the files they read. This
   Shot's Lighting, Whole Scene, Model File and Sky File save the rest. Model and sky files dropped on the Library are
   saved too. The picture is the view at that moment (model and sky files start without one); Retake Picture replaces it.
@@ -45,11 +49,13 @@ downloaded free materials also stay where they were.
 ## For agents
 
 `library_search`, `library_info`, `library_place`, `library_save`, `library_edit`, `library_remove`, `library_restore`,
-`library_export`, `library_import`, `library_folders`, `library_uses`.
+`library_export`, `library_import`, `library_folders`, `library_uses`, `library_fetch`.
 
 ## For contributors
 
 - A ready-made kind of thing joins with one listing function in `src/orrunfx/library/sources.py` (`SOURCES`) and a branch in
   `library_place`. Nothing is copied into a second store.
+- Ready-made models are `src/orrunfx/library/props.json`, written by `scripts/library_props.py`: add a line there and run it. Only CC0,
+  and only what looks real.
 - Pictures of the built-in presets are `src/orrunfx/library/pictures/<prefix>/<key>.jpg` (the parts of its ref, `light:portrait`), made by
   `scripts/library_pictures.py`. Run it after adding a preset.

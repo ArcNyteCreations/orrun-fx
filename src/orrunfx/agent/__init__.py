@@ -37,7 +37,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "assets": ("create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
                "look_inside_asset", "edit_asset", "finish_asset_edit"),
     "library": ("library_search", "library_info", "library_place", "library_save", "library_edit", "library_remove",
-                "library_restore", "library_export", "library_import", "library_folders", "library_uses"),
+                "library_restore", "library_export", "library_import", "library_folders", "library_uses", "library_fetch"),
     "subnets": ("create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                 "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
     "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),
