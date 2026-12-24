@@ -23,21 +23,27 @@ PORES = ((8.0, 18.0), (0.35, 1.0))
 # Judged in the first studio picture: at the creator's 0.5 with full oiliness a nose and forehead shone in sharp-edged patches, like
 # plastic, and full unevenness with many freckles looked like dirt.
 SHEEN = {"roughness": 0.56, "oiliness": 0.5}
-UNEVEN = 0.7
+# A child's skin is the evenest: at a grown-up's settings a ten year old looked blotchy and made up (judged; no measurements).
+UNEVEN = ((10.0, 25.0), (0.2, 0.7))  # (years), (unevenness)
+DEFINITION = ((8.0, 18.0), (0.25, 1.0))  # also how much redder than the face the lips are
 MOLES = 0.9  # a year up to 30: about 25 to 30 on a grown body
 PART = 200_000  # points at a time
 
 
 def recipe(tone: float, age: float, seed: int = 0) -> R.Skin:
-    """A person's skin: their tone, a few freckles where it is light, moles that come with the years, full definition.
+    """A person's skin: their tone, a few freckles where it is light, moles that come with the years, and the definition of their age.
     ``seed``: the person's own, so no two have the same moles."""
-    lay = [R.Layer("tone", {**R.TONE, "tone": float(tone), "age": float(age), "unevenness": UNEVEN})]
+    lay = [
+        R.Layer(
+            "tone", {**R.TONE, "tone": float(tone), "age": float(age), "unevenness": float(np.interp(age, *UNEVEN))}
+        )
+    ]
     freckles = 0.8 * max(0.0, 1.0 - tone / 0.3) * float(np.clip((age - 3.0) / 6.0, 0.0, 1.0))
     if freckles > 0:
         lay.append(R.Layer("freckles", {**R.MARK["freckles"], "density": freckles, "seed": seed}))
     if n := round(MOLES * min(age, 30.0)):
         lay.append(R.Layer("moles", {**R.MARK["moles"], "count": n, "seed": seed}))
-    return R.Skin(tuple(lay), {"definition": 1.0, **SHEEN})
+    return R.Skin(tuple(lay), {"definition": float(np.interp(age, *DEFINITION)), **SHEEN})
 
 
 def source(

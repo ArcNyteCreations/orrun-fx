@@ -301,8 +301,9 @@ MARK_LOOK = {"freckles": (0.09, 0.8), "moles": (0.28, 0.5), "age spots": (0.06, 
 # nose and chin on three scanned heads. The heads differ by 2 to 3 times.
 FACE_FINE = {"melanin_1200um": 0.276, "melanin_3mm": 0.201, "blood_1200um": 0.211, "blood_3mm": 0.22}
 # Lips are "strongly redder" than the skin round them (914 women of four groups, mdedge.com/content/lips-color-characteristics-appear-
-# vary-ethnicity-age; no figures given). At definition 1 their epidermis is this thin, a* 18 where the face has 11 (15 without).
-LIPS_MM = 0.02
+# vary-ethnicity-age; no figures given). At definition 1 their epidermis is this thin, a* 16 where the
+# face has 11 (15 without); at 0.02 mm, a* 18, a rendered mouth looked like lipstick.
+LIPS_MM = 0.028
 ROUGH_LOOK = {"sebum": -0.22, "sweat": -0.12, "dryness": 0.22}  # what the skin's film does to its roughness
 # Oil lies in patches, so a highlight breaks up instead of ending in one clean edge (the idea is Humanoit's "oil variation",
 # github.com/azakhary/humanoit, MIT; nothing is copied). How far roughness swings at definition 1, by patch size in m: judged.
@@ -408,7 +409,7 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
     mel, eu, blood, epi = v[:, 0], v[:, 1], v[:, 2], v[:, 4]
     much = float({**SURFACE, **skin.surface}["definition"])
     if much > 0 and np.any(w["face"] > 0):  # the unevenness the shipped maps leave out, a few millimetres across
-        f = much * w["face"] * (1 - w["lips"])
+        f = much * w["face"] * (1 - w["lips"]) * extra["uneven"]
         mel *= np.exp(f * (FACE_FINE["melanin_1200um"] * value_noise(at.p, 0.0012, seed, 8) + FACE_FINE["melanin_3mm"] * value_noise(at.p, 0.003, seed, 9)))
         blood *= np.exp(f * (FACE_FINE["blood_1200um"] * value_noise(at.p, 0.0012, seed, 10) + FACE_FINE["blood_3mm"] * value_noise(at.p, 0.003, seed, 11)))
     if much > 0:

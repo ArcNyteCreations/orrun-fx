@@ -87,7 +87,7 @@ scale them, and age deepens them. A pore stops growing at 0.25 mm and then there
 - **The face** also gets the small differences in pigment and blood, 1 to 7 mm across, that were measured on three scanned heads. The
   heads differ by 2 to 3 times, so anything from 0.5 to 2 is a real face.
 
-Lips also get a thinner skin and so come out redder (a* 18 instead of 15, where the face has 11), as real lips are against the skin
+Lips also get a thinner skin and so come out redder (a* 16 instead of 15, where the face has 11), as real lips are against the skin
 round them. Oil lies in patches of 2 to 7 mm, so highlights break up instead of ending in a clean edge like on plastic.
 
 Nothing was measured for the body's colors at that size, so they stay as they are. A Skin Surface saved before Definition existed keeps

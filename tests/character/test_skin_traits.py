@@ -683,7 +683,7 @@ def test_definition_shows_more_of_the_skin(body, monkeypatch):
     """Definition deepens the fine lines and makes a face uneven at a few millimetres; at 0 the skin is what it was before."""
     monkeypatch.setattr(SB.RL, "FINEST", 3.9e-3)
     b = SB.SkinBody(body[0], 3.9)
-    old, flat, on = (b.store(R.Skin((tone(),), surface=s)) for s in ({}, {"definition": 0.0}, {"definition": 1.0}))
+    old, flat, on = (b.store(R.Skin((tone(unevenness=1.0),), surface=s)) for s in ({}, {"definition": 0.0}, {"definition": 1.0}))
 
     def of(st, name):
         return st.levels[0].decoded(st.tile_channels[name])
@@ -700,7 +700,7 @@ def test_definition_shows_more_of_the_skin(body, monkeypatch):
 def test_definition_on_a_face_swings_as_the_scans_measured(body):
     at, face = body[1], body[1].weights["face"] > 0.9
     face &= at.weights["lips"] < 0.05
-    a, b, c = (R.values(R.Skin((tone(),), surface={"definition": d}), at).v.astype(float) for d in (0.0, 1.0, 2.0))
+    a, b, c = (R.values(R.Skin((tone(unevenness=1.0),), surface={"definition": d}), at).v.astype(float) for d in (0.0, 1.0, 2.0))
     for k in ("melanin", "blood"):
         i = R.NAMES.index(k)
         swing = np.log(b[face, i] / a[face, i])
@@ -711,7 +711,9 @@ def test_definition_on_a_face_swings_as_the_scans_measured(body):
     away, lips = at.weights["face"] == 0, at.weights["lips"]
     assert np.allclose(a[away & (lips < 1e-6)], b[away & (lips < 1e-6)], rtol=1e-5, atol=0)
     thin = R.NAMES.index("epidermis_mm")  # and the lips' skin is thinner, so they are redder
-    assert b[lips > 0.99, thin] == pytest.approx(R.LIPS_MM, abs=1e-3) and (a[lips > 0.99, thin] > 1.5 * R.LIPS_MM).all()
+    assert b[lips > 0.99, thin] == pytest.approx(R.LIPS_MM, abs=1e-3) and (a[lips > 0.99, thin] > 1.2 * R.LIPS_MM).all()
+    even = [R.values(R.Skin((tone(unevenness=0.0),), surface={"definition": d}), at).v[face, R.NAMES.index("blood")] for d in (0.0, 1.0)]
+    assert np.array_equal(*even)  # no unevenness means none at any definition
 
 
 def test_older_surface_nodes_keep_their_look_until_definition_is_set():
