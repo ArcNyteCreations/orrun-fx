@@ -72,7 +72,8 @@ def a_birch(app, win):
         assert win.edit_mode.mode == "plant"
         m, vp = win.plant_mode, win.viewport
         m.wait()
-        assert m.wood is not None and m.panel.isVisible(), m.error
+        assert m.wood is not None, m.error
+        wait_until(m.panel.isVisible, 30, pump=app.processEvents, what="its tools on the sidebar's Tool page")
         assert np.allclose(m.own[0], [3.0, 1.0, 0.0])  # drawn where it stands, kept in its own metres
         lo, hi = m.wood.min(0), m.wood.max(0)
         vp.camera.target, vp.camera.distance = (lo + hi) / 2, 3.2 * float(np.linalg.norm(hi - lo))
