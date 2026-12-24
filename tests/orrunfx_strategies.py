@@ -159,7 +159,10 @@ def assert_scene_valid(engine: Engine) -> None:
         for o in objs:
             assert isinstance(o.name, str)
             for f, spec in P.SPECS[kind].items():
-                spec.check(f, getattr(o, f))
+                v = getattr(o, f)
+                if isinstance(v, bool) and set(spec.choices or ()) == {"on", "off"}:  # an on/off choice is stored as a bool
+                    v = "on" if v else "off"
+                spec.check(f, v)
             if kind == "fluid_block":
                 assert all(a < b for a, b in zip(o.lo, o.hi, strict=True))
     s = engine.scene.settings

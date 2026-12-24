@@ -4,6 +4,8 @@ liquid cores against numbers worked out by hand. Lavapipe is enough."""
 
 from types import SimpleNamespace
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -31,12 +33,14 @@ def water(x, dx, hi=None, **kw):
 
 def material(kind, x, dx, v=(0, 0, 0), hi=None, gravity=(0, 0, -G), **over):
     m = M.resolve(kind, **over)
-    c = MpmCore((0.5 * dx,) * 3, dx, M.record(m, (dx / 2) ** 3)[None], x, np.broadcast_to(v, x.shape),
+    c = MpmCore((-3.0 * dx,) * 3, dx, M.record(m, (dx / 2) ** 3)[None], x, np.broadcast_to(v, x.shape),
                 np.zeros(len(x), np.uint32), M.plastic_starts(m, x), [M.wave_speed(m)], [m.kind in M.SNOW_KINDS],
                 gravity=gravity)
     if hi is not None:
-        b = mpm_tank(SimpleNamespace(tank=SimpleNamespace(lo=(0, 0, 0), hi=hi)), 0.5)
-        b[0, 19] = 1.0  # the floor feels what lies on it
+        # as the app builds it: the grid's nodes lie on the walls. (Halfway between nodes, sand crept into the floor and
+        # fell out of the tank grain by grain after 5 s.)
+        b = mpm_tank(SimpleNamespace(tank=SimpleNamespace(lo=(0, 0, 0), hi=hi)), 0.5, dx)
+        b[:, 19] = 1.0  # floor and walls feel what leans on them
         c.set_boxes(b)
     return c, Sediment([m], dx / 2)
 
@@ -116,14 +120,19 @@ def test_a_bed_weighs_less_by_the_water_it_displaces_and_lies_still():  # W5, W6
     s, w, ex = wet_bed()
     dry, _ = material("sand", s.read("x"), s.dx, hi=(0.48, 0.32, 1.0))
     load = []
-    run(s, w, ex, 2.5, lambda t: load.append(-s.box_impulses()[0, 2] / H))
+    # 4 s: the water first has to run out from between the grains. Floor and walls together carry the bed: the walls' share
+    # depends on how it got there (they hold a dry bed up by 26 N, and press this one down by 42 N at first)
+    run(s, w, ex, 4.0, lambda t: load.append(-s.box_impulses()[:, 2].sum() / H))
     for _ in range(60):
         dry.run(H)
+    weight = s.n * s.mats[0, 3] * G
     displaced = s.n * s.mats[0, 4] * ex.smats[0, 0] * 1000.0 * G
-    # the walls carry a share of the bed by friction (9 % dry), which goes with what the grains weigh: the same share wet
-    want = -dry.box_impulses()[0, 2] / H * (1.0 - displaced / (s.n * s.mats[0, 3] * G))
-    assert np.mean(load[-60:]) == pytest.approx(want, abs=0.1 * float(displaced))
+    assert -dry.box_impulses()[:, 2].sum() / H == pytest.approx(weight, rel=0.005)
+    assert np.mean(load[-30:]) == pytest.approx(weight - displaced, abs=0.1 * float(displaced))
     assert np.sqrt((s.read("v") ** 2).sum(1).mean()) < 0.02
+    # a cell in the bed that runs out of water particles is not a hole to the sky: that halved the pressure round it for
+    # a step, and the load jumped by a fifth from one step to the next
+    assert np.abs(np.diff(load[-60:])).max() < 0.03 * weight
 
 
 def pressure_level(w, z=0.1):
@@ -177,3 +186,24 @@ def test_runs_repeat_bit_for_bit():  # W6
         got.append((s.read("x"), s.read("v"), w.read("x"), w.read("v")))
     for a, b in zip(*got, strict=True):
         assert np.array_equal(a, b)
+
+
+def test_sand_stays_in_the_tanks_corners_and_an_old_file_keeps_its_sand():
+    """A grain at a corner was pushed out past the end of a wall: 1 % of the sand in 10 s. Files from before format 34
+    lie as they were saved (the same bits as the version before, when this was written)."""
+    from orrunfx.core.commands import Engine
+
+    def sand(tight, frames):
+        e = Engine()
+        e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format32-sand-under-water.orrun"))
+        assert e.scene.settings.tight_beds is False
+        e.scene.settings.tight_beds = tight
+        e.step(frames)
+        assert e.sim.solvers["liquid"].core.fill_pores is tight
+        return e.sim.solvers["mpm"].core.read("x"), np.array(e.scene.tank.hi)
+
+    x, hi = sand(True, 48)
+    assert (x > -5e-4).all() and (x[:, :2] < hi[:2] + 5e-4).all()
+    old, _ = sand(False, 24)
+    assert np.allclose(old.mean(0), [0.24979, 0.17002, 0.06175], atol=5e-5)
+    assert old[:, 1].max() > hi[1] + 1e-3 or old[:, 1].min() < -1e-3  # (they creep out, as saved)

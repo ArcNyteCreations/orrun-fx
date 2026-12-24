@@ -1,5 +1,5 @@
 {
- "api": "1.16",
+ "api": "1.17",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -98,13 +98,21 @@
    "b": "optional",
    "break_force": "optional",
    "break_torque": "optional",
+   "damping": "optional",
+   "enabled": "optional",
    "fasteners": "optional",
    "force_per_metre": "optional",
    "kind": "optional",
+   "limited": "optional",
+   "lower": "optional",
+   "motor_force": "optional",
+   "motor_speed": "optional",
    "name": "required",
+   "pass_through": "optional",
    "point": "optional",
    "spacing": "optional",
-   "stiffness": "optional"
+   "stiffness": "optional",
+   "upper": "optional"
   },
   "add_light": {
    "**": "optional",
@@ -1236,6 +1244,15 @@
    "position": "optional",
    "size": "optional"
   },
+  "create_fissure": {
+   "**": "optional",
+   "curve": "optional",
+   "ground": "optional",
+   "name": "optional",
+   "origin": "optional",
+   "start": "optional",
+   "target": "optional"
+  },
   "create_force": {
    "attach_to": "optional",
    "name": "optional",
@@ -2061,6 +2078,10 @@
   },
   "install_asset": {
    "path": "required"
+  },
+  "join_nearest": {
+   "kind": "optional",
+   "name": "required"
   },
   "land_draw": {
    "at": "optional",
@@ -3087,6 +3108,10 @@
    "panel": "optional",
    "style": "optional",
    "to": "optional"
+  },
+  "set_joint": {
+   "name": "required",
+   "settings": "required"
   },
   "set_keyframe": {
    "component": "optional",

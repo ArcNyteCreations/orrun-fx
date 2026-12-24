@@ -85,8 +85,8 @@ class RichSim(FakeSim):
     def __init__(self, scene):
         super().__init__(scene)
         me = self
-        deb = type("D", (), {"chunks": lambda s: (np.full((2, 3), me.frame, np.float32), np.ones(2, np.float32), None),
-                             "dust": lambda s: (np.zeros((3, 3), np.float32),)})()
+        deb = type("D", (), {"chunks": lambda s: (np.full((2, 3), me.frame, np.float32), np.ones(2, np.float32), np.zeros((2, 3), np.float32)),
+                             "dust": lambda s: (np.zeros((3, 3), np.float32), np.zeros(3, np.float32))})()
         self.solvers["rigid"].debris = deb
         ch = type("C", (), {"runs": [type("Run", (), {"obj": type("O", (), {"name": "kid"})()})()],
                             "skin_mesh": lambda s, n: (np.full((5, 3), me.frame, np.float64),),

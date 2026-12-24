@@ -319,6 +319,11 @@ step(frames=24)
 list_joints()   # per joint: bonds and broken
 ```
 
+Hinges, sliders and pistons (a slider that also turns) take limits and a motor: `limited=True, lower=0, upper=90`
+(degrees, or metres when they slide), `motor_speed` and `motor_force`. `pass_through=True` lets the two parts overlap,
+`enabled=False` turns a joint off. `set_joint(name, {...})` changes one; `join_nearest(name, kind)` joins a solid to what
+it touches. Solids take `friction`, `bounce`, `spin`, `move_damping`, `turn_damping` and `asleep` (still until touched).
+
 Breaks throw out debris chunks and dust (a breakable's `debris` and `dust` scale them; caches write them as
 Points). `destruction_sound(seconds=2)` renders the sound of the shot: every broken piece rings with its own
 shape and material.

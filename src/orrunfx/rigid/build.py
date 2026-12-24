@@ -49,18 +49,49 @@ def overlapping_hulls(hulls: list, min_volume: float = 1.0e-9) -> list[tuple[int
     return out
 
 
-def debris_table(scene, breakables: list, n_bonds: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per bond: debris chunks, dust points and chunk size [m] thrown out where it breaks (none for joints)."""
+def debris_of(br, bb, plain: bool = False) -> tuple[int, int, float]:
+    """Debris chunks, dust points and chunk size [m] a crack of this breakable gives (``plain``: see debris_table)."""
     from ..destruction.materials import CHUNKS_PER_BREAK, DUST_PER_BREAK, dust_share
 
+    piece = (bb.fracture.volume / max(len(bb.fracture.pieces), 1)) ** (1 / 3)
+    return (0 if br.shards > 0 and not plain else int(round(CHUNKS_PER_BREAK * br.debris)),
+            0 if br.dust_cloud > 0 and not plain else int(round(DUST_PER_BREAK * dust_share(bb.material.name) * br.dust)), 0.08 * piece)
+
+
+def debris_table(scene, breakables: list, n_bonds: int, plain: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per bond: debris chunks, dust points and chunk size [m] thrown out where it breaks (none for joints).
+    ``plain``: for a solver that has no shards or dust cloud, so everything gets these instead."""
     chunks, dust = np.zeros(n_bonds, np.int32), np.zeros(n_bonds, np.int32)
     size = np.zeros(n_bonds, np.float32)
     by_name = {br.name: br for br in scene.breakables}
     for bb in breakables:
-        br = by_name[bb.name]
-        piece = (bb.fracture.volume / max(len(bb.fracture.pieces), 1)) ** (1 / 3)
         r = slice(bb.bonds.start, bb.bonds.stop)
-        chunks[r] = int(round(CHUNKS_PER_BREAK * br.debris))
-        dust[r] = int(round(DUST_PER_BREAK * dust_share(bb.material.name) * br.dust))
-        size[r] = 0.08 * piece
+        chunks[r], dust[r], size[r] = debris_of(by_name[bb.name], bb, plain)
     return chunks, dust, size
+
+
+def shard_table(scene, breakables: list, area: np.ndarray, late=()) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per bond: shards its crack gives, (radius of a disc of the facet's area, smallest and largest shard, density) and
+    the number of its breakable (rigid.shards.RigidShards). ``late``: (breakable, bonds) of pieces that broke again."""
+    from .shards import sizes
+
+    n, facet, kind = np.zeros(len(area)), np.zeros((len(area), 4), np.float32), np.zeros(len(area), np.int32)
+    facet[:, 1:3] = 0.001
+    by_name = {br.name: br for br in scene.breakables}
+    for i, bb in enumerate(breakables):
+        r = slice(bb.bonds.start, bb.bonds.stop)
+        piece = (bb.fracture.volume / max(len(bb.fracture.pieces), 1)) ** (1 / 3)
+        a = np.maximum(area[r], 0.0)
+        # a crack of a third of a shard gets one every third time
+        want = by_name[bb.name].shards * a
+        n[r] = np.floor(want + np.random.default_rng(i + 17).random(len(a)))
+        facet[r, 0], facet[r, 3], kind[r] = np.sqrt(a / np.pi), bb.material.density, i
+        facet[r, 1:3] = sizes(piece)
+    for i, (bb, r) in enumerate(late):
+        piece = 0.6 * (bb.fracture.volume / max(len(bb.fracture.pieces), 1)) ** (1 / 3)
+        want = by_name[bb.name].shards * np.maximum(area[r], 0.0)
+        # (a number of its own for each bond, whichever came before it)
+        n[r] = np.floor(want + (r * 0.6180339887498949) % 1.0)
+        facet[r, 0], facet[r, 3], kind[r] = np.sqrt(np.maximum(area[r], 0.0) / np.pi), bb.material.density, i
+        facet[r, 1:3] = sizes(piece)
+    return n, facet, kind

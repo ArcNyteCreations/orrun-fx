@@ -59,6 +59,21 @@ def test_hair_modules_imported_early_still_become_repeatable():
         determinism.use(was)
 
 
+def test_a_repeatable_scene_after_a_fast_one_is_repeatable_in_newton_too():
+    """The hood over hair varied on the 4090 after other scenes had run fast in the session, and never alone."""
+    import newton._src.solvers.vbd.rigid_vbd_kernels
+    import newton._src.solvers.vbd.solver_vbd  # noqa: F401
+
+    was = determinism.is_repeatable()
+    try:
+        for repeatable, want in ((False, wp.DeterministicMode.NOT_GUARANTEED), (True, wp.DeterministicMode.RUN_TO_RUN)):
+            determinism.use(repeatable)
+            for name in ("newton._src.solvers.vbd.rigid_vbd_kernels", "newton._src.solvers.vbd.solver_vbd"):
+                assert module_mode(name) == want, name
+    finally:
+        determinism.use(was)
+
+
 def test_new_scenes_are_fast_and_the_setting_is_checked():
     e = Engine()
     e.new_scene(preset="dam_break", spacing=0.1)

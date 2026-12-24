@@ -30,7 +30,7 @@ from ..simkit.vkreplay import MAX_GROUPS_X, Replay
 
 ENTRIES = ("fl_reset", "fl_mark", "fl_args", "fl_nbr", "fl_p2g", "fl_faces", "fl_cells", "fl_sum", "fl_cg_init",
            "fl_cg_q", "fl_cg_a", "fl_cg_x", "fl_cg_b", "fl_cg_d", "fl_cg_end", "fl_project", "fl_box_force", "fl_g2p", "fl_save",
-           "fl_p2g_sheet", "fl_sheet_water", "fls_mark", "fls_p2g", "fls_faces", "fls_g2p",
+           "fl_p2g_sheet", "fl_sheet_water", "fls_mark", "fls_p2g", "fls_faces", "fls_fill", "fls_g2p",
            "fl_load", "fl_clear_table", "fl_rearm", "fl_vis_fill", "fl_vis_w", "fl_vis_s", "fl_vis_init", "fl_vis_start",
            "fl_vis_q", "fl_vis_x", "fl_vis_b", "fl_vis_d", "fl_vis_end", "fl_vis_wall", "fl_ten_blur", "fl_ten_n", "fl_ten_k", "fl_ten_skin",
            "fm_claim", "fm_link", "fm_reset", "fm_none", "fm_clear", "fm_coarse", "fm_down", "fm_up", "fm_last", "fm_cells",
@@ -137,6 +137,7 @@ class FlipCore:
         self.sheet_by_mass = True  # cloth's push spreads by the water there; False: scenes before format 24
         self.sed = None  # MPM material in the water: (MpmCore, solid share, 1 / grain size, porous) per material
         self.n_sed = 0
+        self.fill_pores = True  # no false air pockets in a wet bed (scene.settings.tight_beds)
         self._sed_solid = False
         self.ocean = None  # open water round this one: flip/ocean.py's OceanTank or flip/patches.py's Patches
         self._idle: tuple | None = None  # (boxes, cloth points, grains) told that there is no water round them
@@ -590,6 +591,8 @@ class FlipCore:
             self._cells(rec, "fl_faces", h, C_GRID)
             if self.n_sed:
                 self._cells(rec, "fls_faces", h, C_GRID)
+                for off in (0, 1, 2) if self.fill_pores else ():
+                    self._cells(rec, "fls_fill", h, C_GRID, off)
             if self.tension > 0:
                 for off in self.ten_passes:
                     self._cells(rec, "fl_ten_blur", h, C_GRID, off)

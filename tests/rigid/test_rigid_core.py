@@ -107,6 +107,19 @@ def test_no_drop_gains_energy():
         assert top < 1.005 * e0
 
 
+def test_overlapping_bodies_ease_apart_when_told_to():
+    speed = {}
+    for limit in (0.0, 0.1):
+        core = RigidCore([part((0, 0, 0)), part((0.16, 0, 0))], [], gravity=(0, 0, 0))  # 4 cm into each other
+        core.part = limit
+        core.touch()
+        run(core, 0.1)
+        speed[limit] = np.linalg.norm(core.read("v")[: 6 * 2].reshape(-1, 6)[:, :3], axis=1).max()
+        x = state(core)[0].reshape(-1, 3)
+        assert x[1, 0] - x[0, 0] > 0.165  # apart they go
+    assert speed[0.1] < 0.12 and speed[0.0] > 5 * speed[0.1]
+
+
 def hung(strength=1e9, offset=0.0):
     """Two 8 kg cubes hanging one under the other from the world by glue."""
     parts = [part((0, 0, 2.0)), part((0, 0, 1.8))]
@@ -163,6 +176,21 @@ def test_the_solvers_import_neither_newton_nor_warp_kernels():
     assert r.returncode == 0, r.stdout + r.stderr[-800:]
 
 
+def test_the_tree_finds_the_same_pairs():
+    """S1 of docs/plans/destruction-film.md: a falling heap ends bit for bit the same with either broad phase."""
+    rng = np.random.default_rng(5)
+    bodies = [part(p, half=rng.uniform(0.04, 0.12, 3), velocity=tuple(rng.normal(size=3))) for p in rng.uniform(-0.8, 0.8, (90, 3)) + (0, 0, 1)]
+    slab = [Plane(), part((0, 0, 0.1), half=(0.5, 0.5, 0.1))]
+    a, b = (RigidCore(bodies, slab, tree=t) for t in (False, True))
+    for _ in range(10):
+        a.step(H, 24)
+        b.step(H, 24)
+        n = int(a.read("pair_at", np.uint32).reshape(2, -1)[1 - a.parity, -1])
+        pa, pb = (c.read("pair").reshape(2, c.cap, -1)[1 - c.parity, :n, :2].view(np.int32) for c in (a, b))
+        assert n and np.array_equal(pa, pb)
+        assert np.array_equal(a.read("x"), b.read("x")) and np.array_equal(a.read("v"), b.read("v"))
+
+
 def test_more_room_for_pairs_changes_nothing():
     """The pair list grows between two frames: the steps after it find the last step's forces, as with room to spare."""
     parts = [part((0.21 * (i % 4), 0.21 * (i // 4 % 2), 0.0995 + 0.199 * (i // 8))) for i in range(24)]
@@ -174,3 +202,25 @@ def test_more_room_for_pairs_changes_nothing():
     assert (tight.read("pair_at", np.uint32) == at).all() and at.max() >= need
     for a, b in zip(state(run(roomy, 6 * H)), state(run(tight, 6 * H)), strict=True):
         assert np.array_equal(a, b)
+
+
+def test_a_sleeper_touched_slowly_is_not_thrown():
+    """While something comes near, a sleeper's contact with the ground is solved though neither can move: no load may pile
+    up in it, to go off once the sleeper wakes."""
+    turned = np.array([0.0, 0.0, np.sin(0.3), np.cos(0.3)])
+    core = RigidCore([part((0, 0, 0.1), rotation=turned), part((0.262, 0, 0.1), friction=0.0)], [Plane(friction=0.0)])
+    run(core, 0.3)
+    core.write("held", np.array([1, 0]), np.int32)
+    v = np.zeros(12)
+    v[6] = -0.1
+    core.write("v", v)
+    top, load, stiff, woke = 0.0, 0.0, 0.0, False
+    for _ in range(300):
+        core.step(H)
+        top = max(top, float(np.abs(state(core)[2][:, :3]).max()))
+        pairs = core.read("pair").reshape(2, -1, 80)[core.parity]
+        pairs = pairs[: core.read("pair_at", np.uint32).reshape(2, -1)[core.parity][core.nb]]
+        load, stiff = max(load, float(pairs[:, [25, 41, 57, 73]].max(initial=0))), max(stiff, float(pairs[:, 28].max(initial=0)))
+        woke |= core.read("held", np.int32)[0] == 0
+    assert woke and top < 0.15
+    assert load < 20 * core.mass[0] * G * H * H and stiff <= core.rho_max * core.mass[0] * 1.001
