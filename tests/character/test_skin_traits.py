@@ -690,7 +690,9 @@ def test_definition_shows_more_of_the_skin(body, monkeypatch):
     for name in ("skin_epi", "skin_derm", "relief", "pores"):
         assert np.array_equal(of(old, name), of(flat, name)), name
     assert 1.5 < of(on, "relief")[..., 0].max() / of(flat, "relief")[..., 0].max() < 2.6
-    assert np.array_equal(of(on, "pores"), of(flat, "pores"))
+    size = {k: st.tile_channels["pores"].physical(of(st, "pores"))[..., 1] for k, st in (("flat", flat), ("on", on))}
+    assert size["flat"].max() <= 0.2501 and 0.4 < size["on"].max() <= 0.6  # measured cheek pores are 0.45 to 0.53 mm wide
+    assert size["on"].mean() > size["flat"].mean() and np.quantile(size["flat"] - size["on"], 0.99) < 0.01  # none get smaller
     assert not np.array_equal(of(on, "skin_derm"), of(flat, "skin_derm"))
 
 

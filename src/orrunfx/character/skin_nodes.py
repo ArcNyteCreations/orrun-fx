@@ -241,7 +241,7 @@ _SURFACE = {
     "film_ior": (_n("Thin film IOR", 1.0, 3.0, (1.0, 2.0)), _S["film_ior"]),
 }  # fmt: skip
 _SURFACE_WIRED = ("pores", "wrinkles", "roughness", "oiliness", "scatter", "coat", "sheen", "film")
-_DEFINITION = _n("Definition", 0.0, 3.0, (0.0, 2.0), help="How much close-up detail shows: deeper fine lines everywhere and, on the face, the small "
+_DEFINITION = _n("Definition", 0.0, 3.0, (0.0, 2.0), help="How much close-up detail shows: deeper fine lines everywhere and, on the face, wider pores and the small "
                  "differences in color measured on scanned heads (1 is their middle). 0 leaves faint lines and an even face")
 
 

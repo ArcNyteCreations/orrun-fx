@@ -82,7 +82,9 @@ scale them, and age deepens them. A pore stops growing at 0.25 mm and then there
 
 - **Fine lines** get deeper everywhere: about 30 µm on a face and 40 µm on the body at 1, against 12 and 22 at 0. Primary skin
   lines measure 20 to 100 µm ([review](https://pmc.ncbi.nlm.nih.gov/articles/PMC11202021/)).
-- **The face** gets the small differences in pigment and blood, 1 to 7 mm across, that were measured on three scanned heads. The
+- **Pores** on a face get their full width, about 0.5 mm on the cheeks ([Flament 2015](https://doi.org/10.2147/CCID.S74401)); at 0 they
+  stop at 0.25 mm. The nose, forehead and chin are judged against the cheeks, not measured.
+- **The face** also gets the small differences in pigment and blood, 1 to 7 mm across, that were measured on three scanned heads. The
   heads differ by 2 to 3 times, so anything from 0.5 to 2 is a real face.
 
 Nothing was measured for the body's colors at that size, so they stay as they are. A Skin Surface saved before Definition existed keeps
