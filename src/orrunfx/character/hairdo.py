@@ -373,7 +373,7 @@ def _spaced(p: np.ndarray, count: int) -> np.ndarray:
 def _brows(coarse, m: Marks, surface, age: float, rng, shape: str = "natural", growth: int = 2):
     """(hairs (F, M, 3), widths): two brows along the ridge the brow shapes move."""
     arched, wide, many, longer = BROWS[shape]
-    per = round((260 if growth < 2 else 420) * many)
+    per = round((260 if growth < 2 else 330) * many)
     out = []
     for sx in (-1.0, 1.0):
         t = rng.beta(1.1, 1.35, per)
@@ -396,7 +396,7 @@ def _brows(coarse, m: Marks, surface, age: float, rng, shape: str = "natural", g
                    + (0.35 * np.sin(np.pi * 0.62 * u)[None, :, None] * long[:, None, None]) * n[:, None] * 0.55
                    + (u**2)[None, :, None] * droop[:, None])  # fmt: skip
     hairs = np.concatenate(out)
-    return hairs, np.full(len(hairs), (5.0e-5 if age >= 14 else 4.0e-5) * (1.0 if growth < 2 else 1.3))
+    return hairs, np.full(len(hairs), (5.0e-5 if age >= 14 else 4.0e-5) * (1.0 if growth < 2 else 1.15))
 
 
 def _beard(coarse, m: Marks, sp, st, surface, s: dict, rng):
@@ -477,7 +477,7 @@ def _lashes(coarse, m: Marks, rng, growth: int = 2):
         rel = x[mine] - centre
         out_by = np.linalg.norm(rel, axis=1) / radius
         root = rel[out_by < np.quantile(out_by, 0.4)]
-        for upper, count in ((True, 95), (False, 55)) if growth < 2 else ((True, 150), (False, 75)):
+        for upper, count in ((True, 95), (False, 55)) if growth < 2 else ((True, 130), (False, 50)):
             r = root[(root[:, 2] > np.median(root[:, 2])) == upper]
             r = r[np.argsort(r[:, 0])]
             lo, hi = r[0, 0], r[-1, 0]
@@ -493,7 +493,9 @@ def _lashes(coarse, m: Marks, rng, growth: int = 2):
             u = np.linspace(0, 1, 6)
             out.append(centre + p[:, None] + long[:, None, None] * (u[None, :, None] * forward[:, None] + (u**2)[None, :, None] * curl))
     hairs = np.concatenate(out)
-    return hairs, np.full(len(hairs), 7.0e-5 if growth < 2 else 1.0e-4)
+    if growth < 2:
+        return hairs, np.full(len(hairs), 7.0e-5)
+    return hairs, np.tile(np.repeat([8.5e-5, 5.5e-5], [130, 50]), 2)  # the lower ones are finer
 
 
 def _resample(h: np.ndarray, n: int) -> np.ndarray:
