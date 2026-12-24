@@ -367,3 +367,16 @@ def test_an_untouched_scene_closes_without_a_question(app, tmp_path, monkeypatch
     w.load_preset("destruction_gate")
     _settle(w, app)
     assert w.close()
+
+
+def test_a_scene_with_nothing_in_it_is_not_offered_and_shapes_are_counted(tmp_path):
+    def left(pid, nodes, links=()):
+        (tmp_path / f"session-{pid}.json").write_text(json.dumps(
+            {"orrunfx_autosave": 1, "scene": {"rigid_boxes": [], "graph": {"nodes": nodes, "links": list(links)}}}))
+
+    left(99999991, {})
+    assert R.leftovers(tmp_path) == []
+    left(99999992, {"a": {"type": "field_box"}, "b": {"type": "field_sphere"}, "cut": {"type": "field_boolean"},
+                    "m": {"type": "field_to_mesh"}, "ball": {"type": "field_sphere"}},
+         [{"from": "a", "to": "cut"}, {"from": "b", "to": "cut"}, {"from": "cut", "to": "m"}])
+    assert [x.objects for x in R.leftovers(tmp_path)] == [2]
