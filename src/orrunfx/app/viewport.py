@@ -634,7 +634,7 @@ class ViewportControls:
     def cloth(self) -> dict:
         snap = self.snapshot
         cloth = snap.cloth if snap is not None and getattr(snap, "cloth", None) else {}
-        return {n: c for n, c in cloth.items() if n not in self.unseen}
+        return {n: c for n, c in cloth.items() if n not in self.unseen and c.get("of") not in self.unseen}
 
     def set_display(self, what: str, on: bool) -> None:
         setattr(self, f"show_{what}", bool(on))
@@ -1922,7 +1922,7 @@ class Viewport(ViewportControls, QWidget):
             visible = (z[tris] > 0.01).all(1)
             flat = self.mode_colour("cloth", name)
             for panel, fabric, ids in c["panels"]:
-                rgb = flat or ClothV.shade_rgb(fabric)
+                rgb = flat or (c.get("colours") or {}).get(panel) or ClothV.shade_rgb(fabric)
                 hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
                 for t in ids[visible[ids]]:
                     items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))

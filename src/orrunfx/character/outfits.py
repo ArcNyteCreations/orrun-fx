@@ -52,7 +52,7 @@ OUTFITS: dict[str, dict] = {
     "t-shirt and shorts": {"about": "summer, sport", "pieces": {
         "trousers": _p("trousers", "navy", "cotton", leg=0.86, ease=0.020), "top": _p("top", "orange", "cotton", ease=0.016), "shoes": _TRAINERS}},
     "summer dress": {"about": "short sleeves, knee length", "pieces": {
-        "top": _p("top", "sky", "cotton", hem=0.04, ease=0.004), "skirt": _p("skirt", "sky", "cotton", to=1.02, flare=0.75, folds=0.8),
+        "dress": _p("top", "sky", "cotton", hem=0.04, ease=0.004), "dress skirt": _p("skirt", "sky", "cotton", to=1.02, flare=0.75, folds=0.8),
         "shoes": _p("shoes", "white", "canvas", top=0.04)}},
     "jumper and skirt": {"about": "school or office", "pieces": {
         "top": _p("top", "wine", "wool", sleeve=1.93, ease=0.014, hem=0.16), "skirt": _p("skirt", "charcoal", "wool", to=1.05, flare=0.4, rise=-0.10),
@@ -64,15 +64,15 @@ OUTFITS: dict[str, dict] = {
         "coat": _p("top", "navy", "wool", sleeve=1.93, hem=0.10, ease=0.024, neck="high"),
         "coat skirt": _p("skirt", "navy", "wool", to=1.0, flare=0.35, folds=0.35, ease=0.016), "scarf": _p("scarf", "red", "wool")}},
     "evening gown": {"about": "floor length, silk", "pieces": {
-        "top": _p("top", "wine", "silk", sleeve=0.56, hem=0.04, ease=0.002),
-        "skirt": _p("skirt", "wine", "silk", to=1.9, flare=0.6, folds=1.0, ease=0.004), "shoes": _p("shoes", "black", "leather", top=0.03)}},
+        "gown": _p("top", "wine", "silk", sleeve=0.56, hem=0.04, ease=0.002),
+        "gown skirt": _p("skirt", "wine", "silk", to=1.9, flare=0.6, folds=1.0, ease=0.004), "shoes": _p("shoes", "black", "leather", top=0.03)}},
     "villager": {"about": "tunic, belt and boots", "pieces": {
         "trousers": _p("trousers", "brown", "linen", ease=0.016), "boots": _p("boots", "dark brown", "leather", top=0.42),
         "tunic": _p("top", "olive", "linen", sleeve=1.88, hem=0.10, ease=0.018),
         "tunic skirt": _p("skirt", "olive", "linen", to=0.5, flare=0.45, folds=0.45), "belt": _p("belt", "dark brown", "leather")}},
     "village dress": {"about": "long dress and apron", "pieces": {
-        "shoes": _LEATHER_SHOES, "top": _p("top", "rust", "linen", sleeve=1.85, hem=0.04, ease=0.010),
-        "skirt": _p("skirt", "rust", "linen", to=1.75, flare=0.65, folds=0.8),
+        "shoes": _LEATHER_SHOES, "dress": _p("top", "rust", "linen", sleeve=1.85, hem=0.04, ease=0.010),
+        "dress skirt": _p("skirt", "rust", "linen", to=1.75, flare=0.65, folds=0.8),
         "apron": _p("skirt", "cream", "linen", to=1.35, flare=0.6, folds=0.4, open=215.0), "belt": _p("belt", "cream", "linen", wide=0.028)}},
     "traveller": {"about": "tunic, boots and a long cloak", "pieces": {
         "trousers": _p("trousers", "charcoal", "wool"), "boots": _p("boots", "brown", "leather"),
@@ -84,8 +84,8 @@ OUTFITS: dict[str, dict] = {
         "jerkin": _p("top", "brown", "leather", sleeve=0.05, hem=0.30, ease=0.012), "belt": _p("belt", "dark brown", "leather", wide=0.045),
         "boots": _p("boots", "dark brown", "leather", top=0.8)}},
     "mage robe": {"about": "floor length robe with a sash", "pieces": {
-        "shoes": _LEATHER_SHOES, "top": _p("top", "purple", "wool", sleeve=1.9, hem=0.06, ease=0.022, neck="high", flare=0.6),
-        "skirt": _p("skirt", "purple", "wool", to=1.85, flare=0.45, folds=0.7, ease=0.014),
+        "shoes": _LEATHER_SHOES, "robe": _p("top", "purple", "wool", sleeve=1.9, hem=0.06, ease=0.022, neck="high", flare=0.6),
+        "robe skirt": _p("skirt", "purple", "wool", to=1.85, flare=0.45, folds=0.7, ease=0.014),
         "sash": _p("belt", "mustard", "silk", wide=0.07)}},
     "noble": {"about": "fitted doublet, tall boots and a short cape", "pieces": {
         "trousers": _p("trousers", "black", "wool", ease=0.006), "boots": _p("boots", "black", "leather", top=0.85),

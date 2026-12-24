@@ -329,6 +329,7 @@ class BodyLook:
             raise ValueError(f"{folder}: damaged look")
         self._stores: list | None = None
         self._shells: list | None = None
+        self._bared: dict = {}
         self._tris: tuple | None = None
 
     def __reduce__(self):  # a playing scene's frames cross to the app one by one: only the folder goes along
@@ -338,7 +339,10 @@ class BodyLook:
         return topology(tris) == self.doc["topology"]
 
     def live(self, tris) -> np.ndarray:
-        """The triangles to draw (see-through parts left out); the same array as long as ``tris`` is."""
+        """The triangles to draw (see-through parts left out); the same array as long as ``tris`` is. Fewer than the body's have
+        been through here already, and lost what lies under clothes."""
+        if len(tris) != len(self.shown):
+            return tris
         if self._tris is None or self._tris[0] is not tris:
             self._tris = (tris, np.asarray(tris)[self.shown])
         return self._tris[1]
@@ -374,9 +378,23 @@ class BodyLook:
                 tmp.unlink(missing_ok=True)
         return sh
 
-    def posed_parts(self, posed: np.ndarray, shell_map) -> list[tuple[str, str, Any, Any]]:
+    def _bare(self, k: int, shell, hidden: np.ndarray) -> np.ndarray:
+        """Which of part ``k``'s shell is not under clothes (``hidden``: (P,) body points that are)."""
+        from scipy.spatial import cKDTree
+
+        key = (k, hash(hidden.tobytes()))
+        if key not in self._bared:
+            if len(self._bared) > 32:
+                self._bared.clear()
+            mid = np.asarray(shell.rest_shell, float)[shell.tets].mean(1)
+            ids = self.arrays[f"ids{k}"]
+            self._bared[key] = ~hidden[ids[cKDTree(self.rest[ids]).query(mid, workers=-1)[1]]]
+        return self._bared[key]
+
+    def posed_parts(self, posed: np.ndarray, shell_map, hidden=None) -> list[tuple[str, str, Any, Any]]:
         """[(name, "skin" or "part", rest store, shell posed to ``posed``)]. ``shell_map``:
-        ``orrunrender.shell.ShellMap`` (the caller's: character code doesn't import the renderer)."""
+        ``orrunrender.shell.ShellMap`` (the caller's: character code doesn't import the renderer). ``hidden``: (P,) points
+        under clothes, whose part of the shells is left out."""
         import copy
 
         if len(posed) != len(self.rest):
@@ -386,7 +404,12 @@ class BodyLook:
         out = []
         for k, (p, st) in enumerate(zip(self.doc["parts"], self.stores(), strict=True)):
             sh = copy.copy(self._shells[k])  # the rest shell is shared; a pose replaces the posed arrays
+            bare = None if hidden is None else self._bare(k, sh, hidden)
+            if bare is not None and not bare.any():
+                continue
             sh.pose(np.asarray(posed, np.float64)[self.arrays[f"ids{k}"]])
+            if bare is not None:
+                sh.tets = sh.tets[bare]
             sh.drop_inverted()
             sh.trims = True  # a body file is open at the eyes and mouth; what the bake closes over there isn't drawn
             out.append((p["name"], p["kind"], st, sh))

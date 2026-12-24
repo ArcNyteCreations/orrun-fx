@@ -502,13 +502,15 @@ def _sheets(b: _Builder) -> None:
 def _cloth(b: _Builder) -> None:
     cloth = getattr(b.shot.snap, "cloth", None) or {}
     for name, c in cloth.items():
-        if name in b.shot.hidden:
+        if name in b.shot.hidden or c.get("of") in b.shot.hidden:
             continue
         tris = np.asarray(c["triangles"], np.int64)
         for panel, fabric, ids in c["panels"]:
             ids = np.asarray(ids, np.int64)
             if len(ids):
-                b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids], b.material(fabric or "cotton"))
+                own = (c.get("colours") or {}).get(panel)  # a ready outfit's, as picked (sRGB)
+                mat = b.material(fabric or "cotton", colour=None if own is None else _linear(own))
+                b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids], mat)
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
 
@@ -526,9 +528,11 @@ def _characters(b: _Builder) -> None:
             continue
         if c.get("hair") is not None:
             b.sc.add_strands(c["hair"].strands(name))
+        if c.get("outfit_error"):
+            b.notes.append(f"{name}: drawn without the outfit ({c['outfit_error']})")
         m = c.get("mesh")
         if m and len(m["triangles"]):
-            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"]):
+            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden")):
                 continue
             if c.get("look_error"):
                 b.notes.append(f"{name}: drawn without its textures ({c['look_error']})")
@@ -561,7 +565,7 @@ def is_scan_skin(store) -> bool:
 EYE = ("eye", "iris", "sclera")
 
 
-def _character_look(b: _Builder, name: str, look, points) -> bool:
+def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
     """An imported body in its file's own look (``character.body_look.BodyLook``): each part's rest store posed by a
     shell over the posed skin. False (and a note) when the look can't be read: the plain body is drawn."""
     from orrunrender.principled import Principled
@@ -569,7 +573,7 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
     from orrunrender.skin import SkinParams
 
     try:
-        parts = look.posed_parts(points, ShellMap)
+        parts = look.posed_parts(points, ShellMap, hidden)
     except (OSError, ValueError, KeyError) as e:
         b.notes.append(f"{name}: drawn without its textures ({e})")
         return False

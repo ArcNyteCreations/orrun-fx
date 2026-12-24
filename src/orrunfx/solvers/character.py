@@ -511,6 +511,9 @@ class _Run:
     face_now: np.ndarray | None = None  # this frame's moves of its points, on top of the skinned skeleton (world axes)
     face_before: np.ndarray | None = None  # the frame before's
     hair: Any = None  # character.hairdo.Mover of a person
+    outfit: Any = None  # character.wardrobe.Outfit it wears
+    outfit_error: str = ""  # why it can't
+    outfit_near: list | None = None  # per piece: the skin points next to it and their shares
 
 
 SHEET_NEIGHBOURS = 4
@@ -651,6 +654,7 @@ class CharacterSolver:
             self._pose(run, 0.0)
             sol.step_frame()  # frame 0: settles on the first pose with no jump
             self._grow_hair(run, scene.settings.gravity)
+            self._dress(run)
             self.runs.append(run)
         self._build_mesh()
 
@@ -782,7 +786,52 @@ class CharacterSolver:
         run = self._run(name)
         if run.hair is None:
             return None
-        return run.hair.pose(run.world[self._head(run)], self.skin_mesh(name)[0] - run.offset, run.ch.body.points, run.offset)
+        skin = self.skin_mesh(name)[0] - run.offset
+        over = None
+        if run.hair.hairdo.has_hair and run.hair.hairdo.reaches_shoulders:
+            from ..core.character_view import vertex_normals
+
+            now = self.outfit(name)
+            tops = [] if now is None else [(p, x - run.offset) for p, x in zip(now.outfit.pieces, now.points, strict=True)
+                                           if now.outfit.settings["pieces"][p.name]["make"] in ("top", "cloak", "scarf")]  # fmt: skip
+            over = [(skin, vertex_normals(skin, run.triangles).astype(float))]
+            over += [(x[: p.outer], vertex_normals(x, p.tris)[: p.outer].astype(float)) for p, x in tops]
+        return run.hair.pose(run.world[self._head(run)], skin, run.ch.body.points, run.offset, over)
+
+    @staticmethod
+    def _dress(run: _Run) -> None:
+        from ..character import wardrobe
+
+        run.outfit, run.outfit_error, run.outfit_near = None, "", None
+        try:
+            run.outfit = wardrobe.make(run.obj.package, run.obj.outfit)
+        except (OSError, ValueError, KeyError) as e:
+            run.outfit_error = str(e)
+
+    def outfit(self, name: str):
+        """The character's ready outfit now (``character.wardrobe.OutfitPose``), or None. It goes with the skeleton, and with
+        what simulated flesh does on top of that."""
+        run = self._run(name)
+        if run.outfit is None:
+            return None
+        skin = self.skin_mesh(name)[0] - run.offset
+        off = skin - self._skinned_body(run, run.world)
+        moved = None
+        if run.face is not None:
+            off[run.face.ids] = 0.0  # a talking jaw doesn't pull at the collar
+        if np.abs(off).max(initial=0.0) > 1e-4:
+            if run.outfit_near is None:
+                run.outfit_near = run.outfit.near(run.ch.body.points)
+
+            def moved(i: int) -> np.ndarray:
+                at, share = run.outfit_near[i]
+                return np.einsum("nk,nkc->nc", share, off[at])
+
+        return run.outfit.pose(run.world, run.offset, moved)
+
+    def outfit_error(self, name: str) -> str:
+        """Why the character can't wear the outfit it was given ("" when it can)."""
+        return self._run(name).outfit_error
 
     @staticmethod
     def _with_face(run: _Run, points: np.ndarray, part: float = 1.0) -> np.ndarray:

@@ -48,6 +48,7 @@ def settings_of(raw: dict) -> dict:
     without = list(raw.get("without") or [])
     names = [*own, *(p for p in more if p not in own)]
     out: dict = {"outfit": name, "fit": fit, "pieces": {}}
+    without += [f"{p} skirt" for p in without if f"{p} skirt" in names]  # a dress and its skirts go together
     for part in without:
         if part not in names:
             raise ValueError(f"{name} has no {part!r}; it is made of {', '.join(names)}")
@@ -81,8 +82,9 @@ def settings_of(raw: dict) -> dict:
         for part, v in group.items():
             if part not in names:
                 raise ValueError(f"{name} has no {part!r}; it is made of {', '.join(names)}")
-            if part in out["pieces"]:
-                out["pieces"][part][what[:-1]] = v
+            for p in (part, f"{part} skirt"):
+                if p in out["pieces"] and (p == part or p not in group):
+                    out["pieces"][p][what[:-1]] = v
     for part, p in out["pieces"].items():
         p["colour"] = colour_of(p["colour"])
         if p["fabric"] not in FABRICS:
@@ -535,7 +537,7 @@ def skirt(b: Body, part: str, p: dict, fit: float, under: list) -> Made:
     last = None
     gap = LAYER * k + 1.5e-3
     for i, z in enumerate(zs):
-        s = _support(pts[np.abs(pts[:, 2] - z) < 0.012 * k][:, :2], centre, around)
+        s = _support(pts[np.abs(pts[:, 2] - z) < (0.028 if i < 2 else 0.012) * k][:, :2], centre, around)
         s = last if s is None else _round(s, 4, closed)
         r[i] = s + gap + p["ease"] * fit * k * min(1.0, 3.0 * (z0 - z) / b.size)
         last = s
@@ -636,7 +638,7 @@ def belt(b: Body, part: str, p: dict, fit: float, under: list) -> Made:
     zs = np.linspace(z0 + 0.5 * p["wide"] * k, z0 - 0.5 * p["wide"] * k, rows)
     around = 2 * np.pi * np.arange(m) / m
     pts = _all_points(b, b.arm < 0.35, under)
-    ring = pts[np.abs(pts[:, 2] - z0) < 0.009 * k]
+    ring = pts[np.abs(pts[:, 2] - z0) < 0.5 * p["wide"] * k + 0.012 * k]
     centre = 0.5 * (ring[:, :2].min(0) + ring[:, :2].max(0))
     s = _round(_support(ring[:, :2], centre, around), 3)
     r = np.stack([s + LAYER * k + 2e-3 * k * (1 if 0 < i < rows - 1 else 0.4) for i in range(rows)])
@@ -793,6 +795,22 @@ class Outfit:
                 x = x + moved(i)
             out.append((x + np.asarray(offset, float)).astype(np.float32))
         return OutfitPose(self, out)
+
+    def near(self, skin: np.ndarray, k: int = 6) -> list:
+        """Per piece the points of the resting ``skin`` next to each of its points, with their shares; what hangs free of the
+        body takes less of its moves."""
+        from scipy.spatial import cKDTree
+
+        tree, out = cKDTree(np.asarray(skin, float)), []
+        for piece in self.pieces:
+            far, at = tree.query(piece.points, k=k)
+            share = 1.0 / np.maximum(far, 1e-3)
+            share /= share.sum(1, keepdims=True)
+            if piece.loose is not None:
+                free = np.r_[piece.loose, piece.loose[_nearest(piece)]]
+                share *= (1.0 - free)[:, None]
+            out.append((at, share))
+        return out
 
     def __post_init__(self):
         from splatchar.bodyrig.weights import strongest
