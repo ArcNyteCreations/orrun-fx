@@ -150,8 +150,10 @@ def base_of(data: dict, node: str) -> str:
 
 
 def placing(data: dict, node: str) -> list[str]:
-    """What says where a shape is: its transform steps, the last one first, and the shape it starts from."""
-    movers = {t for t, _ in MOVER.values()}
+    """What says where a shape is: its transform and Move steps, the last one first, and the shape it starts from."""
+    from .move_nodes import TYPES
+
+    movers = {t for t, _ in MOVER.values()} | set(TYPES.values())
     *steps, base = chain(data, node)
     return [k for k in steps if data["nodes"][k]["type"] in movers and not data["nodes"][k].get("flags", {}).get("bypass")] + [base]
 
@@ -181,7 +183,8 @@ def _channels(g, node: str, param: str, frame: float, fps: float) -> np.ndarray:
 
 def own_place(data: dict, node: str, frame: float, fps: float) -> np.ndarray:
     """The frame of a shape that ends in ``node``, before anything carries it: its origin is the centre of the shape it starts
-    from, its axes are turned and scaled as its transform steps say."""
+    from, its axes are turned and scaled as its transform and Move steps say."""
+    from . import move_nodes as M
     from . import nodegraph as G
 
     g = G.Graph(data)
@@ -189,6 +192,10 @@ def own_place(data: dict, node: str, frame: float, fps: float) -> np.ndarray:
     c = _channels(g, base, "center", frame, fps) if "center" in g.nodes[base]["params"] else np.zeros(3)
     out = rigid(c)
     for k in reversed(steps):
+        if g.nodes[k]["type"] in M.TYPES.values():
+            R, x = M.at(g.params_at(k, frame, fps), frame, fps)
+            out = rigid(x, R) @ out
+            continue
         t, r, s, piv = (_channels(g, k, p, frame, fps) for p in ("translate", "rotate", "scale", "pivot"))
         A = euler_matrix(r) * s
         out = rigid(piv + t - A @ piv, A) @ out
@@ -613,6 +620,7 @@ def _path(scene, data: dict, name: str) -> list[tuple[int, np.ndarray, np.ndarra
 
 def last_frame(scene, data: dict, name: str) -> int:
     """The last frame at which something that carries ``name`` still moves."""
+    from . import move_nodes as M
     from . import nodegraph as G
 
     fps = float(scene.settings.fps)
@@ -630,7 +638,9 @@ def last_frame(scene, data: dict, name: str) -> int:
         node = SO.end_of(data, k)
         if node is not None:
             for n in SO.upstream(data, node) | {node} if k in pointed else placing(data, node):
-                if g.time_dependent(n) and (g.nodes[n].get("expr") or not g.nodes[n].get("anim")):
+                if not g.nodes[n].get("expr") and not g.nodes[n].get("anim") and (end := M.ends_at(g.nodes[n], fps)) is not None:
+                    last = max(last, end)
+                elif g.time_dependent(n) and (g.nodes[n].get("expr") or not g.nodes[n].get("anim")):
                     last = max(last, 1000.0)  # an expression says no end
                 last = max([last, *(float(key[0]) for keys in g.nodes[n].get("anim", {}).values() for key in keys)])
         for c in getattr(scene, "characters", ()) or ():

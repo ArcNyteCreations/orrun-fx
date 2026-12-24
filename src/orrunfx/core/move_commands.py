@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from . import attach as AT
 from . import move_nodes as M
 from . import nets as N
 from . import nodegraph as G
@@ -34,6 +35,8 @@ class MoveCommands:
     field: Any
     pose_key: Any
     _is_land: Any
+    _places: Any
+    _cooked_to: Any
 
     def animate_move(self, name: str, to: list | None = None, by: list | None = None, start: list | None = None,
                      seconds: float | None = None, start_frame: float | None = None, bend: list | None = None,
@@ -49,7 +52,8 @@ class MoveCommands:
         goes. ``repeat``: once, "there and back" or "again and again". ``bob`` floats it up and down by so many metres every
         ``bob_seconds``. Call it again on something nodes make to change only what you give; for a
         camera, box or character a new call takes the place of what it did from ``start_frame`` on. A camera keeps looking at its
-        target; a character slides (its legs do not walk). Simulated bodies are moved by forces instead. One undo step."""
+        target; a character slides (its legs do not walk). For something attached to another object, ``to`` is still the point in the
+        world where it is when it arrives; ``turn``, ``face`` and ``bob`` go by what it is attached to. Simulated bodies are moved by forces instead. One undo step."""
         from .commands import CommandError, _check
 
         if to is not None and by is not None:
@@ -134,18 +138,22 @@ class MoveCommands:
         if self._is_land(node):
             raise CommandError("The land stays where it is; move the other things over it")
         last, socket, have = _end(g, node, out.name, out.type)
+        key = SO.of_node(self.scene.graph, node) or node
         if have:
             p = g.params_at(last, 0.0, self.scene.settings.fps)
+            to, by, given = self._from_its_parent(key, to, by, given, p)
             values = {**given, **_ends(to, by, given.get("start", p["start"]))}
             self._edit(f"move {name}", lambda g: [g.set_param(last, k, v) for k, v in values.items()])
             made = last
         else:
             if to is None and by is None:
                 raise CommandError("say where it goes: to (a point) or by (an offset)")
+            own = self._let_go_of(key)
             first = float(given.get("start_frame", 0.0))  # (an effect may need some frames before there is anything)
-            at = next((m for f in (0, 6, 12, 24, 48) if (m := self._middle_at(last, socket, out.type, first + f)) is not None), None)
+            at = next((m for f in (0, 6, 12, 24, 48) if (m := self._middle_at(last, socket, out.type, first + f, own)) is not None), None)
             if at is None:
                 raise CommandError(f"{name!r} is empty around that frame, so it has no place to move from")
+            to, by, given = self._from_its_parent(key, to, by, given)
             values = {"start": at, **given, "pivot": at}
             values |= _ends(to, by, values["start"])
 
@@ -168,19 +176,72 @@ class MoveCommands:
 
             made = self._edit(f"move {name}", change)
         p = G.Graph(self.scene.graph).params_at(made, 0.0, self.scene.settings.fps)
-        return {"name": name, "node": made, **_said(p, self.scene.settings.fps)}
+        return {"name": name, "node": made, **self._said_in_world(key, p)}
 
-    def _middle_at(self, node: str, socket: str, kind: str, frame: float) -> list[float] | None:
+    # -- what hangs on something (core/attach.py): a Move works in the space of what carries it ----------------------
+    def _let_go_of(self, key: str) -> dict:
+        """The scene's graph with nothing carrying ``key``."""
+        data = self.scene.graph
+        if key not in AT.attached(data):
+            return data
+        return {**data, "props": {k: v for k, v in data["props"].items() if k != key}}
+
+    def _carried_at(self, key: str, frame: float) -> np.ndarray | None:
+        """What carries ``key`` at a frame, or None when that is not known yet."""
+        return self._places(frame).carried(key) if all(self._cooked_to(p, frame) for p in AT.parents_of(self.scene.graph, key)) else None
+
+    def _from_its_parent(self, key: str, to, by, given: dict, p: dict | None = None) -> tuple:
+        """``to``, ``by`` and the settings with their points and directions told from what carries ``key``: where it goes as that is
+        when it arrives, the rest as that is when it sets off."""
+        from .commands import CommandError
+
+        if key not in AT.attached(self.scene.graph) or all(v is None for v in (to, by, given.get("start"), given.get("bend"))):
+            return to, by, given
+        way = {**M.DEFAULTS, **(p or {}), **given}
+        a, b = _span(way, self.scene.settings.fps)
+
+        def back(frame: float) -> np.ndarray:
+            F = self._carried_at(key, frame)
+            if F is None:
+                raise CommandError(f"{key!r} hangs on something the simulation moves, and where that is at frame {frame:g} is not known yet: "
+                                   "play or bake up to it first")  # fmt: skip
+            if abs(np.linalg.det(F[:3, :3])) < 1e-12:
+                raise CommandError(f"what {key!r} hangs on is scaled to nothing at frame {frame:g}")
+            return np.linalg.inv(F)
+
+        given = dict(given)
+        if to is not None:
+            to = _put(back(b), to)
+        if given.get("start") is not None:
+            given["start"] = _put(back(a), given["start"])
+        if by is not None:
+            by = (back(a)[:3, :3] @ np.asarray(by, float)).tolist()
+        if given.get("bend") is not None:
+            given["bend"] = (back(a)[:3, :3] @ np.asarray(given["bend"], float)).tolist()
+        return to, by, given
+
+    def _said_in_world(self, key: str, p: dict) -> dict:
+        """The answer of a move, its ends in the world."""
+        out = _said(p, self.scene.settings.fps)
+        if key in AT.attached(self.scene.graph):
+            a, b = (self._carried_at(key, f) for f in out["frames"])
+            if a is None or b is None:
+                out["note"] = "start and end are told from what it is attached to: where that will be is not known yet"
+            else:
+                out["start"], out["end"] = _put(a, out["start"]), _put(b, out["end"])
+        return out
+
+    def _middle_at(self, node: str, socket: str, kind: str, frame: float, graph: dict | None = None) -> list[float] | None:
         """The middle of what a node makes at a frame, or None when it makes nothing."""
         if kind == "field":
-            f = self.field(node, frame=frame)
+            f = self.field(node, frame=frame, graph=graph)
             if f is None:
                 return None
             lo, hi = f.bounds()
         else:
             from . import instances
 
-            geo = self.geometry(node, socket, frame=frame)
+            geo = self.geometry(node, socket, frame=frame, graph=graph)
             if geo is None or not geo.count("point"):
                 return None
             lo, hi = instances.bounds(geo) if geo.refs else (geo.P, geo.P)
@@ -198,6 +259,8 @@ class MoveCommands:
         body = of_type(self.scene.graph, node, "camera_body")
         if body is None:
             raise CommandError(f"camera {name!r} has no Camera Body node to move")
+        key = node if node in AT.attached(self.scene.graph) else name
+        to, by, given = self._from_its_parent(key, to, by, given)
         p = _way(to, by, given, G.Graph(self.scene.graph).params_at(body, float(given.get("start_frame", 0.0)), fps)["position"])
         frames = _frames(p, fps)
         places = [M.at(p, f, fps)[1] for f in frames]
@@ -211,7 +274,7 @@ class MoveCommands:
                            + [[f, float(q[i]), "linear"] for f, q in zip(frames, places, strict=True)])
 
         self._edit(f"move {name}", change)
-        return {"name": name, "node": body, "keys": len(frames), **_said(p, fps)}
+        return {"name": name, "node": body, "keys": len(frames), **self._said_in_world(key, p)}
 
     def _move_box(self, box: Any, to, by, given: dict) -> dict:
         from ..scene.scene import Keyframe
@@ -222,6 +285,7 @@ class MoveCommands:
         from ..solvers.animated import sample
 
         here, q = sample(box, float(given.get("start_frame", 0.0)) / fps) if box.keys else (np.zeros(3), (0.0, 0.0, 0.0, 1.0))
+        to, by, given = self._from_its_parent(box.name, to, by, given)
         p, turned = _way(to, by, given, here), _matrix(q)
         keys = []
         for f in _frames(p, fps):
@@ -231,7 +295,7 @@ class MoveCommands:
         self._checkpoint(f"move {box.name}")
         box.keys = [k for k in sorted(box.keys, key=lambda k: k.time) if k.time < keys[0].time - 1e-9] + keys
         self._invalidate()
-        return {"name": box.name, "keys": len(keys), **_said(p, fps)}
+        return {"name": box.name, "keys": len(keys), **self._said_in_world(box.name, p)}
 
     def _move_character(self, c: Any, to, by, given: dict) -> dict:
         from .commands import CommandError
@@ -304,9 +368,18 @@ def _frames(p: dict, fps: float, apart: float = 2.0) -> list[float]:
     return [round(float(p["start_frame"]) + n * i / k, 4) for i in range(k + 1)]
 
 
-def _said(p: dict, fps: float) -> dict:
+def _span(p: dict, fps: float) -> tuple[float, float]:
     a = float(p["start_frame"])
-    return {"start": [float(x) for x in p["start"]], "end": [float(x) for x in p["end"]], "frames": [a, a + float(p["seconds"]) * float(fps)]}
+    return a, a + float(p["seconds"]) * float(fps)
+
+
+def _put(M4: np.ndarray, x) -> list[float]:
+    return [round(float(v), 9) for v in M4[:3, :3] @ np.asarray(x, float) + M4[:3, 3]]
+
+
+def _said(p: dict, fps: float) -> dict:
+    a, b = _span(p, fps)
+    return {"start": [float(x) for x in p["start"]], "end": [float(x) for x in p["end"]], "frames": [a, b]}
 
 
 def _last_of(g: G.Graph, name: str, inside) -> str | None:

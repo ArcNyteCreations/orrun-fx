@@ -249,3 +249,65 @@ def test_a_rock_moves_and_the_land_does_not():
     a = _place(e, rock, 0)
     e.animate_move(rock, by=[3, 0, 0], seconds=1)
     assert np.allclose(_place(e, rock, e.scene.settings.fps) - a, [3, 0, 0], atol=1e-6)
+
+
+def _hung(turn=(0.0, 0.0, 30.0)):
+    e = Engine()
+    _box(e, "table", (0.0, 0.0, 0.0))
+    _box(e, "cup", (2.0, 0.0, 1.0))
+    e.attach_object("cup", to="table")
+    e.place_object("table", location=[0.0, 0.0, 1.0], rotation=list(turn))
+    return e
+
+
+def test_something_attached_ends_at_the_point_in_the_world():
+    e = _hung()
+    fps = e.scene.settings.fps
+    was = _mid(e, "cup", 0)
+    r = e.animate_move("cup", to=[0, 3, 0], seconds=1)
+    assert np.allclose(_mid(e, r["node"], 0), was, atol=1e-6) and np.allclose(r["start"], was, atol=1e-6)
+    assert np.allclose(_mid(e, r["node"], fps), [0, 3, 0], atol=1e-6) and np.allclose(r["end"], [0, 3, 0], atol=1e-6)
+    r = e.animate_move("cup", to=[5, 1, 2], start=[1, 1, 1])  # the same move, changed
+    assert np.allclose(_mid(e, r["node"], 0), [1, 1, 1], atol=1e-6) and np.allclose(_mid(e, r["node"], fps), [5, 1, 2], atol=1e-6)
+    r = e.animate_move("cup", by=[0, 0, 2], bend=[1, 0, 0], ease="steady")
+    assert np.allclose(_mid(e, r["node"], fps), [1, 1, 3], atol=1e-6)
+    assert np.allclose(_mid(e, r["node"], fps / 2), [2, 1, 2], atol=1e-3)
+
+
+def test_what_hangs_on_a_moving_thing_goes_along_and_still_arrives():
+    e = _hung()
+    fps = e.scene.settings.fps
+    was = _mid(e, "cup", 0)
+    e.animate_move("table", by=[4, 0, 0], turn=[0, 0, 90], seconds=1)
+    assert e.scene.graph["objects"]["table"]["node"] == "table_move"
+    assert np.allclose(_mid(e, "cup", 0), was, atol=1e-6)
+    turned = np.array([-was[1], was[0], was[2]]) + [4, 0, 0]
+    assert np.allclose(_mid(e, "cup", fps), turned, atol=1e-6)
+    r = e.animate_move("cup", to=[0, 3, 0], seconds=1)
+    assert np.allclose(_mid(e, r["node"], fps), [0, 3, 0], atol=1e-6)
+
+
+def test_an_attached_camera_and_box_arrive_too():
+    from orrunfx.core.render_camera import camera_at
+
+    e = _hung()
+    fps = e.scene.settings.fps
+    cam = e.create_camera("Cam", eye=[2, -4, 1], target=[0, 0, 1])["camera"]
+    e.attach_object(cam, to="table", keep=False)
+    r = e.animate_move(cam, to=[1, -5, 2], seconds=1)
+    assert np.allclose(camera_at(e.scene, fps, cam)["eye"], [1, -5, 2], atol=1e-6) and np.allclose(r["end"], [1, -5, 2], atol=1e-6)
+    e.create_object("animated_box", "lift", half_extents=[0.1, 0.1, 0.1], keys=[{"time": 0.0, "position": [0, 0, 2]}])
+    e.attach_object("lift", to="table")
+    r = e.animate_move("lift", to=[3, 0, 0], seconds=1)
+    from orrunfx.core.attach import Places
+
+    assert np.allclose(Places(e.scene.graph, e.scene, fps).place("lift")[:3, 3], [3, 0, 0], atol=1e-6)
+
+
+def test_something_on_a_simulated_body_waits_until_the_simulation_is_known():
+    e = Engine()
+    _box(e, "flag")
+    e.create_object("rigid_box", "crate", half_extents=[0.5, 0.5, 0.5], position=[0, 0, 3])
+    e.attach_object("flag", to="crate")
+    with pytest.raises(CommandError, match="not known yet"):
+        e.animate_move("flag", to=[0, 0, 5], seconds=1)

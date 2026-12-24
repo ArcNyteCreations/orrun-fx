@@ -117,6 +117,14 @@ def at(p: dict, frame: float, fps: float) -> tuple[np.ndarray, np.ndarray]:
     return R, place - R @ np.asarray(p["pivot"], np.float64)
 
 
+def ends_at(n: dict, fps: float) -> float | None:
+    """The frame at which a Move node with no keys has arrived for good; None for any other node, and for one that goes on."""
+    if n["type"] not in TYPES.values():
+        return None
+    p = {**DEFAULTS, **n["params"]}
+    return float(p["start_frame"]) + float(p["seconds"]) * fps if p["repeat"] == "once" and not p["bob"] else None
+
+
 def _euler(deg) -> np.ndarray:
     from .geo_nodes import _rotation
 
