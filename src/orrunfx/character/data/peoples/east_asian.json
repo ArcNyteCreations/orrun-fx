@@ -3,7 +3,7 @@
  "label": "East Asian",
  "note": "Tone from the inner arm of 202 people in China (Xiao et al. 2017); the rest judged.",
  "tone": {
-  "mean": 0.24,
+  "mean": 0.3,
   "spread": 0.07,
   "low": 0.04,
   "high": 0.6

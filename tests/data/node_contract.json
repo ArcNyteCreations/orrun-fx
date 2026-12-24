@@ -3070,6 +3070,26 @@
    "value": 1.0
   }
  },
+ "hair_colour@1": {
+  "inputs": [
+   "fibres",
+   "skin"
+  ],
+  "outputs": [
+   "fibres"
+  ],
+  "params": {
+   "grey": 0.0,
+   "melanin": 0.5,
+   "offset": 2.0,
+   "radial_roughness": 0.3,
+   "random_colour": 0.1,
+   "random_roughness": 0.0,
+   "redness": 0.2,
+   "roughness": 0.3,
+   "seed": 0
+  }
+ },
  "hair_fur@1": {
   "inputs": [
    "guides",
@@ -6055,6 +6075,285 @@
    "gloss": 0.0,
    "hair": 1.0,
    "tan": 0.0
+  }
+ },
+ "skin_eyes@1": {
+  "inputs": [
+   "skin",
+   "colour",
+   "white",
+   "pupil_mm"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "colour": [
+    0.2,
+    0.11,
+    0.05
+   ],
+   "pupil_mm": 3.6,
+   "white": [
+    0.86,
+    0.82,
+    0.77
+   ]
+  }
+ },
+ "skin_freckles@1": {
+  "inputs": [
+   "skin",
+   "mask",
+   "amount",
+   "density",
+   "size",
+   "variation",
+   "darkness",
+   "clumping",
+   "sun"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "amount": 1.0,
+   "clumping": 0.6,
+   "darkness": 1.0,
+   "density": 2.0,
+   "instead": false,
+   "irregular": 0.3,
+   "part": "whole body",
+   "seed": 0,
+   "size": 1.6,
+   "sun": 1.0,
+   "variation": 1.0
+  }
+ },
+ "skin_hair@1": {
+  "inputs": [
+   "skin",
+   "melanin",
+   "redness"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "melanin": 0.82,
+   "redness": 0.2
+  }
+ },
+ "skin_moles@1": {
+  "inputs": [
+   "skin",
+   "mask",
+   "amount",
+   "count",
+   "size",
+   "variation",
+   "darkness",
+   "clumping",
+   "sun"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "amount": 1.0,
+   "clumping": 0.0,
+   "count": 28,
+   "darkness": 1.0,
+   "instead": false,
+   "irregular": 0.12,
+   "part": "whole body",
+   "seed": 0,
+   "size": 2.8,
+   "sun": 0.0,
+   "variation": 1.0
+  }
+ },
+ "skin_output@1": {
+  "inputs": [
+   "skin"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "character": "",
+   "detail_mm": 1.0,
+   "each": false,
+   "seed": 0
+  }
+ },
+ "skin_people@1": {
+  "inputs": [
+   "weight_1",
+   "weight_2",
+   "weight_3",
+   "variation",
+   "age"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "age": 30.0,
+   "people_1": "human",
+   "people_2": "",
+   "people_3": "",
+   "seed": 0,
+   "variation": 1.0,
+   "weight_1": 1.0,
+   "weight_2": 0.0,
+   "weight_3": 0.0
+  }
+ },
+ "skin_pigment@1": {
+  "inputs": [
+   "skin",
+   "mask",
+   "amount",
+   "colour",
+   "strength"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "amount": 1.0,
+   "colour": [
+    0.36,
+    0.62,
+    0.27
+   ],
+   "part": "whole body",
+   "strength": 1.0
+  }
+ },
+ "skin_shine@1": {
+  "inputs": [
+   "skin",
+   "mask",
+   "amount",
+   "roughness"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "amount": 1.0,
+   "part": "whole body",
+   "roughness": 0.4
+  }
+ },
+ "skin_spots@1": {
+  "inputs": [
+   "skin",
+   "mask",
+   "amount",
+   "count",
+   "size",
+   "variation",
+   "darkness",
+   "clumping",
+   "sun"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "amount": 1.0,
+   "clumping": 0.3,
+   "count": 40,
+   "darkness": 1.0,
+   "instead": false,
+   "irregular": 0.45,
+   "part": "whole body",
+   "seed": 0,
+   "size": 6.0,
+   "sun": 1.0,
+   "variation": 1.0
+  }
+ },
+ "skin_surface@1": {
+  "inputs": [
+   "skin",
+   "roughness",
+   "oiliness",
+   "scatter",
+   "coat",
+   "sheen",
+   "film"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "anisotropic": 0.0,
+   "coat": 0.05,
+   "coat_ior": 1.44,
+   "coat_roughness": 0.5,
+   "coat_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "film": 0.0,
+   "film_ior": 1.33,
+   "ior": 1.44,
+   "oiliness": 1.0,
+   "roughness": 0.5,
+   "scatter": 1.0,
+   "sheen": 0.0,
+   "sheen_roughness": 0.5,
+   "sheen_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "specular": 0.5,
+   "specular_tint": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
+ "skin_tone@1": {
+  "inputs": [
+   "skin",
+   "mask",
+   "amount",
+   "tone",
+   "undertone",
+   "redness",
+   "tan",
+   "age",
+   "unevenness",
+   "veins"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "age": 30.0,
+   "amount": 1.0,
+   "blood": 0.029,
+   "by": "tone",
+   "epidermis_mm": 0.06,
+   "eumelanin": 0.7,
+   "melanin": 0.049,
+   "oxygenation": 0.75,
+   "part": "whole body",
+   "redness": 1.0,
+   "scatter": 1.0,
+   "tan": 0.3,
+   "tone": 0.3,
+   "undertone": 0.0,
+   "unevenness": 1.0,
+   "veins": 1.0
   }
  },
  "sound_material@1": {

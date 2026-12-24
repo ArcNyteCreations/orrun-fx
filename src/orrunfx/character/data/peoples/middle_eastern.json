@@ -3,7 +3,7 @@
  "label": "Middle Eastern",
  "note": "Tone from the inner arm of 145 Kurdish people (Xiao et al. 2017), widened; the rest judged.",
  "tone": {
-  "mean": 0.26,
+  "mean": 0.31,
   "spread": 0.1,
   "low": 0.04,
   "high": 0.7

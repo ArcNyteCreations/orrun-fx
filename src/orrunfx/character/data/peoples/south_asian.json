@@ -3,7 +3,7 @@
  "label": "South Asian",
  "note": "Judged.",
  "tone": {
-  "mean": 0.4,
+  "mean": 0.45,
   "spread": 0.13,
   "low": 0.1,
   "high": 0.9

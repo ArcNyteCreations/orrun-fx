@@ -78,7 +78,7 @@ def _skins(engine) -> dict:
         return {}
 
 
-def _wear(entry: dict, skin) -> None:
+def _wear(entry: dict, skin, joints=None) -> None:
     if skin is None:
         return
     try:
@@ -86,6 +86,7 @@ def _wear(entry: dict, skin) -> None:
             raise skin
         if len(skin.rgb) != len(entry["mesh"]["points"]):
             raise ValueError("its skin has other points than its body")
+        skin.world = joints
         entry["look"] = skin
     except Exception as e:  # noqa: BLE001 - drawn plain, and the render's notes say why
         entry["look_error"] = str(e)
@@ -117,7 +118,7 @@ def gather(engine) -> dict[str, dict]:
                     entry["mesh"] = {"points": np.asarray(pts, np.float32),
                                      "triangles": triangulate_faces(*faces)}  # fmt: skip
                     if c.name in skins:
-                        _wear(entry, skins[c.name])
+                        _wear(entry, skins[c.name], solver.joints(c.name))
                     else:
                         _add_look(entry, getattr(c, "package", ""))
             except Exception:  # noqa: BLE001 - a character that fails to pose draws nothing

@@ -249,6 +249,9 @@ HAIR = {"melanin": (_n("Melanin", 0.0, 1.0, help="0 white, 0.2 blond, 0.5 brown,
         "seed": (_whole("Seed", 0, _SEED, (0, 100)), 0)}  # fmt: skip
 
 
+HAIR_ATTRS = ("melanin", "melanin_redness", "hair_roughness", "hair_radial_roughness", "hair_tilt")  # as the renderer takes them
+
+
 @node("hair_colour", "Hair Color", "hair", "geometry", inputs=[Socket("fibres", "geometry"), SKIN_IN], outputs=[Socket("fibres", "geometry")],
       params={k: s for k, (s, _d) in HAIR.items()}, defaults={k: d for k, (_s, d) in HAIR.items()},
       summary="Melanin {melanin}, redness {redness}")  # fmt: skip

@@ -3,7 +3,7 @@
  "label": "Southeast Asian",
  "note": "Tone from the inner arm of 426 people in Thailand (Xiao et al. 2017), widened; the rest judged.",
  "tone": {
-  "mean": 0.27,
+  "mean": 0.28,
   "spread": 0.1,
   "low": 0.05,
   "high": 0.75

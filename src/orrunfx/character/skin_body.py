@@ -26,7 +26,7 @@ from .regions import nails, vein_field, veins
 from .skin_maps import CHANNELS, NAMES
 from .skin_surface import CharacterSource
 
-VERSION = 1  # of what the cache holds: raise it when the bake changes
+VERSION = 2  # of what the cache holds: raise it when the bake changes
 DETAIL_MM = 1.0  # the skin's cell and texel
 DETAIL_RANGE = (0.5, 4.0)
 TILE_R = 8
@@ -157,7 +157,7 @@ class SkinBody:
 
     def _bake_shape(self):
         from ..unified.colour_quality import Tiles
-        from .stores import frame_xf, skin_samples
+        from .stores import _open_eyes, frame_xf, skin_samples
 
         src, cell, xf = self.src, self.cell, frame_xf(np.zeros(3), np.eye(3))
         s = src.surface
@@ -168,6 +168,7 @@ class SkinBody:
         # each texel's own place: the samples' places in their bricks, fitted like any other texture
         local = (smp.rel / side - np.floor(smp.rel / side)) * 200.0 + 25.0
         t = Tiles(side, TILE_R).fit(smp.rel, smp.facing, local.astype(np.float32), iters=8)
+        _open_eyes(src, st, xf)  # the solver's skin is closed over them; its shape there is the lids'
         bp = t.keys >> 10
         coord = np.stack([bp >> 34, (bp >> 17) & ((1 << 17) - 1), bp & ((1 << 17) - 1)], 1)
         facing, brick = (t.keys & 1023).astype(np.int64), st.levels[0].find(coord)
@@ -274,6 +275,14 @@ class SkinBody:
             put(B.TileChannel("colour", "bc7", TILE_R, "srgb", (255.0, 255.0, 255.0)), _to_srgb(got.pigment) * 255.0)
         return st
 
+    def eyes(self, world: np.ndarray) -> list[np.ndarray]:
+        """Each eye's place (3x4, ``skin_eyes``' frame to world) with the joints at ``world`` (J, 4, 4)."""
+        from .skin_eyes import carried
+        from .stores import SIDES, eye_frame
+
+        sk = self.ch.skeleton
+        return carried(sk.joints, sk.bind, world, {s: eye_frame(self.src, s) for s in SIDES if self.src.has(f"{s}_eye")})
+
     # -- posing -----------------------------------------------------------------------------------------------------------
     def posed_shell(self, posed: np.ndarray, shell_map):
         """The shell that carries the store to the solver's skin ``posed``. The store holds the surface that goes through the
@@ -304,6 +313,7 @@ class SkinBody:
         sh = copy.copy(self._shell)
         sh.pose(s.control.solve(np.asarray(posed, np.float64)))
         sh.drop_inverted()
+        sh.trims = True  # skin that touches itself (closed lids, lips) leaves the shell no room for a few specks of it
         return sh
 
 

@@ -201,6 +201,7 @@ def _display_mesh(shot: O.Shot, m) -> None:
     if len(fib):
         st = O.strands_from_segments(fib, name=m.label or "hair")
         if st is not None:
+            O.own_pigment(st, m.geo)
             shot.strands.append(st)
 
 

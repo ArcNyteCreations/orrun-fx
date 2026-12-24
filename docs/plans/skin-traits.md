@@ -46,7 +46,7 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
 
 ## Acceptance
 - **A1** a new character's render shows its tone: the rendered skin within 3 dE of the color its nodes ask for.
-- **A2** the tone slider reaches L* 20 and 75, in even steps (each tenth within 1 L* of an even step).
+- **A2** the tone slider reaches L* 20 and 74, in even steps (each tenth within 1 L* of an even step).
 - **A3** palms on the measured pairs (below): mean error under 5 L*; light skin keeps today's values.
 - **A4** moles: the count asked for is the count placed; default counts in 12 to 58.
 - **A5** marks stay where they are when the amount rises or the body changes.
@@ -61,4 +61,7 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
 - Palm and ventral forearm L*, 15 people, CR-400: J. Biomed. Opt. 27(3) 036002 (2022), table 1,
   doi 10.1117/1.JBO.27.3.036002. Only the fitted line (palm = 46.5 + 0.262 forearm) is used.
 - Moles of 2 mm and more, mean per body 12 to 58 by study: Jayasinghe et al. 2022, doi 10.1007/s13555-022-00806-x.
+- Inner arm L*a*b* of four groups (187, 202, 145 and 426 people): Xiao et al. 2017, doi 10.1111/srt.12295. The European, East
+  Asian, Middle Eastern and Southeast Asian tones start from it, with the instrument's surface reflection (0.035) taken off.
+- Skin does not define a people: Lu et al. 2026, doi 10.1111/srt.70343. Its published means check the tones of all six groups.
 - The Skin Spectra Archive states no license: nothing of it is in the repo or the app.

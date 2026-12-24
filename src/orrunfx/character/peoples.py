@@ -6,7 +6,7 @@ colours with how common each is. Ours are in ``data/peoples``; a file of the sam
 (``peoples_dir``) comes first, and any other file there is a people too. Up to three blend by weight. A seed draws one person,
 always the same one; variation 0 gives the average.
 
-Skin color does not tell peoples apart (Lu et al. 2026: nine in ten skins have a near twin in another group), so a people
+Skin color does not tell peoples apart (Lu et al. 2026: nine in ten have a match in another group), so a people
 only sets starting values, and every one of them can be changed afterwards.
 """
 

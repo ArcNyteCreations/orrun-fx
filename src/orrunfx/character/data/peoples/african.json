@@ -3,7 +3,7 @@
  "label": "African",
  "note": "Judged; wide on purpose: skin differs more within Africa than between most peoples.",
  "tone": {
-  "mean": 0.62,
+  "mean": 0.7,
   "spread": 0.13,
   "low": 0.2,
   "high": 1

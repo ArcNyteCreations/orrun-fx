@@ -5,14 +5,17 @@ beside its mesh as ``look``. The live view reads ``rgb``; a render asks for ``po
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from . import skin_recipe as R
 from .skin_nodes import Worn, worn
 
+TIER_MM = {"background": 2.0, "crowd": 3.0, "far": 4.0}  # the finest skin a character of a lesser tier is given
 FILE = "skin.json"  # in a published package: the skin it wears where no node says otherwise
 
 
@@ -21,6 +24,7 @@ class SkinLook:
 
     def __init__(self, package: str, on: Worn):
         self.package, self.on = str(package), on
+        self.world: np.ndarray | None = None  # this frame's joints (J, 4, 4), for the eyes
 
     @property
     def rgb(self) -> np.ndarray:
@@ -40,6 +44,13 @@ class SkinLook:
 
         b = body(self.package, self.on.detail_mm)
         return b.store(self.on.skin, self.on.seed, self.on.extra), b.posed_shell(np.asarray(points, np.float64), shell_map)
+
+    def eyes(self) -> tuple[Any, list[np.ndarray]]:
+        """(the eyeball's store, where each eye is); no places when the joints aren't known."""
+        from .skin_body import body
+        from .skin_eyes import ball
+
+        return ball(self.on.skin.eyes), [] if self.world is None else body(self.package, self.on.detail_mm).eyes(self.world)
 
     def material(self) -> dict:
         """The renderer's settings: ``skin`` (SkinParams) and ``bsdf`` (Principled), as keywords."""
@@ -107,6 +118,7 @@ def looks(engine) -> dict[str, SkinLook | Exception]:
     """Every character of the scene that wears a skin: by its Character Skin node, or else by its package."""
     scene, sim = engine.scene, engine.sim
     chars = {c.name: getattr(c, "package", "") for c in getattr(scene, "characters", None) or []}
+    tiers = {c.name: getattr(c, "tier", "hero") for c in getattr(scene, "characters", None) or []}
     if not chars:
         return {}
     fps = float(scene.settings.fps)
@@ -126,7 +138,7 @@ def looks(engine) -> dict[str, SkinLook | Exception]:
                 on = Worn(own)
             if not package or not _wearable(package, os.stat(package).st_mtime_ns):
                 raise ValueError("skin nodes dress characters made in the creator; an imported body has its file's skin")
-            out[name] = SkinLook(package, on)
+            out[name] = SkinLook(package, replace(on, detail_mm=max(on.detail_mm, TIER_MM.get(tiers[name], 0.0))))
         except (OSError, ValueError, KeyError) as e:
             out[name] = e
     return out

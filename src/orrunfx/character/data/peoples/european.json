@@ -3,7 +3,7 @@
  "label": "European",
  "note": "Tone from the inner arm of 187 people (Xiao et al. 2017); the rest judged.",
  "tone": {
-  "mean": 0.2,
+  "mean": 0.26,
   "spread": 0.09,
   "low": 0,
   "high": 0.6
