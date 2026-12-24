@@ -142,3 +142,20 @@ def test_film_draws_the_numpy_sky():
     # by blocks, so the pixel filter's spread and the few samples a star gets don't count
     err = np.abs(_blocks(got) - _blocks(ref)).mean() / _blocks(ref).mean()
     assert err < 0.03
+
+
+@pytest.mark.parametrize("sun_taken", [False, True])
+def test_a_moon_lights_a_floor_by_what_was_asked(sun_taken):
+    """The first moon is a sun lamp, the next a far disc: both bring the asked W/m2."""
+    pytest.importorskip("slangpy")
+    from orrunrender.slang import FilmRenderer
+
+    cam = Camera(position=(0.0, 0.0, 3.0), target=(0.0, 0.01, 0.0), fov_deg=20.0, width=16, height=16)
+    n = night.plain({"stars": False, "moons": [_moon(name="a", light=2.0, elevation=40.0, light_color=(1.0, 1.0, 1.0))]})
+    sc = Scene(camera=cam, environment=(0.0, 0.0, 0.0), night=n)
+    floor = sc.add_material(albedo=(0.5, 0.5, 0.5))
+    P = np.array([[-9, -9, 0], [9, -9, 0], [9, 9, 0], [-9, 9, 0]], np.float32)
+    sc.add_mesh("floor", P, np.array([[0, 1, 2], [0, 2, 3]], np.int32), material=floor)
+    sc.lamps = [look.lamp_from_look(x) for x in night.lamps(n, sun_taken)]
+    got = np.asarray(FilmRenderer(sc, "vulkan").render(256, seed=2))[..., :3].mean()
+    assert got == pytest.approx(0.5 / math.pi * 2.0 * math.sin(math.radians(40.0)), rel=0.02)
