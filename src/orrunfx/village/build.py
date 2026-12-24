@@ -144,6 +144,7 @@ class _Maker:
                 continue
             if i == 0:
                 self.ground(n, p)
+                self.bank(n, p)
             if i > 0 and p.floors:
                 self.floor(n, p, i, self.ids.get((n, i - 1), here))
             self.ids[(n, i)] = here
@@ -395,6 +396,51 @@ class _Maker:
                     up = up if up[2] > 0 else -up
                     k.add(f"brace{(e + 1) // 2}", 0.5 * (a + b) - up * 0.05, frame(x, np.cross(up, x)), (0.76, wide / 0.22, 0.75), self.oak * k.rng.uniform(0.9, 1.1), 0.02, (0.76, 0.7, 1))
         return me
+
+    def bank(self, n: int, p: Part) -> None:
+        """Earth and grass washed up against the foot of the walls, lower at the doors; its rim lies under the land."""
+        k = self.k
+        if p.posts:
+            return
+        k.part("bank", p.name)
+        k.now = GROUND
+        e = 0.12 if k.cell < 0.1 else 0.25 if k.cell < 0.3 else 0.8
+        c = np.array(p.corners(0))[:, :2]
+        mid = c.mean(0)
+        half = np.abs(c - mid).max(0)
+        if p.round_:
+            t = np.linspace(0, 2 * np.pi, max(16, int(2 * np.pi * half[0] / e)) + 1)
+            foot, out = mid + half[0] * np.column_stack([np.cos(t), np.sin(t)]), np.column_stack([np.cos(t), np.sin(t)])
+        else:
+            foot, out = [], []
+            for i, (sx, sy) in enumerate(((-1, -1), (1, -1), (1, 1), (-1, 1))):  # a corner turns, then a side runs on
+                a = np.array([sx, sy]) * half
+                nx = np.array(((1, -1), (1, 1), (-1, 1), (-1, -1))[i]) * half
+                for t in np.linspace(-0.75 + 0.5 * i, -0.75 + 0.5 * i + 0.25, 4) * np.pi:
+                    foot.append(mid + a)
+                    out.append([math.cos(t), math.sin(t)])
+                away = [math.cos((-0.5 + 0.5 * i) * np.pi), math.sin((-0.5 + 0.5 * i) * np.pi)]
+                for t in np.linspace(0, 1, max(3, int(np.linalg.norm(nx - a) / e)))[1:-1]:
+                    foot.append(mid + a + (nx - a) * t)
+                    out.append(away)
+            foot, out = np.array([*foot, foot[0]]), np.array([*out, out[0]])
+        doors = np.array([(*w.at(0.5 * (h.a + h.b), 0)[:2], 0.5 * (h.b - h.a) + 0.3) for key, w in self.walls.items() if key[:2] == (n, 0) for h in w.holes if h.lo < w.z0 + 0.3 and h.kind in ("door", "gap")] or [(1e6, 1e6, 1.0)])
+        low = np.exp(-((np.linalg.norm(foot[:, None] - doors[None, :, :2], axis=2) / doors[None, :, 2]).min(1) ** 4))
+        d = np.array([-0.12, 0.03, 0.10, 0.20, 0.34, 0.52])
+        q = np.concatenate([np.column_stack([foot + out * x, 0 * low]) for x in d]).reshape(len(d), -1, 3).transpose(1, 0, 2)
+        wob = W.S.noise(q.reshape(-1, 3), 2.2, 3, 3).reshape(q.shape[:2])
+        high = (0.13 + 0.09 * wob) * (1 - 0.85 * low)[:, None]
+        q[..., 2] = high * np.array([1.0, 0.9, 0.62, 0.36, 0.14, 0.0]) + np.array([0.0, 0.0, 0.0, 0.0, -0.01, -0.09])
+        q[..., :2] += (0.10 * wob * np.clip(d, 0, 1) / 0.5)[..., None] * out[:, None]
+        T = W.S.grid_tris(len(foot), len(d))[:, ::-1]
+        flat = q.reshape(-1, 3)
+        m = flat[T].mean(1)
+        for o in self.d.parts:  # not into another room
+            if o is not p and not o.posts:
+                r = np.array(o.corners(0))[:, :2]
+                T = T[~((m[:, :2] > r.min(0) - 0.02) & (m[:, :2] < r.max(0) + 0.02)).all(1)]
+                m = flat[T].mean(1)
+        k.sheet("street", flat, T, worn=np.clip(0.42 + 0.35 * wob.ravel() + 0.3 * np.repeat(low, len(d)), 0, 1), wet=0 * flat[:, 0])
 
     # ---- floors
     def ground(self, n, p: Part) -> None:

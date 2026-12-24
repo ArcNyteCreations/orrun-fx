@@ -264,8 +264,9 @@ def ground():
     return surface("trodden earth", c, 0.95, bumped(tex.w, V.const(1.0), V.const(0.012), n), 0.2)
 
 
-def street():
-    """The ground of a village: ``worn`` (0 grass, 1 bare trodden earth), ``wet`` (ruts and hollows), both a point's own."""
+def street(paved=""):
+    """The ground of a village: ``worn`` (0 grass, 1 bare trodden earth), ``wet`` (ruts and hollows) and, where the streets are laid
+    with cobbles or slabs, ``laid`` (1 on them), each a point's own."""
     p, n = attr("P", 3, "vector") - vec(*(attr(f"c{k}", 4, default=(*np.eye(3)[k], 0.0)).w for k in range(3))), facing()
     tex, grain = _pic("soil", vec(p.x / 1.9, p.y / 1.9)), _pic("grain", vec(p.x / 0.8, p.y / 0.8))
     d = noise(p * 0.8, 4.0)
@@ -275,6 +276,18 @@ def street():
     wet = attr("wet", 1) * smooth(0.45, 0.60, noise(p * 0.9 + 9.0, 3.0))
     c = V.mix(turf, mud, worn) * (1.0 - 0.45 * wet)
     h = V.mix(tex.w, grain.w * 0.5 + 0.3 * noise(p * 9.0, 4.0), worn)
+    if paved:
+        size, joint, round_ = (0.17, 0.10, 0.42) if paved == "cobbles" else (0.62, 0.028, 0.07)
+        q = p * (1.0 / size)
+        gap = V.native("voedge", 1, (3, 0), vec(q.x, q.y, 0.5, 0.0), V.const(0.0), V.const(0.5), V.const(2.0), V.const(0.8))
+        own_ = V.native("voronoi", 4, (3, 0, 0, 0, 1), vec(q.x, q.y, 0.5, 0.0), V.const(1.0), V.const(0.0), V.const(0.5), V.const(2.0), V.const(0.0), V.const(0.5), V.const(0.8)).x
+        laid = smooth(0.35, 0.60, attr("laid", 1) + 0.5 * (noise(p * 1.3, 4.0, 0.6) - 0.5))
+        body = smooth(joint * 0.4, joint, gap) * laid
+        rock = _pic("rock", vec(p.x / 0.7 + own_ * 5.0, p.y / 0.7 + own_ * 3.0))
+        stone_ = vec(0.215, 0.200, 0.175) * (0.65 + 0.6 * own_) * (0.55 + 0.45 * rgb(rock) / GREY)
+        c = V.mix(c, stone_ * (1.0 - 0.35 * wet), body)
+        h = h * (1.0 - body) * 0.3 + body * (0.5 + 0.35 * smooth(0.0, round_, gap) + 0.12 * rock.w + 0.10 * own_)
+        return surface(f"village ground, {paved}", c, V.mix(V.const(0.95), V.const(0.40), f("max", wet, body * 0.55)), bumped(h, V.const(1.0), V.const(0.030 if paved == "cobbles" else 0.020), n), 0.3)
     return surface("village ground", c, V.mix(V.const(0.95), V.const(0.45), wet), bumped(h, V.const(1.0), V.const(0.018), n), 0.25)
 
 
@@ -338,7 +351,7 @@ def flame():
 
 MADE = {"walling": lambda: stone("wall"), "flag": lambda: stone("floor"), "mortar": mortar, "lime_in": lambda: limewash("inside"), "lime_out": lambda: limewash("outside"),
         "earth": earth, "beam": lambda: wood("beam"), "board": lambda: wood("board"), "rod": lambda: wood("rod"), "straw": straw, "bed": mass, "slate": slate, "iron": iron,
-        "pottery": pottery, "bark": bark, "embers": embers, "ground": ground, "street": street, "brick": brick, "tile": clay_tile, "cloth": cloth, "heap": straw_filled,
+        "pottery": pottery, "bark": bark, "embers": embers, "ground": ground, "street": street, "cobbles": lambda: street("cobbles"), "slabs": lambda: street("slabs"), "brick": brick, "tile": clay_tile, "cloth": cloth, "heap": straw_filled,
         "paint": painted, "glass": glass, "flame": flame}  # fmt: skip
 
 

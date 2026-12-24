@@ -415,7 +415,9 @@ def soil(o: Layout, whole=False, cell: float = 0.0, lift: float = 0.035) -> Geom
     rough = S.noise(Q, 1.3, 3, 1)
     rise = lift if not whole else 0.0
     Q[:, 2] += (0.030 * rough * np.clip(w * 2, 0.3, 1)) + (rise * np.clip(w / 0.12, 0, 1) - 0.10 * (1 - np.clip(w / 0.06, 0, 1)) if not whole else 0)
-    # wheels cut two ruts into the streets
+    paved = o.style.path if o.style.path in ("cobbles", "slabs") else ""
+    laid = np.zeros(len(P))
+    # wheels cut two ruts into the streets, or stones are laid on them
     for way in o.ways:
         if way.kind != "street" or len(o.ways) > 400:
             continue
@@ -424,6 +426,9 @@ def soil(o: Layout, whole=False, cell: float = 0.0, lift: float = 0.035) -> Geom
         tree = KDTree(way.points[:, :2])
         d, k = tree.query(P, distance_upper_bound=0.5 * way.width)
         m = np.isfinite(d)
+        if paved:
+            laid[m] = np.maximum(laid[m], np.clip((0.5 * way.width - d[m]) / 0.5, 0, 1))
+            continue
         k = np.clip(k[m], 1, len(way.points) - 2)
         u = way.points[k + 1, :2] - way.points[k - 1, :2]
         u /= np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-9)
@@ -436,4 +441,8 @@ def soil(o: Layout, whole=False, cell: float = 0.0, lift: float = 0.035) -> Geom
     if not len(used):
         return None
     wet = np.clip(0.9 * S.noise(Q[used], 0.12, 2, 5) + 0.1, 0, 1) * (w[used] > 0.6)
+    if paved:
+        if o.square:  # the open middle
+            laid = np.maximum(laid, np.clip((0.8 * o.square - np.hypot(P[:, 0] - o.centre[0], P[:, 1] - o.centre[1])) / 0.8, 0, 1))
+        return put(S.solid(Q[used], T.reshape(-1, 3), worn=w[used], wet=wet, laid=laid[used]), LK.look(paved))
     return put(S.solid(Q[used], T.reshape(-1, 3), worn=w[used], wet=wet), LK.look("street"))
