@@ -171,7 +171,7 @@ def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
     shot = _shown_at(viewport, engine, camera if camera is not None else view_camera(viewport, render_shape(engine.scene)), frame)
     g = engine.scene.graph or {}
     if not SO.records(g):
-        return shot
+        return _coloured(shot, viewport)
     disp = g.get("display")
     if disp and not SO.display_shown(g, "render"):
         shot.fields = [f for f in shot.fields if f.name.split(".")[0] != disp]
@@ -180,6 +180,13 @@ def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
         O.object_items(shot, disp, engine)
     for k in SO.shown(g, "render"):
         O.object_items(shot, k, engine)
+    return _coloured(shot, viewport)
+
+
+def _coloured(shot: O.Shot, viewport) -> O.Shot:
+    """Fields without a material of their own in the view's colour, whether the view or the engine made them."""
+    for f in shot.fields:
+        f.colour = display_colour(viewport)
     return shot
 
 
@@ -187,6 +194,8 @@ def _shown_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot
     """:func:`shot_from_view` with the displayed geometry and the effects cooked for the shot's own frame, not as the view
     last drew them (they reach it a moment later): what a final render takes. ``frame``: another frame than the view's, for
     a scene without a simulation."""
+    from ..core import scene_objects as SO
+
     shot = shot_from_view(viewport, engine, camera, objects=False)
     disp = (engine.scene.graph or {}).get("display")
     seen = shot.frame
@@ -195,17 +204,21 @@ def _shown_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot
     live = getattr(viewport, "overlay_field", None)
     was = {getattr(m, "label", "") for m in (getattr(viewport, "overlay_display", None), *getattr(viewport, "overlay_effects", ()))
            if m is not None}
-    if live is not None and disp and shot.frame != seen:
+    if disp and SO.display_shown(engine.scene.graph):
         g = engine.scene.graph
-        if engine.node_key(disp, float(shot.frame), g) != engine.node_key(disp, float(seen), g):  # a field that moves
+        if live is None:  # the view has nothing of it yet: a field's geometry is only the dots of its preview
             shot.fields = O.field_items(engine, disp, shot.frame) or []
+        elif not live.fine and live.finer is None:  # the view still has its quick bake
+            shot.fields = O.field_items(engine, disp, shot.frame) or shot.fields
+        elif shot.frame != seen and engine.node_key(disp, float(shot.frame), g) != engine.node_key(disp, float(seen), g):
+            shot.fields = O.field_items(engine, disp, shot.frame) or []  # a field that moves
     if not was and not engine.effect_outputs() and (live is not None or not disp):
         return shot
     shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] not in was]
     shot.strands = [s for s in shot.strands if s.name not in was]
     shot.effects = []
     O.shot_outputs(shot, engine)
-    if disp and live is None:
+    if disp and live is None and not shot.fields and SO.display_shown(engine.scene.graph):
         try:
             O.displayed_items(shot, disp, engine)
         except Exception:  # noqa: BLE001 - a node without geometry: nothing to draw
@@ -738,7 +751,8 @@ class RenderSettingsDialog(QDialog):
     def commit(self) -> bool:
         """Before a render: what was typed here counts, applied or not. False: a value was refused (and said)."""
         rs = self.win.engine.scene.render
-        return all(getattr(rs, k) == v for k, v in self.values().items()) or self.apply()
+        now = RO.of(rs)
+        return all((now[k] if k in now else getattr(rs, k)) == v for k, v in self.values().items()) or self.apply()
 
     def apply(self) -> bool:
         from ..core.commands import CommandError

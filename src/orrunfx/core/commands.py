@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 import zlib
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any
@@ -882,7 +882,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
     # -- scene editing -----------------------------------------------------------
     @_guarded(mutates=True)
     def new_scene(self, preset: str | None = None, **options) -> dict:
-        """Start an empty scene, or one of the presets (see list_presets)."""
+        """Start an empty scene, or one of the presets (see list_presets). An empty scene starts without the lighting's solid
+        floor, so nothing under height zero is hidden: set_render_settings(floor=True) puts it in. The presets have theirs."""
         if preset is not None:
             _check(V.check_choice, preset, PRESETS, "preset")
         if "spacing" in options:
@@ -895,6 +896,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             scene = Scene() if preset is None else PRESETS[preset].build(**options)
         except TypeError as e:
             raise CommandError(f"preset {preset!r} does not take those options: {e}") from None
+        if preset is None:  # (a scene that says nothing has the floor, so files from before the switch look as they did)
+            scene.render = replace(scene.render, options={"floor": False})
         _check(V.validate_scene, scene)
         if self.before_open is not None:
             self.before_open()

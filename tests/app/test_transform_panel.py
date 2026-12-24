@@ -284,3 +284,38 @@ def test_a_click_in_adds_first_submenu_adds_the_shape(app, win):
     app.processEvents()
     assert w.add_menu.activeAction().text() == "Shape" and not w.add_shape_menu.isVisible()
     w.add_menu.hide()
+
+
+def test_the_wheel_over_a_number_scrolls_and_never_edits():
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QScrollArea, QVBoxLayout, QWidget
+
+    from orrunfx.app.widgets import WheelScrolls
+
+    app = QApplication.instance() or QApplication([])
+    area, page = QScrollArea(), QWidget()
+    lay = QVBoxLayout(page)
+    boxes = [QDoubleSpinBox() for _ in range(40)]
+    for b in boxes:
+        lay.addWidget(b)
+    area.setWidget(page)
+    area.resize(200, 200)
+    area.show()
+    f = WheelScrolls()
+    app.installEventFilter(f)
+
+    def wheel(mods):
+        at = QPointF(5, 5)
+        QApplication.sendEvent(boxes[0], QWheelEvent(at, boxes[0].mapToGlobal(at), QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton, mods,
+                                                     Qt.ScrollPhase.NoScrollPhase, False))
+
+    try:
+        wheel(Qt.KeyboardModifier.NoModifier)
+        assert boxes[0].value() == 0.0 and area.verticalScrollBar().value() > 0
+        boxes[0].setValue(50.0)
+        wheel(Qt.KeyboardModifier.ControlModifier)
+        assert boxes[0].value() != 50.0
+    finally:
+        app.removeEventFilter(f)
+        area.close()

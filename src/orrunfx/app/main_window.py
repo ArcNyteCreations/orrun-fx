@@ -8761,6 +8761,11 @@ class MainWindow(QMainWindow):
 
             self._menu_chamfer = MenuChamfer(self)
             QApplication.instance().installEventFilter(self._menu_chamfer)
+        if getattr(self, "_wheel_scrolls", None) is None:
+            from .widgets import WheelScrolls
+
+            self._wheel_scrolls = WheelScrolls(self)
+            QApplication.instance().installEventFilter(self._wheel_scrolls)
         if getattr(self, "_latch_marks", None) is None:  # stylesheet buttons latch like StageButtons: amber square
             from .stage.glass import LatchMarks
 

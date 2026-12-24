@@ -62,6 +62,7 @@ def shot(name: str) -> int:
     w.worker.failed.connect(failures.append)
     _wait(app, 3.0)
     w.send("new_scene")
+    w.send("set_render_settings", floor=True)
     _stage(w.send)
     for kind, look, at, turn, settings in windows:
         w.add_window(kind, look)

@@ -17,6 +17,7 @@ from orrunfx.render import orrun as O
 def engine():
     e = Engine()
     e.new_scene()
+    e.set_render_settings(floor=True)
     e.set_tank(lo=[-1.0, -1.0, 0.0], hi=[1.0, 1.0, 1.0])
     e.create_object("rigid_box", "crate", position=[0.0, 0.0, 0.4], half_extents=[0.1, 0.2, 0.1])
     e.create_object("metal_sheet", "flag", position=[0.5, 0.0, 0.8], size=[0.4, 0.3], welded="none")

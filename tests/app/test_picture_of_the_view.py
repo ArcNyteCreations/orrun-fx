@@ -127,6 +127,9 @@ def test_the_floor_can_be_switched_off_for_the_view_and_the_render(win):
         shot.look.backdrop = None
         return [m for m in O.build_scene(shot, 64, 36)[0].materials if m.name == "floor"]
 
+    assert not win.viewport.shows_floor() and not floors()  # a new scene starts without it
+    win.send("set_render_settings", floor=True)
+    go(win)
     assert win.viewport.shows_floor() and floors()
     menu = win._overlay_menu()
     next(a for a in menu.actions() if a.text() == "Floor").trigger()
@@ -135,3 +138,31 @@ def test_the_floor_can_be_switched_off_for_the_view_and_the_render(win):
     win.send("undo")
     go(win)
     assert win.viewport.shows_floor()
+
+
+def test_a_scene_from_before_the_switch_keeps_its_floor(tmp_path):
+    from orrunfx.core import render_options as RO
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.new_scene()
+    assert RO.of(e.scene.render)["floor"] is False
+    e.save_scene(str(tmp_path / "new.orrun"))
+    e.load_scene(str(tmp_path / "new.orrun"))
+    assert RO.of(e.scene.render)["floor"] is False  # saved with the scene
+    e.load_preset("dam_break") if hasattr(e, "load_preset") else e.new_scene(preset="dam_break")
+    assert RO.of(e.scene.render)["floor"] is True
+    assert "floor" not in e.scene.render.options  # as every file from before: nothing said, floor on
+
+
+def test_a_render_with_the_page_open_uses_what_is_typed_there(win):
+    p = win.render_panel
+    win._side_page("Render")
+    go(win)
+    p.reload()
+    before = win.engine.scene.render
+    assert p.commit() and win.engine.scene.render == before  # nothing typed: nothing changes, and it renders
+    p.spp_box.setValue(33)
+    assert p.commit()
+    go(win)
+    assert win.engine.scene.render.spp == 33

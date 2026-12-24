@@ -13,6 +13,7 @@ from PySide6.QtCore import QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import theme as T  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.scene import scene_map as SM  # noqa: E402
@@ -131,7 +132,7 @@ def test_click_selects_and_f_flies_the_main_view(app, win):
 def test_dragging_the_map_never_moves_the_shot_camera(app, win):
     win.toggle_scene_map(True)
     win.map_panel.set_view("3d")
-    pump(app)
+    pump(app, 0.8)  # the shot moves up while the panel slides out of the bottom arm
     c = win.map_panel.canvas
     cam = win.viewport.camera
     before = (cam.target.copy(), cam.yaw, cam.pitch, cam.distance)
@@ -193,8 +194,8 @@ def test_map_redraws_only_when_something_changed(app, win):
     assert calls == []
     win.engine.scene.add(RigidBox(name="late", position=(0.0, 0.0, 9.0), half_extents=(1.0, 1.0, 1.0)))
     win.engine.changes += 1
-    pump(app, 0.5)
-    assert calls and calls[-1] == 39
+    wait_until(lambda: calls, 20, pump=app.processEvents, step=0.01)
+    assert calls[-1] == 39
     assert SM.bounds(mp.canvas.items) is not None
 
 
@@ -206,8 +207,7 @@ def test_minimap_shares_the_slice_and_moves_with_the_sidebar(app, win):
     pump(app, 0.3)
     win.map_panel.set_slice(0, 120)
     win.toggle_scene_map(False)
-    pump(app, 0.5)
-    assert "Ship" not in {p.name for p in mm.canvas.shown}
+    wait_until(lambda: "Ship" not in {p.name for p in mm.canvas.shown}, 20, pump=app.processEvents, step=0.01)
     win.select("Pod")
     win.toggle_drawer("Side", False)
     pump(app, 0.5)

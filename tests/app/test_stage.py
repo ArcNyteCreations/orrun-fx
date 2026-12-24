@@ -176,9 +176,8 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
         and not d["Timeline"].is_open
         and d["Graph"].body.isAncestorOf(w.node_view)
     )
-    assert d["Pattern"].geometry().bottom() < d["Graph"].geometry().top(), (
-        "side drawers end above the bottom one"
-    )
+    pat, graph = d["Pattern"].geometry(), d["Graph"].geometry()
+    assert not pat.intersects(graph) and pat.bottom() == graph.bottom(), "side by side on the bottom arm"
     assert d["Graph"].geometry().bottom() < w.stage.view_l.y() + w.stage.view_l.height() - w.stage.view_l.arm_h
     assert set(w.stage_open) == {"Pattern", "Lens", "Graph"}
     assert {n for n, b in w.stage.drawer_buttons.items() if b.isChecked()} == set(w.stage_open) - {"Lens"}
