@@ -61,7 +61,9 @@ def test_older_packages_keep_their_body(people, tmp_path):
     (tmp_path / "person.json").write_text(json.dumps(spec))
     old = P.spec_of(tmp_path / "x.usda")
     assert old.growth == 1
-    assert np.array_equal(P.shape(old), P.artists_shape(old.age, old.sex))
+    body = P.part_points("body")
+    was, now = P.artists_shape(old.age, old.sex)[body], P.shape(old)[body]
+    assert np.allclose(now - now.min(0), was - was.min(0), atol=1e-6)  # the same body, stood on the floor
 
 
 # -- outfits --------------------------------------------------------------------------------------------------------

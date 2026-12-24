@@ -123,7 +123,10 @@ def test_hair_grows_on_the_scalp_and_off_the_face(girl, style):
     rel = (h.guides - m.eye) / [m.half, 1, 1]
     before = (np.abs(rel[..., 0]) < 1.5) & (rel[..., 1] < 0.0) & (h.guides[..., 2] < m.brow)
     assert not before.any()
-    d, _n, _p = MeshSurface(*h.surface).query(h.guides.reshape(-1, 3))
+    q = h.guides.reshape(-1, 3)
+    q = q[q[:, 2] > h.surface[0][:, 2].min() + 0.01]  # the head is open at the neck: no inside or outside below that
+    assert len(q) > 0.5 * h.guides.shape[0] * h.guides.shape[1]
+    d, _n, _p = MeshSurface(*h.surface).query(q)
     assert np.quantile(d, 0.01) > -2e-3  # not inside the head
 
 
