@@ -49,6 +49,8 @@ def _emit(
     dv: wp.array[wp.vec3],
     d_age: wp.array[float],
     d_count: wp.array[wp.int32],
+    bond_kind: wp.array[wp.int32],
+    c_kind: wp.array[wp.int32],
 ):
     c = wp.tid()
     if broken[c] == 0 or broke_step[c] != step[0] - 1:  # broke in the substep just solved
@@ -83,6 +85,7 @@ def _emit(
             cv[k] = base + d * spread * wp.randf(state, 0.3, 1.0)
             cr[k] = chunk_size[c] * wp.randf(state, 0.25, 1.0)
             c_alive[k] = 1
+            c_kind[k] = bond_kind[c]  # ty: ignore[invalid-assignment]
     nd = n_dust[c]
     if nd > 0:
         k0 = wp.atomic_add(d_count, 0, nd)
@@ -144,7 +147,7 @@ class Debris:
 
     def __init__(self, n_chunks: np.ndarray, n_dust: np.ndarray, chunk_size: np.ndarray, device: str,
                  floor_z: float, gravity, seed: int = 0, chunk_capacity: int = 20000, dust_capacity: int = 100000,
-                 dust_life: float = 4.0):
+                 dust_life: float = 4.0, kind: np.ndarray | None = None):
         self.device = device
         self.floor = float(floor_z)
         self.g = wp.vec3(*[float(x) for x in gravity])
@@ -158,6 +161,8 @@ class Debris:
         self.cr = wp.zeros(chunk_capacity, dtype=float, device=device)
         self.c_alive = wp.zeros(chunk_capacity, dtype=wp.int32, device=device)
         self.c_count = wp.zeros(1, dtype=wp.int32, device=device)
+        self.bond_kind = wp.array(np.zeros(len(n_chunks)) if kind is None else kind, dtype=wp.int32, device=device)
+        self.c_kind = wp.zeros(chunk_capacity, dtype=wp.int32, device=device)  # the breakable it came off
         self.dx = wp.zeros(dust_capacity, dtype=wp.vec3, device=device)
         self.dv = wp.zeros(dust_capacity, dtype=wp.vec3, device=device)
         self.d_age = wp.full(dust_capacity, -1.0, dtype=float, device=device)
@@ -173,7 +178,7 @@ class Debris:
             glue.broken, glue.broke_step, glue.step_index, glue.body_a, glue.body_b, glue.anchor_a,
             glue.peak_force, glue.tension, self.n_chunks, self.n_dust, self.chunk_size, state.body_q, state.body_qd,
             model.body_com, self.seed, self.cx, self.cv, self.cr, self.c_alive, self.c_count, self.dx, self.dv,
-            self.d_age, self.d_count,
+            self.d_age, self.d_count, self.bond_kind, self.c_kind,
         ], device=self.device)
         wp.launch(_move_chunks, self.cx.shape[0], [self.cx, self.cv, self.cr, self.c_alive, self.g, self.floor, dt],
                   device=self.device)
@@ -184,6 +189,11 @@ class Debris:
         """Positions (N, 3), radii (N,) and velocities of the chunks thrown so far (N = up to the pool size)."""
         alive = self.c_alive.numpy() > 0
         return self.cx.numpy()[alive], self.cr.numpy()[alive], self.cv.numpy()[alive]
+
+    def turns(self) -> tuple[np.ndarray, np.ndarray]:
+        """Each chunk's rotation (N, 4; these do not turn) and the index of the breakable it came off, as ``chunks``."""
+        kind = self.c_kind.numpy()[self.c_alive.numpy() > 0]
+        return np.tile(np.array([0, 0, 0, 1], np.float32), (len(kind), 1)), kind
 
     def dust(self) -> tuple[np.ndarray, np.ndarray]:
         """Positions (N, 3) of live dust and their age as a share of the dust's life (0 new, 1 gone)."""

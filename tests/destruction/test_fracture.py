@@ -218,3 +218,16 @@ def test_a_pith_on_a_face_keeps_the_seeds_it_always_had(half):
     angles = np.unique(np.round(np.arctan2(s[:, 1], s[:, 0] + half[0]), 6))
     ring = np.ptp(angles) > np.pi  # seeds all round the pith, or only over the part's angles
     assert ring == F.winding_inside(pith, v, f, use_native=False)[0]
+
+
+def test_many_pieces_are_not_merged_for_being_small():
+    """A ten-thousandth of the solid is more than a piece of 20,000: that limit made 5,511 of them."""
+    lo, hi = WALL[0].min(0), WALL[0].max(0)
+    rng = np.random.default_rng(4)
+    seeds = rng.uniform(lo, hi, (40, 3))
+    seeds = np.concatenate([seeds, seeds[0] + 0.02 * (hi - lo) * rng.uniform(-1, 1, (30, 3))])
+    seeds = np.clip(seeds, lo + 1e-3, hi - 1e-3)
+    few, many = (F.fracture(*WALL, "concrete", F.FractureSettings(pieces=n, detail=0.0, seeds=tuple(map(tuple, seeds))))
+                 for n in (70, 20000))
+    assert len(few.pieces) < len(many.pieces)
+    assert min(p.volume for p in many.pieces) < 1e-4 * many.volume

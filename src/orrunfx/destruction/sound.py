@@ -10,6 +10,7 @@ grinding to a stop all sound. The ground is a static slab that rings too."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -29,10 +30,18 @@ def _matrix(xf) -> np.ndarray:
 
 
 def bake(scene, bodies: list[np.ndarray], fps: float, floor: bool = True, floor_material: str = "concrete",
-         materials: dict | None = None) -> BakedScene:
+         materials: dict | None = None, cuts: list | None = None) -> BakedScene:
     """A sound bake from per-frame rigid body transforms (``bodies[frame]`` is (B, 7), in the rigid solver's
-    order: rigid boxes, then each breakable's pieces)."""
+    order: rigid boxes, then each breakable's pieces). ``cuts``: per frame, the pieces that broke again so far
+    (destruction/cuts.py); their parts sound as if they had been cut from the start."""
+    from .cuts import from_array, tree_of
+
     materials = materials or {}
+    tree = tree_of(scene)
+    last = [] if not cuts or cuts[-1] is None else from_array(cuts[-1])
+    if tree is not None and last:
+        assert cuts is not None
+        bodies = [tree.poses(b, [] if c is None else from_array(c), last) for b, c in zip(bodies, cuts, strict=True)]
     mats = np.array([[_matrix(xf) for xf in frame] for frame in bodies])  # (frames, B, 4, 4)
     objects: list[BakedObject] = []
     k = 0
@@ -42,15 +51,14 @@ def bake(scene, bodies: list[np.ndarray], fps: float, floor: bool = True, floor_
         objects.append(BakedObject(b.name, v, f, mats[:, k], mass=float(np.prod(b.half_extents) * 8 * b.density),
                                    material=mat))
         k += 1
-    for br in [o for o in scene.breakables if o.solver == "rigid"]:
-        fr = break_up(br)
+    for br, mine in zip([o for o in scene.breakables if o.solver == "rigid"], tree.alive(last) if tree is not None else (), strict=True):
         sm = material_of(br)
         mat = materials.get(br.name, br.sound_material if br.sound_material != "auto" else sm.sound)
-        for p in fr.pieces:
+        for i, (_, p) in mine.items():
             vol, _ = mass_properties(p.vertices, p.faces)
-            objects.append(BakedObject(f"{br.name}/{p.index}", p.vertices, p.faces, mats[:, k + p.index],
+            objects.append(BakedObject(f"{br.name}/{i - k}", p.vertices, p.faces, mats[:, i],
                                        mass=max(float(vol) * sm.density, 1e-6), material=mat))
-        k += len(fr.pieces)
+        k += len(break_up(br).pieces)
     if floor:
         # a slab under where things land (big enough to be hit, small enough to mesh quickly)
         z = floor_height(scene)
@@ -70,6 +78,7 @@ def destruction_sound(scene, seconds: float, out_dir: str | Path, sound_settings
     """Simulate ``scene`` (a private copy) for ``seconds`` and render the sound of everything that breaks,
     falls and hits: stems per sounding piece, mix, events and report (see audio/modal/render.py)."""
     from ..core.simulation import Simulation
+    from .cuts import cuts_of
 
     sim = Simulation(scene)
     r = sim.solvers.get("rigid")
@@ -77,17 +86,20 @@ def destruction_sound(scene, seconds: float, out_dir: str | Path, sound_settings
     if r is None and m is None:
         raise ValueError("the scene has no rigid boxes, breakables or metal sheets to make sound")
     frames = [r.body_transforms().copy()] if r is not None else []
-    sheets = {sh.name: [m.positions(sh.name)] for sh in m.sheets} if m is not None else {}
+    cuts = [cuts_of(r)]
+    made: Any = m
+    sheets = {sh.name: [made.made_points(sh.name)] for sh in m.sheets} if m is not None else {}
     n = max(1, int(round(seconds * scene.settings.fps)))
     for _ in range(n):
         sim.step()
         if r is not None:
             frames.append(r.body_transforms().copy())
+            cuts.append(cuts_of(r))
         for name in sheets:
-            sheets[name].append(m.positions(name))
+            sheets[name].append(made.made_points(name))
     report: dict = {"files": []}
     if r is not None:
-        baked = bake(scene, frames, scene.settings.fps, floor, floor_material, materials)
+        baked = bake(scene, frames, scene.settings.fps, floor, floor_material, materials, cuts)
         report = render_bake(baked, out_dir, sound_settings, BridgeSettings(motion=MotionSettings(surface_samples=600), max_modes=max_modes, voxels=8, max_voxels=256))
         stats = r.stats()
         report["breakables"] = stats.get("breakables", {})
@@ -113,7 +125,7 @@ def metal_sound(scene, solver, frames: dict, out_dir: str | Path, max_modes: int
             out[sh.name] = {"files": [], "silent": True}
             continue
         mat = sh.sound_material if sh.sound_material != "auto" else SHEET_SOUND.get(sh.material, "steel")
-        rep = crumple_sheet(np.stack(frames[sh.name]), solver.triangles(sh.name), scene.settings.fps, mat,
+        rep = crumple_sheet(np.stack(frames[sh.name]), solver.made_triangles(sh.name), scene.settings.fps, mat,
                             sh.thickness, Path(out_dir) / f"sheet_{sh.name}", max_modes=max_modes)
         out[sh.name] = rep
     return out

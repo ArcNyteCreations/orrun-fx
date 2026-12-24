@@ -70,10 +70,12 @@ def convex_hull(points: np.ndarray) -> Hull:
         return i
 
     size = float(np.ptp(p, axis=0).max())
-    for i, near in enumerate(h.neighbors):
-        for j in np.atleast_1d(near):
-            if nrm[i] @ nrm[j] > 1.0 - 0.5 * FLAT**2 and np.abs(p[tri[j]] @ nrm[i] + h.equations[i, 3]).max() < 1e-5 * size:
-                group[root(i)] = root(int(j))
+    i, j = np.repeat(np.arange(len(tri)), 3), h.neighbors.ravel()
+    flat = np.einsum("ij,ij->i", nrm[i], nrm[j]) > 1.0 - 0.5 * FLAT**2
+    i, j = i[flat], j[flat]
+    flat = np.abs(np.einsum("ikj,ij->ik", p[tri[j]], nrm[i]) + h.equations[i, 3:]).max(1) < 1e-5 * size
+    for a, b in zip(i[flat].tolist(), j[flat].tolist(), strict=True):
+        group[root(a)] = root(b)
     faces: dict[int, list[int]] = {}
     for i in range(len(tri)):
         faces.setdefault(root(i), []).append(i)
@@ -82,7 +84,10 @@ def convex_hull(points: np.ndarray) -> Hull:
         for part in _loops(tri, members):
             loops.append(part)
             q = p[part]
-            n = sum(np.cross(q[k] - q[0], q[k + 1] - q[0]) for k in range(1, len(q) - 1))
+            u = q[1:] - q[0]
+            a, b = u[:-1], u[1:]
+            n = np.stack([a[:, 1] * b[:, 2] - a[:, 2] * b[:, 1], a[:, 2] * b[:, 0] - a[:, 0] * b[:, 2],
+                          a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]], 1).sum(0)
             n = n / np.linalg.norm(n)
             planes.append([*n, float((p @ n).max())])
     owner: dict[tuple[int, int], int] = {}

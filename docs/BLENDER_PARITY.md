@@ -225,11 +225,11 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Blender area | Status | Orrun FX note and home |
 | --- | --- | --- |
 | Rigid body: active and passive | Have | `rigid_box` with density, velocity. Solver `rigid`. Home: Physics tray. |
-| Rigid body: collision shapes (box, sphere, capsule, cylinder, cone, convex hull, mesh) | Partial | Boxes and mesh colliders. Other primitives Unverified. |
-| Rigid body: mass, friction, bounciness, margin, damping, deactivation | Partial | Density and friction. Bounciness, damping and margin Unverified. |
+| Rigid body: collision shapes (box, sphere, capsule, cylinder, cone, convex hull, mesh) | Partial | Boxes; any mesh as a Breakable in one piece (its convex hull) or many (hollows kept). No exact sphere, capsule, cylinder or cone. |
+| Rigid body: mass, friction, bounciness, margin, damping, deactivation | Have | Density, friction, bounciness, move and spin damping, starting spin, Starts asleep (`DESTRUCTION.md`, "Next to Blender"). The margin is the solver's own (1 mm). |
 | Rigid body: kinematic, animated | Have | `animated_box`. |
-| Rigid body constraints (fixed, point, hinge, slider, piston, generic, spring, motor) | Have | Rig joints: hinge, ball, slider, screw, spring, piston, gear, rack, belt. Welds. Motor Missing. |
-| Rigid body world (gravity, substeps, cache) | Have | `Settings` (gravity, fps, seed, sleep). |
+| Rigid body constraints (fixed, point, hinge, slider, piston, generic, spring, motor) | Have | Rig joints: hinge, ball, slider, screw, spring, piston, gear, rack, belt. Between solids: fixed, weld, bolt, nail, glue, hinge, ball, slider, piston, spring, with limits, motors and strengths. Generic (a limit and spring per axis) Missing. |
+| Rigid body world (gravity, substeps, iterations, speed, cache) | Partial | `Settings` (gravity, fps, seed, sleep, solid steps and iterations). A speed for the simulation alone is Missing. |
 | Cloth: stiffness, damping, pressure, shrinking, collisions, self-collision, pinning | Have | Garments with fabrics, pressure, shrink, layers, contact offset. Beyond Blender (`GARMENT_PARITY.md`). |
 | Cloth: property weights (vertex group maps) | Missing | |
 | Soft body | Partial | See Soft Body modifier above. |

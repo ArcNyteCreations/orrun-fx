@@ -138,7 +138,7 @@ jobs:
           # nightly run all of them. A skipped required job counts as passed. Shared test setup runs them all.
           shared='^pyproject\.toml$|^\.github/workflows/tests\.yml$|^tests/conftest\.py$|^tests/orrunfx_testing\.py$|^src/orrunfx/__init__\.py$'
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
-          want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields|rigid|flesh)/|^src/orrunfx/simkit/(shaders/rigid|shaders/bvh|prims|vkreplay|readback)|^src/orrunfx/(anim/|character/motion\.py$)' audio
+          want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields|rigid|flesh|destruction)/|^src/orrunfx/simkit/(shaders/rigid|shaders/bvh|prims|vkreplay|readback)|^src/orrunfx/(anim/|character/motion\.py$)' audio
           want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields|flesh)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/|^src/orrunfx/(anim/|character/motion\.py$)' zozo
           want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|weather|core|coupling|interchange)/|blender|^src/orrunfx/(anim/|character/motion\.py$)' blender
           want '^native/|^\.github/workflows/tests\.yml$' native

@@ -451,37 +451,52 @@ def _pieces(b: _Builder) -> None:
     brk = [x for x in getattr(sc, "breakables", ()) if x.solver == "rigid"]
     if not brk:
         return
-    from ..destruction.build import break_up
+    from ..destruction import cuts
+    from . import broken
 
     bodies = getattr(snap, "bodies", None)
-    first = sum(1 for x in sc.rigid_boxes if x.solver == "rigid")
-    for br in brk:
-        try:
-            fr = break_up(br)
-        except (ValueError, KeyError) as e:
-            b.notes.append(f"{br.name}: pieces not made ({e})")
-            continue
+    try:
+        tree = cuts.tree_of(sc)
+    except (ValueError, KeyError) as e:
+        b.notes.append(f"broken things not drawn: pieces not made ({e})")
+        return
+    now = cuts.from_array(snap.cuts) if getattr(snap, "cuts", None) is not None else []
+    for br, (_, whole, *_), mine in zip(brk, tree.solids, tree.alive(now), strict=True):  # (the tree may be from before an edit)
         if br.name not in b.shot.hidden:
-            mat = b.material(br.material)
-            verts, tris, base = [], [], 0
-            for p in fr.pieces:
-                k = first + p.index
+            verts, tris, parts, base = [], [], [], 0
+            for k, (fr, p) in mine.items():
+                r = broken.pieces(br, fr, whole)[p.index]
                 xf = bodies[k] if bodies is not None and k < len(bodies) else np.array([*p.centre, 0, 0, 0, 1.0])
-                v = np.asarray(p.vertices, float) @ _quat_matrix(xf[3:]).T + np.asarray(xf[:3], float)
+                v = r.vertices @ _quat_matrix(xf[3:]).T + np.asarray(xf[:3], float)
                 verts.append(v)
-                tris.append(np.asarray(p.faces, np.int64) + base)
+                tris.append(r.faces + base)
+                parts.append(r.part)
                 base += len(v)
             if verts:
-                b.mesh(br.name, np.concatenate(verts), np.concatenate(tris), mat)
-        first += len(fr.pieces)
+                broken.add(b, br, np.concatenate(verts), np.concatenate(tris), np.concatenate(parts))
+    broken.bars(b)
+    broken.chunks(b, brk)
+    cloud = broken.dust(b, brk)
+    if cloud is not None:
+        from orrunrender.volume import Grid, pyro_volume
+
+        b.sc.add_volume(pyro_volume({"density": Grid(*cloud)}, 0.0, look="dust"))
 
 
 def _sheets(b: _Builder) -> None:
     sheets = getattr(b.shot.snap, "sheets", None) or {}
     mats = {s.name: s.material for s in getattr(b.shot.scene, "metal_sheets", ())}
+    vels = getattr(b.shot.snap, "sheet_v", None) or {}
     for name, (pts, tris) in sheets.items():
-        if name not in b.shot.hidden:
-            b.mesh(name, pts, tris, b.material(mats.get(name, "sheet_steel")))
+        if name in b.shot.hidden:
+            continue
+        mat = b.material(mats.get(name, "sheet_steel"))
+        if name in vels:  # it can tear: drawn with its thickness, or a rip would have paper edges
+            from .broken import torn_sheet
+
+            torn_sheet(b, name, pts, tris, vels[name], mat)
+        else:
+            b.mesh(name, pts, tris, mat)
 
 
 def _cloth(b: _Builder) -> None:
@@ -759,6 +774,11 @@ def _gas(b: _Builder) -> None:
         grids = read_vdb(b.shot.gas_vdb)
     sc = b.shot.scene
     domains = [d for d in getattr(sc, "gas_domains", ()) if d.name not in b.shot.hidden]
+    if grids and not domains:  # the dust of things that break has air of its own
+        from ..gas.dust import domain
+
+        own = domain(sc) if not getattr(sc, "gas_domains", ()) else None
+        domains = [own] if own is not None and own.name not in b.shot.hidden else []
     if not grids or not domains:
         if domains and getattr(b.shot.snap, "gas_points", None) is not None and len(b.shot.snap.gas_points):
             b.notes.append("smoke and fire: bake the scene to render them (finals read the baked grids)")
@@ -923,9 +943,21 @@ def _floor(b: _Builder) -> None:
     c = 0.5 * (b.lo + b.hi) if np.isfinite(b.lo).all() else np.zeros(3)
     z, r = float(b.shot.ground), FLOOR_REACH
     v = np.array([[c[0] - r, c[1] - r, z], [c[0] + r, c[1] - r, z], [c[0] + r, c[1] + r, z], [c[0] - r, c[1] + r, z]])
-    b.sc.add_mesh("floor", v, np.array([[0, 1, 2], [0, 2, 3]]), len(b.sc.materials) - 1)
+    corners, f = v[[0, 2], :2], np.array([[0, 1, 2], [0, 2, 3]])
+    from ..destruction.build import pit_of
+
+    pit = pit_of(b.shot.scene) if getattr(b.shot.scene, "breakables", None) else None
+    if pit is not None:  # ground of the scene's own lies there: the floor goes round it
+        xy, f = pit.rim(c, r)
+        v = np.column_stack([xy, np.full(len(xy), z)])
+    b.sc.add_mesh("floor", v, f, len(b.sc.materials) - 1)
     if _floor_reach(b) > r:
-        b.sc.add_mesh("floor beyond", *_round_a_square(*v[0, :2], *v[2, :2], _floor_reach(b), z), len(b.sc.materials) - 1)
+        b.sc.add_mesh("floor beyond", *_round_a_square(*corners[0], *corners[1], _floor_reach(b), z), len(b.sc.materials) - 1)
+    # it is laid round what there is to see, so a frame on it may lie elsewhere: that is no motion of its own
+    own = b.sc.own_motion = getattr(b.sc, "own_motion", {})
+    for k, m in enumerate(b.sc.meshes):
+        if m.name in ("floor", "floor beyond"):
+            own[k] = {"prev": None, "next": None}
 
 
 def _look(b: _Builder) -> None:
@@ -997,14 +1029,17 @@ def add_motion(scene, prev, nxt, shutter: float, sharp=None) -> list[str]:
     yes to. Returns notes."""
     scene.shutter = float(shutter)
     notes: list[str] = []
+    own = getattr(scene, "own_motion", {})  # meshes that know their motion (shards): id is their place in the scene
     sharp = sharp or (lambda name: False)
     for side, other in (("prev", prev), ("next", nxt)):
+        for i, ends in own.items():
+            setattr(scene.meshes[i], f"vertices_{side}", ends[side])
         if other is None:
             continue
         setattr(scene, f"camera_{side}", other.camera)
         mp = _pair(scene.meshes, other.meshes, lambda m: (m.name, len(m.vertices), len(m.triangles)))
         for i, m in enumerate(scene.meshes):
-            o = mp.get(i)
+            o = mp.get(i) if i not in own else None
             if o is not None and not sharp(m.name) and np.array_equal(o.triangles, m.triangles):
                 setattr(m, f"vertices_{side}", np.asarray(o.vertices, np.float64))
         fp = _pair(scene.fields, other.fields, lambda f: f.name)
@@ -1022,11 +1057,31 @@ def add_motion(scene, prev, nxt, shutter: float, sharp=None) -> list[str]:
             o = sp.get(i)
             if o is not None and not sharp(st.name):
                 setattr(st, f"points_{side}", np.asarray(o.points, np.float64))
-    stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None and not sharp(m.name)
+    stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None and m.name != "floor"
+             and not sharp(m.name)
              and any(o is not None and m.name in {x.name for x in o.meshes} for o in (prev, nxt))]
     if stays:
         notes.append("motion blur: " + ", ".join(sorted(set(stays))[:4]) + " changed shape between frames, drawn sharp")
     return notes
+
+
+def _broken_as(scene, snap, now):
+    """``snap`` with the pieces of the frame drawn (``now``), so what breaks again in between still has its motion."""
+    a, b = getattr(snap, "cuts", None), getattr(now, "cuts", None)
+    if snap is None or getattr(snap, "bodies", None) is None or (a is None and b is None):
+        return snap
+    from copy import copy
+
+    from ..destruction import cuts
+
+    had, cut = ([] if c is None else cuts.from_array(c) for c in (a, b))
+    out = copy(snap)
+    out.cuts = b
+    if len(cut) > len(had):
+        out.bodies = cuts.tree_of(scene).poses(snap.bodies, had, cut)
+    elif len(had) > len(cut):  # a piece that is whole now is in parts a frame on: it goes where they go
+        out.bodies = cuts.tree_of(scene).wholes(snap.bodies, had, cut)
+    return out
 
 
 def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev_snap=None, next_snap=None, position: float = 0.0):
@@ -1044,7 +1099,7 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
         if snap is None:
             sides.append(None)
             continue
-        other = replace(shot, snap=snap, frame=shot.frame + df, gas_vdb=None, gas_grids=None,
+        other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap), frame=shot.frame + df, gas_vdb=None, gas_grids=None,
                                     gas_volume=None, cloud_volume=None, falling=False, effects=[],
                                     camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
@@ -1509,6 +1564,9 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
         disp = engine.node_status(shot.frame).get("display")
     except Exception:  # noqa: BLE001 - no graph: nothing displayed
         disp = None
+    if disp and any(e["from"] == disp and e["in"] == "curve" and engine.scene.graph["nodes"][e["to"]]["type"] == "fissure"
+                    for e in engine.scene.graph["links"]):
+        disp = None  # the line a crack follows is a guide to edit, not a thing in the picture
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():  # simulated hair
         st = strands_from_segments(segs, name=name)
         if st is not None:
