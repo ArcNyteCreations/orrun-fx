@@ -1091,6 +1091,9 @@ def _floor(b: _Builder) -> None:
 
     if not RO.of(getattr(b.shot.scene, "render", None))["floor"]:
         return
+    nodes = ((getattr(b.shot.scene, "graph", None) or {}).get("nodes") or {}).values()
+    if any(n["type"] == "village_build" and n["params"].get("ground") == "whole" for n in nodes):
+        return  # (a village on ground of its own: a floor at zero would cut through it)
     from ..solvers.liquid import SEA, body_of
 
     if any(n.endswith(SEA) and body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):

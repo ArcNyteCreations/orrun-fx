@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -58,6 +58,7 @@ class Wall:
     foot: float = 0.12  # how far it goes into the ground
     inset: float = 0.05  # its core's ends lie this far in, where another wall covers them
     ragged: bool = False  # its top is broken
+    bend: float = 0.0  # under a hipped roof: how far the next wall turns, radians
     soot: tuple | None = None  # (metres along, height) of a fire at its foot, inside
     member: int = -1
 
@@ -111,7 +112,10 @@ def core(k: Kit, w: Wall, d0: float, d1: float, looks: tuple[str, str, str], ton
     hs = [h for h in w.holes if h.hi > z0]
     us = _lattice(i0, L - i1, e, [x for h in hs for x in (h.a - wide, h.b + wide)])
     ho = w.high(us) if high is None else np.minimum(w.high(us), high)
-    hi_ = ho + w.slope * d1 if not w.ragged else ho
+    room = np.full(us.shape, d1)
+    if w.bend:  # near a corner the next slope is the lower one
+        room = np.clip(np.minimum(np.minimum(us, L - us) * math.sin(w.bend) + d1 * math.cos(w.bend), d1), 0.0, None)
+    hi_ = ho + w.slope * room if not w.ragged else ho
     ho = ho + w.slope * d0 if not w.ragged else ho
     zmax = float(max(ho.max(), hi_.max()))
     if zmax - z0 < 0.02:
@@ -163,6 +167,14 @@ def core(k: Kit, w: Wall, d0: float, d1: float, looks: tuple[str, str, str], ton
         more["soot"] = s
     k.sheet(looks[1], P1, T1, tones[1], **more)
     k.sheet(looks[2], P2, T2, tones[2], weld=True)
+
+
+def behind(w: Wall) -> Wall:
+    """The inner face of a wall between square corners, as a wall seen from the room."""
+    t, L = w.thick, w.length
+    a, b = w.at(L - t, 0.0, t + 0.012), w.at(t, 0.0, t + 0.012)
+    holes = [replace(h, a=L - t - h.b - 0.08, b=L - t - h.a + 0.08) for h in w.holes]
+    return replace(w, name=f"{w.name} inside", start=(a[0], a[1]), end=(b[0], b[1]), holes=holes, top=lambda u: w.high(L - t - np.asarray(u, float)), corner=(None, None), foot=0.0, soot=None)
 
 
 def _key(name) -> float:

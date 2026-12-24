@@ -44,6 +44,21 @@ def wear(d: Design, age: float | str, cause: str = "time", seed: int = 1, keep=(
     return Worn(d, min(a, 1.0), cause, seed, tuple(keep))
 
 
+def _settled(h, step: float, foot: float) -> np.ndarray:
+    """What is left of a broken wall's edge after years: no peak narrower than 0.9 m, no side steeper than masonry stands, and steps as
+    high as its courses."""
+    n = max(1, round(0.45 / step))
+    p = np.pad(h, n, mode="edge")
+    low = np.array([p[i : i + 2 * n + 1].min() for i in range(len(h))])
+    p = np.pad(low, n, mode="edge")
+    out = np.array([p[i : i + 2 * n + 1].max() for i in range(len(h))])
+    i = np.arange(len(h)) * step
+    rise_ = 2.0
+    up, down = np.minimum.accumulate(out - rise_ * i) + rise_ * i, (np.minimum.accumulate((out + rise_ * i)[::-1])[::-1]) - rise_ * i
+    out = np.minimum(up, down)
+    return np.where(out > foot, foot + np.floor((out - foot) / 0.14) * 0.14, out)
+
+
 class Worn(Wear):
     def __init__(self, d: Design, age: float, cause: str, seed: int, keep: tuple):
         super().__init__(age, moss=rise(0.05, 0.8, age) * (0.6 if cause != "time" else 1.0), fades=rise(0.1, 0.7, age))
@@ -55,6 +70,7 @@ class Worn(Wear):
         self.small = min(1.0, rise(0.40, 0.75, age * hurt))  # doors, shutters, frames
         self.fallen: list = []  # stretches with nothing over them: (ax, ay, bx, by, height)
         self.lost: list = []  # (Wall, how high it was, how high it is): what the rubble is made of
+        self.low: list = []  # broken stretches: (start, along, us, now, how much is gone)
         self.roofs: list = []
         rng = named_rng(seed, d.seed, "breach")
         self.breach = []
@@ -89,6 +105,11 @@ class Worn(Wear):
             u /= L
             s, o = (x.ravel() - ax) * u[0] + (y.ravel() - ay) * u[1], np.abs((x.ravel() - ax) * -u[1] + (y.ravel() - ay) * u[0])
             h = np.where((s > 0) & (s < L) & (o < 0.75), np.minimum(h, z), h)
+        for a, u, us, now, gone in self.low:  # no wall stands higher than what is broken below it or beside it
+            q = np.column_stack([x.ravel(), y.ravel()]) - a
+            s, o = q @ u, np.abs(q @ np.array([-u[1], u[0]]))
+            near_ = (s > -0.1) & (s < us[-1] + 0.1) & (o < 0.75) & (np.interp(s, us, gone) > 0.05)
+            h = np.where(near_, np.minimum(h, np.interp(s, us, now)), h)
         return h.reshape(x.shape)
 
     def side_kept(self, w: Wall) -> bool:
@@ -131,6 +152,10 @@ class Worn(Wear):
                     self.fallen.append((a[0], a[1], b[0], b[1], z))
         if (was - now).max() < 0.03:
             return None
+        if w.kind not in SOFT:
+            now = np.minimum(now, _settled(now, us[1] - us[0], w.z0))
+        if not inner:
+            self.low.append((np.array(w.start[:2], float), w.u[:2], us, now, was - now))
         self.lost.append((w, was, now, us))
         return lambda u: np.interp(np.asarray(u, float), us, now)
 

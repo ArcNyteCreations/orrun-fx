@@ -178,6 +178,8 @@ class _Maker:
         odd = side % 2
         holes = [Hole(**vars(h)) for h in p.holes.get((i, side), [])]
         w = Wall(name, a, b, s.z, top, s.kind, s.thick, holes, None, up, (odd, odd) if square else (0, 1), st.stone, self.plaster, self.moss, 0.12 if i == 0 else 0.0, 0.05 if square else 0.0)
+        if up and roof.kind in ("hip", "pyramid", "cone"):
+            w.bend = 2 * math.pi / len(c)
         if i == 0 and s.z > 0.05:
             w.foot = 0.0
         gable = last and slope is None and roof.kind in ("gable", "leanto")
@@ -231,9 +233,13 @@ class _Maker:
         k, st = self.k, self.d.style
         if w.ragged and w.z1 < w.z0 + 0.1:
             return
-        W.make(k, w, st.pattern if w.kind == "frame" else "upright", self.oak, self.wash, st.mortar, "lime_in" if w.kind != "panel" else "paint", st.paint, self.skin)
+        bare = self.skin and w.ragged and w.kind in ("rubble", "ashlar") and not p.round_  # its plaster is long gone
+        W.make(k, w, st.pattern if w.kind == "frame" else "upright", self.oak, self.wash, st.mortar, "mortar" if bare else "lime_in" if w.kind != "panel" else "paint", st.paint, self.skin)
         if not self.skin:
             return
+        if bare:
+            k.part("inside", w.name)
+            W.rubble(k, W.behind(w), w.kind == "ashlar")
         for h in w.holes:
             mid = float(w.high(np.array([0.5 * (h.a + h.b)]))[0])
             if h.kind == "gap" or mid < h.hi + 0.1:  # its head has gone
@@ -708,8 +714,7 @@ class _Maker:
         k.part(name)
         p = self.d.parts[h.part]
         way = np.array([*h.way, 0.0])
-        u = np.array([-way[1], way[0], 0.0])  # along its front, walking with the room on the right
-        u = -u
+        u = np.array([way[1], -way[0], 0.0])  # along its front, walking with the room on the left
         floor = p.storeys[0].z
         o = np.array([h.x, h.y, floor])
         f = self.d.people.scale
@@ -746,7 +751,7 @@ class _Maker:
         if h.kind == "oven":
             mouth.a, mouth.b = half - 0.32, half + 0.32
         front = o + way * deep - u * half
-        corners = [front - way * deep, front, front + u * 2 * half, front + u * 2 * half - way * deep]
+        corners = [front + u * 2 * half - way * deep, front + u * 2 * half, front, front - way * deep]  # (a wall has its outside on the right)
         shoulder = max(open_hi + 0.5, floor + p.storeys[0].high - 0.1)  # above this it is only as wide as the flue
         if k.rooms:
             for j in range(3):
@@ -766,10 +771,10 @@ class _Maker:
         if not k.rooms and (fall is not None or self.wear.there(f"{p.name} roof", roof) is not None or self.wear.age > 0.4):
             lo = floor  # one sees in through the roof: it stands on the ground
         if top - lo > 0.2:
-            q = [c - u * stack[0] + way * stack[1], c + u * stack[0] + way * stack[1], c + u * stack[0] - way * stack[1], c - u * stack[0] - way * stack[1]]
+            q = [c + u * stack[0] + way * stack[1], c - u * stack[0] + way * stack[1], c - u * stack[0] - way * stack[1], c + u * stack[0] - way * stack[1]]
             for j in range(4):
                 k.part(name, "stack", j)
-                w = Wall(f"{name} stack {j}", tuple(q[j][:2]), tuple(q[(j + 1) % 4][:2]), lo, top, "ashlar" if kind == "rubble" else kind, 0.18, [], None, 0.0, (j % 2, j % 2), np.asarray(st.stone) * 0.85, self.plaster, self.moss, 0.0, 0.0)
+                w = Wall(f"{name} stack {j}", tuple(q[j][:2]), tuple(q[(j + 1) % 4][:2]), lo, top, kind, 0.18, [], None, 0.0, (j % 2, j % 2), np.asarray(st.stone) * 0.85, self.plaster, self.moss, 0.0, 0.0)
                 W.make(k, w, mortar=st.mortar, inside="mortar", skin=self.skin)
             if self.skin and fall is None:
                 k.part(name, "cap")

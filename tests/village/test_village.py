@@ -524,3 +524,68 @@ def test_library_models_stand_in_for_our_shapes(monkeypatch):
     got = KT.assemble(b, 0.3, True)
     assert got.count("point") == plain.count("point") - 12  # four hoops a cask
     assert len(got.attribs["point"]["tone"]) == len(got.attribs["point"]["c0"]) == got.count("point")
+
+
+# -- what the first pictures showed -------------------------------------------------------------------------------------------------
+def corners_of(b, name=None) -> np.ndarray:
+    """The corners of every copied part's box, or of those of one kind."""
+    named = np.asarray(b.names)[b.which]
+    out = []
+    for n in sorted(set(named)):
+        if name is None or n.startswith(name):
+            e, m = K.extent(n), named == n
+            box = np.array(list(itertools.product(*zip(e[0], e[1], strict=True))))
+            out.append((np.einsum("nij,kj->nki", b.A[m], box) + b.P[m][:, None]).reshape(-1, 3))
+    return np.vstack(out)
+
+
+@pytest.mark.parametrize("kind", ["house", "bakery", "smithy"])
+def test_hearths_and_chimneys_show_their_outside(kind, monkeypatch):
+    from orrunfx.village import build as B
+
+    walls, make = [], B.W.make
+    monkeypatch.setattr(B.W, "make", lambda k, w, *a, **kw: (walls.append(w), make(k, w, *a, **kw))[1])
+    build(D.design(kind, "human", "", 0.6, 3), "hero")
+    stacks = [w for w in walls if " stack " in w.name]
+    assert len(stacks) >= 4
+    for i in range(0, len(stacks), 4):
+        four = stacks[i : i + 4]
+        mid = np.mean([w.start for w in four], axis=0)
+        for w in four:
+            assert np.dot(w.out[:2], 0.5 * (np.asarray(w.start) + w.end) - mid) > 0.1
+
+
+def test_nothing_of_the_walls_pokes_through_a_round_towers_roof():
+    from orrunfx.village import roofs as R
+
+    d = D.design("keep", "human", "", 0.5, 1)
+    b = build(d, "village")
+    p = next(q for q in d.parts if q.name == "tower 1")
+    c = np.mean(p.corners(0), axis=0)
+    roof = R.over(p.corners(0), p.eaves, "cone", p.pitch, p.cover)
+    for g, _ in b.cloths():
+        at = np.asarray(g.P)
+        at = at[(np.hypot(*(at[:, :2] - c).T) < 3.2) & (at[:, 2] > p.eaves + 0.3)]
+        if len(at):
+            assert (at[:, 2] - roof.under(at[:, 0], at[:, 1])).max() < 0.13
+
+
+def test_no_straw_stands_over_a_thatched_ridge():
+    from orrunfx.village import roofs as R
+
+    d = D.design("cottage", "human", "", 0.5, 2)
+    p = d.parts[0]
+    assert p.cover == "thatch"
+    top = R.over(p.corners(0), p.eaves, p.roof, p.pitch, p.cover, along=p.along).top
+    b = build(d, "village")
+    assert corners_of(b, "thatch")[:, 2].max() < top + R.COAT / math.cos(math.radians(p.pitch)) + 0.35
+
+
+def test_a_ruins_walls_break_off_in_steps_not_spikes():
+    rng = np.random.default_rng(5)
+    step = 0.1
+    for _ in range(20):
+        was = rng.uniform(0.0, 6.0, 90)
+        now = A._settled(was, step, 0.0)
+        assert (now <= was + 1e-9).all()
+        assert np.abs(np.diff(now)).max() <= 2.0 * step + 0.14 + 1e-9

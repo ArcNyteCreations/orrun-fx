@@ -337,6 +337,29 @@ def seen(e: Engine, node: str, yaw: float, pitch: float, room: float, most: floa
     e.apply_light_preset(light)
 
 
+def whole(e: Engine, node: str, yaw: float, pitch: float) -> None:
+    """All of what ``node`` made, however tall, as large as the picture lets it be."""
+    import numpy as np
+
+    from orrunfx.core import instances
+
+    lo, hi = instances.bounds(e.geometry(node))
+    lo, hi = lo.min(0), hi.max(0)
+    y, p, t = math.radians(yaw), math.radians(pitch), math.tan(math.radians(15.0))
+    back = np.array([math.cos(p) * math.sin(y), -math.cos(p) * math.cos(y), math.sin(p)])
+    right = np.array([math.cos(y), math.sin(y), 0.0])
+    q = np.array([[a, b, c] for a in (lo[0], hi[0]) for b in (lo[1], hi[1]) for c in (lo[2], hi[2])])
+    mid = 0.5 * (lo + hi)
+    for _ in range(8):  # the nearest camera that sees every corner, looking at the middle of what it sees
+        r = q - mid
+        x, u, z = r @ right, r @ np.cross(back, right), r @ back
+        far = 1.08 * max(float((np.abs(x) * H / W / t + z).max()), float((np.abs(u) / t + z).max()))
+        v = u / (far - z)
+        mid = mid + np.cross(back, right) * 0.5 * (v.max() + v.min()) * far
+    look(e, mid.tolist(), far, yaw, pitch)
+    e.apply_light_preset("partly_cloudy")
+
+
 def crowd(e: Engine, node: str, yaw: float, pitch: float, most: float) -> None:
     """Look at a few things that stand close together near the middle of what ``node`` scattered."""
     import numpy as np
@@ -445,13 +468,13 @@ def life(e: Engine, key: str) -> None:
 def house(e: Engine, key: str) -> None:
     earth(e, 0.7)
     e.library_place(f"house:{key}")
-    seen(e, newest(e, "building"), -32.0, 11.0, 1.25)
+    whole(e, newest(e, "building"), -32.0, 11.0)
 
 
 def ruin(e: Engine, key: str) -> None:
     earth(e, 0.8)
     e.library_place(f"ruin:{key}")
-    seen(e, newest(e, "building"), -32.0, 14.0, 1.15)
+    whole(e, newest(e, "building"), -32.0, 14.0)
 
 
 def place(e: Engine, key: str) -> None:

@@ -182,7 +182,8 @@ def thatch(k: Kit, s: Slope, ok, tint, moss) -> None:
     rng = k.rng
     turn = np.column_stack([s.u, s.up, s.n])
     top = s.end(COAT)
-    for i, d in enumerate(np.arange(-s.eave + 0.235, top - 0.10, 0.115)):
+    last = top - (0.46 if s.ridge else 0.10)  # a bundle reaches half a metre up from where it is laid, and must not stand over the ridge
+    for i, d in enumerate(np.arange(-s.eave + 0.235, last, 0.115)):
         a, b = (float(x) for x in s.sides(d + 0.02, COAT))
         lo, hi = a + (0.10 if s.pull[0] else 0.22), b - (0.10 if s.pull[1] else 0.22)
         xs = np.arange(lo + 0.15 * (i % 2), hi + 0.12, 0.31)
@@ -217,7 +218,7 @@ def thatch(k: Kit, s: Slope, ok, tint, moss) -> None:
             tn = straw_tone(rng, tint)
             if ok(s, np.array([side - out * r]), np.array([-s.eave + r]), p[None] + s.n * 0.2)[0]:
                 k.add(f"eave{rng.integers(3)}", p, np.column_stack([x_, y, s.n]), (0.42, 0.9, (COAT - 0.018) / 0.30), tn)
-        for d in np.arange(-s.eave + 0.15, top - 0.06, 0.12):
+        for d in np.arange(-s.eave + 0.15, last + 0.04, 0.12):
             go = ok(s, np.array([side - out * 0.1]), np.array([d]), s.at(np.array([side - out * 0.1]), d, COAT * 0.6))[0]
             for depth, roll in ((0.29, 0.45), (0.21, 1.2), (0.10, 1.57), (0.02, 1.75)):
                 nn = math.cos(roll) * s.n + math.sin(roll) * s.u * out
