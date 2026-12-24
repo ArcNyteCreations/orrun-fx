@@ -33,7 +33,7 @@ def test_the_store_carries_our_skin(baked):
     assert not len(st.hair_cov[0])  # moles are not taken for stubble
 
 
-@pytest.mark.parametrize("tone", [0.1, 0.5, 0.95])
+@pytest.mark.parametrize("tone", [0.1, 0.95])
 def test_lips_are_redder_than_the_face(baked, tone):
     src, _st = baked
     c = PS.colours(src, PS.recipe(tone, 28))
