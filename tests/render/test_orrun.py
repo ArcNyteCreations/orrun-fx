@@ -197,3 +197,20 @@ def test_the_sea_is_drawn_smooth_and_keeps_it_in_a_file(vulkan, tmp_path):
     sc.save(tmp_path / "sea.npz")
     again = _by_name(type(sc).load(tmp_path / "sea.npz"))["bay::sea"]
     assert np.array_equal(again.normals, sea.normals)
+
+
+def test_an_empty_frame_does_not_stop_an_animation(tmp_path):
+    """Without a floor a frame can show nothing (the thing isn't there yet): its picture is the sky. One frame alone says so."""
+    pytest.importorskip("slangpy")
+    from orrunfx.core import vulkan_backend
+
+    if not vulkan_backend.pick().usable:
+        pytest.skip("no Vulkan device (GPU or lavapipe)")
+    e = Engine()
+    e.new_scene()
+    e.set_render_settings(width=16, height=16, spp=1, denoise=False, output=str(tmp_path / "f_####.exr"),
+                          camera={"eye": [2, 2, 1], "target": [0, 0, 0], "fov": 35})
+    with pytest.raises(CommandError, match="nothing to render"):
+        e.render_final(frames="1")
+    e.render_final(frames="1-2")
+    assert (tmp_path / "f_0001.png").exists() and (tmp_path / "f_0002.png").exists()

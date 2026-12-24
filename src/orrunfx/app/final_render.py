@@ -321,6 +321,7 @@ class FinalRender(QObject):
         self.jobs, self.results = [], []
         notes: set[str] = set()
         stills: list[str] = []
+        something = False
         try:
             for i, (number, f) in enumerate(pairs):
                 if len(pairs) > 1:  # each frame's scene is built here first: say so, and keep the window drawn
@@ -351,9 +352,7 @@ class FinalRender(QObject):
                     continue
                 built, n = O.build_motion_scene(shot, w, h, opened, *near, position)
                 notes.update(n)
-                if not O.has_content(built):
-                    win.notice("Nothing to render: the scene shows nothing", 5000)
-                    return False
+                something = something or O.has_content(built)  # (one empty frame of an animation is a picture too)
                 use = camera or camera_of(scene, now)
                 whole = (w, h) if RO.region(rs, w, h) and not g["region_crop"] else None
                 per_frame = replace(settings, seed=settings.seed + (shot.frame if number is None else number)) if g["animate_seed"] else settings
@@ -369,6 +368,9 @@ class FinalRender(QObject):
         finally:
             if keep is not None:
                 win._scrub(keep)
+        if not something:
+            win.notice("Nothing to render: the scene shows nothing", 5000)
+            return False
         if not self.jobs:
             win.notice("Nothing to render: every frame is there already (Render Settings > Files > Replace)", 6000)
             return False

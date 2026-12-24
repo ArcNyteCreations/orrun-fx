@@ -415,7 +415,7 @@ class RenderCommands:
                 w, h = RO.picture_size(rs, own_size(look_through, width, height))
                 opened, position = O.shutter_for(settings, look_through)
                 scene, notes = O.build_motion_scene(shot, w, h, opened, snaps.get(frame - 1), nxt, position)
-                if not O.has_content(scene):
+                if len(todo) < 2 and not O.has_content(scene):  # (one empty frame of an animation is a picture too)
                     raise CommandError("nothing to render: the scene is empty")
                 for number in files:
                     exr, png = O.output_paths(out, number, many, base)

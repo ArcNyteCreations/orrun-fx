@@ -165,6 +165,7 @@ def test_every_frame_of_an_animation_is_built_with_the_moving_camera(app, monkey
     e = Engine()
     e.new_scene()
     e.create_node("box_mesh", "b")
+    e.set_node_flag("b", "display", True)
     e.set_render_settings(width=16, height=16, spp=1, denoise=False, motion_blur=True,
                           camera={"eye": [4, 0, 1], "target": [0, 0, 0], "fov": 40})
     for f, x in ((1, 4.0), (5, 6.0)):

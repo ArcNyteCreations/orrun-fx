@@ -25,6 +25,7 @@ def send():
         pytest.skip("no Vulkan device (GPU or lavapipe)")
     e = Engine()
     e.new_scene()
+    e.set_render_settings(floor=True)
 
     def call(command, **arguments):
         return getattr(e, command)(**arguments)
