@@ -99,12 +99,13 @@ DRAWERS = {
     "Render": ("right", "The scene's render settings: size, samples, light paths, colour and output"),
     "Build": ("right", "The terrain's build and export: tile size, near detail, Build into a field model, Export"),
     "Lighting": ("right", "The shot's light: presets, lamps, sky or HDRI, sweep and exposure"),
+    "Cameras": ("right", "The shot's cameras: ready shots, lenses, rigs, shake, cuts, takes, guides and the views beside this one"),
     "Flesh": ("right", "Simulated muscle, fat and skin of the selected character: set-up, layers, feel and test poses"),
 }
 
 # panels with no button of their own on the toolbar arm: they open as tabs of a pinned frame (benches), from the
 # Window menu or the palette (the arm has no room left at 1366)
-TAB_DRAWERS = ("Spreadsheet", "Curves", "Agent", "Render", "Build", "Lighting", "Flesh")
+TAB_DRAWERS = ("Spreadsheet", "Curves", "Agent", "Render", "Build", "Lighting", "Cameras", "Flesh")
 
 # drawers whose button sits on the bottom arm, not in the top strip: the Map, beside the camera readout (it is
 # about where the camera is in the scene; the top arm has no room left at 1366)

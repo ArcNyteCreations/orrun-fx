@@ -310,7 +310,7 @@ def fill(vol, text: str, ambient: float, extra: dict | None = None, given: dict 
         rest += [*(np.broadcast_to(got[3], (m, 3)) * w[:, None]).sum(0), float((np.broadcast_to(got[4].reshape(-1), m) * w).sum()), w.sum()]
     grid = lambda x, *more: Grid(d.tiles, x.reshape(n, 8, 8, 8, *more), d.voxel_size, d.translation, d.copies)  # noqa: E731
     vol.density, vol.density_scale, vol.look, vol.blackbody, vol.glow = grid(rho), 1.0, "nodes", 0.0, 0.0
-    vol.color_grid, vol.glow_rgb = None, None
+    vol.color_grid, vol.glow_rgb, vol.soot = None, None, False  # (the nodes say what absorbs, too)
     vol.color = tuple(float(x) for x in col.reshape(-1, 3).mean(0)) if n else (0.5, 0.5, 0.5)
     if n and np.max(np.ptp(col.reshape(-1, 3), axis=0)) > 1e-4:
         vol.color_grid = grid(col, 3)
@@ -363,10 +363,24 @@ def pass_graphs(s: L.Shader, sizes: dict, rows: list, field: bool, given: dict) 
     return out
 
 
+def line_style(d: dict, owner: str, height: int, groups: dict, gain: float = 1.0):
+    """Drawn Lines' settings for the renderer; ``groups``: {what counts as one thing: its number}, added to here.
+    ``gain`` undoes the shot's exposure."""
+    from orrunrender.controls import LineStyle
+
+    one = {"each object": ("object", owner), "same number": ("number", int(d["number"]))}.get(d["together"])
+    group = -1 if one is None else groups.setdefault(one, len(groups))
+    ink = tuple(float(c) * (gain if d.get("steady", True) else 1.0) for c in d["colour"])
+    return LineStyle(ink, float(d["width"]) * height / 1080.0, bool(d["outline"]), float(d["crease"]), float(d["inner"]), group)
+
+
 def finish(b) -> None:
     """Gives every material that waits for one its graph (``b``: orrun._Builder), once the camera and the lamps are known."""
     rows, lamps = lamp_rows(b.sc)
-    given = {**camera_values(b.sc.camera), **lamps}
+    cam, film = b.shot.camera, b.sc.camera.film
+    stops = float(getattr(b.shot.look, "exposure", 0.0) or 0.0) + float(((cam.lens if cam is not None else None) or {}).get("exposure", 0.0))
+    given = {**camera_values(b.sc.camera), **lamps, "film_gain": 2.0**-stops}
+    high = film.region[3] if film is not None and film.region else b.sc.camera.height  # of the whole picture
     for i, (text, sizes, field, own) in b.looks.items():
         s, _more = L.load(text)
         mat, g = b.sc.materials[i], {**given, **own}
@@ -380,6 +394,12 @@ def finish(b) -> None:
         elif s.emit is not None:
             mat.emission = (0.0, 0.0, 0.0)
         mat.graph = look_code.matgraph(s, sizes, rows, field, g)
+        if s.seen:
+            from .object_settings import both, seen
+
+            mat.seen = both(mat.seen, seen(b, s.seen))
+        if s.lines:
+            mat.line = line_style(s.lines, b.owners.get(i, ""), high, b.line_groups, given["film_gain"])
     colours: dict[int, tuple] = {}
     for me in b.sc.meshes:
         if me.material in b.looks and (me.attrs or me.copy_attrs):

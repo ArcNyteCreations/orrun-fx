@@ -106,6 +106,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export"),  # the terrain generator
     "plants": ("plants_list", "plants_add", "life_add", "plant_set", "plant_shape", "plants_wind", "scatter_edit", "own_map_add", "own_maps", "land_draw", "own_map_picture"),  # docs/PLANTS.md
     "render": ("get_render_settings", "set_render_settings", "render_final"),
+    # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
+    "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
+                "get_view_settings", "set_view_settings", "render_takes"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
                  "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)

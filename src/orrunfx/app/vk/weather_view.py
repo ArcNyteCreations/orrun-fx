@@ -41,7 +41,7 @@ class WeatherView:
     def now(self) -> dict | None:
         """The snapshot's weather, or None when there is none or it is hidden."""
         w = getattr(self.v.snapshot, "weather", None) if self.v.snapshot is not None else None
-        return None if w is None or w["name"] in self.v.hidden else w
+        return None if w is None or w["name"] in self.v.undrawn else w
 
     def clouds(self) -> dict | None:
         if self.now() is None or not self.v.show_particles:

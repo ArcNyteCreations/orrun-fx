@@ -26,8 +26,29 @@ import math
 
 import numpy as np
 
-KEYS = 3  # keys over the shutter: open, frame, close
+KEYS = 3  # keys over the shutter: open, middle, close (the middle is the frame for a centred shutter)
 KEY_F4 = 5  # float4 rows a transform key takes on the GPU: translation, quaternion, stretch rows
+
+
+class Shutter(float):
+    """The open time in frames, and where the frame sits in it (``Scene.shutter_position``)."""
+
+    position = 0.0
+
+    def moments(self) -> tuple[float, float, float]:
+        """When it opens, is half way and closes, in frames from the frame."""
+        c = 0.5 * float(self) * self.position
+        return c - 0.5 * float(self), c, c + 0.5 * float(self)
+
+
+def shutter_of(scene) -> Shutter:
+    out = Shutter(getattr(scene, "shutter", 0.0) or 0.0)
+    out.position = min(max(float(getattr(scene, "shutter_position", 0.0) or 0.0), -1.0), 1.0)
+    return out
+
+
+def _moments(shutter) -> tuple[float, float, float]:
+    return shutter.moments() if isinstance(shutter, Shutter) else (-0.5 * shutter, 0.0, 0.5 * shutter)
 
 
 # --- transforms ------------------------------------------------------------------------------------------------
@@ -111,11 +132,9 @@ def transform_keys(matrix, prev, nxt, shutter: float) -> list | None:
     if shutter <= 0.0 or (prev is None and nxt is None) or not ok(matrix):
         return None
     cur = decompose(matrix)
-    h = 0.5 * float(shutter)
-    k0 = interp(cur, decompose(prev), h) if prev is not None else cur
-    k2 = interp(cur, decompose(nxt), h) if nxt is not None else cur
-    keys = [k0, cur, k2]
-    if all(np.allclose(compose(*k), compose(*cur), atol=1e-9) for k in (k0, k2)):
+    ends = {-1: decompose(prev) if prev is not None else cur, 1: decompose(nxt) if nxt is not None else cur}
+    keys = [cur if t == 0.0 else interp(cur, ends[1 if t > 0 else -1], abs(t)) for t in _moments(shutter)]
+    if all(np.allclose(compose(*k), compose(*cur), atol=1e-9) for k in keys):
         return None
     return keys
 
@@ -173,7 +192,7 @@ def swept_boxes(lo: np.ndarray, hi: np.ndarray, keys, steps: int = 8) -> tuple[n
 def camera_keys(scene) -> list | None:
     """The camera's keys over the shutter as (position, quaternion of the basis (right, up, -forward) as columns,
     tan(fov/2)) or None (no blur / still)."""
-    sh = float(getattr(scene, "shutter", 0.0) or 0.0)
+    sh = shutter_of(scene)
     cp, cn = getattr(scene, "camera_prev", None), getattr(scene, "camera_next", None)
     if sh <= 0.0 or (cp is None and cn is None):
         return None
@@ -185,16 +204,17 @@ def camera_keys(scene) -> list | None:
 
     cur = dec(scene.camera)
 
-    def toward(o):
-        if o is None:
+    def at_moment(t):
+        o = cn if t > 0 else cp
+        if o is None or t == 0.0:
             return cur
         b = dec(o)
-        f = 0.5 * sh
+        f = abs(t)
         return cur[0] + f * (b[0] - cur[0]), slerp(cur[1], b[1], f), cur[2] + f * (b[2] - cur[2])
 
-    keys = [toward(cp), cur, toward(cn)]
+    keys = [at_moment(t) for t in sh.moments()]
     if all(np.allclose(k[0], cur[0]) and abs(abs(float(np.dot(k[1], cur[1]))) - 1) < 1e-12 and k[2] == cur[2]
-           for k in (keys[0], keys[2])):
+           for k in keys):
         return None
     return keys
 
@@ -204,13 +224,14 @@ def vertex_keys(vertices, prev, nxt, shutter: float) -> np.ndarray | None:
     if shutter <= 0.0 or (prev is None and nxt is None):
         return None
     v = np.asarray(vertices, np.float64)
-    h = 0.5 * float(shutter)
-    v0 = v + h * (np.asarray(prev, np.float64) - v) if prev is not None else v
-    v2 = v + h * (np.asarray(nxt, np.float64) - v) if nxt is not None else v
-    if np.allclose(v0, v) and np.allclose(v2, v):
+    keys = []
+    for t in _moments(shutter):
+        o = nxt if t > 0 else prev
+        keys.append(v if o is None or t == 0.0 else v + abs(t) * (np.asarray(o, np.float64) - v))
+    if all(np.allclose(k, v) for k in keys):
         return None
-    return np.stack([v0, v, v2])
+    return np.stack(keys)
 
 
-__all__ = ["KEYS", "at", "camera_keys", "compose", "decompose", "interp", "keys_f4", "slerp", "swept_boxes",
+__all__ = ["KEYS", "Shutter", "at", "camera_keys", "compose", "decompose", "interp", "keys_f4", "shutter_of", "slerp", "swept_boxes",
            "transform_keys", "vertex_keys"]

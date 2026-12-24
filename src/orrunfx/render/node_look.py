@@ -53,7 +53,7 @@ NODE_TOKENS = {
     "wire.geometry": "#4cb8ff", "wire.objects": "#00d6a3", "wire.solver": "#8a8aff", "wire.coupling": "#c7a363",
     "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a",
     "wire.layers": "#ff8fa3", "wire.mask": "#d5dbe3", "wire.texture": "#f2d14b", "wire.value": "#b7c4cf", "wire.shader": "#5fe08a",
-    "wire.text": "#f0a8d0", "wire.bundle": "#7fd6d0",
+    "wire.text": "#f0a8d0", "wire.bundle": "#7fd6d0", "wire.camera": "#c3a6ff",
     "wire.plant": "#5cc46a", "wire.climate": "#79b8e8", "wire.own_map": "#c58cff", "wire.scatter_rule": "#d8b36a",
     "wire.other": "#a1a1a1",
     # Gamma reskin (glass-look judges, 2026-12-15): wires are neutral; cyan only while data flows (cooking); the
@@ -95,7 +95,7 @@ LODS = ("far", "mid", "near")
 SPREAD = (2.0, 2.4)
 # a node's kind (its category; a source node's kind is "object") -> one of seven families
 FAMILY = {"geometry": "geo", "terrain": "geo", "modify": "mod", "attribute": "mod", "value": "mod", "text": "mod", "windows": "geo", "material": "fld", "field": "fld", "paint": "fld", "object": "emi", "collider": "emi",
-          "particles": "emi", "effects": "emi", "plants": "geo", "scatter": "geo", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair",
+          "particles": "emi", "effects": "emi", "plants": "geo", "scatter": "geo", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair", "camera": "mod",
           "output": "out", "asset": "out", "subnet": "out"}
 FAMILY_WORD = {"geo": "Geometry", "mod": "Modify", "fld": "Field", "emi": "Emitter", "sim": "Simulate", "hair": "Hair",
                "out": "Output"}
@@ -411,7 +411,7 @@ def paint_icon(p: QPainter, name: str, at: QPointF, c: QColor, size: float = 16.
 SOCKET_SHAPE = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon",
                 "coupling": "ring", "terrain": "triangle", "terrain_feature": "pentagon",
                 "layers": "arrow", "mask": "spark", "texture": "star", "value": "drop", "shader": "plus", "text": "letter", "bundle": "stack",
-                "plant": "leaf", "climate": "dome", "own_map": "flag", "scatter_rule": "funnel"}
+                "plant": "leaf", "climate": "dome", "own_map": "flag", "scatter_rule": "funnel", "camera": "lens"}
 
 
 def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
@@ -475,6 +475,10 @@ def socket_path(kind: str, c: QPointF, size: float = SOCKET) -> QPainterPath:
         path.closeSubpath()
     elif shape == "funnel":  # it lets some places through
         path.addPolygon(QPolygonF([QPointF(c.x() + x * r, c.y() + y * r) for x, y in ((-1.0, -0.9), (1.0, -0.9), (0.3, 0.1), (0.3, 1.0), (-0.3, 1.0), (-0.3, 0.1))]))
+        path.closeSubpath()
+    elif shape == "lens":  # a camera seen from the side: a body and its lens
+        path.addPolygon(QPolygonF([QPointF(c.x() + x * r, c.y() + y * r) for x, y in (
+            (-1.0, -0.62), (0.2, -0.62), (0.2, -0.2), (1.0, -0.8), (1.0, 0.8), (0.2, 0.2), (0.2, 0.62), (-1.0, 0.62))]))
         path.closeSubpath()
     elif shape == "arrow":  # up the stack
         k = 0.45 * r

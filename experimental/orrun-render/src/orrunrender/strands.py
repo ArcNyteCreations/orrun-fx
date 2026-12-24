@@ -34,6 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .controls import Visibility
 from .hair import HAIR_COLUMNS
 
 TOL = 0.05  # pieces stay within this fraction of the fibre radius from the true curve
@@ -58,6 +59,7 @@ class Strands:
     # the control points at the previous and next frame (same curves), for motion blur; None = not moving
     points_prev: np.ndarray | None = None
     points_next: np.ndarray | None = None
+    seen: Visibility | None = None  # film mode: which rays see it, holdout, light linking (controls.py)
 
     def __post_init__(self):
         self.points = np.asarray(self.points, np.float64).reshape(-1, 3)

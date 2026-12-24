@@ -165,7 +165,8 @@ class GasSolver:
             xf = wp.transform(wp.vec3(*src.transform[:3]), wp.quat(*src.transform[3:]))
             size = wp.vec3(*src.size)
             freq = 1.0 / max(src.noise_size, 1e-4)
-            for name, amount in src.values.items():
+            values = dict.fromkeys(self.channels, 1.0) if src.mode == 2 else src.values  # 2 takes all it carries away
+            for name, amount in values.items():
                 if name in self.channels and amount != 0.0:
                     wp.launch(k_emit_scalar, g.threads, [g.view, g[name], src.shape, xf, size, float(amount), src.mode,
                                                          dt, src.noise, freq, src.seed, self.time], device=d)

@@ -132,10 +132,10 @@ def test_moving_turning_field_equals_mean_of_stills():
 
 
 @gpu
-@pytest.mark.parametrize("copies", [None, "still", "moving"])
-def test_deforming_mesh_equals_mean_of_stills(copies):
+@pytest.mark.parametrize("copies, opens", [(None, 0.0), ("still", 0.0), ("moving", 0.0), ("moving", 1.0)])
+def test_deforming_mesh_equals_mean_of_stills(copies, opens):
     """And so does a mesh that is drawn at two places, one turned and smaller, from one set of triangles, and when those places
-    move too, each its own way."""
+    move too, each its own way, with the shutter centred on the frame or opening on it."""
     from orrunrender.scene import Camera, Material, Mesh, Scene
 
     def quad(cx, h=0.3):
@@ -155,15 +155,16 @@ def test_deforming_mesh_equals_mean_of_stills(copies):
             me.copy_move = way if sh else None
         cam = Camera(position=(0, -4, 0), target=(0, 0, 0), up=(0, 0, 1), fov_deg=40, width=48, height=32)
         return Scene(camera=cam, materials=[Material(albedo=(0.8, 0.8, 0.8)), Material(albedo=(0.9, 0.2, 0.1))],
-                     meshes=[floor, me], environment=(1.0, 1.0, 1.0), shutter=sh)
+                     meshes=[floor, me], environment=(1.0, 1.0, 1.0), shutter=sh, shutter_position=opens)
 
-    img = _render(scene(quad(0.0), quad(-0.8, 0.1), quad(0.8, 0.5), 1.0), 64)  # slides and stretches
-    vk = M.vertex_keys(quad(0.0), quad(-0.8, 0.1), quad(0.8, 0.5), 1.0)
+    blurred = scene(quad(0.0), quad(-0.8, 0.1), quad(0.8, 0.5), 1.0)  # slides and stretches
+    img = _render(blurred, 64)
+    vk = M.vertex_keys(quad(0.0), quad(-0.8, 0.1), quad(0.8, 0.5), M.shutter_of(blurred))
     stills = []
     for tau in (np.arange(STILLS) + 0.5) / STILLS:
         x = tau * 2
         k = min(int(x), 1)
-        stills.append(_render(scene(vk[k] + (x - k) * (vk[k + 1] - vk[k]), at=tau - 0.5), 16))
+        stills.append(_render(scene(vk[k] + (x - k) * (vk[k + 1] - vk[k]), at=tau - 0.5 + 0.5 * opens), 16))
     _close(img, np.mean(stills, 0), 0.04)
 
 

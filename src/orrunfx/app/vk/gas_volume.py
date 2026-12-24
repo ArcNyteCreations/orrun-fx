@@ -18,6 +18,7 @@ import numpy as np
 
 from .raster import SHADERS
 
+FIRE_EXPOSURE = 200.0  # orrunrender.volume's, for soot that glows by Planck's law (test_gas_looks holds them equal)
 ANISOTROPY = 0.3  # orrunrender.volume.pyro_volume's
 DENSITY_SCALE = 6.0
 FLAME_SCALE = 6.0
@@ -30,23 +31,26 @@ CLOUD_SWEEPS = 96  # most over-relaxation sweeps of a cloud's scattered light (g
 log = logging.getLogger(__name__)
 
 
-def look_colours(name: str):
+def look_colours(name: str, tint=(1.0, 1.0, 1.0)):
     """(scattering colour, absorption factor max(1 - sqrt(absorption colour), 0) per channel, single-scatter
-    albedo) of ``orrunrender.volume.GAS_LOOKS[name]``."""
+    albedo) of ``orrunrender.volume.GAS_LOOKS[name]``, its colour times ``tint`` (GasDomain.smoke_color)."""
     from .rendered import gas_looks
 
     looks = gas_looks()
     col, absorption = looks.get(name, looks["soot"])
+    col = tuple(c * float(t) for c, t in zip(col, tint, strict=True))
     kab = tuple(max(1.0 - a ** 0.5, 0.0) for a in absorption)
     ext = [c + max(1.0 - c, 0.0) * k for c, k in zip(col, kab, strict=True)]
     return tuple(col), kab, float(np.mean([c / e for c, e in zip(col, ext, strict=True)]))
 
 
-def look_medium(name: str) -> tuple[float, float]:
+def look_medium(name: str, drawn: dict | None = None) -> tuple[float, float]:
     """(extinction per unit density [1/m], anisotropy) of a gas look, as ``orrunrender.volume.pyro_volume`` draws it."""
     from .rendered import gas_media
 
-    return gas_media().get(name, (DENSITY_SCALE, ANISOTROPY))
+    drawn = drawn or {}
+    scale, aniso = gas_media().get(name, (DENSITY_SCALE, float(drawn.get("smoke_scatter", ANISOTROPY))))
+    return scale * float(drawn.get("smoke_opacity", 1.0)), aniso
 
 
 def ground_radiance(floor_rgb, key_col, key_dir, sky):
@@ -164,13 +168,16 @@ class GasVolumePass:
             many=dev.create_buffer(size=(n * 512 if vol.get("look") == "cloud" else 1) * 16, struct_size=16,
                                    usage=U.shader_resource | U.unordered_access),
             bb=sbuf(_bb_table(), np.float32))
+        soot = vol.get("fire") == "soot" and vol.get("flame") is not None
         self.info = SimpleNamespace(
             rows=n, lo=lo, dim=dim, org=tuple(map(float, vol["translation"])), vs=float(vol["voxel_size"]),
-            ambient=float(vol.get("ambient", 293.15)), look=look_colours(str(vol.get("look", "soot"))),
-            flame=FLAME_SCALE * float(vol.get("flame_brightness", 1.0)),
-            medium=look_medium(str(vol.get("look", "soot"))),
+            ambient=float(vol.get("ambient", 293.15)), look=look_colours(str(vol.get("look", "soot")), vol.get("smoke_color", (1.0,) * 3)),
+            tint=tuple(map(float, vol.get("flame_tint", (1.0,) * 3))),
+            flame=(FIRE_EXPOSURE if soot else FLAME_SCALE) * float(vol.get("flame_brightness", 1.0)),
+            medium=look_medium(str(vol.get("look", "soot")), vol),
             cloud=int(vol.get("look") == "cloud"), dark=float(vol.get("dark", 0.0)), period=int(vol.get("period", 0)),
-            flags=(1 if vol.get("temperature") is not None else 0) | (2 if vol.get("flame") is not None else 0))
+            flags=(1 if vol.get("temperature") is not None else 0) | (2 if vol.get("flame") is not None else 0)
+            | (4 if soot else 0))
         self._vol = vol
         self._light_key = None
 
@@ -192,7 +199,7 @@ class GasVolumePass:
             # octaves: contribution a = min(albedo, 1/2) each (energy bounded), 4 of them for bright smoke
             "oct": spy.float4(min(albedo, 0.5), 4.0 if albedo > 0.8 else 3.0,
                               1.0 if i.flags & 2 and not i.cloud else 0.0, 0.0),
-            "misc": spy.float4(scale, i.ambient, 1.0 if self.software else STEP_VOXELS, 0.0),
+            "fire_tint": spy.float4(*i.tint, 0.0), "misc": spy.float4(scale, i.ambient, 1.0 if self.software else STEP_VOXELS, 0.0),
             "flash": _lamps(spy, self._flash, i), "flashes": len(self._flash), "period": i.period,
             "flash_col": spy.float4(0.0, 0.0, 0.0, 0.0),
             "mode": 0, "cloud": i.cloud, "parity": 0, "relax": 1.0, "dark": i.dark, "many": b.many,

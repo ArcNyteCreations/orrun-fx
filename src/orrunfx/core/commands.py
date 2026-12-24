@@ -91,6 +91,9 @@ from ..scene.scene import (
 )
 from ..scene.scene import _plain
 from . import nodegraph as G
+from ..camera import solve
+from ..camera.motion import Motion
+from ..camera.nodes import without
 from . import params as P
 from . import progress
 from . import scene_view
@@ -106,6 +109,7 @@ from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .window_commands import WINDOW_COMMANDS, WINDOW_READS, WindowCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
+from .camera_commands import CAMERA_COMMANDS, CAMERA_READS, CameraCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
 from ..interchange.commands import FILE_COMMANDS, FileCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
@@ -510,7 +514,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, WindowCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
-             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, RenderCommands, CameraCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -535,6 +539,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         self._report: dict = {"cooked": [], "reused": [], "warnings": [], "makers": {}}
         self._adopt(self.scene)
         self.sim: Simulation | None = None
+        self.motion = Motion(self.scene)  # where simulated objects were, for cameras (camera/motion.py)
         # The frame of a sim this engine does not run itself (the app plays sims in their own process,
         # app/worker.py): drag and pinch act at that frame, and the play process runs the change again
         # instead of this engine. None when the sim, if any, is self.sim.
@@ -744,7 +749,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 drop_unfed_placements(g)
         except G.GraphError as e:  # the edit itself cannot be made (types, sockets, loops, limits): refused
             raise CommandError(str(e)) from None
-        scene_view.sync(g.data, old)
+        scene_view.sync(g.data, _with_graph(old, g.data) if scene_view.reads(g.data) else old)  # (the camera may be nodes too)
         try:
             cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
             if verify is not None:
@@ -1006,9 +1011,10 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         thickness in m, material sheet_steel|aluminium|titanium, resolution in m, welded all|none|left,right,
         top,bottom, weld_strength in N per metre of seam (0 = never lets go), velocity; rigid boxes hit it).
         gas_domain (lo, hi, voxel_size, sides: ground|open|walls, ambient, buoyancy, vorticity, cooling, wind,
-        combustion: ignition, burn_rate, heat, soot, flame_lifetime, flame_brightness, expansion, turbulence; see describe_params);
+        combustion: ignition, burn_rate, heat, soot, flame_lifetime, expansion, turbulence; look: smoke_color, smoke_opacity,
+        smoke_scatter, flame_brightness, flame_tint; time_scale, gravity_scale; see describe_params);
         gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
-        mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
+        push_out, mode max|add|remove, noise, start, end, attach_to: a rigid or animated box it rides on).
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
         mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
         density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
@@ -1963,8 +1969,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                     files.append({"frame": sim.frame, "file": p.name})
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
-                        "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
-                        "flame_brightness": d.flame_brightness,
+                        "voxel_size": d.voxel_size, "ambient": d.ambient, **d.drawn(),
+                        "fire": "soot" if sim.solvers["gas"].oxygen else "flame",
                         "fps": self.scene.settings.fps,
                         "burns": "flame" in sim.solvers["gas"].gas.channels, "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
@@ -2638,7 +2644,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
             cache = dict(self._geo_cache)
-        shown = scene_view.for_picture(g.data)
+        shown = scene_view.for_picture(g.data, self.scene, frame, self.motion)
         value = (g if shown is g.data else G.Graph(shown)).evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
         with self._geo_lock:
             self._geo_cache.update(cache)
@@ -2709,6 +2715,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
 
     def node_key(self, node: str, frame: float, graph: dict) -> str:
         """The content key of a node's result in ``graph`` ("" when it has none): another key, another result."""
+        graph = scene_view.for_picture(graph, self.scene, frame, self.motion)
         try:
             return G._Run(G.Graph(graph), {}, G.Cooked(), frame, self.scene.settings.fps).key(node)
         except (G.GraphError, ValueError, TypeError, KeyError):
@@ -3046,10 +3053,17 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                                    "check for overlapping objects or extreme settings")
             if self.recorder:
                 self._record_frame(sim)
+            if solve.needs_motion(self.scene):  # a camera follows, focuses on or shakes with what is simulated
+                self._note_motion()
             progress.report(_ + 1, frames, f"frame {sim.frame}")
             if self.autosave_path is not None and time.monotonic() - self._autosaved_at > self.autosave_seconds:
                 self._write_autosave()
         return self.get_scene_stats()
+
+    def _note_motion(self) -> None:
+        from .snapshot import snapshot
+
+        self.motion.note(self.scene, snapshot(self))
 
     def _note_build(self, built: dict) -> None:
         self._digest_pending = False
@@ -3258,12 +3272,13 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 shutil.copyfile(baked[f], tmp)
                 tmp.replace(dst)
                 files.append({"frame": f, "file": dst.name})
+            burns, fire = _burns(baked[picked[-1]])
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
-                        "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
-                        "flame_brightness": d.flame_brightness,
+                        "voxel_size": d.voxel_size, "ambient": d.ambient, **d.drawn(),
+                        "fire": fire,
                         "fps": self.scene.settings.fps,
-                        "burns": _burns(baked[picked[-1]]), "frames": files}
+                        "burns": burns, "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         except OSError as e:
             raise CommandError(f"could not write to {out}: {e.strerror or e}") from None
@@ -3441,6 +3456,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         if close is not None:
             close()
         self.sim = None
+        if getattr(self, "motion", None) is not None:
+            self.motion.clear()
 
     def _ensure_sim(self) -> Simulation:
         if self.sim is None:
@@ -3498,7 +3515,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
     """Whether the simulation depends on anything that differs between scenes ``a`` and ``b`` (see _sim_part)."""
     reads = any(s.field_colliders or any(w.surface for w in s.weathers) for s in (a, b))
     keys = _SIM_KEYS + (("graph",) if reads else ())
-    return not all(_same(getattr(a, k), getattr(b, k)) for k in keys)
+    return not all(_same(without(a.graph), without(b.graph)) if k == "graph" else _same(getattr(a, k), getattr(b, k)) for k in keys)
 
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
@@ -3511,6 +3528,10 @@ def _sim_part(d: dict) -> dict:
     keys = _SIM_KEYS
     if d.get("field_colliders") or any(w.get("surface") for w in d.get("weathers") or ()):
         keys += ("graph",)  # these read their fields from the graph
+    if "graph" in keys:
+        from ..camera.nodes import without
+
+        d = {**d, "graph": without(d.get("graph"))}
     return {k: d.get(k) for k in keys}
 
 
@@ -3519,14 +3540,16 @@ def _gas_dir(cache: Path) -> Path:
     return cache.with_suffix(".gas")
 
 
-def _burns(vdb: Path) -> bool:
-    """Whether a gas VDB holds a flame grid (fire, not only smoke)."""
+def _burns(vdb: Path) -> tuple[bool, str]:
+    """Whether a gas VDB holds a flame grid (fire, not only smoke), and what that holds ("soot" or "flame"): as baked,
+    which a PC without Vulkan does with the simpler fire whatever the scene asks for."""
     from ..gas.vdb import read_vdb
 
     try:
-        return "flame" in read_vdb(vdb)
+        grids = read_vdb(vdb)
+        return "flame" in grids, str(grids["density"]["metadata"].get("orrunfx_fire", "flame"))
     except Exception:  # noqa: BLE001 - only says how Blender shades it
-        return False
+        return False, "flame"
 
 
 class _LatestWriter:
@@ -3712,6 +3735,8 @@ for _name in COMPOSE_COMMANDS:  # layers, references and brick frames: each chan
     setattr(Engine, _name, _guarded(mutates=_name not in COMPOSE_READS)(getattr(Engine, _name)))
 for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only read (they may step the sim)
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
+for _name in CAMERA_COMMANDS:  # cameras: each change is one undo step; lists and takes only read
+    setattr(Engine, _name, _guarded(mutates=_name not in CAMERA_READS)(getattr(Engine, _name)))
 for _name in FILE_COMMANDS:  # files of other tools: bringing one in is one undo step; the rest only read
     setattr(Engine, _name, _guarded(mutates=_name == "import_scene")(getattr(Engine, _name)))
 for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change is one undo step; lists only read
@@ -3752,5 +3777,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *RENDER_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

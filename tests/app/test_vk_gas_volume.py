@@ -226,3 +226,46 @@ def test_flame_brightness_scales_the_glow_in_the_viewport_and_finals():
         b = orrun._Builder(shot, 64, 48)
         orrun._gas(b)  # what a final render draws
         assert b.sc.volumes[0].blackbody == pytest.approx(6.0 * brightness)
+
+
+def test_tint_and_thickness_change_the_drawn_gas():
+    spy, dev = _device()
+    vol = _slab(0.0)
+    shape = vol["density"].shape
+    for fire, flame in (("flame", 0.01), ("soot", 0.5)):
+        hot = {**vol, "temperature": np.full(shape, 1200.0, np.float16), "flame": np.full(shape, flame, np.float16), "fire": fire}
+        one = _march(spy, dev, hot, background=0.0)[0][12:20, 12:20].mean((0, 1))[:3]
+        dyed = _march(spy, dev, {**hot, "flame_tint": (0.5, 1.0, 0.0)}, background=0.0)[0][12:20, 12:20].mean((0, 1))[:3]
+        assert dyed == pytest.approx(one * (0.5, 1.0, 0.0), rel=1e-3, abs=1e-6)
+    thick, thin = _slab(0.6), {**_slab(0.3), "smoke_opacity": 2.0}
+    assert _march(spy, dev, thin)[0] == pytest.approx(_march(spy, dev, thick)[0], rel=1e-2, abs=1e-3)
+
+
+def _soot_slab(kelvin: float, ppm: float):
+    vol = _slab(0.0)
+    shape = vol["density"].shape
+    return {**vol, "temperature": np.full(shape, kelvin - 293.15, np.float32), "flame": np.full(shape, ppm, np.float32),
+            "fire": "soot"}
+
+
+def _opaque_share(ppm: float) -> float:
+    from orrunrender.volume import SOOT_K
+
+    return 1.0 - np.exp(-SOOT_K * ppm * 31.5 * 0.02)
+
+
+@pytest.mark.parametrize("kelvin", [1480.0, 1850.0])
+def test_soot_glows_by_plancks_law_and_hides_what_is_behind_it(kelvin):
+    """A fire that burned with oxygen: a sheet of soot shines its opacity times a black body's visible light (its
+    luminance from the CIE curve), and takes the same share off the background."""
+    sp = pytest.importorskip("orrunrender.spectral")  # (the renderer is not in every test job)
+    from orrunrender.volume import FIRE_EXPOSURE
+
+    spy, dev = _device()
+    ppm = 0.1
+    vol = _soot_slab(kelvin, ppm)
+    dark = _march(spy, dev, vol, background=0.0)[0][14:18, 14:18].reshape(-1, 3).mean(0)
+    lit = _march(spy, dev, vol, background=1.0)[0][14:18, 14:18].reshape(-1, 3).mean(0)
+    want = FIRE_EXPOSURE * sp.blackbody_norm(1800.0) / sp.blackbody_norm(kelvin) * _opaque_share(ppm)
+    assert float(dark @ (0.2126, 0.7152, 0.0722)) == pytest.approx(want, rel=0.05)
+    np.testing.assert_allclose(lit - dark, 1.0 - _opaque_share(ppm), atol=0.02 + 2e-3 * want)

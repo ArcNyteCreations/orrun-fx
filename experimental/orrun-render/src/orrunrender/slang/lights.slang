@@ -66,7 +66,8 @@ extern static const bool COPY_BLUR = false;
 float3 copy_way(int cp)
 {
     if (!COPY_BLUR || R.g_cp_mo == 0 || cp < 0) return float3(0.0);
-    return R.g_cp_v[R.g_cp_i[cp].y].xyz * (clamp(g_time, 0.0, 1.0) - 0.5);
+    float4 way = R.g_cp_v[R.g_cp_i[cp].y];
+    return way.xyz * (clamp(g_time, 0.0, 1.0) - way.w);
 }
 float3 copy_v(int t, int k, int cp)
 {

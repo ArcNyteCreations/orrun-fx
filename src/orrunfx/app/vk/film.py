@@ -306,9 +306,10 @@ class FilmPass:
             R._frame, R._viewport, R.size, R._formats = saved
         col, nrm, dep = view_widget._targets
         R.begin(enc, col, nrm, dep, load=True)
-        R.set_viewport(x0, w)
+        y0 = view_widget.pane_y
+        R.set_viewport(x0, w, y0, h)
         R._draw("tonemap", State(depth_func="always"), 3, {},
-                {"T": {"hdr": self.t["comp"], "depth": self.t["depth"], "origin": spy.int2(x0, 0),
+                {"T": {"hdr": self.t["comp"], "depth": self.t["depth"], "origin": spy.int2(x0, y0),
                        "size": spy.int2(w, h)}})
         R.film_block = None
 
