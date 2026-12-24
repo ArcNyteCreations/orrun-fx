@@ -1429,20 +1429,14 @@ class ViewportControls:
             return
         self._keep_anchor(name, o, d)
         if choosing and self.on_pick_node is not None:
-            from .picking import object_boxes, pick_shape, ray_obb
+            from .picking import object_boxes, ray_obb
 
             near = None
             if name is not None:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
                                                                                     self.unseen) if n == name), None)
-            node = None
-            if self.overlay_field is None and self.overlay_display is not None:
-                node = pick_shape(self.overlay_display, o, d, near)
-            if node is not None and self._node_locked(node, skip):
-                node = None
             lives = [lv for lv in self.shown_fields() if not self._node_locked(lv.node, skip)]
-            if node is None:  # the other objects' meshes
-                node, near = self._mesh_at(o, d, near, skip)
+            node, near = self._mesh_at(o, d, near, skip)
             if lives:  # the fields' bricks, as drawn: the nearest one under the cursor
                 from .field_store import pick as pick_field
 
@@ -1482,16 +1476,20 @@ class ViewportControls:
         return (of_node(self.scene.graph, node) or node) in skip
 
     def _mesh_at(self, o, d, near: float | None, skip) -> tuple[str | None, float | None]:
-        """(the last node of the nearest mesh object under the ray, its distance), or (None, ``near``)."""
-        from .picking import ray_triangle_hit
+        """(what the nearest mesh under the ray is, its distance), or (None, ``near``): the shape under the cursor in the
+        displayed object's mesh, the last node of any other object."""
+        from .picking import ray_triangle_hit, shape_of
 
         out = None
         for m in (self.overlay_display, *self.overlay_effects):
-            if m is None or not m.label or not len(m.tris) or self._node_locked(m.label, skip):
+            if m is None or not len(m.tris):
                 continue
             hit = ray_triangle_hit(o, d, m.points, m.tris)
-            if hit is not None and (near is None or hit[0] < near):
-                out, near = m.label, hit[0]
+            if hit is None or (near is not None and hit[0] >= near):
+                continue
+            node = (shape_of(m, hit[1]) if m is self.overlay_display and self.overlay_field is None else None) or m.label
+            if node and not self._node_locked(node, skip):
+                out, near = node, hit[0]
         return out, near
 
     def paint_field_label(self, p) -> None:
