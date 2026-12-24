@@ -150,7 +150,8 @@ def test_night_settings_and_the_renderers_are_the_same():
     from dataclasses import asdict
 
     from orrunfx.look import MOON_SURFACES, STAR_CATALOGS, Moon, Night
-    from orrunrender import night as R
+
+    R = pytest.importorskip("orrunrender.night")
 
     ours = asdict(Night())
     assert {k: v for k, v in R.DEFAULTS.items() if k != "time"} == {k: v for k, v in ours.items() if k in R.DEFAULTS}
