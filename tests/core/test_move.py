@@ -120,3 +120,11 @@ def test_the_bend_handle_sits_in_the_middle_of_the_way():
     s, p = H.spec("geometry_move", "bend"), _p()
     assert np.allclose(H.describe(s, p)["origin"], [2, 0, 0])
     assert np.allclose(H.drag(s, p, "center", to=[2, 1, 0])["bend"], [0, 1, 0])
+
+
+def test_an_older_moonlit_scene_keeps_its_own_lamp_and_gets_no_moon():
+    from pathlib import Path
+
+    e = Engine()
+    e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format35-moonlit-before-moons.orrun"))
+    assert [x["name"] for x in e.scene.lighting["lights"]][0] == "moon" and not e.scene.lighting.get("night")

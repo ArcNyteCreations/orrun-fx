@@ -555,6 +555,30 @@ Col mg_through(Hit h, float3 o, float3 d, float came, MgPath path, float4 lam)
 {
     return mg_col(mg_cover(mg_in(h, o, d, came, path), 0.0).through, lam);
 }
+#if !FEAT_SPEC && FEAT_MAT && MG_MANY > 1
+#define MG_TOGETHER 1
+
+// One lobe of a look towards ``wi``, set up as the path's own lobe is
+BsdfEval mg_eval(MgIn s, int k, float3 d, int back, float3 wi)
+{
+    MgLobe l = mg_lobe_default(s);
+    mg_lobe(s, k, l);
+    float3 n = dot(l.n, l.n) > 1.0e-12 ? normalize(l.n) : s.N;
+    float nv = dot(n, -d);
+    if (nv < 0.01) n = normalize(n - d * (0.01 - nv));
+    if (l.mode == MG_TRANSLUCENT) n = -n;
+    if (l.mode == MG_TOON || l.mode == MG_TOON_GLOSSY) return mg_toon_eval(l, n, -d, wi);
+    PMat pm = pmat_lobes(l.pm);
+    Closures c = closures_setup(pm, c4(l.base), c4(l.spec), c4(l.coat), c4(l.sheen), l.sss, n, -d, back);
+    c.thin = pm.thin > 0.0 ? 1 : 0;
+    if (l.mode == MG_REFRACT)
+    {
+        c.only_t = 1;
+        c.w_glass = float4(1.0 / max(c.glass_es, 1.0e-9));
+    }
+    return closures_eval(c, wi);
+}
+#endif
 #endif
 
 // What passes straight through a hit: a cut-out's 1 - opacity, plus the thin wall's transmission on the rest
@@ -977,6 +1001,10 @@ void film_body(uint3 tid)
         MgPath mg_path = (MgPath)0;
         MgLobe mg_l = (MgLobe)0;
         bool mg_on = false;  // the surface the path is at has a look made of nodes
+#if MG_TOGETHER
+        bool mg_all = false;  // each light sample lights all its lobes
+        Col beta_all = Col(0.0);  // the path's weight before one of them was picked
+#endif
 #endif
         bool alive = true;
         int vray = VIS_CAMERA;  // what kind of ray the path ray is (VIS_*)
@@ -1823,7 +1851,7 @@ void film_body(uint3 tid)
                     if (mat_emits(m))
                     {
                         Col c = beta * mat_le(m, lam);
-                        if (bounce > 0)
+                        if (bounce > 0 && h.cp < 0)  // (no light sample picks a mesh copy: its light comes by hits alone)
                         {
                             float cos_l = abs(dot(h.normal, d));
                             #if FEAT_PORTAL
@@ -1881,6 +1909,9 @@ void film_body(uint3 tid)
                     mg_on = mg_has(h);
                     MgIn mg_s;
                     MgCover mg_c;
+#if MG_TOGETHER
+                    mg_all = false;
+#endif
                     if (mg_on)
                     {
 #if MG_RAYS
@@ -1926,6 +1957,10 @@ void film_body(uint3 tid)
                             alive = false;
                             continue;
                         }
+#if MG_TOGETHER
+                        beta_all = beta;
+                        mg_all = mg_c.n > 1;
+#endif
                         beta = beta * mg_col(mg_c.w, lam);
                         mg_l = mg_lobe_default(mg_s);
                         mg_lobe(mg_s, mg_c.pick, mg_l);
@@ -2052,6 +2087,12 @@ void film_body(uint3 tid)
                             }
                         }
 #endif
+#if MG_TOGETHER
+#if FEAT_WET
+                        mg_all = mg_all && wet <= 0.0;
+#endif
+                        if (mg_all && mg_c.free != 0) n_pick = float3(0.0);
+#endif
                         nee_on = 0;
                         if (any_light)
                         {
@@ -2071,6 +2112,28 @@ void film_body(uint3 tid)
                                 else ev = closures_eval(cl, lwi);
 #else
                                 BsdfEval ev = closures_eval(cl, lwi);
+#endif
+                                float w = mis_light(ls, ls.pdf, ev.pdf);
+#if MG_TOGETHER
+                                if (mg_all)
+                                {
+                                    // every lobe under this one light, each weighed against its own way of finding it: a leaf's two
+                                    // sides, taken in turns, would be dark half the time and twice as bright the other half
+                                    BsdfEval sum = {};
+                                    for (int k = 0; k < mg_c.n; k++)
+                                    {
+                                        if (all(mg_c.all[k] <= 0.0)) continue;
+                                        BsdfEval one = ev;
+                                        if (k != mg_c.pick) one = mg_eval(mg_s, k, d, back, lwi);
+                                        if (sharp(one.pdf)) continue;
+                                        float4 wk = c4(mg_c.all[k]) * mis_light(ls, ls.pdf, one.pdf);
+                                        sum.f += wk * one.f;
+                                        sum.f_d += wk * one.f_d;
+                                        sum.f_g += wk * one.f_g;
+                                    }
+                                    ev = sum;
+                                    w = 1.0;
+                                }
 #endif
 #if FEAT_CTL
                                 if (vray == VIS_DIFFUSE)  // caustics: light a mirror or glass would throw on a dull surface
@@ -2098,7 +2161,6 @@ void film_body(uint3 tid)
                                 if (ev.f.x + ev.f.y + ev.f.z + ev.f.w > 0.0 && !sharp(ev.pdf))
                                 {
                                     float tr = 1.0;
-                                    float w = mis_light(ls, ls.pdf, ev.pdf);
                                     nee_on = 1;
                                     ro = ls.o;
                                     rdir = ls.wi;
@@ -2134,6 +2196,9 @@ void film_body(uint3 tid)
                 if (st == ST_NEE)
                 {
                     nee_b = beta;
+#if MG_TOGETHER
+                    if (mg_all && nee_next == AFTER_PRIN) nee_b = beta_all;
+#endif
                     rtmin = hair_skip >= 0 ? 0.0 : RAY_EPS;
                     rshadow = R.g_thin != 0 ? 0 : 1;  // through thin surfaces: nearest hits, one after another
 #if FEAT_VIS

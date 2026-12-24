@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 MOST_LOBES = 24
+TOGETHER = 4  # looks with up to this many lobes have all of them lit by each light sample
 
 
 @dataclass
@@ -78,12 +79,15 @@ void mg_lobe(MgIn s, int pick, inout MgLobe l)
 }}
 """
     head = f"#define FEAT_GRAPH 1\n#define MG_RAYS {int(any(g is not None and g.rays for g in gs))}\n"
+    many = max((g.lobes for g in gs if g is not None and g.lobes <= TOGETHER), default=1)
+    head += f"#define MG_MANY {many}\n"
     head += f"#define MG_MOST {max(1, *(g.lobes for g in gs if g is not None))}\nimport pointlib;\nimport texlib;\n"
     return "mg" + hashlib.sha256((head + text).encode()).hexdigest()[:16], head + "//@@\n" + text, which
 
 
-def arrays(scene, which: list[int]) -> dict[str, np.ndarray]:
-    """The buffers of matgraph.slang; ``scene.merged_triangles`` gives the same vertices in the same order."""
+def arrays(scene, which: list[int], per_copy_out: list | None = None) -> dict[str, np.ndarray]:
+    """The buffers of matgraph.slang; ``scene.merged_triangles`` gives the same vertices in the same order. ``per_copy_out``
+    gets, for each mesh, where the attributes of its copies stand."""
     gs = graphs(scene)
     info = np.full((max(len(gs), 1), 4), -1, np.int32)
     nums: list[np.ndarray] = []
@@ -96,20 +100,37 @@ def arrays(scene, which: list[int]) -> dict[str, np.ndarray]:
         nums.append(u)
         at += len(u)
     first, rows, n = [], [], 0
+    per_copy: list[tuple] = []  # by mesh: (first row of its copies, rows a copy, slots they hold)
     for m in scene.meshes:
         nv = len(m.vertices)
         g = gs[m.material]
         if g is None or not g.attrs:
             first.append(np.zeros(nv, np.int32))
+            per_copy.append((0, 0, 0))
             continue
         k = len(g.attrs)
         a = np.zeros((nv, k, 4), np.float32)
+        own = (getattr(m, "copy_attrs", None) or {}) if getattr(m, "copies", None) is not None else {}
         for j, name in enumerate(g.attrs):
+            if name in own:
+                continue
             v = np.asarray(m.attrs[name], np.float32).reshape(nv, -1)
             a[:, j, :v.shape[1]] = v[:, :4]
         first.append(n + k * np.arange(nv, dtype=np.int32))
         rows.append(a.reshape(-1, 4))
         n += k * nv
+        mask = sum(1 << j for j, name in enumerate(g.attrs) if name in own)
+        per_copy.append((n, k, mask))
+        if mask:
+            c = np.zeros((len(m.copies), k, 4), np.float32)
+            for j, name in enumerate(g.attrs):
+                if name in own:
+                    v = np.asarray(own[name], np.float32).reshape(len(m.copies), -1)
+                    c[:, j, :v.shape[1]] = v[:, :4]
+            rows.append(c.reshape(-1, 4))
+            n += k * len(m.copies)
+    if per_copy_out is not None:
+        per_copy_out[:] = per_copy
     return {"g_mg_m": info, "g_mg_u": np.concatenate([*nums, np.zeros(1, np.float32)]).astype(np.float32),
             "g_mg_v": np.concatenate([*first, np.zeros(1, np.int32)]).astype(np.int32),
             "g_mg_a": np.concatenate(rows) if rows else np.zeros((1, 4), np.float32)}

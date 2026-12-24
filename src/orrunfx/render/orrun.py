@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import copy
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -70,6 +72,10 @@ class MeshItem:
     look: str = ""  # a look made of nodes (core/looks.py dump) and the attributes it reads, a row a point
     attrs: dict = field(default_factory=dict)
     values: dict = field(default_factory=dict)  # other values in place of the material's
+    copies: np.ndarray | None = None  # drawn once for each of these (k, 3, 4) matrices
+    copy_attrs: dict = field(default_factory=dict)  # attributes with a row a copy
+    speed: np.ndarray | None = None  # m/s of each point (instances.VELOCITY), for motion blur
+    copy_speed: np.ndarray | None = None  # and of each copy
 
 
 @dataclass
@@ -107,6 +113,7 @@ class Shot:
     # what is displayed or wired into an Effect Output: [(name, core.geometry.Geometry)]. Drawn from here are its points,
     # curves, energy surfaces, black hole, portals and gas (render/effects.py); its surfaces are in ``meshes``
     effects: list = field(default_factory=list)
+    held: list = field(default_factory=list)  # geometries with copies as their nodes gave them, to know them again
     looks: dict = field(default_factory=dict)  # material name -> the look made of nodes that takes its place (Material Output)
     view: bool = False  # for the viewport's Rendered mode: what is hidden there is left out, not what renders hide
     tank: bool = True  # draw the tank's glass (the viewport's Show Tank)
@@ -257,6 +264,8 @@ class _Builder:
         self.notes: list[str] = list(shot.notes)
         self.look_fog = False  # the Look brought fog of its own
         self.mats: dict[tuple, int] = {}
+        self.shared: dict[tuple, int] = {}  # what a look needs to know -> the material that has it already
+        self.asked = 0
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
         self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
         self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
@@ -295,15 +304,27 @@ class _Builder:
         takes over from."""
         from dataclasses import replace
 
+        from ..core import looks as L
         from .look_scene import object_values
 
+        # things with the same look share its material, unless the look asks something that differs between them: every
+        # material is compiled, and a forest has hundreds of shapes and a dozen looks
+        given = object_values(name, np.asarray(lo, float), np.asarray(hi, float), self.asked, matrix, (0, 0, 0))
+        self.asked += 1
+        asks = {k: np.asarray(v).tolist() for k, v in given.items() if f'"{k}"' in text and k not in (sizes or {})}
+        base = None if like is None else self.sc.materials[like]
+        drawn = L.load(text)[0].lines  # drawn lines go round each object, so those keep a material each
+        key = (name.split(".")[0] if drawn else "", text, repr(sorted((sizes or {}).items())), field, repr(asks), None if base is None else repr(base))
+        if like is not None and key in self.shared:
+            return self.shared[key]
         if like is None:
             i = self.sc.add_material(name=name)
         else:
             self.sc.materials.append(replace(self.sc.materials[like]))
             i = len(self.sc.materials) - 1
         colour = self.sc.materials[i].albedo if like is not None else (1.0, 1.0, 1.0)
-        self.looks[i] = (text, dict(sizes or {}), field, object_values(name, np.asarray(lo, float), np.asarray(hi, float), len(self.looks), matrix, colour))
+        self.looks[i] = (text, dict(sizes or {}), field, object_values(name, np.asarray(lo, float), np.asarray(hi, float), self.asked - 1, matrix, colour))
+        self.shared[key] = i
         return i
 
     def named(self, mat: int) -> str:
@@ -316,20 +337,38 @@ class _Builder:
             self.lo = np.minimum(self.lo, p.min(0))
             self.hi = np.maximum(self.hi, p.max(0))
 
-    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, normals=None) -> None:
+    def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, normals=None, copies=None, copy_attrs: dict | None = None,
+             speed=None, copy_speed=None) -> None:
+        """``copies``: (k, 3, 4) matrices, the mesh drawn once for each while its triangles are kept once."""
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
-        if not len(tris):
+        if not len(tris) or copies is not None and not len(copies):
             return
         pts = np.asarray(pts, np.float64).reshape(-1, 3)
-        used = pts[np.unique(tris)]
+        seen = np.zeros(len(pts), bool)
+        seen[tris] = True
+        used = pts[seen]
+        local = used
+        if copies is not None:
+            copies = np.asarray(copies, np.float64)
+            lo, hi = used.min(0), used.max(0)
+            box = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+            used = (np.einsum("kij,nj->kni", copies[:, :, :3], box) + copies[:, None, :, 3]).reshape(-1, 3)
         text = look or (self.named(mat) if mat not in self.looks else "")
         if text:
             attrs = attrs or {}
-            if self.fill(text, name, pts, tris):
+            if copies is None and self.fill(text, name, pts, tris):
                 self._grow(used)
                 return
-            mat = self.look(text, name, used.min(0), used.max(0), {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in attrs.items()}, like=mat)
-        self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, normals).attrs = attrs or None
+            sizes = {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in {**attrs, **(copy_attrs or {})}.items()}
+            mat = self.look(text, name, local.min(0), local.max(0), sizes, like=mat)
+        me = self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, normals, copies, copy_attrs)
+        me.attrs = attrs or None
+        step = 0.0 if speed is None and copy_speed is None else 1.0 / max(float(self.shot.scene.settings.fps), 1e-6)
+        if speed is not None:
+            d = np.asarray(speed, np.float64).reshape(-1, 3) * step
+            me.vertices_prev, me.vertices_next = pts - d, pts + d
+        if copies is not None and copy_speed is not None:
+            me.copy_move = np.asarray(copy_speed, np.float64).reshape(-1, 3) * step
         self._grow(used)
 
     def fill(self, text: str, name: str, pts, tris) -> bool:
@@ -670,7 +709,8 @@ def _fields(b: _Builder) -> None:
 
 def _geometry(b: _Builder) -> None:
     for m in b.shot.meshes:
-        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs)
+        b.mesh(m.name, m.points, m.triangles, b.material(m.material, colour=m.colour, **m.values), m.look, m.attrs, copies=m.copies, copy_attrs=m.copy_attrs,
+               speed=m.speed, copy_speed=m.copy_speed)
     if b.shot.strands:
         b.sc.strands.extend(b.shot.strands)
 
@@ -1025,6 +1065,38 @@ def _pair(cur: list, other: list, key) -> dict[int, Any]:
     return out
 
 
+TURNED_COPIES = 3_000_000  # triangles: copies that turn between frames are laid out up to here, for each point to go its own way
+
+
+def _copies_moved(scene, prev, nxt, sharp) -> None:
+    """Copies that stand somewhere else in the frames beside this one. Where they only go, each says how far; where they turn or
+    grow, they are laid out so that every corner blurs its own way (many of them: by how far their middles go)."""
+    sides = [(k, None if o is None else _pair(scene.meshes, [m for m in o.meshes], _copied)) for k, o in (("prev", prev), ("next", nxt))]
+    for i, m in enumerate(scene.meshes):
+        if m.copies is None or sharp(m.name) or m.copy_move is not None or m.vertices_prev is not None or m.vertices_next is not None:
+            continue
+        there = {k: by[i] for k, by in sides if by is not None and i in by and np.array_equal(by[i].triangles, m.triangles)}
+        now = np.asarray(m.copies, np.float64)
+        moved = {k: np.asarray(o.copies, np.float64) for k, o in there.items() if not np.array_equal(o.copies, m.copies)}
+        if not moved:
+            continue
+        turned = max(float(np.abs(M[:, :, :3] - now[:, :, :3]).max()) for M in moved.values()) > 1e-6
+        if (turned or any(not np.array_equal(o.vertices, m.vertices) for o in there.values())) and len(m.triangles) * len(now) <= TURNED_COPIES:
+            one = m.real()
+            for k, o in there.items():
+                setattr(one, f"vertices_{k}", np.asarray(o.real().vertices, np.float64))
+            scene.meshes[i] = one
+            continue
+        mid = 0.5 * (np.min(m.vertices, 0) + np.max(m.vertices, 0))
+        at = lambda M: np.einsum("kij,j->ki", M[:, :, :3], mid) + M[:, :, 3]  # noqa: E731, B023
+        steps = [(at(M) - at(now)) * (1.0 if k == "next" else -1.0) for k, M in moved.items()]
+        m.copy_move = np.sum(steps, 0) / len(there)
+
+
+def _copied(m):
+    return m.name, len(m.vertices), len(m.triangles), 0 if m.copies is None else len(m.copies)
+
+
 def add_motion(scene, prev, nxt, shutter: float, sharp=None) -> list[str]:
     """Motion blur (orrunrender.motion): ``scene`` (this frame's render scene) gets ``shutter`` and where each thing is
     in ``prev`` / ``nxt`` (the previous / next frame's render scenes, or None): meshes with the same name and
@@ -1035,16 +1107,17 @@ def add_motion(scene, prev, nxt, shutter: float, sharp=None) -> list[str]:
     notes: list[str] = []
     own = getattr(scene, "own_motion", {})  # meshes that know their motion (shards): id is their place in the scene
     sharp = sharp or (lambda name: False)
+    _copies_moved(scene, prev, nxt, sharp)
     for side, other in (("prev", prev), ("next", nxt)):
         for i, ends in own.items():
             setattr(scene.meshes[i], f"vertices_{side}", ends[side])
         if other is None:
             continue
         setattr(scene, f"camera_{side}", other.camera)
-        mp = _pair(scene.meshes, other.meshes, lambda m: (m.name, len(m.vertices), len(m.triangles)))
+        mp = _pair(scene.meshes, other.meshes, _copied)
         for i, m in enumerate(scene.meshes):
             o = mp.get(i) if i not in own else None
-            if o is not None and not sharp(m.name) and np.array_equal(o.triangles, m.triangles):
+            if o is not None and not sharp(m.name) and m.copy_move is None and getattr(m, f"vertices_{side}") is None and np.array_equal(o.triangles, m.triangles):
                 setattr(m, f"vertices_{side}", np.asarray(o.vertices, np.float64))
         fp = _pair(scene.fields, other.fields, lambda f: f.name)
         for i, f in enumerate(scene.fields):
@@ -1062,7 +1135,7 @@ def add_motion(scene, prev, nxt, shutter: float, sharp=None) -> list[str]:
             if o is not None and not sharp(st.name):
                 setattr(st, f"points_{side}", np.asarray(o.points, np.float64))
     stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None and m.name != "floor"
-             and not sharp(m.name)
+             and not sharp(m.name) and m.copy_move is None
              and any(o is not None and m.name in {x.name for x in o.meshes} for o in (prev, nxt))]
     if stays:
         notes.append("motion blur: " + ", ".join(sorted(set(stays))[:4]) + " changed shape between frames, drawn sharp")
@@ -1094,7 +1167,8 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
     it closes there). Returns (scene, notes)."""
     scene, notes = build_scene(shot, width, height)
     scene.shutter_position = float(position)
-    if shutter > 0.0 and scene.glows:  # (particles and curves carry their own speed)
+    if shutter > 0.0 and (scene.glows or any(m.vertices_prev is not None or m.copy_move is not None for m in scene.meshes)):
+        # (particles, curves and geometry with a "velocity" carry their own speed)
         scene.shutter = float(shutter)
     if shutter <= 0.0 or (prev_snap is None and next_snap is None):
         return scene, notes
@@ -1622,29 +1696,88 @@ def _by_material(name: str, P: np.ndarray, tris: np.ndarray, geo, prim: np.ndarr
     looks, and plastic for the rest."""
     from ..core.file_nodes import face_materials
 
+    fast = np.asarray(geo.read("point", "velocity"), float) if geo.has_attrib("point", "velocity") and len(P) == geo.count("point") else None
     if not any(geo.has_attrib("prim", k) for k in ("material", "file_material")):
-        return [MeshItem(name, P, tris, material="plastic")]
+        return [MeshItem(name, P, tris, material="plastic", speed=fast)]
     which, found = face_materials(geo)
     of_tri, out = which[prim], []
     for k in np.unique(of_tri):
         t = tris[of_tri == k]
         what, m = found[k] if k >= 0 else ("", None)
         if m is None:
-            out.append(MeshItem(f"{name}.{what}" if what else name, P, t, material=what or "plastic"))
+            out.append(MeshItem(f"{name}.{what}" if what else name, P, t, material=what or "plastic", speed=fast))
         else:  # on a neutral surface, not on the scene's material that happens to have the same name
             values = {"metallic": m.metallic, "roughness": m.roughness, "opacity": m.opacity}
             if any(m.emission):
                 values |= {"emission_color": tuple(m.emission), "emission_strength": 1.0}
-            out.append(MeshItem(f"{name}.{what}", P, t, material="plastic", colour=m.colour, values=values))
+            out.append(MeshItem(f"{name}.{what}", P, t, material="plastic", colour=m.colour, values=values, speed=fast))
     return out
+
+
+LIGHT_FROM = 100_000  # triangles in all: below this, copies are simply laid out
+ALONE_FROM = 5_000  # triangles: a thing larger than this that stands in one place only is placed too, not glued to the others
+LAID_LIGHTS = 1_000_000  # things that give light are laid out up to here, because only then does the renderer aim at them
+
+
+def _all_used(at, n: int) -> bool:
+    seen = np.zeros(n, bool)
+    seen[at] = True
+    return bool(seen.all())
+
+
+def _stays_one(shot: Shot, thing, k: int) -> bool:
+    """Whether the renderer draws this thing at its ``k`` places from one mesh. Hair, points, curves and filled shapes are laid out."""
+    from ..core import looks as L
+    from ..core.effects import effect_prims
+    from ..core.look_nodes import looks_on
+
+    faces = thing.count("prim")
+    if not faces or not thing.prim_closed.all() or effect_prims(thing).any():
+        return False
+    tris = int(np.maximum(np.diff(thing.prim_start) - 2, 0).sum()) * k
+    if tris < (LIGHT_FROM if k > 1 else ALONE_FROM) or not _all_used(thing.vertex_point, thing.count("point")):
+        return False
+    texts = list(looks_on(thing).values())
+    if thing.has_attrib("prim", "material"):
+        texts += [shot.looks[k] for k in {str(x) for x in np.unique(thing.read("prim", "material").astype(str))} & set(shot.looks)]
+    shaders = [L.load(t)[0] for t in texts]
+    if any(s.volume is not None for s in shaders):
+        return False
+    return tris > LAID_LIGHTS or not any(s.emit is not None for s in shaders)
+
+
+def _copies(shot: Shot, name: str, m) -> list:
+    """A thing that is drawn many times, as meshes with copies."""
+    alone = Shot(shot.scene)
+    geometry_items(alone, name, m.geo)
+    for item in alone.meshes:
+        item.copies = m.M
+        item.copy_speed = m.attrs.get("velocity")
+        if item.look:
+            from ..core import looks as L
+            from .look_scene import wanted
+
+            need = wanted(L.load(item.look)[0]) - set(item.attrs)
+            item.copy_attrs = {k: np.asarray(v, float) for k, v in m.attrs.items() if k in need}
+            if "Cd" in item.copy_attrs:
+                item.copy_attrs["Cd"] = np.clip(item.copy_attrs["Cd"], 0.0, None) ** 2.2
+    return alone.meshes
 
 
 def geometry_items(shot: Shot, name: str, geo) -> None:
     """A node's geometry into ``shot``: its surfaces by material, its hair, and its particles, curves and effects."""
     from ..core.effects import fibre_segments, surface_triangles
-    from ..core.instances import real
+    from ..core.instances import light
 
-    geo = real(geo)
+    if geo is None or not geo.count("point"):
+        return
+    if geo.refs:
+        shot.held.append(geo)
+    geo, many = light(geo, lambda thing, k: _stays_one(shot, thing, k))
+    if many:
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+            for got in pool.map(lambda a: _copies(shot, f"{name}.{a[0] + 1}", a[1]), enumerate(many)):
+                shot.meshes += got
     if geo is None or not geo.count("point"):
         return
     if geo.count("prim") and geo.has_attrib("prim", "kind") and not geo.prim_closed.any():
@@ -1704,7 +1837,6 @@ def shot_outputs(shot: Shot, engine) -> None:
 def displayed_items(shot: Shot, node: str, engine) -> None:
     """The displayed node's geometry into ``shot`` (after :func:`shot_outputs`), unless an effect already draws it."""
     from ..core.effects import carried
-    from ..core.instances import real
     from ..core.scene_view import final
 
     if any(k == node for k, _g in shot.effects):
@@ -1714,8 +1846,8 @@ def displayed_items(shot: Shot, node: str, engine) -> None:
         shot.notes.append(f"{node}: missing from the picture ({bad.get('error') or bad['upstream_error']})")
         return
     with final():
-        geo = real(engine.geometry(node, frame=shot.frame))
-    if geo is not None and not carried(geo, [g for _k, g in shot.effects]):
+        geo = engine.geometry(node, frame=shot.frame)
+    if geo is not None and not carried(geo, [g for _k, g in shot.effects] + shot.held):
         geometry_items(shot, node, geo)
 
 

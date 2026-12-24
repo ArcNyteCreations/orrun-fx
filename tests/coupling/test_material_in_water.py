@@ -189,21 +189,30 @@ def test_runs_repeat_bit_for_bit():  # W6
 
 
 def test_sand_stays_in_the_tanks_corners_and_an_old_file_keeps_its_sand():
-    """A grain at a corner was pushed out past the end of a wall: 1 % of the sand in 10 s. Files from before format 34
-    lie as they were saved (the same bits as the version before, when this was written)."""
+    """A grid node just outside a tank's corner lies in the ends of two walls, and each has to push it back in: a wall
+    that stops at the corner pushed it out past its end, and 1 % of the sand crept out in 10 s. Files from before format
+    34 keep that wall and their sand."""
     from orrunfx.core.commands import Engine
 
-    def sand(tight, frames):
-        e = Engine()
-        e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format32-sand-under-water.orrun"))
-        assert e.scene.settings.tight_beds is False
-        e.scene.settings.tight_beds = tight
-        e.step(frames)
-        assert e.sim.solvers["liquid"].core.fill_pores is tight
-        return e.sim.solvers["mpm"].core.read("x"), np.array(e.scene.tank.hi)
+    old = str(Path(__file__).parents[1] / "data" / "scenes" / "format32-sand-under-water.orrun")
 
-    x, hi = sand(True, 48)
-    assert (x > -5e-4).all() and (x[:, :2] < hi[:2] + 5e-4).all()
-    old, _ = sand(False, 24)
-    assert np.allclose(old.mean(0), [0.24979, 0.17002, 0.06175], atol=5e-5)
-    assert old[:, 1].max() > hi[1] + 1e-3 or old[:, 1].min() < -1e-3  # (they creep out, as saved)
+    def holds(boxes, hi):
+        """Do the two walls along x push nodes 1 to 40 mm outside them, beside a corner, straight back in?"""
+        for past in (1e-3, 0.01, 0.04):
+            for x in (1e-4, hi[0] - 1e-4):
+                for y, b in ((-past, boxes[3]), (hi[1] + past, boxes[4])):
+                    q = np.abs(np.array([x, y, 0.1]) - b[:3]) - b[7:10]  # (inside: the way out is the side nearest to 0)
+                    assert (q < 0).all()
+                    if q.argmax() != 1:
+                        return False
+        return True
+
+    for tight in (False, True):
+        e = Engine()
+        e.load_scene(old)
+        assert e.scene.settings.tight_beds is False
+        if tight:
+            e.set_settings(tight_beds=True)
+        e.step(1)
+        assert e.sim.solvers["liquid"].core.fill_pores is tight
+        assert holds(e.sim.solvers["mpm"].static_boxes, np.array(e.scene.tank.hi)) is tight

@@ -180,6 +180,9 @@ def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
 
 def _display_mesh(shot: O.Shot, m) -> None:
     if getattr(m, "geo", None) is not None:
+        if m.geo.refs:  # copies the view shows as a light stand-in
+            O.geometry_items(shot, m.label or "geometry", m.geo)
+            return
         if m.geo.has_attrib("prim", "look"):  # looks made of nodes: with the attributes they read
             from ..render.look_scene import meshes
 

@@ -41,7 +41,7 @@ void solid_fx(uint3 tid : SV_DispatchThreadID) {
     float4 n = X.normal.Load(int3(q, 0));
     float z = lin(X.depth.Load(int3(q, 0)));
     float3 col = c.rgb;
-    if (X.cavity == 1 && n.a > 0.5) {
+    if (X.cavity == 1 && n.a > 0.9) {
         float curv = 0.0, wsum = 0.0;
         for (int s = 1; s <= 3; s++) {
             float o = X.px * float(s);
@@ -50,8 +50,8 @@ void solid_fx(uint3 tid : SV_DispatchThreadID) {
             float zr = dz(p + float2(o, 0)), zl = dz(p - float2(o, 0));
             float zu = dz(p - float2(0, o)), zb = dz(p + float2(0, o));
             float tol = 0.04 * z + 1e-4;
-            float okx = r.a * l.a * step(abs(zr - zl), tol * 2.0 * float(s));
-            float oky = u.a * b.a * step(abs(zu - zb), tol * 2.0 * float(s));
+            float okx = step(0.9, min(r.a, l.a)) * step(abs(zr - zl), tol * 2.0 * float(s));
+            float oky = step(0.9, min(u.a, b.a)) * step(abs(zu - zb), tol * 2.0 * float(s));
             float w = 1.0 / float(s);
             curv += w * (okx * (r.x - l.x) + oky * (u.y - b.y));
             wsum += w * 0.5 * (okx + oky);
@@ -60,7 +60,7 @@ void solid_fx(uint3 tid : SV_DispatchThreadID) {
         col += X.ridge * clamp(curv * 2.5, 0.0, 1.0) * (0.35 + 0.65 * col);
         col *= 1.0 - X.valley * clamp(-curv * 2.5, 0.0, 1.0) * 0.75;
     }
-    if (X.outline == 1) {
+    if (X.outline == 1 && (n.a > 0.9 || n.a < 0.5)) {
         float edge = 0.0;
         for (int i = 0; i < 12; i++) {
             float a = float(i) * 0.5235988 + 0.2617994;

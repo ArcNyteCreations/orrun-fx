@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The drawn look (core/anime_nodes.py), from the nodes to the renderer's scene (docs/CAMERAS.md "The anime look")."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -44,6 +46,16 @@ def test_ink_reaches_the_renderer_and_scales_with_the_picture(engine):
     m = look_of(scene_of(engine, 540)[0])
     assert m.line.width == pytest.approx(1.5) and m.line.crease == 50.0 and m.line.fold == pytest.approx(0.2) and m.line.outline
     assert m.line.group == 0  # a number of the object's own
+
+
+def test_two_objects_with_the_same_drawn_look_have_lines_between_them(engine):
+    drawn(engine)
+    shot = O.shot_from_engine(engine, camera=O.ShotCamera((0, -4, 1), (0, 0, 0)))
+    (m,) = shot.meshes
+    shot.meshes = [replace(m, name=n) for n in ("one.a", "one.b", "two.a")]
+    sc = O.build_scene(shot, 48, 32)[0]
+    group = {m.name: sc.materials[m.material].line.group for m in sc.meshes if m.name != "floor"}
+    assert group["one.a"] == group["one.b"] != group["two.a"]
 
 
 @pytest.mark.parametrize("light", ["one lamp", "a direction", "all lamps"])

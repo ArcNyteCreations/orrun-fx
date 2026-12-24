@@ -53,7 +53,7 @@ ParameterBlock<Film> G;
 static const float PI = 3.14159265;
 
 // the raster module's vertex stages, as entry points of this module
-[shader("vertex")] MeshOut film_mesh_vs(uint vid : SV_VertexID) { return mesh_vert(vid); }
+[shader("vertex")] MeshOut film_mesh_vs(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) { return mesh_vert(vid, iid); }
 [shader("vertex")] SphereOut film_sphere_vs(uint vid : SV_VertexID) { return sphere_vert(vid); }
 [shader("vertex")] BgOut film_full_vs(uint vid : SV_VertexID) { return full_vert(vid, 0.0); }
 

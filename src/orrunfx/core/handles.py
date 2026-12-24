@@ -25,7 +25,8 @@ Kinds:
   half its height).
 
 A box can also turn with the node (``extra["frame"]``, the rotation parameter): its faces then sit on the
-node's own axes, and a face drag reads the distance along that axis.
+node's own axes, and a face drag reads the distance along that axis. A box from two corners that turns does so
+about its middle, and a face drag leaves the opposite face where it is.
 """
 
 from __future__ import annotations
@@ -60,8 +61,8 @@ def _move(param, help=""):
     return HandleSpec(param, "move", (param,), help or f"Drag to move {param}")
 
 
-def _box_corners(lo="lo", hi="hi", help="Drag a face to move it; drag the centre to move the whole box"):
-    return HandleSpec("box", "box", (lo, hi), help)
+def _box_corners(lo="lo", hi="hi", help="Drag a face to move it; drag the centre to move the whole box", frame=None):
+    return HandleSpec("box", "box", (lo, hi), help, extra={"frame": frame} if frame else {})
 
 
 def _box_centre(centre, size, half=False, help="Drag a face to grow or shrink the box on both sides", frame=None):
@@ -74,8 +75,9 @@ def _length(param, axis, help, factor=1.0, origin=("center",), frame="rotation",
                       extra={"axis": axis, "factor": factor, "frame": frame, "shift": tuple(shift), "signed": signed})
 
 
-def _turn(param="rotation", origin=("center",)):
-    return HandleSpec(param, "rotate", (param,), "Drag a ring to turn the shape about that axis", origin=origin)
+def _turn(param="rotation", origin=("center",), mean=False):
+    return HandleSpec(param, "rotate", (param,), "Drag a ring to turn the shape about that axis", origin=origin,
+                      extra={"mean": True} if mean else {})
 
 
 def _field_shape(*more):
@@ -85,7 +87,7 @@ def _field_shape(*more):
 
 _MOVE = (  # from here to there (core/move_nodes.py)
     _move("start", "Drag to where it sets off"), _move("end", "Drag to where it goes"),
-    HandleSpec("bend", "move", ("bend",), "Drag to bend the way into an arc", origin=("start", "end"), extra={"weight": 0.5}),
+    HandleSpec("bend", "move", ("bend",), "Drag to bend the way into an arc", origin=("start", "end"), extra={"mean": True}),
 )
 
 # node type -> its handles. Add an entry when a node gets a position, size or direction worth dragging.
@@ -93,6 +95,7 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "rigid_box": (_move("position"), _box_centre("position", "half_extents", half=True)),
     "fluid_block": (_box_corners(),),
     "tank": (_box_corners(),),
+    "liquid_body": (_box_corners(frame="rotation"), _turn("rotation", ("lo", "hi"), mean=True)),
     "force": (_move("position"), _turn("rotation", ("position",)),
               _length("radius", 0, "Drag to set the radius", origin=("position",))),
     "transform": (_move("translate", "Drag to move every object"),),
@@ -146,7 +149,13 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
 }
 
 
-def specs(node_type: str) -> tuple[HandleSpec, ...]:
+def specs(node_type: str, params: dict | None = None) -> tuple[HandleSpec, ...]:
+    """The handles of a node type; with a node's ``params``, those that mean something for it."""
+    if params is not None and node_type in ("force", "liquid_body"):
+        if params["attach_to"]:  # one that rides on a box is placed in its frame
+            return ()
+        if node_type == "liquid_body" and (params["flow"] not in ("body", "inflow", "outflow") or params["ocean_wind"] > 0):
+            return HANDLES[node_type][:1]  # a river's box and the sea's are never turned
     return HANDLES.get(node_type, ())
 
 
@@ -165,8 +174,8 @@ def _v(x) -> np.ndarray:
 def _origin(s: HandleSpec, p: dict) -> np.ndarray:
     o = np.zeros(3)
     for name in s.origin:
-        o = o + _v(p[name]) * s.extra.get("weight", 1.0)
-    return o
+        o = o + _v(p[name])
+    return o / len(s.origin) if s.extra.get("mean") else o  # (mean: a box's middle, from its corners)
 
 
 def euler_axes(deg) -> list[np.ndarray]:
@@ -236,6 +245,9 @@ def _frame(s: HandleSpec, p: dict) -> np.ndarray:
 
 def _framed_box(s: HandleSpec, p: dict):
     """Centre, half size and frame (columns: the box's own axes in the world) of a turned centred box."""
+    if not s.extra.get("centred"):
+        lo, hi = box_bounds(s, p)
+        return (lo + hi) / 2, (hi - lo) / 2, _frame(s, p)
     c, size = _v(p[s.params[0]]), np.abs(_v(p[s.params[1]]))
     return c, (size if s.half else size / 2), _frame(s, p)
 
@@ -312,7 +324,15 @@ def drag(s: HandleSpec, p: dict, part: str, to=None, by=None) -> dict:
         else:
             i = AXES.index(part[1])
             half = half.copy()
-            half[i] = max(abs(float((to - c) @ R[:, i])), EPS / 2)
+            if s.extra.get("centred"):
+                half[i] = max(abs(float((to - c) @ R[:, i])), EPS / 2)
+            else:
+                side = 1.0 if part[0] == "+" else -1.0
+                size = max(side * float((to - c) @ R[:, i]) + half[i], EPS)
+                c = c + R[:, i] * side * (size / 2 - half[i])
+                half[i] = size / 2
+        if not s.extra.get("centred"):
+            return {s.params[0]: (c - half).tolist(), s.params[1]: (c + half).tolist()}
         return {s.params[0]: c.tolist(), s.params[1]: (half if s.half else 2 * half).tolist()}
     if s.kind == "length":
         base, axis = _length_line(s, p)

@@ -572,6 +572,39 @@ def test_effect_faces_are_drawn_beside_a_displayed_field(vk_app, monkeypatch):
         vp.close()
 
 
+@pytest.mark.parametrize("shading", ["solid", "lit"])
+def test_a_forest_of_copies_looks_like_its_trees(vk_app, monkeypatch, shading):
+    """More copies than can be made real are drawn as copies: the same picture as real ones, in colours of their own."""
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.core import instances as I
+    from orrunfx.core.geometry import Geometry
+
+    a = np.linspace(0, 2 * np.pi, 13)[:-1]
+    P = np.concatenate([np.column_stack([0.3 * np.cos(a), 0.3 * np.sin(a), 0 * a + z]) for z in (0.0, 1.0)])
+    q = np.arange(12)
+    T = np.concatenate([np.column_stack([q, (q + 1) % 12, 12 + (q + 1) % 12]), np.column_stack([q, 12 + (q + 1) % 12, 12 + q])])
+    post = Geometry.from_polys(P, T)
+    post.set_attrib("prim", "material", np.full(len(T), "wood", object), type="string")
+    x, y = np.meshgrid(np.arange(6) - 2.5, np.arange(6) - 2.5)
+    turn = np.array([[0.8, 0.0, 0.0], [0.0, 1.0, 0.3], [0.0, -0.3, 1.0]])
+    many = I.make(Geometry.from_points(np.column_stack([x.ravel(), y.ravel(), 0 * x.ravel()])), [post], np.zeros(36, int), turn)
+    got = []
+    for limit in (10, 1_000_000):
+        monkeypatch.setattr(O, "MAX_DRAW_TRIS", limit)
+        monkeypatch.setattr(O, "MAX_WIRED", 0)
+        vp = _view()
+        vp.show_grid = False
+        vp.set_shading(shading)
+        vp.overlay_display = O.build(many)
+        assert (vp.overlay_display.copies is not None) == (limit == 10)
+        vp.camera.target = np.array([0.0, 0.0, 0.5])
+        vp.camera.distance = 9.0
+        got.append(_rgb(vp.render_to_image()))
+        vp.close()
+    assert np.ptp(got[0].reshape(-1, 3), axis=0).max() > 60
+    assert np.abs(got[0] - got[1]).mean() < 1.5
+
+
 @pytest.mark.parametrize("mode", ["lit", "solid"])
 def test_window_sheets_are_smooth_and_hidden_by_what_stands_in_front(vk_app, mode):
     """A window's faces: lines thinner than a pixel stay whole and even, and an object in front covers them."""
