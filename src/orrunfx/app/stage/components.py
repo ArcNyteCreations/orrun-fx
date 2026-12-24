@@ -92,6 +92,8 @@ class GlassFrame(QFrame):
             self.update()
 
     def paintEvent(self, _event) -> None:
+        if self.property("docked"):  # inside another pane's glass: no second pane
+            return
         p = QPainter(self)
         behind = self.backdrop.region(self) if self.backdrop is not None else None
         paint_glass(
@@ -167,7 +169,7 @@ class StageButton(QToolButton):
 
     def sizeHint(self) -> QSize:
         fm = QFontMetrics(self.text_font())
-        w = fm.horizontalAdvance(self.text()) + 2 * TOKENS["space.3" if self.kind == "slab" else "space.2"]
+        w = fm.horizontalAdvance(self.text()) + 2 * self._pad()
         if self.isCheckable() and self.text() and not self.property("tab"):  # room for the latch square: a button never grows when it latches
             w += TOKENS["latch.mark.size"]
         if self.hint:
@@ -177,6 +179,10 @@ class StageButton(QToolButton):
         if self.vertical:
             return QSize(side, max(w, side))
         return QSize(max(w, side), side)
+
+    def _pad(self) -> int:
+        """Room each side of the words; "dense" (a mode's settings in the sidebar) keeps them close."""
+        return int(TOKENS["space.1" if self.property("dense") else "space.3" if self.kind == "slab" else "space.2"])
 
     def face(self, r: QRectF) -> QRectF:
         """The visible obsidian face of a flat button: a little bigger than its words (owner, 2026-12-14), centred
@@ -330,7 +336,7 @@ class StageButton(QToolButton):
                 latch_square(p, QRectF(r.left() + 5, r.center().y() - m / 2, m, m))
             else:  # icon only: the square sits in the top-left corner, clear of the icon
                 latch_square(p, QRectF(r.left() + 4, r.top() + 4, m - 2, m - 2))
-        pad = _px("space.3" if slab else "space.2")
+        pad = self._pad()
         lead = pad if self.property("tab") or not (on and self.text()) else max(pad, 5 + _px("latch.mark.size") + _px("space.1") + 2)
         body = r.adjusted(lead, 0, -pad, 0)
         A = Qt.AlignmentFlag
@@ -343,7 +349,8 @@ class StageButton(QToolButton):
         if self.text():
             lead_text = (self.hint or self.property("lead")) and not self.vertical  # sideways labels centre
             align = A.AlignLeft if lead_text else A.AlignHCenter
-            p.drawText(body, align | A.AlignVCenter, self.text())
+            words = QFontMetrics(p.font()).elidedText(self.text(), Qt.TextElideMode.ElideRight, int(body.width()) + 2)
+            p.drawText(body.adjusted(-2, 0, 2, 0), align | A.AlignVCenter, words)
         elif not self.icon().isNull():
             s = self.iconSize()
             self.icon().paint(p, QRectF(r.center().x() - s.width() / 2, r.center().y() - s.height() / 2,

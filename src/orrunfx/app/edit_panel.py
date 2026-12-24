@@ -318,6 +318,8 @@ class EditPanel(GlassFrame):
             self.rows_lay.addWidget(b)
 
     def place(self) -> None:
+        if self.property("docked"):  # on the sidebar's Tool page (stage/sidebar.py lays it)
+            return
         st = self.stage
         v = self.viewport
         if st is not None:

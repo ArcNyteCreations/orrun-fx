@@ -9,7 +9,7 @@ between All and Changed only, with the count of changed settings.
 
 On every schema value: a white bar when it differs from its default, and a right-click menu: Reset to default,
 Copy data path, Docs for this setting (F1 shows the same). Type settings keep their key diamonds and keyframe menu
-(main_window._anim_decor) and add "Add to edit box", which puts the field on the object's edit box (kept per kind).
+(main_window._anim_decor).
 The widget only shows and asks; MainWindow sends set_object_props.
 """
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -44,7 +44,7 @@ from .widgets import PropPanel
 from .theme import TOKENS
 
 TRAY_ICONS = {"DATA": "object_data", "OBJECT": "properties", "TRANSFORM": "empty_axis", "VISIBILITY": "hide_off",
-              "DISPLAY": "shading_texture", "CUSTOM": "properties", "NODES": "nodetree"}
+              "DISPLAY": "shading_texture", "CUSTOM": "text", "NODES": "nodetree"}
 TRAY_WORDS = {"DATA": "Data", "OBJECT": "Object", "TRANSFORM": "Transform", "VISIBILITY": "Visibility",
               "DISPLAY": "Display", "CUSTOM": "Custom", "NODES": "Nodes"}
 
@@ -185,9 +185,12 @@ class LensTrays(QWidget):
         outer.addWidget(self.filter)
         mid = QHBoxLayout()
         mid.setSpacing(4)
-        self.tab_col = QVBoxLayout()
+        self.tab_bed = QWidget()
+        self.tab_col = QVBoxLayout(self.tab_bed)
+        self.tab_col.setContentsMargins(0, 0, 0, 0)
         self.tab_col.setSpacing(2)
-        mid.addLayout(self.tab_col)
+        mid.addWidget(self.tab_bed)
+        self.on_tray: Callable[[], None] | None = None  # another tray shows, or the filter changed which have rows
         self.pages = QStackedWidget()
         # the card is as wide as the side allows: a wide tray (three spin boxes in a row) squeezes its fields
         # instead of running past the card's edge (real-app shot, B9: values were cut off on the right)
@@ -199,6 +202,7 @@ class LensTrays(QWidget):
         self.changed_btn.setObjectName("lensChangedOnly")
         self.changed_btn.setCheckable(True)
         self.changed_btn.setText("Changed only")
+        self.changed_btn.setProperty("caps", False)
         self.changed_btn.setToolTip("Show only settings changed from their defaults")
         self.count = QLabel("")
         self.count.setObjectName("lensChangedCount")
@@ -297,6 +301,11 @@ class LensTrays(QWidget):
         if n:
             self.on_set({OP.CUSTOM_KEY: {n: _num_or_text(self.custom_value.text())}})
 
+    def dock(self, on_tray: Callable[[], None]) -> None:
+        """The Stage's sidebar shows the tabs in its own column: this one's goes away."""
+        self.on_tray = on_tray
+        self.tab_bed.hide()
+
     def show_tray(self, key: str) -> None:
         self.state["tray"] = key
         page = self.pages.findChild(QWidget, f"lensTray_{key}")
@@ -304,6 +313,8 @@ class LensTrays(QWidget):
             self.pages.setCurrentWidget(page)
         for k, b in self.tabs.items():
             b.setChecked(k == key)
+        if self.on_tray is not None:
+            self.on_tray()
 
     def all_rows(self) -> list[PropRow]:
         return [r for rows in self.rows.values() for r in rows]
@@ -332,6 +343,8 @@ class LensTrays(QWidget):
             first = next((k for k in self.rows if hits.get(k)), None)
             if first:
                 self.show_tray(first)
+        if self.on_tray is not None:
+            self.on_tray()
 
     def trays_of(self, key: str) -> str | None:
         """Which tray holds a setting (the coverage test walks this)."""
@@ -349,26 +362,6 @@ def _num_or_text(s: str):
     return int(f) if f.is_integer() and "." not in s else f
 
 
-_EDIT_BOX_MEMORY: dict[str, list[str]] = {}  # a window with no preferences (tests, a scripted window)
 
 
-def edit_box_extra(kind: str, settings: QSettings | None = None) -> list[str]:
-    """Settings the user added to this kind's edit box (right-click "Add to Edit Box"), kept in the window's
-    preferences (``settings``); with none, for this session only."""
-    if settings is None:
-        return list(_EDIT_BOX_MEMORY.get(kind, []))
-    v = settings.value(f"stage/editbox/{kind}", [])
-    return [str(x) for x in (v if isinstance(v, list) else [v] if v else [])]
-
-
-def add_to_edit_box(kind: str, key: str, settings: QSettings | None = None) -> None:
-    keys = edit_box_extra(kind, settings)
-    if key in keys:
-        return
-    if settings is None:
-        _EDIT_BOX_MEMORY[kind] = keys + [key]
-    else:
-        settings.setValue(f"stage/editbox/{kind}", keys + [key])
-
-
-__all__ = ["LensTrays", "PropRow", "add_to_edit_box", "data_path", "edit_box_extra"]
+__all__ = ["LensTrays", "PropRow", "data_path"]

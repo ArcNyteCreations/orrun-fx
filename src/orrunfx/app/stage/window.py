@@ -777,9 +777,9 @@ class StageChrome(QObject):
         self.cook_label.setFont(ui_font("size.xs"))
         self.cook_label.setMinimumWidth(0)
         fl.addWidget(self.cook_label)
-        self.side_btn = self._icon_button("disclosure_tri_right", "Hide the sidebar  (N)", "Sidebar")
+        self.side_btn = self._icon_button("outliner", "Hide the sidebar  (N)", "Sidebar")
         self.side_btn.setObjectName("stageSidebarButton")
-        self.side_btn.clicked.connect(lambda _=False: self.on_drawer("Lens"))
+        self.side_btn.clicked.connect(lambda _=False: self.on_drawer("Side"))
         fl.addWidget(self.side_btn)
         self.sidebar = Sidebar([n for n, (side, _t) in DRAWERS.items() if side == "side"], self.view_l)
         self.side_grip = _SideGrip(self)
@@ -985,7 +985,7 @@ class StageChrome(QObject):
     def _say(self) -> None:
         """The view's two or three lines: the view, the frame and what is selected, and the mode's own words."""
         scene = self.scene_label.toolTip()
-        lines = [f"View: {self._camera}", f"({self._frame}) {scene}" + (f" | {self._selection}" if self._selection else "")]
+        lines = [self._camera, f"({self._frame}) {scene}" + (f" | {self._selection}" if self._selection else "")]
         if self._mode_words:
             lines.append(self._mode_words)
         text = "\n".join(lines)
@@ -1430,12 +1430,12 @@ class StageChrome(QObject):
         return min(tops) - MARGIN if tops else self.floor_y()
 
     def _sync_lift(self, animate: bool) -> None:
-        """Move the shot only when a bottom drawer opens, closes or swaps; never on a resize or a growing strip."""
+        """Move the shot only when the sidebar or a bottom drawer opens, closes or swaps; never on a resize or a growing strip."""
         held = self.pinned_names()
         now = next((n for n in getattr(self, "open", []) if DRAWERS[n][0] == "bottom" and n not in held), None)
         lay = self.pin_lay()
         # a pinned frame re-frames whenever what the shot keeps changes (pin, unpin, drag, a window resize)
-        key = (now, None if lay is None else lay.shot.getRect())
+        key = (now, self.sidebar_width() if self.side_on() else 0, None if lay is None else lay.shot.getRect())
         if key == self._shift_key:
             return
         self._shift_key = key
@@ -1478,7 +1478,7 @@ class StageChrome(QObject):
     def _place_main(self, W: int, H: int) -> None:
         """Shape the top-left L: the arm runs to the sidebar, the leg is as long as its icons."""
         arm_h, cut = _n("l.arm"), _n("chamfer.l")
-        shown = self._leg_icons(H)
+        self._leg_icons(H)
         leg_w = self.leg_width()
         width = W - 2 * MARGIN
         arm_w = width - leg_w // 2 - cut
@@ -1488,7 +1488,7 @@ class StageChrome(QObject):
         self.main_l.move(MARGIN, MARGIN)
         self.main_l.arm.setGeometry(PAD + 4, PAD, width - 2 * PAD - 4 - cut // 2, arm_h - 2 * PAD)
         self.main_l.leg.setGeometry(PAD, arm_h + PAD, leg_w - 2 * PAD, self._leg_h)
-        del shown
+        self._arm_lay.activate()  # its buttons take their places now, not on a later turn of the event loop
 
     def _fit_arm(self, room: int) -> None:
         """Whole words always: short of room the saved word goes to its mark, the scene name shortens, and last the
@@ -1607,7 +1607,7 @@ class StageChrome(QObject):
         self.side_grip.setVisible(on)
         if on:
             self.side_grip.setGeometry(self.view_l.x() + vw - side - 3, MARGIN + cut, 7, vh - arm_h - 2 * cut)
-        self.side_btn.setIcon(icon("disclosure_tri_right" if on else "outliner", size=18))
+        self.side_btn.setIcon(icon("outliner", size=18))
         self.side_btn.setToolTip("Hide the sidebar  (N)" if on else "Show the sidebar: objects and their settings  (N)")
 
     def _foot_need(self) -> int:

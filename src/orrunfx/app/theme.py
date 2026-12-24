@@ -454,8 +454,23 @@ def strip_painted(qss: str) -> str:
     return "".join(out)
 
 
+def _for_sidebar(sheet: str) -> str:
+    """The rules for panels in a drawer hold for the same panels in the sidebar: each is said once, for both."""
+    out = []
+    for block in sheet.split("}"):
+        sel, brace, body = block.partition("{")
+        if brace and "QFrame#stageDrawer" in sel:
+            sel = sel.rstrip() + ", " + re.sub(r"/\*.*?\*/", "", sel, flags=re.S).strip().replace("QFrame#stageDrawer", "QWidget#stageSidebar") + " "
+        out.append(sel + brace + body)
+    return "}".join(out)
+
+
 def stage_stylesheet(t: dict = TOKENS) -> str:
     """What Stage adds over the shared rules: 24 px rows, steel edges, tabular numbers."""
+    return _for_sidebar(_stage_rules(t))
+
+
+def _stage_rules(t: dict) -> str:
     row = t["size.row"]
     return f"""
 QMainWindow, QWidget#central {{ background: {t["bg.stage"]}; }}

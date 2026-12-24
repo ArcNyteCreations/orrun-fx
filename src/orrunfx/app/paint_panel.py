@@ -395,6 +395,8 @@ class PaintPanel(GlassFrame):
         return self.viewport.rect().adjusted(8, 8, -8, -8)
 
     def place(self) -> None:
+        if self.property("docked"):  # on the sidebar's Tool page (stage/sidebar.py lays it)
+            return
         free = self._free()
         x, y = free.right() - self.width() - 8, free.top() + 8
         if self.pos() != QPoint(x, y):

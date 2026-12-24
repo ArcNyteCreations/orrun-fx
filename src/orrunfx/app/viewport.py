@@ -673,6 +673,20 @@ class ViewportControls:
         self.update()
         return True
 
+    def nav_drag(self, kind: str, dx: float, dy: float) -> None:
+        """Turn, slide or zoom the view by a drag of (dx, dy) px: the mouse in the view, or its round buttons."""
+        cam = self.camera
+        if kind == "orbit":
+            k = ORBIT_STEP * self.nav["orbit"]
+            cam.yaw -= dx * k
+            cam.pitch = min(1.5, max(-1.5, cam.pitch + dy * k))  # under the floor too, as in Blender
+        elif kind == "zoom":
+            cam.distance *= ZOOM_STEP ** (-dy / 40.0 * self.nav["zoom"])
+        else:
+            _, r, u = cam.basis()
+            cam.target += (-dx * r + dy * u) * cam.distance * PAN_STEP * self.nav["pan"]
+        self.update()
+
     def zoom_wheel(self, e) -> None:
         """Wheel zoom: speed, direction and zoom-to-mouse from Preferences > Navigation."""
         notches = e.angleDelta().y() / 120.0
@@ -872,15 +886,7 @@ class ViewportControls:
         mode, last = self._drag
         d = e.position() - last
         self._drag = (mode, e.position())
-        if mode == "orbit":
-            k = ORBIT_STEP * self.nav["orbit"]
-            self.camera.yaw -= d.x() * k
-            self.camera.pitch = min(1.5, max(-0.2, self.camera.pitch + d.y() * k))
-        else:
-            _, r, u = self.camera.basis()
-            k = self.camera.distance * PAN_STEP * self.nav["pan"]
-            self.camera.target += (-d.x() * r + d.y() * u) * k
-        self.update()
+        self.nav_drag("orbit" if mode == "orbit" else "pan", d.x(), d.y())
 
     def floor_point(self, pos):
         """Where a screen point lands on the tank floor, lifted to drop height (None if it misses)."""

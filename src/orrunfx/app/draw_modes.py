@@ -757,7 +757,10 @@ class RetopoMode(DrawMode):
 
     def toggle_uv(self) -> None:
         if self.uv is None:
-            self.uv = UVPanel(self.view, self, getattr(self.win, "stage", None))
+            stage = getattr(self.win, "stage", None)
+            self.uv = UVPanel(self.view, self, stage)
+            if stage is not None:
+                stage.sidebar.adopt(self.uv)
         if self.uv.isVisible():
             self.uv.hide()
             return
@@ -823,6 +826,8 @@ class RetopoMode(DrawMode):
 
 # -- the boxes ----------------------------------------------------------------------------------------------------
 def _place_right(box: QWidget, viewport: QWidget, stage, below: QWidget | None = None) -> None:
+    if box.property("docked"):  # on the sidebar's Tool page (stage/sidebar.py lays it)
+        return
     if stage is not None:
         free = QRect(QPoint(stage.left_x(), stage.top_y()), QPoint(stage.right_x(), stage.floor_y()))
     else:

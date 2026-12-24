@@ -21,7 +21,6 @@ from pathlib import Path
 from PySide6.QtCore import (
     QEvent,
     QObject,
-    QPoint,
     QRect,
     QSettings,
     QSize,
@@ -289,21 +288,6 @@ PANELS = {
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
 OBJECT_NODES = ("rigid_box", "fluid_block", "breakable")  # node types that make an object
-# The edit box's few fields per kind (Gamma phase 3: "a few scrub fields for its most used values"); the Lens
-# keeps the full set. A kind not listed shows the first two numbers of its first Lens section.
-EDIT_FIELDS = {
-    "rigid_box": ("position", "density"),
-    "breakable": ("position", "pieces"),
-    "fluid_block": ("spacing", "viscosity"),
-    "gas_domain": ("voxel_size", "buoyancy", "vorticity"),
-    "gas_source": ("center", "temperature", "fuel"),
-    "metal_sheet": ("position", "thickness"),
-    "weather": ("fall_rate", "wind", "humidity"),
-    "force": ("position", "speed", "radius"),
-    "mesh_collider": ("position", "friction"),
-    "character": ("position",),
-    "garment": ("pressure", "sew_time"),
-}
 
 
 class KeyButton(QWidget):
@@ -1776,7 +1760,7 @@ class MainWindow(QMainWindow):
             self.minimap.raise_()
         else:
             self.minimap.hide()
-        self.viewport.update()  # the edit box moves out of the minimap's way (_floating_parts)
+        self.viewport.update()
 
     def _place_minimap(self) -> None:
         """Top right of the free shot: under the toolbar arm, left of the view-mode leg and an open right drawer."""
@@ -2721,7 +2705,7 @@ class MainWindow(QMainWindow):
     def _sync_field_shelf(self) -> None:
         """Show the shelf on its Fields tab while a field node is selected or displayed in Model, and give the
         shelf back to the workspace's own setting once none is (never saved as the workspace's choice)."""
-        if not hasattr(self, "shelf"):
+        if not hasattr(self, "shelf") or self.stage is not None:
             return
         ws = getattr(self, "workspace", "Layout")
         want = ws in self.FIELD_SHELF_IN and self._field_node_in_focus() is not None
@@ -5348,6 +5332,9 @@ class MainWindow(QMainWindow):
         self.outliner.blockSignals(True)
         self.outliner.clear()
 
+        adding = getattr(self, "_select_after", None)  # what was just added is what is selected (below)
+        picked = adding if adding in scene.object_names() else self.selected
+
         def group(title, names, solver, art=None, tip=None):
             g = QTreeWidgetItem([title, ""])
             g.setForeground(0, QColor(TOKENS["text.dim"]))
@@ -5360,7 +5347,7 @@ class MainWindow(QMainWindow):
                 it.setToolTip(0, tip or f"simulated by the {solver} solver")
                 self._set_eye(it, n not in self.viewport.hidden)
                 g.addChild(it)
-                if n == self.selected:
+                if n == picked:
                     it.setSelected(True)
             g.setExpanded(True)
 
@@ -5432,7 +5419,7 @@ class MainWindow(QMainWindow):
             g.addChild(t)
             g.setExpanded(True)
         if self.outliner.topLevelItemCount() == 0:  # an empty Find says what to do, never a blank pane (judges r12)
-            empty = QTreeWidgetItem(["Nothing here yet. Add (Shift+A) puts objects in", ""])
+            empty = QTreeWidgetItem(["Empty scene. Shift+A adds an object", ""])
             empty.setFlags(Qt.NoItemFlags)
             empty.setForeground(0, QColor(TOKENS["text.dim"]))
             self.outliner.addTopLevelItem(empty)
@@ -5651,7 +5638,6 @@ class MainWindow(QMainWindow):
                  "Animate": "Rig", "Groom": "Groom"}
     SHELF_HIDDEN_IN = ("Review",)  # the shelf starts hidden here: Review is for watching
 
-    STAGE_SHELF_IN = ("Character", "Cloth", "FX", "Animate", "Groom")  # Stage: Model's tools are the Add button (quiet at rest)
     RIG_TAB_IN = ("Animate", "Character")  # of those, where posing belongs; and only with a character in the scene
 
     def _gate_rig_tab(self) -> None:
@@ -5672,10 +5658,9 @@ class MainWindow(QMainWindow):
         return f"stage/shelf/{workspace}" if getattr(self, "stage", None) is not None else f"shelf/visible/{workspace}"
 
     def _shelf_wanted(self, workspace: str) -> bool:
-        if getattr(self, "stage", None) is not None:
-            default = "true" if workspace in self.STAGE_SHELF_IN else "false"
-        else:
-            default = "false" if workspace in self.SHELF_HIDDEN_IN else "true"
+        if getattr(self, "stage", None) is not None:  # its tools are the tool column's icons; torn off it stays up
+            return self.shelf.isWindow() and not self.shelf.isHidden()
+        default = "false" if workspace in self.SHELF_HIDDEN_IN else "true"
         if self.settings is None:
             return default == "true"
         return str(self.settings.value(self._shelf_key(workspace), default)).lower() != "false"
@@ -5688,7 +5673,10 @@ class MainWindow(QMainWindow):
         return not self.shelf.isHidden()
 
     def set_shelf_visible(self, on: bool) -> None:
-        """Show or hide the shelf; remembered for each workspace."""
+        """Show or hide the shelf; remembered for each workspace. In Stage it is a window of its own."""
+        if getattr(self, "stage", None) is not None and on and not self.shelf.isWindow():
+            self.set_shelf_floating(True)
+            return
         self.shelf.setVisible(on)
         if on:
             self.shelf.raise_()
@@ -5707,9 +5695,7 @@ class MainWindow(QMainWindow):
         else:
             self.shelf.setParent(self.viewport)
             self.shelf.move(10, 10)
-            if self.stage is not None:
-                self._stage_placed()  # back between the drawers, wrapped to fit
-        self.shelf.show()
+        self.shelf.setVisible(on or self.stage is None)  # put back in Stage: the tool column has its tools
         if self.shelf.float_btn.isChecked() != on:
             self.shelf.float_btn.setChecked(on)
 
@@ -5781,10 +5767,18 @@ class MainWindow(QMainWindow):
 
     # -- properties ------------------------------------------------------------------------------
     def show_props(self, tab: str) -> None:
+        if self.stage is not None and tab == "find":  # the list is always there: put the keyboard in its filter
+            if self.stage.side_page() is None:
+                self._set_drawer("Lens", True)
+            self.find_edit.setFocus(Qt.ShortcutFocusReason)
+            self.find_edit.selectAll()
+            return
         self.prop_tab = tab
         self.prop_tabs[tab].setChecked(True)
+        if self.stage is not None and self.stage.sidebar.page in ("Lens", "Scene"):
+            self.stage.sidebar.show_page("Scene" if tab == "scene" else "Lens")
         if self.outliner.parent() is not None and self.outliner.parentWidget() is self._params_scroll.parentWidget():
-            self.outliner.setVisible(tab == "find")  # Stage: Find is a page of the Lens card
+            self.outliner.setVisible(tab == "find")
             self.find_edit.setVisible(tab == "find")
             self._params_scroll.setVisible(tab != "find")
         self._fill_props()
@@ -5793,6 +5787,7 @@ class MainWindow(QMainWindow):
         self.live_label = None
         self._lens_spins = {}  # (object, key, axis) -> its Lens field, for live updates (G)
         self._grab_base = None
+        self.lens_trays = None
         self.coupling_list.setParent(None)
         while self.params_layout.count():
             it = self.params_layout.takeAt(0)
@@ -5822,44 +5817,29 @@ class MainWindow(QMainWindow):
 
             subnet_lens.fill(self, self.selected_node)
         else:
-            hint = QLabel("Nothing selected. Click an object in the shot, a node in the Graph or a row in Find "
-                          "to see its settings here. Add puts a new object in.")
+            hint = QLabel("Nothing selected. Click an object in the shot, a node in the Graph or a row in the list "
+                          "above to see its settings here. Add puts a new object in.")
             hint.setObjectName("faint")
             hint.setWordWrap(True)
             self.params_layout.addWidget(hint)
             self.params_layout.addStretch(1)
+        if self.stage is not None and self.lens_trays is None:
+            self.stage.sidebar.set_trays(None)
+        if self.stage is not None and self.stage.sidebar.page in ("Lens", "Scene"):
+            self.stage.sidebar.show_page(self.stage.sidebar.page)  # its title follows what is shown
         self._refresh_dope()
         self._lens_follow()
         self._stage_edit_sync()
 
     def _lens_follow(self) -> None:
-        """Selecting never opens the Lens (panels round 2, owner): the edit box beside the object is the answer to
-        a click, and the Lens opens only when asked (the box's Lens, the chip, the toolbar); once open it follows
-        the selection until closed. A Lens that is open but not pinned (nothing asked for it) goes with the
-        selection. At 1366 x 768 the edit box gives way to an open Lens: never both. It never takes the focus."""
+        """A new pick shows its settings in the sidebar (Arc, 2026-12-23: no pop-up on a click). The pages you work
+        from while picking (Lighting, Cameras, Flesh, Build, a mode's Tool page) stay up, and so does a hidden sidebar."""
         picked = self.selected or self.selected_node
         if self.stage is None or picked == getattr(self, "_lens_for", None):
             return
         self._lens_for = picked
-        if (not picked and "Lens" in self.stage_open and not getattr(self, "_lens_pinned", False)
-                and "Lens" not in self.stage.pinned_names()):  # a Lens in the pinned frame stays
-            self._set_drawer("Lens", False)
-
-    def _stage_compact(self) -> bool:
-        layer = getattr(self, "sel_layer", None)
-        return layer.compact() if layer is not None else bool(self.stage and self.stage.compact)
-
-    def _walk_selection(self, step: int) -> None:
-        """The bottom arm's ‹ ›: select the previous or next object in the scene's order."""
-        self.select_step(step)
-
-    def _toggle_tools(self) -> None:
-        """The leg's foot: show or hide the verb's tools beside the verb."""
-        self.set_shelf_visible(self.shelf.isHidden())
-        self._stage_placed()
-
-    def _tool_used(self, key: str) -> None:
-        self._last_tool = key
+        if picked and self.stage.side_page() is not None and self.stage.sidebar.page in ("Scene", "Render", "Agent"):
+            self._side_page("Lens")
 
     def _refresh_dope(self) -> None:
         """The Dope Sheet follows the scene's keys and the selection."""
@@ -6299,7 +6279,6 @@ class MainWindow(QMainWindow):
         the object live (judges r12: they only changed after the move)."""
         self.notice(f"Moving {name}   Δ {off[0]:+.3f}  {off[1]:+.3f}  {off[2]:+.3f} m   ·   click or Return places, "
                     "Esc or right-click cancels, arrows nudge (Shift fine), Shift-drag up and down", 600000)
-        self._edit_box_moving(name, off)
         spins = {a: s for (n, k, a), s in getattr(self, "_lens_spins", {}).items()
                  if n == name and k == "position" and a is not None}
         if not spins:
@@ -6332,22 +6311,6 @@ class MainWindow(QMainWindow):
                     except RuntimeError:  # the field was rebuilt
                         pass
         self.notice(f"Moved {name}" if kept else f"Move cancelled: {name} is back where it was", 2500)
-        if not kept:
-            self._edit_box_moving(name, None)
-
-    def _edit_box_moving(self, name: str, off) -> None:
-        """G: the edit box's Position follows the move live, like the Lens (None: back where it was)."""
-        layer = getattr(self, "sel_layer", None)
-        if layer is None or layer.box.name != name:
-            return
-        try:
-            base = list(self.engine.get_object(name)["position"])  # the scene changes only when the move ends
-        except (CommandError, KeyError, TypeError):
-            return
-        for i, a in enumerate("xyz"[: len(base)]):
-            f = layer.box.fields.get(("position", a))
-            if f is not None:
-                f.set_value(base[i] + (float(off[i]) if off is not None else 0.0))
 
     def _choice(self, name, key, value, spec: P.ParamSpec) -> QComboBox:
         c = QComboBox()
@@ -6526,82 +6489,10 @@ class MainWindow(QMainWindow):
                 dock.setVisible(dock.objectName() in extras)
 
     def _stage_placed(self) -> None:
-        """Stage moved its parts: the handle chips, the shelf and the edit box find their places again."""
+        """Stage moved its parts: the handle chips and the selection marks find their places again."""
         self._place_handle_bar()
         if getattr(self, "sel_layer", None) is not None:
             self.sel_layer.request_sync()
-        shelf = getattr(self, "shelf", None)
-        if self.stage is None or shelf is None or shelf.parent() is not self.viewport:
-            return
-        shelf.set_flyout(True)
-        st = self.stage
-        panel = next((n for n in getattr(st, "open", []) if STAGE_DRAWERS[n][0] == "left"), None)
-        if panel is not None and shelf.isVisible():
-            # a big panel is open (Pattern): its verb's tools sit in a labelled row at the panel's foot, as if
-            # they grew out of it, and nothing flies out beside the leg (panels round 2, owner: Vael's layout)
-            shelf.set_compact(False)
-            slot = st.slots()[panel]
-            shelf.set_max_width(slot.width())
-            shelf.adjustSize()
-            foot = shelf.height() + int(TOKENS["space.2"])
-            if st.feet.get(panel) != foot or st.tooth:
-                st.feet = {panel: foot}
-                st.tooth = 0
-                st.place()  # the panel gives up its foot; this runs again with the new slot
-                return
-            shelf.resize(slot.width(), shelf.height())
-            shelf.move(slot.left(), slot.bottom() + 1 + int(TOKENS["space.2"]))
-            return
-        # no panel: the verb's tools fly out beside the active verb, a tooth of the verb leg (panels round); as
-        # many columns as the height needs, and the edit box keeps right of them
-        shelf.set_compact(st.compact)  # icon tiles at 1366 x 768, like the legs
-        x = st.leg_x()
-        top, floor = st.top_y(), st.free_floor()
-        verb = next((b for b in st.verb_buttons.values() if b.isChecked() and b.isVisible()), None)
-        y = verb.mapTo(self.viewport, QPoint(0, 0)).y() if verb is not None else top
-        n = max(1, sum(1 for b in shelf.buttons.values() if b.tool.tab == shelf.current_tab()))
-        rows = max(1, (floor - top - 12) // shelf.CELL)
-        cols = -(-n // rows)
-        shelf.set_max_width(cols * shelf.CELL + 12)
-        shelf.adjustSize()
-        y = max(top, min(y, floor - shelf.height()))
-        shelf.move(x, y)
-        tooth = shelf.width() + int(TOKENS["space.2"]) if shelf.isVisible() else 0
-        if st.tooth != tooth or st.feet:  # the edit box and the rest start right of the tools
-            st.tooth = tooth
-            st.feet = {}
-            st.place()
-
-    def _find_fit(self) -> int:
-        """Find's content height: its visible rows (children of collapsed groups do not count)."""
-        tree = self.outliner
-        rows = 0
-
-        def walk(item) -> None:
-            nonlocal rows
-            if item.isHidden():
-                return
-            rows += 1
-            if item.isExpanded():
-                for i in range(item.childCount()):
-                    walk(item.child(i))
-
-        for i in range(tree.topLevelItemCount()):
-            walk(tree.topLevelItem(i))
-        row_h = tree.sizeHintForRow(0) if rows else int(TOKENS["size.row"])
-        return max(1, rows) * max(row_h, 1) + 2 * tree.frameWidth() + int(TOKENS["space.2"])
-
-    def _lens_fit(self) -> int:
-        """Lens's content height: its settings (or Find's rows) at the card's width, or the tab column."""
-        if self.prop_tab == "find":
-            return max(self._find_fit(), self._prop_tabs_frame.sizeHint().height())
-        lay = self.params_layout
-        # the width it will have in its card (the scroll area may not be laid out yet as the card opens)
-        st = self.stage
-        assert st is not None  # the Lens card exists only in Stage
-        w = max(1, st.drawer_width("Lens") - self._prop_tabs_frame.sizeHint().width() - 4 * int(TOKENS["space.2"]))
-        h = lay.heightForWidth(w) if lay.hasHeightForWidth() else lay.sizeHint().height()
-        return max(h, self._prop_tabs_frame.sizeHint().height()) + 2
 
     def _stage_lift(self, px: int, animate: bool) -> None:
         """A bottom drawer opened or closed: the shot shifts up above it, or back (Gamma phase 4)."""
@@ -6618,7 +6509,8 @@ class MainWindow(QMainWindow):
         stage = getattr(self, "stage", None)
         if stage is not None:  # Stage: sit above the selection chip (or an open bottom drawer), never over it
             lift = self.viewport.height() - stage.free_floor() + int(TOKENS["space.2"])
-        bar.move(max(8, (self.viewport.width() - bar.width()) // 2), self.viewport.height() - bar.height() - lift)
+        mid = stage.shot_rect().center().x() if stage is not None else self.viewport.width() // 2
+        bar.move(max(8, mid - bar.width() // 2), self.viewport.height() - bar.height() - lift)
         hint = getattr(getattr(self, "stage", None), "hint", None)
         # the hint line goes above the bar (judges 12-13: it covered it); with a drawer open it sits in its title row
         if hint is not None and hint.isVisible() and stage is not None and stage.free_floor() == stage.floor_y():
@@ -6693,14 +6585,20 @@ class MainWindow(QMainWindow):
                 and self.viewport.handles[0].node in (node, self.rig.name, getattr(lamp, "node", None))):
             self.viewport.handles = gizmos
         lay = self.handle_bar.layout()
-        if [b.text() for b in self.handle_buttons] != [n.capitalize() for n in names]:
+        words = [n.replace("_", " ").capitalize() for n in names]
+        if [b.text() for b in self.handle_buttons] != words:
             for b in self.handle_buttons:
                 b.setParent(None)
             self.handle_buttons = []
-            for n in names:
-                b = QToolButton()
-                b.setText(n.capitalize())
-                b.setCheckable(True)
+            for n, word in zip(names, words, strict=True):
+                if self.stage is not None:  # bare on the shot, like every control in the view
+                    from .stage.hud import HudButton
+
+                    b = HudButton(word, checkable=True)
+                else:
+                    b = QToolButton()
+                    b.setText(word)
+                    b.setCheckable(True)
                 b.setCursor(Qt.PointingHandCursor)
                 b.setToolTip(H.spec(t, n).help)
                 b.clicked.connect(lambda _=False, n=n: self.set_handle(n))
@@ -7343,7 +7241,6 @@ class MainWindow(QMainWindow):
         if node is None:  # not animatable: the menu only wedges
             def plain(pos, w):
                 m = QMenu(self)
-                self._add_edit_box_action(m, owner, key)
                 self._add_wedge_action(m, owner, key, axis, spin)
                 m.popup(w.mapToGlobal(pos))
 
@@ -7371,22 +7268,11 @@ class MainWindow(QMainWindow):
         def full(pos, w):
             m = self.anim_menu(node, chan, spin)
             m.addSeparator()
-            self._add_edit_box_action(m, owner, key)
             self._add_wedge_action(m, owner, key, axis, spin)
             m.popup(w.mapToGlobal(pos))
 
         spin.customContextMenuRequested.connect(lambda pos: full(pos, spin))
         spin.lineEdit().customContextMenuRequested.connect(lambda pos: full(pos, spin.lineEdit()))
-
-    def _add_edit_box_action(self, m: QMenu, owner: str, key: str) -> None:
-        """Right-click "Add to edit box" (bible v3 section 4): the field joins this kind's edit box."""
-        if owner.startswith(NODE_OWNER) or owner not in self.engine.scene.object_names():
-            return
-        from .lens_trays import add_to_edit_box, edit_box_extra
-
-        kind = self.engine.get_object(owner)["kind"]
-        a = m.addAction("Add to Edit Box", lambda: (add_to_edit_box(kind, key, self.settings), self._stage_edit_sync()))
-        a.setEnabled(key not in EDIT_FIELDS.get(kind, ()) and key not in edit_box_extra(kind, self.settings))
 
     def _lens_trays(self, name: str, kind: str, start: int) -> None:
         """Sort the Lens into tabbed trays (bible v3 section 6): what was built from ``start`` on (the type's own
@@ -7433,6 +7319,8 @@ class MainWindow(QMainWindow):
             nl.addWidget(note)
         nl.addStretch(1)
         self.lens_trays = trays
+        if self.stage is not None:
+            self.stage.sidebar.set_trays(trays)
         self.params_layout.addWidget(trays, 1)
 
     def _lens_open_node(self, node: str) -> None:
@@ -8079,7 +7967,6 @@ class MainWindow(QMainWindow):
             self.viewport.frame_room = self.stage.shot_size  # a pinned frame: framing fits what the shot keeps
             self.stage.on_bench = self._bench_changed
             self.stage.on_pin_state = self._bench_pin_state
-            self.stage.on_tab = self._bench_tab
             self.stage.on_window = self._send_to_window  # the pinned frame's menu: "Send to a window"
             self._jobs_timer = QTimer(self)  # the Jobs chip on the bottom arm (stage/jobs.py)
             self._jobs_timer.setInterval(1000)
@@ -8108,6 +7995,8 @@ class MainWindow(QMainWindow):
             self.stage.sidebar.set_objects(self.find_edit, self.outliner)
             self.stage.sidebar.on_page = self._side_page
             self._prop_tabs_frame.hide()
+            self.params_layout.setContentsMargins(0, 0, 0, 0)  # the sidebar's own edge is the margin
+            self.handle_bar.setStyleSheet("QFrame#handleBar { background: transparent; border: none; }")
             self.node_view.drawer = True  # framed, the drawer shows the whole network at the far level
             from .stage.editbox import StageSelection
 
@@ -8176,7 +8065,7 @@ class MainWindow(QMainWindow):
             qapp = QApplication.instance()
             if qapp is not None:
                 qapp.installEventFilter(self._latch_marks)
-        self.stage_open = []
+        self.stage_open = ["Lens"]  # the sidebar is part of the frame
         for w in (self.menuWidget(), self.viewport_area.header, self.tool_column, self.statusBar()):
             if w is not None:
                 w.hide()
@@ -8191,45 +8080,56 @@ class MainWindow(QMainWindow):
         self._stage_apply()
         self._stage_timer.start()
         self._jobs_timer.start()
+        self.viewport.setFocus(Qt.OtherFocusReason)  # keys go to the shot, not to the list's filter
         self._stage_sync()
         self._update_undo_buttons()
 
     def toggle_drawer(self, name: str, on: bool | None = None) -> None:
-        """The user opens or closes a drawer (its button, the Window menu, a key). Find is the Lens card's Scene
-        page; a Lens the user opens stays when the selection clears (pinned)."""
-        if self.stage is None or name not in STAGE_DRAWERS:
+        """The user opens or closes a panel (its button, the Window menu, a key). Find is the list at the top of the
+        sidebar; "Side" is the sidebar itself (N); a page of the sidebar opens it."""
+        if self.stage is None or name not in STAGE_DRAWERS and name != "Side":
+            return
+        page = self.stage.side_page()
+        if name == "Side":
+            on = page is None if on is None else on
+            if on and page is None:
+                self._set_drawer(getattr(self, "_side_was", None) or "Lens", True)
+            elif not on and page is not None:
+                self._side_was = page
+                self._set_drawer(page, False)
             return
         bw = getattr(self, "bench_window", None)
         if bw is not None and self.stage.drawer_of(name) in bw.bodies and on is not False:
             bw.show_tab(self.stage.drawer_of(name))  # it lives in the bench's window: bring that forward
             bw.raise_()
             bw.activateWindow()
-            if name == "Find":
-                self.show_props("find")
             return
         if name == "Find":
-            showing = "Lens" in self.stage_open and self.prop_tab == "find"
-            on = (not showing) if on is None else on
-            if on:
-                self._lens_pinned = True
+            if on is False or on is None and page is not None and self.find_edit.hasFocus():
+                self.viewport.setFocus(Qt.ShortcutFocusReason)
+            else:
                 self.show_props("find")
-                self._set_drawer("Lens", True)
-            elif showing:
-                self.show_props("object")
-                if not (self.selected or self.selected_node):
-                    self._lens_pinned = False
-                    self._set_drawer("Lens", False)
-                else:
-                    self._stage_apply()
             return
-        if name == "Lens":
-            on = ("Lens" not in self.stage_open) if on is None else on
-            self._lens_pinned = bool(on)
-            if not on and self.prop_tab == "find":
-                self.prop_tab = "object"
-                self.prop_tabs["object"].setChecked(True)
-                self.show_props("object")
+        if name == "Lens" and self.stage.sidebar.page == "Scene" and on is not False:
+            self.show_props("object")
+            return
+        if STAGE_DRAWERS[name][0] == "side" and name != "Lens" and name == page and not on and on is not None or (
+                name == page and name != "Lens" and on is None):
+            self._set_drawer("Lens", True)  # closing a page goes back to the selected object, never an empty edge
+            return
         self._set_drawer(name, on)
+
+    def _side_page(self, name: str) -> None:
+        """A tab of the sidebar was pressed."""
+        if name == "Tool":  # the mode's own page: whatever page was open stays the one to go back to
+            return
+        if name in ("Lens", "Scene"):
+            self.stage.sidebar.show_page(name)
+            self._set_drawer("Lens", True)
+            self.show_props("scene" if name == "Scene" else "object")
+        else:
+            self._set_drawer(name, True)
+            self.stage.sidebar.show_page(name)
 
     def _set_drawer(self, name: str, on: bool | None = None) -> None:
         if self.stage is None or name not in self.stage.drawers:
@@ -8255,8 +8155,12 @@ class MainWindow(QMainWindow):
                 if STAGE_DRAWERS[other][0] == STAGE_DRAWERS[name][0] and other not in held:
                     self.stage_open.remove(other)
             self.stage_open.append(name)
+            if STAGE_DRAWERS[name][0] == "side":
+                self._side_off = False
         elif not on and is_open:
             self.stage_open.remove(name)
+            if STAGE_DRAWERS[name][0] == "side":
+                self._side_off = True  # the user hid the sidebar: other workspaces keep it hidden
             if name == "Graph" and self.graph_full:  # closing the Graph leaves its full view too
                 self.stage.full = set()
                 self.node_view.drawer = True
@@ -8266,9 +8170,11 @@ class MainWindow(QMainWindow):
         self._stage_apply()
 
     def close_last_drawer(self) -> bool:
-        if self.stage is None or not self.stage_open:
+        """Close the newest panel; the sidebar is a part of the frame and stays."""
+        name = next((n for n in reversed(self.stage_open) if STAGE_DRAWERS[n][0] != "side"), None) if self.stage else None
+        if name is None:
             return False
-        self.toggle_drawer(self.stage_open[-1], False)
+        self.toggle_drawer(name, False)
         return True
 
     def _stage_apply(self) -> None:
@@ -8278,16 +8184,16 @@ class MainWindow(QMainWindow):
             return
         if "Lens" in self.stage_open and self.params_layout.count() == 0:
             self._fill_props()  # never an empty slab: with nothing picked it says how to fill it
-        shown = set(self.stage_open) | ({"Find"} if "Lens" in self.stage_open and self.prop_tab == "find" else set())
+        shown = set(self.stage_open)
         shown -= self._in_bench_window()  # those panels live in the bench's own window now
         for n, a in getattr(self, "drawer_actions", {}).items():
-            a.setChecked(n in shown)
+            a.setChecked(n in shown or n == "Find" and self.stage.side_page() is not None)
         for name in STAGE_DRAWERS:
             dock = self._stage_dock(name)
             if dock is not None:
                 dock.setVisible(False)  # its body lives in the drawer
         self.stage.set_drawers(shown)
-        self._stage_edit_sync()  # at 1366 the edit box gives way to an open Lens
+        self._stage_edit_sync()
         self.stage.animate = True
         verb = getattr(self._verb_for(self.workspace), "name", None)
         self.stage.set_verb(verb)
@@ -8310,7 +8216,6 @@ class MainWindow(QMainWindow):
             self.notice(verb.tip, 4000)
             return
         before = set(self.stage_open)
-        keep_lens = "Lens" in self.stage_open
         shading = self.viewport.shading
         was = next((v for v in STAGE_VERBS if v.name == getattr(self, "_bench_verb", None)), None)
         self._next_verb = name  # several verbs share a workspace (Model, Sculpt, Rig, Terrain, Layout)
@@ -8326,9 +8231,7 @@ class MainWindow(QMainWindow):
                 em.set_mode(verb.mode)
             elif not verb.mode and was is not None and was.mode and em.mode == was.mode:
                 em.set_mode("object")
-        # a verb opens its bench (its pinned frame, or its tools as floating drawers); the Lens follows the
-        # selection, not the verb, so a floating Lens stays as it was
-        del keep_lens
+        # a verb opens its bench: its panels, and its page in the sidebar
         if getattr(self, "_bench_verb", None) != name:
             self.stage_open = self._switch_bench(verb)
         self._stage_apply()
@@ -8366,12 +8269,11 @@ class MainWindow(QMainWindow):
 
     def _switch_bench(self, verb) -> list[str]:
         """Put the verb's bench up; returns the drawers it opens: the pinned frame's panels (or, with nothing
-        pinned, the verb's own drawers), plus a Lens that was open (it follows the selection, not the verb).
+        pinned, the verb's own drawers), and its page in the sidebar unless the user hid the sidebar.
         Selection, frame, camera and undo are left alone."""
         st = self.stage
-        lens = ["Lens"] if "Lens" in getattr(self, "stage_open", []) else []
         if st is None or verb is None:
-            return lens
+            return []
         self._bench_verb = verb.name
         b = self._bench_for(verb.name)
         st.bench = b
@@ -8396,14 +8298,14 @@ class MainWindow(QMainWindow):
         else:
             pinned = []
         opened = pinned + (list(b.floating) if b.edge else list(verb.drawers))
-        if pinned and "Lens" in lens and "Lens" not in pinned:
-            lens = []  # the frame shows the Lens's tab, or the bench has none: a floating one would sit on it
         self._bench_prev = set(pinned)
         self._bench_pinning = st.pin_lay() is not None
         QTimer.singleShot(0, self, self._sync_map_card)  # Terrain: the map as an inset card (bible v3 section 7)
         QTimer.singleShot(0, self, self._sync_bench_window)  # a bench sent to a window brings its window back
         QTimer.singleShot(0, self, self._refit_graph)  # a Graph the user has not moved shows every node in its frame
-        return [n for n in dict.fromkeys(opened + lens) if n in STAGE_DRAWERS]
+        opened = [n for n in dict.fromkeys(opened) if n in STAGE_DRAWERS and STAGE_DRAWERS[n][0] != "side"]
+        self._side_was = b.page
+        return opened if getattr(self, "_side_off", False) else [*opened, b.page]
 
     def _sync_map_card(self) -> None:
         """Show the map inset card when the bench asks for it (Terrain), hide it otherwise."""
@@ -8454,7 +8356,9 @@ class MainWindow(QMainWindow):
         if verb is None:
             return
         keep = [n for n in self.stage_open if n not in getattr(self, "_bench_prev", set())]
-        self.stage_open = list(dict.fromkeys(self._switch_bench(verb) + keep))
+        side = [n for n in keep if STAGE_DRAWERS[n][0] == "side"]
+        now = [n for n in self._switch_bench(verb) if not side or STAGE_DRAWERS[n][0] != "side"]
+        self.stage_open = list(dict.fromkeys(now + keep))
         QTimer.singleShot(0, self, self._stage_apply)  # not inside the frame's own placing
 
     def _bench_changed(self, b) -> None:
@@ -8570,119 +8474,18 @@ class MainWindow(QMainWindow):
 
         self.stage.set_jobs(jobs_now(self))
 
-    def _bench_tab(self, name: str) -> None:
-        """A pinned tab was picked: Find is the Lens card's Scene page, Lens its settings."""
-        if name == "Find" and self.prop_tab != "find":
-            self.show_props("find")
-        elif name == "Lens" and self.prop_tab == "find":
-            self.prop_tab = "object"
-            self.prop_tabs["object"].setChecked(True)
-            self.show_props("object")
-
-    def _open_selection(self) -> None:
-        self.toggle_drawer("Lens", True)
-
-    # -- Stage selection: marks, the edit box and the hover box (Gamma phase 3) ----------------------------
-    def _stage_fields(self, name: str) -> tuple[str, list]:
-        """(type words, the edit box's fields) for an object: its kind's few most used numbers."""
-        from .stage.editbox import FieldDef
-
-        obj = self.engine.get_object(name)
-        kind = obj["kind"]
-        words = "character" if kind == "mesh_collider" and obj.get("source") else kind.replace("_", " ")
-        maker = self.engine.describe_graph().get("makers", {}).get(name, name)
-        if maker != name:  # a node's copy: its values are the node's to change (the Lens says so)
-            return f"{words} · made by {maker}", []
-        if self._anim_node_of(name):  # an animated object shows its values on the current frame
-            plain = self.engine.scene.graph["nodes"][name]["params"]
-            obj = {**obj, **{k: v for k, v in self._values_now(name, plain).items() if k in obj}}
-        keys = EDIT_FIELDS.get(kind)
-        if keys is None:
-            first = PANELS.get(kind, (("", [k for k in obj if k not in ("kind", "name", "solver")]),))[0][1]
-            keys = tuple(first)
-        from .lens_trays import edit_box_extra
-
-        extra = tuple(k for k in edit_box_extra(kind, self.settings) if k not in keys)  # right-click "Add to edit box"
-        keys = tuple(keys) + extra
-        out, own = [], 0
-        for key in keys:
-            if EDIT_FIELDS.get(kind) is None and own >= 2 and key not in extra:
-                continue  # the first panel gives two fields; the user's extras still come after them
-            spec, v = self._spec(kind, name, key), obj.get(key)
-            if spec is None or spec.text or spec.choices or spec.toggle or v is None or isinstance(v, bool):
-                continue
-            if isinstance(v, (list, tuple)):
-                if not v or any(not isinstance(x, (int, float)) for x in v):
-                    continue
-                out.append(FieldDef(key, spec.label, list(v), spec, tuple("xyz"[: len(v)])))
-            elif isinstance(v, (int, float)):
-                out.append(FieldDef(key, spec.label, v, spec))
-            if key not in extra:
-                own = len(out)
-        return words, out
-
+    # -- Stage selection: the marks round what is selected and what is under the mouse -----------------------
     def _stage_edit_sync(self) -> None:
-        """The edit box follows the selection and its values (after a pick, an edit or an undo: whenever the Lens
-        is filled again)."""
+        """The marks follow the selection (after a pick, an edit or an undo: whenever the sidebar is filled again)."""
         layer = getattr(self, "sel_layer", None)
-        if layer is None:
-            return
-        off = bool(self.stage is not None and "Lens" in self.stage_open and self._stage_compact())
-        if layer.box_off != off:  # 1366: Lens or the edit box, never both (panels round)
-            layer.box_off = off
-            layer.request_sync()
-        name = self.selected
-        if not name or name not in self.engine.scene.object_names():
-            layer.set_selection([])
-            return
-        try:
-            words, fields = self._stage_fields(name)
-        except (CommandError, KeyError):  # removed by a queued command meanwhile
-            layer.set_selection([])
-            return
-        layer.set_selection([name], words, fields)
+        if layer is not None:
+            name = self.selected
+            layer.set_selection([name] if name and name in self.engine.scene.object_names() else [])
 
     def _stage_hover(self, name: str | None) -> None:
         layer = getattr(self, "sel_layer", None)
-        if layer is None:
-            return
-        detail = ""
-        if name:
-            try:
-                words, fields = self._stage_fields(name)
-            except (CommandError, KeyError):
-                name = None
-            else:
-                detail = words
-                f = next((f for f in fields if not isinstance(f.value, list)), None)
-                if f is not None:
-                    unit = f" {f.spec.unit}" if f.spec.unit else ""
-                    detail += f" · {f.label.lower()} {P._fmt(f.value)}{unit}"
-        layer.set_hover(name, detail)
-
-    def _edit_box_action(self, word: str, name: str) -> None:
-        if word == "Lens":
-            self._open_selection()
-        elif word == "Frame":
-            if not self.viewport.frame_object(name):
-                self.notice(f"{name} has no shape in this frame to frame", 3000)
-        elif word == "Hide":  # gone from the view, so no longer selected: its box goes with it
-            self.set_hidden(name, True)
-            self.deselect()
-            self.notice(f"Hid {name}. Alt+H shows everything", 4000)
-
-    def _floating_parts(self) -> list:
-        """What else floats over the shot that the edit box keeps clear of: the tool shelf, the handle bar, the
-        minimap and the Terrain bench's map card."""
-        out = []
-        for w in (getattr(self, "shelf", None), getattr(self, "handle_bar", None)):
-            if w is not None and w.isVisible() and w.parent() is self.viewport:
-                out.append(w.geometry().adjusted(-8, -8, 8, 8))
-        for m in (getattr(self, "minimap", None), getattr(self, "map_card", None)):
-            if m is not None and m.isVisible():
-                at = self.viewport.mapFromGlobal(m.mapToGlobal(QPoint(0, 0)))
-                out.append(QRect(at, m.size()).adjusted(-8, -8, 8, 8))
-        return out
+        if layer is not None:
+            layer.set_hover(name)
 
     def _stage_focus_changed(self, _old, new) -> None:
         if getattr(self, "stage", None) is None:
@@ -8764,7 +8567,7 @@ class MainWindow(QMainWindow):
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
         fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
-        self.stage.set_camera(f"persp {round(12.0 / math.tan(fov / 2))}mm" if fov else "persp")
+        self.stage.set_camera(f"{self._view_word()} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective")
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
         adding = getattr(self, "_select_after", None)  # an add is on its way: say so, never "Nothing selected"
         label = f"{picked} · hidden (Alt+H)" if picked and picked in self.viewport.hidden else picked
@@ -8772,20 +8575,12 @@ class MainWindow(QMainWindow):
         cur = self.selected
         place = (names.index(cur) + 1 if cur is not None and cur in names else 0, len(names))
         self.stage.set_selection(label or (f"Adding {adding}…" if adding else None), None if adding else place)
-        shelf = getattr(self, "shelf", None)
-        if shelf is not None:  # the leg's foot: the verb's last-used tool, latched while the tools show
-            tab = shelf.current_tab()
-            keys = [b.tool for b in shelf.buttons.values() if b.tool.tab == tab]
-            last = next((t for t in keys if t.key == getattr(self, "_last_tool", None)), None)
-            wanted = self.workspace in self.STAGE_SHELF_IN
-            self.stage.set_tool((last.label if last else "Tools") if wanted and keys else None,
-                                last.icon if last else None, not shelf.isHidden())
+        self.stage.set_tools(self._leg_tools())
+        self.stage.set_range(self.slider.range_in, self.slider.range_out)
+        self.stage.ruler.set_keys(self._key_frames())
         scene = self.engine.scene
-        n_obj = len(scene.object_names())
         caps = {"Pattern": "pattern · 2d panels and seams",
                 "Map": _count(len(scene.object_names()) + len(scene.bricks or []), "map", "object"),
-                "Lens": (_count(n_obj, "lens · find", "object") if self.prop_tab == "find"
-                         else f"lens · {picked or 'nothing selected'}"),
                 "Timeline": f"frame {self.slider.value()} · {self.end_frame}",
                 "Graph": self._graph_caption(scene)}
         for name, text in caps.items():
@@ -8808,6 +8603,58 @@ class MainWindow(QMainWindow):
             self.stage.set_status("cooked" if self.frames else "stale", "Ready" if self.frames else "Not cooked",
                                   frame, self.end_frame)
         self.stage.set_playing(self.play_timer.isActive())
+
+    def _leg_tools(self) -> list:
+        from . import leg_tools
+
+        return leg_tools.tools(self)
+
+    def _leg_tool(self, key: str) -> None:
+        from . import leg_tools
+
+        leg_tools.use(self, key)
+        self._stage_sync()
+
+    def _key_frames(self) -> list[int]:
+        """The frames the selected object (or node) has keys on: the ruler's diamonds."""
+        node = self.engine.scene.graph["nodes"].get(self.selected_node or self.selected or "")
+        out = {round(k["frame"]) for ch in (node or {}).get("anim", {}).values() for k in ch.get("keys", ())}
+        return sorted(out)
+
+    def _range_typed(self, start: int, end: int) -> None:
+        self.set_play_range(start, max(start + 1, end))
+
+    def _view_word(self) -> str:
+        """The view's name when it looks straight along an axis, else Perspective."""
+        f = self.viewport.camera.basis()[0]
+        for i, (back, front) in enumerate((("Right", "Left"), ("Back", "Front"), ("Top", "Bottom"))):
+            if abs(f[i]) > 0.997:
+                return back if f[i] < 0 else front
+        return "Perspective"
+
+    def _look_along(self, axis: str, sign: int) -> None:
+        """A click on the axis ball: look at the scene from that end of the axis, as in Blender."""
+        cam = self.viewport.camera
+        if axis == "z":
+            cam.yaw, cam.pitch = math.radians(90.0), math.radians(85.9) * sign
+        else:
+            cam.yaw = math.radians({("x", 1): 180.0, ("x", -1): 0.0, ("y", 1): -90.0, ("y", -1): 90.0}[(axis, sign)])
+            cam.pitch = 0.0
+        self.viewport.update()
+        self._stage_sync()
+
+    def _overlay_menu(self) -> QMenu:
+        """What the view draws over the shot: the button beside the view modes."""
+        m = QMenu(self)
+        m.setAttribute(Qt.WA_DeleteOnClose)
+        for key, icon_name, label in DISPLAY:
+            a = m.addAction(icon(icon_name), label)
+            a.setCheckable(True)
+            a.setChecked(self.display_buttons[key].isChecked())
+            a.toggled.connect(lambda on, k=key: self.set_display(k, on))
+        m.addSeparator()
+        m.addAction(self.act_handles)
+        return m
 
     ask_to_save = False  # the app turns it on (app/__main__.py); a test's window closes without a question
     _close_when_saved = False

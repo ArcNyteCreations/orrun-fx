@@ -12,8 +12,9 @@ here. The sidebar paints no background: the L behind it is the glass.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -47,6 +48,7 @@ TABS = {
     "Build": ("export", "Build: the terrain's build and export"),
     "Agent": ("info", "Agent: what agents did on this scene"),
 }
+TITLES = {"Lens": "Object", "Agent": "Agent activity"}  # a page's title where its name is not the word
 SPLIT = 0.30  # the object list's usual share of the sidebar's height
 LIST_MIN, PROPS_MIN = 96, 160  # px each part keeps when the grip is dragged
 
@@ -78,7 +80,7 @@ class SidePage(QWidget):
         lay.setSpacing(_n("space.1"))
         self.head = QHBoxLayout()
         self.head.setContentsMargins(_n("space.2"), 0, 0, 0)
-        self.title = QLabel(name)
+        self.title = QLabel(TITLES.get(name, name))
         self.title.setObjectName("drawerTitle")
         self.title.setFont(caps_font(ui_font("size.sm", bold=True)))
         self.title.setMinimumWidth(0)
@@ -182,6 +184,9 @@ class Sidebar(QWidget):
         self.setObjectName("stageSidebar")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.on_page: Callable[[str], None] | None = None
+        self._laying = False
+        self.page = "Lens"
+        self.tray_tabs: dict[str, StageButton] = {}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -232,8 +237,14 @@ class Sidebar(QWidget):
             b.setProperty("quiet", True)
             b.clicked.connect(lambda _=False, n=name: self._pick(n))
             group.addButton(b)
+            b.setVisible(name in pages or name == "Scene")
             tl.addWidget(b)
             self.tabs[name] = b
+            if name == "Lens":  # under Object: the selected object's other groups of settings (lens_trays.py)
+                self.tray_lay = QVBoxLayout()
+                self.tray_lay.setSpacing(2)
+                tl.addLayout(self.tray_lay)
+                self.group = group
         tl.addStretch(1)
         self.tab_scroll.setWidget(col)
         pl.addWidget(self.tab_scroll)
@@ -263,11 +274,52 @@ class Sidebar(QWidget):
         self.tool_bed.setObjectName("sideToolBed")
         self.tool_scroll.setWidget(self.tool_bed)
         self.pages["Tool"].set_body(self.tool_scroll)
+        self.pages["Tool"].title.hide()  # the mode's box says what it is
         self.tabs["Tool"].setVisible(False)
-        self.page = "Lens"
+        self.trays: Any = None
         self.show_page("Lens")
 
+    def set_trays(self, trays) -> None:
+        """The selected object's groups of settings as tabs of the one column (None: nothing with groups is picked)."""
+        self.trays = trays
+        keys = [k for k in trays.tabs if k != "DATA"] if trays is not None else []
+        for k in keys:
+            if k not in self.tray_tabs:
+                src = trays.tabs[k]
+                b = StageButton("", f"{src.toolTip()} settings of the selected object", checkable=True, kind="slab")
+                b.setObjectName(f"sideTray_{k}")
+                b.setAccessibleName(src.toolTip())
+                b.setIcon(src.icon())
+                b.setIconSize(QSize(18, 18))
+                b.setProperty("quiet", True)
+                b.clicked.connect(lambda _=False, key=k: self._pick_tray(key))
+                self.group.addButton(b)
+                self.tray_lay.addWidget(b)
+                self.tray_tabs[k] = b
+        for k, b in self.tray_tabs.items():
+            b.setVisible(k in keys)
+        if trays is not None:
+            trays.dock(self.sync_trays)
+        self.sync_trays()
+
+    def _pick_tray(self, key: str) -> None:
+        if self.page != "Lens":
+            self._pick("Lens")
+        if self.trays is not None:
+            self.trays.show_tray(key)
+
+    def sync_trays(self) -> None:
+        """Light the tab of what shows, and dim the ones the settings filter found nothing in."""
+        if self.trays is not None:
+            for k, b in self.tray_tabs.items():
+                b.setEnabled(k in self.trays.tabs and self.trays.tabs[k].isEnabled())
+        if self.page == "Lens":
+            now = self.trays.state.get("tray", "DATA") if self.trays is not None else "DATA"
+            (self.tray_tabs.get(now) or self.tabs["Lens"]).setChecked(True)
+
     def _pick(self, name: str) -> None:
+        if name == "Lens" and self.page == "Lens" and self.trays is not None:
+            self.trays.show_tray("DATA")
         self.show_page(name)
         if self.on_page is not None:
             self.on_page(name)
@@ -284,6 +336,9 @@ class Sidebar(QWidget):
             return
         self.page = name
         self.tabs[name].setChecked(True)
+        self.sync_trays()
+        self.pages["Lens"].title.setVisible(name == "Scene" or self.trays is None)  # an object's page starts with its name
+        self.pages["Lens"].set_caption("Scene" if name == "Scene" else TITLES["Lens"])
         self.stack.setCurrentWidget(self.pages["Lens" if name == "Scene" else name])
 
     # -- the mode's box ------------------------------------------------------------------------------------
@@ -294,10 +349,31 @@ class Sidebar(QWidget):
         """A mode's box lives on the Tool page from now on (hidden until its mode is on)."""
         box.setParent(self.tool_bed)
         box.setProperty("docked", True)
+        for b in box.findChildren(StageButton):  # many short words in a narrow column: their own case, set close
+            b.setProperty("dense", True)
+            b.setProperty("caps", False)
+            b.setProperty("tab", True)
+            b.setFont(ui_font("size.xs"))
         box.hide()
+        box.installEventFilter(self)
+
+    def eventFilter(self, obj, e) -> bool:
+        if e.type() in (QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.LayoutRequest) and obj.parent() is self.tool_bed:
+            self.lay_soon()
+        return False
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.lay_soon()
+
+    def lay_soon(self) -> None:
+        if not self._laying:
+            self._laying = True
+            QTimer.singleShot(0, self, self.lay_tools)
 
     def lay_tools(self) -> None:
         """Stack the visible boxes at the page's width, and show or hide the Tool tab with them."""
+        self._laying = False
         w, y = self.tool_width(), 0
         boxes = [c for c in self.tool_bed.children() if isinstance(c, QWidget) and not c.isHidden()]
         for b in boxes:
