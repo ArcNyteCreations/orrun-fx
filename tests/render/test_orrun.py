@@ -196,3 +196,24 @@ def test_the_sea_is_drawn_smooth_and_keeps_it_in_a_file(vulkan, tmp_path):
     sc.save(tmp_path / "sea.npz")
     again = _by_name(type(sc).load(tmp_path / "sea.npz"))["bay::sea"]
     assert np.array_equal(again.normals, sea.normals)
+
+
+def test_the_pictures_of_a_render_share_one_graphics_device(vulkan, engine, tmp_path, monkeypatch):
+    """One device for all of a render's pictures, each picture's own things freed as it ends, the device closed at the end."""
+    import weakref
+
+    import orrunrender.slang as S
+
+    made, cards = [], set()
+
+    class Seen(S.FilmRenderer):
+        def __init__(self, *a, **k):
+            assert not any(r() is not None and r().__dict__ for r in made)  # the picture before holds nothing any more
+            super().__init__(*a, **k)
+            made.append(weakref.ref(self))
+            cards.add(id(self.dev))
+
+    monkeypatch.setattr(S, "FilmRenderer", Seen)
+    engine.set_render_settings(width=16, height=16, spp=1, denoise=False, output=str(tmp_path / "k_##.png"))
+    engine.render_final(frames="1-2")
+    assert len(made) == 2 and len(cards) == 1 and O._CARD is None

@@ -28,6 +28,7 @@ import copy
 import math
 import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -628,8 +629,10 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
                 e in part.lower() for e in EYE) else {}
             mat = b.sc.add_material(albedo=(0.5, 0.5, 0.5), name=f"{name}.{part}", bsdf=Principled(**wet))
         key = (id(store), True)
-        if key not in b.sets:
-            b.sets[key] = brickset_from_store(store, tiles=True)
+        if key not in b.sets:  # a look's stores never change: its bricks' edges are worked out once, not for every picture
+            if store.drawn is None:
+                store.drawn = brickset_from_store(store, tiles=True)
+            b.sets[key] = store.drawn
         b.sc.add_field(f"{name}.{j}.{part}"[:NAME_LIMIT], b.sets[key], material=mat, shell=shell)
         if kind == "skin":
             _scan_hair(b, store, np.eye(4), shell)
@@ -1265,6 +1268,40 @@ def glare_of(settings):
                  angle=float(settings.glare_angle))
 
 
+_CARD: list | None = None  # inside one_card(): [the graphics device], or [] before the first picture
+
+
+@contextmanager
+def one_card():
+    """The pictures rendered inside share one graphics device, so the programs the first one compiled serve the rest."""
+    global _CARD
+    if _CARD is not None:
+        yield
+        return
+    _CARD = []
+    try:
+        yield
+    finally:
+        drop_card()
+        _CARD = None
+
+
+def drop_card() -> None:
+    """Close the shared device: the next picture makes a new one (after a failure this one may be lost)."""
+    while _CARD:
+        _CARD.pop().close()
+
+
+def _card():
+    if _CARD is None:
+        return None
+    if not _CARD:
+        from orrunrender.slang.renderer import make_device
+
+        _CARD.append(make_device("vulkan"))
+    return _CARD[0]
+
+
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
                  exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
                  display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None) -> dict:
@@ -1299,7 +1336,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     layers_wanted = exr is not None and not spectral
     if exr is not None and spectral:
         notes.append("spectral: the EXR holds the Combined image only (passes are RGB)")
-    r = FilmRenderer(scene, "vulkan", device=device, passes=layers_wanted,
+    r = FilmRenderer(scene, "vulkan", device=device or _card(), passes=layers_wanted,
                      spectral=spectral)
     r.adaptive_threshold = max(float(settings.noise_threshold), 0.0)
     r.adaptive_min_samples = max(int(settings.min_samples), 0)
@@ -1412,6 +1449,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
         out["alpha"] = cover
     finally:
         r.close()
+        r.__dict__.clear()  # on a shared device: what this picture had on the card goes now, not when Python gets to it
     out.update(seconds=round(time.perf_counter() - t0, 2), denoised=denoised, notes=notes)
     return out
 
@@ -1903,6 +1941,11 @@ def worker_main(argv: list[str]) -> int:
     """Render the job files named in ``argv`` one after another, on this process's own GPU device (SlangPy holds
     Python's lock while it waits on the GPU, so the app renders in a child process). Prints ``RENDER_PROGRESS
     <job> <done> <spp>`` and ``RENDER_DONE <json>`` (or ``RENDER_FAILED <json>``) per job."""
+    with one_card():
+        return _work(argv)
+
+
+def _work(argv: list[str]) -> int:
     import json
     import pickle
     import sys
@@ -1936,5 +1979,6 @@ def worker_main(argv: list[str]) -> int:
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs
             failed += 1
             RO.unclaim(made)
+            drop_card()
             print("RENDER_FAILED " + json.dumps({"job": i, "error": f"{type(e).__name__}: {e}"}), flush=True)
     return 1 if failed else 0
