@@ -19,6 +19,7 @@ import numpy as np
 import slangpy as spy
 
 from .. import matgraph
+from ..scene import used_points
 from .backend import is_cpu_adapter
 from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas, kept_pipeline, kept_program
 
@@ -113,7 +114,7 @@ def _tree_depth(parent: np.ndarray) -> int:
 def _tri_blas(device, verts: np.ndarray, tris: np.ndarray, opaque: bool = True):
     # only the vertices these triangles use (lavapipe's BLAS build crashes on a few triangles over a large shared
     # vertex buffer); triangle order, so primitive indices, stay
-    used, local = np.unique(np.asarray(tris).ravel(), return_inverse=True)
+    used, local = used_points(tris)
     verts = np.asarray(verts)[used]
     tris = local.reshape(-1, 3)
     vb = device.create_buffer(usage=AS_IN, data=np.ascontiguousarray(verts, np.float32))
@@ -1038,7 +1039,7 @@ class FilmRenderer(SlangRenderer):
                 b, bufs = _tri_blas(dev, verts, tris[first:end])
             n = 1 if copies is None else len(copies)
             inst_blas += [b] * n
-            inst_m += [eye] if copies is None else list(copies)
+            inst_m += [eye] if copies is None else [np.asarray(copies)]
             masks += [SCENE_MASK if swept is None else MOTRI_MASK] * n
             self.keep += [b] + bufs
         if self.lamp_base < self.proxy_base:
@@ -1076,6 +1077,7 @@ class FilmRenderer(SlangRenderer):
             inst_m.append(eye)
             masks.append(0x80)
             self.keep += [b, buf]
+        inst_m = np.concatenate([np.asarray(m, np.float32).reshape(-1, 3, 4) for m in inst_m])  # (copies by the million)
         self.tlas, il = _tlas(dev, inst_blas, inst_m, masks)
         self.blases = blases
         self.keep += blases + [il]

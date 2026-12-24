@@ -66,7 +66,8 @@ Glowing gas is lit up as a light: light samples find it, so a small bright flame
 ## Copies
 
 Copies on Points puts a geometry on every point without making it real, so in the Graph a million trees cost one tree and a million
-places. Views and renders still draw every copy as real geometry, so a shot is limited by the memory for all of them. In a material,
+places. Views and final renders keep one shape for all copies of a mesh too, once they come to more than 100,000 triangles in all. Laid out
+one by one are copies of curves, points and hair, copies a material fills, and glowing ones up to a million triangles. In a material,
 Object Info gives each copy its own number, place and random number. Move Copies, Place Copies and Copy Info work on them; Split into Copies makes one copy of each part; Make a Copy with several wires is
 Blender's Collection Info. Nodes that need real geometry make them real by themselves, or use Make Copies Real.
 

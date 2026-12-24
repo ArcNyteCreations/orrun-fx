@@ -20,7 +20,12 @@ closed (Dec 21): only these cases are touched.
   triangles whose corners stay put go with the still ones; triangles of one solid piece (`Mesh.parts`) share one box, and the ray is
   taken into the piece's own space at its moment, where the card's own triangle test finds the hit. The motion is the same linear
   one between the shutter's keys, so the picture is the same.
-- What a wood's preparation spends goes by measurement; the numbers are in the pull request.
+- A plate frame is slow because of its simulation (about 22 s a frame), not its picture: some hundred small launches a step were packed
+  anew each time, and the search for tears went over the whole sheet. Launches are made ready once, and the search looks at the
+  triangles that are pulled. The sheet has to come out the same to the last bit.
+- One renderer serves pictures that differ in their cameras alone (`orrun.Kept`, `FilmRenderer.look_from`), and a scene without a
+  simulation is built once for motion blur, not three times.
+- Copies of meshes have been kept as one shape since the plants change (#679); this change only corrects the docs that said otherwise.
 
 ## Out of scope
 

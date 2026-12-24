@@ -138,6 +138,9 @@ In the app a forest too large to draw as it is keeps each different tree once on
 tree and every branch of leaves gets as much detail as it is large on screen, about 4 million triangles in all, picked again as you move.
 The Rendered view traces the same copies as a final does.
 
+A wood is made ready once for a final. The frames after it, a second camera and the other eye of a 3D pair use what is on the graphics
+card again, as long as only the camera moves. Something that changes, such as wind or a simulation, is made ready for each frame.
+
 ## Against Blender
 
 Read from Blender 5.3.1 and its add-ons: names only, no code.
