@@ -98,7 +98,7 @@ def test_gather_takes_core_characters_from_their_solver():
     assert len(g["surfels"]) == 200
     broken = SimpleNamespace(skin=lambda n: 1 / 0, skin_faces=lambda n: None)  # never takes the viewport down
     engine.sim.solvers["character"] = broken
-    assert CV.gather(engine)["Kestrel"] == {"mesh": None, "surfels": None, "source": "core"}
+    assert CV.gather(engine)["Kestrel"] == {"mesh": None, "surfels": None, "hair": None, "source": "core"}
 
 
 def make_viewport(app, show):

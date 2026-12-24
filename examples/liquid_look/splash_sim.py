@@ -1,5 +1,5 @@
 """Liquid look test: heavy_splash at film-ish resolution, dumps particle frames."""
-import argparse, math, os, time
+import argparse, math, os, sys, time
 import numpy as np
 from orrunfx.scene.scene import FluidBlock, RigidBox, Scene, Settings, Tank
 from orrunfx.core.simulation import Simulation
