@@ -274,3 +274,16 @@ def test_a_motion_comes_round_or_plays_once(turns, frames, comes_round):
         got = doc.nodes[sk].data.local
         assert np.allclose(got[-1], got[0], atol=1e-6)
     assert MN.loop(doc, 1e3, not comes_round) == (doc.frames[-1] if not comes_round else pytest.approx((1e3 * 30) % (frames - 1)))
+
+
+def test_the_view_draws_no_wires_over_a_ready_made_model(shop):
+    from orrunfx.app.geo_overlay import build
+
+    e = Engine()
+    e.library_place("prop:crate", resolution="1k")
+    e.create_node("box_mesh", "mine", {})
+    e.create_node("merge_geometry", "both", {})
+    for n in (next(k for k, x in e.scene.graph["nodes"].items() if x["type"] == "library_model"), "mine"):
+        e.connect(n, "geometry", "both", "geometry")
+    alone = len(build(e.geometry("mine")).edges)
+    assert alone and len(build(e.geometry("both")).edges) == alone
