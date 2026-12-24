@@ -193,11 +193,19 @@
    "objects"
   ],
   "params": {
+   "active_from": 0,
    "anchored": "on",
+   "asleep": "off",
+   "bend": 0.0,
+   "bounce": 0.0,
+   "breaks": 0,
    "debris": 1.0,
    "density": 0.0,
    "detail": 0.05,
    "dust": 1.0,
+   "dust_cloud": 0.0,
+   "fissure": "",
+   "friction": -1.0,
    "glue": "on",
    "grain": [
     0.0,
@@ -217,21 +225,105 @@
    "impact_focus": 0.0,
    "inside": "",
    "material": "concrete",
+   "max_pieces": 0,
+   "move_damping": 0.0,
    "pieces": 40,
    "position": [
     0.0,
     0.0,
     0.5
    ],
+   "rebar": 0.0,
+   "rebar_size": 0.012,
    "rotation": [
     0.0,
     0.0,
     0.0
    ],
    "seed": 0,
+   "shards": 0.0,
    "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "spots": "",
    "strength": 1.0,
    "style": "auto",
+   "turn_damping": 0.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "breakable@2": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "active_from": 0,
+   "anchored": "on",
+   "asleep": "off",
+   "bend": 0.0,
+   "bounce": 0.0,
+   "breaks": 1,
+   "debris": 1.0,
+   "density": 0.0,
+   "detail": 0.05,
+   "dust": 1.0,
+   "dust_cloud": 0.0,
+   "fissure": "",
+   "friction": -1.0,
+   "glue": "on",
+   "grain": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "half_extents": [
+    0.5,
+    0.1,
+    0.5
+   ],
+   "impact": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "impact_focus": 0.0,
+   "inside": "",
+   "material": "concrete",
+   "max_pieces": 0,
+   "move_damping": 0.0,
+   "pieces": 40,
+   "position": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "rebar": 0.0,
+   "rebar_size": 0.012,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "seed": 0,
+   "shards": 400.0,
+   "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "spots": "",
+   "strength": 1.0,
+   "style": "auto",
+   "turn_damping": 0.0,
    "velocity": [
     0.0,
     0.0,
@@ -295,6 +387,309 @@
   "params": {
    "name": "item",
    "remove": false
+  }
+ },
+ "camera_body@1": {
+  "inputs": [
+   "position",
+   "target",
+   "roll",
+   "exposure"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "aim": "at a point",
+   "angles": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "exposure": 0.0,
+   "far": 0.0,
+   "near": 0.0,
+   "own_shutter": false,
+   "position": [
+    0.0,
+    -6.0,
+    1.6
+   ],
+   "roll": 0.0,
+   "rolling": "off",
+   "rolling_share": 0.1,
+   "sensor": "custom",
+   "sensor_fit": "auto",
+   "sensor_height": 24.0,
+   "sensor_width": 36.0,
+   "shift_x": 0.0,
+   "shift_y": 0.0,
+   "shutter_angle": 180.0,
+   "shutter_at": "centre",
+   "shutter_curve": "",
+   "target": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ },
+ "camera_focus@1": {
+  "inputs": [
+   "camera",
+   "fstop",
+   "focus",
+   "point",
+   "to_point",
+   "nearer"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "blade_curvature": 0.0,
+   "blade_rotation": 0.0,
+   "blades": 0,
+   "blur_ratio": 1.0,
+   "bokeh": "",
+   "delay": 0.0,
+   "ease": "smooth",
+   "focus": 0.0,
+   "fstop": 2.8,
+   "length": 18.0,
+   "nearer": 0.0,
+   "object": "",
+   "on": "distance",
+   "point": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "pull": false,
+   "start": 24.0,
+   "to_distance": 5.0,
+   "to_object": "",
+   "to_on": "object",
+   "to_point": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ },
+ "camera_impact@1": {
+  "inputs": [
+   "camera",
+   "strength",
+   "place"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "blasts": true,
+   "frames": "",
+   "hits": true,
+   "hold": 1.0,
+   "most": 8.0,
+   "place": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "reach": 12.0,
+   "seed": 0,
+   "smallest": 0.02,
+   "sound_speed": 343.0,
+   "steps": true,
+   "strength": 1.0
+  }
+ },
+ "camera_lens@1": {
+  "inputs": [
+   "camera",
+   "focal",
+   "angle",
+   "k1",
+   "squeeze"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "angle": 39.6,
+   "breathing": 0.0,
+   "cats_eye": 0.0,
+   "code": "",
+   "cylinder_max": 1.0,
+   "cylinder_min": -1.0,
+   "decentre_x": 0.0,
+   "decentre_y": 0.0,
+   "distortion_map": "",
+   "fisheye_fov": 180.0,
+   "fisheye_mm": 10.5,
+   "fisheye_poly": "",
+   "focal": 50.0,
+   "fringe": 0.0,
+   "fringe_depth": 0.0,
+   "k1": 0.0,
+   "k2": 0.0,
+   "k3": 0.0,
+   "kind": "perspective",
+   "latitude_max": 90.0,
+   "latitude_min": -90.0,
+   "lens_unit": "millimetres",
+   "longitude_max": 180.0,
+   "longitude_min": -180.0,
+   "natural_dark": 0.0,
+   "ortho_scale": 6.0,
+   "squeeze": 1.0,
+   "tilt": 0.0,
+   "tilt_roll": 0.0,
+   "uneven_x": 0.0,
+   "uneven_y": 0.0
+  }
+ },
+ "camera_move@1": {
+  "inputs": [
+   "camera",
+   "amount"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "amount": 2.0,
+   "ease": "smooth",
+   "length": 72.0,
+   "move": "push in",
+   "start": 0.0
+  }
+ },
+ "camera_operator@1": {
+  "inputs": [
+   "camera",
+   "point",
+   "at_x",
+   "at_y",
+   "amount"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "amount": 1.0,
+   "at_x": 0.0,
+   "at_y": 0.0,
+   "dead": 0.05,
+   "delay": 0.2,
+   "follow": "",
+   "height": 0.0,
+   "lead": 0.0,
+   "overshoot": 0.35,
+   "point": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "speed": 0.5
+  }
+ },
+ "camera_output@1": {
+  "inputs": [
+   "camera"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "height": 0,
+   "name": "Camera",
+   "take": true,
+   "width": 0
+  }
+ },
+ "camera_rig@1": {
+  "inputs": [
+   "camera",
+   "track",
+   "offset",
+   "along",
+   "swing",
+   "lift"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "along": 0.0,
+   "arm": 4.0,
+   "bank": 0.5,
+   "damping": 1.0,
+   "follow": "",
+   "high": [
+    100.0,
+    100.0,
+    100.0
+   ],
+   "lift": 20.0,
+   "limit": false,
+   "look_ahead": false,
+   "low": [
+    -100.0,
+    -100.0,
+    0.1
+   ],
+   "offset": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "own_weight": true,
+   "rig": "steadicam",
+   "swing": 0.0,
+   "turn": false,
+   "weight": 0.0
+  }
+ },
+ "camera_shake@1": {
+  "inputs": [
+   "camera",
+   "strength",
+   "speed"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "lens_aware": true,
+   "move": 1.0,
+   "scale": 1.0,
+   "seed": 0,
+   "shake": "handheld_gentle",
+   "speed": 1.0,
+   "strength": 1.0,
+   "turn": 1.0
+  }
+ },
+ "camera_stereo@1": {
+  "inputs": [
+   "camera",
+   "eye_distance",
+   "converge"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "converge": 1.95,
+   "eye_distance": 65.0,
+   "pivot": "centre",
+   "pole_from": 60.0,
+   "pole_merge": false,
+   "pole_to": 75.0,
+   "spherical": false,
+   "stereo": "off_axis"
   }
  },
  "character_body@1": {
@@ -1677,6 +2072,27 @@
    "place": "x y z"
   }
  },
+ "fissure@1": {
+  "inputs": [
+   "objects",
+   "curve"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "branches": 4,
+   "burst": 0.0,
+   "depth": 0.0,
+   "ease": 0.25,
+   "jag": 0.35,
+   "lift": 0.12,
+   "reach": 0.0,
+   "speed": 8.0,
+   "start": 1.0,
+   "width": 0.35
+  }
+ },
  "fluid_block@1": {
   "inputs": [],
   "outputs": [
@@ -3022,6 +3438,18 @@
   ],
   "params": {}
  },
+ "hold_frames@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "start": 0.0,
+   "step": 2.0
+  }
+ },
  "instance_info@1": {
   "inputs": [],
   "outputs": [
@@ -3415,6 +3843,73 @@
   ],
   "params": {}
  },
+ "look_cel@1": {
+  "inputs": [
+   "colour",
+   "shade",
+   "deep",
+   "edge",
+   "soft",
+   "bias",
+   "deep_edge",
+   "normal",
+   "cast",
+   "shine",
+   "shine_size",
+   "rim",
+   "rim_width",
+   "lamp",
+   "direction",
+   "middle"
+  ],
+  "outputs": [
+   "shader"
+  ],
+  "params": {
+   "bias": 0.0,
+   "cast": 1.0,
+   "colour": [
+    0.9,
+    0.7,
+    0.6
+   ],
+   "deep": [
+    0.35,
+    0.2,
+    0.3
+   ],
+   "deep_edge": 0.0,
+   "edge": 0.5,
+   "lamp": 0,
+   "light": "one lamp",
+   "middle": 0.5,
+   "rim": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "rim_width": 0.0,
+   "shade": [
+    0.55,
+    0.32,
+    0.38
+   ],
+   "shine": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "shine_size": 0.0,
+   "soft": 0.01,
+   "steady": true,
+   "strength": 1.0,
+   "way": [
+    0.4,
+    -0.6,
+    0.7
+   ]
+  }
+ },
  "look_displace@1": {
   "inputs": [
    "height",
@@ -3530,6 +4025,28 @@
    "light": -1,
    "roughness": 0.5,
    "softness": 0.0
+  }
+ },
+ "look_lines@1": {
+  "inputs": [
+   "shader"
+  ],
+  "outputs": [
+   "shader"
+  ],
+  "params": {
+   "colour": [
+    0.05,
+    0.02,
+    0.03
+   ],
+   "crease": 60.0,
+   "inner": 0.05,
+   "number": 0,
+   "outline": true,
+   "steady": true,
+   "together": "each object",
+   "width": 2.5
   }
  },
  "look_lobe@1": {
@@ -3672,6 +4189,26 @@
   ],
   "params": {
    "length": 1.0
+  }
+ },
+ "look_seen@1": {
+  "inputs": [
+   "shader"
+  ],
+  "outputs": [
+   "shader"
+  ],
+  "params": {
+   "holdout": false,
+   "lit_by": "",
+   "ray_camera": true,
+   "ray_diffuse": true,
+   "ray_glossy": true,
+   "ray_shadow": true,
+   "ray_transmission": true,
+   "ray_volume": true,
+   "shadow_catcher": false,
+   "shadows_from": ""
   }
  },
  "look_space@1": {
@@ -5310,18 +5847,28 @@
    "objects"
   ],
   "params": {
+   "asleep": "off",
+   "bounce": 0.0,
    "density": 800.0,
+   "friction": 0.5,
    "half_extents": [
     0.06,
     0.06,
     0.06
    ],
+   "move_damping": 0.0,
    "position": [
     0.0,
     0.0,
     0.5
    ],
    "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "turn_damping": 0.0,
    "velocity": [
     0.0,
     0.0,
@@ -5465,6 +6012,31 @@
   ],
   "params": {
    "density": 1000.0
+  }
+ },
+ "shading_normals@1": {
+  "inputs": [
+   "geometry",
+   "from",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "amount": 1.0,
+   "centre": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "how": "round",
+   "passes": 10,
+   "way": [
+    0.0,
+    -1.0,
+    0.0
+   ]
   }
  },
  "shape_bounds@1": {

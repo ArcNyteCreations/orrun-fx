@@ -71,6 +71,7 @@ def test_a_modeled_solid_breaks_too_and_lives_in_the_scene():
 
 def test_usd_cache_holds_every_piece_with_its_broken_faces(tmp_path):
     pxr = pytest.importorskip("pxr")
+    pytest.importorskip("pxr.UsdGeom")
     e = Engine()
     e.create_object("breakable", "wall", position=[0, 0, 0.5], half_extents=[0.6, 0.1, 0.5], pieces=6, detail=0.05)
     e.start_recording()

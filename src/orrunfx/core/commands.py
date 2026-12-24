@@ -91,6 +91,9 @@ from ..scene.scene import (
 )
 from ..scene.scene import _plain
 from . import nodegraph as G
+from ..camera import solve
+from ..camera.motion import Motion
+from ..camera.nodes import without
 from . import params as P
 from . import progress
 from . import scene_view
@@ -106,6 +109,7 @@ from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .window_commands import WINDOW_COMMANDS, WINDOW_READS, WindowCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
+from .camera_commands import CAMERA_COMMANDS, CAMERA_READS, CameraCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
 from ..interchange.commands import FILE_COMMANDS, FileCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
@@ -434,8 +438,9 @@ def _store_refs(bricks, graph) -> list[tuple[str, str, bool]]:
 
     out = [(b["store"], f"brick object {b['name']!r}", True) for b in bricks or ()]
     out += [(h, f"brick object {b['name']!r} at frame {f:g}", True) for b in bricks or () for f, h in b.get("frames", ())]
-    for nid, n in ((graph or {}).get("nodes") or {}).items():
-        if n.get("type") == "sculpt_layer":
+    nodes = (graph or {}).get("nodes")
+    for nid, n in nodes.items() if isinstance(nodes, dict) else ():  # (a hand-edited file: the scene check refuses it)
+        if isinstance(n, dict) and n.get("type") == "sculpt_layer":
             out += [(h, f"sculpt layer {nid!r}", False) for h in stored_hashes((n.get("params") or {}).get("gens"))]
     return out
 
@@ -509,7 +514,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, WindowCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
-             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, CameraCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -534,6 +539,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         self._report: dict = {"cooked": [], "reused": [], "warnings": [], "makers": {}}
         self._adopt(self.scene)
         self.sim: Simulation | None = None
+        self.motion = Motion(self.scene)  # where simulated objects were, for cameras (camera/motion.py)
         # The frame of a sim this engine does not run itself (the app plays sims in their own process,
         # app/worker.py): drag and pinch act at that frame, and the play process runs the change again
         # instead of this engine. None when the sim, if any, is self.sim.
@@ -743,7 +749,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 drop_unfed_placements(g)
         except G.GraphError as e:  # the edit itself cannot be made (types, sockets, loops, limits): refused
             raise CommandError(str(e)) from None
-        scene_view.sync(g.data, old)
+        scene_view.sync(g.data, _with_graph(old, g.data) if scene_view.reads(g.data) else old)  # (the camera may be nodes too)
         try:
             cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
             if verify is not None:
@@ -924,7 +930,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         valid = {f.name for f in fields(Settings)}
         for k in values:
             _check(V.check_choice, k, valid, "setting")
-        _validate_box("settings", {k: v for k, v in values.items() if k in ("fps", "gravity")})
+        _validate_box("settings", {k: v for k, v in values.items() if k in P.SPECS["settings"]})
         if "seed" in values:
             _check(V.check_int, values["seed"], "seed", 0, V.MAX_SEED)
         if "device" in values:
@@ -1003,7 +1009,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         come within distance; release_time opens it again; zozo);
         metal_sheet (thin plating that dents, folds and tears out of its welds: position, size [w, h], rotation,
         thickness in m, material sheet_steel|aluminium|titanium, resolution in m, welded all|none|left,right,
-        top,bottom, weld_strength in N per metre of seam (0 = never lets go), velocity; rigid boxes hit it).
+        top,bottom, weld_strength in N per metre of seam (0 = never lets go), tear (0 = never rips; 1 = rips where real metal does), tear_size
+        in m, velocity; rigid boxes hit it).
         gas_domain (lo, hi, voxel_size, sides: ground|open|walls, ambient, buoyancy, vorticity, cooling, wind,
         combustion: ignition, burn_rate, heat, soot, flame_lifetime, expansion, turbulence; look: smoke_color, smoke_opacity,
         smoke_scatter, flame_brightness, flame_tint; time_scale, gravity_scale; see describe_params);
@@ -1181,7 +1188,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             candidate = {"lo": obj.lo, "hi": obj.hi, param: value}
         if kind == "breakable" and obj.shape != "box":
             try:
-                fresh = breakable_from_dict({**asdict(obj), param: value})
+                on = param in ("glue", "anchored", "asleep") and value in ("on", "off")
+                fresh = breakable_from_dict({**asdict(obj), param: value == "on" if on else value})
                 from ..destruction.build import check
 
                 check(fresh)
@@ -1471,20 +1479,99 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         return {**summary, "used": report["used"], "ignored": report["ignored"]}
 
     @_guarded(mutates=True)
+    def create_fissure(self, target: list | None = None, origin: list | None = None, curve: str | None = None,
+                       ground: str | None = None, start: float = 1.0, name: str = "fissure", **settings) -> dict:
+        """A crack that runs through the ground along a curve you can edit (Curve mode), from frame ``start`` on: the
+        frame an animated foot lands on, say. Give ``curve`` (a Field Spline's name) or ``origin`` and ``target``
+        ([x, y, z] each): a curve is made between them. It starts at the curve's first point and ends at its last.
+        ground: the breakable box it runs through (none: the one under the start, or a new concrete slab under the whole
+        curve). settings: the Ground Fissure node's speed, ease, width, reach, depth, jag, branches, lift, burst; change
+        them later with set_node_param. One undo step."""
+        import numpy as np
+
+        from ..destruction.fissure import block_under
+        from ..fields import curves as CV
+        from .curve_nodes import curve_points
+
+        graph = self.scene.graph
+        if curve is not None:
+            n = graph["nodes"].get(curve)
+            if n is None or n["type"] != "field_spline":
+                raise CommandError(f"{curve!r} is not a Field Spline")
+            p = n["params"]
+            pts = curve_points(curve, p.get("points", ""))
+            if len(pts) < 2:
+                raise CommandError(f"{curve!r} needs at least two points")
+            line = CV.sample(CV.recalc(pts), False, p.get("type", "bezier"), 8)[0]
+        elif origin is None or target is None:
+            raise CommandError("give a curve, or origin and target")
+        else:
+            try:
+                line = np.array([origin, target], float).reshape(2, 3)
+            except (TypeError, ValueError):
+                raise CommandError("origin and target are [x, y, z]") from None
+            if not np.isfinite(line).all() or np.linalg.norm(line[1, :2] - line[0, :2]) < 1e-3:
+                raise CommandError("origin and target must be two different places")
+        values = {**G.NODE_TYPES["fissure"].defaults, "start": start, **settings}
+        blocks = [b for b in self.scene.breakables if b.shape == "box" and b.name in graph["nodes"]]
+        if ground is None:
+            ground = block_under(blocks, line[0])
+        elif ground not in [b.name for b in blocks]:
+            raise CommandError(f"{ground!r} is not a breakable box")
+        if any(b.name == ground and b.fissure for b in blocks):
+            raise CommandError(f"{ground!r} already has a crack running through it; change that one's curve, or give another ground")
+        out: dict = {}
+
+        def change(g: G.Graph):
+            made = ground
+            if made is None:  # a slab with room round the crack for the ground that stays still
+                width = float(values["width"])
+                lo, hi = line.min(0) - 8 * width, line.max(0) + 8 * width
+                half = [*(0.5 * (hi - lo))[:2].tolist(), 0.6 * width]
+                made = g.add_node("breakable", g.unique_id("ground"), {
+                    "position": [*(0.5 * (lo + hi))[:2].tolist(), float(line[:, 2].min()) - half[2]], "half_extents": half,
+                    "material": "concrete", "pieces": 1, "dust_cloud": 1.0})
+                g.connect(made, "objects", self._ensure_solver(g, "rigid"), "objects")
+            path = curve
+            if path is None:
+                # two points in the middle too, so that there is something to bend
+                pts = [CV.point(q) for q in (line[0] + (line[1] - line[0]) * np.linspace(0, 1, 4)[:, None]).tolist()]
+                path = g.add_node("field_spline", g.unique_id(f"{name}_path"),
+                                  {"points": json.dumps(CV.recalc(pts), separators=(",", ":")), "radius": 0.02})
+            node = g.add_node("fissure", g.unique_id(name), values)
+            wires = [dict(e) for e in g.links if e["from"] == made and e["out"] == "objects"]
+            g.connect(made, "objects", node, "objects")
+            g.connect(path, "field", node, "curve")
+            for e in wires:
+                g.disconnect(e["from"], e["out"], e["to"], e["in"])
+                g.connect(node, "objects", e["to"], e["in"])
+            out.update(node=node, curve=path, ground=made)
+
+        self._edit(f"create {name}", change)
+        return out
+
+    @_guarded(mutates=True)
     def add_joint(self, name: str, a: str, b: str = "world", kind: str = "weld", point: list[float] | None = None,
                   axis: list[float] | None = None, break_force: float = 0.0, break_torque: float = 0.0,
                   force_per_metre: float = 0.0, fasteners: int = 0, spacing: float = 0.0,
-                  stiffness: float = 0.0) -> dict:
+                  stiffness: float = 0.0, enabled: bool = True, pass_through: bool = False,
+                  limited: bool = False, lower: float = 0.0, upper: float = 0.0, motor_speed: float = 0.0,
+                  motor_force: float = 0.0, damping: float = 0.0) -> dict:
         """Join two rigid parts (rigid boxes or breakables; "world" holds a part in place; "wall/12" names one
         piece of a breakable). kind: weld (a seam along where they touch that tears at force_per_metre N/m), bolt
         or nail (fasteners spread along the contact, each holding break_force N; they pop one by one), glue,
-        fixed, hinge (turns about axis), ball, slider (moves along axis), spring (stiffness N/m). point (world)
-        places it; omitted, it goes where the parts meet. Strength 0 never breaks."""
+        fixed, hinge (turns about axis), ball, slider (moves along axis), piston (moves and turns), spring (stiffness
+        N/m, damping N s/m). point (world) places it; omitted, it goes where the parts meet. Strength 0 never breaks.
+        limited: a hinge turns only from lower to upper degrees, a slider or piston goes that many metres (as a moves seen
+        from b, 0 at the start). motor_force (N, or N m for a hinge) above 0 drives it at motor_speed (m/s or deg/s) no
+        harder than that; speed 0 is a brake. pass_through: a and b go through each other while it holds."""
         if any(j.name == name for j in self.scene.joints):
             raise CommandError(f"joint {name!r} already exists")
         args = {"name": name, "a": a, "b": b, "kind": kind, "point": point, "break_force": break_force,
                 "break_torque": break_torque, "force_per_metre": force_per_metre, "fasteners": fasteners,
-                "spacing": spacing, "stiffness": stiffness}
+                "spacing": spacing, "stiffness": stiffness, "enabled": enabled, "pass_through": pass_through,
+                "limited": limited, "lower": lower, "upper": upper, "motor_speed": motor_speed,
+                "motor_force": motor_force, "damping": damping}
         if axis is not None:
             args["axis"] = axis
         try:
@@ -1498,6 +1585,50 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         self.scene.joints.append(j)
         self._invalidate()
         return asdict(j)
+
+    @_guarded(mutates=True)
+    def set_joint(self, name: str, settings: dict) -> dict:
+        """Change a joint's settings, by the names add_joint takes, e.g. {"limited": true, "lower": 0, "upper": 90}. A joint
+        made a spring without a stiffness gets 10,000 N/m."""
+        from ..destruction.joints import check
+
+        old = next((j for j in self.scene.joints if j.name == name), None)
+        if old is None:
+            raise CommandError(f"no joint named {name!r}")
+        valid = {f.name for f in fields(old)} - {"name"}
+        if not isinstance(settings, dict) or not settings or set(settings) - valid:
+            raise CommandError(f"settings are any of {sorted(valid)}")
+        values = {**asdict(old), **settings}
+        if values["kind"] == "spring" and not values["stiffness"] and "stiffness" not in settings:
+            values["stiffness"] = 1.0e4
+        parts = {o.name for o in (*self.scene.rigid_boxes, *self.scene.breakables)}
+        try:
+            new = joint_from_dict(values)
+            check(new)
+            for end in (new.a, new.b):
+                if end != "world" and end.split("/")[0] not in parts:
+                    raise ValueError(f"no rigid box or breakable named {end.split('/')[0]!r}")
+        except (TypeError, ValueError, AttributeError) as e:
+            raise CommandError(str(e)) from None
+        self._checkpoint(f"change joint {name}")
+        self.scene.joints = [new if j is old else j for j in self.scene.joints]
+        self._invalidate()
+        return asdict(new)
+
+    @_guarded(mutates=True)
+    def join_nearest(self, name: str, kind: str = "fixed") -> dict:
+        """Join a rigid box or breakable to the nearest other one, or to the ground if that is nearer, where they meet (or
+        halfway between them). Returns the new joint; change it with set_joint."""
+        from ..destruction.joints import nearest
+
+        try:
+            b, point = nearest(self.scene, name)
+        except ValueError as e:
+            raise CommandError(str(e)) from None
+        base = f"{name}-{'ground' if b == 'world' else b}"
+        taken = {j.name for j in self.scene.joints}
+        new = next(n for n in (base, *(f"{base}-{i}" for i in range(2, len(taken) + 3))) if n not in taken)
+        return self.add_joint(new, name, b, kind, point, stiffness=1.0e4 if kind == "spring" else 0.0)
 
     @_guarded(mutates=True)
     def remove_joint(self, name: str) -> list[dict]:
@@ -1561,8 +1692,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         prefix = f"{node}_" if prefix is None else str(prefix)
         if not isinstance(resolution, int) or not 16 <= resolution <= 600:
             raise CommandError("resolution must be a whole number from 16 to 600")
-        if not isinstance(pieces, int) or not 1 <= pieces <= 5000:
-            raise CommandError("pieces must be from 1 to 5000")
+        if not isinstance(pieces, int) or not 1 <= pieces <= 50000:
+            raise CommandError("pieces must be from 1 to 50000")
         if joint not in ("none", "fixed", "weld", "glue", "bolt", "nail", "ball", "hinge"):
             raise CommandError("joint must be none, fixed, weld, glue, bolt, nail, ball or hinge")
         try:
@@ -2043,7 +2174,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 if (sim.frame in wanted) if wanted is not None else (sim.frame % every == 0 or sim.frame == end):
                     p = sim.solvers["gas"].write_vdb(out / f"gas_{sim.frame:04d}.vdb")
                     files.append({"frame": sim.frame, "file": p.name})
-            d = self.scene.gas_domains[0]
+            d = self._gas_domain()
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, **d.drawn(),
                         "fire": "soot" if sim.solvers["gas"].oxygen else "flame",
@@ -2719,7 +2850,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
             cache = dict(self._geo_cache)
-        shown = scene_view.for_picture(g.data)
+        shown = scene_view.for_picture(g.data, self.scene, frame, self.motion)
         value = (g if shown is g.data else G.Graph(shown)).evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
         with self._geo_lock:
             self._geo_cache.update(cache)
@@ -2790,6 +2921,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
 
     def node_key(self, node: str, frame: float, graph: dict) -> str:
         """The content key of a node's result in ``graph`` ("" when it has none): another key, another result."""
+        graph = scene_view.for_picture(graph, self.scene, frame, self.motion)
         try:
             return G._Run(G.Graph(graph), {}, G.Cooked(), frame, self.scene.settings.fps).key(node)
         except (G.GraphError, ValueError, TypeError, KeyError):
@@ -3127,10 +3259,17 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                                    "check for overlapping objects or extreme settings")
             if self.recorder:
                 self._record_frame(sim)
+            if solve.needs_motion(self.scene):  # a camera follows, focuses on or shakes with what is simulated
+                self._note_motion()
             progress.report(_ + 1, frames, f"frame {sim.frame}")
             if self.autosave_path is not None and time.monotonic() - self._autosaved_at > self.autosave_seconds:
                 self._write_autosave()
         return self.get_scene_stats()
+
+    def _note_motion(self) -> None:
+        from .snapshot import snapshot
+
+        self.motion.note(self.scene, snapshot(self))
 
     def _note_build(self, built: dict) -> None:
         self._digest_pending = False
@@ -3232,7 +3371,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         self.scene.save(scene_file)
         cmd = [sys.executable, *(["--simworker"] if getattr(sys, "frozen", False) else ["-m", "orrunfx.core.simworker"]),
                "--scene", str(scene_file), "--cache", str(p), "--end", str(end)]
-        if self.scene.gas_domains:  # the cache holds no gas: the bake writes each frame's VDB beside it
+        if self._gas_domain() is not None:  # the cache holds no gas: the bake writes each frame's VDB beside it
             gas_dir.mkdir(parents=True, exist_ok=True)
             cmd += ["--gas-dir", str(gas_dir)]
         if memory_limit_gb:
@@ -3306,6 +3445,12 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 continue
         return dict(sorted(out.items()))
 
+    def _gas_domain(self):
+        """The scene's gas domain, or the one made for the dust of what breaks (gas/dust.py), or None."""
+        from ..gas.dust import domain
+
+        return self.scene.gas_domains[0] if self.scene.gas_domains else domain(self.scene)
+
     @_guarded(mutates=False)
     def export_baked_gas(self, folder: str, start: int = 1, end: int = 0, every: int = 1) -> dict:
         """Copy the baked smoke and fire frames ``start``..``end`` (0 = the last baked; every ``every``-th) into
@@ -3316,7 +3461,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         _check(V.check_int, start, "start", 0, 10**6)
         _check(V.check_int, end, "end", 0, 10**6)
         _check(V.check_int, every, "every", 1, 10**4)
-        if not self.scene.gas_domains:
+        d = self._gas_domain()
+        if d is None:
             raise CommandError("the scene has no gas domain")
         baked = self._baked_gas_frames()
         if not baked:
@@ -3340,7 +3486,6 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 tmp.replace(dst)
                 files.append({"frame": f, "file": dst.name})
             burns, fire = _burns(baked[picked[-1]])
-            d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
                         "voxel_size": d.voxel_size, "ambient": d.ambient, **d.drawn(),
                         "fire": fire,
@@ -3523,6 +3668,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         if close is not None:
             close()
         self.sim = None
+        if getattr(self, "motion", None) is not None:
+            self.motion.clear()
 
     def _ensure_sim(self) -> Simulation:
         if self.sim is None:
@@ -3581,7 +3728,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
     reads = any(s.field_colliders or any(w.surface for w in s.weathers) or any(w.shape == "model" for w in s.liquid_bodies)
                 for s in (a, b))
     keys = _SIM_KEYS + (("graph",) if reads else ())
-    return not all(_same(getattr(a, k), getattr(b, k)) for k in keys)
+    return not all(_same(without(a.graph), without(b.graph)) if k == "graph" else _same(getattr(a, k), getattr(b, k)) for k in keys)
 
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
@@ -3595,6 +3742,10 @@ def _sim_part(d: dict) -> dict:
     if (d.get("field_colliders") or any(w.get("surface") for w in d.get("weathers") or ())
             or any(w.get("shape") == "model" for w in d.get("liquid_bodies") or ())):
         keys += ("graph",)  # these read their fields from the graph
+    if "graph" in keys:
+        from ..camera.nodes import without
+
+        d = {**d, "graph": without(d.get("graph"))}
     return {k: d.get(k) for k in keys}
 
 
@@ -3796,6 +3947,8 @@ for _name in COMPOSE_COMMANDS:  # layers, references and brick frames: each chan
     setattr(Engine, _name, _guarded(mutates=_name not in COMPOSE_READS)(getattr(Engine, _name)))
 for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only read (they may step the sim)
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
+for _name in CAMERA_COMMANDS:  # cameras: each change is one undo step; lists and takes only read
+    setattr(Engine, _name, _guarded(mutates=_name not in CAMERA_READS)(getattr(Engine, _name)))
 for _name in FILE_COMMANDS:  # files of other tools: bringing one in is one undo step; the rest only read
     setattr(Engine, _name, _guarded(mutates=_name == "import_scene")(getattr(Engine, _name)))
 for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change is one undo step; lists only read
@@ -3832,9 +3985,9 @@ COMMANDS = [
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
-    "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
+    "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

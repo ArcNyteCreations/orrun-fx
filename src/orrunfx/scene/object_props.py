@@ -9,9 +9,8 @@ docs/BLENDER_OBJECT_PROPS.md (the inventory diff) honest.
 
 Storage: ``graph["props"][object name] = {key: value}``, only values that differ from the default (absent = the
 default), so scenes saved before format 17 load unchanged and a scene that changes nothing stores nothing. Custom
-properties live under the ``custom`` key as {name: number | text}. The settings are kept and round-trip; which
-part of the app acts on each is listed in ``effect`` (several wait for their subsystem: the renderer's ray
-visibility, the viewport's display overrides).
+properties live under the ``custom`` key as {name: number | text}. What
+acts on each is named in ``effect``: renders (render/object_settings.py), the viewport, or nothing yet ("stored").
 """
 
 from __future__ import annotations
@@ -44,7 +43,10 @@ class PropDef:
     hi: float = 1e9
     unit: str = ""
     options: tuple = ()
-    effect: str = "stored"  # what acts on it: today every setting is stored and saved; the note names its future reader
+    decimals: int = 2
+    step: float = 1.0
+    most: int = 256  # characters of a text
+    effect: str = "stored"  # what acts on it; "stored": nothing yet
 
     def check(self, v):
         """The value in its stored form, or PropError."""
@@ -117,7 +119,7 @@ COMMON: tuple[PropDef, ...] = (
     _p("instance_collection", "Instance set", "OBJECT", "Instancing", "text", "", "instance_collection"),
     _p("instance_scale", "Scale by face", "OBJECT", "Instancing", "bool", False, "use_instance_faces_scale"),
     _p("motion_path", "Show motion path", "OBJECT", "Motion paths", "bool", False, "motion_path",
-       effect="stored; the viewport will read it"),
+       effect="the viewport"),
     _p("motion_path_range", "Range", "OBJECT", "Motion paths", "enum", "SCENE", "animation_visualization.motion_path.range",
        options=("SCENE", "KEYS", "MANUAL")),
     _p("motion_path_start", "Start", "OBJECT", "Motion paths", "int", 1, "animation_visualization.motion_path.frame_start",
@@ -138,30 +140,39 @@ COMMON: tuple[PropDef, ...] = (
     _p("lock_rotation", "Lock rotation", "TRANSFORM", "Locks", "bvec3", [False, False, False], "lock_rotation"),
     _p("lock_scale", "Lock scale", "TRANSFORM", "Locks", "bvec3", [False, False, False], "lock_scale"),
     # VISIBILITY: the chips (viewport, render, selectable) and ray visibility
-    _p("show_viewport", "In viewport", "VISIBILITY", "Show in", "bool", True, "hide_viewport", effect="stored; the viewport will read it"),
-    _p("show_render", "In renders", "VISIBILITY", "Show in", "bool", True, "hide_render", effect="stored; the renderer will read it"),
+    _p("show_viewport", "In viewport", "VISIBILITY", "Show in", "bool", True, "hide_viewport", effect="the viewport"),
+    _p("show_render", "In renders", "VISIBILITY", "Show in", "bool", True, "hide_render", effect="renders"),
     _p("selectable", "Selectable", "VISIBILITY", "Show in", "bool", True, "hide_select"),
-    _p("ray_camera", "Camera", "VISIBILITY", "Ray visibility", "bool", True, "visible_camera", effect="stored; the renderer will read it"),
-    _p("ray_diffuse", "Diffuse", "VISIBILITY", "Ray visibility", "bool", True, "visible_diffuse", effect="stored; the renderer will read it"),
-    _p("ray_glossy", "Glossy", "VISIBILITY", "Ray visibility", "bool", True, "visible_glossy", effect="stored; the renderer will read it"),
+    _p("ray_camera", "Camera", "VISIBILITY", "Ray visibility", "bool", True, "visible_camera", effect="renders"),
+    _p("ray_diffuse", "Diffuse", "VISIBILITY", "Ray visibility", "bool", True, "visible_diffuse", effect="renders"),
+    _p("ray_glossy", "Glossy", "VISIBILITY", "Ray visibility", "bool", True, "visible_glossy", effect="renders"),
     _p("ray_transmission", "Transmission", "VISIBILITY", "Ray visibility", "bool", True, "visible_transmission",
-       effect="stored; the renderer will read it"),
+       effect="renders"),
     _p("ray_volume", "Volume scatter", "VISIBILITY", "Ray visibility", "bool", True, "visible_volume_scatter",
-       effect="stored; the renderer will read it"),
-    _p("ray_shadow", "Shadow", "VISIBILITY", "Ray visibility", "bool", True, "visible_shadow", effect="stored; the renderer will read it"),
-    _p("holdout", "Holdout", "VISIBILITY", "Mask", "bool", False, "is_holdout", effect="stored; the renderer will read it"),
-    _p("shadow_catcher", "Shadow catcher", "VISIBILITY", "Mask", "bool", False, "is_shadow_catcher", effect="stored; the renderer will read it"),
+       effect="renders"),
+    _p("ray_shadow", "Shadow", "VISIBILITY", "Ray visibility", "bool", True, "visible_shadow", effect="renders"),
+    _p("holdout", "Holdout", "VISIBILITY", "Mask", "bool", False, "is_holdout", effect="renders"),
+    _p("shadow_catcher", "Shadow catcher", "VISIBILITY", "Mask", "bool", False, "is_shadow_catcher", effect="renders"),
+    _p("lit_by", "Lit by", "VISIBILITY", "Light linking", "text", "", "light_linking.receiver_collection", effect="renders",
+       help="Names of the lamps that light it, with commas. Empty: all of them. Start with 'not' for all but these"),
+    _p("shadows_from", "Shadows from", "VISIBILITY", "Light linking", "text", "", "light_linking.blocker_collection", effect="renders",
+       help="Names of the lamps it throws a shadow from, written the same way"),
+    _p("motion_blur", "Motion blur", "VISIBILITY", "Movement", "bool", True, "cycles.use_motion_blur", effect="renders",
+       help="Off: it stays sharp in a render with motion blur"),
+    _p("held_frames", "Held frames", "VISIBILITY", "Movement", "int", 1, "none", lo=1, hi=1000, effect="renders and the viewport",
+       help="A new pose every so many frames, as in drawn film: 2 is on twos. The simulation runs on underneath. 1: every frame"),
+    _p("held_from", "Counted from frame", "VISIBILITY", "Movement", "int", 0, "none", lo=0, hi=1048574, effect="renders and the viewport"),
     # DISPLAY: viewport display
-    _p("show_name", "Name", "DISPLAY", "Show", "bool", False, "show_name", effect="stored; the viewport will read it"),
-    _p("show_axes", "Axes", "DISPLAY", "Show", "bool", False, "show_axis", effect="stored; the viewport will read it"),
-    _p("show_wire", "Wireframe", "DISPLAY", "Show", "bool", False, "show_wire", effect="stored; the viewport will read it"),
-    _p("show_bounds", "Bounds", "DISPLAY", "Show", "bool", False, "show_bounds", effect="stored; the viewport will read it"),
-    _p("show_in_front", "In front", "DISPLAY", "Show", "bool", False, "show_in_front", effect="stored; the viewport will read it"),
+    _p("show_name", "Name", "DISPLAY", "Show", "bool", False, "show_name", effect="the viewport"),
+    _p("show_axes", "Axes", "DISPLAY", "Show", "bool", False, "show_axis", effect="the viewport"),
+    _p("show_wire", "Wireframe", "DISPLAY", "Show", "bool", False, "show_wire", effect="the viewport"),
+    _p("show_bounds", "Bounds", "DISPLAY", "Show", "bool", False, "show_bounds", effect="the viewport"),
+    _p("show_in_front", "In front", "DISPLAY", "Show", "bool", False, "show_in_front", effect="the viewport"),
     _p("display_as", "Display as", "DISPLAY", "Look", "enum", "TEXTURED", "display_type",
-       options=("TEXTURED", "SOLID", "WIRE", "BOUNDS"), effect="stored; the viewport will read it"),
+       options=("TEXTURED", "SOLID", "WIRE", "BOUNDS"), effect="the viewport"),
     _p("bounds_type", "Bounds shape", "DISPLAY", "Look", "enum", "BOX", "display_bounds_type",
        options=("BOX", "SPHERE", "CYLINDER", "CONE", "CAPSULE")),
-    _p("colour", "Object colour", "DISPLAY", "Look", "colour", [1.0, 1.0, 1.0, 1.0], "color", effect="stored; the viewport will read it"),
+    _p("colour", "Object colour", "DISPLAY", "Look", "colour", [1.0, 1.0, 1.0, 1.0], "color", effect="the viewport"),
 )
 CUSTOM_KEY = "custom"  # custom properties: {name: number | text}
 COMMON_BY_KEY = {p.key: p for p in COMMON}

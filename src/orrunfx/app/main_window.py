@@ -118,6 +118,7 @@ from .rig_controls import RigControls
 from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
+from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
@@ -141,6 +142,7 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "create_zone", "bake_node", "clear_node_bake", "create_effect", "create_window", "add_to_window", "move_in_window", "take_from_window")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 KEY_COLOURS = {"keyed": "#ffbe33", "animated": "#7bd88f"}  # a setting's key mark: a key on this frame, keys on others
+JOINT_OWNER = "__joint__:"  # ... when it edits a joint of the selected solid
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
@@ -250,18 +252,22 @@ SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_gri
 # Object properties grouped into panels, as Blender groups Transform, Physics...
 PANELS = {
     "rigid_box": (("Transform", ("position", "half_extents")), ("Rigid Body", ("density", "velocity")),
+                  ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
                   ("Sound", ("sound_material",))),
     "fluid_block": (("Domain", ("lo", "hi")), ("Fluid", ("spacing", "density", "viscosity"))),
     "breakable": (("Transform", ("position", "half_extents", "rotation")),
                   ("Material", ("material", "density", "velocity")),
+                  ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
                   ("Fracture", ("pieces", "style", "seed", "impact", "impact_focus", "grain", "detail")),
-                  ("Glue", ("glue", "strength", "anchored")), ("Debris", ("debris", "dust")),
+                  ("Breaks Again", ("breaks", "max_pieces")),
+                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots", "fissure")),
+                  ("Rebar", ("rebar", "rebar_size")), ("Debris", ("shards", "dust_cloud", "debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
     "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (rig_lens)
     "metal_sheet": (("Transform", ("position", "size", "rotation")),
                     ("Metal", ("material", "thickness", "resolution", "velocity")),
-                    ("Welds", ("welded", "weld_strength")), ("Sound", ("sound_material",))),
+                    ("Welds", ("welded", "weld_strength")), ("Tearing", ("tear", "tear_size")), ("Sound", ("sound_material",))),
     "gas_domain": (("Domain", ("lo", "hi", "voxel_size")),
                    ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling",
                             "gravity_scale", "time_scale")),
@@ -947,6 +953,13 @@ class MainWindow(QMainWindow):
         self.act_field_physical = A("Make Physical Parts from Field", self.field_to_physical, None, "mod_physics",
                                     tip="Turn the selected field node's material parts into breakables of their "
                                         "real materials, joined where they touch (Field Material tags the parts)")
+        self.act_join = A("Join to Nearest Solid", self.join_nearest, None, "mod_physics",
+                          tip="Hold the selected solid to the one it touches, the nearest one, or the ground. Its kind, "
+                              "limits, motor and strength are then in its Joints section")
+        self.act_fissure = A("Ground Fissure from This Frame", self.ground_fissure, None, "mod_physics",
+                             tip="A crack that runs through the ground along a curve, starting on the frame on screen "
+                                 "(put it where the foot lands). Uses the selected Field Spline, or makes a curve across "
+                                 "the ground to bend in Curve mode")
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
@@ -965,7 +978,7 @@ class MainWindow(QMainWindow):
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
                                                self.act_field_collider, self.act_field_water, self.act_field_pour,
-                                               self.act_field_drain])
+                                               self.act_field_drain, None, self.act_fissure, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -987,6 +1000,14 @@ class MainWindow(QMainWindow):
         self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
                                   tip="Spheres of each library material in front of the scene, in Lit: check that "
                                       "materials shade as they should")
+        self.act_look_through = A("Look Through Camera", lambda: self.camera_view.toggle(), "Num+0", "view_perspective",
+                                  tip="See the shot through its camera, and back  (Numpad 0)")
+        self.act_camera_to_view = A("Camera to View", lambda: self.camera_view.view_to_camera(), "Ctrl+Alt+Num+0", "view_perspective",
+                                    tip="Put the shot's camera where the view is now, or make one there  (Ctrl+Alt+Numpad 0)")
+        self.act_camera_lock = A("Lock Camera to View", self.set_camera_lock, None, None, checkable=True,
+                                 tip="While looking through a camera, orbit, pan and zoom move the camera")
+        self.act_render_takes = A("Render Takes", lambda: self.render_takes(), None, "render_animation",
+                                  tip="Render the play range once through each camera, from the same simulation")
         self.act_handles = A("Show Handles", self.set_handles_visible, "Ctrl+`", "empty_arrows", checkable=True,
                              checked=True, tip="Show the selected node's handles in the viewport  (Ctrl+`)")
         self.act_handle_next = A("Next Handle", lambda: self.cycle_handle(1), "]", None,
@@ -1017,6 +1038,16 @@ class MainWindow(QMainWindow):
         for key, icon_name, label in VIEWS:
             m.addAction(icon(icon_name), f"{label} View", lambda k=key: self.set_view(k))
         m.addAction(icon("zoom_all"), "Frame All", self.frame_all).setShortcut(QKeySequence("F"))
+        m.addSeparator()
+        cams = m.addMenu(icon("view_perspective"), "Cameras")
+        cams.addActions([self.act_look_through, self.act_camera_to_view, self.act_camera_lock, self.act_render_takes])
+        known = self.camera_view.cameras() if getattr(self, "camera_view", None) is not None else {}
+        if known:
+            cams.addSeparator()
+        for node, p in known.items():
+            a = cams.addAction(p.get("name") or node, lambda n=node: self.camera_view.look(n))
+            a.setCheckable(True)
+            a.setChecked(getattr(self.viewport.camera, "node", None) == node)
         m.addSeparator()
         sh = m.addMenu(icon("shading_rendered"), "Shading")
         for key, icon_name, label, tip in shadings():
@@ -1388,6 +1419,15 @@ class MainWindow(QMainWindow):
         self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
         self.lighting_dock.hide()
+        # cameras: the shot's cameras, ready shots and how the view through one looks (docs/CAMERAS.md)
+        from .camera_view import CameraView
+        from .cameras_panel import CamerasPanel
+
+        self.camera_view = CameraView(self)
+        self.cameras_panel = CamerasPanel(self)
+        self.cameras_dock = self._dock("Cameras", "view_perspective", self.cameras_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.cameras_dock)
+        self.cameras_dock.hide()
         # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
         from .flesh_panel import FleshPanel
 
@@ -2684,7 +2724,21 @@ class MainWindow(QMainWindow):
         self.send("remove_coupling", source=source, target=target)
         self._scene_changed(target_frame)
 
+    def _only_cameras(self, command: str, args: dict) -> bool:
+        """Whether an edit touches camera nodes alone, or an object's small settings: no frame needs simulating again
+        (core/commands.py _sim_changed)."""
+        if command == "set_object_props":
+            return True
+        if command in ("create_node", "create_wired_node"):
+            return str(args.get("type")).startswith("camera_")
+        nodes = self.engine.scene.graph["nodes"]
+        named = [args[k] for k in ("node", "name", "source", "target") if isinstance(args.get(k), str)] + list(args.get("nodes") or ())
+        return bool(named) and all(n in nodes and nodes[n]["type"].startswith("camera_") for n in named)
+
     def _graph_edit(self, command: str, **args) -> None:
+        if self._only_cameras(command, args):
+            self.send(command, **args)
+            return
         target_frame = self.slider.value()
         self.cancel_cook()
         self.stop()
@@ -3324,7 +3378,7 @@ class MainWindow(QMainWindow):
     @Slot(str, object, object)
     def _agent_request(self, name: str, args: dict, reply) -> None:
         """An agent's command reaches the UI thread: log it and queue it behind the artist's own."""
-        if changes_scene(name):
+        if changes_scene(name) and not self._only_cameras(name, args):
             self.stop()
             self.cancel_cook()
             self._clear_cache()
@@ -3752,6 +3806,7 @@ class MainWindow(QMainWindow):
 
     def _clear_cache(self) -> None:
         self.frames.clear()
+        self.engine.motion.clear()
         self._keep_playhead = None  # a new scene, a reset or an edit: only an edit sets it again (_scene_changed)
         self._resim = None
         self._baked_frames = 0
@@ -4946,6 +5001,65 @@ class MainWindow(QMainWindow):
             return
         self.send("field_to_physical", node=node)
 
+    def ground_fissure(self) -> None:
+        """Simulate > Ground Fissure from This Frame: along the selected Field Spline, or a new curve over the ground."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        picked = self.selected_node or self.selected
+        args: dict = {"start": float(self.slider.value())}
+        if picked in nodes and nodes[picked]["type"] == "field_spline":
+            args["curve"] = picked
+        else:
+            blocks = [b for b in self.engine.scene.breakables if b.shape == "box" and b.name in nodes and not b.fissure]
+            ground = next((b for b in blocks if b.name == picked), None)
+            if ground is None:
+                args.update(origin=[-2.0, 0.0, 0.0], target=[2.0, 0.0, 0.0])
+            else:  # along its longer side, from near one end to near the other
+                import numpy as np
+
+                from ..destruction.build import world_mesh
+
+                v = world_mesh(ground)[0]
+                lo, hi = v.min(0), v.max(0)
+                mid, k = 0.5 * (lo + hi), int(np.argmax((hi - lo)[:2]))
+                a, b = ([float(mid[0]), float(mid[1]), float(hi[2])] for _ in range(2))
+                a[k], b[k] = float(mid[k] - 0.35 * (hi - lo)[k]), float(mid[k] + 0.35 * (hi - lo)[k])
+                args.update(ground=ground.name, origin=a, target=b, width=round(float((hi - lo)[:2].min()) / 12, 3))
+        self.send_args("create_fissure", args)
+
+    def join_nearest(self) -> None:
+        """Simulate > Join to Nearest Solid, on the selected rigid box or breakable."""
+        scene = self.engine.scene
+        if self.selected not in {o.name for o in (*scene.rigid_boxes, *scene.breakables)}:
+            self.notice("Select a rigid box or a breakable first: it is joined to what it touches")
+            return
+        self.send("join_nearest", name=self.selected)
+
+    def _fill_joints(self, name: str) -> None:
+        """A section for each joint that holds a solid."""
+        for j in [j for j in self.engine.scene.joints if name in (j.a.split("/")[0], j.b.split("/")[0])]:
+            keys = ["enabled", "kind"]
+            if j.kind == "weld":
+                keys += ["force_per_metre", "spacing"]
+            elif j.kind in ("bolt", "nail"):
+                keys += ["fasteners", "spacing", "break_force", "break_torque"]
+            else:
+                keys += ["pass_through"] * (j.kind not in ("fixed", "glue"))
+                if j.kind in ("hinge", "slider", "piston"):
+                    keys += ["axis", "limited", *["lower", "upper"] * j.limited, "motor_force",
+                             *["motor_speed"] * (j.motor_force > 0)]
+                keys += ["stiffness", "damping"] * (j.kind == "spring")
+                keys += ["break_force", *["break_torque"] * (j.kind not in ("ball", "spring"))]
+            panel = PropPanel(f"Joint: {j.name}")
+            who = QLabel(f"{j.a} to {'the ground' if j.b == 'world' else j.b}")
+            who.setObjectName("faint")
+            panel.body_layout.addWidget(who)
+            self._rows(panel, "joint", JOINT_OWNER + j.name, {**vars(j), "axis": list(j.axis)}, keys)
+            drop = QPushButton("Remove joint")
+            drop.setObjectName("flat")
+            drop.clicked.connect(lambda _=False, n=j.name: self.send("remove_joint", name=n))
+            panel.body_layout.addWidget(drop)
+            self.params_layout.addWidget(panel)
+
     def field_to_hardware(self) -> None:
         """Simulate > Make Cloth Hardware from Field, on the selected field node."""
         node = self.selected_node or self.selected
@@ -5038,11 +5152,14 @@ class MainWindow(QMainWindow):
         if name == "create_window" and origin == "UI" and isinstance(result, dict):
             self._select_after = result["net"]
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
-                    "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
+                    "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure",
+                    "set_joint", "join_nearest", "remove_joint",
                     "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
+        if name in ("set_object_props", "undo", "redo") and (now := self.frames.get(self.slider.value())) is not None:
+            self._show(now)  # held frames may show another pose
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
                                                                                   "load_scene", "run_script")):
             self.match_window.on_done(name, result)
@@ -5056,6 +5173,12 @@ class MainWindow(QMainWindow):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
+        if getattr(self, "camera_view", None) is not None and changes_scene(name) or name in (*CAMERA_COMMANDS, "add_marker", "remove_marker", "set_render_settings"):
+            if name in CAMERA_COMMANDS and origin == "UI":  # nodes may be new: the graph, the outliner and undo show them
+                self._refresh_scene()
+                self._refresh_markers()
+                self._update_undo_buttons()
+            self.camera_view.on_done(name, result)
         if name in FLESH_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene", "create_object", "delete_object",
                                               "set_param", "run_script"):
             self._flesh_done(name)
@@ -5065,7 +5188,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -5106,6 +5229,10 @@ class MainWindow(QMainWindow):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "create_fissure" and isinstance(result, dict):
+            self._scene_changed(self.slider.value())
+            self.notice(f"Made {result['node']}: bend its path ({result['curve']}) in Curve mode; its settings are on the "
+                        "node", 8000)
         if name == "field_to_hardware" and isinstance(result, dict) and result.get("name"):
             self._scene_changed(self.slider.value())
             self.notice(f"Made hardware {result['name']} ({result['material']}, {result['triangles']:,} triangles)"
@@ -5302,9 +5429,11 @@ class MainWindow(QMainWindow):
                 for f, old in resim["frames"].items():
                     if f < snap.frame:
                         self.frames[f] = old
+                        self.engine.motion.note(self.engine.scene, old)
             if snap.frame > 0:
                 hold, self._keep_playhead = getattr(self, "_keep_playhead", None), None
         self.frames[snap.frame] = snap
+        self.engine.motion.note(self.engine.scene, snap)  # cameras that follow or feel it, whichever process stepped it
         self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = max(self.frames)
         self.slider.has_cache = True
@@ -5362,7 +5491,10 @@ class MainWindow(QMainWindow):
             self._show(self.frames[max(cached)])
 
     def _show(self, snap: Snapshot) -> None:
-        self.viewport.set_snapshot(snap)
+        from ..render.object_settings import hold
+
+        self.viewport.recorded = self.frames
+        self.viewport.set_snapshot(hold(snap, self.engine.scene, self.frames.get))  # objects drawn on held frames
         self._show_heat_scale()
         self.frame_label.setText(f"F {snap.frame:03d}")
         self.time_label.setText(f"{snap.time:.2f} s")
@@ -5610,6 +5742,34 @@ class MainWindow(QMainWindow):
             return False
         return self._final().start(frames)
 
+    def render_takes(self) -> bool:
+        """The play range once through each camera with Render As Its Own Take on, one after the other."""
+        from ..core.camera_commands import own_names
+
+        known = self.camera_view.cameras()
+        cams = [k for k, p in known.items() if p.get("take", True)]
+        if not cams:
+            self.notice("No camera has Render As Its Own Take on" if known else "There is no camera yet: see the Cameras panel", 5000)
+            return False
+        s = self.slider
+        frames = [f for f in sorted(self.frames) if s.range_in <= f <= s.range_out]
+        if not self.engine.scene.object_names():
+            frames = list(range(int(s.range_in), int(s.range_out) + 1))
+        if not frames:
+            self.notice("Cook the play range first: takes render cooked frames", 5000)
+            return False
+        names = own_names(self.engine.scene)
+        if not self._final().start(frames, camera=cams[0], take=names[cams[0]]):
+            return False
+        self._takes, self._take_frames = [(k, names[k]) for k in cams[1:]], frames
+        return True
+
+    def set_camera_lock(self, on: bool) -> None:
+        self.viewport.lock_camera = bool(on)
+        if self.act_camera_lock.isChecked() != bool(on):
+            self.act_camera_lock.setChecked(bool(on))
+        self.cameras_panel.reload()
+
     def render_settings(self) -> None:
         from .final_render import RenderSettingsDialog
 
@@ -5626,8 +5786,14 @@ class MainWindow(QMainWindow):
         ok = [r for r in res if "error" not in r]
         bad = [r for r in res if "error" in r]
         if out["stopped"]:
+            self._takes = []
             self.notice(f"Render stopped: {len(ok)} of {len(out['jobs'])} frames written", 6000)
             return
+        if getattr(self, "_takes", None) and not bad:  # the next camera's take of the same frames
+            node, name = self._takes.pop(0)
+            QTimer.singleShot(0, self, lambda: self._final().start(self._take_frames, camera=node, take=name))
+            return
+        self._takes = []
         if bad or not ok:
             why = bad[0]["error"] if bad else f"the render process ended (code {out['code']})"
             self.notice(f"Render failed: {why}", 10000)
@@ -5637,7 +5803,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "_quiet_render", False):  # tests and MCP-driven runs skip the result window
             return
         RenderResult(self, last["png"], last.get("exr"), out["notes"], sum(r.get("seconds", 0.0) for r in ok),
-                     bool(last.get("denoised"))).show()
+                     bool(last.get("denoised")), last.get("video")).show()
 
     def save_viewport_image(self, path: str | None = None) -> str | None:
         if not path:
@@ -6187,6 +6353,11 @@ class MainWindow(QMainWindow):
         panel.body_layout.addLayout(row)
         self.params_layout.addWidget(panel)
 
+    @staticmethod
+    def _shot_rows(s) -> tuple[dict, tuple]:
+        keys = ("fps", "gravity", "rigid_substeps", "rigid_iterations")
+        return {k: list(v) if isinstance(v := getattr(s, k), tuple) else v for k in keys}, keys
+
     def _fill_solver_lens(self, node_id: str) -> None:
         """A solver node has no settings of its own: the Lens shows what it simulates (each wired in node, a click
         selects it) and the shot's simulation settings that every solver shares (frame rate, gravity)."""
@@ -6207,7 +6378,7 @@ class MainWindow(QMainWindow):
         self.params_layout.addWidget(sims)
         s = self.engine.scene.settings
         shot = PropPanel("Shot simulation")
-        self._rows(shot, "settings", "__settings__", {"fps": s.fps, "gravity": list(s.gravity)}, ("fps", "gravity"))
+        self._rows(shot, "settings", "__settings__", *self._shot_rows(s))
         note = QLabel("Shared by every solver in the shot")
         note.setObjectName("faint")
         shot.body_layout.addWidget(note)
@@ -6312,13 +6483,12 @@ class MainWindow(QMainWindow):
         if kind == "breakable":
             if node is not None and node["type"] == "breakable":
                 obj = {**obj, **node["params"]}  # the node's own values (on/off, 0 = the material's)
-            else:  # a modeled solid from a file: changed by command (set_param) for now
-                panels = ()
-                note = QLabel(f"A modeled {obj['material']} solid in {obj['pieces']} pieces. Change it with "
-                              "set_param from the agent panel or a script.")
-                note.setObjectName("faint")
-                note.setWordWrap(True)
-                self.params_layout.addWidget(note)
+            else:  # a modeled solid: its shape is the mesh's
+                obj = {**obj, **{k: "on" if obj[k] else "off" for k in ("glue", "anchored", "asleep")},
+                       "density": obj["density"] or 0.0}
+                panels = [(t, [k for k in keys if k != "half_extents"]) for t, keys in panels]
+        elif kind == "rigid_box":
+            obj = {**obj, "asleep": "on" if obj["asleep"] else "off"}
         for title, keys in panels:
             panel = PropPanel(title)
             if self._anim_node_of(name):  # an animated object shows its values on the current frame
@@ -6327,6 +6497,8 @@ class MainWindow(QMainWindow):
             self._rows(panel, kind, name, obj, keys)
             panel.body.setEnabled(maker == name and not preset)
             self.params_layout.addWidget(panel)
+        if kind in ("rigid_box", "breakable"):
+            self._fill_joints(name)
         rig_lens.fill(self, name, obj)  # Pose section for a character
         live = PropPanel("Live")
         self.live_label = QLabel("–")
@@ -6348,7 +6520,7 @@ class MainWindow(QMainWindow):
         s = self.engine.scene.settings
         self._title_row("scene_data", "text", self.scene_label.text(), "")
         sim = PropPanel("Simulation")
-        self._rows(sim, "settings", "__settings__", {"fps": s.fps, "gravity": list(s.gravity)}, ("fps", "gravity"))
+        self._rows(sim, "settings", "__settings__", *self._shot_rows(s))
         dev = QLabel(f"Device: {s.device or 'best available (RTX if present)'}   ·   "
                      f"{'repeatable runs' if s.repeatable else 'fast runs'}")
         dev.setObjectName("faint")
@@ -7762,6 +7934,8 @@ class MainWindow(QMainWindow):
         if frame == getattr(self, "_anim_frame", None):
             return
         self._anim_frame = frame
+        if getattr(self, "camera_view", None) is not None:
+            self.camera_view.sync()  # cameras move with the playhead
         self.curves.set_frame(frame)
         g = self.engine.scene.graph
         shown = self.selected_node or (self.selected if self.selected in g["nodes"] else None)
@@ -7854,16 +8028,21 @@ class MainWindow(QMainWindow):
             self.cloth_settings.setdefault(name[len(TOOL_OWNER):], {})[key] = float(value)
             return
         settings = name == "__settings__"
+        joint = name[len(JOINT_OWNER):] if name.startswith(JOINT_OWNER) else None
         node = name[len(NODE_OWNER):] if name.startswith(NODE_OWNER) else None
         try:  # the field may belong to an object or node that a queued command (undo, delete) just removed
-            if node:
+            if joint is not None:
+                current = getattr(next(j for j in self.engine.scene.joints if j.name == joint), key)
+                spec = P.spec("joint", key)
+                value = int(round(value)) if spec is not None and spec.integer else value
+            elif node:
                 current = self.engine.get_node(node)["params"][key]
                 if self._spec("", name, key).integer:
                     value = int(round(value))
             else:
                 current = getattr(self.engine.scene.settings, key) if settings else self.engine.get_object(name)[key]
-        except (CommandError, KeyError):
-            self.notice(f"{node or name} no longer exists")
+        except (CommandError, KeyError, StopIteration):
+            self.notice(f"{joint or node or name} no longer exists")
             return
         if axis:
             new = list(current) if current is not None else [0.0, 0.0, 0.0]  # an unset point (an impact) starts at 0
@@ -7890,7 +8069,9 @@ class MainWindow(QMainWindow):
         self.cancel_cook()
         self.stop()
         if settings:
-            self.send("set_settings", **{key: new})
+            self.send("set_settings", **{key: int(round(new)) if isinstance(current, int) else new})
+        elif joint is not None:
+            self.send("set_joint", name=joint, settings={key: new})
         elif node:
             self.send("set_node_param", name=node, param=key, value=new)
         else:
@@ -8136,6 +8317,7 @@ class MainWindow(QMainWindow):
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
                 "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
+                "Cameras": getattr(self, "cameras_dock", None),
                 "Flesh": getattr(self, "flesh_dock", None),
                 "Library": getattr(self, "library_dock", None)}.get(name)
 
@@ -8162,6 +8344,7 @@ class MainWindow(QMainWindow):
             self.stage.on_scrub = self.slider.setValue  # the bottom arm's mini ruler
             self.stage.on_view_lift = self._stage_lift  # the shot moves up while the timeline drawer is open
             self.viewport.lift_now = self.stage.view_shift_px  # framing while it is open lifts by what it covers now
+            self.viewport.shot_area = self.stage.shot_rect  # several cameras side by side share it
             self.viewport.frame_room = self.stage.shot_size  # a pinned frame: framing fits what the shot keeps
             self.stage.on_bench = self._bench_changed
             self.stage.on_pin_state = self._bench_pin_state
@@ -8855,7 +9038,8 @@ class MainWindow(QMainWindow):
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
         fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
-        self.stage.set_camera(f"persp {round(12.0 / math.tan(fov / 2))}mm" if fov else "persp")
+        name = str(getattr(self.viewport.camera, "name", "") or "") if self.viewport.looking_through() else ""
+        self.stage.set_camera((name if len(name) < 17 else name[:15] + "…") or (f"persp {round(12.0 / math.tan(fov / 2))}mm" if fov else "persp"))
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
         adding = getattr(self, "_select_after", None)  # an add is on its way: say so, never "Nothing selected"
         label = f"{picked} · hidden (Alt+H)" if picked and picked in self.viewport.hidden else picked

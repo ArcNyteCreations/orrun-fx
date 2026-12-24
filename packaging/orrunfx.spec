@@ -37,6 +37,10 @@ binaries += b
 hidden += h
 # OpenUSD (usd-core, a core dependency): the cache export and every USD reader. Its plugins load plugInfo.json
 # by path, so the whole package goes.
+d, b, h = collect_all("av")  # PyAV with its FFmpeg libraries: video and picture files of renders (render/picture.py)
+datas += d
+binaries += b
+hidden += [*h, "OpenEXR", "Imath"]
 d, b, h = collect_all("pxr")
 datas += d
 binaries += b

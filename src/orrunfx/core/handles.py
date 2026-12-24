@@ -98,6 +98,12 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "box_mesh": (_move("center"), _box_centre("center", "size")),
     "sphere_mesh": (_move("center"), HandleSpec("radius", "radius", ("radius",), "Drag a dot to set the radius",
                                                 origin=("center",))),
+    # cameras (docs/CAMERAS.md)
+    "camera_body": (_move("position", "Drag to move the camera"), _move("target", "Drag to move the point it looks at")),
+    "camera_focus": (_move("point", "Drag to move the focus point"),),
+    "camera_rig": (_move("offset", "Drag to move the rig from where the camera stands"),),
+    "camera_operator": (_move("point", "Drag to move the point the operator keeps in frame"),),
+    "camera_impact": (_move("place", "Drag to where the ground shakes"),),
     "line": (_move("origin"), HandleSpec("direction", "vector", ("direction", "length"),
                                          "Drag the tip to aim the line and set its length", origin=("origin",))),
     "group_create": (_box_corners(help="The bounding box of the group (bounding box mode)"),),

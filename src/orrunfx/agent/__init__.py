@@ -53,7 +53,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch", "add_size", "set_size", "remove_size", "place_hardware",
                 "pattern_image", "auto_sew", "trace_pattern"),
     "hair": ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats", "bake_hair_hull"),
-    "destruction": ("add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
+    "destruction": ("create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
                     "destruction_sound"),
     "fields": ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list", "field_damage_remove",
                "field_damage_from_sim", "field_pull", "field_bevel", "field_slot", "field_loopcut",
@@ -106,6 +106,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "map": ("scene_map", "map_select", "map_fly_to"),  # the scene map: list/plot objects, select, fly the view
     "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export"),  # the terrain generator
     "render": ("get_render_settings", "set_render_settings", "render_final"),
+    # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
+    "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
+                "get_view_settings", "set_view_settings", "render_takes"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
                  "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)

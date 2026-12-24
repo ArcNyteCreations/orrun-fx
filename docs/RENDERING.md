@@ -5,6 +5,8 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
 
 ## Final renders in the app (Orrun Render)
 
+Cameras, lenses, 3D, the anime look, which rays see an object, and every other render setting: [CAMERAS.md](CAMERAS.md).
+
 - **Render > Render Image (F12)** renders the frame on screen; **Render Animation (Ctrl+F12)** renders every cooked
   frame of the play range. **Stop Render** or Esc stops (frames already written stay). The viewport's own pictures
   moved to Save Viewport Image and Render Flipbook (no shortcut).
@@ -23,7 +25,7 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
   and the `Glare` pass holds what it changed (Combined less Glare is the picture without it). The still Rendered view
   shows it too.
 - **Motion blur** (Render Settings, scene format 14; plan `docs/plans/motion-blur-ocio.md`). Off by default; the
-  shutter is in frames, centred on the frame (0.5 = a 180 degree shutter). Each light sample is taken at its own
+  shutter is in frames, centred on the frame unless `blur_position` says otherwise (0.5 = a 180 degree shutter). Each light sample is taken at its own
   moment in the shutter (the pbrt-v4 / Cycles model), from three keys per thing that moves: the frame before, the
   frame and the frame after. The camera, fields (moved and turned), meshes and characters (bending skin), posed
   bodies (shells) and hair all blur; lamps don't move during the shutter. Works on every Vulkan GPU (no
@@ -39,8 +41,8 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
   tiles), boxes, broken pieces, sheets, cloth (each fabric's material), characters (posed skin mesh in skin
   shading until they are made as bricks), liquid (a smooth surface from the particles), smoke and fire (the
   bake's grids as a volume), hair, the Look's lamps and sky (gradient worlds are a real sky now) and the floor.
-  Notes in the result window say what was left out (sand grains need a grain primitive; HDRI worlds).
-- **Files.** A `.exr` output writes one multilayer EXR with Blender's pass names (Combined denoised plus
+  Object settings (Lens > Visibility) decide what of it each kind of ray sees. Notes in the result window say what was left out (sand grains need a grain primitive; HDRI worlds).
+- **Files.** The output's ending picks the format (pictures and videos, [CAMERAS.md](CAMERAS.md#files)). A `.exr` output writes one multilayer EXR with Blender's pass names (Combined denoised plus
   "Noisy Image", Depth, Normal, light passes, Cryptomatte) and a display PNG (the Render Settings view) beside it; `.png` writes the
   PNG only. Spectral renders write Combined only.
 - **How.** Each frame's scene is built in the app and rendered in a child process (`python -m orrunfx.app
@@ -51,7 +53,7 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
   line, for scripts and render farms ([INTERCHANGE.md](INTERCHANGE.md)).
 - **Moving camera.** The render camera can be keyed on every frame (`core/render_camera.py`): importing a scene file that
   holds a moving camera does it. Every final render follows it, motion blur included; setting a camera by hand removes
-  the keys. The simulation never runs again for it.
+  the keys. A Camera node in use comes before it ([CAMERAS.md](CAMERAS.md)). The simulation never runs again for it.
 - **Rendered view.** While the view moves it shows the real-time core (fields under the sun); when it is still,
   the film preview draws the whole shot, the same scene Render Image renders.
 

@@ -94,37 +94,48 @@ def _info(a) -> dict:
 
 def _render(a) -> dict:
     from ..core.progress import reporting
-    from ..render.orrun import output_paths
+    from ..core import render_options as RO
+    from ..core.render_camera import camera_at
+    from ..render.orrun import frame_files, output_paths, video_path
 
-    frames = chunk_of(a.frames, a.chunk) if a.chunk else a.frames
     out = str(Path(a.out).expanduser().absolute()) if a.out else ""
-    many = len(a.frames) > 1
+    e, _ = _open(a.scene, a.allow_broken)
+    pairs = dict(RO.frame_pairs(e.scene.render, a.frames))  # the number in a file's name -> the scene's frame it shows
+    pattern = out or e.scene.render.output
+    film = video_path(pattern) is not None
+    if film and a.chunk:
+        raise _Failed("a video can't be made in parts: render numbered pictures, e.g. --out shot_####.png")
+    frames = chunk_of(list(pairs), a.chunk) if a.chunk else list(pairs)
+    many = len(a.frames) > 1 and not film
     if many and out and "#" not in out:  # one name for a frame, whichever part or how few of them are left to render
         p = Path(out)
         out = str(p.with_name(f"{p.stem}_####{p.suffix}"))
-    e, _ = _open(a.scene, a.allow_broken)
-    pattern = out or e.scene.render.output
+    pattern = out or pattern
     if many and "#" not in pattern:
         p = Path(pattern)
         pattern = out = str(p.with_name(f"{p.stem}_####{p.suffix}"))
     skipped = []
-    if a.skip_existing:
+
+    def files(f: int) -> list[str]:
+        exr, png = output_paths(pattern, f)
+        lens, g = (camera_at(e.scene, float(pairs[f])) or {}).get("lens"), RO.of(e.scene.render)
+        return [p for x in ((exr, png), (None, png)) for p in frame_files(*x, lens, g)] if exr else frame_files(None, png, lens, g)
+
+    if a.skip_existing and not film:
         def there(f: int) -> bool:
-            exr, png = output_paths(pattern, f)
-            return all(p is None or (Path(p).is_file() and Path(p).stat().st_size > 0) for p in (exr, png))
+            return all(Path(p).is_file() and Path(p).stat().st_size > 0 for p in files(f))
 
         skipped = [f for f in frames if there(f)]
         frames = [f for f in frames if f not in skipped]
     if not frames:
         return {"frames": [], "skipped": skipped}
     with reporting(_say):
-        res = e.render_final(frames=",".join(map(str, frames)), output=out, spp=a.spp, width=a.width, height=a.height)
+        res = e._render_shot(",".join(map(str, a.frames)), a.spp, a.width, a.height, [("", out)], numbers=set(frames))[0]
     res["skipped"] = skipped
     if res.get("failed") and not a.allow_broken:
         for f in res["failed"]:  # pictures that lack the node: --skip-existing must not take them for finished ones
-            for p in output_paths(pattern, int(f)):
-                if p is not None:
-                    Path(p).unlink(missing_ok=True)
+            for p in files(int(f)):
+                Path(p).unlink(missing_ok=True)
         raise _Failed("the displayed node did not cook at frame " + "; ".join(f"{k}: {v}" for k, v in
                                                                               res["failed"].items()), res)
     return res

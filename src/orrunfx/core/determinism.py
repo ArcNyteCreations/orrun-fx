@@ -38,6 +38,10 @@ SOLVER_MODULES = (
     "orrunfx.audio.modal.synth",
 )
 
+# Newton's solvers take Warp's default when they are imported and keep it, so after a fast scene the next repeatable
+# one in the same session still ran some of their kernels fast, and varied on CUDA.
+NEWTON_SOLVERS = "newton._src.solvers."
+
 _repeatable = True
 
 
@@ -52,10 +56,10 @@ def use(repeatable: bool) -> None:
     _repeatable = bool(repeatable)
     m = mode()
     wp.config.deterministic = m
-    for name in SOLVER_MODULES:
-        module = sys.modules.get(name)
-        if module is not None:
-            wp.set_module_options({"deterministic": m}, module=module)
+    for name, module in list(sys.modules.items()):
+        if module is not None and (name in SOLVER_MODULES or name.startswith(NEWTON_SOLVERS)):
+            if wp.get_module_options(module)["deterministic"] != m:
+                wp.set_module_options({"deterministic": m}, module=module)
 
 
 def is_repeatable() -> bool:

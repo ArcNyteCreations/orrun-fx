@@ -1251,6 +1251,35 @@ def a_effect(r, w):
     w.add_effect(r.choice(list(EFFECTS)))
 
 
+def a_cameras(r, w):
+    """Cameras (docs/CAMERAS.md): add a ready shot, look through one, move it with the view, lock it, change what the view shows,
+    open the panel, switch an object's display settings."""
+    from orrunfx.camera.shots import SHOTS
+    from orrunfx.core.view_options import PANES
+
+    step = r.choice(["shot", "look", "look", "view", "lock", "panel", "options", "object"])
+    names = list(w.camera_view.cameras())
+    if step == "shot" and len(names) < 4:
+        w.send("create_camera", shot=r.choice(list(SHOTS)))
+    elif step == "look":
+        w.act_look_through.trigger()
+    elif step == "view":
+        w.act_camera_to_view.trigger()
+    elif step == "lock":
+        w.act_camera_lock.trigger()
+    elif step == "panel" and w.stage is not None:
+        w.toggle_drawer("Cameras", r.random() < 0.6)
+    elif step == "options":
+        w.send("set_view_settings", settings=r.choice([{"thirds": True}, {"safe": True}, {"sharp": r.choice(["off", "highlight", "blur"])},
+                                                       {"crop": "2.39"}, {"panes": r.choice(PANES)}]))
+    elif step == "object":
+        found = w.engine.scene.object_names()
+        if found:
+            w._graph_edit("set_object_props", name=r.choice(found), values=r.choice([
+                {"show_name": True}, {"show_axes": True}, {"display_as": r.choice(["TEXTURED", "WIRE", "BOUNDS"])}, {"show_in_front": True},
+                {"motion_path": True}, {"held_frames": r.choice([1, 2, 3])}, {"show_viewport": r.random() < 0.7}]))
+
+
 def a_scene_window(r, w):
     """Add a ready window, or a part to one there is: move one, take one out, write in one of its boxes."""
     from PySide6.QtWidgets import QPushButton
@@ -2019,7 +2048,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
@@ -2370,6 +2399,7 @@ ACTIONS = [
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
+ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
@@ -2500,6 +2530,22 @@ def test_rapid_undo_redo_does_not_desync(app, window, errors):
     settle(app, w)
     assert not errors.items, "\n".join(errors.items)
     check_consistent(w)
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_cameras_mixed_with_everyday_steps(app, window, errors, seed):
+    r = random.Random(seed)
+    for i in range(60):
+        f = r.choices([a_cameras, a_undo_burst, a_timeline, a_click_viewport, a_drag_viewport, a_wheel, a_select], [8, 1, 2, 2, 2, 1, 1])[0]
+        try:
+            f(r, window)
+        except Exception:
+            errors.items.append(f"step {i} {f.__name__}:\n{traceback.format_exc()}")
+        pump(app, 0.0)
+        assert not errors.items, errors.items[0]
+    window.stop()
+    settle(app, window)
+    assert not errors.items, errors.items[0]
 
 
 def test_every_effect_added_scrubbed_and_undone(app, window, errors):

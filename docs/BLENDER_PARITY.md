@@ -76,7 +76,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Camera lock parent | Relations | Missing | Home: Relations tray. |
 | Collections (membership) | Collections | Missing | Scene Map and Find list objects flat. Home: Relations tray plus Find page groups. |
 | Collection specials (instance, exclude) | Collections | Missing | Same as above. |
-| Light linking, shadow linking | Light Linking | Missing | Needs Orrun Render support first. Home: Light bench, Visibility tray. |
+| Light linking, shadow linking | Light Linking | Have | Visibility tray: Lit by, Shadows from. |
 | Shadow terminator settings | Shading | Missing | Renderer setting. Home: Visibility tray. |
 | Shading: shade smooth, auto smooth angle | Shading | Different | A field has no facets. Mesh export smoothing is set at Field to Mesh. |
 
@@ -99,8 +99,8 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Surface picking | Visibility | Missing | Home: Visibility tray. |
 | Show in viewports | Visibility | Partial | Display flag on nodes hides or shows a result. Not per object. Home: Visibility tray. |
 | Show in renders | Visibility | Missing | Home: Visibility tray. |
-| Ray visibility: camera | Visibility | Missing | Home: Visibility tray (Render bench honours it). |
-| Ray visibility: diffuse, glossy, transmission, volume scatter | Visibility | Missing | Cycles only. Orrun Render support unverified. |
+| Ray visibility: camera | Visibility | Have | Visibility tray. |
+| Ray visibility: diffuse, glossy, transmission, volume scatter | Visibility | Have | Visibility tray; not for loose grains, points and gas. |
 | Ray visibility: shadow | Visibility | Missing | Home: Visibility tray. |
 | Ray visibility: raycast (EEVEE) | Visibility | Not planned | EEVEE is not an Orrun FX renderer. |
 | Holdout | Visibility | Missing | Needed for compositing in Blender. Home: Visibility tray. |
@@ -141,10 +141,10 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Light: point, sun, spot, area | Partial | `Light` in `look/` (watts, metres, degrees). The Light verb is "not ready yet" and there is no light object in the Lens. Home: Light bench, Data tray. |
 | Light: power, colour, radius or size, spot size and blend, sun angle, specular, shadow, custom distance, nodes | Partial | Basic data exists. Per-light shadow, specular multiplier, IES and light nodes Missing. |
 | Light probe | Not planned | EEVEE feature. |
-| Camera: focal length, sensor, clip, shift, type | Partial | Render camera is eye, target, fov. Home: Data tray on a camera object, Render bench. |
-| Camera: depth of field (focus object or distance, f-stop, blades, rotation, ratio) | Missing | Home: Data tray. |
-| Camera: safe areas, passepartout, background images, composition guides | Missing | Home: Viewport display tray. |
-| Camera: stereoscopy | Undecided | |
+| Camera: focal length, sensor, clip, shift, type | Have | Camera Body and Lens nodes ([CAMERAS.md](CAMERAS.md)). |
+| Camera: depth of field (focus object or distance, f-stop, blades, rotation, ratio) | Have | Focus node. |
+| Camera: safe areas, passepartout, background images, composition guides | Have | Cameras panel > The view. |
+| Camera: stereoscopy | Have | 3D Pair node. |
 | Empty: display type, size, image | Missing | No empties. Locators for parenting would come with parenting. Home: Model bench, Add menu. |
 | Volume: grids, render, display | Partial | Gas and pyro write NanoVDB and VDB export. Import of a VDB as an object: Unverified. |
 | Armature: bones, bone collections, display, inverse kinematics | Partial | Rig mode has bones, chains, mirror, IK and FK. Bone collections and display options Missing. Home: Rig bench, Data tray. |
@@ -225,11 +225,11 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Blender area | Status | Orrun FX note and home |
 | --- | --- | --- |
 | Rigid body: active and passive | Have | `rigid_box` with density, velocity. Solver `rigid`. Home: Physics tray. |
-| Rigid body: collision shapes (box, sphere, capsule, cylinder, cone, convex hull, mesh) | Partial | Boxes and mesh colliders. Other primitives Unverified. |
-| Rigid body: mass, friction, bounciness, margin, damping, deactivation | Partial | Density and friction. Bounciness, damping and margin Unverified. |
+| Rigid body: collision shapes (box, sphere, capsule, cylinder, cone, convex hull, mesh) | Partial | Boxes; any mesh as a Breakable in one piece (its convex hull) or many (hollows kept). No exact sphere, capsule, cylinder or cone. |
+| Rigid body: mass, friction, bounciness, margin, damping, deactivation | Have | Density, friction, bounciness, move and spin damping, starting spin, Starts asleep (`DESTRUCTION.md`, "Next to Blender"). The margin is the solver's own (1 mm). |
 | Rigid body: kinematic, animated | Have | `animated_box`. |
-| Rigid body constraints (fixed, point, hinge, slider, piston, generic, spring, motor) | Have | Rig joints: hinge, ball, slider, screw, spring, piston, gear, rack, belt. Welds. Motor Missing. |
-| Rigid body world (gravity, substeps, cache) | Have | `Settings` (gravity, fps, seed, sleep). |
+| Rigid body constraints (fixed, point, hinge, slider, piston, generic, spring, motor) | Have | Rig joints: hinge, ball, slider, screw, spring, piston, gear, rack, belt. Between solids: fixed, weld, bolt, nail, glue, hinge, ball, slider, piston, spring, with limits, motors and strengths. Generic (a limit and spring per axis) Missing. |
+| Rigid body world (gravity, substeps, iterations, speed, cache) | Partial | `Settings` (gravity, fps, seed, sleep, solid steps and iterations). A speed for the simulation alone is Missing. |
 | Cloth: stiffness, damping, pressure, shrinking, collisions, self-collision, pinning | Have | Garments with fabrics, pressure, shrink, layers, contact offset. Beyond Blender (`GARMENT_PARITY.md`). |
 | Cloth: property weights (vertex group maps) | Missing | |
 | Soft body | Partial | See Soft Body modifier above. |
@@ -309,16 +309,16 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Render engine choice | Different | Orrun Render, Cycles via Blender export, Lit viewport. Not EEVEE. |
 | Samples (render, viewport), denoise | Have | `spp`, `denoise` in `RenderSettings`. |
 | Adaptive sampling (noise threshold, min samples, time limit) | Have | Same fields. |
-| Light paths (max bounces) | Partial | One `max_bounces`. Per-type bounces, caustics, clamp: clamp direct and indirect Have. |
+| Light paths (max bounces) | Have | `max_bounces`, and per-type bounces, caustics and clamps in Render Settings > All settings. |
 | Motion blur (shutter) | Have | `motion_blur`, `shutter`. |
-| Depth of field | Missing | See camera. |
-| Film: transparent, filter size, overscan | Missing | |
+| Depth of field | Have | Focus node, see camera. |
+| Film: transparent, filter size, overscan | Have | Render Settings > All settings. |
 | Colour management (view, display, look, exposure, gamma, working space) | Have | AgX, sRGB, ACEScg (`look/`). Curves and white balance Missing. |
 | Volumes, hair, simplify, performance, bake settings | Missing | Home: Render bench, Render tray. |
 | Output: resolution, frame range, frame rate | Partial | Width, height, fps. Percentage and frame range Unverified. |
-| Output: file format, path, EXR layers | Partial | Output pattern (EXR). Format list Unverified. |
-| Output: video encoding | Partial | Playblast (`playblast.py`). |
-| Output: stereoscopy, metadata, post-processing | Missing | |
+| Output: file format, path, EXR layers | Have | The output's ending ([CAMERAS.md](CAMERAS.md#files)). |
+| Output: video encoding | Have | Video endings, codec and quality settings. |
+| Output: stereoscopy, metadata | Have | `stereo_files`, burned-in text. Post-processing stays in Blender's compositor. |
 | View layers | Missing | Composition layers are scene layers, not render layers. Home: Render bench. |
 | Render passes (combined, depth, normal, position, mist, AO, shadow, emission, environment) | Unverified | |
 | Cryptomatte, AOVs, light groups | Missing | Home: Render bench, passes tray. |

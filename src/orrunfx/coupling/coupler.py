@@ -26,8 +26,10 @@ def _add_batch(f: wp.array[wp.vec3], t: wp.array[wp.vec3], out_f: wp.array[wp.ve
 def sum_batches(batches: list[ForceBatch], out: ForceBatch | None = None) -> ForceBatch:
     """Add reaction forces from several solvers acting on the same bodies.
 
-    Pass ``out`` (buffers of the right size) to write into it instead of allocating.
+    Pass ``out`` (buffers of the right size) to write into it instead of allocating. A solver that knows only the
+    first bodies (cloth: not the pieces of pieces that broke again) gives a shorter batch; the rest get nothing from it.
     """
+    batches = sorted(batches, key=lambda b: -b.force.shape[0])
     first = batches[0]
     if out is None:
         out = ForceBatch(wp.clone(first.force), wp.clone(first.torque))
@@ -35,7 +37,7 @@ def sum_batches(batches: list[ForceBatch], out: ForceBatch | None = None) -> For
         wp.copy(out.force, first.force)
         wp.copy(out.torque, first.torque)
     for b in batches[1:]:
-        wp.launch(_add_batch, out.force.shape[0], [b.force, b.torque, out.force, out.torque], device=out.force.device)
+        wp.launch(_add_batch, b.force.shape[0], [b.force, b.torque, out.force, out.torque], device=out.force.device)
     return out
 
 
@@ -212,7 +214,7 @@ class Coupler:
                 self.solvers[source].apply_forces(batches[0])
                 continue
             out = self._sums.get(source)
-            if out is None or out.force.shape != batches[0].force.shape:
-                first = batches[0]
+            first = max(batches, key=lambda b: b.force.shape[0])
+            if out is None or out.force.shape != first.force.shape:
                 out = self._sums[source] = ForceBatch(wp.empty_like(first.force), wp.empty_like(first.torque))
             self.solvers[source].apply_forces(sum_batches(batches, out))

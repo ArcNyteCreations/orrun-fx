@@ -292,6 +292,7 @@ class LiquidSolver:
                              multigrid=bool(getattr(scene.settings, "open_water", False)))
         self.core.least_rate = float(first.least_steps) * float(scene.settings.fps)
         self.core.sheet_by_mass = bool(getattr(scene.settings, "sims_together", False))  # (older files keep their results)
+        self.core.fill_pores = bool(getattr(scene.settings, "tight_beds", False))
         if river:
             from ..flip.flood import Flood
             from ..flip.patches import Patches

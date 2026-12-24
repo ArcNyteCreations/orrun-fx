@@ -49,10 +49,12 @@ from .params import ParamSpec
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
-ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_HEAT_PARAMS),
+_MOTION = ("friction", "bounce", "spin", "move_damping", "turn_damping", "asleep")
+ADDED_PARAMS = {"rigid_box": ("sound_material", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
-                "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
+                "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
+                                                             "active_from", "spots", "fissure", *_MOTION), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
@@ -307,16 +309,29 @@ def _check_box(ctx, lo, hi) -> None:
         raise GraphError(f"node {ctx.node_id!r}: hi {list(hi)} must be above lo {list(lo)} on every axis")
 
 
+_STILL = {"bounce": 0.0, "spin": (0.0, 0.0, 0.0), "move_damping": 0.0, "turn_damping": 0.0, "asleep": "off"}
+
+
+def _motion(p: dict, friction: float) -> dict:
+    """How a solid moves and meets others, from a node's parameters (files from before they existed have none)."""
+    got = {k: p.get(k, d) for k, d in {"friction": friction, **_STILL}.items()}
+    return {**got, "spin": tuple(got["spin"]), "asleep": got["asleep"] == "on"}
+
+
+def _motion_params(o) -> dict:
+    return {**{k: getattr(o, k) for k in _MOTION}, "asleep": "on" if o.asleep else "off"}
+
+
 # -- sources ---------------------------------------------------------------------------------
 @node("rigid_box", "Rigid Box", "source", "geometry", outputs=[OBJ_OUT], makes="rigid_box",
       params=P.SPECS["rigid_box"],
       defaults={"position": (0.0, 0.0, 0.5), "half_extents": (0.06, 0.06, 0.06), "density": 800.0,
-                "velocity": (0.0, 0.0, 0.0), "sound_material": "auto"},
+                "velocity": (0.0, 0.0, 0.0), "sound_material": "auto", "friction": 0.5, **_STILL},
       summary="One {half_extents*2} rigid box, {density}")  # fmt: skip
 def _rigid_box(ctx, inputs, p):
     """One rigid box, named after the node."""
     box = RigidBox(ctx.node_id, p["position"], p["half_extents"], p["density"], p["velocity"],
-                   sound_material=p["sound_material"])
+                   sound_material=p["sound_material"], **_motion(p, 0.5))
     return {"objects": Bundle(rigid_boxes=(box,), makers=((ctx.node_id, ctx.node_id),))}
 
 
@@ -382,7 +397,11 @@ _BREAKABLE_DEFAULTS = {
     "material": "concrete", "density": 0.0, "velocity": (0.0, 0.0, 0.0), "pieces": 40, "style": "auto", "seed": 0,
     "impact": (0.0, 0.0, 0.5), "impact_focus": 0.0, "grain": (0.0, 0.0, 0.0), "detail": 0.05, "strength": 1.0,
     "debris": 1.0, "dust": 1.0, "glue": "on", "anchored": "on", "sound_material": "auto", "inside": "",
+    "shards": 0.0, "dust_cloud": 0.0, "breaks": 0, "max_pieces": 0, "bend": 0.0, "rebar": 0.0, "rebar_size": 0.012,
+    "active_from": 0, "spots": "", "fissure": "", "friction": -1.0, **_STILL,
 }  # fmt: skip
+_BREAKING = ("shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size", "active_from", "spots",
+             "fissure")
 
 
 def breakable_from_params(name: str, p: dict) -> Breakable:
@@ -395,6 +414,7 @@ def breakable_from_params(name: str, p: dict) -> Breakable:
         grain=tuple(p["grain"]) if any(p["grain"]) else None, detail=p["detail"], strength=p["strength"],
         debris=p.get("debris", 1.0), dust=p.get("dust", 1.0), glue=p["glue"] == "on", anchored=p["anchored"] == "on",
         sound_material=p["sound_material"], inside=p.get("inside", ""),
+        **{k: p.get(k, _BREAKABLE_DEFAULTS[k]) for k in _BREAKING}, **_motion(p, -1.0),
     )
 
 
@@ -408,7 +428,7 @@ def breakable_params(b: Breakable) -> dict:
         "grain": b.grain if b.grain is not None else (0.0, 0.0, 0.0), "detail": b.detail, "strength": b.strength,
         "debris": b.debris, "dust": b.dust, "glue": "on" if b.glue else "off",
         "anchored": "on" if b.anchored else "off",
-        "sound_material": b.sound_material, "inside": b.inside,
+        "sound_material": b.sound_material, "inside": b.inside, **{k: getattr(b, k) for k in _BREAKING}, **_motion_params(b),
     }  # fmt: skip
 
 
@@ -425,6 +445,17 @@ def _breakable(ctx, inputs, p):
     except ValueError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     return {"objects": Bundle(breakables=(b,), makers=((ctx.node_id, ctx.node_id),))}
+
+
+# version 2: cracks throw shards, and a piece that is hit hard breaks again there (docs/DESTRUCTION.md). The dust cloud
+# stays off: it brings a gas simulation with it, which costs more than all the rest
+@node("breakable", "Breakable", "source", "geometry", outputs=[OBJ_OUT], makes="breakable", version=2, upgrade=dict,
+      params=P.SPECS["breakable"], defaults=_BREAKABLE_DEFAULTS | {"shards": 400.0, "breaks": 1},
+      summary="A {half_extents*2} {material} solid that breaks into ~{pieces} pieces, and again where it is hit")
+def _breakable_v2(ctx, inputs, p):
+    """A solid that breaks: cut into pieces in its material's pattern, glued until forces break the glue. Cracks throw
+    shards; Dust cloud adds dust that hangs in the air; a piece hit hard enough breaks again round the hit."""
+    return _breakable(ctx, inputs, p)
 
 
 @node("tank", "Tank", "source", "attribute", outputs=[OBJ_OUT],
@@ -462,6 +493,8 @@ def _turned_box(b: LiquidBody, pt, s: float) -> dict:
       summary="Moves the objects by {translate:pos}[ and scales them {scale}×{?scale!=1}]")  # fmt: skip
 def _transform(ctx, inputs, p):
     """Move and scale everything on the wire."""
+    from ..destruction.build import places_moved
+
     t, s = p["translate"], p["scale"]
 
     def pt(v):
@@ -475,7 +508,7 @@ def _transform(ctx, inputs, p):
         fluid=lambda f: replace(f, lo=pt(f.lo), hi=pt(f.hi), spacing=f.spacing * s,
                                 emit=tuple((r[0], *pt(r[1:4]), r[4] * s ** 3) for r in f.emit)),
         tank=lambda k: replace(k, lo=pt(k.lo), hi=pt(k.hi)),
-        breakable=lambda b: replace(b, position=pt(b.position), half_extents=size(b.half_extents),
+        breakable=lambda b: replace(places_moved(b, t, s), position=pt(b.position), half_extents=size(b.half_extents),
                                     scale=b.scale * s, impact=None if b.impact is None else pt(b.impact)),
         domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), voxel_size=d.voxel_size * s,
                                  turbulence_size=d.turbulence_size * s),
@@ -501,6 +534,8 @@ def _transform(ctx, inputs, p):
       summary="{count} copies, each {offset:pos} on from the last")  # fmt: skip
 def _array(ctx, inputs, p):
     """Copies of every object in a row. The first keeps its name; copies are name.001, name.002, …"""
+    from ..destruction.build import places_moved
+
     src = _need(inputs, "objects", ctx)
     if src.weathers:
         raise GraphError(f"node {ctx.node_id!r}: a scene has one weather, so it cannot be copied; wire it around the Array")
@@ -527,7 +562,7 @@ def _array(ctx, inputs, p):
         boxes += [replace(b, name=name(b.name, i), position=_add(b.position, off)) for b in src.rigid_boxes]
         fluids += [replace(f, name=name(f.name, i), lo=_add(f.lo, off), hi=_add(f.hi, off),
                            emit=tuple((r[0], *_add(r[1:4], off), r[4]) for r in f.emit)) for f in src.fluids]
-        breakables += [replace(b, name=name(b.name, i), position=_add(b.position, off),
+        breakables += [replace(places_moved(b, off), name=name(b.name, i), position=_add(b.position, off),
                                impact=None if b.impact is None else _add(b.impact, off)) for b in src.breakables]
         gas += [replace(g, name=name(g.name, i), center=_add(g.center, off)) for g in src.gas_sources]
         mpm += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off)) for b in src.mpm_bodies]
@@ -595,6 +630,60 @@ def _glue(ctx, inputs, p):
     """How strongly every breakable on the wire holds together (times its material's strength)."""
     return {"objects": _need(inputs, "objects", ctx).map(breakable=lambda b: replace(
         b, glue=p["glue"] == "on", strength=p["strength"], anchored=p["anchored"] == "on"))}
+
+
+@node("fissure", "Ground Fissure", "modify", "attribute", inputs=[OBJ_IN, Socket("curve", "field")], outputs=[OBJ_OUT],
+      params={"start": ParamSpec("Start frame", "", 0.0, 1e6, 0.0, 240.0, 1.0, 1,
+                                 help="The frame the crack starts on: match it to the foot landing"),
+              "speed": ParamSpec("Speed", "m/s", 0.05, 500.0, 0.5, 40.0, 0.5, 2, help="How fast the crack runs along the path"),
+              "ease": ParamSpec("Ease", "s", 0.0, 60.0, 0.0, 2.0, 0.05, 2,
+                                help="Time it takes to get up to speed, and to slow down at the target"),
+              "width": ParamSpec("Width", "m", 0.01, 100.0, 0.05, 3.0, 0.01, 3, help="How wide it opens; narrower at both ends"),
+              "reach": ParamSpec("Reach", "m", 0.0, 1000.0, 0.0, 10.0, 0.05, 2,
+                                 help="How far to each side the ground may move (0: 2.2 widths); further away it stays still"),
+              "depth": ParamSpec("Depth", "m", 0.0, 1000.0, 0.0, 10.0, 0.05, 2,
+                                 help="How far the middle can fall below the ground's underside (0: 3 widths)"),
+              "jag": ParamSpec("Jagged", "", 0.0, 3.0, 0.0, 1.0, 0.05, 2,
+                               help="How far the crack strays from the path, in widths; it always ends on the target"),
+              "branches": ParamSpec("Branches", "", 0, 40, 0, 12, 1, 0, integer=True, help="Side cracks"),
+              "lift": ParamSpec("Lift", "m", 0.0, 20.0, 0.0, 1.0, 0.01, 3, help="How high the edges are thrown up"),
+              "burst": ParamSpec("Burst", "m", 0.0, 1000.0, 0.0, 10.0, 0.05, 2,
+                                 help="How far round the start the ground cracks at once (0: 2 widths)")},
+      defaults={"start": 1.0, "speed": 8.0, "ease": 0.25, "width": 0.35, "reach": 0.0, "depth": 0.0, "jag": 0.35,
+                "branches": 4, "lift": 0.12, "burst": 0.0},
+      summary="From frame {start} a crack {width} wide runs along the curve at {speed}")
+def _fissure(ctx, inputs, p):
+    """A crack that runs through the ground along a curve: wire a Breakable into Objects and a Field Spline into Curve.
+    It starts on a set frame at the curve's first point and ends at its last. Blocks the curve doesn't start on pass
+    through as they are."""
+    from ..destruction import fissure as F
+    from ..destruction.build import check
+
+    c: Any = _need(inputs, "curve", ctx)
+    sweep = c.nodes[c.root]
+    if sweep.get("kind") != "sweep":
+        raise GraphError(f"node {ctx.node_id!r}: wire a Field Spline straight into Curve")
+    if sweep.get("cyclic"):
+        raise GraphError(f"node {ctx.node_id!r}: the curve is closed; a crack needs a start and an end")
+    path = tuple(tuple(round(float(x), 5) for x in q) for q in sweep["points"])
+    src = _need(inputs, "objects", ctx)
+    under = F.block_under(src.breakables, path[0])
+    if under is None:
+        raise GraphError(f"node {ctx.node_id!r}: the curve does not start on a breakable block wired into Objects")
+
+    def crack(b: Breakable) -> Breakable:
+        if b.name != under:
+            return b
+        if b.fissure:
+            raise GraphError(f"node {ctx.node_id!r}: a crack already runs through {under!r}; one block takes one")
+        try:
+            b = replace(b, fissure=F.text(F.Fissure(path, **p)))
+            check(b)
+        except ValueError as e:
+            raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+        return b
+
+    return {"objects": src.map(breakable=crack)}
 
 
 @node("sound_material", "Sound Material", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
@@ -1448,7 +1537,7 @@ class Graph:
         """Whether the node's parameters can change with the frame (keys that differ, or an expression)."""
         n = self._node(node_id)
         t = self.type_of(node_id)
-        if n.get("expr") or t.time_dependent:
+        if n.get("expr") or t.time_dependent or (t.name in scene_view.READS and scene_view.moves(self.data)):
             return True
         if t.timed is not None and t.timed(n.get("params", {})):
             return True
@@ -2146,7 +2235,7 @@ def graph_from_scene(scene: Scene) -> dict:
     for b in scene.rigid_boxes:
         g.add_node("rigid_box", b.name, {"position": b.position, "half_extents": b.half_extents,
                                          "density": b.density, "velocity": b.velocity,
-                                         "sound_material": b.sound_material}, [0.0, 0.0])
+                                         "sound_material": b.sound_material, **_motion_params(b)}, [0.0, 0.0])
     graph_breakables = [b for b in scene.breakables if b.shape == "box"]
     for b in graph_breakables:
         g.add_node("breakable", b.name, breakable_params(b), [0.0, 0.0])
@@ -2272,10 +2361,12 @@ from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/V
 from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)
 from . import code_node  # noqa: E402,F401  (registers code as a value: docs/VALUES.md)
 from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
+from . import anime_nodes  # noqa: E402,F401  (registers the drawn-film nodes: docs/CAMERAS.md)
 from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
 from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at other geometry)
 from . import volume_nodes  # noqa: E402,F401  (registers the volume nodes: docs/VALUES.md)
 from . import scene_nodes  # noqa: E402,F401  (registers the camera, bone, sound and file nodes: docs/VALUES.md)
+from ..camera import nodes as _camera_nodes  # noqa: E402,F401  (registers the camera nodes: docs/CAMERAS.md)
 from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
 from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)

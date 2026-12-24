@@ -32,6 +32,10 @@ inside another, cloth through a body, a splash that never happens).
   `scene_image` before and after an edit and compare their paths to check the edit did what you meant.
 - `graph_image()`: the node graph, with problems outlined in red.
 
+Shots are cameras made of nodes: `create_camera(shot="giant", subject="troll")` adds a ready one (`list_shots`), `direct_camera` adds
+steps to it (`[{"do": "move", "move": "push in", "amount": 2}]`), `focus_camera` sets what is sharp, `cut_to_camera` cuts and `render_takes` renders every camera from one
+simulation. Moving a camera never re-runs a simulation. Settings: `set_view_settings` (guides, safe areas) and `set_render_settings`.
+
 After stepping, call `sim_health()`: it gives a verdict (ok, warning, problem), and each issue names the
 object, what is wrong (overstretched cloth, open seams, a body through the floor, leaking or compressing fluid,
 NaN), the measured value, the limit and a hint for the fix. `contact_sheet` includes it. Long `step` and
@@ -314,6 +318,11 @@ add_joint(name="bolts", a="sign", b="beam", kind="bolt", fasteners=4, break_forc
 step(frames=24)
 list_joints()   # per joint: bonds and broken
 ```
+
+Hinges, sliders and pistons (a slider that also turns) take limits and a motor: `limited=True, lower=0, upper=90`
+(degrees, or metres when they slide), `motor_speed` and `motor_force`. `pass_through=True` lets the two parts overlap,
+`enabled=False` turns a joint off. `set_joint(name, {...})` changes one; `join_nearest(name, kind)` joins a solid to what
+it touches. Solids take `friction`, `bounce`, `spin`, `move_damping`, `turn_damping` and `asleep` (still until touched).
 
 Breaks throw out debris chunks and dust (a breakable's `debris` and `dust` scale them; caches write them as
 Points). `destruction_sound(seconds=2)` renders the sound of the shot: every broken piece rings with its own
