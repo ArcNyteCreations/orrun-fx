@@ -295,8 +295,20 @@ def terrain(e: Engine, key: str) -> None:
     import numpy as np
 
     e.library_place(f"terrain:{key}")
+    tile = next(k for k, n in e.scene.graph["nodes"].items() if n["type"] == "terrain_to_field")
+    for k, v in (("hero", False), ("size", 2600.0), ("cell", 4.0)):  # the lie of the land, not one field of it
+        e.set_node_param(tile, k, v)
     lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
-    look(e, (0.5 * (lo + hi)).tolist(), 1.35 * float(np.linalg.norm(hi - lo)), 32.0, 30.0)
+    look(e, (0.5 * (lo + hi)).tolist(), 1.05 * float(np.linalg.norm(hi - lo)), 32.0, 26.0)
+    e.apply_light_preset("clear_noon")
+
+
+def rock(e: Engine, key: str) -> None:
+    import numpy as np
+
+    e.library_place(f"rock:{key}")
+    lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
+    look(e, (0.5 * (lo + hi)).tolist(), 2.0 * float(np.linalg.norm(hi - lo)), 32.0, 14.0)
     e.apply_light_preset("golden_hour")
 
 
@@ -426,7 +438,7 @@ def life(e: Engine, key: str) -> None:
         crowd(e, node, 24.0, 26.0, 9.0)
 
 
-MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
+MAKE = {"light": light, "smart": smart, "terrain": terrain, "rock": rock, "start": start, "effect": effect,
         "hdri": hdri, "cover": cover, "weather": weather, "force": force,
         "plant": plant, "growth": growth, "life": life}  # the quick ones first
 
@@ -456,8 +468,22 @@ def skies() -> None:
         store.activate()
 
 
+def surfaces() -> None:
+    """The scanned rock and ground surfaces; without them rocks and terrains are plain colours."""
+    from orrunfx.components import manifest, store
+    from orrunfx.fields.ground import scanned
+
+    store.activate()
+    if not scanned():
+        for name, why in store.install_many([manifest.load().get("ground-textures")]).items():
+            if why:
+                raise SystemExit(f"{name} did not download: {why}")
+        store.activate()
+
+
 def main(want: list[str]) -> int:
     skies()
+    surfaces()
     rows = [r["ref"] for p in MAKE for r in SRC.find() if r["ref"].startswith(f"{p}:")]
     if want:
         rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]

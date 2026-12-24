@@ -265,6 +265,7 @@ class _Gpu:
 
 class _Twin:
     LEAF = 8
+    PAIRS = 65536
 
     def __init__(self, V: np.ndarray, T: np.ndarray):
         from scipy.spatial import KDTree
@@ -353,9 +354,14 @@ class _Twin:
         bt = np.full(len(q), np.iinfo(np.int64).max)
         bcl = np.zeros((len(q), 3))
         bft = np.zeros(len(q), np.uint8)
-        qi = np.arange(len(q))
-        nd = np.zeros(len(q), np.int64)
-        while len(qi):
+        # (point, node) pairs still to look at, PAIRS at a time: far from the surface many nodes stay in reach, and all of
+        # them at once would take gigabytes
+        todo = [(np.arange(len(q)), np.zeros(len(q), np.int64))]
+        while todo:
+            qi, nd = todo.pop()
+            if len(qi) > self.PAIRS:
+                todo += [(qi[self.PAIRS:], nd[self.PAIRS:]), (qi[:self.PAIRS], nd[:self.PAIRS])]
+                continue
             keep = self._box_d2(q[qi], self.lo[nd], self.hi[nd]) <= best[qi]
             qi, nd = qi[keep], nd[keep]
             leaf = self.kid[nd, 0] < 0
@@ -376,8 +382,8 @@ class _Twin:
                 w, f = w[better], first[better]
                 best[w], bt[w], bcl[w], bft[w] = d2[f], tri[f], cl[f], ft[f]
             iq, inn = qi[~leaf], nd[~leaf]
-            qi = np.concatenate([iq, iq])
-            nd = np.concatenate([self.kid[inn, 0], self.kid[inn, 1]])
+            if len(iq):
+                todo.append((np.concatenate([iq, iq]), np.concatenate([self.kid[inn, 0], self.kid[inn, 1]])))
         found = bt != np.iinfo(np.int64).max
         o, ti, f = np.flatnonzero(found), bt[found], bft[found]
         fn, en, vn = self.nrm

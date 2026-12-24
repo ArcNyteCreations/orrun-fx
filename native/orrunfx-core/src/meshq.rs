@@ -47,7 +47,7 @@ fn pack<'py>(py: Python<'py>, rows: Vec<(f64, i64, [f64; 3])>) -> Hits<'py> {
 /// A triangle mesh's BVH (points (n, 3) float64, triangles (m, 3) int64; welded for a meaningful sign).
 #[pyclass(module = "orrunfx_core", frozen)]
 pub struct MeshBvh {
-    mesh: Arc<Mesh>,
+    pub(crate) mesh: Arc<Mesh>,
 }
 
 #[pymethods]

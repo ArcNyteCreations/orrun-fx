@@ -10,6 +10,7 @@
 
 import res;
 import ntc;
+import ground;
 static const int APRON = 9;
 static const int APRON3 = 729;
 static const int ROOT_STEPS = 22;
@@ -946,6 +947,9 @@ struct FieldShade
     int b;       // C2: the hit's brick row, in-brick cell coords and local unit normal (the relief's colour coupling)
     float3 pc;
     float3 nl;
+    int gd;      // 1: a ground surface (ground.slang): its colour and roughness, read once with the normal
+    float3 gc;
+    float gr;
     float fp;    // C2: the hit's pixel footprint (mm), so the colour coupling fades with the relief; 0 = none
 };
 
@@ -1305,8 +1309,24 @@ FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, 
     fs.fa = 0; fs.ta = -1; fs.ba = -1; fs.ua = float2(0.0);
     fs.fb = 0; fs.tb = -1; fs.bb = -1; fs.ub = float2(0.0);
     fs.wb = 0.0;
+    fs.gd = 0;
+    fs.gc = float3(0.0);
+    fs.gr = 0.0;
     if (inst < 0 || b < 0) return fs;
     InstInfo ii = inst_at(inst);
+    if (FIELD_GROUND && ii.fx.w > 0)
+    {
+        float3 pl = R.g_blo[b].xyz + p * R.g_store[ii.store].cell;
+        GroundAt ga = gd_eval(ii.fx.w - 1, b, p, pl, nl, s_gd_foot * length(float3(ii.w2o0.x, ii.w2o1.x, ii.w2o2.x)));
+        fs.ok = 1;
+        fs.gd = 1;
+        fs.gc = ga.c;
+        fs.gr = ga.rough;
+        float3 v = nl - (ga.g - nl * dot(nl, ga.g));  // the height's surface gradient tilts the normal
+        float3 gw = mul(nm, v);
+        if (length(gw) > 0.0) fs.n = normalize(gw);
+        return fs;
+    }
     int4 rr = ii.r;
     int nr = rr.x + rr.y + rr.z + rr.w;
     for (int k = 0; k < NF; k++) nr += R.g_f_r[NF * ii.fx.x + k];
@@ -1379,6 +1399,7 @@ float3 rgb_at(InstInfo ii, int f, int b, int t, float2 uv)
 float3 shade_colour(FieldShade fs, float3 fallback)
 {
     if (fs.ok == 0) return fallback;
+    if (FIELD_GROUND && fs.gd == 1) return fs.gc;
     InstInfo ii = inst_at(fs.inst);
     if (ii.r.x == 0) return fallback;
     float3 c = float3(0.0);
@@ -1395,6 +1416,7 @@ float2 lin_at(InstInfo ii, int ch, int f, int b, int t, float2 uv)
 float2 shade_roughmetal(FieldShade fs, float rough, float metal)
 {
     if (fs.ok == 0) return float2(rough, metal);
+    if (FIELD_GROUND && fs.gd == 1) return float2(fs.gr, 0.0);
     InstInfo ii = inst_at(fs.inst);
     if (ii.r.y == 0) return float2(rough, metal);
     float2 v = float2(0.0);

@@ -1,5 +1,5 @@
 {
- "api": "1.19",
+ "api": "1.20",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -3332,9 +3332,13 @@
    "node": "required"
   },
   "terrain_build": {
+   "at": "optional",
    "cell": "optional",
    "center": "optional",
    "channels": "optional",
+   "fine": "optional",
+   "follow_camera": "optional",
+   "follow_view": "optional",
    "node": "optional",
    "size": "optional"
   },
@@ -3348,6 +3352,11 @@
    "size": "optional",
    "step": "optional",
    "tile": "optional"
+  },
+  "terrain_follow_view": {
+   "eye": "required",
+   "fov": "optional",
+   "target": "required"
   },
   "terrain_info": {
    "node": "optional",

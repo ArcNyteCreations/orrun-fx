@@ -1,0 +1,184 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 28,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": null,
+    "cloth_backend": "auto",
+    "cloth_groups": true,
+    "cloth_unified": true,
+    "sims_together": true,
+    "rigid_engine": "slang",
+    "hair_engine": "slang",
+    "repeatable": false,
+    "sleep": true
+  },
+  "tank": null,
+  "rigid_boxes": [],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "weathers": [],
+  "characters": [],
+  "hair": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "sim_scene": null,
+  "markers": [],
+  "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0,
+    "glare": 0.0,
+    "glare_size": 0.03,
+    "glare_streaks": 0,
+    "glare_angle": 0.0
+  },
+  "lighting": null,
+  "matches": [],
+  "compose": null,
+  "graph": {
+    "nodes": {
+      "macro": {
+        "type": "terrain_macro",
+        "version": 1,
+        "params": {
+          "seed": 1,
+          "size": 64,
+          "cell": 30.0,
+          "uplift": 1.0,
+          "uplift_scale": 4000.0,
+          "uplift_variation": 0.8,
+          "base_relief": 120.0,
+          "erodibility": 1.0,
+          "m": 0.4,
+          "years": 2000000.0,
+          "steps": 4,
+          "levels": 3,
+          "diffusion": 0.005,
+          "talus": 38.0,
+          "thermal_iterations": 2
+        },
+        "pos": [
+          130.0,
+          0.0
+        ]
+      },
+      "shape": {
+        "type": "terrain_shape",
+        "version": 1,
+        "params": {
+          "shape": "volcano",
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 300.0,
+          "height": 200.0,
+          "mode": "stamp",
+          "strength": 0.5,
+          "gain": 2.0,
+          "caldera": 0.15,
+          "edge": 0.1
+        },
+        "pos": [
+          130.0,
+          62.0
+        ]
+      },
+      "noise": {
+        "type": "terrain_noise",
+        "version": 1,
+        "params": {
+          "type": "fbm",
+          "amplitude": 5.0,
+          "scale": 30.0,
+          "octaves": 4
+        },
+        "pos": [
+          130.0,
+          124.0
+        ]
+      },
+      "field": {
+        "type": "terrain_to_field",
+        "version": 1,
+        "params": {
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": 64.0,
+          "cell": 2.0,
+          "channels": true
+        },
+        "pos": [
+          130.0,
+          186.0
+        ]
+      }
+    },
+    "links": [
+      {
+        "from": "shape",
+        "out": "feature",
+        "to": "macro",
+        "in": "features"
+      },
+      {
+        "from": "macro",
+        "out": "terrain",
+        "to": "noise",
+        "in": "terrain"
+      },
+      {
+        "from": "noise",
+        "out": "terrain",
+        "to": "field",
+        "in": "terrain"
+      }
+    ]
+  },
+  "anim": null
+}

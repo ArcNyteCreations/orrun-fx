@@ -36,8 +36,9 @@ def _source(g, node: str, name: str) -> str | None:
     return next((ln["from"] for ln in g.links if ln["to"] == node and ln["in"] == name), None)
 
 
-def _ground_in(g, on: str | None) -> tuple[str, str, str]:
-    """(node, its output, the input of a scatter it fits)."""
+def _ground_in(g, on: str | None, built: bool = True) -> tuple[str, str, str]:
+    """(node, its output, the input of a scatter it fits). ``built``: the ground made from the shown terrain, where there is one,
+    so that things stand on its bumps."""
     from ..terrain.watch import shown_node
     from . import nodegraph as G
 
@@ -46,6 +47,10 @@ def _ground_in(g, on: str | None) -> tuple[str, str, str]:
         raise _refuse("nothing to grow on: add a terrain, or name a node with a surface in 'on'")
     if nid not in g.nodes:
         raise _refuse(f"no node {nid!r}")
+    if built and on is None:
+        made = [ln["to"] for ln in g.links if ln["from"] == nid and g.nodes[ln["to"]]["type"] == "terrain_to_field"]
+        if made and any(s.type == "terrain" for s in G.Graph(g.data).type_of(made[-1]).outputs):
+            nid = made[-1]
     for s in G.Graph(g.data).type_of(nid).outputs:
         if s.type in ("terrain", "geometry"):
             return nid, s.name, "terrain" if s.type == "terrain" else "surface"
@@ -481,7 +486,7 @@ class PlantCommands:
             nid = made["node"] = _free(g, m["name"])
             g.add_node("own_map", nid, {"name": m["name"], "join": join})
             try:
-                src, out, into = _ground_in(g, None)
+                src, out, into = _ground_in(g, None, built=False)
             except Exception:  # noqa: BLE001 - no ground yet: the map works without it
                 return
             if into == "terrain":

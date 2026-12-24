@@ -249,6 +249,7 @@ class StoreShape:
         self.open = [is_open(T) for _V, T in meshes] if meshes else []
         self._dist = None
         self.unpainted: FieldModel | None = None  # Field Paint's result: the field before the paint (view_bricks)
+        self.parts: list[StoreShape] = []  # a group's variants, held so that another group reuses them
 
     def shell_halves(self) -> list[float]:
         """Per part mesh: the half thickness of its shell at the cell being baked (0 for closed meshes)."""
@@ -319,11 +320,12 @@ def _then(outer: np.ndarray, inner: np.ndarray) -> np.ndarray:
     return m
 
 
-def textured_parts(f: FieldModel) -> list[tuple[object, np.ndarray]] | None:
+def textured_parts(f: FieldModel, ground: bool = False) -> list[tuple[object, np.ndarray]] | None:
     """The imported stores ``f`` is made of, each with its 3x4 local-to-world matrix, when ``f`` is only imports
     with surface tiles, moved, turned, scaled or joined by sharp unions (so drawing each store where it sits
     is the field's surface). None when anything else is in it (a cut, a blend, another shape, a material tag
-    on part of it is fine)."""
+    on part of it is fine). ``ground`` (what draws the picture passes it): terrain and rocks count too, whose surface
+    is scanned layers mixed by weights in their bricks and not tiles (fields/ground.py)."""
     from splatchar.model.recipe import EXTERNALS
 
     nodes = f.nodes
@@ -337,7 +339,7 @@ def textured_parts(f: FieldModel) -> list[tuple[object, np.ndarray]] | None:
         k = n.get("kind")
         if k == "external":
             st = getattr(EXTERNALS.get(n["ref"]), "store", None)
-            if st is None or not has_tiles(st):
+            if st is None or not (has_tiles(st) or (ground and has_ground(st))):
                 return False
             out.append((st, m))
             return True
@@ -368,6 +370,11 @@ def has_tiles(store) -> bool:
     if store.levels and len(store.levels[0]) and store.tile_channels and store.levels[0].ntiles:
         return True
     return any(has_tiles(r) for r in getattr(store, "refs", ()))
+
+
+def has_ground(store) -> bool:
+    """A store, or an assembly's referenced stores, with a ground surface (scanned layers by weight)."""
+    return getattr(store, "ground", None) is not None or any(has_ground(r) for r in getattr(store, "refs", ()))
 
 
 @node("field_import", "Field Import", "field", "field", outputs=[FIELD_OUT],
