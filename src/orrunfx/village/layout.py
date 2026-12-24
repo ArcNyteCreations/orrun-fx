@@ -23,9 +23,11 @@ from .style import STYLES, Style
 FREE, STREET, HOUSE, SQUARE, YARD, FIELD, WET = range(7)
 STEEP = {"street": 0.12, "lane": 0.16, "path": 0.22, "door": 0.30}  # rise over run a way may have
 WIDTH = {"street": 4.6, "lane": 3.0, "path": 1.7, "door": 1.1}
+PAD = 3.4  # metres round a building where its level place bends a way
+MIX = 0.5  # how much of a way's limit two heights side by side may use up: the soft edge between them is steeper than the line
 SHARED = 160  # more buildings than this and they share a few designs of each kind
 VARIANTS = 6
-MOST = 8000
+MOST = 45000
 
 
 @dataclass
@@ -338,7 +340,8 @@ class _Net:
     def hard(self) -> np.ndarray:
         k = self.k
         o = self.L.occ[k // 2 :: k, k // 2 :: k][: self.ny, : self.nx].ravel()
-        return np.array([1.0, 0.35, 60.0, 1.0, 14.0, 4.0, 90.0])[o]
+        built = (self.L.occ == HOUSE)[: self.ny * k, : self.nx * k].reshape(self.ny, k, self.nx, k).any((1, 3)).ravel()
+        return np.where(built, 400.0, np.array([1.0, 0.35, 400.0, 1.0, 14.0, 4.0, 90.0])[o])
 
     def node(self, x, y) -> int:
         i = min(max(int((x - self.L.x0) / self.cell), 0), self.nx - 1)
@@ -508,6 +511,7 @@ def layout(s: Settlement, ground, needs: list[Need] | None = None, centre=None, 
         if square and np.abs(p.corners(0.0) - centre).min(0).max() < 0.62 * square + 0.5:
             p.z = zc
     out.ground = lambda x, y: ground.at(np.asarray(x, float), np.asarray(y, float))[0][:, 2]
+    _agree(out)
     if yards:
         _yards(out, L, crowd, rng)
     kind = wall or ("none" if s.threat < 0.35 and crowd < 2 or s.count < 40 else "wall" if crowd or s.wealth > 0.8 else "palisade")
@@ -659,6 +663,7 @@ class _Spots:
         r = np.sqrt(g) * R * 1.32
         self.free = self.c + np.column_stack([r * np.cos(a), r * np.sin(a)]) + rng.normal(0, 1.5, (n, 2))
         self.done = 0
+        self.tries = 5
         self.P = np.zeros((0, 2))
         self.N = np.zeros((0, 2))  # the way its front looks
         self.on = np.zeros(0, bool)
@@ -666,7 +671,8 @@ class _Spots:
         self.dead = np.zeros(0, bool)
         self.fields: dict = {}
         self.small = np.zeros((0, 2))  # the smallest building that found no room at each spot
-        self.stand: list = []  # what is built: corners, middle, reach
+        self.stand: list = []  # the corners of what is built
+        self.round = np.zeros((64, 3))  # and its middle and reach
         self._add(self.free, np.zeros((n, 2)), False)
         self.refresh()
 
@@ -715,8 +721,15 @@ class _Spots:
             return True
         q = p.corners(0.05)
         m, r = q.mean(0), 0.5 * math.dist(q[0], q[2])
-        M = np.array([t[1:] for t in self.stand])
-        return all(_apart(q, self.stand[i][0]) for i in np.flatnonzero(np.hypot(M[:, 0] - m[0], M[:, 1] - m[1]) < r + M[:, 2]))
+        M = self.round[: len(self.stand)]
+        return all(_apart(q, self.stand[i]) for i in np.flatnonzero(np.hypot(M[:, 0] - m[0], M[:, 1] - m[1]) < r + M[:, 2]))
+
+    def built(self, q) -> None:
+        n = len(self.stand)
+        if n == len(self.round):
+            self.round = np.vstack([self.round, np.zeros_like(self.round)])
+        self.round[n] = (*q.mean(0), 0.5 * math.dist(q[0], q[2]))
+        self.stand.append(q)
 
     def by(self, kind, reach=35.0):
         """How near the closest building of a kind is, 0..1."""
@@ -729,6 +742,20 @@ class _Spots:
         self.fields[(kind, reach)] = (f, len(at))
         return f
 
+    def passes(self, line) -> bool:
+        """Whether a way along this line keeps out of everything that is built."""
+        Q = _evenly(np.asarray(line, float), 0.4)
+        lo, hi = Q.min(0), Q.max(0)
+        x, y, r = self.round[: len(self.stand)].T
+        for i in np.flatnonzero((x + r > lo[0]) & (x - r < hi[0]) & (y + r > lo[1]) & (y - r < hi[1])):
+            q = self.stand[i]
+            u, v = q[1] - q[0], q[3] - q[0]
+            a, b = np.linalg.norm(u), np.linalg.norm(v)
+            d = Q - q.mean(0)
+            if ((np.abs(d @ u) / a < a / 2 + 0.05) & (np.abs(d @ v) / b < b / 2 + 0.05)).any():
+                return False
+        return True
+
 
 ALONE = {"mill": 14.0, "smithy": 7.0, "watchtower": 3.0, "barn": 3.0, "smokehouse": 6.0, "temple": 6.0, "keep": 9.0, "manor": 7.0, "shrine": 3.0}  # metres kept free round it
 OPEN = ("well", "market hall", "shrine")  # may stand on the square
@@ -737,6 +764,7 @@ OPEN = ("well", "market hall", "shrine")  # may stand on the square
 def _put(n: Need, d: Design, box, L: _Land, net: _Net, S: _Spots, places, tight, crowd, zc) -> Place | None:
     w, h = box[2] - box[0], box[3] - box[1]
     mid = np.array([0.5 * (box[0] + box[2]), 0.5 * (box[1] + box[3])])
+    S.tries = 5
     if n.pinned is not None:
         x, y, a = n.pinned
         p = Place(n, d, float(x), float(y), math.radians(a))
@@ -766,6 +794,8 @@ def _put(n: Need, d: Design, box, L: _Land, net: _Net, S: _Spots, places, tight,
     ox = np.arange(-0.5 * w - side, 0.5 * w + side + 0.01, max(0.75 * L.c, (w + 2 * side) / 24))
     oy = np.arange(-0.5 * h + (0.55 if street else -0.2), 0.5 * h + back + 0.01, max(0.75 * L.c, (h + back) / 24))
     U, V = (q.ravel() for q in np.meshgrid(ox, oy))
+    few = (np.linspace(0, len(oy) - 1, 4).astype(int)[:, None] * len(ox) + np.linspace(0, len(ox) - 1, 4).astype(int)).ravel()
+    few_u, few_v = U[few], V[few]
     may = (FREE, SQUARE) if n.kind in OPEN else (FREE,)
     good = np.zeros(8, bool)
     good[list(may)] = True
@@ -784,12 +814,11 @@ def _put(n: Need, d: Design, box, L: _Land, net: _Net, S: _Spots, places, tight,
             F[off] = np.where((m > 0.5)[:, None], F[off], [0.0, -1.0])
         C = P - F * np.where(off, 0.0, setback + 0.5 * h)[:, None]  # the middle of what it covers
         ux = np.column_stack([-F[:, 1], F[:, 0]])  # its own x: the front (-y) looks along F
-        X = C[:, 0, None] + ux[:, 0, None] * U - F[:, 0, None] * V
-        Y = C[:, 1, None] + ux[:, 1, None] * U - F[:, 1, None] * V
-        i, j, ok = L.ij(X, Y)
-        ok = (ok & good[L.occ[j, i]]).all(1)
-        z = L.z[j, i]
-        ok &= np.ptp(z, axis=1) < steep + 0.06 * max(w, h)
+        ok = np.ones(len(k), bool)
+        for u, v_ in ((few_u, few_v), (U, V)):  # a few points rule most spots out, the rest are looked at closely
+            m = np.flatnonzero(ok)
+            i, j, on = L.ij(C[m, 0, None] + ux[m, 0, None] * u - F[m, 0, None] * v_, C[m, 1, None] + ux[m, 1, None] * u - F[m, 1, None] * v_)
+            ok[m] = (on & good[L.occ[j, i]]).all(1) & (np.ptp(L.z[j, i], axis=1) < steep + 0.06 * max(w, h))
         # a spot that a neighbour covers will never be free again
         if (~ok).any():
             here = L.occ[L.ij(C[:, 0], C[:, 1])[1], L.ij(C[:, 0], C[:, 1])[0]]
@@ -802,11 +831,15 @@ def _put(n: Need, d: Design, box, L: _Land, net: _Net, S: _Spots, places, tight,
             x, y = C[g] - np.array([c * mid[0] - s * mid[1], s * mid[0] + c * mid[1]])
             p = Place(n, d, float(x), float(y), turn)
             if S.clear(p):
-                return _settle(p, L, net, S, box, crowd)
+                got = _settle(p, L, net, S, box, crowd)
+                if got is not None:
+                    return got
+                S.dead[k[g]] = True  # shut in, and more buildings won't open it
     return None
 
 
-def _settle(p: Place, L: _Land, net: _Net, S: _Spots, box, crowd) -> Place:
+def _settle(p: Place, L: _Land, net: _Net, S: _Spots, box, crowd) -> Place | None:
+    """Builds it there and joins it to the ways; None where no way gets to its door past the buildings that stand."""
     q = p.corners()
     n = 7
     u, v = np.meshgrid(np.linspace(box[0], box[2], n), np.linspace(box[1], box[3], n))
@@ -818,23 +851,117 @@ def _settle(p: Place, L: _Land, net: _Net, S: _Spots, box, crowd) -> Place:
     k = STEEP["door"] * 0.8
     free = p.need.kind == "well"
     length = float(np.hypot(*(np.array(door) - at[0, :2])))
+    line, kind = None, "door"
+    if len(net.pts) and not free:
+        if length < 14.0:
+            line = np.array([door, at[0, :2]])
+            if not S.passes(line):  # the nearest bit of street is past a neighbour's corner: straight ahead, then
+                u = np.array(door) + np.outer(np.arange(0.5, 14.0, 0.5), [math.sin(p.turn), -math.cos(p.turn)])
+                off, to = net.nearest(u)
+                if (m := np.flatnonzero(off < 0.3)).size and S.passes(np.array([door, u[m[0]]])):
+                    line, at = np.array([door, u[m[0]]]), to[m[0]][None]
+                    length = float(np.hypot(*(line[1] - line[0])))
+        if line is None or not S.passes(line):
+            if S.tries <= 0:  # looking for a way round is slow: only so many spots are worth it
+                return None
+            kind = "path"
+            S.tries -= 1
+            line = net.find(door)
+            if line is not None and not S.passes(line):
+                line = None
+            if line is None and p.need.pinned is None:
+                return None
     L.mark(q, HOUSE, (SQUARE, YARD, FIELD, FREE))
-    if len(net.pts) and length < 14.0:
+    if len(net.pts) and length < 14.0 and kind == "door":
         p.z = float(np.clip(p.z, at[0, 2] - k * length, at[0, 2] + k * length))
         if not free and far[0] > 0.3:
-            net.lay(np.array([door, at[0, :2]]), "door", z0=p.z, z1=float(at[0, 2]), to=p.need.name)
-    elif len(net.pts) and not free:
-        P = net.find(door)
-        if P is not None:
-            e = net.nearest(P[-1:])[1][0]
-            long = float(np.hypot(*np.diff(P, axis=0).T).sum())
-            m = STEEP["path"] * 0.8 * long
-            p.z = float(np.clip(p.z, e[2] - m, e[2] + m))
-            net.lay(P, "path", z0=p.z, z1=float(e[2]), to=p.need.name)
-            S.refresh()
-    S.stand.append((q, *q.mean(0), 0.5 * math.dist(q[0], q[2])))
+            net.lay(line, "door", z0=p.z, z1=float(at[0, 2]), to=p.need.name)
+    elif line is not None:
+        e = net.nearest(line[-1:])[1][0]
+        long = float(np.hypot(*np.diff(line, axis=0).T).sum())
+        m = STEEP["path"] * 0.8 * long
+        p.z = float(np.clip(p.z, e[2] - m, e[2] + m))
+        net.lay(line, "path", z0=p.z, z1=float(e[2]), to=p.need.name)
+        S.refresh()
+    S.built(q)
     S.kinds.setdefault(p.need.kind, []).append(np.array([p.x, p.y]))
     return p
+
+
+def _agree(out: Layout) -> None:
+    """Heights that ways and buildings can share: nowhere steeper than people walk, also where two ways meet or pass close by each other or a
+    building's level place. Each keeps as near to the land as that allows (the middle of the highest and lowest heights that obey every limit)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import KDTree
+
+    ways, places = out.ways, out.places
+    if not ways or not places and not out.square:
+        return
+    at = np.cumsum([0, *(len(w.points) for w in ways)])
+    P = np.vstack([w.points for w in ways])
+    k = np.concatenate([np.full(len(w.points), STEEP[w.kind]) for w in ways])
+    reach = np.concatenate([np.full(len(w.points), 0.8 + 0.85 * w.width) for w in ways])  # half its width and its soft edge
+    own = np.repeat(np.arange(len(ways)), np.diff(at))
+    n = len(P)
+    a, b, far = [], [], []
+
+    def tie(i, j, d):
+        a.append(np.asarray(i))
+        b.append(np.asarray(j))
+        far.append(np.maximum(d, 1e-6))  # 0 would mean no tie at all
+
+    i = np.flatnonzero(own[1:] == own[:-1])
+    tie(i, i + 1, k[i] * np.hypot(*(P[i + 1, :2] - P[i, :2]).T))
+    two = KDTree(P[:, :2]).query_pairs(2 * float(reach.max()), output_type="ndarray")
+    d = np.hypot(*(P[two[:, 0], :2] - P[two[:, 1], :2]).T)
+    m = (own[two[:, 0]] != own[two[:, 1]]) & (d < reach[two[:, 0]] + reach[two[:, 1]])
+    two, d = two[m], d[m]
+    tie(two[:, 0], two[:, 1], MIX * np.minimum(k[two[:, 0]], k[two[:, 1]]) * d)
+    tree = KDTree(P[:, :2])
+    for h, p in enumerate(places):
+        x0, y0, x1, y1 = p.design.box()
+        near = np.array(tree.query_ball_point(p.out(0.5 * (x0 + x1), 0.5 * (y0 + y1)), 0.5 * math.hypot(x1 - x0, y1 - y0) + PAD), int)
+        if len(near):
+            c, s = math.cos(p.turn), math.sin(p.turn)
+            q = P[near, :2] - (p.x, p.y)
+            u, v = q @ [c, s], q @ [-s, c]
+            e = np.hypot(np.maximum(np.maximum(x0 - u, u - x1), 0), np.maximum(np.maximum(y0 - v, v - y1), 0))
+            near, e = near[e < PAD], e[e < PAD]
+            tie(np.full(len(near), n + h), near, MIX * k[near] * e)
+    middle = n + len(places)
+    if out.square:
+        e = np.maximum(np.hypot(*(P[:, :2] - out.centre).T) - 0.62 * out.square, 0)
+        m = np.flatnonzero(e < 0.5 * out.square + 2.0)
+        tie(np.full(len(m), middle), m, MIX * k[m] * e[m])
+        on = [h for h, p in enumerate(places) if p.z == out.square_z and math.dist((p.x, p.y), out.centre) < 0.7 * out.square]
+        tie(np.full(len(on), middle), n + np.array(on, int), np.zeros(len(on)))
+    z = np.concatenate([P[:, 2], [p.z for p in places], [out.square_z]])
+    i, j, w = np.concatenate(a), np.concatenate(b), np.concatenate(far)
+    top = middle + 1
+
+    def under(z):  # the highest heights that are nowhere over z and obey every tie
+        lo = z.min() - 1.0
+        G = coo_matrix((np.concatenate([w, z - lo]), (np.concatenate([i, np.full(top, top)]), np.concatenate([j, np.arange(top)]))), (top + 1, top + 1))
+        return dijkstra(_least(G), directed=False, indices=top)[:top] + lo
+
+    z = 0.5 * (under(z) - under(-z))
+    for w_, f, t in zip(ways, at[:-1], at[1:], strict=True):
+        w_.points = np.column_stack([w_.points[:, :2], z[f:t]])
+    for h, p in enumerate(places):
+        p.z = float(z[n + h])
+    out.square_z = float(z[middle])
+    out._grade = None
+
+
+def _least(G):
+    """The matrix with the smallest of values given twice for a pair (scipy would add them up)."""
+    from scipy.sparse import csr_matrix
+
+    o = np.lexsort((G.data, G.col, G.row))
+    r, c, d = G.row[o], G.col[o], G.data[o]
+    first = np.concatenate([[True], (r[1:] != r[:-1]) | (c[1:] != c[:-1])])
+    return csr_matrix((d[first], (r[first], c[first])), G.shape)
 
 
 # -- what lies round the buildings ------------------------------------------------------------------------------------------------
@@ -856,7 +983,7 @@ def _yards(out: Layout, L: _Land, crowd, rng) -> None:
                 u, v = np.meshgrid(np.arange(a, b + 0.1, 0.8 * L.c), np.arange(y1 + 1.3 * L.c, y1 + deep, 0.8 * L.c))
                 X, Y = p.out(u, v)
                 i, j, ok = L.ij(X, Y)
-                if (ok & (L.occ[j, i] == FREE)).all() and np.ptp(L.z[j, i]) < 0.22 * deep + 1.0:
+                if i.size and (ok & (L.occ[j, i] == FREE)).all() and np.ptp(L.z[j, i]) < 0.22 * deep + 1.0:
                     best = (a, 0.5 * (y0 + y1) if wide > 0.6 else y1, b, y1 + deep)
                     break
             if best:

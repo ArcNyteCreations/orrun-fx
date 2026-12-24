@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import itertools
+import math
 
 import numpy as np
 import pytest
@@ -179,6 +180,61 @@ def test_everything_finds_a_place_and_nothing_overlaps(hills, kw):
         assert Y.overlaps(o) == []
         for w in o.ways:
             assert w.steepest() <= Y.STEEP[w.kind] * 1.25 + 1e-6, (w.kind, w.steepest())
+
+
+def _along(o):
+    """(way, rise over run each metre of it) on the finished land."""
+    for w in o.ways:
+        q = Y._evenly(w.points[:, :2], 1.0)
+        z = o.height(q[:, 0], q[:, 1])
+        yield w, np.abs(np.diff(z)) / np.maximum(np.hypot(*np.diff(q, axis=0).T), 1e-6)
+
+
+@pytest.mark.parametrize("size, count, seed", [("village", 100, 2), ("village", 300, 3), ("town", 600, 3)])
+def test_the_finished_land_along_a_way_is_no_steeper_than_people_walk(hills, size, count, seed):
+    """Where ways meet, and beside the level place of a house, too: not only the height each way was planned at."""
+    o = Y.layout(P.Settlement(count=count, size=size, seed=seed), hills)
+    steep = np.concatenate([r > 1.25 * Y.STEEP[w.kind] for w, r in _along(o)])
+    assert steep.mean() < 0.001, f"{steep.sum()} of {len(steep)} m"
+    assert max(r.max() for _w, r in _along(o)) < 0.6
+
+
+@pytest.mark.parametrize("land", ["flat", "hills"])
+def test_no_way_runs_through_a_building_and_every_door_has_one(land, hills):
+    o = Y.layout(P.Settlement(count=600, size="town", seed=1), hills if land == "hills" else Ground((-900, -900, 900, 900)))
+    lines = [(w, Y._evenly(w.points[:, :2], 0.3)) for w in o.ways]
+    every = np.vstack([q for _w, q in lines])
+    assert not o.left_out
+    for p in o.places:
+        if math.dist((p.x, p.y), o.centre) < o.square:  # the open middle: people walk round the well
+            continue
+        x0, y0, x1, y1 = p.design.box()
+        c, s = math.cos(p.turn), math.sin(p.turn)
+        for w, q in lines:
+            d = q - (p.x, p.y)
+            u, v = d @ [c, s], d @ [-s, c]
+            through = (u > x0 + 0.3) & (u < x1 - 0.3) & (v > y0 + 0.3) & (v < y1 - 0.3)
+            assert w.to == p.need.name or not through.any(), (w.kind, w.to, p.need.name)
+        if p.need.kind != "well":
+            assert np.hypot(*(every - p.out(*p.design.door)).T).min() < 4.0, p.need.name
+
+
+def test_the_floor_plan_has_rooms_and_doors():
+    from orrunfx.core.village_nodes import plan
+
+    d = D.design("house", "human", "", 0.5, 3)
+    g = plan(d)
+    what = list(g.attribs["prim"]["what"])
+    assert what.count("room") == len(d.rooms) and what.count("wall") == sum(len(p.storeys) for p in d.parts) and "door" in what
+    assert [bool(c) for c in g.prim_closed] == [w != "door" for w in what]
+
+
+def test_lime_stains_once_the_roof_lets_rain_in():
+    from orrunfx.village.build import _Maker
+
+    d = D.design("cottage", "human", "", 0.5, 3)
+    new, lived, ruin = (np.mean(_Maker(None, d, A.wear(d, a), True).plaster) for a in (0.0, 0.2, 1.0))
+    assert new == pytest.approx(lived, rel=0.02) and ruin < 0.7 * new
 
 
 def test_houses_stand_level_and_on_the_ground(hills):

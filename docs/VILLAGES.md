@@ -20,10 +20,11 @@ any of it aged into a ruin. Code: `src/orrunfx/village/` (what is built), `src/o
 
 1. **Village People** says who they are: the people (human, elf, dwarf, orc, or your own body height and household), the size
    (village, town, city, capital), how many, what they live from, how rich and how evenly, who leads, how threatened, what faith.
-2. **Village Buildings** turns that into a list, each with its *why*. The rules are a table, not code: *Own rules* takes rows that
+2. **What They Build** turns that into a list, each with its *why*. The rules are a table, not code: *Own rules* takes rows that
    replace or add to the usual ones. *Leave out*, *Changes* and *Added* hold what you decided on single buildings.
 3. **Village Layout** finds each a place: streets first, then what must stand together or apart (the smithy off the thatch, the
-   smokehouse down wind, the well near every door), paths no steeper than people walk, a wall when they need one.
+   smokehouse by the water at the edge), a way to every door, a wall when they need one. Ways keep to a limit people can walk (a
+   street rises 12 cm a metre, a lane 16, a path 22, a doorstep path 30), also where two meet, and none runs through a building.
 
 **Build Village** makes the geometry. A change in one step reaches the later ones, and what you pinned stays where it is:
 `building_change(node, "house 2", at=[60, 12], turn=90)` moves a house, and the paths and the others arrange round it.
@@ -86,10 +87,10 @@ nothing was copied from them).
 | Archimesh books, lamps, columns | **Gap** as nodes of their own |
 | Archimesh kitchen cabinets, venetian blinds, roller and Japanese curtains | **Gap**: modern fittings; import them as models |
 | Archipack walls, doors, windows, slabs, fences, stairs, floors, roofs | Wall, Stairs, Fence, Floor, Roof |
-| Archipack roof trusses as an object | Inside a Building's roof at hero; **gap**: no node of its own |
+| Archipack roof trusses as an object | A Building's roof has rafters and battens at hero; **gap**: no trusses with tie beams, and no node of their own |
 | Archipack paid: beams, own wall and door types, terrain with roads | Building Style, Own settings, Village Layout |
 | Archipack paid: 2D sections, SVG plans, measure tool | **Gap**: drawings, not film |
-| Building Tools floor plans | A Building's plan output follows its kind and size; **gap**: drawing your own plan |
+| Building Tools floor plans | A Building's *plan* output has its outside walls, rooms and doors as curves; **gap**: drawing your own plan |
 | Building Tools balcony | **Gap** |
 | Buildify module kits along a footprint | Village rules and styles; **gap**: a building on any drawn outline |
 | Buildify OpenStreetMap | **Gap** |
@@ -97,8 +98,11 @@ nothing was copied from them).
 | Screw for spiral stairs | Stairs, *winding* |
 | Build (construction reveal) | **Gap** |
 | Explode, Cell Fracture | docs/DESTRUCTION.md |
+| Wireframe, Lattice, Curve, Simple Deform, Displace, Shrinkwrap, Remesh, Decimate | Not part of this kit: general mesh tools |
+| IvyGen | Moss and grass on old buildings, ivy as a plant (docs/PLANTS.md); **gap**: no ivy that climbs a wall by itself |
 
-Other gaps: rubble is laid by rule and not dropped by the rigid solver; cobbled streets; your own room layout by hand.
+Other gaps: rubble is laid by rule and not dropped by the rigid solver; your own room layout by hand; town walls, towers and fences age by
+time only, whatever the cause; *Looked after* counts for the whole village, not one building; carved mouldings.
 
 ## Credits
 

@@ -78,6 +78,8 @@ class _Maker:
         self.oak = np.array(grey(s.oak, 0.6))
         self.moss = min(1.4, s.moss * (0.5 + wear.moss * 1.6))
         self.wash, self.plaster, self.tint = grey(s.wash), grey(s.plaster), tuple(np.asarray(s.tint) * (1 - 0.15 * fade))
+        damp = min(1.0, max(0.0, (fade - 0.3) / 0.6))  # rain comes in once the roof goes: lime inside stains to earth
+        self.plaster = tuple(np.asarray(self.plaster) * (1 - damp * np.array([0.34, 0.40, 0.48])))
         self.roofs = [self._roof(p) for p in d.parts]
         self.walls: dict[tuple, Wall] = {}
         self.ids: dict = {}  # members by name

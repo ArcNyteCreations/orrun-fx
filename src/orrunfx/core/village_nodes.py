@@ -290,7 +290,7 @@ _AUTO = ("as it comes", "yes", "no")
           geos=(STYLE,), outs=(GEO, Socket("plan", "geometry")), category="village", cls="geometry", copies=True, wanted=False, summary="{kind}, {people}, age {age}")  # fmt: skip
 def _building(G, S, p, ctx):
     """One building: planned room by room for the people it is for, then built of single stones, beams and bundles of straw. The outside is
-    the same at every detail. 'plan' has its walls, doors and rooms as curves."""
+    the same at every detail. 'plan' has the outside walls, rooms and doors of every storey as curves."""
 
     def make():
         ch = {k: p[k] for k in ("wide", "deep", "storeys", "pitch") if p[k] > 0} | {k: p[k] for k in ("roof", "cover") if p[k] != "as it comes"} | {k: p[k] == "yes" for k in ("wing", "shed", "loft", "chimney") if p[k] != "as it comes"}
@@ -313,19 +313,41 @@ def _building(G, S, p, ctx):
 
 
 def plan(d) -> Geometry:
-    """The floor plan as closed curves: walls and rooms."""
-    P, polys, kind, at = [], [], [], 0
+    """The floor plan: the outside of each storey and its rooms as closed curves, each door as an open one. ``what`` says which it is
+    (wall, room, door), ``part`` names it."""
+    P: list = []
+    polys, what, part, closed = [], [], [], []
+
+    def line(q, z, is_, name):
+        polys.append(np.arange(len(P), len(P) + len(q)))
+        P.extend((*v[:2], z) for v in q)
+        what.append(is_)
+        part.append(name)
+        closed.append(is_ != "door")
+
+    def doors(a, b, holes, z, name):
+        u = (np.asarray(b, float) - a) / max(math.dist(a, b), 1e-9)
+        for h in holes:
+            if h.kind in ("door", "gap"):
+                line([a + u * h.a, a + u * h.b], z, "door", h.name or name)
+
     for x in d.parts:
         for i, s in enumerate(x.storeys):
-            c = [(*q, s.z) for q in x.corners(i)]
-            P += c
-            polys.append(np.arange(at, at + len(c)))
-            kind.append(f"{x.name} {i}")
-            at += len(c)
+            c = x.corners(i)
+            line(c, s.z, "wall", f"{x.name} {i}")
+            for (storey, side), holes in x.holes.items():
+                if storey == i:
+                    doors(c[side], c[(side + 1) % len(c)], holes, s.z, f"{x.name} {i}")
+    for r in d.rooms:
+        z = d.parts[r.part].storeys[min(r.storey, len(d.parts[r.part].storeys) - 1)].z
+        line([(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)], z, "room", r.use)
+    for q in d.partitions:
+        doors(q.a, q.b, q.holes, d.parts[q.part].storeys[q.storey].z, "inner")
     if not P:
         return Geometry()
-    g = Geometry.from_polys(np.array(P, float), polys, closed=True)
-    g.set_attrib("prim", "part", np.array(kind, object), type="string")
+    g = Geometry.from_polys(np.array(P, float), polys, closed=closed)
+    g.set_attrib("prim", "what", np.array(what, object), type="string")
+    g.set_attrib("prim", "part", np.array(part, object), type="string")
     return g
 
 

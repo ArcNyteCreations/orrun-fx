@@ -135,7 +135,7 @@ RULES: tuple[Rule, ...] = (
     Rule("mill", "Grain is ground where the wind blows or the water runs", 700, 1, 20, "work:farming>0.2 & count>120", (("high", 1.0), ("wind", 1.0), ("edge", 0.8)), room=1.3),
     Rule("granary", "The harvest is kept dry and safe from mice", 160, 1, 40, "work:farming>0.15", (("edge", 0.2), ("centre", 0.2)), "farming"),
     Rule("barn", "Hay, carts and beasts in winter", 45, 1, 200, "work:farming>0.1 | work:herding>0.1", (("field", 1.0), ("edge", 0.6)), "farming+herding", 1.4),
-    Rule("smokehouse", "Fish and meat hang in smoke, down wind of the houses", 110, 1, 30, "work:fishing>0.1", (("water", 1.0), ("edge", 0.4)), "fishing", 0.6),
+    Rule("smokehouse", "Fish and meat hang in smoke, near the water and away from the middle", 110, 1, 30, "work:fishing>0.1", (("water", 1.0), ("edge", 0.4)), "fishing", 0.6),
     Rule("storehouse", "Ore, planks or goods wait here for the carts", 130, 1, 60, "work:mining>0.1 | work:logging>0.1 | work:trade>0.15", (("road", 0.9), ("edge", 0.3)), "mining+logging+trade"),
     Rule("workshop", "Weavers, potters and joiners work at home and sell at the door", 60, 1, 400, "work:crafts>0.05 | size>=town", (("road", 0.9), ("centre", 0.4)), "crafts"),
     Rule("barracks", "Fighters sleep, train and keep their arms here", 220, 1, 30, "work:war>0.1 | threat>0.7", (("edge", 0.5), ("road", 0.4)), "war", 1.5),
