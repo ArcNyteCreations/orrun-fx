@@ -16,12 +16,12 @@ import numpy as np
 
 from ..interchange import model as M
 from ..library import props as LP
+from . import file_nodes as FN  # (these two whole: whichever node module a program imports first loads the others)
+from . import geo_nodes as GN
 from . import look_nodes as LN
 from . import looks as L
 from . import values as V
 from .evaluator import parallel_safe
-from .file_nodes import _wanted, doc_geometry
-from .geo_nodes import _rotation
 from .geometry import Geometry
 from .nodegraph import KEY_EXTRA, GraphError, Socket, node
 from .params import ParamSpec
@@ -114,7 +114,7 @@ class _Model:
         to = turn @ self.lie
         s = self.doc.at(frame) if self.moves else None
         if s is not None and len(self.skins) < sum(isinstance(n.data, M.Mesh) for n in self.doc.nodes):
-            g = doc_geometry(s, 0.0)
+            g = FN.doc_geometry(s, 0.0)
         P = np.array(g.P)
         if s is not None and self.skins and sum(c.stop - c.start for _x, _p, c in self.skins) == len(g.vertex_point):
             N = np.empty((len(g.vertex_point), 3), np.float32)  # (all of it is posed below)
@@ -178,11 +178,11 @@ def model(file: Path, item: dict, clip: str = "") -> _Model:
     if standing:
         stand(doc)
     if parts:
-        on = set(_wanted(doc, parts))
+        on = set(FN._wanted(doc, parts))
         for i, n in enumerate(doc.nodes):
             if i not in on:
                 n.data = None
-    g, skins, pt, c = doc_geometry(doc, float(doc.frames[0])), [], 0, 0
+    g, skins, pt, c = FN.doc_geometry(doc, float(doc.frames[0])), [], 0, 0
     for i, n in enumerate(doc.nodes):
         x = n.data
         if not isinstance(x, M.Mesh):
@@ -196,7 +196,7 @@ def model(file: Path, item: dict, clip: str = "") -> _Model:
         pt, c = pt + size, c + corners
     if not len(g.P):
         raise LP.PropError(f"{file.name} has nothing called {parts!r}" if parts else f"{file.name} holds no mesh")
-    lie = _rotation(turn) * grown
+    lie = GN._rotation(turn) * grown
     used = g.P[np.unique(g.vertex_point)] @ lie.T
     low, high = used.min(0), used.max(0)
     out = _Model(doc, g, lie, np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]]), LP.looks_of(file), skins, len(doc.frames) > 1, once and not standing)
@@ -273,7 +273,7 @@ def stand(doc: M.Doc, seconds: float = 4.0, breath: float = 1.2) -> None:
             local = np.repeat(_middle(x.data.local)[None], n + 1, 0)
             for j, name in enumerate(x.data.names):
                 if "spine" in name.lower():
-                    local[:, j, :3, :3] = local[:, j, :3, :3] @ np.stack([_rotation((a, 0.0, 0.0)) for a in wave])
+                    local[:, j, :3, :3] = local[:, j, :3, :3] @ np.stack([GN._rotation((a, 0.0, 0.0)) for a in wave])
             x.data.local = local
     doc.frames = np.arange(n + 1, dtype=float)
 
@@ -328,7 +328,7 @@ _V: dict[str, Any] = {"unit": "m", "vector": True, "soft_min": -10.0, "soft_max"
               "offset": ParamSpec("Start at", "s", -1e6, 1e6, 0.0, 10.0, 0.05, 2, help="Seconds into the motion at frame 0, so that two of a kind don't move as one")},
       defaults={"item": "", "detail": LP.DETAIL, "position": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0), "scale": 1.0, "tint": (1.0, 1.0, 1.0),
                 "motion": "", "speed": 1.0, "offset": 0.0},
-      summary="{item} at {position:pos}[, {?motion}{motion}]")  # fmt: skip
+      summary="Library model[ {?item}{item}] at {position:pos}[, {?motion}{motion}]")  # fmt: skip
 def _library_model(ctx, inputs, p):
     """A ready-made model from the Library, at its real size and with its real surface: furniture, tools, food, an animal that walks.
     Its faces get name and a look; corners get uv and N."""
@@ -347,7 +347,7 @@ def _library_model(ctx, inputs, p):
         if clip is None:
             raise LP.PropError(f"{it['name']} has no motion {want!r}; " + (f"it has {', '.join(clips)}" if clips else "it stands still"))
         m = model(file, it, clip)
-        g = m.at(loop(m.doc, ctx.time * p["speed"] + p["offset"], m.once), _rotation(p["rotation"]), float(p["scale"]), p["position"])
+        g = m.at(loop(m.doc, ctx.time * p["speed"] + p["offset"], m.once), GN._rotation(p["rotation"]), float(p["scale"]), p["position"])
         g = dressed(m, g, p["tint"])
     except (LP.PropError, M.InterchangeError, V.ValueError_, OSError) as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
