@@ -20,6 +20,8 @@ closed (Dec 21): only these cases are touched.
   triangles whose corners stay put go with the still ones; triangles of one solid piece (`Mesh.parts`) share one box, and the ray is
   taken into the piece's own space at its moment, where the card's own triangle test finds the hit. The motion is the same linear
   one between the shutter's keys, so the picture is the same.
+  Measured on the RTX 4080: this saves 1 to 4 s of a wall frame's tracing (14.6 to 12.1 s on frame 3), so moving triangles were not most
+  of it. What the rest goes to is not known yet; the `why` case of the timing tool takes the frame apart.
 - A plate frame is slow because of its simulation (about 22 s a frame), not its picture: some hundred small launches a step were packed
   anew each time, and the search for tears went over the whole sheet. Launches are made ready once, and the search looks at the
   triangles that are pulled. The sheet has to come out the same to the last bit.
