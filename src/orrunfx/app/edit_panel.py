@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Edit mode's edit box: the selection, its live readouts, the op it made and the Field Edit op list.
 
-It takes the object edit box's place while Edit mode is on (the same glass, the same leader rules): the title says
+It sits on the sidebar's Tool page while Edit mode is on: the title says
 what is selected ("3 faces of hull"), the readouts under it are live values (wall thickness, inside-corner stress,
 size), drawn in signal cyan because they are live data; nothing else in the box is cyan. Under them the active op's
 value scrubs like any edit box field, with a Key button for the Timeline. The op list names every op of the Field
@@ -13,14 +13,13 @@ the shape is its box or cylinder again, and the ops that needed the cage wait (b
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
 from ..core.params import ParamSpec
 from .stage.components import GlassFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
-from .stage.selection import leader, place_box
 from .theme import TOKENS
 
 GLYPH = {"ok": "✓", "moved": "↷", "red": "✕", "blocked": "⊘", "off": "–", "rolled back": "↶"}
@@ -141,7 +140,6 @@ class EditPanel(GlassFrame):
         lay.addLayout(acts)
         self._ops: dict | None = None
         self._op_key = None
-        self.line = None
         self.hide()
 
     # -- reading -----------------------------------------------------------------------------------------
@@ -220,7 +218,6 @@ class EditPanel(GlassFrame):
         h = lay.totalHeightForWidth(self.width())
         if h > 0 and h != self.height():
             self.setFixedHeight(h)
-        self.place()
 
     def _fill_cage(self, data) -> None:
         """The badge and Back to Parametric for the selection's shape when an op turned it into a cage."""
@@ -316,29 +313,6 @@ class EditPanel(GlassFrame):
             b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             b.customContextMenuRequested.connect(lambda _p, k=i: self.repair_menu(k).popup(QCursor.pos()))
             self.rows_lay.addWidget(b)
-
-    def place(self) -> None:
-        if self.property("docked"):  # on the sidebar's Tool page (stage/sidebar.py lays it)
-            return
-        st = self.stage
-        v = self.viewport
-        if st is not None:
-            free = QRect(QPoint(st.left_x(), st.top_y()), QPoint(st.right_x(), st.floor_y()))
-            blocked = [r.adjusted(-8, -8, 8, 8) for r in st.slots().values()]
-        else:
-            free, blocked = v.rect().adjusted(8, 8, -8, -8), []
-        target = self.mode.selection_rect()
-        whole = self.mode.model_rect()  # keep clear of the whole model where there is room, not only the selection
-        pl = place_box(target, self.size(), free, blocked + ([whole.toAlignedRect()] if whole is not None else []))
-        if pl.side == "park" and whole is not None:  # no room beside the model: beside the selection then
-            pl = place_box(target, self.size(), free, blocked)
-        if self.pos() != pl.rect.topLeft():
-            self.move(pl.rect.topLeft())
-        self.raise_()
-        a = QPointF(self.geometry().left(), self.geometry().center().y())
-        if target is not None and target.center().x() > self.geometry().center().x():
-            a = QPointF(self.geometry().right() + 1, self.geometry().center().y())
-        self.line = leader(a, target, QRectF(self.geometry())) if target is not None else None
 
     # -- acting ------------------------------------------------------------------------------------------
     def _send(self, cmd: str, **args) -> None:

@@ -1,23 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Gamma phase 2: the layout (design bible "Layout", BUILD_PLAN phase 2 and the re-judge items it accepted).
+"""The frame round the shot (owner's layout, 2026-12-23; docs/plans/two-ls-and-basics.md, part A).
 
-The main glass L top left (toolbar arm + verb leg with sideways words), its mirror bottom right (view info,
-mini ruler, frame and Play on the arm; view modes on the leg), a frameless view, the horizontal tool shelf, the
-1366 x 768 fold to icon legs, the centre-third rule, focus order, 200 % zoom, forced colours, and the glass
-holding up over a bright, busy shot."""
+Top left: one glass L with the workspaces in whole words along the top and the tools as icons down the left. Bottom
+right: one glass L, thin along the bottom and thick up the right edge, where the object list and the settings live. In
+the view: bare controls with no panel behind them. Also the centre-third rule, focus order, 200 % zoom, forced colours,
+and the glass and the bare text holding up over a bright, busy shot."""
 
 import pytest
 from orrunfx_testing import wait_until
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPalette, QRegion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QToolButton
+from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 
 from orrunfx.app import theme as T
 from orrunfx.app.main_window import SHADINGS, MainWindow
 from orrunfx.app.stage.components import StageButton
 from orrunfx.app.stage.glass import inset_polygon, l_points, luminance, paint_glass, polygon_path
-from orrunfx.app.stage.window import COMPACT_W
+from orrunfx.app.stage.hud import halo_text
+from orrunfx.app.stage.window import GROUPS
 
 
 @pytest.fixture(scope="module")
@@ -91,30 +92,113 @@ def test_inset_polygon_keeps_the_shape():
     assert all(outer.contains(p) for p in inset_polygon(pts, 3)) and inner.boundingRect().width() < 400
 
 
-def test_main_l_holds_toolbar_and_verbs_and_lets_the_shot_through(wide, app):
-    st = wide.stage
-    ml, vl = st.main_l, st.view_l
-    assert ml.parent() is wide.viewport and vl.parent() is wide.viewport
-    assert ml.pos() == QPoint(8, 8)
-    arm, leg = ml.arm.geometry(), ml.leg.geometry()
-    for b in (st.menu_btn, st.add_btn, st.undo_btn, st.redo_btn, st.search_btn, *st.drawer_buttons.values()):
-        assert b.parent() is ml.arm and ml.arm.rect().contains(b.geometry()), b.text()
-    for b in st.verb_buttons.values():
-        assert b.parent() is ml.leg
-    assert arm.left() >= ml.leg_w and leg.top() >= ml.arm_h
-    # outside the L (its inner corner) the mask lets clicks reach the shot
-    assert not ml.mask().contains(QPoint(ml.width() - 4, ml.height() - 4))
-    assert ml.mask().contains(QPoint(ml.width() // 2, 20)) and ml.mask().contains(QPoint(20, ml.height() // 2))
-    # the mirror sits bottom right; arm: camera, selection, cook state, cache, ruler, frame, Play
-    v = wide.viewport
-    assert vl.geometry().right() == v.width() - 9 and vl.geometry().bottom() == v.height() - 9
-    for w in (st.cam_label, st.chip, st.cook_label, st.cache_label, st.ruler, st.frame_btn, st.play_btn):
-        assert w.parent() is vl.arm and w.isVisible()
+SIZES = [(1366, 768), (1600, 900), (1920, 1080), (2560, 1440), (3840, 2160)]
+
+
+def _whole(b) -> bool:
+    """The button's word fits it: nothing cut, nothing shortened."""
+    return b.width() >= QFontMetrics(b.font()).horizontalAdvance(b.text()) and "…" not in b.text()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_two_ls_hold_everything_at_every_size(app, size):
+    win = _window(app, *size)
+    try:
+        st, v = win.stage, win.viewport
+        ml, vl = st.main_l, st.view_l
+        assert ml.parent() is v and vl.parent() is v
+        assert not _region(ml).intersects(_region(vl))
+        # top left: the workspaces in whole words with the sidebar open, then undo, redo and search
+        shown = [b for b in st.tab_buttons.values() if b.isVisible()]
+        assert [b.text() for b in shown] == list(GROUPS) if size[0] >= 1600 else len(shown) >= 5
+        assert st.more_tabs.isVisible() == (len(shown) < len(GROUPS)), "what does not fit is one click away in More"
+        for b in (st.menu_btn, *shown, st.undo_btn, st.redo_btn, st.search_btn):
+            assert b.parent() is ml.arm and ml.arm.rect().contains(b.geometry()) and _whole(b), b.name()
+        for b in st.tool_buttons.values():  # tools: icons only, named by the tooltip
+            assert b.isVisible() and ml.leg.rect().contains(b.geometry())
+            assert not b.text() and not b.icon().isNull() and b.toolTip() and b.accessibleName()
+        assert ml.leg_w <= 46 * st._leg_cols + 8, "the left column is one icon wide"
+        # bottom right: one piece of glass, thin along the bottom, thick up the right edge to the window's top
+        assert vl.geometry().right() == v.width() - 9 and vl.geometry().bottom() == v.height() - 9 and vl.y() == 8
+        assert vl.arm_h < 60 and vl.leg_w >= 300 and vl.leg_w <= v.width() // 2
+        for w in (*[b for b in st.drawer_buttons.values() if b.isVisible()], *st.transport.values(), st.ruler):
+            assert vl.arm.isAncestorOf(w) and w.isVisible() and vl.arm.rect().contains(w.geometry())
+        assert vl.isAncestorOf(win.outliner) and vl.isAncestorOf(win.params)
+        assert win.outliner.isVisible() and win.params.isVisible(), "the list and the settings are both in sight"
+        assert _region(vl).contains(QRect(st.sidebar.mapTo(v, QPoint(0, 0)), st.sidebar.size()))
+        # the inside of both Ls lets clicks reach the shot
+        assert not ml.mask().contains(QPoint(ml.width() - 4, ml.height() - 4))
+        assert not vl.mask().contains(QPoint(4, 40))
+    finally:
+        win.close()
+        T.use_theme("classic")
+
+
+def test_the_view_controls_are_bare_and_clear_of_each_other(wide):
+    """No panel behind anything in the view; nothing overlaps; the shot keeps most of the window."""
+    st, v = wide.stage, wide.viewport
+    parts = [p for p in (st.hud_left, st.hud_right, st.axis_ball, *st.nav_buttons.values(), st.view_text)
+             if p.isVisible()]
+    assert len(parts) == 7
+    for i, a in enumerate(parts):
+        assert a.parent() is v and st.region().contains(a.geometry()), a.objectName()
+        for b in parts[i + 1:]:
+            assert not a.geometry().intersects(b.geometry()), (a.objectName(), b.objectName())
+        assert not _region(st.main_l).intersects(a.geometry()) and not _region(st.view_l).intersects(a.geometry())
+    for row in (st.hud_left, st.hud_right):
+        img = QImage(row.size(), QImage.Format_ARGB32)
+        img.fill(0)
+        row.render(img, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+        clear = sum(QColor.fromRgba(img.pixel(x, y)).alpha() < 8 for x in range(img.width()) for y in range(img.height()))
+        assert clear > 0.4 * img.width() * img.height(), f"{row.objectName()} has a background"
     assert list(st.view_buttons) == [k for k, *_ in SHADINGS]
-    assert all(b.parent() is vl.leg for b in st.view_buttons.values())
-    # the two Ls never close into a frame around the view: the bottom arm starts a fifth in
-    assert vl.x() >= int(v.width() * 0.2) - 1
-    assert not _region(ml).intersects(_region(vl))
+    assert {"View", "Select", "Add", "Object"} <= set(st.view_menus)
+
+
+@pytest.mark.parametrize("ground", ["#ffffff", "#000000", "#808080"])
+def test_bare_text_reads_over_any_shot(app, ground):
+    """The face or its dark halo stands out at 4.5:1 or more from a white, a black and a grey shot."""
+    T.use_theme("stage")
+    try:
+        img = QImage(160, 30, QImage.Format_ARGB32_Premultiplied)
+        img.fill(QColor(ground))
+        p = QPainter(img)
+        halo_text(p, QRectF(6, 4, 150, 22), Qt.AlignVCenter, "Object Mode")
+        p.end()
+        lum = [luminance(QColor(img.pixel(x, y))) for x in range(160) for y in range(30)]
+        lo, hi = min(lum), max(lum)
+        assert (hi + 0.05) / (lo + 0.05) >= 4.5, (ground, lo, hi)
+        assert hi > 0.6, "the letters themselves are light"
+    finally:
+        T.use_theme("classic")
+
+
+def test_focus_runs_the_top_arm_the_tools_the_view_then_the_bottom_arm(wide):
+    st = wide.stage
+    order = st.focus_order()
+    i = {id(w): n for n, w in enumerate(order)}
+    tool = next(iter(st.tool_buttons.values()))
+    assert order[0] is st.menu_btn
+    assert i[id(st.search_btn)] < i[id(tool)] < i[id(st.mode_btn)] < i[id(st.play_btn)] < i[id(st.sidebar.tabs["Lens"])]
+    for a, b in zip(order, order[1:]):  # Qt's own Tab chain follows it
+        n = a.nextInFocusChain()
+        while n is not b and (n.focusPolicy() == Qt.NoFocus or a.isAncestorOf(n) or b.isAncestorOf(n)):
+            n = n.nextInFocusChain()
+        assert n is b, (a.accessibleName(), b.accessibleName())
+    for w in order:
+        assert w.focusPolicy() & Qt.TabFocus, w.accessibleName()
+
+
+def test_every_control_type_shows_focus(wide):
+    st = wide.stage
+    for w in (st.search_btn, next(iter(st.tool_buttons.values())), st.mode_btn, st.ruler, st.view_buttons["lit"],
+              st.sidebar.tabs["Lens"]):
+        w.setFocus(Qt.TabFocusReason)  # (no event loop here: the view takes the keyboard when the mouse enters it)
+        img = w.grab().toImage()
+        amber = QColor(T.TOKENS["focus.ring"])
+        found = any(_near(QColor(img.pixel(x, y)), amber) for x in range(0, img.width(), 1)
+                    for y in (3, 4, img.height() // 2))
+        assert found, f"{w.accessibleName()} shows no amber focus ring"
 
 
 WORDS_PX = 163  # "Light: Default studio" in the Stage's DejaVu Sans fallback
@@ -136,72 +220,9 @@ def _widen(monkeypatch, percent: int) -> None:
     monkeypatch.setattr(QFont, "setPixelSize", wider)
 
 
-@pytest.mark.parametrize("stretch", [100, 160])
-def test_the_light_gives_up_its_name_before_the_arm_reaches_left(app, monkeypatch, stretch):
-    """A PC without the UI font draws wider words (the Windows CI machines): the light button
-    shortens, so the bottom arm still starts a fifth in."""
-    _widen(monkeypatch, stretch)
-    win = _window(app, 1920, 1080)
-    try:
-        st = win.stage
-        st.set_light("Default studio", True)
-        assert st.view_l.x() == int(win.viewport.width() * 0.2)
-        assert st.light_btn.width() >= T.MIN_TARGET and st.light_btn.accessibleName() == "Light: Default studio"
-        if stretch > 100:  # at 100 it depends on this machine's number font whether the name fits
-            assert st.light_btn.text() != "Light: Default studio"
-    finally:
-        win.close()
-        T.use_theme("classic")
-
-
-def test_the_library_button_turns_to_its_icon_before_the_arm_reaches_left(app, monkeypatch):
-    _widen(monkeypatch, 170)
-    win = _window(app, 1920, 1080)
-    try:
-        st = win.stage
-        st.set_light("Default studio", True)
-        assert st.view_l.x() == int(win.viewport.width() * 0.2)
-        b = st.library_btn
-        assert not b.text() and not b.icon().isNull() and b.accessibleName() == "Library"
-        assert b.width() >= T.MIN_TARGET
-    finally:
-        win.close()
-        T.use_theme("classic")
-
-
-def test_sideways_words_at_full_width(wide):
-    st = wide.stage
-    assert not st.compact and wide.viewport.width() >= COMPACT_W
-    for b in [*(b for b in st.verb_buttons.values() if b.isVisible()), *st.view_buttons.values()]:
-        assert b.vertical and b.text() and b.height() > b.width(), b.text()
-        assert b.width() >= T.MIN_TARGET
-    # every verb is built since Paint landed (the folding is tested with a stand-in in test_stage.py)
-    assert not st.soon_label.text() and st.more_btn.isHidden()
-
-
-def test_legs_fold_to_icons_at_1366(small):
-    """1366 x 768: both legs and the tool shelf fold to icons; each keeps its name (tooltip, accessible name) and
-    says it when the keyboard reaches it (re-judge: all three judges)."""
-    st = small.stage
-    assert st.compact
-    for b in [*(b for b in st.verb_buttons.values()), st.more_btn, *st.view_buttons.values()]:
-        assert not b.text() and not b.icon().isNull() and not b.vertical
-        assert b.toolTip() and b.accessibleName() and b.name()
-        assert b.sizeHint().width() >= T.MIN_TARGET and b.sizeHint().height() >= T.MIN_TARGET
-    assert not st.soon_label.isVisible()
-    assert st.word(st.verb_buttons["Model"]) == "Model"
-    small._stage_verb("Simulate")  # a verb with a tool shelf
-    QApplication.processEvents()
-    shelf = small.shelf
-    if shelf.isVisible():
-        assert shelf.compact
-        for b in shelf.buttons.values():
-            assert b.toolButtonStyle() == Qt.ToolButtonIconOnly and b.toolTip() and b.accessibleName()
-            assert min(b.width(), b.height()) >= T.MIN_TARGET
-
-
-def _centre_third(v) -> QRect:
-    W, H = v.width(), v.height()
+def _centre_third(st) -> QRect:
+    """The middle third of what the shot keeps: the window less the sidebar."""
+    W, H = st.shot_rect().width(), st.shot_rect().height()
     return QRect(W // 3, H // 3, W // 3, H // 3)
 
 
@@ -212,41 +233,13 @@ def test_chrome_and_tool_shelf_stay_out_of_the_centre_third(small, app):
         small._stage_verb(verb)
         for _ in range(3):
             app.processEvents()
-        mid = QRegion(_centre_third(small.viewport))
+        mid = QRegion(_centre_third(st))
         for part in (st.main_l, st.view_l):
             assert not _region(part).intersects(mid), (verb, part.objectName())
         if st.hint.isVisible():
-            assert not st.hint.geometry().intersects(_centre_third(small.viewport)), verb
+            assert not st.hint.geometry().intersects(_centre_third(st)), verb
         if small.shelf.isVisible() and small.shelf.parent() is small.viewport:
-            assert not small.shelf.geometry().intersects(_centre_third(small.viewport)), verb
-
-
-def test_focus_runs_arm_leg_bottom_arm_then_view_modes(wide):
-    st = wide.stage
-    order = st.focus_order()
-    assert order[0] is st.menu_btn and order[-1] is list(st.view_buttons.values())[-1]
-    i = {id(w): n for n, w in enumerate(order)}
-    assert i[id(st.search_btn)] < i[id(st.verb_buttons["Model"])] < i[id(st.chip)] < i[id(st.play_btn)] \
-        < i[id(st.view_buttons["solid"])]
-    for a, b in zip(order, order[1:]):  # Qt's own Tab chain follows it
-        n = a.nextInFocusChain()
-        while n is not b and n.focusPolicy() == Qt.NoFocus:
-            n = n.nextInFocusChain()
-        assert n is b, (a.accessibleName(), b.accessibleName())
-    for w in order:
-        assert w.focusPolicy() & Qt.TabFocus, w.accessibleName()
-
-
-def test_every_control_type_shows_focus(wide):
-    st = wide.stage
-    for w in (st.add_btn, st.verb_buttons["Model"], st.chip, st.ruler, st.view_buttons["lit"]):
-        w.setFocus(Qt.TabFocusReason)
-        QApplication.processEvents()
-        img = w.grab().toImage()
-        amber = QColor(T.TOKENS["focus.ring"])
-        found = any(_near(QColor(img.pixel(x, y)), amber) for x in range(0, img.width(), 1)
-                    for y in (3, 4, img.height() // 2))
-        assert found, f"{w.accessibleName()} shows no amber focus ring"
+            assert not small.shelf.geometry().intersects(_centre_third(st)), verb
 
 
 def _near(a: QColor, b: QColor, tol: int = 40) -> bool:
@@ -285,13 +278,11 @@ def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_fon
             for part in (st.main_l, st.view_l):
                 assert inside.united(_region(part)) == inside, part.objectName()
             assert not _region(st.main_l).intersects(_region(st.view_l))
-            for b in (st.menu_btn, st.add_btn, st.undo_btn, st.redo_btn, st.search_btn,
-                      *st.drawer_buttons.values()):
-                assert st.main_l.arm.rect().contains(b.geometry()), st.word(b)
+            for b in (st.menu_btn, st.more_tabs, st.undo_btn, st.redo_btn, st.search_btn):
+                assert b.isVisible() and st.main_l.arm.rect().contains(b.geometry()), b.name()
                 assert b.width() >= T.MIN_TARGET
-            for b in (st.chip, st.frame_btn, st.play_btn):
-                assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry()), (st.word(b), b.geometry())
-            assert st.tight and not st.undo_btn.text() and st.undo_btn.toolTip()
+            for b in (*[b for b in st.drawer_buttons.values() if b.isVisible()], *st.transport.values()):
+                assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry()), (b.name(), b.geometry())
 
         def settled():
             try:

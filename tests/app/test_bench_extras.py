@@ -9,24 +9,32 @@ from PySide6.QtWidgets import QApplication
 
 from orrunfx.app import theme as T
 from orrunfx.app.main_window import MainWindow
-from orrunfx.app.stage.bench import DEFAULT_BENCHES, Bench
+from orrunfx.app.stage.bench import DEFAULT_BENCHES, SIDE, Bench
 from orrunfx.app.stage.bench_window import keep_on_screen
 from orrunfx.app.stage.jobs import Job, chip_text, jobs_now
 
 
 # -- pure -----------------------------------------------------------------------------------------------------------
-def test_render_sits_in_the_right_stack_of_the_benches():
-    assert "Render" in DEFAULT_BENCHES["Simulate"].groups[1]
-    assert "Render" in DEFAULT_BENCHES["Layout"].groups[0]
-    assert DEFAULT_BENCHES["Render"].groups[0][0] == "Render"
+def test_verbs_open_their_page_of_the_sidebar():
+    assert {n: DEFAULT_BENCHES[n].page for n in ("Render", "Light", "Terrain", "Flesh")} == {
+        "Render": "Render", "Light": "Lighting", "Terrain": "Build", "Flesh": "Flesh"}
+    for b in DEFAULT_BENCHES.values():  # the settings pages live in the sidebar, never in a frame over the shot
+        assert not set(b.pinned() + b.floating) & set(SIDE)
+
+
+def test_a_bench_saved_before_the_sidebar_loses_nothing_but_its_side_panels():
+    old = '{"edge": "right", "groups": [["Graph", "Spreadsheet"], ["Lens", "Render", "Agent"]], "active": ["Graph", "Lens"], ' \
+          '"splits": [0.5], "floating": ["Find", "Timeline"]}'
+    b = Bench.from_json(old)
+    assert b.groups == [["Graph", "Spreadsheet"]] and b.edge == "right" and b.floating == ["Timeline"] and b.page == "Lens"
 
 
 def test_bench_window_fields_round_trip_and_reject_rubbish():
-    b = Bench("right", 0.3, [["Graph"]], ["Graph"], [], window=[["Lens", "Agent"]], window_edge="bottom",
+    b = Bench("right", 0.3, [["Graph"]], ["Graph"], [], window=[["Spreadsheet", "Curves"]], window_edge="bottom",
               window_geom=[10, 20, 640, 480])
     assert Bench.from_json(b.to_json()) == b
-    odd = Bench.from_json('{"edge": null, "window": [["Lens"], [], 3], "window_edge": "left", "window_geom": [1, 2]}')
-    assert odd is not None and odd.window == [["Lens"]] and odd.window_edge is None and odd.window_geom == []
+    odd = Bench.from_json('{"edge": null, "window": [["Curves"], [], 3], "window_edge": "left", "window_geom": [1, 2]}')
+    assert odd is not None and odd.window == [["Curves"]] and odd.window_edge is None and odd.window_geom == []
 
 
 def test_a_window_off_every_screen_comes_back_to_the_primary_one():
@@ -88,7 +96,7 @@ def test_render_tab_edits_the_scene_render_settings_in_one_undo_step(win, app):
     w._stage_verb("Render")
     _settle(app)
     st = w.stage
-    assert st.bench.edge == "right" and st.drawers["Render"].is_open
+    assert st.sidebar.page == "Render" and st.drawers["Render"].is_open
     panel = w.render_panel
     body = st.drawers["Render"].body
     assert (body is panel or body.isAncestorOf(panel)) and panel.isVisible()
@@ -139,9 +147,10 @@ def test_send_to_a_window_and_back(win, app):
     assert st.drawers["Graph"].body is None and not st.drawers["Graph"].is_open  # (it may still be sliding out)
     assert bw.bodies["Graph"] is w.node_view or bw.bodies["Graph"].isAncestorOf(w.node_view)
     # asking for a panel that lives there brings the window forward, never an empty drawer
-    w.toggle_drawer("Lens", True)
+    w.toggle_drawer("Curves", True)
     _settle(app)
-    assert bw.current() == "Lens" and not st.drawers["Lens"].is_open
+    assert bw.current() == "Curves" and not st.drawers["Curves"].is_open
+    assert st.side_on() and w.params.isVisible(), "the sidebar stays with the shot"
     img = bw.grab().toImage()
     assert not img.isNull() and img.width() == bw.width()
     # another verb: the window goes away quietly and comes back with its bench, where it was

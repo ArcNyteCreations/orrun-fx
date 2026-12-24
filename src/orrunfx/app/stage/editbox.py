@@ -278,7 +278,7 @@ class StageSelection(QObject):
             return
         self.marks.setGeometry(self.viewport.rect())
         rects = [r for r in (self.rect_of(n) for n in self.names) if r is not None]
-        self.marks.set_marks(rects, self.rect_of(self.hover) if self.hover else None, None)
+        self.marks.set_marks(rects, self.rect_of(self.hover) if self.hover else None)
         self.marks.show()
         kids = [c for c in self.viewport.children()  # (a Vulkan view's own native window doesn't count)
                 if isinstance(c, QWidget) and c.objectName() != "vkNativeSurface"]

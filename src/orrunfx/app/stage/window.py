@@ -805,7 +805,6 @@ class StageChrome(QObject):
         self.mode_btn.setMenu(mm)
         self.hud_left.add(self.mode_btn)
         self.view_menus: dict[str, HudButton] = {}
-        self.hud_mid = HudRow(host, "hudMid")
         self.hud_right = HudRow(host, "hudRight")
         self.show_btn = HudButton("", "What the view shows: grid, handles, bodies, overlays", "overlay")
         self.show_btn.setAccessibleName("Overlays")
@@ -851,7 +850,7 @@ class StageChrome(QObject):
         self._hint_timer.setSingleShot(True)
         self._hint_timer.timeout.connect(self._hint_done)
         self._note = ""  # a standing line (what the current view is) that passing messages return to
-        self.hud = (self.hud_left, self.hud_mid, self.hud_right, self.axis_ball, *self.nav_buttons.values(), self.view_text)
+        self.hud = (self.hud_left, self.hud_right, self.axis_ball, *self.nav_buttons.values(), self.view_text)
 
     def add_view_menu(self, word: str, menu: QMenu, tip: str) -> HudButton:
         """A menu word beside the mode (View, Select, Add, Object)."""
@@ -988,6 +987,8 @@ class StageChrome(QObject):
         lines = [self._camera, f"({self._frame}) {scene}" + (f" | {self._selection}" if self._selection else "")]
         if self._mode_words:
             lines.append(self._mode_words)
+        if self._status_cut:  # too long for its place under the sidebar: the view says it whole
+            lines.append(self._status[2])
         text = "\n".join(lines)
         if self.view_text.text() != text:
             self.view_text.setText(text)
@@ -1153,17 +1154,24 @@ class StageChrome(QObject):
         self._status = (c, glyph, word)
         self._status_face()
         self.ruler.set_range(frame, end, self._cached)
-        if frame != self._frame:
-            self._frame = frame
-            self._say()
+        self._frame = frame
+        self._say()
 
     _status = ("", "", "")
+    _status_cut = False
+
+    @property
+    def status_text(self) -> str:
+        """What the app is doing, in full (the label under the sidebar may have to shorten it)."""
+        return self._status[2]
 
     def _status_face(self) -> None:
         c, glyph, word = self._status
         fm = self.cook_label.fontMetrics()
         room = max(40, self._status_room - fm.horizontalAdvance(f"{glyph} ") - 4)
-        text = f"<span style='color:{c}'>{glyph}</span> {fm.elidedText(word, Qt.TextElideMode.ElideRight, room)}"
+        shown = fm.elidedText(word, Qt.TextElideMode.ElideRight, room)
+        self._status_cut = shown != word
+        text = f"<span style='color:{c}'>{glyph}</span> {shown}"
         if self.cook_label.text() != text:
             self.cook_label.setText(text)
             self.cook_label.setToolTip(f"{word}. {self.cache_text}")
@@ -1174,9 +1182,15 @@ class StageChrome(QObject):
     # -- placement -----------------------------------------------------------------------------------
     def leg_width(self) -> int:
         """The tool column's width: one icon wide, or two or three when they do not fit the height."""
-        return self._leg_cols * LEG_CELL + 2 * PAD
+        return self._leg_cols * LEG_CELL + 2 * PAD if self.leg_on else 0
 
     _leg_cols = 1
+    leg_on = True
+
+    def show_leg(self, on: bool) -> None:
+        """T: the tool column folds into the top arm and back."""
+        self.leg_on = bool(on)
+        self.place()
 
     def top_y(self) -> int:
         """The first free row under the top arm and the view's own controls (drawers and cards start here)."""
@@ -1479,15 +1493,16 @@ class StageChrome(QObject):
         """Shape the top-left L: the arm runs to the sidebar, the leg is as long as its icons."""
         arm_h, cut = _n("l.arm"), _n("chamfer.l")
         self._leg_icons(H)
-        leg_w = self.leg_width()
+        leg_w = self._leg_cols * LEG_CELL + 2 * PAD
         width = W - 2 * MARGIN
         arm_w = width - leg_w // 2 - cut
         self._fit_arm(arm_w)
-        lh = arm_h + 2 * PAD + self._leg_h + cut
+        lh = arm_h + 2 * PAD + self._leg_h + cut if self.leg_on else arm_h + 1
         self.main_l.shape_to(width, lh, arm_h, leg_w)
         self.main_l.move(MARGIN, MARGIN)
         self.main_l.arm.setGeometry(PAD + 4, PAD, width - 2 * PAD - 4 - cut // 2, arm_h - 2 * PAD)
         self.main_l.leg.setGeometry(PAD, arm_h + PAD, leg_w - 2 * PAD, self._leg_h)
+        self.main_l.leg.setVisible(self.leg_on)
         self._arm_lay.activate()  # its buttons take their places now, not on a later turn of the event loop
 
     def _fit_arm(self, room: int) -> None:
@@ -1622,16 +1637,13 @@ class StageChrome(QObject):
         return w + 8
 
     def _place_hud(self) -> None:
-        """The bare controls: along the top of what the shot keeps. Short of room the middle row goes first, then the
-        menu words (the menu button holds them all); the mode and the view modes always stay."""
-        r = self.shot_rect()
-        x0, x1, y = self.leg_x(), self.right_x(), self.hud_y()
-        for w in (self.hud_left, self.hud_mid, self.hud_right):
+        """The bare controls: along the top of what the shot keeps. Short of room the menu words go (the menu button
+        holds them all); the mode and the view modes always stay."""
+        x0, x1, y = self.leg_x() + 6, self.right_x(), self.hud_y()  # clear of the L's inner corner
+        for w in (self.hud_left, self.hud_right):
             w.show()
         for b in self.view_menus.values():
             b.setVisible(True)
-        text = self.light_btn.property("full") or self.light_btn.text()
-        del text
 
         def size(row: HudRow) -> int:
             row.lay.invalidate()
@@ -1639,7 +1651,7 @@ class StageChrome(QObject):
             row.resize(w, MIN_TARGET)
             return w
 
-        left, mid, right = size(self.hud_left), size(self.hud_mid), size(self.hud_right)
+        left, right = size(self.hud_left), size(self.hud_right)
         for b in reversed(list(self.view_menus.values())):
             if left + right + 16 <= x1 - x0:
                 break
@@ -1647,10 +1659,6 @@ class StageChrome(QObject):
             left = size(self.hud_left)
         self.hud_left.move(x0, y)
         self.hud_right.move(x1 - right, y)
-        mx = max(x0 + left + 16, r.left() + (r.width() - mid) // 2)
-        fits = mid > 0 and mx + mid + 16 <= x1 - right
-        self.hud_mid.setVisible(fits)
-        self.hud_mid.move(mx, y)
         self.view_text.resize(self.view_text.sizeHint())
         self.view_text.move(x0 + 5, y + MIN_TARGET + 2)
         left_card = any(DRAWERS[n][0] == "left" for n in self.open) or bool(self.full)
@@ -1711,8 +1719,11 @@ class StageChrome(QObject):
         shot = self.shot_rect()
         self.hint.resize(min(self.hint_label.sizeHint().width(), max(120, self.right_x() - self.left_x())),
                          self.hint_label.sizeHint().height())
-        self.hint.move(max(self.left_x(), (shot.width() - self.hint.width()) // 2),
-                       self.free_floor() - self.hint.height())
+        hint_y = self.free_floor() - self.hint.height()
+        low = next((r for n, r in slots.items() if DRAWERS[n][0] == "bottom" and n not in held), None)
+        if low is not None and not self.full:  # over an open bottom drawer it sits in the title row, never mid-shot
+            hint_y = low.top() + max(0, (_n("size.row") + 8 - self.hint.height()) // 2)
+        self.hint.move(max(self.left_x(), (shot.width() - self.hint.width()) // 2), hint_y)
         for n, r in slots.items():
             pinned = n in held  # a pinned panel never slides: the frame is already there
             self.drawers[n].open_at(r, animate=opening and self.animate and self.host.isVisible() and not pinned)

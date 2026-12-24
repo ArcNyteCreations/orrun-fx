@@ -1760,21 +1760,29 @@ class MainWindow(QMainWindow):
             self.minimap.raise_()
         else:
             self.minimap.hide()
+        self._corner_card()
         self.viewport.update()
 
+    def _corner_card(self) -> None:
+        """Tell the frame how tall the map in the view's top right corner is: the axis ball moves under it."""
+        if self.stage is None:
+            return
+        cards = [c for c in (self.minimap, getattr(self, "map_card", None))
+                 if c is not None and not c.isHidden() and c.parentWidget() is self.stage.host]
+        px = max((c.height() for c in cards), default=0)
+        if px != self.stage.corner_card:
+            self.stage.corner_card = px
+            self.stage.place()
+
     def _place_minimap(self) -> None:
-        """Top right of the free shot: under the toolbar arm, left of the view-mode leg and an open right drawer."""
+        """Top right of the shot, under the view's own controls."""
         m = self.minimap
         if m is None:
             return
         host = m.parentWidget()
         before = m.pos()
         if self.stage is not None:
-            right = self.stage.right_x()
-            for n, r in self.stage.slots().items():
-                if STAGE_DRAWERS[n][0] == "right":
-                    right = min(right, r.left() - 8)
-            to = (max(8, right - m.width()), self.stage.top_y())
+            to = (max(8, self.stage.right_x() - m.width()), self.stage.top_y())
         else:
             to = (max(8, host.width() - m.width() - 12), 12)
         if (before.x(), before.y()) != to:
@@ -2178,6 +2186,7 @@ class MainWindow(QMainWindow):
         self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
         # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
+        self.viewport.on_view_key = self._view_key
         self.viewport.on_grab_move = self._grab_moved
         self.viewport.on_grab_end = self._grab_ended
         self.viewport.on_add = self._on_add
@@ -5762,6 +5771,7 @@ class MainWindow(QMainWindow):
             for k in range(g.childCount()):
                 if g.child(k).data(0, Qt.UserRole) == name and not g.child(k).isSelected():
                     self.outliner.blockSignals(True)
+                    self.outliner.clearSelection()  # picked elsewhere: the list lights this one alone
                     g.child(k).setSelected(True)
                     self.outliner.blockSignals(False)
 
@@ -6505,16 +6515,17 @@ class MainWindow(QMainWindow):
         if bar is None or not bar.isVisible():
             return
         bar.adjustSize()
-        lift = 12
-        stage = getattr(self, "stage", None)
-        if stage is not None:  # Stage: sit above the selection chip (or an open bottom drawer), never over it
-            lift = self.viewport.height() - stage.free_floor() + int(TOKENS["space.2"])
-        mid = stage.shot_rect().center().x() if stage is not None else self.viewport.width() // 2
-        bar.move(max(8, mid - bar.width() // 2), self.viewport.height() - bar.height() - lift)
-        hint = getattr(getattr(self, "stage", None), "hint", None)
-        # the hint line goes above the bar (judges 12-13: it covered it); with a drawer open it sits in its title row
-        if hint is not None and hint.isVisible() and stage is not None and stage.free_floor() == stage.floor_y():
-            hint.move(hint.x(), bar.y() - TOKENS["space.2"] - hint.height())
+        st = getattr(self, "stage", None)
+        if st is None:
+            bar.move(max(8, self.viewport.width() // 2 - bar.width() // 2), self.viewport.height() - bar.height() - 12)
+            return
+        # top centre, in the row of the view's own controls (Blender's header); a narrow view gives it the next row
+        left, right = st.hud_left.geometry().right() + 12, st.hud_right.x() - 12
+        y = st.hud_y() + (st.hud_left.height() - bar.height()) // 2
+        x = max(left, st.shot_rect().center().x() - bar.width() // 2)
+        if x + bar.width() > right:
+            x, y = max(st.left_x(), st.shot_rect().center().x() - bar.width() // 2), y + st.hud_left.height() + 2
+        bar.move(x, y)
 
     def handle_target(self, graph: dict | None = None) -> str | None:
         """The node whose handles the viewport shows: the selected node, or the selected object's node."""
@@ -7827,7 +7838,7 @@ class MainWindow(QMainWindow):
         dock = self._stage_dock(name)
         return getattr(dock, "stage_body", None) or dock.widget()
 
-    STAGE_OLD_NAMES = {"Find": "Outliner", "Lens": "Properties", "Graph": "Node Editor", "Pattern": "2D Pattern",
+    STAGE_OLD_NAMES = {"Find": "Search Objects", "Lens": "Properties", "Graph": "Node Editor", "Pattern": "2D Pattern",
                        "Timeline": "Timeline"}
 
     def _stage_window_menu(self) -> None:
@@ -7836,6 +7847,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "drawer_actions", None):
             return
         self.drawer_actions = {}
+        self.frame_actions = {}
         first = self.window_menu.actions()[1] if len(self.window_menu.actions()) > 1 else None
         for name in STAGE_DRAWERS:
             dock = self._stage_dock(name)
@@ -7847,6 +7859,13 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda on, n=name: self.toggle_drawer(n, on))
             self.window_menu.insertAction(first, a)
             self.drawer_actions[name] = a
+        for name, text, slot in (("Side", "Sidebar\tN", lambda on: self.toggle_drawer("Side", on)),
+                                 ("Leg", "Toolbar\tT", lambda on: self.stage.show_leg(on))):
+            a = QAction(text, self)
+            a.setCheckable(True)
+            a.triggered.connect(slot)
+            self.window_menu.insertAction(first, a)
+            self.frame_actions[name] = a
         self.window_menu.insertSeparator(first)
 
     # -- node networks N3 ------------------------------------------------------------------------------------
@@ -8084,6 +8103,17 @@ class MainWindow(QMainWindow):
         self._stage_sync()
         self._update_undo_buttons()
 
+    def _view_key(self, e) -> bool:
+        """A plain key over the shot (keymap context "viewport"). True: done, or answered with the reason it can't."""
+        plain = e.modifiers() in (Qt.NoModifier, Qt.KeypadModifier)
+        if e.key() == Qt.Key_N and plain:
+            self.toggle_drawer("Side")
+        elif e.key() == Qt.Key_T and plain and self.stage is not None:
+            self.stage.show_leg(not self.stage.leg_on)
+        else:
+            return False
+        return True
+
     def toggle_drawer(self, name: str, on: bool | None = None) -> None:
         """The user opens or closes a panel (its button, the Window menu, a key). Find is the list at the top of the
         sidebar; "Side" is the sidebar itself (N); a page of the sidebar opens it."""
@@ -8188,6 +8218,11 @@ class MainWindow(QMainWindow):
         shown -= self._in_bench_window()  # those panels live in the bench's own window now
         for n, a in getattr(self, "drawer_actions", {}).items():
             a.setChecked(n in shown or n == "Find" and self.stage.side_page() is not None)
+        frame = getattr(self, "frame_actions", {})
+        if frame:
+            frame["Side"].setChecked(self.stage.side_page() is not None or bool(shown & {
+                n for n, (side, _t) in STAGE_DRAWERS.items() if side == "side"}))
+            frame["Leg"].setChecked(self.stage.leg_on)
         for name in STAGE_DRAWERS:
             dock = self._stage_dock(name)
             if dock is not None:
@@ -8329,9 +8364,10 @@ class MainWindow(QMainWindow):
             card.raise_()
         else:
             card.hide()
+        self._corner_card()
 
     def _place_map_card(self) -> None:
-        """Top right of the shot, under the toolbar arm and left of the view-mode leg: about a quarter of the
+        """Top right of the shot, under the view's own controls: about a quarter of the
         shot's width, never under 232 x 168."""
         card, st = getattr(self, "map_card", None), self.stage
         if card is None or st is None or st.bench is None or not st.bench.map_card:
@@ -8342,6 +8378,7 @@ class MainWindow(QMainWindow):
         r = QRect(st.right_x() - w + 1, st.top_y(), w, h)
         if card.geometry() != r:
             card.setGeometry(r)
+        self._corner_card()
 
     def _bench_pin_state(self, pinning: bool) -> None:
         """The window crossed the pinning width (1600 px): the bench's panels move between the frame and the
@@ -8618,7 +8655,7 @@ class MainWindow(QMainWindow):
     def _key_frames(self) -> list[int]:
         """The frames the selected object (or node) has keys on: the ruler's diamonds."""
         node = self.engine.scene.graph["nodes"].get(self.selected_node or self.selected or "")
-        out = {round(k["frame"]) for ch in (node or {}).get("anim", {}).values() for k in ch.get("keys", ())}
+        out = {round(_K.frame(k)) for keys in (node or {}).get("anim", {}).values() for k in keys}
         return sorted(out)
 
     def _range_typed(self, start: int, end: int) -> None:

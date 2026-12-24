@@ -213,6 +213,7 @@ class ViewportControls:
         self.setMouseTracking(True)  # the Groom brush circle follows the mouse
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
         self._grabbing = False  # G: the selection follows the mouse until a click
+        self.on_view_key = None  # (key event) -> True when the window acted on it (keymap context "viewport")
         self.on_grab_move = None  # (name, offset) while G moves an object: the window shows the distance
         self.on_grab_end = None  # (name, kept) when G ends
         self._tool_drag = None
@@ -1537,7 +1538,6 @@ class Viewport(ViewportControls, QWidget):
             if tank:
                 self._draw_tank(p, w, h, back=False)
             self._draw_overlay(p, w, h)
-            self._draw_axes(p, h)
             p.restore()
         self.paint_field_label(p)
         p.end()
@@ -1970,17 +1970,6 @@ class Viewport(ViewportControls, QWidget):
             p.drawPolygon(QPolygonF([QPointF(*pts[k]) for k in idx]))
         p.setPen(Qt.NoPen)
 
-    def _draw_axes(self, p, h):
-        # small orientation gizmo, bottom left
-        f, r, u = self.camera.basis()
-        o = QPointF(36, h - 36)
-        for axis, colour, label in (((1, 0, 0), "#ff5c7a", "X"), ((0, 1, 0), "#3ddc97", "Y"), ((0, 0, 1), "#4cc2ff", "Z")):
-            a = np.array(axis, float)
-            d = QPointF(a @ r * 20, -(a @ u) * 20)
-            p.setPen(QPen(QColor(colour), 2))
-            p.drawLine(o, o + d)
-            p.drawText(o + d * 1.35 + QPointF(-4, 4), label)
-
     # -- interaction -----------------------------------------------------------------------
     def wheelEvent(self, e):
         self.zoom_wheel(e)
@@ -1992,6 +1981,8 @@ class Viewport(ViewportControls, QWidget):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
             return
         if self.groom_key(e) or self.cloth_key(e):
+            return
+        if self.on_view_key is not None and self.on_view_key(e):
             return
         if e.key() == Qt.Key_F:
             self.frame_all()

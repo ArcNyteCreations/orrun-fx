@@ -22,7 +22,7 @@ import os
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -825,20 +825,6 @@ class RetopoMode(DrawMode):
 
 
 # -- the boxes ----------------------------------------------------------------------------------------------------
-def _place_right(box: QWidget, viewport: QWidget, stage, below: QWidget | None = None) -> None:
-    if box.property("docked"):  # on the sidebar's Tool page (stage/sidebar.py lays it)
-        return
-    if stage is not None:
-        free = QRect(QPoint(stage.left_x(), stage.top_y()), QPoint(stage.right_x(), stage.floor_y()))
-    else:
-        free = viewport.rect().adjusted(8, 8, -8, -8)
-    y = free.top() + 8
-    if below is not None and below.isVisible():
-        y = below.geometry().bottom() + 8
-    box.move(free.right() - box.width() - 8, y)
-    box.raise_()
-
-
 def _fit(box: QWidget) -> None:
     lay = box.layout()
     hh = lay.totalHeightForWidth(box.width()) if lay is not None else 0
@@ -907,7 +893,6 @@ class DrawPanel(_Box):
         self.words.setText(m.summary())
         self.show()
         _fit(self)
-        _place_right(self, self.viewport, self.stage)
 
 
 def curve_panel(viewport, mode: CurveMode, stage=None) -> DrawPanel:
@@ -1021,8 +1006,6 @@ class UVPanel(_Box):
         self.title.setText(f"UV · {node}" if node else "UV layout")
         self.show()
         _fit(self)
-        panel = self.mode.panel
-        _place_right(self, self.viewport, self.stage, below=panel)
         self.canvas.update()
 
 

@@ -419,6 +419,10 @@ class Shelf(QFrame):
         px, self._max_width = self._max_width, -1  # the tab row changed width: fit it again
         self.set_max_width(px)
 
+    def has_tab(self, name: str) -> bool:
+        """Whether the tab belongs to the work at hand (Rig: only where posing does)."""
+        return self.tabs.isTabVisible(TABS.index(name))
+
     def current_tab(self) -> str:
         return TABS[self.tabs.currentIndex()]
 

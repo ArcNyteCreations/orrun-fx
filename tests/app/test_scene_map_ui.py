@@ -96,6 +96,16 @@ def test_views_slice_and_find(app, win):
     assert "Ship" not in hidden and "Pod" in hidden
 
 
+def _in_the_middle(win, point):
+    """The point sits in the middle of the shot between the sidebar and the drawers."""
+    st, vp = win.stage, win.viewport
+    xy, _ = vp.camera.project(np.asarray(point, float)[None], vp.width(), vp.height())
+    dx, dy = st.view_shift_px()
+    np.testing.assert_allclose(xy[0], [vp.width() / 2 + dx, vp.height() / 2 + dy], atol=1.5)
+    if not st.lift_px():
+        assert abs(xy[0, 0] - st.shot_rect().center().x()) < 2
+
+
 def test_click_selects_and_f_flies_the_main_view(app, win):
     win.toggle_scene_map(True)
     pump(app)
@@ -110,7 +120,7 @@ def test_click_selects_and_f_flies_the_main_view(app, win):
     QTest.keyClick(c, Qt.Key_F)
     pump(app)
     p = next(q for q in c.items if q.name == "Pod")
-    np.testing.assert_allclose(cam.target, (p.lo + p.hi) / 2, atol=1e-6)
+    _in_the_middle(win, (p.lo + p.hi) / 2)
     assert cam.distance < 10.0 and not np.allclose(cam.target, before[0])  # framed on the 2 m pod
     assert dict(win.engine.scene.render.camera or {}) == shot_before, "F moved the render settings' shot camera"
     QTest.mouseClick(c, Qt.LeftButton, pos=QPointF(2, c.height() - 2).toPoint())  # empty ground clears
@@ -151,8 +161,7 @@ def test_peek_and_minimap(app, win):
     assert mm is not None and mm.isVisible() and len(mm.canvas.items) == 38
     host = mm.parentWidget()
     assert host.rect().contains(mm.geometry()), "the minimap is off the shot"
-    lens = win.stage.slots().get("Lens")
-    assert lens is None or not lens.intersects(mm.geometry())
+    assert win.stage.region().contains(mm.geometry()), "the minimap is under the sidebar"
     win.select("Pod")
     pump(app, 0.4)
     assert mm.canvas.source.selected() == "Pod"
@@ -170,7 +179,7 @@ def test_a_script_selects_and_flies_through_the_engine(app, win):
     assert r["source"] == "app"
     pump(app, 0.3)
     assert win.selected == "Ship"
-    np.testing.assert_allclose(win.viewport.camera.target, [25.0, 25.0, 300.0], atol=1e-6)
+    _in_the_middle(win, [25.0, 25.0, 300.0])
 
 
 def test_map_redraws_only_when_something_changed(app, win):
@@ -189,7 +198,7 @@ def test_map_redraws_only_when_something_changed(app, win):
     assert SM.bounds(mp.canvas.items) is not None
 
 
-def test_minimap_shares_the_slice_and_keeps_clear_of_a_drawer_opened_later(app, win):
+def test_minimap_shares_the_slice_and_moves_with_the_sidebar(app, win):
     win.toggle_minimap(True)
     pump(app, 0.3)
     mm = win.minimap
@@ -200,23 +209,21 @@ def test_minimap_shares_the_slice_and_keeps_clear_of_a_drawer_opened_later(app, 
     pump(app, 0.5)
     assert "Ship" not in {p.name for p in mm.canvas.shown}
     win.select("Pod")
-    win.toggle_drawer("Lens", True)
+    win.toggle_drawer("Side", False)
+    pump(app, 0.5)
+    right = mm.geometry().right()
+    win.toggle_drawer("Side", True)
     pump(app, 0.8)
-    lens = win.stage.slots().get("Lens")
-    assert lens is not None and not lens.intersects(mm.geometry()), (lens, mm.geometry())
+    assert win.stage.region().contains(mm.geometry()) and mm.geometry().right() < right
 
 
-def test_the_selections_edit_box_keeps_clear_of_the_minimap(app, win):
-    """Owner shots 2026-12-19: the selected object's edit box sat on top of the minimap."""
+def test_the_minimap_keeps_clear_of_the_view_controls(app, win):
+    """The axis ball and the round buttons under it stay whole with the minimap up."""
     win.toggle_scene_map(False)
-    win.toggle_drawer("Lens", False)
     win.toggle_minimap(True)
-    win.select("Pod")
-    pump(app, 0.8)
-    mm, box = win.minimap, win.sel_layer.box
-    assert mm.isVisible() and box.isVisible()
-    at = box.mapTo(win, box.rect().topLeft())
-    mine = mm.mapTo(win, mm.rect().topLeft())
-    from PySide6.QtCore import QRect
-
-    assert not QRect(at, box.size()).intersects(QRect(mine, mm.size())), (at, box.size(), mine, mm.size())
+    pump(app, 0.5)
+    mm, st = win.minimap, win.stage
+    assert mm.isVisible()
+    for part in (st.axis_ball, *st.nav_buttons.values(), st.hud_right):
+        assert not part.geometry().intersects(mm.geometry()), (part.objectName(), part.geometry(), mm.geometry())
+    assert st.region().contains(mm.geometry()), "in the shot, not under the sidebar"

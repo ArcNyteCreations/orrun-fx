@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
@@ -337,26 +337,15 @@ class EditMode(QObject):
             if self.mode == "edit" and self.overlay is not None:
                 self.overlay.setGeometry(self.view.rect())
                 self._repaint()
-                box = getattr(self.win, "edit_panel", None)
-                if box is not None and box.isVisible() and not self._place_queued:
-                    self._place_queued = True  # never move widgets mid-paint: on the next turn of the loop
-                    QTimer.singleShot(0, self, self._place_box)
 
         self.view.on_painted = painted
-
-    _place_queued = False
 
     def _repaint(self) -> None:
         if self.overlay is not None:
             self.overlay.update()
+
     _noted = False
     _note_before = ""
-
-    def _place_box(self) -> None:
-        self._place_queued = False
-        box = getattr(self.win, "edit_panel", None)
-        if box is not None and box.isVisible():
-            box.place()
 
     def node(self) -> str | None:
         """The field node Edit mode works on: the displayed one."""

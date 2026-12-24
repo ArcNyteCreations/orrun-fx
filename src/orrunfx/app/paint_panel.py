@@ -385,7 +385,6 @@ class PaintPanel(GlassFrame):
         h = lay.totalHeightForWidth(self.width())
         if h > 0 and h != self.height():
             self.setFixedHeight(h)
-        self.place()
 
     def _free(self) -> QRect:
         """The shot between the Stage's bars."""
@@ -393,15 +392,6 @@ class PaintPanel(GlassFrame):
         if st is not None:
             return QRect(QPoint(st.left_x(), st.top_y()), QPoint(st.right_x(), st.floor_y()))
         return self.viewport.rect().adjusted(8, 8, -8, -8)
-
-    def place(self) -> None:
-        if self.property("docked"):  # on the sidebar's Tool page (stage/sidebar.py lays it)
-            return
-        free = self._free()
-        x, y = free.right() - self.width() - 8, free.top() + 8
-        if self.pos() != QPoint(x, y):
-            self.move(x, y)
-        self.raise_()
 
     # -- acting --------------------------------------------------------------------------------------------------
     def _set(self, key: str, v: float) -> None:

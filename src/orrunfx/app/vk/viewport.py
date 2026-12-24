@@ -1395,6 +1395,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             return
         if self.groom_key(e) or self.cloth_key(e):
             return
+        if self.on_view_key is not None and self.on_view_key(e):
+            return
         if e.key() == Qt.Key.Key_F:
             self.frame_all()
         else:

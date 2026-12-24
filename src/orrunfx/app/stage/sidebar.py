@@ -68,6 +68,7 @@ class SidePage(QWidget):
     side = "side"
     pinned = False
     resizable = False
+    focused = False
     fit: Callable[[], int] | None = None
 
     def __init__(self, name: str, parent: QWidget | None = None):
@@ -116,6 +117,7 @@ class SidePage(QWidget):
 
     def set_focused(self, on: bool) -> None:
         """The L is one piece of glass: focus shows on the control itself, not on a frame round the page."""
+        self.focused = on
 
     def fit_height(self) -> int | None:
         return None
@@ -354,6 +356,7 @@ class Sidebar(QWidget):
             b.setProperty("caps", False)
             b.setProperty("tab", True)
             b.setFont(ui_font("size.xs"))
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)  # share the row evenly
         box.hide()
         box.installEventFilter(self)
 

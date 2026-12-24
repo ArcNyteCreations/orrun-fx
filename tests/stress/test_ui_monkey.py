@@ -563,11 +563,12 @@ def a_window(r, w):
                                 {"cavity": r.random() < 0.5}, {"outline": r.random() < 0.5},
                                 {"tint": r.random() < 0.5}]))
     elif op == "stage":  # Stage (the only layout): its drawers and verbs
-        if r.random() < 0.15:  # the rail's fold for unbuilt verbs, or the X on an open drawer
-            if w.stage_open and r.random() < 0.5:
-                w.stage.drawers[r.choice(w.stage_open)].close_btn.click()
+        if r.random() < 0.15:  # the X on an open drawer, N (the sidebar) or T (the tool column)
+            shut = [w.stage.drawers[n].close_btn for n in w.stage_open if hasattr(w.stage.drawers[n], "close_btn")]
+            if shut and r.random() < 0.5:
+                r.choice(shut).click()
             else:
-                w.stage.more_btn.click()
+                QTest.keyClick(w.viewport, r.choice([Qt.Key_N, Qt.Key_T]))
         elif r.random() < 0.5:
             w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
         elif r.random() < 0.3:  # F6 / Shift+F6 area cycle, F10 menus (closed again), Ctrl+K toggle, Quick start
@@ -583,9 +584,9 @@ def a_window(r, w):
             else:
                 w.show_quick_start()
                 w.quick_start.close()
-        elif r.random() < 0.5:  # the bottom arm (mini ruler, frame, selection) and the view-mode leg (Gamma)
-            k = r.choice(["ruler", "ruler_key", "view_mode", "frame", "selection", "edit_box", "hover", "walk",
-                          "tools"])
+        elif r.random() < 0.6:  # the bottom arm, the sidebar, the left leg's tools and the view's own controls
+            k = r.choice(["ruler", "ruler_key", "view_mode", "transport", "range", "page", "tray", "split", "hover",
+                          "tool", "mode", "axis", "nav", "width"])
             if k == "ruler":
                 w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
             elif k == "ruler_key":
@@ -593,28 +594,32 @@ def a_window(r, w):
                                r.choice([Qt.NoModifier, Qt.ShiftModifier]))
             elif k == "view_mode":
                 w.stage.view_buttons[r.choice(list(w.stage.view_buttons))].click()
-            elif k == "frame":
-                w.stage.frame_btn.click()
-            elif k == "edit_box":  # the selection's edit box (Gamma phase 3): a field stepped, an action, the grip
-                box = w.sel_layer.box
-                if box.isVisible() and box.name:
-                    j = r.random()
-                    if j < 0.5 and box.fields:
-                        f = r.choice(list(box.fields.values()))
-                        QTest.keyClick(f, r.choice([Qt.Key_Up, Qt.Key_Down]), r.choice([Qt.NoModifier, Qt.ShiftModifier]))
-                        f.committed.emit(f.value)  # as the step timer would, without waiting for it
-                    elif j < 0.8:
-                        box.buttons[r.choice(list(box.buttons))].click()
-                    else:
-                        box.grip.moved.emit(QPoint(r.randint(-50, 2000), r.randint(-50, 1200)))
-            elif k == "walk":  # the bottom arm's ‹ › walk the scene (panels round)
-                r.choice([w.stage.prev_btn, w.stage.next_btn]).click()
-            elif k == "tools":  # the verb leg's foot shows or hides the verb's tools beside the verb
-                w.stage.tool_btn.click()
-            elif k == "hover":  # the hover box follows the object under the mouse
+            elif k == "transport":
+                r.choice([b for n, b in w.stage.transport.items() if n != "play"]).click()
+            elif k == "range":
+                r.choice(list(w.stage.range_fields.values())).setValue(r.randint(0, 60))
+            elif k == "page":  # a tab of the sidebar's settings
+                r.choice([b for b in w.stage.sidebar.tabs.values() if not b.isHidden()]).click()
+            elif k == "tray":  # a group of the selected object's settings
+                trays = [b for b in w.stage.sidebar.tray_tabs.values() if not b.isHidden() and b.isEnabled()]
+                if trays:
+                    r.choice(trays).click()
+            elif k == "split":
+                w.stage.sidebar.split.moveSplitter(r.randint(-50, 900), 1)
+            elif k == "width":
+                w.stage.resize_sidebar(r.choice([None, 0, 260, 500, 5000]))
+            elif k == "tool":
+                r.choice(list(w.stage.tool_buttons.values())).click()
+            elif k == "mode":
+                w.stage.mode_actions[r.choice(["object", "edit", "sculpt"])].trigger()
+            elif k == "axis":
+                w.stage.axis_ball.on_axis(r.choice("xyz"), r.choice([1, -1]))
+            elif k == "nav":
+                w.viewport.nav_drag(r.choice(["orbit", "zoom", "pan"]), r.randint(-80, 80), r.randint(-80, 80))
+            elif k == "hover":  # the thin brackets follow the object under the mouse
                 w.viewport._hover_at(QPointF(r.uniform(0, w.viewport.width()), r.uniform(0, w.viewport.height())))
-            else:
-                w.stage.chip.click()
+        elif r.random() < 0.5:
+            r.choice([b for b in w.stage.tab_buttons.values() if not b.isHidden()]).click()
         else:
             b = w.stage.verb_buttons[r.choice(list(w.stage.verb_buttons))]
             if b.isEnabled():
@@ -963,7 +968,7 @@ def a_benches(r, w):
             else:
                 p.remove_btn.click()
     elif op == "group":
-        st.group_buttons[r.choice(list(st.group_buttons))].click()
+        st.tab_buttons[r.choice(list(st.tab_buttons))].click()
     elif op == "pin":
         st.pin_to(r.choice(["right", "bottom"]))
     elif op == "float":
@@ -1887,7 +1892,7 @@ def a_paint_mode(r, w):
         if g.get("display") not in fields:
             w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
             return
-        stage.mode_buttons["paint"].click()
+        stage.mode_actions["paint"].trigger()
         return
     vp = w.viewport
     vp.setFocus()
@@ -1960,7 +1965,7 @@ def a_rig_mode(r, w):
         if g.get("display") not in fields:
             w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
             return
-        stage.mode_buttons["rig"].click()
+        stage.mode_actions["rig"].trigger()
         return
     vp = w.viewport
     vp.setFocus()
@@ -1999,7 +2004,7 @@ def a_rig_mode(r, w):
     elif step == "undo":
         QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
     else:
-        stage.mode_buttons[r.choice(["object", "rig"])].click()
+        stage.mode_actions[r.choice(["object", "rig"])].trigger()
 
 
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
@@ -2390,18 +2395,10 @@ def check_consistent(w):
     assert sorted(n for n in shown if n) == sorted(names), "outliner out of step with the scene"
     assert w.selected is None or w.selected in names, f"selection {w.selected!r} points at nothing"
     assert w.viewport.hidden <= set(names)
-    L = getattr(w, "sel_layer", None)  # bible v3 section 4: the edit box never covers its object
-    if L is not None and L.box.isVisible() and L.placement is not None and L.placement.side not in ("park", "user"):
-        from PySide6.QtCore import QRectF
-
-        from orrunfx.app.stage.selection import GAP, marked, target_rect
-
-        L.sync()
-        rects = [r for r in (L.rect_of(n) for n in L.names) if r is not None]
-        t = target_rect(rects)
-        if t is not None and L.placement.side not in ("park", "user"):
-            keep = marked(t).adjusted(-GAP + 1, -GAP + 1, GAP - 1, GAP - 1)
-            assert not QRectF(L.box.geometry()).intersects(keep), "edit box covers its object"
+    st = w.stage  # the frame stays whole: the two Ls never meet, and the sidebar shows the page its tab says
+    if st is not None and st.host.width() > 600:
+        assert st.main_l.geometry().right() < st.view_l.x() + st.view_l.width() - st.view_l.leg_w or not st.side_on()
+        assert not st.side_on() or w.outliner.isVisibleTo(st.sidebar), "the object list left the sidebar"
     for d in docks(w):  # every panel still belongs to the window, whatever was done to it
         owner = d.parent()
         while owner is not None and owner is not w:  # floating tab groups sit in a Qt group window

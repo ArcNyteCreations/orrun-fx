@@ -53,7 +53,7 @@ def tools(win) -> list[LegTool]:
         return out + [LegTool(f"field_{k}", label, ic, tip, on=k == now, section=1)
                       for k, (label, tip, ic) in FIELD_TOOLS.items()]
     tab = win.SHELF_TAB.get(win.workspace)
-    if tab in win.shelf.pages and win.shelf.tab_shown(tab):
+    if tab in win.shelf.pages and win.shelf.has_tab(tab):
         for key in win.shelf.order(tab):
             t = win.shelf.buttons[key].tool
             on = (key == getattr(win, "cloth_tool", None) or

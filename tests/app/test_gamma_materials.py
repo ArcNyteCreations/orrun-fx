@@ -212,7 +212,7 @@ def test_stage_window_buttons_all_have_names_and_32px(stage_tokens, app):
             if not b.text().strip() or len(b.text().strip()) <= 1:  # icon or glyph only: needs a tooltip
                 assert b.toolTip(), b.objectName()
             assert b.height() >= 32, (b.text(), b.height())
-        main_l = [*w.stage.verb_buttons.values(), w.stage.add_btn, w.stage.search_btn]
+        main_l = [*w.stage.verb_buttons.values(), *w.stage.tab_buttons.values(), w.stage.search_btn]
         assert all(b.kind == "slab" for b in main_l)
     finally:
         w.close()
