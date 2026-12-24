@@ -256,3 +256,83 @@ def test_the_land_is_not_moved_by_a_step_that_would_hide_it():
         with pytest.raises(CommandError):
             move()
     assert len(e.scene.graph["nodes"]) == n and e.scene.graph["display"] == "land"
+
+
+# -- what the review of the first version found (PR 697) ------------------------------------------------
+
+def test_a_cutter_that_collides_is_not_left_solid_in_the_hole():
+    e = Engine()
+    box, ball = e.add_shape("field_box")["id"], e.add_shape("field_sphere")["id"]
+    e.object_collides(box, True)
+    e.object_collides(ball, True)
+    e.combine_objects(box, ball, "cut")
+    assert [c.name for c in e.scene.field_colliders] == [box + SO.COLLIDER]
+
+
+def test_a_turned_water_box_keeps_its_size():
+    e = Engine()
+    e.create_node("liquid_body", name="tap", params={"lo": [-1.0, -0.5, 0.0], "hi": [1.0, 0.5, 1.0]})
+    e._transform_simulated("tap", np.zeros(3), np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]]), np.ones(3), None)
+    p = e.scene.graph["nodes"]["tap"]["params"]
+    assert np.allclose(np.subtract(p["hi"], p["lo"]), [2, 1, 1]) and np.allclose(p["rotation"], [0, 0, 90])
+
+
+def rigid(e):
+    e.create_node("rigid_box", name="crate", params={"position": [0.0, 0.0, 1.0]})
+    e.create_node("transform", name="shift")
+    e.create_node("rigid_solver", name="solver")
+    e.create_node("output", name="out")
+    e.connect("crate", "objects", "shift", "objects")
+    e.connect("shift", "objects", "solver", "objects")
+    e.connect("solver", "state", "out", "solvers")
+
+
+def test_a_copy_of_a_simulated_box_leaves_the_first_one_wired():
+    e = Engine()
+    rigid(e)
+    made = e.duplicate_object("crate", move=[2.0, 0.0, 0.0])["id"]
+    assert {"crate", made} <= set(e.scene.object_names())
+
+
+def test_a_deleted_box_takes_its_name_and_look_with_it():
+    e = Engine()
+    rigid(e)
+    e.create_node("rigid_box", name="other", params={"position": [3.0, 0.0, 1.0]})
+    e.connect("other", "objects", "shift", "objects")
+    e.connect("crate", "objects", "solver", "objects")
+    e.rename_object("crate", "Red one")
+    e.object_look("crate", colour=[1.0, 0.0, 0.0])
+    e.delete_object("crate")
+    assert "crate" not in SO.records(e.scene.graph)
+
+
+def test_a_small_move_far_away_counts():
+    e = Engine()
+    k = e.add_shape("field_sphere")["id"]
+    e.transform_object(k, move=[100.0, 0, 0])
+    at = e.object_place(k)["location"][0]
+    e.transform_object(k, move=[0.0005, 0, 0])
+    assert abs(e.object_place(k)["location"][0] - at - 0.0005) < 1e-7
+
+
+def test_a_refused_copy_leaves_nothing_behind():
+    e = Engine()
+    k = e.add_shape("field_box")["id"]
+    n = len(e.scene.graph["nodes"])
+    with pytest.raises(CommandError):
+        e.duplicate_object(k, move=[1e30, 0, 0])
+    assert len(e.scene.graph["nodes"]) == n
+
+
+def test_a_stretch_changes_a_keyed_size():
+    from orrunfx.core import nodegraph as G
+    from orrunfx.core.object_commands import STRETCH
+
+    e = Engine()
+    r = e.add_shape("field_box")
+    base = next(k for k, v in e.scene.graph["nodes"].items() if v["type"] == "field_box")
+    param = STRETCH["field_box"][0][0]
+    x = e.scene.graph["nodes"][base]["params"][param][0]
+    e.set_keyframe(base, f"{param}.x", 0, x)
+    e.transform_object(r["id"], scale=[2, 1, 1], frame=0)
+    assert np.isclose(G.Graph(e.scene.graph).channel_value(base, f"{param}.x", 0.0), 2 * x)

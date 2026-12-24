@@ -50,7 +50,8 @@ COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 # parameters added after graphs were first saved: a file without them gets the default
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
 _MOTION = ("friction", "bounce", "spin", "move_damping", "turn_damping", "asleep")
-ADDED_PARAMS = {"field_transform": ("pivot",), "rigid_box": ("sound_material", "rotation", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
+ADDED_OLD = {("terrain_to_field", "crags"): 0.0}  # what a file without the parameter gets where that is not the default: it looks as it did
+ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size"), "field_transform": ("pivot",), "rigid_box": ("sound_material", "rotation", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
@@ -73,7 +74,7 @@ ADDED_PARAMS = {"field_transform": ("pivot",), "rigid_box": ("sound_material", "
                 "text_shape": ("marks", "slant", "thicker", "edge", "edge_steps", "bold_font", "italic_font", "both_font", "small", "line_at", "line_thick"),
                 "energy_surface": ("tinted",),
                 "instance_on_points": ("random_turn", "random_size", "seed", "point_size"),
-                "field_paint": ("detail",)}  # added with a default that keeps old
+                "field_paint": ("detail",), "terrain_strata": ("vary",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
 SWITCHES = (("liquid_body", "on"), ("force", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
@@ -1631,7 +1632,7 @@ class Graph:
                 raise GraphError(f"node {k!r}: {e}") from None
             for p in ADDED_PARAMS.get(n["type"], ()):
                 if p in t.defaults:  # an older version of the node may not have it
-                    n.setdefault("params", {}).setdefault(p, _plain(t.defaults[p]))
+                    n.setdefault("params", {}).setdefault(p, _plain(ADDED_OLD.get((n["type"], p), t.defaults[p])))
             if set(n.get("params", {})) != set(t.params):
                 raise GraphError(f"node {k!r}: parameters {sorted(n.get('params', {}))} do not match {sorted(t.params)}")
             for p, v in n["params"].items():
@@ -1824,7 +1825,7 @@ class Graph:
                 st["summary_parts"] = self.summary_parts(k)
             st["summary"] = "".join(text for text, _ in st["summary_parts"])
             vals = run.values.get(k)
-            if vals is not None and self.type_of(k).name == "text_warning" and (g := vals.get("geometry")) is not None and g.has_attrib("detail", "note"):
+            if vals is not None and self.type_of(k).name in ("text_warning", "library_model") and (g := vals.get("geometry")) is not None and g.has_attrib("detail", "note"):
                 st["note"] = str(g.read("detail", "note")[0])  # what a Warn node has to say
                 st["summary_parts"], st["summary"] = [[st["note"], True]], st["note"]
             if vals is not None:
@@ -2376,6 +2377,8 @@ from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stac
 from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
+from . import follow_nodes  # noqa: E402,F401  (registers Follow Camera)
+from . import rock_nodes  # noqa: E402,F401  (registers the rock nodes: docs/ROCKS.md)
 from . import scatter_nodes  # noqa: E402,F401  (registers scatter, your own maps and trails: docs/PLANTS.md)
 from . import plant_nodes  # noqa: E402,F401  (registers plants, climate and signs of life: docs/PLANTS.md)
 from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)
@@ -2390,11 +2393,14 @@ from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at
 from . import volume_nodes  # noqa: E402,F401  (registers the volume nodes: docs/VALUES.md)
 from . import scene_nodes  # noqa: E402,F401  (registers the camera, bone, sound and file nodes: docs/VALUES.md)
 from ..camera import nodes as _camera_nodes  # noqa: E402,F401  (registers the camera nodes: docs/CAMERAS.md)
+from ..character import skin_nodes as _skin_nodes  # noqa: E402,F401  (registers the skin nodes: docs/characters/SKIN.md)
 from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
 from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
 from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
+from . import move_nodes  # noqa: E402,F401  (registers Move, from here to there: docs/MOVE.md)
+from . import model_nodes  # noqa: E402,F401  (registers the Library's ready-made models: docs/LIBRARY.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

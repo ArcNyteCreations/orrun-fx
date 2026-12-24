@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..character.anim_tools import TOOL_READS
+from ..character.skin_commands import SKIN_READS
 from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.commands import CommandError
 from ..core.match_commands import MATCH_COMMANDS
@@ -47,7 +48,7 @@ READS = {"graph_status", "profile_graph", "node_cache_info", "clear_node_cache",
          "copy_nodes", "move_network_items", "set_wire_dots", "set_network_box",
          "set_sticky_note", "delete_sticky_note",
          *(n for n in LIBRARY_COMMANDS if n not in LIBRARY_CHANGES),  # saving to the library leaves the scene alone
-         *TOOL_READS,  # the physics ghost, contacts and scores only look
+         *SKIN_READS, *TOOL_READS,  # the physics ghost, contacts and scores only look
          *CAMERA_COMMANDS,  # a camera never changes the simulation
          *FLESH_READS, *MATCH_COMMANDS}  # matched points between body files never change the simulation
 

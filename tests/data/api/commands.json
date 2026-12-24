@@ -1,5 +1,5 @@
 {
- "api": "1.20",
+ "api": "1.26",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -135,6 +135,10 @@
    "frame": "required",
    "name": "optional",
    "note": "optional"
+  },
+  "add_moon": {
+   "**": "optional",
+   "name": "optional"
   },
   "add_node_example": {
    "pos": "optional",
@@ -280,6 +284,23 @@
    "mode": "optional",
    "name": "required"
   },
+  "animate_move": {
+   "bend": "optional",
+   "bob": "optional",
+   "bob_seconds": "optional",
+   "by": "optional",
+   "ease": "optional",
+   "ease_at": "optional",
+   "face": "optional",
+   "front": "optional",
+   "name": "required",
+   "repeat": "optional",
+   "seconds": "optional",
+   "start": "optional",
+   "start_frame": "optional",
+   "to": "optional",
+   "turn": "optional"
+  },
   "api_docs": {
    "names": "required"
   },
@@ -296,6 +317,15 @@
    "name": "required",
    "set_view": "optional",
    "subject": "optional"
+  },
+  "apply_people": {
+   "age": "optional",
+   "frame": "optional",
+   "name": "required",
+   "people": "optional",
+   "seed": "optional",
+   "shape": "optional",
+   "variation": "optional"
   },
   "arrange_panel": {
    "gap": "optional",
@@ -1194,11 +1224,55 @@
   "char_validate": {
    "path": "required"
   },
+  "character_face": {
+   "frame": "optional",
+   "name": "required"
+  },
+  "character_hair": {
+   "colour": "optional",
+   "name": "required",
+   "settings": "optional",
+   "style": "optional"
+  },
   "character_joints": {
    "character": "required"
   },
+  "character_look_at": {
+   "blink": "optional",
+   "frame": "optional",
+   "head": "optional",
+   "hold": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "target": "required"
+  },
+  "character_motion": {
+   "frame": "optional",
+   "motion": "optional",
+   "name": "required",
+   "seconds": "optional"
+  },
   "character_presets": {},
+  "character_say": {
+   "feeling": "optional",
+   "frame": "optional",
+   "language": "optional",
+   "name": "required",
+   "sound": "optional",
+   "strength": "optional",
+   "text": "optional",
+   "voice": "optional",
+   "volume": "optional"
+  },
+  "character_skin": {
+   "frame": "optional",
+   "name": "required"
+  },
   "character_sliders": {
+   "name": "required"
+  },
+  "character_stop_saying": {
+   "line": "required",
    "name": "required"
   },
   "character_tiers": {
@@ -1264,6 +1338,7 @@
   },
   "create_character_batch": {
    "count": "optional",
+   "people": "optional",
    "prefix": "optional",
    "ranges": "optional",
    "seed": "optional",
@@ -1577,6 +1652,27 @@
   },
   "export_usd_layers": {
    "folder": "required"
+  },
+  "face_blink": {
+   "at": "optional",
+   "end": "optional",
+   "every": "optional",
+   "name": "required",
+   "seed": "optional",
+   "start": "optional"
+  },
+  "face_expression": {
+   "amount": "optional",
+   "expression": "required",
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional"
+  },
+  "face_shapes": {
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "shapes": "required"
   },
   "field_acid": {
    "at": "optional",
@@ -2184,6 +2280,10 @@
    "path": "required",
    "refs": "required"
   },
+  "library_fetch": {
+   "ref": "optional",
+   "resolution": "optional"
+  },
   "library_folders": {
    "add": "optional",
    "remove": "optional",
@@ -2249,10 +2349,13 @@
   "list_cameras": {
    "frame": "optional"
   },
+  "list_character_motions": {},
   "list_effects": {},
+  "list_face_expressions": {},
   "list_fastener_styles": {},
   "list_force_presets": {},
   "list_groups": {},
+  "list_hairstyles": {},
   "list_joints": {},
   "list_light_presets": {
    "group": "optional"
@@ -2260,6 +2363,7 @@
   "list_markers": {},
   "list_materials": {},
   "list_objects": {},
+  "list_peoples": {},
   "list_presets": {},
   "list_pyro_presets": {},
   "list_shots": {},
@@ -2346,13 +2450,31 @@
    "nodes": "required"
   },
   "new_character": {
+   "age": "optional",
    "name": "required",
    "output": "optional",
+   "people": "optional",
    "position": "optional",
    "preset": "optional",
    "seed": "optional",
    "sex": "optional",
    "tier": "optional"
+  },
+  "new_person": {
+   "age": "optional",
+   "base_layer": "optional",
+   "eyes": "optional",
+   "face": "optional",
+   "height_m": "optional",
+   "look": "optional",
+   "name": "required",
+   "position": "optional",
+   "sex": "optional",
+   "shirt": "optional",
+   "shorts": "optional",
+   "skin_mm": "optional",
+   "tone": "optional",
+   "weight": "optional"
   },
   "new_scene": {
    "**": "optional",
@@ -2810,6 +2932,9 @@
   "remove_marker": {
    "frame": "required"
   },
+  "remove_moon": {
+   "name": "required"
+  },
   "remove_object": {
    "object": "required"
   },
@@ -3089,6 +3214,10 @@
    "type": "required",
    "version": "optional"
   },
+  "save_people": {
+   "data": "required",
+   "people": "required"
+  },
   "save_scene": {
    "path": "required"
   },
@@ -3192,6 +3321,11 @@
    "output": "optional",
    "tier": "optional"
   },
+  "set_character_skin": {
+   "frame": "optional",
+   "name": "required",
+   "values": "required"
+  },
   "set_character_sliders": {
    "final": "optional",
    "name": "required",
@@ -3279,10 +3413,16 @@
    "backdrop": "optional",
    "exposure": "optional",
    "floor_color": "optional",
+   "night": "optional",
    "no_atmosphere": "optional",
    "no_backdrop": "optional",
    "no_floor": "optional",
+   "no_night": "optional",
    "world": "optional"
+  },
+  "set_moon": {
+   "**": "optional",
+   "name": "required"
   },
   "set_network_box": {
    "box": "optional",
@@ -3371,6 +3511,14 @@
    "cover": "required",
    "name": "optional"
   },
+  "set_sky_time": {
+   "date": "required",
+   "expose": "optional",
+   "latitude": "required",
+   "longitude": "required",
+   "time": "required",
+   "utc_offset": "optional"
+  },
   "set_sticky_note": {
    "colour": "optional",
    "net": "optional",
@@ -3422,6 +3570,90 @@
   "step": {
    "frames": "optional"
   },
+  "story_add": {
+   "**": "optional",
+   "at": "optional",
+   "file": "optional",
+   "name": "optional"
+  },
+  "story_change": {
+   "**": "optional",
+   "card": "optional",
+   "id": "required",
+   "keys": "optional",
+   "name": "optional"
+  },
+  "story_duplicate": {
+   "id": "required"
+  },
+  "story_exchange": {
+   "file": "required",
+   "id": "required"
+  },
+  "story_export": {
+   "draft": "optional",
+   "output": "optional"
+  },
+  "story_info": {},
+  "story_move": {
+   "at": "required",
+   "id": "required"
+  },
+  "story_new": {
+   "**": "optional",
+   "path": "optional"
+  },
+  "story_open": {
+   "path": "required"
+  },
+  "story_options": {
+   "kind": "optional"
+  },
+  "story_picture": {
+   "draft": "optional",
+   "output": "required",
+   "seconds": "required"
+  },
+  "story_read_subtitles": {
+   "path": "required",
+   "replace": "optional"
+  },
+  "story_redo": {},
+  "story_remove": {
+   "id": "required"
+  },
+  "story_save": {
+   "path": "optional"
+  },
+  "story_set": {
+   "**": "optional",
+   "look": "optional"
+  },
+  "story_sound": {
+   "**": "optional",
+   "card": "optional",
+   "file": "required",
+   "name": "optional",
+   "start": "optional"
+  },
+  "story_split": {
+   "at": "required",
+   "id": "required"
+  },
+  "story_subtitle": {
+   "card": "optional",
+   "seconds": "optional",
+   "start": "required",
+   "text": "required"
+  },
+  "story_text": {
+   "**": "optional",
+   "card": "optional",
+   "seconds": "optional",
+   "start": "optional",
+   "text": "required"
+  },
+  "story_undo": {},
   "strike_panel": {
    "edges": "optional",
    "height": "required",
@@ -3443,9 +3675,13 @@
    "node": "required"
   },
   "terrain_build": {
+   "at": "optional",
    "cell": "optional",
    "center": "optional",
    "channels": "optional",
+   "fine": "optional",
+   "follow_camera": "optional",
+   "follow_view": "optional",
    "node": "optional",
    "size": "optional"
   },
@@ -3459,6 +3695,11 @@
    "size": "optional",
    "step": "optional",
    "tile": "optional"
+  },
+  "terrain_follow_view": {
+   "eye": "required",
+   "fov": "optional",
+   "target": "required"
   },
   "terrain_info": {
    "node": "optional",

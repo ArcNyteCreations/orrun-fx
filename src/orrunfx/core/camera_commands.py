@@ -53,6 +53,7 @@ class CameraCommands:
         _edit: Any
         _checkpoint: Any
         _render_shot: Any
+        shape_boxes: Any
 
     def _camera(self, camera: str) -> str:
         from ..camera.solve import cameras

@@ -10,6 +10,8 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
+from .theme import TOKENS
+
 
 class RenderBox(QWidget):
     def __init__(self, window):
@@ -17,8 +19,8 @@ class RenderBox(QWidget):
         self.win = window
         self.setObjectName("renderBox")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 6)
-        lay.setSpacing(6)
+        lay.setContentsMargins(0, 0, 0, 8)
+        lay.setSpacing(4)
         self.image = QPushButton("Render Image")
         self.image.setObjectName("primary")
         self.image.setToolTip("Render the frame on screen with the settings below  (F12)")
@@ -32,7 +34,8 @@ class RenderBox(QWidget):
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(6)
-        self.bar.setStyleSheet("QProgressBar { background: rgba(255,255,255,24); border: none; } QProgressBar::chunk { background: #f5a03a; }")
+        self.bar.setStyleSheet(f"QProgressBar {{ background: {TOKENS['field.fill']}; border: none; }} "
+                               f"QProgressBar::chunk {{ background: {TOKENS['active']}; }}")
         self.state = QLabel("")
         self.state.setObjectName("faint")
         self.state.setWordWrap(True)

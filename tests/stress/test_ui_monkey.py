@@ -29,6 +29,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton, QToolButton  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
@@ -615,7 +616,7 @@ def a_window(r, w):
                 w.quick_start.close()
         elif r.random() < 0.6:  # the bottom arm, the sidebar, the left leg's tools and the view's own controls
             k = r.choice(["ruler", "ruler_key", "view_mode", "transport", "range", "page", "tray", "split", "hover",
-                          "tool", "mode", "axis", "nav", "width"])
+                          "tool", "mode", "mode_menu", "overlays", "side", "frame", "axis", "nav", "width"])
             if k == "ruler":
                 w.stage.ruler.scrubbed.emit(r.randint(0, max(1, w.end_frame)))
             elif k == "ruler_key":
@@ -641,6 +642,17 @@ def a_window(r, w):
                 r.choice(list(w.stage.tool_buttons.values())).click()
             elif k == "mode":
                 w.stage.mode_actions[r.choice(["object", "edit", "sculpt"])].trigger()
+            elif k == "mode_menu":
+                w.stage.mode_btn.menu().popup(QPoint(20, 20))
+                w.stage.mode_btn.menu().close()
+            elif k == "overlays":
+                w.stage.show_btn.click()
+                if QApplication.activePopupWidget() is not None:
+                    QApplication.activePopupWidget().close()
+            elif k == "side":
+                w.stage.side_btn.click()
+            elif k == "frame":
+                w.stage.nav_buttons["frame"].click()
             elif k == "axis":
                 w.stage.axis_ball.on_axis(r.choice("xyz"), r.choice([1, -1]))
             elif k == "nav":
@@ -738,10 +750,23 @@ def a_window(r, w):
     elif op == "create":  # the Character workspace's Create area: pages, sliders, tier, batch (no dialogs)
         p = w.create_panel
         p.show_page(r.choice(p.PAGES))
-        what = r.choice(["slider", "tier", "batch", "preset", "new"])
+        what = r.choice(["slider", "skin", "tier", "batch", "preset", "new"])
         if what == "slider" and p.rows:
             row = r.choice(list(p.rows.values()))
             row.slider.setValue(r.randint(row.slider.minimum(), row.slider.maximum()))
+        elif what == "skin" and p.skin.rows:  # the Skin page: a setting, a swatch or a people
+            row = r.choice(list(p.skin.rows.values()))
+            if r.random() < 0.3:
+                r.choice(p.skin.swatches).click()
+            elif r.random() < 0.3:
+                p.skin.people[r.randrange(3)].setCurrentIndex(r.randrange(p.skin.people[1].count()))
+                r.choice([p.skin.next_btn, p.skin.apply_btn]).click()
+            elif row.slider is not None:
+                row.slider.setValue(r.randint(row.slider.minimum(), row.slider.maximum()))
+            elif row.number is not None:
+                row.number.setValue(r.randint(0, 999))
+            else:
+                row.picked(QColor(r.randrange(256), r.randrange(256), r.randrange(256)))
         elif what == "tier" and p.name:
             p.tier_buttons[r.choice(list(p.tier_buttons))].click()
         elif what == "batch":
@@ -1033,6 +1058,9 @@ def a_benches(r, w):
         tp.preset_box.setCurrentIndex(r.randrange(tp.preset_box.count()))
         tp.tile_box.setCurrentIndex(0)  # the smallest tile and the coarsest cell: the monkey stays quick
         tp.detail_box.setCurrentIndex(tp.detail_box.count() - 1)
+        tp.fine_box.setCurrentIndex(r.choice([0, 1]))  # off or the coarsest
+        tp.follow_box.setChecked(r.random() < 0.5)
+        tp.fly_box.setChecked(r.random() < 0.3)
         if w.terrain_watch.terrain is None or r.random() < 0.2:
             tp.preset_btn.click()
         else:
@@ -2029,6 +2057,8 @@ def a_library(r, w):
             p.remove()
             if r.random() < 0.5:
                 p.library_back_btn.click()
+        elif step == "add" and row["ref"].startswith("prop:"):
+            pass  # it would be downloaded: tests/library/test_props.py and tests/app/test_library_panel.py place them
         elif step == "add" and row["kind"] not in ("effect", "scene", "terrain"):  # those build sims: other steps do
             p.library_add_btn.click()
         elif step == "drop" and row["kind"] in ("object", "lighting"):
@@ -2383,7 +2413,7 @@ def a_scene_map(r, w):
     """The scene map (docs/plans/scene-map.md): open the Map drawer or the minimap, switch views, slice, filter,
     click, drag, wheel, fly, peek and fit, while the rest of the app goes on."""
     op = r.choice(["drawer", "minimap", "view", "slice", "find", "click", "drag", "wheel", "fly", "peek", "fit",
-                   "keys", "mini_click", "mini_open", "mini_hide", "arm", "agent"])
+                   "keys", "mini_click", "mini_open", "mini_hide", "mini_mode", "arm", "agent"])
     mp = w.map_panel
     c = mp.canvas
     if op == "drawer":
@@ -2426,6 +2456,9 @@ def a_scene_map(r, w):
         mm = w.minimap
         if op == "mini_click":
             QTest.mouseClick(mm.canvas, Qt.LeftButton, pos=rand_point(r, mm.canvas))
+        elif op == "mini_mode":
+            for b in r.sample(list(getattr(mm, "mode_buttons", {}).values()), k=1) if hasattr(mm, "mode_buttons") else []:
+                b.click()  # the Terrain bench's map card
         elif op == "mini_open":
             mm.minimap_open_btn.click()
         else:
@@ -2451,6 +2484,86 @@ def _test_bodies() -> tuple[str, str]:
         _BODIES.append((str(B.write(d / "keep.obj", *B.torso(0.03, **B.KEEP))),
                         str(B.write(d / "take.obj", *B.torso(0.025, **B.TAKE)))))
     return _BODIES[0]
+
+
+_STORY: list[Path] = []
+
+
+def _story_files() -> Path:
+    """A folder with a picture and a sound, written once per run."""
+    if not _STORY:
+        from orrunfx.audio import wav
+        from orrunfx.render import picture
+
+        d = Path(tempfile.mkdtemp(prefix="monkey-story-"))
+        picture.write_png(d / "a.png", np.full((36, 64, 3), 120, np.uint8))
+        wav.write(d / "tone.wav", 0.2 * np.sin(np.arange(24_000) * 0.05))
+        _STORY.append(d)
+    return _STORY[0]
+
+
+def a_story(r, w):
+    """Render > Story: cards, texts and sounds by path (no dialogs), drags on the strip, settings, playing, undo, a film started and
+    stopped, while the rest of the app goes on."""
+    if w.story_window is None or not w.story_window.isVisible():
+        w.act_story.trigger()
+        w.story_window.sound.play = lambda *a: None
+    s, d = w.story_window, _story_files()
+    if s.editor.path is None:
+        s.save_as(str(d / f"film{r.randrange(10**9)}"))
+        s.do(s.editor.settings, width=64, height=36)
+        return
+    op = r.choice(["add", "title", "text", "subtitle", "sound", "drag", "drag", "drag", "pick", "wheel", "setting", "typed", "key", "play", "undo", "redo",
+                   "cut", "copy", "remove", "scrub", "scene", "film", "shots", "new", "fit", "close"])  # fmt: skip
+    if op in ("add", "title", "scene") and len(s.now.cards) > 12:
+        op = "remove"
+    if op == "add":
+        s.add_files([str(d / "a.png")])
+    elif op == "sound" and len(s.now.sounds) < 6:
+        s.add_files([str(d / "tone.wav")])
+    elif op in ("title", "text", "subtitle"):
+        {"title": s.add_title, "text": s.add_text, "subtitle": s.add_subtitle}[op]()
+    elif op == "scene":
+        s.scene_btn.click()
+    elif op == "drag":
+        a, b = rand_point(r, s.strip), rand_point(r, s.strip)
+        if s.strip.boxes and r.random() < 0.8:
+            box = s.strip.box_rect(r.choice(s.strip.boxes))
+            a = QPoint(int(r.choice([box.left() + 1, box.center().x(), box.right() - 1])), int(box.center().y()))
+            b = QPoint(a.x() + r.randint(-300, 300), a.y())
+        QTest.mousePress(s.strip, Qt.LeftButton, pos=a)
+        QTest.mouseMove(s.strip, b)
+        QTest.mouseRelease(s.strip, Qt.LeftButton, pos=b)
+    elif op == "wheel":
+        s.zoom(r.choice([0.5, 0.8, 1.25, 3.0]), r.random() * s.strip.width())
+    elif op == "pick":
+        s.pick(r.choice([b.id for b in s.strip.boxes] + [""]))
+    elif op == "setting" and s.form is not None:
+        k = r.choice([k for k, o in s.form.options.items() if k not in ("width", "height", "output", "video_codec")])
+        o = s.form.options[k].spec
+        v = r.choice(list(o.choices)) if o.choices else r.random() < 0.5 if o.toggle else r.choice(["", "x", "#ff8800"]) if o.text else r.uniform(o.soft_min, o.soft_max)
+        s.form._set(k, int(v) if o.integer else v)
+    elif op == "typed" and s.words is not None:
+        s.words.setPlainText(r.choice(["", "Hello", "Two\nlines", "[b]x"]))
+    elif op == "key":
+        QTest.keyClick(s, r.choice([Qt.Key_Space, Qt.Key_Left, Qt.Key_Right, Qt.Key_S, Qt.Key_Delete, Qt.Key_Home, Qt.Key_Escape]))
+    elif op == "play":
+        s.story_play_btn.click()
+    elif op in ("undo", "redo"):
+        (s.story_undo_btn if op == "undo" else s.story_redo_btn).click()
+    elif op in ("cut", "copy", "remove", "fit"):
+        getattr(s, op)()
+    elif op == "scrub":
+        s.scrub(r.uniform(-1.0, s.lay.seconds + 1.0))
+    elif op in ("film", "shots"):
+        if s.job is not None:
+            s.stop_btn.click()
+        elif s.lay.seconds < 30.0:
+            (s.film_btn if op == "film" else s.shots_btn).click()
+    elif op == "new" and r.random() < 0.2:
+        s.new()
+    elif op == "close":
+        s.close()
 
 
 def a_match_points(r, w):
@@ -2570,6 +2683,7 @@ ACTIONS = [
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_land_draw, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
+ACTIONS.append((a_story, 4))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)

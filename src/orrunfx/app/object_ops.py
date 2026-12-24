@@ -8,6 +8,8 @@ right-click drops it; X, Y or Z keeps it on that axis, digits type the amount, S
 
 from __future__ import annotations
 
+from typing import Any
+
 import math
 
 import numpy as np
@@ -20,9 +22,9 @@ from ..core.commands import CommandError
 from .object_pick import BoxPick, Picks
 
 WORDS = {"move": "Moving", "turn": "Rotating", "scale": "Scaling"}
-KEYS = {Qt.Key_X: 0, Qt.Key_Y: 1, Qt.Key_Z: 2}
-NUDGE = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, 1), Qt.Key_Down: (0, -1)}
-OTHER = {Qt.Key_G: "move", Qt.Key_R: "turn", Qt.Key_S: "scale"}
+KEYS = {Qt.Key.Key_X: 0, Qt.Key.Key_Y: 1, Qt.Key.Key_Z: 2}
+NUDGE = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, 1), Qt.Key.Key_Down: (0, -1)}
+OTHER = {Qt.Key.Key_G: "move", Qt.Key.Key_R: "turn", Qt.Key.Key_S: "scale"}
 SNAP = {"move": 0.1, "turn": 5.0, "scale": 0.1}
 
 
@@ -42,7 +44,7 @@ class ObjectOps(QObject, Picks):
         self._told: tuple | None = None  # the scene in which say_what_passes_through spoke
         self.box = BoxPick(self)
         self.many: list[str] = []  # the objects that follow the mouse together, when there are several
-        self.kind: str | None = None  # the move, turn or scale that follows the mouse now
+        self.kind: Any = None  # the move, turn or scale that follows the mouse now
 
     # -- which object ---------------------------------------------------------------------------------
     @property
@@ -208,9 +210,10 @@ class ObjectOps(QObject, Picks):
         self.at = QPointF(at) if v.rect().contains(at) else QPointF(self._screen(self.pivot)[0] + 80.0, self._screen(self.pivot)[1])
         self.press = QPointF(self.at)
         self.turned = 0.0  # added up move by move, so a turn can pass 180 degrees
-        self.mods = Qt.NoModifier
+        self.mods = Qt.KeyboardModifier.NoModifier
         v.setFocus()
-        QApplication.instance().installEventFilter(self)
+        app: Any = QApplication.instance()
+        app.installEventFilter(self)
         self._update()
         return True
 
@@ -246,8 +249,8 @@ class ObjectOps(QObject, Picks):
             return None
 
     def _snap(self, x: float) -> float:
-        step = SNAP[self.kind or "move"] * (0.1 if self.mods & Qt.ShiftModifier else 1.0)
-        return round(x / step) * step if self.mods & Qt.ControlModifier else x
+        step = SNAP[self.kind or "move"] * (0.1 if self.mods & Qt.KeyboardModifier.ShiftModifier else 1.0)
+        return round(x / step) * step if self.mods & Qt.KeyboardModifier.ControlModifier else x
 
     def amounts(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
         """(move, rotation matrix, scale, the words for it) for where the mouse, the axis and the typed number are."""
@@ -256,7 +259,7 @@ class ObjectOps(QObject, Picks):
         d, R, s = np.zeros(3), np.eye(3), np.ones(3)
         n = self._number()
         ax = "" if self.axis is None else f" along {'XYZ'[self.axis]}" if self.kind != "turn" else f" about {'XYZ'[self.axis]}"
-        fine = 0.1 if self.mods & Qt.ShiftModifier else 1.0
+        fine = 0.1 if self.mods & Qt.KeyboardModifier.ShiftModifier else 1.0
         if self.kind == "move":
             if n is not None:
                 d[self.axis or 0] = n
@@ -397,7 +400,8 @@ class ObjectOps(QObject, Picks):
     def _end(self) -> None:
         self.kind = None
         self.win._preview_pending = None
-        QApplication.instance().removeEventFilter(self)
+        app: Any = QApplication.instance()
+        app.removeEventFilter(self)
         v = self.win.viewport
         v.ghost = v.ghost_form = None
         v.ghosts = {}
@@ -410,22 +414,22 @@ class ObjectOps(QObject, Picks):
         t = e.type()
         if self.kind is None:
             return False
-        if t in (QEvent.ShortcutOverride, QEvent.KeyPress):
+        if t in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
             took = self._takes(e)
-            if took and t == QEvent.KeyPress:
+            if took and t == QEvent.Type.KeyPress:
                 self._key(e)
             if took:
                 e.accept()
             return took
-        if t in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick):
+        if t in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick):
             if not obj.isWidgetType() and not obj.isWindowType():
                 return False
-            if t == QEvent.MouseMove:
+            if t == QEvent.Type.MouseMove:
                 self._mouse(QPointF(self.win.viewport.mapFromGlobal(e.globalPosition())), e.modifiers())
-            elif t == QEvent.MouseButtonPress:
+            elif t == QEvent.Type.MouseButtonPress:
                 self._mouse(QPointF(self.win.viewport.mapFromGlobal(e.globalPosition())), e.modifiers())
-                self.finish() if e.button() == Qt.LeftButton else self.cancel()
-            elif t == QEvent.MouseButtonRelease and self.drag and e.button() == Qt.LeftButton:
+                self.finish() if e.button() == Qt.MouseButton.LeftButton else self.cancel()
+            elif t == QEvent.Type.MouseButtonRelease and self.drag and e.button() == Qt.MouseButton.LeftButton:
                 self._mouse(QPointF(self.win.viewport.mapFromGlobal(e.globalPosition())), e.modifiers())
                 self.finish()
                 return False  # the view hears the button go up too
@@ -438,12 +442,12 @@ class ObjectOps(QObject, Picks):
             a = math.atan2(self.at.y() - c[1], self.at.x() - c[0])
             b = math.atan2(at.y() - c[1], at.x() - c[0])
             step = math.degrees((a - b + math.pi) % (2 * math.pi) - math.pi)  # counter-clockwise on screen is positive
-            self.turned += step * (0.1 if mods & Qt.ShiftModifier else 1.0)
+            self.turned += step * (0.1 if mods & Qt.KeyboardModifier.ShiftModifier else 1.0)
         self.at, self.mods = at, mods
         self._update()
 
     def _takes(self, e) -> bool:
-        if e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Backspace) or e.key() in KEYS or e.key() in OTHER:
+        if e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Backspace) or e.key() in KEYS or e.key() in OTHER:
             return True
         if e.key() in NUDGE:
             return self.kind == "move"
@@ -451,13 +455,13 @@ class ObjectOps(QObject, Picks):
 
     def _key(self, e) -> None:
         k = e.key()
-        if k == Qt.Key_Escape:
+        if k == Qt.Key.Key_Escape:
             self.cancel()
             return
-        if k in (Qt.Key_Return, Qt.Key_Enter):
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.finish()
             return
-        if k == Qt.Key_Backspace:
+        if k == Qt.Key.Key_Backspace:
             self.typed = self.typed[:-1]
         elif k in KEYS:
             self.axis = None if self.axis == KEYS[k] else KEYS[k]
@@ -472,7 +476,7 @@ class ObjectOps(QObject, Picks):
             f, r, _u = (np.asarray(x, float) for x in self.win.viewport.camera.basis())
             way = sx * r[:2] + sy * f[:2]
             i = int(np.argmax(np.abs(way)))  # along the nearest ground axis: Up goes away from the viewer
-            self.nudge[i] += math.copysign(SNAP["move"] * (0.1 if e.modifiers() & Qt.ShiftModifier else 1.0), way[i])
+            self.nudge[i] += math.copysign(SNAP["move"] * (0.1 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.0), way[i])
         elif e.text() == "-":
             self.typed = self.typed[1:] if self.typed.startswith("-") else "-" + self.typed
         else:

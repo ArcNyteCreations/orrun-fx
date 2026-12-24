@@ -42,6 +42,9 @@ def test_boxes_sheets_floor_and_sky(engine):
     shot.hidden = frozenset({"crate"})
     sc2, _ = O.build_scene(shot, 64, 48)
     assert "crate" not in _by_name(sc2) and len(sc2.meshes) == len(sc.meshes) - 1
+    shot.fields.append(O.FieldItem("hills", parts=[], land=True))  # terrain is its own floor
+    assert not any("floor" in m.name for m in O.build_scene(shot, 64, 48)[0].meshes)
+    shot.fields.pop()
     shot.ground = None
     sc3, _ = O.build_scene(shot, 64, 48)
     assert not any("floor" in m.name for m in sc3.meshes)
@@ -214,3 +217,37 @@ def test_an_empty_frame_does_not_stop_an_animation(tmp_path):
         e.render_final(frames="1")
     e.render_final(frames="1-2")
     assert (tmp_path / "f_0001.png").exists() and (tmp_path / "f_0002.png").exists()
+
+
+def test_the_pictures_of_a_render_share_one_graphics_device(vulkan, engine, tmp_path, monkeypatch):
+    """One device for all of a render's pictures, each picture's own things freed as it ends, the device closed at the end."""
+    import weakref
+
+    import orrunrender.slang as S
+
+    made, cards = [], set()
+
+    class Seen(S.FilmRenderer):
+        def __init__(self, *a, **k):
+            assert not any(r() is not None and r().__dict__ for r in made)  # the picture before holds nothing any more
+            super().__init__(*a, **k)
+            made.append(weakref.ref(self))
+            cards.add(id(self.dev))
+
+    monkeypatch.setattr(S, "FilmRenderer", Seen)
+    engine.set_render_settings(width=16, height=16, spp=1, denoise=False, output=str(tmp_path / "k_##.png"))
+    engine.render_final(frames="1-2")
+    assert len(made) == 2 and len(cards) == 1 and O._CARD is None
+
+
+def test_motion_blur_follows_a_moved_field():
+    e = Engine()
+    fps = e.scene.settings.fps
+    e.create_node("field_box", name="hull")
+    r = e.animate_move("hull", by=[10, 0, 0], seconds=1, ease="steady")
+    e.set_node_flag(r["node"], "display")
+    shot = O.shot_from_engine(e, frame=int(fps / 2), field_cells=32)
+    scene, _ = O.build_motion_scene(shot, 64, 36, 0.5)
+    f = scene.fields[0]
+    steps = [f.matrix_next[0, 3] - f.matrix[0, 3], f.matrix[0, 3] - f.matrix_prev[0, 3]]
+    assert np.allclose(steps, 10 / fps, atol=1e-6)

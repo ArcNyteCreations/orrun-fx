@@ -120,6 +120,13 @@ def render_colour(viewport, look) -> tuple[str, str]:
     return str(getattr(look, "view", "AgX")), "sRGB"
 
 
+def night_sky():
+    """orrunrender.night (Lit draws the final renderer's night sky through this promoted module)."""
+    from orrunrender import night
+
+    return night
+
+
 def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
     """An orrunrender Scene of the traced fields ``lives`` (field_store.LiveField) in ``colour`` (sRGB, or one for each), lit by
     ``look``'s sun and world (``colour`` may hold a look material's dict in place of a colour), with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
@@ -195,7 +202,7 @@ def textured(live) -> list | None:
     def make():
         from ...core.import_nodes import store_instances, textured_parts
 
-        parts = textured_parts(f)
+        parts = textured_parts(f, ground=True)
         if parts is None:
             return None
         return [x for st, m in parts for x in store_instances(st, m)]
@@ -335,10 +342,11 @@ def film_worker_main() -> int:
     return serve()
 
 
-def warm_command(neural: bool, view: str, display: str) -> list[str]:
-    """The program warmer's process (``orrunrender.slang.warm``): the app's own entry, like the film preview's."""
+def warm_command(kind: int, view: str, display: str) -> list[str]:
+    """The program warmer's process (``orrunrender.slang.warm``, whose ``kind_of`` gives ``kind``): the app's own entry, like
+    the film preview's."""
     head = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "orrunfx.app"]
-    return [*head, "--warmrender", "1" if neural else "0", view, display]
+    return [*head, "--warmrender", str(int(kind)), view, display]
 
 
 def warm_main(argv: list[str]) -> int:
@@ -362,7 +370,7 @@ class _WarmRun:
 
 class ProgramWarmer:
     """Has the real-time view's GPU programs compiled in a helper process, once a session for each kind of scene
-    (texel or neural textures) and colour view, before the window binds them. A first compile takes the driver
+    (texel or neural textures, terrain and rock surfaces) and colour view, before the window binds them. A first compile takes the driver
     seconds to minutes, and SlangPy holds Python's lock all through it: anywhere in this process it would stop the
     window, and Windows then offers to close the app (docs/plans/rendered-first-compile.md). The helper fills
     the shader cache, which keeps the compiled pipelines, so the window's compile afterwards is a short read."""
@@ -815,11 +823,11 @@ class RenderedView:
     def _warmed(self, out: tuple, job: int, colour: tuple[str, str]) -> tuple:
         """``out`` (``_make``'s) once the programs its renderer binds are compiled, by a helper process (worker
         thread): the window's first path-traced frame must not wait for the driver."""
-        from orrunrender.slang.warm import colour_key, wants_neural
+        from orrunrender.slang.warm import colour_key, kind_of
 
         sc, notes, _ = out
         warmer = shared_warmer()
-        key = (wants_neural(sc, self.textures, self.texture_budget, self.ntc_settings), *colour_key(*colour))
+        key = (kind_of(sc, self.textures, self.texture_budget, self.ntc_settings), *colour_key(*colour))
         if not warmer.ready(key):
             assert self.results is not None
             self.results.post(self._say, "Preparing Rendered view: compiling for this graphics card, a minute or two the "

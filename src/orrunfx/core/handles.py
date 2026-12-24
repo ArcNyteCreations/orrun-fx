@@ -85,6 +85,11 @@ def _field_shape(*more):
     return (_move("center", "Drag to move the shape"), _turn(), *more)
 
 
+_MOVE = (  # from here to there (core/move_nodes.py)
+    _move("start", "Drag to where it sets off"), _move("end", "Drag to where it goes"),
+    HandleSpec("bend", "move", ("bend",), "Drag to bend the way into an arc", origin=("start", "end"), extra={"mean": True}),
+)
+
 # node type -> its handles. Add an entry when a node gets a position, size or direction worth dragging.
 HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "rigid_box": (_move("position"), _turn("rotation", ("position",)), _box_centre("position", "half_extents", half=True, frame="rotation")),
@@ -132,6 +137,9 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "field_lattice": _field_shape(),
     "field_transform": (HandleSpec("translate", "move", ("translate",), "Drag to move the whole field", origin=("pivot",)),
                         _turn("rotate", ("pivot", "translate"))),
+    "geometry_move": _MOVE,
+    "field_move": _MOVE,
+    "library_model": (_move("position", "Drag to move the model"), _turn("rotation", ("position",))),
     "transform_geometry": (
         HandleSpec("translate", "move", ("translate",), "Drag to move the geometry", origin=("pivot",)),
         HandleSpec("rotate", "rotate", ("rotate",), "Drag a ring to turn about that axis",

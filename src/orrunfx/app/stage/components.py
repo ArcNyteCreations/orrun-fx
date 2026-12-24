@@ -84,7 +84,7 @@ class GlassFrame(QFrame):
         self.backdrop = None  # glass.Backdrop: the blurred shot behind this panel
         self.adapt = True  # thicken the frost where the shot is bright, so labels on the glass stay readable
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_NoMousePropagation, True)  # a click between two fields stays here: the view behind would deselect
+        self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation, True)  # a click between two fields stays here: the view behind would deselect
         self.setAutoFillBackground(False)
 
     def set_focused(self, on: bool) -> None:

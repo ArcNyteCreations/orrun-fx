@@ -771,6 +771,6 @@ def _copy_to_points(ctx, inputs, p):
                 raise GraphError(f"node {ctx.node_id!r}: point {int(i)}: {e}") from None
         boxes.append(RigidBox(nm, values["position"], values["half_extents"], d, values["velocity"],
                               sound_material=values["sound_material"],
-                              rotation=tuple(map(float, turn[j])) if turn is not None else (0.0, 0.0, 0.0)))
+                              rotation=(float(turn[j][0]), float(turn[j][1]), float(turn[j][2])) if turn is not None else (0.0, 0.0, 0.0)))
         makers.append((nm, ctx.node_id))
     return {"objects": Bundle(rigid_boxes=tuple(boxes), makers=tuple(makers))}

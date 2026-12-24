@@ -206,7 +206,7 @@ class AxisBall(QWidget):
         for name, v, col in AXES:
             for s in (1, -1):
                 a = np.array(v, float) * s
-                out.append((name, s, col, QPointF(c + a @ self.right * k, c - a @ self.up * k), -float(a @ self.fwd)))
+                out.append((name, s, col, QPointF(float(c + a @ self.right * k), float(c - a @ self.up * k)), -float(a @ self.fwd)))
         return sorted(out, key=lambda e: e[4])
 
     def at(self, pos: QPointF) -> tuple[str, int] | None:

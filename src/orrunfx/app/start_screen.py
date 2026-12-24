@@ -349,7 +349,7 @@ class StartScreen(QWidget):
                 fix.setObjectName("link")
                 fix.setCursor(Qt.PointingHandCursor)
                 fix.clicked.connect(lambda _=False, f=c.run: self._pick(f))
-                rows.addWidget(fix, 0, Qt.AlignLeft)
+                rows.addWidget(fix, 0, Qt.AlignmentFlag.AlignLeft)
             right.addWidget(holder)
             self.check_rows.append(holder)
         right.addSpacing(10)

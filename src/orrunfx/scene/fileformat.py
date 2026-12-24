@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 37
+FORMAT_VERSION = 39
 
 
 class FormatError(ValueError):
@@ -378,7 +378,17 @@ def _v35_to_v36(d: dict) -> dict:
 
 
 def _v36_to_v37(d: dict) -> dict:
-    """Format 37: objects hang on other ones and lie in groups (docs/ATTACH.md): ``graph.sets``, and the object settings ``parent``,
+    """Format 37: ``characters[].speech``, the lines a character says, ``hairstyle``, and ``face:`` channels. Older files have none."""
+    return d
+
+
+def _v37_to_v38(d: dict) -> dict:
+    """Format 38: ``lighting.night`` (moons, stars and the milky band) and the Move nodes. Older files have neither."""
+    return d
+
+
+def _v38_to_v39(d: dict) -> dict:
+    """Format 39: objects hang on other ones and lie in groups (docs/ATTACH.md): ``graph.sets``, and the object settings ``parent``,
     ``parent_type``, ``sets`` and ``selectable`` do what they say. Older files stored those while nothing read them, so they are taken
     out: an old shot stays as it was."""
     g = d.get("graph")
@@ -435,7 +445,9 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     33: ("sand in older files lies as it was saved", _v33_to_v34),
     34: ("taps, hoses and drains for water (none in older files)", _v34_to_v35),
     35: ("objects with names and looks, shapes that collide, cloth stiffness (none in older files); the floor stays on", _v35_to_v36),
-    36: ("nothing is attached or grouped: older files only noted it", _v36_to_v37),
+    36: ("lines that characters say, and hairstyles (none in older files)", _v36_to_v37),
+    37: ("a night sky, and moves from here to there (none in older files)", _v37_to_v38),
+    38: ("nothing is attached or grouped: older files only noted it", _v38_to_v39),
 }
 
 

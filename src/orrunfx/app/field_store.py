@@ -48,7 +48,7 @@ def _slot_grid(n: int) -> tuple[int, int, int]:
 def pack(store) -> dict:
     """The textures and uniforms the shader reads (see the module docstring). Raises TooBig when the store is too
     big to trace (the caller bakes coarser), NoSurface when it has no level-0 bricks."""
-    from ..unified.bricks import BRICK, CREASE_SLACK, EDGE_PLANES, EDGE_RANGE, crease_through, oct_decode
+    from ..unified.bricks import BRICK, CREASE_SLACK, EDGE_PLANES, EDGE_RANGE, crease_through, oct_decode, steepest
 
     L = store.levels[:MAX_LEVELS]
     if not L or not len(L[0]):
@@ -120,24 +120,6 @@ def pack(store) -> dict:
             "origin": tuple(float(v) for v in store.origin), "cell": float(store.cell), "band": float(store.band),
             "lip": float(max(min(store.lipschitz, steep), 1.0)), "ranges": _rows(ranges.astype(np.float32), 2),
             "records": _rows(recs.reshape(-1, 4), 4), "edges": int(len(ec))}
-
-
-def steepest(apron: np.ndarray, band: float) -> float:
-    """The largest slope inside any cell of these bricks ((n, 9, 9, 9) 8-bit corners): what a march through them
-    must divide its steps by. A field's own bound can be many times higher (it adds up the worst of every node)."""
-    top = 0.0
-    for s in range(0, len(apron), 2048):
-        v = apron[s:s + 2048].astype(np.int16)
-        g = np.zeros((len(v), 8, 8, 8), np.int32)
-        for ax in (1, 2, 3):
-            d = np.abs(np.diff(v, axis=ax)).astype(np.int32)
-            for other in (1, 2, 3):  # each cell's steepest of its four edges along this axis
-                if other != ax:
-                    n = d.shape[other] - 1
-                    d = np.maximum(np.take(d, range(n), other), np.take(d, range(1, n + 1), other))
-            g += d * d
-        top = max(top, float(g.max(initial=0)))
-    return float(np.sqrt(top)) * 2.0 * band / 255.0
 
 
 def _rows(a: np.ndarray, width: int) -> np.ndarray:

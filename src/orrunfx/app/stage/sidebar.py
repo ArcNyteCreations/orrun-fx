@@ -147,7 +147,8 @@ class _Grip(QSplitterHandle):
         super().leaveEvent(e)
 
     def mouseDoubleClickEvent(self, _e) -> None:
-        self.splitter().usual()
+        split: Any = self.splitter()
+        split.usual()
 
 
 class _Split(QSplitter):

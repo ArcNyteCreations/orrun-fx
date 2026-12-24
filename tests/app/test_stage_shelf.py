@@ -11,6 +11,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
 from orrunfx.app.main_window import MainWindow
+from orrunfx_testing import wait_until
 
 
 @pytest.fixture(scope="module")
@@ -43,6 +44,15 @@ def test_every_cloth_tool_is_an_icon_in_the_column(app, size):
     w.close()
 
 
+def test_a_verb_shows_its_tools_at_once(app):
+    """Not at the frame's next tick, up to 200 ms later (issues 704, 705: a fast machine asked before it came)."""
+    w = _window(app, 1440, 900, "Animate")
+    w._stage_timer.stop()
+    w._stage_verb("Dress")
+    assert set(w.shelf.order("Cloth")) <= set(w.stage.tool_buttons)
+    w.close()
+
+
 def test_an_icon_does_what_the_shelf_button_does(app):
     w = _window(app, 1440, 900, "Dress")
     hit = []
@@ -57,9 +67,8 @@ def test_the_column_follows_the_workspace(app):
     w = _window(app, 1440, 900, "Dress")
     cloth = set(w.stage.tool_buttons)
     w._stage_verb("Animate")
-    for _ in range(5):
-        app.processEvents()
-    assert set(w.shelf.order("Rig")) <= set(w.stage.tool_buttons) != cloth
+    wait_until(lambda: set(w.shelf.order("Rig")) <= set(w.stage.tool_buttons), 60, pump=app.processEvents, what="the Rig tools")
+    assert set(w.stage.tool_buttons) != cloth
     w.close()
 
 

@@ -119,11 +119,11 @@ def test_lighting_edits_keep_the_simulated_frames():
 
 
 def test_presets_from_the_view_that_shows_the_light(app, window):
-    """Owner, 2026-12-21: no lighting presets in sight in Rendered. The bottom arm names the light while Lit or
+    """Owner, 2026-12-21: no lighting presets in sight in Rendered. The view's top right names the light while Lit or
     Rendered shows it, and its menu lights the shot in one undo step, facing this view."""
     w = window
     st = w.stage
-    assert st._light_full == "Light: Default studio", "a window that opens in Lit shows it without a mode change"
+    assert st.light_btn.accessibleName() == "Light: Default studio", "a window that opens in Lit shows it without a mode change"
     w.set_shading("solid")
     assert st.light_btn.isHidden()
     w.set_shading("lit")
@@ -138,23 +138,22 @@ def test_presets_from_the_view_that_shows_the_light(app, window):
     w.viewport.camera.yaw += 2.0  # not the front a scene has by default
     eye = w.viewport.camera.eye()
     acts["Three-point portrait"].trigger()
-    wait(app, lambda: st._light_full == "Light: Three-point portrait")
+    wait(app, lambda: st.light_btn.accessibleName() == "Light: Three-point portrait")
     drop = w.engine.scene.lighting["backdrop"]
     yaw = LT.frame(*w.engine._subject("")[:2], [float(x) for x in eye]).yaw()
     assert drop["yaw"] == pytest.approx(yaw), "the sweep stands behind the subject as this view sees it"
     w.undo()
-    wait(app, lambda: st._light_full == "Light: Default studio")
+    wait(app, lambda: st.light_btn.accessibleName() == "Light: Default studio")
     w.set_shading("solid")
     assert st.light_btn.isHidden()
     w.light_preset("candle")  # from the Z menu in Solid: the view changes to one that shows it
-    wait(app, lambda: st.light_btn.isVisible() and st._light_full == "Light: Candle")
+    wait(app, lambda: st.light_btn.isVisible() and st.light_btn.accessibleName() == "Light: Candle")
     assert w.viewport.shading == "lit"
-    w.resize(760, 700)  # a short arm keeps the button and sheds the preset's name
+    w.resize(760, 700)  # a small window
     app.processEvents()
-    assert st.light_btn.text() in ("Light", "")
     if st.light_btn.isVisible():  # a far wider fallback font leaves no room for it at this size
         assert st.light_btn.width() >= st.light_btn.sizeHint().width() - 2
     wait(app, lambda: st.view_l.arm.rect().contains(st.play_btn.geometry()))
     w.resize(2560, 1200)  # room for the name in any font (the Windows CI machines' fallback is far wider)
     app.processEvents()
-    assert st.light_btn.text() == "Light: Candle"
+    assert st.light_btn.text() == "Candle"

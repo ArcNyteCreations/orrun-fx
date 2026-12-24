@@ -13,6 +13,8 @@ spectral, bounces, output and camera (one undo step; never part of the simulatio
 
 from __future__ import annotations
 
+from typing import Any
+
 import json
 import math
 import subprocess
@@ -33,6 +35,7 @@ from ..core import render_options as RO
 from ..core import scene_view
 from ..core.camera_commands import take_output
 from ..core.render_camera import camera_of
+from ..audio.voice.onto_video import lines_of, problem
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
 
@@ -86,7 +89,7 @@ def textured_parts(live) -> list | None:
     def make():
         from ..core.import_nodes import store_instances, textured_parts as parts_of
 
-        parts = parts_of(f)
+        parts = parts_of(f, ground=True)
         if parts is None:
             return None
         return [x for st, m in parts for x in store_instances(st, m)]
@@ -109,7 +112,9 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
     as a quick picture is cooked in full first (not for the view's own frames). ``objects``: with the scene's other objects."""
     snap = getattr(viewport, "snapshot", None)
     from ..core.effects import carried
+    from ..core.move_nodes import unmoved
     from ..weather.cover import adapted
+    from .field_store import VIEW_CELLS, bake
 
     shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport), snap),
                   camera=camera if camera is not None else view_camera(viewport),
@@ -125,8 +130,14 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             raise ValueError("the paint could not be worked out in full detail; its node says why")
     if live is not None:
         parts = textured_parts(live)
+        store, matrix = live.store, None
+        if parts is None and live.fine:  # what Move carries is baked once for the whole shot and placed at each frame
+            still, matrix = unmoved(live.field)
+            if matrix is not None:
+                store = bake(still, VIEW_CELLS, True)
         shot.fields.append(O.FieldItem(str(getattr(live, "node", "field") or "field"),
-                                       store=live.store if parts is None else None, parts=parts,
+                                       store=store if parts is None else None, parts=parts, matrix=matrix,
+                                       near=O.field_near(engine, live.node, shot.frame) if matrix is not None and engine is not None else None,
                                        colour=display_colour(viewport)))
     else:
         m = getattr(viewport, "overlay_display", None)
@@ -140,7 +151,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             parts = textured_parts(lv)
             shot.fields.append(O.FieldItem(str(lv.node), store=lv.store if parts is None else None, parts=parts, colour=display_colour(viewport)))
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():
-        if name not in shot.hidden:
+        if name not in shot.hidden and name not in (getattr(snap, "characters", None) or {}):  # (a character brings its own)
             st = O.strands_from_segments(segs, name=name)
             if st is not None:
                 shot.strands.append(st)
@@ -176,7 +187,7 @@ def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
     if disp and not SO.display_shown(g, "render"):
         shot.fields = [f for f in shot.fields if f.name.split(".")[0] != disp]
         shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] != disp]
-    elif disp in g["nodes"] and not SO.display_shown(g):  # hidden in the view only
+    elif disp and disp in g["nodes"] and not SO.display_shown(g):  # hidden in the view only
         O.object_items(shot, disp, engine)
     for k in SO.shown(g, "render"):
         O.object_items(shot, k, engine)
@@ -259,6 +270,7 @@ def _display_mesh(shot: O.Shot, m) -> None:
     if len(fib):
         st = O.strands_from_segments(fib, name=m.label or "hair")
         if st is not None:
+            O.own_pigment(st, m.geo)
             shot.strands.append(st)
 
 
@@ -274,6 +286,7 @@ class FinalRender(QObject):
     """Render Image / Render Animation for a main window: builds each frame's scene, runs the worker, reports."""
 
     progress = Signal(str)
+    refused = Signal()  # nothing was started after all
     share = Signal(str, float)  # the same words, and how much of the whole job is done (0 to 1)
     finished = Signal(dict)
     _line = Signal(str)
@@ -298,6 +311,13 @@ class FinalRender(QObject):
     def start(self, frames: list[int] | None = None, camera: str = "", take: str = "") -> bool:
         """Render the frame on screen (``frames`` None) or these cooked frames, through ``camera`` (a Camera node) or the
         scene's own choice. ``take``: a name added to the files' names. False when nothing was started."""
+        try:
+            return self._start(frames, camera, take)
+        finally:
+            if not self.busy():
+                self.refused.emit()
+
+    def _start(self, frames: list[int] | None, camera: str, take: str) -> bool:
         win = self.win
         if self.busy():
             win.notice("A render is running: Esc stops it", 4000)
@@ -314,7 +334,9 @@ class FinalRender(QObject):
         if clip:
             from ..render.picture import video_problem
 
-            if why := video_problem(clip, g) or video_sizes(scene, rs, [f for _, f in RO.frame_pairs(rs, frames or [])], camera):
+            shown = [f for _, f in RO.frame_pairs(rs, frames or [])]
+            if why := (video_problem(clip, g) or video_sizes(scene, rs, shown, camera)
+                       or problem(lines_of(scene, shown), str(g.get("video_sound") or ""))):
                 win.notice(f"Not rendered: {why}", 8000)
                 return False
         motion = win.engine.motion
@@ -364,7 +386,8 @@ class FinalRender(QObject):
                     more["files"] = files
                 stills.append(png)
                 if clip and len(stills) == len(pairs):
-                    more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps)}
+                    more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps),
+                                     "lines": lines_of(scene, [f for _, f in pairs])}
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
                 O.write_job(path, built, per_frame, exr, png, float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)), **more)
                 self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files})
@@ -493,7 +516,7 @@ class RenderSettingsDialog(QDialog):
         self.setWindowTitle("Render Settings")
         rs = window.engine.scene.render
         outer = QVBoxLayout(self)
-        self.box = None
+        self.box: Any = None
         if embedded:
             from .render_box import RenderBox
 
