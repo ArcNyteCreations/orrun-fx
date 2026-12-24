@@ -19,7 +19,7 @@ Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer
@@ -362,6 +362,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._draw_boxes()
             self._draw_pieces()
             self._draw_joints()
+            self._draw_rebar()
             self._draw_sheets()
             self._draw_seas()
         self._draw_characters(what, surfels=False)
@@ -554,20 +555,20 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._mesh(v, n, base=self._colour(self.object_rgb(name, base), "rigid", name), model=m, keep=("cube", (v, n)), **self._film_look(name),
                        thermal=("rigid:" + name, np.asarray(v) @ m[:3, :3].T + m[:3, 3]) if self.shading == "heatmap" else None)
 
-    def _piece_meshes(self, b):
-        """A breakable's pieces as one vertex list (each piece's outside then inside faces), once per fracture."""
-        from ...destruction.build import break_up, inside_of
+    def _piece_meshes(self, b, mine, serial):
+        """A breakable's pieces (``mine``: body -> (fracture, piece)) as one vertex list, each piece's outside then
+        inside faces, made once for each ``serial`` (its fracture and how often pieces broke again)."""
+        from ...destruction.build import inside_of
         from ...fields.inside import pattern_value
 
         cache = self.__dict__.setdefault("_pieces", {})
-        fr = break_up(b)
-        key = (b.name, id(fr), b.inside)
+        key = (b.name, serial, b.inside)
         hit = cache.get(b.name)
         if hit is not None and hit[0] == key:
-            return hit[1], fr
+            return hit[1]
         spec = inside_of(b)
         verts, norms, values, ranges, start = [], [], [], [], 0
-        for p in fr.pieces:
+        for _, p in mine.values():
             counts = []
             for inside in (False, True):
                 f = p.faces[p.interior == inside]
@@ -584,27 +585,32 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         entry = (np.concatenate(verts).astype(np.float32), np.concatenate(norms).astype(np.float32),
                  np.concatenate(values).astype(np.float32) if values else None, ranges)
         cache[b.name] = (key, entry)
-        return entry, fr
+        return entry
 
     def _draw_pieces(self):
         if self.scene is None or not getattr(self.scene, "breakables", None):
             return
+        from ...destruction import cuts
+
         bodies = self.snapshot.bodies if self.snapshot is not None else None
-        first = sum(1 for b in self.scene.rigid_boxes if b.solver == "rigid")
+        again = getattr(self.snapshot, "cuts", None)
+        try:
+            tree = cuts.tree_of(self.scene)
+        except (ValueError, KeyError):
+            return
+        if tree is None:
+            return
+        now = [] if again is None else cuts.from_array(again)
         outside, inside = _rgb("solver.rigid"), _rgb("text.dim")
-        for b in self.scene.breakables:
-            if b.solver != "rigid":
-                continue
-            try:
-                (verts, norms, values, ranges), fr = self._piece_meshes(b)
-            except (ValueError, KeyError):
-                continue
+        for i, ((_, whole, *_), mine) in enumerate(zip(tree.solids, tree.alive(now), strict=True)):
+            b = [x for x in self.scene.breakables if x.solver == "rigid"][i]
+            serial = (id(whole), tuple(c for c in now if c.breakable == i))
+            verts, norms, values, ranges = self._piece_meshes(b, mine, serial)
             if b.name not in self.undrawn:
                 ringed = values is not None and not self._veil_flat
                 cut = WOOD_CUT if ringed and '"rings"' in b.inside else inside
                 keep = ("pieces:" + b.name, (verts,))
-                for p, (start, n_out, n_in) in zip(fr.pieces, ranges, strict=True):
-                    k = first + p.index
+                for (k, (_, p)), (start, n_out, n_in) in zip(mine.items(), ranges, strict=True):
                     xf = bodies[k] if bodies is not None and k < len(bodies) else np.array([*p.centre, 0, 0, 0, 1.0])
                     m = np.eye(4)
                     m[:3, :3] = quat_to_matrix(xf[3:])
@@ -616,7 +622,24 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                                    first=start + n_out, count=n_in,
                                    inside=values if ringed else None,
                                    keep=("pieces-in:" + b.name, (verts,)) if ringed else keep)
-            first += len(fr.pieces)
+
+    def _draw_rebar(self):
+        c = getattr(self.snapshot, "bars", None) if self.snapshot is not None else None
+        if not c or not len(c["n"]):
+            return
+        from ...destruction.rebar import tube
+
+        vs, fs, base, at = [], [], 0, 0
+        for n, r in zip(c["n"], c["r"], strict=True):
+            if n > 1:
+                v, f = tube(c["x"][at:at + n], float(r), 6)
+                vs.append(v)
+                fs.append(f + base)
+                base += len(v)
+            at += n
+        if vs:
+            v, f = np.ascontiguousarray(np.concatenate(vs), np.float32), np.concatenate(fs)
+            self._mesh(v, CV.vertex_normals(v, f), f, base=(0.33, 0.2, 0.14))
 
     def _draw_joints(self):
         pts = getattr(self.snapshot, "joints", None) if self.snapshot is not None else None
@@ -928,7 +951,31 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
             self._overlay_mesh_faces(m, f"_{i}" if i else "")
 
+    def _overlay_copies(self, m, tag: str) -> None:
+        """A forest: its copies, as fine as this camera sees them."""
+        if m is None or m.copies is None:
+            self._drop_cached("overlay_copies" + tag)
+            self._drop_cached("overlay_copies" + tag + "_picked")
+            return
+        w, h = getattr(self, "_view_px", None) or (max(1, self.width()), max(1, self.height()))
+        eye, view, proj = self._camera(w, h)[:3]
+        lit = self._film is not None
+        basis = (-view[2, :3], view[0, :3], view[1, :3])
+        if O.refresh_copies(m, eye, basis, 2.0 * np.arctan(1.0 / abs(proj[1, 1])), w / h, h, outside=0.1 if lit else 0.0,
+                            wait=getattr(self, "_picture", False)):
+            self.update()  # (a better choice for this camera is on its way)
+        display = _rgb("geo.display")
+        c = self._colour(display, "geo")
+        kw: dict[str, Any] = {"base": c, "own": tuple(c) == tuple(display), "name": "overlay_copies" + tag}
+        if lit:
+            prog, st, rough, metal = self._film
+            self.raster.copies(m.copies, m.picked, state=st, prog=prog, extra=(float(rough), float(metal), 0.0, 0.0), **kw)
+            return
+        st = self._mesh_state
+        self.raster.copies(m.copies, m.picked, state=st, veil=self._veil, flat=self._veil_flat, **kw)
+
     def _overlay_mesh_faces(self, m, tag: str) -> None:
+        self._overlay_copies(m, tag)
         if m is None or not len(m.tris):
             if not tag:
                 self._drop_cached("overlay_faces")
@@ -948,7 +995,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             inside = None
         for first, n, rgb in runs or [(0, count // 3, None)]:
             self._mesh(m.points, nrm, m.tris, base=self._colour(rgb or display, "geo"), state=st, first=3 * first,
-                       count=3 * n, inside=inside, keep=keep)
+                       count=3 * n, inside=inside, keep=keep, fine=m.fine)
 
     def _draw_light_sheets(self, hits=None) -> None:
         """Windows: flat faces in their own light, over what is behind them. ``hits``: where each pixel's camera ray
@@ -1267,7 +1314,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj, _, _ = self._camera(w, h)
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (w, h)
-        if not self.shows_floor():  # the floor has the grid on it; without it the see-through one shows where it was
+        if not self.floor_seen():  # the floor has the grid on it; without it the see-through one shows where it was
             self._paint_grid()
         tank = self.scene.tank if self.scene is not None else None
         if tank is not None and self.show_tank:

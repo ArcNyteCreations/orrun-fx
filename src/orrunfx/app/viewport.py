@@ -221,6 +221,7 @@ class ViewportControls:
         # strength) when F / Shift+F change it
         self.groom_brush = lambda: (0.03, 1.0)
         self.on_groom_brush = None
+        self.groom_curves = lambda: False  # whether strokes go into a Curve Brush: they may start on a curve itself
         self.groom_hover: np.ndarray | None = None  # where the brush circle sits on the skin
         self._groom_adjust = None  # ("radius" | "strength", start x, start value, current value) during F / Shift+F
         self.setAcceptDrops(True)
@@ -758,6 +759,10 @@ class ViewportControls:
 
         return bool(RO.of(getattr(self.scene, "render", None))["floor"])
 
+    def floor_seen(self) -> bool:
+        """Whether the view draws the floor: not from under it, where it would hide the whole scene (Front view, framed high)."""
+        return self.shows_floor() and float(self.camera.eye()[2]) > self.ground_height()
+
     def ground_height(self) -> float:
         tank = self.scene.tank if self.scene is not None else None
         return min(0.0, float(tank.lo[2])) - 1e-4 if tank is not None else 0.0
@@ -1125,7 +1130,7 @@ class ViewportControls:
             return
         if self.tool == "groom" and not self._drag:  # the brush circle follows the mouse over the skin
             o, d = self._ray(e.position())
-            self.groom_hover = self.skin_hit(o, d)
+            self.groom_hover = self.groom_hit(o, d)
             self.update()
         if self.cloth_drag is not None:
             hit, normal, pts, times = self.cloth_drag
@@ -1153,7 +1158,7 @@ class ViewportControls:
             self.groom_invert |= bool(e.modifiers() & Qt.ControlModifier)
             self.groom_smooth |= bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             o, d = self._ray(e.position())
-            hit = self.skin_hit(o, d)
+            hit = self.groom_hit(o, d)
             if hit is not None and np.linalg.norm(hit - self.groom_stroke[-1]) > self.camera.distance * 0.004:
                 self.groom_stroke.append(hit)
                 self.update()
@@ -1284,7 +1289,7 @@ class ViewportControls:
                 self.on_arrange(hit)
                 return
         if self.tool == "groom":
-            hit = self.skin_hit(o, d)
+            hit = self.groom_hit(o, d)
             if hit is not None:
                 self.groom_stroke = [hit]
                 self.groom_invert = bool(e.modifiers() & Qt.ControlModifier)
@@ -1508,6 +1513,29 @@ class ViewportControls:
         return {"garment": best[0], "tri": best[1], "bary": best[2],
                 "point": np.asarray(o, float) + best[3] * np.asarray(d, float)}  # fmt: skip
 
+    def groom_hit(self, o, d) -> np.ndarray | None:
+        """Where the Groom brush is: on the skin; for a Curve Brush, on the nearest curve under the mouse, and once a stroke
+        has begun, on the plane through its start that faces the view (so grass can be pulled through the air)."""
+        if not self.groom_curves():
+            return self.skin_hit(o, d)
+        o, d = np.asarray(o, float), np.asarray(d, float) / np.linalg.norm(d)
+        if self.groom_stroke:
+            at = np.asarray(self.groom_stroke[0], float)
+            n = at - self.camera.eye()
+            den = float(np.dot(d, n))
+            t = float(np.dot(at - o, n)) / den if abs(den) > 1e-9 else -1.0
+            return o + t * d if t > 0 else None
+        m = self.overlay_display
+        P = np.concatenate([m.fibres, m.lines, m.edges]) if m is not None else np.zeros((0, 3))
+        if len(P):
+            v = P - o
+            t = v @ d
+            off = np.linalg.norm(v - t[:, None] * d, axis=1) / np.maximum(t, 1e-9)
+            i = int(np.argmin(np.where(t > 0, off, np.inf)))
+            if t[i] > 0 and off[i] < 0.02:  # about a finger's width on the screen
+                return P[i].astype(float)
+        return self.skin_hit(o, d)
+
     def skin_hit(self, o, d) -> np.ndarray | None:
         """Where a ray first meets the faces of the displayed or template geometry (the skin a groom grows
         on), or None."""
@@ -1601,17 +1629,19 @@ class ViewportControls:
         return np.stack([pts[:-1], pts[1:]], 1).reshape(-1, 3)
 
     def force_lines(self) -> list[tuple[np.ndarray, tuple[str, float]]]:
-        """Force objects (app/force_view.py) as (line pairs, (colour token, strength)); one that is off is faint."""
+        """Force objects (app/force_view.py), taps and drains (app/tap_view.py) as (line pairs, (colour token, strength));
+        one that is off is faint."""
         scene = self.scene
-        if scene is None or not getattr(scene, "forces", None):
+        if scene is None or not (getattr(scene, "forces", None) or getattr(scene, "liquid_bodies", None)):
             return []
         from . import force_view as FV
+        from . import tap_view as TV
         from .picking import rides as rides_on
 
-        rides = rides_on(scene, self.snapshot, []) if any(f.attach_to for f in scene.forces) else {}
+        rides = rides_on(scene, self.snapshot, [])
         frame = float(getattr(self.snapshot, "frame", 0) or 0)
         return [(pts, ("select" if n == self.selected else "geo.points", 1.0 if on else 0.35))
-                for n, on, pts in FV.lines(scene, frame, rides, self.hidden)]
+                for n, on, pts in (*FV.lines(scene, frame, rides, self.hidden), *TV.lines(scene, frame, rides, self.hidden))]
 
     def cloth_preview(self) -> np.ndarray:
         """What a cloth tool is doing, as line pairs: the drag from the grabbed point to the mouse, a Pinch

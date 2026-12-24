@@ -64,12 +64,13 @@ def auto_domain(scene: Scene) -> MpmDomain:
     return MpmDomain("__mpm_domain", tuple(lo), tuple(hi))
 
 
-def tank_boxes(scene: Scene, mu: float, dx: float = 0.0, sealed: bool = True) -> np.ndarray:
+def tank_boxes(scene: Scene, mu: float, dx: float = 0.0, sealed: bool = True, corners: bool = True) -> np.ndarray:
     """The tank's floor and walls as static box records (feel nothing). ``dx``: the grid's cell. A wall that lies on a
     plane of grid nodes must hold those nodes, or the material stands a cell deep in it (rounding decided), and the
     walls reach down beside the floor, or that sunken layer creeps out under them and falls away: sand drained out of
     a tank with its floor at 0. ``sealed`` False: as they stood for files saved before format 24, whose sand must lie
-    as it was saved."""
+    as it was saved. ``corners`` False: likewise for files before format 34; their walls along x end at the corners, and
+    a grain there was pushed out past the end."""
     if scene.tank is None:
         return np.zeros((0, 24), np.float32)
     lo, hi = np.array(scene.tank.lo, float), np.array(scene.tank.hi, float)
@@ -79,11 +80,12 @@ def tank_boxes(scene: Scene, mu: float, dx: float = 0.0, sealed: bool = True) ->
     floor = (c[0], c[1], lo[2] - WALL), (h[0] + 2 * WALL, h[1] + 2 * WALL, WALL)
     if sealed:
         c[2], h[2] = c[2] - WALL, h[2] + WALL  # the walls stand beside the floor's 2 WALL, not on it
+    end = h[0] + 2 * WALL if corners else h[0]
     walls = [floor,
              ((lo[0] - WALL, c[1], c[2]), (WALL, h[1] + 2 * WALL, h[2])),
              ((hi[0] + WALL, c[1], c[2]), (WALL, h[1] + 2 * WALL, h[2])),
-             ((c[0], lo[1] - WALL, c[2]), (h[0], WALL, h[2])),
-             ((c[0], hi[1] + WALL, c[2]), (h[0], WALL, h[2]))]
+             ((c[0], lo[1] - WALL, c[2]), (end, WALL, h[2])),
+             ((c[0], hi[1] + WALL, c[2]), (end, WALL, h[2]))]
     out = np.zeros((len(walls), 24), np.float32)
     for i, (p, e) in enumerate(walls):
         out[i, 0:3], out[i, 6], out[i, 7:10], out[i, 16] = p, 1.0, e, mu
@@ -170,7 +172,8 @@ class MpmSolver:
                             cat(plast, 2, np.float32).reshape(-1, 2), waves or [1.0], hard or [False],
                             gravity=scene.settings.gravity, ground=ground, ground_mu=mu, wall_mu=mu,
                             kill_z=float(dom.kill_below), max_blocks=int(dom.max_blocks))
-        self.static_boxes = tank_boxes(scene, mu, dx, sealed=self.in_fluids)
+        self.static_boxes = tank_boxes(scene, mu, dx, sealed=self.in_fluids,
+                                       corners=bool(getattr(scene.settings, "tight_beds", False)))
         self._t = SimpleNamespace(boxes={}, fields=None, meshes={}, surface=None, dt=0.0, pushed=None)
         self._box_src: list = []  # whose box each one is (None: the tank's)
         self.reset()

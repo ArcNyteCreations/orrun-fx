@@ -227,7 +227,9 @@ class Simulation:
             from ..solvers.field_collider import FieldColliderSolver
 
             solvers["field"] = FieldColliderSolver()
-        if scene.gas_domains:
+        from ..gas import dust as crack_dust
+
+        if scene.gas_domains or crack_dust.wanted(scene):
             from ..solvers.gas import GasDomainSolver
 
             gas = GasDomainSolver()
@@ -266,7 +268,7 @@ class Simulation:
             elif name == "cloth" and auto_unified:
                 solvers[name] = self._build_auto_unified(s, scene, cloth_substeps)
             else:
-                s.build(scene, self.device)
+                s.build(crack_dust.with_domain(scene) if name == "gas" else scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
         if any(r.source == "character" and r.target == "cloth" for r in rules) and any(c.tier == "tissue" for c in scene.characters):
             cloth = solvers["cloth"]
@@ -287,6 +289,12 @@ class Simulation:
             # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
             # (where sims act on each other the gas's default rules below give it both ways)
             rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
+        if "gas" in solvers and "rigid" in solvers and crack_dust.wanted(scene):
+            air: Any = solvers["gas"]
+            air.set_dust(solvers["rigid"])
+            if not any(r.source == "rigid" and r.target == "gas" for r in rules) and (
+                    gas_named or not getattr(solvers["gas"], "together", False)):  # falling pieces stir their dust
+                rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         if "field" in solvers and not any(r.source == "field" for r in rules):
             # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
             for dst in ("fluid", "gas", "cloth"):
@@ -317,6 +325,9 @@ class Simulation:
             rules += [CouplingRule.from_dict(r) for r in hair_rules(solvers, rules)]
         rules += [CouplingRule.from_dict(r) for r in force_objects.default_rules(solvers, scene)]
         rules = sim_scene.allowed(scene, rules)
+        if "liquid" in solvers and hasattr(solvers["liquid"], "meet"):
+            liquid_solver: Any = solvers["liquid"]
+            liquid_solver.meet(solvers)
         if "force" in solvers:
             force: Any = solvers["force"]
             force.meet(scene, solvers, rules)

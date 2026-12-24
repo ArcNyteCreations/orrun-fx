@@ -21,6 +21,7 @@ APP = Path(__file__).resolve().parents[2] / "src" / "orrunfx" / "app"
 # delivered from the worker), with why. Everything else must use UiResults.
 POLLED = {
     "geo_overlay.py": "the stream pick is a Future the paint checks with .done() on the UI thread",
+    "land_draw.py": "MapLook keeps the finished picture and heights under a lock, and the next paint reads them there",
     "playblast.py": "the effort thread is only joined: _step polls is_alive() from a QTimer on the UI thread",
 }
 # QThread + moveToThread workers, and threads that only emit the window's own signals (main_window's update check,

@@ -144,7 +144,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             st = O.strands_from_segments(segs, name=name)
             if st is not None:
                 shot.strands.append(st)
-    if engine is not None and getattr(engine.scene, "gas_domains", None):
+    if engine is not None and engine._gas_domain() is not None:
         try:
             baked = engine._baked_gas_frames()
         except Exception:  # noqa: BLE001 - no bake: the notes say so
@@ -228,6 +228,9 @@ def _shown_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot
 
 def _display_mesh(shot: O.Shot, m) -> None:
     if getattr(m, "geo", None) is not None:
+        if m.geo.refs:  # copies the view shows as a light stand-in
+            O.geometry_items(shot, m.label or "geometry", m.geo)
+            return
         if m.geo.has_attrib("prim", "look"):  # looks made of nodes: with the attributes they read
             from ..render.look_scene import meshes
 

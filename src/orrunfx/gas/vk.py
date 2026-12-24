@@ -159,7 +159,7 @@ class Runner:
         self.dummy = self.buffer(0, np.zeros(1024, np.float32))
         self.flags = self.buffer(0, np.zeros(16, np.int32))  # int: 0 cg flag, 1 cg iterations, 2 always 0
         self.sc = self.buffer(0, np.zeros(64, np.float32))
-        self._arena = None
+        self._arena = self.buffer(0)  # (never None: a checkpoint would keep that as a value, and miss it once there is one)
         self._arena_n = 0
         self.box = Mailbox(self.dev)
         self.held = None  # a plan of index updates waiting to go with the next work (VkGasSolver.step), else None
@@ -271,7 +271,7 @@ class Plan:
         if not self.items and not self.sends and not self.asks:
             return []
         n = len(self.items)
-        if r._arena is None or r._arena.size < ARGS * n:  # the buffer's own size: a restore brings back _arena_n
+        if r._arena.size < ARGS * n:  # the buffer's own size: a restore brings back _arena_n
             # from the checkpointed run, not the buffer that went with it
             r._arena_n = max(n, 2 * r._arena_n, 256)
             r._arena = r.buffer(ARGS * r._arena_n)

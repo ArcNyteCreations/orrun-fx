@@ -89,7 +89,22 @@ def test_a_breaking_wall_makes_sound_from_its_pieces(tmp_path):
     rep = e.destruction_sound(1.0, str(tmp_path), max_modes=8)
     assert rep["breaks"] > 0 and rep["impacts"] > 0
     assert any(k.startswith("wall/") for k in rep["stems"])  # pieces ring with their own stems
-    assert rep["materials"]["wall/0"] == "concrete" and rep["materials"]["ram"] == "steel"
+    assert {m for k, m in rep["materials"].items() if k.startswith("wall/")} == {"concrete"} and rep["materials"]["ram"] == "steel"
     assert (tmp_path / "mix.wav").exists()
     with pytest.raises(CommandError, match="seconds"):
         e.destruction_sound(0)
+
+
+def test_chunks_of_the_warp_pool_know_what_they_came_off():
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.destruction.cuts import rubble
+    from orrunfx.scene.scene import Breakable, RigidBox, Scene
+
+    s = Scene()
+    s.settings.rigid_engine = "newton"
+    s.breakables += [Breakable("quiet", (5, 0, 0.5), (0.3, 0.05, 0.5), pieces=4), Breakable("hit", (0, 0, 0.5), (0.3, 0.05, 0.5), pieces=12, strength=0.2)]
+    s.rigid_boxes.append(RigidBox("ball", (0, -0.3, 0.5), (0.08,) * 3, density=7000.0, velocity=(0.0, 15.0, 0.0)))
+    sim = Simulation(s)
+    sim.step(3)
+    kind = rubble(sim.solvers["rigid"])[0]["kind"]
+    assert len(kind) and (kind == 1).all()

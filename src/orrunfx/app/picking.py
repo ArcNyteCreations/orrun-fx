@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..scene.scene import TAP_FLOWS
 from .viewport import quat_to_matrix
 
 
@@ -62,6 +63,12 @@ def object_boxes(scene, snapshot=None, hidden=()) -> list[tuple[str, np.ndarray,
 
         frame = float(getattr(snapshot, "frame", 0) or 0)
         out += [(n, x, R, np.full(3, HANDLE)) for n, _p, x, R in places(scene, frame, rides(scene, snapshot, out)) if n not in hidden]
+    if any(b.flow in TAP_FLOWS for b in getattr(scene, "liquid_bodies", ())):  # taps and drains: their shape's box
+        from .tap_view import places as taps
+
+        frame = float(getattr(snapshot, "frame", 0) or 0)
+        out += [(n, x, R, 0.5 * np.abs(np.asarray(p["hi"], float) - np.asarray(p["lo"], float)))
+                for n, p, x, R in taps(scene, frame, rides(scene, snapshot, out)) if n not in hidden]
     return out
 
 
@@ -69,8 +76,8 @@ HANDLE = 0.1  # m, half the box a force object is picked by
 
 
 def rides(scene, snapshot, boxes) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """name -> (position, rotation) of the rigid and animated boxes force objects ride on, at the shown frame."""
-    want = {f.attach_to for f in scene.forces if f.attach_to}
+    """name -> (position, rotation) of the rigid and animated boxes forces and taps ride on, at the shown frame."""
+    want = {f.attach_to for f in (*getattr(scene, "forces", ()), *getattr(scene, "liquid_bodies", ())) if f.attach_to}
     out = {n: (c, R) for n, c, R, _half in boxes if n in want}
     moving = [b for b in scene.animated_boxes if b.name in want]
     if moving:

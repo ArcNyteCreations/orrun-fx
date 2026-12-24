@@ -217,3 +217,42 @@ def test_a_simulated_object_has_one_show_switch_in_the_list_and_in_its_settings(
     assert row()["render"] and not row()["view"]
     e.show_object("crate", view=True)
     assert e.get_object_props("crate")["changed"] == []
+
+
+def test_cutting_keeps_the_name_and_the_place_and_lists_the_cutter_under_it():
+    e = Engine()
+    a = e.add_shape("field_box", "Crate")["id"]
+    e.place_object(a, location=[2.0, 0.0, 1.0])
+    b = e.add_shape("field_cylinder", "Drill")["id"]
+    e.place_object(b, location=[2.0, 0.0, 1.0])
+    undo = len(e._undo)
+    got = e.combine_objects(a, b)
+    assert len(e._undo) == undo + 1 and got["id"] == a
+    r = rows(e)
+    assert r[a]["name"] == "Crate" and r[a]["node"] == got["node"] and r[b]["inside"] == a
+    assert e.object_place(a)["location"] == pytest.approx([2.0, 0.0, 1.0])  # not where the box was before it was placed
+    c = e.add_shape("field_sphere", "Ball")["id"]
+    assert e.combine_objects(a, c)["node"] == got["node"], "the same cut takes several cutters"
+    e.place_object(a, location=[3.0, 0.0, 1.0])
+    assert e.object_place(a)["location"] == pytest.approx([3.0, 0.0, 1.0])
+    for bad in ((a, a), (a, b)):
+        with pytest.raises(CommandError):
+            e.combine_objects(*bad)
+    with pytest.raises(CommandError):
+        e.combine_objects(a, b, how="glue")
+    for _ in range(4):  # the move, the two cuts and the ball
+        e.undo()
+    assert e.combine_objects(a, b, how="join")["id"] == a
+
+
+def test_the_land_is_not_moved_by_a_step_that_would_hide_it():
+    e = Engine()
+    e.create_node("terrain_macro", "hills")
+    e.create_node("terrain_to_field", "land")
+    e.connect("hills", "terrain", "land", "terrain")
+    e.set_node_flag("land", "display")
+    n = len(e.scene.graph["nodes"])
+    for move in (lambda: e.place_object("land", location=[0, 0, -17]), lambda: e.transform_object("land", move=[0, 0, 1])):
+        with pytest.raises(CommandError):
+            move()
+    assert len(e.scene.graph["nodes"]) == n and e.scene.graph["display"] == "land"

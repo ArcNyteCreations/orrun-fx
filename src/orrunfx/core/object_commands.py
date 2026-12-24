@@ -14,8 +14,9 @@ from . import scene_objects as SO
 from . import validate as V
 
 OBJECT_COMMANDS = ("list_objects", "add_shape", "rename_object", "show_object", "object_look", "object_collides", "activate_object", "transform_object",
-                   "object_place", "place_object", "duplicate_object", "remove_object", "key_object")
+                   "object_place", "place_object", "duplicate_object", "combine_objects", "remove_object", "key_object")
 OBJECT_READS = ("list_objects", "object_place")
+COMBINE = {"cut": "subtract", "join": "union", "overlap": "intersect"}  # how: the Field Boolean's mode
 # a transform node for each kind of result: (its type, the wire's name)
 MOVER = {"field": ("field_transform", "field"), "geometry": ("transform_geometry", "geometry")}
 # what a lone shape's own size settings are, for a stretch along one axis (a field's scale is even)
@@ -321,6 +322,8 @@ class ObjectCommands:
         d, dR, s = np.asarray(d, float), np.asarray(dR, float), np.asarray(s, float)
         key, node = self._shape(object)
         kind = self._kind_of(self.scene.graph, node)
+        if self._is_land(node):
+            raise CommandError("The land stays where it is; move the other things over it")
         if kind not in MOVER:
             raise CommandError(f"{SO.label(self.scene.graph, key)} can't be moved as a whole; move the nodes that make it")
         even = bool(np.allclose(s, s[0]) and s[0] > 0)
@@ -414,16 +417,31 @@ class ObjectCommands:
         m = 0.5 * (np.asarray(lo, float) + np.asarray(hi, float))
         return np.where(np.isfinite(m) & (np.abs(m) < 1e5), m, 0.0)
 
+    def _is_land(self, node: str) -> bool:
+        """A built terrain: the view, water and scatters read it from its own node, so a transform step after it would hide it."""
+        return any(G.type_for(self.scene.graph["nodes"][k]).category == "terrain" for k in self._chain(node))
+
     def _base(self, node: str) -> str:
-        """The shape an object's chain starts from."""
+        """The shape an object's chain starts from: back along each step's first input."""
         return AT.base_of(self.scene.graph, node)
+
+    def _chain(self, node: str) -> list[str]:
+        """``node`` and the steps before it, back along each step's first input to the shape it starts from."""
+        return AT.chain(self.scene.graph, node)
 
     def _origin(self, node: str, at: float) -> np.ndarray:
         """The point an object is placed by, before its transform step: the centre of the shape it starts from."""
-        base = self._base(node)
-        if "center" not in self.scene.graph["nodes"][base]["params"]:
+        way = self._chain(node)
+        nodes, g = self.scene.graph["nodes"], G.Graph(self.scene.graph)
+        if "center" not in nodes[way[-1]]["params"]:
             return np.zeros(3)
-        return self._object_channels(G.Graph(self.scene.graph), base, "center", at)
+        c = self._object_channels(g, way[-1], "center", at)
+        movers = {t for t, _ in MOVER.values()}
+        for k in reversed(way[1:]):  # moved before a later step (a hole cut in a placed crate): it is where that put it
+            if nodes[k]["type"] in movers:
+                piv, t, r, s = (self._object_channels(g, k, p, at) for p in ("pivot", "translate", "rotate", "scale"))
+                c = piv + t + (_matrix(r) * s) @ (c - piv)
+        return c
 
     def object_place(self, object: str, frame: float = 0.0) -> dict:
         """Where a shape is at a frame: ``location`` [m] of the centre of the shape it starts from, ``rotation`` (degrees, XYZ)
@@ -434,7 +452,7 @@ class ObjectCommands:
         key, node = self._shape(object)
         data = self.scene.graph
         kind = self._kind_of(data, node)
-        if kind not in MOVER:
+        if kind not in MOVER or self._is_land(node):
             raise CommandError(f"{SO.label(data, key)} has no place of its own")
         c = self._origin(node, frame)
         out = {"id": key, "even": kind == "field", "base": self._base(node), "location": [float(x) for x in c],
@@ -602,6 +620,43 @@ class ObjectCommands:
         return {"id": name, "node": name, **new}
 
     # -- copies and keys ------------------------------------------------------------------------------
+    def combine_objects(self, object: str, other: str, how: str = "cut") -> dict:
+        """Cut one shape with another, or join them: ``how`` is "cut" (``object`` loses what is inside ``other``), "join" (they
+        become one) or "overlap" (only what is in both stays). ``object`` keeps its name, look and place; ``other`` becomes a part of
+        it, listed under it, and can still be moved. One undo step."""
+        from .commands import CommandError
+
+        if how not in COMBINE:
+            raise CommandError(f"how is one of {list(COMBINE)}")
+        data = self.scene.graph
+        (key, a), (tool, b) = self._shape(object), self._shape(other)
+        for k, n in ((key, a), (tool, b)):
+            if self._kind_of(data, n) != "field":
+                raise CommandError(f"{SO.label(data, k)} is not a solid shape, so it can't be cut or joined")
+        if a == b or b in SO.upstream(data, a) or a in SO.upstream(data, b):
+            raise CommandError(f"{SO.label(data, tool)} is already a part of {SO.label(data, key)}" if a != b else
+                               "Pick another shape to cut or join it with")  # fmt: skip
+        out = next(s.name for s in G.type_for(data["nodes"][b]).outputs if s.type == "field")
+
+        def change(g: G.Graph) -> str:
+            SO.adopt(g, a)
+            SO.adopt(g, b)
+            mine, end = SO.of_node(g.data, a), a
+            n = g.nodes[a]
+            if not (n["type"] == "field_boolean" and n["params"].get("mode") == COMBINE[how]):
+                x, y = n["pos"]
+                end = g.add_node("field_boolean", g.unique_id(f"{a}_{how}"), {"mode": COMBINE[how]}, [x + 220.0, y])
+                if n.get("net"):
+                    g.edit_node(end)["net"] = n["net"]
+                g.connect(a, next(s.name for s in g.type_of(a).outputs if s.type == "field"), end, "a")
+            g.connect(b, out, end, "b")
+            SO.put(g.data, mine, node=end)
+            g.data["display"] = end
+            return end
+
+        end = self._edit(f"{how} {SO.label(data, key)}", change)
+        return {"id": SO.of_node(self.scene.graph, end), "node": end}
+
     def duplicate_object(self, object: str, move: list | None = None) -> dict:
         """A copy of an object, with its own steps, beside it by ``move`` [m] (none: in the same place, as in Blender,
         ready to be moved). It becomes the active one. One undo step."""

@@ -103,6 +103,21 @@ class ObjectOps(QObject, Picks):
         elif got is not None:
             self.win._graph_edit("duplicate_object", object=got[0])
 
+    def others(self) -> list[tuple[str, str]]:
+        """(id, name) of every solid shape the picked one can be cut with or joined to."""
+        got = self.current()
+        if got is None or not got[1]:
+            return []
+        rows = [o for o in self.win.engine.list_objects()["objects"] if o["node"] and o["kind"] == "field"]
+        if not any(o["id"] == got[0] for o in rows):
+            return []
+        return [(o["id"], o["name"]) for o in rows if o["id"] != got[0] and not o["inside"]]
+
+    def combine(self, other: str, how: str) -> None:
+        got = self.picked("cut or join it")
+        if got is not None:
+            self.win._graph_edit("combine_objects", object=got[0], other=other, how=how)
+
     def rename(self, key: str, text: str) -> None:
         text = text.strip()
         if text and text != self.label(key):

@@ -168,12 +168,24 @@ class GasDomainSolver:
 
             self.cloth_push = PointImpulses()
             self.gas.forces.append(self.cloth_push)
+        self.dust = None  # gas.dust.CrackDust when things that break give it dust
         self.blow = None  # gas.blow.Blow when the scene has force objects
         self.mixture = None  # gas.mixture.Mixture when water or MPM material shares the gas's cells
         # format 24+: smoke and air meet water and MPM material, both ways (the simkit engine only)
         self.together = bool(getattr(scene.settings, "sims_together", False))
         self.mixes = self.vk and self.together
         self.reset()
+
+    def set_dust(self, rigid) -> None:
+        """Take the dust of the rigid solver's cracks (gas/dust.py; the simkit engine only)."""
+        from ..gas.dust import CrackDust
+
+        if not self.vk or getattr(rigid, "cracks", None) is None:
+            return
+        self.dust = CrackDust(rigid, seed=self.gas.s.seed)
+        self.gas.forces.append(self.dust)
+        self.gas.reactions.append(self.dust.react)
+        self.gas.colliders.append(self.dust.clear)
 
     def set_forces(self, field) -> None:
         """Force objects blow the smoke along (docs/FORCES.md)."""
@@ -252,6 +264,9 @@ class GasDomainSolver:
             self.mixture.reset()
         if self.burner is not None:
             self.burner.reset()
+        dust = getattr(self, "dust", None)
+        if dust is not None:
+            dust.reset()
         self._calls = 0
         self._acc = 0.0
         self.frame = 0

@@ -146,17 +146,18 @@ def quat_matrix(q) -> np.ndarray:
 # -- a shape's own place ---------------------------------------------------------------------------------------------------
 def base_of(data: dict, node: str) -> str:
     """The shape an object's chain starts from: back along each step's first input."""
-    return _chain(data, node)[-1]
+    return chain(data, node)[-1]
 
 
 def placing(data: dict, node: str) -> list[str]:
     """What says where a shape is: its transform steps, the last one first, and the shape it starts from."""
     movers = {t for t, _ in MOVER.values()}
-    *steps, base = _chain(data, node)
+    *steps, base = chain(data, node)
     return [k for k in steps if data["nodes"][k]["type"] in movers and not data["nodes"][k].get("flags", {}).get("bypass")] + [base]
 
 
-def _chain(data: dict, node: str) -> list[str]:
+def chain(data: dict, node: str) -> list[str]:
+    """``node`` and the steps before it, back along each step's first input to the shape it starts from."""
     from . import nodegraph as G
 
     links, seen, out = data["links"], {node}, [node]
@@ -727,5 +728,5 @@ def _riding(scene, data: dict, st: Stage, o, kind: str):
     return replace(o, attach_to=st.parent, center=tuple(float(v) for v in x + R @ np.asarray(o.center, float)))
 
 
-__all__ = ["KEYS", "LIGHT", "MOVER", "Places", "Stage", "attached", "base_of", "carry_by", "carry_camera", "carry_look", "check", "children", "for_sim", "camera_frame", "gas_paths", "is_camera", "joint_number", "known_before",
+__all__ = ["KEYS", "LIGHT", "MOVER", "Places", "Stage", "attached", "base_of", "carry_by", "carry_camera", "carry_look", "chain", "check", "children", "for_sim", "camera_frame", "gas_paths", "is_camera", "joint_number", "known_before",
            "lamps", "loops", "moves", "needs_motion", "own_place", "parent_at", "parents_of", "placed", "point_numbers", "rigid", "simulated_child", "split", "stages"]
