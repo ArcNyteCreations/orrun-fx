@@ -96,3 +96,6 @@ Goal: skin that reads as skin from a hand's width to a portrait. The first versi
 - **Freckles** were hard to see in the first close-up, so each spot is darker now.
 - **Time**: a body's shape bakes once in about 13 s at 2 mm; each new skin on it takes seconds. A render's first shader compile
   on a CPU takes about 15 minutes, as for every film render.
+- **Definition** (D1 to D3): the first try, deeper lines and face colors alone, barely changed a render at 0.25 mm a pixel, though its colors
+  swing as the scans do (about 1.5 % in green from 1 to 4 mm). What was missing was pore width: the recipe held pores at 0.25 mm and real
+  cheek pores are 0.45 to 0.53. With that they show clearly at 0.15 mm a pixel (CPU, 288 px, 32 passes).
