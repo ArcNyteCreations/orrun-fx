@@ -78,9 +78,10 @@
   {"kind": "pigment", "part": "nail beds", "colour": [0.2, 0.3, 0.2], "strength": 0.7},
   {"kind": "freckles", "part": "all but the face", "density": 0.6, "size": 3.5, "darkness": 1.2, "irregular": 0.5},
   {"kind": "freckles", "part": "face", "density": 1.2, "size": 2.2, "irregular": 0.5},
+  {"kind": "shine", "part": "whole body", "roughness": 0.6},
   {"kind": "shine", "part": "elbows", "roughness": 0.7},
   {"kind": "shine", "part": "knuckles", "roughness": 0.62},
-  {"kind": "shine", "part": "nose", "roughness": 0.42},
+  {"kind": "shine", "part": "nose", "roughness": 0.5},
   {"kind": "shine", "part": "lips", "roughness": 0.36}
  ],
  "shape": {
