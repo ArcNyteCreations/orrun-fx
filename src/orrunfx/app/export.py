@@ -82,9 +82,9 @@ def why_not(w, kind: str) -> str:
     if kind in ("cache", "cache_hero"):
         return "" if recorded_frames(w) else N["need_bake"]
     if kind == "gas":
-        return "" if w.engine.scene.gas_domains else N["need_gas"]
+        return "" if w.engine._gas_domain() else N["need_gas"]
     if kind == "gas_seq":
-        if not w.engine.scene.gas_domains:
+        if not w.engine._gas_domain():
             return N["need_gas"]
         return "" if getattr(w, "_baked_gas", 0) else N["need_bake"]
     if kind == "hair":

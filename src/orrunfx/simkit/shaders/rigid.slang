@@ -4,18 +4,22 @@
 //     contact and bond it has, body colours in turn; multipliers carry the hard part and warm start the next step;
 //   * separating axes with the Gauss-map edge test (Gregorius 2013), then clipping one face against the other.
 //
-// One substep: rb_aabb, rb_pair_mask/count/scan/write (broad phase, sorted pairs), rb_collide (manifolds, matched to
+// One substep: rb_aabb, rb_pair_mask/count/scan/write (broad phase, sorted pairs; many bodies: rb_tree_* over a
+// bounding volume hierarchy, the same pairs in the same order), rb_collide (manifolds, matched to
 // the last step's), rb_wake_*, rb_predict, rb_adj_* (pairs by body), rb_colour*, then per iteration one rb_solve per
 // colour and rb_dual_* (small scenes: rb_sweep does all of them); rb_break (bond strength), rb_end (velocities).
 //
 // Units: forces are kept as h^2 F (kg m) and stiffness as h^2 k (kg), so every number in the 6x6 system is of the
 // size of the bodies' masses whatever the step. Body frames sit at the centre of mass.
 
+import bvh;
+
 static const int MAXP = 40;    // corners of a clipped face
-static const int PT = 16;      // floats per contact point: rA 3, rB 3, C0 3 (n, t1, t2), lam 3, rho, stick, lam_n a step earlier, pad
+static const int PT = 16;      // floats per contact point: rA 3, rB 3, C0 3 (n, t1, t2), lam 3, rho, stick, lam_n a step earlier, bounce
 static const int PAIR = 80;    // floats per pair: a, b, count, touching, n 3, mu, pad 8, 4 points
 static const int LATE = 24;    // colours solved one after another; what is left over is solved together (Jacobi)
 static const float BIG = 1.0e30;
+static const float BOUNCE_FROM = 0.2; // m/s: slower meetings do not bounce, so things come to rest
 
 struct Debris
 {
@@ -31,10 +35,29 @@ struct Debris
     float* age;      // -1: not born
     int* count;      // chunks and dust thrown so far
     uint* first;     // per bond: 2, scratch
+    float* cq;       // 4: how a chunk is turned
+    float* cw;       // 3: its spin
+    int* kind;       // per chunk: which breakable it came off
+    int* bond_kind;  // per bond
+    float* pit;      // 4 per edge of the outlines of the hole in the floor: the normal out of it, where it is, which outline
     int nbond, ncap, dcap, seed;
     float gx, gy, gz, floor_z;
-    float life, pad0, pad1, pad2;
+    float life, pit_z, pit_n, pad;
 };
+
+// what is under a place: the floor, or the bottom of the hole that fissured ground lies in
+float ground_under(Debris* d, float2 p)
+{
+    int n = int(d.pit_n);
+    bool inside = false, all = n > 0;
+    for (int k = 0; k < n; ++k)
+    {
+        float* e = d.pit + 4 * k;
+        all = all && dot(p, float2(e[0], e[1])) <= e[2];
+        if (k + 1 == n || d.pit[4 * k + 7] != e[3]) { inside = inside || all; all = true; }
+    }
+    return inside ? d.pit_z : d.floor_z;
+}
 
 struct Rigid
 {
@@ -53,7 +76,8 @@ struct Rigid
     float* vprev;    // 3 per body: velocity a step earlier, for the first guess
     float* slept;    // 6 per body: the same when it fell asleep
     float* quiet;
-    int* held;       // bit 0 asleep, bit 1 frozen out of view
+    int* held;       // bit 0 asleep, bit 1 frozen out of view, bit 2 not there (broken up, or room for a part),
+                     // bit 3 waiting to be let go (cue_body)
     int* island;
     int* wake;
     int* geom;       // 8 per geom: vertex start, count, face start, count, edge start, count, kind (1 = plane), 0
@@ -88,16 +112,27 @@ struct Rigid
     float* peak;
     int* events;     // 4
     uint* pair_mask; // per body: a bit per geom
+    float* bvh_lo;   // 3 per body: aabb again, as the tree's builder reads boxes
+    float* bvh_hi;
     int* counters;   // 0 events, 1 steps, 2 pairs asked for, 3 bodies left uncoloured (ever), 4 touching pairs,
-                     // 5 colours in use lately
+                     // 5 colours in use lately, 6 hits, 7 the step of the first one + 1
+    float* crush;    // 2 per body: the push [N] it breaks again under, 0 none does; steps a blow's peak is hidden in (rigid_crush.slang)
+    float* hits;
+    float* cue_bond; // per bond: s, when its glue goes whatever holds it (rigid_cues.slang)
+    float* cue_body; // 7 per body that waits: s, when it is let go, and the velocity it then gets
+    float* clock;    // s
+    float* traits;   // 4 per geom: bounciness, share of its speed and of its spin it keeps over a second, 0
     Debris* debris;  // null: none
+    Bvh* bvh;        // over the bodies' boxes; null: none is built
+    void* shards;    // rigid_shards.slang; null: none
     int nb, ng, nbond, cap;
     float gx, gy, gz, margin;
     float alpha, gamma, rho0, ramp;
     float rho_max, max_spin, share, weight_g;
     int max_events, n_loop;
     float slip_rho, near;
-    int n_col, pad;  // colours the recording solves in turn; bodies of later ones go to LATE
+    int n_col;       // colours the recording solves in turn; bodies of later ones go to LATE
+    float part;      // m/s: the fastest that depth two bodies start a step with goes out; 0: as alpha has it
 };
 
 struct Push { Rigid* s; float h; int par; int a; int b; };
@@ -155,6 +190,13 @@ void basis(float3 n, out float3 t1, out float3 t2)
 }
 bool moves(Rigid* s, int i) { return i >= 0 && i < s.nb && s.held[i] == 0; }
 float inv_mass(Rigid* s, int i) { return moves(s, i) ? 1.0 / s.mass[i] : 0.0; }
+// the mass two bodies meet with. Where neither moves (one sleeps on the ground) it is as if they did: this step may wake them
+float met_mass(Rigid* s, int a, int b)
+{
+    float w = inv_mass(s, a) + inv_mass(s, b);
+    if (w <= 0.0) w = (a < s.nb ? 1.0 / s.mass[a] : 0.0) + (b < s.nb ? 1.0 / s.mass[b] : 0.0);
+    return 1.0 / max(w, 1.0e-12);
+}
 
 // ---- broad phase -------------------------------------------------------------------------------------------------
 [shader("compute")][numthreads(64, 1, 1)]
@@ -180,6 +222,7 @@ void rb_aabb(uint3 tid: SV_DispatchThreadID)
     float3 lo = min(c, c + sweep) - e, hi = max(c, c + sweep) + e;
     put3(s.aabb + 6 * i, lo);
     put3(s.aabb + 6 * i + 3, hi);
+    if (i < s.nb && s.bvh != nullptr) { st3(s.bvh_lo, i, lo); st3(s.bvh_hi, i, hi); }
 }
 
 bool alert(Rigid* s, int i) { return (s.held[i] & 1) != 0 && (s.wake[s.island[i]] & 2) != 0; }
@@ -188,6 +231,7 @@ bool wanted(Rigid* s, int i, int j)
     float* a = s.aabb + 6 * i;
     float* b = s.aabb + 6 * j;
     if (a[0] > b[3] || b[0] > a[3] || a[1] > b[4] || b[1] > a[4] || a[2] > b[5] || b[2] > a[5]) return false;
+    if ((s.held[i] & 4) != 0 || (j < s.nb && (s.held[j] & 4) != 0)) return false;
     // two bodies at rest are left alone, unless something awake came near their island: if it wakes in this step,
     // it needs its floor and neighbours at once
     if (!moves(s, i) && !moves(s, j) && !alert(s, i) && !(j < s.nb && alert(s, j))) return false;
@@ -217,6 +261,15 @@ void rb_alert(uint3 tid: SV_DispatchThreadID)
     int i = int(tid.x);
     if (i >= s.nb || (s.held[i] & 1) == 0) return;
     float* a = s.aabb + 6 * i;
+    if (s.bvh != nullptr)
+    {
+        BvhQuery q = bvh_query_aabb(*s.bvh, at3(a), at3(a + 3));
+        int k;
+        bool near = false;
+        while (!near && q.next(k)) near = moves(s, k);
+        if (near) InterlockedOr(s.wake[s.island[i]], 2);
+        return;
+    }
     for (int j = 0; j < s.nb; ++j)
     {
         float* b = s.aabb + 6 * j;
@@ -250,6 +303,55 @@ void rb_pair_count(uint3 tid: SV_DispatchThreadID)
     if (i < s.nb)
         for (int w = (i + 1) / 32; w < words; ++w) n += countbits(s.pair_mask[i * words + w]);
     s.pair_n[i] = n;
+}
+
+// the same pairs from the tree: bodies through it, the few fixed shapes one by one
+[shader("compute")][numthreads(16, 1, 1)]
+void rb_tree_count(uint3 tid: SV_DispatchThreadID)
+{
+    Rigid* s = pc.s;
+    int i = int(tid.x);
+    if (i > s.nb) return;
+    uint n = 0;
+    if (i < s.nb)
+    {
+        BvhQuery q = bvh_query_aabb(*s.bvh, at3(s.aabb + 6 * i), at3(s.aabb + 6 * i + 3));
+        int j;
+        while (q.next(j)) if (j > i && wanted(s, i, j)) ++n;
+        for (j = s.nb; j < s.ng; ++j) if (wanted(s, i, j)) ++n;
+    }
+    s.pair_n[i] = n;
+}
+[shader("compute")][numthreads(16, 1, 1)]
+void rb_tree_write(uint3 tid: SV_DispatchThreadID)
+{
+    Rigid* s = pc.s;
+    int i = int(tid.x);
+    if (i > s.nb) return;
+    uint* at = s.pair_at + pc.par * (s.nb + 1);
+    uint k = s.pair_n[i];
+    at[i] = min(k, uint(s.cap));
+    if (i == s.nb)
+    {
+        s.counters[2] = max(s.counters[2], int(k));
+        return;
+    }
+    int room = int(min(s.pair_n[i + 1], uint(s.cap))) - int(k), n = 0;
+    if (room <= 0) return;
+    int* p = (int*)(s.pair + (pc.par * s.cap + int(k)) * PAIR);
+    BvhQuery q = bvh_query_aabb(*s.bvh, at3(s.aabb + 6 * i), at3(s.aabb + 6 * i + 3));
+    int j;
+    while (q.next(j)) if (j > i && n < room && wanted(s, i, j)) p[PAIR * n++ + 1] = j;
+    // the tree gives them in any order: sort (Shell's, in place)
+    for (int g = n / 2; g > 0; g /= 2)
+        for (int a = g; a < n; ++a)
+        {
+            int v = p[PAIR * a + 1], b = a;
+            for (; b >= g && p[PAIR * (b - g) + 1] > v; b -= g) p[PAIR * b + 1] = p[PAIR * (b - g) + 1];
+            p[PAIR * b + 1] = v;
+        }
+    for (j = s.nb; j < s.ng; ++j) if (n < room && wanted(s, i, j)) p[PAIR * n++ + 1] = j;
+    for (int c = 0; c < n; ++c) p[PAIR * c] = i;
 }
 
 // pair_n holds the scan of itself now
@@ -531,9 +633,10 @@ void rb_collide(uint3 tid: SV_DispatchThreadID)
         if (j == b) { old = o; break; }
         if (j < b) lo = mid + 1; else hi = mid;
     }
-    float meff = 1.0 / max(inv_mass(s, a) + inv_mass(s, b), 1.0e-12);
+    float meff = met_mass(s, a, b);
     float near = 0.15 * min(s.gsize[8 * a + 7], s.gsize[8 * b + 7]);
     near = near * near;
+    float hop = max(s.traits[4 * a], s.traits[4 * b]);
     int used = 0;
     bool touch = false;
     for (int c = 0; c < m.n; ++c)
@@ -582,10 +685,14 @@ void rb_collide(uint3 tid: SV_DispatchThreadID)
         d[12] = rho;
         d[13] = asfloat(0);
         d[14] = was_n;
+        d[15] = 0.0;
         // touching, or about to within this step
         float3 u = va + cross(at3(s.v + 6 * a + 3), qrot(qa, ra));
         if (b < s.nb) u -= vb + cross(at3(s.v + 6 * b + 3), qrot(qb, rb));
-        if (d[6] + min(dot(u, n), 0.0) * pc.h < 1.0e-4) touch = true;
+        float un = dot(u, n);
+        if (d[6] + min(un, 0.0) * pc.h < 1.0e-4) touch = true;
+        // it bounces: how far apart the points are to be after this step, so that they part at that share of the speed
+        if (hop > 0.0 && un < -BOUNCE_FROM && d[6] + un * pc.h < 0.0) d[15] = d[6] - hop * un * pc.h;
     }
     p[3] = asfloat(touch ? 1 : 0);
 }
@@ -847,6 +954,16 @@ float3 between(Rigid* s, int a, int b, float3 ra, float3 rb)
     return u;
 }
 
+// how deep a contact may still be after the step that starts ``depth`` (< 0) deep
+float deep(Rigid* s, float depth)
+{
+    float d = min(depth, 0.0), slow = s.alpha * d;
+    return s.part > 0.0 ? min(slow, d + s.part * pc.h) : slow;
+}
+
+// where a contact is held off to, along its normal
+float off(Rigid* s, float* d) { return d[15] != 0.0 ? d[15] : deep(s, d[6]); }
+
 // contact force on a at the current poses, u its point from b's; K its stiffness
 float3 contact_force(Rigid* s, float* p, float* d, float3 u, out float3x3 K, out float3 l, out bool stick)
 {
@@ -854,7 +971,7 @@ float3 contact_force(Rigid* s, float* p, float* d, float3 u, out float3x3 K, out
     basis(n, t1, t2);
     float rho = d[12], rt = rho * s.slip_rho;
     // depth already there at the start of the step goes out slowly (alpha), so nothing pops
-    float cn = dot(u, n) - s.alpha * min(d[6], 0.0);
+    float cn = dot(u, n) - off(s, d);
     float2 ct = float2(dot(u, t1) - s.alpha * d[7], dot(u, t2) - s.alpha * d[8]);
     l.x = max(d[9] - rho * cn, 0.0);
     float2 lt = float2(d[10], d[11]) - rt * ct;
@@ -878,8 +995,36 @@ float3 contact_force(Rigid* s, float* p, float* d, float3 u, out float3x3 K, out
 }
 
 // bond data (36 floats): anchor a 3, anchor b 3, rest rotation 4, axis a 3, axis b 3, normal a 3, tension,
-// compression, shear, torque, stiffness (0 = rigid), angular stiffness (0 = rigid), rho, rho_ang, pad
+// compression, shear, torque, stiffness (0 = rigid), angular stiffness (0 = rigid), give (0 = snaps), how much of it is
+// used, lever, softens; along or about its axis: lowest, highest [m, rad], speed [m/s, rad/s], most force [N, N m];
+// damping [N s/m], which of them it has (1 stops, 2 a motor), pad. Places and speeds are of b seen from a
 struct BondF { float3 F, T, ra, rb; float3x3 K, Ka; };
+// what a joint's stops and motor put on a, towards b: ``now`` where b is along (or about) the axis, ``went`` since the
+// step's start, ``lam`` the last force; k its stiffness. One force does for all three: a stop only ever adds to the motor's
+float along(float* d, float lam, float rho, float now, float went, float h2, float close, out float k)
+{
+    k = 0.0;
+    int has = int(d[34]);
+    float f = 0.0;
+    if ((has & 2) != 0)
+    {
+        float raw = lam + rho * (went - d[31] * pc.h), most = d[32] * h2;
+        f = clamp(raw, -most, most);
+        k = rho * min(1.0, most / max(abs(raw), 1.0e-30));
+    }
+    if ((has & 1) != 0)
+    {
+        float over = lam + rho * (now - d[30]), under = lam + rho * (now - d[29]);
+        if (over > f) { f = over; k = rho; }
+        if (under < f) { f = under; k = rho; }
+        // near a stop but clear of it: half the stiffness, or it falls back through in the next iteration (contact_force)
+        if (f == 0.0 && (now > d[30] - close || now < d[29] + close)) k = 0.5 * rho;
+    }
+    return f;
+}
+float wrap(float a) { return a - 6.2831853 * round(a / 6.2831853); }
+float turned_by(float4 q, float3 ax) { return wrap(2.0 * atan2(dot(q.xyz, ax), q.w)); }
+
 BondF bond_force(Rigid* s, int c, float h2)
 {
     float* d = s.bdata + 36 * c;
@@ -892,31 +1037,62 @@ BondF bond_force(Rigid* s, int c, float h2)
     float3 u = between(s, a, b, o.ra, o.rb);
     float3 ax = qrot(qa, at3(d + 10));
     float3x3 P = eye(1.0);
-    if (kind == 4) { u -= dot(u, ax) * ax; P = P - outer(ax, ax); }
-    float rho = l[6], soft = d[23] > 0.0 ? 1.0 / (1.0 + rho / (d[23] * h2)) : 1.0;
-    float3 F = (at3(l) - rho * u) * soft;
+    bool slides = kind == 4 || kind == 5;
+    float rho = l[6], stiff = d[23] * h2, push = 0.0, kp = 0.0;
+    float3 was = at3(l), u0 = float3(0);
+    if (d[33] > 0.0 || (slides && d[34] != 0.0))  // where it was at the step's start
+    {
+        float4 a0 = a >= 0 ? ld4(s.q0, a) : float4(0, 0, 0, 1), b0 = b >= 0 ? ld4(s.q0, b) : float4(0, 0, 0, 1);
+        float3 xa = a >= 0 ? ld3(s.x, a) + ld3(s.lo, a) : float3(0), xb = b >= 0 ? ld3(s.x, b) + ld3(s.lo, b) : float3(0);
+        u0 = (xa - xb) + (qrot(a0, at3(d)) - qrot(b0, at3(d + 3)));
+    }
+    if (slides)
+    {
+        if (d[34] != 0.0) push = along(d, dot(was, ax), rho, -dot(u, ax), dot(u0 - u, ax), h2, s.near, kp);
+        was -= dot(was, ax) * ax;
+        u -= dot(u, ax) * ax;
+        P = P - outer(ax, ax);
+    }
+    else if (d[33] > 0.0 && stiff > 0.0)  // a damper is a spring over one step, from where the step began
+    {
+        float damp = d[33] * pc.h;
+        u -= u0 * (damp / (stiff + damp));
+        stiff += damp;
+    }
+    float soft = stiff > 0.0 ? 1.0 / (1.0 + rho / stiff) : 1.0;
+    float3 F = (was - rho * u) * soft;
     float3 n = qrot(qa, at3(d + 16));
     float fn = clamp(dot(F, n), -d[20] * h2, d[19] * h2);
     float3 fs = F - dot(F, n) * n;
     float m = length(fs), cap = d[21] * h2;
     if (m > cap) fs *= cap / m;
-    o.F = n * fn + fs;
-    o.K = P * (rho * soft);
+    o.F = n * fn + fs + ax * push;
+    o.K = P * (rho * soft) + outer(ax, ax) * kp;
     o.T = float3(0);
     o.Ka = eye(0.0);
-    if (kind == 0 || kind == 1 || kind == 4)
+    if (kind != 2 && kind != 3)
     {
         float3 th;
         float3x3 Pa = eye(1.0);
-        if (kind == 1) { th = cross(ax, qrot(qb, at3(d + 13))); Pa = Pa - outer(ax, ax); }
+        bool turns = kind == 1 || kind == 5;
+        if (turns) { th = cross(ax, qrot(qb, at3(d + 13))); Pa = Pa - outer(ax, ax); }
         else th = qlog(qmul(qb, qinv(qmul(qa, at4(d + 6)))));
         float ra = l[7], sa = d[24] > 0.0 ? 1.0 / (1.0 + ra / (d[24] * h2)) : 1.0;
         float3 T = (at3(l + 3) + ra * th) * sa;
-        if (kind == 1) T -= dot(T, ax) * ax;
+        if (turns) T -= dot(T, ax) * ax;
         float tm = length(T), tc = d[22] * h2;
         if (tm > tc) T *= tc / tm;
         o.T = T;
         o.Ka = Pa * (ra * sa);
+        if (kind == 1 && d[34] != 0.0)
+        {
+            float4 a0 = a >= 0 ? ld4(s.q0, a) : float4(0, 0, 0, 1), b0 = b >= 0 ? ld4(s.q0, b) : float4(0, 0, 0, 1);
+            float now = turned_by(qmul(qb, qinv(qmul(qa, at4(d + 6)))), ax);
+            float then = turned_by(qmul(b0, qinv(qmul(a0, at4(d + 6)))), qrot(a0, at3(d + 10)));
+            float kt, t = along(d, dot(at3(l + 3), ax), ra, now, wrap(now - then), h2, 0.02, kt);
+            o.T += ax * t;
+            o.Ka += outer(ax, ax) * kt;
+        }
     }
     return o;
 }
@@ -1005,7 +1181,8 @@ void dual_pair(Rigid* s, uint k)
     if (n == 0) return;
     int a = asint(p[0]), b = asint(p[1]);
     float4 qa = ld4(s.q, a), qb = ld4(s.q, b);
-    float top = s.rho_max / max(inv_mass(s, a) + inv_mass(s, b), 1.0e-12);
+    if (!moves(s, a) && !moves(s, b)) return;  // what held them when they came to rest holds them when they wake
+    float top = s.rho_max * met_mass(s, a, b);
     for (int c = 0; c < n; ++c)
     {
         float* d = p + 16 + PT * c;
@@ -1014,7 +1191,7 @@ void dual_pair(Rigid* s, uint k)
         bool st;
         float3 u = between(s, a, b, qrot(qa, at3(d)), qrot(qb, at3(d + 3)));
         contact_force(s, p, d, u, K, l, st);
-        float cn = dot(u, at3(p + 4)) - s.alpha * min(d[6], 0.0);
+        float cn = dot(u, at3(p + 4)) - off(s, d);
         put3(d + 9, l);
         d[13] = asfloat(st && l.x > 0.0 ? 1 : 0);
         if (l.x > 0.0 && abs(cn) > 2.0e-6) d[12] = min(d[12] * s.ramp, top);
@@ -1077,6 +1254,49 @@ void rb_sweep(uint t: SV_GroupIndex)
 void rb_dual_bond(uint3 tid: SV_DispatchThreadID) { dual_bond(pc.s, int(tid.x)); }
 
 // ---- end of the step -----------------------------------------------------------------------------------------------
+// a bond at its strength gives way for good: its rest shape follows, so what is left of the strain is what its strength
+// holds. False: it has given all it had
+bool flow(Rigid* s, int c, bool pulled, bool turned)
+{
+    float* d = s.bdata + 36 * c;
+    float* l = s.blam + 8 * c;
+    float inv = 1.0 / (pc.h * pc.h);
+    int a = s.bond[4 * c], b = s.bond[4 * c + 1];
+    float4 qa = a >= 0 ? ld4(s.q, a) : float4(0, 0, 0, 1), qb = b >= 0 ? ld4(s.q, b) : float4(0, 0, 0, 1);
+    float went = 0.0;
+    if (pulled)
+    {
+        float3 u = between(s, a, b, qrot(qa, at3(d)), qrot(qb, at3(d + 3)));
+        float3 kept = d[23] > 0.0 ? -at3(l) * inv / d[23] : float3(0);
+        float3 du = u - kept;
+        if (dot(du, at3(l)) < 0.0)  // (against the force: the force does work on it)
+        {
+            put3(d + 3, at3(d + 3) + qrot(qinv(qb), du));
+            went += length(du);
+        }
+    }
+    if (turned)
+    {
+        float3 th = qlog(qmul(qb, qinv(qmul(qa, at4(d + 6)))));
+        float3 kept = d[24] > 0.0 ? at3(l + 3) * inv / d[24] : float3(0);
+        float3 dth = th - kept;
+        if (dot(dth, at3(l + 3)) > 0.0)
+        {
+            st4(d + 6, 0, normalize(qmul(qinv(qa), qmul(qexp(-kept), qb))));
+            went += length(dth) * d[27];
+        }
+    }
+    float was = d[26];
+    d[26] = was + went;
+    if (d[26] >= d[25]) return false;
+    if (d[28] > 0.0)
+    {
+        float left = (d[25] - d[26]) / (d[25] - was);
+        for (int k = 19; k < 23; ++k) d[k] *= left;
+    }
+    return true;
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void rb_break(uint3 tid: SV_DispatchThreadID)
 {
@@ -1097,6 +1317,7 @@ void rb_break(uint3 tid: SV_DispatchThreadID)
     s.load[c] = use;
     st3(s.bforce, c, float3(fn, fs, t));
     s.peak[c] = max(s.peak[c], length(f));
+    if (use > 0.999 && d[25] > 0.0 && d[26] < d[25] && flow(s, c, max(max(u1, u2), u3) > 0.999, u4 > 0.999)) return;
     if (use > 0.999)
     {
         s.broken[c] = 1;
@@ -1135,6 +1356,9 @@ void rb_end(uint3 tid: SV_DispatchThreadID)
     float3 w = qlog(qmul(ld4(s.q, i), qinv(ld4(s.q0, i)))) / pc.h;
     float l = length(w);
     if (l > s.max_spin) w *= s.max_spin / l;
+    float* keeps = s.traits + 4 * i;
+    if (keeps[1] < 1.0) v *= pow(max(keeps[1], 1.0e-12), pc.h);
+    if (keeps[2] < 1.0) w *= pow(max(keeps[2], 1.0e-12), pc.h);
     put3(s.v + 6 * i, v);
     put3(s.v + 6 * i + 3, w);
 }
@@ -1198,6 +1422,12 @@ void rb_debris_emit(uint3 tid: SV_DispatchThreadID)
         st3(d.cv, k, base + u * spread * lerp(0.3, 1.0, rnd(r)));
         d.cr[k] = d.size[c] * lerp(0.25, 1.0, rnd(r));
         d.alive[k] = 1;
+        d.kind[k] = d.bond_kind[c];
+        uint o = rank_of(k + 104729 * c + 13);  // a stream of its own: the turn must not change where chunks go
+        float3 ax = on_sphere(o);
+        float half_turn = 3.1415927 * rnd(o);
+        st4(d.cq, k, float4(ax * sin(half_turn), cos(half_turn)));
+        st3(d.cw, k, on_sphere(o) * min(0.5 * spread / max(d.cr[k], 1.0e-4), 60.0) * rnd(o));
     }
     for (int i = 0; i < d.n_dust[c]; ++i)
     {
@@ -1218,9 +1448,10 @@ void rb_debris_move(uint3 tid: SV_DispatchThreadID)
     if (i < d.ncap && d.alive[i] != 0)
     {
         float3 v = ld3(d.cv, i) + g * h, x = ld3(d.cx, i) + v * h;
-        if (x.z - d.cr[i] < d.floor_z)
+        float under = ground_under(d, x.xy);
+        if (x.z - d.cr[i] < under)
         {
-            x.z = d.floor_z + d.cr[i];
+            x.z = under + d.cr[i];
             float up = -CHUNK_RESTITUTION * v.z;
             if (up < 0.05) up = 0.0;
             float2 f = v.xy;
@@ -1228,14 +1459,19 @@ void rb_debris_move(uint3 tid: SV_DispatchThreadID)
             f = l <= dv ? float2(0) : f * ((l - dv) / l);
             v = float3(f, up);
             if (length(v) < 1.0e-3) d.alive[i] = 2;
+            st3(d.cw, i, float3(-v.y, v.x, 0.0) / max(d.cr[i], 1.0e-4));  // on the ground it rolls
         }
+        float3 w = ld3(d.cw, i);
+        float4 q = ld4(d.cq, i);
+        st4(d.cq, i, normalize(q + 0.5 * h * qmul(float4(w, 0.0), q)));
         st3(d.cx, i, x);
         st3(d.cv, i, v);
     }
     if (i < d.dcap && d.age[i] >= 0.0 && d.age[i] <= d.life)
     {
         float3 v = ld3(d.dv, i) * exp(-DUST_DRAG * h) + g * (DUST_GRAVITY * h), x = ld3(d.dx, i) + v * h;
-        if (x.z < d.floor_z) { x.z = d.floor_z; v.z = 0.0; }
+        float under = ground_under(d, x.xy);
+        if (x.z < under) { x.z = under; v.z = 0.0; }
         st3(d.dx, i, x);
         st3(d.dv, i, v);
         d.age[i] += h;

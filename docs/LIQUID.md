@@ -115,6 +115,32 @@ left. With nothing in it the sea costs no particles.
 - **The drawn surface** follows the simulated water through the last cells of a patch, then crosses under it, so no line
   shows where they meet.
 
+## Taps, hoses and drains
+
+Add > Taps and Drains puts one in the scene (`create_tap` for scripts and agents): a tap, a hose, a shower, a burst pipe, an
+overflow that is always full, a drain, a pump. Each is a Water node set to "inflow" or "outflow", and it joins the
+scene's water. Its outline and an arrow show in the viewport, never in a render; its handles move, size and turn it.
+
+- **Shape.** Any: a box, a ball, a cylinder along its own Z, or a field model (Model names its node; an imported mesh is one).
+  Simulate > Pour Water from Field and Drain Water Through Field do it for the selected field, and Fill Field with Water
+  starts the shot with water in its shape (`water_from_model`). Grow shape by makes it bigger all round; Only its skin keeps
+  to a layer a cell thick.
+- **How much.** Litres a second is exact, to a particle. At 0, an inflow gives what its speed carries through the shape, and
+  one with no speed is kept full; an outflow at 0 takes all the water that enters it.
+- **How fast.** Speed is along the shape's own Z, Push out away from its surface, Velocity along the world's axes; they add up.
+  Spread opens the stream into a cone. When litres and speed are both set, the stream of a box, ball or cylinder narrows to what the
+  two ask for; a field model keeps its outline and gives drops.
+- **Moving.** On, Litres a second, Speed, Push out, the corners and Rotation take keyframes. Ride on names a rigid or
+  animated box to go with; Takes on its motion is how much of the shape's own motion its water gets (1: all).
+- **Under water** a tap pushes the water round it away and a drain draws it in. In the open sea full water comes to a tap by
+  itself.
+- Fewest steps a frame helps a stream that is very fast or thin for its cells. A stream looks right from about 4 cells across.
+
+`flip/taps.py` with the `ft_*` kernels works inside every substep: particles are born on the shape's skin where the flow points
+outward, each at its own moment of the substep, so a fast or swinging hose leaves no gaps. A dead particle's place is used again,
+so a fountain over a drain keeps its size. Rivers have springs and drains of their own (below) and can't share their water with
+taps yet.
+
 ## Rivers and floods
 
 **Water is a** on the Water node (or Add > River): a **spring** gives **Flow** cubic metres a second over a disc as
@@ -157,11 +183,16 @@ Checked 2026-12-23 against the manual's pages for the Ocean modifier and the liq
 | Ocean: time | Runs with the shot. **Missing:** a sea sped up, slowed or stopped by a key |
 | Ocean: displace your own mesh, bake to images | **Missing** |
 | Liquid: domain, resolution, border collisions | No domain: Cell size, and the grid follows the water |
-| Liquid: CFL number, most and fewest steps | Cells a step, Most steps a frame. **Missing:** fewest steps |
+| Liquid: CFL number, most and fewest steps | Cells a step, Most steps a frame, Fewest steps a frame |
 | Liquid: time scale | **Missing** |
 | Liquid: FLIP ratio, viscosity, surface tension | Splash, Thickness, Surface tension, Contact angle |
-| Liquid: inflow and outflow objects (a tap, a hose) | Springs and drains for rivers only. **Missing:** for full water, with a starting speed, keyed on and off |
-| Liquid: any mesh as the starting water | Box or ball. **Missing:** a mesh or field model |
+| Liquid flow: inflow, outflow, geometry | Water is a: inflow, outflow, body. Also a rate in litres a second, both ways |
+| Liquid flow: any mesh as the source or the starting water | Box, ball, cylinder, or any field model (an imported mesh is one) |
+| Liquid flow: use flow | On, with keyframes (held until the next key) |
+| Liquid flow: initial velocity (source, normal, X Y Z) | Takes on its motion, Push out, Velocity; and Speed along its own axis, and Spread |
+| Liquid flow: surface emission, is planar | Grow shape by, Only its skin |
+| Liquid flow: sampling substeps | Not needed: water comes in at every substep, from where the shape is then |
+| Liquid flow: a source painted by a texture or vertex group | **Missing** |
 | Spray, foam, bubbles: on or off, speed limits, life, buoyancy, amounts | Foam, Foam starts at, Foam lasts, Bubbles rise, Most foam, Show spray, Show bubbles. **Missing:** separate amounts for wave crests and trapped air, bubble drag |
 | Mesh: upres, particle radius, smoothing, concavity | Surface detail, Surface thickness, Surface smoothing |
 | Guides: water steered by a moving object | **Missing** |
@@ -191,6 +222,11 @@ CI on lavapipe (`tests/flip`, simkit-tests workflow, about 8 minutes):
 | Flood | lake at rest over rough ground; dam breaks on wet and dry beds (Stoker, Ritter); Thacker's bowl; Manning's depth; volume | see `tests/flip/test_flood.py` |
 | A lone drop at a floor's edge | its speed must not grow (it did, 1.7 times a step, and a river's frame never ended) | 0.1 m/s |
 | River (R6) | flow through the full water at a fall against the river's; a crate floats and goes downstream | 15 % |
+| Taps (T1, T2) | 5 L/s for a second: volume; speed of the stream; speed alone gives area times speed; a shape kept full | 1 %; 5 %; 5 %; 10 % |
+| Any shape (T3) | volume of a turned box, cylinder and field model as starting water | 5 % |
+| Drains (T4, T5) | litres taken at a set rate; a tap and a pump at the same rate; a jet under water raising the level | 1 %; 2 %; 5 % |
+| Taps in motion (T6, T7) | shut until its key; where a box it rides on is; resume in mid pour | exact; 2 cm at 2 m/s; bit-identical |
+| Thin stream | a tap over a dry floor: each ninth of the floor holds its part of the puddle | 35 % |
 | Contact angle | half ball settling at 60 and 120 degrees, no gravity | 20 degrees |
 
 The maximum particle speed never reaches 1 % of sqrt(g h) at rest: FLIP keeps a few cm/s of jitter in the top

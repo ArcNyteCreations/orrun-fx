@@ -323,6 +323,11 @@ step(frames=24)
 list_joints()   # per joint: bonds and broken
 ```
 
+Hinges, sliders and pistons (a slider that also turns) take limits and a motor: `limited=True, lower=0, upper=90`
+(degrees, or metres when they slide), `motor_speed` and `motor_force`. `pass_through=True` lets the two parts overlap,
+`enabled=False` turns a joint off. `set_joint(name, {...})` changes one; `join_nearest(name, kind)` joins a solid to what
+it touches. Solids take `friction`, `bounce`, `spin`, `move_damping`, `turn_damping` and `asleep` (still until touched).
+
 Breaks throw out debris chunks and dust (a breakable's `debris` and `dust` scale them; caches write them as
 Points). `destruction_sound(seconds=2)` renders the sound of the shot: every broken piece rings with its own
 shape and material.
@@ -420,6 +425,19 @@ Then `export_gas_vdb(path=".../smoke_0024.vdb")` writes the frame as OpenVDB (de
 list_effects()
 fx = create_effect(kind="portal", position=[0, 0, 1], size=1.0)
 set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # any setting in fx["params"]
+```
+
+### Taps, hoses and drains
+
+`create_tap` brings water in or takes it out: tap, hose, shower, burst, spring (a box kept full), drain, pump. It is a Water node with `flow` set to `inflow` or `outflow`, and it joins the scene's full water (not a river). Water leaves along the shape's own Z.
+
+```python
+list_tap_presets()
+create_tap(preset="tap", name="tap", position=[0, 0, 0.8], litres=0.5)
+create_tap(preset="hose", name="hose", attach_to="arm", position=[0, 0, 0.1], rotation=[0, 0, 0])   # rides on a box
+set_keyframe(node="tap", param="on", frame=48, value=0)   # shut it; litres, speed, lo, hi, rotation play too
+create_tap(preset="drain", name="plughole", position=[0, 0, 0.03])
+water_from_model(node="jug", use="inflow", litres=2)   # any field model: use="body" fills it, "outflow" drains through it
 ```
 
 ### Game windows in the scene: status, level up, quests, warnings

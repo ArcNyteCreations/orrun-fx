@@ -49,9 +49,9 @@ def test_a_final_render_shows_it(send, name, tmp_path):
 
 def test_each_copy_has_its_own_random_number(send):
     build(send, "copies")
-    (m,) = [m for m in O.build_scene(O.shot_from_engine(send.engine, camera=O.ShotCamera((0, -5, 3), (0, 0, 0))), 64, 48)[0].meshes if m.attrs]
-    r = np.asarray(m.attrs["obj_random"], float)
-    assert len(np.unique(r)) == 26 * 32 and 0.4 < r.mean() < 0.6 and r.min() >= 0 and r.max() < 1
+    (m,) = [m for m in O.build_scene(O.shot_from_engine(send.engine, camera=O.ShotCamera((0, -5, 3), (0, 0, 0))), 64, 48)[0].meshes if m.copy_attrs]
+    r = np.asarray(m.copy_attrs["obj_random"], float)
+    assert len(m.copies) == len(np.unique(r)) == 26 * 32 and 0.4 < r.mean() < 0.6 and r.min() >= 0 and r.max() < 1
     assert looks_on(send.engine.geometry("look"))
 
 

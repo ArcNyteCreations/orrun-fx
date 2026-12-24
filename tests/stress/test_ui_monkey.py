@@ -647,7 +647,10 @@ def a_window(r, w):
                    params={"size": [0.3, 0.3, 0.05], "center": [0, 0, 0.5]})
         elif "monkey_mould" in g["nodes"] and r.random() < 0.5:
             w.selected_node = "monkey_mould"
-        w.act_field_collider.trigger()
+        if r.random() < 0.7:
+            w.act_field_collider.trigger()
+        else:  # its shape as water, as a tap or as a drain
+            r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain]).trigger()
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
@@ -1240,6 +1243,17 @@ def a_force(r, w):
     from orrunfx.coupling.force_presets import FORCE_PRESETS
 
     w.add_force(r.choice(list(FORCE_PRESETS)))
+
+
+def a_tap(r, w):
+    """Add a tap, hose, shower, burst, overflow, drain or pump to the full water."""
+    import importlib.util
+
+    from orrunfx.flip.tap_presets import TAP_PRESETS
+
+    if importlib.util.find_spec("slangpy") is None:
+        return
+    w.add_tap(r.choice(list(TAP_PRESETS)))
 
 
 def a_effect(r, w):
@@ -1862,6 +1876,98 @@ def a_draw_modes(r, w):
         QTest.keyClick(vp, Qt.Key_Tab)
 
 
+def a_land_draw(r, w):
+    """Your own maps and drawing on the land: add a map in the Build panel's settings, rename and join it, pick what to draw on,
+    every tool with drags and clicks on the map card and in the shot, its keys, the numbers, End line / Delete / Clear all,
+    undo, the Lens's Plant section, and Plant mode's strokes, keys and box."""
+    pen, g = w.land_pen, w.engine.scene.graph
+    maps = [k for k, n in g["nodes"].items() if n["type"] in ("own_map", "scatter_things")]
+    if maps and "monkey_crates" not in g["nodes"] and r.random() < 0.2:  # something scattered, for the same tools
+        w._graph_edit("create_node", type="box_mesh", name="monkey_crate")
+        w._graph_edit("create_node", type="scatter_things", name="monkey_crates", params={"density": 0.02, "size": 40.0})
+        w._graph_edit("connect", source="monkey_crate", output="geometry", target="monkey_crates", input="things")
+        w._graph_edit("set_node_flag", node="monkey_crates", flag="display")
+        return
+    if not maps:
+        w.terrain_panel.maps.add(r.choice(["Old roads", "Magic", "été"]))
+        return
+    step = r.choice(["on", "tool", "card", "card", "shot", "shot", "key", "numbers", "button", "settings", "undo", "plant"])
+    if step == "on":
+        pen.set_target(r.choice([*maps, *maps, None]))
+        if pen.on() and r.random() < 0.5 and w.edit_mode.mode != "land":
+            w.edit_mode.set_mode("land")
+    elif step == "tool" and w.land_mode.panel is not None:
+        r.choice(list(w.land_mode.panel.bar.tool_buttons.values())).click()
+    elif step in ("card", "shot"):
+        t = getattr(w, "map_card", None) if step == "card" else w.viewport
+        t = t.canvas if step == "card" and t is not None else t
+        if t is None or not t.isVisible() or (step == "shot" and w.edit_mode.mode != "land"):
+            return
+        q = QPoint(r.randrange(max(1, t.width())), r.randrange(max(1, t.height())))
+        q1 = q + QPoint(r.randint(-60, 60), r.randint(-60, 60))
+        QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, q)
+        QApplication.sendEvent(t, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(t.mapToGlobal(q1)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))  # fmt: skip
+        QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, q1)
+        if r.random() < 0.2:
+            QTest.mouseDClick(t, Qt.LeftButton, Qt.NoModifier, q1)
+    elif step == "key" and w.edit_mode.mode == "land":
+        w.viewport.setFocus()
+        QTest.keyClick(w.viewport, r.choice([Qt.Key_B, Qt.Key_L, Qt.Key_O, Qt.Key_V, Qt.Key_E, Qt.Key_X, Qt.Key_P, Qt.Key_Comma, Qt.Key_Period, Qt.Key_Return, Qt.Key_Escape, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Tab]))
+    elif step == "numbers" and w.land_mode.panel is not None:
+        r.choice(list(w.land_mode.panel.bar.boxes.values())).setValue(r.choice([0.0, 0.3, 1.0, 40.0, 1e9]))
+    elif step == "button" and w.land_mode.panel is not None:
+        r.choice(list(w.land_mode.panel.bar.buttons.values())).click()
+    elif step == "settings":
+        r.choice([lambda: w._graph_edit("set_node_param", name=maps[0], param="join", value=r.choice(["add", "strongest"])),
+                  lambda: w._graph_edit("set_node_param", name=maps[0], param="name", value=r.choice(["Paths", "x"])),
+                  lambda: w._graph_edit("delete_node", name=maps[-1])])()
+    elif step == "undo":
+        w._graph_edit("undo")
+    elif step == "plant":
+        if "mk_plant" not in g["nodes"]:
+            w._graph_edit("create_node", type="plant", name="mk_plant", params={"species": r.choice(["oak", "fern", "spruce"])})
+            return
+        if r.random() < 0.2:
+            w.send("plants_wind", node="mk_plant") if r.random() < 0.7 else w._graph_edit("create_force", preset="wind", name="mk_gale")
+            return
+        if w.edit_mode.mode == "plant":  # shape it: strokes, keys, the box's buttons
+            m, vp = w.plant_mode, w.viewport
+            do = r.choice(["stroke", "stroke", "key", "clear", "numbers"])
+            if do == "stroke":
+                q = QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height())))
+                q1 = q + QPoint(r.randint(-90, 90), r.randint(-90, 90))
+                QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, q)
+                QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))  # fmt: skip
+                QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
+            elif do == "key":
+                QTest.keyClick(vp, r.choice([Qt.Key_B, Qt.Key_T, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Escape, Qt.Key_Tab]))
+            elif m.panel is not None:
+                m.panel.clear.click() if do == "clear" else r.choice(list(m.panel.boxes.values()))[1].setValue(r.choice([0.0, 0.3, 1.0, 1e9]))
+            return
+        if r.random() < 0.3:
+            if "mk_grown" not in g["nodes"]:
+                w._graph_edit("create_node", type="grow_plant", name="mk_grown", params={"level": "far"})
+                w._graph_edit("connect", source="mk_plant", output="plant", target="mk_grown", input="plant")
+                return
+            w.plant_mode.node = "mk_plant"
+            w.edit_mode.set_mode("plant")
+            return
+        w.pick_node("mk_plant")
+        pp = getattr(w, "plant_panel", None)
+        if pp is None:
+            return
+        try:
+            if r.random() < 0.25:
+                (pp.wind_btn if r.random() < 0.5 or not hasattr(pp, "shape_btn") else pp.shape_btn).click()
+                return
+            r.choice(list(pp.parts.values())).toggle.toggle()
+            if pp.rows:
+                row = r.choice(list(pp.rows.values()))
+                row.back.click() if r.random() < 0.3 else row.boxes and hasattr(row.boxes[0], "setValue") and row.boxes[0].setValue(r.choice([0.0, 0.5, 1.0, -3.0]))
+        except RuntimeError:  # the section was made again meanwhile
+            return
+
+
 def a_library(r, w):
     """The Library drawer: open and close it, kinds, words, the picture size, picking, favourites, Add, a drop in the
     shot, saving the selection, the item menu's Remove and its Undo. Nothing leaves the test's own library folder, and
@@ -2046,7 +2152,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
@@ -2392,8 +2498,8 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_effect, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
-    (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_tap, 1), (a_effect, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_sculpt_mode, 3), (a_draw_modes, 3), (a_land_draw, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
@@ -2451,7 +2557,7 @@ def check_consistent(w):
         body = d.widget() if d.widget() is not None else getattr(d, "stage_body", None)  # Stage: in a drawer
         assert owner is w and body is not None, f"panel {d.objectName()} came loose from the window"
         in_drawer = getattr(d, "stage_body", None) is not None  # Activity has no drawer: it may float in Stage
-        assert w.stage is None or not in_drawer or body.window() is w, f"panel {d.objectName()} left the Stage drawers"
+        assert w.stage is None or not in_drawer or body.window() in (w, bw), f"panel {d.objectName()} left the Stage drawers"
     # the cooked scene matches a fresh cook of the graph; an edit the app kept broken (keep_broken_edits, N2)
     # leaves the last good cook in place and the graph says so: then a fresh cook fails the same way
     if w.engine.graph_status().get("broken"):

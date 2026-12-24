@@ -25,7 +25,7 @@ class BondTable:
         x = np.concatenate([np.asarray(x, float).reshape(-1, 3), np.zeros((1, 3))])  # -1: the world
         q = np.concatenate([np.asarray(q, float).reshape(-1, 4), [[0.0, 0.0, 0.0, 1.0]]])
         inv = q * np.array([-1.0, -1.0, -1.0, 1.0])
-        point, normal, axis = (np.array([getattr(b, k) for b in bonds], float) for k in ("point", "normal", "axis"))
+        point, normal, axis = (np.array([getattr(b, k) for b in bonds], float).reshape(-1, 3) for k in ("point", "normal", "axis"))
         qa, qb = inv[self.a], q[self.b]
         self.anchor_a = _rot(inv[self.a], point - x[self.a])
         self.anchor_b = _rot(inv[self.b], point - x[self.b])
@@ -33,8 +33,14 @@ class BondTable:
                                     qa[:, 3:] * qb[:, 3:] - (qa[:, :3] * qb[:, :3]).sum(1, keepdims=True)], 1)  # fmt: skip
         self.axis_a, self.axis_b = _rot(inv[self.a], axis), _rot(inv[self.b], axis)
         self.normal_a = _rot(inv[self.a], normal)
-        self.strength = np.array([[b.tension, b.compression, b.shear, b.torque] for b in bonds], float)
+        self.strength = np.array([[b.tension, b.compression, b.shear, b.torque] for b in bonds], float).reshape(-1, 4)
         self.area = np.array([b.area for b in bonds], float)
+        self.give = np.array([[b.give, 0.0, b.lever, b.softens] for b in bonds], float).reshape(-1, 4)
+
+        # seen from b in the scene, from a in the shader: both ends swap and the signs turn
+        free = (0.0, 0.0)
+        self.run = np.array([[*(-x for x in reversed(b.limits or free)), -(b.motor or free)[0], (b.motor or free)[1], b.damping,
+                              (b.limits is not None) + 2 * (b.motor is not None)] for b in bonds], float).reshape(-1, 6)
 
     def __len__(self) -> int:
         return len(self.bonds)
@@ -47,6 +53,8 @@ class BondTable:
         d[:, 10:13], d[:, 13:16], d[:, 16:19] = self.axis_a, self.axis_b, self.normal_a
         d[:, 19:23] = np.minimum(self.strength, 1.0e30)
         d[:, 23] = self.stiffness
+        d[:, 25:29] = self.give
+        d[:, 29:35] = self.run
         d[:, 24] = np.where((self.stiffness > 0) & (self.area > 0), self.stiffness * self.area / 6.0, 0.0)
         w = np.concatenate([1.0 / mass, [0.0]])
         iw = np.concatenate([3.0 / np.trace(inertia, axis1=1, axis2=2), [0.0]])

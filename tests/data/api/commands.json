@@ -1,5 +1,5 @@
 {
- "api": "1.16",
+ "api": "1.19",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -98,13 +98,21 @@
    "b": "optional",
    "break_force": "optional",
    "break_torque": "optional",
+   "damping": "optional",
+   "enabled": "optional",
    "fasteners": "optional",
    "force_per_metre": "optional",
    "kind": "optional",
+   "limited": "optional",
+   "lower": "optional",
+   "motor_force": "optional",
+   "motor_speed": "optional",
    "name": "required",
+   "pass_through": "optional",
    "point": "optional",
    "spacing": "optional",
-   "stiffness": "optional"
+   "stiffness": "optional",
+   "upper": "optional"
   },
   "add_light": {
    "**": "optional",
@@ -1248,6 +1256,15 @@
    "position": "optional",
    "size": "optional"
   },
+  "create_fissure": {
+   "**": "optional",
+   "curve": "optional",
+   "ground": "optional",
+   "name": "optional",
+   "origin": "optional",
+   "start": "optional",
+   "target": "optional"
+  },
   "create_force": {
    "attach_to": "optional",
    "name": "optional",
@@ -1279,6 +1296,17 @@
    "net": "optional",
    "nodes": "optional",
    "pos": "optional"
+  },
+  "create_tap": {
+   "attach_to": "optional",
+   "cell": "optional",
+   "litres": "optional",
+   "name": "optional",
+   "position": "optional",
+   "preset": "required",
+   "rotation": "optional",
+   "size": "optional",
+   "speed": "optional"
   },
   "create_weather": {
    "center": "optional",
@@ -2074,6 +2102,15 @@
   "install_asset": {
    "path": "required"
   },
+  "join_nearest": {
+   "kind": "optional",
+   "name": "required"
+  },
+  "land_draw": {
+   "at": "optional",
+   "mark": "optional",
+   "on": "required"
+  },
   "library_edit": {
    "about": "optional",
    "favourite": "optional",
@@ -2141,6 +2178,15 @@
    "folder": "optional",
    "ref": "optional"
   },
+  "life_add": {
+   "center": "optional",
+   "density": "optional",
+   "name": "optional",
+   "on": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "what": "required"
+  },
   "list_assets": {},
   "list_bricks": {},
   "list_cameras": {
@@ -2162,6 +2208,7 @@
   "list_sky_covers": {},
   "list_sound_materials": {},
   "list_stitch_styles": {},
+  "list_tap_presets": {},
   "list_weather_presets": {},
   "list_windows": {},
   "load_scene": {
@@ -2281,6 +2328,17 @@
    "max_modes": "optional",
    "name": "required"
   },
+  "own_map_add": {
+   "join": "optional",
+   "name": "required"
+  },
+  "own_map_picture": {
+   "frame": "optional",
+   "map": "required",
+   "path": "required",
+   "size": "optional"
+  },
+  "own_maps": {},
   "paint_add_filter": {
    "channels": "optional",
    "index": "optional",
@@ -2563,6 +2621,35 @@
   "plan_outfit": {
    "description": "required",
    "name": "optional"
+  },
+  "plant_set": {
+   "node": "required",
+   "settings": "required"
+  },
+  "plant_shape": {
+   "action": "required",
+   "node": "required",
+   "points": "optional",
+   "shoots": "optional",
+   "size": "optional"
+  },
+  "plants_add": {
+   "center": "optional",
+   "climate": "optional",
+   "density": "optional",
+   "name": "optional",
+   "on": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "what": "required"
+  },
+  "plants_list": {
+   "settings": "optional"
+  },
+  "plants_wind": {
+   "node": "optional",
+   "speed": "optional",
+   "way": "optional"
   },
   "pose_drag": {
    "balance": "optional",
@@ -2911,6 +2998,19 @@
   "save_scene": {
    "path": "required"
   },
+  "scatter_edit": {
+   "action": "required",
+   "ids": "optional",
+   "layer": "optional",
+   "node": "required",
+   "points": "optional",
+   "scale": "optional",
+   "size": "optional",
+   "soft": "optional",
+   "strength": "optional",
+   "thing": "optional",
+   "turn": "optional"
+  },
   "scene_image": {
    "labels": "optional",
    "path": "optional",
@@ -3043,6 +3143,10 @@
    "panel": "optional",
    "style": "optional",
    "to": "optional"
+  },
+  "set_joint": {
+   "name": "required",
+   "settings": "required"
   },
   "set_keyframe": {
    "component": "optional",
@@ -3324,6 +3428,14 @@
   },
   "voice_profiles": {
    "folder": "required"
+  },
+  "water_from_model": {
+   "cell": "optional",
+   "litres": "optional",
+   "name": "optional",
+   "node": "required",
+   "speed": "optional",
+   "use": "optional"
   },
   "weld_heat_tint": {
    "node": "required",

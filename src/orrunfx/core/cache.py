@@ -122,11 +122,19 @@ class CacheRecorder:
         f = {"frame": sim.frame}
         if "rigid" in sim.solvers:
             f["bodies"] = sim.solvers["rigid"].body_transforms().copy()
-            deb = getattr(sim.solvers["rigid"], "debris", None)
-            if deb is not None:
-                x, r, _ = deb.chunks()
-                f["debris"] = (x.copy(), r.copy())
-                f["dust"] = deb.dust()[0].copy()
+            from ..destruction.cuts import cuts_of, rubble
+
+            cuts = cuts_of(sim.solvers["rigid"])
+            if cuts is not None:
+                f["cuts"] = cuts
+            bars = sim.solvers["rigid"].bar_lines() if hasattr(sim.solvers["rigid"], "bar_lines") else None
+            if bars is not None:
+                f["bars"] = bars
+            rub = rubble(sim.solvers["rigid"])
+            if rub is not None:
+                c, f["dust"], _ = rub
+                f["debris"] = (c["x"], c["r"])
+                f["chunks"] = {k: c[k] for k in ("v", "q", "kind", "id")}
         if "fluid" in sim.solvers:
             f["points"] = sim.solvers["fluid"].positions().copy()
         if "character" in sim.solvers:
@@ -151,6 +159,8 @@ class CacheRecorder:
             m = sim.solvers["metal"]
             f["sheets"] = {sh.name: m.positions(sh.name).astype(np.float32) for sh in m.sheets}
             self.sheet_faces = {sh.name: m.triangles(sh.name) for sh in m.sheets}
+            if any(sh.tear > 0 for sh in m.sheets):  # their triangles change as they tear
+                f["sheet_tris"] = {sh.name: self.sheet_faces[sh.name].astype(np.int32) for sh in m.sheets if sh.tear > 0}
         if "cloth" in sim.solvers:
             c = sim.solvers["cloth"]
             names = [g.name for g in sim.scene.garments if g.solver == "cloth"]
@@ -242,6 +252,7 @@ class CacheRecorder:
             w.attr(g, "xformOpOrder", "uniform token[]", ["xformOp:scale"])
         self._breakables_usd(w, scene, len(boxes), taken())
         self._debris_usd(w)
+        self._rebar_usd(w)
         self._sheets_usd(w, scene, taken())
         self._cloth_usd(w, scene, taken())
         self._hardware_usd(w, scene, taken())
@@ -270,7 +281,13 @@ class CacheRecorder:
         thick = {m.name: m.thickness for m in scene.metal_sheets}
         for ident, name in zip(idents, names, strict=True):
             m = w.prim(f"/World/{ident}", "Mesh", custom(orrunfx="metal_sheet"))
-            _topology(w, m, faces[name])
+            tris = [(f["frame"], f["sheet_tris"][name]) for f in self.frames if name in f.get("sheet_tris", {})]
+            if tris:  # it can tear: new triangles only on the frames they change
+                new = [t for i, t in enumerate(tris) if not i or not np.array_equal(t[1], tris[i - 1][1])]
+                w.attr(m, "faceVertexCounts", "int[]", samples=[(k, np.full(len(t), 3)) for k, t in new])
+                w.attr(m, "faceVertexIndices", "int[]", samples=new)
+            else:
+                _topology(w, m, faces[name])
             w.attr(m, "doubleSided", "uniform bool", True)
             w.attr(m, "primvars:orrunfx:thickness", "float", thick[name])
             w.attr(m, "points", "point3f[]", samples=[(f["frame"], f["sheets"][name]) for f in self.frames
@@ -421,6 +438,20 @@ class CacheRecorder:
             w.attr(m, "primvars:displayColor:interpolation", "uniform token", "constant")
             w.attr(m, "points", "point3f[]", samples=[(fr, mm[0]) for fr, mm in per_frame])
 
+    def _rebar_usd(self, w) -> None:
+        """The steel bars in breaking things as animated BasisCurves: a snapped bar is two curves from then on."""
+        from .usd_out import custom
+
+        got = [(f["frame"], f["bars"]) for f in self.frames if len(f.get("bars", {}).get("n", ()))]
+        if not got:
+            return
+        c = w.prim("/World/breakRebar", "BasisCurves", custom(orrunfx="rebar"))
+        w.attr(c, "type", "uniform token", "linear")
+        w.attr(c, "curveVertexCounts", "int[]", samples=[(k, b["n"]) for k, b in got])
+        w.attr(c, "points", "point3f[]", samples=[(k, b["x"]) for k, b in got])
+        w.attr(c, "widths", "float[]", samples=[(k, 2 * np.asarray(b["r"])) for k, b in got])
+        w.attr(c, "widths:interpolation", "uniform token", "uniform")
+
     def _debris_usd(self, w) -> None:
         """Debris chunks and dust as animated Points ("debris" with each chunk's width, "dust" with a fine
         constant width); pyro and renderers take them from here."""
@@ -446,24 +477,37 @@ class CacheRecorder:
         brs = [b for b in getattr(scene, "breakables", []) if b.solver == "rigid"]
         if not brs or not all("bodies" in f for f in self.frames):
             return
-        from ..destruction.build import break_up, inside_of, material_of
+        from ..destruction.build import inside_of, material_of
+        from ..destruction.cuts import from_array, tree_of
         from ..fields.inside import pattern_value
         from .usd_out import custom
 
         names = _unique_idents(used + [b.name for b in brs])[len(used):]
-        body = first
-        for b, ident in zip(brs, names, strict=True):
-            fr = break_up(b)
+        cuts = from_array(self.frames[-1]["cuts"]) if "cuts" in self.frames[-1] else []
+        born, died = {}, {}  # body -> the first frame it is there, the first it is not
+        for f in self.frames:
+            for c in from_array(f.get("cuts", ())):
+                died.setdefault(c.body, f["frame"])
+                for k in range(c.first, c.first + c.count):
+                    born.setdefault(k, f["frame"])
+        tree = tree_of(scene)
+        assert tree is not None
+        for b, ident, mine in zip(brs, names, tree.alive(cuts, ever=True), strict=True):
             mat = material_of(b)
             spec = inside_of(b)
             x = w.prim(f"/World/{ident}", "Xform", custom(orrunfx="breakable", material=mat.name, look=mat.look,
                                                           interior=mat.interior))
-            for p in fr.pieces:
-                k = body + p.index
+            start = min(mine)
+            for k, (_, p) in mine.items():
                 if k >= len(self.frames[0]["bodies"]):
                     break
-                px = w.prim(f"{x}/piece_{p.index:04d}", "Xform")
-                _pose(w, px, [(f["frame"], f["bodies"][k]) for f in self.frames])
+                px = w.prim(f"{x}/piece_{k - start if k not in born else k:04d}", "Xform")
+                there = [f for f in self.frames if born.get(k, f["frame"]) <= f["frame"] <= died.get(k, f["frame"])]
+                _pose(w, px, [(f["frame"], f["bodies"][k]) for f in there])
+                if k in born or k in died:
+                    seen = [f["frame"] for f in self.frames]
+                    w.attr(px, "visibility", "token", samples=[
+                        (i, "inherited" if born.get(k, i) <= i and i < died.get(k, i + 1) else "invisible") for i in seen])
                 m = w.prim(f"{px}/geo", "Mesh")
                 _topology(w, m, p.faces)
                 w.attr(m, "points", "point3f[]", p.vertices)
@@ -476,7 +520,6 @@ class CacheRecorder:
                     w.attr(sub, "elementType", "uniform token", "face")
                     w.attr(sub, "familyName", "uniform token", "materialBind")
                     w.attr(sub, "indices", "int[]", inner)
-            body += len(fr.pieces)
 
 
 def hardware_render_mesh(h) -> tuple[np.ndarray, np.ndarray]:
@@ -494,7 +537,7 @@ def hardware_render_mesh(h) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(v, float), np.asarray(f, int)
 
 
-_FIXED = ["tank", "Looks", "breakDebris", "breakDust"]  # prims written under these names whatever the scene
+_FIXED = ["tank", "Looks", "breakDebris", "breakDust", "breakRebar"]  # prims written under these names whatever the scene
 
 
 def _pose(w, prim: str, poses: list) -> None:
@@ -628,7 +671,7 @@ __all__ = ["CacheRecorder", "np"]
 
 # -- frame dicts <-> named arrays in the frame cache ---------------------------------------------------------
 STATIC_FRAME = -1  # topology (faces) lives in this frame of the file
-_GROUPS = ("skins", "joints", "sheets", "cloth", "hardware")
+_GROUPS = ("chunks", "bars", "skins", "joints", "sheets", "sheet_tris", "cloth", "hardware")
 
 
 def _flatten(f: dict) -> dict[str, np.ndarray]:

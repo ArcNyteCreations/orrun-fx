@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from PySide6.QtCore import (
     QEvent,
@@ -79,6 +80,7 @@ from ..core.effect_presets import EFFECTS
 from ..core.window_presets import WINDOWS
 from ..core.windows import LOOKS
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
+from ..core.plant_commands import PLANT_COMMANDS, PLANT_READS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
@@ -92,6 +94,8 @@ from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from ..weather.presets import WEATHER_PRESETS
 from ..coupling.force_presets import FORCE_PRESETS
+from ..flip.tap_presets import TAP_PRESETS
+from ..scene.scene import RIVER_FLOWS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from . import rig_lens
@@ -108,6 +112,7 @@ RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
              "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
              *(c for c in TOOL_COMMANDS if c not in TOOL_READS))
+CURVE_BRUSH = {"part": "pinch", "length": "grow", "clump": "pinch"}  # the Groom tab's brushes, as a Curve Brush node names them
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -141,6 +146,8 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
                  "create_zone", "bake_node", "clear_node_bake", "create_effect", "create_window", "add_to_window", "move_in_window", "take_from_window")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
+KEY_COLOURS = {"keyed": "#ffbe33", "animated": "#7bd88f"}  # a setting's key mark: a key on this frame, keys on others
+JOINT_OWNER = "__joint__:"  # ... when it edits a joint of the selected solid
 NODE_OWNER = "__node__:"  # prefix of a property field's owner when it edits a graph node
 PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times a second and starved the sim worker
 
@@ -250,18 +257,22 @@ SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_gri
 # Object properties grouped into panels, as Blender groups Transform, Physics...
 PANELS = {
     "rigid_box": (("Transform", ("position", "half_extents")), ("Rigid Body", ("density", "velocity")),
+                  ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
                   ("Sound", ("sound_material",))),
     "fluid_block": (("Domain", ("lo", "hi")), ("Fluid", ("spacing", "density", "viscosity"))),
     "breakable": (("Transform", ("position", "half_extents", "rotation")),
                   ("Material", ("material", "density", "velocity")),
+                  ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
                   ("Fracture", ("pieces", "style", "seed", "impact", "impact_focus", "grain", "detail")),
-                  ("Glue", ("glue", "strength", "anchored")), ("Debris", ("debris", "dust")),
+                  ("Breaks Again", ("breaks", "max_pieces")),
+                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots", "fissure")),
+                  ("Rebar", ("rebar", "rebar_size")), ("Debris", ("shards", "dust_cloud", "debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
     "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (rig_lens)
     "metal_sheet": (("Transform", ("position", "size", "rotation")),
                     ("Metal", ("material", "thickness", "resolution", "velocity")),
-                    ("Welds", ("welded", "weld_strength")), ("Sound", ("sound_material",))),
+                    ("Welds", ("welded", "weld_strength")), ("Tearing", ("tear", "tear_size")), ("Sound", ("sound_material",))),
     "gas_domain": (("Domain", ("lo", "hi", "voxel_size")),
                    ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling",
                             "gravity_scale", "time_scale")),
@@ -282,6 +293,16 @@ PANELS = {
               ("Falloff", ("zone", "side", "falloff", "near", "far", "across_falloff", "across_near", "across_far")),
               ("Gusts", ("gusts", "gust_size", "churn", "world_gusts", "seed")),
               ("Felt by", ("solids", "cloth", "hair", "sand", "water", "smoke", "particles", "weights", "moves", "turns"))),
+    "liquid_body": (("Shape", ("shape", "model", "lo", "hi", "rotation", "attach_to", "grow", "skin")),
+                    ("Flow", ("flow", "on", "litres", "speed", "push_out", "velocity", "inherit", "spread")),
+                    ("Water", ("cell", "density", "viscosity", "tension", "contact_angle", "flip", "ground", "kill_height", "seed")),
+                    ("Foam", ("foam", "foam_life", "foam_speed", "foam_rise", "foam_most", "foam_spray", "foam_bubbles")),
+                    ("Open sea", ("ocean_wind", "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent", "ocean_reach",
+                                  "ocean_height", "ocean_chop", "ocean_shortest", "ocean_alignment", "ocean_against", "ocean_peak",
+                                  "whitecaps")),
+                    ("River", ("flow_rate", "roughness", "map_cell")),
+                    ("Steps", ("step_cells", "least_steps", "most_steps")),
+                    ("Surface", ("surface_radius", "surface_smooth", "surface_detail"))),
     "weather": (("Whole sky", ("cover", "cover_amount", "cover_thickness", "cover_height", "cover_gap", "eye_adjusts",
                                "lightning", "lightning_power")),
                 ("Falling", ("fall", "fall_rate", "wind", "wind_direction", "streaks")),
@@ -307,6 +328,7 @@ EDIT_FIELDS = {
     "metal_sheet": ("position", "thickness"),
     "weather": ("fall_rate", "wind", "humidity"),
     "force": ("position", "speed", "radius"),
+    "liquid_body": ("litres", "speed", "cell"),
     "mesh_collider": ("position", "friction"),
     "character": ("position",),
     "garment": ("pressure", "sew_time"),
@@ -458,7 +480,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_tap": "Adding {name}", "water_from_model": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -675,6 +697,15 @@ class MainWindow(QMainWindow):
 
         self.curve_mode = CurveMode(self)  # Curve mode: Field Splines drawn and edited on the view
         self.curve_mode.attach()
+        from .land_draw import LandMode
+
+        self.land_mode = LandMode(self, self.land_pen, self.land_look)
+        self.land_mode.attach()
+        self.land_pen.changed.connect(lambda: self._place_map_card())
+        from .plant_draw import PlantMode
+
+        self.plant_mode = PlantMode(self)  # Plant mode: branches drawn on a tree and trimmed off it
+        self.plant_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
         from .paint_mode import PaintMode
@@ -876,6 +907,11 @@ class MainWindow(QMainWindow):
         for key, pre in FORCE_PRESETS.items():
             a = self.add_force_menu.addAction(pre.label, lambda k=key: self.add_force(k))
             a.setToolTip(pre.help)
+        self.add_tap_menu = QMenu("Taps and Drains")
+        self.add_tap_menu.setIcon(icon("mod_fluidsim"))
+        for key, pre in TAP_PRESETS.items():
+            a = self.add_tap_menu.addAction(pre.label, lambda k=key: self.add_tap(k))
+            a.setToolTip(pre.help)
         self.add_effect_menu = QMenu("Energy Effects")
         self.add_effect_menu.setIcon(icon("force_force"))
         for key, fx in EFFECTS.items():
@@ -895,9 +931,11 @@ class MainWindow(QMainWindow):
             self.act_add_ocean.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.act_add_river.setEnabled(False)
             self.act_add_river.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+            self.add_tap_menu.setEnabled(False)
+            self.add_tap_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.add_mpm_menu.setEnabled(False)
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river,
+        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
                                      self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
@@ -929,18 +967,32 @@ class MainWindow(QMainWindow):
         self.act_field_physical = A("Make Physical Parts from Field", self.field_to_physical, None, "mod_physics",
                                     tip="Turn the selected field node's material parts into breakables of their "
                                         "real materials, joined where they touch (Field Material tags the parts)")
+        self.act_join = A("Join to Nearest Solid", self.join_nearest, None, "mod_physics",
+                          tip="Hold the selected solid to the one it touches, the nearest one, or the ground. Its kind, "
+                              "limits, motor and strength are then in its Joints section")
+        self.act_fissure = A("Ground Fissure from This Frame", self.ground_fissure, None, "mod_physics",
+                             tip="A crack that runs through the ground along a curve, starting on the frame on screen "
+                                 "(put it where the foot lands). Uses the selected Field Spline, or makes a curve across "
+                                 "the ground to bend in Curve mode")
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
         self.act_field_collider = A("Use Field As Collider", self.field_to_collider, None, "mod_physics",
                                     tip="Liquid, smoke and cloth collide with the selected field node's shape "
                                         "directly (no mesh), and see its damage and melting as the shot plays")
+        self.act_field_water = A("Fill Field with Water", lambda: self.field_to_water("body"), None, "mod_fluidsim",
+                                 tip="Water in the shape of the selected field node, where it stands")
+        self.act_field_pour = A("Pour Water from Field", lambda: self.field_to_water("inflow"), None, "mod_fluidsim",
+                                tip="Water comes in through the selected field node's shape; set its litres and speed")
+        self.act_field_drain = A("Drain Water Through Field", lambda: self.field_to_water("outflow"), None, "mod_fluidsim",
+                                 tip="Water that enters the selected field node's shape is taken out")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
-                                               self.act_field_collider])
+                                               self.act_field_collider, self.act_field_water, self.act_field_pour,
+                                               self.act_field_drain, None, self.act_fissure, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -1372,7 +1424,14 @@ class MainWindow(QMainWindow):
         # terrain: the Terrain board's Build panel (tile size, near detail, build, export), beside the Lens
         from .terrain_panel import TerrainBuildPanel
 
-        self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch)
+        from .land_draw import MapLook, Pen
+
+        # drawing on the land: one pen for the map card and the shot
+        self.land_pen = Pen(lambda: self.engine.scene.graph, lambda c, **a: self._graph_edit(c, **a), self)
+        self._things_seen: tuple = (None, None)
+        self.land_pen.things_of = self._things_of
+        self.land_look = MapLook(lambda: self.engine.scene.graph, lambda: self.terrain_watch.terrain, self._things_level)
+        self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch, pen=self.land_pen)
         self.build_dock = self._dock("Build", "mesh_grid", self.terrain_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.build_dock)
         self.build_dock.hide()
@@ -2508,10 +2567,13 @@ class MainWindow(QMainWindow):
         self.flesh_panel.selected()
 
     def groom_target(self, create: bool = True) -> str | None:
-        """The Groom Strokes node a viewport stroke goes into: the selected one, else the first in the graph,
-        else (create) a new one wired into the first Groom Fibres node. None when there is no groom."""
+        """The node a viewport stroke goes into: the selected Curve Brush or Groom Strokes node, else the first Groom Strokes
+        in the graph, else (create) a new one wired into the first Groom Fibres node. None when there is no groom."""
         g = self.engine.scene.graph
         nodes = g["nodes"]
+        for k in self.node_view.selected_nodes():
+            if nodes.get(k, {}).get("type") == "curves_brush":  # grass, vines: any curves
+                return k
         strokes = [k for k, n in nodes.items() if n.get("type") == "groom_strokes"]
         chosen = [k for k in self.node_view.selected_nodes() if k in strokes]
         if chosen or strokes:
@@ -2526,6 +2588,35 @@ class MainWindow(QMainWindow):
         self.send("connect", source=name, output="strokes", target=fibres[0], input="strokes")
         self.notice(f"Made Groom Strokes node {name!r} (wired into {fibres[0]!r}): your strokes are kept there", 5000)
         return name
+
+    def _things_of(self, node: str | None) -> tuple | None:
+        """What a scatter node shows now, for the hand tools."""
+        from ..core.plant_commands import SCATTERS
+        from .land_draw import layer_names, things_shown
+
+        n = self.engine.scene.graph["nodes"].get(node)
+        if n is None:
+            return None
+        meshes = [m for m in (self.viewport.overlay_display, *self.viewport.overlay_effects) if m is not None]
+        key = (node, repr(n["params"]), tuple(id(m.whole) for m in meshes))
+        if self._things_seen[0] != key:
+            names = layer_names(n)
+            alike = [k for k, o in self.engine.scene.graph["nodes"].items() if k != node and o["type"] in SCATTERS and set(layer_names(o)) & set(names)]
+            if alike:  # another scatter's layer has the same name: only the node itself says which things are its own
+                try:
+                    meshes = [SimpleNamespace(whole=self.engine.geometry(node, frame=float(getattr(self, "last_cooked", 0) or 0)))]
+                except CommandError:
+                    meshes = []
+            self._things_seen = (key, things_shown(meshes, n, names))
+        return self._things_seen[1]
+
+    def _things_level(self, node: str | None) -> float:
+        """The height of what a scatter put along curves or inside something, for the pointer to meet."""
+        got = self._things_of(node) if node is not None and self.land_pen.kind() == "things" else None
+        return float(sorted(got[0][:, 2])[len(got[0]) // 2]) if got is not None and len(got[0]) else 0.0
+
+    def _node_type(self, node: str | None) -> str:
+        return self.engine.scene.graph["nodes"].get(node, {}).get("type", "")
 
     def groom_brush(self) -> tuple[float, float]:
         """(radius, strength) of the brush the Groom tool draws with: the target Groom Strokes node's."""
@@ -2550,7 +2641,8 @@ class MainWindow(QMainWindow):
         if node is None:
             self.notice(GROOM["no_groom"], 5000)
             return
-        self.send("set_node_param", name=node, param="brush", value=brush)
+        on_curves = self._node_type(node) == "curves_brush"
+        self.send("set_node_param", name=node, param="brush", value=CURVE_BRUSH.get(brush, brush) if on_curves else brush)
         if self.viewport.tool != "groom":
             self.set_tool("groom")
         self.notice(GROOM["tool_tip"].format(brush=GROOM[brush]), 5000)
@@ -2643,6 +2735,25 @@ class MainWindow(QMainWindow):
         self.send("create_force", preset=preset, name=name)
         self._select_after = name
         self._scene_changed(target)
+
+    def add_tap(self, preset: str) -> None:
+        """Add a tap, hose or drain (docs/LIQUID.md) to the scene's water, where its handles move it."""
+        if self._other_water():
+            return
+        name = self._new_name(preset)
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_tap", preset=preset, name=name)
+        self._select_after = name
+        self._scene_changed(target)
+
+    def _other_water(self) -> bool:
+        """Says so when the scene has a river, whose solver no other water can share."""
+        river = any(b.flow in RIVER_FLOWS for b in self.engine.scene.liquid_bodies)
+        if river:
+            self.notice("Other water can't share a scene's Liquid Solver with a river yet: delete the river first", 8000)
+        return river
 
     def add_effect(self, kind: str) -> None:
         """Add a ready effect (docs/EFFECTS.md): a subnet of nodes with its main settings on it."""
@@ -2863,9 +2974,8 @@ class MainWindow(QMainWindow):
         breaks and runs, like a dam), or a 1 m pool on the ground with no tank. Each later one drops in higher."""
         sc = self.engine.scene
         tank = sc.tank
-        n = len(sc.liquid_bodies)
-        if any(b.flow != "body" for b in sc.liquid_bodies):
-            self.notice("Other water can't share a scene's Liquid Solver with a river yet: delete the river first", 8000)
+        n = sum(b.flow == "body" for b in sc.liquid_bodies)
+        if self._other_water():
             return
         if tank is not None:  # the first against the -x wall, the next beside it, then a layer up: never overlapping
             lo, hi = list(tank.lo), list(tank.hi)
@@ -2882,10 +2992,9 @@ class MainWindow(QMainWindow):
         target = self.slider.value()
         self.cancel_cook()
         self.stop()
-        from ..solvers.liquid import ONE_WATER
+        from ..solvers.liquid import shared_water
 
-        # it joins the first water's solver, so it is the same water
-        same = {k: getattr(sc.liquid_bodies[0], k) for k in ONE_WATER} if n else {"foam": 1.0}
+        same = shared_water(sc) or {"foam": 1.0}  # it joins the scene's water, so it is the same water
         self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell, **same)
         if tank is not None and n == 0:
             self.send("set_tank", lo=list(tank.lo), hi=list(tank.hi))  # wires the tank into the new Liquid Solver
@@ -2918,7 +3027,7 @@ class MainWindow(QMainWindow):
         if sc.tank is not None:
             self.notice("A river needs a scene without a tank: delete the tank first", 8000)
             return
-        if any(b.flow == "body" for b in sc.liquid_bodies):
+        if any(b.flow not in RIVER_FLOWS for b in sc.liquid_bodies):
             self.notice("A river can't share a scene's Liquid Solver with other water yet: delete that water first", 8000)
             return
         from ..solvers.liquid import ONE_WATER
@@ -4682,6 +4791,8 @@ class MainWindow(QMainWindow):
               for k, p in WEATHER_PRESETS.items()],
             *[Entry(f"Add {p.label.lower()} (force)", "Add", lambda k=k: self.add_force(k), hint=p.help)
               for k, p in FORCE_PRESETS.items()],
+            *[Entry(f"Add {p.label.lower()} (water)", "Add", lambda k=k: self.add_tap(k), hint=p.help)
+              for k, p in TAP_PRESETS.items()],
             *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
             *[Entry(f"Add {x.label.lower()} window", "Add", lambda k=k: self.add_window(k), hint=x.help) for k, x in WINDOWS.items() if k != "warning"],
             Entry("Add warning window", "Add", lambda: self.add_window("warning"), hint=WINDOWS["warning"].help),
@@ -4957,6 +5068,65 @@ class MainWindow(QMainWindow):
             return
         self.send("field_to_physical", node=node)
 
+    def ground_fissure(self) -> None:
+        """Simulate > Ground Fissure from This Frame: along the selected Field Spline, or a new curve over the ground."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        picked = self.selected_node or self.selected
+        args: dict = {"start": float(self.slider.value())}
+        if picked in nodes and nodes[picked]["type"] == "field_spline":
+            args["curve"] = picked
+        else:
+            blocks = [b for b in self.engine.scene.breakables if b.shape == "box" and b.name in nodes and not b.fissure]
+            ground = next((b for b in blocks if b.name == picked), None)
+            if ground is None:
+                args.update(origin=[-2.0, 0.0, 0.0], target=[2.0, 0.0, 0.0])
+            else:  # along its longer side, from near one end to near the other
+                import numpy as np
+
+                from ..destruction.build import world_mesh
+
+                v = world_mesh(ground)[0]
+                lo, hi = v.min(0), v.max(0)
+                mid, k = 0.5 * (lo + hi), int(np.argmax((hi - lo)[:2]))
+                a, b = ([float(mid[0]), float(mid[1]), float(hi[2])] for _ in range(2))
+                a[k], b[k] = float(mid[k] - 0.35 * (hi - lo)[k]), float(mid[k] + 0.35 * (hi - lo)[k])
+                args.update(ground=ground.name, origin=a, target=b, width=round(float((hi - lo)[:2].min()) / 12, 3))
+        self.send_args("create_fissure", args)
+
+    def join_nearest(self) -> None:
+        """Simulate > Join to Nearest Solid, on the selected rigid box or breakable."""
+        scene = self.engine.scene
+        if self.selected not in {o.name for o in (*scene.rigid_boxes, *scene.breakables)}:
+            self.notice("Select a rigid box or a breakable first: it is joined to what it touches")
+            return
+        self.send("join_nearest", name=self.selected)
+
+    def _fill_joints(self, name: str) -> None:
+        """A section for each joint that holds a solid."""
+        for j in [j for j in self.engine.scene.joints if name in (j.a.split("/")[0], j.b.split("/")[0])]:
+            keys = ["enabled", "kind"]
+            if j.kind == "weld":
+                keys += ["force_per_metre", "spacing"]
+            elif j.kind in ("bolt", "nail"):
+                keys += ["fasteners", "spacing", "break_force", "break_torque"]
+            else:
+                keys += ["pass_through"] * (j.kind not in ("fixed", "glue"))
+                if j.kind in ("hinge", "slider", "piston"):
+                    keys += ["axis", "limited", *["lower", "upper"] * j.limited, "motor_force",
+                             *["motor_speed"] * (j.motor_force > 0)]
+                keys += ["stiffness", "damping"] * (j.kind == "spring")
+                keys += ["break_force", *["break_torque"] * (j.kind not in ("ball", "spring"))]
+            panel = PropPanel(f"Joint: {j.name}")
+            who = QLabel(f"{j.a} to {'the ground' if j.b == 'world' else j.b}")
+            who.setObjectName("faint")
+            panel.body_layout.addWidget(who)
+            self._rows(panel, "joint", JOINT_OWNER + j.name, {**vars(j), "axis": list(j.axis)}, keys)
+            drop = QPushButton("Remove joint")
+            drop.setObjectName("flat")
+            drop.clicked.connect(lambda _=False, n=j.name: self.send("remove_joint", name=n))
+            panel.body_layout.addWidget(drop)
+            self.params_layout.addWidget(panel)
+
     def field_to_hardware(self) -> None:
         """Simulate > Make Cloth Hardware from Field, on the selected field node."""
         node = self.selected_node or self.selected
@@ -4980,6 +5150,23 @@ class MainWindow(QMainWindow):
         while name in self.engine.scene.object_names() or name in g["nodes"]:
             name, k = f"{node}_collider{k}", k + 1
         self.send("field_collider", node=node, name=name)
+
+    def field_to_water(self, use: str) -> None:
+        """Simulate > Fill Field with Water, Pour Water from Field, Drain Water Through Field."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (its shape is where the water is)")
+            return
+        if self._other_water():
+            return
+        name = self._new_name(f"{node}_{ {'body': 'water', 'inflow': 'tap', 'outflow': 'drain'}[use]}")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("water_from_model", node=node, use=use, name=name)
+        self._select_after = name
+        self._scene_changed(target)
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
@@ -5010,7 +5197,7 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro", "create_weather", "create_force"):
+        if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
@@ -5033,8 +5220,9 @@ class MainWindow(QMainWindow):
             self._select_after = result["net"]
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "create_weather", "create_force", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure",
+                    "set_joint", "join_nearest", "remove_joint",
+                    "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if name in ("set_object_props", "undo", "redo") and (now := self.frames.get(self.slider.value())) is not None:
@@ -5067,7 +5255,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_weather", "create_force", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -5108,6 +5296,10 @@ class MainWindow(QMainWindow):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "create_fissure" and isinstance(result, dict):
+            self._scene_changed(self.slider.value())
+            self.notice(f"Made {result['node']}: bend its path ({result['curve']}) in Curve mode; its settings are on the "
+                        "node", 8000)
         if name == "field_to_hardware" and isinstance(result, dict) and result.get("name"):
             self._scene_changed(self.slider.value())
             self.notice(f"Made hardware {result['name']} ({result['material']}, {result['triangles']:,} triangles)"
@@ -5194,6 +5386,13 @@ class MainWindow(QMainWindow):
         if name in draws or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.curve_mode.on_done(name, result)
             self.retopo_mode.on_done(name, result)
+        if name == "plant_shape" or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
+            self.plant_mode.on_done(name, result)
+        if name in PLANT_COMMANDS and name not in PLANT_READS:  # plants, own maps and what was drawn on the land
+            self._refresh_scene()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        self.land_pen.settled()
         from ..paint.commands import PAINT_COMMANDS, PAINT_READS
 
         if name in PAINT_COMMANDS and name not in PAINT_READS:  # Paint mode's strokes and layers changed the field
@@ -5262,6 +5461,10 @@ class MainWindow(QMainWindow):
             self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
             self.curve_mode.on_failed(message)
+        if message.startswith("plant_shape:"):
+            self.plant_mode.on_failed(message)
+        if message.startswith("land_draw:"):
+            self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
             self.retopo_mode.on_failed(message)
         from ..paint.commands import PAINT_COMMANDS
@@ -5748,6 +5951,7 @@ class MainWindow(QMainWindow):
         self.viewport.on_cloth_stroke = self._on_cloth_stroke
         self.viewport.on_cloth_key = self._cloth_key
         self.viewport.on_groom_brush = self._on_groom_brush
+        self.viewport.groom_curves = lambda: self._node_type(self.groom_target(create=False)) == "curves_brush"
         self.viewport.groom_brush = self.groom_brush
         if self.settings is not None:
             for tab in SH.TABS:
@@ -6132,6 +6336,8 @@ class MainWindow(QMainWindow):
                 field = (self._choice if spec.choices else self._line if spec.text else self._toggle)(
                     owner, key, values[key], spec)
                 grid.addWidget(field, row, 1)
+                if spec.toggle and (kind, key) in G.SWITCHES:
+                    self._switch_decor(grid, row, field, owner, key)
                 row += 1
             elif spec.vector:
                 for i, (axis, v) in enumerate(zip("XYZ", values[key], strict=False)):
@@ -6186,11 +6392,15 @@ class MainWindow(QMainWindow):
         if node["params"]:
             panel = PropPanel("Parameters")
             values = self._values_now(node_id, node["params"])
-            keys = [k for k in t.params if not (t.name == "bake" and k == "baked")]  # Bake's state: its own panel
+            keys = [k for k in t.params if (t.name, k) not in (("bake", "baked"), ("plant", "settings"), ("own_map", "marks"))]  # shown their own way
             self._rows(panel, node["type"], NODE_OWNER + node_id, values, keys, t.params)
             self.params_layout.addWidget(panel)
         if t.name == "bake":  # N4: bake the frames to disk, or go back to live
             self._fill_bake_lens(node_id, node["params"])
+        if t.name == "plant":  # every setting of the plant, by part
+            from . import plant_panel
+
+            self.params_layout.addWidget(plant_panel.build(self, node_id))
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
         if t.name == "sim_scene":
@@ -6227,6 +6437,11 @@ class MainWindow(QMainWindow):
         panel.body_layout.addLayout(row)
         self.params_layout.addWidget(panel)
 
+    @staticmethod
+    def _shot_rows(s) -> tuple[dict, tuple]:
+        keys = ("fps", "gravity", "rigid_substeps", "rigid_iterations")
+        return {k: list(v) if isinstance(v := getattr(s, k), tuple) else v for k in keys}, keys
+
     def _fill_solver_lens(self, node_id: str) -> None:
         """A solver node has no settings of its own: the Lens shows what it simulates (each wired in node, a click
         selects it) and the shot's simulation settings that every solver shares (frame rate, gravity)."""
@@ -6247,7 +6462,7 @@ class MainWindow(QMainWindow):
         self.params_layout.addWidget(sims)
         s = self.engine.scene.settings
         shot = PropPanel("Shot simulation")
-        self._rows(shot, "settings", "__settings__", {"fps": s.fps, "gravity": list(s.gravity)}, ("fps", "gravity"))
+        self._rows(shot, "settings", "__settings__", *self._shot_rows(s))
         note = QLabel("Shared by every solver in the shot")
         note.setObjectName("faint")
         shot.body_layout.addWidget(note)
@@ -6352,13 +6567,12 @@ class MainWindow(QMainWindow):
         if kind == "breakable":
             if node is not None and node["type"] == "breakable":
                 obj = {**obj, **node["params"]}  # the node's own values (on/off, 0 = the material's)
-            else:  # a modeled solid from a file: changed by command (set_param) for now
-                panels = ()
-                note = QLabel(f"A modeled {obj['material']} solid in {obj['pieces']} pieces. Change it with "
-                              "set_param from the agent panel or a script.")
-                note.setObjectName("faint")
-                note.setWordWrap(True)
-                self.params_layout.addWidget(note)
+            else:  # a modeled solid: its shape is the mesh's
+                obj = {**obj, **{k: "on" if obj[k] else "off" for k in ("glue", "anchored", "asleep")},
+                       "density": obj["density"] or 0.0}
+                panels = [(t, [k for k in keys if k != "half_extents"]) for t, keys in panels]
+        elif kind == "rigid_box":
+            obj = {**obj, "asleep": "on" if obj["asleep"] else "off"}
         for title, keys in panels:
             panel = PropPanel(title)
             if self._anim_node_of(name):  # an animated object shows its values on the current frame
@@ -6367,6 +6581,8 @@ class MainWindow(QMainWindow):
             self._rows(panel, kind, name, obj, keys)
             panel.body.setEnabled(maker == name and not preset)
             self.params_layout.addWidget(panel)
+        if kind in ("rigid_box", "breakable"):
+            self._fill_joints(name)
         rig_lens.fill(self, name, obj)  # Pose section for a character
         live = PropPanel("Live")
         self.live_label = QLabel("–")
@@ -6388,7 +6604,7 @@ class MainWindow(QMainWindow):
         s = self.engine.scene.settings
         self._title_row("scene_data", "text", self.scene_label.text(), "")
         sim = PropPanel("Simulation")
-        self._rows(sim, "settings", "__settings__", {"fps": s.fps, "gravity": list(s.gravity)}, ("fps", "gravity"))
+        self._rows(sim, "settings", "__settings__", *self._shot_rows(s))
         dev = QLabel(f"Device: {s.device or 'best available (RTX if present)'}   ·   "
                      f"{'repeatable runs' if s.repeatable else 'fast runs'}")
         dev.setObjectName("faint")
@@ -6782,8 +6998,9 @@ class MainWindow(QMainWindow):
         node = self.handle_target()
         if node is None or self._handle_dragging():
             return
-        t = self.engine.scene.graph["nodes"][node]["type"]
-        names = [s.name for s in H.specs(t)]
+        n = self.engine.scene.graph["nodes"][node]
+        t = n["type"]
+        names = [s.name for s in H.specs(t, n["params"])]
         if len(names) < 2:
             return
         cur = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
@@ -6804,7 +7021,7 @@ class MainWindow(QMainWindow):
         gizmos, names, active, t = [], [], None, None
         if node is not None:
             t = graph["nodes"][node]["type"]
-            specs = H.specs(t)
+            specs = H.specs(t, graph["nodes"][node]["params"])
             names = [s.name for s in specs]
             if specs:
                 active = self.handle_choice.get(t) if self.handle_choice.get(t) in names else names[0]
@@ -7462,6 +7679,18 @@ class MainWindow(QMainWindow):
         except G.GraphError:
             return plain
 
+    def _switch_decor(self, grid, row: int, box: QCheckBox, owner: str, key: str) -> None:
+        """The keyframe diamond beside an on/off setting that can be keyed (a tap's On)."""
+        node = self._anim_node_of(owner)
+        if node is None:
+            return
+        state, frame = self._chan_state(node, key), self.slider.value()
+        btn = KeyButton(state, KEY_COLOURS.get(state, TOKENS["text.faint"]))
+        btn.setToolTip(f"Delete the key on frame {frame}" if state == "keyed" else f"Key {key} on frame {frame}")
+        btn.clicked.connect(lambda: self._anim_edit("delete_keyframe", node, key, frame=float(frame)) if state == "keyed"
+                            else self._anim_edit("set_keyframe", node, key, frame=float(frame), value=float(box.isChecked())))
+        grid.addWidget(btn, row, 2)
+
     def _anim_decor(self, grid, row: int, spin, owner: str, key: str, axis) -> None:
         """A keyframe diamond beside a number field, a colour edge for keyed or expression fields, and a
         right-click menu: set or delete a key, add or edit an expression, clear the animation."""
@@ -7480,18 +7709,16 @@ class MainWindow(QMainWindow):
             return
         chan = A.channel_name(key, axis)
         state = self._chan_state(node, chan)
-        colour = {"keyed": "#ffbe33", "animated": "#7bd88f", "expression": TOKENS["state.cached"],
-                  "none": TOKENS["text.faint"]}[state]
-        btn = KeyButton(state, colour)
+        colour = TOKENS["state.cached"] if state == "expression" else KEY_COLOURS.get(state)
+        btn = KeyButton(state, colour or TOKENS["text.faint"])
         btn.setToolTip({"keyed": f"Delete the key on frame {self.slider.value()}",
                         "animated": f"Key {chan} on frame {self.slider.value()}",
                         "expression": "Driven by an expression (right-click the field to edit)",
                         "none": f"Key {chan} on frame {self.slider.value()}"}[state])
         btn.clicked.connect(lambda: self.toggle_key(node, chan, spin))
         grid.addWidget(btn, row, 2)
-        edge = {"keyed": "#ffbe33", "animated": "#7bd88f", "expression": TOKENS["state.cached"]}.get(state)
-        if edge:
-            spin.setStyleSheet(f"QDoubleSpinBox {{ border-left: 3px solid {edge}; }}")
+        if colour:
+            spin.setStyleSheet(f"QDoubleSpinBox {{ border-left: 3px solid {colour}; }}")
         if state == "expression":
             text = self.engine.scene.graph["nodes"][node]["expr"][chan]
             spin.setReadOnly(True)
@@ -7885,16 +8112,21 @@ class MainWindow(QMainWindow):
             self.cloth_settings.setdefault(name[len(TOOL_OWNER):], {})[key] = float(value)
             return
         settings = name == "__settings__"
+        joint = name[len(JOINT_OWNER):] if name.startswith(JOINT_OWNER) else None
         node = name[len(NODE_OWNER):] if name.startswith(NODE_OWNER) else None
         try:  # the field may belong to an object or node that a queued command (undo, delete) just removed
-            if node:
+            if joint is not None:
+                current = getattr(next(j for j in self.engine.scene.joints if j.name == joint), key)
+                spec = P.spec("joint", key)
+                value = int(round(value)) if spec is not None and spec.integer else value
+            elif node:
                 current = self.engine.get_node(node)["params"][key]
                 if self._spec("", name, key).integer:
                     value = int(round(value))
             else:
                 current = getattr(self.engine.scene.settings, key) if settings else self.engine.get_object(name)[key]
-        except (CommandError, KeyError):
-            self.notice(f"{node or name} no longer exists")
+        except (CommandError, KeyError, StopIteration):
+            self.notice(f"{joint or node or name} no longer exists")
             return
         if axis:
             new = list(current) if current is not None else [0.0, 0.0, 0.0]  # an unset point (an impact) starts at 0
@@ -7903,10 +8135,11 @@ class MainWindow(QMainWindow):
             new["xyz".index(axis)] = value
         else:
             new = value
-        if (list(new) if axis else new) == (list(current) if axis and current is not None else current):
-            return
         anim_node = node or (name if not settings and self._anim_node_of(name) else None)
-        if anim_node and not isinstance(value, (str, bool)):
+        switch = isinstance(value, bool) and bool(anim_node) and self._chan_state(anim_node, key) != "none"  # keyed on and off
+        if not switch and (list(new) if axis else new) == (list(current) if axis and current is not None else current):
+            return
+        if anim_node and (switch or not isinstance(value, (str, bool))):
             chan = A.channel_name(key, axis)
             state = self._chan_state(anim_node, chan)
             if state == "expression":
@@ -7914,13 +8147,15 @@ class MainWindow(QMainWindow):
                 self._fill_props()
                 return
             if state in ("keyed", "animated"):  # animated: an edit keys the current frame (Blender's autokey)
-                self._anim_edit("set_keyframe", anim_node, chan, frame=float(self.slider.value()), value=value)
+                self._anim_edit("set_keyframe", anim_node, chan, frame=float(self.slider.value()), value=float(value) if switch else value)
                 return
         target = self.slider.value()
         self.cancel_cook()
         self.stop()
         if settings:
-            self.send("set_settings", **{key: new})
+            self.send("set_settings", **{key: int(round(new)) if isinstance(current, int) else new})
+        elif joint is not None:
+            self.send("set_joint", name=joint, settings={key: new})
         elif node:
             self.send("set_node_param", name=node, param=key, value=new)
         else:
@@ -8258,6 +8493,12 @@ class MainWindow(QMainWindow):
             self.rig_panel = RigPanel(self.viewport, self.rig_mode, self.stage)
             from .draw_modes import curve_panel, retopo_panel
 
+            from .land_draw import LandPanel
+
+            self.land_mode.panel = LandPanel(self.viewport, self.land_mode, self.stage)
+            from .plant_draw import PlantBox
+
+            self.plant_mode.panel = PlantBox(self.viewport, self.plant_mode, self.stage)
             self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
             self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
             from .paint_panel import PaintPanel
@@ -8539,7 +8780,7 @@ class MainWindow(QMainWindow):
             if card is not None:
                 card.deleteLater()
             card = self.map_card = MapCard(self.map_source, on_expand=lambda: self.toggle_scene_map(True),
-                                           parent=st.host)
+                                           parent=st.host, land=(self.land_pen, self.land_look, lambda: float(self.slider.value())))
             card.frame.backdrop = st.backdrop
             st.backdrop.panels.append(card.frame)
         if card is None:
@@ -8560,6 +8801,9 @@ class MainWindow(QMainWindow):
         shot = st.shot_rect()
         w = int(min(420, max(232, shot.width() * 0.24)))
         h = max(168, int(w * 0.72))
+        if card.land_bar is not None and self.land_pen.on():  # room to draw in
+            w = int(min(520, max(w, shot.width() * 0.3)))
+            h = min(int(w * 0.8) + card.land_bar.sizeHint().height(), max(168, shot.height() - 16))
         r = QRect(st.right_x() - w + 1, st.top_y(), w, h)
         if card.geometry() != r:
             card.setGeometry(r)
