@@ -269,7 +269,7 @@ class PaintPanel(GlassFrame):
         if not m.active:
             self.hide()
             return
-        self.title.setText(m.host or m.node or "")
+        self.title.setText(m.win.ops.label(m.host or m.node or ""))
         for k, b in self.tool_buttons.items():
             b.setChecked(k == m.tool)
         self.fill_btn.setVisible(m.tool == "fill")

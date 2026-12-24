@@ -70,7 +70,7 @@ class ObjectOps(QObject):
         return got
 
     def label(self, key: str) -> str:
-        return SO.label(self.graph, key)
+        return SO.shown_name(self.graph, key)
 
     def end(self, key: str) -> str | None:
         return SO.end_of(self.graph, key) or (key if key in self.graph["nodes"] else None)
@@ -117,7 +117,7 @@ class ObjectOps(QObject):
 
     def rename(self, key: str, text: str) -> None:
         text = text.strip()
-        if text and text != self.label(key):
+        if text and text != SO.label(self.graph, key):  # (typing the name on show keeps it as the name)
             self.win.send("rename_object", object=key, name=text)
 
     def show(self, key: str, view: bool | None = None, render: bool | None = None) -> None:
