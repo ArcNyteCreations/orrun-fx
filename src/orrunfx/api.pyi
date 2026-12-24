@@ -5450,7 +5450,8 @@ def library_uses(ref: str = '', folder: str = '') -> dict:
 def library_fetch(ref: str = '', resolution: str = '2k') -> dict:
     """
     Download a ready-made model (``prop:...``) without placing it, at ``resolution`` (1k, 2k or 4k). Without ``ref``: every
-    model the open scene uses and this computer lacks, at the detail the scene asks for. Returns {fetched: names}.
+    model the open scene uses and this computer lacks, at the detail the scene asks for. Returns {fetched: names, unknown: the
+    names in the scene that the Library does not list, if any}.
 
     [group: library; reads only]
     """
