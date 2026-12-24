@@ -10,6 +10,7 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -119,8 +120,9 @@ class _Model:
             N = np.empty((len(g.vertex_point), 3), np.float32)  # (all of it is posed below)
         else:
             N = _unit(np.asarray(g.read("vertex", "N"), np.float32) @ to.T.astype(np.float32))
-        for x, pts, cor in self.skins if s is not None else ():
-            P[pts], N[cor] = x.posed(s, to)
+        if s is not None:
+            for x, pts, cor in self.skins:
+                P[pts], N[cor] = x.posed(s, to)
         g.attribs["point"]["P"] = P @ (size * to).T + (np.asarray(place, float) - size * (turn @ self.low))
         g.set_attrib("vertex", "N", N)
         return g
@@ -136,6 +138,7 @@ class _Skin:
     def __init__(self, x: M.Mesh):
         from scipy.sparse import csr_matrix
 
+        assert x.skin is not None
         self.skin, joints, w = x.skin, np.asarray(x.skin.joints), np.asarray(x.skin.weights, np.float32)
         n = len(joints)
         self.weights = csr_matrix((w.ravel(), (np.repeat(np.arange(n), joints.shape[1]), joints.ravel())), shape=(n, int(joints.max()) + 1))
@@ -149,6 +152,7 @@ class _Skin:
     def posed(self, s: M.Doc, to: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(points, corner normals turned by ``to``) in the pose of ``s``. The file's normals turn with the bones."""
         sk = s.nodes[self.skin.skeleton].data
+        assert isinstance(sk, M.Skeleton)
         m = s.world(self.skin.skeleton) @ sk.posed() @ np.linalg.inv(sk.bind) @ self.skin.bind
         B = (self.weights @ m[: self.weights.shape[1], :3, :].reshape(-1, 12)).reshape(-1, 3, 4)
         p = np.einsum("nij,nj->ni", B[..., :3], self.points) + B[..., 3]
@@ -309,7 +313,7 @@ def _is(g: Geometry, which: np.ndarray) -> Value:
 
 
 # -- the node ----------------------------------------------------------------------------------------------------------------------
-_V = {"unit": "m", "vector": True, "soft_min": -10.0, "soft_max": 10.0}
+_V: dict[str, Any] = {"unit": "m", "vector": True, "soft_min": -10.0, "soft_max": 10.0}
 
 
 @node("library_model", "Model", "geometry", "geometry", outputs=[Socket("geometry", "geometry")], timed=lambda p: bool(LP.props().get(str(p["item"]).strip(), {}).get("clips")),
