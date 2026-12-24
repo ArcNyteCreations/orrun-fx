@@ -106,7 +106,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export"),  # the terrain generator
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     # people by age, their hair, a face that acts, gaze, lines with lip sync (docs/PEOPLE.md)
-    "people": ("new_person", "list_hairstyles", "character_hair", "list_character_motions", "character_motion", "list_face_expressions",
+    "people": ("new_person", "list_hairstyles", "character_hair", "list_character_motions", "character_motion",
+               "list_character_poses", "character_pose", "character_walk_to", "character_turn_to", "character_sit_on",
+               "character_stand_up", "list_face_expressions",
                "face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",
                "character_stop_saying"),
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)

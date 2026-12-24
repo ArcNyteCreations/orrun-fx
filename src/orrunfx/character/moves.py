@@ -208,7 +208,22 @@ class Body:
     def __init__(self, lim):
         self.lim = lim
         names = list(lim.sk.joints)
-        need = [f"{s}_{j}" for s in SIDES for j in ("upleg", "lowleg", "talocrural", "ball", "clavicle", "uparm", "lowarm", "wrist", "middle1", "index1")]
+        need = [
+            f"{s}_{j}"
+            for s in SIDES
+            for j in (
+                "upleg",
+                "lowleg",
+                "talocrural",
+                "ball",
+                "clavicle",
+                "uparm",
+                "lowarm",
+                "wrist",
+                "middle1",
+                "index1",
+            )
+        ]
         missing = [n for n in [*need, "c_neck", "c_head", "c_spine3"] if n not in names]
         if missing:
             raise CantMove("these motions are for people: this body has no " + ", ".join(missing[:3]))
@@ -222,16 +237,24 @@ class Body:
         self.shin = float(np.linalg.norm(self.pair("lowleg") - self.pair("talocrural"), axis=1).mean())
         self.leg = self.thigh + self.shin
         reach = np.linalg.norm(self.hips - self.pair("talocrural"), axis=1).mean()
-        self.bent = 180.0 - float(np.degrees(np.arccos(np.clip((self.thigh**2 + self.shin**2 - reach**2) / (2 * self.thigh * self.shin), -1, 1))))
+        self.bent = 180.0 - float(
+            np.degrees(
+                np.arccos(np.clip((self.thigh**2 + self.shin**2 - reach**2) / (2 * self.thigh * self.shin), -1, 1))
+            )
+        )
         most = np.radians(180.0 - 0.82 * lim.range_hi[lim.dofs.index(("l_lowleg", "flexion"))] - self.bent)
-        self.least = float(np.sqrt(self.thigh**2 + self.shin**2 - 2 * self.thigh * self.shin * np.cos(most)))  # hip to ankle, knee bent
+        self.least = float(
+            np.sqrt(self.thigh**2 + self.shin**2 - 2 * self.thigh * self.shin * np.cos(most))
+        )  # hip to ankle, knee bent
         down = _unit(self.pair("lowleg") - self.hips).mean(0)
         self.front = float(np.degrees(np.arctan2(-down[1], -down[2])))  # how far the knee is ahead of the hip at rest
         foot = self.pair("ball") - self.pair("talocrural")
         self.sole = float(np.linalg.norm(foot, axis=1).mean())
         self.pitch = float(np.arcsin(_unit(foot)[:, 2]).mean())  # of ankle to ball with the foot flat
         up = _unit(self.pair("lowleg") - self.pair("talocrural"))
-        self.sharp = float(np.arccos(np.clip((up * _unit(foot)).sum(1), -1, 1)).mean()) - np.radians(  # shin to foot at least
+        self.sharp = float(
+            np.arccos(np.clip((up * _unit(foot)).sum(1), -1, 1)).mean()
+        ) - np.radians(  # shin to foot at least
             0.85 * lim.range_hi[lim.dofs.index(("l_talocrural", "dorsiflexion"))]
         )
         self.ball_z = float(self.pair("ball")[:, 2].mean())
@@ -273,7 +296,9 @@ def _points(knee, hip, ankle, front) -> np.ndarray:
     bow = knee - hip - ((knee - hip) * line).sum(-1, keepdims=True) * line
     size = np.linalg.norm(ankle - hip, axis=-1, keepdims=True)
     ahead = _across(np.broadcast_to(front, line.shape), line)
-    sure = np.clip((np.linalg.norm(bow, axis=-1, keepdims=True) / size - 0.03) / 0.09, 0, 1) * ((bow * ahead).sum(-1, keepdims=True) > 0)
+    sure = np.clip((np.linalg.norm(bow, axis=-1, keepdims=True) / size - 0.03) / 0.09, 0, 1) * (
+        (bow * ahead).sum(-1, keepdims=True) > 0
+    )
     return _across(sure * _unit(bow) + (1 - sure) * ahead, line)
 
 
@@ -295,7 +320,9 @@ def now(b: Body, q: np.ndarray, root) -> Acting:
     ball, ankle, knee, hip = (P(j) for j in ("ball", "talocrural", "lowleg", "upleg"))
     hand = _unit(mid - wr)
     fingers = [[b.dof.get((f"{s}_{f}2", "flexion")) for f in ("index", "middle", "ring")] for s in SIDES]
-    fist = [float(np.mean([np.asarray(q).reshape(-1)[k] for k in ks if k is not None] or [0.0])) / FIST[1] for ks in fingers]
+    fist = [
+        float(np.mean([np.asarray(q).reshape(-1)[k] for k in ks if k is not None] or [0.0])) / FIST[1] for ks in fingers
+    ]
     one = {"pel": pel, "yaw": yaw, "up": _unit(t[b.ix["c_neck"]] - pel), "wide": _unit(bare[0] - bare[1]), "head_up": H @ Z,
            "head_on": H @ [0.0, -1.0, 0.0], "lift": (sh - bare) @ (C @ Z), "upper": _unit(el - sh), "fore": _unit(wr - el),
            "hand": hand, "thumb": _across(idx - mid, hand), "ball": ball, "foot": _unit(ball - ankle),
@@ -326,13 +353,15 @@ def carry(b: Body, name: str) -> tuple[Acting, float]:
     pitch = np.arcsin(np.clip(d[..., 2], -1, 1)) - flat + b.pitch
     ahead = -R[:, :, 1]
     level = d[..., :2].copy()
-    weak = np.clip((np.linalg.norm(level, axis=-1, keepdims=True) - 0.35) / 0.35, 0, 1)  # a foot on its toes has no heading
+    weak = np.clip(
+        (np.linalg.norm(level, axis=-1, keepdims=True) - 0.35) / 0.35, 0, 1
+    )  # a foot on its toes has no heading
     level = _unit(weak * _unit(level) + (1 - weak) * ahead[:, None, :2])
     rise = s * np.maximum(ball[..., 2], 0.0)
     v = np.linalg.norm(np.gradient(ball[..., :2], axis=0), axis=-1) * fps if len(p) > 1 else np.zeros(ball.shape[:2])
     # running, a foot stands for a few frames only and is never quite still
-    fast = about.get("speed", 0.0) > 2.0
-    down = (ball[..., 2] < (0.06 if fast else NEAR)) & (v < (1.2 if fast else STILL))
+    fast = name in ("jog", "run")
+    down = (ball[..., 2] < (0.08 if fast else NEAR)) & (v < (0.6 if fast else STILL))
     for k in (0, 1):  # a flicker isn't a step
         for a, e in _runs(~down[:, k]):
             if e - a < 2 and 0 < a and e < len(p) - 1:
@@ -394,9 +423,9 @@ def plant(a: Acting, fps: float, start: Acting | None = None) -> Acting:
         spots: list[tuple[int, int, np.ndarray]] = []
         for lo, hi in _runs(a.down[:, k]):
             # someone who shuffles without lifting the foot: a place for each stretch it keeps within 5 cm
-            f = lo
+            f, short = lo, hi - lo < 0.6 * fps  # (a running step is one place, however soft its landing)
             while f <= hi:
-                far = np.flatnonzero(np.linalg.norm(want[f : hi + 1] - want[f], axis=1) > 0.05)
+                far = np.flatnonzero((np.linalg.norm(want[f : hi + 1] - want[f], axis=1) > 0.05) & (not short))
                 e = hi if not len(far) else max(f, f + int(far[0]) - quick)
                 spots.append((f, e, np.median(want[f : e + 1], axis=0)))
                 f = e + 1 if not len(far) else f + int(far[0]) + 1
@@ -580,14 +609,18 @@ def _steps(g: Acting, D: float) -> list[list[_Stand]]:
             if n <= a < 2 * n and e - a >= 1:
                 f = np.arange(a, e + 1)
                 ahead = -g.ball[f % n, k, 1] + (f // n) * D
-                got.append(_Stand(a / n - 1, e / n - 1, float(np.median(ahead)) - D, float(np.median(g.ball[f % n, k, 0]))))
+                got.append(
+                    _Stand(a / n - 1, e / n - 1, float(np.median(ahead)) - D, float(np.median(g.ball[f % n, k, 0])))
+                )
         if not got:
             raise CantMove("this way of walking never puts a foot down")
         out.append(got)
     return out
 
 
-def walk(b: Body, was: Acting, points: np.ndarray, yaw: float | None, fps: float, gait: str = "walk", speed: float = 1.0) -> Acting:
+def walk(
+    b: Body, was: Acting, points: np.ndarray, yaw: float | None, fps: float, gait: str = "walk", speed: float = 1.0
+) -> Acting:
     """From where someone stands along ``points`` (K, 2) to the last of them, ending at ease with the hips over it and facing
     ``yaw`` (None: the way they came). The strides stretch or shorten a little so that the last one lands there."""
     stand = STAND.get(gait, "stand")
@@ -645,22 +678,37 @@ def walk(b: Body, was: Acting, points: np.ndarray, yaw: float | None, fps: float
     plants: list[list[tuple]] = [[], []]
     toes = [float(np.median(_heading(g.foot[g.down[:, k], k]))) for k in (0, 1)]
     for k in (0, 1):
-        now_, st = min(((s.off + m, s) for m in (-1, 0, 1, 2) for s in steps[k] if s.off + m >= p0 - 1e-9), key=lambda e: e[0])
+        now_, st = min(
+            ((s.off + m, s) for m in (-1, 0, 1, 2) for s in steps[k] if s.off + m >= p0 - 1e-9), key=lambda e: e[0]
+        )
         # from standing this foot may not be where the stride has it: it leaves once it trails as far as it does there
         trail = p0 + (float(back[k]) / r - (st.ahead - D * st.off)) / D
-        plants[k].append((-1.0, max(when(min(now_, trail)), 0.0 if k == k0 else 0.12), was.ball[0, k, :2], float(_heading(was.foot[0, k])) - toes[k], now_, None))
+        plants[k].append(
+            (
+                -1.0,
+                max(when(min(now_, trail)), 0.0 if k == k0 else 0.12),
+                was.ball[0, k, :2],
+                float(_heading(was.foot[0, k])) - toes[k],
+                now_,
+                None,
+            )
+        )
     for on, k, x, i in falls[:j]:
         s = steps[k][i]
         place, h = way.at(r * x)
         side = np.array([np.cos(h), np.sin(h)])
-        plants[k].append((when(on), when(on + s.off - s.on), place + s.side * side, float(h) + turns, on + s.off - s.on, on))
+        plants[k].append(
+            (when(on), when(on + s.off - s.on), place + s.side * side, float(h) + turns, on + s.off - s.on, on)
+        )
     done = [end.ball[0, k, :2] for k in (0, 1)]
     turned = [float(_heading(end.foot[0, k])) - toes[k] for k in (0, 1)]
     turned = [h + 2 * np.pi * round((plants[k][-1][3] - h) / (2 * np.pi)) for k, h in enumerate(turned)]
     k2 = 1 - k_end
     off = plants[k2][-1][1] if plants[k2][-1][4] < on_end else t_end + 0.06
     lift_at = plants[k2][-1][4]
-    nxt = min((s.on + m for m in range(-1, int(on_end) + 3) for s in steps[k2] if s.on + m > lift_at), default=lift_at + 0.4)
+    nxt = min(
+        (s.on + m for m in range(-1, int(on_end) + 3) for s in steps[k2] if s.on + m > lift_at), default=lift_at + 0.4
+    )
     t2 = max(off + 0.85 * (nxt - lift_at) * T, t_end + 0.12)
     plants[k2][-1] = (*plants[k2][-1][:1], off, *plants[k2][-1][2:])
     plants[k_end].append((t_end, 1e9, done[k_end], turned[k_end], None, on_end))
@@ -718,7 +766,9 @@ def walk(b: Body, was: Acting, points: np.ndarray, yaw: float | None, fps: float
             wide = s.ball[:, k, 0] - (1 - q) * e.ball[0, k, 0] - q * e.ball[1, k, 0]
             small = min(1.0, float(np.linalg.norm(line)) / max(r * (a1 - a0), 1e-6))
             xy[m] = where + go[:, None] * line - (small * wide * np.sin(np.pi * q))[:, None] * across
-            z[m] = b.ball_z + np.maximum((s.ball[:, k, 2] - b.ball_z) * np.sqrt(small), 0.02 * np.sin(np.pi * q) * b.leg / 0.85)
+            z[m] = b.ball_z + np.maximum(
+                (s.ball[:, k, 2] - b.ball_z) * np.sqrt(small), 0.02 * np.sin(np.pi * q) * b.leg / 0.85
+            )
             head[m] = way_ + smooth(q) * (nway - way_)
             d[m] = s.foot[:, k]
             if i + 2 == len(plants[k]):
@@ -766,7 +816,9 @@ def sit(b: Body, was: Acting, seat: np.ndarray, fps: float) -> Acting:
     c, cfps = carry(b, "sit_down")
     c = c.at(np.arange(0, (len(c) - 1) * fps / cfps * 1.15 + 1e-6) * cfps / fps / 1.15)
     a = follow(was, c, fps, 0.4)
-    fall = np.maximum.accumulate(np.clip((a.pel[0, 2] - a.pel[:, 2]) / max(float(a.pel[0, 2] - a.pel[-1, 2]), 1e-6), 0, 1))
+    fall = np.maximum.accumulate(
+        np.clip((a.pel[0, 2] - a.pel[:, 2]) / max(float(a.pel[0, 2] - a.pel[-1, 2]), 1e-6), 0, 1)
+    )
     a.pel = a.pel + fall[:, None] * (np.array([seat[0], seat[1], z]) - a.pel[-1])
     hang = max(0.0, z - b.shin - b.ankle_z - 0.05 * b.leg)
     if hang > 0:
@@ -795,7 +847,9 @@ def rise(b: Body, was: Acting, fps: float) -> Acting:
     c = c.at(np.arange(0, (len(c) - 1) * fps / cfps * 1.2 + 1e-6) * cfps / fps / 1.2)
     c = c.moved(float(was.yaw[0] - c.yaw[0]), (0, 0, 0))
     c = c.moved(0.0, (*(_middle(was) - _middle(c)), 0.0))
-    up = np.maximum.accumulate(np.clip((c.pel[:, 2] - c.pel[0, 2]) / max(float(c.pel[-1, 2] - c.pel[0, 2]), 1e-6), 0, 1))
+    up = np.maximum.accumulate(
+        np.clip((c.pel[:, 2] - c.pel[0, 2]) / max(float(c.pel[-1, 2] - c.pel[0, 2]), 1e-6), 0, 1)
+    )
     a = mix(was, c, smooth(np.arange(len(c)) / (0.4 * fps)), skip=("ball", "down", "pel"))
     a.pel = c.pel + (1 - up)[:, None] * (was.pel[0] - c.pel[0])
     a.ball, a.down = np.repeat(was.ball, len(a), 0), np.ones((len(a), 2), bool)
@@ -808,7 +862,9 @@ def rise(b: Body, was: Acting, fps: float) -> Acting:
 
 
 # -- into poses -------------------------------------------------------------------------------------------------------
-def _heels_up(b: Body, hips: np.ndarray, ball: np.ndarray, foot: np.ndarray, knee: np.ndarray, down: np.ndarray) -> np.ndarray:
+def _heels_up(
+    b: Body, hips: np.ndarray, ball: np.ndarray, foot: np.ndarray, knee: np.ndarray, down: np.ndarray
+) -> np.ndarray:
     """The feet's directions with the heel of a standing foot lifted as far as it takes for the leg to reach it and the
     ankle to bend no further than it can."""
     out = foot.copy()
@@ -822,7 +878,9 @@ def _heels_up(b: Body, hips: np.ndarray, ball: np.ndarray, foot: np.ndarray, kne
         far = np.linalg.norm(line, axis=2)
         along = (b.thigh**2 - b.shin**2 + far**2) / (2 * far)
         bend = np.sqrt(np.maximum(b.thigh**2 - along**2, 0.0))
-        at_knee = along[..., None] * _unit(line) + bend[..., None] * _across(np.broadcast_to(knee[:, k, None], line.shape), line)
+        at_knee = along[..., None] * _unit(line) + bend[..., None] * _across(
+            np.broadcast_to(knee[:, k, None], line.shape), line
+        )
         ankle = np.arccos(np.clip((_unit(at_knee - line) * d).sum(-1), -1, 1))
         ok = (far <= 0.995 * b.leg) & (ankle >= b.sharp)
         n = np.where(ok.any(1), ok.argmax(1), (far / b.leg + np.maximum(b.sharp - ankle, 0.0)).argmin(1))
@@ -834,14 +892,18 @@ def _heels_up(b: Body, hips: np.ndarray, ball: np.ndarray, foot: np.ndarray, kne
     return out
 
 
-def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def fit(
+    b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(poses (F, D) degrees, roots (F, 4) x, y, z, yaw in degrees, which feet stand (F, 2)) of the character doing ``a``. ``first``: (the pose it is in
     before, frames over which what is left of it goes)."""
     from splatchar.rig.control import Goal, solve_frames
     from splatchar.rig.retarget import pelvis_drop
 
     lim, F, ix = b.lim, len(a), b.ix
-    G = lambda j, chain, weight=1.0, offset=(0.0, 0.0, 0.0): Goal(j, (0.0, 0.0, 0.0), tuple(float(x) for x in offset), None, weight, chain)  # noqa: E731
+    G = lambda j, chain, weight=1.0, offset=(0.0, 0.0, 0.0): Goal(
+        j, (0.0, 0.0, 0.0), tuple(float(x) for x in offset), None, weight, chain
+    )  # noqa: E731
     R = rz(a.yaw)
     pel = a.pel.copy()
     side = np.array([[b.half, 0, 0], [-b.half, 0, 0]])
@@ -849,7 +911,9 @@ def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = N
     soles = _heels_up(b, hips, a.ball, a.foot, a.knee, a.down)
     ankle = a.ball - b.sole * soles
     held = a.down | (a.ball[..., 2] < b.ball_z + 0.04)
-    far = np.where(held[..., None], ankle, hips - [0.0, 0.0, 0.5 * b.leg])  # a foot in the air doesn't pull the body down
+    far = np.where(
+        held[..., None], ankle, hips - [0.0, 0.0, 0.5 * b.leg]
+    )  # a foot in the air doesn't pull the body down
     pel[:, 2] -= pelvis_drop(hips, far, np.full(2, 0.997 * b.leg))
     pel[:, 2] += _room(b, pel[:, None] + np.einsum("fab,kb->fka", R, side), ankle, a.down)
     root = pel - np.einsum("fab,b->fa", R, b.pelvis)
@@ -863,13 +927,22 @@ def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = N
         Q, err = solve_frames(lim, goals, T, Q, iters=iters, tol=5e-4, slide="joints")
         w = np.array([g.weight for g in goals])
         cost = (err**2 * w).sum(1)
+        moving = set()
+        for g in goals:
+            j = ix[g.joint]
+            for _ in range(g.chain + 1):
+                moving.add(j)
+                j = int(lim.parents[j])
+        mine = [i for i, (j, _d) in enumerate(lim.dofs) if ix[j] in moving]
         for _ in range(8):  # a frame that stuck at a limit on its way tries again from its neighbours
             near = np.minimum(np.r_[np.inf, cost[:-1]], np.r_[cost[1:], np.inf])
             bad = np.flatnonzero(cost > 4 * near + 1e-5)
             if not len(bad):
                 break
             src = np.array([min((f for f in (f - 1, f + 1) if 0 <= f < F), key=lambda g: cost[g]) for f in bad])
-            q2, e2 = solve_frames(lim, goals, T[bad], Q[src], iters=iters, tol=5e-4, slide="joints")
+            q0 = Q[bad]
+            q0[:, mine] = Q[src][:, mine]  # (the rest of the body stays this frame's)
+            q2, e2 = solve_frames(lim, goals, T[bad], q0, iters=iters, tol=5e-4, slide="joints")
             c2 = (e2**2 * w).sum(1)
             won = c2 < 0.9 * cost[bad]
             Q[bad[won]], cost[bad[won]] = q2[won], c2[won]
@@ -954,7 +1027,9 @@ def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = N
     sink = np.minimum(sink, np.maximum(pel[:, 2] - b.ankle_z - 0.58 * b.leg, 0.0))
     if sink.max() > 0.01:
         n = max(1, round(0.12 * fps))
-        sink = gaussian_filter1d(maximum_filter1d(sink, 2 * n + 1, mode="nearest"), n, mode="nearest") if F > 1 else sink
+        sink = (
+            gaussian_filter1d(maximum_filter1d(sink, 2 * n + 1, mode="nearest"), n, mode="nearest") if F > 1 else sink
+        )
         pel[:, 2] -= sink
         root[:, 2] -= sink
     # the legs, and where they can't get to a place a foot stands on (hips bent deep need the feet wider apart), that
@@ -974,10 +1049,18 @@ def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = N
             bend = np.sqrt(np.maximum(b.thigh**2 - along**2, 0.0))
             knee = hip + along[:, None] * _unit(d) + bend[:, None] * _across(knees[:, k], d)
             # start from the knee and hip angles the leg's length asks for: from straight legs a deep bend gets stuck on the way
-            bent = 180.0 - np.degrees(np.arccos(np.clip((b.thigh**2 + b.shin**2 - n**2) / (2 * b.thigh * b.shin), -1, 1)))
+            bent = 180.0 - np.degrees(
+                np.arccos(np.clip((b.thigh**2 + b.shin**2 - n**2) / (2 * b.thigh * b.shin), -1, 1))
+            )
             th = _unit(knee - hip)
-            Q = _set(lim, Q, {b.dof[f"{s}_lowleg", "flexion"]: bent - b.bent,
-                              b.dof[f"{s}_upleg", "flexion"]: np.degrees(np.arctan2(-th[:, 1], -th[:, 2])) - b.front})
+            Q = _set(
+                lim,
+                Q,
+                {
+                    b.dof[f"{s}_lowleg", "flexion"]: bent - b.bent,
+                    b.dof[f"{s}_upleg", "flexion"]: np.degrees(np.arctan2(-th[:, 1], -th[:, 2])) - b.front,
+                },
+            )
             flat = _unit(np.cross(Z, foot[:, k]))
             jb = ix[f"{s}_ball"]
             rest = b.t0[jb] - b.t0[ix[f"{s}_talocrural"]]
@@ -985,12 +1068,34 @@ def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = N
             go([G(f"{s}_talocrural", 2, 0.25), G(f"{s}_ball", 4), G(f"{s}_lowleg", 1, 0.02), G(f"{s}_ball", 4, 0.1, b.R0[jb].T @ (0.06 * out))],
                [ankles[:, k], balls[:, k], knee, balls[:, k] + 0.06 * flat], 20)  # fmt: skip
             # the ball of a standing foot counts most: where the ankle can't bend that far, the heel comes up
-            t = lim.world(Q, joints=[jb])[1][:, jb]
-            off = np.flatnonzero(down[:, k] & (np.linalg.norm(t - balls[:, k], axis=1) > 0.001))
+            sole_first = [G(f"{s}_ball", 4), G(f"{s}_talocrural", 2, 0.004), G(f"{s}_lowleg", 1, 0.004)]
+            want = np.stack([balls[:, k], ankles[:, k], knee], 1)
+
+            def missed(q, at, jb=jb, want=want):
+                return np.linalg.norm(lim.world(q, joints=[jb])[1][:, jb] - want[at, 0], axis=1)
+
+            miss = np.where(down[:, k], missed(Q, np.arange(F)), 0.0)
+            off = np.flatnonzero(miss > 0.001)
             if len(off):
-                Q[off], _ = solve_frames(lim, [G(f"{s}_ball", 4), G(f"{s}_talocrural", 2, 0.004), G(f"{s}_lowleg", 1, 0.004)],
-                                         np.stack([balls[off, k], ankles[off, k], knee[off]], 1), Q[off], iters=16, tol=3e-4,
-                                         slide="joints")  # fmt: skip
+                Q[off], _ = solve_frames(lim, sole_first, want[off], Q[off], iters=16, tol=3e-4, slide="joints")
+                miss[off] = missed(Q[off], off)
+            legs_of = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{s}_" and j[2:] in LEGS]
+            for _ in range(12):  # a leg stuck at a limit on its way: from the leg of the frame beside it
+                stuck = np.flatnonzero(miss > 0.004)
+                near = np.stack([np.where(stuck > 0, miss[stuck - 1], np.inf),
+                                 np.where(stuck < F - 1, miss[np.minimum(stuck + 1, F - 1)], np.inf)])  # fmt: skip
+                go_on = near.min(0) < 0.5 * miss[stuck]
+                stuck, src = stuck[go_on], (stuck + np.where(near[0] <= near[1], -1, 1))[go_on]
+                if not len(stuck):
+                    break
+                q2 = Q[stuck]
+                q2[:, legs_of] = Q[src][:, legs_of]
+                q2, _ = solve_frames(lim, sole_first, want[stuck], q2, iters=16, tol=3e-4, slide="joints")
+                m2 = missed(q2, stuck)
+                won = m2 < 0.7 * miss[stuck]
+                Q[stuck[won]], miss[stuck[won]] = q2[won], m2[won]
+                if not won.any():
+                    break
             dof = b.dof.get((f"{s}_ball", "flexion"))
             if dof is not None:  # the toes stay on the floor while the heel is up
                 pitch = np.degrees(b.pitch - np.arcsin(np.clip(soles[:, k, 2], -1, 1)))
@@ -1012,7 +1117,9 @@ def fit(b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = N
         legs = np.array([j[2:] in LEGS for j, _d in lim.dofs])
         was = Q.copy()
         Q = _inside(lim, Q + w[:, None] * np.where(legs, 0.0, rest), was)
-        Q[0] = np.where(legs, Q[0], np.asarray(q0, float).reshape(-1)) if lim.allowed(np.where(legs, Q[0], q0)) else Q[0]
+        Q[0] = (
+            np.where(legs, Q[0], np.asarray(q0, float).reshape(-1)) if lim.allowed(np.where(legs, Q[0], q0)) else Q[0]
+        )
     return Q, np.concatenate([root, np.degrees(a.yaw)[:, None]], 1), down
 
 
@@ -1029,7 +1136,7 @@ def _room(b: Body, hips: np.ndarray, ankle: np.ndarray, down: np.ndarray) -> np.
 def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, first: np.ndarray, Q: np.ndarray, root: np.ndarray,
               fps: float, pinned: bool) -> tuple[bool, np.ndarray]:  # fmt: skip
     """What to change where the solved legs miss a place in ``ball`` (F, 2, 3) a foot stands on by more than ``MISS``: at the
-    end of a step the foot leaves earlier (``down``), else the place moves to where the foot did get (``ball``; at most 12 cm from ``first``), and a body
+    end of a step the foot leaves earlier (``down``), else the place moves to where the foot did get (``ball``; at most 20 cm from ``first``), and a body
     down too low comes up. Returns (anything changed, metres (F,) to come up). ``pinned``: the feet stood there before, so a
     foot steps over instead."""
     names = [b.ix["l_ball"], b.ix["r_ball"]]
@@ -1059,7 +1166,7 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, firs
             by = np.median(off[bad, :2], axis=0) if len(bad) else np.zeros(2)
             so_far = ball[lo, k, :2] - first[lo, k, :2]
             whole = so_far + by
-            by = whole * min(1.0, 0.12 / max(float(np.linalg.norm(whole)), 1e-9)) - so_far
+            by = whole * min(1.0, 0.20 / max(float(np.linalg.norm(whole)), 1e-9)) - so_far
             by = by if np.linalg.norm(by) > 0.002 else np.zeros(2)
             if pinned and lo == 0 and by.any():
                 f = int(np.argmax(miss[: hi + 1] > MISS))

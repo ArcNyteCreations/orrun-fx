@@ -341,17 +341,26 @@ class PerformCommands:
         """Character ``name`` turns their gaze to ``target`` ([x, y, z] in metres, or an object's name) at ``frame``: the
         eyes go first, the head follows over ``seconds`` and takes ``head`` (0 to 1) of the turn, and the eyes stay on
         the target while the body moves. They look for ``hold`` seconds (0: to the end of their motion), then keep the
-        head there. ``blink``: a small blink as the gaze goes, as people do. One undo step."""
+        head there. ``blink``: a small blink as the gaze goes, as people do. Someone whose face doesn't move turns neck
+        and head only. One undo step."""
+        from . import face as F
         from . import gaze
 
-        c, face, s = self._face_of(name)
+        c = next((x for x in self.scene.characters if x.name == name), None)
+        if c is None:
+            raise _err(f"no character named {name!r}")
+        try:
+            face = F.find(c.package) or gaze.still_face(c)
+        except (OSError, ValueError, KeyError) as e:
+            raise _err(f"{name}: its face can't be read: {e}") from None
+        s = float(c.fps) / float(self.scene.settings.fps)
         if isinstance(target, str):
             obj = self._find(target)
             at = getattr(obj, "position", None)
             if at is None:
                 raise _err(f"{target!r} has no place to look at; give [x, y, z]")
             if obj in self.scene.characters:
-                at = gaze.head_place(obj)
+                at = gaze.head_place(obj, float(frame) / float(self.scene.settings.fps))
         else:
             at = target
             if len(at) != 3:
@@ -366,6 +375,8 @@ class PerformCommands:
         old = next((x["channels"] for x in c.layers if x["name"] == LOOK), {})
         try:
             channels, info = gaze.look(c, face, at, a, turn, end, share, old, bool(blink))
+            if isinstance(face, gaze.StillFace):
+                channels = {n: k for n, k in channels.items() if not n.startswith(F.CHANNEL)}
         except gaze.CantLook as e:
             raise _err(f"{name}: {e}") from None
         self._face_layer(c, LOOK, channels, f"{name} looks")
