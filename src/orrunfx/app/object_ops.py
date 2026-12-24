@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 
 from ..core import scene_objects as SO
 from ..core.commands import CommandError
+from .object_pick import BoxPick, Picks
 
 WORDS = {"move": "Moving", "turn": "Rotating", "scale": "Scaling"}
 KEYS = {Qt.Key_X: 0, Qt.Key_Y: 1, Qt.Key_Z: 2}
@@ -32,13 +33,15 @@ def rotation(axis, degrees: float) -> np.ndarray:
     return Rotation.from_rotvec(a / max(float(np.linalg.norm(a)), 1e-12) * math.radians(degrees)).as_matrix()
 
 
-class ObjectOps(QObject):
+class ObjectOps(QObject, Picks):
     """The window's hands on whole objects."""
 
     def __init__(self, win):
         super().__init__(win)
         self.win = win
         self._told: tuple | None = None  # the scene in which say_what_passes_through spoke
+        self.box = BoxPick(self)
+        self.many: list[str] = []  # the objects that follow the mouse together, when there are several
         self.kind: str | None = None  # the move, turn or scale that follows the mouse now
 
     # -- which object ---------------------------------------------------------------------------------
@@ -95,7 +98,9 @@ class ObjectOps(QObject):
     # -- one-shot edits -------------------------------------------------------------------------------
     def duplicate(self) -> None:
         got = self.picked("duplicate it")
-        if got is not None:
+        if got is not None and len(self.several()) > 1:
+            self.win._graph_edit("duplicate_objects", objects=self.several())
+        elif got is not None:
             self.win._graph_edit("duplicate_object", object=got[0])
 
     def rename(self, key: str, text: str) -> None:
@@ -132,6 +137,12 @@ class ObjectOps(QObject):
             return
         w = self.win
         frame = float(w.slider.value())
+        names = w.engine.scene.object_names()
+        many = [k for k in self.several() if k not in names]
+        if len(self.several()) > 1 and many:
+            w._graph_edit("key_objects", objects=many, frame=frame, what=what)
+            w.notice(f"Keyed {len(many)} objects at frame {frame:g}", 4000)
+            return
         if not got[1]:
             w.notice(f"{self.label(got[0])} is moved by the simulation, so its place can't be keyed. Key a shape instead "
                      "(Add > Cube)", 6000)  # fmt: skip
@@ -155,14 +166,23 @@ class ObjectOps(QObject):
         self.key_, self.shape = got
         w.stop()
         self.frame = float(w.slider.value())
+        many = self.several()
+        self.many = many if len(many) > 1 else []
+        self.about: np.ndarray | None = None  # the point several turn about (None: each its own middle)
         try:
-            self.pivot = np.asarray(self._middle(), float)
+            if self.many:
+                self.about = w.engine.pivot_of(self.many, self.pivot_at, self.frame)
+                self.pivot = np.asarray(self.about if self.about is not None else w.engine.pivot_of(self.many, "middle", self.frame), float)
+                self.tops = w.engine._tops(self.many)
+                self.middles = {k: np.add(*w.engine.object_box(k, self.frame)) / 2 for k in self.tops if k in w.engine.scene.object_names()}
+            else:
+                self.pivot = np.asarray(self._middle(), float)
         except (CommandError, ValueError) as e:
             w.notice(str(e), 5000)
             return False
         if self.shape:
             self.activate(self.key_)
-        elif kind == "turn" and "rotation" not in (self._params() or {}):
+        elif not self.many and kind == "turn" and "rotation" not in (self._params() or {}):
             w.notice(f"{self.label(self.key_)} has no rotation of its own yet", 5000)
             return False
         self.kind, self.drag = kind, drag
@@ -258,15 +278,25 @@ class ObjectOps(QObject):
         d, R, s, text = self.amounts()
         self.now = (d, R, s)
         typed = f"   [{self.typed}]" if self.typed else ""
-        w.notice(f"{WORDS[self.kind]} {self.label(self.key_)}   {text}{typed}   ·   click or Return keeps it, Esc or right-click "
+        w.notice(f"{WORDS[self.kind]} {self._who()}   {text}{typed}   ·   click or Return keeps it, Esc or right-click "
                  "cancels, X Y Z an axis, digits an amount", 600000)  # fmt: skip
-        if self.shape:
+        if self.many:
+            try:
+                changes = self._changes(d, R, s)
+            except CommandError as e:
+                w.notice(str(e), 5000)
+                return
+            v.ghosts = {k: (self._shift(c, d, R, s), R, s) for k, c in self.middles.items()}
+            v.update()
+            if changes:
+                w._preview_change(lambda g: [c(g) for c in changes], self.frame, self.tops)
+        elif self.shape:
             try:
                 _word, change = w.engine.transform_change(self.key_, d, R, s, self.pivot, self.frame)
             except CommandError as e:
                 w.notice(str(e), 5000)
                 return
-            w._preview_change(change, self.frame)
+            w._preview_change(change, self.frame, [self.key_])
         elif self.kind == "move":
             v.ghost = (self.key_, d)
             v.update()
@@ -276,8 +306,23 @@ class ObjectOps(QObject):
             v.ghost, v.ghost_form = (self.key_, np.zeros(3)), (self.key_, R, s)
             v.update()
 
+    def _who(self) -> str:
+        return f"{len(self.many)} objects" if self.many else self.label(self.key_)
+
+    def _changes(self, d, R, s) -> list:
+        e = self.win.engine
+        return [e.transform_change(k, d, R, s, self.about, self.frame)[1] for k in self.tops if k not in self.middles]
+
+    def _shift(self, c, d, R, s) -> np.ndarray:
+        """How far the middle of a simulated object goes."""
+        P = c if self.about is None else self.about
+        return P + R @ (s * (c - P)) + d - c
+
     def finish(self) -> None:
         d, R, s = self.now
+        if self.many:
+            self._finish_many(d, R, s)
+            return
         if self.shape:  # what cannot be done says why before anything is sent
             try:
                 self.win.engine.transform_change(self.key_, d, R, s, self.pivot, self.frame)
@@ -295,20 +340,43 @@ class ObjectOps(QObject):
             self.win.viewport.on_move(key, [float(x) for x in d])
             self.win.notice(f"Moved {self.label(key)}", 2500)
             return
-        from ..core.field_nodes import _euler
-
-        args: dict = {"move": [float(x) for x in d]} if kind == "move" else \
-            {"turn": [float(x) for x in _euler(R)]} if kind == "turn" else {"scale": [float(x) for x in s]}
+        args = self._args(kind, d, R, s)
         self.win._graph_edit("transform_object", object=key, pivot=[float(x) for x in self.pivot], frame=self.frame, **args)
         self.win.notice(f"{ {'move': 'Moved', 'turn': 'Rotated', 'scale': 'Scaled'}[kind]} {self.label(key)}", 2500)
 
+    @staticmethod
+    def _args(kind: str, d, R, s) -> dict:
+        from ..core.field_nodes import _euler
+
+        if kind == "move":
+            return {"move": [float(x) for x in d]}
+        return {"turn": [float(x) for x in _euler(R)]} if kind == "turn" else {"scale": [float(x) for x in s]}
+
+    def _finish_many(self, d, R, s) -> None:
+        try:
+            self._changes(d, R, s)
+        except CommandError as e:
+            self.cancel()
+            self.win.notice(str(e), 6000)
+            return
+        kind, keys, about = self.kind, self.many, self.about
+        self._end()
+        if np.allclose(d, 0) and np.allclose(R, np.eye(3)) and np.allclose(s, 1.0):
+            self.win._refresh_flags()
+            self.win.notice("Nothing changed", 1500)
+            return
+        self.win._graph_edit("transform_objects", objects=keys, pivot="own" if about is None else [float(x) for x in about], frame=self.frame,
+                             **self._args(kind, d, R, s))
+        self.win.notice(f"{ {'move': 'Moved', 'turn': 'Rotated', 'scale': 'Scaled'}[kind]} {len(keys)} objects", 2500)
+
     def cancel(self) -> None:
+        self.box.end()
         if not self.moving:
             return
-        key = self.key_
+        who = self._who()
         self._end()
         self.win._refresh_flags()
-        self.win.notice(f"{self.label(key)} is back where it was", 2000)
+        self.win.notice(f"{who} {'are' if self.many else 'is'} back where {'they were' if self.many else 'it was'}", 2000)
 
     def _end(self) -> None:
         self.kind = None
@@ -316,7 +384,8 @@ class ObjectOps(QObject):
         QApplication.instance().removeEventFilter(self)
         v = self.win.viewport
         v.ghost = v.ghost_form = None
-        if not self.shape and v.on_grab_end is not None:
+        v.ghosts = {}
+        if not self.many and not self.shape and v.on_grab_end is not None:
             v.on_grab_end(self.key_, False)
         v.update()
 

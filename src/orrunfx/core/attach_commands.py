@@ -470,7 +470,7 @@ class AttachCommands:
     def set_group(self, name: str, rename: str | None = None, view: bool | None = None, render: bool | None = None, pick: bool | None = None,
                   colour: list | None = None, inside: str | None = None) -> dict:
         """Change a group: its name, whether its objects show in the ``view`` and in a ``render`` and can be ``pick``ed (an object
-        in several groups goes by any that lets it), its colour in the list ([red, green, blue], 0 to 1) and the group it lies
+        in several groups goes by any that lets it), its colour in the list ([red, green, blue], 0 to 1; []: none) and the group it lies
         ``inside`` ("": none). One undo step."""
         from .commands import CommandError
 
@@ -482,7 +482,7 @@ class AttachCommands:
         if not all(isinstance(v, bool) for v in values.values()):
             raise CommandError("view, render and pick are true or false")
         if colour is not None:
-            values["colour"] = list(colour) if isinstance(colour, (list, tuple)) else colour
+            values["colour"] = (list(colour) or None) if isinstance(colour, (list, tuple)) else colour
         if inside is not None:
             if inside and (self._group(inside) == name or inside in GR.inside(self.scene.graph, name)):
                 raise CommandError(f"{name} can't lie in {inside}")

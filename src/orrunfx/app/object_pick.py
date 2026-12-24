@@ -1,0 +1,438 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Several objects picked at once, and the menus that attach and group them (docs/ATTACH.md).
+
+One of the picked objects is the active one: the sidebar shows it, and it is what the others are attached to. Shift+click adds
+an object or makes it the active one, B or a drag in the Select tool draws a box, A picks everything.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
+from PySide6.QtGui import QCursor
+from PySide6.QtWidgets import QApplication, QMenu
+
+from ..camera.solve import cameras
+from ..core import attach as AT
+from ..core import groups as GR
+from ..core import scene_objects as SO
+from ..core.commands import CommandError
+
+PIVOT_WORDS = {"middle": "Shared Middle", "own": "Each One's Own Middle", "active": "The Active Object"}
+GROUPED = (("children", "Children"), ("all_children", "Children, All the Way Down"), ("parent", "What It Is Attached To"),
+           ("siblings", "Attached to the Same Thing"), ("group", "In the Same Group"), ("kind", "Of the Same Kind"))
+COMMON = ("hand", "head", "forearm", "chest", "spine", "hips", "pelvis", "foot")  # the joints things are most often put on
+SIDES = {"L": "Left", "R": "Right"}
+FAR = 6  # px the mouse goes before a press in the Select tool is a box
+
+
+def joint_word(name: str) -> str:
+    """"hand.L" as people say it: "Left Hand"."""
+    stem, _, side = name.rpartition(".")
+    if side in SIDES and stem:
+        return f"{SIDES[side]} {stem.replace('_', ' ').title()}"
+    return name.replace("_", " ").replace(".", " ").title()
+
+
+def common_joints(joints: list[str]) -> list[str]:
+    out = [j for c in COMMON for j in joints if j.lower().split(".")[0].rstrip("0123456789_") == c]
+    return list(dict.fromkeys(out))
+
+
+class Picks:
+    """The several-objects half of ObjectOps."""
+
+    if TYPE_CHECKING:
+        win: Any
+        graph: dict
+        current: Any
+        picked: Any
+        label: Any
+        end: Any
+        select: Any
+
+    pivot_at = "middle"
+    _others: tuple[str, ...] = ()
+    _active: str | None = None
+
+    # -- which objects --------------------------------------------------------------------------------
+    def there(self, key: str) -> bool:
+        return key in self.win.engine.scene.object_names() or self.end(key) is not None
+
+    def several(self) -> list[str]:
+        """Every picked object, the active one last; [] when nothing is picked."""
+        got = self.current()
+        if got is None:
+            return []
+        others = [k for k in self._others if k != got[0] and self.there(k)] if self._active == got[0] else []
+        return [*others, got[0]]
+
+    def alone(self) -> None:
+        """The next pick is of one object."""
+        self._others, self._active = (), None
+
+    def set_picked(self, keys: list[str], active: str | None = None) -> None:
+        w = self.win
+        keys = [k for k in dict.fromkeys(keys) if self.there(k)]
+        self.alone()
+        if not keys:
+            w.deselect()
+            return
+        active = active if active in keys else keys[-1]
+        now = self.current()
+        if now is None or now[0] != active:
+            w.select(active) if active in w.engine.scene.object_names() else self.select(active)
+        self._active, self._others = active, tuple(k for k in keys if k != active)
+        w._mark_rows()
+        w._refresh_handles()
+        w._fill_props()
+        w._stage_sync()
+        w._stage_edit_sync()
+        w._refresh_empties()
+
+    def toggle(self, key: str) -> None:
+        """Shift+click: an object joins the others as the active one, and the active one leaves them."""
+        keys = self.several()
+        if keys and keys[-1] == key:
+            self.set_picked(keys[:-1])
+        else:
+            self.set_picked([*(k for k in keys if k != key), key])
+
+    def key_of(self, node: str) -> str | None:
+        """The object a clicked surface belongs to."""
+        g = self.graph
+        if node in self.win.engine.scene.object_names():
+            return node
+        key = SO.of_node(g, node)
+        if key is None and node in g["nodes"]:
+            lone = g.get("display")
+            key = lone if lone in g["nodes"] and (node == lone or node in SO.upstream(g, lone)) else None
+        return key
+
+    def seen(self) -> list[str]:
+        """The objects a box or "all" picks from: those shown in the view that may be picked."""
+        from . import object_marks as MK
+
+        scene = self.win.engine.scene
+        off = self.win.viewport.unseen | MK.locked(scene)
+        out = []
+        for o in self.win.engine.list_objects()["objects"]:
+            if o["id"] not in off and o.get("view", True) and not o.get("inside"):
+                out.append(o["id"])
+        return out
+
+    def pick_all(self) -> None:
+        got = self.seen()
+        self.set_picked(got, (self.several() or [None])[-1])
+        if not got:
+            self.win.notice("There is nothing in the view to select", 3000)
+
+    def invert(self) -> None:
+        have = set(self.several())
+        self.set_picked([k for k in self.seen() if k not in have])
+
+    def grouped(self, what: str) -> None:
+        got = self.picked("select what goes with it")
+        if got is None:
+            return
+        try:
+            keys = self.win.engine.find_objects(what, of=got[0])["objects"]
+        except CommandError as e:
+            self.win.notice(str(e), 5000)
+            return
+        keys = [k for k in keys if self.there(k)]
+        if keys:
+            self.set_picked(keys, got[0])
+        else:
+            self.win.notice(f"{self.label(got[0])}: nothing goes with it that way", 4000)
+
+    def pick_group(self, name: str) -> None:
+        self.set_picked(GR.members(self.graph, name, deep=True))
+
+    # -- the menus ------------------------------------------------------------------------------------
+    def loose(self) -> list[str]:
+        """What Attach works on when no object is picked: the camera whose settings show, or the lamp picked for lighting."""
+        node = self.win.selected_node
+        if node and node in cameras(self.win.engine.scene):
+            return [node]
+        lamp = getattr(getattr(self.win, "lighting_panel", None), "light_name", None)
+        return [AT.LIGHT + lamp] if lamp and AT._light(self.win.engine.scene, AT.LIGHT + lamp) is not None else []
+
+    def _word(self, key: str) -> str:
+        return key[len(AT.LIGHT):] if key.startswith(AT.LIGHT) else self.label(key)
+
+    def targets(self, kids: list[str]) -> list[str]:
+        """What these can be attached to: any object that does not hang on one of them."""
+        g = self.graph
+        below = {c for k in kids for c in AT.children(g, k, deep=True)} | set(kids)
+        rows = self.win.engine.list_objects()["objects"]
+        return [o["id"] for o in rows if o["id"] not in below and not o.get("inside")]
+
+    def joints(self, key: str) -> list[str]:
+        if not any(c.name == key for c in self.win.engine.scene.characters):
+            return []
+        try:
+            return self.win.engine.character_joints(key)["joints"]
+        except CommandError:
+            return []
+
+    def attach(self, kids: list[str], to: str, part: str = "", keep: bool = True, from_here: bool = False) -> None:
+        w = self.win
+        w._graph_edit("attach_object", objects=kids, to=to, part=part, keep=keep, frame=float(w.slider.value()), from_here=from_here)
+        where = f"{joint_word(part)} of {self._word(to)}" if part and self.joints(to) else self._word(to)
+        w.notice(f"Attached {self._names(kids)} to {where}" + (f" from frame {w.slider.value()} on" if from_here else ""), 5000)
+
+    def detach(self, keep: bool = True, from_here: bool = False, kids: list[str] | None = None) -> None:
+        w = self.win
+        kids = kids or [k for k in self.several() or self.loose() if AT.stages((self.graph.get("props") or {}).get(k))]
+        if not kids:
+            w.notice("Nothing picked is attached to anything", 4000)
+            return
+        w._graph_edit("detach_object", objects=kids, keep=keep, frame=float(w.slider.value()), from_here=from_here)
+        w.notice(f"Detached {self._names(kids)}" + (f" from frame {w.slider.value()} on" if from_here else ""), 4000)
+
+    def _names(self, keys: list[str]) -> str:
+        return self._word(keys[0]) if len(keys) == 1 else f"{len(keys)} objects"
+
+    def fill_attach(self, m: QMenu) -> None:
+        """Attach To: the active object when several are picked, else any other object, on a joint if it has them."""
+        m.clear()
+        many = self.several()
+        kids = many[:-1] if len(many) > 1 else many or self.loose()
+        if not kids:
+            m.addAction("Select What to Attach First").setEnabled(False)
+            return
+        to = many[-1:] if len(many) > 1 else self.targets(kids)
+        if not to:
+            m.addAction("Nothing Else to Attach It To").setEnabled(False)
+            return
+        frame = self.win.slider.value()
+        ways = (("", {}, "They stay where they are now, and move with it"),
+                (f"From Frame {frame} On", {"from_here": True}, "Picked up at this frame: before it they keep to what they did"),
+                ("And Move There", {"keep": False}, "Their own place is counted from it"))
+        for word, how, tip in ways:
+            into = m if not word else m.addMenu(word)
+            into.setToolTipsVisible(True)
+            for k in to[:60]:
+                self._add_target(into, kids, k, tip, how)
+
+    def _add_target(self, m: QMenu, kids: list[str], to: str, tip: str, how: dict) -> None:
+        joints = self.joints(to)
+        if not joints:
+            m.addAction(f"To {self._word(to)}", lambda: self.attach(kids, to, **how)).setToolTip(tip)
+            return
+        sub = m.addMenu(f"To {self._word(to)}")
+        near = common_joints(joints)
+        for j in near:
+            sub.addAction(joint_word(j), lambda j=j: self.attach(kids, to, j, **how)).setToolTip(tip)
+        rest = [j for j in joints if j not in near]
+        if rest:
+            more = sub.addMenu("Other Joints")
+            for j in rest:
+                more.addAction(joint_word(j), lambda j=j: self.attach(kids, to, j, **how)).setToolTip(tip)
+        sub.addAction("The Whole Character", lambda: self.attach(kids, to, **how)).setToolTip(tip)
+
+    def fill_detach(self, m: QMenu) -> None:
+        m.clear()
+        on = [k for k in self.several() or self.loose() if AT.stages((self.graph.get("props") or {}).get(k))]
+        for word, how in (("Detach (Stays Where It Is)", {}), (f"Detach From Frame {self.win.slider.value()} On", {"from_here": True}),
+                          ("Detach and Go Back", {"keep": False})):
+            m.addAction(word, lambda how=how: self.detach(**how)).setEnabled(bool(on))
+
+    def fill_group(self, m: QMenu) -> None:
+        m.clear()
+        keys, g = self.several(), self.graph
+        m.addAction("New Group" + (f" of {self._names(keys)}" if keys else ""), self.new_group)
+        mine = {n for k in keys for n in GR.of(g, k)}
+        names = GR.names(g)
+        if keys and names:
+            for word, move in (("Add To", False), ("Move To", True)):
+                sub = m.addMenu(word)
+                for n in names:
+                    sub.addAction(n, lambda n=n, move=move: self.win.send("group_objects", objects=keys, name=n, move=move))
+        if mine:
+            sub = m.addMenu("Take Out Of")
+            for n in (n for n in names if n in mine):
+                sub.addAction(n, lambda n=n: self.win.send("ungroup_objects", objects=keys, name=n))
+            sub.addSeparator()
+            sub.addAction("Every Group", lambda: self.win.send("ungroup_objects", objects=keys))
+
+    def free_group(self) -> str:
+        """A name no group has."""
+        have, i, name = set(GR.names(self.graph)), 1, "Group"
+        while name in have:
+            i += 1
+            name = f"Group {i}"
+        return name
+
+    def new_group(self) -> None:
+        name = self.free_group()
+        self.win.send("group_objects", objects=self.several(), name=name)
+        self.win.notice(f"Made {name}. Double-click it in the list to rename it", 5000)
+
+    def fill_grouped(self, m: QMenu) -> None:
+        m.clear()
+        for what, word in GROUPED:
+            m.addAction(word, lambda what=what: self.grouped(what)).setEnabled(self.current() is not None)
+
+    def fill_pivot(self, m: QMenu) -> None:
+        m.clear()
+        for k, word in PIVOT_WORDS.items():
+            a = m.addAction(word, lambda k=k: setattr(self, "pivot_at", k))
+            a.setCheckable(True)
+            a.setChecked(self.pivot_at == k)
+
+    def popup(self, fill) -> None:
+        """One of the menus above, at the mouse."""
+        old = getattr(self, "_menu", None)
+        if old is not None:
+            old.close()
+            old.deleteLater()
+        self._menu = m = QMenu(self.win)
+        fill(m)
+        v = self.win.viewport
+        at = QCursor.pos()
+        m.popup(at if v.rect().contains(v.mapFromGlobal(at)) else v.mapToGlobal(v.rect().center()))
+
+    # -- empties --------------------------------------------------------------------------------------
+    def empties(self, data: dict | None = None, frame: float | None = None) -> list[tuple]:
+        """[(object, 4x4 place, size, how it is drawn)] of every empty shown at the frame in the view."""
+        e = self.win.engine
+        g = data if data is not None else self.graph
+        at = float(self.win.slider.value()) if frame is None else frame
+        rec = SO.records(g)
+        rows = [(k, n) for k in {**dict.fromkeys(rec), **({g["display"]: None} if g.get("display") in g["nodes"] and SO.of_node(g, g["display"]) is None else {})}
+                if (n := SO.end_of(g, k) or (k if k in g["nodes"] else None)) and g["nodes"][AT.base_of(g, n)]["type"] == "empty"]
+        if not rows:
+            return []
+        off = self.win.viewport.unseen
+        where = AT.Places(g, e.scene, at, e.motion)
+        out = []
+        for k, n in rows:
+            if k in off or not rec.get(k, {}).get("view", True):
+                continue
+            p = {"size": 0.25, "show": "axes", **g["nodes"][AT.base_of(g, n)]["params"]}
+            M = where.place(k)
+            if M is not None:
+                out.append((k, M, float(p["size"]), str(p["show"])))
+        return out
+
+    def is_empty(self, key: str) -> bool:
+        node, g = self.end(key), self.graph
+        return node is not None and g["nodes"][AT.base_of(g, node)]["type"] == "empty"
+
+    def carried(self) -> np.ndarray | None:
+        """How far what the active object hangs on has moved it, for its handles; None when it is turned or scaled too (the
+        handles work in the object's own place; G, R and S work anywhere)."""
+        got = self.current()
+        e = self.win.engine
+        if got is None or not got[1] or got[0] in e.own_space or not AT.stages((self.graph.get("props") or {}).get(got[0])):
+            return np.zeros(3)
+        F = AT.Places(self.graph, e.scene, float(self.win.slider.value()), e.motion).carried(got[0])
+        return F[:3, 3].copy() if np.allclose(F[:3, :3], np.eye(3), atol=1e-6) else None
+
+    def ties(self) -> np.ndarray:
+        """Line pairs from each picked object to what it hangs on, and from what hangs on it."""
+        e, g = self.win.engine, self.graph
+        keys = set(self.several())
+        at = float(self.win.slider.value())
+        where = AT.Places(g, e.scene, at, e.motion)
+        out = []
+        for k in AT.attached(g) if keys else ():
+            now = AT.parent_at(g, k, at)
+            if now is None or not ({k, now.parent} & keys):
+                continue
+            a, b = where.place(k), where.place(now.parent, now.type, now.part)
+            if a is not None and b is not None:
+                out.append(np.array([a[:3, 3], b[:3, 3]], np.float32))
+        return np.concatenate(out) if out else np.zeros((0, 3), np.float32)
+
+
+class BoxPick(QObject):
+    """A box over the view that picks what it touches: B, then a drag; or a drag in the Select tool. Shift adds, Ctrl takes away."""
+
+    def __init__(self, ops):
+        super().__init__(ops)
+        self.ops = ops
+        self.on = False
+        self.start: QPointF | None = None
+
+    def begin(self, at: QPointF | None = None) -> None:
+        """``at``: the button is down there already."""
+        if self.on:
+            return
+        self.on, self.start = True, at
+        QApplication.instance().installEventFilter(self)
+        v = self.ops.win.viewport
+        if at is None:
+            v.setFocus()
+            v.setCursor(Qt.CursorShape.CrossCursor)
+            self.ops.win.notice("Drag a box round what to select. Shift adds, Ctrl takes away, Esc cancels", 600000)
+
+    def end(self) -> None:
+        if not self.on:
+            return
+        was = self.start
+        self.on, self.start = False, None
+        QApplication.instance().removeEventFilter(self)
+        v = self.ops.win.viewport
+        v.unsetCursor()
+        self._show(None)
+        if was is None:
+            self.ops.win.notice("", 1)
+
+    def _show(self, r: QRectF | None) -> None:
+        layer = getattr(self.ops.win, "sel_layer", None)
+        if layer is not None:
+            layer.marks.set_box(r)
+
+    def take(self, r: QRectF, mods) -> None:
+        """Pick what the box touches."""
+        ops = self.ops
+        v = ops.win.viewport
+        got = [k for k in ops.seen() if (q := v.object_rect(k)) is not None and r.intersects(q.adjusted(-0.5, -0.5, 0.5, 0.5))]
+        have = ops.several()
+        if mods & Qt.KeyboardModifier.ControlModifier:
+            ops.set_picked([k for k in have if k not in got])
+        elif mods & Qt.KeyboardModifier.ShiftModifier:
+            ops.set_picked([*(k for k in got if k not in have), *have] if have else got)
+        else:
+            ops.set_picked(got)
+        n = len(ops.several())
+        ops.win.notice(f"{n} selected" if n else "Nothing selected", 2500)
+
+    def eventFilter(self, obj, e) -> bool:  # noqa: N802
+        t = e.type()
+        if not self.on:
+            return False
+        if t in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            if e.key() == Qt.Key.Key_Escape:
+                if t == QEvent.Type.KeyPress:
+                    self.end()
+                e.accept()
+                return True
+            return False
+        if t not in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease) or not (obj.isWidgetType() or obj.isWindowType()):
+            return False
+        at = QPointF(self.ops.win.viewport.mapFromGlobal(e.globalPosition()))
+        if t == QEvent.Type.MouseButtonPress:
+            if e.button() != Qt.MouseButton.LeftButton:
+                self.end()
+            else:
+                self.start = at
+        elif self.start is not None:
+            box = QRectF(self.start, at).normalized()
+            if t == QEvent.Type.MouseMove:
+                self._show(box)
+            elif e.button() == Qt.MouseButton.LeftButton:
+                self.end()
+                self.take(box, e.modifiers())
+                return False  # the view hears the button go up too
+        return True
+
+
+
+
+__all__ = ["BoxPick", "FAR", "GROUPED", "PIVOT_WORDS", "Picks", "common_joints", "joint_word"]

@@ -20,6 +20,34 @@ def hidden(scene) -> frozenset:
     return gone(scene, True) if scene is not None else frozenset()
 
 
+def locked(scene) -> frozenset:
+    """Objects a click or a box in the view passes by: switched off by their own setting or by their groups."""
+    from ..core import groups
+
+    if scene is None:
+        return frozenset()
+    return frozenset(n for n, p in props(scene).items() if p.get("selectable") is False) | groups.off(getattr(scene, "graph", None), "pick")
+
+
+def empty_lines(place: np.ndarray, size: float, show: str) -> np.ndarray:
+    """An empty's mark as line pairs in the world."""
+    t = np.linspace(0, 2 * np.pi, 33)
+    ring = np.stack([np.cos(t), np.sin(t), 0 * t], 1)
+    ring = np.repeat(ring, 2, 0)[1:-1]
+    if show == "cube":
+        k = [(a, b) for a in range(8) for b in range(a + 1, 8) if np.sum(CUBE[a] != CUBE[b]) == 1]
+        pts = CUBE[np.array(k).reshape(-1)]
+    elif show == "sphere":
+        pts = np.concatenate([ring, ring[:, [0, 2, 1]], ring[:, [2, 0, 1]]])
+    elif show == "circle":
+        pts = ring
+    elif show == "arrow":
+        pts = np.array([[0, 0, 0], [0, 0, 1], [0, 0, 1], [0.12, 0, 0.8], [0, 0, 1], [-0.12, 0, 0.8], [0, 0, 1], [0, 0.12, 0.8], [0, 0, 1], [0, -0.12, 0.8]])
+    else:
+        pts = np.stack([-np.eye(3), np.eye(3)], 1).reshape(-1, 3)
+    return ((pts * size) @ place[:3, :3].T + place[:3, 3]).astype(np.float32)
+
+
 def undrawn(scene) -> frozenset:
     """Objects whose own surface is not drawn: their wires or bounds stand for them."""
     return frozenset(n for n, p in props(scene).items() if p.get("display_as") in ("WIRE", "BOUNDS")) if scene is not None else frozenset()
@@ -255,4 +283,4 @@ class Paths:
         return out
 
 
-__all__ = ["Paths", "bounds_lines", "colour_of", "edges", "frame_of", "hidden", "in_front", "labels", "loose", "marks", "solid", "surface", "undrawn"]
+__all__ = ["Paths", "bounds_lines", "colour_of", "edges", "empty_lines", "frame_of", "hidden", "in_front", "labels", "locked", "loose", "marks", "solid", "surface", "undrawn"]
