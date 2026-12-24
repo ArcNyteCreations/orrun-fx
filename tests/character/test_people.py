@@ -389,3 +389,14 @@ def test_a_child_changed_after_the_check_is_still_dressed(tmp_path):
     object.__setattr__(s, "base_layer", False)
     with pytest.raises(ValueError):
         P.build("x", s, tmp_path, look=False)
+
+
+def test_lights_go_round_the_whole_body(scene):
+    """The scene map and a light preset know a person's body before anything is simulated, not only the point it stands on."""
+    e = scene
+    name = e.scene.characters[0].name
+    lo, hi, _ = e._subject(name)
+    assert hi[2] - lo[2] > 1.0 and abs(lo[2]) < 0.05
+    e.apply_light_preset("portrait", subject=name, eye=[0.4, -1.8, 1.1])
+    key = next(x for x in e.get_lighting()["lights"] if x["name"] == "key")
+    assert key["position"][2] > hi[2] and key["size"] > 0.3  # above the head, not at the feet
