@@ -304,6 +304,9 @@ FACE_FINE = {"melanin_1200um": 0.276, "melanin_3mm": 0.201, "blood_1200um": 0.21
 # vary-ethnicity-age; no figures given). At definition 1 their epidermis is this thin, a* 18 where the face has 11 (15 without).
 LIPS_MM = 0.02
 ROUGH_LOOK = {"sebum": -0.22, "sweat": -0.12, "dryness": 0.22}  # what the skin's film does to its roughness
+# Oil lies in patches, so a highlight breaks up instead of ending in one clean edge (the idea is Humanoit's "oil variation",
+# github.com/azakhary/humanoit, MIT; nothing is copied). How far roughness swings at definition 1, by patch size in m: judged.
+OIL_PATCHES = {0.0025: 0.07, 0.007: 0.05}
 _ROUGH_MEAN = -0.22 * 0.15 - 0.12 * 0.08 + 0.22 * 0.15  # at the film of plain skin
 
 
@@ -440,6 +443,10 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
     np.clip(v[:, 5], *SO.RANGES["scatter"], out=v[:, 5])
     film = sum(a * v[:, NAMES.index(k)] for k, a in ROUGH_LOOK.items()) - _ROUGH_MEAN
     rough = float(s["roughness"]) + float(s["oiliness"]) * film
+    if much > 0:
+        dull = 1 - np.max(np.stack([w["nail_bed"], w["lips"]]), axis=0)
+        for k, (size, a) in enumerate(OIL_PATCHES.items()):
+            rough = rough + much * a * dull * (0.4 + 0.6 * w["face"]) * value_noise(at.p, size, seed, 12 + k)
     for y in lay["shine"]:
         rough = rough + (y.p["roughness"] - rough) * _weight(y, at)
     pig = np.zeros((m, 3))
