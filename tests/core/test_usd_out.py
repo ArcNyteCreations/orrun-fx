@@ -121,8 +121,8 @@ def test_scene_names_never_take_fixed_prims(tmp_path):
     sim, rec = BigSim(), CacheRecorder()
     sim.scene = s
     sim.solvers["rigid"].body_transforms = lambda: np.array([[0, 0, 0, 0, 0, 0, 1]] * 2, np.float32)
-    sim.solvers["rigid"].debris = type("D", (), {"chunks": lambda _: (np.zeros((2, 3), np.float32), np.ones(2), None),
-                                                 "dust": lambda _: (np.zeros((3, 3), np.float32),)})()
+    sim.solvers["rigid"].debris = type("D", (), {"chunks": lambda _: (np.zeros((2, 3), np.float32), np.ones(2), np.zeros((2, 3), np.float32)),
+                                                 "dust": lambda _: (np.zeros((3, 3), np.float32), np.zeros(3, np.float32))})()
     del sim.solvers["fluid"]
     rec.record(sim)
     rec.write_usda(tmp_path / "n.usda", s)

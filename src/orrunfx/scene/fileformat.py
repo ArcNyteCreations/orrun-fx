@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 33
+FORMAT_VERSION = 36
 
 
 class FormatError(ValueError):
@@ -325,9 +325,9 @@ def _v31_to_v32(d: dict) -> dict:
     old = {"ocean_chop": 0.0, "most_steps": 0}  # round waves, and as many steps as the water asks for
     g = d.get("graph")
     nodes = g.get("nodes") if isinstance(g, dict) else None
-    rows = [n.get("params") for n in (nodes.values() if isinstance(nodes, dict) else nodes or [])
-            if isinstance(n, dict) and n.get("type") == "liquid_body"]
-    for b in (*rows, *(d.get("liquid_bodies") or [])):
+    nodes = list(nodes.values()) if isinstance(nodes, dict) else nodes if isinstance(nodes, list) else []
+    rows = [n.get("params") for n in nodes if isinstance(n, dict) and n.get("type") == "liquid_body"]
+    for b in (*rows, *_list(d, "liquid_bodies")):
         if isinstance(b, dict):
             for k, v in old.items():
                 b.setdefault(k, v)
@@ -356,6 +356,29 @@ def _v32_to_v33(d: dict) -> dict:
 
 # settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
+
+
+def _v33_to_v34(d: dict) -> dict:
+    """Format 34: sand stays inside a tank's corners, and a wet bed has no false air pockets (``settings.tight_beds``).
+    Older files keep the sand they were saved with."""
+    if d.get("settings") is None:
+        d["settings"] = {}
+    if isinstance(d["settings"], dict):
+        d["settings"].setdefault("tight_beds", False)
+    return d
+
+
+def _v34_to_v35(d: dict) -> dict:
+    """Format 35: water that comes in or goes out through a shape (taps, hoses, drains). Older files have none; a build
+    that reads up to 34 would take one for a river."""
+    return d
+
+
+def _v35_to_v36(d: dict) -> dict:
+    """Format 36: several shapes in the scene at once, each with a name and a look (``graph.objects``), shapes that collide, boxes
+    that start turned, cloth stiffness, and a switch for the floor. Older files have none of them: they show the one node they
+    showed, and keep their floor."""
+    return d
 
 
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
@@ -392,6 +415,9 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     30: ("force objects: wind, vortex, magnet, push... (none in older files)", _v30_to_v31),
     31: ("the sea in older files is simulated in the Water's box, as saved", _v31_to_v32),
     32: ("cameras and render options at their defaults, object settings renders used to ignore are cleared", _v32_to_v33),
+    33: ("sand in older files lies as it was saved", _v33_to_v34),
+    34: ("taps, hoses and drains for water (none in older files)", _v34_to_v35),
+    35: ("objects with names and looks, shapes that collide, cloth stiffness (none in older files); the floor stays on", _v35_to_v36),
 }
 
 

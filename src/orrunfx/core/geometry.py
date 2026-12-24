@@ -283,7 +283,7 @@ class Geometry:
         return g
 
     def __getstate__(self) -> dict:
-        return {k: v for k, v in self.__dict__.items() if k != "real"}
+        return {k: v for k, v in self.__dict__.items() if k not in ("real", "simple")}
 
     # -- attributes -------------------------------------------------------------------------------
     def has_attrib(self, cls: str, name: str) -> bool:

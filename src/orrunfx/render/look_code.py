@@ -111,6 +111,13 @@ def matgraph(s: looks.Shader, sizes: dict[str, int], lamps=(), field: bool = Fal
     outs = {f"w{i}": V.to(r[f"{i}.weight"], 3) for i in range(n)}
     cover = w.body({**outs, "e_": V.to(r["emit"], 3), "t_": V.to(r["through"], 3)})
     picks = "".join(f"        w[{i}] = A_w{i};\n" for i in range(n))
+    free = any(x.mode in ("translucent", "refraction") or {"n", "transmission"} & set(x.has) for x in s.lobes)
+    together = f"""#if MG_MANY >= {n}
+        c.n = {n};
+        c.free = {int(free)};
+        for (int i = 0; i < {n}; i++) c.all[i] = max(w[i], float3(0.0));
+#endif
+""" if n > 1 else ""
     funcs = [f"""MgCover mg_cover_@(MgIn s, float u)
 {{
 {cover}
@@ -120,7 +127,7 @@ def matgraph(s: looks.Shader, sizes: dict[str, int], lamps=(), field: bool = Fal
         c.pick = mg_choose(w, {n}, u, c.w);
         c.emit = max(A_e_, float3(0.0));
         c.through = clamp(A_t_, 0.0, 1.0);
-        return c;
+{together}        return c;
 }}"""]
     bits = 0
     for i, x in enumerate(s.lobes):

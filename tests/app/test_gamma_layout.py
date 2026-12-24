@@ -246,6 +246,25 @@ def _near(a: QColor, b: QColor, tol: int = 40) -> bool:
     return abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue()) < tol
 
 
+@pytest.mark.parametrize("name", ["", "A long selected object name"])
+def test_a_squashed_row_keeps_every_button_on_the_arm(app, monkeypatch, name):
+    """Where the row cannot fit, Qt squashes the buttons and rounds: the last one stays inside (Windows CI: Graph 1 px out)."""
+    _widen(monkeypatch, 180)
+    w = _window(app, 683, 384)
+    try:
+        st = w.stage
+        for extra in range(0, 60, 3):
+            w.resize(683 + extra, 384)
+            st.set_selection(name)
+            st.place()
+            app.processEvents()
+            if st.tight:
+                for b in st.drawer_buttons.values():
+                    assert st.main_l.arm.rect().contains(b.geometry()), (extra, st.word(b), b.geometry(), st.main_l.arm.rect())
+    finally:
+        w.close()
+
+
 @pytest.mark.parametrize("wide_font", [None, "dejavu", "stretched"], ids=["ui-font", "wide-system-font", "windows-ci"])
 def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_font):
     """200 % zoom on a 1366 x 768 screen is a 683 x 384 window: the two Ls still fit, do not overlap, and every

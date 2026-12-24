@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import warp as wp
 
+from ..destruction.cuts import cuts_of, rubble
 from .commands import Engine
 from . import character_view, cloth_view
 
@@ -38,7 +39,14 @@ class Snapshot:
     debris: np.ndarray | None = None  # debris chunk positions (K, 3)
     debris_size: float = 0.0  # their mean radius (m)
     dust: np.ndarray | None = None  # live dust points (D, 3)
+    # the same chunks for renders: x (K, 3), r (K,), v (K, 3) [m/s], q (K, 4), id (K,), the same all through
+    # a shot, and kind (K,), the index of the breakable among those the rigid solver has
+    chunks: dict | None = None
+    cuts: np.ndarray | None = None  # pieces that broke again so far (destruction.cuts.to_array), None: none can
+    bars: dict | None = None  # steel bars in broken things, as drawn (solvers/rigid_slang.py bar_lines)
+    dust_age: np.ndarray | None = None  # each dust point's age, 0 new to 1 gone (D,)
     sheets: dict = field(default_factory=dict)  # metal sheet name -> (points (V, 3), triangles (F, 3))
+    sheet_v: dict = field(default_factory=dict)  # of the sheets that can tear: the points' velocities [m/s]
     # MPM body name -> (positions (N, 3), speeds (N,), material colour (3,)); every k-th past VIEW_POINTS in all
     mpm: dict = field(default_factory=dict)
     mpm_radius: float = 0.0
@@ -120,15 +128,18 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.points_total = len(f.x)
     if "rigid" in sim.solvers:
         s.bodies = sim.solvers["rigid"].body_transforms().copy()
+        s.cuts = cuts_of(sim.solvers["rigid"])
+        s.bars = sim.solvers["rigid"].bar_lines() if hasattr(sim.solvers["rigid"], "bar_lines") else None
         s.joints = sim.solvers["rigid"].joint_points()
-        deb = getattr(sim.solvers["rigid"], "debris", None)
-        if deb is not None:
-            x, r, _ = deb.chunks()
-            s.debris, s.debris_size = x, float(r.mean()) if len(r) else 0.0
-            s.dust = deb.dust()[0]
+        rub = rubble(sim.solvers["rigid"])
+        if rub is not None:
+            s.chunks, s.dust, s.dust_age = rub
+            r = s.chunks["r"]
+            s.debris, s.debris_size = s.chunks["x"], float(r.mean()) if len(r) else 0.0
     if "metal" in sim.solvers:
         m = sim.solvers["metal"]
         s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}
+        s.sheet_v = {sh.name: m.core.velocities(sh.name) for sh in m.sheets if sh.tear > 0}
     s.characters = character_view.gather(engine)
     s.cloth = cloth_view.gather(engine)
     if "hair" in sim.solvers:

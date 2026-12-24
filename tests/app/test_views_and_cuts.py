@@ -80,3 +80,19 @@ def test_cut_hole_with_lists_the_other_shapes_and_cuts(app, win):
     got = {o["id"]: o for o in w.engine.list_objects()["objects"]}
     assert got[tool]["inside"] == box and w.ops.current()[0] == box
     assert w.engine.scene.graph["nodes"][got[box]["node"]]["params"]["mode"] == "subtract"
+
+
+def test_a_number_past_the_limit_becomes_the_limit(app):
+    from orrunfx.app.main_window import ScrubSpinBox
+
+    s = ScrubSpinBox()
+    s.setRange(0.0, 50.0)
+    s.setDecimals(3)
+    s.setSuffix(" m")
+    s.show()
+    for typed, want in (("230", 50.0), ("23", 23.0), ("-4", 0.0), ("7.25", 7.25)):
+        s.setFocus()
+        s.selectAll()
+        QTest.keyClicks(s, typed)
+        s.interpretText()
+        assert s.value() == want, typed

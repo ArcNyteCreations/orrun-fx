@@ -307,6 +307,8 @@ class ObjectCommands:
         d, dR, s = np.asarray(d, float), np.asarray(dR, float), np.asarray(s, float)
         key, node = self._shape(object)
         kind = self._kind_of(self.scene.graph, node)
+        if self._is_land(node):
+            raise CommandError("The land stays where it is; move the other things over it")
         if kind not in MOVER:
             raise CommandError(f"{SO.label(self.scene.graph, key)} can't be moved as a whole; move the nodes that make it")
         even = bool(np.allclose(s, s[0]) and s[0] > 0)
@@ -360,6 +362,10 @@ class ObjectCommands:
         m = 0.5 * (np.asarray(lo, float) + np.asarray(hi, float))
         return np.where(np.isfinite(m) & (np.abs(m) < 1e5), m, 0.0)
 
+    def _is_land(self, node: str) -> bool:
+        """A built terrain: the view, water and scatters read it from its own node, so a transform step after it would hide it."""
+        return any(G.type_for(self.scene.graph["nodes"][k]).category == "terrain" for k in self._chain(node))
+
     def _base(self, node: str) -> str:
         """The shape an object's chain starts from: back along each step's first input."""
         return self._chain(node)[-1]
@@ -400,7 +406,7 @@ class ObjectCommands:
         key, node = self._shape(object)
         data = self.scene.graph
         kind = self._kind_of(data, node)
-        if kind not in MOVER:
+        if kind not in MOVER or self._is_land(node):
             raise CommandError(f"{SO.label(data, key)} has no place of its own")
         c = self._origin(node, frame)
         out = {"id": key, "even": kind == "field", "base": self._base(node), "location": [float(x) for x in c],

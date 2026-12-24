@@ -101,3 +101,37 @@ def test_shelf_brush_and_shift_smooth(app, stage):
     vp.groom_stroke, vp.groom_smooth, vp.groom_invert = [[0, 0, 0.1], [0, 0.01, 0.1]], True, False
     QTest.mouseRelease(vp, Qt.LeftButton)
     assert got == [{"smooth": True}]
+
+
+def test_the_groom_tool_draws_on_a_picked_curve_brush(app, stage):
+    """Grass and vines take the same brushes: the picked Curve Brush gets the strokes, begun on a curve itself."""
+    w = stage
+    for cmd, args in [("create_node", {"type": "curve_shape", "name": "stem", "params": {"shape": "helix", "points": 20}}), ("create_node", {"type": "curves_brush", "name": "hand"}),
+                      ("connect", {"source": "stem", "output": "geometry", "target": "hand", "input": "geometry"}),
+                      ("set_node_flag", {"node": "hand", "flag": "display"})]:  # fmt: skip
+        w._graph_edit(cmd, **args)
+    wait(app, lambda: not w.busy and w.pending == 0 and "hand" in w.engine.scene.graph["nodes"])
+    w.pick_node("hand")
+    assert w.groom_target(create=False) == "hand" and w.viewport.groom_curves()
+    w.set_groom_brush("length")
+    wait(app, lambda: not w.busy and w.pending == 0 and w.viewport.overlay_display is not None and len(w.viewport.overlay_display.edges))
+    assert w.engine.scene.graph["nodes"]["hand"]["params"]["brush"] == "grow"
+    import numpy as np
+
+    vp, at = w.viewport, np.asarray(w.viewport.overlay_display.edges[0], float)
+    eye = vp.camera.eye()
+    vp.set_tool("groom") if hasattr(vp, "set_tool") else None
+    assert np.allclose(vp.groom_hit(eye, at - eye), at, atol=1e-6)
+    vp.groom_stroke = [at]
+    through = vp.groom_hit(eye, at + [0.0, 0.0, 0.2] - eye)  # through the air, facing the view
+    assert through is not None and abs(np.dot(through - at, at - eye)) < 1e-6
+    vp.groom_stroke = None
+    before = np.asarray(w.engine.geometry("hand").P)
+    w._on_groom([at.tolist(), (at + 0.01).tolist()])
+    w._on_groom([at.tolist(), (at + 0.01).tolist()], invert=True)
+    wait(app, lambda: not w.busy and w.pending == 0)
+    import json
+
+    strokes = json.loads(w.engine.scene.graph["nodes"]["hand"]["params"]["strokes"])
+    assert [s["brush"] for s in strokes] == ["grow", "shrink"]
+    assert np.asarray(w.engine.geometry("hand").P).shape == before.shape

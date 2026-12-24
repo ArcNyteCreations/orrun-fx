@@ -243,3 +243,16 @@ def test_cutting_keeps_the_name_and_the_place_and_lists_the_cutter_under_it():
     for _ in range(4):  # the move, the two cuts and the ball
         e.undo()
     assert e.combine_objects(a, b, how="join")["id"] == a
+
+
+def test_the_land_is_not_moved_by_a_step_that_would_hide_it():
+    e = Engine()
+    e.create_node("terrain_macro", "hills")
+    e.create_node("terrain_to_field", "land")
+    e.connect("hills", "terrain", "land", "terrain")
+    e.set_node_flag("land", "display")
+    n = len(e.scene.graph["nodes"])
+    for move in (lambda: e.place_object("land", location=[0, 0, -17]), lambda: e.transform_object("land", move=[0, 0, 1])):
+        with pytest.raises(CommandError):
+            move()
+    assert len(e.scene.graph["nodes"]) == n and e.scene.graph["display"] == "land"

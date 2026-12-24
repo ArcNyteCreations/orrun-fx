@@ -202,3 +202,13 @@ def test_fluid_reactions_reuse_their_buffers():
     second = fluid.reaction_forces("rigid")
     assert first is second
     assert fluid.reaction_forces("rigid") is None  # nothing gathered since the last pull
+
+
+def test_a_shorter_batch_is_added_to_the_first_bodies():
+    """Cloth knows only the first pieces of what broke again; the others still get all that water or air gives them."""
+    def batch(n, v):
+        a = wp.full(n, wp.vec3(*v), dtype=wp.vec3, device="cpu")
+        return ForceBatch(a, wp.clone(a))
+
+    for batches in ([batch(1, (1, 0, 0)), batch(3, (0, 2, 0))], [batch(3, (0, 2, 0)), batch(1, (1, 0, 0))]):
+        np.testing.assert_allclose(sum_batches(batches).force.numpy(), [[1, 2, 0], [0, 2, 0], [0, 2, 0]])

@@ -7,7 +7,7 @@ A joint names two parts (rigid boxes or breakables, or "world"). It is joined wh
   times its share of the seam, so a seam tears open bond by bond from where it is loaded;
 * bolt, nail: ``fasteners`` points spread along the contact, each with ``break_force``: they pop one by one;
 * glue, fixed: bonded faces, ``break_force`` split over the bonds;
-* hinge, ball, slider, spring: one bond at ``point`` (default: the middle of the contact).
+* hinge, ball, slider, piston, spring: one bond at ``point`` (default: the middle of the contact).
 
 A breakable takes part through its pieces nearest each bond, so a welded panel tears off with the piece
 the weld held."""
@@ -21,9 +21,11 @@ import numpy as np
 from ..scene.scene import Joint
 from .bonds import KINDS, UNBREAKABLE, Bond
 
-JOINT_KINDS = ("weld", "bolt", "nail", "glue", "fixed", "hinge", "ball", "slider", "spring")
+JOINT_KINDS = ("weld", "bolt", "nail", "glue", "fixed", "hinge", "ball", "slider", "piston", "spring")
+RUNS = ("hinge", "slider", "piston")  # with limits and a motor
 SEAM_KINDS = ("weld", "bolt", "nail", "glue", "fixed")
 WORLD = "world"
+MOST_TURN = 175.0  # deg: further round, one side cannot be told from the other
 
 # Stiffness of one fastener or weld bond (N/m): steel bolts and welds are far stiffer than the solver can
 # take, so these are softened per joint like glue (glue.solver_stiffness); only their ratio matters.
@@ -150,8 +152,26 @@ def check(j: Joint) -> None:
         raise ValueError(f"joint {j.name!r}: fasteners must be from 0 to 10000")
     if j.kind == "spring" and j.stiffness <= 0:
         raise ValueError(f"joint {j.name!r}: a spring needs a stiffness (N/m)")
+    for k in ("enabled", "pass_through", "limited"):
+        if not isinstance(getattr(j, k), bool):
+            raise ValueError(f"joint {j.name!r}: {k} is true or false")
+    if not all(np.isfinite(v) for v in (j.lower, j.upper, j.motor_speed, j.motor_force, j.damping)) or min(j.motor_force, j.damping) < 0:
+        raise ValueError(f"joint {j.name!r}: motor_force and damping must be 0 or more")
+    if j.limited and j.lower > j.upper:
+        raise ValueError(f"joint {j.name!r}: lower must not be above upper")
+    if j.limited and j.kind == "hinge" and max(-j.lower, j.upper) > MOST_TURN:
+        raise ValueError(f"joint {j.name!r}: a hinge's limits go from -{MOST_TURN:g} to {MOST_TURN:g} degrees")
     if np.linalg.norm(np.asarray(j.axis, dtype=float)) < 1e-9:
         raise ValueError(f"joint {j.name!r}: axis must not be zero")
+
+
+def _run(j: Joint) -> dict:
+    """A hinge's, slider's or piston's limits and motor, in radians and metres."""
+    if j.kind not in RUNS:
+        return {}
+    unit = np.pi / 180.0 if j.kind == "hinge" else 1.0
+    return {"limits": (j.lower * unit, j.upper * unit) if j.limited else None,
+            "motor": (j.motor_speed * unit, j.motor_force) if j.motor_force > 0 else None}
 
 
 def joint_bonds(j: Joint, parts: dict[str, list[Part]], floor_z: float) -> list[Bond]:
@@ -186,7 +206,8 @@ def joint_bonds(j: Joint, parts: dict[str, list[Part]], floor_z: float) -> list[
         a, b = ends(x)
         f = _strength(j.break_force)
         return [Bond(a, b, x, normal_at(x, a), tension=f, compression=f, shear=f, torque=_strength(j.break_torque),
-                     kind=kind, axis=axis, stiffness=j.stiffness if j.kind == "spring" else 0.0, group=j.name)]
+                     kind=kind, axis=axis, stiffness=j.stiffness if j.kind == "spring" else 0.0, group=j.name,
+                     damping=j.damping if j.kind == "spring" else 0.0, **_run(j))]
 
     # seams and fasteners
     if j.point is not None:
@@ -231,11 +252,47 @@ def joint_bonds(j: Joint, parts: dict[str, list[Part]], floor_z: float) -> list[
     return out
 
 
+def nearest(scene, name: str) -> tuple[str, list[float] | None]:
+    """What a solid would be joined to: the nearest other one or "world", and the point (None: they touch, so the joint goes
+    where they meet)."""
+    from scipy.spatial import KDTree
+
+    from .build import floor_height, world_mesh
+
+    def surface(o) -> np.ndarray:
+        if hasattr(o, "weld"):
+            part = box_part(0, o.position, o.half_extents)
+        else:
+            part = hull_part(0, world_mesh(o)[0])
+        return _surface_samples(part, float(np.ptp(part.points, axis=0).max()) / 16)
+
+    solids = {o.name: o for o in (*scene.rigid_boxes, *scene.breakables)}
+    if name not in solids:
+        raise ValueError(f"{name!r} is not a rigid box or a breakable")
+    mine = surface(solids[name])
+    low = mine[int(np.argmin(mine[:, 2]))]
+    floor = floor_height(scene)
+    best, other, point = abs(float(low[2]) - floor), WORLD, np.array([*mine[mine[:, 2] < low[2] + 1e-6].mean(0)[:2], floor])
+    for o in solids.values():
+        if o.name == name:
+            continue
+        theirs = surface(o)
+        far, at = KDTree(theirs).query(mine)
+        near = far <= far.min() + 1e-6
+        if far.min() < best:
+            best, other, point = float(far.min()), o.name, 0.5 * (mine[near] + theirs[at[near]]).mean(0)
+    size = float(np.ptp(mine, axis=0).max())
+    return other, None if best <= max(2e-3, 0.01 * size) else [float(v) for v in point]
+
+
 def network_bonds(joints: list[Joint], parts: dict[str, list[Part]], floor_z: float) -> tuple[list[Bond], dict]:
     """Bonds of every joint, and per joint its range in the returned list."""
     bonds: list[Bond] = []
     ranges: dict[str, range] = {}
     for j in joints:
+        if not j.enabled:
+            ranges[j.name] = range(len(bonds), len(bonds))
+            continue
         new = joint_bonds(j, parts, floor_z)
         ranges[j.name] = range(len(bonds), len(bonds) + len(new))
         bonds += new

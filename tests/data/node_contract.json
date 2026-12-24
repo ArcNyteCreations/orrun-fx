@@ -193,11 +193,19 @@
    "objects"
   ],
   "params": {
+   "active_from": 0,
    "anchored": "on",
+   "asleep": "off",
+   "bend": 0.0,
+   "bounce": 0.0,
+   "breaks": 0,
    "debris": 1.0,
    "density": 0.0,
    "detail": 0.05,
    "dust": 1.0,
+   "dust_cloud": 0.0,
+   "fissure": "",
+   "friction": -1.0,
    "glue": "on",
    "grain": [
     0.0,
@@ -217,21 +225,105 @@
    "impact_focus": 0.0,
    "inside": "",
    "material": "concrete",
+   "max_pieces": 0,
+   "move_damping": 0.0,
    "pieces": 40,
    "position": [
     0.0,
     0.0,
     0.5
    ],
+   "rebar": 0.0,
+   "rebar_size": 0.012,
    "rotation": [
     0.0,
     0.0,
     0.0
    ],
    "seed": 0,
+   "shards": 0.0,
    "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "spots": "",
    "strength": 1.0,
    "style": "auto",
+   "turn_damping": 0.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "breakable@2": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "active_from": 0,
+   "anchored": "on",
+   "asleep": "off",
+   "bend": 0.0,
+   "bounce": 0.0,
+   "breaks": 1,
+   "debris": 1.0,
+   "density": 0.0,
+   "detail": 0.05,
+   "dust": 1.0,
+   "dust_cloud": 0.0,
+   "fissure": "",
+   "friction": -1.0,
+   "glue": "on",
+   "grain": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "half_extents": [
+    0.5,
+    0.1,
+    0.5
+   ],
+   "impact": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "impact_focus": 0.0,
+   "inside": "",
+   "material": "concrete",
+   "max_pieces": 0,
+   "move_damping": 0.0,
+   "pieces": 40,
+   "position": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "rebar": 0.0,
+   "rebar_size": 0.012,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "seed": 0,
+   "shards": 400.0,
+   "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "spots": "",
+   "strength": 1.0,
+   "style": "auto",
+   "turn_damping": 0.0,
    "velocity": [
     0.0,
     0.0,
@@ -612,6 +704,210 @@
    "template": "arm"
   }
  },
+ "climate@1": {
+  "inputs": [],
+  "outputs": [
+   "climate"
+  ],
+  "params": {
+   "by_height": 6.5,
+   "by_sun": 0.0,
+   "day": 1.0,
+   "ground": 0.0,
+   "kind": "temperate",
+   "latitude": 50.0,
+   "month": 7,
+   "own": false,
+   "swing": 9.0,
+   "tilt": 23.44,
+   "warm": 10.0,
+   "wet": 0.6,
+   "wet_swing": 0.0,
+   "year_days": 365.25
+  }
+ },
+ "climate_area@1": {
+  "inputs": [
+   "climate",
+   "map"
+  ],
+  "outputs": [
+   "climate"
+  ],
+  "params": {
+   "at": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "kind": "temperate",
+   "latitude": 50.0,
+   "outline": "",
+   "own": false,
+   "shape": "circle",
+   "size": 100.0,
+   "soft": 50.0,
+   "swing": 9.0,
+   "warm": 10.0,
+   "wet": 0.6,
+   "wet_swing": 0.0
+  }
+ },
+ "climate_ground@1": {
+  "inputs": [
+   "geometry",
+   "climate"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {}
+ },
+ "copies_array@1": {
+  "inputs": [
+   "things",
+   "curve",
+   "steps"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "align": true,
+   "axis": "z",
+   "by": "count",
+   "columns": 5,
+   "count": 5,
+   "distance": 1.0,
+   "ends": "each step",
+   "first": 0,
+   "flip_x": 0.0,
+   "flip_y": 0.0,
+   "flip_z": 0.0,
+   "gap": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "join": 0.0,
+   "last": 0,
+   "layers": 1,
+   "layout": "line",
+   "move": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "per_curve": true,
+   "radius": 1.0,
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "seed": 0,
+   "step_angle": 30.0,
+   "sweep": 360.0,
+   "times": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "vary_axes": "together",
+   "vary_ends": true,
+   "vary_move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "vary_scale": 0.0,
+   "vary_turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "copies_on_parts@1": {
+  "inputs": [
+   "shape",
+   "things",
+   "where",
+   "pick",
+   "scale"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "align": true,
+   "area_times": 1.0,
+   "by_area": false,
+   "even": false,
+   "every": 0.0,
+   "flip_x": 0.0,
+   "flip_y": 0.0,
+   "flip_z": 0.0,
+   "inward": 0.0,
+   "inward_m": 0.0,
+   "keep": false,
+   "lift": 0.0,
+   "on": "faces",
+   "pick": -1,
+   "random_pick": false,
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "seed": 0,
+   "vary_axes": "together",
+   "vary_move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "vary_scale": 0.0,
+   "vary_turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "copies_vary@1": {
+  "inputs": [
+   "geometry",
+   "where"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": "own",
+   "flip_x": 0.0,
+   "flip_y": 0.0,
+   "flip_z": 0.0,
+   "seed": 0,
+   "vary_axes": "together",
+   "vary_move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "vary_scale": 0.0,
+   "vary_turn": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
  "copy_to_points@1": {
   "inputs": [
    "geometry"
@@ -852,6 +1148,408 @@
    "radius": 0.02,
    "sides": 12,
    "twist": 0.0
+  }
+ },
+ "curves_blend@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "keep_length": true,
+   "neighbours": 8,
+   "radius": 0.05
+  }
+ },
+ "curves_braid@1": {
+  "inputs": [
+   "geometry",
+   "tie",
+   "factor"
+  ],
+  "outputs": [
+   "geometry",
+   "tie"
+  ],
+  "params": {
+   "asymmetry": 0.0,
+   "factor": 1.0,
+   "flare": 0.1,
+   "frequency": 6.0,
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "high": 1.0,
+   "low": 1.0,
+   "narrow": 0.3,
+   "opening": 0.5,
+   "radius": 0.01,
+   "seed": 0,
+   "start": 0.1,
+   "thickness": 0.5,
+   "thickness_shape": 0.0,
+   "tie": "none",
+   "tie_scale": 1.0
+  }
+ },
+ "curves_brush@1": {
+  "inputs": [
+   "geometry",
+   "surface"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "brush": "comb",
+   "radius": 0.05,
+   "strength": 1.0,
+   "strokes": "[]"
+  }
+ },
+ "curves_clump@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "falloff": 0.0,
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "keep_length": true,
+   "offset": 0.0,
+   "seed": 0,
+   "shape": 0.0,
+   "threshold": 10000.0,
+   "tip_spread": 0.0
+  }
+ },
+ "curves_curl@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "first": 1.0,
+   "frequency": 5.0,
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "last": 1.0,
+   "radius": 0.01,
+   "random": 0.0,
+   "seed": 0,
+   "start": 0.0
+  }
+ },
+ "curves_displace@1": {
+  "inputs": [
+   "geometry",
+   "surface",
+   "factor",
+   "vector"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": "vector",
+   "distance": 0.0,
+   "factor": 1.0,
+   "shape": 0.0,
+   "vector": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "curves_duplicate@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "amount": 10,
+   "even": true,
+   "radius": 0.005,
+   "seed": 0,
+   "shape": 0.0,
+   "shown": 1.0,
+   "tip_round": 0.0
+  }
+ },
+ "curves_frizz@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "cumulative": false,
+   "distance": 0.002,
+   "factor": 1.0,
+   "keep_length": true,
+   "seed": 0,
+   "shape": 0.0
+  }
+ },
+ "curves_kink@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "amplitude": 0.01,
+   "axis": 0.0,
+   "axis_random": 0.0,
+   "extra": 0,
+   "factor": 1.0,
+   "flat": 0.0,
+   "frequency": 5.0,
+   "kind": "wave",
+   "random": 0.0,
+   "seed": 0,
+   "shape": 0.0
+  }
+ },
+ "curves_length@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drop": true,
+   "factor": 1.0,
+   "length": 0.1,
+   "pin": 0.0,
+   "random": 0.0,
+   "replace": false,
+   "scale": true,
+   "seed": 0,
+   "times": 1.0
+  }
+ },
+ "curves_noise@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": 1.0,
+   "cumulative": false,
+   "distance": 0.01,
+   "each": 0.0,
+   "factor": 1.0,
+   "keep_length": true,
+   "scale": 10.0,
+   "seed": 0,
+   "shape": 0.0
+  }
+ },
+ "curves_profile@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "radius": 0.0005,
+   "replace": true,
+   "root": 1.0,
+   "shape": 0.0,
+   "tip": 0.1
+  }
+ },
+ "curves_roll@1": {
+  "inputs": [
+   "geometry",
+   "surface",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "depth": 0.0,
+   "direction": 0.0,
+   "extra": 0,
+   "factor": 1.0,
+   "length": 0.05,
+   "radius": 0.01,
+   "random": 0.0,
+   "retain": false,
+   "seed": 0,
+   "taper": 0.3,
+   "variation": 0.0
+  }
+ },
+ "curves_rotate@1": {
+  "inputs": [
+   "geometry",
+   "surface",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "about": "surface",
+   "angle": 0.0,
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "factor": 1.0,
+   "lock_ends": false,
+   "random": 0.0,
+   "seed": 0
+  }
+ },
+ "curves_shrinkwrap@1": {
+  "inputs": [
+   "geometry",
+   "surface",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "above": false,
+   "factor": 1.0,
+   "lock_roots": true,
+   "offset": 0.0,
+   "smoothing": 0
+  }
+ },
+ "curves_smooth@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "iterations": 5,
+   "keep_length": false,
+   "lock_tips": false,
+   "shape": 1.0,
+   "weight": 0.5
+  }
+ },
+ "curves_straighten@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "factor": 1.0,
+   "keep_length": true,
+   "shape": 1.0
+  }
+ },
+ "curves_surface@1": {
+  "inputs": [
+   "geometry",
+   "surface"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "write_colour": true
+  }
+ },
+ "curves_tufts@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "group": "",
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "name": "tuft",
+   "seed": 0
+  }
+ },
+ "curves_twist@1": {
+  "inputs": [
+   "geometry",
+   "factor"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "angle": 360.0,
+   "factor": 1.0,
+   "guide_distance": 0.02,
+   "guide_index": "",
+   "guide_mask": "",
+   "seed": 0,
+   "shape": 0.0
+  }
+ },
+ "dead_wood@1": {
+  "inputs": [
+   "plant"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "branch": 0.03,
+   "break_at": 0.0,
+   "by": "stage",
+   "charred": 0.0,
+   "grown_over": true,
+   "how": "uprooted",
+   "hung": 0.0,
+   "kind": "fallen tree",
+   "stage": 1,
+   "top": 0.0,
+   "warm": 10.0,
+   "years": 5.0
   }
  },
  "edge_paths@1": {
@@ -1985,6 +2683,27 @@
    "place": "x y z"
   }
  },
+ "fissure@1": {
+  "inputs": [
+   "objects",
+   "curve"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "branches": 4,
+   "burst": 0.0,
+   "depth": 0.0,
+   "ease": 0.25,
+   "jag": 0.35,
+   "lift": 0.12,
+   "reach": 0.0,
+   "speed": 8.0,
+   "start": 1.0,
+   "width": 0.35
+  }
+ },
  "fluid_block@1": {
   "inputs": [],
   "outputs": [
@@ -2051,6 +2770,25 @@
    "coupled out"
   ],
   "params": {}
+ },
+ "footprints@1": {
+  "inputs": [
+   "line",
+   "print",
+   "terrain",
+   "surface"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "feet": "4",
+   "seed": 1,
+   "side": 0.08,
+   "stride": 0.6,
+   "times": 1,
+   "wander": 0.1
+  }
  },
  "force@1": {
   "inputs": [],
@@ -3075,6 +3813,67 @@
    "value": 1.0
   }
  },
+ "grow_plant@1": {
+  "inputs": [
+   "plant"
+  ],
+  "outputs": [
+   "geometry",
+   "trunk",
+   "wood"
+  ],
+  "params": {
+   "cell": 0.008,
+   "full": "in finals",
+   "leaves": 0,
+   "level": "near",
+   "sides": 0,
+   "trunk": true
+  }
+ },
+ "grow_plants@1": {
+  "inputs": [
+   "plants",
+   "terrain",
+   "surface",
+   "climate",
+   "rules",
+   "maps",
+   "before"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "ages": 3,
+   "by_camera": true,
+   "by_hand": "",
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "clump": 0.0,
+   "clump_size": 15.0,
+   "fine": 1.0,
+   "largest": 1.0,
+   "lean": 2.0,
+   "leaves": "in finals",
+   "name": "trees",
+   "patch": 0.0,
+   "patches": 20.0,
+   "per_ha": 300.0,
+   "room": 0.5,
+   "seed": 1,
+   "seeds": 3,
+   "seen_to": 0.0,
+   "shares": "",
+   "size": 0.0,
+   "smallest": 0.45,
+   "spread": 7.0,
+   "tufts": 22.0
+  }
+ },
  "hair_fur@1": {
   "inputs": [
    "guides",
@@ -3490,6 +4289,27 @@
    "space": "own"
   }
  },
+ "life_sign@1": {
+  "inputs": [
+   "plant"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "animal": "paw",
+   "cover": 0.8,
+   "deep": 0.02,
+   "ground": [
+    0.11,
+    0.075,
+    0.045
+   ],
+   "kind": "leaf litter",
+   "seed": 1,
+   "size": 0.0
+  }
+ },
  "lightning@1": {
   "inputs": [
    "path"
@@ -3544,6 +4364,7 @@
    "objects"
   ],
   "params": {
+   "attach_to": "",
    "cell": 0.02,
    "contact_angle": 90.0,
    "density": 1000.0,
@@ -3558,18 +4379,23 @@
    "foam_speed": 0.6,
    "foam_spray": true,
    "ground": true,
+   "grow": 0.0,
    "hi": [
     0.2,
     0.2,
     0.4
    ],
+   "inherit": 1.0,
    "kill_height": -100.0,
+   "least_steps": 0,
+   "litres": 0.0,
    "lo": [
     -0.2,
     -0.2,
     0.0
    ],
    "map_cell": 0.0,
+   "model": "",
    "most_steps": 500,
    "ocean_against": 1.0,
    "ocean_alignment": 1.0,
@@ -3583,9 +4409,19 @@
    "ocean_reach": 0.0,
    "ocean_shortest": 0.0,
    "ocean_wind": 0.0,
+   "on": true,
+   "push_out": 0.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "roughness": 0.035,
    "seed": 0,
    "shape": "box",
+   "skin": false,
+   "speed": 0.0,
+   "spread": 0.0,
    "step_cells": 1.0,
    "surface_detail": 1.0,
    "surface_radius": 1.2,
@@ -5029,6 +5865,96 @@
   "outputs": [],
   "params": {}
  },
+ "own_map@1": {
+  "inputs": [
+   "terrain"
+  ],
+  "outputs": [
+   "map"
+  ],
+  "params": {
+   "join": "add",
+   "marks": "",
+   "most": 1.0,
+   "name": "My map"
+  }
+ },
+ "own_map_attribute@1": {
+  "inputs": [
+   "geometry",
+   "map"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "name": "",
+   "times": 1.0
+  }
+ },
+ "own_map_fill@1": {
+  "inputs": [
+   "map",
+   "trees"
+  ],
+  "outputs": [
+   "map"
+  ],
+  "params": {
+   "high": 10.0,
+   "invert": false,
+   "low": 0.0,
+   "of": "hollow",
+   "strength": 1.0
+  }
+ },
+ "own_map_line@1": {
+  "inputs": [
+   "map",
+   "curve"
+  ],
+  "outputs": [
+   "map"
+  ],
+  "params": {
+   "closed": false,
+   "points": "-50 0; 50 0",
+   "soft": 0.5,
+   "strength": 1.0,
+   "width": 8.0
+  }
+ },
+ "own_map_mask@1": {
+  "inputs": [
+   "map"
+  ],
+  "outputs": [
+   "feature"
+  ],
+  "params": {
+   "invert": false,
+   "use": "strength"
+  }
+ },
+ "own_map_spot@1": {
+  "inputs": [
+   "map"
+  ],
+  "outputs": [
+   "map"
+  ],
+  "params": {
+   "at": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "erase": false,
+   "size": 20.0,
+   "soft": 0.5,
+   "strength": 1.0
+  }
+ },
  "paint_fill@1": {
   "inputs": [
    "layers",
@@ -5433,6 +6359,209 @@
    "taper": 1.0
   }
  },
+ "plant@1": {
+  "inputs": [],
+  "outputs": [
+   "plant"
+  ],
+  "params": {
+   "age": 0.0,
+   "alone": 0.2,
+   "seed": 1,
+   "settings": "",
+   "species": "oak",
+   "vigour": 1.0
+  }
+ },
+ "plant_blend@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "plant"
+  ],
+  "params": {
+   "mix": 0.5,
+   "name": ""
+  }
+ },
+ "plant_branches@1": {
+  "inputs": [
+   "plant",
+   "curves"
+  ],
+  "outputs": [
+   "plant"
+  ],
+  "params": {
+   "lines": "",
+   "only": false,
+   "shoots": 1.0
+  }
+ },
+ "plant_change@1": {
+  "inputs": [
+   "plant"
+  ],
+  "outputs": [
+   "plant"
+  ],
+  "params": {
+   "colour": [
+    0.1,
+    0.2,
+    0.05
+   ],
+   "how": "times",
+   "setting": "leaf.length",
+   "value": 1.0,
+   "word": ""
+  }
+ },
+ "plant_community@1": {
+  "inputs": [
+   "terrain",
+   "surface",
+   "climate",
+   "rules",
+   "maps",
+   "before"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "by_camera": true,
+   "by_hand": "",
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "density": 1.0,
+   "fine": 1.0,
+   "grass_to": 140.0,
+   "kind": "broadleaf forest",
+   "layers": "",
+   "leaves": "in finals",
+   "seed": 1,
+   "size": 0.0
+  }
+ },
+ "plant_react@1": {
+  "inputs": [
+   "geometry",
+   "by"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "how": "away",
+   "most": 40.0,
+   "reach": 1.5,
+   "soft": 0.6
+  }
+ },
+ "plant_season@1": {
+  "inputs": [
+   "plant",
+   "climate"
+  ],
+  "outputs": [
+   "plant"
+  ],
+  "params": {
+   "by": "climate",
+   "dry": 0.0,
+   "flower": 0.0,
+   "fruit": 0.0,
+   "health": 1.0,
+   "left": 1.0,
+   "open": 1.0,
+   "place": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "turned": 0.0
+  }
+ },
+ "plant_spores@1": {
+  "inputs": [
+   "geometry",
+   "thing"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "colour": [
+    0.55,
+    1.0,
+    0.75
+   ],
+   "eddy": 1.5,
+   "glow": 6.0,
+   "high": 0.3,
+   "keep": true,
+   "life": 8.0,
+   "number": 400,
+   "rise": 0.15,
+   "seed": 1,
+   "size": 0.008,
+   "tumble": 0.0,
+   "vary": 0.5,
+   "wander": 0.5,
+   "way": 0.0,
+   "wind": 0.3
+  }
+ },
+ "plant_trim@1": {
+  "inputs": [
+   "plant"
+  ],
+  "outputs": [
+   "plant"
+  ],
+  "params": {
+   "above": 0.0,
+   "below": 0.0,
+   "cuts": ""
+  }
+ },
+ "plant_vine@1": {
+  "inputs": [
+   "plant",
+   "path"
+  ],
+  "outputs": [
+   "plant"
+  ],
+  "params": {}
+ },
+ "plant_wind@1": {
+  "inputs": [
+   "geometry",
+   "forces"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "bend": 1.0,
+   "branches": 1.0,
+   "gust_size": 30.0,
+   "gusts": 0.5,
+   "leaves": 1.0,
+   "most_own": 60,
+   "own_within": 8.0,
+   "poses": 4,
+   "speed": 5.0,
+   "way": 0.0
+  }
+ },
  "point_code@1": {
   "inputs": [
    "geometry"
@@ -5547,6 +6676,20 @@
    ],
    "to_size": 0.0,
    "turn": 0.0
+  }
+ },
+ "press_down@1": {
+  "inputs": [
+   "geometry",
+   "map"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "bare": 0.75,
+   "most": 75.0,
+   "times": 1.0
   }
  },
  "pyro_preset@1": {
@@ -5727,12 +6870,16 @@
    "objects"
   ],
   "params": {
+   "asleep": "off",
+   "bounce": 0.0,
    "density": 800.0,
+   "friction": 0.5,
    "half_extents": [
     0.06,
     0.06,
     0.06
    ],
+   "move_damping": 0.0,
    "position": [
     0.0,
     0.0,
@@ -5744,6 +6891,12 @@
     0.0
    ],
    "sound_material": "auto",
+   "spin": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "turn_damping": 0.0,
    "velocity": [
     0.0,
     0.0,
@@ -5802,6 +6955,113 @@
    "count": 100,
    "group": "",
    "seed": 0
+  }
+ },
+ "scatter_near@1": {
+  "inputs": [],
+  "outputs": [
+   "rule"
+  ],
+  "params": {
+   "from_edge": false,
+   "keep": "away",
+   "layer": "trees",
+   "soft": 0.0,
+   "within": 1.0
+  }
+ },
+ "scatter_things@1": {
+  "inputs": [
+   "things",
+   "terrain",
+   "surface",
+   "rules",
+   "maps",
+   "before"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "align": 0.0,
+   "amount": 0,
+   "apart": 0.0,
+   "axis": "z",
+   "by_hand": "",
+   "by_high": 1.0,
+   "by_low": 0.0,
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "clump": 0.0,
+   "clump_size": 10.0,
+   "cull": false,
+   "density": 0.1,
+   "even": true,
+   "face": "any way",
+   "face_at": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "fade_from": 50.0,
+   "fade_to": 0.0,
+   "flip": 0.0,
+   "in_order": false,
+   "keep_turn": false,
+   "lean": 0.0,
+   "lean_least": 0.0,
+   "least": 0.0,
+   "margin": 10.0,
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "things",
+   "on": "surface",
+   "patches": 0.0,
+   "room": 0.0,
+   "scale_axes": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale_by": "",
+   "scale_even": 0.0,
+   "scale_high": 1.2,
+   "scale_low": 0.8,
+   "seed": 1,
+   "shown": 1.0,
+   "sink": 0.0,
+   "size": 0.0,
+   "size_high": 1.0,
+   "size_low": 1.0,
+   "together": false,
+   "turn_high": 360.0,
+   "turn_low": 0.0,
+   "up": 0.0,
+   "weights": ""
+  }
+ },
+ "scatter_where@1": {
+  "inputs": [
+   "map"
+  ],
+  "outputs": [
+   "rule"
+  ],
+  "params": {
+   "high": 35.0,
+   "invert": false,
+   "low": 0.0,
+   "soft": 5.0,
+   "strength": 1.0,
+   "use_high": true,
+   "use_low": true,
+   "what": "slope"
   }
  },
  "scene_bone@1": {
@@ -6863,6 +8123,29 @@
    "level": "note",
    "message": "Check this",
    "show": false
+  }
+ },
+ "trail@1": {
+  "inputs": [
+   "terrain",
+   "surface",
+   "avoid"
+  ],
+  "outputs": [
+   "map",
+   "line"
+  ],
+  "params": {
+   "find": true,
+   "fine": 220,
+   "follow": 0.6,
+   "name": "trail",
+   "places": "-20 0; 20 0",
+   "seed": 1,
+   "steep": 12.0,
+   "use": 0.7,
+   "wander": 0.12,
+   "width": 0.5
   }
  },
  "transform@1": {
