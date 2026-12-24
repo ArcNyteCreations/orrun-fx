@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core.limits import index32
 from .outfits import FABRICS, OUTFITS, PIECES, colour_of
 
 HEM = 2.5e-3  # metres a hem is folded in
@@ -890,7 +891,7 @@ class OutfitPose:
                 what, fabric, colour = TRIM[s["make"]]
                 panels.append((what, fabric, np.flatnonzero(made.parts == 1)))
                 colours[what] = colour
-            out[f"{name}.{made.name}"] = {"points": x, "triangles": made.tris.astype(np.int32), "panels": panels, "colours": colours,
+            out[f"{name}.{made.name}"] = {"points": x, "triangles": index32(made.tris), "panels": panels, "colours": colours,
                                           "kind": "outfit", "of": name, "simulated": True}  # fmt: skip
         return out
 
