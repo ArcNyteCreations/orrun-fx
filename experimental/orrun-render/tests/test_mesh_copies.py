@@ -99,8 +99,12 @@ def test_a_renderer_looks_from_another_camera():
     differs is refused."""
     from orrunrender.slang.film import FilmRenderer
 
-    def scene(x, back=None):
+    from orrunrender import field as F
+    from orrunrender.scene import FieldInstance
+
+    def scene(x):
         sc = _scene()
+        sc.fields.append(FieldInstance("ball", F.from_sdf(lambda p: np.linalg.norm(p - [0.0, 0.0, 0.5], axis=-1) - 0.4, (-0.5, -0.5, 0.0), (0.5, 0.5, 1.0), 0.05), np.eye(4)[:3], 0))  # (its store keeps things once it is drawn)
         sc.camera = Camera(position=(x, -4.5, 1.6), target=(0.0, 0.0, 0.8), fov_deg=40.0 + x, width=64, height=48)
         sc.shutter = 0.5
         sc.camera_prev = Camera(position=(x - 0.4, -4.5, 1.6), target=(0.0, 0.0, 0.8), fov_deg=40.0 + x, width=64, height=48)

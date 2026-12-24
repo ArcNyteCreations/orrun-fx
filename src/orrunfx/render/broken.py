@@ -64,16 +64,17 @@ def pieces(br, fr, whole=None) -> list:
 def add(b, br, verts, tris, part, solid) -> None:
     """A breakable's meshes: the outside under its own name, broken faces as ``<name>.inside``, one per part. ``solid``: the piece each
     point belongs to."""
-    from orrunrender.scene import used_points
-
     outer = b.material(outer_look(b, br))
     mats = _parts(b, br)
     if mats is None:
         b.mesh(br.name, verts, tris, outer, parts=solid)
         return
     for k, mat in enumerate([outer, *mats], -1):
-        used, back = used_points(tris[part < 0 if k < 0 else part == k])
-        b.mesh(br.name + ("" if k < 0 else ".inside" + (f".{k}" if k else "")), verts[used], back.reshape(-1, 3), mat, parts=solid[used])
+        mine = tris[part < 0 if k < 0 else part == k]
+        used = np.zeros(len(verts), bool)
+        used[mine] = True
+        back = (np.cumsum(used) - 1)[mine]
+        b.mesh(br.name + ("" if k < 0 else ".inside" + (f".{k}" if k else "")), verts[used], back, mat, parts=solid[used])
 
 
 def _turn(q: np.ndarray, v: np.ndarray) -> np.ndarray:
