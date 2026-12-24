@@ -455,6 +455,9 @@ class BrickStore:
         from . import sdf_native
 
         kw.setdefault("lipschitz", float(model.lipschitz()))
+        scanned = getattr(model, "scanned_cell", None)
+        if scanned is not None and scanned() < cell:  # stones finer than these cells would be cut as edges, and leave cracks
+            kw["edges"] = None
         use = kw.get("use_native")
         token = sdf_native.BAKE_CELL.set(float(cell))  # open imported meshes read as shells this cell's size
         try:
