@@ -72,6 +72,21 @@ def _put(old, keys: list, a: float, b: float) -> list:
     return sorted([*kept, *keys], key=K.frame)
 
 
+def _whole(old, a: float, b: float) -> tuple[float, float]:
+    """The range ``a`` to ``b`` made longer so that it cuts no blink of ``old`` in two."""
+    from ..anim import keys as K
+    from ..anim.curve import channel_parts, value_at
+
+    if old is None:
+        return a, b
+    open_ = [K.frame(k) for k in channel_parts(old)[0] if abs(float(K.value(k))) < 1e-6]
+    if float(value_at(old, a)) > 1e-6:
+        a = max((f for f in open_ if f <= a), default=a)
+    if float(value_at(old, b)) > 1e-6:
+        b = min((f for f in open_ if f >= b), default=b)
+    return a, b
+
+
 def blink_frames(start: float, end: float, fps: float, every: float, seed: int) -> list[float]:
     """When someone blinks between two frames: uneven gaps round ``every`` seconds, as people do."""
     rng = np.random.default_rng(seed)
@@ -216,7 +231,8 @@ class PerformCommands(DressCommands):
 
         c, _face, _s = self._face_of(name)
         if style == "none":
-            new: dict = {k: v for k, v in c.hairstyle.items() if k in FACE_KEYS}
+            face = {"beard", "beard_length", "brows"} & set(c.hairstyle)  # a beard or shaped brows stay, in their colour
+            new: dict = {k: v for k, v in c.hairstyle.items() if k in FACE_KEYS} if face else {}
         else:
             new = {**(c.hairstyle if c.hairstyle.get("style") == style else
                       {k: v for k, v in c.hairstyle.items() if k in ("count", *FACE_KEYS)}), "style": style}  # fmt: skip
@@ -237,6 +253,8 @@ class PerformCommands(DressCommands):
         """Put a ready motion (``list_character_motions``) on character ``name`` from ``frame``, all of it or its first
         ``seconds``: motion capture of a real person fitted to this body, as pose keys. A layer "posture" lets the arms
         hang and the feet stand as they did on that person; mute or fade it to taste. One undo step."""
+        import copy
+
         from . import gaze
         from .motion_import import motion_of
 
@@ -262,7 +280,9 @@ class PerformCommands(DressCommands):
                 for limb, a, b in (("arm", "Shoulder", "Wrist"), ("leg", "Hip", "Ankle")):
                     d = p[:, n.index(side + b)] - p[:, n.index(side + a)]
                     limbs[f"{s}_{limb}"] = np.stack([(d * x).sum(1), (d * y).sum(1), d[:, 2]], 1).mean(0)
-            channels = gaze.posture(c, limbs, at * float(c.fps))
+            bare = copy.copy(c)  # as the motion alone leaves it
+            object.__setattr__(bare, "layers", [ly for ly in c.layers if ly["name"] != POSTURE])
+            channels = gaze.posture(bare, limbs, at * float(c.fps))
             layers = [ly for ly in c.layers if ly["name"] != POSTURE]
             self._tools_write(f"posture of {name}", c, layers=[
                 {"name": POSTURE, "mode": "add", "weight": 1.0, "mute": False, "channels": channels}, *layers])  # fmt: skip
@@ -336,7 +356,10 @@ class PerformCommands(DressCommands):
             new = blink_keys(f * s, float(c.fps))
             if not keys or new[0][0] > keys[-1][0]:
                 keys += new
-        channels = {CHANNEL + n: _put(old.get(CHANNEL + n), keys, a * s, b * s) for n in ("eyeBlinkLeft", "eyeBlinkRight")}
+        channels = {}
+        for n in ("eyeBlinkLeft", "eyeBlinkRight"):
+            was = old.get(CHANNEL + n)
+            channels[CHANNEL + n] = _put(was, keys, *_whole(was, a * s, max([b * s, *(k[0] for k in keys[-1:])])))
         self._face_layer(c, BLINK, {k: v for k, v in channels.items() if v}, f"blinks on {name}")
         return {"name": name, "blinks": when}
 
@@ -345,7 +368,7 @@ class PerformCommands(DressCommands):
         """Character ``name`` turns their gaze to ``target`` ([x, y, z] in metres, or an object's name) at ``frame``: the
         eyes go first, the head follows over ``seconds`` and takes ``head`` (0 to 1) of the turn, and the eyes stay on
         the target while the body moves. They look for ``hold`` seconds (0: to the end of their motion), then keep the
-        head there. ``blink``: a small blink as the gaze goes, as people do. One undo step."""
+        head there. Looks that came after ``frame`` are replaced. ``blink``: a small blink as the gaze goes, as people do. One undo step."""
         from . import gaze
 
         c, face, s = self._face_of(name)

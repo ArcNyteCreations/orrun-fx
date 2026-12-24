@@ -627,11 +627,12 @@ def _detail(roots, guides, near, weight, m: Marks, s: dict, rng):
 class Mover:
     """The guides of one character through time: one call a frame."""
 
-    def __init__(self, hairdo: Hairdo, bind: np.ndarray, fps: float, gravity, device: str):
+    def __init__(self, hairdo: Hairdo, bind: np.ndarray, fps: float = 24.0, gravity=(0.0, 0.0, -9.81), device: str = "cpu", still: bool = False):
         self.hairdo, self.fps = hairdo, float(fps)
         self.unbind = np.linalg.inv(bind)
         self.solver = None
-        if hairdo.has_hair and hairdo.settings["style"] not in PINNED:
+        # (still: it rides the head and nothing more, as a bun and a buzz cut always do)
+        if hairdo.has_hair and not still and hairdo.settings["style"] not in PINNED:
             self._solver(gravity, device)
 
     def _solver(self, gravity, device) -> None:
@@ -665,6 +666,8 @@ class Mover:
 
             x = Rotation.from_quat(rot).apply(self.hairdo.guides.reshape(-1, 3)) + pos
             self.solver.x.assign(x.astype(np.float32))
+            self.solver.v.zero_()
+            self.solver.asleep.zero_()
             for _ in range(SETTLE):
                 self.solver.step(1.0 / self.fps)
 

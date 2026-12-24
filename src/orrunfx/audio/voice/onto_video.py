@@ -38,14 +38,53 @@ def mix(lines, seconds: float, out: Path, under: str = "") -> Path:
     n = max(1, int(round(seconds * RATE)))
     total = np.zeros((n, 2))
     for path, start, volume in [*lines, *([(under, 0.0, 1.0)] if under.strip() else [])]:
-        x, rate = wav.read(Path(str(path).strip().strip('"')).expanduser())
-        x = _to_rate(np.asarray(x, float), rate)
+        x = _sound(path)
         i = int(round(start * RATE))
         a, b = max(i, 0), min(i + len(x), n)
         if b > a:
             total[a:b] += volume * x[a - i:b - i]
     peak = np.abs(total).max()
     return wav.write(out, total / peak if peak > 1.0 else total, RATE, 24)
+
+
+def problem(lines, under: str = "") -> str:
+    """Why these sounds can't go into a video ("" when they can): asked before the first frame is rendered."""
+    if not lines:
+        return ""
+    for path in dict.fromkeys([*(x[0] for x in lines), *([under] if under.strip() else [])]):
+        try:
+            _sound(path)
+        except (OSError, ValueError) as e:
+            return f"the sound {path!r} can't be read: {e}"
+    return ""
+
+
+def _sound(path) -> np.ndarray:
+    """A sound file as (n, 2) at RATE: WAV as it is, anything else (MP3, AAC, FLAC ...) through PyAV."""
+    from .. import wav
+
+    p = Path(str(path).strip().strip('"')).expanduser()
+    if not p.is_file():
+        raise ValueError("it is not there")
+    try:
+        x, rate = wav.read(p)
+        return _to_rate(np.asarray(x, float), rate)
+    except ValueError:
+        pass
+    try:
+        import av
+        import av.audio.resampler as AR
+
+        with av.open(str(p)) as f:
+            # channels are kept: FFmpeg makes mono quieter as it doubles it
+            rs = AR.AudioResampler(format="fltp", layout=f.streams.audio[0].codec_context.layout, rate=RATE)
+            got = [a.to_ndarray().T for frame in f.decode(audio=0) for a in rs.resample(frame)]
+            got += [a.to_ndarray().T for a in rs.resample(None)]
+    except ImportError:
+        raise ValueError("only WAV files can be read without PyAV (pip install av)") from None
+    except (av.error.FFmpegError, IndexError) as e:
+        raise ValueError(f"it holds no sound this app can read ({e})") from None
+    return _to_rate(np.concatenate(got).astype(float), RATE) if got else np.zeros((0, 2))
 
 
 def _to_rate(x: np.ndarray, rate: int) -> np.ndarray:

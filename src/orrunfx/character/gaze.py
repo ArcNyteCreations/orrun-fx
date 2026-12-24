@@ -96,7 +96,7 @@ def look(c, face, target: np.ndarray, start: float, turn: float, end: float, sha
 
     from ..anim import keys as K
     from ..anim.curve import value_at
-    from .perform import LOOK, _put, blink_keys
+    from .perform import LOOK, _put, _whole, blink_keys
 
     from ..solvers.character import load_character, pose_at, root_at, root_matrix
 
@@ -153,11 +153,11 @@ def look(c, face, target: np.ndarray, start: float, turn: float, end: float, sha
     channels = dict(old)
     for n, ks in {**out, **eyes}.items():
         if n in old or any(abs(K.value(k)) > 1e-4 for k in ks):
-            channels[n] = _put(old.get(n), ks, start, end)
-    if blink:
-        for side in ("Left", "Right"):
-            n = f"{CHANNEL}eyeBlink{side}"
-            channels[n] = _put(old.get(n), blink_keys(start, fps, 0.65), start, start + 0.27 * fps)
+            channels[n] = _put(old.get(n), ks, start, np.inf)  # the look before this one is over
+    for side in ("Left", "Right"):
+        n = f"{CHANNEL}eyeBlink{side}"
+        if blink or n in old:
+            channels[n] = _put(old.get(n), blink_keys(start, fps, 0.65) if blink else [], _whole(old.get(n), start, start)[0], np.inf)
     return channels, {"head_turn": [round(hy, 2), round(hp, 2)], "gaze": [round(yaw, 2), round(pitch, 2)],
                       "short_by": round(worst, 2)}  # fmt: skip
 

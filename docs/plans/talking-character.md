@@ -31,7 +31,8 @@ and says a typed line with matching mouth and sound, rendered to a video.
 2. Face channels `face:<ARKit name>` on a character, keyed like any channel; `face_expression`, `face_blink`, `look_at`.
 3. `character_say(name, text or file, frame)`: voice, mouth, and the sound in the rendered video.
 4. `character_hair(name, style, colour, settings)`: bob and short, with brows and lashes, moved by the hair solver.
-5. Clothes: the built-in T-shirt and shorts, in any colour. An outfit from the cloth solver on a character is **left for later**: the
+5. Clothes: the built-in T-shirt and shorts, in any colour. Plain garments are drawn as cloth sheets,
+   like simulated ones (baked as fields, a hem folded back on itself cracked). An outfit from the cloth solver on a character is **left for later**: the
    clip doesn't need it, and `dress` only takes imported bodies today.
 6. `character_motion(name, clip)`: a small shelf with a standing idle.
 7. The clip itself, from a script of these commands kept in `examples/`.
