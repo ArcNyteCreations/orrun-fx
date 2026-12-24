@@ -8,7 +8,7 @@ animate_move("ship", bend=[0, 0, 12], face="turn and tilt", front="+X")  # same 
 animate_move("lantern", by=[0, 0, 0], bob=0.05, bob_seconds=4)      # floats on the spot
 ```
 
-In the app: pick the thing, choose **Object > Move From Here To There** (F3 finds it too), then click where it should go. The
+In the app: pick the thing, choose **Object > Move from Here to There** (F3 finds it too), then click where it should go. The
 path shows in the view with three dots to drag (start, bend, end), and the sidebar has the time, the easing and the rest.
 Dragging the thing itself later carries its whole path along. **Take the Move Away** in that section puts it back as it was (`stop_moving("ship")`).
 
@@ -17,8 +17,8 @@ takes the place of what it did from its start frame on. Each call is one undo st
 
 | What moves | How |
 |---|---|
-| A mesh, points, an effect | a **Move From Here To There** node after everything that shapes it |
-| A field model | a **Move Field From Here To There** node; renders bake the field once and place it at every frame, with motion blur |
+| A mesh, points, an effect | a **Move from Here to There** node after everything that shapes it |
+| A field model | a **Move Field from Here to There** node; renders bake the field once and place it at every frame, with motion blur |
 | A camera | position keys on its Camera Body; it keeps looking at its target |
 | An animated box | keys of its own |
 | A character | root keys; it slides, its legs do not walk |

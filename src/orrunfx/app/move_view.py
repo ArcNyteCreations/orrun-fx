@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Move From Here To There in the window (docs/MOVE.md): its way drawn in the view with a dot to drag at the start, the end
+"""Move from Here to There in the window (docs/MOVE.md): its way drawn in the view with a dot to drag at the start, the end
 and the middle, and its section in the sidebar.
 
 ``core/move_commands.py`` makes the move; ``object_ops.py`` lets the picked object follow the mouse to where it goes."""
@@ -72,10 +72,10 @@ def section(win, key: str):
     from .main_window import NODE_OWNER
     from .widgets import PropPanel
 
-    panel = PropPanel("Move From Here To There")
+    panel = PropPanel("Move from Here to There")
     node = carrier(win, key)
     if node is None:
-        b = QPushButton("Move From Here To There")
+        b = QPushButton("Move from Here to There")
         b.setObjectName("moveStart")
         b.setToolTip("It follows the mouse to where it should go: click there. It sets off at the frame on screen and takes 2 seconds,\n"
                      "which you can change here afterwards")

@@ -45,7 +45,7 @@ class ObjectOps(QObject, Picks):
         self.box = BoxPick(self)
         self.many: list[str] = []  # the objects that follow the mouse together, when there are several
         self.kind: Any = None  # the move, turn or scale that follows the mouse now
-        self.travel = False  # the move is to where it goes (Move From Here To There), not of the thing itself
+        self.travel = False  # the move is to where it goes (Move from Here to There), not of the thing itself
 
     # -- which object ---------------------------------------------------------------------------------
     @property

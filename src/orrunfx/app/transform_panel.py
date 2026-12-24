@@ -54,9 +54,9 @@ def fill(win, key: str) -> str | None:
     win.params_layout.addWidget(panel)
     from . import look_panel, move_view
 
-    win.params_layout.addWidget(move_view.section(win, key))
     if not win.ops.is_empty(key):
         win.params_layout.addWidget(look_panel.panel(win, key, None))
+    win.params_layout.addWidget(move_view.section(win, key))
     from . import attach_panel
 
     if (rel := attach_panel.panel(win, key)) is not None:

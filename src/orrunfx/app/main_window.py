@@ -1054,7 +1054,7 @@ class MainWindow(QMainWindow):
         self.act_turn = A("Rotate", lambda: self.ops.start("turn"), None, "tool_rotate", tip="Rotate the selection  (R)")
         self.act_scale = A("Scale", lambda: self.ops.start("scale"), None, "tool_scale", tip="Scale the selection  (S)")
         self.act_duplicate = A("Duplicate", self.ops.duplicate, None, "tool_duplicate", tip="A copy of the selection, which then follows the mouse  (Shift+D)")
-        self.act_travel = A("Move From Here To There", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
+        self.act_travel = A("Move from Here to There", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
                             tip="It follows the mouse to where it should go, and gets there over time: no keys to set")
         self.act_rename = A("Rename", self.rename_selected, None, "greasepencil", tip="Type a new name in the list  (F2)")
         self.act_key = A("Insert Keyframe", lambda: self.ops.key(), None, "keyframe_hlt", tip="Key its location, rotation and scale at this frame  (I)")
