@@ -312,9 +312,10 @@ jobs:
           restore-keys: warp-${{ runner.os }}-py${{ matrix.python }}-
       - name: Which processor this machine has (Mesa's compiled code only fits the type it was made on)
         id: machine
+        if: env.RUN_TESTS == 'true'
         shell: bash
-        run: |  # Windows has no lscpu: the name stays empty, and Mesa keeps nothing on disk there
-          echo "cpu=$(lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9\n' '-')" | tee -a "$GITHUB_OUTPUT"
+        run: |
+          echo "cpu=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9\n' '-')" | tee -a "$GITHUB_OUTPUT"
       - name: Compiled shaders (saved each night by ui-stress.yml, which runs this whole suite; only read here)
         # cold, one scene's sims take minutes to compile on the CPU driver: test_monkey[1] hit its 10 minute limit that way
         # in every full run, and the worker that ended it took the coverage data along (nightly, 2026-12-24)
