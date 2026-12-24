@@ -69,33 +69,40 @@ def bake_shape(src, st: B.BrickStore, rs: RM.RecipeSource, xf, box, brick, facin
     st.recipe = RM.store_extras(rs, xf, box)
 
 
+def pores_of(w: dict[str, np.ndarray], fr: np.ndarray, old: float, pores: float, definition: float) -> tuple[np.ndarray, np.ndarray]:
+    """Pores a cm2 and their size in mm, with the Pores and Definition sliders in. Definition widens a face's pores only."""
+    dens, size = RM.pore_values(w, fr, old)
+    cheek = (w["cheek"] > 0.4) & (w["tzone"] <= 0.4) & (w["nose"] <= 0.4) & (dens > 0)
+    dens[cheek], size[cheek] = CHEEK[0], CHEEK[1] * (1 + RM.RELIEF_LOOK["pore_size.old"] * old)
+    face, t = w["face"] > 0.4, min(definition, 1.0)
+    d1, s1 = dens.copy(), size.copy()  # at Definition 1; a place in several parts takes the last one's
+    for part, (d, s) in VISIBLE.items():
+        on = (w[part] > 0.4) & (dens > 0) & (fr <= 0.2)
+        d1[on], s1[on] = d, s * (1 + RM.RELIEF_LOOK["pore_size.old"] * old)
+    dens, size = dens + (d1 - dens) * t, size + (s1 - size) * t
+    size = np.where(face, size * (1 + 0.2 * max(definition - 1, 0.0)), size)
+    most = np.where(face, PORE_MOST + (WIDE - PORE_MOST) * t, PORE_MOST)
+    # a hole is held at its largest; what the slider or age asks for past it goes into more of them, so as much skin is pore
+    wide = size * pores
+    dens = np.where(wide > most, np.clip(dens * (wide / most) ** 2, 0, np.maximum(dens, 600.0)), dens)
+    return (dens if pores > 0 else 0 * dens), np.clip(wide, 0.05, most)
+
+
 def wear(st: B.BrickStore, brick, facing, p, weights: dict[str, np.ndarray], r: int, age: float, pores: float, wrinkles: float, seed: int, definition: float = 0.0) -> None:
     """The pores and wrinkles of one skin. ``p`` and ``weights`` are at the shape's texels, ``friction`` among them."""
     at, w = coarser(p, r), {k: coarser(v, r) for k, v in weights.items()}
     old = float(np.clip((age - 30.0) / 50.0, 0.0, 1.0))
     fr = w["friction"]
-    dens, size = RM.pore_values(w, fr, old)
-    cheek = (w["cheek"] > 0.4) & (w["tzone"] <= 0.4) & (w["nose"] <= 0.4) & (dens > 0)
-    dens[cheek], size[cheek] = CHEEK[0], CHEEK[1] * (1 + RM.RELIEF_LOOK["pore_size.old"] * old)
-    most, t = PORE_MOST, min(definition, 1.0)
-    if definition > 0:
-        most = WIDE
-        for part, (d, s) in VISIBLE.items():
-            on = (w[part] > 0.4) & (dens > 0) & (fr <= 0.2)
-            dens[on], size[on] = dens[on] + (d - dens[on]) * t, size[on] + (s * (1 + RM.RELIEF_LOOK["pore_size.old"] * old) - size[on]) * t
-        size = size * (1 + 0.2 * max(definition - 1, 0.0))
-    # a hole is held at its largest; what the slider or age asks for past it goes into more of them, so as much skin is pore
-    wide = size * pores
-    dens = np.where(wide > most, np.clip(dens * (wide / most) ** 2, 0, np.maximum(dens, 600.0)), dens)
+    dens, wide = pores_of(w, fr, old, pores, definition)
     deep, cell = RM.relief_values(at, w, fr, old, seed)
     deep = deep * (1 + definition * np.where(w["face"] > 0.4, DEEPER["face"], DEEPER["body"]) * (1 - np.clip(fr, 0, 1)))
     vals: dict[str, Any] = {
-        "pores": np.stack([dens if pores > 0 else 0 * dens, np.clip(wide, 0.05, most)], 1),
+        "pores": np.stack([dens, wide], 1),
         "relief": np.stack([np.clip(deep * wrinkles, 0.0, 0.1), np.clip(cell, 0.2, 1.0)], 1)}  # fmt: skip
     for name, v in vals.items():
         ch = RM.channel(name, SLOW_R)
-        if name == "pores" and most > PORE_MOST:
-            ch = replace(ch, scale=(RM.RECIPE["pores"][1][0], (most - 0.05) / 255), offset=(0.0, 0.05))
+        if name == "pores" and definition > 0:
+            ch = replace(ch, scale=(RM.RECIPE["pores"][1][0], (WIDE - 0.05) / 255), offset=(0.0, 0.05))
         put(st, ch, brick, facing, ch.stored(v))
     lines = st.recipe.get("creases")
     if lines is not None and wrinkles != 1:

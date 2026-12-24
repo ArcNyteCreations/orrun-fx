@@ -476,7 +476,7 @@ def face_masks(coarse: np.ndarray) -> dict[str, np.ndarray]:
             "hairline": blob(0.0, 2.2, 1.5, 0.35)}  # fmt: skip
 
 
-def skin_source(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict):
+def skin_source(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, spec: Spec, seed: int = 0):
     """The whole fine body as ``person_skin`` takes it."""
     from .person_skin import source
 
@@ -485,7 +485,7 @@ def skin_source(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dic
     used, inv = np.unique(body, return_inverse=True)
     to = S.tocsr()[used]
     masks = {k: to @ m for k, m in face_masks(coarse).items()}
-    return source(to @ coarse, inv.reshape(-1, 3), names, [joints[n] for n in names], to @ W, masks), used
+    return source(to @ coarse, inv.reshape(-1, 3), names, [joints[n] for n in names], to @ W, masks, spec.age, 1.0 if spec.sex == "male" else -1.0, seed), used
 
 
 def _eye_image(colour: str, size: int = 1024) -> np.ndarray:
@@ -557,6 +557,7 @@ def _spread(img: np.ndarray, row, col, steps: int = 6) -> np.ndarray:
 def build(name: str, spec: Spec, out_root: Path, look: bool = True, skin_mm: float = 0.0, log=None) -> tuple[str, dict]:
     """Make the person and publish the package: (root layer, report)."""
     import json
+    import zlib
     from dataclasses import asdict
 
     from splatchar.bodyrig.weights import strongest
@@ -587,17 +588,19 @@ def build(name: str, spec: Spec, out_root: Path, look: bool = True, skin_mm: flo
                             joint_indices=ji, joint_weights=jw)  # fmt: skip
     for (_i, centre, _r), side in zip(mesh.eyes, "lr", strict=True):
         ch.skeleton.bind[names.index(f"{side}_eye")][:3, 3] = centre
+        joints[f"{side}_eye"] = np.array(centre, float)  # the eyelids' skin is placed by it
     ch.source = "Body and face shapes: MakeHuman team, CC0. " + ch.source.replace("Imported body mesh (its own licence applies); ", "")
     pub = publish(ch, out_root, note=f"person, {spec.age:g} years")
     face.save(pub.path, [str(n) for n in d["face_names"]], mesh)
     (Path(pub.path).parent / "person.json").write_text(json.dumps(asdict(spec), indent=1), encoding="utf-8")
     if look:
-        src, used = skin_source(coarse, W, names, joints)
-        skin = person_skin.recipe(spec.tone, spec.age)
+        seed = zlib.crc32(name.encode())  # nobody shares moles or fingerprints with someone else
+        src, used = skin_source(coarse, W, names, joints, spec, seed)
+        skin = person_skin.recipe(spec.tone, spec.age, seed)
         colour = np.zeros((_fine()[0].shape[0], 3))
         colour[used] = person_skin.colours(src, skin)
         report["look"] = body_look.bake(pub.path, mesh.points, mesh.tris, look_of(mesh, spec, colour), skin_mm or body_look.SKIN_MM,
-                                        wear=lambda st: person_skin.wear(st, src, skin, spec.age))  # fmt: skip
+                                        wear=lambda st: person_skin.wear(st, src, skin, spec.age, seed))  # fmt: skip
     report["points"] = len(mesh.points)
     return str(pub.path), report
 
