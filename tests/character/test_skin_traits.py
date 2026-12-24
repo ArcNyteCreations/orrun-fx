@@ -707,8 +707,10 @@ def test_definition_on_a_face_swings_as_the_scans_measured(body):
         most = f[k + "_1200um"] + f[k + "_3mm"]
         assert abs(np.median(swing)) < 0.04 and 0.2 * most < swing.std() < 0.5 * most and abs(swing).max() <= most + 1e-3
         assert np.log(c[face, i] / a[face, i]).std() == pytest.approx(2 * swing.std(), rel=0.05)
-    away = at.weights["face"] == 0
-    assert np.array_equal(a[away], b[away])
+    away, lips = at.weights["face"] == 0, at.weights["lips"]
+    assert np.allclose(a[away & (lips < 1e-6)], b[away & (lips < 1e-6)], rtol=1e-5, atol=0)
+    thin = R.NAMES.index("epidermis_mm")  # and the lips' skin is thinner, so they are redder
+    assert b[lips > 0.99, thin] == pytest.approx(R.LIPS_MM, abs=1e-3) and (a[lips > 0.99, thin] > 1.5 * R.LIPS_MM).all()
 
 
 def test_older_surface_nodes_keep_their_look_until_definition_is_set():

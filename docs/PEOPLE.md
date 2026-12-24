@@ -20,7 +20,12 @@ e.render_final("0-179", "clip.mp4")
 ## Who
 
 `new_person(name, age, sex, weight, height_m, face, tone, eyes, shirt, shorts)` blends the MakeHuman artists' shapes (CC0) for that
-age and puts our skeleton in. It takes about a minute with the skin's colours.
+age and puts our skeleton in. It takes one to four minutes with the skin.
+
+**Their skin is the creator's** (docs/characters/SKIN.md): pigment and blood by part of the face and body, light freckles on pale skin,
+moles that come with the years, pores at their real width (small on children), fine lines and fingerprints, and a sheen that is not the
+same everywhere. It is made with the person, from `tone` and `age`; someone made before 2026-12-24 keeps the plain painted skin until they
+are made again. The skin nodes and the Skin page still dress creator bodies only.
 
 **Everyone gets a T-shirt and shorts that are part of the body**: the skin beneath is not in the file. An adult can go without
 (`base_layer=False`). Someone under 18 can't: there is no setting for it. Child shapes are drawn by artists, never scanned or
