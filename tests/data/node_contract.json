@@ -4414,6 +4414,35 @@
    "space": "own"
   }
  },
+ "library_model@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "detail": "2k",
+   "item": "",
+   "motion": "",
+   "offset": 0.0,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0,
+   "speed": 1.0,
+   "tint": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
  "life_sign@1": {
   "inputs": [
    "plant"

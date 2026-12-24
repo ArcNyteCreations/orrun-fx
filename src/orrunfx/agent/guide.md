@@ -271,10 +271,13 @@ create_object(kind="rigid_box", name="old_crate", position=[3.0, 0.0, 0.25], hal
 library_save(name="Old crate", kind="object", objects=["old_crate"], tags=["prop", "wood"])
 library_search(words="crate", kind="object")
 library_place(ref="light:golden_hour")
+library_search(words="barrel", kind="model")
 library_uses()
 ```
 
 Look here before building something from scratch; `online=True` also searches the free materials. `library_place` is one undo step and says what it made.
+Ready-made models (`prop:wine_barrel_01`: furniture, tools, food, castle parts, animals) stand at their real size with their front towards -y;
+placing one downloads it the first time.
 Saving under a used name makes version 2; copies already in scenes keep theirs. Respect `look_only` items:
 they are references and cannot be placed.
 

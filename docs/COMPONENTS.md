@@ -94,6 +94,10 @@ Poly Haven and ambientCG (both CC0) and downloads a material's maps only when so
 `~/.orrunfx/paint/library` (`ORRUNFX_PAINT_LIBRARY` overrides). Nothing is fetched before that. The code is
 `orrunfx.paint.library`, under `[network]` in `components.toml`.
 
+**Ready-made models** (Library > Models: furniture, household things, tools, food, building parts) are content too: CC0 models from Poly
+Haven and Grab3D (animals and monsters), listed with every file's address, size and sha256 in `src/orrunfx/library/props.json`. One is downloaded when it is first placed, into
+`orrun-fx/models` in the app data folder (`ORRUNFX_PROPS_DIR` overrides). The code is `orrunfx.library.props`.
+
 ## Where things go
 
 | What | Where |

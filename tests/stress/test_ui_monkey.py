@@ -2057,6 +2057,8 @@ def a_library(r, w):
             p.remove()
             if r.random() < 0.5:
                 p.library_back_btn.click()
+        elif step == "add" and row["ref"].startswith("prop:"):
+            pass  # it would be downloaded: tests/library/test_props.py and tests/app/test_library_panel.py place them
         elif step == "add" and row["kind"] not in ("effect", "scene", "terrain"):  # those build sims: other steps do
             p.library_add_btn.click()
         elif step == "drop" and row["kind"] in ("object", "lighting"):
