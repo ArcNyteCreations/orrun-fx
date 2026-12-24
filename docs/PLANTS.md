@@ -87,7 +87,7 @@ rivers and lakes are wet anywhere.
   what is pinned stays.
 
 The result is light copies: one shape held once, drawn at many places, in the view and in final pictures. 1 km² of forest with grass is
-887,000 plants from a few hundred shapes. On an RTX 4090 the app takes 3.4 minutes from asking for it to showing it, holds 9.8 GB of memory at most,
+887,000 plants that share their shapes. On an RTX 4090 the app takes 3.4 minutes from asking for it to showing it, holds 9.8 GB of memory at most,
 and then draws it in 35 ms a frame in Solid and 44 ms in Rendered (`tests/app/plant_shots.py`, 2026-12-24).
 
 ## Your own map
