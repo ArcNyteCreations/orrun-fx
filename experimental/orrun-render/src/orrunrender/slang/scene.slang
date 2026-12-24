@@ -36,6 +36,7 @@ struct Hit
     float eps;     // FR8: how far new rays leave the surface: RAY_EPS, a fine field's offset, 0 on a strand
     float3x3 fm;   // FR9: a field hit's local -> world normal map (carries a posed shell's blended map)
     int tet;       // FR9: the posed shell tet the field hit came through (-1: none)
+    int cp;        // triangle: the mesh copy it belongs to, a row of g_cp_i (-1: none)
 };
 
 Hit hit_from_field(FieldHit fh)
@@ -52,6 +53,7 @@ Hit hit_from_field(FieldHit fh)
     h.eps = min(RAY_EPS, R.g_inst[fh.inst].eps);
     h.fm = fh.nm;
     h.tet = fh.tet;
+    h.cp = -1;
     return h;
 }
 
@@ -69,6 +71,7 @@ Hit hit_none(float tmax)
     h.eps = RAY_EPS;
     h.fm = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
     h.tet = -1;
+    h.cp = -1;
     return h;
 }
 
@@ -142,6 +145,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
         int best_b = -1;
         int best_i = -1;
         int best_tri = -1;  // motion blur: a moving mesh triangle committed (its procedural box)
+        int best_cp = -1;   // the mesh copy it belongs to
         float best_t = b;
         bool hit = false;
         while (q.Proceed())
@@ -158,6 +162,28 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
                     {
                         best_t = tt;
                         best_tri = tri;
+                        best_cp = -1;
+                        best_b = -1;
+                        q.CommitProceduralPrimitiveHit(tt);
+                        if (shadow == 1)
+                        {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if (COPY_BLUR && inst >= R.g_cp_first)  // the same of a mesh copy, in the mesh's own space
+                {
+                    int tri = R.g_cp_i[inst - R.g_cp_first].x + int(q.CandidatePrimitiveIndex());
+                    float3 co = q.CandidateObjectRayOrigin();
+                    if (R.g_cp_mo != 0) co -= mul(float3x3(q.CandidateWorldToObject3x4()), copy_way(inst - R.g_cp_first));
+                    float tt = tri_hit(tri, co, q.CandidateObjectRayDirection());
+                    if (tt > t_min && tt < cur)
+                    {
+                        best_t = tt;
+                        best_tri = tri;
+                        best_cp = inst - R.g_cp_first;
                         best_b = -1;
                         q.CommitProceduralPrimitiveHit(tt);
                         if (shadow == 1)
@@ -204,15 +230,18 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
         {
             h.t = q.CommittedRayT();
             h.kind = 1;
-            h.prim = int(q.CommittedPrimitiveIndex());
-            h.normal = tri_normal(h.prim);
+            int4 ci = R.g_cp_i[int(q.CommittedInstanceIndex()) - R.g_cp_first];
+            h.prim = int(q.CommittedPrimitiveIndex()) + ci.x;
+            h.cp = ci.y >= 0 ? int(q.CommittedInstanceIndex()) - R.g_cp_first : -1;
+            h.normal = copy_normal(h.prim, h.cp);
         }
         else if (q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_tri >= 0)
         {
             h.t = best_t;
             h.kind = 1;
             h.prim = best_tri;
-            h.normal = tri_normal(best_tri);
+            h.cp = best_cp;
+            h.normal = COPY_BLUR ? copy_normal(best_tri, best_cp) : tri_normal(best_tri);
         }
         else if (SCENE_FIELDS && q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_b >= 0 && best_t < fh.t)
         {

@@ -1,5 +1,5 @@
 {
- "api": "1.16",
+ "api": "1.17",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2083,6 +2083,11 @@
    "kind": "optional",
    "name": "required"
   },
+  "land_draw": {
+   "at": "optional",
+   "mark": "optional",
+   "on": "required"
+  },
   "library_edit": {
    "about": "optional",
    "favourite": "optional",
@@ -2149,6 +2154,15 @@
   "library_uses": {
    "folder": "optional",
    "ref": "optional"
+  },
+  "life_add": {
+   "center": "optional",
+   "density": "optional",
+   "name": "optional",
+   "on": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "what": "required"
   },
   "list_assets": {},
   "list_bricks": {},
@@ -2287,6 +2301,17 @@
    "max_modes": "optional",
    "name": "required"
   },
+  "own_map_add": {
+   "join": "optional",
+   "name": "required"
+  },
+  "own_map_picture": {
+   "frame": "optional",
+   "map": "required",
+   "path": "required",
+   "size": "optional"
+  },
+  "own_maps": {},
   "paint_add_filter": {
    "channels": "optional",
    "index": "optional",
@@ -2569,6 +2594,35 @@
   "plan_outfit": {
    "description": "required",
    "name": "optional"
+  },
+  "plant_set": {
+   "node": "required",
+   "settings": "required"
+  },
+  "plant_shape": {
+   "action": "required",
+   "node": "required",
+   "points": "optional",
+   "shoots": "optional",
+   "size": "optional"
+  },
+  "plants_add": {
+   "center": "optional",
+   "climate": "optional",
+   "density": "optional",
+   "name": "optional",
+   "on": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "what": "required"
+  },
+  "plants_list": {
+   "settings": "optional"
+  },
+  "plants_wind": {
+   "node": "optional",
+   "speed": "optional",
+   "way": "optional"
   },
   "pose_drag": {
    "balance": "optional",
@@ -2912,6 +2966,19 @@
   },
   "save_scene": {
    "path": "required"
+  },
+  "scatter_edit": {
+   "action": "required",
+   "ids": "optional",
+   "layer": "optional",
+   "node": "required",
+   "points": "optional",
+   "scale": "optional",
+   "size": "optional",
+   "soft": "optional",
+   "strength": "optional",
+   "thing": "optional",
+   "turn": "optional"
   },
   "scene_image": {
    "labels": "optional",

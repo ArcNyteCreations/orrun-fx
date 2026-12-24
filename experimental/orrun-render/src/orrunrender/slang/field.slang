@@ -630,6 +630,7 @@ struct FieldHit
     float3x3 nm;   // FR9: local (store) normal -> world (unnormalised), carries a shell's map
     int tet;       // FR9: the posed shell tet the hit came through (-1: none)
     int tri;       // a scene mesh triangle hit (global row; inst = -1 then), -1 = none
+    int cp;        // the mesh copy it belongs to, a row of g_cp_i (-1: none)
 };
 
 // Lamps in the real-time core: point/spot/area lamp triangles sit in the TLAS as NON-opaque triangles (mask
@@ -733,6 +734,7 @@ FieldHit field_miss(float tmax)
     fh.nm = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
     fh.tet = -1;
     fh.tri = -1;
+    fh.cp = -1;
     return fh;
 }
 
@@ -871,7 +873,10 @@ FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int 
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)  // a scene mesh (opaque triangles under MASK_PLAIN)
     {
         fh = field_miss(q.CommittedRayT());
-        fh.tri = int(q.CommittedPrimitiveIndex());
+        int row = int(q.CommittedInstanceIndex()) - R.g_cp_first;
+        int4 ci = R.g_cp_i[row];
+        fh.tri = int(q.CommittedPrimitiveIndex()) + ci.x;
+        fh.cp = ci.y >= 0 ? row : -1;
         return fh;
     }
     if (best_b < 0) return fh;

@@ -59,7 +59,7 @@ SOCKET_R = L.SOCKET / 2
 # socket and wire colours by data type
 SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
                  for k in ("objects", "solver", "coupling", "geometry", "field", "terrain", "terrain_feature",
-                           "layers", "mask", "texture", "value", "shader", "text", "bundle", "camera")}
+                           "layers", "mask", "texture", "value", "shader", "text", "bundle", "plant", "climate", "own_map", "scatter_rule", "camera")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)",
@@ -71,7 +71,9 @@ WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a
              "shader": "a look (how a surface answers light)",
              "camera": "a camera (its lens, focus, rig, operator and shake so far)",
              "text": "a text (letters, a name or a file's path)",
-             "bundle": "a bundle (several things under names, in one wire)"}
+             "bundle": "a bundle (several things under names, in one wire)",
+             "plant": "a plant (what it is and how old, not grown yet)", "climate": "a climate (areas, and the time of year)",
+             "own_map": "a map of your own (strong in some places, weak in others)", "scatter_rule": "a rule for where scattered things go"}
 # the Add menu parts the biggest kinds of node by what they are for: the start of a type's name -> its menu
 MENU = {"value": {"value_noise": "texture", "value_voronoi": "texture", "value_wave": "texture", "value_magic": "texture", "value_brick": "texture",
                   "value_checker": "texture", "value_gradient": "texture", "value_gabor": "texture", "value_white_noise": "texture",

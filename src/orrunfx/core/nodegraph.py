@@ -239,6 +239,7 @@ class Ctx:
     iteration: int = 0  # the pass of the innermost for-each or repeat zone this cook is in (0 outside zones)
     view: dict | None = None  # the render camera, when a node of the graph reads it (core/scene_view.py)
     final: bool = False  # cooked for the final picture, not for the viewport
+    keys: dict = field(default_factory=dict)  # the node's own keyframes by channel, for what adds up over the shot
 
     @property
     def time(self) -> float:
@@ -2037,7 +2038,7 @@ class _Run:
             extra = KEY_EXTRA.get(t.name)
             blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame,
                                *(() if extra is None else (extra(self, node_id),)),
-                               *scene_view.key_part(t.name, t.category, self.g.data)], sort_keys=True)
+                               *scene_view.key_part(t.name, t.category, self.g.data, self.g.nodes[node_id].get("params"))], sort_keys=True)
             keys[node_id] = hashlib.sha1(blob.encode()).hexdigest()
         return keys[node_id]
 
@@ -2095,7 +2096,7 @@ class _Run:
             if self.g.nodes[node_id].get("flags", {}).get("bypass"):
                 return _bypassed(t, inputs)
             data = self.g.data
-            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it, data.get("view"), bool(data.get("final"))), inputs, p)
+            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it, data.get("view"), bool(data.get("final")), self.g.nodes[node_id].get("anim") or {}), inputs, p)
         except GeometryError as e:  # an attribute or group a node needs is missing, etc.
             raise GraphError(f"node {node_id!r}: {e}") from None
 
@@ -2325,6 +2326,8 @@ from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stac
 from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
+from . import scatter_nodes  # noqa: E402,F401  (registers scatter, your own maps and trails: docs/PLANTS.md)
+from . import plant_nodes  # noqa: E402,F401  (registers plants, climate and signs of life: docs/PLANTS.md)
 from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)
 from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/VALUES.md)
 from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)
@@ -2332,6 +2335,7 @@ from . import code_node  # noqa: E402,F401  (registers code as a value: docs/VAL
 from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
 from . import anime_nodes  # noqa: E402,F401  (registers the drawn-film nodes: docs/CAMERAS.md)
 from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
+from . import copy_more_nodes  # noqa: E402,F401  (registers arrays, copies on faces and edges, varied copies: docs/PLANTS.md)
 from . import lookup_nodes  # noqa: E402,F401  (registers the nodes that look at other geometry)
 from . import volume_nodes  # noqa: E402,F401  (registers the volume nodes: docs/VALUES.md)
 from . import scene_nodes  # noqa: E402,F401  (registers the camera, bone, sound and file nodes: docs/VALUES.md)
@@ -2339,6 +2343,7 @@ from ..camera import nodes as _camera_nodes  # noqa: E402,F401  (registers the c
 from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
 from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
+from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)
