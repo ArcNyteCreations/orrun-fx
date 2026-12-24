@@ -180,7 +180,8 @@ def why(out: Path) -> None:
         sc.max_bounces = 2
 
     for name, change, solid in (("as_it_is", None, True), ("triangle_by_triangle", None, False), ("no_dust", dust, True), ("no_blur", sharp, True),
-                                ("no_dust_no_blur", lambda sc: (dust(sc), sharp(sc)), True), ("two_bounces", few, True), ("again", None, True)):
+                                ("no_dust_no_blur", lambda sc: (dust(sc), sharp(sc)), True), ("two_bounces", few, True), ("again", None, True), ("triangle_by_triangle_again", None, False),
+                                ("as_it_is_3", None, True), ("triangle_by_triangle_3", None, False)):
         sc = copy.copy(held[0])
         if change:
             change(sc)
@@ -242,7 +243,7 @@ def main(argv: list[str]) -> int:
 
     app = QGuiApplication.instance() or QGuiApplication([])
     watch()
-    for name in argv[1:] or ("plate_twice", "why", "wood", "wall"):  # (plate by name)
+    for name in argv[1:] or CASES:
         try:
             CASES[name](out)
         except Exception:  # noqa: BLE001 - the other cases still run
