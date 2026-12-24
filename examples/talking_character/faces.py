@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Close pictures of grown people's faces in a soft studio light, to judge their skin by: run it on a project PC's graphics
 card with the slang-render workflow (``cmd=examples/talking_character/faces.py``, ``app=true``). Leaves ``slang-out/*.png``; by hand,
-names make only some of them."""
+names make only some of them and ``cheek`` adds a close-up of each."""
 
 import base64
 import io
@@ -13,10 +13,10 @@ from orrunfx.components import manifest, store
 from orrunfx.core.commands import Engine
 from orrunfx.render import orrun as O
 
-PEOPLE = {
-    "ana": ({"age": 28, "sex": "female", "tone": 0.2, "eyes": "green"}, ("bob", "brown")),
+PEOPLE = {  # the first is done even if the run is cut short
     "ife": ({"age": 24, "sex": "female", "tone": 0.85, "eyes": "dark", "face": {"african": 1.0}}, ("short", "black")),
     "sam": ({"age": 45, "sex": "male", "tone": 0.45, "eyes": "brown"}, ("short", "black")),
+    "ana": ({"age": 28, "sex": "female", "tone": 0.2, "eyes": "green"}, ("bob", "brown")),
 }
 START, SPP = time.time(), 48
 
@@ -39,7 +39,7 @@ store.activate()
 out = Path("slang-out").resolve()
 out.mkdir(exist_ok=True)
 with O.one_card():
-    for name in sys.argv[1:] or PEOPLE:
+    for name in [a for a in sys.argv[1:] if a in PEOPLE] or PEOPLE:
         who, hair = PEOPLE[name]
         e = Engine()
         e.set_render_settings(width=800, height=800)
@@ -50,7 +50,7 @@ with O.one_card():
         head = {"lo": [-0.2, -0.15, z - 0.3], "hi": [0.2, 0.09, z + 0.15]}  # the lamps stand round head and shoulders
         for shot, eye, target, fov in (("face", [0.45, -1.7, z], [0.0, -0.05, z - 0.01], 12.0),
                                        ("cheek", [0.45, -1.0, z], [0.03, -0.12, z - 0.04], 5.0)):  # fmt: skip
-            if shot == "cheek" and name != "ana":  # skin from edge to edge takes the longest
+            if shot == "cheek" and "cheek" not in sys.argv:  # skin from edge to edge: slow, and it lost MoonHome's card once
                 continue
             e.create_camera(shot, eye=eye, target=target, fov=fov)
             e.apply_light_preset("portrait", eye=eye, **head)

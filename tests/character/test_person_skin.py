@@ -33,16 +33,73 @@ def test_the_store_carries_our_skin(baked):
     assert not len(st.hair_cov[0])  # moles are not taken for stubble
 
 
-@pytest.mark.parametrize("tone", [0.1, 0.5, 0.95])
-def test_lips_are_redder_than_the_face(baked, tone):
+@pytest.mark.parametrize(("tone", "more"), [(0.1, 4), (0.95, 2.5)])
+def test_lips_are_redder_than_the_face(baked, tone, more):
     src, _st = baked
     c = PS.colours(src, PS.recipe(tone, 28))
     lab = srgb_to_lab(c)
     lips, brow = src.masks["lips"] > 0.9, src.masks["brow"] > 0.8
-    assert np.median(lab[lips, 1]) > np.median(lab[brow, 1]) + 4
+    assert np.median(lab[lips, 1]) > np.median(lab[brow, 1]) + more
 
 
 def test_tone_goes_from_pale_to_dark_and_children_have_faint_pores():
     light = [SO.lab(PS.R.layer_skin(PS.recipe(t, 28).base("tone")))[0] for t in (0.0, 0.3, 0.6, 1.0)]
     assert light == sorted(light, reverse=True)
     assert np.interp(6, *PS.PORES) < 0.5 < np.interp(20, *PS.PORES)
+
+
+def test_a_childs_skin_is_more_even_and_its_lips_paler(baked):
+    src, _st = baked
+    lips, brow = src.masks["lips"] > 0.9, src.masks["brow"] > 0.8
+    child, grown = (srgb_to_lab(PS.colours(src, PS.recipe(0.25, age))) for age in (10, 28))
+    assert child[brow].std(0).max() < 0.7 * grown[brow].std(0).max()
+    gap = [np.median(c[lips, 1]) - np.median(c[brow, 1]) for c in (child, grown)]
+    assert 2 < gap[0] < gap[1] - 0.5
+
+
+def test_each_nail_sits_on_the_artists_nail(baked):
+    src, _st = baked
+    p = src.mesh_points[src.masks["fingernails"] > 0.5]
+    plates = PS.nail_plates(src)
+    under = np.array(
+        [
+            (np.abs(nl.local(p)[:, :2]) <= np.array(nl.half) * 1.3).all(1) & (np.abs(nl.local(p)[:, 2]) < 0.006)
+            for nl in plates
+        ]
+    )
+    assert len(plates) == 10 and (under.sum(0) == 1).all()  # every point of the nails lies under one plate
+
+
+def test_the_eyelids_skin_is_at_the_eyelids(baked):
+    src, _st = baked
+    lids = src.mesh_points[src.masks["eyelids"] > 0.5]
+    eyes = np.array([src.joint(f"{s}_eye") for s in "lr"])
+    assert abs(eyes[:, 2].mean() - lids[:, 2].mean()) < 0.004
+
+
+def test_people_have_their_own_marks_and_none_in_the_mouth(baked):
+    src, _st = baked
+    ref = PS._reference(src, PS.nail_plates(src))
+    inside = src.masks["inside-mouth"][src.surface.faces].min(1) > 0.9
+    assert inside.any()
+    for a, b in zip(PS.recipe(0.1, 28, 1).layers[1:], PS.recipe(0.1, 28, 2).layers[1:], strict=True):
+        one, two = PS.R.place(a, ref), PS.R.place(b, ref)
+        assert not np.array_equal(one.face[:10], two.face[:10])
+        assert not inside[one.face].any()
+
+
+def test_definition_widens_a_faces_pores_evenly_and_leaves_the_body():
+    from orrunfx.character import skin_relief as RL
+    from orrunfx.character.regions import REGIONS
+
+    w = {k: np.zeros(3) for k in (*REGIONS, "hand", "upper_trunk", "face", "nail_bed")}
+    w["face"][:2] = w["nose"][0] = w["tzone"][0] = w["cheek"][1] = 1.0  # a nose, a cheek, a trunk
+    w["upper_trunk"][2] = 1.0
+    at = {d: np.stack(RL.pores_of(w, np.zeros(3), 0.0, 1.0, d), 1) for d in (0.0, 0.5, 1.0, 3.0)}
+    np.testing.assert_allclose(at[0.5], (at[0.0] + at[1.0]) / 2)
+    np.testing.assert_allclose(at[3.0][2], at[0.0][2])
+    assert at[1.0][0, 1] == 0.5
+    big = [
+        np.stack(RL.pores_of(w, np.zeros(3), 0.0, 2.0, d), 1) for d in (0.0, 1e-4)
+    ]  # Pores at 2: no jump as it leaves 0
+    np.testing.assert_allclose(big[0], big[1], rtol=0.01)

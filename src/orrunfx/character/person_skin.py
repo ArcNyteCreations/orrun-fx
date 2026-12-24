@@ -23,31 +23,40 @@ PORES = ((8.0, 18.0), (0.35, 1.0))
 # Judged in the first studio picture: at the creator's 0.5 with full oiliness a nose and forehead shone in sharp-edged patches, like
 # plastic, and full unevenness with many freckles looked like dirt.
 SHEEN = {"roughness": 0.56, "oiliness": 0.5}
-UNEVEN = 0.7
+# A child's skin is the evenest: at a grown-up's settings a ten year old looked blotchy and made up (judged; no measurements).
+UNEVEN = ((10.0, 25.0), (0.2, 0.7))  # (years), (unevenness)
+DEFINITION = ((8.0, 18.0), (0.25, 1.0))  # also how much redder than the face the lips are
 MOLES = 0.9  # a year up to 30: about 25 to 30 on a grown body
 PART = 200_000  # points at a time
 
 
-def recipe(tone: float, age: float) -> R.Skin:
-    """A person's skin: their tone, a few freckles where it is light, moles that come with the years, full definition."""
-    lay = [R.Layer("tone", {**R.TONE, "tone": float(tone), "age": float(age), "unevenness": UNEVEN})]
+def recipe(tone: float, age: float, seed: int = 0) -> R.Skin:
+    """A person's skin: their tone, a few freckles where it is light, moles that come with the years, and the definition of their age.
+    ``seed``: the person's own, so no two have the same moles."""
+    lay = [
+        R.Layer(
+            "tone", {**R.TONE, "tone": float(tone), "age": float(age), "unevenness": float(np.interp(age, *UNEVEN))}
+        )
+    ]
     freckles = 0.8 * max(0.0, 1.0 - tone / 0.3) * float(np.clip((age - 3.0) / 6.0, 0.0, 1.0))
     if freckles > 0:
-        lay.append(R.Layer("freckles", {**R.MARK["freckles"], "density": freckles}))
+        lay.append(R.Layer("freckles", {**R.MARK["freckles"], "density": freckles, "seed": seed}))
     if n := round(MOLES * min(age, 30.0)):
-        lay.append(R.Layer("moles", {**R.MARK["moles"], "count": n}))
-    return R.Skin(tuple(lay), {"definition": 1.0, **SHEEN})
+        lay.append(R.Layer("moles", {**R.MARK["moles"], "count": n, "seed": seed}))
+    return R.Skin(tuple(lay), {"definition": float(np.interp(age, *DEFINITION)), **SHEEN})
 
 
-def source(points, tris, names, joints, weights, masks: dict) -> CharacterSource:
-    """The whole body, also what clothes hide, as the skin tools take it."""
+def source(
+    points, tris, names, joints, weights, masks: dict, age: float = 30.0, sex: float = 0.0, seed: int = 0
+) -> CharacterSource:
+    """The whole body, also what clothes hide, as the skin tools take it. ``sex``: -1 woman to 1 man."""
     from scipy.sparse import identity
 
     p, t = np.asarray(points, np.float64), np.asarray(tris, np.int64)
     # the mesh as it is: it is fine already, and open at the eyes, which the smoothing of the creator's bodies can't take
     same = SkinSurface(p, t, identity(len(p), format="csr"), None, t)
     src = CharacterSource("person", p, t, list(names), np.asarray(joints, np.float64), np.asarray(weights, np.float64),
-                          masks=masks, _surface=same)  # fmt: skip
+                          masks=masks, modifiers={"age": float(age), "sex": float(sex)}, seed=seed, _surface=same)  # fmt: skip
     src.distance, src.vertex_normals  # noqa: B018  (made before threads share them)
     return src
 
@@ -59,7 +68,9 @@ def _reference(src: CharacterSource, nail_list) -> R.Reference:
     size = np.linalg.norm(fn, axis=1)
     centre = tri.mean(1)
     pr = src.probe(centre, np.arange(len(tri)), np.full((len(tri), 3), 1 / 3))
-    return R.Reference(0.5 * size, centre, R.part_weights(src, pr, fn / np.maximum(size, 1e-30)[:, None], nail_list))
+    w = R.part_weights(src, pr, fn / np.maximum(size, 1e-30)[:, None], nail_list)
+    _masked(src, pr, w)  # no freckle in the mouth, no mole on a toenail
+    return R.Reference(0.5 * size, centre, w)
 
 
 def colours(src: CharacterSource, skin: R.Skin) -> np.ndarray:
@@ -78,15 +89,34 @@ def colours(src: CharacterSource, skin: R.Skin) -> np.ndarray:
 
 
 def nail_plates(src: CharacterSource) -> list[Nail]:
-    """The fingernails where the body has them: found from the bones, then laid on the artists' own nails."""
-    p = src.mesh_points[src.masks["fingernails"] > 0.5]
-    out = []
-    for nl in nails(src):
-        near = p[np.linalg.norm(p - nl.centre, axis=1) < 1.6 * nl.radius + nl.half[0]]
-        if len(near) >= 4:
-            lo, hi = nl.local(near).min(0), nl.local(near).max(0)
-            nl = replace(nl, centre=nl.centre + 0.5 * (lo + hi) @ nl.axes)
-        out.append(nl)
+    """The fingernails where the body has them. The bones only say which finger is which (their guess of the plate is up to
+    24 mm off): each nail is a patch of its own in the artists' mask, and the plate takes that patch's place, tilt and size."""
+    from scipy.optimize import linear_sum_assignment
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    guess, on = nails(src), src.masks["fingernails"] > 0.5
+    f = src.mesh_faces[on[src.mesh_faces].all(1)]
+    if not guess or not len(f):
+        return guess
+    n = len(src.mesh_points)
+    a, b = np.concatenate([f[:, :2], f[:, 1:]]).T
+    label = connected_components(coo_matrix((np.ones(len(a)), (a, b)), (n, n)), directed=False)[1]
+    patches = [np.nonzero(label == k)[0] for k in np.unique(label[f])]
+    middle = np.array([src.mesh_points[i].mean(0) for i in patches])
+    far = np.linalg.norm(np.array([g.centre for g in guess])[:, None] - middle[None], axis=2)
+    out = list(guess)
+    for g, k in zip(*linear_sum_assignment(far), strict=True):
+        p, nl = src.mesh_points[patches[k]], guess[g]
+        up = src.vertex_normals[patches[k]].mean(0)
+        up /= np.linalg.norm(up)
+        along = nl.axes[0] - up * (nl.axes[0] @ up)
+        along /= np.linalg.norm(along)
+        nl = replace(nl, centre=middle[k], axes=np.stack([along, np.cross(up, along), up]))
+        lo, hi = nl.local(p).min(0), nl.local(p).max(0)
+        half = 0.5 * (hi - lo)
+        top = nl.centre + 0.5 * (lo + hi)[:2] @ nl.axes[:2]
+        out[g] = replace(nl, centre=src.distance.closest(top[None])[0][0], half=(float(half[0]), float(half[1])))
     return out
 
 
@@ -103,7 +133,7 @@ def wear(st: B.BrickStore, src: CharacterSource, skin: R.Skin, age: float, seed:
 
     r = st.tile_channels["skin_epi"].r
     brick, facing = st.tile_layout()
-    s, nail_list, vein_list = src.surface, nail_plates(src), veins(src, 0)
+    s, nail_list, vein_list = src.surface, nail_plates(src), veins(src, seed)
     lines = RM.recipe_source(src, nail_list) if st.cell <= RL.FINEST else None
     if lines is not None:
         lines.crease_distance(s.points[:1])  # what the parts share is made before they start

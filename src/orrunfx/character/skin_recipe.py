@@ -301,9 +301,13 @@ MARK_LOOK = {"freckles": (0.09, 0.8), "moles": (0.28, 0.5), "age spots": (0.06, 
 # nose and chin on three scanned heads. The heads differ by 2 to 3 times.
 FACE_FINE = {"melanin_1200um": 0.276, "melanin_3mm": 0.201, "blood_1200um": 0.211, "blood_3mm": 0.22}
 # Lips are "strongly redder" than the skin round them (914 women of four groups, mdedge.com/content/lips-color-characteristics-appear-
-# vary-ethnicity-age; no figures given). At definition 1 their epidermis is this thin, a* 18 where the face has 11 (15 without).
-LIPS_MM = 0.02
+# vary-ethnicity-age; no figures given). At definition 1 their epidermis is this thin, a* 16 where the
+# face has 11 (15 without); at 0.02 mm, a* 18, a rendered mouth looked like lipstick.
+LIPS_MM = 0.028
 ROUGH_LOOK = {"sebum": -0.22, "sweat": -0.12, "dryness": 0.22}  # what the skin's film does to its roughness
+# Oil lies in patches, so a highlight breaks up instead of ending in one clean edge (the idea is Humanoit's "oil variation",
+# github.com/azakhary/humanoit, MIT; nothing is copied). How far roughness swings at definition 1, by patch size in m: judged.
+OIL_PATCHES = {0.0025: 0.07, 0.007: 0.05}
 _ROUGH_MEAN = -0.22 * 0.15 - 0.12 * 0.08 + 0.22 * 0.15  # at the film of plain skin
 
 
@@ -405,7 +409,7 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
     mel, eu, blood, epi = v[:, 0], v[:, 1], v[:, 2], v[:, 4]
     much = float({**SURFACE, **skin.surface}["definition"])
     if much > 0 and np.any(w["face"] > 0):  # the unevenness the shipped maps leave out, a few millimetres across
-        f = much * w["face"] * (1 - w["lips"])
+        f = much * w["face"] * (1 - w["lips"]) * extra["uneven"]
         mel *= np.exp(f * (FACE_FINE["melanin_1200um"] * value_noise(at.p, 0.0012, seed, 8) + FACE_FINE["melanin_3mm"] * value_noise(at.p, 0.003, seed, 9)))
         blood *= np.exp(f * (FACE_FINE["blood_1200um"] * value_noise(at.p, 0.0012, seed, 10) + FACE_FINE["blood_3mm"] * value_noise(at.p, 0.003, seed, 11)))
     if much > 0:
@@ -440,6 +444,10 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
     np.clip(v[:, 5], *SO.RANGES["scatter"], out=v[:, 5])
     film = sum(a * v[:, NAMES.index(k)] for k, a in ROUGH_LOOK.items()) - _ROUGH_MEAN
     rough = float(s["roughness"]) + float(s["oiliness"]) * film
+    if much > 0:
+        dull = 1 - np.max(np.stack([w["nail_bed"], w["lips"]]), axis=0)
+        for k, (size, a) in enumerate(OIL_PATCHES.items()):
+            rough = rough + much * a * dull * (0.4 + 0.6 * w["face"]) * value_noise(at.p, size, seed, 12 + k)
     for y in lay["shine"]:
         rough = rough + (y.p["roughness"] - rough) * _weight(y, at)
     pig = np.zeros((m, 3))
