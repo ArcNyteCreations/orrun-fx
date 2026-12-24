@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 
 GRAVITY = 9.81
+TURN = "\0turn"  # ends the name under which a rigid box's turn is kept
 JUMP = 0.6  # m/s of speed changed within a frame that gravity doesn't explain: something was hit
 
 
@@ -70,6 +71,12 @@ class Motion:
         t = frame - a
         return (1.0 - t) * self.frames[a][name] + t * self.frames[a + 1][name] if t < 1.0 else self.frames[a][name]
 
+    def turn_at(self, name: str, frame: float):
+        """(4,) how a rigid box is turned (x, y, z, w), or None when no cooked frame has it."""
+        q = self.at(name + TURN, frame)  # between two frames the turn is small: the straight line, made unit length
+        n = 0.0 if q is None else float(np.linalg.norm(q))
+        return q / n if n > 1e-9 else None
+
 
 def _names(scene) -> tuple:
     return tuple(scene.object_names()) if scene is not None else ()
@@ -100,6 +107,9 @@ def centres(scene, snap) -> dict[str, np.ndarray]:
         for i, box in enumerate(getattr(scene, "rigid_boxes", ())):
             if i < len(b):
                 out[box.name] = b[i].copy()
+                q = np.asarray(bodies[i], np.float64)[3:7]
+                if len(q) == 4:  # one of the two ways to write it, so that neighbouring frames agree
+                    out[box.name + TURN] = q * (np.sign(q[np.argmax(np.abs(q))]) or 1.0)
         breaks = [x for x in getattr(scene, "breakables", ()) if x.solver == "rigid"]
         first = sum(1 for x in getattr(scene, "rigid_boxes", ()) if x.solver == "rigid")
         if len(breaks) == 1 and len(b) > first:

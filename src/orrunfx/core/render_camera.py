@@ -80,7 +80,9 @@ def camera_at(scene, frame: float, camera: str | None = None, motion=None) -> di
     if use:
         from ..camera import solve as S
 
-        return S.path(scene, use, frame, motion).at(frame)
+        from .attach import carry_camera
+
+        return carry_camera(S.path(scene, use, frame, motion).at(frame), scene, use, frame, motion if motion is not None else S.M.of(scene))
     cam = scene.render.camera
     if cam is None or not any(p in _store(scene)["channels"] for p in PATHS):
         return cam

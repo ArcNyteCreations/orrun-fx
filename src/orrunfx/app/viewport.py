@@ -151,20 +151,32 @@ class ViewportControls:
     def rest_view(self, seconds: float) -> None:
         """Rendered's still view stops refining for so long (the Vulkan view)."""
 
+    look_frame: float | None = None  # the frame the window shows, for lamps that hang on something
+
     def render_look(self):
         """The Look Lit and Rendered light the scene with: one set with ``set_look`` (Vulkan viewport), else the scene's
         lighting (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
         (Rendered keys its scene on it)."""
+        from ..camera import motion
+        from ..core.attach import carry_look, lamps
+        from ..core.lighting_commands import scene_look
+
         own = getattr(self, "_look", None)
         if own is not None:
             return own
         scene = getattr(self, "scene", None)
         d = getattr(scene, "lighting", None) if scene is not None else None
+        if scene is not None and lamps(scene):  # one hangs on something: where it is now
+            m = motion.of(scene)
+            at = float(getattr(getattr(self, "snapshot", None), "frame", 0) or 0) if self.look_frame is None else self.look_frame
+            look = carry_look(scene_look(scene), scene, at, m)
+            was = getattr(self, "_carried_look", None)
+            if was is None or was != look:
+                was = self._carried_look = look
+            return was
         cached = getattr(self, "_scene_look", None)
         if cached is None or cached[0] != d:
             import copy
-
-            from ..core.lighting_commands import scene_look
 
             cached = self._scene_look = (copy.deepcopy(d), scene_look(scene))
         return cached[1]

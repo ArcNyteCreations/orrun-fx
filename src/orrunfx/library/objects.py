@@ -259,6 +259,32 @@ def _new_name(name: str, names: dict[str, str]) -> str:
     return name
 
 
+def _rehang(p: dict, names: dict[str, str], by) -> None:
+    """What an object of the asset hangs on, after the renames and the move ``by``; when that did not come along it lets go."""
+    from ..core.attach import KEYS, rigid
+
+    rows = [p, *(p.get("parent_later") or ())]
+    if any(r.get("parent") and _new_name(r["parent"], names) == r["parent"] and r["parent"] not in names for r in rows):
+        for k in KEYS:
+            p.pop(k, None)
+        return
+    if p.get("parent_later"):
+        p["parent_later"] = [dict(r) for r in p["parent_later"]]
+    there, back = rigid(np.asarray(by, float)), rigid(-np.asarray(by, float))
+    for r in [p, *(p.get("parent_later") or ())]:
+        offset = np.array(r["parent_inverse"], float).reshape(4, 4) if r.get("parent_inverse") else np.eye(4)
+        if r.get("parent"):  # its parent was moved as well as itself: once is enough
+            r["parent"] = _new_name(r["parent"], names)
+            offset = offset @ back
+        elif r.get("parent_inverse"):
+            offset = there @ offset @ back
+        else:
+            continue
+        r["parent_inverse"] = [] if np.allclose(offset, np.eye(4), atol=1e-12) else [float(v) for v in offset.reshape(-1)]
+        if not r["parent_inverse"]:
+            r.pop("parent_inverse")
+
+
 def _move_nodes(g: G.Graph, new: list[str], by: list[float], show: str) -> dict[tuple[str, str], str]:
     """Move pasted nodes. Where objects leave the asset, a plain source moves by its own position; anything after it (a
     scale, an array, an expression on the position) gets a Transform at the end, so the offset is not scaled or copied.
@@ -388,6 +414,9 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
                 k = names[show]
                 g.data["display"] = next((t for (n, o), t in moved.items() if n == k and _outs(g, k)[o] in MOVER), k)
         props = {_new_name(k, names): v for k, v in (data.get("props") or {}).items()}
+        props = copy.deepcopy(props)
+        for p in props.values():
+            _rehang(p, names, [0.0] * 3 if still else by)
         if props:
             g.data["props"] = {**(g.data.get("props") or {}), **copy.deepcopy(props)}
         note_use(g, [names[n] for n in data.get("roots") or () if n in names] or list(names.values())[:1])
