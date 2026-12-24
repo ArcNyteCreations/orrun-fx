@@ -108,7 +108,7 @@ def run_network(speech: np.ndarray, emotion: dict | None = None, face: str = "Cl
             "input_latents": latents, "noise": noise})  # fmt: skip
         a, b = max(first, 0), min(first + KEEP, frames)
         if b > a:
-            out[a:b] = got[0, SKIP + a - first:SKIP + b - first, :SKIN]
+            out[a:b] = np.asarray(got)[0, SKIP + a - first:SKIP + b - first, :SKIN]
         start += KEEP * RATE // FPS
     return out.reshape(frames, -1, 3)
 

@@ -119,7 +119,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
     for m in getattr(viewport, "overlay_effects", ()):
         _display_mesh(shot, m)
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():
-        if name not in shot.hidden and name not in (snap.characters or {}):  # (a character brings its own)
+        if name not in shot.hidden and name not in (getattr(snap, "characters", None) or {}):  # (a character brings its own)
             st = O.strands_from_segments(segs, name=name)
             if st is not None:
                 shot.strands.append(st)

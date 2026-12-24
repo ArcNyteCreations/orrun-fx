@@ -73,8 +73,7 @@ def _turns(ch, pose: dict, yaw: float, pitch: float) -> dict[str, np.ndarray]:
         return _head(ch, world_from_spec(ch, p))[0]
 
     now = turned(np.zeros(6))
-    want = Rotation.from_euler("Z", yaw, degrees=True) * Rotation.from_euler("X", -pitch, degrees=True)
-    goal = now @ want.as_matrix()
+    goal = now @ Rotation.from_euler("ZX", [yaw, -pitch], degrees=True).as_matrix()
     x = np.zeros(6)
     even = np.diag(1.0 / np.repeat(SHARE, 3))
     for _ in range(6):
@@ -211,7 +210,7 @@ def posture(c, limbs: dict, frame: float) -> dict[str, list]:
             add[j] = x
 
         d = was[b, :3, 3] - was[a, :3, 3]
-        turn, _ = Rotation.align_vectors(want[None], (d / np.linalg.norm(d))[None])
+        turn = Rotation.align_vectors(want[None], (d / np.linalg.norm(d))[None])[0]
         solve(top, turn * turned(was, top))
         if kind == "leg":  # the sole stays flat
             solve(end, turned(was, end))
@@ -219,7 +218,7 @@ def posture(c, limbs: dict, frame: float) -> dict[str, list]:
             w = at(add)
             elbow, knuckle = names.index(f"{s}_lowarm"), names.index(f"{s}_middle1")
             fore, hand = w[b, :3, 3] - w[elbow, :3, 3], w[knuckle, :3, 3] - w[b, :3, 3]
-            turn, _ = Rotation.align_vectors((fore / np.linalg.norm(fore))[None], (hand / np.linalg.norm(hand))[None])
+            turn = Rotation.align_vectors((fore / np.linalg.norm(fore))[None], (hand / np.linalg.norm(hand))[None])[0]
             solve(end, turn * turned(w, end))
     now = at(add)
     feet = [names.index(f"{s}_foot") for s in "lr"]

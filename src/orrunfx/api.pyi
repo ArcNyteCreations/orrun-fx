@@ -2901,7 +2901,7 @@ def character_face(name: str, frame: float = 0.0) -> dict[str, Any]:
 def new_person(name: str, age: float = 25.0, sex: str = 'female', weight: float = 0.5, height_m: float = 0.0, face: dict | None = None, tone: float = 0.3, eyes: str = 'brown', shirt: list | None = None, shorts: list | None = None, base_layer: bool = True, position: list | None = None, skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:
     """
     Make a posable person of any ``age`` (1 to 90 years) with a face that moves: ``sex`` female or male,
-    ``weight`` 0 thin to 1 heavy, ``height_m`` (0: usual for the age), ``face`` a blend of face types such as
+    ``weight`` 0 thin to 1 heavy, ``height_m`` (0: as the artists' shapes come out, a little short for the age: 1.26 m at 10), ``face`` a blend of face types such as
     {"african": 1, "asian": 1}, ``tone`` 0 the palest skin to 1 the darkest, ``eyes`` brown, hazel, green, blue,
     grey or dark. They wear a T-shirt and shorts (``shirt`` and ``shorts``: colours, 0 to 1 each) that are part of
     the body; an adult can go without (``base_layer`` false), someone under 18 can't. ``skin_mm``: the skin's
@@ -2951,7 +2951,7 @@ def character_look_at(name: str, target: list | str, frame: float = 0.0, seconds
     Character ``name`` turns their gaze to ``target`` ([x, y, z] in metres, or an object's name) at ``frame``: the
     eyes go first, the head follows over ``seconds`` and takes ``head`` (0 to 1) of the turn, and the eyes stay on
     the target while the body moves. They look for ``hold`` seconds (0: to the end of their motion), then keep the
-    head there. ``blink``: a small blink as the gaze goes, as people do. One undo step.
+    head there. Looks that came after ``frame`` are replaced. ``blink``: a small blink as the gaze goes, as people do. One undo step.
 
     [group: people; changes the scene (undoable)]
     """

@@ -187,7 +187,7 @@ class PerformCommands:
                    shorts: list | None = None, base_layer: bool = True, position: list | None = None,
                    skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:  # fmt: skip
         """Make a posable person of any ``age`` (1 to 90 years) with a face that moves: ``sex`` female or male,
-        ``weight`` 0 thin to 1 heavy, ``height_m`` (0: usual for the age), ``face`` a blend of face types such as
+        ``weight`` 0 thin to 1 heavy, ``height_m`` (0: as the artists' shapes come out, a little short for the age: 1.26 m at 10), ``face`` a blend of face types such as
         {"african": 1, "asian": 1}, ``tone`` 0 the palest skin to 1 the darkest, ``eyes`` brown, hazel, green, blue,
         grey or dark. They wear a T-shirt and shorts (``shirt`` and ``shorts``: colours, 0 to 1 each) that are part of
         the body; an adult can go without (``base_layer`` false), someone under 18 can't. ``skin_mm``: the skin's
