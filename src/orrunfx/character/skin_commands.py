@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import re
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -73,6 +74,8 @@ def _count(params: dict, k: str, v):
     s = params[k]
     if s.integer and isinstance(v, (int, float)) and not isinstance(v, bool):
         return int(round(v))
+    if isinstance(v, int) and not isinstance(v, bool):
+        return float(v)
     return list(v) if isinstance(v, (list, tuple)) else v
 
 
@@ -117,6 +120,9 @@ class SkinCommands:
         _creator_label: Any
         _genome: Any
         _creator_publish: Any
+        frame_now: Any
+
+    _skin_at: float | None = None
 
     # -- helpers --------------------------------------------------------------------------------------------------
     def _one_step(self, before: Any, label: str) -> None:
@@ -128,8 +134,16 @@ class SkinCommands:
             self._creator_label(label)
 
     def _skin_frame(self) -> float:
-        sim = self.sim
-        return round(float(sim.time) * float(self.scene.settings.fps), 6) if sim is not None else 0.0
+        """The frame a keyed setting is read and keyed at: the one a command was given, else where the simulation is."""
+        return self._skin_at if self._skin_at is not None else float(self.frame_now())
+
+    @contextmanager
+    def _at_frame(self, frame: float):
+        self._skin_at = float(frame) if frame >= 0 else None
+        try:
+            yield
+        finally:
+            self._skin_at = None
 
     def _takes_skin(self, name: str) -> None:
         """Refuses a body that skin nodes can't dress."""
@@ -327,10 +341,15 @@ class SkinCommands:
         add_recipe(self, r, f"{node_name(base)}_skin", f"Skin of {base}")
 
     # -- reads ----------------------------------------------------------------------------------------------------
-    def character_skin(self, name: str) -> dict[str, Any]:
+    def character_skin(self, name: str, frame: float = -1) -> dict[str, Any]:
         """A character's skin sliders: {node, shared_with, sliders: [{id, group, label, value, min, max, help, node, param}],
         colour (its skin's, sRGB 0..1)}. A slider's node and param say which node setting it is ("" when set_character_skin
-        would put that node in). A character without skin nodes shows what they would start at."""
+        would put that node in). A character without skin nodes shows what they would start at. frame: where to read settings
+        that have keyframes (-1: where the simulation is)."""
+        with self._at_frame(frame):
+            return self._read_skin(name)
+
+    def _read_skin(self, name: str) -> dict[str, Any]:
         from ..core.nodegraph import NODE_TYPES
         from . import skin_recipe as R
         from .skin_optics import lab, lab_to_srgb
@@ -350,10 +369,10 @@ class SkinCommands:
             spec = NODE_TYPES[type_].params[param]
             node = next((k for k in chain if k and whole(g["nodes"], g["links"], k, type_)), "")
             now = settings_of(skin, type_).get(param, NODE_TYPES[type_].defaults[param])
-            if spec.integer:
-                now = int(now)
+            if not spec.vector:
+                now = int(now) if spec.integer else float(now)
             rows.append({"id": sid, "group": group, "label": spec.label, "value": list(now) if isinstance(now, tuple) else now, "unit": spec.unit,
-                         "min": spec.soft_min, "max": spec.soft_max, "help": spec.help, "colour": spec.vector, "node": node, "param": param})  # fmt: skip
+                         "min": spec.soft_min, "max": spec.soft_max, "help": spec.help, "colour": spec.vector, "whole": bool(spec.integer), "node": node, "param": param})  # fmt: skip
         tone = skin.base("tone")
         sk = R.layer_skin(tone) if tone is not None else R.SO.Skin()
         return {"name": name, "node": out, "shared_with": others, "sliders": rows,
@@ -373,10 +392,11 @@ class SkinCommands:
         return {"peoples": out, "folder": str(PE.peoples_dir()), **({"errors": bad} if bad else {})}
 
     # -- edits ----------------------------------------------------------------------------------------------------
-    def set_character_skin(self, name: str, values: dict) -> dict[str, Any]:
+    def set_character_skin(self, name: str, values: dict, frame: float = -1) -> dict[str, Any]:
         """Set a character's skin sliders ({id: value}, see character_skin): tone, freckles, moles, eye_colour, hair_melanin and so on.
         They set its skin nodes, which are made when it has none; a skin it shares with others becomes its own first. To
-        change one part of the body only, put a skin node with that Part in the chain. One undo step."""
+        change one part of the body only, put a skin node with that Part in the chain. A setting that has keyframes is keyed at
+        ``frame`` (-1: where the simulation is). One undo step."""
         from ..core.nodegraph import NODE_TYPES
 
         self._takes_skin(name)
@@ -396,21 +416,24 @@ class SkinCommands:
         if any(k in values for k in ("tone", "undertone", "redness")):
             by["skin_tone"]["by"] = "tone"
         before = self._undo[-1] if self._undo else None
-        self._set_skin(name, by)
-        self._one_step(before, f"skin of {name}")
-        return self.character_skin(name)
+        with self._at_frame(frame):
+            self._set_skin(name, by)
+            self._one_step(before, f"skin of {name}")
+            return self._read_skin(name)
 
     def apply_people(self, name: str, people: Any = "human", seed: int = 0, variation: float = 1.0, age: float = 30.0,
-                     shape: bool = True) -> dict[str, Any]:  # fmt: skip
+                     shape: bool = True, frame: float = -1) -> dict[str, Any]:  # fmt: skip
         """Draw a character's skin, marks, eyes and hair from a people, or from up to three blended ({"elf": 1, "european": 2}); see
         list_peoples. The same seed draws the same person; variation 0 gives the average. shape also moves the body sliders
-        a people has (an orc's shoulders). Every value lands on the character's sliders, to change further. One undo step."""
+        a people has (an orc's shoulders). Every value lands on the character's sliders, to change further. Settings that have
+        keyframes are keyed at ``frame`` (-1: where the simulation is). One undo step."""
         self._takes_skin(name)
         if not 0 <= float(variation) <= 2 or not 1 <= float(age) <= 110:
             raise _err("variation is 0 to 2 and age 1 to 110")
         before = self._undo[-1] if self._undo else None
         try:
-            who = self._dress(name, people, int(seed), float(variation), float(age))
+            with self._at_frame(frame):
+                who = self._dress(name, people, int(seed), float(variation), float(age))
         except ValueError as e:
             raise _err(str(e)) from None
         if shape and who["shape"]:
@@ -418,7 +441,7 @@ class SkinCommands:
 
             self._creator_publish(name, solve(self._genome(name), who["shape"])["genome"], f"shape {name}")
         self._one_step(before, f"people of {name}")
-        return {**self.character_skin(name), "drawn": who}
+        return {**self.character_skin(name, frame), "drawn": who}
 
     def save_people(self, people: str, data: dict) -> dict[str, Any]:
         """Write a people of your own to your peoples folder (the scene is unchanged): ``people`` is its id, ``data`` what a people file

@@ -348,8 +348,17 @@ def test_the_skin_page_sets_the_nodes(app, tmp_path, monkeypatch):
 
 
 def test_kept_frames_wear_the_new_skin():
+    """The new skin, as it is at that frame, on the eyes' old place."""
+    from types import SimpleNamespace as NS
+
     from orrunfx.app.skin_page import wear_now
 
-    old = {"a": {"mesh": {"points": [0, 1]}, "look": "old"}, "gone": {"mesh": {"points": [0]}, "look": "x"}}
-    wear_now(old, {"a": {"mesh": {"points": [5, 6]}, "look": "new"}})
-    assert old["a"]["look"] == "new" and old["a"]["mesh"]["points"] == [0, 1] and old["gone"]["look"] == "x"
+    def entry(points, look):
+        return {"mesh": {"points": points}, "look": look}
+
+    new = NS(world="pose 9", on=NS(skin="tone at 9"))
+    old = {"a": entry([0, 1], NS(world="pose 2", on=NS(skin="old"))), "gone": entry([0], "x")}
+    wear_now(old, {"a": entry([5, 6], new)}, {"a": NS(skin="tone at 2")})
+    assert old["a"]["look"].world == "pose 2" and old["a"]["look"].on.skin == "tone at 2"
+    assert new.world == "pose 9" and new.on.skin == "tone at 9"
+    assert old["a"]["mesh"]["points"] == [0, 1] and old["gone"]["look"] == "x"

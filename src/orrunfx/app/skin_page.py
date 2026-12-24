@@ -6,6 +6,7 @@ nodes, so a slider here and its node in the graph are the same setting. A slider
 
 from __future__ import annotations
 
+import copy
 from functools import lru_cache
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -56,15 +57,22 @@ def label_of(spec: dict) -> str:
     return spec["id"].replace("_", " ").replace("colour", "color").capitalize()
 
 
-def wear_now(kept: dict, now: dict) -> None:
+def wear_now(kept: dict, now: dict, worn: dict | None = None) -> None:
     """Gives the characters of a frame kept from before an edit the skin they have now: a skin moves nothing, so the frame
-    itself still holds."""
+    itself still holds, and its eyes stay where its own pose has them. ``worn``: what each wears at that frame."""
     for name, entry in kept.items():
         if name in now and entry.get("mesh") and now[name].get("mesh") and len(entry["mesh"]["points"]) == len(now[name]["mesh"]["points"]):
+            world = getattr(entry.get("look"), "world", None)
             for k in ("look", "look_error"):
                 entry.pop(k, None)
                 if k in now[name]:
                     entry[k] = now[name][k]
+            look = entry.get("look")
+            if hasattr(look, "world"):
+                look = entry["look"] = copy.copy(look)
+                look.world = world
+                if hasattr((worn or {}).get(name), "skin"):
+                    look.on = worn[name]
 
 
 class SkinRow:
@@ -77,7 +85,7 @@ class SkinRow:
         self.label.setObjectName("fieldLabel")
         self.label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         grid.addWidget(self.label, row, 0)
-        self.slider = self.button = None
+        self.slider = self.button = self.number = None
         if spec["colour"]:
             self.button = QToolButton()
             self.button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -87,10 +95,18 @@ class SkinRow:
             self.button.setAccessibleName(text)
             self.button.clicked.connect(self._pick)
             grid.addWidget(self.button, row, 1, 1, 2)
+        elif self.id.endswith("_seed"):  # any number at all, which a slider can't hold
+            self.number = QSpinBox()
+            self.number.setRange(0, 2**31 - 1)
+            self.number.setToolTip(spec["help"] or text)
+            self.number.setAccessibleName(text)
+            self.number.setKeyboardTracking(False)
+            self.number.valueChanged.connect(self._numbered)
+            grid.addWidget(self.number, row, 1, 1, 2)
         else:
             self.slider = QSlider(Qt.Horizontal)
             self.slider.setObjectName("shape")
-            self.slider.setRange(0, round(spec["max"] - spec["min"]) if isinstance(spec["value"], int) else TICKS)
+            self.slider.setRange(0, round(spec["max"] - spec["min"]) if spec["whole"] else TICKS)
             self.slider.setToolTip(spec["help"] or text)
             self.slider.setAccessibleName(text)
             self.reading = QLabel()
@@ -109,6 +125,11 @@ class SkinRow:
             self.button.setIcon(_chip(_shown(value)))
             self.button.setText(_shown(value).name().upper())
             return
+        if self.number is not None:
+            self.number.blockSignals(True)
+            self.number.setValue(int(value))
+            self.number.blockSignals(False)
+            return
         s = self.spec
         self.slider.blockSignals(True)
         self.slider.setValue(round((value - s["min"]) / (s["max"] - s["min"]) * self.slider.maximum()))
@@ -122,10 +143,14 @@ class SkinRow:
     def _moved(self, tick: int) -> None:
         s = self.spec
         v = s["min"] + (s["max"] - s["min"]) * tick / max(self.slider.maximum(), 1)
-        self.value = round(v) if isinstance(s["value"], int) else round(v, 4)
+        self.value = round(v) if s["whole"] else round(v, 4)
         self._read()
         if not self.slider.isSliderDown():  # keyboard, wheel or a click on the track
             self._send()
+
+    def _numbered(self, value: int) -> None:
+        self.value = value
+        self._send()
 
     def _send(self) -> None:
         self.page.edit({self.id: self.value})

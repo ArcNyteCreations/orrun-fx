@@ -1389,8 +1389,8 @@ class MainWindow(QMainWindow):
         self.create_panel.slidersEdited.connect(self.edit_sliders)
         self.create_panel.presetApplied.connect(
             lambda n, pid, amount: self._send_create("apply_character_preset", name=n, preset=pid, amount=amount))
-        self.create_panel.skin.edited.connect(lambda n, v: self._send_create("set_character_skin", name=n, values=v))
-        self.create_panel.skin.peoplePicked.connect(lambda args: self._send_create("apply_people", **args))
+        self.create_panel.skin.edited.connect(lambda n, v: self._send_create("set_character_skin", name=n, values=v, frame=self.slider.value()))
+        self.create_panel.skin.peoplePicked.connect(lambda args: self._send_create("apply_people", **args, frame=self.slider.value()))
         self.create_panel.tierPicked.connect(lambda n, t: self._send_create("set_character_outputs", name=n, tier=t))
         self.create_panel.batchRequested.connect(lambda args: self.make_batch(**args))
         self.create_panel.rerollRequested.connect(lambda n: self._send_create("reroll_character", name=n))
@@ -4544,13 +4544,19 @@ class MainWindow(QMainWindow):
                 "Character creation arrives with the shared character core. Until then, import a character "
                 "package (Ctrl+I); it shows in the Poly and Splat workspaces.")
 
+    def _worn_at(self, frame: int, names) -> dict:
+        """What characters wear at a frame, by the skin nodes."""
+        from ..character.skin_nodes import worn
+
+        return worn(self.engine.scene.graph, list(names), float(frame), float(self.engine.scene.settings.fps))
+
     def _fill_skin(self) -> None:
         """The Skin page of the Create area: what the character's skin nodes say now."""
         name = self.create_panel.name
         if name is None or name not in self._core_names():
             return
         try:
-            self.create_panel.set_skin(self.engine.character_skin(name), self.engine.list_peoples()["peoples"])
+            self.create_panel.set_skin(self.engine.character_skin(name, self.slider.value()), self.engine.list_peoples()["peoples"])
         except Exception as e:  # a skin that can't be read says why on its page
             self.create_panel.set_skin({"error": str(e)}, {})
 
@@ -5506,7 +5512,8 @@ class MainWindow(QMainWindow):
             if getattr(self.worker, "kept_play", None) is not None:  # only frames of the run play.orc carried on
                 for f, old in resim["frames"].items():
                     if f < snap.frame:
-                        wear_now(old.characters, snap.characters)
+                        if old.characters:
+                            wear_now(old.characters, snap.characters, self._worn_at(f, old.characters))
                         self.frames[f] = old
                         self.engine.motion.note(self.engine.scene, old)
             if snap.frame > 0:
@@ -8022,6 +8029,9 @@ class MainWindow(QMainWindow):
             self.camera_view.sync()  # cameras move with the playhead
         self.curves.set_frame(frame)
         g = self.engine.scene.graph
+        if self.create_panel.skin.isVisible() and not self.play_timer.isActive() and any(
+                n.get("anim") or n.get("expr") for n in g["nodes"].values() if n["type"].startswith("skin_")):
+            self._fill_skin()
         shown = self.selected_node or (self.selected if self.selected in g["nodes"] else None)
         if shown and shown in g["nodes"] and (g["nodes"][shown].get("anim") or g["nodes"][shown].get("expr")):
             if not any(w.hasFocus() for w in self.params.findChildren(QWidget)):

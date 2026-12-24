@@ -718,6 +718,8 @@ def a_window(r, w):
                 r.choice([p.skin.next_btn, p.skin.apply_btn]).click()
             elif row.slider is not None:
                 row.slider.setValue(r.randint(row.slider.minimum(), row.slider.maximum()))
+            elif row.number is not None:
+                row.number.setValue(r.randint(0, 999))
             else:
                 row.picked(QColor(r.randrange(256), r.randrange(256), r.randrange(256)))
         elif what == "tier" and p.name:

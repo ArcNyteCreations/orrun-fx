@@ -29,13 +29,14 @@ from .regions import nails, vein_field, veins
 from .skin_maps import CHANNELS, NAMES
 from .skin_surface import CharacterSource
 
-VERSION = 6  # of what the cache holds: raise it when the bake changes
+VERSION = 7  # of what the cache holds: raise it when the bake changes
 DETAIL_MM = 1.0  # the skin's cell and texel
 DETAIL_RANGE = (0.5, 4.0)
 TILE_R = 8
 SHELL_STEPS = 2  # Loop steps of the shell over the solver's skin
 SHELL_LEAST = 1e-3  # m, a skin cell: any thinner and specks of the fold under the closed lid fall outside
 KEEP_BODIES, KEEP_SKINS = 12, 4
+ROOM = 6e9  # bytes: bodies past KEEP_BODIES stay while all fit in this, so the small ones of a crowd do
 _lock = threading.RLock()
 
 
@@ -278,7 +279,7 @@ class SkinBody:
             os.replace(tmp, self.folder / "texels.npz")
         except OSError:
             tmp.unlink(missing_ok=True)
-        _prune(cache_dir(), KEEP_BODIES)
+        _prune(cache_dir(), KEEP_BODIES, room=ROOM)
         w = {k[2:]: v.astype(np.float64) / 255.0 for k, v in out.items() if k.startswith("w_")}
         return st, _points(src, out["p"].astype(np.float64), out["n"], w, (out["dv"], out["rv"])), brick, facing
 
@@ -397,13 +398,17 @@ class SkinBody:
         return sh
 
 
-def _prune(folder: Path, keep: int, skip=()) -> None:
-    """The ``keep`` folders used last stay."""
+def _prune(folder: Path, keep: int, skip=(), room: float = 0.0) -> None:
+    """The ``keep`` folders used last stay, and older ones while all together take under ``room`` bytes."""
     try:
         old = sorted((f for f in folder.iterdir() if f.is_dir() and f.name not in skip and not f.name.endswith(".tmp")),
-                     key=lambda f: f.stat().st_mtime, reverse=True)[keep:]  # fmt: skip
-        for f in old:
-            shutil.rmtree(f, ignore_errors=True)
+                     key=lambda f: f.stat().st_mtime, reverse=True)  # fmt: skip
+        used = 0.0
+        for i, f in enumerate(old):
+            if room:
+                used += sum(x.stat().st_size for x in f.rglob("*") if x.is_file())
+            if i >= keep and used >= room:
+                shutil.rmtree(f, ignore_errors=True)
     except OSError:
         pass
 

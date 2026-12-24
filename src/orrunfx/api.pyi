@@ -3833,11 +3833,12 @@ def character_tiers(name: str = '') -> dict[str, Any]:
     [group: char_body; reads only]
     """
 
-def character_skin(name: str) -> dict[str, Any]:
+def character_skin(name: str, frame: float = -1) -> dict[str, Any]:
     """
     A character's skin sliders: {node, shared_with, sliders: [{id, group, label, value, min, max, help, node, param}],
     colour (its skin's, sRGB 0..1)}. A slider's node and param say which node setting it is ("" when set_character_skin
-    would put that node in). A character without skin nodes shows what they would start at.
+    would put that node in). A character without skin nodes shows what they would start at. frame: where to read settings
+    that have keyframes (-1: where the simulation is).
 
     [group: char_body; reads only]
     """
@@ -3933,20 +3934,22 @@ def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'aut
     [group: char_body; changes the scene (undoable)]
     """
 
-def set_character_skin(name: str, values: dict) -> dict[str, Any]:
+def set_character_skin(name: str, values: dict, frame: float = -1) -> dict[str, Any]:
     """
     Set a character's skin sliders ({id: value}, see character_skin): tone, freckles, moles, eye_colour, hair_melanin and so on.
     They set its skin nodes, which are made when it has none; a skin it shares with others becomes its own first. To
-    change one part of the body only, put a skin node with that Part in the chain. One undo step.
+    change one part of the body only, put a skin node with that Part in the chain. A setting that has keyframes is keyed at
+    ``frame`` (-1: where the simulation is). One undo step.
 
     [group: char_body; changes the scene (undoable)]
     """
 
-def apply_people(name: str, people: Any = 'human', seed: int = 0, variation: float = 1.0, age: float = 30.0, shape: bool = True) -> dict[str, Any]:
+def apply_people(name: str, people: Any = 'human', seed: int = 0, variation: float = 1.0, age: float = 30.0, shape: bool = True, frame: float = -1) -> dict[str, Any]:
     """
     Draw a character's skin, marks, eyes and hair from a people, or from up to three blended ({"elf": 1, "european": 2}); see
     list_peoples. The same seed draws the same person; variation 0 gives the average. shape also moves the body sliders
-    a people has (an orc's shoulders). Every value lands on the character's sliders, to change further. One undo step.
+    a people has (an orc's shoulders). Every value lands on the character's sliders, to change further. Settings that have
+    keyframes are keyed at ``frame`` (-1: where the simulation is). One undo step.
 
     [group: char_body; changes the scene (undoable)]
     """

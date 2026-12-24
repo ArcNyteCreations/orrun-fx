@@ -74,13 +74,13 @@ the character's nodes.
 
 At 1 mm (and up to 1.5) a skin has pores, the fine net of skin lines, the creases of the hands, fingerprints and palm lines: the
 detail recipe of [C2](C2.md), worked out by the renderer where a ray meets the skin. *Pores* and *Fine wrinkles* on Skin Surface
-scale them, and age deepens them. Cheek pores follow [Flament 2015](https://doi.org/10.2147/CCID.S74401).
+scale them, and age deepens them. A pore stops growing at 0.25 mm and then there are more of them; a wrinkle stops at 0.1 mm deep. Cheek pores follow [Flament 2015](https://doi.org/10.2147/CCID.S74401).
 
 ## Rendering
 
 The first render of a body bakes its skin at 1 mm (about one to two minutes); another skin on the same body takes seconds, and
 after that it is read from the cache (`skin-cache` beside your characters, safe to delete). *Detail* on Character Skin goes
-from 0.5 to 4 mm; a background character gets 2 mm at the finest, a crowd one 3 and a far one 4, and each body bakes once. The solid view shows tone, parts and pigment; marks and open eyes are finer than its mesh and show in the
+from 0.5 to 4 mm; a background character gets 2 mm at the finest, a crowd one 3 and a far one 4, and each body bakes once (the newest 12 bodies are kept, and older ones while the cache is under 6 GB). The solid view shows tone, parts and pigment; marks and open eyes are finer than its mesh and show in the
 Rendered view and in renders.
 
 An imported body keeps its file's skin: these nodes dress characters made in the creator.

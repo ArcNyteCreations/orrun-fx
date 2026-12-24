@@ -284,6 +284,7 @@
   },
   "apply_people": {
    "age": "optional",
+   "frame": "optional",
    "name": "required",
    "people": "optional",
    "seed": "optional",
@@ -1179,6 +1180,7 @@
   },
   "character_presets": {},
   "character_skin": {
+   "frame": "optional",
    "name": "required"
   },
   "character_sliders": {
@@ -3099,6 +3101,7 @@
    "tier": "optional"
   },
   "set_character_skin": {
+   "frame": "optional",
    "name": "required",
    "values": "required"
   },

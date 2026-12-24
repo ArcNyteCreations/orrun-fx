@@ -641,6 +641,7 @@ def test_pores_wrinkles_and_fingerprints(body):
     for name in ("ridge_phase", "ridge_depth", "tension_dir", "pores", "relief"):
         assert name in look["real"].tile_channels, name
     assert top(look["none"], "pores", 0) == 0 < top(look["real"], "pores", 0)
+    assert top(look["strong"], "pores", 0) >= top(look["real"], "pores", 0)
     assert top(look["none"], "relief", 0) == 0 < top(look["real"], "relief", 0) < top(look["strong"], "relief", 0)
     assert "creases" in look["real"].recipe and "creases" not in look["none"].recipe
     assert np.allclose(look["strong"].recipe["creases"]["depth_mm"], 2 * np.asarray(look["real"].recipe["creases"]["depth_mm"]))
@@ -660,3 +661,17 @@ def test_inside_a_fold_is_counted_as_every_triangle_would():
         on = (u >= 0) & (v >= 0) & (u + v < 1) & (u * a[:, 2] + v * b[:, 2] + (1 - u - v) * c[:, 2] > z)
         want[i] = np.sign(area[on]).sum()
     assert want.any() and (SB._depth_in_skin(q, tri) == want).all()
+
+
+def test_a_keyed_setting_is_keyed_where_the_playhead_is():
+    """In the app the simulation runs elsewhere, so the frame comes with the command; a whole number is still a plain value."""
+    e = Engine()
+    e.new_character("ada", seed=1)
+    node = next(r["node"] for r in e.character_skin("ada")["sliders"] if r["id"] == "tone")
+    e.set_keyframe(node, "tone", 0, 0.2)
+    e.set_keyframe(node, "tone", 10, 0.8)
+    e.set_character_skin("ada", {"tone": 1}, frame=8)
+    at = {f: next(r["value"] for r in e.character_skin("ada", f)["sliders"] if r["id"] == "tone") for f in (0, 8, 10)}
+    assert at == pytest.approx({0: 0.2, 8: 1.0, 10: 0.8}) and isinstance(at[8], float)
+    e.set_character_skin("ada", {"redness": 1})
+    assert isinstance(e.scene.graph["nodes"][node]["params"]["redness"], float)

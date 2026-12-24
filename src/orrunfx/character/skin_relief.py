@@ -19,6 +19,7 @@ SLOW_R = 4  # texels across a tile for what changes slowly
 # Pores one can see on a cheek: 60-90 a cm2 of 0.16-0.22 mm2 each on most faces (Flament et al. 2015, doi 10.2147/CCID.S74401),
 # held at the largest size the recipe takes. Otberg's 200 openings a cm2 of 0.11 mm are too fine to see.
 CHEEK = (65.0, 0.22)
+PORE_MOST = 0.25  # mm: the largest the recipe takes
 
 
 def put(st: B.BrickStore, ch: B.TileChannel, brick: np.ndarray, facing: np.ndarray, vals: np.ndarray) -> None:
@@ -68,9 +69,12 @@ def wear(st: B.BrickStore, brick, facing, p, weights: dict[str, np.ndarray], r: 
     dens, size = RM.pore_values(w, fr, old)
     cheek = (w["cheek"] > 0.4) & (w["tzone"] <= 0.4) & (w["nose"] <= 0.4) & (dens > 0)
     dens[cheek], size[cheek] = CHEEK[0], CHEEK[1] * (1 + RM.RELIEF_LOOK["pore_size.old"] * old)
+    # a hole is held at 0.25 mm; what the slider or age asks for past it goes into more of them, so as much skin is pore
+    wide = size * pores
+    dens = np.where(wide > PORE_MOST, np.clip(dens * (wide / PORE_MOST) ** 2, 0, np.maximum(dens, 600.0)), dens)
     deep, cell = RM.relief_values(at, w, fr, old, seed)
     vals: dict[str, Any] = {
-        "pores": np.stack([dens if pores > 0 else 0 * dens, np.clip(size * pores, 0.05, 0.25)], 1),
+        "pores": np.stack([dens if pores > 0 else 0 * dens, np.clip(wide, 0.05, PORE_MOST)], 1),
         "relief": np.stack([np.clip(deep * wrinkles, 0.0, 0.1), np.clip(cell, 0.2, 1.0)], 1)}  # fmt: skip
     for name, v in vals.items():
         ch = RM.channel(name, SLOW_R)
