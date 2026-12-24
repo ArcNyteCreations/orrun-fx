@@ -356,6 +356,7 @@ class LightingCommands:
         with self._as_one(f"remove light {name}"):
             if AT.children(self.scene.graph, AT.LIGHT + name):
                 self._drop_children(AT.LIGHT + name)
+                look = scene_look(self.scene)  # lamps that hung on it are where it carried them
             self._rename_props(AT.LIGHT + name, None)
             return self._set_look(replace(look, lights=[x for x in look.lights if x.name != name]), f"remove light {name}")
 

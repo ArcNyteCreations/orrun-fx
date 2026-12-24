@@ -73,7 +73,10 @@ class Motion:
 
     def turn_at(self, name: str, frame: float):
         """(4,) how a rigid box is turned (x, y, z, w), or None when no cooked frame has it."""
-        q = self.at(name + TURN, frame)  # between two frames the turn is small: the straight line, made unit length
+        a = float(np.floor(frame))
+        q, then = self.at(name + TURN, a), self.at(name + TURN, a + 1.0)
+        if q is not None and then is not None and frame > a:  # between two frames the turn is small: the straight line, made unit length
+            q = (1.0 - (frame - a)) * q + (frame - a) * (then if float(q @ then) >= 0.0 else -then)  # (q and -q are one turn)
         n = 0.0 if q is None else float(np.linalg.norm(q))
         return q / n if n > 1e-9 else None
 
@@ -211,8 +214,14 @@ def places(scene, name: str, frames, motion: Motion | None = None) -> np.ndarray
         return None
     out = np.zeros((len(frames), 3))
     spare = start(scene, whole)
+    from ..core import attach as AT
+
+    hangs = whole == name and whole in AT.attached(getattr(scene, "graph", None))
     for i, f in enumerate(frames):
         p = motion.at(name, f) if motion is not None and "/" not in name else None
+        if p is None and hangs:
+            at = AT.Places(scene.graph, scene, float(f), motion).place(whole)
+            p = None if at is None else at[:3, 3]
         if p is None:
             p = keyed(scene, name, float(f))
         out[i] = p if p is not None else spare

@@ -1442,7 +1442,8 @@
    "frame": "optional",
    "from_here": "optional",
    "keep": "optional",
-   "objects": "required"
+   "objects": "required",
+   "stretch": "optional"
   },
   "direct_camera": {
    "camera": "required",

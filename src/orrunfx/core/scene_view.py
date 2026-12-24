@@ -12,6 +12,7 @@ from contextvars import ContextVar
 READS = {"scene_camera"}
 FINAL = "scene_final"
 _final: ContextVar[bool] = ContextVar("final picture", default=False)
+_carried: ContextVar[bool] = ContextVar("everything where it is carried to", default=False)
 _through: ContextVar[str | None] = ContextVar("the camera of this picture", default=None)
 
 
@@ -23,6 +24,16 @@ def final():
         yield
     finally:
         _final.reset(was)
+
+
+@contextmanager
+def carried():
+    """While this is open, an attached object that is being modelled is where it is carried to as well: a picture to keep."""
+    was = _carried.set(True)
+    try:
+        yield
+    finally:
+        _carried.reset(was)
 
 
 @contextmanager
@@ -41,7 +52,7 @@ def for_picture(data: dict, scene=None, frame: float = 0.0, motion=None, still=(
     if data.get("props"):
         from .attach import placed
 
-        data = placed(data, scene, frame, motion, still)
+        data = placed(data, scene, frame, motion, () if _carried.get() else still)
     if scene is not None and data.get("view") is not None and (moves(data) or _through.get()):
         data = {**data, "view": view_of(scene, frame, motion) or data["view"]}
     return {**data, "final": True} if _final.get() else data

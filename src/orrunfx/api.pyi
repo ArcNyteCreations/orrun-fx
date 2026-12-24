@@ -1010,10 +1010,11 @@ def attach_object(objects: Any, to: str, part: str = '', keep: bool = True, fram
     [group: objects; changes the scene (undoable)]
     """
 
-def detach_object(objects: Any, keep: bool = True, frame: float = 0.0, from_here: bool = False) -> dict:
+def detach_object(objects: Any, keep: bool = True, frame: float = 0.0, from_here: bool = False, stretch: bool = False) -> dict:
     """
     Let objects go from what they are attached to. They stay where they are at ``frame``; with ``keep`` false they go back to
-    their own place. For the whole shot, or with ``from_here`` from ``frame`` on (put down). One undo step.
+    their own place. For the whole shot, or with ``from_here`` from ``frame`` on (put down), or with ``stretch`` only for the stretch of
+    the shot that ``frame`` lies in. One undo step.
 
     [group: objects; changes the scene (undoable)]
     """

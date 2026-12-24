@@ -162,8 +162,7 @@ class AttachCommands:
             if key in self.scene.graph["nodes"]:  # a camera
                 from .render_camera import camera_at
 
-                cam = camera_at(self.scene, frame, key, self.motion)
-                at = AT.rigid(cam["eye"], AT._facing(np.subtract(cam["target"], cam["eye"])))
+                at = AT.camera_frame(camera_at(self.scene, frame, key, self.motion))
             else:
                 at = np.eye(4)
         return np.linalg.inv(F) @ at
@@ -217,6 +216,8 @@ class AttachCommands:
                 raise CommandError(f"{self._name(c)} hangs on {name} and acts on the simulation, so {name} can only hang on what moves by keys, not on "
                                    f"{self._name(on)}")  # fmt: skip
         rides = path in ("forces", "gas_sources") and stage["parent_type"] == "OBJECT" and not from_here and any(b.name == on for b in self.scene.rigid_boxes)
+        if rides and not all(stage["parent_takes"][:2]):
+            raise CommandError(f"{name} acts on the simulation, so on a box that the simulation moves it follows both the place and the turn")
         if path and not known and not rides:
             raise CommandError(f"{name} acts on the simulation, so it can only hang on what moves by keys, not on {self._name(on)}")
         if "collides" in SO.records(data).get(key, {}) and not known:
@@ -230,29 +231,38 @@ class AttachCommands:
         without a jump if it did before."""
         p = dict((self.scene.graph.get("props") or {}).get(key) or {})
         if stretch and p.get("parent_later"):
-            now = AT._at(AT.stages(p), frame)
-            rows = [dict(r) for r in p["parent_later"]]
-            if now is None or math.isinf(now.frame):
+            was = AT.stages(p)
+            now = AT._at(was, frame)
+            start = -math.inf if now is None else now.frame
+            rows = [{"frame": r["frame"], **stage} if r["frame"] == start else dict(r) for r in p["parent_later"]]
+            self._go_on(key, was, stage, start, rows)
+            if math.isinf(start):
                 return {**{k: None for k in AT.KEYS}, **stage, "parent_later": rows}
-            return {**{k: p.get(k) for k in AT.KEYS}, "parent_later": [{"frame": r["frame"], **stage} if r["frame"] == now.frame else r for r in rows]}
+            return {**{k: p.get(k) for k in AT.KEYS}, "parent_later": rows}
         if not from_here or frame <= 0.0:
             return {**{k: None for k in AT.KEYS}, **stage}
         later = [dict(r) for r in p.get("parent_later", ()) if r["frame"] != frame]
         base = {k: p.get(k) for k in AT.KEYS if k != "parent_later"}
         rows = sorted([*later, {"frame": float(frame), **stage}], key=lambda r: r["frame"])
-        was = AT.stages(p)
-        after = next((r for r in rows if r["frame"] > frame), None)
-        if after is not None:  # the next change took over from what was there before
-            f = float(after["frame"])
+        self._go_on(key, AT.stages(p), stage, frame, rows)
+        return {**base, "parent_later": rows}
+
+    def _go_on(self, key: str, was: list, stage: dict, start: float, rows: list[dict]) -> None:
+        """The changes after ``start`` take over from the new ``stage`` where they did from the old one, up to the first that
+        was a jump."""
+        shift = None
+        for r in rows:
+            f = float(r["frame"])
+            if f <= start:
+                continue
             i = next(i for i, s in enumerate(was) if s.frame == f)
             where = self._places(f)
-            then, before = where.carried(key), self._by(where, was[i - 1])
-            if np.allclose(then, before, atol=1e-6):
-                now = self._by(where, AT._stage(stage, frame))
-                shift = np.linalg.inv(before) @ now
-                for r in rows[rows.index(after):]:
-                    r["parent_inverse"] = _nums(AT._stage(r, r["frame"]).matrix @ shift)
-        return {**base, "parent_later": rows}
+            before = self._by(where, was[i - 1])
+            if not np.allclose(self._by(where, was[i]), before, atol=1e-6):
+                return
+            if shift is None:
+                shift = np.linalg.inv(before) @ self._by(where, AT._stage(stage, start))
+            r["parent_inverse"] = _nums(AT._stage(r, f).matrix @ shift)
 
     @staticmethod
     def _by(where: AT.Places, s: AT.Stage) -> np.ndarray:
@@ -281,9 +291,11 @@ class AttachCommands:
 
         self._edit(label, change)
 
-    def detach_object(self, objects: Any, keep: bool = True, frame: float = 0.0, from_here: bool = False) -> dict:
+    def detach_object(self, objects: Any, keep: bool = True, frame: float = 0.0, from_here: bool = False,
+                      stretch: bool = False) -> dict:
         """Let objects go from what they are attached to. They stay where they are at ``frame``; with ``keep`` false they go back to
-        their own place. For the whole shot, or with ``from_here`` from ``frame`` on (put down). One undo step."""
+        their own place. For the whole shot, or with ``from_here`` from ``frame`` on (put down), or with ``stretch`` only for the stretch of
+        the shot that ``frame`` lies in. One undo step."""
         from .commands import CommandError, _check
 
         _check(V.check_number, frame, "frame", -1e6, 1e6)
@@ -296,9 +308,10 @@ class AttachCommands:
                     raise CommandError(f"where {self._name(p)} is at frame {frame:g} is not known yet: play or bake up to it first")
         many = f"{len(kids)} objects" if len(kids) > 1 else self._name(kids[0])
         label = f"let go of {many}"
-        if from_here and frame > 0.0:
+        if stretch or from_here and frame > 0.0:
             where = self._places(frame)
-            self._put_stages(label, {k: self._staged(k, {"parent_inverse": _nums(where.carried(k)) if keep else []}, frame, True) for k in kids})
+            self._put_stages(label, {k: self._staged(k, {"parent_inverse": _nums(where.carried(k)) if keep else []}, frame, from_here, stretch)
+                                     for k in kids})
         else:
             with self._as_one(label):
                 self._let_go(kids, keep, frame)
@@ -592,15 +605,15 @@ class AttachCommands:
         return [k for k in keys if not carried(k, {k})]
 
     def together(self, keys: list[str], tops: list[str], d, dR, s, P, frame: float) -> list:
-        """Changes to the graph for those of ``keys`` that hang on another one of them in a part of the shot only: in the rest of it
-        they go the same way as what they hang on."""
+        """Changes to the graph for those of ``keys`` that hang on another one of them in a part of the shot only, or take only a part of
+        its move: they go the same way as what they hang on."""
         from ..scene import object_props as OP
 
         data, out = self.scene.graph, []
         going = {*tops, *(c for k in tops for c in AT.children(data, k, deep=True) if c in keys)}
         for k in keys:
             st = AT.stages((data.get("props") or {}).get(k))
-            if k in tops or all(x.parent in going for x in st):
+            if k in tops or all(x.parent in going and all(x.takes) for x in st):
                 continue
             up, seen = k, set()
             while up not in tops and up not in seen:
@@ -615,11 +628,11 @@ class AttachCommands:
                 M = x.matrix
                 if not x.parent:
                     M = D @ M
-                elif x.parent not in going:
+                elif x.parent not in going or not all(x.takes):  # what it hangs on stays, or takes only a part of this along
                     at = self._places(frame if math.isinf(x.frame) else x.frame).place(x.parent, x.type, x.part)
                     if at is not None:
-                        on = AT._taking(at, x.takes)
-                        M = np.linalg.inv(on) @ D @ on @ M
+                        then = AT._taking(D @ at if x.parent in going else at, x.takes)
+                        M = np.linalg.inv(then) @ D @ AT._taking(at, x.takes) @ M
                 rows.append(_nums(M))
             values = {"parent_inverse": rows[0], "parent_later": [{**r, "parent_inverse": m} for r, m in
                                                                 zip((data["props"][k].get("parent_later") or ()), rows[1:], strict=True)]}
@@ -732,7 +745,15 @@ class AttachCommands:
 
     def _delete_nodes_letting_go(self, label: str, change) -> None:
         """A change that deletes nodes: what hangs on an object that goes with them stays where it is."""
-        data = self.scene.graph
+        from .commands import _drop_props
+
+        data, only = self.scene.graph, change
+
+        def change(g: G.Graph) -> None:  # a camera has no record that would take its settings along
+            had = set(g.nodes)
+            only(g)
+            _drop_props(g.data, [k for k in g.data.get("props") or {} if k in had and k not in g.nodes and k not in SO.records(g.data)])
+
         ups = {p for k in AT.attached(data) for p in AT.parents_of(data, k) if SO.end_of(data, p) or p in data["nodes"]}
         if ups:
             g = G.Graph(copy.deepcopy(data))

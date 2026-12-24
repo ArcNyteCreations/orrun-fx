@@ -332,7 +332,7 @@ class FinalRender(QObject):
                 try:
                     now = f if f is not None else float(win.slider.value())
                     look, beside = shot_cameras(scene, now, camera or None, motion)
-                    with scene_view.through(camera):
+                    with scene_view.through(camera), scene_view.carried():
                         shot = shot_at(win.viewport, win.engine, look, f)
                     if look is not None:
                         shot.cameras = {shot.frame - 1: beside[now - 1], shot.frame + 1: beside[now + 1]}

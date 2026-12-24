@@ -852,6 +852,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
     def _restore(self, snap: _Snap, now: _Snap) -> bool:
         """Make the frozen scene ``snap`` the live one; ``now`` is the live scene frozen."""
         data = _thaw(snap)
+        before = self.scene
         changed = _sim_part(data) != _sim_part(_thaw(now))  # view-only edits keep the sim
         from ..unified.gen import remember
 
@@ -864,6 +865,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         else:  # the step's graph was live once, so it was checked then: cook it (cache hits), no copy, no re-check
             self._adopt(self.scene, check=False)
             self._forked = self.scene.graph  # shared with the undo steps, like an edit's fork
+        if not changed and (attach.attached(before.graph) or attach.attached(self.scene.graph)):
+            changed = _sim_changed(before, self.scene)  # what hangs on something acts from where that is
         if changed:  # marker-only changes keep the cooked simulation
             self._invalidate()
         elif self.sim is not None:
@@ -1182,13 +1185,15 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
     def _set_parent(self, name: str, values: dict) -> dict:
         """The Parent settings, as the sidebar sets them: the object stays where it is."""
         was = self.get_object_props(name)["values"]
+        given = "parent_part" in values
         up = {k: values.pop(k, was[k]) for k in ("parent", "parent_type", "parent_part", "parent_takes")}
+        later = bool(((self.scene.graph.get("props") or {}).get(name) or {}).get("parent_later"))
         with self._as_one(f"parent of {scene_objects.label(self.scene.graph, name)}"):
             if up["parent"]:
-                part = "" if up["parent"] != was["parent"] and up["parent_part"] == was["parent_part"] else up["parent_part"]
-                self.attach_object([name], up["parent"], part=part or "", takes=up["parent_takes"])
+                part = "" if up["parent"] != was["parent"] and not given else up["parent_part"]
+                self.attach_object([name], up["parent"], part=part or "", takes=up["parent_takes"], stretch=True)
             elif was["parent"]:
-                self.detach_object([name])
+                self.detach_object([name], stretch=later)
             if values:
                 self.set_object_props(name, values)
         return self.get_object_props(name)
@@ -3556,6 +3561,8 @@ _GENS_KEY = "\x00gens"  # the brick generations an autosave document carries to 
 def _sim_changed(a: Scene, b: Scene) -> bool:
     """Whether the simulation depends on anything that differs between scenes ``a`` and ``b`` (see _sim_part)."""
     a, b = attach.for_sim(a), attach.for_sim(b)  # with what hangs on something along its path
+    if attach.gas_paths(a) != attach.gas_paths(b):
+        return True
     reads = any(s.field_colliders or any(w.surface for w in s.weathers) for s in (a, b))
     keys = _SIM_KEYS + (("graph",) if reads else ())
     return not all(_same(_cooks(a.graph), _cooks(b.graph)) if k == "graph" else _same(getattr(a, k), getattr(b, k)) for k in keys)

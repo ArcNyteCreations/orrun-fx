@@ -495,3 +495,183 @@ def test_a_carried_path_ends_with_its_keys():
     e.key_object(a, 24)
     e.attach_object(b, a)
     assert AT.last_frame(e.scene, e.scene.graph, b) == 24
+
+
+# -- found by a review ---------------------------------------------------------------------------------
+def test_a_panning_camera_does_not_flip_what_it_carries():
+    axes = [AT._facing([np.cos(a), np.sin(a), 0.0]) for a in np.radians(np.arange(0, 361, 5))]
+    assert all(np.trace(a.T @ b) > 2.9 for a, b in zip(axes, axes[1:], strict=False))
+    assert np.allclose(axes[0][:, 1], [0, 0, 1])
+
+
+def later(e, key):
+    return [c["frame"] for c in e.object_attachment(key)["changes"]]
+
+
+def test_the_settings_keep_what_comes_later():
+    e, a, b = two()
+    e.attach_object(b, a)
+    e.detach_object(b, frame=40, from_here=True)
+    e.set_object_props(b, {"parent_takes": [True, False, True]})
+    assert later(e, b) == [None, 40.0] and e.object_attachment(b)["takes"] == [True, False, True]
+    e.set_object_props(b, {"parent": ""})
+    assert later(e, b)[-1] == 40.0 and e.object_attachment(b)["to"] is None
+
+
+def test_changing_a_stretch_goes_on_without_a_jump_but_keeps_a_wanted_one():
+    e, a, b = two()
+    c = e.add_shape("field_box", "Other", {"center": [0.0, 2.0, 1.0]})["id"]
+    for k, by in ((a, [1, 0, 0]), (c, [0, 0, 3])):
+        e.key_object(k, 0)
+        e.transform_object(k, move=by, frame=60)
+        e.key_object(k, 60)
+    home = mid(e, b, 0)
+    e.attach_object(b, a, frame=12, from_here=True)
+    e.detach_object(b, frame=40, from_here=True)
+    e.detach_object(b, keep=False, frame=60, from_here=True)
+    assert np.allclose(mid(e, b, 60), home, atol=2e-3)
+    e.attach_object(b, c, frame=20, stretch=True)
+    assert np.allclose(mid(e, b, 39.999), mid(e, b, 40), atol=3e-3)
+    assert np.allclose(mid(e, b, 60), home, atol=2e-3)
+    e.attach_object(b, c, frame=6, from_here=True)
+    assert np.allclose(mid(e, b, 60), home, atol=2e-3)
+
+
+def test_moving_both_when_the_child_takes_only_the_turn():
+    e, a, b = two()
+    e.attach_object(b, a, takes=[False, True, True])
+    was = mid(e, a), mid(e, b)
+    e.transform_objects([b, a], move=[1, 0, 0])
+    assert np.allclose(mid(e, a) - was[0], [1, 0, 0], atol=2e-3) and np.allclose(mid(e, b) - was[1], [1, 0, 0], atol=2e-3)
+
+
+def test_an_expression_reads_an_attached_shape():
+    e, a, b = two("box_mesh")
+    e.attach_object(b, a)
+    e.transform_object(a, move=[0, 0, 1])
+    c = e.add_shape("box_mesh", "Copy")["id"]
+    e.set_expression(c, "size.x", f'ch("{b}.size.x") * 3')
+    lo, hi = e.object_box(c)
+    assert np.isclose((hi - lo)[0], 0.3, atol=1e-6)
+
+
+def windy():
+    e, a, _ = two()
+    e.create_object("rigid_box", "crate", position=[0, 0, 3])
+    e.create_object("force", "wind", position=[0.0, 0.0, 1.0])
+    e.key_object(a, 0)
+    e.transform_object(a, move=[2, 0, 0], frame=30)
+    e.key_object(a, 30)
+    return e, a
+
+
+def test_undo_and_the_cache_see_an_attached_force():
+    import copy
+
+    from orrunfx.core import simcache
+
+    e, a = windy()
+    was = copy.deepcopy(e.scene)
+    e.attach_object("wind", a)
+    assert simcache.sim_key(was) != simcache.sim_key(e.scene)
+    assert simcache.first_changed_frame(was, e.scene, 24.0) is not None
+    assert simcache.sim_dict(e.scene) == simcache.sim_dict(e.scene.to_dict())
+    assert e.undo()["resimulate"] and e.redo()["resimulate"]
+
+
+def test_a_force_is_drawn_where_it_blows():
+    from orrunfx.app.force_view import places
+
+    e, a = windy()
+    e.attach_object("wind", a)
+    x = {f: next(p[2] for p in places(e.scene, f) if p[0] == "wind") for f in (0, 30)}
+    assert np.allclose(x[30] - x[0], [2, 0, 0], atol=2e-3)
+
+
+def test_smoke_follows_a_changed_path():
+    from orrunfx.core import commands as C
+
+    e, a, _ = two()
+    e.create_object("gas_source", "smoke", center=[0.0, 0.0, 1.0])
+    e.key_object(a, 0)
+    e.transform_object(a, move=[2, 0, 0], frame=30)
+    e.key_object(a, 30)
+    e.attach_object("smoke", a)
+    import copy
+
+    was = copy.deepcopy(e.scene)
+    e.transform_object(a, move=[0, 1, 0], frame=30)
+    e.key_object(a, 30)
+    assert C._sim_changed(was, e.scene)
+
+
+def test_what_stands_still_stays_a_still_collider():
+    e, a, b = two()
+    e.object_collides(b, True)
+    e.attach_object(b, a)
+    e.transform_object(a, move=[0, 0, 1])
+    c = AT.for_sim(e.scene).field_colliders[0]
+    assert not c.keys and np.allclose(c.position, [0, 0, 1], atol=1e-6)
+
+
+def test_deleting_a_lamp_leaves_the_one_on_it():
+    from orrunfx.core.lighting_commands import scene_look
+
+    e, a, _ = two()
+    e.add_light("point", name="A", position=[0, 0, 3])
+    e.add_light("point", name="B", position=[1, 0, 3])
+    e.attach_object("B", "A")
+    e.attach_object("A", a)
+    e.transform_object(a, move=[2, 0, 0])
+    e.remove_light("A")
+    look = AT.carry_look(scene_look(e.scene), e.scene, 0)
+    assert np.allclose(next(li.position for li in look.lights if li.name == "B"), [3, 0, 3], atol=1e-6)
+
+
+def test_a_turn_between_frames_takes_the_short_way():
+    from orrunfx.camera.motion import TURN, Motion
+
+    m = Motion.__new__(Motion)
+    m.frames = {10: {"b" + TURN: np.array([0.71, -0.70, 0, 0])}, 11: {"b" + TURN: np.array([-0.70, 0.71, 0, 0])}}
+    assert abs(m.turn_at("b", 10.5) @ (np.array([1, -1, 0, 0]) / np.sqrt(2))) > 0.999
+
+
+def test_a_deleted_camera_leaves_nothing_behind():
+    e, a, _ = two()
+    cam = e.create_camera()["camera"]
+    e.attach_object(cam, a)
+    e.group_objects([cam, a], "Set")
+    e.delete_nodes([cam])
+    assert cam not in (e.scene.graph.get("props") or {})
+
+
+def test_an_edited_object_is_carried_in_a_picture():
+    from orrunfx.core import scene_view
+
+    e, a, b = two()
+    e.attach_object(b, a)
+    e.transform_object(a, move=[0, 0, 1])
+    e.own_space = frozenset([b])
+    node = e._shape(b)[1]
+    here = np.mean(e.field(node).bounds(), 0)
+    with scene_view.carried():
+        there = np.mean(e.field(node).bounds(), 0)
+    assert np.allclose(there - here, [0, 0, 1], atol=1e-6)
+
+
+def test_from_the_library_it_still_hangs(tmp_path):
+    from orrunfx.library import objects as OB
+
+    e, a, b = two()
+    e.attach_object(b, a)
+    e.transform_object(a, move=[0, 0, 1])
+    apart = mid(e, b) - mid(e, a)
+    data, _ = OB.capture(e, [a, b], tmp_path)
+    data = json.loads(json.dumps(data))
+    new = Engine()
+    names = OB.put(new, data, [5.0, 0.0, 0.0], tmp_path, lambda g, n: None)["names"]
+    na, nb = names[a], names[b]
+    assert np.allclose(mid(new, nb) - mid(new, na), apart, atol=2e-3) and mid(new, na)[0] > 4
+    was = mid(new, nb)
+    new.transform_object(na, move=[0, 1, 0])
+    assert np.allclose(mid(new, nb) - was, [0, 1, 0], atol=2e-3)

@@ -2105,7 +2105,8 @@ def _split_ref(ref: str, g: Graph) -> tuple[str, str]:
     for i in range(len(parts) - 1, 0, -1):
         node = ".".join(parts[:i])
         if node in g.nodes:
-            return node, ".".join(parts[i:])
+            own = node + "::own"  # an attached shape in the graph of a picture: its settings are on the step under it (core/attach.py)
+            return own if own in g.nodes else node, ".".join(parts[i:])
     raise GraphError(f'ch("{ref}"): no node {parts[0]!r}; nodes are {sorted(g.nodes)}')
 
 

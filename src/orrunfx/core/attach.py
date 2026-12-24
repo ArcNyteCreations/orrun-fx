@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -23,6 +24,7 @@ MOVER = {"field": ("field_transform", "field"), "geometry": ("transform_geometry
 OWN = "::own"  # the end of an attached shape, before it is carried
 LIGHT = "light:"  # a lamp's settings are kept under this and its name
 EYE = np.eye(4)
+_solving: ContextVar[frozenset] = ContextVar("the cameras being placed", default=frozenset())
 AXES = "xyz"
 
 
@@ -144,17 +146,29 @@ def quat_matrix(q) -> np.ndarray:
 # -- a shape's own place ---------------------------------------------------------------------------------------------------
 def base_of(data: dict, node: str) -> str:
     """The shape an object's chain starts from: back along each step's first input."""
+    return _chain(data, node)[-1]
+
+
+def placing(data: dict, node: str) -> list[str]:
+    """What says where a shape is: its transform steps, the last one first, and the shape it starts from."""
+    movers = {t for t, _ in MOVER.values()}
+    *steps, base = _chain(data, node)
+    return [k for k in steps if data["nodes"][k]["type"] in movers and not data["nodes"][k].get("flags", {}).get("bypass")] + [base]
+
+
+def _chain(data: dict, node: str) -> list[str]:
     from . import nodegraph as G
 
-    links, seen = data["links"], {node}
+    links, seen, out = data["links"], {node}, [node]
     while True:
         t = G.type_for(data["nodes"][node])
         order = {s.name: i for i, s in enumerate(t.inputs)}
         wires = sorted((order.get(e["in"], 99), e["from"]) for e in links if e["to"] == node)
         if not wires or wires[0][1] in seen:
-            return node
+            return out
         node = wires[0][1]
         seen.add(node)
+        out.append(node)
 
 
 def _channels(g, node: str, param: str, frame: float, fps: float) -> np.ndarray:
@@ -166,17 +180,18 @@ def _channels(g, node: str, param: str, frame: float, fps: float) -> np.ndarray:
 
 def own_place(data: dict, node: str, frame: float, fps: float) -> np.ndarray:
     """The frame of a shape that ends in ``node``, before anything carries it: its origin is the centre of the shape it starts
-    from, its axes are turned and scaled as its transform step says."""
+    from, its axes are turned and scaled as its transform steps say."""
     from . import nodegraph as G
 
     g = G.Graph(data)
-    base = base_of(data, node)
+    *steps, base = placing(data, node)
     c = _channels(g, base, "center", frame, fps) if "center" in g.nodes[base]["params"] else np.zeros(3)
-    if g.nodes[node]["type"] not in {t for t, _ in MOVER.values()}:
-        return rigid(c)
-    t, r, s, piv = (_channels(g, node, p, frame, fps) for p in ("translate", "rotate", "scale", "pivot"))
-    A = euler_matrix(r) * s
-    return rigid(piv + t + A @ (c - piv), A)
+    out = rigid(c)
+    for k in reversed(steps):
+        t, r, s, piv = (_channels(g, k, p, frame, fps) for p in ("translate", "rotate", "scale", "pivot"))
+        A = euler_matrix(r) * s
+        out = rigid(piv + t - A @ piv, A) @ out
+    return out
 
 
 # -- where things are ------------------------------------------------------------------------------------------------------
@@ -214,10 +229,7 @@ class Places:
         if node is None and name in self.data["nodes"] and self._is_shape(name):
             node = name
             if is_camera(self.data, name):
-                from .render_camera import camera_at
-
-                cam = camera_at(self.scene, self.frame, name, self.motion) if self.scene is not None else None
-                return None if cam is None else rigid(cam["eye"], _facing(np.subtract(cam["target"], cam["eye"])))
+                return self._camera(name)
         if node is not None:
             if type == "VERTEX":
                 return self._on_points(node, part)
@@ -227,6 +239,19 @@ class Places:
             return None if li is None else self.carried(name) @ rigid(li["position"], _facing(li["direction"]))
         own = self._simulated(name, part if type == "BONE" else "")
         return None if own is None else self.carried(name) @ own
+
+    def _camera(self, name: str) -> np.ndarray | None:
+        from .render_camera import camera_at
+
+        asked = _solving.get()
+        if self.scene is None or name in asked:  # (it follows something that hangs on it)
+            return None
+        was = _solving.set(asked | {name})
+        try:
+            cam = camera_at(self.scene, self.frame, name, self.motion)
+        finally:
+            _solving.reset(was)
+        return None if cam is None else camera_frame(cam)
 
     def _is_shape(self, name: str) -> bool:
         return self.scene is None or name not in self.scene.object_names()
@@ -280,6 +305,11 @@ class Places:
             return rigid(p.mean(0))
         x, z = x / np.linalg.norm(x), z / np.linalg.norm(z)
         return rigid(p.mean(0), np.stack([x, np.cross(z, x), z], 1))
+
+
+def camera_frame(cam: dict) -> np.ndarray:
+    """Where a camera is and how it is held, from its picture settings."""
+    return rigid(cam["eye"], _facing(np.subtract(cam["target"], cam["eye"]), cam.get("up") or (0.0, 0.0, 1.0)))
 
 
 def is_camera(data: dict, name: str) -> bool:
@@ -417,7 +447,7 @@ def _moves(g, name: str, seen: set[str]) -> bool:
         node = SO.end_of(g.data, p)
         if node is None:
             return True  # a character, a box: it may move at any frame
-        steps = SO.upstream(g.data, node) | {node} if st[0].type == "VERTEX" else {node, base_of(g.data, node)}
+        steps = SO.upstream(g.data, node) | {node} if st[0].type == "VERTEX" else set(placing(g.data, node))
         if any(g.time_dependent(k) for k in steps) or _moves(g, p, seen):
             return True
     return False
@@ -493,12 +523,14 @@ def _light(scene, name: str) -> dict | None:
     return next((r for r in rows if r.get("name") == name[len(LIGHT):]), None)
 
 
-def _facing(d) -> np.ndarray:
-    """Axes with -Z along ``d``, as a lamp's are."""
+def _facing(d, up=(0.0, 0.0, 1.0)) -> np.ndarray:
+    """Axes with -Z along ``d`` and Y as near to ``up`` as it can be."""
     z = -np.asarray(d, float)
     n = np.linalg.norm(z)
     z = z / n if n > 1e-12 else np.array([0.0, 0.0, 1.0])
-    x = np.cross([0.0, 1.0, 0.0] if abs(z[1]) < 0.99 else [1.0, 0.0, 0.0], z)
+    x = np.cross(np.asarray(up, float), z)
+    if np.linalg.norm(x) < 1e-6:  # straight up or down
+        x = np.cross([0.0, 1.0, 0.0] if abs(z[1]) < 0.99 else [1.0, 0.0, 0.0], z)
     x /= np.linalg.norm(x)
     return np.stack([x, np.cross(z, x), z], 1)
 
@@ -552,12 +584,22 @@ def for_sim(scene):
         for c in cols:
             path = _path(scene, data, c.name[: -len(SO.COLLIDER)])
             i = rows.index(c)
-            rows[i] = replace(c, keys=_keyframes(path, scene.settings.fps, lambda x, R: (x, R)))
+            keys = _keyframes(path, scene.settings.fps, lambda x, R: (x, R))
+            if all(k.position == keys[0].position and np.allclose(k.rotation, keys[0].rotation) for k in keys):  # it stands still
+                rows[i] = replace(c, position=keys[0].position, rotation=keys[0].rotation, keys=[])
+            else:
+                rows[i] = replace(c, keys=keys)
             size = path[0][3]
             if abs(size - 1.0) > 1e-9:  # a collider has a place and a turn; its size goes into its field
                 graph = _carry(graph, c.node, np.diag([size, size, size, 1.0]), fork=graph is data)
         new.field_colliders, new.graph = rows, graph
     return new
+
+
+def gas_paths(scene) -> dict[str, list]:
+    """The paths that :func:`for_sim` gave to gas sources, as plain numbers."""
+    return {s.name: [[float(f), *np.ravel(x).tolist(), *np.ravel(R).tolist()] for f, x, R in s.path]
+            for s in getattr(scene, "gas_sources", ()) or () if getattr(s, "path", None)}
 
 
 def _path(scene, data: dict, name: str) -> list[tuple[int, np.ndarray, np.ndarray, float]]:
@@ -575,6 +617,7 @@ def last_frame(scene, data: dict, name: str) -> int:
     fps = float(scene.settings.fps)
     g = G.Graph({k: v for k, v in data.items() if k != "props"})  # (what carries a node is counted by itself)
     last, todo, seen = 0.0, [name], set()
+    pointed = {s.parent for st in attached(data).values() for s in st if s.type == "VERTEX"}  # on their points: every step counts
     while todo:
         k = todo.pop()
         if k in seen:
@@ -585,13 +628,16 @@ def last_frame(scene, data: dict, name: str) -> int:
         todo += [s.parent for s in st if s.parent]
         node = SO.end_of(data, k)
         if node is not None:
-            for n in (node, base_of(data, node)):
+            for n in SO.upstream(data, node) | {node} if k in pointed else placing(data, node):
                 if g.time_dependent(n) and (g.nodes[n].get("expr") or not g.nodes[n].get("anim")):
                     last = max(last, 1000.0)  # an expression says no end
                 last = max([last, *(float(key[0]) for keys in g.nodes[n].get("anim", {}).values() for key in keys)])
         for c in getattr(scene, "characters", ()) or ():
             if c.name == k:
-                last = max([last, *(float(key.time) * fps for key in c.keys)])
+                from ..anim.layers import reach
+
+                more = reach(getattr(c, "layers", None) or [])
+                last = max([last, *(float(key.time) * fps for key in c.keys), *((more[1] * fps / float(c.fps),) if more else ())])
         for b in getattr(scene, "animated_boxes", ()) or ():
             if b.name == k:
                 last = max([last, *(float(key.time) * fps for key in b.keys)])
@@ -681,5 +727,5 @@ def _riding(scene, data: dict, st: Stage, o, kind: str):
     return replace(o, attach_to=st.parent, center=tuple(float(v) for v in x + R @ np.asarray(o.center, float)))
 
 
-__all__ = ["KEYS", "LIGHT", "MOVER", "Places", "Stage", "attached", "base_of", "carry_by", "carry_camera", "carry_look", "check", "children", "for_sim", "is_camera", "joint_number", "known_before",
+__all__ = ["KEYS", "LIGHT", "MOVER", "Places", "Stage", "attached", "base_of", "carry_by", "carry_camera", "carry_look", "check", "children", "for_sim", "camera_frame", "gas_paths", "is_camera", "joint_number", "known_before",
            "lamps", "loops", "moves", "needs_motion", "own_place", "parent_at", "parents_of", "placed", "point_numbers", "rigid", "simulated_child", "split", "stages"]

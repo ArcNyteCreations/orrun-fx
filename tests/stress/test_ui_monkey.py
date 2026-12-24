@@ -2413,14 +2413,14 @@ def a_several_objects(r, w):
     op = r.choice(["all", "some", "invert", "grouped", "box", "attach", "detach", "group", "row", "move", "copy", "empty", "pivot"])
     keys = o.seen()
     if op == "all":
-        o.pick_all()
+        w.act_select_all.trigger()
     elif op == "some" and keys:
         for k in r.sample(keys, min(3, len(keys))):
             o.toggle(k)
     elif op == "invert":
-        o.invert()
+        w.act_select_invert.trigger()
     elif op == "box":
-        o.box.begin()
+        w.act_select_box.trigger()
         o.box.end()
         x, y = r.randrange(max(1, w.viewport.width())), r.randrange(max(1, w.viewport.height()))
         o.box.take(QRectF(x, y, 300, 200), r.choice([Qt.NoModifier, Qt.ShiftModifier, Qt.ControlModifier]))
@@ -2447,7 +2447,7 @@ def a_several_objects(r, w):
     elif op == "copy" and 0 < len(o.several()) < 5 and len(keys) < 12:
         o.duplicate()
     elif op == "empty" and len(keys) < 12:
-        w.add_empty()
+        w.act_add_empty.trigger()
 
 
 def a_menu_action(r, w):
