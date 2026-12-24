@@ -233,3 +233,129 @@ def test_older_scenes_open_without_lines_or_hair():
     assert e.load_scene(str(old))["upgraded"]
     c = e.scene.find("hero")
     assert c.speech == [] and c.hairstyle == {} and c.layers[0]["name"] == "nod"
+
+
+# -- done twice -----------------------------------------------------------------------------------------------------
+def _layer(e, name):
+    return next(x["channels"] for x in e.scene.characters[0].layers if x["name"] == name)
+
+
+def test_a_motion_put_on_twice_is_the_same_and_stands_on_the_floor(scene):
+    scene.character_motion("Girl", "stand", seconds=2)
+    first = _layer(scene, "posture")
+    assert max(abs(k[1]) for ch in first.values() for k in ch) > 5.0
+    scene.character_motion("Girl", "stand", seconds=2)
+    assert _layer(scene, "posture") == first
+    scene.step(1)
+    low = scene.sim.solvers["character"].skin_mesh("Girl")[0][:, 2].min()
+    assert abs(low) < 0.02
+
+
+def test_a_second_look_ends_the_first(scene):
+    scene.character_motion("Girl", "stand", seconds=4)
+    scene.character_look_at("Girl", [2.5, -3.0, 1.5], frame=0)
+    scene.character_look_at("Girl", [-2.5, -3.0, 1.5], frame=40, seconds=0.5, hold=0.5)
+    for n, keys in _layer(scene, "look at").items():
+        assert keys[-1][0] <= 65 + 1e-6, n
+        assert max(abs(b[1] - a[1]) for a, b in zip(keys, keys[1:], strict=False)) < 12.0, n
+
+
+def test_blinks_put_on_again_leave_no_half_blinks(scene):
+    from orrunfx.anim.curve import value_at
+
+    scene.face_blink("Girl", 0, 100, at=[60, 99])
+    scene.face_blink("Girl", 0, 100, at=[50])
+    lid = _layer(scene, "blinks")["face:eyeBlinkLeft"]
+    assert [round(float(value_at(lid, f)), 3) for f in (40, 60, 80, 101, 120)] == [0.0] * 5
+    scene.face_blink("Girl", 53, 90, at=[70])  # begins inside a blink
+    assert float(value_at(_layer(scene, "blinks")["face:eyeBlinkLeft"], 60)) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_sound_that_is_not_there_stops_the_render_before_it_starts(scene, tmp_path):
+    from orrunfx.audio.voice import onto_video as V
+
+    song = tmp_path / "song.wav"
+    _tone(song)
+    assert V.problem([(str(song), 0.0, 1.0)]) == ""
+    assert "gone.wav" in V.problem([(str(tmp_path / "gone.wav"), 0.0, 1.0)])
+    assert V.problem([], "gone.wav") == ""  # no line: as before
+    av = pytest.importorskip("av")
+    flac = tmp_path / "song.flac"
+    with av.open(str(flac), "w") as f:
+        st = f.add_stream("flac", rate=48_000)
+        a = av.AudioFrame.from_ndarray((8000 * np.sin(np.arange(48_000) / 20)).astype(np.int16)[None], format="s16", layout="mono")
+        a.rate = 48_000
+        for x in (a, None):
+            for p in st.encode(x):
+                f.mux(p)
+    got = V._sound(flac)
+    assert got.shape[1] == 2 and abs(len(got) - 48_000) < 100 and np.abs(got).max() == pytest.approx(8000 / 32768, abs=0.02)
+
+
+def test_hair_wakes_up_on_the_head(scene):
+    scene.character_hair("Girl", "short")
+    scene.character_motion("Girl", "stand", seconds=2)
+    scene.step(2)
+    so = scene.sim.solvers["character"]
+    run = so.runs[0]
+
+    def off():
+        head = run.world[so._head(run)]
+        x = run.hair.solver.points().reshape(-1, 3)
+        rest = run.hair.hairdo.guides.reshape(-1, 3)
+        m = head @ run.hair.unbind
+        return np.abs(x - (rest @ m[:3, :3].T + m[:3, 3])).max()
+
+    before = off()
+    for policy in ("freeze", "catch_up"):
+        so.set_relevance([0], policy)
+        real = so._pose
+
+        def walked(r, t, real=real):  # as if they walked 2 m meanwhile
+            real(r, t)
+            r.world = r.world.copy()
+            r.world[:, 0, 3] += min(2.0, 2.0 * t)
+
+        so._pose = walked
+        so.advance_to(1.0 if policy == "freeze" else 1.5)
+        so.set_relevance([1], policy)
+        while so.missed:
+            so.catch_up(1.0)
+        so._pose = real
+        assert off() < before + 0.05, policy
+
+
+def test_live_poses_have_their_face_and_hair(scene):
+    from orrunfx.solvers.character import live_head, pose_at
+
+    scene.character_hair("Girl", "bob")
+    scene.face_shapes("Girl", {"jawOpen": 0.8}, frame=5)
+    c = scene.scene.characters[0]
+    scene.step(5)
+    so = scene.sim.solvers["character"]
+    cooked, run = so.skin_mesh("Girl")[0], so.runs[0]
+    bare = cooked.copy()
+    bare[run.face.ids] -= run.face_now
+    pts, (seg, rgb) = live_head(c, 5 / 24, pose_at(c, 5 / 24), bare)
+    assert np.abs(pts - cooked).max() < 1e-4
+    assert len(seg) == 2 * len(rgb) and seg[:, 2].max() > cooked[:, 2].max()
+
+
+def test_plain_clothes_are_sheets_and_mapped_ones_are_baked():
+    from orrunfx.character.body_look import plain_cloth
+    from orrunfx.character.look_read import Material
+
+    orm = np.full((4, 4, 3), (255, 230, 0), np.uint8)
+    m = Material("shirt", np.full((4, 4, 3), 128, np.uint8), orm, np.full((4, 4), 255, np.uint8))
+    assert plain_cloth(m) == pytest.approx([0.21586] * 3, abs=1e-4)
+    for change in ({"name": "teeth"}, {"normal": np.zeros((4, 4, 3), np.uint8)}, {"alpha": np.zeros((4, 4), np.uint8)},
+                   {"orm": np.full((4, 4, 3), (255, 60, 0), np.uint8)}):
+        assert plain_cloth(Material(**{**vars(m), **change})) is None
+
+
+def test_folded_sheets_keep_their_edges():
+    from orrunfx.render.orrun import creased
+
+    p = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [1, 0, 1], [1, 1, 1.0]])
+    q, n = creased(p, [[0, 1, 2], [0, 2, 3], [1, 4, 5], [1, 5, 2]])
+    assert len(q) == 12 and np.allclose(np.abs(n[:6]), [0, 0, 1]) and np.allclose(np.abs(n[6:]), [1, 0, 0])

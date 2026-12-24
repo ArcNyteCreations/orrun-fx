@@ -307,6 +307,10 @@ class RenderCommands:
                 for clip, (cam, _out) in zip(clips, takes, strict=True):
                     if clip and (why := video_problem(clip, g) or video_sizes(self.scene, rs, [f for _, f in pairs], cam, width, height)):
                         raise ValueError(why)
+                from ..audio.voice.onto_video import lines_of, problem
+
+                if why := problem(lines_of(self.scene, [f for _, f in pairs]), str(g.get("video_sound") or "")):
+                    raise ValueError(why)
         except (ValueError, TypeError) as e:
             raise CommandError(str(e)) from None
         many = len(pairs) > 1

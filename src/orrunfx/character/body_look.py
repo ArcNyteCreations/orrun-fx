@@ -210,7 +210,9 @@ def plain_cloth(m) -> list | None:
     from .look_read import _to_linear
 
     c = np.asarray(m.colour)[..., :3].reshape(-1, 3)
-    if not CLOTH.search(m.name or "") or np.ptp(c, axis=0).max() > 0:
+    rough = np.asarray(m.orm).reshape(-1, 3)[:, 1:]
+    if (not CLOTH.search(m.name or "") or np.ptp(c, axis=0).max() > 0 or m.normal is not None or np.min(m.alpha) < 255
+            or np.ptp(rough, axis=0).max() > 0 or rough[0, 0] < 153 or rough[0, 1] > 0):  # leather, sequins, lace
         return None
     return [round(float(x), 5) for x in _to_linear(c[:1] / 255.0)[0]]
 

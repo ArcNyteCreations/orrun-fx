@@ -1580,7 +1580,7 @@ def join_video(path, pngs: list[str], fps: float, options: dict | None = None, t
         try:
             options["video_sound"] = str(mix(lines, len(pngs) / fps, voices, options.get("video_sound", "")))
         except (OSError, ValueError) as e:
-            raise P.PictureError(f"a line's sound can't be read: {e}") from None
+            raise P.PictureError(f"the video's sound can't be put together: {e}") from None
     try:
         P.write_video(path, (on_black(P.read_png(p)) for p in pngs), fps, options, texts)
     finally:
