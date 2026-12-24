@@ -268,14 +268,23 @@ ENTRY void gas_probe_index(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     }
 }
 
+ENTRY void gas_grow(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 old, p1 new; i0 voxels the old one holds, i1 the new one: the rest is 0
+    Args* A = pc.a;
+    int q = tid(gid, lt);
+    if (q >= A.i[1]) return;
+    ((int*)A.p[1])[q] = q < A.i[0] ? ((int*)A.p[0])[q] : 0;
+}
+
 ENTRY void gas_zero_slots(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p0 = int slots, p1 = field (any 32-bit type), i0 = slot count
+    // p0 = int slots, p1.. = i1 fields (any 32-bit type), i0 = slot count
     Args* A = pc.a;
     uint t = tid(gid, lt);
     if (t >= uint(A.i[0]) * 512u) return;
     int s = ((int*)A.p[0])[t / 512u];
-    ((uint*)A.p[1])[s * 512 + int(t % 512u)] = 0u;
+    for (int f = 1; f <= A.i[1]; f++) ((uint*)A.p[f])[s * 512 + int(t % 512u)] = 0u;
 }
 
 ENTRY void gas_copy(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
@@ -392,6 +401,160 @@ ENTRY void gas_advect_flux(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     A.p[4][n] = x;
 }
 
+// what a face with Courant number c lets through of a field with values behind it (b2, b1) and ahead (a1, a2)
+float limited_flux(float c, float b2, float b1, float a1, float a2)
+{
+    if (c == 0.0) return 0.0;
+    float fu = c < 0.0 ? a1 : b1, fuu = c < 0.0 ? a2 : b2, fd = c < 0.0 ? b1 : a1;
+    return c * (fu + 0.5 * (1.0 - abs(c)) * mc_slope(fu - fuu, fd - fu));
+}
+
+ENTRY void gas_advect_flux_all(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // gas_advect_flux for up to 6 fields at once, sharing the face speeds and lookups that cost most of it.
+    // p0..2 u v w, p3..8 src, p9..14 dst; s0 dt; i0 fields, i1 bit per field: never below 0
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float dt = A.s[0];
+    float cr[6];
+    int m[15];
+    for (int axis = 0; axis < 3; axis++)
+    {
+        int3 o = int3(step_of(axis, 0), step_of(axis, 1), step_of(axis, 2));
+        cr[2 * axis] = face_speed(g, A.p[axis], axis, i, j, k) * dt * g.inv_dx;
+        cr[2 * axis + 1] = face_speed(g, A.p[axis], axis, i + o.x, j + o.y, k + o.z) * dt * g.inv_dx;
+        for (int q = 0; q < 5; q++)
+            m[5 * axis + q] = index_n(g, i + (q - 2) * o.x, j + (q - 2) * o.y, k + (q - 2) * o.z);
+    }
+    for (int ch = 0; ch < A.i[0]; ch++)
+    {
+        float* src = A.p[3 + ch];
+        float x = src[n];
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float v[5];
+            for (int q = 0; q < 5; q++) { int e = m[5 * axis + q]; v[q] = e < 0 ? 0.0 : src[e]; }
+            x = x + limited_flux(cr[2 * axis], v[0], v[1], v[2], v[3]) - limited_flux(cr[2 * axis + 1], v[1], v[2], v[3], v[4]);
+        }
+        if (((A.i[1] >> ch) & 1) != 0) x = max(x, 0.0);
+        A.p[9 + ch][n] = x;
+    }
+}
+
+// the value a face with Courant number c takes from behind it
+float limited_face(float c, float b2, float b1, float a1, float a2)
+{
+    float fu = c < 0.0 ? a1 : b1, fuu = c < 0.0 ? a2 : b2, fd = c < 0.0 ? b1 : a1;
+    return fu + 0.5 * (1.0 - abs(c)) * mc_slope(fu - fuu, fd - fu);
+}
+
+ENTRY void gas_advect_mass(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // gas_advect_flux_all for gas that keeps its own mass: faces carry mass, and heat and mixture shares ride on it, so
+    // none is made or lost. Equal volumes at 1500 K and 300 K make gas of 500 K, five parts of it air; averaging by
+    // volume made 900 K, half of it air, and flames twice too tall.
+    // p0..2 u v w, p3..8 src (the first is the gas's density / ambient air's, less 1), p9..14 dst; s0 dt;
+    // i0 fields, i1 bit per field: never below 0, i2 bit per field: a share (the rest is matter per volume)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float dt = A.s[0];
+    float cr[6], r[15], mf[6];
+    int m[15];
+    float r0 = 1.0 + A.p[3][n];
+    float mass = r0;
+    for (int axis = 0; axis < 3; axis++)
+    {
+        int3 o = int3(step_of(axis, 0), step_of(axis, 1), step_of(axis, 2));
+        cr[2 * axis] = face_speed(g, A.p[axis], axis, i, j, k) * dt * g.inv_dx;
+        cr[2 * axis + 1] = face_speed(g, A.p[axis], axis, i + o.x, j + o.y, k + o.z) * dt * g.inv_dx;
+        for (int q = 0; q < 5; q++)
+        {
+            int e = index_n(g, i + (q - 2) * o.x, j + (q - 2) * o.y, k + (q - 2) * o.z);
+            m[5 * axis + q] = e;
+            r[5 * axis + q] = e < 0 ? 1.0 : 1.0 + A.p[3][e];
+        }
+        int b = 5 * axis;
+        mf[2 * axis] = limited_flux(cr[2 * axis], r[b], r[b + 1], r[b + 2], r[b + 3]);
+        mf[2 * axis + 1] = limited_flux(cr[2 * axis + 1], r[b + 1], r[b + 2], r[b + 3], r[b + 4]);
+        mass += mf[2 * axis] - mf[2 * axis + 1];
+    }
+    mass = max(mass, 0.02);
+    A.p[9][n] = mass - 1.0;
+    for (int h = 1; h < A.i[0]; h++)
+    {
+        float* src = A.p[3 + h];
+        bool share = ((A.i[2] >> h) & 1) != 0;
+        float x = share ? src[n] * r0 : src[n];
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float v[5];
+            for (int q = 0; q < 5; q++) { int e = m[5 * axis + q]; v[q] = e < 0 ? 0.0 : src[e]; }
+            float ca = cr[2 * axis], cb = cr[2 * axis + 1];
+            if (share)
+                x += mf[2 * axis] * limited_face(ca, v[0], v[1], v[2], v[3])
+                     - mf[2 * axis + 1] * limited_face(cb, v[1], v[2], v[3], v[4]);
+            else
+                x += limited_flux(ca, v[0], v[1], v[2], v[3]) - limited_flux(cb, v[1], v[2], v[3], v[4]);
+        }
+        if (share) x /= mass;
+        if (((A.i[1] >> h) & 1) != 0) x = max(x, 0.0);
+        A.p[9 + h][n] = x;
+    }
+}
+
+ENTRY void gas_fill_space(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // Gas swells until its mass at its temperature fills its voxel (constant pressure): burning, radiation and mixing
+    // all come out of this one mismatch, and what one step leaves over the next one takes.
+    // p0 density less 1, p1 temperature, p2 expansion (added to); s0 ambient, s1 share / dt
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float over = log(max((1.0 + A.p[0][n]) * (A.s[0] + max(A.p[1][n], 0.0)) / A.s[0], 0.02));
+    A.p[2][n] += clamp(over, -1.0, 1.0) * A.s[1];
+}
+
+static const float BED_RIM = 0.4;  // as in gas/vk.py
+
+// A patchy box bed dies away towards a rounded rim, by as much as it is patchy: with its full force up to a straight edge
+// the edge burns brightest and the box shows.
+float bed_taper(Pose t, float3 p, float patchy)
+{
+    float3 q = abs(to_local(t, p) / t.h);
+    float rim = pow(pow(q.x, 2.5) + pow(q.y, 2.5), 0.4);
+    return 1.0 + min(patchy, 1.0) * (clamp((1.0 - rim) / BED_RIM, 0.0, 1.0) - 1.0);
+}
+
+ENTRY void gas_bed(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // A fuel bed or wick gives off exactly its power as hot gas, whatever air blows through it.
+    // p0 density less 1, p1 temperature, p2 fuel, p3 burnt; s0..9 transform + size, s10 gas given off [1/s, of ambient
+    // density], s11 dt, s12 noise, s13 freq, s14 time, s15 its temperature; i0 shape, i1 seed, i2 heat, i3 full
+    // temperature rise of a perfect mixture (both the bits of floats)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float3 p = cell_centre(g, i, j, k);
+    float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p) * g.inv_dx, 0.0, 1.0);
+    if (cv <= 0.0) return;
+    if (A.s[12] > 0.0)
+    {
+        float freq = A.s[13], time = A.s[14];
+        float nz = noise(rand_init(A.i[1]), float4(p * freq + float3(0.0, 0.0, -1.3 * time * freq), 0.7 * time));
+        cv *= clamp(1.0 + A.s[12] * nz, 0.0, 2.0);
+        if (A.i[0] == 1) cv *= bed_taper(pose_arr(A.s), p, A.s[12]);
+    }
+    float had = max(1.0 + A.p[0][n], 0.02), more = cv * A.s[10] * A.s[11], now = had + more;
+    float t = (had * A.p[1][n] + more * A.s[15]) / now;
+    float f = (had * A.p[2][n] + more * BED_FUEL) / now;
+    float b = (had * A.p[3][n] + more * (1.0 - BED_FUEL / FUEL_PURE)) / now;
+    // embers keep it alight on some of its own fuel: heat K a unit, cap units fresh air can burn
+    float heat = asfloat(A.i[2]), cap = asfloat(A.i[3]) / heat;
+    float coal = min(max(A.s[15] - t, 0.0) / heat, min(f, max(1.0 - b - f / FUEL_PURE, 0.0) * cap));
+    A.p[3][n] = min(b + coal * (1.0 / cap + 1.0 / FUEL_PURE), 1.0);
+    A.p[2][n] = f - coal;
+    A.p[1][n] = t + heat * coal;
+    A.p[0][n] = now - 1.0;
+}
+
 float neighbour_or(Grid* g, float* f, int i, int j, int k, float own)
 {
     int m = index_n(g, i, j, k);
@@ -475,6 +638,44 @@ ENTRY void gas_diffuse_var(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         acc += coef * (f[m] - f0);
     }
     A.p[2][n] = f0 + A.s[0] * A.s[1] * acc;
+}
+
+// ambient air's density over the gas's, from its temperature (amb > 0) or its own density less 1 (amb = 0)
+float warmth_at(Grid* g, float* temp, float amb, int loc, int i, int j, int k)
+{
+    if (amb <= 0.0) return 1.0 / max(1.0 + value_n(g, temp, i, j, k), 0.02);
+    float t0 = max(value_n(g, temp, i, j, k), 0.0);
+    if (loc >= 3) return amb + t0;
+    return amb + 0.5 * (t0 + max(value_n(g, temp, i - step_of(loc, 0), j - step_of(loc, 1), k - step_of(loc, 2)), 0.0));
+}
+
+ENTRY void gas_diffuse_mass(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // gas_diffuse_var by mass, for up to 4 shares (or a velocity) at once: cold air at a flame's edge is five times as
+    // dense as the flame, so what a face lets through weighs by its density and changes thin hot gas the most.
+    // p0 nu (cells), p1 temperature, or density less 1 where s2 = 0 (cells only), p2..5 f, p6..9 out; s0 dt / dx^2, s1 1 / Prandtl, s2 ambient; i0 location, i1 fields
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int loc = A.i[0], many = A.i[1];
+    float f0[4], acc[4];
+    for (int h = 0; h < 4; h++) { f0[h] = h < many ? A.p[2 + h][n] : 0.0; acc[h] = 0.0; }
+    if (index_n(g, i, j, k) >= 0)
+    {
+        float w0 = warmth_at(g, A.p[1], A.s[2], loc, i, j, k);
+        float m0 = nu_at(g, A.p[0], loc, i, j, k) / w0;
+        for (int q = 0; q < 6; q++)
+        {
+            int3 o = int3(0);
+            o[q >> 1] = (q & 1) == 0 ? -1 : 1;
+            int m = index_n(g, i + o.x, j + o.y, k + o.z);
+            if (m < 0) continue;
+            float m1 = nu_at(g, A.p[0], loc, i + o.x, j + o.y, k + o.z)
+                       / warmth_at(g, A.p[1], A.s[2], loc, i + o.x, j + o.y, k + o.z);
+            float coef = 0.5 * (m0 + m1) * w0;
+            for (int h = 0; h < many; h++) acc[h] += coef * (A.p[2 + h][m] - f0[h]);
+        }
+    }
+    for (int h = 0; h < many; h++) A.p[6 + h][n] = f0[h] + A.s[0] * A.s[1] * acc[h];
 }
 
 // inflow turbulence on an emitter: the horizontal air velocity in the source and a shell round it is pulled
@@ -593,6 +794,15 @@ ENTRY void gas_mask(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     A.p[2][n] = clamp(max(A.p[0][n] * A.s[0], A.p[1][n] * A.s[1]), 0.0, 1.0);
 }
 
+// More swirl where it burns: the mask becomes s0 mask + s1 (0 below 500 K over the air, 1 from 1000 K)
+ENTRY void gas_mask_fire(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 mask, p1 temperature; s0 vorticity, s1 flame vorticity
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[0][n] = A.s[0] * A.p[0][n] + A.s[1] * smoothstep(500.0, 1000.0, A.p[1][n]);
+}
+
 ENTRY void gas_combust(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // p0 fuel, p1 temp, p2 dens, p3 flame, p4 expansion; s0 ignition, s1 ramp_k, s2 rate, s3 heat, s4 tmax,
@@ -610,6 +820,157 @@ ENTRY void gas_combust(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     A.p[2][n] = A.p[2][n] + A.s[5] * burn;
     A.p[3][n] = A.p[3][n] + A.s[6] * burn;
     A.p[4][n] = A.p[4][n] + A.s[7] * burn / A.s[8];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// burning with oxygen (docs/PYRO.md "Burning with oxygen"). Channels: fuel [units: one heats its voxel by `heat` K],
+// temp [K above ambient], dens (smoke), flame = glowing soot [parts per million by volume], burnt = share of the air
+// that is burnt gas (0 = fresh air, which is what an empty tile reads).
+static const float BED_FUEL = 8.7;  // as in gas/vk.py
+static const float FUEL_PURE = 19.0;     // units in undiluted fuel gas (46 MJ/kg over air's rho cp at 1600 K a unit)
+static const float SOOT_OH = 0.3;  // of the burn-off in fresh air
+static const float SOOT_MOST = 12.0;     // ppm: growth stops as the soot ages (flames of wood, wax and oil hold 1 to 10)
+static const float SMOKE_PER_PPM = 2.6;  // smoke density one ppm of cold soot is (8.7 m^2/g against the look's 6 /m)
+static const float SIGMA_RAD = 5.670374e-8;
+
+ENTRY void gas_burn_air(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 fuel, p1 temp, p2 dens, p3 flame, p4 expansion, p5 burnt, p6 nu_t; s0 ignition, s1 ramp_k, s2 heat, s3 full
+    // temperature rise of a perfect mixture, s4 smoke kept, s5 grow, s6 dt, s7 ambient, s8 soot formed [ppm/s],
+    // s9 soot burned off [1/s], s10 C_v of nu_t, s11 g, s12 radiation; i0 has nu_t
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float t = A.p[1][n], f = A.p[0][n], soot = A.p[3][n];
+    if (f <= 0.0 && soot <= 0.0 && t < 1.0) return;
+    float dt = A.s[6], amb = A.s[7], t0 = t;
+    float cap = A.s[3] / A.s[2];  // fuel units fresh air can burn
+    float air = clamp(1.0 - A.p[5][n] - f / FUEL_PURE, 0.0, 1.0);
+    // mixing rate (FDS): the fastest of molecular mixing, subgrid eddies and buoyant acceleration across a voxel
+    float dm = 2.0e-5 * pow((amb + t) / 293.0, 1.7);
+    float rate = max(dm * g.inv_dx * g.inv_dx, sqrt(0.5 * max(A.s[11], 0.1) / g.dx));
+    if (A.i[0] != 0)
+        rate = max(rate, 0.8165 * A.p[6][n] / (A.s[10] * g.dx * 0.4 * g.dx));  // sqrt(2 k / 3) / (0.4 dx)
+    float ramp = clamp((t - A.s[0]) / A.s[1], 0.0, 1.0);
+    // too little oxygen puts a flame out (13.5 % by volume in cold air, less the hotter it is)
+    float lean = 0.64 * clamp(1.0 - t / 1400.0, 0.0, 1.0);
+    if (air < lean) ramp = 0.0;
+    float burn = min(f, air * cap) * ramp * (1.0 - exp(-rate * dt));
+    f -= burn;
+    A.p[0][n] = f;
+    A.p[5][n] = min(A.p[5][n] + burn * (1.0 / cap + 1.0 / FUEL_PURE), 1.0);
+    t += A.s[2] * burn;
+    air = clamp(air - burn / cap, 0.0, 1.0);
+    float tk = amb + t;
+    // soot: forms from hot fuel short of air, burns off where there is air, turns to smoke once it stops glowing
+    float hot = smoothstep(1250.0, 1600.0, tk) * (1.0 - smoothstep(2100.0, 2400.0, tk));
+    soot += A.s[8] * min(f / cap, 2.0) * (1.0 - air) * (1.0 - air) * hot * max(1.0 - soot / SOOT_MOST, 0.0) * dt;
+    // off where there is air, and where the fuel has just run out: there the flame's own OH eats it, air or not
+    float eaten = max(air, SOOT_OH * (1.0 - smoothstep(0.0, 0.3, f)));
+    // (Nagle and Strickland-Constable's activation energy: a cooler tip keeps glowing where an 1800 K sheet eats it)
+    soot *= exp(-A.s[9] * eaten * min(exp(19800.0 * (1.0 / 1800.0 - 1.0 / tk)), 3.0) * dt);
+    float cold = soot * (1.0 - exp(-20.0 * (1.0 - smoothstep(900.0, 1150.0, tk)) * dt));
+    soot -= cold;
+    A.p[2][n] += A.s[4] * SMOKE_PER_PPM * cold;
+    A.p[3][n] = soot;
+    // heat radiated away: soot (Planck mean, 1.81e-3 T per ppm) and hot CO2 / H2O, thinned by what is reabsorbed
+    float kap = A.s[12] * (1.81e-3 * tk * soot + 0.6 * A.p[5][n]);
+    kap /= 1.0 + 0.1 * kap;
+    float rad = 4.0 * kap * SIGMA_RAD * tk / 4.2e5;  // rho cp = 4.2e5 / T at one atmosphere
+    tk = max(tk * pow(1.0 + 3.0 * rad * tk * tk * tk * dt, -1.0 / 3.0), min(tk, amb));
+    A.p[1][n] = tk - amb;
+    // the gas swells with its temperature (constant pressure)
+    A.p[4][n] += A.s[5] * log(tk / (amb + t0)) / dt;
+}
+
+ENTRY void gas_undilute(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 field, p1 expansion the air moved with; s0 dt. The flux advection keeps field x volume, so swelling gas thins
+    // it: right for soot and smoke, wrong for a temperature or a mixture share, which this puts back.
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[0][n] *= exp(clamp(A.p[1][n] * A.s[0], -1.0, 1.0));
+}
+
+ENTRY void gas_molecular(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 nu, p1 temp; s0 ambient, s1 largest nu, s2 add to what is there (1) or not (0): hot air's own mixing
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float m = 1.5e-5 * pow((A.s[0] + max(A.p[1][n], 0.0)) / 293.0, 1.7);
+    A.p[0][n] = min(A.p[0][n] * A.s[2] + m, A.s[1]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// fine gas over coarser air (GasSettings.split; Stomakhin et al. 2026): heat, fuel, oxygen and soot live on voxels half
+// the size of the ones the air and its pressure are solved on
+ENTRY void gas_prolong(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // over the fine grid; p0 coarse field, p1 fine out; s0 scale; i0 location (0..2 face, 3 cell); g2 = coarse grid
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[1][n] = A.s[0] * sample(A.g2, A.p[0], point_of(g, A.i[0], i, j, k), offset_of(A.i[0]));
+}
+
+ENTRY void gas_restrict(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // over the coarse grid; p0 fine field, p1 coarse out, p2 child table; s0 ambient [K]: above 0 the field is a
+    // temperature and the mean keeps its lift, not its kelvins; g2 = fine grid
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    Grid* f = A.g2;
+    int* child = (int*)A.p[2];
+    float s = 0.0, amb = A.s[0];
+    for (int q = 0; q < 8; q++)
+    {
+        int m = child_index(f, child, n >> 9, home_tile, 2 * i + (q >> 2), 2 * j + ((q >> 1) & 1), 2 * k + (q & 1));
+        if (m < 0) continue;
+        float x = A.p[0][m];
+        s += amb > 0.0 ? x / (amb + max(x, 0.0)) : x;
+    }
+    s *= 0.125;
+    A.p[1][n] = amb > 0.0 ? amb * s / max(1.0 - s, 0.01) : s;
+}
+
+// Swirls the coarse air cannot hold, as strong as its subgrid energy says: the curl of a noise potential kept on the
+// voxel edges, so the added air is free of divergence to rounding. nu (already scaled to this grid) gives the energy.
+float swirl_edge(Grid* g, float* nu, uint state, int axis, int i, int j, int k, float freq, float3 shift, float time)
+{
+    float3 p = origin(g) + float3(float(i), float(j), float(k)) * g.dx;
+    p[axis] += 0.5 * g.dx;
+    int a = axis == 0 ? 0 : 1, b = axis == 1 ? 0 : 1, c = axis == 2 ? 0 : 1;
+    float e = 0.25 * (value_n(g, nu, i, j, k) + value_n(g, nu, i - a, j - b, k - c)
+            + (axis == 0 ? value_n(g, nu, i, j - 1, k) + value_n(g, nu, i, j, k - 1)
+             : axis == 1 ? value_n(g, nu, i - 1, j, k) + value_n(g, nu, i, j, k - 1)
+                         : value_n(g, nu, i - 1, j, k) + value_n(g, nu, i, j - 1, k)));
+    if (e <= 0.0) return 0.0;
+    return e * noise(state + uint(axis) * 7919u, float4((p - shift) * freq, time));
+}
+
+ENTRY void gas_swirl(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 fine u v w (added to), p3 fine nu; s0 potential per nu, s1 1 / swirl size, s2 time in turnovers, s3..5 how
+    // far the noise has been carried; i0 seed
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    uint st = rand_init(A.i[0]);
+    float* nu = A.p[3];
+    float f = A.s[1], t = A.s[2], q = A.s[0] * g.inv_dx;
+    float3 h = float3(A.s[3], A.s[4], A.s[5]);
+    float x0 = swirl_edge(g, nu, st, 0, i, j, k, f, h, t), y0 = swirl_edge(g, nu, st, 1, i, j, k, f, h, t),
+          z0 = swirl_edge(g, nu, st, 2, i, j, k, f, h, t);
+    A.p[0][n] += q * (swirl_edge(g, nu, st, 2, i, j + 1, k, f, h, t) - z0 - swirl_edge(g, nu, st, 1, i, j, k + 1, f, h, t) + y0);
+    A.p[1][n] += q * (swirl_edge(g, nu, st, 0, i, j, k + 1, f, h, t) - x0 - swirl_edge(g, nu, st, 2, i + 1, j, k, f, h, t) + z0);
+    A.p[2][n] += q * (swirl_edge(g, nu, st, 1, i + 1, j, k, f, h, t) - y0 - swirl_edge(g, nu, st, 0, i, j + 1, k, f, h, t) + x0);
+}
+
+ENTRY void gas_swell(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w, p3 out: how fast the gas in a voxel swells [1/s] with the very faces the fluxes use
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[3][n] = g.inv_dx * (face_speed(g, A.p[0], 0, i + 1, j, k) - face_speed(g, A.p[0], 0, i, j, k)
+                          + face_speed(g, A.p[1], 1, i, j + 1, k) - face_speed(g, A.p[1], 1, i, j, k)
+                          + face_speed(g, A.p[2], 2, i, j, k + 1) - face_speed(g, A.p[2], 2, i, j, k));
 }
 
 float heat_mask(Grid* g, float* temp, float* flame, int has_flame, float heat_scale, int i, int j, int k)
@@ -666,7 +1027,8 @@ float shape_sdf(int shape, Pose t, float3 p)
 
 ENTRY void gas_emit_scalar(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p0 f; s0..9 transform + size, s10 amount, s11 dt, s12 noise, s13 freq, s14 time; i0 shape, i1 mode, i2 seed
+    // p0 f, p1 density less 1 (i3 = 1: the amount is for gas of ambient density, shared by what is there);
+    // s0..9 transform + size, s10 amount, s11 dt, s12 noise, s13 freq, s14 time; i0 shape, i1 mode, i2 seed
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 p = cell_centre(g, i, j, k);
@@ -681,13 +1043,14 @@ ENTRY void gas_emit_scalar(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         float nz = 0.5 + 0.5 * noise(state, float4(q, 0.7 * time));
         cv = cv * clamp(1.0 - nz_amount + 2.0 * nz_amount * nz, 0.0, 1.0);
     }
-    if (A.i[1] == 0) A.p[0][n] = max(A.p[0][n], A.s[10] * cv);
-    else A.p[0][n] = A.p[0][n] + A.s[10] * cv * A.s[11];
+    if (A.i[1] == 2) A.p[0][n] = A.p[0][n] * (1.0 - cv);  // remove
+    else if (A.i[1] == 0) A.p[0][n] = max(A.p[0][n], A.s[10] * cv);
+    else A.p[0][n] = A.p[0][n] + A.s[10] * cv * A.s[11] / (A.i[3] != 0 ? max(1.0 + A.p[1][n], 0.02) : 1.0);
 }
 
 ENTRY void gas_emit_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p0..2 u v w; s0..9 transform + size, s10..12 velocity, s13..15 spin; i0 shape
+    // p0..2 u v w; s0..9 transform + size, s10..12 velocity, s13..15 spin; i0 shape, i1 speed out of the surface (float)
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 centre = float3(A.s[0], A.s[1], A.s[2]);
@@ -700,6 +1063,15 @@ ENTRY void gas_emit_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         if (cv > 0.0)
         {
             float3 target = vel + cross(spin, p - centre) - wind(g);
+            if (A.i[1] != 0)
+            {
+                Pose t = pose_arr(A.s);
+                float e = 0.5 * g.dx;
+                float3 out_n = float3(shape_sdf(A.i[0], t, p + float3(e, 0.0, 0.0)) - shape_sdf(A.i[0], t, p - float3(e, 0.0, 0.0)),
+                                      shape_sdf(A.i[0], t, p + float3(0.0, e, 0.0)) - shape_sdf(A.i[0], t, p - float3(0.0, e, 0.0)),
+                                      shape_sdf(A.i[0], t, p + float3(0.0, 0.0, e)) - shape_sdf(A.i[0], t, p - float3(0.0, 0.0, e)));
+                target += out_n / max(length(out_n), 1.0e-6 * g.dx) * asfloat(A.i[1]);
+            }
             A.p[axis][n] = wlerp(A.p[axis][n], target[axis], cv);
         }
     }
@@ -784,6 +1156,41 @@ ENTRY void gas_subtract_gradient(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThread
     if (!face_solid(g, kind, 0, i, j, k)) A.p[2][n] = A.p[2][n] - (pcen - pressure_at(g, kind, p, i - 1, j, k)) * s;
     if (!face_solid(g, kind, 1, i, j, k)) A.p[3][n] = A.p[3][n] - (pcen - pressure_at(g, kind, p, i, j - 1, k)) * s;
     if (!face_solid(g, kind, 2, i, j, k)) A.p[4][n] = A.p[4][n] - (pcen - pressure_at(g, kind, p, i, j, k - 1)) * s;
+}
+
+// Hot gas is light: a pressure slope pushes it (ambient + T) / ambient times as hard as cold air, up to 8 times in a
+// flame. That is what rolls a fire's edge into puffs. The projection keeps its constant coefficients (Dodd and Ferrante
+// 2014): it solves with the lightest gas's push, and the difference is put in here from the last steps' pressure.
+ENTRY void gas_light_push(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1 pressure / ambient density, p2 the same a step earlier, p3 temperature, p4..6 u v w; s0 ambient, s1 the
+    // lightest gas's push, s2 dt, s3 dt / the last step's; s4..6 gravity x lift
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int* kind = (int*)A.p[0];
+    float amb = A.s[0];
+    float ph = kind[n] != 1 ? 0.0 : A.p[1][n] + A.s[3] * (A.p[1][n] - A.p[2][n]);
+    float r0 = amb / (amb + max(value_n(g, A.p[3], i, j, k), 0.0));
+    for (int axis = 0; axis < 3; axis++)
+    {
+        int3 o = int3(step_of(axis, 0), step_of(axis, 1), step_of(axis, 2));
+        if (face_solid(g, kind, axis, i, j, k)) continue;
+        int a = i - o.x, b = j - o.y, cc = k - o.z;
+        float r1 = amb / (amb + max(value_n(g, A.p[3], a, b, cc), 0.0));
+        float light = 2.0 / (r0 + r1);
+        float pl = pressure_at(g, kind, A.p[1], a, b, cc);
+        pl += A.s[3] * (pl - pressure_at(g, kind, A.p[2], a, b, cc));
+        A.p[4 + axis][n] += A.s[2] * (A.s[4 + axis] * (1.0 - light) - (light - A.s[1]) * (ph - pl) * g.inv_dx);
+    }
+}
+
+ENTRY void gas_keep_pressure(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 the solve's pressure, p1 pressure / ambient density, p2 the same a step earlier; s0 1 / (dt x lightest push)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[2][n] = A.p[1][n];
+    A.p[1][n] = A.p[0][n] * A.s[0];
 }
 
 ENTRY void gas_centre_component(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
@@ -957,45 +1364,6 @@ ENTRY void pg_coarsen_kind(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     ((int*)A.p[1])[n] = fluid > 0 ? 1 : (solid == 8 ? 2 : 0);
 }
 
-ENTRY void pg_restrict(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
-{
-    // over the coarse grid; p0 fine r, p1 coarse kind, p2 coarse b, p3 child table; g2 = fine grid
-    Args* A = pc.a; Grid* g = pc.g;
-    GUARD
-    VOXEL(g)
-    if (((int*)A.p[1])[n] != 1) { A.p[2][n] = 0.0; return; }
-    Grid* f = A.g2;
-    int* child = (int*)A.p[3];
-    float s = 0.0;
-    for (int a = 0; a < 2; a++)
-        for (int b = 0; b < 2; b++)
-            for (int d = 0; d < 2; d++)
-            {
-                int m = child_index(f, child, n >> 9, home_tile, 2 * i + a, 2 * j + b, 2 * k + d);
-                if (m >= 0) s += A.p[0][m];
-            }
-    A.p[2][n] = 0.5 * s;
-}
-
-ENTRY void pg_prolong_add(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
-{
-    // over the fine grid; p0 fine kind, p1 fine x, p2 coarse x, p3 parent table (coarse slot per fine slot);
-    // g2 = coarse grid. The coarse voxel's tile is the parent of the fine voxel's tile.
-    Args* A = pc.a; Grid* g = pc.g;
-    GUARD
-    VOXEL(g)
-    if (((int*)A.p[0])[n] != 1) return;
-    Grid* cg = A.g2;
-    int ci = i >> 1, cj = j >> 1, ck = k >> 1;
-    int m = -1;
-    if (!beyond(cg, ci, cj, ck))
-    {
-        int ps = ((int*)A.p[3])[n >> 9];
-        if (ps >= 0) m = ps * 512 + ((ci & 7) << 6) + ((cj & 7) << 3) + (ck & 7);
-    }
-    if (m >= 0) A.p[1][n] = A.p[1][n] + A.p[2][m];
-}
-
 ENTRY void pg_axpy(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // y += sign * sc[i0] * x: p0 x, p1 y; s0 sign
@@ -1012,6 +1380,263 @@ ENTRY void pg_xpay(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     GUARD
     VOXEL(g)
     A.p[1][n] = A.p[0][n] + A.sc[A.i[0]] * A.p[1][n];
+}
+
+// The same arithmetic in fewer dispatches. A dispatch with its barrier costs 0.01 to 0.2 ms however little it does (the
+// most when the card idles between them), and a step makes hundreds. pg_stencil writes each voxel's row of the matrix
+// once a solve: bits 0..5 the FLUID neighbours (-x +x -y +y -z +z), bit 6 itself, bits 8..10 the diagonal.
+static const int ROW_FLUID = 64;
+
+float row_diag(int row) { return float(row >> 8); }
+
+int beside(Grid* g, int slot, int3 l, int q)  // the voxel next to l (0..7) of a slot, on side q; its row bit must be set
+{
+    int a = q >> 1, d = (q & 1) != 0 ? 1 : -1;
+    l[a] += d;
+    if (l[a] < 0 || l[a] > 7)
+    {
+        slot = g.nbr[slot * 27 + 13 + d * (a == 0 ? 9 : (a == 1 ? 3 : 1))];
+        l[a] &= 7;
+    }
+    return slot * 512 + (l.x << 6) + (l.y << 3) + l.z;
+}
+
+int3 local_of(int n) { return int3((n >> 6) & 7, (n >> 3) & 7, n & 7); }
+
+float row_sum(Grid* g, int row, float* x, int n)
+{
+    float s = 0.0;
+    int3 l = local_of(n);
+    for (int q = 0; q < 6; q++)
+        if ((row & (1 << q)) != 0) s += x[beside(g, n >> 9, l, q)];
+    return s;
+}
+
+ENTRY void pg_stencil(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1 rows
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int* kind = (int*)A.p[0];
+    int row = 0, diag = 0;
+    if (kind[n] == 1)
+    {
+        int3 off[6] = { int3(-1, 0, 0), int3(1, 0, 0), int3(0, -1, 0), int3(0, 1, 0), int3(0, 0, -1), int3(0, 0, 1) };
+        for (int q = 0; q < 6; q++)
+        {
+            int kd = kind_at(g, kind, i + off[q].x, j + off[q].y, k + off[q].z);
+            if (kd != 2) diag += 1;
+            if (kd == 1) row |= 1 << q;
+        }
+        row |= ROW_FLUID | (diag << 8);
+    }
+    ((int*)A.p[1])[n] = row;
+}
+
+float first_sweep(int row, float b, float omega) { return (row >> 8) == 0 ? 0.0 : omega * b / row_diag(row); }
+
+ENTRY void pg_start(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // two Jacobi sweeps from x = 0: p0 rows, p1 b, p2 x; s0 omega
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    int* rows = (int*)A.p[0];
+    int row = rows[n];
+    if ((row >> 8) == 0) { A.p[2][n] = 0.0; return; }
+    float s = 0.0;
+    int3 l = local_of(n);
+    for (int q = 0; q < 6; q++)
+        if ((row & (1 << q)) != 0)
+        {
+            int m = beside(g, n >> 9, l, q);
+            s += first_sweep(rows[m], A.p[1][m], A.s[0]);
+        }
+    float x = first_sweep(row, A.p[1][n], A.s[0]);
+    A.p[2][n] = x + A.s[0] * (A.p[1][n] - (row_diag(row) * x - s)) / row_diag(row);
+}
+
+ENTRY void pg_sweep(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // a Jacobi sweep: p0 rows, p1 x, p2 b, p3 out; s0 omega
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    int row = ((int*)A.p[0])[n];
+    if ((row >> 8) == 0) { A.p[3][n] = 0.0; return; }
+    float x = A.p[1][n], diag = row_diag(row);
+    A.p[3][n] = x + A.s[0] * (A.p[2][n] - (diag * x - row_sum(g, row, A.p[1], n))) / diag;
+}
+
+ENTRY void pg_restrict_residual(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // over the coarse grid: what the finer level's x leaves of its b. p0 fine rows, p1 fine x, p2 fine b,
+    // p3 coarse rows, p4 coarse b, p5 child table; g2 = fine grid
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    if ((((int*)A.p[3])[n] & ROW_FLUID) == 0) { A.p[4][n] = 0.0; return; }
+    Grid* f = A.g2;
+    float s = 0.0;
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++)
+            for (int d = 0; d < 2; d++)
+            {
+                int m = child_index(f, (int*)A.p[5], n >> 9, home_tile, 2 * i + a, 2 * j + b, 2 * k + d);
+                if (m < 0) continue;
+                int row = ((int*)A.p[0])[m];
+                if ((row & ROW_FLUID) != 0) s += A.p[2][m] - (row_diag(row) * A.p[1][m] - row_sum(f, row, A.p[1], m));
+            }
+    A.p[4][n] = 0.5 * s;
+}
+
+float corrected(Grid* g, Args* A, int n)  // the fine x with the coarse level's added
+{
+    int slot = n >> 9;
+    int ps = ((int*)A.p[5])[slot];
+    if (ps < 0) return A.p[1][n];
+    int3 l = local_of(n);
+    int3 c = (int3(g.slot_coord[3 * slot] & 1, g.slot_coord[3 * slot + 1] & 1, g.slot_coord[3 * slot + 2] & 1) * 8 + l) >> 1;
+    return A.p[1][n] + A.p[4][ps * 512 + (c.x << 6) + (c.y << 3) + c.z];
+}
+
+ENTRY void pg_prolong_sweep(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // add the coarse level's x, then a Jacobi sweep: p0 rows, p1 x, p2 b, p3 out, p4 coarse x, p5 parent table; s0 omega
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    int row = ((int*)A.p[0])[n];
+    if ((row >> 8) == 0) { A.p[3][n] = 0.0; return; }
+    float s = 0.0;
+    int3 l = local_of(n);
+    for (int q = 0; q < 6; q++)
+        if ((row & (1 << q)) != 0) s += corrected(g, A, beside(g, n >> 9, l, q));
+    float x = corrected(g, A, n), diag = row_diag(row);
+    A.p[3][n] = x + A.s[0] * (A.p[2][n] - (diag * x - s)) / diag;
+}
+
+// a whole level of at most 2 x 2 x 2 tiles solved by one group: 512 threads, a voxel of each tile each
+groupshared float box_x[2][4096];
+
+[shader("compute")][numthreads(512, 1, 1)]
+void pg_coarsest(uint lt: SV_GroupThreadID)
+{
+    // i0 Jacobi sweeps from x = 0: p0 rows, p1 b, p2 x; s0 omega; i1..8 the tiles' slots (-1 none), x * 4 + y * 2 + z
+    Args* A = pc.a;
+    GUARD
+    int3 l = local_of(int(lt));
+    int rows[8];
+    float b[8];
+    for (int t = 0; t < 8; t++)
+    {
+        int slot = A.i[1 + t];
+        rows[t] = slot < 0 ? 0 : ((int*)A.p[0])[slot * 512 + int(lt)];
+        b[t] = slot < 0 ? 0.0 : A.p[1][slot * 512 + int(lt)];
+        int3 v = int3(t >> 2, (t >> 1) & 1, t & 1) * 8 + l;
+        box_x[0][(v.x << 8) + (v.y << 4) + v.z] = 0.0;
+        box_x[1][(v.x << 8) + (v.y << 4) + v.z] = 0.0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (int pass = 0; pass < A.i[0]; pass++)
+    {
+        int from = pass & 1;
+        for (int t = 0; t < 8; t++)
+        {
+            int row = rows[t];
+            if ((row >> 8) == 0) continue;
+            int3 v = int3(t >> 2, (t >> 1) & 1, t & 1) * 8 + l;
+            int at = (v.x << 8) + (v.y << 4) + v.z;
+            float s = 0.0;
+            for (int q = 0; q < 6; q++)
+                if ((row & (1 << q)) != 0)
+                    s += box_x[from][at + ((q & 1) != 0 ? 1 : -1) * (q < 2 ? 256 : (q < 4 ? 16 : 1))];
+            float x = box_x[from][at], diag = row_diag(row);
+            box_x[1 - from][at] = x + A.s[0] * (b[t] - (diag * x - s)) / diag;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    for (int t = 0; t < 8; t++)
+    {
+        int slot = A.i[1 + t];
+        int3 v = int3(t >> 2, (t >> 1) & 1, t & 1) * 8 + l;
+        if (slot >= 0) A.p[2][slot * 512 + int(lt)] = box_x[A.i[0] & 1][(v.x << 8) + (v.y << 4) + v.z];
+    }
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void pg_apply_dot(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // out = A x and each tile's x . out (one group a tile): p0 rows, p1 x, p2 out, p3 [tile]
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    uint t = group_flat(gid);
+    if (t >= uint(g.n_active)) return;
+    int slot = g.active[t];
+    float acc = 0.0;
+    for (int e = 0; e < 8; e++)
+    {
+        int n = slot * 512 + int(lt.x) * 8 + e, row = ((int*)A.p[0])[n];
+        float x = A.p[1][n], y = 0.0;
+        if ((row & ROW_FLUID) != 0) y = row_diag(row) * x - row_sum(g, row, A.p[1], n);
+        A.p[2][n] = y;
+        acc = acc + x * y;
+    }
+    float r = tree(lt.x, acc, 0);
+    if (lt.x == 0) A.p[3][t] = r;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void pg_advance(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // x += sc[i0] q, r -= sc[i0] Aq and each tile's max |r|: p0 q, p1 x, p2 Aq, p3 r, p4 [tile]
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    uint t = group_flat(gid);
+    if (t >= uint(g.n_active)) return;
+    int slot = g.active[t];
+    float a = A.sc[A.i[0]], acc = 0.0;
+    for (int e = 0; e < 8; e++)
+    {
+        int n = slot * 512 + int(lt.x) * 8 + e;
+        A.p[1][n] = A.p[1][n] + a * A.p[0][n];
+        float r = A.p[3][n] - a * A.p[2][n];
+        A.p[3][n] = r;
+        acc = max(acc, abs(r));
+    }
+    float m = tree(lt.x, acc, 1);
+    if (lt.x == 0) A.p[4][t] = m;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void pg_reduce(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0[0:i0] per-tile values to one, then the scalar work that waits for it (as pg_scalar). i1:
+    // 0 their sum is sc[i2]; sc[i4] = sc[i3] / sc[i2] (the step size)
+    // 1 their maximum is sc[i2]; count the iteration, flag when it is at most sc[i3] or the count reaches i4
+    // 2 their sum is sc[i2]; sc[i4] = sc[i2] / sc[i3], then sc[i3] = sc[i2] (the next direction)
+    Args* A = pc.a;
+    GUARD
+    int what = A.i[1], op = what == 1 ? 1 : 0;
+    float acc = 0.0;
+    for (int t = int(lt.x); t < A.i[0]; t += 64)
+        acc = op == 0 ? acc + A.p[0][t] : max(acc, A.p[0][t]);
+    float r = tree(lt.x, acc, op);
+    if (lt.x != 0) return;
+    A.sc[A.i[2]] = r;
+    if (what == 0) A.sc[A.i[4]] = r == 0.0 ? 0.0 : A.sc[A.i[3]] / r;
+    else if (what == 1)
+    {
+        int it = A.it[0] + 1;
+        A.it[0] = it;
+        if (r <= A.sc[A.i[3]] || it >= A.i[4]) A.flag[0] = 1;
+    }
+    else
+    {
+        float d = A.sc[A.i[3]];
+        A.sc[A.i[4]] = d == 0.0 ? 0.0 : r / d;
+        A.sc[A.i[3]] = r;
+    }
 }
 
 [shader("compute")][numthreads(1, 1, 1)]
@@ -1199,7 +1824,8 @@ float hull_distance(float* bx, float* planes, int first, int count, float3 p)
 
 ENTRY void gas_burn_surface(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p6 temp, p7 fuel; s0 ambient, s1 fuel_per_heat, s2 ember, s3 dt; i0 count
+    // p6 temp, p7 fuel, p9 density less 1 (i1 = 1); s0 ambient, s1 fuel_per_heat (gas of ambient density), s2 ember,
+    // s3 dt; i0 count
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 cc = cell_centre(g, i, j, k);
@@ -1213,7 +1839,7 @@ ENTRY void gas_burn_surface(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         if (d <= 0.0 || d > shell) continue;
         if (A.p[4][b] > 0.0)
         {
-            A.p[7][n] = A.p[7][n] + bp[2] * bp[0] * A.s[1] * A.s[3];
+            A.p[7][n] = A.p[7][n] + bp[2] * bp[0] * A.s[1] * A.s[3] / (A.i[1] != 0 ? max(1.0 + A.p[9][n], 0.02) : 1.0);
             A.p[6][n] = max(A.p[6][n], A.s[2] - A.s[0]);
         }
         else

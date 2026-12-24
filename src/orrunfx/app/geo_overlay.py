@@ -46,6 +46,8 @@ class OverlayMesh:
     # curves and the outlines of effects (core/effects.py): segments as pairs, a colour each
     lines: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     line_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
+    # sheets of light with colours of their own (windows): (points, triangles, uint8 colours, how much it hides), back to front
+    sheets: list = field(default_factory=list)
     geo: object = None  # the geometry it draws: Rendered and final renders read its particles, curves and effects
     label: str = ""
     # the node that made each triangle (a field mesh's ``shape`` face attribute), for click-to-select
@@ -434,6 +436,7 @@ def _own_lines(m: OverlayMesh, geo: Geometry, npts: int):
     curves = ~geo.prim_closed & ~fx if glow is not None else np.zeros(len(fx), bool)
     if not (fx.any() or curves.any()):
         return None
+    faces: tuple | None = None
     segs, rgbs = [], []
     if curves.any():
         a, b = prim_pairs(geo, npts, curves)
@@ -447,6 +450,10 @@ def _own_lines(m: OverlayMesh, geo: Geometry, npts: int):
             except ValueError:
                 d = {}
             if d.get("kind") == "stars":  # (a sky has no place)
+                continue
+            if d.get("kind") == "energy" and d.get("tinted") and geo.has_attrib("point", "Cd"):
+                faces = faces or geo.triangles()
+                _sheet(m, geo, np.asarray(text == s, bool), d, npts, faces)
                 continue
             e = prim_edges(geo, npts, np.asarray(text == s, bool))
             if d.get("kind") == "black_hole" and d.get("disk"):  # the two edges of the disk round the horizon
@@ -463,6 +470,39 @@ def _own_lines(m: OverlayMesh, geo: Geometry, npts: int):
         m.lines = np.ascontiguousarray(np.concatenate(segs), np.float32)
         m.line_rgb = np.ascontiguousarray(np.concatenate(rgbs), np.float32)
     return fx | curves
+
+
+def _sheet(m: OverlayMesh, geo: Geometry, which: np.ndarray, d: dict, npts: int, faces: tuple | None = None) -> None:
+    """An Energy Surface in its points' colours, as flat faces. One that hides nothing (a soft glow) is left to the renders."""
+    hides = float(d.get("opacity", 0.0))
+    if hides <= 0.0:
+        return
+    tris, prim = faces if faces is not None else geo.triangles()
+    tris = tris[which[prim] & (tris < npts).all(1)]
+    if not len(tris):
+        return
+    from ..core.effects import _attr  # (read as the renders read it)
+
+    used = np.zeros(npts, bool)
+    used[tris] = True
+    idx, inv = np.flatnonzero(used), (np.cumsum(used) - 1)[tris]
+    light = np.maximum(np.asarray(_attr(geo, "Cd", idx, 3, (1.0, 1.0, 1.0)), float), 0.0) * np.asarray(d.get("colour", (1.0, 1.0, 1.0))) * float(d.get("brightness", 1.0))
+    level = np.ones(len(idx))
+    if geo.has_attrib("point", "energy"):
+        level = np.maximum(np.asarray(geo.read("point", "energy"), float)[idx], 0.0)
+        light = light * np.maximum(level, 1.0)[:, None]
+    light /= np.maximum(light.max(1, keepdims=True), 1.0)  # (its hue stays where a screen can't be as bright)
+    rgb = light ** (1 / 2.2)
+    under = m.sheets[0][2].mean(0) / 255.0 if m.sheets else np.zeros(3)  # a faint part shows the panel, which comes first
+    rgb = under + (rgb - under) * np.minimum(level, 1.0)[:, None]
+    m.sheets.append((np.ascontiguousarray(geo.P[idx], np.float32), np.ascontiguousarray(inv.reshape(-1, 3), np.uint32), np.rint(rgb * 255.0).astype(np.uint8), min(hides, 1.0)))
+
+
+def far_first(meshes, eye) -> list:
+    """The sheets of several meshes, those of the farthest mesh first."""
+    held = [m for m in meshes if m is not None and m.sheets]
+    held.sort(key=lambda m: -float(np.linalg.norm(m.sheets[0][0].mean(0) - np.asarray(eye, float))))
+    return [s for m in held for s in m.sheets]
 
 
 def prim_edges(geo: Geometry, npts: int, only: np.ndarray | None = None) -> np.ndarray:

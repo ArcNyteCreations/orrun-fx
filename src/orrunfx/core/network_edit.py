@@ -162,6 +162,9 @@ def _fresh(taken, base: str) -> str:
     return f"{stem}{i}"
 
 
+_REF = re.compile(r"""(\bch\(\s*["'])([^"'.]+)(\.)""")
+
+
 def paste_nodes(g: G.Graph, clip: dict, at: list[float] | None = None, net: str | None = None) -> dict[str, str]:
     """Add the nodes of a ``copy_nodes`` clipboard with their wires and boxes. Names that are taken get
     the next number. ``at`` puts the copy's top-left node there (else it lands offset from the original).
@@ -205,6 +208,10 @@ def paste_nodes(g: G.Graph, clip: dict, at: list[float] | None = None, net: str 
             node["net"] = net
         g.nodes[new] = node
         g._owned.add(new)  # a pasted node is the fork's own
+    for new in names.values():  # what one copied node reads from another, its copy reads from that one's copy
+        node = g.nodes[new]
+        if node.get("expr"):
+            node["expr"] = {k: _REF.sub(lambda m: m[1] + names.get(m[2], m[2]) + m[3], t) if isinstance(t, str) else t for k, t in node["expr"].items()}
     for e in links:
         if e.get("from") not in names or e.get("to") not in names:
             continue

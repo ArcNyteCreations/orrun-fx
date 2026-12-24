@@ -737,6 +737,9 @@ ACTIVATION_SOURCES = ("keys", "motion")
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
 
 
+GAS_DRAWN = ("flame_brightness", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_tint")
+
+
 @dataclass
 class GasDomain:
     """The air the gas solver simulates smoke, heat and fire in. It has no box: it grows 8^3-voxel tiles wherever
@@ -799,11 +802,38 @@ class GasDomain:
     # how brightly flames glow, times the look's own. A flame's glow adds up through its depth, so one a centimetre
     # thick is far dimmer than a bonfire at the same heat; real small flames are not (docs/PYRO.md "Small flames")
     flame_brightness: float = 1.0
+    # how fuel burns: "simple" (anywhere hot enough, for as long as there is fuel: fires before Gas Domain version 4)
+    # or "oxygen" (only where it meets air, until the air is used up: thin sheets round a dark core, soot that glows by
+    # its real temperature and burns off at the edge; docs/PYRO.md "Burning with oxygen"). Simkit engine only.
+    combustion: str = "simple"
+    # the voxels the air and its pressure are solved on: "full" (``voxel_size``) or "fast" (twice that, with smoke,
+    # heat and fire still on ``voxel_size`` and small swirls put back; docs/PYRO.md "Fine fire over coarser air")
+    air: str = "full"
     # how the air's own motion is carried: "maccormack" (one back-trace a step: swirls and vortex rings fade within
     # a few voxels' travel) or "flow_map" (Leapfrog Flow Maps, Sun et al. 2025: swirls keep their strength, rings
     # travel; experimental, not a node parameter yet: docs/PYRO.md). Simkit engine only.
     velocity_advection: str = "maccormack"
+    # time: the gas lives this many times faster than the shot (0.5 = slow motion); steps never fewer than min_steps
+    time_scale: float = 1.0
+    min_steps: int = 1
+    gravity_scale: float = 1.0  # times the scene's gravity, for this gas alone
+    flame_vorticity: float = 0.0  # ``vorticity`` more, only where it is hot enough to burn
+    # look only: they never change the sim. Colours multiply the look's own (white = as it was)
+    smoke_color: Vec3 = (1.0, 1.0, 1.0)
+    smoke_opacity: float = 1.0
+    smoke_scatter: float = 0.3  # where light goes on in smoke: 0 every way, towards 1 straight on, below 0 back
+    flame_tint: Vec3 = (1.0, 1.0, 1.0)
     solver: str = "gas"
+
+    def drawn(self) -> dict:
+        """The settings that only say how the gas is drawn, for the viewport, renders, caches and exports."""
+        return {"look": self.look, **{k: (float(v) if isinstance(v, (int, float)) else [float(c) for c in v])
+                                      for k, v in ((k, getattr(self, k)) for k in GAS_DRAWN)}}
+
+    @property
+    def fire(self) -> str:
+        """What the flame channel holds, for whoever draws it: "soot" (ppm, glows by Planck's law) or "flame"."""
+        return "soot" if self.combustion == "oxygen" and self.engine == "simkit" else "flame"
 
 
 @dataclass
@@ -811,7 +841,8 @@ class GasSource:
     """Emits smoke, heat, fuel and push into a gas domain from a sphere or box.
 
     ``size`` is the radius (sphere: first value) or half extents (box). ``mode`` "max" keeps the
-    source topped up to its values (a steady fire), "add" adds that much per second. ``noise`` (0..1)
+    source topped up to its values (a steady fire), "add" adds that much per second, "remove" takes smoke,
+    heat, fuel and flame away inside the shape (a drain, a hood). ``noise`` (0..1)
     breaks the emission up with moving Perlin noise so it does not look like a stamped shape.
     ``start``/``end`` are frames (``end`` < 0: forever). ``velocity`` pushes the gas [m/s].
     ``attach_to`` names a rigid or animated box the source rides on (burning wreckage): ``center`` is then
@@ -834,9 +865,12 @@ class GasSource:
     attach_to: str = ""
     # heat poured in evenly over the shape [kW] (a fire's or heater's heat release rate), on top of ``temperature``
     heat_release: float = 0.0
+    fire_power: float = 0.0  # kW: gives off the fuel for a fire this strong (a candle 0.07, a campfire 50 to 100)
     # horizontal swirl at the source, as a fraction of its speed (push, else sqrt(g D*) of its heat release):
     # breaks the column into a turbulent plume (0.1-0.2 is typical of real fires)
     inflow_turbulence: float = 0.0
+    push_out: float = 0.0  # m/s straight out of the shape's surface, on top of ``velocity``
+    ride_push: float = 1.0  # share of the body's own motion it hands the gas (``attach_to``)
     solver: str = "gas"
 
 

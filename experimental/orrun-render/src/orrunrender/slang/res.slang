@@ -92,7 +92,7 @@ struct VolInfo
 {
     float4 org;       // xyz: centre of voxel (0, 0, 0); w: 1 / voxel size
     int4 lo;          // leaf index of the leaf grid's cell (0, 0, 0); w: 1 = there is a volume
-    int4 dim;         // w: has_t | has_f << 1
+    int4 dim;         // w: has_t | has_f << 1 | soot fire << 2 (volume.py Volume.soot)
     float4 col;       // linear RGB scattering colour; w: anisotropy g
     float4 kab;       // max(1 - sqrt(absorption colour), 0); w: blackbody input
     float4 col_c;     // sigmoid spectra (spectral) of colour, w: density x unit scale
@@ -292,9 +292,9 @@ struct SceneRes
     StructuredBuffer<float4> g_gl_e;    // per cone: radiance, light group
     StructuredBuffer<int4> g_en_tri;    // per energy triangle: a, b, c, its surface
     StructuredBuffer<float4> g_en_v;    // per energy vertex: position, brightness
-    StructuredBuffer<float4> g_en_n;    // normal
-    StructuredBuffer<float4> g_en_p;    // where the pattern has it
-    StructuredBuffer<float4> g_en_s;    // per surface 6 rows (glow.py EnergySurface.rows)
+    StructuredBuffer<float4> g_en_n;    // normal, red of its tint
+    StructuredBuffer<float4> g_en_p;    // where the pattern has it, green and blue of its tint
+    StructuredBuffer<float4> g_en_s;    // per surface 7 rows (glow.py EnergySurface.rows)
     StructuredBuffer<float4> g_en_hit;  // per hit 2 rows: centre, ring radius; width, strength
     // FR9 shells (field.slang): instances carried by a posed prism-tet shell sit in g_tlas under MASK_SHELL in their
     // shell's rest world; the posed tets are procedural AABBs, one BLAS a shell, under g_shell_tlas (instance = shell)

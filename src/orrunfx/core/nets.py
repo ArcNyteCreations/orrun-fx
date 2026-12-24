@@ -97,6 +97,16 @@ def tidy(g) -> None:
         del g.data["nets"]
 
 
+def forget(g, names) -> None:
+    """Settings that subnets show of nodes that are gone go with them."""
+    gone = set(names)
+    dead = lambda p: p["target"].partition(".")[0] in gone  # noqa: E731
+    if any(dead(p) for r in nets(g.data).values() for p in r.get("params", [])):
+        for r in editable(g).values():
+            if "params" in r:
+                r["params"] = [p for p in r["params"] if not dead(p)]
+
+
 def level_of(data: dict, k: str) -> str | None:
     """The subnet that holds node or subnet ``k`` (None: the top level)."""
     n = data["nodes"].get(k)

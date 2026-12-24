@@ -22,7 +22,8 @@ def _usage():
     if _USE is None:
         import slangpy as spy
 
-        _USE = spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access
+        _USE = (spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access
+                | spy.BufferUsage.copy_source | spy.BufferUsage.copy_destination)
     return _USE
 
 

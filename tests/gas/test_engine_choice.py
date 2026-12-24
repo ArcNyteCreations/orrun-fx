@@ -27,7 +27,7 @@ def test_old_files_keep_warp_until_upgraded():
     assert [d.engine for d in e.scene.gas_domains] == ["warp"]
     e.upgrade_node("box")
     assert [d.engine for d in e.scene.gas_domains] == ["simkit"]
-    assert e.get_node("box")["version"] == 3
+    assert e.get_node("box")["version"] == 4
 
 
 def test_new_domains_run_on_simkit():
@@ -59,11 +59,11 @@ def test_a_scene_without_a_graph_keeps_its_warp_domain():
     from orrunfx.core.nodegraph import Graph, graph_from_scene
     from orrunfx.scene.scene import GasDomain, Scene
 
-    for engine, version, advection in (("warp", 2, "maccormack"), ("simkit", 3, "conservative")):
+    for engine, version, advection in (("warp", 2, "maccormack"), ("simkit", 4, "conservative")):
         sc = Scene()
         sc.add(GasDomain("air", lo=(0, 0, 0), hi=(1, 1, 1), engine=engine, advection=advection))
         data = graph_from_scene(sc)
         assert data["nodes"]["air"]["version"] == version
         out = Scene()
         Graph(data).cook().apply(out)
-        assert [(d.engine, d.advection) for d in out.gas_domains] == [(engine, advection)]
+        assert [vars(d) for d in out.gas_domains] == [vars(d) for d in sc.gas_domains]  # nothing it had is changed

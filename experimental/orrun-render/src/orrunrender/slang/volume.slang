@@ -25,6 +25,8 @@ int vol_cell0() { return VOL_COUNT > 1 ? int(R.g_vol_fx[4 * g_vol_i + 2].x) : 0;
 static const float SIGMA_SB = 5.670373e-8 * 1.0e-6 / 3.14159265358979;
 static const float BB_STEP = 20.0;
 static const int BB_ROWS = 2501;
+static const float SOOT_K = 8.75;           // volume.py SOOT_K, SOOT_WHITE_K (gas_view.slang has the same)
+static const float SOOT_WHITE_K = 1800.0;
 static const float BB_MIN_K = 400.0;
 static const int MAX_COLLISIONS = 200000;
 static const float VOL_PI = 3.14159265358979;
@@ -109,8 +111,8 @@ float read_flame(Corners c)
 
 float planck_v(float lam_nm, float temp)
 {
-    float lam = lam_nm * 1.0e-9;
-    return 1.19104e-16 / (lam * lam * lam * lam * lam) / (exp(1.438777e-2 / (lam * temp)) - 1.0);
+    float lam = lam_nm * 1.0e-3;  // micrometres: metres to the fifth power leave float's range when a compiler folds them
+    return 1.19104e14 / (lam * lam * lam * lam * lam) / (exp(1.438777e4 / (lam * temp)) - 1.0);
 }
 
 float4 bb_row(float temp)
@@ -182,6 +184,18 @@ float4 vol_emit(VolInfo v, Corners c, float4 lam, int spec)
     float temp = v.tint.w;
     if (has_t == 1) temp = v.sac_c.w * read_temp(c) + v.tint.w;
     if (temp <= 0.0) return float4(0.0);
+    if ((v.dim.w & 4) != 0)  // soot in ppm: Kirchhoff, its absorption times Planck's light at its temperature
+    {
+        if (temp < BB_MIN_K) return float4(0.0);
+        // soot absorbs as 1 / wavelength, so it looks a little hotter than it is (Wien: 1/T less wavelength / c2)
+        float tc = 1.0 / (1.0 / temp - 3.9e-5);
+        float4 rs = bb_row(tc);
+        float ks = b * SOOT_K * v.tint_c.w * bb_row(SOOT_WHITE_K).w / max(bb_row(temp).w, 1.0e-30);
+        if (spec == 1)
+            return spec4(v.tint_c.xyz, lam)
+                * float4(planck_v(lam.x, tc), planck_v(lam.y, tc), planck_v(lam.z, tc), planck_v(lam.w, tc)) * (ks * rs.w);
+        return max(float4(rs.x, rs.y, rs.z, rs.y), float4(0.0)) * float4(v.tint.xyz, v.tint.y) * ks;
+    }
     float t2 = temp * temp;
     float inten = SIGMA_SB * (1.0 + b * (t2 * t2 - 1.0)) * v.tint_c.w;
     if (inten <= 0.0) return float4(0.0);
@@ -389,6 +403,7 @@ VolEvent vol_run_many(float3 o, float3 d, float t0, float t1, float4 lam, int sp
         float4 k4 = spec == 1 ? max(float4(1.0) - spec4(v.sac_c.xyz, lam), float4(0.0)) : float4(v.kab.xyz, v.kab.y);
         float4 ss = col * rho;
         float4 sa = max(float4(1.0) - col, float4(0.0)) * k4 * rho;
+        if ((v.dim.w & 4) != 0) sa += float4(read_flame(c8) * SOOT_K * v.tint_c.w);
         float4 sn = max(float4(m) - ss - sa, float4(0.0));
         if (shadow == 1)
         {
@@ -520,6 +535,7 @@ VolEvent vol_run(float3 o, float3 d, float t0, float t1, float4 col4, float4 k4,
                 if (VOL_TINT) col4 = vol_tint(c8, g_vol_lam, g_vol_spec, col0);
                 float4 ss = col4 * rho;
                 float4 sa = max(float4(1.0) - col4, float4(0.0)) * k4 * rho;
+                if ((v.dim.w & 4) != 0) sa += float4(read_flame(c8) * SOOT_K * v.tint_c.w);
                 float4 sn = max(float4(m) - ss - sa, float4(0.0));
                 if (shadow == 1)
                 {
@@ -723,10 +739,17 @@ float4 vol_tr_one(float3 o, float3 d, float dist, float4 col4, float4 k4, float 
             Corners c = corners(v, (o + d * (sp.x + (float(i) + u) * h) - v.org.xyz) * v.org.w + float3(0.5));
             float4 col = vol_tint(c, g_vol_lam, g_vol_spec, col4);
             sum += (col + max(float4(1.0) - col, float4(0.0)) * k4) * (read_dens(c) * v.col_c.w);
+            if ((v.dim.w & 4) != 0) sum += float4(read_flame(c) * SOOT_K * v.tint_c.w);
         }
         return exp(-sum * h);
     }
     float depth = 0.0;
-    for (int i = 0; i < n; i++) depth += vol_rho(o + d * (sp.x + (float(i) + u) * h));
-    return exp(-kt * (depth * h));
+    float soot = 0.0;
+    for (int i = 0; i < n; i++)
+    {
+        float3 x = o + d * (sp.x + (float(i) + u) * h);
+        depth += vol_rho(x);
+        if ((v.dim.w & 4) != 0) soot += read_flame(corners(v, (x - v.org.xyz) * v.org.w + float3(0.5)));
+    }
+    return exp(-kt * (depth * h) - float4(soot * h * SOOT_K * v.tint_c.w));
 }

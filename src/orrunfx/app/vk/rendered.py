@@ -132,7 +132,7 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
         from orrunrender.volume import pyro_volume
 
         sc.add_volume(pyro_volume(gas_grids(gas), float(gas.get("ambient", 293.15)), look=gas.get("look", "soot"),
-                                  brightness=float(gas.get("flame_brightness", 1.0))))
+                                  fire=str(gas.get("fire", "flame")), drawn=gas))
         notes.append("smoke and fire: in the film preview once the view is still (not in the moving frames)")
     return sc, notes
 
@@ -872,6 +872,13 @@ class RenderedView:
             return False
         return self.info.still_n < STILL_FRAMES or (not self.info.moving and self.sv is not None
                                                     and self.sv.film_busy())
+
+    def moving_hits(self):
+        """Where each pixel's camera ray landed (xyz, a buffer row by row) while the real-time frame shows, which has no
+        effects; None once the film preview's picture is up."""
+        if self.sv is None or self.info is None or self.info.film_spp:
+            return None
+        return self.sv.rf.rt_bufs["gb_pos"]
 
     def frame_done(self, ms: float) -> None:
         if self.sv is not None:
