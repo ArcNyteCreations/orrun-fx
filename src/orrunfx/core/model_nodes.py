@@ -305,6 +305,7 @@ def dressed(m: _Model, g: Geometry, tint=(1.0, 1.0, 1.0)) -> Geometry:
         if name in m.looks:
             LN.put(g, L.dump(surface(m.looks[name], tint)), None if len(set(names)) == 1 else _is(g, names == name))
     del g.attribs["prim"]["file_material"]
+    g.set_attrib("prim", "ready_made", np.ones(len(names), bool))  # (the view draws no wires over it: app/geo_overlay.py)
     return g
 
 
