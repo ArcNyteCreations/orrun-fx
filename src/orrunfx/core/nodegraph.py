@@ -1493,6 +1493,9 @@ class Graph:
             raise GraphError(f"the graph has a loop through {loop!r}")
         from .network_edit import check
 
+        from .scene_objects import check as check_objects
+
+        check_objects(self.data)
         check(self.data)  # network boxes, sticky notes and wire dots (drawing aids: they never cook)
         if "nets" in self.data:
             from . import nets as N

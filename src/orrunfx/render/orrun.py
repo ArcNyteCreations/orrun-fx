@@ -1240,17 +1240,26 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
         st = strands_from_segments(segs, name=name)
         if st is not None:
             shot.strands.append(st)
+    from ..core import scene_objects as SO
+
     shot_outputs(shot, engine)
-    if disp:
-        items = field_items(engine, disp, shot.frame, field_cells)
+    if disp and SO.display_shown(engine.scene.graph, "render"):
+        object_items(shot, disp, engine, field_cells)
+    for k in SO.shown(engine.scene.graph or {"nodes": {}}, "render"):
+        object_items(shot, k, engine, field_cells)
+    return shot
+
+
+def object_items(shot: Shot, node: str, engine, field_cells: int = 256) -> None:
+    """What one node of the scene makes, into ``shot``: its field's full bake, or its geometry."""
+    try:
+        items = field_items(engine, node, shot.frame, field_cells)
         if items is not None:
             shot.fields.extend(items)
         else:
-            try:
-                displayed_items(shot, disp, engine)
-            except Exception:  # noqa: BLE001 - nothing to draw
-                pass
-    return shot
+            displayed_items(shot, node, engine)
+    except Exception as e:  # noqa: BLE001 - one broken object: the rest still renders, and the notes say which
+        shot.notes.append(f"{node}: missing from the picture ({e})")
 
 
 def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list[FieldItem] | None:

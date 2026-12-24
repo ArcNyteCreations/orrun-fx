@@ -47,7 +47,10 @@ def tools(win) -> list[LegTool]:
     v = win.viewport
     out = [LegTool("select", "Select", "tool_select", "Click an object to select it  (W)", on=v.tool == "select"),
            LegTool("move", "Move", "tool_move", "Drag an object to move it (Shift: up and down). G moves the selected one "
-                   "at once", on=v.tool == "move")]
+                   "at once", on=v.tool == "move"),
+           LegTool("rotate", "Rotate", "tool_rotate", "Drag to turn the object. R turns the selected one at once", on=v.tool == "rotate"),
+           LegTool("scale", "Scale", "tool_scale", "Drag to make the object bigger or smaller. S scales the selected one at once",
+                   on=v.tool == "scale")]
     if win.workspace in MODEL_WORKSPACES:
         now = getattr(win, "field_tool", None) if v.tool == "field" else None
         return out + [LegTool(f"field_{k}", label, ic, tip, on=k == now, section=1)
@@ -72,7 +75,7 @@ def use(win, key: str) -> None:
             win.sculpt_mode.set_brush(what)
         else:
             (win.paint_mode.panel if mode == "paint" else win.rig_panel).tool_buttons[what].click()
-    elif key in ("select", "move"):
+    elif key in ("select", "move", "rotate", "scale"):
         win.set_tool(key)
     else:
         win.shelf.buttons[key].click()

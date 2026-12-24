@@ -34,6 +34,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QAbstractItemView,
     QApplication,
     QButtonGroup,
     QCheckBox,
@@ -77,7 +78,9 @@ from ..core.commands import PRESETS, CommandError, Engine
 from ..core.effect_presets import EFFECTS
 from ..core.window_presets import WINDOWS
 from ..core.windows import LOOKS
+from ..core import scene_objects as SO
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
+from ..core.object_commands import OBJECT_COMMANDS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
@@ -111,6 +114,7 @@ from .node_editor import NodeView
 from .palette import CommandPalette, Entry
 from .pattern_editor import TOOLS as PATTERN_TOOLS
 from .pattern_editor import PatternEditor
+from .object_ops import ObjectOps
 from .rig_controls import RigControls
 from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
@@ -229,6 +233,8 @@ def _plug_help() -> dict[str, str]:
 
 TOOLS = (("select", "select_set", "Select  (W): click an object"),
          ("move", "empty_arrows", "Move  (G): drag an object's start position; Shift moves up and down"),
+         ("rotate", "tool_rotate", "Rotate  (R): drag to turn an object"),
+         ("scale", "tool_scale", "Scale  (S): drag to make an object bigger or smaller"),
          ("add", "add", "Add box  (Shift+A): click the floor to drop a box"),
          ("groom", "brush_data", "Groom: drag on the skin to comb, part, lengthen, thin, puff or clump hair "
                                  "with the brush of the selected Groom Strokes node"))
@@ -241,6 +247,7 @@ FALLBACK_HELP = {"hold": "Seconds the body keeps its first pose before the shot 
                           "of the ones under it; while simulating every garment simply rests on what it touches",
                  "contact_offset": "How thick the cloth is to other cloth and the body [m]: 0.0005 to 0.001 lets "
                                    "silk lie flush on what is under it"}  # fmt: skip
+SHAPE_ROW = Qt.UserRole + 7  # a list row's shape (core/scene_objects.py); Qt.UserRole holds a simulated object's name
 SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_grid", "gas": "force_force",
                "cloth": "mod_cloth", "anim": "mesh_cube"}
 # Object properties grouped into panels, as Blender groups Transform, Physics...
@@ -556,6 +563,7 @@ class MainWindow(QMainWindow):
         self._baking = None  # {"end", "done"} while a bake runs
         self._shading_before_review = None  # the shading the Render verb replaced with the film look
         self.selected: str | None = None
+        self.ops = ObjectOps(self)  # G, R, S, Shift+D, I and the list, on whole objects
         self.rig = RigControls(self)  # the Pose tool: controls on the selected character's body
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
@@ -874,7 +882,11 @@ class MainWindow(QMainWindow):
             self.act_add_river.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.add_mpm_menu.setEnabled(False)
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_menu = menu("Add", [self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river,
+        self.add_shape_menu = QMenu("Shape")
+        self.add_shape_menu.setIcon(icon("mesh_cube"))
+        for key, word, art, tip, _params, _up in self.SHAPES:
+            self.add_shape_menu.addAction(icon(art), word, lambda k=key: self.add_shape(k)).setToolTip(tip)
+        self.add_menu = menu("Add", [self.add_shape_menu, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river,
                                      self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
@@ -1209,13 +1221,17 @@ class MainWindow(QMainWindow):
         self.window_menu.addSeparator()
         # outliner: objects by solver, with a visibility eye per object
         self.outliner = QTreeWidget()
-        self.outliner.setColumnCount(2)
+        self.outliner.setColumnCount(3)  # name, seen in the view, seen in the render
         self.outliner.setHeaderHidden(True)
         self.outliner.setIndentation(14)
         self.outliner.setIconSize(QSize(16, 16))
         self.outliner.header().setStretchLastSection(False)
         self.outliner.header().setSectionResizeMode(0, self.outliner.header().ResizeMode.Stretch)
         self.outliner.setColumnWidth(1, 28)
+        self.outliner.setColumnWidth(2, 28)
+        self.outliner.setEditTriggers(QAbstractItemView.NoEditTriggers)  # a double click or F2 renames (_rename_row)
+        self.outliner.itemDoubleClicked.connect(lambda it, col: self._rename_row(it) if col == 0 else None)
+        self.outliner.itemChanged.connect(self._row_changed)
         self.outliner.itemSelectionChanged.connect(self._on_select)
         self.outliner.itemClicked.connect(self._on_outliner_click)
         # Find's filter text (the scene map uses the same: docs/plans/scene-map.md); shown above the list in Stage
@@ -1594,6 +1610,8 @@ class MainWindow(QMainWindow):
                 c = g.child(k)
                 name = c.data(0, Qt.UserRole)
                 hide = keep is not None and isinstance(name, str) and name not in keep
+                if keep is not None and c.data(0, SHAPE_ROW):
+                    hide = bool(q.types or q.near) or not all(t in c.text(0).lower() for t in q.words)
                 c.setHidden(hide)
                 shown += not hide
             if g.childCount():
@@ -2188,6 +2206,7 @@ class MainWindow(QMainWindow):
         # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
         self.viewport.on_view_key = self._view_key
         self.viewport.on_grab_move = self._grab_moved
+        self.viewport.on_drag_object = lambda tool: self.ops.start({"move": "move", "rotate": "turn", "scale": "scale"}[tool], drag=True)
         self.viewport.on_grab_end = self._grab_ended
         self.viewport.on_add = self._on_add
         self.viewport.on_arrange = self._place_panel
@@ -2221,13 +2240,13 @@ class MainWindow(QMainWindow):
         return bar
 
     def grab_selected(self) -> None:
-        """G: with an object selected, it follows the mouse until a click places it (Esc or a right-click
-        puts it back; Shift moves it up and down). With nothing selected, G arms the Move tool."""
-        if self.selected and self.viewport.start_grab(self.selected):
-            self.notice(f"Moving {self.selected}   Δ +0.000  +0.000  +0.000 m   ·   click or Return places, "
-                        "Esc or right-click cancels, Shift up and down", 600000)
-        else:
+        """G: the selected object follows the mouse until a click places it (object_ops.py). With nothing selected,
+        G arms the Move tool."""
+        if self.ops.current() is None:
             self.set_tool("move")
+            self.notice("Move tool: drag an object to move it", 3000)
+        else:
+            self.ops.start("move")
 
     def add_here(self) -> None:
         """Shift+A: the Add menu at the mouse, as in Blender."""
@@ -2243,7 +2262,8 @@ class MainWindow(QMainWindow):
         self.viewport.tool = tool
         self.tool_buttons[tool].setChecked(True)
         hints = {"select": "Click an object to select it", "move": "Drag an object to move its start position "
-                 "(Shift: up and down). The simulation re-cooks", "add": "Click the floor to drop a new box there",
+                 "(Shift: up and down). The simulation re-cooks", "rotate": "Drag round the object to turn it (X, Y or Z: about that axis)",
+                 "scale": "Drag away from the object to make it bigger (X, Y or Z: along that axis)", "add": "Click the floor to drop a new box there",
                  "groom": "Drag on the skin to groom: the selected Groom Strokes node's brush (comb, part, length, "
                           "density, puff, clump, smooth) is used. Shift smooths, Ctrl inverts. Each stroke is one "
                           "undo step"}
@@ -2442,9 +2462,13 @@ class MainWindow(QMainWindow):
             return
         self.node_view.select_node(node)  # quiet: the view only shows it
         self._on_graph_node(node)
+        got = self.ops.current()
+        if got is not None and got[1]:
+            self.ops.activate(got[0])  # what was clicked is what the tools work on
+            self._mark_rows()
         if hasattr(self, "_stage_sync"):
             self._stage_sync()
-        self.notice(f"{node}: picked from its surface", 2500)
+        self.notice(f"{self.ops.label(got[0])} selected" if got is not None else f"{node}: picked from its surface", 2500)
 
     def _on_pick(self, name: str | None) -> None:
         if name:
@@ -2454,7 +2478,7 @@ class MainWindow(QMainWindow):
 
     def deselect(self) -> None:
         self.node_view.select_object(None)
-        self.selected = None
+        self.selected = self.selected_node = None
         self.viewport.selected = None
         self.viewport.update()
         self.outliner.blockSignals(True)
@@ -2690,6 +2714,21 @@ class MainWindow(QMainWindow):
         # Houdini: a node added with one selected follows it, wired in the same undo step
         self._graph_edit("create_wired_node", type=node_type, name=name, pos=pos, source=wire[0], output=wire[1])
 
+    SHAPES = (("field_box", "Box", "mesh_cube", "A box with sharp or rounded edges", {"size": (1.0, 1.0, 1.0)}, 0.5),
+              ("field_sphere", "Ball", "mesh_uvsphere", "A ball", {"radius": 0.5}, 0.5),
+              ("field_cylinder", "Cylinder", "mesh_cylinder", "A round bar, a disc or a wheel", {"radius": 0.5, "height": 1.0}, 0.5),
+              ("field_cone", "Cone", "mesh_cone", "A cone, or a tapered bar", {"bottom_radius": 0.5, "top_radius": 0.0, "height": 1.0}, 0.5),
+              ("field_torus", "Ring", "mesh_torus", "A ring (torus)", {"major_radius": 0.4, "minor_radius": 0.1}, 0.1),
+              ("field_capsule", "Capsule", "mesh_capsule", "A bar with round ends", {"length": 0.6, "radius": 0.2}, 0.5),
+              ("floor", "Floor", "mesh_plane", "A flat floor, 10 m wide, its top at ground height", {"size": (10.0, 10.0, 0.1)}, -0.05))
+
+    def add_shape(self, kind: str) -> None:
+        """Add a plain shape as an object of its own, standing on the ground where the camera looks."""
+        type_, word, _icon, _tip, params, up = next(s for s in self.SHAPES if s[0] == kind)
+        at = self.viewport.middle_point() if kind != "floor" else [0.0, 0.0, 0.0]
+        self._graph_edit("add_shape", type="field_box" if kind == "floor" else type_, name=word,
+                         params={**params, "center": [round(at[0], 3), round(at[1], 3), round(at[2] + up, 3)]})
+
     def _wire_from_selected(self, node_type: str):
         """(source, output, input) to wire a new node of node_type under the one selected node, or None."""
         sel = self.node_view.selected_nodes()
@@ -2910,18 +2949,29 @@ class MainWindow(QMainWindow):
         elif self.node_view.selected_link() is None and not self.node_view.selected_nodes():
             self.deselect()
 
+    def _in_nodes(self) -> bool:
+        """Whether the keyboard is in the node editor: X there deletes the node, not the object it is a step of."""
+        f = QApplication.focusWidget()
+        return f is not None and (f is self.node_view or self.node_view.isAncestorOf(f))
+
     def delete_selected(self) -> None:
         decor = self.node_view.delete_selected_decor()  # boxes, notes and reroute dots (their nodes stay)
         nodes = [k for k in self.node_view.selected_nodes() if k in self.engine.scene.graph["nodes"]]
         if decor and not nodes:
             return
-        if len(nodes) > 1:  # several nodes: one undo step
+        if len(nodes) > 1 and self._in_nodes():  # several nodes: one undo step
             self.selected_node = None
             self._graph_edit("delete_nodes", nodes=nodes)
             return
         link = self.node_view.selected_link()
         if link is not None:
             self._graph_edit("disconnect", source=link["from"], output=link["out"], target=link["to"], input=link["in"])
+            return
+        got = self.ops.current()
+        if got is not None and got[1] and not self._in_nodes():  # over the shot or the list: the whole object
+            self.selected_node = None
+            self._graph_edit("remove_object", object=got[0])
+            self.notice(f"Deleted {self.ops.label(got[0])}", 3000)
             return
         if self.selected_node and not self.selected:
             node, self.selected_node = self.selected_node, None
@@ -4602,6 +4652,12 @@ class MainWindow(QMainWindow):
             *self._export_entries(),
             Entry("Frame everything", "View", self.frame_all, "F"),
             Entry("Select tool", "Tool", lambda: self.set_tool("select"), "W"),
+            *[Entry(f"Add {word.lower()}", "Shape", lambda k=k: self.add_shape(k), hint=tip) for k, word, _i, tip, _p, _u in self.SHAPES],
+            Entry("Duplicate object", "Object", self.ops.duplicate, "Shift+D"),
+            Entry("Rotate object", "Object", lambda: self.ops.start("turn"), "R"),
+            Entry("Scale object", "Object", lambda: self.ops.start("scale"), "S"),
+            Entry("Rename object", "Object", self.rename_selected, "F2"),
+            Entry("Insert keyframe", "Object", self.ops.key, "I", hint="Key the picked object's location, rotation and scale at this frame"),
             Entry("Add rigid box node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
             Entry("Add fluid block node", "Node", lambda: self.add_object("fluid_block"), "Tab"),
             Entry("Add breakable wall node", "Node", lambda: self.add_object("breakable"), "Tab"),
@@ -4962,10 +5018,17 @@ class MainWindow(QMainWindow):
             self.node_view.select_object(None)
         if name == "create_window" and origin == "UI" and isinstance(result, dict):
             self._select_after = result["net"]
+        if name in ("add_shape", "duplicate_object") and origin == "UI" and isinstance(result, dict):
+            if result["id"] in self.engine.scene.object_names():
+                self._select_after = result["id"]
+            else:
+                self.selected = self.viewport.selected = None
+                self.selected_node = self.anim_node = result["node"]
+            QTimer.singleShot(0, self, lambda: self._added(name, result))
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro",
-                    "create_weather", "create_force", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "create_force", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider", *OBJECT_COMMANDS) or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
@@ -5344,13 +5407,15 @@ class MainWindow(QMainWindow):
         adding = getattr(self, "_select_after", None)  # what was just added is what is selected (below)
         picked = adding if adding in scene.object_names() else self.selected
 
+        self._shape_rows(scene)
+
         def group(title, names, solver, art=None, tip=None):
             g = QTreeWidgetItem([title, ""])
             g.setForeground(0, QColor(TOKENS["text.dim"]))
             g.setFlags(Qt.ItemIsEnabled)
             self.outliner.addTopLevelItem(g)
             for n in names:
-                it = QTreeWidgetItem([n, ""])
+                it = QTreeWidgetItem([SO.label(scene.graph, n), ""])
                 it.setData(0, Qt.UserRole, n)
                 it.setIcon(0, icon(art or SOLVER_ICON[solver], f"solver.{solver}"))
                 it.setToolTip(0, tip or f"simulated by the {solver} solver")
@@ -5486,9 +5551,118 @@ class MainWindow(QMainWindow):
         name = item.data(0, Qt.UserRole)
         if name and column == 1:
             self.set_hidden(name, name not in self.viewport.hidden)
+        key = item.data(0, SHAPE_ROW)
+        if key and column == 1:
+            self.ops.show(key, view=not self.ops.shown(key))
+        elif key and column == 2:
+            self.ops.show(key, render=not self.ops.shown(key, "render"))
+
+    def _shape_rows(self, scene) -> None:
+        """The shapes at the top of the list: each by its name, with what is used up by it (a cutter) under it."""
+        rows = [o for o in self.engine.list_objects()["objects"] if o["node"]]
+        if not rows:
+            return
+        g = QTreeWidgetItem(["Shapes", ""])
+        g.setForeground(0, QColor(TOKENS["text.dim"]))
+        g.setFlags(Qt.ItemIsEnabled)
+        self.outliner.addTopLevelItem(g)
+        items = {}
+        for o in rows:
+            it = items[o["id"]] = QTreeWidgetItem([o["name"], "", ""])
+            it.setData(0, SHAPE_ROW, o["id"])
+            it.setIcon(0, icon("mesh_cube" if o["kind"] == "field" else "outliner_ob_mesh", "geo.display"))
+            it.setToolTip(0, "Click selects it, a double click renames it" + (f". Used by {SO.label(scene.graph, o['inside'])}" if o["inside"] else ""))
+            self._set_eye(it, o["view"])
+            it.setIcon(2, icon("render_still", "text" if o["render"] else "text.disabled"))
+            it.setToolTip(2, "In the final render. Click to leave it out" if o["render"] else "Not in the final render. Click to put it in")
+        for o in rows:
+            (items.get(o["inside"]) or g).addChild(items[o["id"]])
+        g.setExpanded(True)
+        for it in items.values():
+            it.setExpanded(True)
+        self._mark_rows()
+
+    def _shape_items(self) -> dict[str, QTreeWidgetItem]:
+        out, todo = {}, [self.outliner.topLevelItem(i) for i in range(self.outliner.topLevelItemCount())]
+        while todo:
+            it = todo.pop()
+            if it.data(0, SHAPE_ROW):
+                out[it.data(0, SHAPE_ROW)] = it
+            todo += [it.child(k) for k in range(it.childCount())]
+        return out
+
+    def _mark_rows(self) -> None:
+        """The list lights the picked shape."""
+        got = self.ops.current()
+        if got is None or not got[1]:
+            return
+        it = self._shape_items().get(got[0])
+        if it is not None and not it.isSelected():
+            was = self.outliner.blockSignals(True)
+            self.outliner.clearSelection()
+            it.setSelected(True)
+            self.outliner.blockSignals(was)
+
+    def rename_selected(self) -> None:
+        """F2: type a new name in the picked object's row."""
+        got = self.ops.picked("rename it")
+        if got is None:
+            return
+        it = self._shape_items().get(got[0]) if got[1] else self._find_row(got[0])
+        if it is None:
+            return
+        if self.stage is not None and self.stage.side_page() is None:
+            self._set_drawer("Lens", True)
+        self._rename_row(it)
+
+    def _find_row(self, name: str):
+        todo = [self.outliner.topLevelItem(i) for i in range(self.outliner.topLevelItemCount())]
+        while todo:
+            it = todo.pop()
+            if it.data(0, Qt.UserRole) == name:
+                return it
+            todo += [it.child(k) for k in range(it.childCount())]
+        return None
+
+    def _rename_row(self, it: QTreeWidgetItem) -> None:
+        if not (it.data(0, SHAPE_ROW) or it.data(0, Qt.UserRole)):
+            return
+        was = self.outliner.blockSignals(True)
+        it.setFlags(it.flags() | Qt.ItemIsEditable)
+        self.outliner.blockSignals(was)
+        self.outliner.scrollToItem(it)
+        self.outliner.editItem(it, 0)
+
+    def _row_changed(self, it: QTreeWidgetItem, column: int) -> None:
+        """A row's name was typed over."""
+        key = it.data(0, SHAPE_ROW) or it.data(0, Qt.UserRole)
+        if column == 0 and key:
+            text = it.text(0)
+            was = self.outliner.blockSignals(True)
+            it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+            it.setText(0, self.ops.label(key))  # until the engine has it: a taken name gets a number
+            self.outliner.blockSignals(was)
+            self.ops.rename(key, text)
+
+    def _added(self, name: str, result: dict) -> None:
+        """A shape or a copy landed: it is picked, its settings show, and a copy follows the mouse, as in Blender."""
+        key = result["id"]
+        if result["node"] in self.engine.scene.graph["nodes"] and key not in self.engine.scene.object_names():
+            self.ops.select(key)
+        if name == "duplicate_object":
+            self.ops.start("move")
+        elif len(self.engine.list_objects()["objects"]) == 1:
+            QTimer.singleShot(200, self, self.frame_all)
+        if self.stage is not None and self.stage.side_page() is None:
+            self.toggle_drawer("Lens", True)
 
     def toggle_selected_hidden(self) -> None:
-        if self.selected:
+        got = self.ops.current()
+        if got is not None and got[1]:
+            on = not self.ops.shown(got[0])
+            self.ops.show(got[0], view=on)
+            self.notice(f"{'Showing' if on else 'Hid'} {self.ops.label(got[0])}. Alt+H shows everything", 4000)
+        elif self.selected:
             name, hide = self.selected, self.selected not in self.viewport.hidden
             self.set_hidden(name, hide)
             n = len(self.viewport.hidden)
@@ -5500,6 +5674,10 @@ class MainWindow(QMainWindow):
         names = list(self.viewport.hidden)
         for name in names:
             self.set_hidden(name, False)
+        off = [k for k, r in SO.records(self.engine.scene.graph).items() if r.get("node") and not r.get("view", True)]
+        for k in off:
+            self.ops.show(k, view=True)
+        names += off
         self.notice(f"Showing {len(names)} hidden object{'' if len(names) == 1 else 's'}" if names
                     else "Nothing is hidden", 3000)
 
@@ -5746,6 +5924,9 @@ class MainWindow(QMainWindow):
 
     def _on_select(self) -> None:
         items = self.outliner.selectedItems()
+        if items and items[0].data(0, SHAPE_ROW):
+            self.ops.select(items[0].data(0, SHAPE_ROW))
+            return
         name = items[0].data(0, Qt.UserRole) if items else None
         if name:
             self.select(name)
@@ -6284,10 +6465,7 @@ class MainWindow(QMainWindow):
         return s
 
     def _grab_moved(self, name: str, off) -> None:
-        """G: the distance stays on screen for the whole move (judges r10), and the Lens Position fields follow
-        the object live (judges r12: they only changed after the move)."""
-        self.notice(f"Moving {name}   Δ {off[0]:+.3f}  {off[1]:+.3f}  {off[2]:+.3f} m   ·   click or Return places, "
-                    "Esc or right-click cancels, arrows nudge (Shift fine), Shift-drag up and down", 600000)
+        """G: the sidebar's Position fields follow the object live (judges r12: they only changed after the move)."""
         spins = {a: s for (n, k, a), s in getattr(self, "_lens_spins", {}).items()
                  if n == name and k == "position" and a is not None}
         if not spins:
@@ -6319,7 +6497,6 @@ class MainWindow(QMainWindow):
                         s.blockSignals(False)
                     except RuntimeError:  # the field was rebuilt
                         pass
-        self.notice(f"Moved {name}" if kept else f"Move cancelled: {name} is back where it was", 2500)
 
     def _choice(self, name, key, value, spec: P.ParamSpec) -> QComboBox:
         c = QComboBox()
@@ -6392,7 +6569,9 @@ class MainWindow(QMainWindow):
                 return (mesh(node) if mesh_fields or not is_field else None), live, err
 
             disp = status["display"]
-            display, live, err = shown(disp, field_view) if disp else (None, None, None)
+            seen = disp is not None and SO.display_shown(g)
+            display, live, err = shown(disp, field_view) if seen else (None, None, None)
+            others = [shown(k, {}) for k in SO.shown(g)]  # the scene's other objects
             templates, template_fields = [], []
             for k, n in g["nodes"].items():
                 if n.get("flags", {}).get("template") and k != disp:
@@ -6402,7 +6581,8 @@ class MainWindow(QMainWindow):
                     if lf is not None:
                         template_fields.append(lf)
             effects = tuple(m for m in (mesh(k) for k in engine.effect_outputs() if k != disp) if m is not None)
-            return status, display, live, err, templates, template_fields, effects
+            effects += tuple(m for m, lf, _e in others if m is not None and lf is None)
+            return status, display, live, err, templates, template_fields, effects, tuple(lf for _m, lf, _e in others if lf is not None)
 
         if not jobs.sync:
             self._show_quick_paint(g, frame, field_view)
@@ -6447,7 +6627,7 @@ class MainWindow(QMainWindow):
         if isinstance(result, str):
             self._log("error", result, {})
             return
-        status, display, live, err, templates, template_fields, effects = result
+        status, display, live, err, templates, template_fields, effects, others = result
         if err:
             self._log("error", f"field view: {err}", {})
         if self.pending == 0:
@@ -6457,6 +6637,7 @@ class MainWindow(QMainWindow):
         self.viewport.overlay_field = live
         self.viewport.overlay_templates = templates
         self.viewport.overlay_effects = effects
+        self.viewport.overlay_object_fields = others
         self.viewport.overlay_template_fields = template_fields
         fp_err = getattr(self.viewport, "field_pass_error", None)
         if (live is not None or template_fields) and fp_err and not getattr(self, "_field_pass_logged", False):
@@ -6466,6 +6647,8 @@ class MainWindow(QMainWindow):
             if live is not None and display is None:  # cooked before the viewport knew: mesh it now
                 QTimer.singleShot(0, self, self._refresh_flags)
         self._bake_fine(live)
+        for lv in others:
+            self._bake_fine_other(lv)
         self._refresh_handles()
         self._sync_field_shelf()
         self.cut_mode.refreshed()
@@ -6624,7 +6807,7 @@ class MainWindow(QMainWindow):
     def _handle_dragging(self) -> bool:
         v = self.viewport
         return (getattr(v, "_handle_drag", None) is not None or getattr(v, "field_drag", None) is not None
-                or self.cut_mode.cut is not None)
+                or self.cut_mode.cut is not None or self.ops.moving)
 
     # -- field modeling tools (F4): Pull, Bevel, Slot, Loop Cut on the displayed field ---------------------
     # the tools' (label, tip) rows; defined once in fields.tools (the shelf's Fields tab reads the same rows)
@@ -7214,6 +7397,20 @@ class MainWindow(QMainWindow):
                 self.viewport.update()
 
         self.brick_jobs.submit("fine", lambda: live_field(live.node, live.field, True), apply)
+
+    def _bake_fine_other(self, live) -> None:
+        """The same for an object that is not the active one."""
+        if live.fine or self.brick_jobs is None:
+            return
+        from .field_store import live_field
+
+        def apply(fine):
+            now = self.viewport.overlay_object_fields
+            if fine is not None and any(lv.field is live.field and lv.node == live.node for lv in now):
+                self.viewport.overlay_object_fields = tuple(fine if lv.node == live.node else lv for lv in now)
+                self.viewport.update()
+
+        self.brick_jobs.submit(f"fine:{live.node}", lambda: live_field(live.node, live.field, True), apply)
 
     # -- keyframes and expressions in the properties pane --------------------------------------------------
     def _anim_node_of(self, owner: str) -> str | None:
@@ -8109,6 +8306,18 @@ class MainWindow(QMainWindow):
             self.toggle_drawer("Side")
         elif e.key() == Qt.Key_T and plain and self.stage is not None:
             self.stage.show_leg(not self.stage.leg_on)
+        elif self.edit_mode.mode != "object" or self.rig.name:  # these modes have their own R, S and I
+            return False
+        elif e.key() == Qt.Key_R and plain:
+            self.ops.start("turn")
+        elif e.key() == Qt.Key_S and plain:
+            self.ops.start("scale")
+        elif e.key() == Qt.Key_I and plain:
+            self.ops.key()
+        elif e.key() == Qt.Key_D and e.modifiers() == Qt.ShiftModifier:
+            self.ops.duplicate()
+        elif e.key() == Qt.Key_F2 and plain:
+            self.rename_selected()
         else:
             return False
         return True

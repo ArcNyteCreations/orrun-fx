@@ -1,0 +1,480 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Commands for whole objects, whatever makes them: add, name, show, pick, move, duplicate, key and delete
+(docs/SCENE_OBJECTS.md)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from . import nodegraph as G
+from . import scene_objects as SO
+from . import validate as V
+
+OBJECT_COMMANDS = ("list_objects", "add_shape", "rename_object", "show_object", "activate_object", "transform_object",
+                   "duplicate_object", "remove_object", "key_object")
+OBJECT_READS = ("list_objects",)
+# a transform node for each kind of result: (its type, the wire's name)
+MOVER = {"field": ("field_transform", "field"), "geometry": ("transform_geometry", "geometry")}
+# what a lone shape's own size settings are, for a stretch along one axis (a field's scale is even)
+STRETCH = {"field_box": (("size", 0), ("size", 1), ("size", 2)), "field_cylinder": (None, None, ("height", None)),
+           "field_cone": (None, None, ("height", None))}
+KEYED = {"location": ("translate",), "rotation": ("rotate",), "scale": ("scale",),
+         "all": ("translate", "rotate", "scale")}
+AXES = "xyz"
+
+
+def _vec(v, what: str) -> np.ndarray:
+    from .commands import CommandError, _check
+
+    if not isinstance(v, (list, tuple)) or len(v) != 3:
+        raise CommandError(f"{what} is [x, y, z]")
+    for x in v:
+        _check(V.check_number, x, what, -1e6, 1e6)
+    return np.array(v, float)
+
+
+def _matrix(deg) -> np.ndarray:
+    from scipy.spatial.transform import Rotation
+
+    return Rotation.from_euler("xyz", np.asarray(deg, float), degrees=True).as_matrix()
+
+
+def _near(deg, last) -> list[float]:
+    """The same turn written as close to ``last`` as it can be, so a keyed turn goes the way it was dragged."""
+    a = np.asarray(deg, float)
+    b = np.array([a[0] + 180.0, 180.0 - a[1], a[2] + 180.0])  # the other way to say it
+    last = np.asarray(last, float)
+    a, b = (x - 360.0 * np.round((x - last) / 360.0) for x in (a, b))
+    return [round(float(x), 9) for x in (a if np.abs(a - last).sum() <= np.abs(b - last).sum() + 1e-6 else b)]
+
+
+class ObjectCommands:
+    """Mixed into Engine (core/commands.py)."""
+
+    scene: Any
+    _edit: Any
+    _find: Any
+    _snap: Any
+
+    # -- reading --------------------------------------------------------------------------------------
+    def list_objects(self) -> dict:
+        """Every object of the scene in the order of the list: {id, name, node (the end of its chain, for a shape), kind,
+        view, render, inside (the object it is a part of)}. ``active`` is the one the tools work on."""
+        data = self.scene.graph or G.empty()
+        rec, inside = SO.records(data), SO.parents(data)
+        out = []
+        for k, r in rec.items():
+            n = SO.end_of(data, k)
+            if n is not None:
+                out.append({"id": k, "name": SO.label(data, k), "node": n, "kind": self._kind_of(data, n), "view": r.get("view", True),
+                            "render": r.get("render", True), "inside": inside.get(k)})  # fmt: skip
+        lone = data.get("display")
+        if lone in data["nodes"] and SO.of_node(data, lone) is None:
+            out.append({"id": lone, "name": lone, "node": lone, "kind": self._kind_of(data, lone), "view": True, "render": True, "inside": None})
+        for k in self.scene.object_names():
+            r = rec.get(k, {})
+            out.append({"id": k, "name": SO.label(data, k), "node": None, "kind": "simulated", "view": r.get("view", True),
+                        "render": r.get("render", True), "inside": None})  # fmt: skip
+        return {"objects": out, "active": SO.of_node(data, lone) or (lone if lone in data["nodes"] else None)}
+
+    @staticmethod
+    def _kind_of(data: dict, node: str) -> str:
+        return next((s.type for s in G.type_for(data["nodes"][node]).outputs if s.type in SO.SHOWN), "geometry")
+
+    def _shape(self, name: str) -> tuple[str, str]:
+        """(object, its end node) of a shape; a lone displayed node is one too."""
+        from .commands import CommandError
+
+        data = self.scene.graph or G.empty()
+        node = SO.end_of(data, name)
+        if node is not None:
+            return name, node
+        if name in data["nodes"] and name not in self.scene.object_names():
+            have = SO.of_node(data, name)
+            return (have, SO.end_of(data, have)) if have else (name, name)
+        have = [o["id"] for o in self.list_objects()["objects"] if o["node"]]
+        raise CommandError(f"no shape {name!r}; shapes are {have}")
+
+    # -- the list -------------------------------------------------------------------------------------
+    def add_shape(self, type: str, name: str | None = None, params: dict | None = None, pos: list | None = None) -> dict:
+        """Add a shape as an object of its own, beside what is there (create_node adds a loose node instead). ``type``
+        is any node that needs no input and makes a field or geometry (field_box, field_sphere, box_mesh...); it
+        becomes the active object. ``name`` is what the list calls it. One undo step."""
+        from .commands import CommandError
+
+        t = G.NODE_TYPES.get(type)
+        if t is None or not any(s.type in SO.SHOWN for s in t.outputs):
+            raise CommandError(f"{type!r} does not make a shape")
+        text = self._label(name) if name is not None else None
+
+        def change(g: G.Graph) -> str:
+            SO.adopt(g, g.data.get("display"))  # what was shown alone stays in the scene
+            node = g.add_node(type, None, params, pos)
+            key = SO.fresh(g.data, node)
+            nice = t.label.removeprefix("Field ")
+            SO.put(g.data, key, node=node, label=SO.fresh_label(g.data, text or nice, self.scene.object_names()))
+            g.data["display"] = node
+            return key
+
+        key = self._edit(f"add {name or t.label}", change)
+        return {"id": key, "name": SO.label(self.scene.graph, key), "node": SO.end_of(self.scene.graph, key)}
+
+    @staticmethod
+    def _label(text) -> str:
+        from .commands import CommandError
+
+        if not isinstance(text, str) or not text.strip() or len(text.strip()) > SO.MAX_LABEL:
+            raise CommandError(f"an object's name is a text of 1 to {SO.MAX_LABEL} letters")
+        return text.strip()
+
+    def rename_object(self, object: str, name: str) -> dict:
+        """Give an object another name in the list. Commands go on using its id, so nothing that refers to it breaks.
+        A name that is taken gets a number, as in Blender (Leg.001)."""
+        text = self._label(name)
+        key = self._any(object)
+
+        def change(g: G.Graph) -> None:
+            if key not in self.scene.object_names():
+                SO.adopt(g, key if key in g.nodes else None)
+            rest = {**g.data, SO.KEY: {k: r for k, r in SO.records(g.data).items() if k != key}}
+            SO.put(g.data, key, label=SO.fresh_label(rest, text, [n for n in self.scene.object_names() if n != key]))
+
+        self._edit(f"rename {SO.label(self.scene.graph, key)}", change)
+        return {"id": key, "name": SO.label(self.scene.graph, key)}
+
+    def _any(self, name: str) -> str:
+        """An object's id: a simulated one's name, or a shape's."""
+        if name in self.scene.object_names():
+            return name
+        return self._shape(name)[0]
+
+    def show_object(self, object: str, view: bool | None = None, render: bool | None = None) -> dict:
+        """Show or hide an object in the view, and in the final render (None: as it is)."""
+        from .commands import CommandError
+
+        if any(v is not None and not isinstance(v, bool) for v in (view, render)):
+            raise CommandError("view and render are true or false")
+        key = self._any(object)
+        now = {k: v for k, v in (("view", view), ("render", render)) if v is not None}
+
+        def change(g: G.Graph) -> None:
+            if key not in self.scene.object_names():
+                SO.adopt(g, key if key in g.nodes else None)
+            SO.put(g.data, key, **now)
+
+        if now:
+            self._edit(f"{'show' if all(now.values()) else 'hide'} {SO.label(self.scene.graph, key)}", change)
+        r = SO.records(self.scene.graph).get(key, {})
+        return {"id": key, "view": r.get("view", True), "render": r.get("render", True)}
+
+    def activate_object(self, object: str) -> dict:
+        """Make a shape the active one, which the modelling tools work on. Picking is not an edit: no undo step."""
+        key, node = self._shape(object)
+        if self.scene.graph.get("display") != node:
+            undo, redo = list(self._undo), list(self._redo)
+            self._edit("pick", lambda g: g.set_flag(node, "display", True))
+            self._undo[:], self._redo[:] = undo, redo
+        return {"id": key, "node": node}
+
+    def remove_object(self, object: str) -> dict:
+        """Delete an object: a simulated one, or a shape with every step that made it and that nothing else uses."""
+        if object in self.scene.object_names():
+            out = self.delete_object(object)
+            if object in SO.records(self.scene.graph):  # its name went with it
+                self.scene.graph = dict(self.scene.graph)
+                SO.drop(self.scene.graph, [object])
+            return out
+        key, node = self._shape(object)
+        gone = self._own_nodes(node)
+
+        def change(g: G.Graph) -> None:
+            SO.drop(g.data, [key])
+            shown = g.data.get("display") in gone
+            for k in gone:
+                g.remove_node(k)
+            left = [r["node"] for r in SO.records(g.data).values() if r.get("node") in g.nodes]
+            if shown and left:
+                g.data["display"] = left[-1]
+
+        self._edit(f"delete {SO.label(self.scene.graph, key)}", change)
+        return {"deleted": key, "nodes": sorted(gone)}
+
+    def _own_nodes(self, node: str) -> set[str]:
+        """``node`` and the steps before it that feed nothing else."""
+        data = self.scene.graph
+        mine = SO.upstream(data, node) | {node}
+        ends = {r["node"] for r in SO.records(data).values() if r.get("node") and r["node"] != node}
+        while True:
+            used = {e["from"] for e in data["links"] if e["from"] in mine and e["to"] not in mine} | (mine & ends)
+            used -= {node}
+            if not used:
+                return mine
+            mine -= used
+
+    # -- moving ---------------------------------------------------------------------------------------
+    def transform_object(self, object: str, move: list | None = None, turn: list | None = None, scale: Any = None,
+                         pivot: list | None = None, frame: float | None = None) -> dict:
+        """Move an object by ``move`` [m], turn it by ``turn`` (degrees about the world's X, then Y, then Z) and scale it by
+        ``scale`` (a number, or [x, y, z] along its own axes), about ``pivot`` (none: its middle), all relative to
+        how it is now. A shape gets one transform step that later calls go on using. On an object whose place is
+        already keyed, this keys it at ``frame``. One undo step."""
+        from .commands import CommandError
+
+        d = np.zeros(3) if move is None else _vec(move, "move")
+        dR = np.eye(3) if turn is None else _matrix(_vec(turn, "turn"))
+        s = np.ones(3) if scale is None else _vec(scale if isinstance(scale, (list, tuple)) else [scale] * 3, "scale")
+        if np.any(np.abs(s) < 1e-6):
+            raise CommandError("scale is not 0")
+        at = 0.0 if frame is None else float(frame)
+        if object in self.scene.object_names():
+            return self._transform_simulated(object, d, dR, s, None if pivot is None else _vec(pivot, "pivot"))
+        P = None if pivot is None else _vec(pivot, "pivot")
+        end = self._edit(*self.transform_change(object, d, dR, s, P, at))
+        return {"id": SO.of_node(self.scene.graph, end) or end, "node": end, **self._place(end, at)}
+
+    def transform_change(self, object: str, d, dR, s, P, at: float):
+        """(the undo step's name, ``change(graph)``) of a transform of a shape: the app makes the same change on a copy
+        while the mouse moves. ``dR`` is a rotation matrix, ``P`` the pivot (None: the shape's middle)."""
+        from .commands import CommandError
+
+        d, dR, s = np.asarray(d, float), np.asarray(dR, float), np.asarray(s, float)
+        key, node = self._shape(object)
+        kind = self._kind_of(self.scene.graph, node)
+        if kind not in MOVER:
+            raise CommandError(f"{SO.label(self.scene.graph, key)} can't be moved as a whole; move the nodes that make it")
+        even = bool(np.allclose(s, s[0]) and s[0] > 0)
+        if kind == "field" and not even:
+            self._stretchable(node, s)  # refuses with the reason
+        P = self._middle(node, at) if P is None else P
+        turned, sized = not np.allclose(dR, np.eye(3)), not np.allclose(s, 1.0)
+        word = "scale" if sized else "rotate" if turned else "move"
+
+        def change(g: G.Graph) -> str:
+            if kind == "field" and not even:
+                self._stretch(g, node, s, at)
+                ds = np.ones(3)
+            else:
+                ds = s
+            end = self._transform_node(g, node, kind)
+            self._apply(g, end, kind, d, dR, ds, P, at)
+            return end
+
+        return f"{word} {SO.label(self.scene.graph, key)}", change
+
+    def object_middle(self, object: str, frame: float = 0.0) -> list[float]:
+        """The middle of a shape at a frame: what it turns and scales about. For the UI."""
+        return [float(x) for x in self._middle(self._shape(object)[1], frame)]
+
+    def _middle(self, node: str, frame: float) -> np.ndarray:
+        """The middle of what a node makes at a frame."""
+        f = self.field(node, frame)
+        if f is not None:
+            lo, hi = f.bounds()
+        else:
+            geo = self.geometry(node, frame=frame)
+            box = None if geo is None else geo.bounds()
+            if box is None:
+                return np.zeros(3)
+            lo, hi = box
+        m = 0.5 * (np.asarray(lo, float) + np.asarray(hi, float))
+        return np.where(np.isfinite(m) & (np.abs(m) < 1e5), m, 0.0)
+
+    @staticmethod
+    def _transform_node(g: G.Graph, node: str, kind: str) -> str:
+        """The transform step at the end of a chain, added when there is none."""
+        type_, wire = MOVER[kind]
+        if g.nodes[node]["type"] == type_:
+            return node
+        x, y = g.nodes[node]["pos"]
+        out = next(s.name for s in g.type_of(node).outputs if s.type == kind)
+        SO.adopt(g, node)
+        key = SO.of_node(g.data, node)
+        new = g.add_node(type_, g.unique_id(f"{node}_place"), None, [x + 220.0, y])
+        if g.nodes[node].get("net"):
+            g.edit_node(new)["net"] = g.nodes[node]["net"]
+        g.connect(node, out, new, wire)
+        SO.put(g.data, key, node=new)
+        if g.data.get("display") == node:
+            g.data["display"] = new
+        return new
+
+    def _channels(self, g: G.Graph, node: str, param: str, at: float) -> np.ndarray:
+        fps = self.scene.settings.fps
+        v = g.nodes[node]["params"][param]
+        if isinstance(v, (list, tuple)):
+            return np.array([g.channel_value(node, f"{param}.{c}", at, fps) for c in AXES])
+        return np.array([g.channel_value(node, param, at, fps)] * 3)
+
+    def _apply(self, g: G.Graph, node: str, kind: str, d, dR, s, P, at: float) -> None:
+        t, r, sc = (self._channels(g, node, p, at) for p in ("translate", "rotate", "scale"))
+        piv = self._channels(g, node, "pivot", at) if kind == "geometry" else np.zeros(3)
+        R = _matrix(r)
+        A = R * sc  # its matrix now; p' = piv + t + A (p - piv)
+        q = np.linalg.solve(A, P - t - piv)  # the point of the shape that is at the pivot
+        R2, sc2 = dR @ R, sc * s
+        t2 = P + d - piv - (R2 * sc2) @ q
+        from .field_nodes import _euler
+
+        r2 = _near(_euler(R2), r) if not np.allclose(dR, np.eye(3)) else list(r)
+        self._put(g, node, "translate", t, t2, at)
+        self._put(g, node, "rotate", r, r2, at)
+        self._put(g, node, "scale", sc, sc2, at)
+
+    def _put(self, g: G.Graph, node: str, param: str, was, now, at: float) -> None:
+        """A setting's new value: keyed at the frame where it is animated, else set."""
+        now = [round(float(x), 9) for x in now]
+        if np.allclose(was, now, atol=1e-12):
+            return
+        plain = g.nodes[node]["params"][param]
+        vector = isinstance(plain, (list, tuple))
+        anim = g.nodes[node].get("anim", {})
+        chans = [f"{param}.{c}" for c in AXES] if vector else [param]
+        if any(anim.get(c) for c in chans):
+            for c, v in zip(chans, now if vector else now[:1], strict=True):
+                g.set_keyframe(node, c, at, v)
+        else:
+            g.set_param(node, param, now if vector else now[0])
+
+    def _stretchable(self, node: str, s) -> str:
+        """The lone shape whose own size a stretch changes, or why there is none."""
+        from .commands import CommandError
+
+        data = self.scene.graph
+        base = node
+        if data["nodes"][base]["type"] == "field_transform":
+            base = next((e["from"] for e in data["links"] if e["to"] == base), base)
+        own = STRETCH.get(data["nodes"][base]["type"])
+        if own is None or any(own[i] is None and abs(s[i] - 1.0) > 1e-9 for i in range(3)) or np.any(s < 0):
+            raise CommandError("This shape scales evenly: a stretch along one axis would thin its walls and edges. Change its size in "
+                               "the sidebar instead")  # fmt: skip
+        return base
+
+    def _stretch(self, g: G.Graph, node: str, s, at: float) -> None:
+        base = self._stretchable(node, s)
+        for i, own in enumerate(STRETCH[g.nodes[base]["type"]]):
+            if own is None:
+                continue
+            param, comp = own
+            v = g.nodes[base]["params"][param]
+            g.set_param(base, param, float(v) * float(s[i]) if comp is None else
+                        [float(x) * (float(s[i]) if k == comp else 1.0) for k, x in enumerate(v)])
+
+    def _place(self, node: str, at: float) -> dict:
+        g = G.Graph(self.scene.graph)
+        return {"location": [float(x) for x in self._channels(g, node, "translate", at)],
+                "rotation": [float(x) for x in self._channels(g, node, "rotate", at)],
+                "scale": [float(x) for x in self._channels(g, node, "scale", at)]}
+
+    def _transform_simulated(self, name: str, d, dR, s, P) -> dict:
+        """A simulated object starts from its settings: its place, its turn where it has one, its size."""
+        from ..library.objects import MOVES
+        from .commands import CommandError
+        from .field_nodes import _euler
+
+        data = self.scene.graph
+        n = data["nodes"].get(name)
+        own = MOVES.get(n["type"]) if n else None
+        if not own:
+            raise CommandError(f"{name} can't be moved this way; change its settings in the sidebar")
+        p = n["params"]
+        turns, sizes = not np.allclose(dR, np.eye(3)), not np.allclose(s, 1.0)
+        if turns and "rotation" not in p:
+            raise CommandError(f"{name} has no rotation setting")
+        pts = {k: np.array(p[k], float) for k in own}
+        mid = P if P is not None else (0.5 * (pts["lo"] + pts["hi"]) if "lo" in pts else pts[own[0]])
+        new: dict[str, Any] = {k: [float(x) for x in mid + d + dR @ ((v - mid) * s)] for k, v in pts.items()}
+        if turns:
+            new["rotation"] = _near(_euler(dR @ _matrix(p["rotation"])), p["rotation"])
+        if sizes:
+            if "half_extents" in p:
+                new["half_extents"] = [float(a * abs(b)) for a, b in zip(p["half_extents"], s, strict=True)]
+            elif "lo" not in pts:
+                raise CommandError(f"{name} has no size to scale; change its settings in the sidebar")
+
+        def change(g: G.Graph) -> None:
+            for k, v in new.items():
+                g.set_param(name, k, v)
+
+        word = "scale" if sizes else "rotate" if turns else "move"
+        self._edit(f"{word} {SO.label(data, name)}", change)
+        return {"id": name, "node": name, **new}
+
+    # -- copies and keys ------------------------------------------------------------------------------
+    def duplicate_object(self, object: str, move: list | None = None) -> dict:
+        """A copy of an object, with its own steps, beside it by ``move`` [m] (none: in the same place, as in Blender,
+        ready to be moved). It becomes the active one. One undo step."""
+        from . import network_edit as NE
+        from .commands import CommandError
+
+        d = np.zeros(3) if move is None else _vec(move, "move")
+        names = self.scene.object_names()
+        if object in names:
+            data = self.scene.graph
+            if object not in (data or {}).get("nodes", {}):
+                raise CommandError(f"{object} can't be copied: it was not made by a node")
+            nodes, end = [object], object
+        else:
+            key, end = self._shape(object)
+            nodes = sorted(SO.upstream(self.scene.graph, end) | {end})
+        label = SO.label(self.scene.graph, self._any(object))
+        apart = {"solver", "output"}
+
+        def change(g: G.Graph) -> tuple[str, str]:
+            clip = NE.copy_nodes(g.data, [k for k in nodes if g.type_of(k).category not in apart])
+            made = NE.paste_nodes(g, clip)
+            new = made[end]
+            text = SO.fresh_label(g.data, label, names)
+            if object in names:
+                for e in list(g.links):  # it is simulated by the same solver
+                    if e["from"] == object:
+                        g.connect(new, e["out"], e["to"], e["in"])
+                props = (g.data.get("props") or {}).get(object)
+                if props:
+                    g.data["props"] = {**g.data["props"], new: dict(props)}
+                SO.put(g.data, new, label=text)
+                return new, new
+            SO.adopt(g, g.data.get("display"))
+            SO.adopt(g, end)
+            k = SO.fresh(g.data, new)
+            SO.put(g.data, k, node=new, label=text)
+            g.data["display"] = new
+            return k, new
+
+        key, node = self._edit(f"duplicate {label}", change)
+        if np.any(d):
+            undo = list(self._undo)
+            self.transform_object(key, move=[float(x) for x in d])
+            self._undo[:] = undo  # one step: it goes back to before the copy
+        g = self.scene.graph
+        return {"id": key, "name": SO.label(g, key), "node": SO.end_of(g, key) or node}
+
+    def key_object(self, object: str, frame: float, what: str = "all") -> dict:
+        """Key an object's place at a frame: ``what`` is location, rotation, scale or all. One undo step."""
+        from .commands import CommandError, _check
+
+        _check(V.check_choice, what, tuple(KEYED), "what")
+        _check(V.check_number, frame, "frame", -1e6, 1e6)
+        if object in self.scene.object_names():
+            raise CommandError(f"{SO.label(self.scene.graph, object)} is moved by the simulation, so its place can't be keyed. Key a shape "
+                               "instead, and turn on Collides for it to push simulated things")  # fmt: skip
+        key, node = self._shape(object)
+        kind = self._kind_of(self.scene.graph, node)
+        if kind not in MOVER:
+            raise CommandError(f"{SO.label(self.scene.graph, key)} can't be keyed as a whole; key the nodes that make it")
+
+        def change(g: G.Graph) -> str:
+            end = self._transform_node(g, node, kind)
+            for p in KEYED[what]:
+                vector = isinstance(g.nodes[end]["params"][p], (list, tuple))
+                v = self._channels(g, end, p, float(frame))
+                for c, x in zip([f"{p}.{a}" for a in AXES] if vector else [p], v if vector else v[:1], strict=True):
+                    g.set_keyframe(end, c, float(frame), float(x))
+            return end
+
+        end = self._edit(f"key {SO.label(self.scene.graph, key)} @ {frame:g}", change)
+        return {"id": SO.of_node(self.scene.graph, end) or end, "node": end, "animation": self.get_animation(end)}
+
+
+__all__ = ["OBJECT_COMMANDS", "OBJECT_READS", "ObjectCommands"]

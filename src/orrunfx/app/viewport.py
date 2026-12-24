@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QLabel, QWidget
 
 from . import character_view as CV
 from . import cloth_view as ClothV
@@ -212,8 +212,8 @@ class ViewportControls:
         self.setAcceptDrops(True)
         self.setMouseTracking(True)  # the Groom brush circle follows the mouse
         self.ghost: tuple[str, np.ndarray] | None = None  # object being dragged, and its offset
-        self._grabbing = False  # G: the selection follows the mouse until a click
         self.on_view_key = None  # (key event) -> True when the window acted on it (keymap context "viewport")
+        self.on_drag_object = None  # (tool) the Move, Rotate or Scale tool was pressed on the picked object
         self.on_grab_move = None  # (name, offset) while G moves an object: the window shows the distance
         self.on_grab_end = None  # (name, kept) when G ends
         self._tool_drag = None
@@ -253,6 +253,7 @@ class ViewportControls:
         # picked on the CPU from the same bricks. Fields are never meshed for the view (the mesher is for export)
         self.overlay_field = None
         self.overlay_templates: list = []
+        self.overlay_object_fields: tuple = ()  # LiveField of each other object in the scene that is a field (core/scene_objects.py)
         self.overlay_effects: tuple = ()  # OverlayMesh of each Effect Output that is not the displayed node
         self.overlay_template_fields: list = []  # template-flagged field nodes (LiveField), faint lines
         self._stream_poll = None  # QTimer while a huge cloud's streamed LOD builds (repaint when it is ready)
@@ -551,8 +552,7 @@ class ViewportControls:
             if len(pts):  # a streamed geometry: its whole box, not just the triangles drawn now
                 lo.append(np.min(pts, 0).astype(float))
                 hi.append(np.max(pts, 0).astype(float))
-        live = getattr(self, "overlay_field", None)  # a displayed field: its bricks' box
-        if live is not None:
+        for live in self.shown_fields():  # the fields in the scene: their bricks' boxes
             lo.append(np.asarray(live.lo, float))
             hi.append(np.asarray(live.hi, float))
         if lo:
@@ -722,9 +722,6 @@ class ViewportControls:
                 self.on_field_drag(None, None)
             self.update()
             return
-        if getattr(self, "_grabbing", False):  # G: a left click places, any other button puts it back
-            self.end_grab(keep=e.button() == Qt.LeftButton)
-            return
         alt = e.modifiers() & Qt.AltModifier and self.nav["alt_orbit"]
         if self._handle_drag is not None:  # any other button during a drag cancels it
             if e.button() != Qt.LeftButton:
@@ -800,7 +797,7 @@ class ViewportControls:
             return
         # A G move started while a button was held ends on the next click, not on this release: ending it here
         # left the grab on with no drag, and that click then crashed the window (ui-stress seeds 28103, 29217)
-        if self._tool_drag is not None and not getattr(self, "_grabbing", False):
+        if self._tool_drag is not None:
             name, _, _ = self._tool_drag
             offset = self.ghost[1] if self.ghost else None
             self._tool_drag, self.ghost = None, None
@@ -903,6 +900,10 @@ class ViewportControls:
         top = self.scene.tank.hi[2] if self.scene.tank is not None else floor + 1.0
         return [float(hit[0]), float(hit[1]), float(floor + 0.85 * (top - floor))]
 
+    def shown_fields(self) -> list:
+        """The LiveFields drawn as solid things: the active one and the scene's other objects."""
+        return [lv for lv in (self.overlay_field, *self.overlay_object_fields) if lv is not None]
+
     def surface_at(self, pos) -> list[float] | None:
         """The world point under a screen point: on the shown field, an object's box, else the ground."""
         from .field_store import surface_point
@@ -915,8 +916,7 @@ class ViewportControls:
         forces = {f.name for f in getattr(self.scene, "forces", ())}  # drawn, but nothing lies on them
         hits = [t for n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
                 if n not in forces and (t := ray_obb(o, d, c, R, h)) is not None and np.isfinite(t) and t > 0]
-        if self.overlay_field is not None and (p := surface_point(self.overlay_field, o, d)) is not None:
-            hits.append(float((p - o) @ d))
+        hits += [float((p - o) @ d) for live in self.shown_fields() if (p := surface_point(live, o, d)) is not None]
         if (g := ray_plane_z(o, d, max(0.0, self.ground_height()))) is not None:
             hits.append(float((np.asarray(g, float) - o) @ d))
         return None if not hits else [float(x) for x in np.asarray(o, float) + min(hits) * d]
@@ -1019,24 +1019,36 @@ class ViewportControls:
             return
         name = pick(self.scene, self.snapshot, o, d, self.hidden)
         self._keep_anchor(name, o, d)
-        if self.tool == "select" and self.on_pick_node is not None:
+        if self.tool in ("select", "move", "rotate", "scale") and self.on_pick_node is not None:
             from .picking import object_boxes, pick_shape, ray_obb
 
             near = None
             if name is not None:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
                                                                                     self.hidden) if n == name), None)
-            if self.overlay_field is not None:  # the field's bricks, as drawn
+            node = None
+            if self.overlay_field is None and self.overlay_display is not None:
+                node = pick_shape(self.overlay_display, o, d, near)
+            lives = self.shown_fields()
+            if lives:  # the fields' bricks, as drawn: the nearest one under the cursor
                 from .field_store import pick as pick_field
 
-                node = pick_field(self.overlay_field, o, d, near)[0]
-            else:
-                node = pick_shape(self.overlay_display, o, d, near)
+                got = [(dist, k, lv) for lv in lives for k, dist in [pick_field(lv, o, d, near)] if k is not None]
+                if got:
+                    _dist, node, lv = min(got, key=lambda g: g[0])
+                    if lv is not self.overlay_field:
+                        node = lv.node  # another object: all of it, not the shape in it
             if node is not None:  # the field node that made the surface under the cursor
                 self.on_pick_node(node)
+                if self.tool != "select" and self.on_drag_object is not None:
+                    self.on_drag_object(self.tool)
                 return
-        if self.on_pick:
+        if self.on_pick and (name is not None or self.tool not in ("rotate", "scale")):
             self.on_pick(name)
+        if self.tool in ("rotate", "scale"):  # beside the object too: a turn needs room to swing
+            if self.on_drag_object is not None:
+                self.on_drag_object(self.tool)
+            return
         if self.tool == "move" and name is not None:
             from .picking import object_boxes
 
@@ -1116,93 +1128,6 @@ class ViewportControls:
             self.on_field_drag(fd["kind"], fd)
         self.update()
 
-    def eventFilter(self, obj, e):
-        from PySide6.QtCore import QEvent
-
-        if self._grabbing and e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
-            if e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
-                if e.type() == QEvent.KeyPress:
-                    self.end_grab(keep=e.key() != Qt.Key_Escape)
-                e.accept()
-                return True
-            if e.key() in self.NUDGE:
-                if e.type() == QEvent.KeyPress:
-                    self.nudge_grab(e.key(), bool(e.modifiers() & Qt.ShiftModifier))
-                e.accept()
-                return True
-        return False
-
-    # G: arrow keys nudge the moving object along the ground (Shift: fine), like Blender's and Maya's nudge
-    NUDGE = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, 1), Qt.Key_Down: (0, -1)}
-    NUDGE_STEP = 0.1  # metres; Shift = a tenth
-
-    def nudge_grab(self, key, fine: bool = False) -> None:
-        if not getattr(self, "_grabbing", False) or self.ghost is None:
-            return
-        sx, sy = self.NUDGE[key]
-        # screen-relative, snapped to the nearest ground axis: Up moves away from the viewer, Right to the right
-        f = np.array([math.cos(self.camera.yaw), math.sin(self.camera.yaw)])  # ground forward
-        r = np.array([f[1], -f[0]])  # ground right
-        d = sx * r + sy * f
-        d = np.array([np.sign(d[0]), 0.0]) if abs(d[0]) >= abs(d[1]) else np.array([0.0, np.sign(d[1])])
-        dx, dy = d
-        step = self.NUDGE_STEP * (0.1 if fine else 1.0)
-        name, off = self.ghost
-        off = np.array(off, float) + np.array([dx * step, dy * step, 0.0])
-        self.ghost = (name, off)
-        if self._tool_drag is not None:  # later mouse moves carry on from the nudged place
-            n, start, press = self._tool_drag
-            if start is not None:
-                self._tool_drag = (n, np.asarray(start, float) - np.array([dx * step, dy * step, 0.0]), press)
-        if self.on_grab_move is not None:
-            self.on_grab_move(name, off)
-        self.update()
-
-    def event(self, e):
-        from PySide6.QtCore import QEvent
-
-        if (e.type() == QEvent.ShortcutOverride and self._grabbing
-                and e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter)):
-            e.accept()  # during G these keys end the move; window shortcuts must not take them
-            return True
-        return super().event(e)
-
-    def start_grab(self, name: str) -> bool:
-        """G: move an object with the mouse, no button held, until a click (keep) or Esc/right-click (cancel)."""
-        from PySide6.QtGui import QCursor
-
-        from .picking import object_boxes, ray_plane_z
-
-        if self.scene is None or self._tool_drag is not None:
-            return False
-        centre = next((c for n, c, _, _ in object_boxes(self.scene, self.snapshot, self.hidden) if n == name), None)
-        if centre is None:
-            return False
-        at = self.mapFromGlobal(QCursor.pos())
-        pos = QPointF(at) if self.rect().contains(at) else QPointF(self.width() / 2, self.height() / 2)
-        o, d = self._ray(pos)
-        self._tool_drag = (name, ray_plane_z(o, d, centre[2]), pos)
-        self._grabbing = True
-        self.ghost = (name, np.zeros(3))
-        self.setFocus()
-        QApplication.instance().installEventFilter(self)  # Esc and Return end the move wherever focus is
-        self.update()
-        return True
-
-    def end_grab(self, keep: bool) -> None:
-        if not getattr(self, "_grabbing", False):
-            return
-        self._grabbing = False
-        QApplication.instance().removeEventFilter(self)
-        name, _, _ = self._tool_drag
-        offset = self.ghost[1] if self.ghost else None
-        self._tool_drag, self.ghost = None, None
-        self.update()
-        if self.on_grab_end is not None:
-            self.on_grab_end(name, keep)
-        if keep and offset is not None and np.linalg.norm(offset) > 1e-6 and self.on_move:
-            self.on_move(name, [float(v) for v in offset])
-
     def _tool_move(self, e):
         from .picking import ray_plane_z
 
@@ -1217,8 +1142,6 @@ class ViewportControls:
                 off = hit - start
                 off[2] = 0.0
                 self.ghost = (name, off)
-        if self._grabbing and self.on_grab_move is not None:
-            self.on_grab_move(name, self.ghost[1])
         self.update()
 
     def cloth_pick(self, o, d) -> dict | None:
@@ -1249,7 +1172,7 @@ class ViewportControls:
             t = ray_triangles(o, d, m.points, m.tris)
             if t is not None and (best is None or t < best):
                 best = t
-        for live in [*self.overlay_template_fields, self.overlay_field]:  # fields: their bricks, as drawn
+        for live in [*self.overlay_template_fields, *self.shown_fields()]:  # fields: their bricks, as drawn
             if live is None:
                 continue
             from .field_store import ray_hit
@@ -1600,8 +1523,8 @@ class Viewport(ViewportControls, QWidget):
             self._segments(p, t.lines, w, h, tc, 1.0)
         for live in self.overlay_template_fields:
             self._draw_field(p, w, h, live, tc)
-        if self.overlay_field is not None:
-            self._draw_field(p, w, h, self.overlay_field, QColor(TOKENS["geo.display"]))
+        for live in self.shown_fields():
+            self._draw_field(p, w, h, live, QColor(TOKENS["geo.display"]))
         snap = self.snapshot
         for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
             eye = self.camera.eye()  # simulated hair in the shot (Hair Solver), drawn like groomed hair
@@ -1975,9 +1898,6 @@ class Viewport(ViewportControls, QWidget):
         self.zoom_wheel(e)
 
     def keyPressEvent(self, e):
-        if getattr(self, "_grabbing", False) and e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
-            self.end_grab(keep=e.key() != Qt.Key_Escape)
-            return
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
             return
         if self.groom_key(e) or self.cloth_key(e):

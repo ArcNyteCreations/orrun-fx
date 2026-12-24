@@ -1,0 +1,377 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Whole objects in the window: which one is picked, and G, R, S, Shift+D, I and X on it, as in Blender.
+
+A shape (the end of a chain of nodes, core/scene_objects.py) and a simulated object (a rigid box, a garment) answer the
+same keys. A move, turn or scale follows the mouse with no button held until a click or Return keeps it and Esc or a
+right-click drops it; X, Y or Z keeps it on that axis, digits type the amount, Shift is fine and Ctrl snaps.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt
+from PySide6.QtGui import QCursor
+from PySide6.QtWidgets import QApplication
+
+from ..core import scene_objects as SO
+from ..core.commands import CommandError
+
+WORDS = {"move": "Moving", "turn": "Rotating", "scale": "Scaling"}
+KEYS = {Qt.Key_X: 0, Qt.Key_Y: 1, Qt.Key_Z: 2}
+NUDGE = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, 1), Qt.Key_Down: (0, -1)}
+OTHER = {Qt.Key_G: "move", Qt.Key_R: "turn", Qt.Key_S: "scale"}
+SNAP = {"move": 0.1, "turn": 5.0, "scale": 0.1}
+
+
+def rotation(axis, degrees: float) -> np.ndarray:
+    from scipy.spatial.transform import Rotation
+
+    a = np.asarray(axis, float)
+    return Rotation.from_rotvec(a / max(float(np.linalg.norm(a)), 1e-12) * math.radians(degrees)).as_matrix()
+
+
+class ObjectOps(QObject):
+    """The window's hands on whole objects."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.kind: str | None = None  # the move, turn or scale that follows the mouse now
+
+    # -- which object ---------------------------------------------------------------------------------
+    @property
+    def graph(self) -> dict:
+        return self.win.engine.scene.graph or {"nodes": {}, "links": []}
+
+    def current(self) -> tuple[str, bool] | None:
+        """(the picked object, whether it is a shape), or None."""
+        w = self.win
+        if w.selected:
+            return w.selected, False
+        node = w.selected_node
+        if node is None or node not in self.graph["nodes"]:
+            return None
+        key = SO.of_node(self.graph, node)
+        if key is None and self.graph.get("display") in self.graph["nodes"]:  # a lone shown node and its steps
+            lone = self.graph["display"]
+            key = lone if node == lone or node in SO.upstream(self.graph, lone) else None
+        return None if key is None else (key, True)
+
+    def picked(self, why: str) -> tuple[str, bool] | None:
+        """:meth:`current`, saying what to do when nothing is picked."""
+        got = self.current()
+        if got is None:
+            self.win.notice(f"Select an object to {why}: click it in the view or in the list", 4000)
+        return got
+
+    def label(self, key: str) -> str:
+        return SO.label(self.graph, key)
+
+    def end(self, key: str) -> str | None:
+        return SO.end_of(self.graph, key) or (key if key in self.graph["nodes"] else None)
+
+    def select(self, key: str) -> None:
+        """Pick a shape: it becomes the active one, and its settings fill the sidebar."""
+        node = self.end(key)
+        if node is None:
+            return
+        w = self.win
+        w.node_view.select_node(node)
+        w._on_graph_node(node)
+        self.activate(key)
+        w._mark_rows()
+        w._stage_sync()
+
+    def activate(self, key: str) -> None:
+        node = self.end(key)
+        now = self.graph.get("display")
+        if node is None or node == now or (now in self.graph["nodes"] and SO.of_node(self.graph, now) == key):
+            return
+        self.win.send("activate_object", object=key)
+
+    # -- one-shot edits -------------------------------------------------------------------------------
+    def duplicate(self) -> None:
+        got = self.picked("duplicate it")
+        if got is not None:
+            self.win._graph_edit("duplicate_object", object=got[0])
+
+    def rename(self, key: str, text: str) -> None:
+        text = text.strip()
+        if text and text != self.label(key):
+            self.win._graph_edit("rename_object", object=key, name=text)
+
+    def show(self, key: str, view: bool | None = None, render: bool | None = None) -> None:
+        self.win._graph_edit("show_object", object=key, **{k: v for k, v in (("view", view), ("render", render)) if v is not None})
+
+    def shown(self, key: str, what: str = "view") -> bool:
+        return bool(SO.records(self.graph).get(key, {}).get(what, True))
+
+    def key(self, what: str = "all") -> None:
+        """I: key the picked object's place at the current frame."""
+        got = self.picked("key it")
+        if got is None:
+            return
+        w = self.win
+        frame = float(w.slider.value())
+        if not got[1]:
+            w.notice(f"{self.label(got[0])} is moved by the simulation, so its place can't be keyed. Key a shape instead "
+                     "(Add > Box)", 6000)  # fmt: skip
+            return
+        w._graph_edit("key_object", object=got[0], frame=frame, what=what)
+        w.notice(f"Keyed {self.label(got[0])}'s {'location, rotation and scale' if what == 'all' else what} at frame {frame:g}", 4000)
+
+    # -- G, R, S --------------------------------------------------------------------------------------
+    @property
+    def moving(self) -> bool:
+        return self.kind is not None
+
+    def start(self, kind: str, drag: bool = False) -> bool:
+        """``drag``: with a tool, the button held; letting go keeps it. Else until a click."""
+        if self.moving:
+            self.cancel()
+        got = self.picked({"move": "move it", "turn": "rotate it", "scale": "scale it"}[kind])
+        if got is None:
+            return False
+        w, v = self.win, self.win.viewport
+        self.key_, self.shape = got
+        w.stop()
+        self.frame = float(w.slider.value())
+        try:
+            self.pivot = np.asarray(self._middle(), float)
+        except (CommandError, ValueError) as e:
+            w.notice(str(e), 5000)
+            return False
+        if self.shape:
+            self.activate(self.key_)
+        elif kind == "turn" and "rotation" not in (self._params() or {}):
+            w.notice(f"{self.label(self.key_)} has no rotation of its own yet", 5000)
+            return False
+        self.kind, self.drag = kind, drag
+        self.axis: int | None = None
+        self.typed = ""
+        self.nudge = np.zeros(3)
+        at = v.mapFromGlobal(QCursor.pos())
+        self.at = QPointF(at) if v.rect().contains(at) else QPointF(self._screen(self.pivot)[0] + 80.0, self._screen(self.pivot)[1])
+        self.press = QPointF(self.at)
+        self.turned = 0.0  # added up move by move, so a turn can pass 180 degrees
+        self.mods = Qt.NoModifier
+        v.setFocus()
+        QApplication.instance().installEventFilter(self)
+        self._update()
+        return True
+
+    def _params(self) -> dict | None:
+        n = self.graph["nodes"].get(self.key_)
+        return n["params"] if n else None
+
+    def _middle(self) -> list[float]:
+        if self.shape:
+            return self.win.engine.object_middle(self.key_, self.frame)
+        from .picking import object_boxes
+
+        v = self.win.viewport
+        for n, c, _R, _h in object_boxes(v.scene, v.snapshot, set()):
+            if n == self.key_:
+                return [float(x) for x in c]
+        raise CommandError(f"{self.label(self.key_)} can't be moved this way; change its settings in the sidebar")
+
+    def _screen(self, p) -> np.ndarray:
+        v = self.win.viewport
+        xy, _z = v.camera.project(np.asarray(p, float).reshape(1, 3), max(1, v.width()), max(1, v.height()))
+        return np.asarray(xy[0], float)
+
+    def _on_plane(self, pos: QPointF, normal) -> np.ndarray | None:
+        o, d = (np.asarray(x, float) for x in self.win.viewport._ray(pos))
+        den = float(d @ normal)
+        return None if abs(den) < 1e-9 else o + float((self.pivot - o) @ normal) / den * d
+
+    def _number(self) -> float | None:
+        try:
+            return float(self.typed)
+        except ValueError:
+            return None
+
+    def _snap(self, x: float) -> float:
+        step = SNAP[self.kind or "move"] * (0.1 if self.mods & Qt.ShiftModifier else 1.0)
+        return round(x / step) * step if self.mods & Qt.ControlModifier else x
+
+    def amounts(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
+        """(move, rotation matrix, scale, the words for it) for where the mouse, the axis and the typed number are."""
+        v = self.win.viewport
+        f, r, u = (np.asarray(x, float) for x in v.camera.basis())
+        d, R, s = np.zeros(3), np.eye(3), np.ones(3)
+        n = self._number()
+        ax = "" if self.axis is None else f" along {'XYZ'[self.axis]}" if self.kind != "turn" else f" about {'XYZ'[self.axis]}"
+        fine = 0.1 if self.mods & Qt.ShiftModifier else 1.0
+        if self.kind == "move":
+            if n is not None:
+                d[self.axis or 0] = n
+            elif self.axis is not None:
+                e = np.eye(3)[self.axis]
+                normal = f - (f @ e) * e  # the plane through the axis that faces the viewer
+                if np.linalg.norm(normal) > 1e-6:
+                    a, b = self._on_plane(self.press, normal), self._on_plane(self.at, normal)
+                    if a is not None and b is not None:
+                        d = float((b - a) @ e) * fine * e
+            else:
+                a, b = self._on_plane(self.press, f), self._on_plane(self.at, f)
+                if a is not None and b is not None:
+                    d = (b - a) * fine
+            d = np.array([self._snap(float(x)) for x in d + self.nudge])
+            text = "Δ " + "  ".join(f"{x:+.3f}" for x in d) + " m"
+        elif self.kind == "turn":
+            deg = n if n is not None else self._snap(self.turned)
+            axis = np.eye(3)[self.axis] if self.axis is not None else -f
+            if self.axis is not None and n is None and float(axis @ f) > 0:
+                deg = -deg  # the far side: it still follows the mouse
+            R, text = rotation(axis, deg), f"{deg:+.1f}°"
+        else:
+            c = self._screen(self.pivot)
+            far = lambda p: max(math.hypot(p.x() - c[0], p.y() - c[1]), 1e-3)  # noqa: E731
+            k = n if n is not None else self._snap(1.0 + (far(self.at) / max(far(self.press), 8.0) - 1.0) * fine)
+            k = max(k, 1e-3)
+            s = np.full(3, k) if self.axis is None else np.where(np.arange(3) == self.axis, k, 1.0)
+            text = f"× {k:.3f}"
+        return d, R, s, text + ax
+
+    def _update(self) -> None:
+        w, v = self.win, self.win.viewport
+        d, R, s, text = self.amounts()
+        self.now = (d, R, s)
+        typed = f"   [{self.typed}]" if self.typed else ""
+        w.notice(f"{WORDS[self.kind]} {self.label(self.key_)}   {text}{typed}   ·   click or Return keeps it, Esc or right-click "
+                 "cancels, X Y Z an axis, digits an amount", 600000)  # fmt: skip
+        if self.shape:
+            try:
+                _word, change = w.engine.transform_change(self.key_, d, R, s, self.pivot, self.frame)
+            except CommandError as e:
+                w.notice(str(e), 5000)
+                return
+            w._preview_change(change, self.frame)
+        elif self.kind == "move":
+            v.ghost = (self.key_, d)
+            v.update()
+            if v.on_grab_move is not None:
+                v.on_grab_move(self.key_, d)
+        else:
+            v.ghost = (self.key_, np.zeros(3))
+            v.update()
+
+    def finish(self) -> None:
+        d, R, s = self.now
+        if self.shape:  # what cannot be done says why before anything is sent
+            try:
+                self.win.engine.transform_change(self.key_, d, R, s, self.pivot, self.frame)
+            except CommandError as e:
+                self.cancel()
+                self.win.notice(str(e), 6000)
+                return
+        kind, key = self.kind, self.key_
+        self._end()
+        if np.allclose(d, 0) and np.allclose(R, np.eye(3)) and np.allclose(s, 1.0):
+            self.win._refresh_flags()
+            self.win.notice("Nothing changed", 1500)
+            return
+        from ..core.field_nodes import _euler
+
+        args: dict = {"move": [float(x) for x in d]} if kind == "move" else \
+            {"turn": [float(x) for x in _euler(R)]} if kind == "turn" else {"scale": [float(x) for x in s]}
+        self.win._graph_edit("transform_object", object=key, pivot=[float(x) for x in self.pivot], frame=self.frame, **args)
+        self.win.notice(f"{ {'move': 'Moved', 'turn': 'Rotated', 'scale': 'Scaled'}[kind]} {self.label(key)}", 2500)
+
+    def cancel(self) -> None:
+        if not self.moving:
+            return
+        key = self.key_
+        self._end()
+        self.win._refresh_flags()
+        self.win.notice(f"{self.label(key)} is back where it was", 2000)
+
+    def _end(self) -> None:
+        self.kind = None
+        self.win._preview_pending = None
+        QApplication.instance().removeEventFilter(self)
+        v = self.win.viewport
+        v.ghost = None
+        if not self.shape and v.on_grab_end is not None:
+            v.on_grab_end(self.key_, False)
+        v.update()
+
+    # -- the mouse and keys while it follows ----------------------------------------------------------
+    def eventFilter(self, obj, e) -> bool:  # noqa: N802
+        t = e.type()
+        if self.kind is None:
+            return False
+        if t in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            took = self._takes(e)
+            if took and t == QEvent.KeyPress:
+                self._key(e)
+            if took:
+                e.accept()
+            return took
+        if t in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick):
+            if not obj.isWidgetType() and not obj.isWindowType():
+                return False
+            if t == QEvent.MouseMove:
+                self._mouse(QPointF(self.win.viewport.mapFromGlobal(e.globalPosition())), e.modifiers())
+            elif t == QEvent.MouseButtonPress:
+                self._mouse(QPointF(self.win.viewport.mapFromGlobal(e.globalPosition())), e.modifiers())
+                self.finish() if e.button() == Qt.LeftButton else self.cancel()
+            elif t == QEvent.MouseButtonRelease and self.drag and e.button() == Qt.LeftButton:
+                self._mouse(QPointF(self.win.viewport.mapFromGlobal(e.globalPosition())), e.modifiers())
+                self.finish()
+                return False  # the view hears the button go up too
+            return True
+        return False
+
+    def _mouse(self, at: QPointF, mods) -> None:
+        if self.kind == "turn":
+            c = self._screen(self.pivot)
+            a = math.atan2(self.at.y() - c[1], self.at.x() - c[0])
+            b = math.atan2(at.y() - c[1], at.x() - c[0])
+            step = math.degrees((a - b + math.pi) % (2 * math.pi) - math.pi)  # counter-clockwise on screen is positive
+            self.turned += step * (0.1 if mods & Qt.ShiftModifier else 1.0)
+        self.at, self.mods = at, mods
+        self._update()
+
+    def _takes(self, e) -> bool:
+        if e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Backspace) or e.key() in KEYS or e.key() in OTHER:
+            return True
+        if e.key() in NUDGE:
+            return self.kind == "move"
+        return bool(e.text()) and e.text() in "0123456789.,-"
+
+    def _key(self, e) -> None:
+        k = e.key()
+        if k == Qt.Key_Escape:
+            self.cancel()
+            return
+        if k in (Qt.Key_Return, Qt.Key_Enter):
+            self.finish()
+            return
+        if k == Qt.Key_Backspace:
+            self.typed = self.typed[:-1]
+        elif k in KEYS:
+            self.axis = None if self.axis == KEYS[k] else KEYS[k]
+        elif k in OTHER:
+            if OTHER[k] != self.kind:  # another of the three: start over with that one
+                self._end()
+                self.win._refresh_flags()
+                self.start(OTHER[k], self.drag)
+                return
+        elif k in NUDGE:
+            sx, sy = NUDGE[k]
+            f, r, _u = (np.asarray(x, float) for x in self.win.viewport.camera.basis())
+            way = sx * r[:2] + sy * f[:2]
+            i = int(np.argmax(np.abs(way)))  # along the nearest ground axis: Up goes away from the viewer
+            self.nudge[i] += math.copysign(SNAP["move"] * (0.1 if e.modifiers() & Qt.ShiftModifier else 1.0), way[i])
+        elif e.text() == "-":
+            self.typed = self.typed[1:] if self.typed.startswith("-") else "-" + self.typed
+        else:
+            self.typed += e.text().replace(",", ".")
+        self._update()
+
+
+__all__ = ["ObjectOps", "rotation"]

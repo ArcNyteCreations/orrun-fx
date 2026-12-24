@@ -619,7 +619,7 @@ class RenderedView:
             look = FR.render_look(viewport)
             glare = glare_of(getattr(getattr(getattr(_window(viewport), "engine", None), "scene", None), "render", None))
             key = ("shot", snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
-                   getattr(viewport, "overlay_effects", ()),
+                   getattr(viewport, "overlay_effects", ()), tuple(getattr(viewport, "overlay_object_fields", ())),
                    look, frozenset(getattr(viewport, "hidden", ()) or ()), frozenset([glare] if glare else ()))
 
             def make():
@@ -638,7 +638,7 @@ class RenderedView:
             from ...weather.cover import adapted
 
             return key, make, FILM_SETTLE_S, float(getattr(adapted(look, snap), "exposure", 0.0) or 0.0)
-        lives = [lv for lv in (viewport.traced_field(),) if lv is not None]
+        lives = [lv for lv in (viewport.traced_field(), *getattr(viewport, "overlay_object_fields", ())) if lv is not None]
         if not lives:
             return None
         look = viewport.render_look()

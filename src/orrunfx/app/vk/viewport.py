@@ -698,10 +698,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _draw_field(self) -> bool:
         live = self.traced_field()
-        if live is None:
-            return False
-        self._trace(live, _rgb("geo.display"), "geo")
-        return True
+        for lv in (live, *self.overlay_object_fields):
+            if lv is not None:
+                self._trace(lv, _rgb("geo.display"), "geo")
+        return live is not None
 
     def _trace(self, live, display, kind: str, look=None) -> None:
         """Trace one brick store (field_store.LiveField) in the current view mode, or through the film program."""

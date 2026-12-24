@@ -81,10 +81,10 @@ def display_colour(viewport) -> tuple:
         return (0.62, 0.60, 0.58)
 
 
-def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fine: bool = True) -> O.Shot:
+def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fine: bool = True, objects: bool = True) -> O.Shot:
     """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
     its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids). ``fine``: paint shown
-    as a quick picture is cooked in full first (not for the view's own frames)."""
+    as a quick picture is cooked in full first (not for the view's own frames). ``objects``: with the scene's other objects."""
     snap = getattr(viewport, "snapshot", None)
     from ..core.effects import carried
     from ..weather.cover import adapted
@@ -113,6 +113,10 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             _display_mesh(shot, m)
     for m in getattr(viewport, "overlay_effects", ()):
         _display_mesh(shot, m)
+    if objects:
+        for lv in getattr(viewport, "overlay_object_fields", ()):
+            parts = textured_parts(lv)
+            shot.fields.append(O.FieldItem(str(lv.node), store=lv.store if parts is None else None, parts=parts, colour=display_colour(viewport)))
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():
         if name not in shot.hidden:
             st = O.strands_from_segments(segs, name=name)
@@ -138,10 +142,30 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
 
 
 def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
+    """What a final render takes (:func:`_shown_at`), with the scene's other objects in full: the ones that are on for the
+    render, whatever the view shows (core/scene_objects.py)."""
+    from ..core import scene_objects as SO
+
+    shot = _shown_at(viewport, engine, camera, frame)
+    g = engine.scene.graph or {}
+    if not SO.records(g):
+        return shot
+    disp = g.get("display")
+    if disp and not SO.display_shown(g, "render"):
+        shot.fields = [f for f in shot.fields if f.name.split(".")[0] != disp]
+        shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] != disp]
+    elif disp in g["nodes"] and not SO.display_shown(g):  # hidden in the view only
+        O.object_items(shot, disp, engine)
+    for k in SO.shown(g, "render"):
+        O.object_items(shot, k, engine)
+    return shot
+
+
+def _shown_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
     """:func:`shot_from_view` with the displayed geometry and the effects cooked for the shot's own frame, not as the view
     last drew them (they reach it a moment later): what a final render takes. ``frame``: another frame than the view's, for
     a scene without a simulation."""
-    shot = shot_from_view(viewport, engine, camera)
+    shot = shot_from_view(viewport, engine, camera, objects=False)
     disp = (engine.scene.graph or {}).get("display")
     seen = shot.frame
     if frame is not None:
