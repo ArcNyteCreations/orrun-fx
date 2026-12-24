@@ -87,6 +87,33 @@ def place_points(points: np.ndarray, position, root) -> np.ndarray:
     return ((np.asarray(points, float) - p) @ m[:3, :3].T + m[:3, 3] + p).astype(np.asarray(points).dtype)
 
 
+def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None) -> tuple[np.ndarray, tuple | None]:
+    """What the live flesh leaves out: (``points`` placed in the scene, with the face of time ``t`` on them; the hair, brows and lashes as
+    viewport segments or None). The hair rides the head and does not swing: nothing is simulated.
+    ``root``: where the Pose tool has the body (None: where its keys do)."""
+    from splatchar.flesh.pose import world_from_spec
+
+    from ..character import hairdo
+    from ..character.face import find, plays, turned, weights_at
+
+    face = find(c.package)
+    if face is None:
+        return points, None
+    ch = load_character(c)
+    world, root = world_from_spec(ch, euler), root_at(c, t) if root is None else root
+    if root is not None:
+        world = np.einsum("ab,jbc->jac", root_matrix(root), world)
+    if plays(c) and (w := weights_at(c, face, t)).any():
+        points = np.array(points)
+        points[face.ids] += turned(face, face.moves(w), ch.body, ch.skeleton, world).astype(points.dtype)
+    got = hairdo.grow(c.package, c.hairstyle)
+    if got is None:
+        return points, None
+    head = list(ch.skeleton.joints).index("c_head")
+    at = np.asarray(c.position, float)
+    return points, hairdo.Mover(got, ch.skeleton.bind[head], still=True).pose(world[head], points - at, ch.body.points, at).segments()
+
+
 def first_boxes(scene: Scene, origin) -> np.ndarray:
     """(n, 10) centre, turn (xyzw) and half size of the scene's boxes when the shot starts, seen from ``origin``: the
     MOST_BOXES nearest."""
@@ -933,6 +960,8 @@ class CharacterSolver:
                     run.flesh.reset()  # simulated flesh feels the jump as motion: start it again in the pose of now
                 self._pose(run, run.frame / self.fps)
                 run.flesh.step_frame()
+                if run.hair is not None:
+                    run.hair.start(run.world[self._head(run)])
                 self._press_again(run)
                 moved = True
         if moved:
@@ -957,6 +986,8 @@ class CharacterSolver:
                 run.frame += 1
                 self._pose(run, run.frame / self.fps)
                 run.flesh.step_frame()
+                if run.hair is not None:
+                    run.hair.step(run.world[self._head(run)])
                 self.catch_up_frames += 1
                 self._press_again(run)
                 moved = True

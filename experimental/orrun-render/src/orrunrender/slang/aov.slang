@@ -141,21 +141,21 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
         {
             rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
             g_hair_skip = skip;  // FR8: fibres show in the guides and shade AO
-            Hit h = scene_query(ro, rd, skip >= 0 ? 0.0 : RAY_EPS, tmax, 0);
-            if (fr.has_vis != 0 && k == 0)  // on past what the camera does not see
+            // on past what the camera does not see. One call of scene_query in one loop: a second one is inlined too, and
+            // doubled this program's compile time
+            Hit h;
+            float past = 0.0;
+            for (int j = 0; ; j++)
             {
-                float past = 0.0;
-                for (int j = 0; j < 256 && h.kind != 0; j++)
-                {
-                    int row = h.kind == 4 ? int(R.g_st_hair2[R.g_st_curve[h.prim]].w)
-                                          : 1 + (h.kind == 3 ? R.g_inst[h.prim].mat : R.g_tris[h.prim].w);
-                    if ((R.g_vis[row].x & 1) == 0) break;
-                    if (h.kind == 4) g_hair_skip = h.prim;
-                    past += h.t + (h.kind == 4 ? 0.0 : 1.0e-5);
-                    h = scene_query(ro + rd * past, rd, 0.0, tmax - past, 0);
-                }
-                if (h.kind != 0) h.t += past;
+                h = scene_query(ro + rd * past, rd, skip >= 0 || j > 0 ? 0.0 : RAY_EPS, tmax - past, 0);
+                if (fr.has_vis == 0 || k != 0 || j >= 256 || h.kind == 0) break;
+                int row = h.kind == 4 ? int(R.g_st_hair2[R.g_st_curve[h.prim]].w)
+                                      : 1 + (h.kind == 3 ? R.g_inst[h.prim].mat : R.g_tris[h.prim].w);
+                if ((R.g_vis[row].x & 1) == 0) break;
+                if (h.kind == 4) g_hair_skip = h.prim;
+                past += h.t + (h.kind == 4 ? 0.0 : 1.0e-5);
             }
+            if (h.kind != 0) h.t += past;
             GlowHit gh;
             gh.prim = -1;
             if (fr.has_glow != 0)

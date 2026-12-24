@@ -32,7 +32,7 @@ from ..core import render_options as RO
 from ..core import scene_view
 from ..core.camera_commands import take_output
 from ..core.render_camera import camera_of
-from ..audio.voice.onto_video import lines_of
+from ..audio.voice.onto_video import lines_of, problem
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
 
@@ -174,6 +174,9 @@ def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
 
 def _display_mesh(shot: O.Shot, m) -> None:
     if getattr(m, "geo", None) is not None:
+        if m.geo.refs:  # copies the view shows as a light stand-in
+            O.geometry_items(shot, m.label or "geometry", m.geo)
+            return
         if m.geo.has_attrib("prim", "look"):  # looks made of nodes: with the attributes they read
             from ..render.look_scene import meshes
 
@@ -255,7 +258,9 @@ class FinalRender(QObject):
         if clip:
             from ..render.picture import video_problem
 
-            if why := video_problem(clip, g) or video_sizes(scene, rs, [f for _, f in RO.frame_pairs(rs, frames or [])], camera):
+            shown = [f for _, f in RO.frame_pairs(rs, frames or [])]
+            if why := (video_problem(clip, g) or video_sizes(scene, rs, shown, camera)
+                       or problem(lines_of(scene, shown), str(g.get("video_sound") or ""))):
                 win.notice(f"Not rendered: {why}", 8000)
                 return False
         motion = win.engine.motion

@@ -8,7 +8,7 @@ Someone who can't animate gives a character something to do in one line, and it 
 the well", "sit on the bench", "look at her". The feet stay where they stand, on a child or a tall adult.
 
 ## Scope
-1. **A shelf** of about 40 short motions (standing, hands, feelings, everyday work, sitting, fights), about 20 ways of walking and running, 30
+1. **A shelf** of 53 short motions (standing, hands, feelings, everyday work, sitting, fights), 21 ways of walking and running, 31
    still poses. `list_character_motions`, `character_motion`, `list_character_poses`, `character_pose`.
 2. **Fitting to any human body**: the captured person's limb directions and head on the character's own bone lengths, trunk bent through the
    spine, feet held where they stand, inside the body's joint limits. A character with another skeleton gets the older limb-by-limb import.
@@ -18,8 +18,8 @@ the well", "sit on the bench", "look at her". The feet stay where they stand, on
 
 ## Not here
 Buttons (the UI thread owns the window until its PR merges); objects held in the hand (attach thread); objects and vehicles moving (night sky
-thread); animals (props thread); walking round obstacles by itself and over uneven ground; lying down and rolling (a character's root can turn
-about the vertical only); two people solved together (a hug is two motions placed face to face).
+thread); animals (props thread); walking round obstacles by itself and over uneven ground; lying down, rolling, sitting on the ground and bows past 48 degrees (a
+character's root can turn about the vertical only); two people solved together (a hug is two motions placed face to face).
 
 ## Data and licences
 | Source | Used for | Licence | May it ship here |

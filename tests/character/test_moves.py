@@ -1,0 +1,254 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Ready motions, poses and directions (docs/plans/motion-shelf.md): they fit a child, a man and a heavy old woman, feet stay
+where they stand, no joint goes past its limit, and people arrive, sit and look where they are told to."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from orrunfx.character import moves as M
+from orrunfx.character import person as P
+from orrunfx.character import places
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.solvers.character import pose_at, pose_dofs, rig_limits, root_at
+
+PEOPLE = {"girl": P.Spec(age=10), "man": P.Spec(age=35, sex="male"), "old": P.Spec(age=70, weight=0.95)}
+SLIP = 0.010  # metres a standing foot may move
+
+
+@pytest.fixture(scope="module")
+def package(tmp_path_factory):
+    out, made = tmp_path_factory.mktemp("movers"), {}
+
+    def get(who: str) -> str:
+        if who not in made:
+            made[who] = P.build(who, PEOPLE[who], out, look=False)[0]
+        return made[who]
+
+    return get
+
+
+@pytest.fixture
+def scene(package):
+    e = Engine()
+    e.create_object("character", "Ann", package=package("girl"), tier="far", output="mesh", position=[1.0, 0.5, 0.0])
+    return e
+
+
+def played(e, name="Ann"):
+    """(poses in degrees of freedom, what they do frame by frame in world metres, the body) as the shot plays."""
+    c = next(x for x in e.scene.characters if x.name == name)
+    lim = rig_limits(c.package)
+    b = M.body(lim)
+    fps = e.scene.settings.fps
+    n = round(max(k.time for k in c.keys) * fps) + 1
+    Q = np.array([pose_dofs(lim, pose_at(c, f / fps, lim)) for f in range(n)])
+    acts = [M.now(b, q, root_at(c, f / fps)).moved(0.0, c.position) for f, q in enumerate(Q)]
+    return Q, M.cat(acts), b
+
+
+def slips(a, b, z=0.0) -> float:
+    """The furthest the ball of a foot goes while it is on the floor (runs of 3 frames or more)."""
+    worst = 0.0
+    for k in (0, 1):
+        for lo, hi in M._runs(a.ball[:, k, 2] - z < b.ball_z + 0.003):
+            p = a.ball[lo : hi + 1, k, :2]
+            step = np.linalg.norm(np.diff(p, axis=0), axis=1)
+            for s, e in M._runs(step < 0.004):  # (landing and leaving frames are on their way)
+                q = p[s : e + 2]
+                worst = max(worst, float(np.linalg.norm(q - np.median(q, axis=0), axis=1).max()))
+    return worst
+
+
+# -- the shelf ---------------------------------------------------------------------------------------------------------
+def test_everything_asked_for_is_on_the_shelf_with_its_credit():
+    e = Engine()
+    got = {m["name"]: m for m in e.list_character_motions()["motions"]}
+    assert {"walk", "run", "stand", "sit", "wave", "hug", "pick_up", "box", "sword"} <= set(got)
+    assert len(got) >= 70 and sum("speed" in m for m in got.values()) >= 20
+    poses = e.list_character_poses()["poses"]
+    assert len(poses) >= 30
+    assert all(x["credit"] and x["about"] for x in [*got.values(), *poses])
+
+
+def test_the_data_is_small():
+    assert 0 < sum(f.stat().st_size for f in (P.DATA.parent / "motions").glob("shelf.*")) < 3e6
+
+
+@pytest.mark.parametrize("who", list(PEOPLE))
+@pytest.mark.parametrize("name", ["wave", "pick_up", "kick", "walk", "jog", "run", "hug", "sit_down"])
+def test_motions_fit_everyone(package, who, name):
+    lim = rig_limits(package(who))
+    b = M.body(lim)
+    a, fps = M.carry(b, name)
+    a = M.plant(a, fps)
+    Q, root, down = M.fit(b, a, fps)
+    assert np.asarray(lim.allowed(Q)).all()
+    got = M.cat([M.now(b, q, r) for q, r in zip(Q, root, strict=True)])
+    for k in (0, 1):
+        for lo, hi in M._runs(down[:, k]):
+            p = got.ball[lo : hi + 1, k, :2]
+            assert np.linalg.norm(p - np.median(p, axis=0), axis=1).max() < SLIP
+    assert got.ball[..., 2].min() > b.ball_z - 0.02
+    for n in ("upper", "fore"):  # the arms go where the captured person's did
+        off = np.degrees(np.arccos(np.clip((getattr(got, n) * getattr(a, n)).sum(-1), -1, 1)))
+        assert np.median(off) < 8.0, n
+
+
+@pytest.mark.parametrize("name", ["stand", "guard", "sit"])
+def test_loops_close(package, name):
+    a, _fps = M.carry(M.body(rig_limits(package("girl"))), name)
+    for n in ("up", "upper", "fore", "head_on"):
+        gap = np.degrees(np.arccos(np.clip((getattr(a, n)[0] * getattr(a, n)[-1]).sum(-1), -1, 1))).max()
+        assert gap < 6.0, n
+
+
+# -- playing it --------------------------------------------------------------------------------------------------------
+def test_motions_follow_each_other_without_a_jump(scene):
+    first = scene.character_motion("Ann", "wave", seconds=1.5)
+    then = scene.character_motion("Ann", "bow", seconds=1.5)
+    assert first["start"] == 0 and then["start"] == first["end"]
+    Q, a, b = played(scene)
+    step = np.abs(np.diff(Q, axis=0)).max(1)
+    at = round(first["end"])
+    assert step[at - 2 : at + 3].max() < max(1.5 * np.r_[step[: at - 2], step[at + 3 :]].max(), 5.0)
+    assert slips(a, b) < SLIP
+
+
+def test_a_motion_can_be_cut_repeated_and_turned_round(scene):
+    fps = scene.scene.settings.fps
+    assert scene.character_motion("Ann", "stand", frame=0, seconds=12)["keys"] == 12 * fps + 1
+    slow = scene.character_motion("Ann", "wave", frame=0, speed=0.5)["keys"]
+    assert slow == pytest.approx(2 * scene.character_motion("Ann", "wave", frame=0)["keys"], abs=2)
+    b = M.body(rig_limits(scene.scene.characters[0].package))
+    a = M.carry(b, "wave")[0]
+    assert np.allclose(a.mirrored().mirrored().upper, a.upper)
+    c = scene.character_motion("Ann", "walk", frame=0, in_place=True)
+    assert np.linalg.norm(np.array(c["at"]) - [1.0, 0.5]) < 0.15
+
+
+def test_one_undo_step_each_and_what_came_later_goes(scene):
+    scene.character_motion("Ann", "wave")
+    keys = len(scene.scene.characters[0].keys)
+    steps = len(scene._undo)
+    got = scene.character_turn_to("Ann", 90, frame=20)
+    assert got["replaced"] == keys - 20
+    assert len(scene._undo) == steps + 1
+    scene.undo()
+    assert len(scene.scene.characters[0].keys) == keys
+
+
+def test_poses(scene):
+    scene.character_pose("Ann", "arms_up")
+    assert len(scene.scene.characters[0].keys) == 1
+    _Q, up, _b = played(scene)
+    assert (up.upper[0, :, 2] > 0.5).all()
+    scene.undo()
+    scene.character_pose("Ann", "relaxed")
+    scene.character_pose("Ann", "crouching", part="upper", seconds=0.5)
+    _Q, a, _b = played(scene)
+    assert abs(a.pel[-1, 2] - a.pel[0, 2]) < 0.01  # the legs still stand
+
+
+# -- directions --------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("who", list(PEOPLE))
+def test_walk_to_arrives_and_faces(package, who):
+    e = Engine()
+    e.create_object("character", "Ann", package=package(who), tier="far", output="mesh", position=[1.0, 0.5, 0.0])
+    got = e.character_walk_to("Ann", [-1.0, 1.5], facing=[-1.0, -4.0])
+    Q, a, b = played(e)
+    assert np.linalg.norm(a.pel[-1, :2] - [-1.0, 1.5]) < 0.03
+    assert abs(math.degrees(M.wrap(a.yaw[-1]))) < 3.0
+    assert got["feet_off_mm"] < 10 and slips(a, b) < SLIP
+    assert a.ball[..., 2].min() > b.ball_z - 0.01
+    assert np.asarray(b.lim.allowed(Q)).all()
+
+
+def test_they_go_round_what_they_are_sent_to_and_say_what_is_in_the_way(scene):
+    scene.create_object("rigid_box", "Crate", half_extents=[0.3, 0.3, 0.3], position=[1.0, -1.5, 0.3])
+    got = scene.character_walk_to("Ann", [1.0, -4.0])
+    assert got["in_the_way"] == ["Crate"]
+    got = scene.character_walk_to("Ann", "Crate", frame=0)
+    assert got["in_the_way"] == [] and -0.9 < got["at"][1] < -0.6
+    with pytest.raises(CommandError, match="no way of walking"):
+        scene.character_walk_to("Ann", [0, 0], gait="wave")
+
+
+def test_walk_up_to_a_person(scene, package):
+    scene.create_object("character", "Bob", package=package("man"), tier="far", output="mesh", position=[1.0, -3.0, 0.0])
+    got = scene.character_walk_to("Ann", "Bob", distance=0.8)
+    assert abs(got["at"][1] + 2.2) < 0.03 and abs(got["facing"]) < 3
+
+
+def chair(turn: float):
+    """Points and triangles of a chair whose seat is 0.42 m high; unturned it faces -Y."""
+    P_, T = [], []
+    parts = [((-0.22, -0.22, 0.39), (0.22, 0.22, 0.42)), ((-0.22, 0.18, 0.42), (0.22, 0.22, 0.9))]
+    parts += [((x, y, 0), (x + 0.04, y + 0.04, 0.39)) for x in (-0.22, 0.18) for y in (-0.22, 0.18)]
+    for lo, hi in parts:
+        n = len(P_)
+        P_ += [[(lo, hi)[(i >> k) & 1][k] for k in range(3)] for i in range(8)]
+        for f in ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
+            T += [[n + f[0], n + f[1], n + f[2]], [n + f[0], n + f[2], n + f[3]]]
+    return (np.array(P_, float) @ M.rz(turn).T).tolist(), T
+
+
+@pytest.mark.parametrize("turn", [0.0, 150.0])
+def test_sit_on_a_chair_and_up_again(scene, turn):
+    pts, tri = chair(math.radians(turn))
+    scene.create_object("mesh_collider", "Chair", points=pts, triangles=tri, position=[-0.5, -1.0, 0.0])
+    got = scene.character_sit_on("Ann", "Chair", seconds=0.5)
+    assert abs(M.wrap(math.radians(got["facing"] - turn))) < math.radians(3)  # back to the backrest
+    assert got["seat"][2] == pytest.approx(0.42, abs=0.005)
+    _Q, a, b = played(scene)
+    assert a.pel[-1, 2] == pytest.approx(M.hips_over(b, 0.42), abs=0.02)
+    assert np.linalg.norm(a.pel[-1, :2] - [-0.5, -1.0]) < 0.15
+    assert slips(a, b) < SLIP
+    round_it = places.hull(np.array(pts)[:, :2]) + [-0.5, -1.0]
+    assert not places.inside(round_it, a.pel[: round(got["seated_from"]) - 40, :2]).any()  # not through the chair
+    up = scene.character_stand_up("Ann")
+    assert up["feet_off_mm"] < 10
+    _Q, a, b = played(scene)
+    assert a.pel[-1, 2] > 0.9 * M.stand_at(b, "stand", (0, 0), 0.0).pel[0, 2]
+    with pytest.raises(CommandError, match="isn't sitting"):
+        scene.character_stand_up("Ann")
+
+
+def test_a_seat_must_be_one(scene):
+    scene.create_object("rigid_box", "Tower", half_extents=[0.3, 0.3, 1.0], position=[0.0, -2.0, 1.0])
+    with pytest.raises(CommandError, match="no level part"):
+        scene.character_sit_on("Ann", "Tower")
+    with pytest.raises(CommandError, match="too high"):
+        scene.character_sit_on("Ann", [0.0, -2.0, 1.5])
+
+
+def test_look_at_without_a_moving_face(scene, monkeypatch):
+    from orrunfx.character import face as F
+
+    monkeypatch.setattr(F, "find", lambda package: None)
+    scene.character_motion("Ann", "stand", seconds=2)
+    got = scene.character_look_at("Ann", [2.0, -2.0, 1.6], frame=5)
+    layer = next(x for x in scene.scene.characters[0].layers if x["name"] == "look at")
+    assert got["head_turn"][0] > 10 and not any(n.startswith("face:") for n in layer["channels"])
+
+
+def test_the_gaze_is_let_go_when_they_walk_off(scene):
+    from orrunfx.anim.curve import value_at
+
+    scene.character_motion("Ann", "stand", seconds=2)
+    scene.character_look_at("Ann", [3.0, -2.0, 1.6], frame=5)
+    end = scene.character_walk_to("Ann", [1.0, -2.0])["end"]
+    layer = next(x for x in scene.scene.characters[0].layers if x["name"] == "look at")
+    assert all(abs(float(value_at(ch, end))) < 1e-6 for ch in layer["channels"].values())
+
+
+def test_way_round():
+    square = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], float)
+    way = places.around(np.array([0.0, -3.0]), np.array([0.2, 3.0]), square, 0.3)
+    pts = np.array([[0.0, -3.0], *way, [0.2, 3.0]])
+    line = np.concatenate([p + np.linspace(0, 1, 50)[:, None] * (q - p) for p, q in zip(pts, pts[1:], strict=False)])
+    assert way and not places.inside(places.wider(square, 0.15), line).any()
+    assert places.around(np.array([3.0, -3.0]), np.array([3.0, 3.0]), square, 0.3) == []

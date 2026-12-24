@@ -45,8 +45,8 @@ Hair meets the head and neck only, so styles end above the shoulders.
 
 ## Moving and looking
 
-- `character_motion(name, "stand")`: motion capture of a real person at ease (100STYLE, CC BY 4.0: keep the credit
-  `list_character_motions` gives). The layer `posture` lets the arms hang; fade it to taste.
+- `character_motion(name, "stand")`: motion capture of a real person at ease, and some seventy more: waves, walks, fights. Poses,
+  "walk to here", "sit on this" and the rest of what people can be told to do: [MOTIONS.md](MOTIONS.md).
 - `character_look_at(name, target, frame)`: the eyes go first, the head follows and takes `head` of the turn, a small blink
   goes with it, and the eyes hold the target while the body moves. `short_by` says how many degrees were out of reach.
 - `face_blink(name, start, end)`: uneven blinks, or exactly at the frames in `at`.
@@ -66,4 +66,4 @@ line on the right picture but does not stretch the voice.
 ## Not there yet
 
 Buttons and panels for these commands (the window is being rebuilt), sound while the timeline plays, clothes over the base layer from
-the cloth tools, long hair on shoulders, more motions and hairstyles.
+the cloth tools, long hair on shoulders, more hairstyles.

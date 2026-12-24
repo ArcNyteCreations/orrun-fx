@@ -321,8 +321,8 @@ def test_no_frame_takes_more_steps_than_asked():
 
     from orrunfx.flip.core import FlipCore
 
-    c = SimpleNamespace(gravity=(0, 0, -9.81), max_speed=1e6, box_speed=0.0, n_tris=0, ocean=None, cfl=1.0, dx=0.1,
-                        most_rate=500 * 24.0, tension_dt=lambda: math.inf)
+    c = SimpleNamespace(gravity=(0, 0, -9.81), max_speed=1e6, box_speed=0.0, n_tris=0, ocean=None, taps=None, cfl=1.0, dx=0.1,
+                        least_rate=0.0, most_rate=500 * 24.0, tension_dt=lambda: math.inf)
     assert FlipCore.substeps_for(c, 1 / 24) == 500
     c.max_speed = 10.0
     assert FlipCore.substeps_for(c, 1 / 24) == 5

@@ -19,7 +19,7 @@ Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer
@@ -949,7 +949,31 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
             self._overlay_mesh_faces(m, f"_{i}" if i else "")
 
+    def _overlay_copies(self, m, tag: str) -> None:
+        """A forest: its copies, as fine as this camera sees them."""
+        if m is None or m.copies is None:
+            self._drop_cached("overlay_copies" + tag)
+            self._drop_cached("overlay_copies" + tag + "_picked")
+            return
+        w, h = getattr(self, "_view_px", None) or (max(1, self.width()), max(1, self.height()))
+        eye, view, proj = self._camera(w, h)[:3]
+        lit = self._film is not None
+        basis = (-view[2, :3], view[0, :3], view[1, :3])
+        if O.refresh_copies(m, eye, basis, 2.0 * np.arctan(1.0 / abs(proj[1, 1])), w / h, h, outside=0.1 if lit else 0.0,
+                            wait=getattr(self, "_picture", False)):
+            self.update()  # (a better choice for this camera is on its way)
+        display = _rgb("geo.display")
+        c = self._colour(display, "geo")
+        kw: dict[str, Any] = {"base": c, "own": tuple(c) == tuple(display), "name": "overlay_copies" + tag}
+        if lit:
+            prog, st, rough, metal = self._film
+            self.raster.copies(m.copies, m.picked, state=st, prog=prog, extra=(float(rough), float(metal), 0.0, 0.0), **kw)
+            return
+        st = self._mesh_state
+        self.raster.copies(m.copies, m.picked, state=st, veil=self._veil, flat=self._veil_flat, **kw)
+
     def _overlay_mesh_faces(self, m, tag: str) -> None:
+        self._overlay_copies(m, tag)
         if m is None or not len(m.tris):
             if not tag:
                 self._drop_cached("overlay_faces")
@@ -969,7 +993,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             inside = None
         for first, n, rgb in runs or [(0, count // 3, None)]:
             self._mesh(m.points, nrm, m.tris, base=self._colour(rgb or display, "geo"), state=st, first=3 * first,
-                       count=3 * n, inside=inside, keep=keep)
+                       count=3 * n, inside=inside, keep=keep, fine=m.fine)
 
     def _draw_light_sheets(self, hits=None) -> None:
         """Windows: flat faces in their own light, over what is behind them. ``hits``: where each pixel's camera ray
@@ -1012,8 +1036,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._thick(pts, (r, g, b, 0.45), 1.0, depth=False)
             self._thick(t.lines, (r, g, b, 0.45), 1.0, depth=False)
-        snap = self.snapshot
-        for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
+        for seg, rgb in self.hair_lines():
             eye = self.camera.eye()
             light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
             for pts, col in O.shade_fibres(seg, rgb, eye, light):

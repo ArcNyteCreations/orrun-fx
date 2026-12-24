@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 35
+FORMAT_VERSION = 36
 
 
 class FormatError(ValueError):
@@ -369,7 +369,13 @@ def _v33_to_v34(d: dict) -> dict:
 
 
 def _v34_to_v35(d: dict) -> dict:
-    """Format 35: ``characters[].speech``, the lines a character says, ``hairstyle``, and ``face:`` channels. Older files have none."""
+    """Format 35: water that comes in or goes out through a shape (taps, hoses, drains). Older files have none; a build
+    that reads up to 34 would take one for a river."""
+    return d
+
+
+def _v35_to_v36(d: dict) -> dict:
+    """Format 36: ``characters[].speech``, the lines a character says, ``hairstyle``, and ``face:`` channels. Older files have none."""
     return d
 
 
@@ -408,7 +414,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     31: ("the sea in older files is simulated in the Water's box, as saved", _v31_to_v32),
     32: ("cameras and render options at their defaults, object settings renders used to ignore are cleared", _v32_to_v33),
     33: ("sand in older files lies as it was saved", _v33_to_v34),
-    34: ("lines that characters say (none in older files)", _v34_to_v35),
+    34: ("taps, hoses and drains for water (none in older files)", _v34_to_v35),
+    35: ("lines that characters say, and hairstyles (none in older files)", _v35_to_v36),
 }
 
 

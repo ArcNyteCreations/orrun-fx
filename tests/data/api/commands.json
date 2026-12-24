@@ -1,5 +1,5 @@
 {
- "api": "1.16",
+ "api": "1.20",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1169,12 +1169,93 @@
   "char_validate": {
    "path": "required"
   },
+  "character_face": {
+   "frame": "optional",
+   "name": "required"
+  },
+  "character_hair": {
+   "colour": "optional",
+   "name": "required",
+   "settings": "optional",
+   "style": "optional"
+  },
+  "character_look_at": {
+   "blink": "optional",
+   "frame": "optional",
+   "head": "optional",
+   "hold": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "target": "required"
+  },
+  "character_motion": {
+   "blend": "optional",
+   "frame": "optional",
+   "in_place": "optional",
+   "mirror": "optional",
+   "motion": "optional",
+   "name": "required",
+   "reverse": "optional",
+   "seconds": "optional",
+   "speed": "optional"
+  },
+  "character_pose": {
+   "amount": "optional",
+   "frame": "optional",
+   "mirror": "optional",
+   "name": "required",
+   "part": "optional",
+   "pose": "optional",
+   "seconds": "optional"
+  },
   "character_presets": {},
+  "character_say": {
+   "feeling": "optional",
+   "frame": "optional",
+   "language": "optional",
+   "name": "required",
+   "sound": "optional",
+   "strength": "optional",
+   "text": "optional",
+   "voice": "optional",
+   "volume": "optional"
+  },
+  "character_sit_on": {
+   "facing": "optional",
+   "frame": "optional",
+   "gait": "optional",
+   "name": "required",
+   "seat": "required",
+   "seconds": "optional"
+  },
   "character_sliders": {
+   "name": "required"
+  },
+  "character_stand_up": {
+   "frame": "optional",
+   "name": "required"
+  },
+  "character_stop_saying": {
+   "line": "required",
    "name": "required"
   },
   "character_tiers": {
    "name": "optional"
+  },
+  "character_turn_to": {
+   "frame": "optional",
+   "name": "required",
+   "target": "required"
+  },
+  "character_walk_to": {
+   "distance": "optional",
+   "facing": "optional",
+   "frame": "optional",
+   "gait": "optional",
+   "name": "required",
+   "speed": "optional",
+   "target": "required",
+   "via": "optional"
   },
   "clear_animation": {
    "component": "optional",
@@ -1284,6 +1365,17 @@
    "net": "optional",
    "nodes": "optional",
    "pos": "optional"
+  },
+  "create_tap": {
+   "attach_to": "optional",
+   "cell": "optional",
+   "litres": "optional",
+   "name": "optional",
+   "position": "optional",
+   "preset": "required",
+   "rotation": "optional",
+   "size": "optional",
+   "speed": "optional"
   },
   "create_weather": {
    "center": "optional",
@@ -1518,6 +1610,27 @@
   },
   "export_usd_layers": {
    "folder": "required"
+  },
+  "face_blink": {
+   "at": "optional",
+   "end": "optional",
+   "every": "optional",
+   "name": "required",
+   "seed": "optional",
+   "start": "optional"
+  },
+  "face_expression": {
+   "amount": "optional",
+   "expression": "required",
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional"
+  },
+  "face_shapes": {
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "shapes": "required"
   },
   "field_acid": {
    "at": "optional",
@@ -2083,6 +2196,11 @@
    "kind": "optional",
    "name": "required"
   },
+  "land_draw": {
+   "at": "optional",
+   "mark": "optional",
+   "on": "required"
+  },
   "library_edit": {
    "about": "optional",
    "favourite": "optional",
@@ -2150,14 +2268,27 @@
    "folder": "optional",
    "ref": "optional"
   },
+  "life_add": {
+   "center": "optional",
+   "density": "optional",
+   "name": "optional",
+   "on": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "what": "required"
+  },
   "list_assets": {},
   "list_bricks": {},
   "list_cameras": {
    "frame": "optional"
   },
+  "list_character_motions": {},
+  "list_character_poses": {},
   "list_effects": {},
+  "list_face_expressions": {},
   "list_fastener_styles": {},
   "list_force_presets": {},
+  "list_hairstyles": {},
   "list_joints": {},
   "list_light_presets": {
    "group": "optional"
@@ -2170,6 +2301,7 @@
   "list_sky_covers": {},
   "list_sound_materials": {},
   "list_stitch_styles": {},
+  "list_tap_presets": {},
   "list_weather_presets": {},
   "list_windows": {},
   "load_scene": {
@@ -2257,6 +2389,22 @@
    "sex": "optional",
    "tier": "optional"
   },
+  "new_person": {
+   "age": "optional",
+   "base_layer": "optional",
+   "eyes": "optional",
+   "face": "optional",
+   "height_m": "optional",
+   "look": "optional",
+   "name": "required",
+   "position": "optional",
+   "sex": "optional",
+   "shirt": "optional",
+   "shorts": "optional",
+   "skin_mm": "optional",
+   "tone": "optional",
+   "weight": "optional"
+  },
   "new_scene": {
    "**": "optional",
    "preset": "optional"
@@ -2287,6 +2435,17 @@
    "max_modes": "optional",
    "name": "required"
   },
+  "own_map_add": {
+   "join": "optional",
+   "name": "required"
+  },
+  "own_map_picture": {
+   "frame": "optional",
+   "map": "required",
+   "path": "required",
+   "size": "optional"
+  },
+  "own_maps": {},
   "paint_add_filter": {
    "channels": "optional",
    "index": "optional",
@@ -2569,6 +2728,35 @@
   "plan_outfit": {
    "description": "required",
    "name": "optional"
+  },
+  "plant_set": {
+   "node": "required",
+   "settings": "required"
+  },
+  "plant_shape": {
+   "action": "required",
+   "node": "required",
+   "points": "optional",
+   "shoots": "optional",
+   "size": "optional"
+  },
+  "plants_add": {
+   "center": "optional",
+   "climate": "optional",
+   "density": "optional",
+   "name": "optional",
+   "on": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "what": "required"
+  },
+  "plants_list": {
+   "settings": "optional"
+  },
+  "plants_wind": {
+   "node": "optional",
+   "speed": "optional",
+   "way": "optional"
   },
   "pose_drag": {
    "balance": "optional",
@@ -2912,6 +3100,19 @@
   },
   "save_scene": {
    "path": "required"
+  },
+  "scatter_edit": {
+   "action": "required",
+   "ids": "optional",
+   "layer": "optional",
+   "node": "required",
+   "points": "optional",
+   "scale": "optional",
+   "size": "optional",
+   "soft": "optional",
+   "strength": "optional",
+   "thing": "optional",
+   "turn": "optional"
   },
   "scene_image": {
    "labels": "optional",
@@ -3326,6 +3527,14 @@
   },
   "voice_profiles": {
    "folder": "required"
+  },
+  "water_from_model": {
+   "cell": "optional",
+   "litres": "optional",
+   "name": "optional",
+   "node": "required",
+   "speed": "optional",
+   "use": "optional"
   },
   "weld_heat_tint": {
    "node": "required",

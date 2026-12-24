@@ -39,6 +39,7 @@ class _Mover:
     fresh: bool  # nothing to go on from: they simply are where the motion starts
     q: np.ndarray
     was: M.Acting
+    start: np.ndarray  # (x, y) of the hips
 
 
 def _nice(x) -> list[float]:
@@ -102,16 +103,17 @@ class MoveCommands:
         # layers go on playing on top of new keys, except the posture that belongs to the keys before
         bare = dataclasses.replace(c, layers=[x for x in c.layers if x["name"] == POSTURE])
         root = root_at(bare, t)
+        x, y, _z, yaw = root or (0.0, 0.0, 0.0, 0.0)
+        start = np.array([x, y]) + (M.rz(math.radians(yaw)) @ b.pelvis)[:2]
         fresh = not times or (clean and min(times) >= t - 1e-6)
         if fresh:
-            x, y, _z, yaw = root or (0.0, 0.0, 0.0, 0.0)
-            was = M.stand_at(b, "stand", (x, y), math.radians(yaw))
+            was = M.stand_at(b, "stand", start, math.radians(yaw))
             q = np.zeros(lim.D)
         else:
             q = np.asarray(pose_dofs(lim, pose_at(bare, t, lim)), float).reshape(-1)
             q = np.clip(q, lim.range_lo, lim.range_hi)
             was = M.now(b, q, root)
-        return _Mover(c, lim, b, fps, t, fresh, q, was)
+        return _Mover(c, lim, b, fps, t, fresh, q, was, start)
 
     def _move(self, m: _Mover, a: M.Acting, label: str, release: bool = False) -> dict[str, Any]:
         """Fit ``a`` to the body and write it as keys from the mover's frame; what was there after it goes."""
@@ -246,8 +248,9 @@ class MoveCommands:
         end = min(long, (len(a) - 1) / fps / k) if long else (len(a) - 1) / fps / k
         a = a.at(np.arange(max(1, math.floor(end * m.fps + 1e-6)) + 1) / m.fps * fps * k)
         if m.fresh:
-            a = a.moved(float(m.was.yaw[0] - a.yaw[0]), (0.0, 0.0, 0.0))
-            a = a.moved(0.0, (*(M._middle(m.was) - M._middle(a)), 0.0))
+            turn = float(m.was.yaw[0]) - (float(a.yaw[0]) if m.c.keys else 0.0)  # put on again it starts at the same place
+            a = a.moved(turn, (0.0, 0.0, 0.0))
+            a = a.moved(0.0, (*(m.start - a.pel[0, :2]), 0.0))
             a = M.plant(a, m.fps)
         else:
             a = M.follow(m.was, a, m.fps, over)
