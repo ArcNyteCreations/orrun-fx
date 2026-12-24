@@ -758,3 +758,19 @@ def test_new_crowds_start_at_definition_one_and_the_live_view_leaves_it_out():
     pkg = next(c.package for c in e.scene.characters if c.name == "ext1")
     less = SN.replace(on, skin=SN.replace(on.skin, surface={**on.skin.surface, "definition": 0.0}))
     assert np.array_equal(SkinLook(pkg, on).rgb, SkinLook(pkg, less).rgb)
+
+
+def test_the_skin_under_an_outfit_is_left_out(body):
+    """A creator character's skin goes round a ready outfit in a render: no shell under the clothes, all of it elsewhere."""
+    ShellMap = pytest.importorskip("orrunrender.shell").ShellMap
+    from orrunfx.character import wardrobe as WD
+
+    package = body[0]
+    outfit = WD.make(package, {"outfit": "shirt and trousers"})
+    b = SB.body(str(package), 4.0)
+    rest = np.asarray(b.src.mesh_points, float)
+    whole, bare = b.posed_shell(rest, ShellMap), b.posed_shell(rest, ShellMap, outfit.hidden)
+    assert outfit.hidden.shape == (len(rest),)
+    assert 0.1 * len(whole.tets) < len(bare.tets) < 0.7 * len(whole.tets)
+    head = lambda sh: (sh.posed_shell[sh.tets].mean(1)[:, 2] > rest[:, 2].max() - 0.15).sum()  # noqa: E731
+    assert head(bare) == head(whole) > 0

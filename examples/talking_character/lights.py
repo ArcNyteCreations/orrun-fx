@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""One moment of the clip, close on the face, under several of the app's light presets: which of them suits her skin. Run it with
+"""Two moments of the clip (at rest and looking up), close on the face, under several of the app's light presets: which of them suits her skin. Run it with
 the slang-render workflow (``cmd=examples/talking_character/lights.py``, ``app=true``); the pictures are left in ``slang-out/``."""
 
 import sys
@@ -17,14 +17,13 @@ store.activate()
 sys.path.insert(0, str(Path(__file__).parent))
 import clip
 
-FRAME, EYE = 60, [0.42, -1.75, 1.10]
 out = Path("slang-out").resolve()
 out.mkdir(exist_ok=True)
 t = time.time()
 e = clip.build()
-e.create_camera("Face", eye=EYE, target=[0.0, -0.02, 1.21], fov=11.0)
+e.create_camera("Face", eye=clip.EYE, target=[0.0, -0.02, 1.28], fov=11.0)
 with O.one_card():
-    for light in ("golden_hour", "overcast", "portrait", "window", "book_light"):
-        e.apply_light_preset(light, subject="Girl", eye=EYE)
-        got = e.render_final(str(FRAME), str(out / f"face_{light}.png"), spp=64, camera="Face")
-        print(f"[{time.time() - t:5.0f} s] {light}: {got['seconds']} s {got['notes']}", flush=True)
+    for light, frame in (("overcast", 8), ("overcast", 60), ("portrait", 8), ("window", 8), ("golden_hour", 8), ("book_light", 8)):
+        e.apply_light_preset(light, subject="Girl", eye=clip.EYE)
+        got = e.render_final(str(frame), str(out / f"face_{light}_{frame}.png"), spp=64, camera="Face")
+        print(f"[{time.time() - t:5.0f} s] {light} {frame}: {got['seconds']} s {got['notes']}", flush=True)

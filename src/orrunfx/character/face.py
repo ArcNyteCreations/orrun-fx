@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from ..core.limits import index32
+from .person_eyes import clear
 
 FILE = "face.npz"
 VERSION = 1
@@ -22,11 +23,13 @@ LID_GAP = 2e-4  # metres a lid stays off the eyeball
 LID_OVER = 1.02  # of the eyeball's radius: the lids ride over the cornea too
 
 
-def save(package: str | Path, names: list[str], mesh) -> None:
+def save(package: str | Path, names: list[str], mesh, cornea: bool = False) -> None:
     arrays: dict[str, Any] = {"version": VERSION, "names": np.array(names), "ids": index32(mesh.face_ids, "face points"),
               "moves": mesh.face.astype(np.float32), "points": len(mesh.points)}  # fmt: skip
     for k, ((ids, centre, radius), lids) in enumerate(zip(mesh.eyes, mesh.lids, strict=True)):
         arrays |= {f"eye{k}": ids.astype(np.int32), f"centre{k}": centre, f"radius{k}": radius, f"lids{k}": lids.astype(np.int32)}
+    if cornea:
+        arrays["cornea"] = True
     arrays["rest"] = mesh.points.astype(np.float32)
     np.savez_compressed(Path(package).parent / FILE, **arrays)
 
@@ -41,6 +44,7 @@ class Face:
             rest = z["rest"].astype(np.float64)
             eyes = [(z[f"eye{k}"], z[f"centre{k}"], float(z[f"radius{k}"]), z[f"lids{k}"]) for k in (0, 1)]
             ids = z["ids"]
+            extra = set(z.files)
             self.ids = np.unique(np.concatenate([ids, *(e[0] for e in eyes), *(e[3] for e in eyes)]))
             shapes = np.zeros((len(self.names), len(self.ids), 3), np.float32)
             shapes[:, np.searchsorted(self.ids, ids)] = z["moves"]
@@ -48,10 +52,14 @@ class Face:
         self.rest = rest[self.ids]
         self.points = len(rest)
         self.eyes = []
+        self.radius = eyes[0][2]
+        self.cornea = bool("cornea" in extra)  # a real one, which the lids ride over
+        self.over = []
         for e, c, r, lids in eyes:
             at = np.searchsorted(self.ids, lids)
             least = np.minimum(np.linalg.norm(self.rest[at] - c, axis=1), LID_OVER * r + LID_GAP)
             self.eyes.append((np.searchsorted(self.ids, e), c, at, least))
+            self.over.append(np.linalg.norm(self.rest[at] - c, axis=1) > r)
 
     def vector(self, weights: dict) -> np.ndarray:
         w = np.zeros(len(self.names))
@@ -76,6 +84,10 @@ class Face:
             out[ball] = (self.rest[ball] - c) @ _gaze(yaw, pitch).T + c - self.rest[ball]
             x = self.rest[lids] + out[lids] - c
             r = np.linalg.norm(x, axis=1)
+            if self.cornea:
+                pupil = _gaze(yaw, pitch) @ np.array([0.0, -1.0, 0.0])
+                away = np.arccos(np.clip(x @ pupil / np.maximum(r, 1e-9), -1.0, 1.0))
+                least = np.where(self.over[k], np.maximum(least, clear(self.radius, away) + LID_GAP), least)
             out[lids] += x * (np.maximum(least / np.maximum(r, 1e-9), 1.0) - 1.0)[:, None]
         return out
 

@@ -1,5 +1,5 @@
 {
- "api": "1.25",
+ "api": "1.26",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -437,6 +437,18 @@
   "capture_view": {
    "path": "optional",
    "width": "optional"
+  },
+  "change_person": {
+   "age": "optional",
+   "eyes": "optional",
+   "face": "optional",
+   "height_m": "optional",
+   "look": "optional",
+   "name": "required",
+   "sex": "optional",
+   "skin_mm": "optional",
+   "tone": "optional",
+   "weight": "optional"
   },
   "char_add_muscle": {
    "blend_radius": "optional",
@@ -1212,6 +1224,13 @@
    "frame": "optional",
    "name": "required"
   },
+  "character_facial_hair": {
+   "beard": "optional",
+   "brows": "optional",
+   "colour": "optional",
+   "length": "optional",
+   "name": "required"
+  },
   "character_hair": {
    "colour": "optional",
    "name": "required",
@@ -1232,6 +1251,15 @@
    "motion": "optional",
    "name": "required",
    "seconds": "optional"
+  },
+  "character_outfit": {
+   "colours": "optional",
+   "fabrics": "optional",
+   "fit": "optional",
+   "name": "required",
+   "outfit": "optional",
+   "pieces": "optional",
+   "without": "optional"
   },
   "character_presets": {},
   "character_say": {
@@ -2298,6 +2326,7 @@
    "size": "optional",
    "what": "required"
   },
+  "list_ages": {},
   "list_assets": {},
   "list_bricks": {},
   "list_cameras": {
@@ -2316,6 +2345,7 @@
   "list_markers": {},
   "list_materials": {},
   "list_objects": {},
+  "list_outfits": {},
   "list_peoples": {},
   "list_presets": {},
   "list_pyro_presets": {},

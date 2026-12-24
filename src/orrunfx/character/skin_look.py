@@ -41,12 +41,12 @@ class SkinLook:
     def live(triangles: np.ndarray) -> np.ndarray:
         return triangles
 
-    def posed(self, points, shell_map) -> tuple:
-        """(the skin's store, the shell that carries it to ``points``). Bakes what isn't baked yet."""
+    def posed(self, points, shell_map, hidden=None) -> tuple:
+        """(the skin's store, the shell that carries it to ``points``). ``hidden``: (P,) points under clothes, whose skin is left out. Bakes what isn't baked yet."""
         from .skin_body import body
 
         b = body(self.package, self.on.detail_mm)
-        return b.store(self.on.skin, self.on.seed, self.on.extra), b.posed_shell(np.asarray(points, np.float64), shell_map)
+        return b.store(self.on.skin, self.on.seed, self.on.extra), b.posed_shell(np.asarray(points, np.float64), shell_map, hidden)
 
     def eyes(self) -> tuple[Any, list[np.ndarray]]:
         """(the eyeball's store, where each eye is); no places when the joints aren't known."""

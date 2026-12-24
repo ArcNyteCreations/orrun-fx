@@ -22,6 +22,8 @@ from .limits import index32
 #              "surfels": core.splatstore.SplatStore | None, "source": "core" | "package"}
 # An imported body with its file's textures also has "look" (character.body_look.BodyLook), and a character wearing a skin
 # (character.skin_look.SkinLook); "look_error" says why one could not be drawn.
+# One that wears a ready outfit has "outfit" (its pieces as cloth_view's entries) and "hidden" ((P,) points under it), or
+# "outfit_error" (why it can't wear it).
 # A person with hair, brows or lashes has "hair" (character.hairdo.HairPose).
 
 
@@ -67,6 +69,41 @@ def _add_look(entry: dict, package: str) -> None:
         return
     if look is not None:
         entry["look"] = look
+
+
+def _dress(entry: dict, name: str, solver) -> None:
+    """The outfit's pieces as cloth (``entry["outfit"]``, drawn with the scene's cloth), and what of the body lies under it
+    taken out of the drawing: it can't come through a sleeve then."""
+    if not hasattr(solver, "outfit"):
+        return
+    if solver.outfit_error(name):
+        entry["outfit_error"] = solver.outfit_error(name)
+    now = solver.outfit(name)
+    if now is None:
+        return
+    entry["outfit"] = now.cloth(name)
+    if entry["mesh"] is not None:
+        entry["hidden"] = now.outfit.hidden
+        tris, look = entry["mesh"]["triangles"], entry.get("look")
+        entry["mesh"]["triangles"] = shown_triangles(tris if look is None else look.live(tris), entry["hidden"])
+
+
+def outfits(characters: dict[str, dict]) -> dict[str, dict]:
+    """Every character's ready outfit, as ``cloth_view.gather``'s entries."""
+    return {k: v for c in characters.values() for k, v in (c.get("outfit") or {}).items()}
+
+
+def shown_triangles(tris: np.ndarray, hidden: np.ndarray) -> np.ndarray:
+    """The triangles with a point that isn't hidden; the same array each frame (the viewports keep what they made of it)."""
+    key = (tris.shape, hash(tris.tobytes()), hash(hidden.tobytes()))
+    if key not in _SHOWN:
+        if len(_SHOWN) > 16:
+            _SHOWN.clear()
+        _SHOWN[key] = tris[~hidden[tris].all(1)]
+    return _SHOWN[key]
+
+
+_SHOWN: dict = {}
 
 
 def _skins(engine) -> dict:
@@ -123,6 +160,10 @@ def gather(engine) -> dict[str, dict]:
                     else:
                         _add_look(entry, getattr(c, "package", ""))
             except Exception:  # noqa: BLE001 - a character that fails to pose draws nothing
+                pass
+            try:
+                _dress(entry, c.name, solver)
+            except Exception:  # noqa: BLE001 - an outfit that can't be posed isn't drawn
                 pass
             try:
                 entry["hair"] = solver.hair(c.name) if hasattr(solver, "hair") else None

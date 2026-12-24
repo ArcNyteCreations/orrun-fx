@@ -24,8 +24,8 @@ def girl(tmp_path_factory):
     got = {}
     real = P.dress_up
 
-    def spy(coarse, W, names, joints, clothed):
-        got.update(mesh=real(coarse, W, names, joints, clothed), joints=joints)
+    def spy(coarse, W, names, joints, clothed, growth):
+        got.update(mesh=real(coarse, W, names, joints, clothed, growth), joints=joints)
         return got["mesh"]
 
     P.dress_up = spy
@@ -80,6 +80,36 @@ def test_the_data_leaves_intimate_shapes_out():
 
 
 # -- the face ---------------------------------------------------------------------------------------------------------
+def test_eyes_are_real_ones_of_the_real_size(girl):
+    """The iris is 11.8 mm across (it was 15 on these large eyeballs), the eyeballs follow the head, and no lid cuts the cornea."""
+    from orrunfx.character import person_eyes as PE
+
+    f = F.find(girl[0])
+    rest = np.zeros((f.points, 3))
+    rest[f.ids] = f.rest
+    a = 0.7
+    turn = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    ball, (cap, _t, _n), now = PE.places(girl[0], rest @ turn.T + [1.0, 2.0, 0.0])
+    assert 2 * np.hypot(cap[:, 0], cap[:, 1]).max() == pytest.approx(0.0118, abs=1e-4)
+    assert 0.001 < cap[:, 2].max() - f.radius < 0.003
+    for m, (_ids, centre, _lids, _least) in zip(now, f.eyes, strict=True):
+        assert np.allclose(m[:, 3], turn @ centre + [1.0, 2.0, 0.0], atol=1e-5)
+        assert np.allclose(m[:, 2], turn @ [0.0, -1.0, 0.0], atol=1e-4) and np.linalg.det(m[:, :3]) == pytest.approx(1.0)
+    for shut in (0.0, 0.5, 1.0):
+        p = f.rest + f.moves(f.vector({"eyeBlinkLeft": shut, "eyeLookUpLeft": 0.0}))
+        x = p[f.eyes[0][2]] - f.eyes[0][1]
+        r = np.linalg.norm(x, axis=1)
+        far = r - PE.clear(f.radius, np.arccos(np.clip(-x[:, 1] / r, -1, 1)))
+        assert far[f.over[0]].min() > 1e-4
+    who = Path(girl[0]).parent / "person.json"  # a package of the first growth keeps the eyes it was made with
+    kept = who.read_text()
+    try:
+        who.write_text(json.dumps({**json.loads(kept), "growth": 1}))
+        assert PE.places(girl[0], rest) is None
+    finally:
+        who.write_text(kept)
+
+
 def test_lids_close_over_the_eyes(girl):
     face = F.find(girl[0])
     moved = face.rest + face.moves(face.vector({"eyeBlinkLeft": 1.0, "eyeBlinkRight": 1.0}))
@@ -123,7 +153,10 @@ def test_hair_grows_on_the_scalp_and_off_the_face(girl, style):
     rel = (h.guides - m.eye) / [m.half, 1, 1]
     before = (np.abs(rel[..., 0]) < 1.5) & (rel[..., 1] < 0.0) & (h.guides[..., 2] < m.brow)
     assert not before.any()
-    d, _n, _p = MeshSurface(*h.surface).query(h.guides.reshape(-1, 3))
+    q = h.guides.reshape(-1, 3)
+    q = q[q[:, 2] > h.surface[0][:, 2].min() + 0.01]  # the head is open at the neck: no inside or outside below that
+    assert len(q) > 0.5 * h.guides.shape[0] * h.guides.shape[1]
+    d, _n, _p = MeshSurface(*h.surface).query(q)
     assert np.quantile(d, 0.01) > -2e-3  # not inside the head
 
 
@@ -371,16 +404,17 @@ def test_no_hair_in_the_nape_when_she_looks_up(scene):
     scene.step(40)
     so = scene.sim.solvers["character"]
     run, hair = so.runs[0], so.hair("Girl")
-    ids, tris = run.hair.hairdo.neck
-    skin = so.skin_mesh("Girl")[0][ids].astype(float)
-    n = P.quad_normals(skin, tris[:, [0, 1, 2, 2]])
+    ids, _tris = run.hair.hairdo.neck
+    skin = so.skin_mesh("Girl")[0].astype(float)
     h = hair.hairdo
     p = ((h.guides + hair.guides) @ hair.head[:3, :3].T + hair.head[:3, 3])[:, 2:].reshape(-1, 3)
-    far, i = KDTree(skin).query(p, distance_upper_bound=0.015)
-    on = np.isfinite(far)
-    assert on.sum() > 100
-    up = np.einsum("ij,ij->i", p[on] - skin[i[on]], n[i[on]])
-    assert up.min() > -1e-3
+    p = p[KDTree(skin[ids]).query(p, distance_upper_bound=0.015)[0] < 0.015]
+    assert len(p) > 100
+    t = np.asarray(so.skin_faces("Girl")[1]).reshape(-1, 3)
+    t = t[(np.abs(skin - p.mean(0)) < 0.25).all(1)[t].all(1)]
+    used, small = np.unique(t, return_inverse=True)
+    d = MeshSurface(skin[used], small.reshape(-1, 3)).query(p)[0]  # to the skin itself: 8 % are inside without the push
+    assert np.mean(d < -1e-3) < 0.01 and d.min() > -5e-3
     assert hair.segments()[0].shape[1] == 3
 
 

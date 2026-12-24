@@ -49,6 +49,8 @@ class Spec:
     base_layer: bool = True
     shirt: tuple = (0.86, 0.85, 0.82)
     shorts: tuple = (0.24, 0.27, 0.34)
+    growth: int = 2  # 1: as the first packages were made, the artists' height and proportions; 2: published ones (ages.py)
+    skin_mm: float = 0.0  # the look's detail size; 0: the usual
 
     def __post_init__(self):
         if self.sex not in SEXES:
@@ -57,6 +59,11 @@ class Spec:
             raise ValueError(f"age must be {AGE_RANGE[0]:g} to {AGE_RANGE[1]:g} years")
         if not (0.0 <= self.weight <= 1.0 and 0.0 <= self.tone <= 1.0):
             raise ValueError("weight and tone go from 0 to 1")
+        if self.skin_mm:
+            from .body_look import SKIN_MM_RANGE
+
+            if not SKIN_MM_RANGE[0] <= self.skin_mm <= SKIN_MM_RANGE[1]:
+                raise ValueError(f"skin_mm must be {SKIN_MM_RANGE[0]} to {SKIN_MM_RANGE[1]}, or 0")
         if self.age < ADULT and not self.base_layer:
             raise ValueError("a person under 18 always wears the base layer")
         if self.eyes not in EYE_COLOURS:
@@ -64,6 +71,8 @@ class Spec:
         unknown = set(self.face) - set(FACES)
         if unknown or any(float(v) < 0 for v in self.face.values()):
             raise ValueError(f"face blends {FACES} with amounts of 0 or more")
+        if self.growth not in (1, 2):
+            raise ValueError("growth is 1 or 2")
 
 
 EYE_COLOURS = {"brown": (92, 58, 34), "hazel": (122, 92, 52), "green": (96, 118, 78), "blue": (92, 124, 150),
@@ -86,18 +95,18 @@ def part_points(name: str) -> np.ndarray:
     return np.unique(d["quads"][d["part"] == list(d["part_names"]).index(name)])
 
 
-def shape(spec: Spec) -> np.ndarray:
-    """(14136, 3) the person's points: metres, Z up, facing -Y, soles at 0."""
+def _blend(age: float, sex: str, weight: float, face: dict) -> tuple[np.ndarray, list]:
+    """(points, [the move to the least height, to the most]) of the artists' shapes at their own ``age``."""
     d = data()
-    s = SEXES.index(spec.sex)
-    i = min(int(np.searchsorted(AGE_KNOTS, spec.age, side="right")) - 1, 2)
+    s = SEXES.index(sex)
+    i = min(int(np.searchsorted(AGE_KNOTS, age, side="right")) - 1, 2)
     end = GROWN if i == 1 else AGE_KNOTS[i + 1]
-    t = min(1.0, (spec.age - AGE_KNOTS[i]) / (end - AGE_KNOTS[i]))
+    t = min(1.0, (age - AGE_KNOTS[i]) / (end - AGE_KNOTS[i]))
     ages = {i: 1.0 - t, i + 1: t}
-    w = 2.0 * spec.weight
+    w = 2.0 * weight
     weights = {0: max(1.0 - w, 0.0), 1: 1.0 - abs(w - 1.0), 2: max(w - 1.0, 0.0)}
-    total = sum(spec.face.values())
-    faces = {k: spec.face.get(n, 0.0) / total if total else 1.0 / 3.0 for k, n in enumerate(FACES)}
+    total = sum(face.values())
+    faces = {k: face.get(n, 0.0) / total if total else 1.0 / 3.0 for k, n in enumerate(FACES)}
     p = d["points"].copy()
     tall = [np.zeros_like(p), np.zeros_like(p)]
     for a, wa in ages.items():
@@ -107,7 +116,26 @@ def shape(spec: Spec) -> np.ndarray:
             p += wa * wk * d["build"][s * 12 + a * 3 + k]
         for k in (0, 1):
             tall[k] += wa * d["tall"][s * 8 + a * 2 + k]
+    return p, tall
+
+
+def artists_shape(age: float, sex: str) -> np.ndarray:
+    """The artists' average person at their own ``age``, before it is set to published heights."""
+    return _blend(age, sex, 0.5, {})[0]
+
+
+def shape(spec: Spec) -> np.ndarray:
+    """(14136, 3) the person's points: metres, Z up, facing -Y, soles at 0."""
+    from . import ages
+
     body = part_points("body")
+    if spec.growth == 1:
+        p, tall = _blend(spec.age, spec.sex, spec.weight, spec.face)
+    else:
+        at = ages.artists_age(spec.age, spec.sex)
+        p, tall = _blend(at, spec.sex, spec.weight, spec.face)
+        grow = ages.height(spec.age, spec.sex) / np.ptp(artists_shape(at, spec.sex)[body, 2])
+        p, tall = grow * p, [grow * x for x in tall]
     if spec.height_m:
         now = np.ptp(p[body, 2])
         side = int(spec.height_m > now)
@@ -188,12 +216,20 @@ def triangles(quads: np.ndarray) -> np.ndarray:
     return t.reshape(2 * len(quads), 3, *quads.shape[2:])
 
 
-def eyeball(centre: np.ndarray, radius: float, rings: int = 28, sides: int = 40):
+def iris_angle(radius: float, growth: int) -> float:
+    """Half the angle the iris takes on an eyeball of ``radius``. An iris is the same 11.8 mm across at any age, and these bodies'
+    eyeballs are larger than real ones: one share of them all made the irises 15 mm wide, a cartoon's eyes."""
+    from .stores import LIMBUS
+
+    return IRIS if growth < 2 else float(np.arcsin(LIMBUS / radius))
+
+
+def eyeball(centre: np.ndarray, radius: float, iris: float = IRIS, rings: int = 28, sides: int = 40):
     """A round eye looking along -Y with a cornea: (points, triangles, (t, 3, 2) coordinates). In the image the pupil is
     in the middle and the front takes most of the room."""
     th = np.pi * (np.linspace(0, 1, rings + 1)[1:] ** 1.25)
     ph = 2 * np.pi * np.arange(sides) / sides
-    bulge = 1.0 + CORNEA * np.clip(1.0 - (th / (1.15 * IRIS)) ** 2, 0.0, 1.0)
+    bulge = 1.0 + CORNEA * np.clip(1.0 - (th / (1.15 * iris)) ** 2, 0.0, 1.0)
     r = (radius * bulge)[:, None]
     s = np.sin(th)[:, None]
     ring = np.stack([r * s * np.cos(ph), -r * np.cos(th)[:, None] * np.ones_like(ph), r * s * np.sin(ph)], 2)
@@ -410,7 +446,7 @@ def base_layer(p, quads, W, names, joints):
     return show, [(*b, 4), (*a, 5)], tucked
 
 
-def dress_up(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, clothed: bool) -> Dressed:
+def dress_up(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, clothed: bool, growth: int = 2) -> Dressed:
     d = data()
     S, quads, corner, part = _fine()
     pn = list(d["part_names"])
@@ -434,7 +470,7 @@ def dress_up(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, 
         e = coarse[ball[d["points"][ball, 0] * sign > 0]]
         k = np.linalg.lstsq(np.c_[2 * e, np.ones(len(e))], (e**2).sum(1), rcond=None)[0]
         centre, radius = k[:3], float(np.sqrt(k[3] + k[:3] @ k[:3]))
-        ep, et, eu = eyeball(centre, radius)
+        ep, et, eu = eyeball(centre, radius, iris_angle(radius, growth))
         ew = np.zeros((len(ep), len(names)))
         ew[:, names.index(f"{side}_eye")] = 1.0
         eyes.append((np.arange(n, n + len(ep)), centre, radius))
@@ -488,12 +524,12 @@ def skin_source(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dic
     return source(to @ coarse, inv.reshape(-1, 3), names, [joints[n] for n in names], to @ W, masks), used
 
 
-def _eye_image(colour: str, size: int = 1024) -> np.ndarray:
+def _eye_image(colour: str, iris_at: float = IRIS, size: int = 1024) -> np.ndarray:
     from .skin_maps import value_noise
 
     y, x = np.mgrid[0:size, 0:size] / size - 0.5 + 0.5 / size
     r, a = 2.0 * np.hypot(x, y), np.arctan2(y, x)
-    edge = eye_radius(IRIS)
+    edge = eye_radius(iris_at)
     iris = np.array(EYE_COLOURS[colour], float)
     t = np.clip(r / edge, 0, 1)
     ray = value_noise(np.stack([4.0 * np.cos(a), 4.0 * np.sin(a), 0.8 * t], -1).reshape(-1, 3), 0.12, 3).reshape(size, size)
@@ -532,7 +568,7 @@ def look_of(mesh: Dressed, spec: Spec, colour: np.ndarray, size: int = 2048):
         orm = np.full((4, 4, 3), (255, round(255 * rough), 0), np.uint8)
         return Material(name, colour, orm, np.full((4, 4), 255, np.uint8), None, True)
 
-    mats = [mat("skin", img, 0.5), mat("eyes", _eye_image(spec.eyes), 0.08), mat("teeth", _cloth_image((0.87, 0.83, 0.75)), 0.2),
+    mats = [mat("skin", img, 0.5), mat("eyes", _eye_image(spec.eyes, iris_angle(mesh.eyes[0][2], spec.growth)), 0.08), mat("teeth", _cloth_image((0.87, 0.83, 0.75)), 0.2),
             mat("tongue", _cloth_image((0.70, 0.36, 0.35)), 0.35), mat("shirt", _cloth_image(spec.shirt), 0.9),
             mat("shorts", _cloth_image(spec.shorts), 0.9)]  # fmt: skip
     uv = mesh.uv.copy()
@@ -554,7 +590,7 @@ def _spread(img: np.ndarray, row, col, steps: int = 6) -> np.ndarray:
 
 
 # -- the character --------------------------------------------------------------------------------------------------
-def build(name: str, spec: Spec, out_root: Path, look: bool = True, skin_mm: float = 0.0, log=None) -> tuple[str, dict]:
+def build(name: str, spec: Spec, out_root: Path, look: bool = True, log=None) -> tuple[str, dict]:
     """Make the person and publish the package: (root layer, report)."""
     import json
     from dataclasses import asdict
@@ -581,7 +617,7 @@ def build(name: str, spec: Spec, out_root: Path, look: bool = True, skin_mm: flo
     W[inside, head] = 1.0
     W[:, head] += W[:, jaw].sum(1)
     W[:, jaw] = 0.0
-    mesh = dress_up(coarse, W, names, joints, spec.base_layer)
+    mesh = dress_up(coarse, W, names, joints, spec.base_layer, spec.growth)
     ji, jw = strongest(mesh.weights)
     ch.body = type(ch.body)(points=mesh.points, face_counts=np.full(len(mesh.tris), 3), face_indices=mesh.tris.ravel(),
                             joint_indices=ji, joint_weights=jw)  # fmt: skip
@@ -589,14 +625,14 @@ def build(name: str, spec: Spec, out_root: Path, look: bool = True, skin_mm: flo
         ch.skeleton.bind[names.index(f"{side}_eye")][:3, 3] = centre
     ch.source = "Body and face shapes: MakeHuman team, CC0. " + ch.source.replace("Imported body mesh (its own licence applies); ", "")
     pub = publish(ch, out_root, note=f"person, {spec.age:g} years")
-    face.save(pub.path, [str(n) for n in d["face_names"]], mesh)
+    face.save(pub.path, [str(n) for n in d["face_names"]], mesh, cornea=spec.growth > 1)
     (Path(pub.path).parent / "person.json").write_text(json.dumps(asdict(spec), indent=1), encoding="utf-8")
     if look:
         src, used = skin_source(coarse, W, names, joints)
         skin = person_skin.recipe(spec.tone, spec.age)
         colour = np.zeros((_fine()[0].shape[0], 3))
         colour[used] = person_skin.colours(src, skin)
-        report["look"] = body_look.bake(pub.path, mesh.points, mesh.tris, look_of(mesh, spec, colour), skin_mm or body_look.SKIN_MM,
+        report["look"] = body_look.bake(pub.path, mesh.points, mesh.tris, look_of(mesh, spec, colour), spec.skin_mm or body_look.SKIN_MM,
                                         wear=lambda st: person_skin.wear(st, src, skin, spec.age))  # fmt: skip
     report["points"] = len(mesh.points)
     return str(pub.path), report
@@ -610,8 +646,8 @@ def spec_of(package: str | Path) -> Spec | None:
     if not f.is_file():
         return None
     try:
-        got: dict[str, Any] = json.loads(f.read_text(encoding="utf-8"))
-        got.update(shirt=tuple(got["shirt"]), shorts=tuple(got["shorts"]))
-        return Spec(**got)
+        got = json.loads(f.read_text(encoding="utf-8"))
+        fields: dict[str, Any] = {"growth": 1, **got, "shirt": tuple(got["shirt"]), "shorts": tuple(got["shorts"])}
+        return Spec(**fields)
     except (TypeError, KeyError, ValueError) as e:
         raise ValueError(f"{f}: damaged ({e})") from None

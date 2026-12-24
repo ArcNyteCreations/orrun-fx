@@ -21,6 +21,9 @@ VOICE = "A ten year old girl with a clear, soft voice, breathless and full of wo
 FRAMES, LOOK, SAY = 180, 30, 62  # at 24 frames a second
 
 
+EYE = [0.42, -1.75, 1.24]  # the close camera, just under the height of her eyes
+
+
 def build(speak: bool = False, light: str = "golden_hour", skin_mm: float = 0.0, look: bool = True) -> Engine:
     e = Engine()
     e.set_render_settings(width=1280, height=720)
@@ -34,9 +37,9 @@ def build(speak: bool = False, light: str = "golden_hour", skin_mm: float = 0.0,
         e.character_say("Girl", LINE, VOICE, frame=SAY, feeling="wonder")
     else:
         e.character_say("Girl", LINE, sound=str(Path(__file__).with_name("line.wav")), frame=SAY, feeling="wonder")
-    e.create_camera("Close", eye=[0.42, -1.75, 1.10], target=[0.0, -0.02, 1.075], fov=21.0)
+    e.create_camera("Close", eye=EYE, target=[0.0, -0.02, 1.145], fov=21.0)
     e.direct_camera("Close", [{"do": "move", "move": "push in", "amount": 0.45, "start": 0, "length": FRAMES}])
-    e.apply_light_preset(light, subject="Girl", eye=[0.42, -1.75, 1.10])
+    e.apply_light_preset(light, subject="Girl", eye=EYE)
     return e
 
 

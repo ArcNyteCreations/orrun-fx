@@ -61,6 +61,8 @@ Every `.orrun` file starts with its format:
 | 36 | `graph.objects` ([SCENE_OBJECTS.md](SCENE_OBJECTS.md)): several shapes in the scene at once, each with a name, a look (material, colour, roughness, metal), eyes for the view and the render, and Collides. `solid` on field colliders, `rotation` on rigid boxes, `stiffness` on cloth panels, `floor` in the render options, and `random_turn`, `random_size`, `seed` and `point_size` on Copies on Points. Older files have none of them: they show the one node they showed, their fabrics bend as they did, and their floor stays |
 | 37 | People ([PEOPLE.md](PEOPLE.md)): `characters[].speech` (the lines a character says: name, sound file, start frame, volume, text), `characters[].hairstyle` (a style and its numbers) and `face:` channels in `channels` and `layers`. Older files have none |
 | 38 | `lighting.night`: moons, stars and the milky band ([plans/night-sky-and-move.md](plans/night-sky-and-move.md)), and the Move nodes ([MOVE.md](MOVE.md)). Older files have none of them, and keep the lamps they were lit with |
+| 39 | Kept for attaching and grouping objects; nothing in it yet |
+| 40 | Ready outfits ([PEOPLE.md](PEOPLE.md)): `characters[].outfit` (an outfit's name and the choices made: colours, fabrics, fit, pieces changed or left out), and in `characters[].hairstyle` more styles, `curl`, `beard`, `beard_length` and `brows`. Older files have none |
 
 ## Node versions
 

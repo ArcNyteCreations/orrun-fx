@@ -206,6 +206,10 @@ def gather(engine) -> dict:
                 out["cloth"].append((name, np.asarray(c["mesh"]["points"], float),
                                      np.asarray(c["mesh"]["triangles"], int), SKIN))  # fmt: skip
                 posed.add(name)
+            for part, x in (c.get("outfit") or {}).items():
+                for panel, _fabric, ids in x["panels"]:
+                    out["cloth"].append((f"{part}.{panel}" if panel else part, np.asarray(x["points"], float),
+                                         np.asarray(x["triangles"], int)[ids], "#%02x%02x%02x" % tuple(round(255 * v) for v in x["colours"][panel])))  # fmt: skip
     except Exception as e:  # noqa: BLE001
         out["warnings"].append(f"characters not drawn: {type(e).__name__}: {e}")
     out["models"] = []
