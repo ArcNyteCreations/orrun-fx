@@ -360,6 +360,20 @@ def _scatter(points, tris, density, count: int, rng) -> np.ndarray:
     return (1 - a)[:, None] * q[f, 0] + (a * (1 - b))[:, None] * q[f, 1] + (a * b)[:, None] * q[f, 2]
 
 
+def _tidy(guides, m: Marks, s: dict) -> np.ndarray:
+    """(G,) the guides to keep of hair that hangs from a parting. A few that start on it swing over to the other side: one lock
+    across the forehead, or standing up on the crown. Their hairs go the way of the guides around them instead."""
+    keep = np.ones(len(guides), bool)
+    if s["style"] in TIED or s["style"] in CUT:
+        return keep
+    x = guides[:, :, 0] - guides[:, :1, 0]
+    keep &= (np.sign(x[:, -1:]) * x > -0.25 * m.half).all(1)  # sets out one way and hangs on the other
+    if not s["fringe"]:
+        rel = (guides[:, 3:] - m.eye) / [m.half, 1.0, m.tall]
+        keep &= ~((rel[..., 1] < 0.0) & (np.abs(rel[..., 0]) < 1.4) & (rel[..., 2] < 0.60) & (rel[..., 2] > -0.3)).any(1)
+    return keep if keep.mean() > 0.5 else np.ones(len(guides), bool)
+
+
 def _spaced(p: np.ndarray, count: int) -> np.ndarray:
     """Indices of ``count`` points far from each other."""
     out = [0]
@@ -579,6 +593,9 @@ def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
             deep, out, _ = on.query(q)
             guides[:, 1:] = (q + (np.maximum(0.004 * m.tall - deep, 0.0) * (deep > -0.25 * m.tall))[:, None] * out).reshape(GUIDES, N - 1, 3)
         roots = rooted(s["count"])
+        if spec.growth > 1:
+            tidy = _tidy(guides, m, s)
+            g_root, guides = g_root[tidy], guides[tidy]
         # the guides near a hair's root that go its way, so none is torn over the parting
         dist, near = KDTree(g_root).query(roots, k=6)
         goes = _unit(guides[:, N // 2] - guides[:, 0])
