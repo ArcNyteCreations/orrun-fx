@@ -73,7 +73,7 @@ def test_presets_have_labels_and_build(engine):
     for p in info:
         assert p["label"] and p["description"]
         engine.new_scene(preset=p["name"], spacing=0.1)
-        assert engine.scene.object_names() or p["group"] == "Places"
+        assert engine.scene.object_names()
     with pytest.raises(CommandError):
         engine.new_scene(preset="nope")
 

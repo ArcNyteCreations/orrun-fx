@@ -318,11 +318,12 @@ jobs:
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
         # coverage is measured on one job only, since it slows the run by a fifth, and only on full runs
         # (a selected subset can't meet the 80% floor). On main each test is recorded with the lines it ran,
-        # for the test impact map below.
+        # for the test impact map below. --cov-append: without it the worker that replaces a dead one erases the
+        # living workers' coverage files ("no such table: context", 13,544 errors on 2026-12-24).
         if: env.RUN_TESTS == 'true'
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
-          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
+          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
           # main's 3.13 run records every test's time for the PR tier's map (below)
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
         run: lscpu | grep "Model name"; python -m pytest -q -n 3 --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }

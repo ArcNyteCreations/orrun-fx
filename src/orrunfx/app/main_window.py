@@ -98,6 +98,7 @@ from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
 from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
 from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS
 from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
+from ..character.acting_commands import ACT_EDITS
 from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS
 from ..character.skin_commands import SKIN_EDITS, SKIN_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
@@ -113,6 +114,7 @@ from . import fabric_panel, look_panel, rig_lens
 from . import start_screen as SS
 from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
+from .person_panel import PERSON_EDITS
 from .character_panel import CharacterPanel
 from .skin_page import wear_now
 from .create_panel import CreatePanel, NewCharacterDialog
@@ -567,6 +569,11 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "create_camera": "Adding a camera", "set_render_settings": "Changing the render settings",
               "create_zone": "Adding a zone", "create_effect": "Adding an effect", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
               "library_place": "Adding from the library",
+              "new_person": "Making {name}", "change_person": "Changing {name}", "character_outfit": "Dressing {name}", "character_hair": "Doing {name}'s hair",
+              "character_facial_hair": "Doing {name}'s beard and brows", "character_motion": "Moving {name}", "character_pose": "Posing {name}",
+              "character_walk_to": "Walking {name} there", "character_turn_to": "Turning {name}", "character_sit_on": "Sitting {name} down",
+              "character_stand_up": "Standing {name} up", "character_look_at": "Turning {name}'s eyes", "face_expression": "Changing {name}'s face",
+              "face_blink": "Making {name} blink", "character_say": "Giving {name} the line", "character_stop_saying": "Taking the line out",
               "library_save": "Saving {name} to the library", "library_edit": "Updating the library",
               "library_export": "Writing the bundle", "library_import": "Checking the bundle"}
 
@@ -1037,7 +1044,9 @@ class MainWindow(QMainWindow):
         self.act_add_camera = A("Camera", lambda: self.camera_view.add(), None, "outliner_ob_camera",
                                 tip="A camera that sees what the view shows now. Its lens and rigs are on the sidebar's Cameras page")
         self.act_add_empty = A("Empty", lambda: self.add_empty(), None, "empty_axis", tip="A point no render shows, to attach things to and to key")
-        self.add_menu = menu("Add", [self.add_shape_menu, self.act_add_empty, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
+        self.act_add_person = A("Person", lambda: self.show_person(new=True), None, "person",
+                                tip="A dressed person of any age: say who they are on the sidebar's Person page")
+        self.add_menu = menu("Add", [self.add_shape_menu, self.act_add_person, self.act_add_empty, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
                                      self.act_add_fluid, self.act_add_cloth, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
@@ -1606,6 +1615,13 @@ class MainWindow(QMainWindow):
         self.flesh_dock = self._dock("Flesh", "mod_simpledeform", self.flesh_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.flesh_dock)
         self.flesh_dock.hide()
+        # people: make someone, dress them, and tell them what to do (docs/plans/person-page.md)
+        from .person_panel import PersonPanel
+
+        self.person_panel = PersonPanel(self)
+        self.person_dock = self._dock("Person", "person", self.person_panel, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.person_dock)
+        self.person_dock.hide()
         # the Library: everything reusable with its picture (docs/LIBRARY.md)
         from .library_panel import LibraryPanel
 
@@ -4337,6 +4353,8 @@ class MainWindow(QMainWindow):
             self.notice(message)
 
     def escape(self) -> None:
+        if self.person_panel.cancel():  # Esc: a person's walk, seat or look no longer waits for a click
+            return
         if self.viewport.cancel_handle_drag():  # Esc during a handle drag drops it, as in Blender
             return
         if self.stop_render():  # Esc stops a final render (frames already written stay)
@@ -5221,6 +5239,12 @@ class MainWindow(QMainWindow):
             Entry("Add fluid block node", "Node", lambda: self.add_object("fluid_block"), "Tab"),
             Entry("Add breakable wall node", "Node", lambda: self.add_object("breakable"), "Tab"),
             Entry("Add metal sheet", "Object", lambda: self.add_object("metal_sheet")),
+            Entry("Add person", "Add", lambda: self.show_person(new=True), hint="A dressed person of any age"),
+            *[Entry(word, "Person", lambda i=i: self.show_person_tab(i), hint=hint) for i, word, hint in (
+                (0, "Change a person's age or body", "Age, build, height, face and skin tone"), (1, "Change a person's clothes", "Ready outfits, colors and fabrics"),
+                (2, "Change a person's hair or beard", "Styles, length, curl, color, beard and brows"),
+                (3, "Make a person walk, sit or move", "Ready motions and poses, walk there, sit there, look there"),
+                (4, "Change a person's face or give them a line", "Expressions, blinking and speech"))],
             Entry("Add cloth sheet", "Object", lambda: self.add_object("garment"), hint="A square of cloth that falls and drapes over what collides"),
             *[Entry(f"Add {t['label'].lower()} node", "Node", lambda k=k: self.add_node(k), "Tab", hint=str(t.get("help") or "").split("\n")[0][:140])
               for k, t in (self.node_view.node_types or {}).items() if not k.startswith("__") and k not in ("rigid_box", "fluid_block", "breakable")],
@@ -5719,6 +5743,10 @@ class MainWindow(QMainWindow):
                 self._refresh_markers()
                 self._update_undo_buttons()
             self.camera_view.on_done(name, result)
+        if name in PERSON_EDITS:
+            self._person_done(name, result, origin)
+        if changes_scene(name):
+            self.person_panel.on_done(name, result)
         if name in FLESH_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene", "create_object", "delete_object",
                                               "set_param", "run_script"):
             self._flesh_done(name)
@@ -5879,6 +5907,33 @@ class MainWindow(QMainWindow):
         if name == "step" and self.cooking is not None and not (result or {}).get("cancelled"):
             self._end_cook()
 
+    def show_person(self, new: bool = False) -> None:
+        """The sidebar's Person page; ``new``: ready to make someone."""
+        self._set_drawer("Person", True)
+        if new:
+            self.person_panel.pick(None)
+
+    def show_person_tab(self, tab: int) -> None:
+        """The Person page at one of its tabs, for whoever is there (nobody yet: who to make)."""
+        self._set_drawer("Person", True)
+        if self.person_panel.tabs.isTabEnabled(tab):
+            self.person_panel.tabs.setCurrentIndex(tab)
+
+    def _person_done(self, name: str, result, origin: str) -> None:
+        """Someone was made, dressed or told what to do: the shot follows."""
+        self._refresh_scene()
+        self._refresh_markers()
+        self._update_undo_buttons()
+        if origin != "UI":  # an agent steps the scene itself: only the old frames are dropped
+            self._clear_cache()
+            return
+        end = result.get("end") if isinstance(result, dict) and name in ACT_EDITS else None
+        if end is not None and round(end) > self.slider.range_out:
+            self.set_play_range(self.slider.range_in, round(end))
+        self._scene_changed(self.slider.value())
+        if name == "new_person" and self.person_panel.name is None:  # (someone else was picked while it was made)
+            self.select(result["name"])
+
     def _on_create_done(self, name: str, result) -> None:
         if name == "set_character_sliders" and self._slider_sends and not self._slider_sends.pop(0):
             return  # a live move: the worker already sent the reshaped frame
@@ -5934,6 +5989,7 @@ class MainWindow(QMainWindow):
             self.sculpt_mode.on_failed(message)
         if message.split(":", 1)[0] in MATCH_COMMANDS and self.match_window is not None:
             self.match_window.on_failed(*(x.strip() for x in message.split(":", 1)))
+        self.person_panel.on_failed(message)
         if message.split(":", 1)[0] in FLESH_COMMANDS:
             self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
@@ -6941,6 +6997,7 @@ class MainWindow(QMainWindow):
         self.show_props("object")
         self._refresh_handles()
         self.flesh_panel.selected()
+        self.person_panel.selected()
         self._mark_rows()  # picked elsewhere: the list lights it
 
     # -- properties ------------------------------------------------------------------------------
@@ -8916,6 +8973,8 @@ class MainWindow(QMainWindow):
         from ..character import motion as MO
 
         body = self._bodies[name][1]
+        if name not in self.engine.scene.object_names():  # a queued command removed it
+            return {}
         c = self.engine.scene.find(name)
         joint = self.rig.joint if self.rig.on and self.rig.name == name else None
         heads = [h for h in (joint, "root" if joint in (None, self.rig.hips) else None) if h]
@@ -9395,6 +9454,7 @@ class MainWindow(QMainWindow):
                 "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
                 "Cameras": getattr(self, "cameras_dock", None),
                 "Flesh": getattr(self, "flesh_dock", None),
+                "Person": getattr(self, "person_dock", None),
                 "Library": getattr(self, "library_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:

@@ -228,10 +228,7 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
     for li in d.get("lights", []) or []:
         lamp = lamp_from_look(li, space)
         li_d = _as_dict(li)
-        later = [k for k, dv in (("cast_shadow", True), ("camera", True)) if li_d.get(k, dv) != dv]
-        lamp.volume = max(float(li_d.get("volume", 1.0)), 0.0)
-        if lamp.volume != 1.0 and lamp.kind == "sun":
-            later.append("volume")
+        later = [k for k, dv in (("cast_shadow", True), ("camera", True), ("volume", 1.0)) if li_d.get(k, dv) != dv]
         if later:
             notes.append(f"light {lamp.name!r}: {', '.join(later)} kept in the scene but not drawn by film yet")
         if lamp.kind == "sun" and any(x.kind == "sun" for x in scene.lamps):

@@ -40,6 +40,8 @@ MAX_TURN = np.radians(20.0)  # per iteration
 MAX_SHIFT = 0.15  # metres of root per iteration
 FREEZE = 3  # iterations a joint pressed on a limit sits out
 RESTORE = 3  # corrections that bring the pins back after a step
+NEAR = 0.05  # a limit this close to reached is looked at by a sliding solve
+SLIDES = 12  # changes of the set of limits a sliding step leans on
 SCALES = 5  # times a joint's step is halved before it is dropped
 UNLOCK = 8.0  # degrees a straight pinned limb's joints are eased off the end of their range
 UNLOCK_COM = 0.05  # metres of the centre of mass's move at which they are
@@ -272,12 +274,14 @@ class _Problem:
 
 def drag(lim, q0, joint: str | None, target=None, pins: list[Pin] | None = None, *, offset=(0.0, 0.0, 0.0),
          com=None, balance: bool = True, move_root: bool = True, home=None, start=None, iters: int = ITERS,
-         tol: float = TOL, settle: float = 0.0) -> Result:  # fmt: skip
+         tol: float = TOL, settle: float = 0.0, slide: bool = False) -> Result:  # fmt: skip
     """Pull ``joint`` (its point ``offset``) to ``target`` from pose ``q0``, the ``pins`` held (default: the feet
     that stand on the ground, where they are). ``joint=None`` only restores the pins. ``com``: where the centre of mass
     should be (skeleton frame, with the shift), in place of balance. ``home``: the pose to stay near (default ``q0``:
     give the pose at the start of a drag while its moves warm-start from one another), and ``start`` the root's shift
     already made. ``settle``: stop, the pins held, at a step that gains less than this share of what is left.
+    ``slide``: go along a limit that is reached instead of stopping at it; finds poses the plain solve crawls
+    towards, at several times the cost of a step.
     Without a pin the root stays, or the whole body would just slide along."""
     q = np.array(lim.vector(q0) if isinstance(q0, dict) else q0, float)
     shift = np.zeros(3) if start is None else np.array(start, float)
@@ -398,20 +402,41 @@ def drag(lim, q0, joint: str | None, target=None, pins: list[Pin] | None = None,
             if not out.any():
                 break
             ok &= ~out
+        walls = _walls(lim, q, pr.free, cols) if slide and F else None
+        if walls is not None:
+            ok = np.concatenate([np.ones(F, bool), np.full(3, move_root)])  # the walls say what may not turn
+            dx = _along(A, g, ok, *walls)
         size = max(np.abs(dx[:F]).max(initial=0.0) / MAX_TURN, np.linalg.norm(dx[F:]) / MAX_SHIFT, 1.0)
         dx /= size
         frozen = np.maximum(frozen - 1, 0)
-        q1, held = _inside(lim, q, pr.free, np.degrees(dx[:F]), cols, spans)
-        if held:
+        aim = goal
+        if walls is not None and nd:  # where the step meant the drag to be: the repair below makes up for curves
+            aim = goal.copy()
+            aim[0] = P[0] + J[:3] @ dx
+        q1, held = _inside(lim, q, pr.free, np.degrees(dx[:F]), cols, spans, walls)
+        if held and walls is None:
             frozen[np.isin(fj, list(held))] = FREEZE
         s1 = shift + dx[F:]
         R1, t1, P1, cm1, ax1 = pr.at(q1, s1)
         for _ in range(RESTORE if len(at_pin) else 0):
             # a long step swings a pinned foot off its spot (turns are not straight lines) and a held joint leaves
             # it short: bring the pins back before judging, with the least change of the other joints
-            miss = (goal - P1)[nd:].reshape(-1)
-            if np.linalg.norm((goal - P1)[at_pin], axis=1).max() <= 0.1 * PIN_TOL:
+            miss = (aim - P1)[nd:].reshape(-1)
+            off = np.linalg.norm((aim - P1)[at_pin], axis=1).max()
+            if off <= 0.1 * PIN_TOL and (walls is None or np.linalg.norm((aim - P1)[:nd]) <= 0.1 * PIN_TOL):
                 break
+            if walls is not None:
+                Jp = pr.jacobian(R1, t1, P1, ax1)[0]
+                wp = np.maximum(w3, 0.1 * W_PIN)[:, None] * Jp
+                now = 1.0 - lim.values(q1[None], walls[0])[0]
+                H = Jp.T @ wp + np.diag(soft**2) * 1e-2
+                fix = _along(H, wp.T @ (aim - P1).reshape(-1), ok, walls[0], walls[1], now)
+                fix /= max(np.abs(fix[:F]).max(initial=0.0) / MAX_TURN, 1.0)
+                q1, more = _inside(lim, q1, pr.free, np.degrees(fix[:F]), cols, spans, walls)
+                held |= more
+                s1 = s1 + fix[F:]
+                R1, t1, P1, cm1, ax1 = pr.at(q1, s1)
+                continue
             Jp = pr.jacobian(R1, t1, P1, ax1)[0][3 * nd :]
             k = np.flatnonzero(np.concatenate([~np.isin(fj, list(held)), np.full(3, move_root)]))
             wp = np.sqrt(w3[3 * nd :] / W_PIN)
@@ -420,7 +445,7 @@ def drag(lim, q0, joint: str | None, target=None, pins: list[Pin] | None = None,
             fix = np.zeros(F + 3)
             fix[k] = Jm.T @ y / soft[k]
             fix /= max(np.abs(fix[:F]).max(initial=0.0) / MAX_TURN, 1.0)
-            q1, more = _inside(lim, q1, pr.free, np.degrees(fix[:F]), cols, spans)
+            q1, more = _inside(lim, q1, pr.free, np.degrees(fix[:F]), cols, spans, walls)
             held |= more
             s1 = s1 + fix[F:]
             R1, t1, P1, cm1, ax1 = pr.at(q1, s1)
@@ -512,7 +537,13 @@ def pull(lim, q0, joint: str, target, pins: list[Pin] | None = None, *, offset=(
     for i in range(1, n):
         d.move(d.start + way * i / n)
     s = d.move(target, ITERS)
-    return s if s.error < r.error else r
+    r = s if s.error < r.error else r
+    if r.error > 10 * TOL:
+        # joints that press on limits they share leave the plain solve a step at a time, and which way it zigzags hangs
+        # on the last digits: go along those limits
+        s = drag(lim, r.q, joint, target, r.pins, offset=offset, home=d.home, start=r.shift, slide=True, **kw)
+        r = s if s.error < r.error else r
+    return r
 
 
 def _unlocked(lim, home, away: float, pins) -> np.ndarray:
@@ -550,13 +581,74 @@ def _stiffness(lim, free, joint, pins) -> np.ndarray:
     return POSTURE * np.concatenate([s, np.full(3, TRUNK * ROOT)])
 
 
-def _inside(lim, q, free, step, cols, spans) -> tuple[np.ndarray, set[int]]:
+def _walls(lim, q, free, cols) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """The limits pose ``q`` is near: their columns, slopes (W, F) per radian of each free degree of freedom, and
+    how much is left of each. None when it is near none."""
+    v = lim.values(q[None], cols)[0]
+    on = np.asarray(cols)[v > 1.0 - NEAR]
+    if not len(on):
+        return None
+    h = 1e-3  # degrees
+    Q = np.repeat(q[None], len(free) + 1, 0)
+    Q[np.arange(len(free)) + 1, free] += h
+    V = lim.values(Q, on)
+    return on, (V[1:] - V[0]).T / np.radians(h), 1.0 - V[0]
+
+
+def _along(A, g, ok, _on, G, left) -> np.ndarray:
+    """The step that solves ``A dx = g`` over the degrees of freedom ``ok`` without going through a wall
+    (``G dx <= left``): an active set, the most broken wall added and one that pulls the wrong way dropped, a few
+    times."""
+    n = len(g)
+    k = np.flatnonzero(ok)
+    G = np.concatenate([G, np.zeros((len(G), n - G.shape[1]))], 1)[:, k]
+    inv = np.linalg.inv(A[np.ix_(k, k)])
+    free = inv @ g[k]
+    lean: list[int] = []
+    x, push = free, free[:0]
+    for _ in range(SLIDES * 2):
+        x = free
+        if lean:
+            W = G[lean]
+            S = W @ inv @ W.T
+            push = np.linalg.lstsq(S, W @ free - left[lean], rcond=1e-10)[0]
+            x = free - inv @ W.T @ push
+        if lean and np.any(push < 0):
+            lean.pop(int(np.argmin(push)))
+            continue
+        past = G @ x - left
+        past[lean] = -np.inf
+        i = int(np.argmax(past))
+        if past[i] <= 1e-6 or len(lean) >= SLIDES:
+            break
+        lean.append(i)
+    dx = np.zeros(n)
+    dx[k] = x
+    return dx
+
+
+def _inside(lim, q, free, step, cols, spans, walls=None) -> tuple[np.ndarray, set[int]]:
     """``q`` moved by ``step`` degrees on ``free``, kept inside every limit: the joints spanned by a limit the step
     breaks take half of it, then a quarter..., then none, while the others go the whole way. Returns the pose and the
     joints held back."""
     joints = lim._dof_joint[free]
     scale = np.ones(len(free))
     held: set[int] = set()
+    if walls is not None:  # walls curve: a step along them ends a little past, so put it back square to them
+        on, G, _left = walls
+        q1 = q.copy()
+        q1[free] = np.clip(q[free] + step, lim.range_lo[free], lim.range_hi[free])
+        for _ in range(4):
+            v = lim.values(q1[None], cols)[0]
+            past = np.asarray(cols)[v > 1.0 + 1e-6]
+            if not len(past):
+                return q1, held
+            w = np.flatnonzero(np.isin(on, past))
+            if len(w) < len(past):
+                break  # through a wall it was not near
+            over = v[np.isin(cols, on[w])] - 1.0 + 1e-5
+            q1[free] -= np.degrees(np.linalg.pinv(G[w], rcond=1e-6) @ over)
+            q1[free] = np.clip(q1[free], lim.range_lo[free], lim.range_hi[free])
     for i in range(SCALES + len(free) + 1):
         q1 = q.copy()
         q1[free] = np.clip(q[free] + scale * step, lim.range_lo[free], lim.range_hi[free])

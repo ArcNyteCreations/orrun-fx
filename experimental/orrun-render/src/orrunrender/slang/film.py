@@ -315,7 +315,7 @@ class FilmRenderer(SlangRenderer):
             or bool(getattr(scene, "glows", None)) or bool(getattr(scene, "energy", None))
         self.use_guides = int((bool(guides) or self.has_motion or effects) and not spectral)
         self._src = scene
-        geo = scene.with_lamp_geometry(air=True)
+        geo = scene.with_lamp_geometry()
         self._geo = geo
         super().__init__(geo.scene, api, device=device, field_normals=field_normals, field_seam=field_seam,
                          field_ao=field_ao, field_filter=field_filter, textures=textures,

@@ -67,14 +67,19 @@ jobs:
           New-Item -Path $key -Force | Out-Null
           New-ItemProperty -Path $key -Name $env:ORRUNFX_LAVAPIPE_ICD -Value 0 -PropertyType DWord -Force | Out-Null
           Get-ItemProperty -Path $key
+      - name: Which processor this machine has (Mesa's compiled code only fits the type it was made on)
+        id: machine
+        shell: bash
+        run: |  # Windows has no lscpu: the name stays empty, and Mesa keeps nothing on disk there
+          echo "cpu=$(lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9\n' '-')" | tee -a "$GITHUB_OUTPUT"
       - name: Shader caches (lavapipe compiles a sim or render kernel for minutes when cold)
         # Slang's SPIR-V and Vulkan pipelines (simkit, renderer) and Mesa's compiled code (Linux), kept between
         # runs: a monkey seed waiting on a cold compile ran past its 600 s limit (2026-12-19, seed 46101)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .shader-cache
-          key: shaders-${{ runner.os }}-${{ hashFiles('src/**/*.slang', 'experimental/orrun-render/src/**/*.slang', 'uv.lock') }}
-          restore-keys: shaders-${{ runner.os }}-
+          key: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-${{ github.run_id }}
+          restore-keys: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-
       - name: Stress
         shell: bash
         env:  # dispatch inputs reach the script as env, never pasted into it (review 2026-12-13, SEC-19)
@@ -88,6 +93,14 @@ jobs:
           echo "seeds: $seeds"
           ORRUNFX_STRESS_SEEDS="$seeds" ORRUNFX_STRESS_STEPS="$STEPS_IN" \
             python -m pytest -q -n auto --dist loadgroup tests/stress
+      - name: Keep the shader caches (a failed or cancelled run's too)
+        # saved only after a green run before, so one red night left every later one cold: all seeds timed out waiting
+        # for the sim process to compile (2026-12-24)
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .shader-cache
+          key: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-${{ github.run_id }}
       - name: Whole suite in a shuffled order
         # a new order every night: a test that only passes after another one (shared state, a cache,
         # a leftover file) fails here; rerun locally with: pytest -p randomly --randomly-seed=<run number>

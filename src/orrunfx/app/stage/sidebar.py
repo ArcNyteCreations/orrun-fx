@@ -44,6 +44,7 @@ TABS = {
     "Scene": ("scene_data", "Scene: units, gravity, frame rate, solvers"),
     "Lighting": ("light_sun", "Lighting: presets, lamps, sky and exposure"),
     "Lens": ("object_data", "Object: everything about the selected object"),
+    "Person": ("person", "Person: make someone, dress them, and tell them what to do"),
     "Flesh": ("outliner_ob_armature", "Flesh: the character's muscle, fat and skin"),
     "Build": ("export", "Build: the terrain's build and export"),
     "Agent": ("info", "Agent: what agents did on this scene"),
