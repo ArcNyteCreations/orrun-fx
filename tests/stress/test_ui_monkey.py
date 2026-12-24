@@ -646,7 +646,10 @@ def a_window(r, w):
                    params={"size": [0.3, 0.3, 0.05], "center": [0, 0, 0.5]})
         elif "monkey_mould" in g["nodes"] and r.random() < 0.5:
             w.selected_node = "monkey_mould"
-        w.act_field_collider.trigger()
+        if r.random() < 0.7:
+            w.act_field_collider.trigger()
+        else:  # its shape as water, as a tap or as a drain
+            r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain]).trigger()
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
@@ -1231,6 +1234,17 @@ def a_force(r, w):
     from orrunfx.coupling.force_presets import FORCE_PRESETS
 
     w.add_force(r.choice(list(FORCE_PRESETS)))
+
+
+def a_tap(r, w):
+    """Add a tap, hose, shower, burst, overflow, drain or pump to the full water."""
+    import importlib.util
+
+    from orrunfx.flip.tap_presets import TAP_PRESETS
+
+    if importlib.util.find_spec("slangpy") is None:
+        return
+    w.add_tap(r.choice(list(TAP_PRESETS)))
 
 
 def a_effect(r, w):
@@ -2475,7 +2489,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_effect, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_tap, 1), (a_effect, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_land_draw, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))

@@ -39,7 +39,7 @@ from ..anim import keys as _K
 from ..coupling.forces import lengths
 from ..coupling.sim_scene import PAIRS
 from ..scene.scene import (Breakable, FluidBlock, ForceObject, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
-                           Tank, Weather)
+                           TAP_FLOWS, Tank, Weather)
 from . import animation as A
 from . import instances, scene_view
 from . import params as P
@@ -62,7 +62,8 @@ ADDED_PARAMS = {"rigid_box": ("sound_material", *_MOTION), "fluid_block": ("velo
                                 "ocean_chop", "ocean_shortest", "ocean_alignment", "ocean_against", "ocean_peak", "foam_speed",
                                 "foam_rise", "foam_most", "foam_spray", "foam_bubbles", "step_cells", "most_steps",
                                 "surface_radius", "surface_smooth", "surface_detail", "flow", "flow_rate",
-                                "roughness", "map_cell"),
+                                "roughness", "map_cell", "on", "model", "rotation", "attach_to", "litres", "speed",
+                                "push_out", "inherit", "spread", "grow", "skin", "least_steps"),
                 "gas_domain": ("pad", "max_tiles", "flame_brightness", "time_scale", "min_steps", "gravity_scale",
                                "flame_vorticity", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_tint"),
                 "mpm_domain": ("kill_below", "max_blocks"),
@@ -73,6 +74,8 @@ ADDED_PARAMS = {"rigid_box": ("sound_material", *_MOTION), "fluid_block": ("velo
                 "energy_surface": ("tinted",),
                 "field_paint": ("detail",), "terrain_strata": ("vary",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
+TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
+SWITCHES = (("liquid_body", "on"), ("force", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
 
@@ -475,6 +478,14 @@ def _merge(ctx, inputs, p):
     return {"objects": Bundle.merge(inputs["objects"])}
 
 
+def _turned_box(b: LiquidBody, pt, s: float) -> dict:
+    """A water's box moved and scaled; one that rides on a box only grows, round its own middle."""
+    if not b.attach_to:
+        return {"lo": pt(b.lo), "hi": pt(b.hi)}
+    mid = [0.5 * (p + q) for p, q in zip(b.lo, b.hi, strict=True)]
+    return {k: tuple(m + s * (v - m) for m, v in zip(mid, getattr(b, k), strict=True)) for k in ("lo", "hi")}
+
+
 @node("transform", "Transform", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
       params={"translate": ParamSpec("Move", **_VEC, help="Offset added to every object"),
               "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 4.0, 0.01,
@@ -506,7 +517,9 @@ def _transform(ctx, inputs, p):
                                  noise_size=g.noise_size * s),
         mpm_domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), cell=d.cell * s),
         mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
-        liquid=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi), cell=b.cell * s, velocity=size(b.velocity)),
+        liquid=lambda b: replace(b, **_turned_box(b, pt, s), cell=b.cell * s, velocity=size(b.velocity),
+                                 **({} if s == 1.0 else {"speed": b.speed * s, "push_out": b.push_out * s, "grow": b.grow * s,
+                                                         "litres": b.litres * s**3})),
         weather=lambda w: replace(w, lo=pt(w.lo), hi=pt(w.hi), cell=w.cell * s, ground_center=pt(w.ground_center),
                                   ground_size=w.ground_size * s, ground_cell=w.ground_cell * s,
                                   patch_size=w.patch_size * s, trigger_radius=w.trigger_radius * s,
@@ -924,11 +937,13 @@ _LIQUID_DEFAULTS = {f: getattr(LiquidBody("x"), f) for f in P.SPECS["liquid_body
 
 @node("liquid_body", "Water", "source", "geometry", outputs=[OBJ_OUT], makes="liquid_body",
       params=P.SPECS["liquid_body"], defaults=_LIQUID_DEFAULTS,
-      summary="A {shape} of water, {cell} cells")
+      summary="[A {shape} of water, {cell} cells{?flow==body}][Water comes in through a {shape}{?flow==inflow}][Water goes out through a {shape}{?flow==outflow}]")
 def _liquid_body(ctx, inputs, p):
     """A body of water filling a box (or the ball inside it), named after the node, for the Liquid Solver. No domain
     box: the grid follows the water; floors and walls are colliders (tank, boxes, field models, the ground)."""
     _check_box(ctx, p["lo"], p["hi"])
+    if p["attach_to"] and p["flow"] not in TAP_FLOWS:
+        raise GraphError(f"node {ctx.node_id!r}: only an inflow or outflow can ride on a box")
     b = LiquidBody(ctx.node_id, **p)
     return {"objects": Bundle(liquid_bodies=(b,), makers=((ctx.node_id, ctx.node_id),))}
 
@@ -1319,7 +1334,7 @@ class Graph:
         if param not in t.params:
             raise GraphError(f"{t.label} has no parameter {param!r}; it has {sorted(t.params)}")
         spec = t.params[param]
-        if spec.choices or spec.text or spec.toggle:
+        if spec.choices or spec.text or spec.toggle and (t.name, param) not in SWITCHES:
             raise GraphError(f"{node_id}.{param} is not a number, so it cannot be animated")
         if spec.vector and comp is None:
             raise GraphError(f"{node_id}.{param} is a vector: animate one component, {param}.x, {param}.y or {param}.z")
@@ -1329,6 +1344,10 @@ class Graph:
 
     def _check_value(self, node_id: str, channel: str, spec: ParamSpec, value: float, frame=None) -> float:
         at = f" at frame {frame:g}" if frame is not None else ""
+        if spec.toggle:
+            if value not in (0, 1):
+                raise GraphError(f"{node_id}.{channel}{at}: {value!r} is neither on (1) nor off (0)")
+            return float(value)
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
             raise GraphError(f"{node_id}.{channel}{at}: {value!r} is not a finite number")
         if not spec.min <= value <= spec.max:
@@ -1339,6 +1358,8 @@ class Graph:
     def set_keyframe(self, node_id: str, channel: str, frame: float, value: float, interp: str = "smooth") -> list:
         spec, _ = self._channel(node_id, channel)
         self._check_value(node_id, channel, spec, value, frame)
+        if spec.toggle:
+            value, interp = float(value), "constant"
         n = self._mut(node_id)
         try:
             keys = A.set_key(n.get("anim", {}).get(channel, []), frame, value, interp)
@@ -1367,6 +1388,8 @@ class Graph:
             raise GraphError(f"{node_id}.{channel}: {e}") from None
         for k in keys:
             self._check_value(node_id, channel, spec, _K.value(k), _K.frame(k))
+        if spec.toggle:
+            keys = [[_K.frame(k), float(_K.value(k)), "constant"] for k in keys]
         self._store_keys(self._mut(node_id), channel, keys)
         return keys
 
@@ -1504,7 +1527,7 @@ class Graph:
             param, comp = A.split_channel(chan)
             v = self.channel_value(node_id, chan, frame, fps, it=it)
             if comp is None:
-                out[param] = v
+                out[param] = bool(v) if isinstance(out[param], bool) else v
             else:
                 vec = list(out[param])
                 vec[comp] = v
@@ -1848,7 +1871,7 @@ class Graph:
                 elif isinstance(o, MpmBody):
                     res.mpm_bodies.append(o)
                 elif isinstance(o, LiquidBody):
-                    res.liquid_bodies.append(o)
+                    res.liquid_bodies.append(self._play_keys(o, res) if o.flow in TAP_FLOWS else o)
                 elif isinstance(o, Weather):
                     res.weathers.append(o)
                 elif isinstance(o, ForceObject):
@@ -1876,32 +1899,38 @@ class Graph:
                 if (rule["source"], rule["target"]) not in [(r["source"], r["target"]) for r in res.coupling]:
                     res.coupling.append(rule)
 
-    def _play_keys(self, f: ForceObject, res: Cooked) -> ForceObject:
-        """A force with its node's keyframes on it, which it plays while the simulation runs."""
+    def _play_keys(self, f, res: Cooked):
+        """A force, tap or drain with its node's keyframes on it, which it plays while the simulation runs."""
+        kind, what, places, sizes = ("force", "a force", ("position",), lengths(f)) if isinstance(f, ForceObject) else (
+            "liquid_body", "a tap or drain", ("lo", "hi", "velocity", "rotation"), ("speed", "push_out", "grow", "litres"))
         maker = res.makers[f.name]
         n = self.nodes.get(maker, {})
         root = f.name
-        while n.get("type") != "force" and root.rpartition(".")[2].isdigit():  # an array's copy (wind.001) plays the first one's
+        while n.get("type") != kind and root.rpartition(".")[2].isdigit():  # an array's copy (wind.001) plays the first one's
             root = root.rpartition(".")[0]
             n = self.nodes.get(root, {})
-        if n.get("type") != "force":
+        if n.get("type") != kind:
             return f
         if n.get("expr"):
-            res.warnings.append(f"{maker}: expressions of a force are read once, at the first frame; keyframe it to change it "
+            res.warnings.append(f"{maker}: expressions of {what} are read once, at the first frame; keyframe it to change it "
                                 "during the shot")
         keys = {}
-        starts = {name: float(self._start(n, name)[0]) for name in lengths(f)}
+        starts = {name: float(self._start(n, name)[0]) for name in sizes}
         grown = {name: getattr(f, name) / at for name, at in starts.items() if at}  # by a later node that scaled the force
         for chan, k in n.get("anim", {}).items():
             name = A.split_channel(chan)[0]
             if chan in n.get("expr", {}):
                 continue
-            if name == "position" and tuple(getattr(f, name)) != tuple(self._start(n, name)):
-                res.warnings.append(f"{maker}: its position is keyframed and moved by a later node; the keyframes are left out")
+            if kind == "liquid_body" and name not in TAP_KEYS:
+                continue
+            if name in places and tuple(getattr(f, name)) != tuple(self._start(n, name)):
+                res.warnings.append(f"{maker}: its {name} is keyframed and moved by a later node; the keyframes are left out")
                 continue
             keys[chan] = copy.deepcopy(k)
             if name in starts:  # one that starts at 0 says nothing of the scale: the others do
                 by = grown.get(name, next(iter(grown.values()), 1.0))
+                if kind == "liquid_body":  # its cell is never keyed, so it says how much bigger the tap was made
+                    by = (f.cell / float(n["params"]["cell"])) ** (3 if name == "litres" else 1)
                 if abs(by - 1.0) > 1e-9:
                     self._scale_keys(keys[chan], by)
         return replace(f, anim=keys) if keys else f
@@ -2236,6 +2265,8 @@ def graph_from_scene(scene: Scene) -> dict:
             g.add_node("mpm_body", b.name, vals, [0.0, 0.0])
     for b in getattr(scene, "liquid_bodies", []):
         g.add_node("liquid_body", b.name, {f: getattr(b, f) for f in P.SPECS["liquid_body"]}, [0.0, 0.0])
+        if b.anim:
+            g.nodes[b.name]["anim"] = copy.deepcopy(b.anim)
     for w in getattr(scene, "weathers", []):
         g.add_node("weather", w.name, {f: getattr(w, f) for f in P.SPECS["weather"]}, [0.0, 0.0])
     for f in getattr(scene, "forces", []):

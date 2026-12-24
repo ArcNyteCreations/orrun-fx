@@ -959,8 +959,10 @@ class MpmBody:
     solver: str = "mpm"
 
 
-LIQUID_SHAPES = ("box", "sphere")
-FLOWS = ("body", "spring", "drain", "rain", "lake")  # what a water is: a body, or part of a river
+LIQUID_SHAPES = ("box", "sphere", "cylinder", "model")
+RIVER_FLOWS = ("spring", "drain", "rain", "lake")
+TAP_FLOWS = ("inflow", "outflow")
+FLOWS = ("body", *RIVER_FLOWS, *TAP_FLOWS)  # what a water is: a body, part of a river, or full water coming in or going out
 
 
 @dataclass
@@ -995,7 +997,17 @@ class LiquidBody:
     is only simulated in full where it falls, breaks or meets something: a "spring" gives ``flow_rate`` [m3/s] over the
     disc the box is wide, a "drain" takes it, "rain" falls over the box at ``flow_rate`` [mm/h], and a "lake" fills the
     hollow it stands in to the box's top (only the box, where the ground holds no lake). ``roughness`` is the ground's (Manning's n: 0.015 concrete, 0.03 a clean
-    channel, 0.05 a rocky brook), ``map_cell`` [m] the height map's cell (0: four times ``cell``)."""
+    channel, 0.05 a rocky brook), ``map_cell`` [m] the height map's cell (0: four times ``cell``).
+
+    An "inflow" (a tap, a hose) brings full water in through its shape and an "outflow" (a drain, a pump) takes it out
+    (flip/taps.py), while ``on``. The shape is a box, a ball, a cylinder along the box's Z or the field model of the graph
+    node ``model``, stretched to the box; ``rotation`` (XYZ Euler, degrees) turns it about the box's middle, ``grow`` [m]
+    makes it bigger all round, and with ``skin`` only a layer a cell thick inside its surface counts. ``attach_to`` names a
+    rigid or animated box it rides on: box and rotation are then in that box's own frame. ``litres`` a second come in or go
+    out; at 0 an inflow gives what its speed carries through the shape (at rest: it keeps the shape full) and an outflow
+    takes all that enters it. Water comes in at ``velocity`` (the world's axes) plus ``speed`` along the shape's own Z plus
+    ``push_out`` away from its surface plus ``inherit`` times the shape's own motion, spread over a cone of ``spread``
+    degrees. ``least_steps`` is the fewest steps a frame. ``anim`` holds an inflow's or outflow's keyframes."""
 
     name: str
     shape: str = "box"
@@ -1041,6 +1053,19 @@ class LiquidBody:
     flow_rate: float = 1.0
     roughness: float = 0.035
     map_cell: float = 0.0
+    on: bool = True
+    model: str = ""
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    attach_to: str = ""
+    litres: float = 0.0
+    speed: float = 0.0
+    push_out: float = 0.0
+    inherit: float = 1.0
+    spread: float = 0.0
+    grow: float = 0.0
+    skin: bool = False
+    least_steps: int = 0
+    anim: dict = field(default_factory=dict)
 
 
 WEATHER_FALL = ("none", "rain", "snow", "clouds")
@@ -1397,7 +1422,7 @@ class Scene:
     def ground_height(self) -> float:
         """Where the ground lies when there is no tank [m]: 0, but in open sea its bed (far down when that is deep)."""
         if self.settings.open_water:
-            river = [b.ground for b in self.liquid_bodies if b.flow != "body"]
+            river = [b.ground for b in self.liquid_bodies if b.flow in RIVER_FLOWS]
             if river and not any(river):  # (one part with ground holds the river, as it does its water)
                 return -NO_BED
             for b in self.liquid_bodies:
