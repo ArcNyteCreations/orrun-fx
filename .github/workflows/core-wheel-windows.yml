@@ -48,8 +48,10 @@ jobs:
       - name: Publish as release core-wheel-<tree hash>
         env:
           GH_TOKEN: ${{ github.token }}
+          # a PR's own head, not its merge with main: when both changed a workflow file, GitHub refuses a release on the merge (403)
+          TARGET: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           tag="core-wheel-$(git rev-parse HEAD:native/orrunfx-core)"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Prebuilt orrunfx-core wheels for the source tree $tag (CI use; see .github/actions/native-core)." --prerelease --target "$GITHUB_SHA"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Prebuilt orrunfx-core wheels for the source tree $tag (CI use; see .github/actions/native-core)." --prerelease --target "$TARGET"
           gh release upload "$tag" dist-native/*.whl --clobber
           echo "published $tag"

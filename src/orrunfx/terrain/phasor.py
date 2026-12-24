@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..core import native
 from .fmath import TAU, fatan2, fcos, fexp, flog, fsin, hash2, rehash, smoothstep, unit
 
 KERNELS_PER_CELL = 2
@@ -26,9 +27,22 @@ def phasor(x, y, wx, wy, wavelength: float, seed: int, salt: int = 0) -> tuple[n
     (wx, wy) at each point."""
     x = np.asarray(x, np.float64)
     y = np.asarray(y, np.float64)
-    radius = 2.0 * wavelength  # kernel window radius: two stripes either side
-    cell = radius
+    radius = 2.0 * wavelength  # kernel window radius: two stripes either side; also the kernels' grid
     f = TAU / wavelength
+    re, im = _sums(x, y, wx, wy, f, radius, seed, salt)
+    return fatan2(im, re), np.sqrt(re * re + im * im)
+
+
+def _sums(x, y, wx, wy, f: float, cell: float, seed: int, salt: int, use_native: bool | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """The kernels' real and imaginary sums at each point."""
+    radius = cell
+    if native.wants("phasor_sums", use_native):
+        a = np.broadcast_arrays(x, y, wx, wy)
+        core = native._core
+        assert core is not None
+        re, im = core.phasor_sums(*(np.ascontiguousarray(v, np.float64).ravel() for v in a), float(f), float(cell),
+                                  (seed * 0xC2B2AE3D + salt * 0x27D4EB2F) & 0xFFFFFFFF)
+        return re.reshape(a[0].shape), im.reshape(a[0].shape)
     cx, cy = np.floor(x / cell), np.floor(y / cell)
     ix, iy = cx.astype(np.int64), cy.astype(np.int64)
     re = np.zeros(np.broadcast(x, y).shape)
@@ -49,7 +63,7 @@ def phasor(x, y, wx, wy, wavelength: float, seed: int, salt: int = 0) -> tuple[n
                 ph = f * (wx * ox + wy * oy) + TAU * unit(h3)
                 re = re + w * fcos(ph)
                 im = im + w * fsin(ph)
-    return fatan2(im, re), np.sqrt(re * re + im * im)
+    return re, im
 
 
 def profile(phase: np.ndarray, sharpness: float) -> np.ndarray:

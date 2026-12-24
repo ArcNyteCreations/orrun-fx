@@ -50,7 +50,7 @@ def test_a_full_chain_cooks_into_a_field():
     out = G.Graph(e.scene.graph).evaluate("rocks")
     t = out["terrain"]
     assert isinstance(t, Terrain)
-    assert [s["kind"] for s in t.stages] == ["detail", "amplify", "strata", "noise", "climate", "material", "scatter"]
+    assert [s["kind"] for s in t.stages] == ["detail", "amplify", "strata", "pattern", "climate", "material", "scatter"]
     assert {f["kind"] for f in t.features} == {"spline", "shape"}
     assert t.stages[2]["mask"]["source"] == "slope"
     f = G.Graph(e.scene.graph).evaluate("build")["field"]
@@ -136,10 +136,11 @@ def test_terrain_watch_runs_one_worker_and_sees_bypass():
 
     from orrunfx.terrain.watch import TerrainWatch, signature
 
-    gate = threading.Event()
+    gate, began = threading.Event(), threading.Event()
     made = []
 
     def slow(t):
+        began.set()
         gate.wait(10)
         made.append(t.key())
         from orrunfx.terrain.preview import preview
@@ -150,6 +151,7 @@ def test_terrain_watch_runs_one_worker_and_sees_bypass():
     w = TerrainWatch(lambda: e.scene.graph, make=slow)
     e.create_node("terrain_macro", "macro", {"size": 32, "steps": 5})
     w.current()
+    assert began.wait(30)  # on a busy machine the worker could else start after the scrubbing
     for seed in range(2, 8):  # scrubbing the seed: one worker, and only the newest terrain is made next
         e.set_node_param("macro", "seed", seed)
         w.current()
