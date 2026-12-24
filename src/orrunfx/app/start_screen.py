@@ -61,6 +61,7 @@ class Check:
     text: str
     action: str = ""  # button text, empty for none
     run: Callable[[], None] | None = None
+    tip: str = ""  # what a rest of the mouse says
 
 
 # -- recent scenes (kept in the app's settings, with a small thumbnail each) ------------------------
@@ -335,6 +336,7 @@ class StartScreen(QWidget):
             row.addWidget(dot)
             lab = QLabel(c.text)
             lab.setWordWrap(True)
+            lab.setToolTip(c.tip)
             lab.ensurePolished()
             lab.setMinimumHeight(lab.heightForWidth(240 - 8 - 8 - 48))  # a wrapped label is squeezed to two lines else
             row.addWidget(lab, 1)

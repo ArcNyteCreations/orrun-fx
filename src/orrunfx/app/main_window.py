@@ -486,6 +486,10 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
+              "add_shape": "Adding a shape", "place_object": "Placing it", "transform_object": "Moving it", "duplicate_object": "Duplicating it",
+              "remove_object": "Deleting it", "rename_object": "Renaming it", "object_look": "Changing its look", "object_collides": "Changing what it stops",
+              "show_object": "Showing or hiding it", "activate_object": "Selecting it", "key_object": "Keying it", "build": "Updating the scene",
+              "create_camera": "Adding a camera", "set_render_settings": "Changing the render settings",
               "create_zone": "Adding a zone", "create_effect": "Adding an effect", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
               "library_place": "Adding from the library",
               "library_save": "Saving {name} to the library", "library_edit": "Updating the library",
@@ -597,6 +601,7 @@ class MainWindow(QMainWindow):
         self.frames: dict[int, Snapshot] = {}
         self.baked = None  # the last bake's frames (core/baked.py), read from its file as the playhead meets them
         self.pending = 0  # commands sent to the worker and not yet answered
+        self._typed: dict[tuple[str, str], list] = {}  # vectors sent and not yet answered (typed_over)
         self._work = ("Working", time.monotonic())  # the running job's name and start, for the status
         self._frame_after: str | None = None  # an added object to bring into view once it lands
         self._warm = False  # no solver built yet this session (the first one compiles its kernels)
@@ -3171,7 +3176,9 @@ class MainWindow(QMainWindow):
                 more.setVisible(False)
                 avail = hd.width()
                 for what in rules:
-                    if hd.lay.minimumSize().width() <= avail:
+                    hd.lay.invalidate()  # (a hidden group still counts until then)
+                    need = hd.lay.sizeHint() if area == "timeline" else hd.lay.minimumSize()  # (its buttons shrink into their words)
+                    if need.width() <= avail:
                         break
                     self._set_folded(what, True)
                     if not isinstance(what, str):
@@ -3256,6 +3263,7 @@ class MainWindow(QMainWindow):
             hd.add(s)
             self.range_labels.append(lab)
 
+        hd.installEventFilter(self)
         self.timeline_more = self._overflow_button(hd, "More timeline options", self._timeline_more_menu)
         self.slider = TimelineWidget()
         self.slider.setRange(0, self.end_frame)
@@ -3339,7 +3347,7 @@ class MainWindow(QMainWindow):
         if s < 3:
             return f"{word}…"
         if s >= 5 and not self._warm:  # nothing has finished yet: the solvers are compiling
-            return f"{word}… {int(s)} s · first use compiles the solver, once"
+            return f"{word}… {int(s)} s · the first time takes longer"
         return f"{word}… {int(s)} s"
 
     def send(self, command: str, /, *, origin: str = "UI", **args) -> None:
@@ -3371,7 +3379,23 @@ class MainWindow(QMainWindow):
             st.set_status("cooking", self._work_text(), self.slider.value(), self.end_frame)
         self.command.emit(command, args)
 
+    # commands that leave a typed value as it was sent (any other may change it: then the engine's own is read again)
+    KEEPS_TYPED = ("place_object", "set_node_param", "set_param", "set_settings", "object_look", "object_collides", "rename_object",
+                   "show_object", "activate_object", "step", "build", "reset")  # fmt: skip
+
+    def typed_over(self, owner: str, key: str, current, axis: int, value) -> list:
+        """A vector setting with one number typed over. While edits wait for the worker the engine still has the old
+        numbers: the next one goes on the last vector sent, else X, Y and Z typed in a row keep only Z."""
+        if self.pending == 0:
+            self._typed.clear()
+        new = list(self._typed.get((owner, key), current))
+        new[axis] = value
+        self._typed[(owner, key)] = new
+        return list(new)
+
     def _note_edit(self, command: str) -> None:
+        if command not in self.KEEPS_TYPED:
+            self._typed.clear()
         if command in ("new_scene", "load_scene", "save_scene"):
             self._edit_waiting = False  # the open scene is replaced, or written with every edit sent before
         elif changes_scene(command) and command not in ("bake", "export_baked_gas"):
@@ -3716,9 +3740,9 @@ class MainWindow(QMainWindow):
 
             missing = missing_required()
             if missing:
-                names = ", ".join(c.name for c in missing)
-                out.append(SS.Check("warn", f"Not downloaded yet: {names}. The rest works now; set these up before you use them",
-                                    "Set up…", self.show_components))
+                n = len(missing)
+                out.append(SS.Check("warn", f"{n} extra tool{'' if n == 1 else 's'} to download. The rest works now", "Set up…", self.show_components,
+                                    tip=", ".join(c.name for c in missing)))
             else:
                 out.append(SS.Check("ok", "Required tools installed"))
         except Exception:
@@ -4768,6 +4792,8 @@ class MainWindow(QMainWindow):
         card.setVisible(show)
 
     def eventFilter(self, obj, e):
+        if e.type() == QEvent.Resize and obj is self.timeline.header:  # its panel opened, or got a neighbour
+            self._fit_headers()
         if obj is self.viewport and e.type() == QEvent.Resize:
             self._place_viewport_hint()
             self._place_handle_bar()
@@ -8349,7 +8375,8 @@ class MainWindow(QMainWindow):
             new = list(current) if current is not None else [0.0, 0.0, 0.0]  # an unset point (an impact) starts at 0
             if "xyz".index(axis) >= len(new):  # a 2-vector (a sheet's size) has no Z
                 return
-            new["xyz".index(axis)] = value
+            before, new = new, self.typed_over(name, key, new, "xyz".index(axis), value)
+            current = before if self.pending == 0 else None  # (with edits waiting, the engine's own number says nothing)
         else:
             new = value
         if (list(new) if axis else new) == (list(current) if axis and current is not None else current):

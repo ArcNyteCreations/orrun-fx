@@ -7,6 +7,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from orrunfx.app import theme as T
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow, layout_from
 from orrunfx.app.stage.components import STATES, StageButton
 from orrunfx.app.stage.glass import chamfer_path, colour
@@ -492,3 +493,17 @@ def test_the_ruler_shows_the_selected_objects_keys(stage):
     w._on_graph_node("boxy")
     w._stage_sync()
     assert w._key_frames() == [3, 9] and list(w.stage.ruler.keys) == [3, 9]
+
+
+def test_the_timeline_header_folds_only_what_does_not_fit(stage, app):
+    """Its words went missing or were squashed to letters: with room every group shows, in a narrow panel the rest is in "more"."""
+    w = stage
+    w.resize(1920, 1080)
+    w.stage.on_drawer("Timeline", True)
+    wait_until(lambda: w.timeline.header.width() > 1050, 20, pump=app.processEvents)
+    app.processEvents()
+    assert not any(x.isHidden() for x in (*w.timeline_menus, w.rate_label, w.time_label)) and w.timeline_more.isHidden()
+    w.timeline.header.resize(420, w.timeline.header.height())
+    app.processEvents()
+    assert all(b.isHidden() for b in w.timeline_menus) and not w.timeline_more.isHidden()
+    assert w.timeline.header.lay.sizeHint().width() < 700

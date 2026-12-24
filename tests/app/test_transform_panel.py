@@ -319,3 +319,39 @@ def test_the_wheel_over_a_number_scrolls_and_never_edits():
     finally:
         app.removeEventFilter(f)
         area.close()
+
+
+def test_numbers_typed_in_a_row_all_arrive(app, win):
+    """X, Y and Z typed faster than the worker answers: each goes on the last one sent, and an undo starts afresh."""
+    w = win
+    w.add_shape("field_box")
+    settle(app, w)
+    key = w.ops.current()[0]
+    base = w.engine.object_place(key)["base"]
+    for what, values in (("location", (1.0, 2.0, 3.0)), ("size", (0.5, 0.6, 0.7))):
+        fields = [w._lens_spins[next(k for k in w._lens_spins if k[1] == what and k[2] == a)] for a in "xyz"]
+        for s, v in zip(fields, values, strict=True):  # nothing is processed in between
+            s.setValue(v)
+            s.editingFinished.emit()
+        assert w.pending >= 3
+        settle(app, w)
+    assert w.engine.object_place(key)["location"] == pytest.approx([1.0, 2.0, 3.0])
+    assert w.engine.get_node(base)["params"]["size"] == pytest.approx([0.5, 0.6, 0.7])
+    w.undo()
+    settle(app, w)
+    put(app, w, next(k for k in w._lens_spins if k[1] == "size" and k[2] == "x"), 0.9)
+    assert w.engine.get_node(base)["params"]["size"] == pytest.approx([0.9, 0.6, 1.0]), "Z went back with the undo"
+
+
+def test_a_click_between_the_fields_keeps_the_pick(app, win):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    w = win
+    w.add_shape("field_box")
+    settle(app, w)
+    key = w.ops.current()
+    for at in (w._params_scroll.viewport(), w.stage.view_l, w.stage.main_l.leg):
+        QTest.mouseClick(at, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(at.width() - 2, at.height() - 2))
+        settle(app, w)
+        assert w.ops.current() == key, at

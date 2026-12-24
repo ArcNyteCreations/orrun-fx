@@ -20,7 +20,7 @@ SEGMENTS = ("first", "mid", "last")  # a StageButton's place in a joined strip (
 # Every state has its own colour AND shape, so colour never carries meaning alone.
 STATES = {
     "cooked": ("state.cached", "■"),
-    "cooking": ("state.cooking", "▲"),
+    "cooking": ("state.cooking", "◐"),
     "stale": ("state.stale", "◇"),
     "asleep": ("state.asleep", "○"),
     "warning": ("state.warning", "!"),
@@ -84,6 +84,7 @@ class GlassFrame(QFrame):
         self.backdrop = None  # glass.Backdrop: the blurred shot behind this panel
         self.adapt = True  # thicken the frost where the shot is bright, so labels on the glass stay readable
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoMousePropagation, True)  # a click between two fields stays here: the view behind would deselect
         self.setAutoFillBackground(False)
 
     def set_focused(self, on: bool) -> None:
