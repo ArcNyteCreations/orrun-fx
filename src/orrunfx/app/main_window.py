@@ -930,7 +930,9 @@ class MainWindow(QMainWindow):
         self.add_shape_menu.setIcon(icon("mesh_cube"))
         for key, word, art, tip, _params, _up in self.SHAPES:
             self.add_shape_menu.addAction(icon(art), word, lambda k=key: self.add_shape(k)).setToolTip(tip)
-        self.add_menu = menu("Add", [self.add_shape_menu, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river,
+        self.act_add_camera = A("Camera", lambda: self.camera_view.add(), None, "outliner_ob_camera",
+                                tip="A camera that sees what the view shows now. Its lens and rigs are on the sidebar's Cameras page")
+        self.add_menu = menu("Add", [self.add_shape_menu, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river,
                                      self.act_add_fluid, self.act_add_cloth, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
@@ -995,9 +997,9 @@ class MainWindow(QMainWindow):
         self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
                                   tip="Spheres of each library material in front of the scene, in Lit: check that "
                                       "materials shade as they should")
-        self.act_look_through = A("Look Through Camera", lambda: self.camera_view.toggle(), "Num+0", "view_perspective",
+        self.act_look_through = A("Look Through Camera", lambda: self.camera_view.toggle(), "Num+0", "view_camera",
                                   tip="See the shot through its camera, and back  (Numpad 0)")
-        self.act_camera_to_view = A("Camera to View", lambda: self.camera_view.view_to_camera(), "Ctrl+Alt+Num+0", "view_perspective",
+        self.act_camera_to_view = A("Camera to View", lambda: self.camera_view.view_to_camera(), "Ctrl+Alt+Num+0", "view_camera",
                                     tip="Put the shot's camera where the view is now, or make one there  (Ctrl+Alt+Numpad 0)")
         self.act_camera_lock = A("Lock Camera to View", self.set_camera_lock, None, None, checkable=True,
                                  tip="While looking through a camera, orbit, pan and zoom move the camera")
@@ -1034,7 +1036,7 @@ class MainWindow(QMainWindow):
             m.addAction(icon(icon_name), f"{label} View", lambda k=key: self.set_view(k))
         m.addAction(icon("zoom_all"), "Frame All", self.frame_all).setShortcut(QKeySequence("F"))
         m.addSeparator()
-        cams = m.addMenu(icon("view_perspective"), "Cameras")
+        cams = m.addMenu(icon("view_camera"), "Cameras")
         cams.addActions([self.act_look_through, self.act_camera_to_view, self.act_camera_lock, self.act_render_takes])
         known = self.camera_view.cameras() if getattr(self, "camera_view", None) is not None else {}
         if known:
@@ -1424,7 +1426,7 @@ class MainWindow(QMainWindow):
 
         self.camera_view = CameraView(self)
         self.cameras_panel = CamerasPanel(self)
-        self.cameras_dock = self._dock("Cameras", "view_perspective", self.cameras_panel, Qt.RightDockWidgetArea)
+        self.cameras_dock = self._dock("Cameras", "view_camera", self.cameras_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.cameras_dock)
         self.cameras_dock.hide()
         # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
@@ -5791,6 +5793,17 @@ class MainWindow(QMainWindow):
         item.setIcon(1, icon("hide_off" if visible else "hide_on", "text" if visible else "text.disabled"))
         item.setToolTip(1, "Hide in viewport" if visible else "Show in viewport")
 
+    def _render_outline(self) -> float | None:
+        """The shape of the picture F12 takes of the view, outlined while the render settings are open and no camera is in use."""
+        from ..core.render_camera import camera_of
+        from .final_render import render_shape
+
+        scene = self.engine.scene
+        if self.stage.side_page() is None or self.stage.sidebar.page != "Render" or scene.render.camera or camera_of(scene, self.slider.value()):
+            return None
+        w, h = render_shape(scene)
+        return w / h
+
     def _set_in_render(self, item: QTreeWidgetItem, on: bool) -> None:
         item.setIcon(2, icon("render_still", "text" if on else "text.disabled"))
         item.setToolTip(2, "In the final render. Click to leave it out" if on else "Not in the final render. Click to put it in")
@@ -5978,10 +5991,7 @@ class MainWindow(QMainWindow):
 
     def render_animation(self) -> bool:
         """Final render of every cooked frame in the play range (Ctrl+F12)."""
-        s = self.slider
-        frames = [f for f in self.frame_numbers() if s.range_in <= f <= s.range_out]
-        if not self.engine.scene.object_names():  # nothing to simulate: the nodes and the camera move on their own
-            frames = list(range(int(s.range_in), int(s.range_out) + 1))
+        frames = self._range_frames()
         if not frames:
             self.notice("Cook the play range first: Render Animation renders cooked frames", 5000)
             return False
@@ -5996,10 +6006,7 @@ class MainWindow(QMainWindow):
         if not cams:
             self.notice("No camera has Render As Its Own Take on" if known else "There is no camera yet: see the Cameras panel", 5000)
             return False
-        s = self.slider
-        frames = [f for f in self.frame_numbers() if s.range_in <= f <= s.range_out]
-        if not self.engine.scene.object_names():
-            frames = list(range(int(s.range_in), int(s.range_out) + 1))
+        frames = self._range_frames()
         if not frames:
             self.notice("Cook the play range first: takes render cooked frames", 5000)
             return False
@@ -6021,6 +6028,9 @@ class MainWindow(QMainWindow):
         RenderSettingsDialog(self).exec()
 
     def stop_render(self) -> bool:
+        if self._flipping:
+            self._flip_stop = True
+            return True
         fr = getattr(self, "_final_render", None)
         return fr is not None and fr.stop()
 
@@ -6064,34 +6074,77 @@ class MainWindow(QMainWindow):
         self.notice(f"Saved {path}" if ok else f"Could not write {path}", 5000)
         return path if ok else None
 
-    def render_flipbook(self, folder: str | None = None) -> list[str]:
-        """Every cooked frame in the play range, as the viewport draws it, to folder/frame_0000.png...."""
-        from pathlib import Path
+    def _range_frames(self) -> list[int]:
+        """The frames of the play range there is something to see at: the simulated ones, or all of them when the nodes and
+        the camera move on their own."""
+        lo, hi = int(self.slider.range_in), int(self.slider.range_out)
+        if not self.engine.scene.object_names():
+            return list(range(lo, hi + 1))
+        return [f for f in self.frame_numbers() if lo <= f <= hi]
 
+    def render_flipbook(self, folder: str | None = None) -> list[str]:
+        """Every frame of the play range as the viewport draws it, to folder/frame_0000.png...: the part a render takes, with
+        how far it is and Stop on the Render page. Returns the files."""
+        if self._flipping:
+            return []
         if not folder:
             folder = QFileDialog.getExistingDirectory(self, "Render Flipbook: pick a folder",
                                                       str(self._folder("paths.renders")))
         if not folder:
             return []
-        lo, hi = self.slider.range_in, self.slider.range_out
-        frames = [f for f in self.frame_numbers() if lo <= f <= hi]
+        frames = self._range_frames()
         if not frames:
             self.notice("Nothing cooked in the play range yet: press Play or Cook to End first", 6000)
             return []
         Path(folder).mkdir(parents=True, exist_ok=True)
-        out, keep = [], self.slider.value()
-        for f in frames:
-            snap = self.frame_at(f)
-            if snap is None:
-                continue
-            self._show(snap)
-            QApplication.processEvents()
-            p = str(Path(folder) / f"frame_{f:04d}.png")
-            if self.view_thumbnail().save(p):
-                out.append(p)
-        self._scrub(keep)
-        self.notice(f"Flipbook: {len(out)} frames in {folder}", 6000)
+        out, keep, box = [], self.slider.value(), self.render_panel.box
+        self._flipping, self._flip_stop, self.viewport.plain = True, False, True
+        self.notice(f"Flipbook: {len(frames)} frames. Esc stops it", 0)
+        try:
+            for i, f in enumerate(frames):
+                box.step(f"Flipbook: frame {f} ({i + 1} of {len(frames)})", (i + 0.01) / len(frames))
+                self.slider.setValue(f)
+                snap = self.frame_at(f)
+                if snap is not None:
+                    self._show(snap)
+                self._drawn(f)
+                if self._flip_stop:
+                    break
+                p = str(Path(folder) / f"frame_{f:04d}.png")
+                if self._picture_only(self.view_thumbnail()).save(p):
+                    out.append(p)
+        finally:
+            self._flipping, self.viewport.plain = False, False
+            self.slider.setValue(keep)
+            self._scrub(keep)
+        said = (f"Flipbook stopped: {len(out)} of {len(frames)} frames in {folder}" if self._flip_stop else
+                f"Flipbook: {len(out)} frames in {folder}" if len(out) == len(frames) else
+                f"Flipbook: only {len(out)} of {len(frames)} frames could be written to {folder}")
+        box.done(said, out[-1] if out else "")
+        self.notice(said, 6000)
         return out
+
+    _flipping = _flip_stop = False
+
+    def _drawn(self, frame: int, most: float = 120.0) -> None:
+        """Wait until the view shows this frame's shapes (they cook on their own thread), keeping the window alive."""
+        import time
+
+        end = time.monotonic() + most
+        QApplication.processEvents()
+        while not self.geo_jobs.idle and time.monotonic() < end and not self._flip_stop:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        QApplication.processEvents()
+
+    def _picture_only(self, pix):
+        """The part of a picture of the view that a render takes."""
+        from .final_render import render_shape
+
+        v, k = self.viewport, pix.width() / max(1, self.viewport.width())
+        w, h = render_shape(self.engine.scene)
+        x, y, w, h = v.camera.layout(v.width(), v.height()) if v.looking_through() else v.view_picture(w / h)
+        return pix.copy(QRect(round(x * k), round(y * k), round(w * k), round(h * k)).intersected(pix.rect()))
 
     # -- shelf ---------------------------------------------------------------------------------------------
     def _build_shelf(self) -> None:
@@ -8182,6 +8235,8 @@ class MainWindow(QMainWindow):
 
     def _time_changed(self, frame: int) -> None:
         """The playhead moved: animated values in Properties, the Spreadsheet and Curves follow it."""
+        self.frame_label.setText(f"F {int(frame):03d}")
+        self.time_label.setText(f"{frame / (self.engine.scene.settings.fps or 24.0):.2f} s")
         if frame == getattr(self, "_anim_frame", None):
             return
         self._anim_frame = frame
@@ -8609,6 +8664,8 @@ class MainWindow(QMainWindow):
             ball.on_axis = self._look_along
             self.stage.on_view_lift = self._stage_lift  # the shot moves up while the timeline drawer is open
             self.viewport.lift_now = self.stage.view_shift_px  # framing while it is open lifts by what it covers now
+            self.viewport.picture_area = self.stage.picture_rect
+            self.viewport.picture_ratio = self._render_outline
             self.viewport.shot_area = self.stage.shot_rect  # several cameras side by side share it
             self.viewport.frame_room = self.stage.shot_size  # a pinned frame: framing fits what the shot keeps
             self.stage.on_bench = self._bench_changed
@@ -9330,6 +9387,11 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(self.display_buttons[key].isChecked())
             a.toggled.connect(lambda on, k=key: self.set_display(k, on))
+        a = m.addAction(icon("mesh_plane"), "Floor")
+        a.setCheckable(True)
+        a.setChecked(self.viewport.shows_floor())
+        a.setToolTip("The solid floor of the Lit and Rendered views, and of renders. Off: what is under height zero shows")
+        a.toggled.connect(lambda on: self.send("set_render_settings", floor=bool(on)))
         m.addSeparator()
         m.addAction(self.act_handles)
         return m

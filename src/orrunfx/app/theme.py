@@ -501,8 +501,11 @@ QLabel#drawerCaption {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"
     letter-spacing: 1px; padding: 0 8px 2px 0; }}
 QFrame#stageDrawer QFrame#area, QFrame#stageDrawer QFrame#panel, QFrame#stageDrawer QWidget#panel,
 QFrame#stageDrawer QTreeWidget, QFrame#stageDrawer QListWidget, QFrame#stageDrawer QScrollArea,
-QFrame#stageDrawer QScrollArea > QWidget > QWidget, QFrame#stageDrawer QStackedWidget {{
+QFrame#stageDrawer QScrollArea > QWidget > QWidget, QFrame#stageDrawer QStackedWidget, QFrame#stageDrawer QTabWidget::pane, QFrame#stageDrawer QTabWidget > QStackedWidget > QWidget {{
     background: transparent; border: none; }}
+QFrame#stageDrawer QTabBar {{ background: transparent; }}
+QFrame#stageDrawer QTabBar::tab {{ background: transparent; border-bottom: 2px solid transparent; }}
+QFrame#stageDrawer QTabBar::tab:selected {{ background: {t["accent.soft"]}; border-bottom: 2px solid {t["accent"]}; }}
 QFrame#stageDrawer QFrame#areaHeader {{ background: transparent; border: none; border-bottom: 1px solid {t["border"]}; }}
 QFrame#stageDrawer QGraphicsView {{ background: transparent; border: none; }}
 QFrame#stageDrawer QFrame#propPanel {{ background: {t["glass.bed"]}; }}

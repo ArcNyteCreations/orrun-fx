@@ -19,11 +19,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
@@ -37,10 +38,27 @@ from ..render import orrun as O
 
 
 # -- the shot -------------------------------------------------------------------------------------------------------
-def view_camera(viewport) -> O.ShotCamera:
+def view_camera(viewport, size: tuple[int, int] | None = None) -> O.ShotCamera:
+    """The free view's camera. ``size``: for a picture of that size, which takes the part of the view the panels leave
+    (``viewport.view_picture``): the same lens, its picture slid to there, so nothing in it leans or moves."""
     cam = viewport.free_camera if hasattr(viewport.camera, "pose") else viewport.camera  # (a camera's own view is wider than its picture)
-    return O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), (0.0, 0.0, 1.0),
-                        float(cam.fov))
+    out = O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), (0.0, 0.0, 1.0),
+                       float(cam.fov))
+    if size is None or not hasattr(viewport, "view_picture"):
+        return out
+    x, y, w, h = viewport.view_picture(size[0] / size[1])
+    W, H = float(max(1, viewport.width())), float(max(1, viewport.height()))
+    out.fov = 2.0 * math.atan(h / H * math.tan(0.5 * out.fov))
+    sx, sy = (x + 0.5 * w - 0.5 * W) / w, (0.5 * H - y - 0.5 * h) / w  # in picture widths
+    if max(abs(sx), abs(sy)) > 1e-4:
+        out.lens = {"shift_x": round(sx, 5), "shift_y": round(sy, 5)}
+    return out
+
+
+def render_shape(scene) -> tuple[int, int]:
+    """(width, height) of a render without a camera node, wider for pixels that aren't square."""
+    w, h = RO.picture_size(scene.render)
+    return max(1, round(w * float(RO.of(scene.render)["pixel_aspect"]))), h
 
 
 def neighbour_snaps(frame_at, frame: int, on: bool) -> tuple:
@@ -150,7 +168,7 @@ def shot_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot:
     render, whatever the view shows (core/scene_objects.py)."""
     from ..core import scene_objects as SO
 
-    shot = _shown_at(viewport, engine, camera, frame)
+    shot = _shown_at(viewport, engine, camera if camera is not None else view_camera(viewport, render_shape(engine.scene)), frame)
     g = engine.scene.graph or {}
     if not SO.records(g):
         return shot
@@ -248,6 +266,7 @@ class FinalRender(QObject):
         super().__init__(window)
         self.win = window
         self.proc: subprocess.Popen | None = None
+        self._pace: tuple[float, float] | None = None
         self.jobs: list[dict] = []
         self.results: list[dict] = []
         self.tmp: tempfile.TemporaryDirectory | None = None
@@ -290,7 +309,10 @@ class FinalRender(QObject):
         notes: set[str] = set()
         stills: list[str] = []
         try:
-            for number, f in pairs:
+            for i, (number, f) in enumerate(pairs):
+                if len(pairs) > 1:  # each frame's scene is built here first: say so, and keep the window drawn
+                    self.share.emit(f"Preparing frame {f} ({i + 1} of {len(pairs)})", 0.0)
+                    QCoreApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
                 if f is not None and win.has_frame(f):  # a scene without a simulation has no cooked frames
                     win._show(win.frame_at(f))
                 try:
@@ -358,8 +380,25 @@ class FinalRender(QObject):
 
     def _report(self, job: int, done: int) -> None:
         text = self._status(job, done)
+        share = (job + min(1.0, done / max(1, self.spp))) / max(1, len(self.jobs))
+        if (left := self._left(share)) is not None:
+            text += f". About {left} left"
         self.progress.emit(text)
-        self.share.emit(text, (job + min(1.0, done / max(1, self.spp))) / max(1, len(self.jobs)))
+        self.share.emit(text, share)
+
+    def _left(self, share: float) -> str | None:
+        """How long the rest takes, from the pace since the first samples came back (the start-up before them is not counted)."""
+        now = time.monotonic()
+        if share <= 0.0:
+            self._pace = None
+            return None
+        if self._pace is None:
+            self._pace = (now, share)
+            return None
+        t0, s0 = self._pace
+        if now - t0 < 3.0 or share - s0 < 0.01:
+            return None
+        return took((1.0 - share) * (now - t0) / (share - s0))
 
     def _status(self, job: int, done: int) -> str:
         n = len(self.jobs)
@@ -396,6 +435,15 @@ class FinalRender(QObject):
         self._stopped = True
         p.kill()
         return True
+
+
+def took(seconds: float) -> str:
+    """A length of time as a person says it: 40 seconds, 12 minutes, 2 h 5 min."""
+    s = max(1, round(seconds))
+    if s < 90:
+        return f"{s} second{'' if s == 1 else 's'}"
+    m = round(s / 60)
+    return f"{m} minutes" if m < 90 else f"{m // 60} h {m % 60} min"
 
 
 def _three(v) -> tuple[float, float, float]:
@@ -443,9 +491,9 @@ class RenderSettingsDialog(QDialog):
         self.width_box = self._spin(rs.width, 16, 16384)
         self.height_box = self._spin(rs.height, 16, 16384)
         size = QHBoxLayout()
-        size.addWidget(self.width_box)
+        size.addWidget(self.width_box, 1)
         size.addWidget(QLabel("×"))
-        size.addWidget(self.height_box)
+        size.addWidget(self.height_box, 1)
         form.addRow("Resolution", size)
         self.spp_box = self._spin(rs.spp, 1, 65536)
         form.addRow("Samples a pixel", self.spp_box)
@@ -511,16 +559,21 @@ class RenderSettingsDialog(QDialog):
         self.streak_box.setSpecialValueText("None")
         self.streak_box.setToolTip("Points of the star round bright things (an iris with 6 blades gives 6)")
         self.streak_angle_box = self._dspin(rs.glare_angle, -360.0, 360.0, 5.0, 1, "", "The star's turn in degrees")
-        glare = QHBoxLayout()
-        glare.addWidget(self.glare_box, 1)
-        glare.addWidget(QLabel("Size"))
-        glare.addWidget(self.glare_size_box, 1)
-        form.addRow("Glare", glare)
-        star = QHBoxLayout()
-        star.addWidget(self.streak_box, 1)
-        star.addWidget(QLabel("Turn"))
-        star.addWidget(self.streak_angle_box, 1)
-        form.addRow("Glare star", star)
+        if embedded:
+            for word, box in (("Glare", self.glare_box), ("Glare size", self.glare_size_box), ("Star points", self.streak_box),
+                              ("Star turn", self.streak_angle_box)):  # fmt: skip
+                form.addRow(word, box)
+        else:
+            glare = QHBoxLayout()
+            glare.addWidget(self.glare_box, 1)
+            glare.addWidget(QLabel("Size"))
+            glare.addWidget(self.glare_size_box, 1)
+            form.addRow("Glare", glare)
+            star = QHBoxLayout()
+            star.addWidget(self.streak_box, 1)
+            star.addWidget(QLabel("Turn"))
+            star.addWidget(self.streak_angle_box, 1)
+            form.addRow("Glare star", star)
         from ..core.render_commands import RENDER_DISPLAYS, RENDER_VIEWS
         self.view_combo = QComboBox()
         self.view_combo.addItems(list(RENDER_VIEWS))
@@ -530,11 +583,18 @@ class RenderSettingsDialog(QDialog):
         self.display_combo = QComboBox()
         self.display_combo.addItems(list(RENDER_DISPLAYS))
         self.display_combo.setCurrentText(rs.display)
-        colour = QHBoxLayout()
-        colour.addWidget(self.view_combo, 1)
-        colour.addWidget(QLabel("for"))
-        colour.addWidget(self.display_combo, 1)
-        form.addRow("Colour", colour)
+        if embedded:
+            for c in (self.view_combo, self.display_combo):  # as narrow as the card, not as its longest name
+                c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                c.setMinimumContentsLength(6)
+            form.addRow("Colour", self.view_combo)
+            form.addRow("Screen", self.display_combo)
+        else:
+            colour = QHBoxLayout()
+            colour.addWidget(self.view_combo, 1)
+            colour.addWidget(QLabel("for"))
+            colour.addWidget(self.display_combo, 1)
+            form.addRow("Colour", colour)
         self.output_edit = QLineEdit(rs.output)
         self.output_edit.setToolTip("Where frames go: # is the frame number. Relative paths are inside the renders "
                                     "folder (Preferences > File Paths). .exr writes the passes and a .png beside it; .jpg .tif .webp .avif .dpx "
@@ -654,8 +714,8 @@ class RenderSettingsDialog(QDialog):
                                   "fixed: eye {:.2f}, {:.2f}, {:.2f}".format(*_three(self.camera["eye"])))
 
     def _lock(self) -> None:
-        c = view_camera(self.win.viewport)
-        self.camera = {"eye": list(c.eye), "target": list(c.target), "fov": math.degrees(c.fov)}
+        w, h = render_shape(self.win.engine.scene)
+        self.camera = self.win.viewport.view_aim(w / h)
         self._show_camera()
 
     def _free(self) -> None:

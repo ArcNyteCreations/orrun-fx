@@ -1265,6 +1265,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj, _, _ = self._camera(w, h)
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (w, h)
+        if not self.shows_floor():  # the floor has the grid on it; without it the see-through one shows where it was
+            self._paint_grid()
         tank = self.scene.tank if self.scene is not None else None
         if tank is not None and self.show_tank:
             lo, hi = np.array(tank.lo, float), np.array(tank.hi, float)
@@ -1406,7 +1408,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     # -- the 2D layer ------------------------------------------------------------------------------------------
     def _overlay_2d(self) -> bool:
         return bool(len(self.views()) > 1 or self.looking_through() or self.side_cameras or self.camera_names() or MK.labels(self.scene, self.snapshot, self.unseen) or self.shader_check or self.field_label
-                    or self.rendered_status())
+                    or self.rendered_status() or (self.picture_ratio is not None and self.picture_ratio()))
 
     def rendered_status(self) -> str | None:
         """The line over Rendered while its scene is prepared, or why it couldn't start (None otherwise)."""

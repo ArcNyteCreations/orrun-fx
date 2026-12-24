@@ -40,7 +40,7 @@ from .glass import colour
 TABS = {
     "Tool": ("tool_settings", "Tool: the active mode's tool and its settings"),
     "Render": ("render_still", "Render: size, samples, light paths, colour and output"),
-    "Cameras": ("view_perspective", "Cameras: the shot's cameras, lenses, rigs and takes"),
+    "Cameras": ("view_camera", "Cameras: the shot's cameras, lenses, rigs and takes"),
     "Scene": ("scene_data", "Scene: units, gravity, frame rate, solvers"),
     "Lighting": ("light_sun", "Lighting: presets, lamps, sky and exposure"),
     "Lens": ("object_data", "Object: everything about the selected object"),

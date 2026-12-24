@@ -272,6 +272,9 @@ class ViewportControls:
         self.view_options: dict = {}
         self.free_camera = self.camera
         self.one_view = lambda: False  # True while a mode (edit, sculpt, paint ...) needs the whole view
+        self.plain = False  # True while the view is taken as pictures: no camera frames and names over it
+        self.picture_area = None  # set by the Stage: () -> QRect of the view that nothing covers
+        self.picture_ratio = None  # set by the window: () -> width / height of a render to outline in the free view, or None
         self.shot_area = None  # set by the Stage: () -> QRect its pinned panels leave free
         self.camera_picture = lambda: None  # (h, w, 4) uint8: the picture behind the camera in use
         self.on_left_camera = None  # the view left the camera it looked through (an orbit)
@@ -453,11 +456,39 @@ class ViewportControls:
             self.outline = bool(outline)
         self.update()
 
+    # -- the picture a render takes ----------------------------------------------------------------------------------
+    def picture_room(self) -> tuple[float, float, float, float]:
+        """(left, top, right, bottom) px of the view that the panels and the view's controls cover."""
+        r = self.picture_area() if self.picture_area is not None else None
+        if r is None or r.width() < 160 or r.height() < 120:
+            return (0.0, 0.0, 0.0, 0.0)
+        return (float(r.x()), float(r.y()), float(max(0, self.width() - r.x() - r.width())), float(max(0, self.height() - r.y() - r.height())))
+
+    def view_picture(self, ratio: float) -> tuple[float, float, float, float]:
+        """(x, y, width, height) px of the picture a render takes of the free view: as large as fits what the panels leave."""
+        left, top, right, bottom = self.picture_room()
+        w, h = max(16.0, self.width() - left - right), max(16.0, self.height() - top - bottom)
+        fw = min(w, h * ratio)
+        return left + 0.5 * (w - fw), top + 0.5 * (h - fw / ratio), fw, fw / ratio
+
+    def view_aim(self, ratio: float) -> dict:
+        """{eye, target, fov (degrees)} of a camera that sees what a render of the free view takes: turned to its middle."""
+        cam = self.free_camera if self.looking_through() else self.camera
+        W, H = max(1, self.width()), max(1, self.height())
+        x, y, w, h = self.view_picture(ratio)
+        eye, d = cam.ray(x + 0.5 * w, y + 0.5 * h, W, H)
+        fwd = cam.basis()[0]
+        far = float(np.dot(np.asarray(cam.target, float) - eye, fwd)) / max(1e-3, float(np.dot(d, fwd)))
+        fov = 2.0 * math.atan(h / H * math.tan(0.5 * cam.fov))
+        return {"eye": [round(float(v), 5) for v in eye], "target": [round(float(v), 5) for v in eye + far * d], "fov": round(math.degrees(fov), 3)}
+
     # -- views: one, or two side by side in Compare ------------------------------------------
     def panes(self) -> list[tuple]:
         """(x, y, width, height, what it draws, camera) for each view: the main one (or Compare's two halves), then a view for
         each camera beside it: one stands on the right, two stack there, three fill a square."""
         side = self._sides()
+        if self.looking_through():
+            self.camera.inset = (0.0, 0.0, 0.0, 0.0) if side else self.picture_room()
         if not side:
             return [(x0, 0, w, max(1, self.height()), what, self.camera) for x0, w, what in self.views()]
         X, Y, W, H = self._view_area()
@@ -567,8 +598,10 @@ class ViewportControls:
 
     def paint_cameras(self, p) -> None:
         """Every camera view's frame and guides, the lines between views and the cameras' names (2D, over everything)."""
-        from .shot_view import paint_frame
+        from .shot_view import outline, paint_frame
 
+        if self.plain:
+            return
         panes = self.panes()
         ink = QColor(TOKENS["vp.label"])
         for x, y, w, h, _what, cam in panes:
@@ -578,6 +611,9 @@ class ViewportControls:
             p.fillRect(QRectF(x - 1, y, 2, h), QColor(TOKENS["bg.app"]))
             p.fillRect(QRectF(x, y - 1, w, 2), QColor(TOKENS["bg.app"]))
         x, y, w, h, _what, cam = panes[0]
+        ratio = self.picture_ratio() if self.picture_ratio is not None and len(panes) == 1 and not self.looking_through() else None
+        if ratio:
+            outline(p, *self.view_picture(ratio), QColor(TOKENS["vp.label"]), 0.45)
         for name, at in [*self.camera_names(), *MK.labels(self.scene, self.snapshot, self.unseen)]:
             xy, z = cam.project(np.asarray([at], float), w, h)
             if z[0] > 0.01 and 0 <= xy[0][0] <= w and 0 <= xy[0][1] <= h:
@@ -689,6 +725,12 @@ class ViewportControls:
         side = min(int(w), int(h))
         if 0 < side < self.height():
             self.camera.distance *= self.height() / side
+
+    def shows_floor(self) -> bool:
+        """Whether the lighting's solid floor is on (the Render page's Floor, the overlays menu)."""
+        from ..core import render_options as RO
+
+        return bool(RO.of(getattr(self.scene, "render", None))["floor"])
 
     def ground_height(self) -> float:
         tank = self.scene.tank if self.scene is not None else None

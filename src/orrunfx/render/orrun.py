@@ -932,6 +932,10 @@ def _floor(b: _Builder) -> None:
     fl = getattr(look, "floor", None) if look is not None else None
     if fl is None or b.shot.ground is None or getattr(look, "backdrop", None) is not None:
         return  # (a studio sweep has its own floor)
+    from ..core import render_options as RO
+
+    if not RO.of(getattr(b.shot.scene, "render", None))["floor"]:
+        return
     from ..solvers.liquid import SEA, body_of
 
     if any(n.endswith(SEA) and body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):

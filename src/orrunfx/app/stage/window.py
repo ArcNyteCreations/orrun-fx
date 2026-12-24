@@ -1293,6 +1293,12 @@ class StageChrome(QObject):
             r.setHeight(self.region().height())
         return r
 
+    def picture_rect(self) -> QRect:
+        """The part of the view nothing covers, where a camera's picture is framed: under the view's controls, beside the
+        axis ball, over an open bottom panel."""
+        top = self.hud_y() + MIN_TARGET + 6
+        return QRect(self.leg_x() + 6, top, self.right_x() - self.axis_ball.width() - 8 - self.leg_x() - 6, self.free_floor() - 6 - top)
+
     def shot_size(self) -> tuple[int, int]:
         r = self.shot_rect()
         return r.width(), r.height()

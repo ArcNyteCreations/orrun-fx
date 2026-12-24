@@ -661,7 +661,7 @@ class RenderedView:
             key = ("shot", snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
                    getattr(viewport, "overlay_effects", ()), tuple(getattr(viewport, "overlay_object_fields", ())),
                    look, _looks(viewport), frozenset([preview]), frozenset(getattr(viewport, "unseen", ()) or ()), _settings(viewport),
-                   frozenset([glare] if glare else ()), frozenset((k, options[k]) for k in LIGHT_PATHS))
+                   frozenset([glare] if glare else ()), frozenset((k, options[k]) for k in (*LIGHT_PATHS, "floor")))
 
             def make():
                 win = viewport.window() if callable(getattr(viewport, "window", None)) else None

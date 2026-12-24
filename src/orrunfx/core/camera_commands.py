@@ -104,6 +104,8 @@ class CameraCommands:
         _check(V.check_choice, shot, tuple(SH.SHOTS), "shot")
         rs = self.scene.render
         boxes = {p.name: (np.asarray(p.corners, float).min(0), np.asarray(p.corners, float).max(0)) for p in proxies(self.scene)}
+        if not subject:
+            boxes |= self.shape_boxes()
         if subject and subject.partition("/")[0] not in self.scene.object_names():
             raise CommandError(f"no object {subject!r}; objects are {self.scene.object_names()}")
         if subject and (b := boxes.get(subject.partition("/")[0])) is not None:
