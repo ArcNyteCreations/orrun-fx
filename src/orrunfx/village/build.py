@@ -682,7 +682,6 @@ class _Maker:
                 for sy in (-1, 1):
                     k.plank(c + [0, 0.20 * sy, 0.50], (1, 0, 0), (0, 0.6 * sy, 1), (1.0, 0.52, 0.03), self.oak)
             return
-        big = 0.36 if h.kind != "oven" else 0.42
         half, deep = 0.5 * h.wide + 0.24, {"forge": 1.05, "oven": 1.25}.get(h.kind, 0.72) * (0.6 + 0.4 * f)
         stack = (0.42, 0.40)  # half its width and depth above
         brick = st.ground in ("brick", "mud") or h.kind == "oven" and st.ground != "ashlar"
@@ -716,11 +715,13 @@ class _Maker:
         # the stack
         c = o + way * stack[1]
         lo = min(breast - 0.7, top - 0.3) if roof.slopes else p.eaves - 0.2
+        if not k.rooms and (fall is not None or self.wear.there(f"{p.name} roof", roof) is not None or self.wear.age > 0.4):
+            lo = floor  # one sees in through the roof: it stands on the ground
         if top - lo > 0.2:
             q = [c - u * stack[0] + way * stack[1], c + u * stack[0] + way * stack[1], c + u * stack[0] - way * stack[1], c - u * stack[0] - way * stack[1]]
             for j in range(4):
                 k.part(name, "stack", j)
-                w = Wall(f"{name} stack {j}", tuple(q[j][:2]), tuple(q[(j + 1) % 4][:2]), lo, top, kind, 0.18, [], None, 0.0, (j % 2, j % 2), np.asarray(st.stone) * 0.85, self.plaster, self.moss, 0.0, 0.0)
+                w = Wall(f"{name} stack {j}", tuple(q[j][:2]), tuple(q[(j + 1) % 4][:2]), lo, top, "ashlar" if kind == "rubble" else kind, 0.18, [], None, 0.0, (j % 2, j % 2), np.asarray(st.stone) * 0.85, self.plaster, self.moss, 0.0, 0.0)
                 W.make(k, w, mortar=st.mortar, inside="mortar", skin=self.skin)
             if self.skin and fall is None:
                 k.part(name, "cap")
@@ -732,7 +733,6 @@ class _Maker:
                     k.add("jar", c + u * 0.16 * s * (h.wide > 1.4) + Z * (top - c[2] + 0.08), rot(2, 1.0 + s), (0.85, 0.85, 1.35), (0.30, 0.13, 0.07), 0.2, (1, 1, 1))
                     if h.wide <= 1.4:
                         break
-        del big
 
     def _chimney_top(self, h, p, roof) -> float:
         if not roof.slopes:
