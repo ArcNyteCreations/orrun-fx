@@ -76,6 +76,20 @@ At 1 mm (and up to 1.5) a skin has pores, the fine net of skin lines, the crease
 detail recipe of [C2](C2.md), worked out by the renderer where a ray meets the skin. *Pores* and *Fine wrinkles* on Skin Surface
 scale them, and age deepens them. A pore stops growing at 0.25 mm and then there are more of them; a wrinkle stops at 0.1 mm deep. Cheek pores follow [Flament 2015](https://doi.org/10.2147/CCID.S74401).
 
+## Definition
+
+*Definition* on Skin Surface (and on the Skin page) says how much close-up detail a skin shows. New characters start at 1.
+
+- **Fine lines** get deeper everywhere: about 30 µm on a face and 40 µm on the body at 1, against 12 and 22 at 0. Primary skin
+  lines measure 20 to 100 µm ([review](https://pmc.ncbi.nlm.nih.gov/articles/PMC11202021/)).
+- **Pores** on a face get their full width, about 0.5 mm on the cheeks ([Flament 2015](https://doi.org/10.2147/CCID.S74401)); at 0 they
+  stop at 0.25 mm. The nose, forehead and chin are judged against the cheeks, not measured.
+- **The face** also gets the small differences in pigment and blood, 1 to 7 mm across, that were measured on three scanned heads. The
+  heads differ by 2 to 3 times, so anything from 0.5 to 2 is a real face.
+
+Nothing was measured for the body's colors at that size, so they stay as they are. A Skin Surface saved before Definition existed keeps
+its look: it counts as 0 until you move the slider, which moves the node to its newest version.
+
 ## Rendering
 
 The first render of a body bakes its skin at 1 mm (about one to two minutes); another skin on the same body takes seconds, and

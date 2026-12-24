@@ -7844,6 +7844,56 @@
    "wrinkles": 1.0
   }
  },
+ "skin_surface@2": {
+  "inputs": [
+   "skin",
+   "definition",
+   "pores",
+   "wrinkles",
+   "roughness",
+   "oiliness",
+   "scatter",
+   "coat",
+   "sheen",
+   "film"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "anisotropic": 0.0,
+   "coat": 0.05,
+   "coat_ior": 1.44,
+   "coat_roughness": 0.5,
+   "coat_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "definition": 1.0,
+   "film": 0.0,
+   "film_ior": 1.33,
+   "ior": 1.44,
+   "oiliness": 1.0,
+   "pores": 1.0,
+   "roughness": 0.5,
+   "scatter": 1.0,
+   "sheen": 0.0,
+   "sheen_roughness": 0.5,
+   "sheen_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "specular": 0.5,
+   "specular_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "wrinkles": 1.0
+  }
+ },
  "skin_tone@1": {
   "inputs": [
    "skin",

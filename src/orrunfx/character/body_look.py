@@ -185,7 +185,7 @@ def _palette(m: _Mesh, t, maps: dict) -> tuple:
     return t.ravel(), np.arange(3 * len(t)), uv, small
 
 
-def _bake_skin(points, tris, look, sel, cell_mm, log):
+def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None):
     from . import scan_skin as SS
 
     m = _mesh(points, tris, look, sel)
@@ -200,7 +200,9 @@ def _bake_skin(points, tris, look, sel, cell_mm, log):
     maps = _split(_Mesh(m.points @ up, m.tris, m.uv, m.of_tri), normals, look)  # the importer turns it back Z up
     relief = any(look.materials[i].normal is not None for i in np.unique(m.of_tri))
     st = SS.import_scan(maps, cell_mm=cell_mm, face=True, flip="off", subdiv=0, log=log, parts="all",
-                        recipe=not relief, keep_normals=True)  # fmt: skip
+                        recipe=not relief and wear is None, keep_normals=True)  # fmt: skip
+    if wear is not None:
+        wear(st)
     return st, steps
 
 
@@ -258,10 +260,11 @@ def topology(tris) -> str:
     return hashlib.sha256(np.ascontiguousarray(tris, "<i4").tobytes()).hexdigest()[:16]
 
 
-def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=lambda _s: None) -> dict | None:
+def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=lambda _s: None, wear=None) -> dict | None:
     """Bakes ``look`` on the rest body (``points`` metres, Z up, facing -Y; ``tris`` in the file's order) into the
     ``look`` folder beside the package's root layer. Returns what the command reports, or None when the file has no
-    colours of its own (what it names but can't be read is still reported). The folder appears only when it is complete."""
+    colours of its own (what it names but can't be read is still reported). The folder appears only when it is complete.
+    ``wear(store)`` may put a skin of our own on the baked skin in place of the one read from the file's colours."""
     if len(look.material) != len(tris):
         raise ValueError(f"the file's materials cover {len(look.material):,} triangles, its shape has {len(tris):,}")
     if not SKIN_MM_RANGE[0] <= skin_mm <= SKIN_MM_RANGE[1]:
@@ -291,7 +294,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
     try:
         sel = np.nonzero((kind_of == "skin") & ok)[0]
         if len(sel):
-            st, steps = _bake_skin(points, tris, look, sel, skin_mm, log)
+            st, steps = _bake_skin(points, tris, look, sel, skin_mm, log, wear)
             add("skin", "skin", st, sel, steps)
         for i, k in enumerate(kinds):
             sel = np.nonzero((look.material == i) & ok)[0]

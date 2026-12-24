@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import re
 from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +21,7 @@ SKIN_EDITS = ("set_character_skin", "apply_people", "save_people")
 # the sliders: name -> (node type, its setting, the panel's group)
 SLIDERS = {
     **{k: ("skin_tone", k, "Skin") for k in ("tone", "undertone", "redness", "tan", "age", "unevenness", "veins")},
-    "pores": ("skin_surface", "pores", "Skin"), "wrinkles": ("skin_surface", "wrinkles", "Skin"),
+    "definition": ("skin_surface", "definition", "Skin"), "pores": ("skin_surface", "pores", "Skin"), "wrinkles": ("skin_surface", "wrinkles", "Skin"),
     "freckles": ("skin_freckles", "density", "Marks"), "freckle_size": ("skin_freckles", "size", "Marks"),
     "freckle_strength": ("skin_freckles", "darkness", "Marks"), "freckle_seed": ("skin_freckles", "seed", "Marks"),
     "moles": ("skin_moles", "count", "Marks"), "mole_size": ("skin_moles", "size", "Marks"),
@@ -207,6 +208,7 @@ class SkinCommands:
     def _own_skin(self, name: str) -> str:
         """The Character Skin node only this character wears; one it shares is copied for it, looking the same."""
         from ..core.nets import KEY
+        from ..core.nodegraph import NODE_TYPES, node_type
         from . import skin_recipe as R
         from .skin_nodes import KINDS, OUTPUT, own_seed
 
@@ -243,6 +245,8 @@ class SkinCommands:
                     p["seed"] = own_seed(p["seed"], name)
                 if n["type"] == OUTPUT:
                     p |= {"character": name, "each": False}
+                for v in range(n.get("version", 1) + 1, NODE_TYPES[n["type"]].version + 1):  # the copy is of the newest version
+                    p = (node_type(n["type"], v).upgrade or dict)(p)
                 x, y = n["pos"]
                 new[k] = g.add_node(n["type"], g.unique_id(f"{node_name(name)}_{n['type']}"), p, [x + 40.0, y + 90.0])
                 for f in ("anim", "expr", "flags", KEY):
@@ -295,6 +299,8 @@ class SkinCommands:
                     g.connect(e["from"], e["out"], node, "skin")
                     g.connect(node, "skin", out, "skin")
                     chain.insert(1, node)
+                if set(params) - set(g.nodes[node]["params"]):  # a setting that came with a later version
+                    g.upgrade_node(node)
                 for k, v in params.items():
                     by = "an expression" if any(c.partition(".")[0] == k for c in g.nodes[node].get("expr") or {}) else (
                         "a wire" if any(e["to"] == node and e["in"] == k for e in g.links) else "")  # fmt: skip
@@ -314,7 +320,7 @@ class SkinCommands:
             self._set_skin(name, {t: settings_of(skin, t) | ({"instead": True} if "instead" in NODE_TYPES[t].params else {})
                                   for t in CHAIN if t != "skin_surface"})  # fmt: skip
         else:
-            self._add_skin(name, skin)
+            self._add_skin(name, replace(skin, surface={**skin.surface, "definition": 1.0}))
         return who
 
     def _draw(self, people: Any, seed: int, age: float) -> dict | None:
@@ -335,8 +341,9 @@ class SkinCommands:
         p: dict[str, Any] = {"seed": seed, "weight_1": 0.0}
         for i, (k, w) in enumerate(mix, 1):
             p |= {f"people_{i}": k, f"weight_{i}": w / max(sum(x for _k, x in mix), 1e-9)}
-        r = SimpleNamespace(nodes=[("people", "skin_people", p, {}), ("worn", "skin_output", {"character": ", ".join(names), "each": True}, {})],
-                            links=[("people", "skin", "worn", "skin")],
+        r = SimpleNamespace(nodes=[("people", "skin_people", p, {}), ("surface", "skin_surface", {"definition": 1.0}, {}),
+                                   ("worn", "skin_output", {"character": ", ".join(names), "each": True}, {})],
+                            links=[("people", "skin", "surface", "skin"), ("surface", "skin", "worn", "skin")],
                             sliders=[("people.people_1", "People"), ("people.seed", "Person"), ("people.variation", "Variation")])  # fmt: skip
         add_recipe(self, r, f"{node_name(base)}_skin", f"Skin of {base}")
 
