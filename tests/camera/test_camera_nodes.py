@@ -11,6 +11,7 @@ from orrunfx.camera import optics as O
 from orrunfx.camera import rigs as R
 from orrunfx.camera import solve as S
 from orrunfx.core.commands import CommandError, Engine
+from orrunfx.core.nodegraph import GraphError
 from orrunfx.core.render_camera import camera_at, camera_of, cut_frames
 
 
@@ -42,6 +43,14 @@ def test_a_body_alone_is_a_plain_camera(e):
     c = camera_at(e.scene, 0)
     assert c["eye"] == [0, -4, 1] and np.allclose(c["target"], [0, 0, 1]) and np.allclose(c["up"], [0, 0, 1])
     assert "lens" not in c and c["fov"] == pytest.approx(math.degrees(2 * math.atan(18 / 50 / (16 / 9))), abs=1e-4)
+
+
+def test_a_camera_deleted_meanwhile_is_a_plain_error(e):
+    """The view lists the cameras, the engine's thread deletes one, the view asks for its place: refused, not a KeyError."""
+    out = chain(e)[-1]
+    e.delete_node(out)
+    with pytest.raises(GraphError, match="deleted"):
+        camera_at(e.scene, 0, out)
 
 
 def test_moving_a_camera_keeps_the_simulation(e):

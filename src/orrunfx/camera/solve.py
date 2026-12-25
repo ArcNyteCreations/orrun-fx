@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.nodegraph import GraphError
 from . import motion as M
 from . import optics as O
 from . import rigs as R
@@ -95,7 +96,9 @@ def path(scene, node: str, upto: float, motion: M.Motion | None = None) -> Path:
     """The solved path of the Camera node ``node``, at least to frame ``upto``. GraphError when its nodes can't work."""
     motion = motion if motion is not None else M.of(scene)
     part = _upstream(scene.graph, node)
-    p = scene.graph["nodes"][node]["params"]
+    if node not in part["nodes"]:  # deleted by an edit on the engine's thread since the caller listed the cameras
+        raise GraphError(f"no camera {node!r}: it was deleted")
+    p = part["nodes"][node]["params"]
     own = bool(p.get("width") and p.get("height"))  # a picture size of its own
     w, h = (int(p["width"]), int(p["height"])) if own else (scene.render.width, scene.render.height)
     aspect = w * float((getattr(scene.render, "options", None) or {}).get("pixel_aspect", 1.0)) / max(1, h)
