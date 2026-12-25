@@ -86,7 +86,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
             "rig_chain", "rig_bone_remove", "rig_bone_mirror", "rig_bind", "rig_bind_auto", "rig_ik", "rig_ik_fk",
             "rig_soft", "rig_weights", "rig_weight_paint", "rig_weight_transfer", "rig_weight_probe"),
     "rig_parts": ("rig_part_save", "rig_part_list", "rig_part_add"),  # joints saved once, fitted to any model (docs/RIG_MODE.md)
-    "vehicles": ("vehicle_add", "vehicle_wheels", "vehicle_hitch", "vehicle_report"),  # any model on wheels (docs/VEHICLES.md)
+    "vehicles": ("vehicle_add", "vehicle_wheels", "vehicle_suspension", "vehicle_sample", "vehicle_hitch", "vehicle_report"),  # any model on wheels (docs/VEHICLES.md)
     # the one animation core and skeleton schema (docs/plans/rig-foundation.md): channels in frames, keys with
     # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
     "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "skel_info",

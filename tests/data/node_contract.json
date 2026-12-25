@@ -8182,6 +8182,30 @@
    "size": 0.05
   }
  },
+ "suspension@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "arms": "",
+   "axle": "all",
+   "axle_parts": "",
+   "damping": 0.35,
+   "links": "",
+   "points": "",
+   "rods": "",
+   "shocks": "",
+   "springs": "",
+   "stiffness": 0.0,
+   "travel": 0.0,
+   "type": "auto",
+   "upper_arms": "",
+   "uprights": ""
+  }
+ },
  "tank@1": {
   "inputs": [],
   "outputs": [

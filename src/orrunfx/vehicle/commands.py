@@ -12,8 +12,9 @@ import numpy as np
 
 from . import model as M
 from . import nodes as N
+from . import samples as SA
 
-VEHICLE_COMMANDS = ("vehicle_add", "vehicle_wheels", "vehicle_hitch", "vehicle_report")
+VEHICLE_COMMANDS = ("vehicle_add", "vehicle_wheels", "vehicle_suspension", "vehicle_sample", "vehicle_hitch", "vehicle_report")
 VEHICLE_READS = ("vehicle_report",)
 
 
@@ -150,6 +151,116 @@ class VehicleCommands:
              "hard": bool(c.hard[i]), "sprung": bool(c.sprung[i]),
              "middle": np.round(mid[i], 5).tolist(), "radius": round(float(c.radius[i]), 5), "width": round(float(c.width[i]), 5),
              "load": round(float(c.load[i]), 1)} for i, w in enumerate(c.wheels)]}  # fmt: skip
+
+    def vehicle_suspension(self, node: str, type: str | None = None, axle: str = "all", parts: dict | None = None, points: dict | None = None,
+                           settings: dict | None = None) -> dict:
+        """Let a vehicle's own axles, arms, springs and shocks carry its wheels: puts a Suspension node before Vehicle ``node``, or
+        changes the one that speaks of the same ``axle`` ("all", "front", "rear", or "1" to "6" from the front). ``type``: "auto" (from
+        the parts; what a new one is), "fixed" (axle fast on the body), "straight", "solid axle", "pivot axle" (rocks round one pin, as a wagon's front one),
+        "arm" (trailing arm or swing axle), "double wishbone", "strut" or "fork". ``parts``: {role: [part names]} with roles axle, arms,
+        upper_arms, uprights, springs (a flat one is a leaf spring), shocks, rods (their sliding halves) and links; a role left out is found
+        by such names, ["none"] says there are none. ``points``: {part: [[x, y, z] on the body, [x, y, z] at the wheel]} for ends found wrong. ``settings``: {stiffness of
+        each spring [N/m], damping, travel [m]}. Returns the axles with the type, wheels, moving parts and springs of each. One undo step."""
+        from . import linkage as L
+
+        v, _ = self._vehicle_nodes(node)
+        if type is not None and type not in L.TYPES:
+            raise _err(f"type must be one of {', '.join(L.TYPES)}")
+        given = dict(settings or {})
+        odd = [k for k in given if k not in ("stiffness", "damping", "travel")]
+        if odd:
+            raise _err(f"no setting {odd[0]!r}: Suspension has stiffness, damping and travel")
+        odd = [k for k in parts or {} if k not in L.ROLES]
+        if odd:
+            raise _err(f"no role {odd[0]!r}: they are {', '.join(L.ROLES)}")
+        new = {"axle": str(axle), **given}
+        if type is not None:
+            new["type"] = type
+        for role, some in (parts or {}).items():
+            if not isinstance(some, (list, tuple)) or not all(isinstance(k, str) for k in some):
+                raise _err(f"{role} must be a list of part names")
+            new["axle_parts" if role == "axle" else role] = ", ".join(some)
+        if points is not None:
+            new["points"] = json.dumps(points)
+        g0 = self.scene.graph
+        at, have = v, None
+        while (src := next((k["from"] for k in g0["links"] if k["to"] == at and k["in"] == "field"), None)) is not None and g0["nodes"][src]["type"] == "suspension":
+            have = src if g0["nodes"][src]["params"].get("axle", "all") == str(axle) else have
+            at = src
+        to = at if str(axle) == "all" else v  # (the last one that speaks of an axle counts: one for all goes before those for one)
+        last = next((k["from"] for k in g0["links"] if k["to"] == to and k["in"] == "field"), None)
+        if last is None:
+            raise _err(f"{v!r} has nothing wired into it")
+        out = {}
+
+        def put(g):
+            if have:
+                for k, x in new.items():
+                    g.set_param(have, k, x)
+                out["suspension"] = have
+                return
+            out["suspension"] = g.add_node("suspension", g.unique_id(f"{v}_suspension", numbered=False), new)
+            for k in [k for k in g.data["links"] if k["to"] == to and k["in"] == "field"]:
+                g.disconnect(k["from"], k["out"], to, "field")
+            g.connect(last, "field", out["suspension"], "field")
+            g.connect(out["suspension"], "field", to, "field")
+
+        self._edit(f"suspension of {v}", put)
+        built = N.train_of(self._cooks(v))[0].v  # (says here what doesn't fit; the scene then stays as it was)
+        ln = built.links
+        rows = []
+        for i, g in enumerate(ln.groups if ln is not None else []):
+            assert ln is not None
+            rows.append({"type": g.kind, "wheels": [built.wheels[w].part for w in g.wheels], "parts": [p.part for p in ln.parts if p.group == i],
+                         "travel": round(float(built.travel[g.wheels[0]]), 4),
+                         "springs": [{"part": p.part, "stiffness": round(float(p.k), 1), "leaf": p.leaf} for p in ln.pushers if p.group == i and p.spring]})  # fmt: skip
+        return {**out, "axles": rows}
+
+    def vehicle_sample(self, kind: str = "solid axle", drive: bool = True) -> dict:
+        """Add a plain rolling frame, only boxes, rods and coils, to see one kind of real suspension at work: "solid axle", "leaf springs",
+        "trailing arm", "double wishbone", "strut", "motorcycle" or "wagon" (hard wheels, no springs, a front axle that rocks). With
+        ``drive`` it goes over a strip with humps by turns left and right. Returns {model, vehicle, suspension, drive, ground}."""
+        if kind not in SA.KINDS:
+            raise _err(f"kind must be one of {', '.join(SA.KINDS)}")
+        made, mine = SA.parts(kind)
+        out: dict = {}
+
+        def add(g):
+            def put(base, some, how):
+                top = g.add_node("field_boolean", g.unique_id(base, numbered=False), {"mode": "union"})
+                for i, (name, (t, p)) in enumerate(some.items()):
+                    k = g.add_node(t, g.unique_id(f"{base}_{name}", numbered=False), p)
+                    g.connect(k, "field", top, "b" if i else "a")
+                out[how] = top
+
+            from ..core import scene_objects as SO
+
+            put(kind.replace(" ", "_"), made, "model")
+            if drive:
+                put("humps", SA.bumps(18.0), "ground")
+                SO.adopt(g, out["ground"])
+            v = g.add_node("vehicle", g.unique_id(f"{out['model']}_vehicle", numbered=False), {"forward": "+X", **mine})
+            s = g.add_node("suspension", g.unique_id(f"{v}_suspension", numbered=False), {})
+            g.connect(out["model"], "field", s, "field")
+            g.connect(s, "field", v, "field")
+            out.update(vehicle=v, suspension=s)
+            end = v
+            if drive:
+                from ..fields import curves as CV
+
+                pts = [CV.point([18.0 * k / 3.0, 0.0, 0.0]) for k in range(4)]
+                road = g.add_node("field_spline", g.unique_id(f"{out['model']}_path", numbered=False), {"points": json.dumps(CV.recalc(pts)), "radius": 0.01})
+                SO.put(g.data, SO.fresh(g.data, road), node=road, render=False)
+                end = g.add_node("vehicle_drive", g.unique_id(f"{out['model']}_drive", numbered=False), {"speed": 3.0})
+                for a, i in ((v, "field"), (road, "curve"), (out["ground"], "ground")):
+                    g.connect(a, "field", end, i)
+                out.update(drive=end, curve=road)
+            SO.adopt(g, end)
+            g.data["display"] = end
+
+        self._edit(f"{kind} sample", add)
+        self._cooks(out.get("drive", out["vehicle"]), 1.0)
+        return out
 
     def vehicle_hitch(self, node: str, trailer: str = "", hitch: list | None = None, coupling: list | None = None) -> dict:
         """Hitch vehicle ``trailer`` behind vehicle ``node`` (no trailer: unhitch). A trailer may pull another. A Drive node

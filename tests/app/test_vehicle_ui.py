@@ -90,3 +90,15 @@ def test_rig_parts_fit_and_save(win, monkeypatch):
     w.rig_panel.parts_btn.click()
     w.rest()
     assert "My axles" in [p["name"] for p in w.engine.rig_part_list()["parts"]]
+
+
+def test_a_suspension_sample_shows_its_settings(win):
+    w = win
+    next(a for a in w.suspension_menu.actions() if a.text() == "Trailing Arm").trigger()
+    w.rest()
+    assert w.engine.get_node(w.selected_node)["type"] == "vehicle_drive"
+    assert "Suspension" in [p.toggle.text() for p in w.findChildren(PropPanel)]
+    w.act_suspension.trigger()  # it has one: found again, not doubled
+    w.rest()
+    assert sum(n["type"] == "suspension" for n in w.engine.scene.graph["nodes"].values()) == 1
+    w._on_done("vehicle_sample", {k: v for k, v in w.engine.vehicle_sample("strut", drive=False).items()})  # as an agent adds one

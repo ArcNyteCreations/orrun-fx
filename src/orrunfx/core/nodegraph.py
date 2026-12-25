@@ -246,6 +246,7 @@ class Ctx:
     view: dict | None = None  # the render camera, when a node of the graph reads it (core/scene_view.py)
     final: bool = False  # cooked for the final picture, not for the viewport
     keys: dict = field(default_factory=dict)  # the node's own keyframes by channel, for what adds up over the shot
+    above: Callable[[str, str, str], list[str]] | None = None  # (input, node type, type to stop at) -> the nodes of that type upstream
 
     @property
     def time(self) -> float:
@@ -2074,6 +2075,20 @@ class _Run:
     def incoming(self, node_id: str, socket: str) -> list[dict]:
         return self.by_input.get((node_id, socket), [])
 
+    def _above(self, node_id: str, socket: str, kind: str, stop: str) -> list[str]:
+        """The nodes of type ``kind`` that feed an input, not looking past nodes of type ``stop``; muted ones left out."""
+        out, seen, todo = [], set(), [e["from"] for e in self.incoming(node_id, socket)]
+        while todo:
+            k = todo.pop()
+            n = self.g.nodes[k]
+            if k in seen or n["type"] == stop:
+                continue
+            seen.add(k)
+            if n["type"] == kind and not n.get("flags", {}).get("bypass"):
+                out.append(k)
+            todo += [e["from"] for s in self.g.type_of(k).inputs for e in self.incoming(k, s.name)]
+        return out
+
     def key(self, node_id: str) -> str:
         keys = self.keys
         if node_id not in keys:
@@ -2145,7 +2160,8 @@ class _Run:
             if self.g.nodes[node_id].get("flags", {}).get("bypass"):
                 return _bypassed(t, inputs)
             data = self.g.data
-            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it, data.get("view"), bool(data.get("final")), self.g.nodes[node_id].get("anim") or {}), inputs, p)
+            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it, data.get("view"), bool(data.get("final")), self.g.nodes[node_id].get("anim") or {},
+                              lambda inp, kind, stop: self._above(node_id, inp, kind, stop)), inputs, p)
         except GeometryError as e:  # an attribute or group a node needs is missing, etc.
             raise GraphError(f"node {node_id!r}: {e}") from None
 

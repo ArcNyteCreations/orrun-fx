@@ -15,7 +15,7 @@ import numpy as np
 
 from ..fields import features as F
 from ..fields.model import FieldError, FieldModel
-from ..rig.solve import to_euler
+from ..rig.solve import min_rot, to_euler
 from .model import FORWARD, Shape, VehicleError, Wheel
 
 WHEEL = re.compile(r"wheel|tire|tyre", re.I)
@@ -431,12 +431,13 @@ def pressed(child: str, name: str, radius: float, width: float, high: float, pre
 
 
 def posed(f: FieldModel, node_id: str, body: tuple[np.ndarray, np.ndarray], moves: dict[str, tuple[np.ndarray, np.ndarray]],
-          tires: dict[str, dict]) -> FieldModel:  # fmt: skip
+          tires: dict[str, dict], gives: dict[str, dict] | None = None) -> FieldModel:  # fmt: skip
     """``f`` as the vehicle stands: the whole moved by ``body`` (R, t), and each part of ``moves`` by its own (R, t), both
     from where the field was modelled. ``tires``: part -> {"owner": the moved part it belongs to, "middle" and "axle" of the
     wheel as it stands, "ground": the ground's way up there, "radius", "width", "high": from its middle to the
     ground, "press": how much of it that takes away, "bulge", "rim": the radius that keeps its shape, "edge": a second flat (its way up, how
-    far below the middle)}."""
+    far below the middle)}. ``gives``: part of ``moves`` -> {"stretch": (its fixed end, the way along it, factor)} or {"bend": (middle, the
+    way along it, half its length, the way up, how far its middle goes that way)}, as it was modelled."""
     tr = Tree(f)
     nodes, tags = f.nodes, f.tags
     B, b = body
@@ -450,6 +451,26 @@ def posed(f: FieldModel, node_id: str, body: tuple[np.ndarray, np.ndarray], move
         name = f"{part}:moved"
         new[name] = {"kind": "union", "children": [part], "transform": _between(tr, part, B.T @ R, B.T @ (t - b))}
         into[part] = name
+    for part, q in (gives or {}).items():
+        A, a, k = tr.above[part]
+        name = f"{part}:give"
+        if "stretch" in q:
+            at, way, factor = q["stretch"]
+            Q = min_rot(np.array([0.0, 0.0, 1.0]), way)
+            deform = {"kind": "deform", "child": f"{name}:in", "op": "stretch", "axis": 2, "factor": float(factor)}
+        else:
+            at, way, half, up, rise = q["bend"]
+            up = up - (up @ way) * way
+            up /= np.linalg.norm(up)
+            Q = np.stack([way, np.cross(up, way), up], 1)
+            off = [[0.0, 0.0, 2.0 * float(rise) if x == 1 else 0.0] for _z in range(2) for _y in range(2) for x in range(3)]
+            deform = {"kind": "deform", "child": f"{name}:in", "op": "lattice", "counts": [3, 2, 2], "offsets": off,
+                      "lo": [-half] * 3, "hi": [half] * 3}  # fmt: skip
+        new[f"{name}:in"] = {"kind": "union", "children": [part], "transform": {**_put(Q.T @ A, Q.T @ (a - at)), "scale": float(k)}}
+        new[f"{name}:bent"] = deform
+        new[name] = {"kind": "union", "children": [f"{name}:bent"],
+                     "transform": {**_put(A.T @ Q, A.T @ (at - a) / k), "scale": 1.0 / float(k)}}  # fmt: skip
+        new[f"{part}:moved"]["children"] = [name]
     for part, q in tires.items():
         if q["press"] <= 0.0 or part in tr.blocked:
             continue
