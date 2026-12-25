@@ -8,11 +8,11 @@ format 46). Rule: never worse than Blender, with Blender's words.
 
 | Step | What | Check |
 |---|---|---|
-| A1 | Paint shows in Solid and Material as well as Rendered: colour in Solid; colour, roughness, metal and glow in Material. Painting no longer forces Rendered | A stroke, a fill and a smart material each change the pixels they cover in both views, to the colour painted; unpainted objects draw as before |
+| A1 | Paint shows in Solid and Lit as well as Rendered: colour in Solid; colour, roughness, metal and glow in Lit. Painting no longer forces Rendered | A stroke, a fill and a smart material each change the pixels they cover in both views, to the colour painted; unpainted objects draw as before |
 | A2 | In Rendered, new paint appears without leaving the view | Paint in Rendered, with a second change before the first is ready: the last one shows, every time |
 | A3 | The app doesn't close on a light preset in Rendered while painting | The cause is found and reproduced, or the report says what was tried; lights and paint changed together 50 times in Rendered, no crash |
 | A4 | An edit never moves the playhead, also with auto-cook on, also with a second edit while the first is still cooking | Cloth over a box, frame 80, key then colour: the frame field says 80 all the way through, and the cook ends at 80 |
-| A5 | Every paint click is answered at once: the layer list and the status say what was laid down, in any view. Two quick strokes share a layer | A fill in Material lists its layer; two strokes sent before the first returns make one layer |
+| A5 | Every paint click is answered at once: the layer list and the status say what was laid down, in any view. Two quick strokes share a layer | A fill in Lit lists its layer; two strokes sent before the first returns make one layer |
 
 ## Part B: settings
 
@@ -29,7 +29,7 @@ format 46). Rule: never worse than Blender, with Blender's words.
 |---|---|---|
 | C1 | Orbit around the point under the mouse (Blender's Auto Depth), zoom towards it; both can be turned off in Preferences | The point under the mouse stays put on screen through an orbit; over empty space the view turns as before |
 | C2 | Saved views: name a view, jump to it from the View menu or a key; kept with the scene | Save two, move, press the key: the same picture; they survive save and open, and undo |
-| C3 | Find a node by name, label, type or setting: in the graph (Ctrl+F) and in Search (Ctrl+K), also inside groups | "snow" in the village graph lands on that node, framed and selected |
+| C3 | Find a node by name or kind: in the graph (Ctrl+F) and in Search (Ctrl+K), also inside groups | "snow" in the village graph lands on that node, framed and selected |
 | C4 | Tidy the whole graph or the selected nodes: laid out left to right, wires short, no overlaps | No two cards overlap, every wire runs left to right, groups and notes keep their nodes; one undo step |
 | C5 | Typed lengths in Edit mode are metres, as in the sidebar; "5mm" and "5cm" also work | E, 0.5, Return on a 1 m cube makes 0.5 m |
 

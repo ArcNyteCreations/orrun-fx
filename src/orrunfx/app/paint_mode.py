@@ -433,6 +433,7 @@ class PaintMode(DrawMode):
         if self._lit():
             color, ch = self.lays_down()
             self.send("paint_fill_region", point=[round(float(v), 6) for v in p], by=self.fill_by, color=color, channels=ch)
+            self.win.notice("Filling: it comes as a new layer on top", 3000)  # at once: the picture can take a while
 
     def end_path(self) -> None:
         pts, self.path = self.path, []

@@ -199,3 +199,25 @@ def test_another_object_gets_none_of_the_last_ones_clicks():
     with contextlib.suppress(AttributeError):
         pm.refresh()
     assert (pm.node, pm.path, pm.source, pm.last) == ("b", [], None, None)
+
+
+def test_two_quick_strokes_share_the_new_layer():
+    """The second stroke waits for the layer the first one makes (a bot got two layers, 2026-12-25)."""
+    from types import SimpleNamespace as NS
+
+    from orrunfx.app.paint_mode import PaintMode
+
+    sent, layer = [], [None]
+    m = NS(tool="paint", drying=[], _own=0, _held=[], win=NS(notice=lambda *a: None), send=lambda c, **a: sent.append(a.get("layer")))
+    m._lit = lambda: True
+    m.paint_layer = lambda: layer[0]
+    m.wait_for_paint = lambda: False
+    m._wet_colour = lambda: None
+    m.stroke_args = lambda s: {} if layer[0] is None else {"layer": layer[0]}
+    stroke = {"points": [[0.0, 0.0, 0.0]], "radius": 0.1}
+    PaintMode.finish(m, stroke)
+    PaintMode.finish(m, stroke)
+    assert sent == [None] and len(m.drying) == 2, "the second is drawn wet and waits"
+    layer[0], m._own = 0, 0
+    PaintMode._send_held(m)
+    assert sent == [None, 0] and not m._held
