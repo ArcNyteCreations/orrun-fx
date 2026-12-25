@@ -2,29 +2,36 @@
 """The Curves editor: a node's animated channels as curves over frames (Blender's Graph Editor, Houdini's
 Animation Editor).
 
-Keys are diamonds. Drag a key to move it (Shift: value only, Ctrl: frame only); double-click on a channel's
-curve to add a key there; right-click a key to change its interpolation or delete it; X deletes the selected
-key. Drag the end of the selected key's handle to bend the curve (Shift: that side alone, a corner). With several channels each is scaled to fit (N toggles, like Blender's Normalize). Expression
-channels draw dash-dot-dot (they cannot be dragged: edit the expression); keyed curves differ by line style as well
-as colour. Home frames everything (Fit), B bakes a channel to a key
-on every frame.
+Keys are diamonds. Click one, Shift+click more, drag a box round them, or press A for all. Drag a chosen key to move them all,
+on every channel (Shift: value only, Ctrl: frame only). G moves and S scales them with the mouse, as in Blender: X or Y keeps
+to one axis, a typed number is exact, a click keeps it and Escape puts everything back. X deletes, Ctrl+C and Ctrl+V copy and
+paste at the playhead, Shift+D copies and moves. Right-click for interpolation, handle types and the slider tools (Scale
+Average, Push Pull ...). Whatever it changes, on however many channels, is one undo step.
 
-Like every editor here, it only reports edits: the window turns them into the ``set_keyframes``,
-``set_keyframe`` and ``delete_keyframe`` commands an agent can call too.
+Double-click on a curve to add a key there. Drag the end of a key's handle to bend the curve (Shift: that side alone, a
+corner). With several channels each is scaled to fit (N toggles, like Blender's Normalize). Expression channels draw
+dash-dot-dot (they cannot be dragged: edit the expression); keyed curves differ by line style as well as colour. Home frames
+everything (Fit), B bakes a channel to a key on every frame.
+
+Like every editor here, it only reports edits: the window turns them into the ``set_keyframes``, ``set_keyframe``,
+``delete_keyframe`` and ``anim_edit_keys`` commands an agent can call too.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QWidget
 
 from ..anim import curve as _C
 from ..anim import keys as _K
+from ..anim import many as _M
 from ..core.animation import INTERPOLATIONS
 from .theme import TOKENS
+from .timeline import label_step
 
 CHANNEL_COLOURS = ("#ffc857", "#c9a7ff", "#f59ac8", "#4cc2ff", "#e6e6e6", "#ff9f5a", "#9be564", "#b8b8ff")
 AXIS_COLOURS = {"x": "#ff5c5c", "y": "#7bd88f", "z": "#6cb6ff"}  # Blender's axis colours
@@ -32,14 +39,21 @@ KEY_R = 6.0
 # curves told apart by line style as well as tone (bible v3 section 5: colour alone fails for colour-blind users)
 LINE_STYLES = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine, Qt.PenStyle.DotLine, Qt.PenStyle.DashDotLine)
 MARGIN = 36.0
+CLICK = 3.0  # px the mouse may shake before a click is a drag
+SLIDE_PX = 200.0  # px from a slider tool's middle to its end
+OWN_KEYS = (Qt.Key.Key_Home, Qt.Key.Key_F, Qt.Key.Key_N, Qt.Key.Key_X, Qt.Key.Key_Y, Qt.Key.Key_Delete, Qt.Key.Key_A, Qt.Key.Key_G,
+            Qt.Key.Key_S, Qt.Key.Key_D, Qt.Key.Key_B)  # fmt: skip
+HANDLE_WORDS = {"free": "Free", "aligned": "Aligned", "vector": "Vector", "auto": "Automatic", "auto_clamped": "Auto Clamped"}
 
 
 class CurveEditor(QWidget):
     keysEdited = Signal(str, str, list)  # node, channel, new keys
+    manyEdited = Signal(str, dict)  # node, {channel: new keys}: one undo step
     keyAdded = Signal(str, str, float, float)  # node, channel, frame, value
     keyDeleted = Signal(str, str, float)  # node, channel, frame
     frameRequested = Signal(int)  # click on the ruler: move the playhead
     message = Signal(str)
+    chosen = Signal()  # another channel is the active one
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -50,24 +64,94 @@ class CurveEditor(QWidget):
         self.channels: dict[str, dict] = {}  # channel -> {"keys": [...], "expression": str|None, "samples": [...]}
         self.frame = 0
         self.view = [0.0, 48.0, -1.0, 1.0]  # frame min/max, value min/max
-        self._drag = None  # (channel, key index, start mouse, original keys)
+        self._grab: dict | None = None  # chosen keys that follow the mouse, by a drag or after G, S or a slider tool
+        self._box: dict | None = None  # a box being dragged
         self._bend = None  # (channel, key index, "hl" or "hr", original keys, one side alone)
         self._pan = None
-        self.selected: tuple[str, int] | None = None
+        self._active_key: tuple[str, int] | None = None
+        self.picked: set[tuple[str, int]] = set()  # the chosen keys: (channel, index); the active one is among them
+        self.fps = 24.0
+        self.clip: dict[str, list] = {}  # copied keys
+        self.fill_clean: Callable[[QMenu], None] = lambda _m: None  # the window adds the Clean Up menu
         self.user_view = False
         self.normalize = True  # with several channels, each is scaled to -1..1 so all are readable
         self.ranges: dict[str, tuple[float, float]] = {}
 
     # -- model ----------------------------------------------------------------------------------------
+    @property
+    def _active(self) -> tuple[str, int] | None:
+        return self._active_key
+
+    @_active.setter
+    def _active(self, key: tuple[str, int] | None) -> None:
+        was, self._active_key = self._active_key, key
+        if (was and was[0]) != (key and key[0]):
+            self.chosen.emit()
+
+    @property
+    def selected(self) -> tuple[str, int] | None:
+        """The active key; choosing one this way chooses it alone."""
+        return self._active
+
+    @selected.setter
+    def selected(self, key: tuple[str, int] | None) -> None:
+        self._active = key
+        self.picked = {key} if key is not None else set()
+
+    def rows(self) -> dict[str, list[int]]:
+        """The chosen keys, by channel."""
+        out: dict[str, list[int]] = {}
+        for chan, i in sorted(self.picked):
+            if 0 <= i < len(self._keys(chan)):
+                out.setdefault(chan, []).append(i)
+        return out
+
+    def span(self) -> tuple[float, float] | None:
+        """The frames the chosen keys cover, once there are two or more on a channel; else None: everything."""
+        rows = self.rows()
+        f = [_K.frame(self._keys(c)[i]) for c, mine in rows.items() for i in mine]
+        return (min(f), max(f)) if any(len(mine) > 1 for mine in rows.values()) else None
+
+    def _keys(self, chan: str) -> list:
+        return self.channels.get(chan, {}).get("keys", [])
+
+    def choose(self, rows: dict[str, list[int]]) -> None:
+        self.picked = {(c, i) for c, mine in rows.items() for i in mine}
+        if self._active not in self.picked:
+            self._active = min(self.picked, default=None)
+        self.update()
+
+    def select_all(self, on: bool = True) -> None:
+        self.choose({c: list(range(len(self._keys(c)))) for c in self.channels} if on else {})
+
     def set_channels(self, node: str | None, channels: dict[str, dict], frame_range: tuple[float, float]) -> None:
         if node != self.node:
             self.user_view = False
-            self.selected = None
-        self.node, self.channels = node, channels
+            self.selected = self._grab = self._box = self._bend = None
+        elif self._grab is not None and any(channels.get(c, {}).get("keys") != ks for c, ks in self._grab["was"].items()):
+            self._drop(False)  # the keys being dragged were changed by something else
+        if self._grab is None:
+            self._stay_chosen(channels)
+        self.node, self.channels = node, dict(channels)
+        if self._grab is not None:  # filled in again under a drag: it goes on
+            self._grab["shown"] = {c: self.channels[c] for c in self._grab["rows"]}
+            self._follow()
         self._ranges()
         if not self.user_view:
             self.frame_all(frame_range)
         self.update()
+
+    def _stay_chosen(self, channels: dict[str, dict]) -> None:
+        """The same keys stay chosen, by their frames, when the channels are filled in again."""
+        def find(key):
+            chan, i = key
+            if not 0 <= i < len(self._keys(chan)):
+                return None
+            f = _K.frame(self._keys(chan)[i])
+            return next(((chan, n) for n, k in enumerate(channels.get(chan, {}).get("keys", [])) if abs(_K.frame(k) - f) < 1e-3), None)
+
+        picked, active = {find(k) for k in self.picked} - {None}, find(self._active) if self._active else None
+        self.picked, self._active = picked, active if active in picked else min(picked, default=None)
 
     def set_frame(self, frame: int) -> None:
         if frame != self.frame:
@@ -163,12 +247,11 @@ class CurveEditor(QWidget):
 
     def _redrawn(self, chan: str, keys: list) -> None:
         """The channel shows ``keys`` while they are dragged, its curve too."""
-        from ..core.animation import evaluate_keys
-
         c = self.channels[chan]
         s = c.get("samples", [])
-        if s and not c.get("expression"):
-            s = [(f, float(evaluate_keys(keys, float(f)))) for f, _v in s]
+        if s and keys and not c.get("expression"):
+            ch = {"keys": keys, **c["how"]} if c.get("how") else keys  # its modifiers and how it goes on
+            s = [(f, float(_C.value_at(ch, float(f)))) for f, _v in s]
         self.channels[chan] = {**c, "keys": keys, "samples": s}
 
     def curve_at(self, p: QPointF) -> str | None:
@@ -196,7 +279,7 @@ class CurveEditor(QWidget):
         font.setPixelSize(t["size.xs"])
         p.setFont(font)
         # grid: frames along x, values along y
-        fstep = _nice((f1 - f0) / max(2, r.width() / 70))
+        fstep = label_step(r.width() / max(1e-6, f1 - f0), self.fps)  # numbered like the Timeline
         vstep = _nice((v1 - v0) / max(2, r.height() / 36))
         p.setPen(QPen(QColor(t["border"]), 1))
         f = math.ceil(f0 / fstep) * fstep
@@ -236,7 +319,7 @@ class CurveEditor(QWidget):
                 p.drawPath(path)
             for j, k in enumerate(c.get("keys", [])):
                 q = self.to_px(k[0], k[1], chan)
-                sel = self.selected == (chan, j)
+                sel = (chan, j) in self.picked
                 p.setPen(QPen(QColor(0, 0, 0, 200), 1.2))
                 p.setBrush(QColor(t["handle.box"]) if sel else QColor(t["text"]))
                 p.drawPolygon(QPolygonF([q + QPointF(0, -KEY_R), q + QPointF(KEY_R, 0), q + QPointF(0, KEY_R),
@@ -251,7 +334,15 @@ class CurveEditor(QWidget):
             for e in ends.values():
                 p.drawLine(q, e)
                 p.drawEllipse(e, 3.5, 3.5)
+        if self._box is not None:
+            p.setPen(QPen(QColor(t["handle.box"]), 1, Qt.PenStyle.DashLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(QRectF(self._box["start"], self._box["at"]).normalized())
         p.setClipping(False)
+        if self._grab is not None and self._grab.get("says"):
+            p.setPen(QColor(t["text"]))
+            p.drawText(QRectF(r.left() + 6, r.bottom() - 18, r.width() - 12, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       self._grab["says"])
         # legend
         x = r.left() + 6
         for i, chan in enumerate(self.channels):
@@ -272,6 +363,10 @@ class CurveEditor(QWidget):
     # -- interaction -----------------------------------------------------------------------------------
     def mousePressEvent(self, e):
         pos = e.position()
+        if self._grab is not None and self._grab["follow"]:  # G, S or a slider tool: a click ends it
+            if e.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+                self._drop(e.button() == Qt.MouseButton.LeftButton)
+                return
         if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier):
             self._pan = (pos, list(self.view))
             self.user_view = True
@@ -279,7 +374,10 @@ class CurveEditor(QWidget):
         if e.button() == Qt.RightButton:
             hit = self.key_at(pos)
             if hit:
-                self.selected = hit
+                if hit in self.picked:
+                    self._active = hit
+                else:
+                    self.selected = hit
                 self.update()
                 self.key_menu(*hit).popup(e.globalPosition().toPoint())
             return
@@ -299,10 +397,19 @@ class CurveEditor(QWidget):
             alone = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             self._bend = (chan, i, side, [_K.copy(k) for k in self.channels[chan]["keys"]], alone)
             return
-        self.selected = hit
-        if hit:
-            chan, i = hit
-            self._drag = (chan, i, pos, [_K.copy(k) for k in self.channels[chan]["keys"]], e.modifiers())
+        shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if hit is None:
+            self._box = {"start": pos, "at": pos, "before": set(self.picked) if shift else set()}
+            return
+        was = hit in self.picked
+        if not was and not shift:
+            self.selected = hit
+        else:
+            self.picked, self._active = self.picked | {hit}, hit
+        keep = "value" if shift else "frame" if e.modifiers() & Qt.KeyboardModifier.ControlModifier else ""
+        self._take("move", pos, follow=False, axis=keep)
+        if self._grab is not None:
+            self._grab["click"] = (hit, was, shift)  # what it means if the mouse does not move
         self.update()
 
     def mouseMoveEvent(self, e):
@@ -323,23 +430,21 @@ class CurveEditor(QWidget):
             self._redrawn(chan, _C.with_handle(orig, i, side, f - orig[i][0], v - orig[i][1], align=not free))
             self.update()
             return
-        if self._drag is None:
+        if self._box is not None:
+            self._box["at"] = pos
+            r = QRectF(self._box["start"], pos).normalized()
+            inside = {(c, i) for c in self.channels for i, k in enumerate(self._keys(c)) if r.contains(self.to_px(k[0], k[1], c))}
+            self.picked = self._box["before"] | inside
+            if self._active not in self.picked:
+                self._active = min(self.picked, default=None)
+            self.update()
+            return
+        if self._grab is None:
             over = self.handle_at(pos) or self.key_at(pos)
             self.setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor)
             return
-        chan, i, start, orig, mods = self._drag
-        f0, v0 = self.from_px(start, chan)
-        f1, v1 = self.from_px(pos, chan)
-        keys = [_K.copy(k) for k in orig]
-        df = 0.0 if mods & Qt.ShiftModifier else round(f1 - f0)
-        dv = 0.0 if mods & Qt.ControlModifier else v1 - v0
-        new_f = orig[i][0] + df
-        if any(k[0] == new_f for j, k in enumerate(orig) if j != i):
-            return  # never drop a key onto another
-        keys[i] = _K.make(new_f, orig[i][1] + dv, orig[i][2], **_K.extras(orig[i]))
-        self._redrawn(chan, sorted(keys, key=lambda k: k[0]))
-        self.selected = (chan, self.channels[chan]["keys"].index(keys[i]))
-        self.update()
+        self._grab["at"] = pos
+        self._follow()
 
     def mouseReleaseEvent(self, e):
         if self._pan is not None:
@@ -352,12 +457,173 @@ class CurveEditor(QWidget):
             if keys != orig and self.node:
                 self.keysEdited.emit(self.node, chan, [_K.copy(k) for k in keys])
             return
-        if self._drag is not None:
-            chan, _, start, orig, _ = self._drag
-            self._drag = None
-            keys = self.channels[chan]["keys"]
-            if keys != orig and self.node:
-                self.keysEdited.emit(self.node, chan, [_K.copy(k) for k in keys])
+        if self._box is not None:
+            d, self._box = self._box, None
+            if (d["at"] - d["start"]).manhattanLength() < CLICK:  # a click on nothing
+                self.choose({c: [i for k, i in d["before"] if k == c] for c in self.channels})
+            self.update()
+            return
+        if self._grab is not None and not self._grab["follow"]:
+            g = self._grab
+            hit, was, shift = g["click"]
+            if (g["at"] - g["start"]).manhattanLength() < CLICK:
+                self._drop(False)
+                if shift and was:
+                    self.picked = self.picked - {hit}
+                    self._active = min(self.picked, default=None)
+                elif not shift:
+                    self.selected = hit
+                self.update()
+            else:
+                self._drop(True)
+
+    # -- chosen keys that follow the mouse -----------------------------------------------------------------
+    def _take(self, tool: str, pos: QPointF | None = None, follow: bool = True, axis: str = "") -> None:
+        """Start ``tool`` ("move", "scale" or one of many.SLIDERS) on the chosen keys."""
+        rows = {c: r for c, r in self.rows().items() if not (self.channels[c].get("expression") and not self.channels[c].get("keys"))}
+        if not rows or not self.node or self._grab is not None:
+            return
+        if pos is None:
+            pos = QPointF(self.mapFromGlobal(QCursor.pos()))
+        self._grab = {"tool": tool, "start": pos, "at": pos, "follow": follow, "axis": axis, "typed": "", "rows": rows, "active": self._active,
+                      "was": {c: [_K.copy(k) for k in self._keys(c)] for c in rows}, "shown": {c: self.channels[c] for c in rows}}  # fmt: skip
+        if follow:
+            self.setFocus()
+            self._follow()
+
+    def _typed(self) -> float | None:
+        try:
+            return float(self._grab["typed"]) if self._grab else None
+        except ValueError:
+            return None
+
+    def _follow(self) -> None:
+        """Show the chosen keys where the mouse, or the number typed, has them now."""
+        g = self._grab
+        if g is None:
+            return
+        exact, was, rows, tool = self._typed(), g["was"], g["rows"], g["tool"]
+        dx = g["at"].x() - g["start"].x()
+        if tool == "move":
+            df = 0.0 if g["axis"] == "value" else float(round(self.from_px(g["at"])[0] - self.from_px(g["start"])[0]))
+            dv = {c: 0.0 if g["axis"] == "frame" else self.from_px(g["at"], c)[1] - self.from_px(g["start"], c)[1] for c in rows}
+            if exact is not None:  # a number is frames, or the value after Y
+                df, dv = (0.0, dict.fromkeys(rows, exact)) if g["axis"] == "value" else (exact, dict.fromkeys(rows, 0.0))
+            one = next(iter(dv.values()))
+            g["says"] = f"Frames {df:+g}" + (f"   Value {one:+.4g}" if len(dv) == 1 or exact is not None else "")
+            if g.get("copies"):
+                clip = {c: [_K.make(_K.frame(k), _K.value(k) + dv[c], _K.interp(k), **_K.extras(k)) for k in ks]
+                        for c, ks in _M.copied(was, rows).items()}  # fmt: skip
+                got = _M.pasted(was, clip, min(_K.frame(k) for ks in clip.values() for k in ks) + df)
+            else:
+                got = _M.move(was, rows, df, dv)
+        elif tool == "scale":
+            x = exact if exact is not None else max(-10.0, 1.0 + dx / SLIDE_PX)
+            time, value = (x if g["axis"] != "value" else 1.0), (x if g["axis"] != "frame" else 1.0)
+            ends = {c: [_K.value(was[c][i]) for i in mine] for c, mine in rows.items()}
+            middle = {c: (min(v) + max(v)) / 2.0 for c, v in ends.items()}
+            g["says"] = f"Scale {x:.3g}" + {"value": " on values", "frame": " in time"}.get(g["axis"], "")
+            got = _M.scale(was, rows, time, value, float(self.frame), middle)
+        else:
+            _label, _tip, none, lo, hi, unit, _fn = _M.SLIDERS[tool]
+            x = none + dx / SLIDE_PX * (hi - lo) / 2.0
+            if exact is not None:
+                x = exact / 100.0 if unit == "%" else exact
+            x = min(hi, max(lo, x))
+            g["says"] = f"{_label} {x * 100:.0f} %" if unit == "%" else f"{_label} {x:+.1f} frames"
+            got = _M.slide(was, rows, tool, x)
+        if got is None:
+            g["says"] += "   (two keys would land on the same frame)"
+            if exact is not None:  # not where a shorter number had them
+                for c, keys in was.items():
+                    self._redrawn(c, keys)
+                self.picked, self._active = {(c, i) for c, mine in rows.items() for i in mine}, g["active"]
+        else:
+            new, now = got
+            for c, keys in new.items():
+                self._redrawn(c, keys)
+            self.picked = {(c, i) for c, mine in now.items() for i in mine}
+            if g["active"] is not None and g["active"][0] in rows:
+                c, i = g["active"]
+                self._active = (c, now[c][rows[c].index(i)]) if i in rows[c] else self._active
+        self.update()
+
+    def _drop(self, keep: bool) -> None:
+        """The keys stay where they are now (one undo step), or go back."""
+        g, self._grab = self._grab, None
+        if g is None:
+            return
+        if keep:
+            self._send({c: self._keys(c) for c in g["rows"] if self._keys(c) != g["was"][c]})
+        else:
+            for c, shown in g["shown"].items():
+                if c in self.channels:
+                    self.channels[c] = shown
+            self.picked = {(c, i) for c, mine in g["rows"].items() for i in mine}
+            self._active = g["active"]
+        self.update()
+
+    def _send(self, new: dict[str, list]) -> None:
+        """Report new keys: one channel the way it always was, more as one edit."""
+        if not new or not self.node:
+            return
+        new = {c: [_K.copy(k) for k in keys] for c, keys in new.items()}
+        if len(new) == 1 and next(iter(new.values())):
+            self.keysEdited.emit(self.node, *next(iter(new.items())))
+        else:
+            self.manyEdited.emit(self.node, new)
+
+    def edit(self, got) -> None:
+        """Show and report an edit of many.py: (new keys, which are chosen), or None when it cannot be."""
+        if got is None:
+            self.message.emit("Two keys would land on the same frame")
+            return
+        new, now = got
+        new = {c: ks for c, ks in new.items() if ks != self._keys(c)}
+        for c, keys in new.items():
+            self._redrawn(c, keys)
+        self.choose(now)
+        self._send(new)
+
+    def _all(self) -> dict[str, list]:
+        return {c: self._keys(c) for c in self.channels}
+
+    def delete_chosen(self) -> None:
+        rows = self.rows()
+        if len(self.picked) == 1 and rows and self.node:
+            chan, i = next(iter(self.picked))
+            self.selected = None
+            self.keyDeleted.emit(self.node, chan, float(self.channels[chan]["keys"][i][0]))
+        elif rows:
+            new = _M.delete(self._all(), rows)
+            self.selected = None
+            self._send(new)
+
+    def copy(self) -> None:
+        if self.rows():
+            self.clip = _M.copied(self._all(), self.rows())
+
+    def paste(self) -> None:
+        if not self.clip or not self.channels:
+            return
+        there = {c: self._keys(c) for c in self.channels if not self.channels[c].get("expression")}
+        if not set(there) & set(self.clip) and self._active is not None:
+            there = {self._active[0]: self._keys(self._active[0])}
+        got = _M.pasted(there, self.clip, float(self.frame))
+        if got[0]:
+            self.edit(got)
+        else:
+            self.message.emit("None of the copied channels is shown here; choose a key of the channel to paste on")
+
+    def duplicate(self) -> None:
+        """Copies of the chosen keys, that follow the mouse (Blender's Shift+D)."""
+        rows = self.rows()
+        if not rows or self._grab is not None:
+            return
+        self._take("move")
+        if self._grab is not None:
+            self._grab["copies"] = True
+            self._follow()
 
     def mouseDoubleClickEvent(self, e):
         if e.button() != Qt.LeftButton or not self.node:
@@ -386,18 +652,64 @@ class CurveEditor(QWidget):
         self.user_view = True
         self.update()
 
+    def event(self, e) -> bool:
+        # copy and paste here are the keys', not the selected object's; so is everything typed while keys follow the mouse
+        if e.type() == QEvent.Type.ShortcutOverride:
+            ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            alt_a = e.key() == Qt.Key.Key_A and bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
+            if self._grab is not None or alt_a or ctrl and (e.key() == Qt.Key.Key_C and self.picked or e.key() == Qt.Key.Key_V and self.clip):
+                e.accept()
+                return True
+        return super().event(e)
+
+    def _grab_key(self, e) -> None:
+        """A key pressed while keys follow the mouse."""
+        g, k = self._grab, e.key()
+        assert g is not None
+        if k == Qt.Key.Key_Escape:
+            self._drop(False)
+        elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._drop(True)
+        elif k in (Qt.Key.Key_X, Qt.Key.Key_Y) and g["tool"] in ("move", "scale"):
+            axis = "frame" if k == Qt.Key.Key_X else "value"
+            g["axis"] = "" if g["axis"] == axis else axis
+            self._follow()
+        elif k == Qt.Key.Key_Backspace:
+            g["typed"] = g["typed"][:-1]
+            self._follow()
+        elif e.text() == "-":  # Blender: the sign, whenever it is pressed
+            g["typed"] = g["typed"][1:] if g["typed"].startswith("-") else "-" + g["typed"]
+            self._follow()
+        elif e.text() and e.text() in "0123456789.":
+            g["typed"] += e.text()
+            self._follow()
+
     def keyPressEvent(self, e):
-        if e.key() in (Qt.Key_Home, Qt.Key_F):
+        if self._grab is not None:
+            self._grab_key(e)
+        elif e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            does = {Qt.Key.Key_C: self.copy, Qt.Key.Key_V: self.paste, Qt.Key.Key_A: self.select_all}.get(e.key())
+            if does is not None:
+                does()
+            else:
+                super().keyPressEvent(e)
+        elif e.key() in (Qt.Key_Home, Qt.Key_F):
             self.user_view = False
             self.frame_all()
         elif e.key() == Qt.Key_N:
             self.set_normalize(not self.normalize)
         elif e.key() == Qt.Key_B and self.channels:
             self.bake()
-        elif e.key() in (Qt.Key_X, Qt.Key_Delete) and self.selected and self.node:
-            chan, i = self.selected
-            self.selected = None
-            self.keyDeleted.emit(self.node, chan, float(self.channels[chan]["keys"][i][0]))
+        elif e.key() in (Qt.Key_X, Qt.Key_Delete) and self.picked and self.node:
+            self.delete_chosen()
+        elif e.key() == Qt.Key.Key_A:
+            self.select_all(not e.modifiers() & Qt.KeyboardModifier.AltModifier)
+        elif e.key() == Qt.Key.Key_G and self.picked:
+            self._take("move")
+        elif e.key() == Qt.Key.Key_S and self.picked:
+            self._take("scale")
+        elif e.key() == Qt.Key.Key_D and e.modifiers() & Qt.KeyboardModifier.ShiftModifier and self.picked:
+            self.duplicate()
         else:
             super().keyPressEvent(e)
 
@@ -423,17 +735,41 @@ class CurveEditor(QWidget):
 
     def key_menu(self, chan: str, i: int) -> QMenu:
         m = QMenu(self)
-        key = self.channels[chan]["keys"][i]
-        m.addSection(f"{chan} @ frame {key[0]:g}")
+        m.setToolTipsVisible(True)
+        key, rows = self.channels[chan]["keys"][i], self.rows()
+        if (chan, i) not in self.picked:
+            rows = {chan: [i]}
+        n = sum(map(len, rows.values()))
+        m.addSection(f"{chan} @ frame {key[0]:g}" if n == 1 else f"{n} keys")
+        chosen = [self.channels[c]["keys"][j] for c, mine in rows.items() for j in mine]
         for interp in INTERPOLATIONS:
-            a = m.addAction(interp.capitalize(), lambda it=interp: self._set_interp(chan, i, it))
+            a = m.addAction(interp.capitalize(), lambda it=interp: self.edit(_M.interpolation(self._all(), rows, it)))
             a.setCheckable(True)
-            a.setChecked(key[2] == interp)
+            a.setChecked(all(k[2] == interp for k in chosen))
+        easing = m.addMenu("Easing")
+        for name in _K.EASINGS:
+            sub = easing.addMenu(name.capitalize())
+            for mode, word in (("in", "Ease In"), ("out", "Ease Out"), ("in_out", "Ease In and Out")):
+                sub.addAction(word, lambda it=name, md=mode: self.edit(_M.interpolation(self._all(), rows, it, md)))
+        kinds = m.addMenu("Handle Type")
+        for kind, word in HANDLE_WORDS.items():
+            a = kinds.addAction(word, lambda k=kind: self.edit(_M.handles(self._all(), rows, k)))
+            a.setCheckable(True)
+            a.setChecked(all(k[2] == "bezier" and _K.extras(k).get("ht", "auto_clamped") == kind for k in chosen))
         m.addSeparator()
-        if _C.handles_at(self.channels[chan]["keys"], i).keys() == {"hl", "hr"}:
+        if n == 1 and _C.handles_at(self.channels[chan]["keys"], i).keys() == {"hl", "hr"}:
             m.addAction("Smooth Handles", lambda: self._smooth_handles(chan, i))
+        pull = m.addMenu("Slider Tools")
+        pull.setToolTipsVisible(True)
+        for name, (label, tip, *_rest) in _M.SLIDERS.items():
+            pull.addAction(label, lambda t=name: self._take(t)).setToolTip(f"{tip}. Move the mouse left and right, then click")
+        self.fill_clean(m)
+        m.addSeparator()
+        m.addAction("Copy", self.copy)
+        paste = m.addAction("Paste at the Playhead", self.paste)
+        paste.setEnabled(bool(self.clip))
         m.addAction("Bake Channel to Keys", lambda: self.bake(chan))
-        m.addAction("Delete Key", lambda: self.keyDeleted.emit(self.node, chan, float(key[0])))
+        m.addAction("Delete Key" if n == 1 else f"Delete {n} Keys", self.delete_chosen)
         return m
 
     def _smooth_handles(self, chan: str, i: int) -> None:
@@ -442,12 +778,6 @@ class CurveEditor(QWidget):
         if self.node:
             dx, dy = _C.handles_at(keys, i)["hr"]
             self.keysEdited.emit(self.node, chan, _C.with_handle(keys, i, "hr", dx, dy))
-
-    def _set_interp(self, chan: str, i: int, interp: str) -> None:
-        keys = [_K.copy(k) for k in self.channels[chan]["keys"]]
-        keys[i][2] = interp
-        if self.node:
-            self.keysEdited.emit(self.node, chan, keys)
 
 
 def _nice(x: float) -> float:

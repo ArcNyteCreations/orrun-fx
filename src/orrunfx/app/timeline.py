@@ -35,6 +35,11 @@ def label_step(px_per_frame: float, fps: float = 24.0) -> int:
     return nice[-1]
 
 
+def minor_step(step: int) -> int:
+    """Frames between the small ticks under labels ``step`` apart."""
+    return max(1, step // (5 if step % 5 == 0 else 4 if step % 4 == 0 else 2 if step % 2 == 0 else step))
+
+
 class TimelineWidget(QWidget):
     valueChanged = Signal(int)  # playhead moved by the user
     rangeChanged = Signal(int, int)  # playback in/out moved by the user
@@ -124,7 +129,7 @@ class TimelineWidget(QWidget):
 
         # ruler ticks and labels
         step = label_step(self.px_per_frame(), self.fps)
-        minor = max(1, step // (5 if step % 5 == 0 else 4 if step % 4 == 0 else 2 if step % 2 == 0 else step))
+        minor = minor_step(step)
         font = QFont(p.font())
         font.setPixelSize(t["size.xs"])
         p.setFont(font)

@@ -93,7 +93,10 @@ class RigPanel(GlassFrame):
         self.scrubs: dict[str, ScrubField] = {}
         self.key_btn = StageButton("Key", "Key this joint at the current frame (I)")
         self.key_btn.setObjectName("rigModeKey")
-        self.key_btn.clicked.connect(self.mode.key)
+        self.key_btn.clicked.connect(lambda: self.mode.key())
+        self.key_all_btn = StageButton("Key All", "Key every joint at the current frame (I with none picked)")
+        self.key_all_btn.setObjectName("rigModeKeyAll")
+        self.key_all_btn.clicked.connect(lambda: self.mode.key(every=True))
         mode_row = QHBoxLayout()
         mode_row.setSpacing(int(TOKENS["space.1"]))
         self.kinematic_btn = StageButton(
@@ -106,6 +109,7 @@ class RigPanel(GlassFrame):
         mode_row.addWidget(self.kinematic_btn)
         mode_row.addWidget(self.physical_btn)
         mode_row.addStretch(1)
+        mode_row.addWidget(self.key_all_btn)
         lay.addLayout(mode_row)
         self.list_label = QLabel("Joints")
         self.list_label.setFont(ui_font("size.xs"))

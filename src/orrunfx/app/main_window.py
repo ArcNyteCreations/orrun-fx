@@ -100,7 +100,7 @@ from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
 from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS
 from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
 from ..character.acting_commands import ACT_EDITS
-from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS
+from ..character.anim_tools import REST, TOOL_COMMANDS, TOOL_READS
 from ..character.skin_commands import SKIN_EDITS, SKIN_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
@@ -119,6 +119,8 @@ from .person_panel import PERSON_EDITS
 from .character_panel import CharacterPanel
 from .skin_page import wear_now
 from .create_panel import CreatePanel, NewCharacterDialog
+from . import clean_panel as CLEAN
+from .curve_editor import OWN_KEYS as CURVE_KEYS
 from .curve_editor import CurveEditor
 
 # control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
@@ -127,6 +129,7 @@ RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig
              "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
              *(c for c in TOOL_COMMANDS if c not in TOOL_READS))
 CURVE_BRUSH = {"part": "pinch", "length": "grow", "clump": "pinch"}  # the Groom tab's brushes, as a Curve Brush node names them
+CONSTRAINT_CHANNEL = "constraint:"  # Curves channels of an object's constraints
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -1721,7 +1724,8 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(self.node_dock, self.spreadsheet_dock)
         # curves: keyframed and expression channels of the selected node (Blender's Graph Editor)
         self.curves = CurveEditor()
-        EditorFocus.install(self.curves, (Qt.Key_Home, Qt.Key_F, Qt.Key_N, Qt.Key_X, Qt.Key_Delete))
+        EditorFocus.install(self.curves, CURVE_KEYS)
+        self.curves.manyEdited.connect(lambda n, new: self._scene_keys({(n, c): keys for c, keys in new.items()}))
         self.curves.keysEdited.connect(lambda n, c, keys: self._anim_edit("set_keyframes", n, c, keys=keys))
         self.curves.keyAdded.connect(lambda n, c, f, v: self._anim_edit("set_keyframe", n, c, frame=f, value=v))
         self.curves.keyDeleted.connect(lambda n, c, f: self._anim_edit("delete_keyframe", n, c, frame=f))
@@ -1733,8 +1737,22 @@ class MainWindow(QMainWindow):
                                                        checkable=True))
         norm.setChecked(True)
         norm.toggled.connect(self.curves.set_normalize)
+        self.modifiers_btn = self.curves_dock.header.add(icon_button("options", "Modifiers: smooth, lag, spring, noise and more on the chosen curve", checkable=True))
         self.curves_dock.header.add(icon_button("render_animation", "Bake: a key on every frame of the selected curve  (B)",
                                                 lambda: self.curves.bake()))
+        self.curve_modifiers = CLEAN.ModifierPanel(self)
+        self.curve_modifiers.hide()
+        side = QHBoxLayout()
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(0)
+        area = self.curves_dock.widget().layout()
+        area.removeWidget(self.curves)
+        side.addWidget(self.curves, 1)
+        side.addWidget(self.curve_modifiers)
+        area.addLayout(side)
+        self.modifiers_btn.toggled.connect(lambda on: (self.curve_modifiers.setVisible(on), self.curve_modifiers.refresh()))
+        self.curves.chosen.connect(self.curve_modifiers.refresh)
+        self.curves.fill_clean = self._curves_clean
         self.tabifyDockWidget(self.node_dock, self.curves_dock)
         self.node_dock.raise_()
         self.coupling_list = QListWidget()  # shown in Scene properties
@@ -3633,6 +3651,7 @@ class MainWindow(QMainWindow):
         self.scene_dope = SceneDopePanel(self.slider, self._scene_keys, self.slider.setValue)
         self.scene_dope.sheet.resized = self._dope_resized
         self.scene_dope.sheet.on_mirror = self._mirror_key
+        self.scene_dope.sheet.fill_clean = self._dope_clean
         EditorFocus.install(self.scene_dope.sheet)
         self.scene_dope.sheet.on_refused = lambda why: self.notice(why, 5000)
         self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
@@ -7465,12 +7484,12 @@ class MainWindow(QMainWindow):
         for node, keys in rigs.items():
             self._graph_edit("rig_set_keys", node=node, keys=keys)
         edits = {at: keys for at, keys in edits.items() if not at[1].startswith(JOINT)}
-        if any(owner in self._bodies for owner, _ in edits):
+        if any(owner in self._bodies or chan.startswith(CONSTRAINT_CHANNEL) for owner, chan in edits):
             bent = sorted({o for (o, chan), keys in edits.items() if o in self._bodies and not chan.startswith("muscle:")
                            and _bent(self._bodies[o][1].channels.get(chan, []), keys)})  # fmt: skip
             if any(self.engine.scene.find(o).blend != "curves" for o in bent):
                 self.notice(f"{', '.join(bent)} now plays its curves as drawn", 5000)
-            self._graph_edit("anim_edit_keys", edits={f"{o}/{chan}": keys for (o, chan), keys in edits.items()},
+            self._graph_edit("anim_edit_keys", edits={CLEAN.path_of(o, chan): keys for (o, chan), keys in edits.items()},
                              **({"blend": "curves"} if bent else {}))
             return
         out = []
@@ -9158,7 +9177,29 @@ class MainWindow(QMainWindow):
         dlg.destroyed.connect(lambda *_: setattr(self, "expression_dialog", None))
         dlg.open()
 
+    def _curves_clean(self, menu: QMenu) -> None:
+        """The Clean Up menu of the chosen keys: their channels, and their stretch of frames."""
+        ed = self.curves
+        chans = list(ed.rows()) or [c for c, x in ed.channels.items() if x.get("keys")]
+        CLEAN.fill(self, menu, [CLEAN.path_of(ed.node, c) for c in chans] if ed.node else [], ed.span())
+
+    def _dope_clean(self, menu: QMenu) -> None:
+        sel = sorted(self.scene_dope.sheet.model.selected)
+        frames = [f for _n, _c, f in sel]
+        paths = [CLEAN.path_of(n, c) for n, c in dict.fromkeys((n, c) for n, c, _f in sel) if c != REST]
+        CLEAN.fill(self, menu, paths, (min(frames), max(frames)) if len(set(frames)) > 1 else None)
+
     def _anim_edit(self, command: str, node: str, chan: str, **args) -> None:
+        if chan.startswith(CONSTRAINT_CHANNEL):
+            path = CLEAN.path_of(node, chan)
+            if command == "set_keyframes":
+                self._graph_edit("anim_edit_keys", edits={path: args["keys"]})
+            elif command == "set_keyframe":
+                self._graph_edit("anim_set_key", path=path, frame=float(args["frame"]), value=float(args.get("value") or 0.0),
+                                 interpolation=args.get("interpolation", getattr(self, "key_interpolation", "smooth")))
+            elif command == "delete_keyframe":
+                self._graph_edit("anim_delete_key", path=path, frame=float(args["frame"]))
+            return
         if chan.startswith(MUSCLE_CHANNEL):  # a character's muscle channel (keys in seconds, values 0..1)
             self._muscle_edit(command, node, chan[len(MUSCLE_CHANNEL):], **args)
             return
@@ -9222,7 +9263,8 @@ class MainWindow(QMainWindow):
         if self._curves_seen is not None and self._curves_seen[0] == now:  # nothing moved since they were drawn
             return {chan: dict(x, keys=[_K.copy(k) for k in x["keys"]]) for chan, x in self._curves_seen[1].items()}
         bare = dataclasses.replace(c, layers=[])
-        out = {chan: {"keys": keys, "expression": None, "samples": []} for chan, keys in want.items()}
+        out = {chan: {"keys": keys, "expression": None, "samples": [], "how": {k: v for k, v in body.channels[chan].items() if k != "keys"}
+                      if isinstance(body.channels[chan], dict) else {}} for chan, keys in want.items()}  # fmt: skip
         try:
             for f in times:
                 pose = MO.played_pose(bare, f / fps) if joint else {}
@@ -9236,6 +9278,23 @@ class MainWindow(QMainWindow):
             for x in out.values():
                 x["samples"] = [(f, float(A.evaluate_keys(x["keys"], f))) for f in times]
         self._curves_seen = (now, {chan: dict(x) for chan, x in out.items()})
+        return out
+
+    def _constraint_curves(self, key: str, lo: float, hi: float) -> dict:
+        """The keyed numbers of an object's constraints for the Curves editor."""
+        from ..anim import curve as C
+
+        out, head = {}, f"{CONSTRAINT_CHANNEL}{key}/"
+        for path, ch in ((self.engine.scene.anim or {}).get("channels") or {}).items():
+            if not path.startswith(head):
+                continue
+            keys, how, mods = C.channel_parts(ch)
+            if keys:
+                a, b = min(lo, keys[0][0]), max(hi, keys[-1][0])
+                step = max(0.25, (b - a) / 300.0)
+                out[CONSTRAINT_CHANNEL + path[len(head):]] = {
+                    "keys": [_K.copy(k) for k in keys], "expression": None, "how": {"extrapolation": how, "modifiers": mods},
+                    "samples": [(a + i * step, float(C.value_at(ch, a + i * step))) for i in range(int((b - a) / step) + 1)]}  # fmt: skip
         return out
 
     def _muscle_edit(self, command: str, name: str, muscle: str, **args) -> None:
@@ -9345,14 +9404,21 @@ class MainWindow(QMainWindow):
                         f += step
                 except G.GraphError:
                     pass
-                channels[chan] = {"keys": keys, "expression": n.get("expr", {}).get(chan), "samples": samples}
+                channels[chan] = {"keys": keys, "expression": n.get("expr", {}).get(chan), "samples": samples, "how": dict(n.get("curves", {}).get(chan) or {})}
         elif self.selected in self._bodies:  # a character: the picked joint's curves and its muscle channels
             muscles, _ = self._muscle_channels(self.selected, lo, hi)
             channels = {**self._body_curves(self.selected, lo, hi), **muscles}
             frames = {f for ch in self._bodies[self.selected][1].channels.values()
                       for f in (k[0] for k in (ch["keys"] if isinstance(ch, dict) else ch))}  # fmt: skip
             node = self.selected if channels else None
+        thing = node if node and node not in self._bodies else self.selected if self.selected not in self._bodies else None
+        held = self._constraint_curves(thing, lo, hi) if thing else {}
+        if held:
+            node, channels = node or thing, {**channels, **held}
+            frames |= {k[0] for x in held.values() for k in x["keys"]}
+        self.curves.fps = float(self.engine.scene.settings.fps)
         self.curves.set_channels(node, channels, (lo, hi))
+        self.curve_modifiers.refresh()
         self.slider.keyframes = sorted(frames)
         self.slider.update()
 
