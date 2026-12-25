@@ -116,9 +116,9 @@ class PaintPanel(GlassFrame):
         lay.addLayout(head)
         unseen = QHBoxLayout()  # stays for as long as the view on screen doesn't draw paint
         self.unseen = _label("", "paintUnseen")
-        self.see_btn = StageButton("Rendered View", "Switch the view to Rendered, which draws the paint")
+        self.see_btn = StageButton("Lit View", "Switch the view to Lit, which draws the paint")
         self.see_btn.setObjectName("paintSee")
-        self.see_btn.clicked.connect(lambda: mode.win.set_shading("rendered"))
+        self.see_btn.clicked.connect(lambda: mode.win.set_shading("lit"))
         unseen.addWidget(self.unseen, 1)
         unseen.addWidget(self.see_btn)
         lay.addLayout(unseen)

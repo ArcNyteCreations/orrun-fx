@@ -32,11 +32,20 @@ struct FieldView {
     float4 look2;  // rgb: the colour the mottling goes towards (display, as base)
     float4 look3;  // snow: x F0 (0: the plain material), y micro-normal depth (m), z glints per m^2, w micro scale (m)
     float4 look4;  // rgb: snow's light wrap per channel (subsurface), w: 1 when ``rest`` holds rest offsets
+    int p_n;  // the paint (paint_view.py): how many stores it is in, 0 for none
+    int3 p_pad;
     Texture3D<int> index;
     Texture3D<float4> rest;  // level-0 slots, 4^3 texels each: offset to the material's place at rest (MPM)
     Texture3D<float> atlas;
     Texture2D<float4> ranges;
     Texture2D<float4> recs;
+    StructuredBuffer<float4> p_rows;  // 4 a store: world to store, then its origin and brick side
+    StructuredBuffer<int4> p_ints;  // 3 a store: (lowest brick, first brick), (bricks, colour r, t0, rough-metal r), (t0, glow r, t0, 0)
+    StructuredBuffer<uint> p_keys;
+    StructuredBuffer<uint2> p_bricks;  // (the facings it has tiles for, its first tile)
+    StructuredBuffer<uint> p_col;
+    StructuredBuffer<uint> p_rm;
+    StructuredBuffer<uint> p_emi;
 };
 ParameterBlock<FieldView> V;
 
@@ -260,6 +269,95 @@ float crossing(float3 o, float3 d, float t, float far, inout int steps, out floa
         fp = f;
     }
     return -1.0;
+}
+
+// --- paint: the surface tiles of the field's own stores (paint_view.py ``read`` is the same on the processor) ----------
+struct Paint {
+    bool ok;
+    float3 colour;  // sRGB, as display colours are
+    float rough;  // < 0: none
+    float metal;
+    float3 glow;  // linear
+};
+
+// The tile of facing f in brick b (from the store's lowest) of store i, or -1
+int paint_tile(int i, int3 b, int f) {
+    if (any(b < int3(0)) || any(b > int3(1023))) return -1;
+    uint k = uint(b.x) << 20 | uint(b.y) << 10 | uint(b.z);
+    int a = V.p_ints[3 * i].w, z = a + V.p_ints[3 * i + 1].x, top = z;
+    [loop] while (a < z) {
+        int m = (a + z) / 2;
+        if (V.p_keys[m] < k) a = m + 1; else z = m;
+    }
+    if (a >= top || V.p_keys[a] != k) return -1;
+    uint2 r = V.p_bricks[a];
+    if (((r.x >> uint(f)) & 1u) == 0u) return -1;
+    return int(r.y) + int(countbits(r.x & ((1u << uint(f)) - 1u)));
+}
+
+float3 paint_texel(int what, int i) {
+    uint v = what == 0 ? V.p_col[i] : what == 1 ? V.p_rm[i] : V.p_emi[i];
+    float3 c = float3(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u)) / 255.0;
+    return what == 2 ? c * exp2(float(v >> 24) - 128.0) : c;
+}
+
+float3 paint_bilinear(int what, int r, int t0, float2 uv) {
+    float2 q = clamp(uv * float(r) - 0.5, 0.0, float(r) - 1.0);
+    int2 q0 = min(int2(q), int2(r - 2));
+    float2 w = q - float2(q0);
+    int j = t0 + q0.y * r + q0.x;
+    return lerp(lerp(paint_texel(what, j), paint_texel(what, j + 1), w.x),
+                lerp(paint_texel(what, j + r), paint_texel(what, j + r + 1), w.x), w.y);
+}
+
+Paint paint_at(float3 x, float3 n) {
+    Paint p;
+    p.ok = false;
+    p.colour = float3(0.0);
+    p.rough = -1.0;
+    p.metal = 0.0;
+    p.glow = float3(0.0);
+    // first the bricks the point is in, then the ones round them: the view's surface can lie a little off the store's
+    [loop] for (int reach = 0; reach < 2; ++reach) {
+        [loop] for (int i = 0; i < V.p_n; ++i) {
+            float4 at = V.p_rows[4 * i + 3];
+            float3 l = float3(dot(V.p_rows[4 * i], float4(x, 1.0)), dot(V.p_rows[4 * i + 1], float4(x, 1.0)),
+                              dot(V.p_rows[4 * i + 2], float4(x, 1.0)));
+            float3 nl = float3(dot(V.p_rows[4 * i].xyz, n), dot(V.p_rows[4 * i + 1].xyz, n), dot(V.p_rows[4 * i + 2].xyz, n));
+            float3 g = (l - at.xyz) / at.w, fl = floor(g), loc = g - fl, an = abs(nl);
+            int3 b = int3(fl) - V.p_ints[3 * i].xyz;
+            int a0 = an.x >= an.y ? (an.x >= an.z ? 0 : 2) : (an.y >= an.z ? 1 : 2);
+            int u = (a0 + 1) % 3, v = (a0 + 2) % 3;
+            int a1 = an[u] >= an[v] ? u : v;
+            [loop] for (int side = 0; side < 2; ++side) {
+                int a = side == 0 ? a0 : a1;
+                int f = 2 * a + (nl[a] < 0.0 ? 1 : 0), t = -1;
+                float3 where = loc;
+                float best = 1e30;
+                [loop] for (int k = 0; k < (reach == 0 ? 1 : 27); ++k) {
+                    int3 o = reach == 0 ? int3(0) : int3(k / 9, (k / 3) % 3, k % 3) - 1;
+                    float3 m = loc - float3(o), out_ = max(-m, 0.0) + max(m - 1.0, 0.0);
+                    float gap = dot(out_, out_);
+                    if (gap >= best) continue;
+                    int tk = paint_tile(i, b + o, f);
+                    if (tk >= 0) { t = tk; best = gap; where = m; }
+                }
+                if (t < 0) continue;
+                float2 uv = saturate(a == 0 ? where.yz : a == 1 ? where.xz : where.xy);
+                int4 i1 = V.p_ints[3 * i + 1], i2 = V.p_ints[3 * i + 2];
+                p.ok = true;
+                p.colour = paint_bilinear(0, i1.y, i1.z + t * i1.y * i1.y, uv);
+                if (i1.w > 0) {
+                    float3 rm = paint_bilinear(1, i1.w, i2.x + t * i1.w * i1.w, uv);
+                    p.rough = rm.x;
+                    p.metal = rm.y;
+                }
+                if (i2.y > 0) p.glow = paint_bilinear(2, i2.y, i2.z + t * i2.y * i2.y, uv);
+                return p;
+            }
+        }
+    }
+    return p;
 }
 
 // value noise in 0..1 (trilinear over a hashed lattice): the MPM looks' mottling
@@ -511,6 +609,11 @@ DepthTargets field_fs(BoxOut i) {
         t.color = float4(acc / acc_a, acc_a);
         return t;
     }
+    Paint paint;
+    paint.ok = false;
+    paint.rough = -1.0;
+    if (V.p_n > 0) paint = paint_at(x, N);
+    if (paint.ok) base = paint.colour;
     if (mode == 3) {  // Lit: the film's key light, sky and shadow map, in linear HDR
         float3 Lk = normalize(G.key_dir.xyz);
         float3 albedo = pow(base, float3(2.2));
@@ -544,8 +647,10 @@ DepthTargets field_fs(BoxOut i) {
                 return t;
             }
         }
+        if (paint.ok && paint.rough >= 0.0) { rough = paint.rough; metallic = paint.metal; }
         wet_surface(albedo, rough, N, x, wet_at(x, N) * (1.0 - metallic));
         t.color = float4(shade_m(albedo, rough, metallic, N, Vv, Lk, G.key_col.rgb, shadow_at(x, N, Lk)), cover);
+        if (paint.ok) t.color.rgb += paint.glow;
         return t;
     }
     float3 L = normalize(F.light.xyz);

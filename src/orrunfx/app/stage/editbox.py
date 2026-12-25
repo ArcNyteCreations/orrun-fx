@@ -12,15 +12,27 @@ import math
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QDoubleValidator, QPainter, QPen
+from PySide6.QtGui import QCursor, QDoubleValidator, QPainter, QPen, QValidator
 from PySide6.QtWidgets import QLineEdit, QWidget
 
+from ... import lengths
+from ..ladder import LadderDrag
 from ..theme import MIN_TARGET, TOKENS
 from .components import ui_font
 from .glass import colour
 from .selection import (
     SelectionMarks,
 )
+
+
+class _Length(QValidator):
+    """A length being typed: a number, with a unit or without."""
+
+    def validate(self, text: str, pos: int):
+        state = QValidator.State.Acceptable if lengths.parse(text) is not None else (
+            QValidator.State.Intermediate if lengths.begun(text) else QValidator.State.Invalid)
+        return state, text, pos
+
 
 BOX_W = 272  # a mode panel's base width: a label and three fields side by side, all at least 32 px tall
 
@@ -37,6 +49,8 @@ class ScrubField(QWidget):
         self.spec = spec
         self.value = float(value)
         self._press: tuple[float, float] | None = None
+        self.ladder = LadderDrag(self, lambda: self.value, self._set, lambda: (
+            0 if spec.integer else int(spec.decimals), float(spec.max) - float(spec.min), float(spec.step)))
         self.dragging = False
         self.setObjectName("scrubField")
         self.setAccessibleName(name)
@@ -70,14 +84,14 @@ class ScrubField(QWidget):
             self.update()
 
     def text(self) -> str:
-        d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 3))
+        d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 4))
         return f"{self.value:.{d}f}"
 
     def shown_text(self, advance, room: float) -> str:
         """The value as it fits the field: fewer decimals before anything is cut (real-app shot, B9: three
         position fields showed "|.250"). The full value is in the tooltip and the Lens."""
         t = self.text()
-        d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 3))
+        d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 4))
         while advance(t) > room and d > 0:
             d -= 1
             t = f"{self.value:.{d}f}"
@@ -143,7 +157,7 @@ class ScrubField(QWidget):
         ed.setObjectName("scrubFieldEdit")
         ed.setFont(self.font())
         ed.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ed.setValidator(QDoubleValidator(ed))
+        ed.setValidator(_Length(ed) if self.spec.unit == "m" else QDoubleValidator(ed))
         ed.setFrame(False)
         ed.setStyleSheet(f"background: {TOKENS['glass.textbed']}; color: {TOKENS['text.value']};")
         ed.setGeometry(self.rect().adjusted(4, 4, -4, -4))
@@ -161,7 +175,7 @@ class ScrubField(QWidget):
         if ed is None:
             return
         try:
-            v = float(ed.text().replace(",", "."))
+            v = lengths.parse(ed.text()) if self.spec.unit == "m" else float(ed.text().replace(",", "."))
         except ValueError:
             v = None
         ed.hide()
@@ -186,10 +200,14 @@ class ScrubField(QWidget):
             self.setFocus(Qt.FocusReason.MouseFocusReason)
             self._press = (e.position().x(), self.value)
             self.dragging = False
+            self.ladder.press(e.globalPosition().toPoint())
             e.accept()
 
     def mouseMoveEvent(self, e) -> None:
         if self._press is None:
+            return
+        if self.ladder.move(e.globalPosition().toPoint()):
+            self.dragging = True
             return
         dx = e.position().x() - self._press[0]
         if self.dragging or abs(dx) > 3:
@@ -202,6 +220,7 @@ class ScrubField(QWidget):
             return
         was, start = self.dragging, self._press[1]
         self._press, self.dragging = None, False
+        self.ladder.end()
         if was:
             if self.value != start:
                 self.committed.emit(self.value)

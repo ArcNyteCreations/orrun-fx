@@ -16,6 +16,8 @@ across, no edge planes, ~0.1 s) is shown at once and while a handle drags; the f
 sharp edges) replaces it when it lands (docs/FIELD_MODELING.md "Field view"). (Was ``gl_field.py``; the OpenGL
 program was removed with the OpenGL viewport.)
 """
+import logging
+
 import numpy as np
 
 QUICK_CELLS = 96  # (field_nodes.PREVIEW_RESOLUTION) cells across the longest side: the first bake after an edit and every handle-drag frame
@@ -188,16 +190,27 @@ class LiveField:
     """What the viewport traces for a field node: the brick store, its packed textures and bounds, and the field
     itself (shape names for picking, the modeling tools' exact reads)."""
 
-    __slots__ = ("field", "fine", "finer", "hi", "lip", "lo", "node", "packed", "store")
+    __slots__ = ("field", "fine", "finer", "hi", "lip", "lo", "node", "packed", "paint", "store")
 
     def __init__(self, node: str, field, store, packed: dict, fine: bool):
         self.node, self.field, self.store, self.packed, self.fine = node, field, store, packed, fine
         self.finer = None  # of a quick picture of the paint: gives the one with the fine paint (cooks it when it must)
         self.lip = packed["lip"]
+        self.paint = _paint_of(field)  # what is painted on it, for the views that trace these bricks
         lo, hi = store.bounds()
         pad = 2.0 * store.cell
         self.lo = tuple(float(v) for v in np.asarray(lo) - pad)
         self.hi = tuple(float(v) for v in np.asarray(hi) + pad)
+
+
+def _paint_of(field):
+    from .paint_view import of_field
+
+    try:
+        return of_field(field)
+    except Exception:  # noqa: BLE001 - the shape still shows, plain
+        logging.getLogger(__name__).exception("the paint of a field could not be read for the view")
+        return None
 
 
 class TooBig(ValueError):

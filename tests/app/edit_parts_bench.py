@@ -165,7 +165,7 @@ def receiver(w, vp) -> str:
     key(vp, Qt.Key_2, label="2")
     click(w, "hull.+y|hull.+z")
     click(w, "hull.+z|hull.-y", add=True, kind="edge")
-    bevel(w, vp, "8", "chamfer")
+    bevel(w, vp, "8mm", "chamfer")
     # 2. a loop cut round the middle
     key(vp, Qt.Key_R, Qt.ControlModifier, label="Ctrl+R")
     hover(w, "hull.+y|hull.-z")
@@ -177,7 +177,7 @@ def receiver(w, vp) -> str:
     key(vp, Qt.Key_3, label="3")
     click(w, face(w, [0, 0, -1], lambda c: c[0] < 0))
     key(vp, Qt.Key_E, label="E")
-    typed(vp, "90")
+    typed(vp, "90mm")
     key(vp, Qt.Key_Return, label="Enter")
     wait(w)
     key(vp, Qt.Key_R, label="R")
@@ -191,23 +191,23 @@ def receiver(w, vp) -> str:
     y = 0.015
     knife_on_face(w, side, [[0.02, y, 0.03], [0.055, y, 0.03], [0.055, y, 0.044], [0.02, y, 0.044]])
     key(vp, Qt.Key_E, label="E")
-    typed(vp, "-3")
+    typed(vp, "-3mm")
     key(vp, Qt.Key_Return, label="Enter")
     wait(w)
     # 5. chamfer the muzzle top edge 3 mm
     key(vp, Qt.Key_2, label="2")
     muzzle = face(w, [1, 0, 0], lambda c: c[0] > 0.05)
     click(w, edge_between(w, muzzle, [0, 0, 1]))
-    bevel(w, vp, "3", "chamfer")
+    bevel(w, vp, "3mm", "chamfer")
     # 6. the bore: inset the muzzle 7 mm and sink it 150 mm
     key(vp, Qt.Key_3, label="3")
     click(w, face(w, [1, 0, 0], lambda c: c[0] > 0.05))
     key(vp, Qt.Key_I, label="I")
-    typed(vp, "7")
+    typed(vp, "7mm")
     key(vp, Qt.Key_Return, label="Enter")
     wait(w)
     key(vp, Qt.Key_E, label="E")
-    typed(vp, "-150")
+    typed(vp, "-150mm")
     key(vp, Qt.Key_Return, label="Enter")
     wait(w)
     return "hull"
@@ -224,11 +224,11 @@ def crate(w, vp) -> str:
     for f in ("crate.+z", "crate.-y"):
         click(w, f)
         key(vp, Qt.Key_I, label="I")
-        typed(vp, "30")
+        typed(vp, "30mm")
         key(vp, Qt.Key_Return, label="Enter")
         wait(w)
         key(vp, Qt.Key_E, label="E")
-        typed(vp, "-10")
+        typed(vp, "-10mm")
         key(vp, Qt.Key_Return, label="Enter")
         wait(w)
     # 2. round corners: the four upright edges bevelled 20 mm (one stays hidden: X-ray shows it)
@@ -239,13 +239,13 @@ def crate(w, vp) -> str:
         click(w, e, add=not first, kind="edge")
         first = False
     key(vp, Qt.Key_Z, Qt.AltModifier, label="Alt+Z")
-    bevel(w, vp, "20", "round")
+    bevel(w, vp, "20mm", "round")
     # 3. a handle slot in the right end: a knife loop, sunk 40 mm
     key(vp, Qt.Key_3, label="3")
     x = 0.3
     knife_on_face(w, "crate.+x", [[x, -0.08, 0.26], [x, 0.08, 0.26], [x, 0.08, 0.31], [x, -0.08, 0.31]])
     key(vp, Qt.Key_E, label="E")
-    typed(vp, "-40")
+    typed(vp, "-40mm")
     key(vp, Qt.Key_Return, label="Enter")
     wait(w)
     return "crate"

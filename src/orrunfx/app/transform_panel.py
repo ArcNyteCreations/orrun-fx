@@ -145,6 +145,7 @@ def _field(win, key: str, what: str, i: int | None, at: dict, unit: str, step: f
 
     s.editingFinished.connect(commit)
     win.show_sent(s, key, what, axis)
+    win.setting_fields.track_spin(s, None, s.accessibleName().capitalize(), 1.0 if what == "scale" else 0.0)
     win._lens_spins = getattr(win, "_lens_spins", {})
     win._lens_spins[(key, what, axis)] = s
     return s

@@ -116,7 +116,7 @@ class Link:
             "anim.auto_cook": lambda v: window.autocook_btn.setChecked(v),
             "keymap.overrides": self._keymap,
             "nav.orbit_speed": self._nav, "nav.pan_speed": self._nav, "nav.zoom_speed": self._nav,
-            "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.alt_orbit": self._nav,
+            "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.auto_depth": self._nav, "nav.alt_orbit": self._nav,
             "components.home": lambda v: None,  # before_app: the components are found at start
             "updates.channel": lambda v: None,  # read by Help > Check for Updates when it runs
             "updates.check_on_start": lambda v: None,  # read once in MainWindow.__init__ (installed app only)
@@ -306,7 +306,7 @@ class Link:
         g = self.prefs.get
         self.w.viewport.nav.update(orbit=g("nav.orbit_speed"), pan=g("nav.pan_speed"), zoom=g("nav.zoom_speed"),
                                    invert_zoom=g("nav.invert_zoom"), zoom_to_mouse=g("nav.zoom_to_mouse"),
-                                   alt_orbit=g("nav.alt_orbit"))
+                                   auto_depth=g("nav.auto_depth"), alt_orbit=g("nav.alt_orbit"))
 
     # -- animation ----------------------------------------------------------------------------------------------
     def _end_frame(self, n: int) -> None:

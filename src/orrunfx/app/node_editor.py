@@ -740,6 +740,7 @@ def _draw_inset(provider, key: tuple, scale: float, deliver) -> None:
 class NodeView(QGraphicsView):
     objectSelected = Signal(object)  # object name, or None
     nodesMoved = Signal(dict)  # node id -> [x, y]
+    findRequested = Signal()  # Ctrl+F: search the nodes by name
     nodeSelected = Signal(object)  # node id, or None
     linkAdded = Signal(str, str, str, str)  # source node, output, target node, input
     addRequested = Signal(str, list)  # node type, [x, y] in the graph
@@ -1702,6 +1703,20 @@ class NodeView(QGraphicsView):
             if isinstance(i, NodeItem):
                 i.setSelected(False)
 
+    def go_to(self, node_id: str) -> bool:
+        """Show a node wherever it is: on its own level, selected and in the middle, as if it had been clicked there."""
+        n = self._data(self._graph)["nodes"].get(node_id)
+        if n is None:
+            return False
+        if self.asset_look is not None or n.get(N.KEY) != self.current_net:
+            self.enter(n.get(N.KEY))
+        self.select_node(node_id)
+        self.user_view = True
+        self.frame_selected()
+        self._on_selection()
+        self.flash_node(node_id)
+        return node_id in self.items_by_id
+
     def selected_link(self) -> dict | None:
         for e in self.edges:
             if e.isSelected():
@@ -2420,6 +2435,61 @@ class NodeView(QGraphicsView):
         self.nodesMoved.emit(moved)
         return moved
 
+    def tidy(self) -> dict:
+        """Lay the graph on screen out again, or the selected nodes when several are: columns along the wires, one undo step
+        (node_tidy.py). A box keeps its nodes: they are laid out inside it and it moves as one."""
+        from . import node_tidy as T
+
+        if self.asset_look is not None:
+            self.message.emit("Inside an asset nothing changes until E opens it to edit")
+            return {}
+        sel = self.selected_nodes()
+        ids = [k for k in (sel if len(sel) > 1 else self.items_by_id) if not self.items_by_id[k].node.get("rail")]
+        if len(ids) < 2:
+            return {}
+        items = {k: self.items_by_id[k] for k in ids}
+
+        def rect(i: NodeItem) -> T.Box:  # as tall as it is with its details shown, whatever the zoom is now
+            near = L.layout(i.node, i.status, "near", _tokens(), i.ntype, room=0.0).h
+            return i.pos().x(), i.pos().y(), max(L.W["near"], i.lay.w), max(near, i.lay.h)
+
+        rects = {k: rect(i) for k, i in items.items()}
+        links = [(e.edge["from"], e.edge["to"]) for e in self.edges]
+        unit = {k: k for k in ids}  # what a node moves with: itself, or its box
+        shape = dict(rects)
+        inside: dict[str, dict] = {}
+        edge = D.FIT_PAD
+        boxes = {f"box:{b.id}": b for b in self.boxes.values() if b.members and all(m.node["id"] in items for m in b.members)}
+        for key, b in boxes.items():
+            mine = {m.node["id"]: rects[m.node["id"]] for m in b.members}
+            at = T.tidy(mine, links)
+            for k in mine:
+                unit[k] = key
+                del shape[k]
+            frame = b.sceneBoundingRect()
+            if b.folded:
+                shape[key] = (frame.x(), frame.y(), frame.width(), frame.height())
+            else:
+                w = max(at[k][0] + mine[k][2] for k in mine) - min(p[0] for p in at.values())
+                h = max(at[k][1] + mine[k][3] for k in mine) - min(p[1] for p in at.values())
+                shape[key] = (frame.x(), frame.y(), max(w + 2 * edge, b.tab_width()), h + 2 * edge + D.TAB_H)
+            inside[key] = at
+        outer = T.tidy(shape, [(unit[a], unit[b]) for a, b in links if a in unit and b in unit])
+        now = {k: outer[k] for k in ids if unit[k] == k}
+        moved_boxes = {}
+        for key, b in boxes.items():
+            at = inside[key]
+            x, y = outer[key][0] + edge, outer[key][1] + edge + D.TAB_H
+            x0, y0 = min(p[0] for p in at.values()), min(p[1] for p in at.values())
+            now |= {k: (p[0] - x0 + x, p[1] - y0 + y) for k, p in at.items()}
+            size = shape[key] if not b.folded else (0.0, 0.0, b.base.width(), b.base.height())
+            moved_boxes[b.id] = D.to_graph_rect(QRectF(outer[key][0], outer[key][1] + D.TAB_H, size[2], size[3] - (0 if b.folded else D.TAB_H)))
+        positions = {k: to_graph(QPointF(*p)) for k, p in now.items()}
+        dots = [[*(r[k] for k in ("from", "out", "to", "in")), []] for e in self.edges
+                if e.dots and e.edge["from"] in now and e.edge["to"] in now and (r := e.edge.get("real", e.edge))]
+        self.request("move_network_items", {"positions": positions, "boxes": moved_boxes, "dots": dots})
+        return positions
+
     def delete_selected_decor(self) -> bool:
         """X / Delete on selected boxes, notes or reroute dots (their nodes stay). True if anything was."""
         done = False
@@ -2524,7 +2594,7 @@ class NodeView(QGraphicsView):
 
     # node networks N2: Ctrl+C / X / V, Shift+D duplicate, Shift+O box, Shift+P note, Shift+S swap
     EDIT_KEYS = {(Qt.Key_C, "ctrl"), (Qt.Key_X, "ctrl"), (Qt.Key_V, "ctrl"), (Qt.Key_D, "shift"),
-                 (Qt.Key_O, "shift"), (Qt.Key_P, "shift"), (Qt.Key_S, "shift")}
+                 (Qt.Key_O, "shift"), (Qt.Key_P, "shift"), (Qt.Key_S, "shift"), (Qt.Key_F, "ctrl"), (Qt.Key_L, "")}
 
     @staticmethod
     def _mod(e) -> str:
@@ -2551,6 +2621,10 @@ class NodeView(QGraphicsView):
             self.box_selection()
         elif key == Qt.Key_P:
             self.add_note()
+        elif key == Qt.Key_F:
+            self.findRequested.emit()
+        elif key == Qt.Key_L:
+            self.tidy()
         elif key == Qt.Key_S:
             m = self.swap_menu()
             if m is not None:
@@ -2698,6 +2772,7 @@ class NodeView(QGraphicsView):
                 m.addAction("Swap for…  (Shift+S)", lambda: (lambda sm: sm and sm.popup(self.cursor().pos()))(
                     self.swap_menu(sel[0])))
             if n > 1:
+                m.addAction("Arrange Selected   L", self.tidy)
                 m.addAction("Align in a Row", lambda: self.align("row"))
                 m.addAction("Align in a Column", lambda: self.align("column"))
             a = m.addAction(f"Package {n} node{'s' if n > 1 else ''} as an Asset…",
@@ -2714,6 +2789,9 @@ class NodeView(QGraphicsView):
             m.addSection("Network")
             m.addAction("Paste  (Ctrl+V)", lambda: self.paste(at)).setEnabled(self.clipboard_nodes() is not None)
             m.addAction("Sticky Note  (Shift+P)", lambda: self.add_note(at))
+            m.addAction("Find Node…   Ctrl+F", self.findRequested.emit)
+            if not sel or len(sel) == 1:
+                m.addAction("Arrange Nodes   L", self.tidy)
         extras = [a for a in m.actions() if a.text() != title]  # selection and network rows hide while typing
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
                                     "fluid_block": {"label": "Fluid Block", "category": "source"}}

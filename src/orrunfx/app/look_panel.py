@@ -101,6 +101,7 @@ def panel(win, key: str, default: str | None) -> PropPanel:
 
         s.editingFinished.connect(commit)
         win.show_sent(s, key, "look", prop)
+        win.setting_fields.track_spin(s, None, word, float(getattr(base, prop)))
         row(word, f"{tip}. It shows in Lit, Rendered and the final render", s)
     box.body_layout.addLayout(grid)
     if look:

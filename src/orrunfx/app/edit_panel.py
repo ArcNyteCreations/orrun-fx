@@ -17,6 +17,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
+from .. import lengths
 from ..core.params import ParamSpec
 from .stage.components import GlassFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
@@ -31,10 +32,10 @@ OP_WORDS = {"move": "Move", "rotate": "Rotate", "scale": "Scale", "extrude": "Ex
             "dissolve": "Dissolve", "spin": "Spin", "crease": "Crease"}  # fmt: skip
 # the value each op's scrub field shows: (label, unit, factor from the stored value, spec)
 VALUE = {
-    "move": ("Distance", "mm", 1000.0, ParamSpec("Distance", "mm", -10000, 10000, -50, 50, 0.5, 2)),
-    "extrude": ("Depth", "mm", 1000.0, ParamSpec("Depth", "mm", -10000, 10000, -50, 50, 0.5, 2)),
-    "inset": ("Depth", "mm", 1000.0, ParamSpec("Depth", "mm", -10000, 10000, -50, 50, 0.5, 2)),
-    "bevel": ("Radius", "mm", 1000.0, ParamSpec("Radius", "mm", 0, 10000, 0, 20, 0.1, 2)),
+    "move": ("Distance", "m", 1.0, ParamSpec("Distance", "m", -10, 10, -0.05, 0.05, 0.0005, 4)),
+    "extrude": ("Depth", "m", 1.0, ParamSpec("Depth", "m", -10, 10, -0.05, 0.05, 0.0005, 4)),
+    "inset": ("Depth", "m", 1.0, ParamSpec("Depth", "m", -10, 10, -0.05, 0.05, 0.0005, 4)),
+    "bevel": ("Radius", "m", 1.0, ParamSpec("Radius", "m", 0, 10, 0, 0.02, 0.0001, 4)),
     "loopcut": ("Cuts", "", 1.0, ParamSpec("Cuts", "", 1, 64, 1, 8, 1, 0, integer=True)),
     "slide": ("Slide", "", 1.0, ParamSpec("Slide", "", -0.99, 0.99, -0.99, 0.99, 0.01, 2)),
     "spin": ("Angle", "°", 1.0, ParamSpec("Angle", "°", -359.0, 359.0, -180, 180, 1.0, 1)),
@@ -172,14 +173,14 @@ class EditPanel(GlassFrame):
         for r in rows:
             bits = []
             if "wall" in r and r["wall"] is not None:
-                bits.append(f"wall <span style='color:{cyan}'>{r['wall'] * 1000:.2f} mm</span>")
+                bits.append(f"wall <span style='color:{cyan}'>{lengths.words(r['wall'])}</span>")
             if "stress_kt" in r and r.get("inside_corner"):
                 bits.append(f"stress ×<span style='color:{cyan}'>{r['stress_kt']:.1f}</span>")
             if "length" in r:
-                bits.append(f"length <span style='color:{cyan}'>{r['length'] * 1000:.1f} mm</span>")
+                bits.append(f"length <span style='color:{cyan}'>{lengths.words(r['length'])}</span>")
             if "size" in r:
-                bits.append("size <span style='color:{}'>{}</span> mm".format(
-                    cyan, " × ".join(f"{v * 1000:.1f}" for v in r["size"])))
+                bits.append("size <span style='color:{}'>{}</span>".format(
+                    cyan, " × ".join(lengths.words(v) for v in r["size"])))
             if bits:
                 name = r["name"] if len(rows) > 1 else ""
                 out.append((f"<span style='color:{dim}'>{name}</span> " if name else "") + " · ".join(bits))
