@@ -832,15 +832,48 @@ def poleyn(kit: Kit):
           dress=_cop(kit, jt, outer, clear), group=f"{s} knee")  # fmt: skip
 
 
+def _ankle(kit: Kit, s: str) -> tuple[Joint, float]:
+    """(the ball the ankle's lames are part of, close over the instep, and how far out the outermost goes). The greave opens
+    round it and the lames slide out from under that."""
+    if f"ankle {s}" not in kit.memo:
+        f, k = kit.f, kit.k
+        ank, ball = f.j_at(f"{s}_talocrural"), f.j_at(f"{s}_ball")
+        ahead = unit(np.array([ball[0] - ank[0], ball[1] - ank[1], 0.0]))
+        ja = _joint(f, f"{s}_talocrural", "dorsiflexion", unit(f.j_at(f"{s}_lowleg") - ank), ahead, ahead + UP)
+        ja.square = 2.0
+        near = f.x[f.limb(s, "leg") & (np.linalg.norm(f.x - ank, axis=1) < 0.09 * k)]
+        q = near - ank
+        q = q[(q @ ahead > 0.0) & (q[:, 2] > 0.012 * k)]
+        r = np.linalg.norm(q, axis=1)[np.linalg.norm(q - ahead * (q @ ahead)[:, None], axis=1) < 0.055 * k]
+        ja.r = ja.width = float(np.quantile(r, 0.5 if len(r) else 0.0)) + 0.45 * f.over + 0.004 * k
+        ja.mid = 0.0
+        kit.memo[f"ankle {s}"] = ja, ja.r + 3 * (kit.t + GAP * k)
+    return kit.memo[f"ankle {s}"]
+
+
 def greave(kit: Kit):
     s, k, p = _side(kit.name), kit.k, kit.p
     m = _leg(kit, s)
     tube = m["lower"]
-    end = m["low_long"] - 0.012 * k
+    end = m["low_long"] - (0.019 if kit.name.replace("greave", "sabaton") in kit.names else 0.012) * k
     wrap = 360.0 if p["wrap"] > 0.95 else 120.0 + 180.0 * p["wrap"]
     flare = lambda q, a: 0.012 * p["flare"] * k * smooth((q - end + 0.04 * k) / (0.04 * k))  # noqa: E731
     low = lambda a: end + 0.018 * k * smooth((np.abs(np.degrees(a)) - 100) / 60) - 0.004 * k  # noqa: E731
-    sol = shell(kit, tube, _crook(m["hl"], 1.0, 0.07 * k, 0.12 * k), low, wrap=wrap, extra=flare, relief=_limb_relief(kit, tube, m["hl"], end, 40.0, 0.009))
+    bell = flare
+    if kit.name.replace("greave", "sabaton") in kit.names:
+        ja, out = _ankle(kit, s)
+        out += (0.0015 + 1.5 * p["edge_size"]) * k
+
+        def bell(q, a):
+            r = tube.at(q, a)
+            c = tube.place(q, a, np.zeros_like(r)) - ja.pivot
+            b = (c * (np.cos(a)[..., None] * tube.u + np.sin(a)[..., None] * tube.v)).sum(-1)
+            clear = np.sqrt(np.maximum(b * b - (c * c).sum(-1) + out * out, 0.0)) - b - r  # to the ball's outside
+            soft = 0.003 * k
+            clear = soft * np.logaddexp(0.0, np.clip(clear, -0.05, 0.05) / soft)
+            return np.maximum(flare(q, a), clear * (1.0 - smooth((np.abs(np.degrees(a)) - 95.0) / 40.0)))
+
+    sol = shell(kit, tube, _crook(m["hl"], 1.0, 0.07 * k, 0.12 * k), low, wrap=wrap, extra=bell, relief=_limb_relief(kit, tube, m["hl"], end, 40.0, 0.009))
     solids = [sol, *kit.rivet(sol, 0.04)]
     if wrap >= 359 and sol is not None:  # the seam of its two halves, and their hinges
         for side in (0.5 * np.pi, 1.5 * np.pi):
@@ -888,29 +921,36 @@ def sabaton(kit: Kit):
     room = np.sqrt(max(jb.r**2 - high**2, 0.0))
     psi = float(np.degrees(np.arcsin(min(high / jb.r, 0.97))))
     lames(kit, jb, foot, toes, (psi, psi), p["lames"], make=replace(mk, band=0.0), group=f"{s} toes", rivet=False, side=0.997, taper=0.0, edge="plain")
-    ja = _joint(f, f"{s}_talocrural", "dorsiflexion", unit(f.j_at(f"{s}_lowleg") - ank), ahead, ahead + UP)
-    ja.square = 2.0  # part of a ball
-    around = f.x[f.limb(s, "leg") & (np.linalg.norm(f.x - ank, axis=1) < 0.07 * k)]
-    _fit(ja, around, grow, (30.0, ja.whole - 15.0), 0.0)
-    shin = kit.memo.get(f"greave {s}") or (lambda a: m["lower"].at(m["low_long"] - 0.02 * k, a))
-    shin_r = float(shin(np.linspace(0.0, 6.2, 60)).max()) + p["edge_size"] * k
-    ja.r = ja.width = max(ja.r, 1.22 * shin_r)
-    ja.mid = 0.0
-    up = float(np.degrees(np.arcsin(shin_r / ja.r))) + 3.0
-    first = 0.80 * ja.r
+    ja, _out = _ankle(kit, s)
+    # from under the greave down to where the foot's plate comes out of the ball
+    line = np.linspace(0.2 * ja.r, 1.1 * ja.r, 60)
+    _x, ang, rr = ja.seen(tube.place(line, np.zeros(60), tube.at(line, np.zeros(60)) + kit.t))
+    low_end = float(np.degrees(ang[int(np.argmin(np.abs(rr - ja.r)))]))
+    up = 36.0
+    first = 0.98 * ja.r
     side_on = lambda a: smooth((np.abs(np.degrees(a)) - 40) / 35)  # its sides meet the toes', under the lames  # noqa: E731
+
+    def meet(x, a):  # over the ball of the foot both plates rise until they lie just under the lames
+        own = tube.at(x, a)
+        lift = np.zeros_like(own)
+        for _ in range(4):
+            y = (tube.place(x, a, own + lift) - jb.pivot) @ jb.axis
+            up_to = np.sqrt(np.maximum(jb.rim(y) ** 2 - (x - b0) ** 2, 0.0)) + jb.pivot[2] - h - kit.t - 0.0036 * k  # (borders, rivets)
+            lift = 0.5 * lift + 0.5 * np.clip(up_to / np.maximum(np.cos(a), 0.3) - own, -0.5 * grow, 0.03 * k)
+        return lift * (1 - smooth((np.abs(np.degrees(a)) - 55) / 30)) * (1.0 - smooth((np.abs(x - b0) - 0.9 * room) / (0.045 * k)))
+
     arch = lambda a: b0 - 0.9 * room * (1 - side_on(a)) - 0.0015 * k  # noqa: E731
-    sol = shell(kit, tube, lambda a: first + 0.012 * k * smooth((np.abs(np.degrees(a)) - 40) / 50) * -1.0, arch, wrap=196.0, make=mk, edge="plain",
+    sol = shell(kit, tube, first, arch, wrap=196.0, extra=meet, make=mk, edge="plain",
                 relief=_limb_relief(kit, tube, first, b0, 60.0, 0.005))  # fmt: skip
     kit.add([sol, *kit.rivet(sol, 0.03, 0.008, r=0.0026)], Slide(foot), group=f"{s} foot")
-    lames(kit, ja, f"{s}_lowleg", f"{s}_talocrural", (up, 16.0), 3, make=replace(mk, band=0.0), group=f"{s} ankle", rivet=False, side=0.99, taper=0.1)
+    lames(kit, ja, f"{s}_lowleg", f"{s}_talocrural", (up, max(ja.whole - low_end + 9.0, 6.0)), 3, make=replace(mk, band=0.0), group=f"{s} ankle", rivet=False, side=0.80, taper=0.1, edge="plain")
 
     def tip(x, a):  # the toe cap closes round, or runs to a point
         t = np.clip((x - 0.55 * toe - 0.45 * b0) / (long - 0.55 * toe - 0.45 * b0), 0, 1)
         end = np.sqrt(np.clip(1 - t ** (2.4 - 1.3 * p["toe"]), 0.0004, 1))
         return (end - 1.0) * tube.at(x, a) * (0.35 + 0.65 * np.abs(np.sin(a)) + 0.65 * smooth((t - 0.6) / 0.4) * (1 - np.abs(np.sin(a))))
 
-    cap = shell(kit, tube, lambda a: b0 + 0.9 * room * (1 - side_on(a)) + 0.0015 * k, long, wrap=196.0, extra=tip, make=mk, edge="plain")
+    cap = shell(kit, tube, lambda a: b0 + 0.9 * room * (1 - side_on(a)) + 0.0015 * k, long, wrap=196.0, extra=lambda x, a: tip(x, a) + meet(x, a), make=mk, edge="plain")
     kit.add(cap, Slide(toes), group=f"{s} toe")
     # the heel, and a leather sole
     back = Tube(mine[(mine - ank) @ ahead < 0.03 * k], np.array([ank[0], ank[1], floor]), UP, -ahead, 0.0, 0.9 * (ank[2] - floor), grow, step=0.004, soft=4)
