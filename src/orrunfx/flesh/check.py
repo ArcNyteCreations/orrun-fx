@@ -36,6 +36,8 @@ LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: wha
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
 MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0, "arm_bend_deg": 5.0,
          "forearm_out_mm": 5.0, "elbow_out_mm": 3.0, "elbow_rest_mm": 5.0, "forearm_turn_deg": 30.0}
+# [mm] new sharp folds a move may show: a squat makes real ones behind the knees, arms to the side should make next to none
+FOLDS = {"side": 120, "front": 50, "down": 120, "elbow": 250, "squat": 450, "back": 50, "lying": 120}
 
 
 def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
@@ -117,7 +119,7 @@ def folds(rest, faces, x) -> float:
     links = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
     piece = connected_components(coo_matrix((np.ones(len(links)), links.T), shape=(len(rest),) * 2), directed=False)[1][faces[:, 0]]
     area = np.linalg.norm(np.cross(rest[faces[:, 1]] - rest[faces[:, 0]], rest[faces[:, 2]] - rest[faces[:, 0]]), axis=1)
-    faces = faces[piece == np.bincount(piece, area).argmax()]
+    faces = faces[piece == np.argmax(np.bincount(piece, area))]
     e = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1)
     o = np.lexsort((e[:, 1], e[:, 0]))
     e, t = e[o], np.tile(np.arange(len(faces)), 3)[o]
@@ -222,7 +224,7 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
     lies = sits(solver.model.forearms, solver.rest, solver.faces, sk.joints, sk.bind).values()
     poke, was = elbow_out(solver)
     out |= {"arm_bend_deg": bent, "arm_beside_mm": beside, "elbow_out_mm": poke, "elbow_rest_mm": was, "folds_mm": folds(solver.rest, solver.faces, solver.points()), "forearm_out_mm": max(k[0] for k in lies), "forearm_turn_deg": max(k[1] for k in lies)}
-    out["misses"] += [k for k in ("arm_bend_deg", "elbow_out_mm", "elbow_rest_mm", "forearm_out_mm", "forearm_turn_deg") if abs(out[k]) > MARKS[k]]
+    out["misses"] += [k for k in ("arm_bend_deg", "elbow_out_mm", "elbow_rest_mm", "forearm_out_mm", "forearm_turn_deg") if abs(out[k]) > MARKS[k]] + ["folds_mm"] * (out["folds_mm"] > FOLDS[move])
     return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **out, **shown(solver.rest, solver.faces, solver.points())}
 
 

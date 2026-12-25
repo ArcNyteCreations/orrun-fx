@@ -253,6 +253,20 @@ put, none in the solver:
   | Knee, squat | 524 / 1312 | 732 / 861 | 438 / 725 |
   | Elbow, bent (woman / straight-armed) | 295 / 177 | 122 / 92 | 154 / 142 |
 
+  Whole bodies [mm of folds], with the limit each move got:
+
+  | | CC4 body, by the square | CC4 body, now | Free bodies, now | Limit |
+  | --- | --- | --- | --- | --- |
+  | Arms to the side | 219 | 52 | 0 to 36 | 120 |
+  | Lying on one side | 139 | 82 | 23 to 63 | 120 |
+  | Squat | 565 | 269 | 181 to 332 | 450 |
+  | Elbows bent | 93 | 98 | 12 to 206 | 250 |
+  | Arms down | 22 | 0 | 0 to 84 | 120 |
+  | Arms forward, lying on the back | 0 | 0 | 0 | 50 |
+
+  Known leftover: the CC4 body's bent right elbow keeps five or six sharp edges of 11 to 31 mm; the elbow's limit would not catch them, as
+  free bodies' coarser elbows read higher. Nor would the arms-down limit catch its earlier 22 mm.
+
 New marks: `forearm_out_mm` (5), `forearm_turn_deg` (30, the radius off the thumb's side) and `arm_bend_deg` (5): the bend at the elbow as
 seen, against the rig's bones. It cuts the arm across: the upper arm runs from the shoulder's joint to its lowest clear cut, the forearm
 through its own. Readings over the upper arm's skin as a whole (12.7 degrees at worst) took in the skin near the armpit, which the rig's own
