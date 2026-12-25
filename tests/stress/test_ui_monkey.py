@@ -2810,6 +2810,85 @@ ACTIONS.append((a_several_objects, 4))  # Attach, group, select several (docs/AT
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 
+_PHOTO: list[str] = []
+
+
+def _test_photo() -> str:
+    """A small picture with a sky, a hill and a bright patch, written once per run."""
+    if not _PHOTO:
+        from orrunfx.terrain.images import write_png
+
+        img = np.zeros((120, 160, 3), np.uint8)
+        img[:50], img[50:], img[70:90, 40:90] = (90, 150, 230), (70, 110, 60), (240, 240, 240)
+        _PHOTO.append(str(write_png(Path(tempfile.mkdtemp(prefix="monkey-photo-")) / "photo.png", img)))
+    return _PHOTO[0]
+
+
+def a_match_photo(r, w):
+    """File > Match Photo: open a photo by path (no dialog), then click, drag and zoom both pictures with every tool, trace, lay on the land,
+    solve with any settings, undo, and close, while the rest of the app goes on."""
+    if w.photo_window is None or not w.photo_window.isVisible():
+        w.act_match_photo.trigger()
+    pw = w.photo_window
+    if pw.node() is None:
+        pw.open_photo(_test_photo())
+        return
+    s = r.choice([pw.sheet, pw.sheet, pw.land])
+    op = r.choice(["click", "click", "click", "drag", "drag", "wheel", "tool", "way", "tab", "name", "settings", "solve", "paint", "list", "button", "close"])
+    if op in ("click", "drag", "wheel"):
+        a, b = rand_point(r, s), rand_point(r, s)
+        if op == "click":
+            QTest.mouseClick(s, r.choice([Qt.LeftButton, Qt.LeftButton, Qt.RightButton]), r.choice([Qt.NoModifier, Qt.ShiftModifier]), a)
+        elif op == "drag":
+            button = r.choice([Qt.LeftButton, Qt.MiddleButton])
+            QTest.mousePress(s, button, pos=a)
+            for t in (0.4, 1.0):
+                QTest.mouseMove(s, a + (b - a) * t)
+            QTest.mouseRelease(s, button, pos=b)
+        else:
+            QApplication.sendEvent(s, QWheelEvent(QPointF(a), s.mapToGlobal(QPointF(a)), QPoint(0, 0), QPoint(0, r.choice([-240, 120])),
+                                                  Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+    elif op == "tool":
+        r.choice([*pw.tools.values(), pw.view_btn]).click()
+    elif op == "way":
+        r.choice(list(pw.ways.values())).click()
+    elif op == "tab":
+        pw.tabs.setCurrentIndex(r.randrange(2))
+    elif op == "name":
+        pw.outline_name.setText(r.choice(["Snow", "Shore", "Sky", ""]))
+    elif op == "settings":
+        r.choice([*pw.refine.values(), pw.skyline, pw.around, pw.may_move, pw.front]).click()
+        pw.near.setValue(r.uniform(1, 100))
+        pw.metres.setValue(r.uniform(0.1, 9))
+        pw.weight.setValue(r.uniform(0, 3))
+        pw.soft.setValue(r.uniform(0, 4))
+        pw.close_gaps.setValue(r.uniform(0, 4))
+        pw.reach.setValue(r.uniform(0.02, 0.5))
+        pw.smallest.setValue(r.randrange(200))
+        for box in (pw.along, pw.shore, pw.part, pw.shows, pw.picker):
+            if box.count():
+                box.setCurrentIndex(r.randrange(box.count()))
+                box.activated.emit(box.currentIndex())
+    elif op == "solve":
+        pw.solve_btn.click()
+    elif op == "paint":
+        pw.map_name.setText(r.choice(["", "Snow"]))
+        pw.paint_btn.click()
+    elif op == "list":
+        if pw.outlines.count():
+            pw.outlines.itemClicked.emit(pw.outlines.item(r.randrange(pw.outlines.count())))
+        if pw.known.count():
+            pw.known.setCurrentRow(r.randrange(pw.known.count()))
+    elif op == "button":
+        names = ["photoForget", "photoClear", "photoNewOutline", "photoRemoveOutline", "photoClicksOver", "photoFit"]
+        r.choice([*(pw.findChild(QPushButton, n) for n in names), pw.photo_undo_btn, pw.photo_redo_btn]).click()
+    elif op == "close":
+        pw.close()
+
+
+ACTIONS.append((a_match_photo, 3))  # Match Photo (docs/PHOTO.md)
+
+
 # -- invariants -------------------------------------------------------------------------------------
 def check_consistent(w):
     from orrunfx.core import nets as NETS

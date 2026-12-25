@@ -509,8 +509,8 @@ class PlantCommands:
         """Draw on the land. ``on``: a map's name or node, a Terrain Mask node (it becomes painted) or a Terrain Spline node.
         ``mark``, places in metres: {"kind": "brush", "points": [[x, y], ...], "size": radius, "strength": 1, "soft": 0.5,
         "erase": false}; {"kind": "line", "points": [[x, y, width, strength, soft], ...]} (the last three can be left out, or given
-        once as "width", "strength", "soft"; "closed" joins the ends); {"kind": "spot", "at": [x, y], "size": radius}; {"kind":
-        "fill", "of": "hollow" or "flow", "height", "slope", "water", "low": .., "high": ..}. ``at``: replace the map's mark of this number, counted
+        once as "width", "strength", "soft"; "closed" joins the ends); {"kind": "spot", "at": [x, y], "size": radius}; {"kind": "area", "rings": [[[x, y], ...], ...],
+        "soft": metres} (closed outlines, a ring inside another is a hole; the edge fades inwards over soft); {"kind": "fill", "of": "hollow" or "flow", "height", "slope", "water", "low": .., "high": ..}. ``at``: replace the map's mark of this number, counted
         from 0; with no mark, take that one away (or, with neither, clear it all). A spline takes one line."""
         from .. import usermaps as M
 

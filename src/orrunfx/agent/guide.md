@@ -32,6 +32,11 @@ inside another, cloth through a body, a splash that never happens).
   `scene_image` before and after an edit and compare their paths to check the edit did what you meant.
 - `graph_image()`: the node graph, with problems outlined in red.
 
+Matching a photo: `photo_match(picture)` makes a camera for it; stand it roughly right with `aim_camera`, then `photo_known(points=[{"px": [x, y], "at": [X, Y, Z]}])`
+or lines, or `photo_solve(skyline=True, any_direction=True)` to go by the terrain. `photo_outline(name, clicks=[[x, y]])` traces a thing (`same_colour=True` for
+everything alike), `photo_solve(skyline=True, shoreline=name)` also finds the place by a lake's edge, `photo_paint(outline)` paints it on the terrain as a map, and
+`photo_picture()` shows how it all lies. Details: docs/PHOTO.md.
+
 Shots are cameras made of nodes: `create_camera(shot="giant", subject="troll")` adds a ready one (`list_shots`), `direct_camera` adds
 steps to it (`[{"do": "move", "move": "push in", "amount": 2}]`), `focus_camera` sets what is sharp, `cut_to_camera` cuts and `render_takes` renders every camera from one
 simulation. Moving a camera never re-runs a simulation. Settings: `set_view_settings` (guides, safe areas) and `set_render_settings`.

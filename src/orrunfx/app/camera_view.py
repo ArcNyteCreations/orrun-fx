@@ -336,7 +336,9 @@ class BackPicture:
 def _still(path: str) -> np.ndarray:
     from PySide6.QtGui import QImage, QImageReader
 
-    im = QImageReader(path).read()
+    reader = QImageReader(path)
+    reader.setAutoTransform(True)  # a phone's photo upright, as the Photo window reads it
+    im = reader.read()
     if im.isNull():
         raise ValueError(f"{path} is not a picture this app can read")
     im = im.convertToFormat(QImage.Format.Format_RGBA8888)

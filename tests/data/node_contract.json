@@ -6815,6 +6815,18 @@
    "taper": 1.0
   }
  },
+ "photo_match@1": {
+  "inputs": [
+   "camera"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "data": "",
+   "picture": ""
+  }
+ },
  "plant@1": {
   "inputs": [],
   "outputs": [

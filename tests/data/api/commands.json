@@ -1,5 +1,5 @@
 {
- "api": "1.33",
+ "api": "1.36",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2898,6 +2898,65 @@
    "path": "optional",
    "suggestions": "optional",
    "width": "optional"
+  },
+  "photo_info": {
+   "photo": "optional"
+  },
+  "photo_known": {
+   "length": "optional",
+   "lines": "optional",
+   "photo": "optional",
+   "points": "optional",
+   "zero": "optional"
+  },
+  "photo_match": {
+   "camera": "optional",
+   "photo": "optional",
+   "picture": "required"
+  },
+  "photo_outline": {
+   "box": "optional",
+   "clicks": "optional",
+   "name": "required",
+   "photo": "optional",
+   "reach": "optional",
+   "rings": "optional",
+   "same_colour": "optional",
+   "size": "optional",
+   "smallest": "optional",
+   "without": "optional"
+  },
+  "photo_paint": {
+   "cell": "optional",
+   "close": "optional",
+   "leave_front": "optional",
+   "map": "optional",
+   "outline": "required",
+   "photo": "optional",
+   "smallest": "optional",
+   "soft": "optional"
+  },
+  "photo_picture": {
+   "outline": "optional",
+   "path": "required",
+   "photo": "optional",
+   "size": "optional",
+   "what": "optional"
+  },
+  "photo_remove_outline": {
+   "name": "required",
+   "photo": "optional"
+  },
+  "photo_solve": {
+   "any_direction": "optional",
+   "move": "optional",
+   "near": "optional",
+   "photo": "optional",
+   "refine": "optional",
+   "shoreline": "optional",
+   "sky": "optional",
+   "skyline": "optional",
+   "water": "optional"
   },
   "physics_accept": {
    "end": "optional",
