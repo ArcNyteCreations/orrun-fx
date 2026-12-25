@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6.QtCore import QMimeData, QPoint, Qt
-from PySide6.QtGui import QDrag, QPainter, QPen
+from PySide6.QtGui import QColor, QDrag, QPainter, QPen
 from PySide6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem
 
 from .theme import TOKENS
@@ -88,7 +88,7 @@ class ObjectList(QTreeWidget):
         e.acceptProposedAction() if self._ours(e) else e.ignore()
 
     def dragMoveEvent(self, e) -> None:  # noqa: N802
-        if not self._ours(e):
+        if self.load is None or not self._ours(e):
             e.ignore()
             return
         super().dragMoveEvent(e)  # scrolls near an edge
@@ -126,7 +126,7 @@ class ObjectList(QTreeWidget):
         if self._over is None:
             return
         p = QPainter(self.viewport())
-        p.setPen(QPen(Qt.GlobalColor.white if not TOKENS.get("accent", "").startswith("#") else TOKENS["accent"], 1))
+        p.setPen(QPen(QColor(str(TOKENS["accent"])), 1))
         r = self.viewport().rect()
         if self._over:
             row = next((it for it in self._rows() if self.group_of(it) == self._over), None)
@@ -141,7 +141,7 @@ class ObjectList(QTreeWidget):
         while todo:
             it = todo.pop()
             yield it
-            todo += [it.child(k) for k in range(it.childCount())]
+            todo += [c for k in range(it.childCount()) if (c := it.child(k)) is not None]
 
 
 __all__ = ["Load", "ObjectList"]
