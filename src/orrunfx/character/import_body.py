@@ -190,7 +190,7 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
                    joint_weights=att.joint_weights)  # fmt: skip
     ch.measurements = {"height_cm": 100.0 * float(np.ptp(np.asarray(points)[np.unique(faces), 2]))}
     ch.source = "Imported body mesh (its own licence applies); " + ch.source
-    ch.ligaments = grow_ligaments_for(ch)
+    ch.ligaments = grow_ligaments_for(ch, whole_range=True)
     fit_two_joint_for(ch)
     free_fists(ch)
     return ch, report
