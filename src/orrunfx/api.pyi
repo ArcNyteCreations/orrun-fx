@@ -3126,10 +3126,11 @@ def anim_smooth(channels: str | list[str], method: str = 'gaussian', factor: flo
 def anim_decimate(channels: str | list[str], mode: str = 'error', allowed: float = 0.5, ratio: float = 0.5, threshold: float = 0.001, together: bool | None = None, start: float | None = None, end: float | None = None) -> dict[str, Any]:
     """
     Fewer keys, the same motion. ``mode`` "error": the fewest keys found whose curve stays within ``allowed`` of the old one on
-    every frame (in the channel's own units); "ratio": this share of the keys at most, as near as they get; "clean": only the keys
+    every frame and between them (in the channel's own units); "ratio": this share of the keys at most, as near as they get; "clean": only the keys
     that say what the keys around them say, within ``threshold`` (Blender's Clean Keyframes). The new keys are Bezier keys
     with aligned handles, and a character plays its curves as drawn from then on. ``together``: channels of one owner share the
-    same key frames (left out: yes for a character, so its keys stay whole poses). One undo step.
+    same key frames (left out: yes for a character, so its keys stay whole poses). With ``start`` or ``end`` the rest plays as before.
+    One undo step.
 
     [group: anim; changes the scene (undoable)]
     """
@@ -3138,7 +3139,7 @@ def anim_fix_flips(channels: str | list[str], start: float | None = None, end: f
     """
     Repair turns that jump between keys though the pose does not (Blender's Discontinuity filter): whole turns of 360 degrees,
     and the other way to write the same turn (x + 180, 180 - y, z + 180). The pose at every key stays exactly what it is; what
-    plays between two keys no longer spins round. ``channels``: a character or node, or channel paths; X, Y and Z that are keyed on
+    plays between two keys no longer spins round. Keys after ``end`` are written to go on from there. ``channels``: a character or node, or channel paths; X, Y and Z that are keyed on
     the same frames are repaired together. Channels that are no angles are left alone. One undo step.
 
     [group: anim; changes the scene (undoable)]
@@ -3148,7 +3149,7 @@ def anim_bake_channels(channels: str | list[str], start: float | None = None, en
     """
     Key what channels play, one key every ``step`` frames from ``start`` to ``end`` (left out: their first to last key). With
     ``bake_modifiers`` smoothing, lag, springs, cycles and the rest go into the keys and come off the channel; without it only the
-    keys' own curve is sampled and they stay on. ``remove_outside``: keys before and after go. For a character's layers and live
+    keys' own curve is sampled and they stay on. An expression goes into the keys with them. ``remove_outside``: keys before and after go. For a character's layers and live
     in-betweens use anim_bake. One undo step.
 
     [group: anim; changes the scene (undoable)]
@@ -4038,6 +4039,39 @@ def crumple_sound(frames_file: str = '', material: str = 'steel', thickness: flo
     ``room`` is set, crumple_events.json (each snap, for foley) and crumple_report.json into
     ``out_dir`` (a new temp folder if empty). ``loudness`` scales the share of the folding work that
     becomes sound (1 = default).
+
+    [group: sound; reads only]
+    """
+
+def add_sound(file: str, frame: float = 0.0, name: str = '', values: dict | None = None) -> dict[str, Any]:
+    """
+    Put a sound file (WAV, MP3, OGG, FLAC, or a video's sound) on the timeline from ``frame`` on. It plays with the scene in the
+    app and goes into rendered videos. ``values``: more settings, as set_sound takes. A character's line goes with character_say
+    instead, so that the face moves with it. Returns its id and length in frames. One undo step.
+
+    [group: sound; changes the scene (undoable)]
+    """
+
+def set_sound(sound: str, values: dict) -> dict[str, Any]:
+    """
+    Change settings of a sound on the timeline (its id, from list_sounds): "start" (the frame its file starts at), "offset_start" and
+    "offset_end" (frames left out at its beginning and end; the rest stays where it is), "volume" (1 as recorded), "pan" (-1 left
+    to 1 right), "mute", "name", "file". None takes a setting back to its default. One undo step.
+
+    [group: sound; changes the scene (undoable)]
+    """
+
+def remove_sound(sound: str) -> dict[str, Any]:
+    """
+    Take a sound off the timeline; its file stays. One undo step.
+
+    [group: sound; changes the scene (undoable)]
+    """
+
+def list_sounds() -> dict[str, Any]:
+    """
+    What is heard on the timeline: ``sounds`` with every setting, and ``lines``, what characters say (character_say makes those).
+    Frames are the scene's.
 
     [group: sound; reads only]
     """

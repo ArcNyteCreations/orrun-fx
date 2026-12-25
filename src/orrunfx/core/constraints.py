@@ -80,6 +80,11 @@ def rows(data: dict | None, name: str) -> list[dict]:
     return (((data or {}).get("props") or {}).get(name) or {}).get(KEY) or []
 
 
+def aimless(rows_: list[dict], gone) -> list[dict]:
+    """Constraints without the targets that are deleted."""
+    return [{a: b for a, b in c.items() if a not in ("target", "part")} if c.get("target") in gone else c for c in rows_]
+
+
 def working(data: dict | None, name: str) -> bool:
     return any(not c.get("mute") for c in rows(data, name))
 

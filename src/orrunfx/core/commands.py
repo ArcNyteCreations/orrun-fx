@@ -159,8 +159,13 @@ OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
 def _drop_props(graph: dict, names) -> None:
     """A deleted object's small settings (graph["props"], scene/object_props.py) go with it, so a later object with
     the same name starts from the defaults."""
-    props = graph.get("props") or {}
+    from . import constraints as CN
+
     gone = set(names)
+    for k in graph.get("props") or {}:  # what aims at it has no target now, and doesn't take the next of that name
+        if any(c.get("target") in gone for c in CN.rows(graph, k)):
+            graph["props"] = {**graph["props"], k: {**graph["props"][k], CN.KEY: CN.aimless(CN.rows(graph, k), gone)}}
+    props = graph.get("props") or {}
     if gone & set(props):
         graph["props"] = {k: v for k, v in props.items() if k not in gone}
         if not graph["props"]:
@@ -4112,6 +4117,6 @@ COMMANDS = [
     "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
-    *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
+    *SOUND_COMMANDS, *STRIP_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *VILLAGE_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

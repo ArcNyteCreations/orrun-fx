@@ -41,6 +41,7 @@ make a value or an object trail and wobble; change many keys in one drag; hear t
 | Discontinuity (Euler) filter | `anim_fix_flips` |
 | Bake Channels: range, step, interpolation, bake modifiers | `anim_bake_channels` |
 | Track To, Damped, Locked Track, Follow Path: every setting | `add_constraint`, `set_constraint` |
+| Owner and target space of a constraint | not in this build: always the world |
 | Track To and others on bones | people have look-at (`character_look_at`); bones of a rig are not in this build |
 | Copy, Limit, Floor, Clamp To, Shrinkwrap... constraints | not in this build: Parent covers following; listed as a gap |
 | Graph Editor blend tools (Breakdown, Ease, Push Pull, Scale Average...) | Scale Average, Push Pull, Blend to Neighbor, Shear, Time Offset in the key menu |
@@ -60,9 +61,10 @@ Learned motion clean-up; recording live input; spline IK and foot roll; constrai
   itself moves as fast as the shake), keeps at most 0.36 of the keys, or as few as asked, stays inside the body's limits, and feet
   slide at most 5 mm between landing and leaving (measured 2.8 mm on the walk, 68 mm when shaken).
 - **A5** Injected 360 degree and Euler flips are all found; the turn at every frame is unchanged (matrix error under 1e-9).
-- **A6** Decimate with an allowed change never exceeds it on any frame.
+- **A6** Decimate with an allowed change never exceeds it, on frames or between them, and a part of a channel leaves the rest as it was.
 - **A7** Track constraints: the axis points at the target to 1e-6 with a moving target, attached owners and uneven scale; Follow Path
-  runs at even speed on an uneven curve and faces along it. View, render graph, lamps and simulation path agree at sub-frames.
+  runs at even speed on an uneven curve and faces along it. View, render graph and lamps agree at sub-frames; what the
+  simulation is given is a path with a key on every whole frame (between them it can be off by a few centimetres on something fast).
 - **A8** Old scenes play as before (fixtures); format 41 round-trips.
 - **A9** Curves editor through real Qt events: box select on three channels, one drag, one undo step.
 - **A10** Sound: the piece that plays from a frame starts at that sample; sync to audio keeps the picture within a frame of it.

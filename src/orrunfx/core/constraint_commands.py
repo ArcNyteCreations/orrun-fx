@@ -92,6 +92,8 @@ class ConstraintCommands:
             no = sorted(set(given) - set(CN.KEYED))
             if no or not given:
                 raise CommandError(f"{', '.join(no) or 'nothing'} can't be keyed; {', '.join(CN.KEYED)} can")
+            for s, v in given.items():
+                _check(V.check_number, v, s, *{**CN.COMMON, **CN.FIELDS[c["type"]]}.get(s, (0, 0, -CN.BIG, CN.BIG))[2:4])
         elif no := [s for s in given if self._keys_of(key, constraint, s)]:
             raise CommandError(f"{no[0]} has keys, so give the frame to key it at (or delete them with anim_delete_key)")
         if "target" in given or "part" in given:

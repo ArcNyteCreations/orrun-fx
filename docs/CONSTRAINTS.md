@@ -20,7 +20,7 @@ sidebar's Constraints lists what an object has. They work from top to bottom, af
 
 - Lamps and cameras aim along their view; other things along -Y, their front. Track Axis changes that.
 - Influence, and Follow Path's Offset and Offset Factor, can be keyed: the diamond beside the number. Their keys show in Curves.
-- Apply Constraint leaves the object where the constraint put it at this frame and takes the constraint off.
+- Apply leaves the object where the constraint put it at this frame and takes the constraint off.
 - Things that aim at each other in a circle are refused, with the reason.
 
 ## In commands and in a file
@@ -29,7 +29,7 @@ sidebar's Constraints lists what an object has. They work from top to bottom, af
 add_constraint("spot", "track_to", target="hero", part="c_head")
 add_constraint("cart", "follow_path", target="road", values={"frames": 120}, frame=1)
 add_constraint("lantern", "spring", values={"frames": 14, "damping": 0.15})
-set_constraint("spot", "track_to1", values={"influence": 0.0}, frame=48)
+set_constraint("spot", "track_to", values={"influence": 0.0}, frame=48)
 ```
 
 `object_constraints` lists what an object has and every setting it could change. They are stored in `graph.props[name].constraints` and

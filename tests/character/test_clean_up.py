@@ -187,3 +187,80 @@ def test_scene_channels_too(eng):
     eng.anim_smooth("wind/strength", sigma=3.0, width=9)
     ch = eng.scene.anim["channels"]["wind/strength"]
     assert ch["modifiers"] and np.ptp([K.value(k) for k in ch["keys"]][5:15]) < 0.1
+
+
+KINDS = ("smooth", "bezier", "linear", "ease", "sine", "constant")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_fewer_keys_in_a_part_leave_the_rest_alone(kind):
+    e = Engine()
+    e.create_node("transform_geometry", name="t")
+    r = np.random.default_rng(3)
+    keys = [[f, float(np.sin(f / 9.0) + 0.05 * r.normal()), kind if f < 18 or f > 40 else "smooth"] for f in range(0, 61, 2)]
+    e.set_keyframes("t", "translate", keys, component="x")
+    fine = np.arange(0, 60.01, 0.25)
+    was = played(e, "translate.x", fine)
+    got = e.anim_decimate("t", allowed=0.15, start=17, end=43)
+    now, inside = played(e, "translate.x", fine), (fine >= 18) & (fine <= 42)
+    assert got["keys"] < got["keys_before"] - 3
+    assert np.abs(now - was)[~inside].max() < 1e-6
+    assert np.abs(now - was)[inside].max() <= 0.15 + 1e-6, "between the frames too"
+
+
+def test_a_curve_held_at_a_frame_is_the_same_curve():
+    r = np.random.default_rng(5)
+    for kind in ("smooth", "bezier", "linear", "constant", "ease"):
+        keys = [K.make(float(f), [float(v) for v in r.normal(size=2)], kind) for f in (0, 7, 10, 24, 31)]
+        for f in (0, 3.5, 7, 12.25, 24, 30.9, 31):
+            new = C.held_at(keys, f)
+            assert any(abs(K.frame(k) - f) < 1e-9 for k in new)
+            for x in np.arange(0, 31.01, 0.3):
+                assert np.allclose(C.value_at(new, x), C.value_at(keys, x), atol=1e-6), (kind, f, x)
+
+
+def test_noise_is_as_near_between_the_frames(eng):
+    r = np.random.default_rng(0)
+    eng.set_keyframes("t", "translate", [[f, float(v), "linear"] for f, v in enumerate(r.normal(size=61) * 3)], component="z")
+    fine = np.arange(0, 60.01, 0.25)
+    was = played(eng, "translate.z", fine)
+    eng.anim_decimate("t/translate.z", allowed=0.5)
+    assert np.abs(played(eng, "translate.z", fine) - was).max() <= 0.5 + 1e-6
+
+
+def test_flips_in_a_part_do_not_move_to_its_end(eng):
+    eng.create_node("transform_geometry", name="g")
+    eng.set_keyframes("g", "rotate", [[10 * i, v, "linear"] for i, v in enumerate((0.0, 20.0, 390.0, 400.0, 410.0))], component="z")
+    assert eng.anim_fix_flips("g", start=10, end=30)["keys_fixed"] == 2
+    assert played(eng, "rotate.z", range(0, 41, 10), "g").tolist() == [0.0, 20.0, 30.0, 40.0, 50.0]
+
+
+def test_flips_turn_the_handles_of_y_over(eng):
+    E = np.array([[0.0, 10.0, 0.0], [10.0, 30.0, 5.0], [20.0, 50.0, 10.0], [30.0, 60.0, 20.0]])
+    slope = [2.0, 3.0, 1.0]
+    bad, turned = E.copy(), [1.0, 1.0, 1.0]
+    bad[2] = [E[2, 0] + 180, 180 - E[2, 1], E[2, 2] + 180]
+    eng.create_node("transform_geometry", name="g")
+    for i, c in enumerate("xyz"):
+        for name, Y in (("g", bad),):
+            ks = []
+            for n in range(4):
+                s = slope[i] * (-1.0 if i == 1 and n == 2 else 1.0) * turned[i]
+                ks.append(K.make(10.0 * n, float(Y[n, i]), "bezier", hl=[-3.0, -3.0 * s], hr=[3.0, 3.0 * s], ht="aligned"))
+            eng.set_keyframes(name, "rotate", ks, component=c)
+    eng.anim_fix_flips("g")
+    want = [K.make(10.0 * n, float(E[n, 1]), "bezier", hl=[-3.0, -9.0], hr=[3.0, 9.0], ht="aligned") for n in range(4)]
+    fine = np.arange(0, 30.1, 0.5)
+    assert np.allclose(played(eng, "rotate.y", fine, "g"), [C.value_at(want, float(f)) for f in fine], atol=1e-9)
+
+
+def test_bake_takes_an_expression_in(eng):
+    eng.create_node("transform_geometry", name="g")
+    eng.set_keyframes("g", "translate", [[0, 0.0, "linear"], [10, 10.0, "linear"]], component="x")
+    eng.set_expression("g", "translate", "value * 2", "x")
+    eng.anim_set_channel("g/translate.x", modifiers=[{"type": "limits", "max": 12.0}])
+    was = [eng.evaluate_param("g", "translate", frame=float(f)) for f in range(11)]
+    n = len(eng._undo)
+    eng.anim_bake_channels("g/translate.x")
+    assert [eng.evaluate_param("g", "translate", frame=float(f)) for f in range(11)] == was and len(eng._undo) == n + 1
+    assert not (eng.scene.graph["nodes"]["g"].get("expr") or {}).get("translate.x")

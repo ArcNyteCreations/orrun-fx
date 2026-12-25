@@ -49,6 +49,7 @@ class CleanCommands:
         def _tools_done(self, c) -> None: ...
         def _merge_steps(self, last) -> int | None: ...
         _edit_character_keys: Any
+        set_expression: Any
         def anim_edit_keys(self, edits: dict, blend: str | None = None) -> dict: ...
         def anim_set_channel(self, path: str, extrapolation: str | None = None, modifiers: list | None = None) -> dict: ...
 
@@ -100,12 +101,18 @@ class CleanCommands:
         return at
 
     @staticmethod
-    def _with_values(x: dict, rows, Y) -> list:
-        """The channel's keys with new values on ``rows``; interpolation and handles stay."""
+    def _with_values(x: dict, rows, Y, down=()) -> list:
+        """The channel's keys with new values on ``rows``; interpolation and handles stay, but turned over on the rows ``down``."""
         out = [K.copy(k) for k in x["keys"]]
-        for i, y in zip(rows, Y, strict=True):
+        for n, (i, y) in enumerate(zip(rows, Y, strict=True)):
             f, _, it = K.parts(out[i])
-            out[i] = K.make(f, [float(v) for v in y] if x["many"] else float(y[0]), it, **K.extras(out[i]))
+            ex = K.extras(out[i])
+            if n in down:
+                for side in ("hl", "hr"):
+                    if side in ex:
+                        dx, dy = ex[side]
+                        ex[side] = [dx, [dy[0], -dy[1], *dy[2:]] if isinstance(dy, (list, tuple)) else -dy]
+            out[i] = K.make(f, [float(v) for v in y] if x["many"] else float(y[0]), it, **ex)
         return out
 
     def _clean_write(self, label: str, new: dict[str, list], rows: list[dict], blend: str | None = None) -> None:
@@ -127,7 +134,7 @@ class CleanCommands:
     def anim_fix_flips(self, channels: str | list[str], start: float | None = None, end: float | None = None) -> dict[str, Any]:
         """Repair turns that jump between keys though the pose does not (Blender's Discontinuity filter): whole turns of 360 degrees,
         and the other way to write the same turn (x + 180, 180 - y, z + 180). The pose at every key stays exactly what it is; what
-        plays between two keys no longer spins round. ``channels``: a character or node, or channel paths; X, Y and Z that are keyed on
+        plays between two keys no longer spins round. Keys after ``end`` are written to go on from there. ``channels``: a character or node, or channel paths; X, Y and Z that are keyed on
         the same frames are repaired together. Channels that are no angles are left alone. One undo step."""
         rows = self._clean_open(channels)
         new, fixed = {}, 0
@@ -140,26 +147,44 @@ class CleanCommands:
                 by.setdefault(f"{x['owner']}/{head}" if axis != "yaw" else x["path"], {})[axis[-1]] = x
         for group in by.values():
             xs = list(group.values())
-            inside = [[i for i, k in enumerate(x["keys"]) if self._within(x, K.frame(k), start, end)] for x in xs]
+            inside = [[i for i, k in enumerate(x["keys"]) if self._within(x, K.frame(k), start, None)] for x in xs]
+            many = [sum(self._within(x, K.frame(x["keys"][i]), start, end) for i in rows_) for x, rows_ in zip(xs, inside, strict=True)]
+            if not all(many):
+                continue
+            down: set[int] = set()
             frames = [[K.frame(x["keys"][i]) for i in rows_] for x, rows_ in zip(xs, inside, strict=True)]
             if set(group) == {"x", "y", "z"} and frames[0] == frames[1] == frames[2]:
-                xs, inside = [group[a] for a in "xyz"], [inside[xs.index(group[a])] for a in "xyz"]
-                E = np.hstack([x["Y"][i] for x, i in zip(xs, inside, strict=True)])
-                got = np.split(CL.unflip(E), 3, axis=1)
+                xs, inside = [group[a] for a in "xyz"], [inside[0]] * 3
+                E = np.hstack([x["Y"][inside[0]] for x in xs])
+                fine = self._unflipped(E, many[0])
+                down = set(np.flatnonzero(CL.mirrored(E, fine)).tolist())
+                got = np.split(fine, 3, axis=1)
             elif "xyz" in group:
-                got = [CL.unflip(xs[0]["Y"][inside[0]])]
+                E = xs[0]["Y"][inside[0]]
+                got = [self._unflipped(E, many[0])]
+                down = set(np.flatnonzero(CL.mirrored(E, got[0])).tolist())
             else:
-                got = [CL.unwrap(x["Y"][i, 0])[:, None] for x, i in zip(xs, inside, strict=True)]
+                got = []
+                for x, i, n in zip(xs, inside, many, strict=True):
+                    y = x["Y"][i, 0]
+                    fine = CL.unwrap(y[:n])
+                    got.append(np.r_[fine, y[n:] + fine[-1] - y[n - 1]][:, None])
             changed = np.zeros(max(map(len, inside), default=0), bool)
-            for x, i, y in zip(xs, inside, got, strict=True):
+            for x, i, y, n in zip(xs, inside, got, many, strict=True):
                 off = np.abs(y - x["Y"][i]).max(1) > 1e-6 if len(i) else np.zeros(0, bool)
                 if off.any():
-                    new[x["path"]] = self._with_values(x, i, y)
-                    changed[: len(off)] |= off
+                    new[x["path"]] = self._with_values(x, i, y, down if "xyz" in group or x is group.get("y") else ())
+                    changed[:n] |= off[:n]
             fixed += int(changed.sum())
         if new:
             self._clean_write("fix flips", new, rows)
         return {"channels": len(new), "keys_fixed": fixed}
+
+    @staticmethod
+    def _unflipped(E, n: int) -> np.ndarray:
+        """The first ``n`` turns repaired, and the rest going on from there as they did."""
+        fine = CL.unflip(E[:n])
+        return np.vstack([fine, CL.carried_on(E[n:], E[n - 1], fine[-1])]) if len(E) > n else fine
 
     @staticmethod
     def _within(x: dict, f: float, start, end) -> bool:
@@ -204,10 +229,11 @@ class CleanCommands:
     def anim_decimate(self, channels: str | list[str], mode: str = "error", allowed: float = 0.5, ratio: float = 0.5, threshold: float = 0.001,
                       together: bool | None = None, start: float | None = None, end: float | None = None) -> dict[str, Any]:  # fmt: skip
         """Fewer keys, the same motion. ``mode`` "error": the fewest keys found whose curve stays within ``allowed`` of the old one on
-        every frame (in the channel's own units); "ratio": this share of the keys at most, as near as they get; "clean": only the keys
+        every frame and between them (in the channel's own units); "ratio": this share of the keys at most, as near as they get; "clean": only the keys
         that say what the keys around them say, within ``threshold`` (Blender's Clean Keyframes). The new keys are Bezier keys
         with aligned handles, and a character plays its curves as drawn from then on. ``together``: channels of one owner share the
-        same key frames (left out: yes for a character, so its keys stay whole poses). One undo step."""
+        same key frames (left out: yes for a character, so its keys stay whole poses). With ``start`` or ``end`` the rest plays as before.
+        One undo step."""
         if mode not in ("error", "ratio", "clean"):
             raise _err("mode: error, ratio or clean")
         _num("allowed", allowed, 1e-9, 1e9), _num("ratio", ratio, 0.001, 1.0), _num("threshold", threshold, 0.0, 1e9)
@@ -228,29 +254,51 @@ class CleanCommands:
             if b - a < 2.0:
                 continue
             had = sorted({round(K.frame(k), 6) for x in xs for k in x["keys"] if a - SNAP <= K.frame(k) <= b + SNAP})
-            t = np.array(sorted({a, b, *had, *np.arange(math.ceil(a), math.floor(b) + 1, dtype=float)}))
+            if len(had) < 3:
+                continue
+            a, b = had[0], had[-1]
+            whole = sorted({*had, *np.arange(math.ceil(a), math.floor(b) + 1, dtype=float)})
+            t = np.array(sorted({*whole, *(np.arange(math.ceil(4 * a), math.floor(4 * b) + 1) / 4.0)}))  # between the frames too
             t = t[np.r_[True, np.diff(t) > SNAP]]
+            can = np.abs(t[:, None] - np.array(whole)[np.clip(np.searchsorted(whole, t)[:, None] + [[-1, 0]], 0, len(whole) - 1)]).min(1) <= SNAP
             Y = np.hstack([self._clean_reader(x)(t) for x in xs])
             try:
                 if mode == "error":
-                    fit = CL.fewer(t, Y, allowed)
+                    fit = CL.fewer(t, Y, allowed, can=can)
                 else:
-                    fit = CL.fewer_by_count(t, Y, max(2, math.floor(ratio * len(had) + 1e-9)), np.maximum(np.ptp(Y, axis=0), 1e-6))
+                    fit = CL.fewer_by_count(t, Y, max(2, math.floor(ratio * len(had) + 1e-9)), np.maximum(np.ptp(Y, axis=0), 1e-6), can)
             except CL.CleanError as e:
                 raise _err(f"{xs[0]['path']}: {e}") from None
             if len(fit.at) >= len(had):
                 continue
-            col = 0
+            col, off = 0, np.abs(CL.curve_of(t, fit) - Y)
             for x in xs:
                 n = x["Y"].shape[1]
+                rough = [i for i in range(len(fit.at) - 1) if mode == "error" and off[fit.at[i] : fit.at[i + 1] + 1, col : col + n].max() > allowed]
                 parts: list[Any] = [CL.keys_of(t, fit, col + c) for c in range(n)]
                 col += n
                 keys: Any = parts[0] if not x["many"] else [
                     K.make(p[0]["f"], [q["v"] for q in p], "bezier", hl=[p[0]["hl"][0], [q["hl"][1] for q in p]],
                            hr=[p[0]["hr"][0], [q["hr"][1] for q in p]], ht="aligned") for p in zip(*parts, strict=True)]  # fmt: skip
+                for i in rough:  # a corner no smooth key can follow: this piece stays as it was
+                    old = C.held_at(C.held_at(x["keys"], K.frame(keys[i])), K.frame(keys[i + 1]))
+                    p, q = (next((k for k in old if abs(K.frame(k) - K.frame(keys[i + s])) <= SNAP), None) for s in (0, 1))
+                    if p is None or q is None:
+                        continue
+                    ex = {**K.extras(keys[i]), **{s: v for s, v in K.extras(p).items() if s in ("hr", "e")}, "ht": "free"}
+                    keys[i] = K.make(K.frame(keys[i]), K.value(keys[i]), K.interp(p), **ex)
+                    ex = {**K.extras(keys[i + 1]), **{s: v for s, v in K.extras(q).items() if s == "hl"}, "ht": "free"}
+                    keys[i + 1] = K.make(K.frame(keys[i + 1]), K.value(keys[i + 1]), K.interp(keys[i + 1]), **ex)
                 if x["target"].startswith("muscle:"):
-                    keys = [K.make(k["f"], min(max(k["v"], 0.0), 1.0), "bezier", **K.extras(k)) for k in keys]
-                rest = [K.copy(k) for k in x["keys"] if K.frame(k) < a - SNAP or K.frame(k) > b + SNAP]
+                    keys = [K.make(k["f"], min(max(k["v"], 0.0), 1.0), K.interp(k), **K.extras(k)) for k in keys]
+                old = C.held_at(C.held_at(x["keys"], a), b)  # what comes before and after plays as it did
+                rest = [k for k in old if K.frame(k) < a - SNAP or K.frame(k) > b + SNAP]
+                first, last = (next((k for k in old if abs(K.frame(k) - f) <= SNAP), None) for f in (a, b))
+                if first is not None and K.frame(old[0]) < a - SNAP and "hl" in (ex := K.extras(first)):
+                    keys[0] = K.make(K.frame(keys[0]), K.value(keys[0]), K.interp(keys[0]), **{**K.extras(keys[0]), "hl": ex["hl"], "ht": "free"})
+                if last is not None and K.frame(old[-1]) > b + SNAP:
+                    ex = {**K.extras(keys[-1]), **{n: v for n, v in K.extras(last).items() if n in ("hr", "e")}, "ht": "free"}
+                    keys[-1] = K.make(K.frame(keys[-1]), K.value(keys[-1]), K.interp(last), **ex)
                 new[x["path"]] = sorted([*rest, *keys], key=K.frame)
         if new:
             self._clean_write("fewer keys", new, rows, "curves" if any(x["kind"] == "character" for x in rows) else None)
@@ -278,12 +326,15 @@ class CleanCommands:
                            interpolation: str = "linear", bake_modifiers: bool = True, remove_outside: bool = False) -> dict[str, Any]:  # fmt: skip
         """Key what channels play, one key every ``step`` frames from ``start`` to ``end`` (left out: their first to last key). With
         ``bake_modifiers`` smoothing, lag, springs, cycles and the rest go into the keys and come off the channel; without it only the
-        keys' own curve is sampled and they stay on. ``remove_outside``: keys before and after go. For a character's layers and live
+        keys' own curve is sampled and they stay on. An expression goes into the keys with them. ``remove_outside``: keys before and after go. For a character's layers and live
         in-betweens use anim_bake. One undo step."""
         _num("step", step, 0.01, 1e5)
         if interpolation not in K.INTERPOLATIONS:
             raise _err(f"interpolation: one of {', '.join(K.INTERPOLATIONS)}")
+        from ..core import nodegraph as G
+
         rows, new = self._clean_open(channels), {}
+        g, fps, said = G.Graph(self.scene.graph or G.empty()), float(self.scene.settings.fps), []
         for x in rows:
             a, b = K.frame(x["keys"][0]) / x["s"], K.frame(x["keys"][-1]) / x["s"]
             for n, v in (("start", start), ("end", end)):
@@ -295,14 +346,19 @@ class CleanCommands:
             read = x["ch"] if bake_modifiers else x["keys"]
             f = np.arange(int(math.floor((b - a) / step + 1e-6)) + 1) * step + a
             keys = []
-            for g in f:
-                v = C.value_at(read, float(g) * x["s"])
-                keys.append(K.make(float(g) * x["s"], [float(q) for q in v] if x["many"] else float(v), interpolation))
+            if speaks := bake_modifiers and x["kind"] == "node" and bool((g.nodes[x["owner"]].get("expr") or {}).get(x["target"])):
+                said.append(x)
+            for q in f:
+                v: Any = g.channel_value(x["owner"], x["target"], float(q), fps) if speaks else C.value_at(read, float(q) * x["s"])
+                keys.append(K.make(float(q) * x["s"], [float(c) for c in v] if x["many"] else float(v), interpolation))
             rest = [] if remove_outside else [K.copy(k) for k in x["keys"] if K.frame(k) < a * x["s"] - SNAP or K.frame(k) > f[-1] * x["s"] + SNAP]
             new[x["path"]] = sorted([*rest, *keys], key=K.frame)
 
         def do():
             self._clean_write("bake", new, rows, "curves" if any(x["kind"] == "character" for x in rows) else None)
+            for x in said:
+                param, _, comp = x["target"].partition(".")
+                self.set_expression(x["owner"], param, "", comp or None)
             if bake_modifiers:
                 for x in rows:
                     if isinstance(x["ch"], dict) and (x["ch"].get("modifiers") or x["ch"].get("extrapolation", "hold") != "hold"):

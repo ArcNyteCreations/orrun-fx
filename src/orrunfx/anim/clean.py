@@ -30,6 +30,21 @@ def unwrap(y, period: float = 360.0) -> np.ndarray:
     return y - period * np.r_[0.0, np.cumsum(np.round(np.diff(y) / period))] if len(y) else y.copy()
 
 
+def mirrored(E, out) -> np.ndarray:
+    """(N,) which rows :func:`unflip` wrote the second way: there Y runs backwards."""
+    return np.round((np.asarray(out, float)[:, 0] - np.asarray(E, float)[:, 0]) / 180.0).astype(int) % 2 == 1
+
+
+def carried_on(E, before, after) -> np.ndarray:
+    """Rows ``E`` that come after a repaired stretch, written as its last row was: from ``before`` to ``after``. They go on from it as
+    they did, and every turn stays what it is."""
+    E, before, after = np.array(E, float), np.asarray(before, float), np.asarray(after, float)
+    if mirrored(before[None], after[None])[0]:
+        flip = lambda e: np.stack([e[..., 0] + 180.0, 180.0 - e[..., 1], e[..., 2] + 180.0], -1)  # noqa: E731
+        return flip(E) + (after - flip(before))
+    return E + (after - before)
+
+
 def unflip(E) -> np.ndarray:
     """(N, 3) turns about X, Y and Z (R = Rz Ry Rx) as those nearest to the key before: whole turns off, and the second way to
     say the same turn (x + 180, 180 - y, z + 180) where it is nearer. Every key's turn stays what it is."""
@@ -185,9 +200,10 @@ def _errors(t, Y, fit: Fit, allowed, judge) -> np.ndarray:
     return e if judge is None else np.maximum(e, judge(now, slice(0, len(e))))
 
 
-def fewer(t, Y, allowed, judge: Callable[[np.ndarray, slice], np.ndarray] | None = None, keep=()) -> Fit:
+def fewer(t, Y, allowed, judge: Callable[[np.ndarray, slice], np.ndarray] | None = None, keep=(), can=None) -> Fit:
     """The fewest keys found that keep every frame of ``Y`` within ``allowed`` (one number, or one a channel). ``judge``: (values,
-    which rows they are) -> another measure of how far off each is, 1 being the most. ``keep``: rows that stay keys."""
+    which rows they are) -> another measure of how far off each is, 1 being the most. ``keep``: rows that stay keys.
+    ``can``: (N,) which rows may be keys (left out: all); with few of them the curve may stay further off than ``allowed``."""
     t, Y = np.asarray(t, float), np.asarray(Y, float)
     N = len(t)
     allowed = np.maximum(np.broadcast_to(np.asarray(allowed, float), (Y.shape[1],)), 1e-9)
@@ -210,15 +226,17 @@ def fewer(t, Y, allowed, judge: Callable[[np.ndarray, slice], np.ndarray] | None
             j = int(a) + int(np.argmax(e[a : b + 1]))
             if e[j] <= 1.0:
                 continue
-            if key[j] or b - a < 2:  # a key itself is off: it stops giving way to its neighbours
+            free = np.arange(int(a) + 1, int(b)) if can is None else int(a) + 1 + np.flatnonzero(can[a + 1 : b])
+            if key[j] or not len(free):  # a key itself is off: it stops giving way to its neighbours
                 if not exact[a] or not exact[b]:
                     exact[a] = exact[b] = more = True
                     continue
-                if b - a < 2:
+                if not len(free):
                     continue
                 j = (a + b) // 2
             # split where it is worst, but not right beside a key when there is room
-            key[min(max(j, a + max(1, (b - a) // 6)), b - max(1, (b - a) // 6))] = more = True
+            j = min(max(j, a + max(1, (b - a) // 6)), b - max(1, (b - a) // 6))
+            key[free[np.argmin(np.abs(free - j))]] = more = True
         fit = _solve(t, Y, np.flatnonzero(key), exact[key])
         e = _errors(t, Y, fit, allowed, judge)
     return _thinned(t, Y, fit, exact, stay, allowed, judge)
@@ -290,16 +308,16 @@ def _pinned(t, Y, at, exact, va, da, vb, db) -> Fit:
     return Fit(at, np.vstack([[va], x[0::2], [vb]]), np.vstack([[da], x[1::2], [db]]))
 
 
-def fewer_by_count(t, Y, count: int, scale=1.0) -> Fit:
+def fewer_by_count(t, Y, count: int, scale=1.0, can=None) -> Fit:
     """At most ``count`` keys, as near to ``Y`` as was found. ``scale``: what counts as equally far off in each channel."""
     count = max(2, int(count))
     lo, hi = 0.0, max(float((np.ptp(np.asarray(Y, float), axis=0) / scale).max()), 1e-9)
-    best = fewer(t, Y, hi * np.asarray(scale, float) * 2.0)
+    best = fewer(t, Y, hi * np.asarray(scale, float) * 2.0, can=can)
     if len(best.at) > count:
         raise CleanError(f"at least {len(best.at)} keys are needed")
     for _ in range(14):
         mid = 0.5 * (lo + hi)
-        got = fewer(t, Y, mid * np.asarray(scale, float))
+        got = fewer(t, Y, mid * np.asarray(scale, float), can=can)
         if len(got.at) <= count:
             best, hi = got, mid
             if len(got.at) == count:

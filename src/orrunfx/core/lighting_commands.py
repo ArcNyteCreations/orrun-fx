@@ -546,6 +546,8 @@ class LightingCommands:
 
     def _rename_props(self, was: str, now: str | None) -> None:
         """What a lamp hangs on and its groups go by its name: they get the new one, or go (None)."""
+        from . import constraints as CN
+
         props = (self.scene.graph or {}).get("props") or {}
         if was not in props and not any(was in json.dumps(p) for p in props.values()):
             return
@@ -563,6 +565,8 @@ class LightingCommands:
                         p["parent_later"] = [{**r, "parent": now} if r.get("parent") == was else r for r in p["parent_later"]]
                     if p.get("constraints"):
                         p["constraints"] = [{**c, "target": now} if c.get("target") == was else c for c in p["constraints"]]
+                elif p.get("constraints"):
+                    p["constraints"] = CN.aimless(p["constraints"], {was})
                 out[now if k == was and now is not None else k] = p
             g.data["props"] = out
             if not out:

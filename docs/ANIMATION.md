@@ -100,8 +100,8 @@ The same menu works on any chosen keys, of characters and of everything else:
 
 | Tool | What it does |
 | --- | --- |
-| Gaussian Smooth, Butterworth Smooth | the same keys, evened out |
-| Decimate (Ratio), Decimate (Allowed Change), Clean Keyframes | fewer keys, the same motion |
+| Smooth (Gaussian), Butterworth Smooth | the same keys, evened out |
+| Decimate (Ratio), Decimate (Allowed Change), Clean Keyframes | fewer keys, the same motion, and the rest untouched when only some keys are chosen |
 | Discontinuity (Euler) Filter | turns that jump by 360 degrees between keys no longer spin round |
 | Bake Channels | a key on every frame, modifiers worked in |
 

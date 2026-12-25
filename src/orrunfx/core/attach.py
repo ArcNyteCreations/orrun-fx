@@ -675,7 +675,8 @@ def known_before(scene, data: dict, name: str, seen: frozenset = frozenset()) ->
         return True
     if SO.end_of(data, name) is None and not any(o.name == name for k in ("characters", "animated_boxes", "forces", "gas_sources")
                                                  for o in getattr(scene, k, ()) or ()):  # fmt: skip
-        return False
+        if name not in data["nodes"] or CN._own_curve(data, name, 0.0, float(scene.settings.fps)) is None:  # a curve just drawn
+            return False
     return all(known_before(scene, data, p, seen | {name}) for p in needs(data, name))
 
 

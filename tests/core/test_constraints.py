@@ -336,7 +336,7 @@ def test_order_removal_copies_undo_and_files(tmp_path):
     e.undo()
     assert e.object_constraints(prop)["constraints"][1]["keyed"] == ["influence"]
     e.remove_object(aim)
-    assert "gone" in e.object_constraints(prop)["constraints"][1]["problem"]
+    assert "no target" in e.object_constraints(prop)["constraints"][1]["problem"]
     matrix(e, prop, 5)
 
 
@@ -413,3 +413,22 @@ def test_the_path_ends_when_its_keyed_offset_lets_it():
     e.set_constraint(dot, c, {"offset": 50.0}, frame=0)
     assert AT.last_frame(e.scene, e.scene.graph, dot) == 150
     assert not np.allclose(matrix(e, dot, 149), matrix(e, dot, 150)) and np.allclose(matrix(e, dot, 150), matrix(e, dot, 200))
+
+
+def test_a_collider_can_follow_a_curve_just_drawn():
+    e = Engine()
+    cart = e.add_shape("field_box", "Cart")["id"]
+    e.object_collides(cart, True)
+    e.add_constraint(cart, "follow_path", bend(e))
+    assert e.object_constraints(cart)["constraints"][0]["problem"] == ""
+
+
+def test_the_next_of_a_deleted_targets_name_is_not_its_target():
+    e, _cart, prop, aim = scene()
+    e.add_constraint(prop, "track_to", aim)
+    e.remove_object(aim)
+    assert e.object_constraints(prop)["constraints"][0]["values"]["target"] == ""
+    e.undo()
+    assert e.object_constraints(prop)["constraints"][0]["values"]["target"] == aim
+    with pytest.raises(CommandError, match="influence"):
+        e.set_constraint(prop, "track_to", {"influence": None}, frame=0)

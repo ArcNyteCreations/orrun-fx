@@ -199,6 +199,58 @@ def handles_at(ks, i: int) -> dict[str, tuple[float, float]]:
     return out
 
 
+def held_at(ks, f: float) -> list:
+    """The same curve with a key at frame ``f``, whose segments no longer depend on the keys further away (a smooth curve's do): what
+    comes on one side of it can then change and the other side plays as before."""
+    v = K.value(ks[0])
+    if isinstance(v, (list, tuple)):  # one number at a time; they share their frames
+        each = [held_at([K.make(K.frame(k), K.value(k)[c], K.interp(k), **{n: [x[0], x[1][c]] if n in ("hl", "hr") else x for n, x in K.extras(k).items()})
+                         for k in ks], f) for c in range(len(v))]  # fmt: skip
+        out = []
+        for row in zip(*each, strict=True):
+            ex = K.extras(row[0])
+            for n in ("hl", "hr"):
+                if n in ex:
+                    ex[n] = [ex[n][0], [K.extras(k)[n][1] for k in row]]
+            out.append(K.make(K.frame(row[0]), [K.value(k) for k in row], K.interp(row[0]), **ex))
+        return out
+    ks = [K.copy(k) for k in ks]
+    if not K.frame(ks[0]) - 1e-6 <= f <= K.frame(ks[-1]) + 1e-6:
+        return ks
+    i = min(range(len(ks)), key=lambda n: abs(K.frame(ks[n]) - f))
+    new = abs(K.frame(ks[i]) - f) > 1e-6
+    if new:
+        i = next(n for n, k in enumerate(ks) if K.frame(k) > f)
+    flat = new and K.interp(ks[i - 1]) in ("constant", "linear")
+    segments = [a for a in ((i - 2, i - 1, i) if new else (i - 1, i))
+                if 0 <= a < len(ks) - 1 and (K.interp(ks[a]) in ("smooth", "bezier") or new and not flat and a == i - 1)]  # fmt: skip
+    handles = {j: handles_at(ks, j) for a in segments for j in (a, a + 1)}
+    for j, h in handles.items():
+        ex = {**K.extras(ks[j]), **{n: [float(x), float(y)] for n, (x, y) in h.items()}, "ht": "free"}
+        ks[j] = K.make(K.frame(ks[j]), K.value(ks[j]), "bezier" if j in segments else K.interp(ks[j]), **ex)
+    if flat:
+        ks.insert(i, K.make(f, float(value_at(ks, f)), K.interp(ks[i - 1])))
+    elif new:  # cut the Bezier segment in two (de Casteljau)
+        a, b = ks[i - 1], ks[i]
+        one, four = np.array([K.frame(a), K.value(a)], float), np.array([K.frame(b), K.value(b)], float)
+        p = [one, one + np.array(K.extras(a)["hr"]), four + np.array(K.extras(b)["hl"]), four]
+        lo, hi, u = 0.0, 1.0, 0.5
+        for _ in range(60):
+            u = 0.5 * (lo + hi)
+            x = (1 - u) ** 3 * p[0][0] + 3 * u * (1 - u) ** 2 * p[1][0] + 3 * u * u * (1 - u) * p[2][0] + u**3 * p[3][0]
+            lo, hi = (u, hi) if x < f else (lo, u)
+        q = [(1 - u) * p[n] + u * p[n + 1] for n in range(3)]
+        r = [(1 - u) * q[n] + u * q[n + 1] for n in range(2)]
+        m = (1 - u) * r[0] + u * r[1]
+
+        def give(k, **h):
+            return K.make(K.frame(k), K.value(k), K.interp(k), **{**K.extras(k), **{n: [float(z) for z in d] for n, d in h.items()}})
+
+        ks[i - 1], ks[i] = give(a, hr=q[0] - p[0]), give(b, hl=q[2] - p[3])
+        ks.insert(i, K.make(f, float(m[1]), "bezier", hl=[float(z) for z in r[0] - m], hr=[float(z) for z in r[1] - m], ht="free"))
+    return ks
+
+
 def with_handle(ks, i: int, side: str, dx: float, dy: float, align: bool = True) -> list:
     """The keys with key ``i``'s handle pulled to ``(dx, dy)`` from it. The segment becomes bezier and nothing else
     changes shape; with ``align`` the key's other handle turns with it, so the curve stays smooth through the key."""
