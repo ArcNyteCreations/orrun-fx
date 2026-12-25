@@ -60,7 +60,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_lt_link": np.array([[-1, -1, -1, 0]], np.int32), "g_lt_leaf_of": np.zeros(1, np.int32),
         "g_lt_light_of_tri": np.full(1, -1, np.int32), "g_mat_emit": f4, "g_mat_espec": f4,
         "g_mat_info": np.array([[-1, 0, 0, 0]], np.int32), "g_spot_a": np.array([[0, 0, 0, -2.0]], np.float32),
-        "g_spot_b": f4, "g_lamps": lamps,
+        "g_spot_b": f4, "g_lamps": lamps, "g_lx": f4,
         "g_mat_sss": np.array([[0.0, 1.4, 1.0, 0.0]], np.float32), "g_mat_sss_r": np.ones((1, 4), np.float32),
         "g_mat_ska": f4, "g_mat_skb": f4, "g_skin_ta": np.zeros((2, 4), np.float32),
         "g_skin_tb": np.ones((2, 4), np.float32), "g_skin_epi": np.zeros((2, 4), np.float32),
@@ -345,6 +345,7 @@ class FilmRenderer(SlangRenderer):
         self._fields_fr6(scene, a, stores, us)
         self._motion(scene, arrays, a)
         self._volume(scene, a, us)
+        self._lamp_fx(scene, a)
         self._wet(scene, a)
         self._hole(scene, a)
         self._glow(scene, a)
@@ -438,7 +439,7 @@ class FilmRenderer(SlangRenderer):
         rows = C.table(scene)
         bits = [r[0] for r in rows]
         self.has_catcher = any(b & C.CATCHER for b in bits)
-        self.has_vis = any((b & 63) or r[1] != -1 or r[2] != -1 for b, r in zip(bits, rows, strict=True))
+        self.has_vis = self.has_shares or any((b & 63) or r[1] != -1 or r[2] != -1 for b, r in zip(bits, rows, strict=True))
         self.has_alpha = bool(ctl.transparent or self.has_catcher or any(b & C.HOLDOUT for b in bits))
         self.has_ctl = ctl.limits_paths
         self.controls = ctl
@@ -610,14 +611,27 @@ class FilmRenderer(SlangRenderer):
         pad = 1e-6 * float(np.ptp(keys.reshape(-1, 3), axis=0).max() or 1.0)
         return Y.min(1) - pad, Y.max(1) + pad
 
+    has_lamp_fx = has_shares = False
+    n_light_portals = 0
+
+    def _lamp_fx(self, scene, a: dict) -> None:
+        """What is on the lamps and in their way, and the openings that guide the world's light (lampfx.py)."""
+        from .. import lampfx
+
+        a["g_lx"], self.has_lamp_fx, n, self.has_shares = lampfx.table(scene, self._geo.lamp_of, len(scene.materials))
+        self.n_light_portals = n if self.has_env_map and self.env_nee and not getattr(scene, "portals", None) else 0
+
     def _env_map(self, scene, a: dict, lamps) -> None:
         """The HDRI world (scene.EnvMap): texels bottom-up with their sampling density, the marginal and conditional
         CDFs (orrunrender.envmap.distribution), and NEE's chance of picking it: all of it without other lights, half
         with them (pbrt-v4's uniform light sampler between the map and the rest)."""
         em = getattr(scene, "env_map", None)
+        from .. import envmap
+
+        if em is None and getattr(scene, "light_portals", None) and not getattr(scene, "portals", None):
+            em = envmap.of_world(scene)  # portals guide light samples of the world, which only a map has
         if em is None:
             return
-        from .. import envmap
 
         rows = np.ascontiguousarray(em.image[::-1], np.float32)
         h, w = rows.shape[:2]
@@ -1226,17 +1240,20 @@ class FilmRenderer(SlangRenderer):
         gas = bool(getattr(self, "vol_light", False)) and not getattr(self, "has_hole", False) and not getattr(self, "has_portals", False)
         blur = bool(getattr(self, "_mo_copies", None))  # (mesh copies that move over the shutter)
         solid = getattr(self, "_solids", None) is not None
-        if not (hair or shells or sph or vols > 1 or glow or tint or gas or blur or solid) and fields:
+        fx, ways = bool(getattr(self, "has_lamp_fx", False)), int(getattr(self, "n_light_portals", 0))
+        if not (fx or ways or hair or shells or sph or vols > 1 or glow or tint or gas or blur or solid) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}{int(blur)}{int(solid)}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}{int(blur)}{int(solid)}"
+            + (f"_x{int(fx)}{ways}" if fx or ways else ""),
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
             f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n"
             f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n"
             f"export static const bool VOL_TINT = {b[tint]};\nexport static const bool VOL_LIGHT = {b[gas]};\n"
-            f"export static const bool COPY_BLUR = {b[blur]};\nexport static const bool SOLID_BLUR = {b[solid]};\n")
+            f"export static const bool COPY_BLUR = {b[blur]};\nexport static const bool SOLID_BLUR = {b[solid]};\n"
+            + (f"export static const bool LAMP_FX = {b[fx]};\nexport static const int LIGHT_PORTALS = {ways};\n" if fx or ways else ""))
 
     # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
     # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.

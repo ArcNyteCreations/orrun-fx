@@ -230,6 +230,7 @@ struct SceneRes
     StructuredBuffer<float4> g_spot_a;    // per material: beam direction, cos half angle (< -1.5 none)
     StructuredBuffer<float4> g_spot_b;    // lamp centre, spot_smooth
     StructuredBuffer<LampInfo> g_lamps;
+    StructuredBuffer<float4> g_lx;        // what is on the lamps and in their way, and light portals (lampfx.py table)
     // subsurface and skin per material: (weight, ior, roughness, -), radius rgb, skin a, skin b
     StructuredBuffer<float4> g_mat_sss;
     StructuredBuffer<float4> g_mat_sss_r;

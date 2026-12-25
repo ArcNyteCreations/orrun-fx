@@ -398,7 +398,19 @@ LampSample film_lamp(float4 ul, float3 origin, float3 back, float3 n_side, float
     return sample_lamp(ul, origin, back, n_side, n_pick);
 }
 
-Col lamp_le_c(LampSample ls, float4 lam)
+// what is on lamp m and in its way (lights.slang lamp_filter), as the picture's film counts it
+Col lamp_through(int m, float3 x, float3 w, float dist, float4 lam)
+{
+    float3 f = lamp_filter(m, x, w, dist);
+#if FEAT_SPEC
+    float most = max(f.x, max(f.y, f.z));
+    return most > 0.0 ? rgb_refl4(f / max(most, 1.0), lam) * max(most, 1.0) : Col(0.0);
+#else
+    return f;
+#endif
+}
+
+Col lamp_le_bare(LampSample ls, float4 lam)
 {
 #if FEAT_VOL
     if (VOL_LIGHT)
@@ -419,6 +431,13 @@ Col lamp_le_c(LampSample ls, float4 lam)
 #else
     return lamp_le(ls);
 #endif
+}
+
+Col lamp_le_c(LampSample ls, float4 lam)
+{
+    Col e = lamp_le_bare(ls, lam);
+    if (LAMP_FX && ls.m >= -1) e = e * lamp_through(ls.m, ls.o, ls.wi, ls.dist, lam);
+    return e;
 }
 
 
@@ -462,6 +481,13 @@ int4 vis_of(Hit h)
 }
 
 int vis_lamp(int m) { return R.g_vis[1 + m].x; }
+
+// how much lamp m lights what a ray of kind ``ray`` left (Blender's Diffuse, Glossy and Transmission of a light)
+float lamp_share_of(int m, int ray)
+{
+    float3 k = lamp_share(m);
+    return ray == VIS_DIFFUSE ? k.x : (ray == VIS_GLOSSY ? k.y : (ray == VIS_TRANS ? k.z : 1.0));
+}
 
 // does light ``lm`` (material, or -1 the sun) light what has row v?
 bool vis_lit(int4 v, int lm)
@@ -1558,8 +1584,10 @@ void film_body(uint3 tid)
                         int lp = lq.prim;
                         int lm = R.g_tris[lp].w;
                         Col c = beta * mat_le(lm, lam) * lamp_factor(lm, o, d);
+                        if (LAMP_FX) c = c * lamp_through(lm, o, d, lq.t, lam);
 #if FEAT_VIS
                         if ((vis_lamp(lm) & vray) != 0 || !vis_lit(vis_v, lm)) c = c * 0.0;
+                        if (LAMP_FX) c = c * lamp_share_of(lm, vray);
 #endif
                         if (vev.kind != 0) c = c * 0.0;
 #if FEAT_NIGHT
@@ -1806,6 +1834,10 @@ void film_body(uint3 tid)
 #else
                         Col cs2 = beta * la.sun_rgb.xyz * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_mis));
 #endif
+                        if (LAMP_FX) cs2 = cs2 * lamp_through(-1, o, d, 1.0e20, lam);
+#if FEAT_VIS
+                        if (LAMP_FX) cs2 = cs2 * lamp_share_of(-1, vray);
+#endif
 #if FEAT_NIGHT
                         NightRes mr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
                         if (pdf_bsdf > SHARP_PDF && night_moon_lamp(mr, la.sun_dir.xyz)) cs2 = cs2 * 0.0;  // a mirror sees the moon itself
@@ -1878,6 +1910,9 @@ void film_body(uint3 tid)
                             rtmax = ls.dist * (1.0 - 1.0e-4);
                             nee_f = Col(0.0);  // hair_eval once the shadow ray is through (render.py's stream order)
                             nee_le = lamp_le_c(ls, lam);
+#if FEAT_VIS
+                            if (LAMP_FX) nee_le = nee_le * lamp_share_of(ls.m, VIS_GLOSSY);
+#endif
 #if FEAT_GLOW || FEAT_ENERGY
                             nee_sc = mis_light(ls, ls.pdf, 1.0) / ls.pdf;
 #else
@@ -2222,6 +2257,14 @@ void film_body(uint3 tid)
                                     if ((lv & VIS_GLOSSY) != 0) ev.f_g = float4(0.0);
                                     if ((lv & VIS_TRANS) != 0) f_t = float4(0.0);
                                     if (lv != 0) ev.f = ev.f_d + ev.f_g + f_t;
+                                }
+                                if (LAMP_FX)
+                                {
+                                    float3 k = lamp_share(ls.m);
+                                    float4 f_t = max(ev.f - ev.f_d - ev.f_g, float4(0.0));
+                                    ev.f_d = ev.f_d * k.x;
+                                    ev.f_g = ev.f_g * k.y;
+                                    ev.f = ev.f_d + ev.f_g + f_t * k.z;
                                 }
                                 nee_lm = ls.m;
 #endif
@@ -2828,6 +2871,9 @@ void film_body(uint3 tid)
                         nee_b = beta;
                         nee_f = albedo;
                         nee_le = lamp_le_c(ls, lam);
+#if FEAT_VIS
+                        if (LAMP_FX) nee_le = nee_le * lamp_share_of(ls.m, VIS_DIFFUSE);
+#endif
                         nee_sc = cos_x / FILM_PI * tr * w / ls.pdf;
                         nee_lg = lamp_lg(ls.m);
                         nee_pd = pw_d;

@@ -30,9 +30,11 @@ from pathlib import Path
 
 import numpy as np
 
+from . import lampfx
 from .controls import Controls, LineStyle, Visibility
 from .glare import Glare
 from .hole import BlackHole, Stars
+from .lampfx import LampFx
 from .matgraph import MatGraph
 from .portal import Portal
 from .principled import Principled
@@ -394,6 +396,7 @@ class Lamp:
     link: int = -1  # light linking (controls.Visibility.lights): its group, 0 to 30; -1 = it lights everything
     seen: Visibility | None = None  # which rays its light reaches: diffuse, glossy, transmission, volume
     volume: float = 1.0  # how much it lights fog, smoke and clouds, times what it gives things (Blender's Volume Scatter; not the sun's)
+    fx: LampFx | None = None  # gel, pattern, IES profile, flaps, how much it lights by kind of reflection (lampfx.py; film mode)
 
     def __post_init__(self) -> None:
         if self.kind not in LAMP_KINDS:
@@ -435,6 +438,7 @@ class LampGeometry:
     spread: dict[int, tuple] = field(default_factory=dict)  # area Spread: material -> (direction, tan half, norm)
     proxies: set[int] = field(default_factory=set)  # materials of what stands in for glowing things (glow.py)
     glow_material: int = 0  # what the glowing things themselves are made of
+    lamp_of: dict[int, Lamp] = field(default_factory=dict)  # the lamp behind each emitting material; -1 the sun
 
 
 @dataclass
@@ -561,6 +565,8 @@ class Scene:
     hole: BlackHole | None = None  # bends light round it (film mode, hole.py)
     glows: list = field(default_factory=list)  # glow.Glows: particles and curves (film mode)
     energy: list = field(default_factory=list)  # glow.EnergySurface: see-through sheets that add light (film mode)
+    blockers: list = field(default_factory=list)  # lampfx.Blocker: hold light back, never seen (film mode)
+    light_portals: list = field(default_factory=list)  # lampfx.LightPortal: openings daylight comes through (film mode)
     portals: list = field(default_factory=list)  # portal.Portal: discs that show another place (film mode)
     stars: Stars | None = None  # added to the world where the camera or a sharp reflection sees it (film mode)
     night: dict | None = None  # stars, milky way and moons added to the world, seen by the camera and mirrors (night.py)
@@ -628,6 +634,7 @@ class Scene:
                      strands=list(self.strands), volumes=list(self.volumes), glows=list(self.glows), energy=list(self.energy),
                      lamps=[la for la in self.lamps if la.kind == "sun"])
         one_sided: set[int] = set()
+        lamp_of: dict[int, Lamp] = {}
         spot: dict[int, tuple] = {}
         sun = None
         for i, la in enumerate(self._air_lamps() if air else self.lamps):
@@ -639,6 +646,7 @@ class Scene:
                 one_minus_cos = 2.0 * math.sin(half / 2.0) ** 2
                 sun = {"dir": -la.direction, "cos": math.cos(half), "pdf": 1.0 / (2.0 * math.pi * one_minus_cos),
                        "rgb": col / (math.pi * math.sin(half) ** 2), "lightgroup": la.lightgroup}
+                lamp_of[-1] = la
                 continue
             if la.kind in ("point", "spot"):
                 r = max(la.radius, 1e-3)
@@ -662,6 +670,7 @@ class Scene:
             mi = sc.add_material(albedo=(0.0, 0.0, 0.0), emission=tuple(col / (math.pi * area)),
                                  name=name, lightgroup=la.lightgroup)
             sc.materials[mi].link, sc.materials[mi].seen = la.link, la.seen
+            lamp_of[mi] = la
             one_sided.add(mi)
             if la.kind == "spot":
                 cos_half = math.cos(la.spot_size / 2.0)
@@ -670,7 +679,7 @@ class Scene:
             if la.kind == "area" and la.spread < math.pi - 1e-6:
                 spread[mi] = (la.direction, *spread_terms(la.spread))
             sc.add_mesh(name, v, t, mi)
-        out = LampGeometry(sc, one_sided, spot, sun, spread)
+        out = LampGeometry(sc, one_sided, spot, sun, spread, lamp_of=lamp_of)
         if self.glows or self.energy:
             from . import glow
 
@@ -862,7 +871,10 @@ class Scene:
             "max_bounces": self.max_bounces,
             "gaussians": self.gaussians is not None,
             "lamps": [{**{k: list(v) if isinstance(v, tuple) else v for k, v in la.__dict__.items()},
-                       "seen": None if la.seen is None else asdict(la.seen)} for la in self.lamps],
+                       "seen": None if la.seen is None else asdict(la.seen),
+                       "fx": lampfx.plain(la.fx, arrays, f"lampfx{i}")} for i, la in enumerate(self.lamps)],
+            "blockers": [asdict(b) for b in self.blockers],
+            "light_portals": [asdict(p) for p in self.light_portals],
             "fields": [],
             "strands": [],
             "hole": None if self.hole is None else asdict(self.hole),
@@ -1003,8 +1015,12 @@ class Scene:
                     **{n[len(pre):]: arrays[n] for n in arrays.files if n.startswith(pre)}))
         if meta.get("env_map"):
             scene.env_map = EnvMap(arrays["env_map"], **meta["env_map"])
-        scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else from_dict(Visibility, v) if k == "seen" else v
-                               for k, v in la.items()})
+        scene.blockers = [lampfx.Blocker(**{k: tuple(v) if isinstance(v, list) else v for k, v in b.items()})
+                          for b in meta.get("blockers", [])]
+        scene.light_portals = [lampfx.LightPortal(**{k: tuple(v) if isinstance(v, list) else v for k, v in p.items()})
+                               for p in meta.get("light_portals", [])]
+        scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else from_dict(Visibility, v) if k == "seen"
+                               else lampfx.from_plain(v, arrays) if k == "fx" else v for k, v in la.items()})
                        for la in meta.get("lamps", [])]
         for i, m in enumerate(meta["meshes"]):
             mesh = scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"],
