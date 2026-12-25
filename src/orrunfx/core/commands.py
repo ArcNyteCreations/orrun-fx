@@ -2646,7 +2646,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         chans = sorted(set(n.get("anim", {})) | set(n.get("expr", {})))
         return {"node": node, "time_dependent": g.time_dependent(node),
                 "channels": {c: {"keys": [_K.copy(k) for k in n.get("anim", {}).get(c, [])],
-                                 "expression": n.get("expr", {}).get(c)} for c in chans}}
+                                 "expression": n.get("expr", {}).get(c), **copy.deepcopy(g.curve(node, c))} for c in chans}}
 
     @_guarded(mutates=False)
     def evaluate_param(self, node: str, param: str, frame: float = 0.0) -> Any:
@@ -2714,10 +2714,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         def change(g):
             AS.register(defn)
             g.store_asset(defn)
-            anim, expr = {}, {}
+            anim, expr, curves = {}, {}, {}
             for p in defn["params"]:  # keys and expressions on promoted parameters move to the asset node
                 node_id, _, param = p["target"].partition(".")
-                for key, into in (("anim", anim), ("expr", expr)):
+                for key, into in (("anim", anim), ("expr", expr), ("curves", curves)):
                     for chan, val in g.nodes[node_id].get(key, {}).items():
                         if chan.split(".")[0] == param:
                             into[p["name"] + chan[len(param):]] = copy.deepcopy(val)
@@ -2729,7 +2729,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             N.tidy(g)
             nid = g.add_node(tname, g.unique_id(tname.removeprefix(AS.PREFIX)), pos=wiring["pos"])
             g.edit_node(nid)[N.KEY] = level  # where the selection was (None: the top level)
-            for key, val in (("anim", anim), ("expr", expr)):
+            for key, val in (("anim", anim), ("expr", expr), ("curves", curves)):
                 if val:
                     g.edit_node(nid)[key] = val
             for src, out, inp in wiring["inputs"]:
@@ -2784,7 +2784,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                 k, _, param = p["target"].partition(".")
                 m = g.nodes[made[k]]
                 m["params"][param] = copy.deepcopy(n["params"][p["name"]])
-                for key in ("anim", "expr"):
+                for key in ("anim", "expr", "curves"):
                     for chan in [c for c in m.get(key, {}) if c.split(".")[0] == param]:
                         del m[key][chan]
                     for chan, val in n.get(key, {}).items():

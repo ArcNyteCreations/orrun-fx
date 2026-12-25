@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 40
+FORMAT_VERSION = 41
 
 
 class FormatError(ValueError):
@@ -410,6 +410,12 @@ def _v39_to_v40(d: dict) -> dict:
     return d
 
 
+def _v40_to_v41(d: dict) -> dict:
+    """Format 41: modifiers and extrapolation on node and rig channels (a node's ``curves``), more modifiers and settings on all of
+    them, ``constraints`` in objects' settings, ``sounds`` of the scene (docs/plans/motion-cleanup.md). Older files have none."""
+    return d
+
+
 # settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
@@ -455,6 +461,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     37: ("a night sky, and moves from here to there (none in older files)", _v37_to_v38),
     38: ("nothing is attached or grouped: older files only noted it", _v38_to_v39),
     39: ("characters' ready outfits (none in older files)", _v39_to_v40),
+    40: ("modifiers on every channel, look at and follow path, sounds on the timeline (none in older files)", _v40_to_v41),
 }
 
 

@@ -16,12 +16,20 @@ from ..anim import store as AS
 
 
 def rig_channels(node: dict) -> dict:
-    """A Rig Pose node's keyed channels ({joint: keys}) from its ``channels`` JSON text."""
+    """A Rig Pose node's keyed channels ({joint: keys, or a channel dict}) from its ``channels`` JSON text."""
     try:
         ch = json.loads((node.get("params") or {}).get("channels") or "{}")
     except (TypeError, ValueError):
         return {}
-    return {j: c["keys"] for j, c in ch.items() if isinstance(c, dict) and c.get("keys")}
+    more = ("extrapolation", "modifiers")
+    return {j: {k: c[k] for k in ("keys", *more) if c.get(k)} if any(c.get(k) for k in more) else c["keys"]
+            for j, c in ch.items() if isinstance(c, dict) and c.get("keys")}
+
+
+def node_channel(n: dict, chan: str):
+    """A node's channel: its keys, or a channel dict when it goes on past them or has modifiers; None without keys."""
+    keys, more = (n.get("anim") or {}).get(chan), (n.get("curves") or {}).get(chan)
+    return {"keys": keys, **more} if keys and more else keys
 
 
 def scene_store(scene, owners: set[str] | None = None) -> dict:
@@ -51,7 +59,7 @@ def scene_store(scene, owners: set[str] | None = None) -> dict:
             continue
         for chan, keys in (n.get("anim") or {}).items():
             if keys:
-                chans[f"{nid}/{chan}"] = keys
+                chans[f"{nid}/{chan}"] = node_channel(n, chan)
         if n.get("type") == "rig_pose":
             for j, keys in rig_channels(n).items():
                 chans[f"{nid}/{j}"] = keys

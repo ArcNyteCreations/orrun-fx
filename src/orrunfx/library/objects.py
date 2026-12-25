@@ -320,7 +320,7 @@ def _move_nodes(g: G.Graph, new: list[str], by: list[float], show: str) -> dict[
                     continue  # its place is measured from the body it rides on, which moves
                 if n["type"] == "hair_object":
                     continue  # its fibres and body are moved before it
-                if not moves or any(c.split(".")[0] in moves for c in n.get("expr", {})):
+                if not moves or any(c.split(".")[0] in moves for c in (*n.get("expr", {}), *n.get("curves", {}))):
                     wrap("transform", k, out, "objects")
                     continue
                 for p in moves:

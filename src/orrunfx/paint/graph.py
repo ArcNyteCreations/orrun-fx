@@ -564,7 +564,7 @@ def _own_copies(g, host: str, stack: list) -> list:
     for k in sorted(mine & theirs):
         n = g.nodes[k]
         new[k] = g.add_node(n["type"], g.unique_id(k), copy.deepcopy(n["params"]), pos=[n["pos"][0], n["pos"][1] + 2 * ROW])
-        g.edit_node(new[k]).update({x: copy.deepcopy(n[x]) for x in (N.KEY, "anim", "expr", "flags") if x in n})
+        g.edit_node(new[k]).update({x: copy.deepcopy(n[x]) for x in (N.KEY, "anim", "expr", "curves", "flags") if x in n})
     for e in [dict(x) for x in g.links]:
         if e["from"] not in new:
             continue

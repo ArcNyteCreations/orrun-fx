@@ -128,7 +128,7 @@ def at_frame(graph: dict, node: str, frame: float, fps: float) -> dict:
     for k in upstream(graph, node):
         n = graph["nodes"][k]
         if n["type"] in HOLDERS and (n.get("anim") or n.get("expr")):
-            still = {key: v for key, v in n.items() if key not in ("anim", "expr")}
+            still = {key: v for key, v in n.items() if key not in ("anim", "expr", "curves")}
             g["nodes"][k] = {**still, "params": copy.deepcopy(Graph(graph).params_at(k, frame, fps))}
     return g
 

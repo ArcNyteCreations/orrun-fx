@@ -326,7 +326,7 @@ def _graph_frame(x, y, fps: float, end: int) -> float:
     animated, first = [], math.inf
     for nid in sorted(nx):
         a, b = _sans(nx[nid], NODE_IGNORED), _sans(ny[nid], NODE_IGNORED)
-        if a != b and (_sans(a, ("anim", "expr", "params")) != _sans(b, ("anim", "expr", "params"))):
+        if a != b and (_sans(a, ("anim", "expr", "curves", "params")) != _sans(b, ("anim", "expr", "curves", "params"))):
             return 0  # the type, version, a flag changed
         pa, pb = a.get("params") or {}, b.get("params") or {}
         if pa != pb:  # a parameter: times and key lists like an object's fields, anything else from frame 0
@@ -340,7 +340,7 @@ def _graph_frame(x, y, fps: float, end: int) -> float:
         chans = sorted(set(a.get("anim") or {}) | set(a.get("expr") or {}) | set(b.get("anim") or {})
                        | set(b.get("expr") or {}))
         animated += [(nid, c) for c in chans]
-    curves_same = all((nx[n].get("anim"), nx[n].get("expr")) == (ny[n].get("anim"), ny[n].get("expr")) for n in nx)
+    curves_same = all(nx[n].get(k) == ny[n].get(k) for n in nx for k in ("anim", "expr", "curves"))
     reads = first < math.inf and any(nx[n].get("expr") or ny[n].get("expr") for n in nx)
     if not animated or (curves_same and not reads):
         return first  # no curve changed, and no expression could read the plain value that did

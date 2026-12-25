@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..anim.modifiers import spring_step
+
 SUB = 8  # spring steps a frame
 SHAKES = {"handheld_still": "closeup", "handheld_gentle": "wedding", "handheld_restless": "zeek", "walking": "walk", "running": "run",
           "searching": "investigation", "car": "car_window", "rough_road": "bike_on_gravel", "spaceship": "spaceship"}  # fmt: skip
@@ -52,7 +54,7 @@ def spring(goal: np.ndarray, seconds: np.ndarray, damping: np.ndarray, fps: floa
             out[i] = x
             continue
         w, z = 4.0 / s, min(max(float(damping[i]), 0.05), 1.0)
-        a, b, c, d = _step(w, z, h)
+        a, b, c, d = spring_step(w, z, h)
         rate = (goal[i] - goal[i - 1]) * fps
         lag = 2.0 * z / w * rate  # behind an evenly moving goal by this much, in the long run
         for k in range(1, SUB + 1):
@@ -62,16 +64,6 @@ def spring(goal: np.ndarray, seconds: np.ndarray, damping: np.ndarray, fps: floa
             x, v = g1 - lag + a * e + b * u, rate + c * e + d * u
         out[i] = x
     return out
-
-
-def _step(w: float, z: float, h: float) -> tuple[float, float, float, float]:
-    """The damped spring's exact step: (e, u) after ``h`` seconds from (e, u)."""
-    if z > 0.9999:
-        q = math.exp(-w * h)
-        return q * (1.0 + w * h), q * h, -q * w * w * h, q * (1.0 - w * h)
-    wd = w * math.sqrt(1.0 - z * z)
-    q, c, s = math.exp(-z * w * h), math.cos(wd * h), math.sin(wd * h)
-    return q * (c + z * w / wd * s), q * s / wd, -q * w * w / wd * s, q * (c - z * w / wd * s)
 
 
 def later(x: np.ndarray, seconds: np.ndarray, fps: float) -> np.ndarray:

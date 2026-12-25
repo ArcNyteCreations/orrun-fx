@@ -80,6 +80,8 @@ def _node(stage, nid: str, n: dict) -> None:
         if ch not in (n.get("params") or {}) and isinstance(keys, list):
             _set(prim, f"orrun:anim:{_ident(ch)}", None if not keys else float(_K.value(keys[0])),
                  [(_K.frame(k), float(_K.value(k))) for k in keys])
+    for k, c in (n.get("curves") or {}).items():  # what works on the keys: as text, the time samples are the keys alone
+        _set(prim, f"orrun:curves:{_ident(k)}", json.dumps(c))
     for k, e in (n.get("expr") or {}).items():
         _set(prim, f"orrun:expr:{_ident(k)}", e)
 

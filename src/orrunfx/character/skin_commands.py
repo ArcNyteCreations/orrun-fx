@@ -249,7 +249,7 @@ class SkinCommands:
                     p = (node_type(n["type"], v).upgrade or dict)(p)
                 x, y = n["pos"]
                 new[k] = g.add_node(n["type"], g.unique_id(f"{node_name(name)}_{n['type']}"), p, [x + 40.0, y + 90.0])
-                for f in ("anim", "expr", "flags", KEY):
+                for f in ("anim", "expr", "curves", "flags", KEY):
                     if f in n:
                         g.edit_node(new[k])[f] = copy.deepcopy(n[f])
             for k in ids:

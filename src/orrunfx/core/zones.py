@@ -267,7 +267,7 @@ def identity(run: G._Run, end: str) -> str:
     rows = []
     for k in sorted(seen):
         n = run.g.nodes[k]
-        rows.append([k, n["type"], n.get("version", 1), n["params"], n.get("anim", {}), n.get("expr", {}),
+        rows.append([k, n["type"], n.get("version", 1), n["params"], n.get("anim", {}), n.get("expr", {}), *([n["curves"]] if n.get("curves") else []),
                      bool(n.get("flags", {}).get("bypass")),
                      sorted([s.name, e["from"], e["out"]] for s in run.g.type_of(k).inputs for e in run.incoming(k, s.name))])
     got = run.memo[key] = hashlib.sha1(json.dumps([rows, run.fps], sort_keys=True).encode()).hexdigest()

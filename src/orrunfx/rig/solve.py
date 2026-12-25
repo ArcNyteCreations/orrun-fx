@@ -588,7 +588,8 @@ def channel_at(chan: dict, frame: float):
     if not keys:
         return chan.get("value")
 
-    v = C.value_at(keys, frame)
+    more = {k: chan[k] for k in ("extrapolation", "modifiers") if chan.get(k)}
+    v = C.value_at({"keys": keys, **more} if more else keys, frame)
     return [float(x) for x in v] if isinstance(v, np.ndarray) else float(v)
 
 
