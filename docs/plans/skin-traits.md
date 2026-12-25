@@ -115,3 +115,8 @@ relief's, so pores and lines got neither light nor shine. The same cheek in Blen
 showed them. Share of Cycles' pore pattern in the raw picture: 0.34 with the stored normals, 0.99 without; Cycles given the same smooth
 normals drops to 0.30. `person_skin.wear` now takes them out. Characters from the creator never had them, and imported bodies keep
 theirs: their bumps are in that map.
+
+Once lit, the pores looked like pin pricks (Arc, 2026-12-24) and the fine lines like leather: both had been set while they were invisible. A
+face's visible pores are now dips at most 0.06 mm deep (0.125 before), uneven in width and depth and stretched along the skin's tension;
+there are fewer (90 a cm2 on a cheek, the top of Flament's 60-90) and a face's fine lines are 19 um deep instead of 48. On the test patch
+in Cycles the fine L* contrast went from 2.15 to 1.06; Kestrel's CC4 cheek measured 1.16 there. This changes only Definition above 0.

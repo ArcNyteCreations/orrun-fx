@@ -20,17 +20,18 @@ SLOW_R = 4  # texels across a tile for what changes slowly
 # Pores one can see on a cheek: 60-90 a cm2 of 0.16-0.22 mm2 each on most faces (Flament et al. 2015, doi 10.2147/CCID.S74401),
 # held at the largest size the recipe takes. Otberg's 200 openings a cm2 of 0.11 mm are too fine to see.
 CHEEK = (65.0, 0.22)
-# Definition 1 deepens the fine lines to what primary skin lines measure, 20-100 um (EEMCO's range, quoted in
-# pmc.ncbi.nlm.nih.gov/articles/PMC11202021): the recipe's 12 um on a face and 22 um elsewhere become 48 and 40. A face's cells
-# also grow by LARGER, to about half a millimetre: finer ones were lost in a rendered close-up (judged).
-DEEPER = {"face": 3.0, "body": 0.8}
+# Definition 1 deepens the fine lines: the recipe's 12 um on a face become 19, and its 22 um elsewhere 40, inside the 20-100 um
+# that primary skin lines measure (EEMCO's range, quoted in pmc.ncbi.nlm.nih.gov/articles/PMC11202021) or just under it. At 48 um a
+# face looked like leather in a close-up (judged). A face's cells also grow by LARGER, to about half a millimetre: finer ones were
+# lost in a rendered close-up (judged).
+DEEPER = {"face": 0.6, "body": 0.8}
 LARGER = 0.5
 PORE_MOST = 0.25  # mm: the largest the recipe takes
 # Definition 1 gives a face its pores at full width: 0.16-0.22 mm2 is a circle of 0.45-0.53 mm. Their channel then holds up to WIDE mm
-# instead. Only the cheeks were measured; the other parts are judged by eye against them. (a cm2, the widest in mm): the renderer
+# instead. Only the cheeks were measured (90 is the top of that range); the other parts are judged by eye against them. (a cm2, the widest in mm): the renderer
 # makes each its own width from 0.25 mm up to it, so about half are wide enough to be counted.
 WIDE = 0.6
-VISIBLE = {"face": (110.0, 0.52), "cheek": (130.0, 0.57), "tzone": (150.0, 0.52), "nose": (200.0, 0.58)}
+VISIBLE = {"face": (75.0, 0.52), "cheek": (90.0, 0.57), "tzone": (105.0, 0.52), "nose": (140.0, 0.58)}
 
 
 def put(st: B.BrickStore, ch: B.TileChannel, brick: np.ndarray, facing: np.ndarray, vals: np.ndarray) -> None:

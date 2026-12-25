@@ -120,9 +120,12 @@ def test_wide_pores_are_shallow_and_each_its_own():
     p, up = np.stack([x.ravel(), y.ravel(), np.full(n * n, 0.2)], 1), np.tile([0.0, 0.0, 1.0], (n * n, 1))
     old, new = (RC.h_pores(p, up, np.full(n * n, 100.0), np.full(n * n, s)) for s in (0.25, 0.58))
     assert -old.min() == pytest.approx(0.125, abs=0.01)  # as deep as it is wide, as before
-    assert -new.min() <= RC.PORE_DEEP_MM + 1e-9
-    assert (new < -0.01).sum() > 1.5 * (old < -0.01).sum()  # wider
+    assert -new.min() <= RC.PORE_FLAT_MM + 1e-9  # a dip, not a pin prick
+    assert (new < 0.1 * new.min()).sum() > 1.5 * (old < 0.1 * old.min()).sum()  # wider
     bottoms = new.reshape(n, n)[1:-1, 1:-1]
     least = np.min([np.roll(new.reshape(n, n), s, a)[1:-1, 1:-1] for s in (1, -1) for a in (0, 1)], 0)
-    deep = -bottoms[(bottoms < least) & (bottoms < -0.02)]
+    deep = -bottoms[(bottoms < least) & (bottoms < -0.01)]
     assert len(deep) > 100 and deep.std() > 0.15 * deep.mean()
+    pulled = RC.h_pores(p, up, np.full(n * n, 100.0), np.full(n * n, 0.58), np.tile([1.0, 0.0, 0.0], (n * n, 1)), np.ones(n * n))
+    slope = [np.abs(np.diff(pulled.reshape(n, n), axis=k)).mean() for k in (0, 1)]
+    assert slope[0] > 1.15 * slope[1]  # longer along the tension
