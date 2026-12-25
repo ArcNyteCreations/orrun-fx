@@ -112,10 +112,11 @@ def _plants() -> list[dict]:
 
 def _buildings() -> list[dict]:
     from ..village.design import KINDS as MADE
+    from ..village.folk import FREE
     from ..village.sets import PLACES, RUINS
 
     out = [row(f"place:{k}", "building", p.label, p.help + ". Every house can be changed", tags=["village", p.people], group=p.group) for k, p in PLACES.items()]
-    out += [row(f"house:{k.replace(' ', '_')}", "building", title(k), "Built of single stones, beams and straw; its size, style, people and age can be changed", tags=["building"], group="Buildings") for k in MADE]
+    out += [row(f"house:{k.replace(' ', '_')}", "building", title(k), FREE[k][3] if k in FREE else "Built of single stones, beams and straw; its size, style, people and age can be changed", tags=["building"], group="Buildings") for k in MADE]
     return out + [row(f"ruin:{k}", "building", r.label, r.help, tags=["ruin", "age"], group="Ruins") for k, r in RUINS.items()]
 
 

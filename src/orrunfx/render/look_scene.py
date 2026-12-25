@@ -414,14 +414,16 @@ def finish(b) -> None:
 
 def bring_beside(b, rows, given: dict) -> None:
     """A scene with one of a building's materials gets the code of all the usual ones, so another building needs no new program."""
-    from ..village.looks import USUAL, look
+    from ..village.looks import FOLK, USUAL, look
 
-    texts = {look(n): n for n in USUAL}
-    i = next((i for i, (text, _s, field, _o) in b.looks.items() if not field and text in texts), None)
-    if i is None:
+    texts = {look(n): n for n in (*USUAL, *FOLK)}
+    here = {texts[text]: i for i, (text, _s, field, _o) in b.looks.items() if not field and text in texts}
+    if not here:
         return
+    i = next(iter(here.values()))
+    both = {**USUAL, **(FOLK if here.keys() & FOLK.keys() else {})}
     g = {**given, **b.looks[i][3]}
-    made = (look_code.matgraph(L.load(look(n))[0], sizes, rows, False, g) for n, sizes in USUAL.items())
+    made = (look_code.matgraph(L.load(look(n))[0], sizes, rows, False, g) for n, sizes in both.items())
     b.sc.materials[i].graph.beside = [(m.code, m.lobes) for m in made]
 
 

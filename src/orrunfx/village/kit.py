@@ -77,6 +77,13 @@ def _shapes() -> dict[str, tuple[Callable, str]]:
         out[f"shingle{j}"] = (lambda f, j=j: S.board(j + 31, (0.42, 0.14, 0.014), int(60 * f) + 10, int(26 * f) + 6), "board")
         out[f"thatch{j}"] = (lambda f, j=j: S.thatch(j + 1, n=int(3400 * f)), "straw")
         out[f"log{j}"] = (lambda f, j=j: S.log(j + 1), "bark")
+    for j in range(3):
+        out[f"scale{j}"] = (lambda f, j=j: S.scale(j + 1), "board")
+        out[f"leaves{j}"] = (lambda f, j=j: S.leaves(j + 1, int(170 * f) + 30), "leaf")
+    out["skull"], out["beastskull"] = (lambda f: S.skull(1), "bone"), (lambda f: S.skull(2, True), "bone")
+    out["bonebar"] = (lambda f: S.lying(S.lathe([(0, 0), (0.030, 0.004), (0.036, 0.025), (0.017, 0.07), (0.014, 0.18), (0.018, 0.29), (0.034, 0.335), (0.028, 0.358), (0, 0.36)], 10)), "bone")
+    out["stake"] = (lambda f: S.lying(S.lathe([(0, 0), (0.5, 0), (0.48, 0.3), (0.46, 0.80), (0.44, 0.86), (0.0, 1.0)], 14)), "board")
+    out["lamp"] = (lambda f: S.lathe([(0, 0), (0.45, 0.28), (0.52, 0.62), (0.30, 1.05), (0.0, 1.5)], 14), "glow")
     out["strap"] = (lambda f: S.board(77, (0.6, 0.045, 0.007), 60, 10), "iron")
     out["nail"] = (lambda f: S.dome(0.011, 0.006), "iron")
     out["bar"] = (lambda f: S.rod(9, 1.0, 0.007, 0.0), "iron")

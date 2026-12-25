@@ -18,7 +18,7 @@ from ..terrain.grading import graded, smooth
 from .design import Design, design
 from .kit import named_rng
 from .people import SIZES, Need, Settlement, what_they_build
-from .style import STYLES, Style
+from .style import STYLES, Style, varied
 
 FREE, STREET, HOUSE, SQUARE, YARD, FIELD, WET = range(7)
 STEEP = {"street": 0.12, "lane": 0.16, "path": 0.22, "door": 0.30}  # rise over run a way may have
@@ -97,6 +97,7 @@ class Layout:
     circuit: Circuit | None = None
     fences: list = field(default_factory=list)  # (points (n, 2), kind)
     left_out: list = field(default_factory=list)  # needs with no fitting spot
+    bridges: list = field(default_factory=list)  # walks between tree houses: (one end, the other end)
     style: Style = field(default_factory=Style)
     ground: Callable = field(default=lambda x, y: np.zeros(len(x)), repr=False)  # (x, y) -> height of the untouched land
     wear: tuple | None = field(default=None, repr=False)
@@ -517,6 +518,7 @@ def layout(s: Settlement, ground, needs: list[Need] | None = None, centre=None, 
     kind = wall or ("none" if s.threat < 0.35 and crowd < 2 or s.count < 40 else "wall" if crowd or s.wealth > 0.8 else "palisade")
     if kind not in ("none", "palisade", "wall"):
         raise ValueError(f"the wall is none, palisade or wall, not {kind!r}")
+    out.bridges = _bridges(out)
     if kind != "none" and len(places) > 2:
         out.circuit = _circuit(out, L, kind)
     if fields and farm > 0:
@@ -530,9 +532,10 @@ def _designs(s: Settlement, needs) -> list[Design]:
     out = []
     for n in needs:
         seed, wealth = (n.seed % VARIANTS + 1, round(n.wealth * 4) / 4) if share and not n.changes else (n.seed, n.wealth)
-        key = (n.kind, n.style, seed, round(wealth, 4), repr(sorted(n.changes.items())))
+        key = (n.kind, n.style, seed, round(wealth, 4), repr(sorted(n.changes.items())), n.variety)
         if key not in made:
-            made[key] = design(n.kind, s.folk, n.style, wealth, seed, **n.changes)
+            style = STYLES[n.style or s.folk.style] if isinstance(n.style, str) else n.style
+            made[key] = design(n.kind, s.folk, varied(style, n.variety, named_rng(seed, n.kind, "hand")), wealth, seed, **n.changes)
         out.append(made[key])
     return out
 
@@ -757,8 +760,10 @@ class _Spots:
         return True
 
 
-ALONE = {"mill": 14.0, "smithy": 7.0, "watchtower": 3.0, "barn": 3.0, "smokehouse": 6.0, "temple": 6.0, "keep": 9.0, "manor": 7.0, "shrine": 3.0}  # metres kept free round it
-OPEN = ("well", "market hall", "shrine")  # may stand on the square
+ALONE = {"mill": 14.0, "smithy": 7.0, "watchtower": 3.0, "barn": 3.0, "smokehouse": 6.0, "temple": 6.0, "keep": 9.0, "manor": 7.0, "shrine": 3.0, "tree house": 4.0, "great tree": 4.5, "elven hall": 6.0, "great tent": 4.0, "hide tent": 1.0, "spoil heap": 0.6, "war fire": 2.0}  # metres kept free round it
+WATER = ("well", "spring")
+LOOSE = (*WATER, "great tree", "spoil heap", "trophies", "war fire")  # no way needs to lead to their door
+OPEN = ("well", "market hall", "shrine", "spring", "war fire", "trophies")  # may stand on the square
 
 
 def _put(n: Need, d: Design, box, L: _Land, net: _Net, S: _Spots, places, tight, crowd, zc) -> Place | None:
@@ -775,7 +780,7 @@ def _put(n: Need, d: Design, box, L: _Land, net: _Net, S: _Spots, places, tight,
     for what, k in n.near:
         v += k * (K[what] if what in K else S.by(what))
     if not n.people:  # two of a kind keep apart
-        v -= 1.2 * S.by(n.kind, 60.0 if crowd else 30.0)
+        v -= (3.0 if n.kind in WATER else 1.2) * S.by(n.kind, 60.0 if crowd else 30.0)
     v += (0.10 if crowd else 0.22) * rng.random(len(v))
     street = n.kind in ("townhouse", "tavern", "workshop", "bakery", "gatehouse") or crowd > 0 and n.kind in ("house", "cottage", "hut")
     if street:
@@ -788,7 +793,7 @@ def _put(n: Need, d: Design, box, L: _Land, net: _Net, S: _Spots, places, tight,
         v[(S.small[:, 0] <= w) & (S.small[:, 1] <= h)] = -np.inf
     side = 0.12 if street and crowd else ALONE.get(n.kind, 2.2) * (tight if n.kind not in ("mill", "keep") else 1.0) + 0.3
     back = 0.7 if crowd else side + 0.8
-    setback = (0.35 if crowd else 1.6 + 2.2 * rng.random() * tight) if n.kind != "well" else 0.4
+    setback = (0.35 if crowd else 1.6 + 2.2 * rng.random() * tight) if n.kind not in WATER else 0.4
     order = np.argsort(-v)
     steep = 2.6 if crowd == 0 else 3.0
     ox = np.arange(-0.5 * w - side, 0.5 * w + side + 0.01, max(0.75 * L.c, (w + 2 * side) / 24))
@@ -849,7 +854,7 @@ def _settle(p: Place, L: _Land, net: _Net, S: _Spots, box, crowd) -> Place | Non
     door = p.out(*(p.design.door or (0.5 * (box[0] + box[2]), box[1])))
     far, at = net.nearest(np.array([door]))
     k = STEEP["door"] * 0.8
-    free = p.need.kind == "well"
+    free = p.need.kind in LOOSE
     length = float(np.hypot(*(np.array(door) - at[0, :2])))
     line, kind = None, "door"
     if len(net.pts) and not free:
@@ -966,6 +971,38 @@ def _least(G):
 
 # -- what lies round the buildings ------------------------------------------------------------------------------------------------
 HOMES = ("hut", "cottage", "house", "farmhouse", "townhouse", "longhouse", "manor", "barn", "tavern")
+
+
+def _bridges(out: Layout) -> list[tuple]:
+    """Walks between tree houses that stand near each other: (one end, the other end)."""
+    from .folk import platform, tree_level
+
+    T = [p for p in out.places if p.need.kind == "tree house"]
+    if len(T) < 2 or len({id(p.design) for p in T}) < len(T):  # (designs that are shared can't each have their own gap in the rail)
+        return []
+    at = np.array([(p.x, p.y) for p in T])
+    trees = np.array([(p.x, p.y) for p in out.places if p.need.kind in ("tree house", "great tree")])
+    top = [p.z + tree_level(p.design) for p in T]
+    D = np.linalg.norm(at[:, None] - at, axis=2)
+    many, made = np.zeros(len(T), int), []
+    for i, j in sorted(zip(*np.triu_indices(len(T), 1), strict=True), key=lambda q: D[q]):
+        u = (at[j] - at[i]) / max(D[i, j], 1e-9)
+        gap = D[i, j] - platform(T[i].design) - platform(T[j].design)
+        if max(many[i], many[j]) > 1 or not 1.5 < gap < 27.0 or abs(top[i] - top[j]) > 0.24 * gap:
+            continue
+        s = (trees - at[i]) @ u
+        near = np.abs((trees - at[i]) @ np.array([-u[1], u[0]]))
+        if ((s > 1.0) & (s < D[i, j] - 1.0) & (near < 2.6)).any():
+            continue
+        turns = [math.atan2(v[1], v[0]) - p.turn for v, p in ((u, T[i]), (-u, T[j]))]
+        if any(abs((a + 0.5 * math.pi - 0.3 + math.pi) % (2 * math.pi) - math.pi) < 0.85 for a in turns):  # where the stair comes up
+            continue
+        for a, p in zip(turns, (T[i], T[j]), strict=True):
+            p.design.extras.append(("bridge", a))
+        a, b = at[i] + u * (platform(T[i].design) - 0.15), at[j] - u * (platform(T[j].design) - 0.15)
+        made.append(((*a, top[i]), (*b, top[j])))
+        many[[i, j]] += 1
+    return made
 
 
 def _yards(out: Layout, L: _Land, crowd, rng) -> None:

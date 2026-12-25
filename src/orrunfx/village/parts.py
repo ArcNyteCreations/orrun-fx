@@ -447,3 +447,73 @@ def cloth(seed, wide=1.0, long_=2.0, thick=0.05, nx=60, ny=100, loft=0.03) -> Ge
     t = grid_tris(nx, ny)
     T = np.concatenate([t, t[:, ::-1] + n, _rim(nx, ny)])
     return solid(P, T if _outward(P, T) else T[:, ::-1])
+
+
+def lying(g: Geometry) -> Geometry:
+    """A turned shape laid along x instead of standing on z."""
+    P, T = np.asarray(g.attribs["point"]["P"], float)[:, [2, 0, 1]], np.asarray(g.triangles()[0])
+    return solid(P, T)
+
+
+def scale(seed, size=(0.34, 0.24, 0.016), nx=16, ny=11) -> Geometry:
+    """A shingle cut like a leaf: its tip at +x, a ridge along its middle; its upper end is at 0."""
+    u, v = (a.ravel() for a in np.meshgrid(np.linspace(0, 1, nx), np.linspace(-1, 1, ny), indexing="ij"))
+    w = 0.5 * size[1] * np.where(u < 0.5, 1.0, np.sqrt(1 - (np.clip(u - 0.5, 0, None) / 0.5) ** 1.8))
+    p = np.column_stack([u * size[0], v * w, 0.022 * (1 - np.abs(v)) - 0.02 * u + 0.004 * noise(np.column_stack([u * 3, v * 2, 0 * u]), 1, 2, seed)])
+    q = p - (0, 0, size[2])
+    t, n = grid_tris(nx, ny), nx * ny
+    P, T = np.concatenate([p, q]), np.concatenate([t, t[:, ::-1] + n, _rim(nx, ny)])
+    return solid(P, T if _outward(P, T) else T[:, ::-1])
+
+
+def leaves(seed, many=170, r=0.62) -> Geometry:
+    """A spray of leaves, broad side towards +z: single leaves of a few triangles, folded along the middle. ``at.x``: along the leaf."""
+    rng = np.random.default_rng(seed)
+    c = rng.normal(size=(many, 3))
+    c *= (r * rng.random(many) ** 0.5 / np.linalg.norm(c, axis=1))[:, None] * (1, 1, 0.45)
+    x = c * (1, 1, 0.3) + rng.normal(0, 0.35 * r, (many, 3)) - (0, 0, 0.12)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    z = rng.normal(0, 0.55, (many, 3)) + (0, 0, 1)
+    y = np.cross(z, x)
+    y /= np.linalg.norm(y, axis=1, keepdims=True)
+    z = np.cross(x, y)
+    L = rng.uniform(0.10, 0.17, many)[:, None, None]
+    s = np.array([[0, 0, 0], [0.35, 0.24, 0.07], [0.72, 0.17, 0.02], [1.0, 0, -0.12], [0.72, -0.17, 0.02], [0.35, -0.24, 0.07], [0.5, 0, -0.02]])
+    P = (c[:, None] + L * (s[None, :, :1] * x[:, None] + s[None, :, 1:2] * y[:, None] + s[None, :, 2:] * z[:, None])).reshape(-1, 3)
+    t = np.array([[0, 6, 1], [1, 6, 2], [2, 6, 3], [3, 6, 4], [4, 6, 5], [5, 6, 0]])
+    T = (t[None] + 7 * np.arange(many)[:, None, None]).reshape(-1, 3)
+    at = np.column_stack([np.tile(s[:, 0], many), np.tile(s[:, 1], many), np.repeat(rng.random(many), 7)])
+    return solid(P, T, at)
+
+
+def skull(seed, beast=False, n=46) -> Geometry:
+    """A skull that looks along +x, its own height about 0.21; ``beast``: long, narrow and heavy-browed."""
+    g = np.linspace(-1, 1, n)
+    sx, sy, sz = (0.34, 0.13, 0.16) if beast else (0.14, 0.10, 0.145)
+    X, Y, Z = np.meshgrid(g * sx, g * sy, g * sz, indexing="ij")
+    ball = lambda c, r: (np.sqrt(((X - c[0]) / r[0]) ** 2 + ((Y - c[1]) / r[1]) ** 2 + ((Z - c[2]) / r[2]) ** 2) - 1) * min(r)  # noqa: E731
+
+    def join(a, b, k):
+        h = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)
+        return b * (1 - h) + a * h - k * h * (1 - h)
+
+    Y = np.abs(Y)
+    if beast:
+        f = ball((-0.17, 0, 0.04), (0.13, 0.095, 0.09))
+        f = join(f, ball((0.05, 0, -0.01), (0.24, 0.052, 0.058)), 0.05)
+        f = join(f, ball((-0.06, 0.075, 0.055), (0.07, 0.030, 0.028)), 0.03)
+        f = join(f, ball((0.02, 0.028, -0.09), (0.24, 0.016, 0.022)), 0.012)
+        cut = ((-0.03, 0.085, 0.015), (0.045, 0.036, 0.034)), ((0.26, 0.024, 0.02), (0.05, 0.016, 0.026)), ((0.05, 0.075, -0.035), (0.10, 0.030, 0.018))
+    else:
+        f = ball((-0.022, 0, 0.035), (0.098, 0.075, 0.080))
+        f = join(f, ball((0.045, 0, -0.035), (0.045, 0.046, 0.052)), 0.03)
+        f = join(f, ball((0.068, 0.034, 0.022), (0.022, 0.032, 0.012)), 0.018)
+        f = join(f, ball((0.050, 0.054, -0.022), (0.036, 0.016, 0.012)), 0.014)
+        f = join(f, ball((0.050, 0, -0.105), (0.040, 0.040, 0.018)), 0.018)
+        f = join(f, ball((0.008, 0.050, -0.078), (0.018, 0.010, 0.040)), 0.012)
+        cut = ((0.088, 0.031, -0.002), (0.040, 0.022, 0.021)), ((0.100, 0.006, -0.036), (0.030, 0.010, 0.018)), ((0.055, 0.0, -0.0835), (0.060, 0.032, 0.0055))
+    for c, r in cut:
+        f = np.maximum(f, -ball(c, r))
+    P, T = nets(f)[:2]
+    P = np.asarray(P, float) / (n - 1) * 2 * np.array([sx, sy, sz]) - (sx, sy, sz)
+    return solid(P, T if _outward(P, T) else T[:, ::-1])

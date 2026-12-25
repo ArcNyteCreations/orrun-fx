@@ -616,6 +616,19 @@ def test_buildings_share_one_program_of_the_renderer():
     assert len(names) == 1
 
 
+def test_other_peoples_buildings_share_one_program_too():
+    from orrunrender import matgraph
+
+    from orrunfx.render import orrun
+
+    names = set()
+    for kind in ("tree house", "bower", "hide tent", "trophies", "war fire", "mine", "delved house", "mountain hall"):
+        e = Engine()
+        e.building_add(kind, P.whose(kind), seed=1)
+        names.add(matgraph.program(orrun.build_scene(orrun.shot_from_engine(e), 64, 36)[0])[0])
+    assert len(names) == 1
+
+
 def test_a_program_does_not_depend_on_the_order_of_the_looks():
     from types import SimpleNamespace as NS
 
@@ -690,3 +703,79 @@ def test_a_library_building_stands_on_the_terrain():
     b = Engine()
     n = b.building_add("hut")["nodes"]["building"]
     assert not any(ln["to"] == n for ln in b.scene.graph["links"])
+
+
+# -- other peoples, trades and towns that mix ----------------------------------------------------------------------------------------
+def test_a_peoples_place_is_built_in_their_own_way():
+    elf = kinds(people="elf", count=90, work=(("crafts", 1.0),), wealth=0.7)
+    assert elf["tree house"] >= 5 and elf["great tree"] >= 5 and not {"house", "cottage", "well", "smithy"} & set(elf)
+    orc = kinds(people="orc", count=120, work=(("war", 1.0),), threat=0.8, leader="lord")
+    assert orc["hide tent"] >= 10 and orc["trophies"] >= 2 and {"great tent", "war fire", "lookout"} <= set(orc)
+    assert not {"house", "longhouse", "watchtower", "barracks", "manor"} & set(orc)
+    dwarf = kinds(people="dwarf", count=120, work=(("mining", 1.0),))
+    assert dwarf["delved house"] >= 10 and dwarf["mountain hall"] == 1 and dwarf["mine"] >= 1
+
+
+def test_a_people_told_to_build_otherwise_build_ordinary_houses():
+    got = kinds(people="orc", count=120, style="log", threat=0.8)
+    assert "hide tent" not in got and "trophies" not in got and "longhouse" in got
+
+
+def test_a_mining_place_shows_what_it_lives_from():
+    assert {"mine", "mine shaft", "spoil heap", "ore wash", "smelter"} <= set(kinds(count=110, work=(("mining", 1.0),)))
+    assert "mine" not in kinds(count=110, work=(("farming", 1.0), ("mining", 0.2)))
+
+
+@pytest.mark.parametrize("kind", sorted(D.FREE))
+@pytest.mark.parametrize("level", ["far", "village"])
+def test_what_has_no_walls_is_whole_and_stays_on_its_ground(kind, level):
+    who = next((p for (p, _), swaps in P.OWN.items() if kind in {k for k, _ in swaps.values()}), "human")
+    d = D.design(kind, who, "", 0.5, 7)
+    b = build(d, level)
+    pts = [b.boxes().reshape(-1, 3)] if len(b.which) else []
+    pts += [np.asarray(s.geo.P, float) for s in b.sheets]
+    q = np.vstack(pts)
+    assert np.isfinite(q).all() and -1.2 < q[:, 2].min() < 0.1 and q[:, 2].max() > 1.0
+    low = q[q[:, 2] < 1.8]  # what one could walk into; a crown of leaves may reach further
+    x0, y0, x1, y1 = d.box()
+    assert low[:, 0].min() > x0 - 0.6 and low[:, 0].max() < x1 + 0.6 and low[:, 1].min() > y0 - 0.6 and low[:, 1].max() < y1 + 0.6
+    same = build(D.design(kind, who, "", 0.5, 7), level)
+    assert np.array_equal(b.P, same.P) and len(b.sheets) == len(same.sheets)
+
+
+def test_bridges_join_tree_houses_at_their_platforms():
+    from orrunfx.village.folk import platform, tree_level
+
+    o = Y.layout(P.Settlement("elf", count=90, work=(("crafts", 1.0),), wealth=0.7), FLAT)
+    assert len(o.bridges) >= 2
+    trees = [p for p in o.places if p.need.kind == "tree house"]
+    for ends in o.bridges:
+        for x, y, z in ends:
+            assert any(abs(np.hypot(p.x - x, p.y - y) - platform(p.design) + 0.15) < 1e-6 and abs(p.z + tree_level(p.design) - z) < 1e-6 for p in trees)
+    assert not Y.overlaps(o)
+
+
+def test_a_town_mixes_ways_of_building_and_rich_people_build_dearer():
+    s = P.Settlement(size="town", count=1200, work=(("trade", 1.0),), style="half timber", evenness=0.3)
+    needs = [n for n in P.what_they_build(s) if n.people]
+    share = {k: sum(n.style == k for n in needs) / len(needs) for k in {n.style for n in needs}}
+    assert len(share) >= 5 and max(share.values()) < 0.6
+    rich = lambda k: float(np.mean([n.wealth for n in needs if n.style == k]))  # noqa: E731
+    assert rich("brick and tile") > rich("timber and stone") + 0.1
+    alike = P.what_they_build(P.changed(s, variety=0.0))
+    assert {n.style for n in alike} == {"half timber"}
+    looks = {(p.design.style.wash, p.design.style.cover, p.design.style.name) for p in Y.layout(s, FLAT).places}
+    assert len(looks) > 25
+    assert ST.varied(ST.STYLES["elven"], 0.0, np.random.default_rng(1)) is ST.STYLES["elven"]
+
+
+def test_a_style_changed_by_hand_is_kept_to():
+    mine = ST.own("half timber", wash=(0.1, 0.2, 0.3))
+    assert {n.style for n in P.what_they_build(P.Settlement(size="town", count=900, style=mine))} == {mine}
+
+
+def test_wells_stand_apart():
+    o = Y.layout(P.Settlement(size="town", count=1200, work=(("trade", 1.0),)), FLAT)
+    w = np.array([(p.x, p.y) for p in o.places if p.need.kind == "well"])
+    d = np.hypot(*(w[:, None] - w).transpose(2, 0, 1)) + 1e9 * np.eye(len(w))
+    assert len(w) > 5 and np.median(d.min(1)) > 25.0

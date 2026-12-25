@@ -15,6 +15,7 @@ from . import openings as O
 from . import roofs as R
 from . import walls as W
 from .design import Design, Hearth, Part, Stair
+from .folk import FREE
 from .kit import GROUND, OAK_IN, Built, Kit, frame, rot, unit
 from .walls import Hole, Wall
 
@@ -116,6 +117,9 @@ class _Maker:
     def make(self) -> None:
         if self.d.kind == "well":
             _well(self.k, self.d.extras[0][1], self)
+            return
+        if self.d.kind in FREE:
+            FREE[self.d.kind][0](self.k, self, self.d.people.scale, self.d.wealth)
             return
         for n, p in enumerate(self.d.parts):
             self.part(n, p)

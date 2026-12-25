@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields, replace
 
+import numpy as np
+
 WALLS = ("rubble", "ashlar", "brick", "frame", "plank", "log", "mud", "panel")
 COVERS = ("thatch", "slate", "stone", "shingle", "tile", "board", "metal", "turf")
 ROOFS = ("gable", "hip", "leanto", "flat")
@@ -84,4 +86,55 @@ STYLES = {s.name: s for s in (
           fence="rail", moss=0.35),
     Style("colony", ground="panel", upper="panel", gable="panel", inner="panel", cover="metal", roof="gable", pitch=14.0, eave=0.15, verge=0.1, window="casement", shutters="none", floor="panels", chimney="none", fence="rail", path="slabs",
           plaster=(0.66, 0.65, 0.62), moss=0.0),
+    Style("brick and tile", ground="brick", upper="brick", gable="brick", cover="tile", pitch=50.0, eave=0.28, verge=0.10, window="leaded", shutters="none", arches=0.35, floor="boards", oak=(0.085, 0.066, 0.048), fence="wall", path="cobbles", moss=0.25),
+    Style("limewashed", ground="rubble", upper="mud", gable="mud", cover="slate", pitch=46.0, eave=0.35, verge=0.18, window="casement", floor="boards", wash=(0.74, 0.70, 0.60), oak=(0.095, 0.078, 0.058), fence="wall", path="cobbles", moss=0.35),
+    Style("shanty", ground="plank", upper="plank", gable="plank", inner="plank", cover="shingle", pitch=31.0, eave=0.35, verge=0.25, window="open", shutters="left", floor="earth", chimney="hood", windows=0.6, oak=(0.155, 0.130, 0.105), fence="rail",
+          moss=0.1),
 )}  # fmt: skip
+
+# What stands beside houses of a style where a place has grown for centuries: (style, how common, how rich the people in it are)
+MIX: dict[str, tuple[tuple[str, float, float], ...]] = {
+    "timber and stone": (("timber and stone", 1.0, 0.35), ("stone and slate", 0.45, 0.65), ("limewashed", 0.45, 0.5), ("log", 0.25, 0.15)),
+    "half timber": (("half timber", 1.0, 0.55), ("brick and tile", 0.8, 0.85), ("limewashed", 0.8, 0.55), ("stone and slate", 0.55, 0.75), ("timber and stone", 0.6, 0.15)),
+    "stone and slate": (("stone and slate", 1.0, 0.55), ("limewashed", 0.7, 0.5), ("timber and stone", 0.35, 0.15), ("brick and tile", 0.25, 0.85)),
+    "brick and tile": (("brick and tile", 1.0, 0.65), ("limewashed", 0.5, 0.45), ("half timber", 0.6, 0.45)),
+    "limewashed": (("limewashed", 1.0, 0.5), ("stone and slate", 0.5, 0.6), ("timber and stone", 0.4, 0.2)),
+    "log": (("log", 1.0, 0.4), ("shanty", 0.4, 0.1), ("timber and stone", 0.3, 0.6)),
+    "shanty": (("shanty", 1.0, 0.2), ("log", 0.35, 0.45), ("stone and slate", 0.25, 0.7)),
+}  # fmt: skip
+WASHES = ((0.76, 0.73, 0.65), (0.70, 0.60, 0.42), (0.66, 0.46, 0.26), (0.62, 0.36, 0.26), (0.55, 0.57, 0.44), (0.50, 0.55, 0.58), (0.68, 0.52, 0.44), (0.60, 0.53, 0.42))  # white, cream, ochre, red ochre, green earth, blue, rose, clay
+PAINTS = ((0.10, 0.16, 0.12), (0.10, 0.13, 0.19), (0.24, 0.07, 0.05), (0.30, 0.22, 0.10), (0.44, 0.42, 0.36), (0.13, 0.09, 0.06))
+
+
+def among(base: str, wealth: float, variety: float, rng) -> str:
+    """The style of one building in a place built in ``base``: the richer its people the likelier the dearer styles, the poorer the cheap ones."""
+    mix = MIX.get(base)
+    if not mix or rng.random() > 1.7 * variety:
+        return base
+    w = [share * 2.718 ** (-(((wealth - rich) / 0.28) ** 2)) + 0.03 for _name, share, rich in mix]
+    return mix[int(rng.choice(len(mix), p=[x / sum(w) for x in w]))][0]
+
+
+def varied(s: Style, variety: float, rng) -> Style:
+    """The same way of building by another hand: its own colour of wash and paint, darker or paler timber, a steeper roof, a jetty or none."""
+    if variety <= 0:
+        return s
+    v = float(variety)
+    mixed = lambda a, b, t: tuple(x + (y - x) * t for x, y in zip(a, b, strict=True))  # noqa: E731
+    turn = lambda t, much: tuple(x * g for x, g in zip(t, rng.uniform(1 - much, 1 + much) * rng.uniform(1 - 0.3 * much, 1 + 0.3 * much, 3), strict=True))  # noqa: E731
+    kw: dict = {"stone": turn(s.stone, 0.35 * v), "tint": turn(s.tint, 0.45 * v), "oak": turn(s.oak, 0.75 * v), "high": s.high * rng.uniform(1 - 0.12 * v, 1 + 0.12 * v), "windows": s.windows * rng.uniform(1 - 0.3 * v, 1 + 0.4 * v)}
+    if s.name in MIX:
+        kw |= {"wash": mixed(s.wash, WASHES[rng.integers(len(WASHES))], min(1.0, 1.5 * v)), "paint": mixed(s.paint, PAINTS[rng.integers(len(PAINTS))], min(1.0, 1.5 * v))}
+        if s.shutters != "none" and rng.random() < 0.6 * v:
+            kw["shutters"] = ("none", "left", "right", "both")[rng.integers(4)]
+        if s.pattern in ("braced", "close", "square") and rng.random() < v:
+            kw["pattern"] = ("braced", "close", "square", "arched")[rng.integers(4)]
+        if s.jetty:
+            kw["jetty"] = s.jetty * (rng.random() > 0.5 * v) * rng.uniform(1 - 0.4 * v, 1 + 0.4 * v)
+        if s.cover in ("tile", "slate") and rng.random() < 0.35 * v:
+            kw["cover"] = "slate" if s.cover == "tile" else "tile"
+    if s.roof != "flat" and s.pitch:
+        kw["pitch"] = s.pitch + float(rng.uniform(-9.0, 7.0)) * v
+        if s.roof == "gable" and rng.random() < 0.3 * v:
+            kw["roof"] = "hip"
+    return replace(s, **{k: float(x) if isinstance(x, np.floating) else tuple(float(q) for q in x) if isinstance(x, tuple) else x for k, x in kw.items()})

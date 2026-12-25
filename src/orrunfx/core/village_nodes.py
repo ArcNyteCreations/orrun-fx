@@ -66,6 +66,7 @@ def _need(ctx, G, name, cls, what):
           "count": whole("How many people", 120, 1, 200_000, (10, 2000), "A house holds a household; the shared buildings follow from the number"),
           **{k: num("Serving the faith" if w == "faith" else w.capitalize(), 1.0 if w == "farming" else 0.0, 0.0, 1.0, (0.0, 1.0), help="How many of them live from it, against the other kinds of work") for w, k in WORK.items()},
           "wealth": num("Wealth", 0.4, 0.0, 1.0, (0.0, 1.0)), "evenness": num("Shared evenly", 0.6, 0.0, 1.0, (0.0, 1.0), help="0: a few rich houses and many poor ones; 1: all alike"),
+          "variety": num("Variety", 0.5, 0.0, 1.0, (0.0, 1.0), help="0: every house by the same hand; 1: each with its own style, colours, timber and roof. Towns show it most"),
           "leader": pick("Leader", VP.LEADERS, "elder"), "threat": num("Threat", 0.2, 0.0, 1.0, (0.0, 1.0), help="Watchtowers from 0.35, a palisade or a wall with them, barracks from 0.7"), "faith": pick("Faith", VP.FAITHS, "shrine"),
           "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
           "tall": num("Body height", 0.0, 0.0, 4.0, (0.0, 2.6), "m", "0: as this people is. Doors, storeys, stairs and furniture are measured by it"), "household": num("In a house", 0.0, 0.0, 200.0, (0.0, 20.0), help="0: as this people is", step=1.0, dec=1)},
@@ -81,7 +82,7 @@ def _people(G, S, p, ctx):
         if p["household"] > 0:
             folk = replace(folk, household=p["household"])
         work = tuple((w, p[k]) for w, k in WORK.items() if p[k] > 0) or (("farming", 1.0),)
-        return VP.Settlement(folk, p["size"], p["count"], work, p["wealth"], p["evenness"], p["leader"], p["threat"], p["faith"], 0.3, G.get("style") or "", p["seed"]).checked()
+        return VP.Settlement(folk, p["size"], p["count"], work, p["wealth"], p["evenness"], p["leader"], p["threat"], p["faith"], 0.3, G.get("style") or "", p["seed"], p["variety"]).checked()
 
     return said(ctx, make)
 

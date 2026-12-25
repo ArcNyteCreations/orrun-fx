@@ -349,7 +349,76 @@ def flame():
     return L.dump(L.Shader([L.Lobe(V.const((0.0, 0.0, 0.0)), {"base": V.const((0.0, 0.0, 0.0))})], emit=C3(V.mix(vec(1.0, 0.42, 0.10), vec(1.0, 0.72, 0.34), a.x) * 14.0), through=V.const((0.6, 0.6, 0.6))), name="flame")
 
 
-MADE = {"walling": lambda: stone("wall"), "flag": lambda: stone("floor"), "mortar": mortar, "lime_in": lambda: limewash("inside"), "lime_out": lambda: limewash("outside"),
+def tree_bark():
+    """The smooth silver bark of the great trees, and wood that was led into its shape and never sawn."""
+    p, n, t = P(), facing(), tone()
+    streak = noise(vec(p.x * 13.0, p.y * 13.0, p.z * 1.6), 5.0, 0.6)
+    fine = noise(vec(p.x * 70.0, p.y * 70.0, p.z * 9.0), 3.0)
+    c = rgb(t) * (0.62 + 0.55 * streak + 0.22 * fine) * V.mix(vec(1.06, 1.0, 0.90), vec(0.92, 1.0, 1.02), smooth(0.4, 0.6, noise(p * 0.9, 2.0)))
+    low = 1.0 - smooth(0.0, 1.6, p.z + 0.8 * (noise(p * 1.7, 3.0) - 0.5))
+    c, _ = grown(c, t.w + low * 0.8, n.z * low, p, 1.0, 0.25)
+    return surface("silver bark", c, 0.72, bumped(streak * 0.7 + fine * 0.3, V.const(0.8), V.const(0.010), n), 0.35)
+
+
+def leaf():
+    """Leaves with light through them."""
+    p, a = P(), at()
+    c = rgb(tone()) * (0.70 + 0.55 * a.z) * (0.75 + 0.5 * noise(p * 0.7, 2.0)) * (1.0 + 0.55 * (1.0 - smooth(0.0, 0.035, f("abs", a.y))))
+    white = V.const((1.0, 1.0, 1.0))
+    return L.dump(L.Shader([L.Lobe(white, {"base": C3(c), "roughness": V.const(0.45), "ior": V.const(1.42), "spec_level": V.const(0.5)}), L.Lobe(white, {"base": C3(c * vec(1.05, 1.0, 0.35))}, "translucent")]), name="great tree leaves")
+
+
+def hide():
+    """Skins sewn together: blotched, greasy, creased, with patches where the hair is still on."""
+    p, n, t = P(), facing(), tone()
+    blot, crease = noise(p * 1.9, 4.0, 0.6), noise(vec(p.x * 9.0, p.y * 9.0, p.z * 5.0), 5.0, 0.65)
+    hair = smooth(0.52, 0.60, noise(p * 1.1 + 11.0, 3.0))
+    strand = noise(vec(p.x * 160.0, p.y * 160.0, p.z * 14.0), 3.0)
+    edge = V.native("voedge", 1, (3, 0), vec(p.x * 0.85 + 0.2 * crease, p.y * 0.85, p.z * 0.85, 0.0), V.const(0.0), V.const(0.5), V.const(2.0), V.const(1.0))
+    seam = 1.0 - smooth(0.0, 0.035, edge)
+    c = rgb(t) * (0.45 + 0.95 * blot) * (0.80 + 0.35 * crease)
+    c = V.mix(c, rgb(t) * vec(0.42, 0.38, 0.36) * (0.45 + 1.1 * strand), hair * 0.85) * (1.0 - 0.45 * seam)
+    low = 1.0 - smooth(0.0, 0.6, p.z + 0.3 * (noise(p * 2.7, 3.0) - 0.5))
+    c = V.mix(c, vec(0.085, 0.065, 0.042), low * 0.6)
+    return surface("hide", c, V.mix(V.const(0.62), V.const(0.92), hair), bumped(V.mix(crease, strand, hair) - seam * 0.5, V.const(0.9), V.const(0.010), n), 0.35)
+
+
+def bone():
+    p, n, t = P(), facing(), tone()
+    k, g = noise(p * 9.0, 5.0, 0.62), noise(vec(p.x * 60.0, p.y * 60.0, p.z * 12.0), 4.0)
+    crack = 1.0 - smooth(0.0, 0.05, f("abs", g - 0.5))
+    c = rgb(t) * V.mix(vec(0.42, 0.34, 0.24), vec(1.08, 1.04, 0.96), smooth(0.30, 0.62, k)) * (1.0 - 0.45 * crack)
+    return surface("old bone", c, 0.62, bumped(g - crack * 0.5, V.const(0.6), V.const(0.0025), n), 0.45)
+
+
+def crag():
+    """Bare rock and broken stone: beds, cracks, rust where water runs, moss where it is flat."""
+    p, n, t = P(), facing(), tone()
+    big, small = noise(p * 0.9, 6.0, 0.62), noise(p * 11.0, 6.0, 0.65)
+    bed = noise(vec(p.x * 0.5, p.y * 0.5, p.z * 7.0 + 1.6 * big), 4.0, 0.6)
+    crack = 1.0 - smooth(0.0, 0.028, f("abs", noise(p * 2.6 + 5.0, 5.0, 0.6) - 0.5))
+    c = rgb(t) * (0.45 + 0.60 * big + 0.35 * bed + 0.25 * small) * (1.0 - 0.55 * crack)
+    c = V.mix(c, vec(0.20, 0.095, 0.040), smooth(0.58, 0.72, noise(vec(p.x * 2.2, p.y * 2.2, p.z * 0.35) + 3.0, 4.0)) * 0.5)
+    c, _ = grown(c, smooth(0.45, 0.95, n.z) * 0.9, n.z, p, 0.6, 0.7)
+    return surface("bare rock", c, 0.92, bumped(big * 0.25 + bed * 0.3 + small * 0.45 - crack * 0.35, V.const(1.0), V.const(0.055), n), 0.3)
+
+
+def turf():
+    """Short grass over earth, as on a mound."""
+    p, n, t = P(), facing(), tone()
+    big, blade = noise(p * 1.4, 4.0), noise(vec(p.x * 95.0, p.y * 95.0, p.z * 40.0), 4.0, 0.65)
+    c = rgb(t) * V.mix(vec(0.70, 0.85, 0.7), vec(1.7, 1.35, 1.0), smooth(0.35, 0.65, big)) * (0.35 + 1.25 * blade)
+    return surface("turf", c, 0.95, bumped(blade * 0.6 + noise(p * 14.0, 4.0) * 0.4, V.const(1.0), V.const(0.050), n), 0.2)
+
+
+def glow():
+    """A lamp behind horn or thin crystal: ``tone`` is its colour."""
+    c = rgb(tone())
+    return surface("lamp", c * 0.4, 0.35, facing(), 0.5, emit=c * (5.0 + 5.0 * noise(P() * 30.0, 2.0)))
+
+
+MADE = {"treebark": tree_bark, "leaf": leaf, "hide": hide, "bone": bone, "crag": crag, "turf": turf, "glow": glow,
+        "walling": lambda: stone("wall"), "flag": lambda: stone("floor"), "mortar": mortar, "lime_in": lambda: limewash("inside"), "lime_out": lambda: limewash("outside"),
         "earth": earth, "beam": lambda: wood("beam"), "board": lambda: wood("board"), "rod": lambda: wood("rod"), "straw": straw, "bed": mass, "slate": slate, "iron": iron,
         "pottery": pottery, "bark": bark, "embers": embers, "ground": ground, "street": street, "cobbles": lambda: street("cobbles"), "slabs": lambda: street("slabs"), "brick": brick, "tile": clay_tile, "cloth": cloth, "heap": straw_filled,
         "paint": painted, "glass": glass, "flame": flame}  # fmt: skip
@@ -368,6 +437,13 @@ USUAL = {
     "iron": _TURN,
     "glass": _TURN,
     "street": {**_TURN, "wet": 1, "worn": 1},
+}
+# And what else other peoples and miners build of (folk.py): brought in only where one of these is there
+FOLK = {
+    **dict.fromkeys(("treebark", "hide", "bone", "crag", "turf", "glow"), _TONED),
+    "leaf": {"c0": 4, "c1": 4, "c2": 4, "tone": 4, "at": 3},
+    "embers": _TURN,
+    "flame": {"at": 3},
 }
 
 

@@ -34,6 +34,10 @@ the settings of Archimesh, Archipack and Building Tools; ageing and ruins; nodes
 
 After the app's new UI has merged, in this same PR: the panel and on-shot editing. That thread owns the UI files until then.
 
+**Added 2026-12-24 after Arc saw the first 14 places** (the elven village looked human, the orc camp like an outpost, nothing showed that
+the mining camp mines, every house in the town was alike): a people's place follows their lore, what a place lives from shows at a
+glance, and towns mix ways of building. 20 kinds with no plain walls (`village/folk.py`), three styles, and *Variety*.
+
 ## Out of scope
 
 OpenStreetMap import; 2D sections and SVG; people walking about; the Orrun story's own places; paid assets.

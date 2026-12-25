@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .folk import FREE
 from .kit import named_rng
 from .people import PEOPLES, People
 from .roofs import PITCH
@@ -147,9 +148,12 @@ class Design:
     hearths: list[Hearth] = field(default_factory=list)
     extras: list[tuple] = field(default_factory=list)  # (what, numbers ...): sails, a bell, a well head, a fence ...
     door: tuple = (0.0, 0.0)  # where its front door is, for the path to it
+    reach: tuple[float, float, float, float] | None = None  # what it covers, for one with no walls of its own (folk.py)
 
     def box(self) -> tuple[float, float, float, float]:
         """What it covers with its eaves."""
+        if self.reach is not None:
+            return self.reach
         if not self.parts:
             return -1.1, -1.1, 1.1, 1.1
         q = [(p.x0 - g, p.y0 - g, p.x1 + g, p.y1 + g) for p in self.parts for g in [max(p.eave * math.cos(math.radians(p.pitch)) if p.roof != "flat" else 0, p.verge, max(max(s.grow) for s in p.storeys)) + 0.05]]
@@ -184,6 +188,7 @@ KINDS: dict[str, dict] = {
     "mill": dict(size=(6.8, 6.8), up=3, rooms=(("mill", 1.0),), above=(("store", 1.0),), round_=12, sails=True, windows=0.7, walls="ground", chimney=False),
     "gatehouse": dict(size=(9.5, 5.6), up=2, rooms=(("gate", 1.0),), above=(("guardroom", 1.0),), gate=3.0, battlements=True, walls="ashlar", chimney=False),
     "well": dict(size=(1.7, 1.7), up=0, rooms=()),
+    **{k: dict(size=(b[2] - b[0], b[3] - b[1]), up=0, rooms=()) for k, (_make, b, _door, _about) in FREE.items()},
 }  # fmt: skip
 USES = {"house": ("hut", "cottage", "house", "townhouse", "farmhouse", "longhouse", "manor", "keep")}
 OUTSIDE = -1
@@ -201,6 +206,11 @@ def design(kind: str, people: People | str = "human", style: Style | str = "", w
     if kind == "well":
         d.extras.append(("well", 0.62 * max(0.8, folk.scale)))
         d.door = (0.0, -1.4)
+        return d
+    if kind in FREE:
+        if bad := next((w for w in ("wing", "shed", "loft", "chimney") if change.get(w) is True), None):
+            raise ValueError(f"a {kind} can't have a {bad}")
+        _, d.reach, d.door, _ = FREE[kind]
         return d
     rng = named_rng(seed, kind, "plan")
     say = lambda name, chance: bool(change[name]) if change.get(name) is not None else rng.random() < chance  # noqa: E731

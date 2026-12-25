@@ -41,6 +41,28 @@ left it, and keeps clear of it.
 output (the rest of your land is untouched, bit for bit). The *built* and *fields* outputs are maps: give *built* to Scatter Things
 as a rule and no tree grows through a roof.
 
+## Peoples
+
+Humans, elves, dwarves and orcs don't only differ in size. A people that builds in its own style has its own kinds of building
+(`OWN` in `village/people.py` says which stand for which, `village/folk.py` makes them). Give them another style and they build
+ordinary houses in it.
+
+| People | What they build | Where it comes from |
+|---|---|---|
+| Elves | Homes on platforms where great silver trees divide, stairs that wind round the trunk, bridges of woven branches between neighbours, open halls of ribs under roofs like leaves, bowers on the ground, a spring under arches, lamps | [Flets](https://tolkiengateway.net/wiki/Flet) and [the houses of Middle-earth](https://www.wikiwand.com/en/articles/Architecture_in_Middle-earth); [grown houses](https://en.uesp.net/wiki/Lore:Arboreal_Architecture) |
+| Orcs | Hide tents on crossed poles, the chief's tent over giant ribs, skulls and bodies on pikes, a war fire, a forge under hides, a beast pen, lookouts, a wall of sharpened stakes that lean out | [Orcs in lore](https://en.uesp.net/wiki/Lore:Orc) |
+| Dwarves | A carved gate in the rock, homes dug into mounds behind fronts of cut stone with round doors, square stone houses, mines | [The houses of Middle-earth](https://www.wikiwand.com/en/articles/Architecture_in_Middle-earth) |
+
+**What a place lives from shows.** Where mining is more than 30% of the work there is a timbered mine mouth in a crag with rails and
+carts, shafts with a windlass, spoil heaps, ore washing and smelters ([how old mines worked](https://en.wikipedia.org/wiki/Mining_and_metallurgy_in_medieval_Europe)).
+
+**Variety** (Village People) says how far houses go their own way. In a town rich families build in brick, half timber or stone
+and poor ones in thatch and rubble, each with its own wash, paint, timber, roof and pitch. At 0 all are by one hand. Villages show
+less of it than towns. A style of your own is kept to as you made it, apart from small shifts of colour.
+
+These kinds have no rooms inside yet, and *wide*, *storeys*, *roof* and the like do nothing on them. **Gap**: their old age is simple
+(hides rot through, fires go out, bridges and fences fall); trees and rocks stay as they are.
+
 ## In the shot
 
 *Edit buildings in the shot* on any node of a village, or *Village Mode* in the mode list, draws the plan of every building over the
@@ -50,10 +72,10 @@ takes back everything changed by hand. The ways and the other buildings arrange 
 
 ## A building
 
-A **Building** node makes one of 26 kinds for any of the peoples: doors, ceilings, stairs and furniture follow the body height.
+A **Building** node makes one of 46 kinds for any of the peoples: doors, ceilings, stairs and furniture follow the body height.
 Size, storeys, roof, cover, pitch, wing, lean-to, loft and chimney can each be set or left as they come.
-**Building Style** starts from one of nine styles (timber and stone, half timber, stone and slate, log, mud brick, elven, dwarven,
-orcish, colony) and changes any of 30 settings; **Change Style** sets one of them in the graph.
+**Building Style** starts from one of twelve styles (timber and stone, half timber, stone and slate, log, mud brick, elven, dwarven,
+orcish, colony, brick and tile, limewashed, shanty) and changes any of 30 settings; **Change Style** sets one of them in the graph.
 
 | Detail | What is made |
 |---|---|

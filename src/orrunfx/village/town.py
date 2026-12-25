@@ -9,6 +9,7 @@ import math
 import numpy as np
 
 from ..core.geometry import Geometry
+from . import folk as FK
 from . import furnish as F
 from . import looks as LK
 from . import parts as S
@@ -71,6 +72,10 @@ def village(o: Layout, level="by distance", eye=None, age=0.0, cause="time", une
         _fences(k, o, age)
         if props and age < 0.75:
             _clutter(k, o)
+    for i, (a, b) in enumerate(o.bridges):
+        if age < 0.45:
+            k.part("bridge", i)
+            FK.bridge(k, a, b, level != "far")
     items.append((k.built(), np.eye(3), (0, 0, 0)))
     if o.circuit is not None:
         items += _circuit(o, age, seed=o.s.seed, fine=fine)
@@ -273,6 +278,7 @@ def _circuit(o: Layout, age, seed, fine) -> list:
     n = len(c.line)
     ring = np.vstack([c.line, c.line[:1]])
     pal = c.kind == "palisade"
+    spikes = o.style.name == "orcish"
     unit = 2.6 if pal else 6.0
     kinds = 4
     H = 3.0 if pal else 5.2
@@ -284,7 +290,9 @@ def _circuit(o: Layout, age, seed, fine) -> list:
         if i not in stock:
             k = Kit(seed * 100 + i, 0.4, False)
             rng = k.part("circuit", i)
-            if pal:
+            if pal and spikes:
+                FK.spiked(k, unit, -1.0, H * (1 - 0.6 * max(0.0, age - 0.4)))
+            elif pal:
                 for x in np.arange(0.12, unit, 0.235):
                     h = H * rng.uniform(0.94, 1.06)
                     d = 0.24 * rng.uniform(0.9, 1.1)
@@ -361,6 +369,12 @@ def _circuit(o: Layout, age, seed, fine) -> list:
                     for zz in (0.5, 2.3):
                         k.beam((s * (h - 0.06), 0.15, zz), (s * (h - 0.06), 0.15 + h, zz), 0.09, 0.12, tone=OAK_OUT)
             k.beam((-h - 0.7, 0, 3.75), (h + 0.7, 0, 3.75), 0.30, tone=OAK_OUT)
+            if spikes:
+                FK.skull(k, (0, -0.32, 3.95), (0, -1, -0.2), 2.8, horns=2.6)
+                for s in (-1, 1):
+                    FK.pike(k, k.rng, (s * (h + 1.0), -1.3, 0), 3.0, "head")
+                    FK.pike(k, k.rng, (s * (h + 2.2), -1.7, 0), 2.5, "body")
+                    FK.banner(k, (s * (h + 0.16), -0.05, 0), 6.0, 0.8, 1.8)
             items.append((k.built(), rot(2, turn), (x, y, z)))
         else:
             items.append((gb, rot(2, turn), (x, y, z)))

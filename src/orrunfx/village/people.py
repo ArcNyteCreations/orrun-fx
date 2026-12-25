@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field, replace
 import numpy as np
 
 from .kit import named_rng
+from .style import STYLES, among
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,12 @@ class Settlement:
     age: float = 0.3  # how long they have been here: 0 founded last year, 1 many centuries
     style: str = ""  # "": what its people build
     seed: int = 1
+    variety: float = 0.5  # 0 every house by the same hand, 1 each in its own way
+
+    @property
+    def built_in(self) -> str:
+        """The name of the style they build in."""
+        return self.style if isinstance(self.style, str) and self.style else getattr(self.style, "name", "") or self.folk.style
 
     @property
     def folk(self) -> People:
@@ -113,7 +120,7 @@ class Rule:
     per: float = 0.0  # people to one of them
     least: int = 0
     most: int = 9999
-    when: str = ""  # conditions joined with &: "work:mining>0.1", "wealth>0.5", "threat>0.4", "leader=lord", "faith=temple", "size>=town", "count>150", "people=orc"
+    when: str = ""  # conditions joined with &: "work:mining>0.1", "wealth>0.5", "threat>0.4", "style=orcish", "leader=lord", "faith=temple", "size>=town", "count>150", "people=orc"
     near: tuple = ()  # (what, weight): centre, road, water, edge, high, flat, wind, field, or a building kind; a negative weight keeps away
     wants: str = ""  # work whose share multiplies how many there are
     room: float = 1.0  # how much ground of its own it has, against a house
@@ -121,6 +128,14 @@ class Rule:
 
 _SIZES = list(SIZES)
 RULES: tuple[Rule, ...] = (
+    Rule("mine", "The seam is here, and everyone lives from it", 300, 1, 6, "work:mining>0.3", (("edge", 0.7), ("high", 0.9), ("road", 0.3)), "mining", 1.2),
+    Rule("mine shaft", "Where the seam runs deep they go straight down after it", 45, 1, 14, "work:mining>0.3", (("mine", 0.8), ("edge", 0.6)), "mining"),
+    Rule("spoil heap", "Rock without ore has to lie somewhere", 45, 1, 14, "work:mining>0.3", (("mine", 0.9), ("mine shaft", 0.8), ("edge", 0.6)), "mining", 0.6),
+    Rule("ore wash", "Broken ore is washed downhill in running water", 160, 1, 8, "work:mining>0.3", (("water", 0.8), ("mine", 0.6)), "mining"),
+    Rule("smelter", "Charcoal and ore go in, metal and slag come out; it stinks, so it stands off", 140, 1, 8, "work:mining>0.3", (("ore wash", 0.5), ("road", 0.4), ("centre", -0.2)), "mining"),
+    Rule("war fire", "They eat, boast and settle quarrels round the fire", 45, 1, 12, "people=orc & style=orcish", (("centre", 1.2),), room=0.7),
+    Rule("trophies", "Whoever comes here is to see first what became of the others", 40, 2, 10, "people=orc & style=orcish & threat>0.15", (("road", 1.0), ("centre", 0.4)), room=0.6),
+    Rule("great tree", "The old trees were here first: they build round them", 5, 3, 200, "people=elf & style=elven", (("road", 0.25),), room=0.7),
     Rule("well", "People need water within a short walk of every door", 90, 1, 60, near=(("centre", 1.0), ("flat", 0.3)), room=0.3),
     Rule("shrine", "They keep a small holy place among the houses", 0, 1, 1, "faith=shrine", (("centre", 0.8), ("high", 0.3)), room=0.8),
     Rule("temple", "Faith matters enough to build its largest house", 4000, 1, 8, "faith=temple", (("centre", 1.2), ("high", 0.6)), room=1.6),
@@ -159,6 +174,7 @@ class Need:
     style: str = ""
     pinned: tuple | None = None  # (x, y, turn in degrees): it stands here whatever else changes
     changes: dict = field(default_factory=dict)  # what a person changed by hand on it
+    variety: float = 0.0  # how far it goes its own way in colours, timber and roof
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -182,8 +198,8 @@ def holds(when: str, s: Settlement) -> bool:
         if b not in _SIZES:
             raise ValueError(f"no size called {b!r}")
         x, y = _SIZES.index(s.size), _SIZES.index(b)
-    elif a in ("leader", "faith", "people"):
-        got = s.folk.name if a == "people" else getattr(s, a)
+    elif a in ("leader", "faith", "people", "style"):
+        got = s.folk.name if a == "people" else s.built_in if a == "style" else getattr(s, a)
         return got == b
     else:
         x = s.share(a[5:]) if a.startswith("work:") else getattr(s, a, None)
@@ -200,6 +216,34 @@ def how_many(r: Rule, s: Settlement) -> int:
     if r.per and r.wants:
         n *= sum(s.share(w) for w in r.wants.split("+"))
     return int(min(r.most, max(r.least, math.floor(n + 0.5))))
+
+
+# What a people who build in their own way have instead of the usual buildings, and why (folk.py makes them)
+_TENT = ("hide tent", "Hides on poles: up in an hour, gone in an hour")
+_HALL = ("pavilion", "They work and meet under a roof on open arches, among the trees")
+_BOWER = ("bower", "A round house of living wood, for those who would rather stay on the ground")
+OWN: dict[tuple[str, str], dict[str, tuple[str, str]]] = {
+    ("elf", "elven"): {
+        "house": ("tree house", "A family lives high in a great tree, where its trunk divides"), "farmhouse": _BOWER, "cottage": _BOWER, "hut": _BOWER, "townhouse": _BOWER, "well": ("spring", "Water rises here, and they built arches over it"),
+        "manor": ("elven hall", "The eldest live here and keep the songs"), "keep": ("elven hall", "The eldest live here and keep the songs"), "hall": ("elven hall", "Everyone sits in council under one tall roof"),
+        "meeting house": ("elven hall", "The elder calls everyone together under one tall roof"), "workshop": _HALL, "tavern": _HALL, "market hall": _HALL, "bakery": _HALL, "smithy": ("pavilion", "They work silver and steel under open arches"), "storehouse": _BOWER, "granary": _BOWER, "barracks": _BOWER,
+        "watchtower": ("tree house", "Someone always looks out from the tree tops"), "shrine": ("great tree", "The oldest tree of all is holy to them"),
+    },
+    ("orc", "orcish"): {
+        **dict.fromkeys(("house", "farmhouse", "cottage", "hut", "townhouse", "longhouse", "barracks", "storehouse", "granary", "workshop", "bakery", "tavern", "market hall"), _TENT), "smithy": ("orc forge", "Blades first, then everything else"),
+        **dict.fromkeys(("manor", "hall", "keep", "meeting house"), ("great tent", "The strongest live large, where everybody can see it")), "watchtower": ("lookout", "Someone always looks out, for enemies or for prey"),
+        "barn": ("beast pen", "The beasts they ride and eat are kept behind stakes"), **dict.fromkeys(("shrine", "temple"), ("trophies", "Their gods are shown whom they have beaten")),
+    },
+    ("dwarf", "dwarven"): {
+        **dict.fromkeys(("house", "farmhouse", "cottage", "hut"), ("delved house", "A family lives inside the hill, behind a front of cut stone")),
+        **dict.fromkeys(("manor", "hall", "keep", "meeting house"), ("mountain hall", "The gate of the halls their fathers cut into the rock")),
+    },
+}  # fmt: skip
+
+
+def whose(kind: str) -> str:
+    """Which people a kind of building belongs to."""
+    return next((folk for (folk, _style), swaps in OWN.items() if any(kind == k for k, _why in swaps.values())), "orc" if kind == "war fire" else "human")
 
 
 HOMES = ((0.75, "house"), (0.25, "cottage"), (-1.0, "hut"))
@@ -228,16 +272,23 @@ def what_they_build(s: Settlement, rules: Iterable[Rule] = RULES) -> list[Need]:
     out: list[Need] = []
     seen: dict[str, int] = {}
 
+    mine = OWN.get((s.folk.name, s.built_in), {})
+    crowd = _SIZES.index(s.size)
+    plain = isinstance(s.style, str) or STYLES.get(s.style.name) == s.style  # a style changed by hand is kept to
+    variety = s.variety * (0.45, 1.0, 1.0, 1.0)[crowd]  # a village's houses went up together
+
     def add(kind, why, wealth, people=0, near=(), room=1.0):
+        kind, why = mine.get(kind, (kind, why))
         seen[kind] = seen.get(kind, 0) + 1
         name = f"{kind} {seen[kind]}"
-        out.append(Need(kind, why, name, wealth, people, near, room, int(named_rng(s.seed, name).integers(1 << 30)), s.style or s.folk.style))
+        style = among(s.built_in, wealth, variety, named_rng(s.seed, name, "style")) if plain else ""
+        style = style if plain and style != s.built_in else s.style or s.folk.style
+        out.append(Need(kind, why, name, wealth, people, near, room, int(named_rng(s.seed, name).integers(1 << 30)), style, variety=variety))
 
     for r in rules:
         for _ in range(how_many(r, s)):
             add(r.kind, r.why, min(1.0, s.wealth + 0.15), 0, r.near, r.room)
     farm = s.share("farming") + s.share("herding")
-    crowd = _SIZES.index(s.size)
     for i, w in enumerate(households(s)):
         farmer = named_rng(s.seed, "farmer", i).random() < farm and crowd < 2
         kind = next(k for t, k in HOMES if w > t)
