@@ -104,7 +104,7 @@ def _named(doc: Doc, name: str) -> int | None:
 
 def _bind_characters(doc: Doc, scene, frames) -> None:
     """Replace each character's per-frame skin by its rest mesh bound to its skeleton."""
-    from ..character import wardrobe
+    from ..character import armory, wardrobe
     from ..core.cache import _unique_idents, uncovered
     from ..solvers.character import load_character
 
@@ -133,11 +133,17 @@ def _bind_characters(doc: Doc, scene, frames) -> None:
             worn = wardrobe.make(c.package, c.outfit) if c.outfit else None
         except (OSError, ValueError, KeyError, TypeError, IndexError):  # it isn't in the recording either
             worn = None
-        if worn is not None:  # the skin under the clothes stays out, as in the views
+        try:
+            plates = armory.make(c.package, c.armor, c.outfit) if c.armor else None
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            plates = None
+        under = [x.hidden for x in (worn, plates) if x is not None]
+        if under:  # the skin under the clothes stays out, as in the views
+            hidden = np.logical_or.reduce(under)
             if uv is not None:
-                uv = uv[np.repeat(~np.logical_and.reduceat(worn.hidden[indices], np.cumsum(counts) - counts), counts)]
-            counts, indices = uncovered((counts, indices), worn.hidden)
-            doc.notes.append(f"{c.name}: the clothes are written frame by frame")
+                uv = uv[np.repeat(~np.logical_and.reduceat(hidden[indices], np.cumsum(counts) - counts), counts)]
+            counts, indices = uncovered((counts, indices), hidden)
+            doc.notes.append(f"{c.name}: the {'clothes' if plates is None else 'armor' if worn is None else 'clothes and armor'} are written frame by frame")
         doc.nodes[skin].data = Mesh(np.asarray(b.points, float), counts, indices, uv,
                                     skin=Skin(rig, np.asarray(b.joint_indices, np.int64), w))
         doc.notes.append(f"{c.name}: written as a skeleton and skin weights, without the simulated movement of its flesh")

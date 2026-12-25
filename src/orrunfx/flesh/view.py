@@ -175,7 +175,7 @@ def anatomy_at(engine_scene, name: str, t: float, held: dict, skin=None, want=("
     ``skin`` and ``want`` as in ``Anatomy.at``."""
     from splatchar.flesh.pose import world_from_spec
 
-    from ..solvers.character import load_character, pose_at, root_at, root_matrix
+    from ..solvers.character import load_character, root_at, root_matrix, worn_pose_at
 
     c = next((c for c in engine_scene.characters if c.name == name), None)
     if c is None:
@@ -189,7 +189,7 @@ def anatomy_at(engine_scene, name: str, t: float, held: dict, skin=None, want=("
         held.clear()
         a = held[key] = Anatomy(ch, c.package)
     a.grow(c.flesh.get("parts", {}) if c.tier == "tissue" else {})
-    world = world_from_spec(ch, pose_at(c, t))
+    world = world_from_spec(ch, worn_pose_at(c, t))
     root = root_at(c, t)
     if root is not None:
         world = np.einsum("ab,jbc->jac", root_matrix(root), world)

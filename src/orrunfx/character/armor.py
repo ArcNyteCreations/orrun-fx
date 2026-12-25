@@ -54,13 +54,9 @@ LIMITS = {"trim_width": (0.003, 0.03), "edge_size": (0.0012, 0.006), "thickness"
           "wrap": (0.4, 1.0), "toe": (0.0, 1.0)}  # fmt: skip
 LAMES = {"gorget": (1, 4), "fauld": (1, 6), "tassets": (1, 6), "pauldrons": (3, 6), "couters": (5, 7), "poleyns": (5, 7), "sabatons": (3, 5)}
 WHOLE = ("flutes", "spikes", "fingers", "lames")
-SETTINGS = ("armor", "all", "pieces", "without", "over", "detail", "play")
+SETTINGS = ("armor", "all", "pieces", "without", "over", "detail", "arms_out")
 OVER = 0.010  # metres of padding and mail plates leave room for, when nothing that was simulated says better
 DETAIL = 0.005
-
-
-def _arm(**k) -> dict:
-    return k
 
 
 # the ready ones: "all" goes over every piece, "pieces" over single ones
@@ -212,6 +208,8 @@ def settings_of(raw: dict) -> dict:
     left = {n for p in without_of(raw) for n in _spread(p)}
     over = _number("armor", "over", raw.get("over", OVER), 0.0, 0.04)
     detail = _number("armor", "detail", raw.get("detail", DETAIL), 0.002, 0.012)
+    if not isinstance(raw.get("arms_out", True), bool):
+        raise ValueError("armor: arms_out must be true or false")
     return {"armor": name, "over": over, "detail": detail, "pieces": {n: check(n, k, full[n]) for n, k in KIND.items() if n not in left}}
 
 

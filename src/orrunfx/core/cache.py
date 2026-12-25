@@ -189,17 +189,20 @@ class CacheRecorder:
             self._frames.append(f)
 
     def _outfits(self, ch) -> dict[str, dict]:
-        """The characters' ready outfits now, as the views draw them; the skin under them is left out of ``faces``."""
+        """The characters' ready outfits and armor now, as the views draw them; the skin under them is left out of ``faces``."""
+        from ..character.armory import dressed
+
         out = {}
         for r in ch.runs if hasattr(ch, "outfit") else ():
             n = r.obj.name
             try:
-                now = ch.outfit(n)
+                now, plates = ch.outfit(n), ch.armor(n)
             except (ValueError, FloatingPointError):  # clothes that won't pose never stop a recording
                 continue
-            if now is not None:
-                out |= now.cloth(n)
-                self.faces[n] = uncovered(self.faces[n], now.outfit.hidden)
+            worn, hidden = dressed(n, now, plates)
+            if hidden is not None:
+                out |= worn
+                self.faces[n] = uncovered(self.faces[n], hidden)
         return out
 
     # -- the file -------------------------------------------------------------------------------------
@@ -588,7 +591,10 @@ def uncovered(faces, hidden: np.ndarray):
 
 
 def outfit_pieces(scene) -> dict[str, tuple[str, tuple]]:
-    """{"character.piece": (fabric, linear colour)} of every ready outfit in the scene."""
+    """{"character.piece": (fabric, linear colour)} of every ready outfit and armor in the scene."""
+    from ..character import armor as AR
+    from ..character.armory import look_of
+    from ..character.plates import METAL
     from ..character.wardrobe import settings_of
 
     out = {}
@@ -596,6 +602,10 @@ def outfit_pieces(scene) -> dict[str, tuple[str, tuple]]:
         for part, p in (settings_of(c.outfit)["pieces"] if c.outfit else {}).items():
             rgb = np.asarray(p["colour"], float)
             out[f"{c.name}.{part}"] = (p["fabric"], tuple(np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4).tolist()))
+        for part, p in (AR.settings_of(c.armor)["pieces"] if getattr(c, "armor", None) else {}).items():
+            metal, colour, _rough = look_of(p, METAL)
+            rgb = np.asarray(colour, float)
+            out[f"{c.name}.{part}"] = (metal, tuple(np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4).tolist()))
     return out
 
 

@@ -1662,6 +1662,7 @@ class Armor:
             self._n[name] = PL.normals(s.points, s.tris)
             self._which[name] = np.concatenate([np.full(len(self.plates[i].solid.points), i) for i in mine])
             self._soft[name] = [i for i in mine if self.plates[i].weights is not None]
+        self.rest = {n: x.astype(np.float32) for n, x in self._x.items()}
         self.solid = [Obstacle(p.group, p.solid.skin, p.solid.normal, i) for i, p in enumerate(self.plates) if len(p.solid.skin) and p.weights is None]
         for o in [*self.solid, *self.skins]:
             o.tree = cKDTree(o.x)
@@ -1674,6 +1675,23 @@ class Armor:
             n = len(p.solid.skin)
             pick = np.arange(n) if n <= 420 else np.sort(rng.choice(n, 420, replace=False))
             self.probe.append((p.solid.skin[pick] - p.solid.normal[pick] * self.settings["pieces"][p.piece]["thickness"] * self.scale, p.solid.normal[pick]))
+
+    @property
+    def triangles(self) -> int:
+        return sum(len(t) for t in self._tris.values())
+
+    def still(self, piece: str, offset) -> tuple[np.ndarray, np.ndarray, np.ndarray, list]:
+        """A piece as it was made, moved by ``offset``: (points, triangles, each triangle's place in the looks, the looks:
+        (what, linear colour, roughness))."""
+        looks, uses = [], np.zeros(len(self._tris[piece]), np.int64)
+        for kind, what in NAMES.items():
+            mine = self._parts[piece] == kind
+            if mine.any():
+                _fabric, colour, rough = look_of(self.settings["pieces"][piece], kind)
+                rgb = np.asarray(colour, float)
+                uses[mine] = len(looks)
+                looks.append((what, np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4).tolist(), rough))
+        return self._x[piece] + np.asarray(offset, float), self._tris[piece], uses, looks
 
     # -- moving ---------------------------------------------------------------------------------------------------
     def frames(self, world: np.ndarray) -> np.ndarray:
@@ -1924,16 +1942,74 @@ class ArmorPose:
         for piece in a.pieces:
             s = a.settings["pieces"][piece]
             parts = a._parts[piece]
-            panels, colours = [], {}
+            panels, colours, rough = [], {}, {}
             for kind, what in NAMES.items():
                 ids = np.flatnonzero(parts == kind)
                 if len(ids):
-                    fabric, colour, _r = look_of(s, kind)
+                    fabric, colour, rough[what] = look_of(s, kind)
                     panels.append((what, fabric, ids))
                     colours[what] = colour
             out[f"{name}.{piece}"] = {"points": self.points[piece], "triangles": index32(a._tris[piece]), "panels": panels, "colours": colours,
-                                      "normals": self.normals[piece], "kind": "armor", "of": name, "simulated": True}  # fmt: skip
+                                      "normals": self.normals[piece], "rough": rough, "finish": s["finish"], "rest": a.rest[piece],
+                                      "kind": "armor", "of": name, "simulated": True}  # fmt: skip
         return out
+
+
+def dressed(name: str, outfit, armor) -> tuple[dict, np.ndarray | None]:
+    """All a character wears ready made: (the outfit's pieces and the armor's as ``core.cloth_view`` entries, the skin points
+    hidden under them or None). ``outfit`` (``wardrobe.OutfitPose``) and ``armor`` (``ArmorPose``) or None each. What of the
+    clothes lies well under a plate is left out: it can't come through then."""
+    worn = {} if outfit is None else outfit.cloth(name)
+    hidden = None if outfit is None else outfit.outfit.hidden
+    if armor is None:
+        return worn, hidden
+    if outfit is not None:
+        for c, under in zip(worn.values(), armor.armor.worn_hidden, strict=True):
+            gone = under[c["triangles"]].all(1)
+            if gone.any():
+                c["panels"] = [(what, fabric, np.asarray(ids)[~gone[ids]]) for what, fabric, ids in c["panels"]]
+    return worn | armor.cloth(name), armor.armor.hidden if hidden is None else hidden | armor.armor.hidden
+
+
+def with_room(package: str, armor: dict, outfit: dict, ch, euler: dict) -> dict:
+    """A pose ``{joint: [x, y, z] degrees}`` with the arms as far out as the armor needs (``Armor.room``); the same pose
+    when it needs nothing, when that is turned off, or when the armor can't be made (the frame says why)."""
+    if not armor or not armor.get("arms_out", True):
+        return euler
+    from splatchar.flesh.pose import world_from_spec
+    from splatchar.model.gesture import _euler_xyz
+    from splatchar.skinning import euler_xyz
+
+    try:
+        a = make(package, armor, outfit)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return euler
+    if a is None:
+        return euler
+    world = world_from_spec(ch, euler)
+    now = a.room(world)
+    if now is world:
+        return euler
+    out = dict(euler)
+    for s in "lr":
+        i = a.names.index(f"{s}_uparm")
+        R = world[i, :3, :3].T @ now[i, :3, :3]
+        if np.abs(R - np.eye(3)).max() > 1e-7:
+            out[a.names[i]] = [float(v) for v in _euler_xyz(euler_xyz(euler.get(a.names[i], (0.0, 0.0, 0.0))) @ R)]
+    return out
+
+
+def under_helm(armor: dict, hairstyle: dict) -> dict:
+    """A person's hair as it shows with this armor on: none on the head under a helm; brows, lashes and beard stay."""
+    from .hairdo import settings_of
+
+    if not armor or not hairstyle:
+        return hairstyle
+    helm = AR.settings_of(armor)["pieces"].get("helm")
+    if helm is None or helm["style"] == "circlet":
+        return hairstyle
+    s = settings_of(hairstyle)
+    return {k: s[k] for k in ("beard", "beard_length", "brows", "melanin", "redness") if k in s}
 
 
 def look_of(s: dict, kind: int) -> tuple[str, tuple, float]:
@@ -2037,7 +2113,7 @@ def colliders(character, times) -> tuple[np.ndarray, np.ndarray]:
     in the world, triangles (T, 3)). The same points at every time; empty when the character wears no armor."""
     from splatchar.flesh.pose import world_from_spec
 
-    from ..solvers.character import load_character, pose_at, root_at, root_matrix
+    from ..solvers.character import load_character, root_at, root_matrix, worn_pose_at
 
     a = make(character.package, character.armor, character.outfit) if character.armor else None
     if a is None:
@@ -2045,7 +2121,7 @@ def colliders(character, times) -> tuple[np.ndarray, np.ndarray]:
     ch = load_character(character)
     out, tris = [], None
     for t in times:
-        world = world_from_spec(ch, pose_at(character, float(t)))
+        world = world_from_spec(ch, worn_pose_at(character, float(t)))
         root = root_at(character, float(t))
         if root is not None:
             world = np.einsum("ab,jbc->jac", root_matrix(root), world)

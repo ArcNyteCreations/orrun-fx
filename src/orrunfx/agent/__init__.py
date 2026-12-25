@@ -114,7 +114,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "list_character_poses", "character_pose", "character_walk_to", "character_turn_to", "character_sit_on",
                "character_stand_up", "list_face_expressions",
                "face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",
-               "character_stop_saying", "list_outfits", "character_outfit", "character_facial_hair", "list_ages", "change_person"),
+               "character_stop_saying", "list_outfits", "character_outfit", "character_facial_hair", "list_ages", "change_person",
+               "list_armors", "character_armor", "armor_to_objects"),  # plate armor (docs/ARMOR.md)
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
     "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
                 "get_view_settings", "set_view_settings", "render_takes"),

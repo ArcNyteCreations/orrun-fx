@@ -211,7 +211,7 @@ class AnimTools:
         except (KeyError, TypeError, ValueError) as e:
             raise _err(f"{c.name}: {e}") from None
         self._checkpoint(label)
-        for n in ("keys", "channels", "layers", "contacts", "live", "speech", "hairstyle", "outfit", "package"):
+        for n in ("keys", "channels", "layers", "contacts", "live", "speech", "hairstyle", "outfit", "armor", "package"):
             if n in fields:
                 setattr(c, n, getattr(fresh, n))
         self._tools_done(c)

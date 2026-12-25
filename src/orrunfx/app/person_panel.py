@@ -54,6 +54,21 @@ KINDS = {"standing": "Standing", "hands": "Hands", "work": "Work", "feelings": "
 HAIR = (("length", "Length", "How long, by the style's own measure"), ("fringe", "Fringe", "None to cut from deep behind the hairline"),
         ("part", "Parting", "Where it is: left, middle, right"), ("wave", "Wave", "Straight to wavy"),
         ("curl", "Curl", "None to tightly coiled"), ("volume", "Volume", "How far it stands off the head"))  # fmt: skip
+ARMOR_PICKS = (("style", "Style", "The kind of helm"), ("metal", "Metal", "Of the plates"), ("finish", "Finish", "Polished, satin, hammered or worn"),
+               ("trim", "Border", "A raised border in another metal"), ("leather", "Leather", "Of the straps and gloves"),
+               ("edge", "Edge", "Plain, rolled over a wire, or roped"))  # fmt: skip
+ARMOR_NUMBERS = {
+    "size": ("Size", "How large it is"), "points": ("Points", "Round to sharply pointed outlines"), "keel": ("Keel", "A ridge down the middle"),
+    "flutes": ("Flutes", "How many grooves fan over it"), "trim_width": ("Border width", "In millimetres"), "edge_size": ("Edge size", "In millimetres"),
+    "thickness": ("Thickness", "In millimetres"), "clearance": ("Clearance", "Between the plate and what is under it"), "rivets": ("Rivets", "None to many"),
+    "lames": ("Lames", "How many sliding plates"), "wing": ("Wing", "How far the plate spreads at the joint's side"),
+    "guard": ("Neck guard", "A plate standing up by the neck"), "spikes": ("Spikes", "How many"), "visor": ("Visor", "Shut to open"),
+    "beak": ("Beak", "How far the visor juts out"), "tail": ("Tail", "How far it covers the neck"), "crest": ("Crest", "Its height"),
+    "horns": ("Horns", "Their length"), "wings": ("Wings", "Their size"), "height": ("Collar", "How high the collar stands"),
+    "mantle": ("Mantle", "How far it spreads over the shoulders"), "waist": ("Waist", "How narrow the waist is drawn"),
+    "belly": ("Belly", "How far it rounds out in front"), "length": ("Length", "How far down it goes"), "flare": ("Flare", "How far its end opens"),
+    "cuff": ("Cuff", "How far up the arm it goes"), "fingers": ("Fingers", "1: plates on the fingers; 0: leather glove"),
+    "wrap": ("Wrap", "Front only to all round"), "toe": ("Toe", "Round to long and pointed")}  # fmt: skip
 PLACES = {"character_walk_to": "to walk to", "character_sit_on": "to sit on", "character_turn_to": "to turn to", "character_look_at": "to look at"}
 
 
@@ -139,7 +154,8 @@ class PersonPanel(QWidget):
         self.tabs.setUsesScrollButtons(False)
         self.tabs.tabBar().setExpanding(True)
         outer.addWidget(self.tabs, 1)
-        for word, page in (("Body", self._body()), ("Clothes", self._clothes()), ("Hair", self._hair()), ("Moves", self._moves()), ("Face", self._face())):
+        for word, page in (("Body", self._body()), ("Clothes", self._clothes()), ("Hair", self._hair()), ("Moves", self._moves()), ("Face", self._face()),
+                           ("Armor", self._armor())):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -208,20 +224,26 @@ class PersonPanel(QWidget):
         grid.addWidget(val, grid.rowCount() - 1, 2)
 
         def moved(_v: int) -> None:
-            val.setText(f"{self._value(s):.2f}")
+            val.setText(self._words(s))
             if sent is not None and not s.isSliderDown() and not self._loading:  # arrow keys, a click on the track
                 sent()
 
         s.valueChanged.connect(moved)
         if sent is not None:
             s.sliderReleased.connect(sent)
-        val.setText(f"{self._value(s):.2f}")
+        val.setText(self._words(s))
         return s, val
 
     @staticmethod
     def _value(s: QSlider) -> float:
         lo, hi = float(s.property("lo")), float(s.property("hi"))
         return round(lo + (hi - lo) * s.value() / TICKS, 4)
+
+    @classmethod
+    def _words(cls, s: QSlider) -> str:
+        """A slider's value beside it; lengths under 10 cm in millimetres."""
+        v = cls._value(s)
+        return f"{v * 1000:.1f} mm" if float(s.property("hi")) < 0.1 else f"{v:.2f}"
 
     @staticmethod
     def _put(s: QSlider, v: float) -> None:
@@ -314,6 +336,58 @@ class PersonPanel(QWidget):
         self.pieces_grid.setColumnStretch(0, 1)
         self.pieces_box.body_layout.addLayout(self.pieces_grid)
         v.addWidget(self.pieces_box)
+        v.addStretch(1)
+        return w
+
+    def _armor(self) -> QWidget:
+        from ..character import armor as A
+
+        w, v = self._page()
+        self.armors = QListWidget()
+        self.armors.setObjectName("personArmors")
+        self.armors.setAccessibleName("Armors")
+        self.armors.setMinimumHeight(170)
+        self.armors.itemClicked.connect(lambda it: self._arm(it.data(Qt.ItemDataRole.UserRole)))
+        self.armors.itemActivated.connect(lambda it: self._arm(it.data(Qt.ItemDataRole.UserRole)))
+        v.addWidget(self.armors)
+        self.armor_box = PropPanel("Shape and metal")
+        g = self._grid()
+        self.armor_part = self._combo()
+        self.armor_part.setObjectName("armorPart")
+        self.armor_part.activated.connect(lambda _i: self.reload())
+        self._row(g, "Change", self.armor_part, "What the settings below go over: every piece, a pair, or one side")
+        self.armor_on = QCheckBox("Worn")
+        self.armor_on.setToolTip("Off leaves this piece out")
+        self.armor_on.toggled.connect(self._armor_off)
+        g.addWidget(self.armor_on, g.rowCount(), 1)
+        self.armor_pick: dict[str, QComboBox] = {}
+        self.armor_rows: dict[str, list[QWidget]] = {}
+
+        def rowed(k: str, make) -> None:
+            r = g.rowCount()
+            make()
+            self.armor_rows[k] = [it.widget() for i in range(g.columnCount()) if (it := g.itemAtPosition(r, i)) is not None and it.widget() is not None]
+
+        for k, text, tip in ARMOR_PICKS:
+            self.armor_pick[k] = c = self._combo()
+            c.activated.connect(lambda _i, k=k, c=c: self._armor_set(k, c.currentData()))
+            rowed(k, lambda c=c, text=text, tip=tip: self._row(g, text, c, tip))
+        self.armor_num: dict[str, QSlider] = {}
+        for k, (text, tip) in ARMOR_NUMBERS.items():
+            lo, hi = A.LIMITS.get(k, (1, 7))
+
+            def make(k=k, text=text, tip=tip, lo=lo, hi=hi) -> None:
+                self.armor_num[k], _ = self._slider(g, text, tip, lo, hi, lambda: self._armor_number(k))
+
+            rowed(k, make)
+        self.armor_box.body_layout.addLayout(g)
+        v.addWidget(self.armor_box)
+        self.arms_out = QCheckBox("Keep the arms clear of the plates")
+        self.arms_out.setToolTip("Holds the arms out as far as the breastplate and shoulders need; off, they hang as animated")
+        self.arms_out.toggled.connect(lambda on: self._loading or self.send("character_armor", "Moving the arms", arms_out=on))
+        v.addWidget(self.arms_out)
+        self.armor_copy = self._button("Copy plates to the scene", "personArmorCopy", "Each piece as an object of its own, to change by hand or hang up", self._armor_copy)
+        v.addWidget(self.armor_copy)
         v.addStretch(1)
         return w
 
@@ -506,6 +580,22 @@ class PersonPanel(QWidget):
             it.setData(Qt.ItemDataRole.UserRole, n)
             it.setToolTip(o["about"].capitalize())
             self.outfits.addItem(it)
+        self._armors = e.list_armors()
+        for n, o in ({"none": {"about": "no armor"}} | self._armors["armors"]).items():
+            it = QListWidgetItem("No armor" if n == "none" else words(n))
+            it.setData(Qt.ItemDataRole.UserRole, n)
+            it.setToolTip(o["about"].capitalize())
+            self.armors.addItem(it)
+        for n in ("all", *self._armors["pieces"], *(x for x in self._armors["names"] if x not in self._armors["pieces"])):
+            self.armor_part.addItem("All pieces" if n == "all" else words(n), n)
+        for k, shelf in (("metal", self._armors["metals"]), ("trim", self._armors["metals"]), ("leather", self._armors["leathers"])):
+            if k == "trim":
+                self.armor_pick[k].addItem("None", "none")
+            for n, rgb in shelf.items():
+                self.armor_pick[k].addItem(chip(rgb), words(n), n)
+        for k, shelf in (("finish", "finishes"), ("edge", "edges"), ("style", "helms")):
+            for n in self._armors[shelf]:
+                self.armor_pick[k].addItem(words(n), n)
         got = e.list_hairstyles()
         for n in ("none", *got["styles"]):
             self.style_.addItem("No hair" if n == "none" else words(n), n)
@@ -615,6 +705,7 @@ class PersonPanel(QWidget):
             self._shown = (self.name, c and c.package)
             if c is not None:
                 self._show_clothes(c)
+                self._show_armor(c)
                 self._show_hair(c)
                 self._show_targets()
                 self._show_face(c)
@@ -747,6 +838,71 @@ class PersonPanel(QWidget):
             for i, w in enumerate((on, colour, fabric)):
                 self.pieces_grid.addWidget(w, r, i)
             self._pieces[p] = (on, colour, fabric)
+
+    def _show_armor(self, c) -> None:
+        from ..character import armor as A
+
+        worn = A.settings_of(c.armor) if c.armor else {}
+        for i in range(self.armors.count()):
+            if self.armors.item(i).data(Qt.ItemDataRole.UserRole) == worn.get("armor", "none"):
+                self.armors.setCurrentRow(i)
+        for w in (self.armor_box, self.arms_out, self.armor_copy):
+            w.setVisible(bool(worn))
+        if not worn:
+            return
+        self.arms_out.setChecked(c.armor.get("arms_out", True))
+        part = self.armor_part.currentData()
+        mine = list(worn["pieces"]) if part == "all" else [n for n in A._spread(part) if n in worn["pieces"]]
+        self.armor_on.setVisible(part != "all")
+        self.armor_on.setChecked(bool(mine))
+        kind = None if part == "all" else A.KIND[A._spread(part)[0]]
+        has = set(A.ALL) | (set() if kind is None else set(A.PIECES[kind]))
+        full = worn["pieces"][mine[0]] if mine else {}
+        for k, row in self.armor_rows.items():
+            for x in row:
+                x.setVisible(k in has)
+                x.setEnabled(bool(mine))
+            if k not in has or not mine:
+                continue
+            if k in self.armor_pick:
+                now = full[k]
+                self.armor_pick[k].setCurrentIndex(self.armor_pick[k].findData(now) if isinstance(now, str) else -1)
+                continue
+            s = self.armor_num[k]
+            lo, hi = A.LAMES[kind] if k == "lames" else A.LIMITS[k]
+            s.setProperty("lo", lo)
+            s.setProperty("hi", hi)
+            self._put(s, full[k])
+
+    def _arm(self, armor: str) -> None:
+        c = self.person()
+        if c is not None and armor != (c.armor.get("armor", "none") if c.armor else "none"):
+            self.send("character_armor", "Fitting the armor", armor=armor)
+
+    def _armor_set(self, k: str, value) -> None:
+        part = self.armor_part.currentData()
+        what: dict[str, Any] = {"settings": {k: value}} if part == "all" else {"pieces": {part: {k: value}}}
+        self.send("character_armor", "Changing the armor", **what)
+
+    def _armor_number(self, k: str) -> None:
+        from ..character.armor import WHOLE
+
+        v = self._value(self.armor_num[k])
+        self._armor_set(k, round(v) if k in WHOLE else v)
+
+    def _armor_off(self, on: bool) -> None:
+        from ..character import armor as A
+
+        c = self.person()
+        if self._loading or c is None or not c.armor:
+            return
+        mine = set(A._spread(self.armor_part.currentData()))
+        left = {n for p in A.without_of(c.armor) for n in A._spread(p)}
+        self.send("character_armor", "Changing the armor", without=[n for n in A.names() if n in (left - mine if on else left | mine)])
+
+    def _armor_copy(self) -> None:
+        part = self.armor_part.currentData()
+        self.send("armor_to_objects", "Copying the plates", pieces=None if part == "all" else [part])
 
     def _colour_menu(self, piece: str) -> QMenu:
         menu = QMenu(self)
