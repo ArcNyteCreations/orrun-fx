@@ -56,15 +56,30 @@ def _hull(points: np.ndarray, corners: int = CORNERS) -> Hull | None:
 
     if len(points) < 4:
         return None
-    try:
-        h = convex_hull(points, corners)
-    except (QhullError, ValueError):  # all on one plane or line: nothing to stand on
+    h = None
+    for grid in (0.0, 1e-4, 1e-3, 1e-2):  # points almost on one plane can give faces that don't join up: then a little coarser
+        p = points
+        if grid:
+            step = grid * float(np.ptp(points, axis=0).max())
+            p = np.unique(np.round(points / step), axis=0) * step
+        try:
+            with np.errstate(invalid="ignore", divide="ignore"):
+                h = convex_hull(p, corners)
+        except KeyError:
+            continue
+        except (QhullError, ValueError):  # all on one plane or line: nothing to stand on
+            return None
+        if np.all(np.isfinite(h.planes)):
+            break
+        h = None
+    if h is None:
         return None
     return h if h.volume > 0 and np.all(np.isfinite(h.inertia)) else None
 
 
-def convex_parts(f, max_parts: int = MAX_PARTS) -> list[Hull]:
-    """Convex solids that fill the field ``f`` (its ``distance`` and ``bounds``), each about its own ``com``."""
+def convex_parts(f, max_parts: int = MAX_PARTS, tolerance: float = TOLERANCE) -> list[Hull]:
+    """Convex solids that fill the field ``f`` (its ``distance`` and ``bounds``), each about its own ``com``.
+    ``tolerance``: how far one may bulge out of the field, of its size."""
     lo, hi = (np.asarray(x, float) for x in f.bounds())
     size = float(np.max(hi - lo))
     if not np.isfinite(size) or size <= 0:
@@ -74,7 +89,7 @@ def convex_parts(f, max_parts: int = MAX_PARTS) -> list[Hull]:
     whole = _hull(np.concatenate([skin, core]))
     if whole is None:
         raise ValueError("the field has no surface to collide with")
-    tol = TOLERANCE * size
+    tol = tolerance * size
     todo = [(_worst(whole, out), whole, np.concatenate([skin, core]), lo - 2 * cell, hi + 2 * cell)]
     done: list[Hull] = []
     while todo and len(todo) + len(done) < max_parts:
@@ -100,7 +115,11 @@ def convex_parts(f, max_parts: int = MAX_PARTS) -> list[Hull]:
             done.append(hull)
             continue
         _, axis, at = best
-        for keep in (pts[:, axis] <= at + 0.5 * cell, pts[:, axis] >= at - 0.5 * cell):
+        halves = (pts[:, axis] <= at + 0.5 * cell, pts[:, axis] >= at - 0.5 * cell)
+        if any(keep.all() for keep in halves):  # its few points all lie at the cut: no smaller this way, however often
+            done.append(hull)
+            continue
+        for keep in halves:
             part = pts[keep]
             h = _hull(part)
             if h is not None:

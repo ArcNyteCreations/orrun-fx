@@ -59,6 +59,13 @@ def quat_to_matrix(q) -> np.ndarray:
     ])  # fmt: skip
 
 
+def _picture_files(data) -> list[str]:
+    """The pictures and videos among files dragged in."""
+    from .reference_view import is_picture_file
+
+    return [u.toLocalFile() for u in data.urls() if u.isLocalFile() and is_picture_file(u.toLocalFile())]
+
+
 class OrbitCamera:
     def __init__(self):
         self.target = np.zeros(3)
@@ -204,6 +211,7 @@ class ViewportControls:
         self.field_label = None
         self.on_field_drag = self.on_field_gesture = None
         self.on_library_drop = None  # on_library_drop(ref, point): a library item dragged in
+        self.on_picture_drop = None  # on_picture_drop(file, floor position xyz | None): a picture dragged in from outside
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
         self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
@@ -601,7 +609,8 @@ class ViewportControls:
         paths = self.__dict__.setdefault("_motion_paths", MK.Paths())
         now = int(getattr(self.snapshot, "frame", 0) or 0)
         picked = set(self.picked_objects())
-        own = [(MK.empty_lines(M, size, show), "select" if k in picked else "text.dim", 0.95, False) for k, M, size, show in self.empties]
+        own = [(MK.empty_lines(M, size, show), "select" if k in picked else "text.dim", 0.95, False) for k, M, size, show in self.empties
+               if isinstance(show, str) or k in picked or show.image is None]
         if len(self.ties):  # from what is picked to what it hangs on
             own.append((self.ties, "active", 0.6, False))
         return [*own, *MK.marks(self.scene, self.snapshot, out, self.shading == "wire"), *paths.lines(self.scene, self.recorded, now, out)]
@@ -1333,7 +1342,7 @@ class ViewportControls:
         from .library_panel import MIME as LIBRARY
         from .shelf import MIME
 
-        if e.mimeData().hasFormat(MIME) or e.mimeData().hasFormat(LIBRARY):
+        if e.mimeData().hasFormat(MIME) or e.mimeData().hasFormat(LIBRARY) or _picture_files(e.mimeData()):
             e.acceptProposedAction()
 
     dragMoveEvent = dragEnterEvent
@@ -1344,6 +1353,11 @@ class ViewportControls:
 
         if e.mimeData().hasFormat(LIBRARY) and self.on_library_drop is not None:
             self.on_library_drop(bytes(e.mimeData().data(LIBRARY)).decode(), self.surface_at(e.position()))
+            e.acceptProposedAction()
+            return
+        if (files := _picture_files(e.mimeData())) and self.on_picture_drop is not None:
+            for f in files:
+                self.on_picture_drop(f, self.floor_point(e.position()))
             e.acceptProposedAction()
             return
         if not e.mimeData().hasFormat(MIME) or self.on_drop is None:
@@ -1452,6 +1466,8 @@ class ViewportControls:
                     _dist, node, lv = min(got, key=lambda g: g[0])
                     if lv is not self.overlay_field:
                         node = lv.node  # another object: all of it, not the shape in it
+            if self.empties and (picture := self.picture_at(o, d, near)) is not None:
+                node = self.shape_node(picture) or picture
             if node is not None:  # the field node that made the surface under the cursor
                 self.on_pick_node(node)
                 if self.tool != "select" and not self.extend and self.on_drag_object is not None:
@@ -1801,7 +1817,10 @@ class ViewportControls:
 
     def shape_bounds(self, name: str) -> tuple | None:
         """(low, high) corner of an object made of nodes, from what is drawn of it now."""
-        for k, M, size, _show in self.empties:
+        for k, M, size, show in self.empties:
+            if k == name and not isinstance(show, str):
+                P = show.placed(M)
+                return P.min(0), P.max(0)
             if k == name:
                 return M[:3, 3] - size, M[:3, 3] + size
         node = self.shape_node(name)
@@ -1813,6 +1832,21 @@ class ViewportControls:
             return b if b is None else (np.maximum(b[0], live.lo), np.minimum(b[1], live.hi))
         m = next((m for m in (self.overlay_display, *self.overlay_effects) if m is not None and m.label == node and len(m.points)), None)
         return None if m is None else (m.points.min(0), m.points.max(0))
+
+    def pictures(self, cam, depth: str | None = None) -> list[tuple]:
+        """[(object, its four corners, how it is shown)] of the reference pictures a camera sees, the far ones first."""
+        out = [(k, show.placed(M), show) for k, M, _size, show in self.empties
+               if not isinstance(show, str) and (depth is None or show.depth == depth) and show.seen(M, cam)]
+        f, eye = cam.basis()[0], cam.eye()
+        return sorted(out, key=lambda r: -float((r[1].mean(0) - eye) @ f))
+
+    def picture_at(self, o, d, near: float | None) -> str | None:
+        """The reference picture a ray meets first, when nothing nearer than it does."""
+        far = {"front": 0, "default": 1, "back": 2}
+        got = [(far[show.depth], t, k) for k, M, _size, show in self.empties if not isinstance(show, str) and show.seen(M, self.camera)
+               and k not in MK.locked(self.scene) and (t := show.hit(M, o, d)) is not None]
+        rank, t, k = min(got, default=(3, 0.0, None))
+        return k if near is None or rank == 0 or (rank == 1 and t < near) else None
 
     def empty_at(self, pos) -> str | None:
         """The empty whose mark is within a few pixels of a screen point."""

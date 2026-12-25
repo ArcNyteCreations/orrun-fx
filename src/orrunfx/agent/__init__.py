@@ -126,6 +126,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "find_objects", "attach_object",
                 "detach_object", "object_attachment", "character_joints", "group_objects", "ungroup_objects", "set_group", "remove_group",
                 "list_groups", "combine_objects", "join_objects"),
+    # let things fall and settle, drop piles, reference pictures, ropes, cables and chains (docs/PLACING.md)
+    "placing": ("settle_objects", "drop_copies", "add_reference_pictures", "hang_cable", "hang_on_cable"),
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
     "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)

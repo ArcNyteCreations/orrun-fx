@@ -122,6 +122,7 @@ from ..interchange.commands import FILE_COMMANDS, FileCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
 from .map_commands import MAP_COMMANDS, MapCommands
+from .placing_commands import PLACING_COMMANDS, PlacingCommands
 from .plant_commands import PLANT_COMMANDS, PLANT_READS, PlantCommands
 from .village_commands import VILLAGE_COMMANDS, VILLAGE_READS, VillageCommands
 from .terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS, TerrainCommands
@@ -522,7 +523,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, PlacingCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands):
@@ -4025,6 +4026,8 @@ for _name in OBJECT_COMMANDS:  # whole objects: name, show, move, copy, key (doc
     setattr(Engine, _name, _guarded(mutates=_name not in OBJECT_READS)(getattr(Engine, _name)))
 for _name in ATTACH_COMMANDS:  # objects that move with others, groups, several at once (docs/ATTACH.md)
     setattr(Engine, _name, _guarded(mutates=_name not in ATTACH_READS)(getattr(Engine, _name)))
+for _name in PLACING_COMMANDS:  # falling and settling, reference pictures, cables (docs/PLACING.md)
+    setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in MOVE_COMMANDS:  # from here to there (docs/MOVE.md)
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in EFFECT_COMMANDS:  # ready effects (docs/EFFECTS.md)
@@ -4096,7 +4099,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *PLACING_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication
 from ..core import scene_objects as SO
 from ..core.commands import CommandError
 from .object_pick import BoxPick, Picks
+from .reference_view import ReferencePictures
 
 WORDS = {"move": "Moving", "turn": "Rotating", "scale": "Scaling"}
 KEYS = {Qt.Key.Key_X: 0, Qt.Key.Key_Y: 1, Qt.Key.Key_Z: 2}
@@ -43,6 +44,7 @@ class ObjectOps(QObject, Picks):
         self.win = win
         self._told: tuple | None = None  # the scene in which say_what_passes_through spoke
         self.box = BoxPick(self)
+        self.pictures = ReferencePictures()
         self.many: list[str] = []  # the objects that follow the mouse together, when there are several
         self.kind: Any = None  # the move, turn or scale that follows the mouse now
         self.travel = False  # the move is to where it goes (Animate to Point), not of the thing itself

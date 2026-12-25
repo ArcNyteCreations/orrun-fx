@@ -379,8 +379,8 @@ class LibraryCommands:
         return node
 
     def _place_prop(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
-        """A ready-made model at its real size, drawn beside whatever is shown."""
-        from ..core.plant_commands import _show
+        """A ready-made model at its real size, as an object beside whatever is shown."""
+        from ..core import scene_objects as SO
 
         it = P.prop(key)
         P.fetch(key, res)
@@ -388,9 +388,9 @@ class LibraryCommands:
 
         def change(g):
             made.append(g.add_node("library_model", g.unique_id(S._slug(it["name"])), {"item": key, "detail": P.fetched_as(key, res), "position": pos or [0.0, 0.0, 0.0]}))
-            show = _show(g, made[0])
-            if show != made[0]:
-                made.append(show)
+            SO.adopt(g, g.data.get("display"))  # what was shown alone stays in the scene
+            SO.put(g.data, SO.fresh(g.data, made[0]), node=made[0], label=SO.fresh_label(g.data, it["name"], self.scene.object_names()))
+            g.data["display"] = made[0]
 
         self._edit(f"add {it['name']}", change)
         return it["name"], {"nodes": made, "size": it["size"], **({"motions": it["clips"]} if it.get("clips") else {})}

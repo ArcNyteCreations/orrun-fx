@@ -590,6 +590,9 @@ class ObjectCommands:
             return node
         x, y = g.nodes[node]["pos"]
         out = next(s.name for s in g.type_of(node).outputs if s.type == kind)
+        if SO.of_node(g.data, node) is None:  # shown by an Effect Output of its own until now: that would go on showing it where it was
+            for e in [e for e in g.links if e["from"] == node and g.nodes[e["to"]]["type"] == "effect_output"]:
+                g.remove_node(e["to"])
         SO.adopt(g, node)
         key = SO.of_node(g.data, node)
         new = g.add_node(type_, g.unique_id(f"{node}_place"), {"pivot": [float(v) for v in origin]}, [x + 220.0, y])

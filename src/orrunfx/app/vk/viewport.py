@@ -244,6 +244,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self.shading == "solid" and (self.cavity or self.outline):
             self._solid_fx(enc, x0, w, h)
         self._camera_fx(enc, x0, w, h)
+        self._draw_pictures("back", "default")
         self._paint_grid()  # under the smoke: the gas composites over the floor's grid
         self._gas_flat(enc, x0, w, h)
         self._paint_overlays(vp, eye, w, h)
@@ -476,8 +477,37 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._draw_cameras()
         self._draw_handles()
 
+    def _draw_pictures(self, *depths: str) -> None:
+        """The reference pictures (app/reference_view.py) of these depths."""
+        if self.plain:
+            return
+        for d in depths:
+            for _k, corners, show in self.pictures(self.camera, d):
+                self.raster.picture(show.image, corners, show.opacity, d)
+
+    def _pictures_in_rendered(self, enc, width: int, height: int) -> None:
+        """Rendered leaves no depth: the scene is drawn once more, unseen, for the pictures it hides."""
+        import slangpy as spy
+
+        if self.plain or not (self.pictures(self.camera, "default") or self.pictures(self.camera, "back")):
+            return
+        R, (col, nrm, dep) = self.raster, self.targets
+        away = getattr(self, "_unseen_target", None)
+        if away is None or (away.width, away.height) != (col.width, col.height):
+            away = self._unseen_target = self.device.create_texture(format=col.format, width=col.width, height=col.height,
+                                                                    usage=spy.TextureUsage.render_target)
+        R.end()
+        R.begin(enc, away, nrm, dep)
+        self._paint_opaque(width, height, self.panes()[0][4])
+        R.end()
+        R.begin(enc, col, nrm, dep, load=True)
+        self._draw_pictures("back", "default")
+        R.end()
+        R.begin_targets(enc, [col, nrm], dep, load=True, clear_depth=True)
+
     def _draw_cameras(self) -> None:
         """The scene's cameras as wires, their focus and the path of the one in use (app/shot_view.py)."""
+        self._draw_pictures("front")
         for pts, tone, alpha in self.camera_lines():
             self._lines(pts, (*_rgb(tone), alpha))
         self._draw_marks()
@@ -1296,6 +1326,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj, _, _ = self._camera(width, height)
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (width, height)
+        self._pictures_in_rendered(enc, width, height)
         if self.show_bodies:
             self._draw_selection()
         hits = self._rendered.moving_hits()
@@ -1389,6 +1420,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj, _, _ = self._camera(w, h)
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (w, h)
+        self._draw_pictures("back", "default")
         if not self.floor_seen():  # the floor has the grid on it; without it the see-through one shows where it was
             self._paint_grid()
         tank = self.scene.tank if self.scene is not None else None

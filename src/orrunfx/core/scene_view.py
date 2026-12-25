@@ -51,6 +51,9 @@ def through(camera: str):
 def for_picture(data: dict, scene=None, frame: float = 0.0, motion=None, still=()) -> dict:
     """The graph to cook now: ``data``, with ``scene``'s camera where it is at ``frame`` when that moves, marked as final while
     :func:`final` is open, and what is attached to something carried to where that is (core/attach.py; all but ``still``)."""
+    from .placing_nodes import held
+
+    data = held(data, scene, frame, motion)  # cables whose ends are on objects
     if data.get("props"):
         from .attach import placed
 

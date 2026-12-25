@@ -430,6 +430,19 @@ fx = create_effect(kind="portal", position=[0, 0, 1], size=1.0)
 set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # any setting in fx["params"]
 ```
 
+### Piles, reference pictures and cables
+
+`settle_objects` lets objects fall until they lie still and leaves them there: real contact, so nothing floats or overlaps. Put things roughly over a table and settle them, instead of working out heights. `drop_copies` makes a pile from a few objects. Check `still`, `gap` and `overlap` in the reply. `add_reference_pictures` stands pictures round a place to model against. `hang_cable` and `hang_on_cable` string ropes, cables and chains, with lanterns or washing. More: `docs/PLACING.md`.
+
+```python
+crate = library_place(ref="prop:wooden_crate_01", position=[0, 0, 0])["nodes"][0]
+apple = library_place(ref="prop:food_apple_01", position=[1, 0, 0])["nodes"][0]
+drop_copies([apple], count=14, on=crate, random_size=0.1)
+line = hang_cable([-3, 0, 3], [3, 0, 3.2], kind="rope", sag=0.4)
+hang_on_cable(line["id"], hang="bulbs", count=10)
+add_reference_pictures({"front": "refs/front.png", "side": "refs/side.png"}, height=1.8)
+```
+
 ### Taps, hoses and drains
 
 `create_tap` brings water in or takes it out: tap, hose, shower, burst, spring (a box kept full), drain, pump. It is a Water node with `flow` set to `inflow` or `outflow`, and it joins the scene's full water (not a river). Water leaves along the shape's own Z.
