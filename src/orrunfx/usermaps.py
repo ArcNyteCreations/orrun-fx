@@ -11,6 +11,8 @@ and its marks are laid down in order:
 * ``line``: ``points`` [[x, y, width, strength, soft], ...], a smooth line through movable points; the last three may be
   left out (``width``, ``strength`` and ``soft`` of the mark are used). ``closed`` joins its ends.
 * ``spot``: ``at`` [x, y], ``size``, ``strength``, ``soft``, ``erase``.
+* ``area``: ``rings`` [[[x, y], ...], ...], outlines drawn by hand or traced from a picture; a ring inside another is a hole.
+  ``soft`` is in metres here, from the outline inwards. ``strength``, ``erase``.
 * ``fill``: ``of`` one of :data:`FILLS`, ``low`` and ``high`` (what counts as none and as full), ``strength``, ``invert``.
 
 Any number of a mark may be ``{"keys": [[frame, value], ...]}`` instead, and then it changes over time.
@@ -18,12 +20,18 @@ Any number of a mark may be ``{"keys": [[frame, value], ...]}`` instead, and the
 
 from __future__ import annotations
 
+import functools
+import json
+import threading
+from collections import OrderedDict
+
 import numpy as np
 
 JOINS = ("add", "strongest")
-MARKS = ("brush", "line", "spot", "fill")
+MARKS = ("brush", "line", "spot", "area", "fill")
 FILLS = ("hollow", "flow", "trees", "height", "slope", "water")
 KEEP = 4096  # samples of one line at most
+OUTLINE = 400_000  # samples of one area's outlines at most
 
 
 class MapError(ValueError):
@@ -71,6 +79,10 @@ def check(m: dict) -> dict:
             pts = k.get("points") or []
             if len(pts) < (2 if k["kind"] == "line" else 1) or any(len(p) < 2 for p in pts):
                 raise MapError(f"{name}, mark {i + 1}: a {k['kind']} needs points [x, y]")
+        if k["kind"] == "area":
+            rings = k.get("rings") or []
+            if not rings or any(not isinstance(r, list | tuple) or len(r) < 3 or any(not isinstance(p, list | tuple) or len(p) < 2 for p in r) for r in rings):
+                raise MapError(f"{name}, mark {i + 1}: an area needs rings, each of three points [x, y] or more")
         if k["kind"] == "spot" and len(k.get("at") or []) < 2:
             raise MapError(f"{name}, mark {i + 1}: a spot needs a place: at [x, y]")
     return m
@@ -141,11 +153,114 @@ def inside(outline: np.ndarray, x, y) -> np.ndarray:
     return out
 
 
+class Area:
+    """Closed outlines, ready to be asked about many places."""
+
+    def __init__(self, rings):
+        R = [np.asarray([p[:2] for p in r], float) for r in rings]
+        self.a = np.concatenate(R)
+        self.b = np.concatenate([np.roll(r, -1, 0) for r in R])
+        ends = np.cumsum([len(r) for r in R])
+        i = np.arange(len(self.a))
+        first = np.repeat(ends - [len(r) for r in R], [len(r) for r in R])
+        many = np.repeat([len(r) for r in R], [len(r) for r in R])
+        self.before, self.after = first + (i - first - 1) % many, first + (i - first + 1) % many
+        self.lo, self.hi = self.a.min(0), self.a.max(0)
+        self._tree, self._lock = None, threading.Lock()
+
+    def inside(self, x, y) -> np.ndarray:
+        """Even-odd: in an outline, not in the hole inside it."""
+        out = np.zeros(len(x), np.int64)
+        on = np.flatnonzero((x >= self.lo[0]) & (x <= self.hi[0]) & (y >= self.lo[1]) & (y <= self.hi[1]))
+        if not len(on):
+            return out > 0
+        on = on[np.argsort(y[on], kind="stable")]
+        X, Y = x[on], y[on]
+        low, high = np.minimum(self.a[:, 1], self.b[:, 1]), np.maximum(self.a[:, 1], self.b[:, 1])
+        s, e = np.searchsorted(Y, low, side="left"), np.searchsorted(Y, high, side="left")
+        s = np.where(np.maximum(self.a[:, 0], self.b[:, 0]) < X.min(), e, s)  # wholly to the left: crosses no ray going right
+        n = e - s
+        edges = np.flatnonzero(n > 0)
+        cut = np.cumsum(n[edges])
+        for g in np.split(edges, np.searchsorted(cut, np.arange(4_000_000, cut[-1] if len(cut) else 0, 4_000_000))):
+            if not len(g):
+                continue
+            k = np.repeat(g, n[g])
+            at = s[k] + np.arange(len(k)) - np.repeat(np.cumsum(n[g]) - n[g], n[g])
+            a, b = self.a[k], self.b[k]
+            right = X[at] < (b[:, 0] - a[:, 0]) * (Y[at] - a[:, 1]) / (b[:, 1] - a[:, 1]) + a[:, 0]
+            out[on] += np.bincount(at[right], minlength=len(on))
+        return out % 2 > 0
+
+    def away(self, x, y, reach: float) -> np.ndarray:
+        """Metres to the nearest outline where that is under ``reach``, else infinite."""
+        from scipy.spatial import KDTree
+
+        with self._lock:
+            if self._tree is None:
+                long = np.linalg.norm(self.b - self.a, axis=1)
+                step = max(float(np.median(long)), long.sum() / OUTLINE, 1e-6)
+                n = np.maximum(np.ceil(long / step).astype(int), 1)
+                k = np.repeat(np.arange(len(n)), n)
+                t = (np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n)) / n[k]
+                self._tree = KDTree(self.a[k] + t[:, None] * (self.b - self.a)[k]), k, float((long / n).max())
+        tree, edge, gap = self._tree
+        q = np.stack([x, y], 1)
+        out = np.full(len(q), np.inf)
+        if not len(q):
+            return out
+        d, i = tree.query(q, k=min(4, len(edge)), distance_upper_bound=reach + gap)
+        d, i = d.reshape(len(q), -1), i.reshape(len(q), -1)
+        for c in range(d.shape[1]):
+            ok = np.flatnonzero(np.isfinite(d[:, c]))
+            if not len(ok):
+                break
+            at = edge[i[ok, c]]
+            for k in (at, self.before[at]) if c else (at, self.before[at], self.after[at]):
+                a, e = self.a[k], self.b[k] - self.a[k]
+                t = np.clip(((q[ok] - a) * e).sum(1) / np.maximum((e * e).sum(1), 1e-12), 0.0, 1.0)
+                out[ok] = np.minimum(out[ok], np.linalg.norm(q[ok] - a - t[:, None] * e, axis=1))
+        return np.where(out <= reach, out, np.inf)
+
+
+_AREAS: OrderedDict[int, tuple] = OrderedDict()
+_AREAS_LOCK = threading.Lock()
+
+
+def area(rings) -> Area:
+    """The outlines ready for use; kept while the same list is asked about again (a terrain does for every tile)."""
+    with _AREAS_LOCK:
+        got = _AREAS.get(id(rings))
+        if got is not None and got[0] is rings:
+            _AREAS.move_to_end(id(rings))
+            return got[1]
+    made = Area(rings)
+    with _AREAS_LOCK:
+        _AREAS[id(rings)] = (rings, made)
+        while len(_AREAS) > 16:
+            _AREAS.popitem(last=False)
+    return made
+
+
+@functools.lru_cache(maxsize=32)
+def loaded(text: str) -> dict:
+    """The map that ``text`` holds as JSON. Shared by all who ask: don't change it."""
+    return check(json.loads(text))
+
+
 def _mark(k: dict, x, y, land, frame):
     g = lambda name, d: at_frame(k.get(name, d), frame)  # noqa: E731
     kind = k["kind"]
     if kind == "spot":
         return g("strength", 1.0) * _ease(np.hypot(x - k["at"][0], y - k["at"][1]), g("size", 10.0), g("soft", 0.5))
+    if kind == "area":
+        A, soft = area(k["rings"]), g("soft", 0.0)
+        v = A.inside(x, y).astype(float)
+        if soft > 0:
+            on = np.flatnonzero(v)
+            t = np.minimum(A.away(x[on], y[on], soft) / soft, 1.0)
+            v[on] = t * t * (3.0 - 2.0 * t)
+        return g("strength", 1.0) * v
     if kind == "brush":
         r = g("size", 5.0)
         d, _i, _t = nearest(np.asarray(k["points"], float)[:, :2], x, y, r)
@@ -167,9 +282,10 @@ def _mark(k: dict, x, y, land, frame):
     return g("strength", 1.0) * (1.0 - f if k.get("invert") else f)
 
 
-def value(m: dict, x, y, land=None, frame: float = 1.0) -> np.ndarray:
-    """The map at the places (x, y). ``land(name, x, y)`` answers what a fill asks of the ground."""
-    check(m)
+def value(m: dict | str, x, y, land=None, frame: float = 1.0) -> np.ndarray:
+    """The map at the places (x, y). ``land(name, x, y)`` answers what a fill asks of the ground. ``m`` as JSON text is read and
+    checked once, however often it is asked."""
+    m = loaded(m) if isinstance(m, str) else check(m)
     x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
     shape, x, y = x.shape, x.ravel(), y.ravel()
     out = np.zeros(len(x))

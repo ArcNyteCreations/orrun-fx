@@ -50,7 +50,7 @@ class OwnMap:
         return self.data["name"]
 
     def at(self, x, y) -> np.ndarray:
-        return M.value(self.data, x, y, None if self.land is None else self.land.knows, self.frame)
+        return M.value(self.text, x, y, None if self.land is None else self.land.knows, self.frame)
 
     def adding(self, mark: dict) -> OwnMap:
         d = self.data
