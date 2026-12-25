@@ -49,8 +49,9 @@ jobs:
       # PRs and the merge queue split the Linux and Windows tests over parallel runners (GitHub Team: 60 jobs);
       # every shard job reads the same times map (exact cache key), so the split is the same in all of them
       # Part counts are repository variables (Settings > Variables), so they follow the runner limit without a PR:
-      # CI_PR_SHARDS (default 4) and CI_QUEUE_SHARDS (default 4), sized for Team's 60 jobs: the queue builds two
-      # candidates at once, and 6 parts each filled all 60 beside a few PRs (Dec 15). Under a low job cap set them
+      # CI_PR_SHARDS (default 4) and CI_QUEUE_SHARDS (default 8), sized for Team's 60 jobs: the queue builds two
+      # candidates at once, and 6 parts each filled all 60 beside a few PRs (Dec 15). Builds now share one PR, so few
+      # jobs run beside the queue, and at 4 parts its slow tests took 50 min (2026-12-25). Under a low job cap set them
       # lower: fewer parts finish sooner.
       shards: ${{ steps.parts.outputs.list }}
       nshards: ${{ steps.parts.outputs.n }}
@@ -67,7 +68,7 @@ jobs:
       - id: parts
         env:
           PR_N: ${{ vars.CI_PR_SHARDS || '4' }}
-          QUEUE_N: ${{ vars.CI_QUEUE_SHARDS || '4' }}
+          QUEUE_N: ${{ vars.CI_QUEUE_SHARDS || '8' }}
           MAIN_N: ${{ vars.CI_MAIN_SHARDS || '4' }}
           MAIN_WIN_N: ${{ vars.CI_MAIN_WIN_SHARDS || '6' }}
           DEPS_ACTIONS: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'dependabot/github_actions/') }}

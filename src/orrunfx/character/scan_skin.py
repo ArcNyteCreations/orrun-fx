@@ -116,7 +116,16 @@ def skin_grid(n_melanin: int = 30, n_blood: int = 40):
         np.array([0.7, 1.0, 1.4, 1.9]),
     )
     P = np.stack([g.ravel() for g in np.meshgrid(*axes, indexing="ij")], 1)
-    lab = np.concatenate([SO.lab(P[i : i + 4000]) for i in range(0, len(P), 4000)])
+    # each layer once per set of its own values, then every pair of the two: SO.lab(P) took 25 times as long
+    size = tuple(len(a) for a in axes)
+    of = np.arange(len(P)).reshape(size)
+    top = SO.epidermis(P[of[:, :, 0, 0, :, 0].ravel()])
+    under = SO.dermis(P[of[0, 0, :, :, 0, :].ravel()])
+    lab = np.empty((*size, 3))
+    for i, (m, e, t) in enumerate(np.ndindex(size[0], size[1], size[4])):
+        pair = SO.layered(tuple(k[i] for k in top), under)
+        lab[m, e, :, :, t, :] = SO.xyz_to_lab(SO.xyz(pair)).reshape(size[2], size[3], size[5], 3)
+    lab = lab.reshape(-1, 3)
     return P, np.c_[lab, EPI_W * np.log(P[:, 4] / d.epidermis_mm)]
 
 

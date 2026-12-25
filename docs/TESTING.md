@@ -73,7 +73,7 @@ loses no test's time; the `where` job picks the newest and every part reads its 
 serial"` is the PR tier without the measured list.
 
 **Split over parallel runners** (GitHub Team, 60 concurrent jobs, Dec 14). On PRs the Linux and Windows tests
-run as 4 parts each, in the merge queue as 4 too (repository variables `CI_PR_SHARDS`, `CI_QUEUE_SHARDS` override
+run as 4 parts each, in the merge queue as 8 (repository variables `CI_PR_SHARDS`, `CI_QUEUE_SHARDS` override
 these; set them lower if the job cap drops again). On main and nightly Linux is 4 parts per Python
 (`CI_MAIN_SHARDS`, 120-minute limit; the 3.13 parts record coverage and the test times, and the `linux-maps` job joins them,
 checks the coverage floor and writes the maps; a part that was cut off leaves the old impact map in place) and Windows is 6
@@ -88,7 +88,7 @@ that pass only when every part passed.
 
 **Merge queue** (`merge_group` in tests.yml and windows-app.yml). Once the queue is on for main, a PR with
 auto-merge joins it after its quick tier passes; the queue runs the test files the candidate's change can reach
-(impact selection on the diff from main to the candidate; slow and heavy tests included, Python 3.13, 4 parts per
+(impact selection on the diff from main to the candidate; slow and heavy tests included, Python 3.13, 8 parts per
 system) plus the installer when its files changed, and only a green candidate lands. Owner 2026-12-20: "stop running
 five million tests for things that don't need it"; the full suite runs nightly.
 **No test twice on the same code** (Arc, 2026-12-25; `src/orrunfx/cloud/queue_reuse.py`): when nothing else landed since

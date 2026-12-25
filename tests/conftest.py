@@ -135,7 +135,10 @@ def pytest_terminal_summary(terminalreporter):
 
 _ONE_WORKER_MODULES = {"test_cloth_gate.py", "test_fluid_tank_gate.py", "test_pod_crash_gate.py",
                        "test_modeling_modes.py", "test_sculpt_mode.py", "test_paint_mode.py", "test_scan_skin.py",
-                       "test_body_look.py", "test_person_skin.py", "test_rig_ui.py", "test_rig_mocap_ui.py"}
+                       "test_rig_ui.py", "test_rig_mocap_ui.py"}
+# The same, where only the tests that use this module fixture need its worker; the module's other slow tests run beside
+# them (test_body_look's two own bakes waited for its shared one: 21 minutes on one worker, 2026-12-25).
+_ONE_WORKER_FIXTURES = {"test_body_look.py": "baked", "test_person_skin.py": "baked", "test_import_skin_detail.py": "baked"}
 
 # Slow tests that run only on the CPU (device="cpu"). The CPU CI jobs run them on every PR; the GPU job
 # deselects them (-m "not cpu_heavy") so its time goes to tests that touch CUDA.
@@ -191,11 +194,13 @@ def pytest_collection_modifyitems(config, items):
             # these modules share one expensive module fixture (a whole gate or app run, 25-190 s); spread over
             # workers, every worker ran it again, so keep each module on one worker
             item.add_marker(pytest.mark.xdist_group(item.path.stem))
+        elif _ONE_WORKER_FIXTURES.get(item.path.name) in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.xdist_group(item.path.stem))
     # Longest work first: xdist hands out work in collection order, so a 4-minute gate collected last ran alone
     # at the end while the other workers sat idle (December 2026: 84% -> 97% took 10-16 minutes). Whole
     # modules move, in their own order, so module fixtures are still built once.
     heavy = {item.path for item in items
-             if item.path.name in _ONE_WORKER_MODULES or item.nodeid.startswith(_CPU_HEAVY + _SLOW_FIRST)}
+             if item.path.name in _ONE_WORKER_MODULES or item.path.name in _ONE_WORKER_FIXTURES or item.nodeid.startswith(_CPU_HEAVY + _SLOW_FIRST)}
     items.sort(key=lambda item: 0 if item.path in heavy else 1)
 
 

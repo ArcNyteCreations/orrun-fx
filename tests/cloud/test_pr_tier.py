@@ -242,6 +242,7 @@ def test_shards_cover_every_module_once_and_balance():
     ids = list(m["tests"]) + ["tests/e.py::new"]
     sec = pr_tier.module_seconds(ids, m)
     assert sec["tests/d.py::"] == 32 and sec["tests/e.py::"] == pr_tier.UNKNOWN_TEST_S
+    assert pr_tier.module_seconds(ids, m, slow={i for i in ids if "/e.py" in i})["tests/e.py::"] == pr_tier.UNKNOWN_SLOW_S
     plan = pr_tier.shards(sec, 2)
     assert set(plan) == set(sec) and set(plan.values()) == {1, 2}
     load = {k: sum(s for mod, s in sec.items() if plan[mod] == k) for k in (1, 2)}

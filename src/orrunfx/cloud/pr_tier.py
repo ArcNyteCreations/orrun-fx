@@ -34,6 +34,7 @@ import argparse
 import json
 import sys
 from collections import defaultdict
+from collections.abc import Collection
 from pathlib import Path
 
 PHASES = ("setup", "call", "teardown")
@@ -104,18 +105,19 @@ def deselected(nodeid: str, skip: set[str]) -> bool:
 
 
 UNKNOWN_TEST_S = 2.0  # a test the map has never timed (new, or no map yet)
+UNKNOWN_SLOW_S = 60.0  # ... and marked `slow`: PRs never time those, so new ones all landed in one part (2026-12-25)
 
 
-def module_seconds(nodeids: list[str], durations: dict) -> dict[str, float]:
+def module_seconds(nodeids: list[str], durations: dict, slow: Collection[str] = ()) -> dict[str, float]:
     """Estimated seconds per test module: its tests' call and teardown times plus its slowest setup (a module
-    fixture)."""
+    fixture). ``slow``: the ids marked slow, which count more until they are timed."""
     tests = durations.get("tests", {})
     calls: dict[str, float] = defaultdict(float)
     setup: dict[str, float] = defaultdict(float)
     for n in nodeids:
         m = module_of(n)
         t = tests.get(n) or tests.get(n.split("[", 1)[0])
-        calls[m] += t.get("call", 0.0) + t.get("teardown", 0.0) if t else UNKNOWN_TEST_S
+        calls[m] += t.get("call", 0.0) + t.get("teardown", 0.0) if t else UNKNOWN_SLOW_S if n in slow else UNKNOWN_TEST_S
         setup[m] = max(setup[m], t.get("setup", 0.0) if t else 0.0)
     return {m: calls[m] + setup[m] for m in calls}
 

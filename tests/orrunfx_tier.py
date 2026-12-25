@@ -79,10 +79,11 @@ class TierPlugin:
         if not spec and not path:
             return
         durations = read_map(Path(path) if path else None)
-        seconds = module_seconds([i.nodeid for i in items], durations)
+        slow = {i.nodeid for i in items if "slow" in i.keywords}
+        seconds = module_seconds([i.nodeid for i in items], durations, slow)
         if _on("ORRUNFX_REUSE"):  # balance what the PR left out; the rest mostly passed there and counts a little
             skip = set(heavy(durations))
-            left = module_seconds([i.nodeid for i in items if "slow" in i.keywords or deselected(i.nodeid, skip)], durations)
+            left = module_seconds([i.nodeid for i in items if i.nodeid in slow or deselected(i.nodeid, skip)], durations, slow)
             seconds = {m: left.get(m, 0.0) + 0.02 * s for m, s in seconds.items()}
         if spec:
             k, n = (int(x) for x in spec.split("/"))
