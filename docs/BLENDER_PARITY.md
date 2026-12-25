@@ -139,7 +139,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Text object | Missing | No 3D text. Undecided whether needed. |
 | Metaball | Different | Fields blend shapes with smooth Boolean. Not a gap. |
 | Light: point, sun, spot, area | Partial | `Light` in `look/` (watts, metres, degrees). The Light verb is "not ready yet" and there is no light object in the Lens. Home: Light bench, Data tray. |
-| Light: power, colour, radius or size, spot size and blend, sun angle, specular, shadow, custom distance, nodes | Partial | Basic data exists. Per-light shadow, specular multiplier, IES and light nodes Missing. |
+| Light: power, colour, radius or size, spot size and blend, sun angle, specular, shadow, custom distance, nodes | Partial | Power, colour, temperature, size, spread, spot, IES, pictures and patterns, Cast Shadow, camera visibility, the light's share of diffuse, glossy and transmission, and Portal are there (Lamps panel, [RENDERING.md](RENDERING.md#lamps)). Gels, flaps, blockers and Solo come on top. Missing: node trees on a lamp other than those, Soft Falloff, Custom Distance. |
 | Light probe | Not planned | EEVEE feature. |
 | Camera: focal length, sensor, clip, shift, type | Have | Camera Body and Lens nodes ([CAMERAS.md](CAMERAS.md)). |
 | Camera: depth of field (focus object or distance, f-stop, blades, rotation, ratio) | Have | Focus node. |

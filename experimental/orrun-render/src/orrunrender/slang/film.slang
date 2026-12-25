@@ -218,6 +218,7 @@ struct FilmFrame
     int4 ctl0;    // most bounces: diffuse, glossy, transmission, volume
     int4 ctl1;    // most see-through surfaces, bounces before the short look at the sky (0: off), CTL_* flags
     float4 ctl2;  // light threshold, 1 / filter glossy, how far the short look goes, how much of the sky it takes
+    int4 whole;   // a tile's corner in the whole picture and that one's size (0: the frame is all of it): its random numbers
     float4 ctl3;  // clearest glass's roughness, the widest line's half width (radians a pixel's step)
 };
 static const int CTL_NO_REFLECT_CAUSTICS = 1, CTL_NO_REFRACT_CAUSTICS = 2, CTL_CLEAR = 4, CTL_CLEAR_GLASS = 8,
@@ -867,6 +868,8 @@ void film_body(uint3 tid)
     else if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;  // a bijection
     int px = pix % width;
     int py = pix / width;
+    int wpix = fr.whole.z > 0 ? (py + fr.whole.y) * fr.whole.z + px + fr.whole.x : pix;  // the pixel's number in the whole picture
+    int wnum = fr.whole.z > 0 ? fr.whole.z * fr.whole.w : width * height;
     int npix = width * height * R.g_use_passes;
     int gpix = width * height;  // the guides' normal half (R.g_guide)
     float aspect = float(height) / float(width);
@@ -881,16 +884,16 @@ void film_body(uint3 tid)
     uint t_all = FILM_STATS == 2 ? getRealtimeClock().x : 0u;
     for (int s = 0; s < fr.n_samples; s++)
     {
-        uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
+        uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * wnum + wpix));
         int si = fr.sample0 + s;
-        float4 cs = sample4(si, stream_seed(pix, fr.seed, 0));
+        float4 cs = sample4(si, stream_seed(wpix, fr.seed, 0));
         float sx = (float(px) + cs.x) / float(width) * 2.0 - 1.0;
         float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
         // the lens point (xy) and the moment in the shutter (z) share a sample stream
         float4 lu = float4(0.0);
         CamIn ci = (CamIn)0;
         if (CAM_X) cam_place(px, py, cam_jitter(cs.xy), ci.ndc, ci.uv);
-        if (CAM_X || fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(pix, fr.seed, 977));
+        if (CAM_X || fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(wpix, fr.seed, 977));
         g_time = fr.motion > 0 ? (CAM_X ? cam_time(lu.z, ci.uv) : lu.z) : 0.0;
         float3 c_pos = fr.cam_pos.xyz;
         float3 c_right = fr.cam_right.xyz;
@@ -1416,8 +1419,8 @@ void film_body(uint3 tid)
                     }
                 }
 #endif
-                ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
-                ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
+                ul = sample4(si, stream_seed(wpix, fr.seed, 1 + 2 * bounce));
+                ub = sample4(si, stream_seed(wpix, fr.seed, 2 + 2 * bounce));
 #if FEAT_HOLE
                 {
                     // the disk along this piece of the way
@@ -1467,7 +1470,7 @@ void film_body(uint3 tid)
                     float2 sp = vol_span(o, d, 0.0, h.kind != 0 || cut ? h.t : 1.0e30);
                     if (sp.x < sp.y && sp.y < 1.0e29)
                     {
-                        float4 ue = sample4(si, stream_seed(pix, fr.seed, 601 + 2 * bounce));
+                        float4 ue = sample4(si, stream_seed(wpix, fr.seed, 601 + 2 * bounce));
                         float3 mid = o + d * (0.5 * (sp.x + sp.y));
                         g_pick_two_sided = 1;
                         LightPick ep = pick_light(ue.z, mid, float3(0.0), la.n_lights);
@@ -1545,7 +1548,7 @@ void film_body(uint3 tid)
                                         els.m = m;
                                         els.f = f;
                                         els.tri = li;
-                                        float4 uj = sample4(si, stream_seed(pix, fr.seed, 602 + 2 * bounce));
+                                        float4 uj = sample4(si, stream_seed(wpix, fr.seed, 602 + 2 * bounce));
                                         float4 t_ox = vol_tr_march(o, d, te, vcol, vk, uj.x);
                                         float4 t_xy = vol_tr_march(xe, wi, dist, vcol, vk, uj.y);
                                         float pdf_a = ep.pmf / R.g_tri_area[li];

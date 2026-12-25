@@ -188,6 +188,7 @@ these existed.
 | Time: Stretch to | `time_new` | As it says | 100 | Time Remapping New |
 | Motion blur: Shutter opens | `shutter_at` | start, centre, end | centre | Position |
 | Motion blur: Shutter curve | `shutter_curve` | time:open pairs, e.g. 0:0 0.2:1 0.8:1 1:0; empty is open throughout | empty | Shutter Curve |
+| Motion blur: Smoke and water | `blur_flow` | How far smoke, fire, water and sand blur: 1 is their true speed, 0 keeps them sharp | 1.0 × | Velocity Scale |
 | Motion blur: Rolling shutter | `rolling` | off, top_bottom, bottom_top, left_right, right_left | off | Rolling Shutter |
 | Motion blur: Line time | `rolling_share` | As it says | 0.1 | Rolling Shutter Duration |
 | Film: Floor | `floor` | The solid floor the lighting brings, in the Lit and Rendered views and in renders. Off: what is under height zero shows | on |  |
@@ -234,6 +235,8 @@ these existed.
 | Files: Sound file | `video_sound` | A WAV that goes into the video | empty | Audio |
 | Files: Replace files that exist | `overwrite` | As it says | on | Overwrite |
 | Files: Mark frames taken | `placeholders` | Writes an empty file first, so several machines can share a shot | off | Placeholders |
+| Files: Go on after a stop | `resume` | Keeps the progress of a picture beside it while it renders; after a stop or a crash the same scene goes on from there | on |  |
+| Frame: Tile size | `tile_size` | Draws in tiles of at most this many pixels a side, to save graphics memory; 0 tiles only a picture too large to draw whole | 0 | Tile Size |
 | Files: Write details into files | `metadata` | Scene, frame, time, camera, lens, samples and render time, in EXR, PNG, JPEG and video files | on | Metadata |
 | Files: Burn text into the picture | `burn_in` | As it says | off | Burn Into Image |
 | Files: What to burn | `burn_what` | Any of: scene date time frame camera lens focus size samples seconds note | scene frame camera lens | Include |

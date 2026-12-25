@@ -40,7 +40,7 @@ of it renders bit for bit as before, in the same time.
 | Light: Max Bounces, Multiple Importance, Shadow Caustics | not: we always weigh both ways; bounces are set for the picture |
 | Light: Soft Falloff, Custom Distance, shadow map settings | not: EEVEE's, or no meaning in a path tracer |
 | Flaps, blockers, gels, solo | Blender has none (built by hand from objects) |
-| Volume: Velocity grid, unit and scale | our own simulations know their unit; `blur_scale` on the shot scales gas and water |
+| Volume: Velocity grid, unit and scale | our own simulations know their unit; Render Settings > Motion blur > Smoke and water (`blur_flow`) is Velocity Scale |
 | Object: Motion Blur, Deformation, Steps | per object on or off (had it) |
 | Image editor: zoom, channels, exposure and gamma, slots, passes, sample line, histogram, scopes | all but the sample line, waveform and vectorscope |
 | Use Tiling, tile size | new |

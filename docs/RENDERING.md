@@ -30,7 +30,10 @@ Cameras, lenses, 3D, the anime look, which rays see an object, and every other r
   frame and the frame after. The camera, fields (moved and turned), meshes and characters (bending skin), posed
   bodies (shells) and hair all blur; lamps don't move during the shutter. Works on every Vulkan GPU (no
   vendor motion extension): moving things sit in swept boxes and are hit at the sample's moment
-  (`orrunrender/motion.py`, `inst_at`/`inst_ray` in `slang/res.slang`). Film renders and the Rendered view's still
+  (`orrunrender/motion.py`, `inst_at`/`inst_ray` in `slang/res.slang`). **Smoke and fire** are read where they were at the
+  sample's moment, carried back along their own speed. **Water, spray, foam, sand and snow** get a new surface every
+  frame, so a lattice that goes with the material bends the surface instead (`orrunrender/flow.py`). *Smoke and water* in
+  All settings makes that blur longer or shorter. Film renders and the Rendered view's still
   preview blur; the moving real-time view does not.
 - **Colour** (Render Settings > Colour). OpenColorIO 2.6 with the built-in ACES 2.1 CG config
   (`orrunrender/ocio.py`). Views: AgX (default, the same curve as before), Standard, ACES 2.0, Raw; displays sRGB and
@@ -56,6 +59,36 @@ Cameras, lenses, 3D, the anime look, which rays see an object, and every other r
   the keys. A Camera node in use comes before it ([CAMERAS.md](CAMERAS.md)). The simulation never runs again for it.
 - **Rendered view.** While the view moves it shows the real-time core (fields under the sun); when it is still,
   the film preview draws the whole shot, the same scene Render Image renders.
+
+## The render window (F11)
+
+**Render > View Render (F11)**, or a click on a finished render, opens it. The wheel zooms at the pointer, dragging pans, and
+it has exposure, gamma, the view, single channels, every layer of the EXR, a histogram and the numbers under the
+pointer (read from the file, before exposure). Slots keep earlier renders; Compare shows two of them as a wipe, side by side or as
+their difference. Exposure and view change what you see, never the file. Code: `app/render_view.py`, `render/layers.py`.
+
+## Lamps
+
+Everything here is per lamp, in **Light > Lamps** and in `set_light`, `add_blocker` and `add_portals`. The Lit view shows position,
+colour and size only; the Rendered view, once still, and every render show all of it.
+
+- **Gel**: a colour filter. **Pattern**: light through a window, leaves, blinds or your own picture. **IES**: a real fitting's light profile.
+- **Flaps**: four barn doors, for point, spot and area lamps.
+- **What it lights**: the lamp's share of matte, glossy and see-through light, whether it casts shadows, and whether the camera sees it.
+- **Blockers**: a card, disc, box or ball that holds light back from the lamps you choose. The camera and other lamps don't see it.
+- **Light portal**: an area lamp set to Portal gives no light. It shows the renderer where daylight comes in, so a room has less grain
+  at the same samples. *Portals in a building* puts one in every opening.
+- **Solo**: shows one lamp alone in the view. It is not saved and renders ignore it.
+
+The **Window Room** node draws a furnished room behind a flat window, another one for every window, without any geometry.
+
+## Large stills and stopped renders
+
+While a picture renders, its progress is saved beside it (`.<picture>.part/`), about once a minute and never more than 2% of
+the time. After Stop, a crash or a power cut, **render again** and it goes on from the last save, to the very same
+picture. A changed scene, frame or setting starts afresh. The folder goes once the picture is finished. *Go on after a stop* turns
+it off. A picture too large for the graphics card is drawn in tiles by itself; *Tile size* sets their size. Tiles are denoised
+together, so they leave no seams. Code: `render/tiles.py`.
 
 ## Rendering in Blender (compositing and reference)
 

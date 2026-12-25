@@ -1362,8 +1362,37 @@ class FilmRenderer(SlangRenderer):
             "n_samples": int(n), "seed": int(seed), "pix0": 0,
             "pix_n": self.width * self.height, "row_stride": 1, **self._motion_frame(), **self._control_frame(),
             "clamp_direct": float(self.clamp_direct), "clamp_indirect": float(self.clamp_indirect),
-            "adapt_n": 0, "adapt_half": int(self.adaptive_threshold > 0.0),
+            "whole": self._whole(), "adapt_n": 0, "adapt_half": int(self.adaptive_threshold > 0.0),
         }
+
+    # a tile of a larger picture: its samples are then the ones the whole picture takes there (the camera's film has the region)
+    tile = False
+
+    def _whole(self):
+        reg = self.scene.camera.film.region if self.tile and self.scene.camera.film is not None else None
+        return spy.int4(*(int(v) for v in reg or (0, 0, 0, 0)))
+
+    def _sums(self) -> dict:
+        """The buffers that hold what the samples so far add up to."""
+        names = [*(("g_passes", "g_lg") if self.use_passes else ()), *(("g_film_a",) if self.has_alpha else ()),
+                 *(("g_guide",) if self.use_guides else ()), "g_half"]
+        return {"accum": self.accum, **{k: self.bufs[k] for k in names if k in self.bufs}}
+
+    def state(self) -> dict[str, np.ndarray]:
+        """Everything the samples so far add up to: ``resume`` with it goes on as if the render had never stopped."""
+        out = {k: b.to_numpy().view(np.float32).copy() for k, b in self._sums().items()}
+        out["count"] = np.array([self.samples, int(self._adapted)], np.int64)
+        return out
+
+    def resume(self, state) -> bool:
+        """Go on from a ``state``. False, with nothing changed: it is from another picture."""
+        sums = self._sums()
+        if set(state) != {*sums, "count"} or any(state[k].nbytes != b.size for k, b in sums.items()):
+            return False
+        for k, b in sums.items():
+            b.copy_from_numpy(np.ascontiguousarray(state[k]))
+        self.samples, self._adapted = int(state["count"][0]), bool(state["count"][1])
+        return True
 
     def _motion_frame(self) -> dict:
         keys = getattr(self, "_cam_keys", None)
@@ -1683,6 +1712,16 @@ class FilmRenderer(SlangRenderer):
 
     _guides: tuple[np.ndarray, np.ndarray] | None = None
 
+    def denoise_guides(self, spp: int = 16) -> tuple[np.ndarray, np.ndarray]:
+        """What the denoiser looks at beside the picture: (albedo, normal)."""
+        from .aov import denoise_features
+
+        if self.use_guides and self.samples > 0:
+            return self.guides()
+        if self._guides is None:
+            self._guides = denoise_features(self, spp)
+        return self._guides
+
     def denoised(self, space: str = "srgb", quality: str = "high", guide_spp: int = 16,
                  device: str = "default", see: str = "both") -> np.ndarray:
         """The running mean through Open Image Denoise (``orrunrender.oidn``, the ``oidn`` component), guided by
@@ -1690,14 +1729,8 @@ class FilmRenderer(SlangRenderer):
         ``oidn.DenoiseError`` when the library is missing. ``quality``: high (finals), balanced or fast.
         ``see``: which guides it gets: both, albedo or none."""
         from .. import oidn
-        from .aov import denoise_features
 
-        if self.use_guides and self.samples > 0:
-            alb, nrm = self.guides()
-        else:
-            if self._guides is None:
-                self._guides = denoise_features(self, guide_spp)
-            alb, nrm = self._guides
+        alb, nrm = self.denoise_guides(guide_spp)
         out = oidn.denoise(self.image("srgb"), alb if see != "none" else None, nrm if see == "both" else None, hdr=True, quality=quality, device=device)
         return self._space(out.astype(np.float64), space)
 

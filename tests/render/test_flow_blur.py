@@ -100,3 +100,19 @@ def test_sand_grains_and_skin_go_with_the_sand():
     grains = [g for g in sc.glows if len(g.va)]
     assert any(np.allclose(g.va.mean(0), (0, 0, fall), atol=0.15 * abs(fall)) for g in grains)
     assert all(not np.any(g.va) for g in _built(e, 0.0).glows)
+
+
+def test_the_blur_of_water_can_be_longer_or_off():
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_object("liquid_body", "drop", lo=[-0.1, -0.1, 1.0], hi=[0.1, 0.1, 1.2], cell=0.04)
+    e.step(8)
+
+    def way(**options):
+        e.scene.render.options = options
+        f = next(f for f in _built(e, 0.5).fields if f.name == "drop")
+        return 0.0 if f.shell is None else float(np.abs(f.shell.next - f.shell.rest_shell).mean())
+
+    true = way()
+    assert way(blur_flow=2.0) == pytest.approx(2 * true, rel=0.05) and way(blur_flow=0.0) == 0.0
