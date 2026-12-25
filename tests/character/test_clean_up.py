@@ -68,7 +68,9 @@ def test_a_shaken_recording_comes_out_clean_on_few_keys(package, motion):
     shaken, steps, slid = off(c, lim, true), len(e._undo), slide(c, lim, true)
     got = e.anim_clean_up("Ann")
     print(motion, got, shaken, off(c, lim, true), "feet", slid, slide(c, lim, true), slide(calm, lim, true))
-    assert off(c, lim, true) < 0.55 * shaken  # (0.42 for the wave, 0.52 for the walk, whose own feet slid 11 mm)
+    # The walk leaves 0.45 to 0.57, by which random shake it gets (8 tried, on this body before and after its elbows were moved onto
+    # the bones: 19 mm on average both times); without the shake taken out of single joints it is 0.66 to 0.69. The wave: 0.42.
+    assert off(c, lim, true) < 0.6 * shaken
     assert got["keys"] <= 0.36 * got["keys_before"]
     assert slide(c, lim, true) <= max(slide(calm, lim, true), 5.0) and got["after"]["limit_breaks"] == 0
     assert got["after"]["jerk"] < 0.2 * got["before"]["jerk"]
