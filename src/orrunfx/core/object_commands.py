@@ -64,6 +64,9 @@ class ObjectCommands:
     _let_go: Any
     motion: Any
     own_space: Any
+    _cooked_to: Any
+    _bake: Any
+    attach_object: Any
     _undo: Any
     _redo: Any
     field: Any

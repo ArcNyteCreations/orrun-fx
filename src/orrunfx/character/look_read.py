@@ -120,7 +120,7 @@ def _flat(*v) -> np.ndarray:
 def solid_of(img: np.ndarray) -> np.ndarray:
     """(h, w) how solid an opacity picture (RGBA) says a card is: its alpha, or its grey where it has none. A colour picture
     named as opacity means its own alpha; its red says nothing."""
-    grey = np.ptp(img[..., :3].astype(np.int16), axis=-1).max() <= 8
+    grey = np.max(np.ptp(img[..., :3].astype(np.int16), axis=-1)) <= 8
     return img[..., 3] if (img[..., 3] < 255).any() or not grey else img[..., 0]
 
 

@@ -50,7 +50,7 @@ def measure(names, rest: np.ndarray, shapes: np.ndarray, eyes: np.ndarray) -> Mo
 def _lips(names: tuple[str, ...], at: np.ndarray, shapes: np.ndarray) -> np.ndarray | None:
     """(spots, 2) points of the upper and the lower lip that face each other. The lips are what their own shapes move: that keeps
     out the teeth and the tongue, which go with the jaw alone."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     need = ("jawOpen", "mouthUpperUpLeft", "mouthUpperUpRight", "mouthLowerDownLeft", "mouthLowerDownRight")
     if not set(need) <= set(names):
@@ -62,7 +62,7 @@ def _lips(names: tuple[str, ...], at: np.ndarray, shapes: np.ndarray) -> np.ndar
     low = np.flatnonzero(middle & (lowered > 0.3 * lowered.max()) & (-jaw > 0.35 * -jaw.min()))
     if not len(up) or not len(low):
         return None
-    far, other = cKDTree(at[up]).query(at[low])
+    far, other = KDTree(at[up]).query(at[low])
     out = []
     for x in SPOTS:
         here = np.flatnonzero((far < NEAR) & (np.abs(at[low, 0] - x) < 0.05))

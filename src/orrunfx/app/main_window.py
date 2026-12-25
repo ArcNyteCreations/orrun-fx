@@ -6626,7 +6626,7 @@ class MainWindow(QMainWindow):
         it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
         self.outliner.blockSignals(was)
         self.outliner.scrollToItem(it)
-        self._named_row = it.data(0, GROUP_ROW) or self._row_key(it)
+        self._named_row = it.data(0, GROUP_ROW) or self._row_key(it) or ""
         self.outliner.editItem(it, 0)
 
     def _name_box(self) -> QLineEdit | None:
@@ -9819,7 +9819,7 @@ class MainWindow(QMainWindow):
             self.ops.popup(self.ops.fill_detach)
         elif e.key() == Qt.Key_G and e.modifiers() == Qt.ControlModifier:
             self.ops.popup(self.ops.fill_group)
-        elif e.key() == Qt.Key_J and e.modifiers() == Qt.ControlModifier:
+        elif e.key() == Qt.Key.Key_J and e.modifiers() == Qt.KeyboardModifier.ControlModifier:
             self.ops.join()
         elif e.key() == Qt.Key_G and e.modifiers() == Qt.ShiftModifier:
             self.ops.popup(self.ops.fill_grouped)

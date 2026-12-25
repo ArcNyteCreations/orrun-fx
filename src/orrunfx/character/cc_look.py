@@ -89,7 +89,7 @@ class Settings:
         """What it says that nothing asked for, but for what is switched off."""
         off = {w for k, more in SWITCHES.items() if dict.get(self.values, k, 1.0) == 0.0 for w in (k, *more)}
         out = [self.labels.get(k, k) for d in (self.values, self.colours, self.images) for k in d
-               if k not in d.seen and k not in off and not k.startswith("padding") and not (d is self.images and k in ("basecolor", "normal", "opacity"))]
+               if k not in getattr(d, "seen", ()) and k not in off and not k.startswith("padding") and not (d is self.images and k in ("basecolor", "normal", "opacity"))]
         return out + ["Subsurface Scatter"] * self.inside + ["Self Illumination"] * (self.glow > 0.0)
 
 
@@ -326,7 +326,7 @@ def _eye_shadow(m: Material, s: Settings) -> list[str]:
         light = light * (1.0 - a[..., None]) + a[..., None] * s.colours.get(f"{k}color", np.zeros(3, np.float32))
         left *= 1.0 - a
     cover = 1.0 - left
-    if cover.max() < 0.004:
+    if np.max(cover) < 0.004:
         return []
     m.colour = np.round(255.0 * _to_srgb(np.sqrt(left[..., None] + light))).astype(np.uint8)
     m.alpha = np.round(255.0 * cover).astype(np.uint8)

@@ -169,7 +169,9 @@ def test_paint_says_when_the_view_does_not_draw_it(app, w):
     w.edit_mode.set_mode("paint")
     settle(app, w)
     if w.viewport.shading != "rendered":
-        assert not w.paint_mode.panel.unseen.isHidden() and "Rendered" in w.paint_mode.panel.unseen.text() + w.paint_mode.why_unseen()
+        says = w.paint_mode.panel.unseen
+        assert not says.isHidden() and says.text() == w.paint_mode.why_unseen()
+        assert "Rendered" in says.text() or "needs a graphics card" in says.text()  # no renderer here: no view to send them to
     w.edit_mode.set_mode("object")
 
 

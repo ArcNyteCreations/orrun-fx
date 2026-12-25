@@ -76,13 +76,15 @@ _WHOLE: dict[str, list[tuple[str, ...]]] = {
 
 
 def _table() -> dict[str, list[tuple[str, ...]]]:
-    out = {}
+    out: dict[str, list[tuple[str, ...]]] = {}
     for name, others in _SIDED.items():
         for word, far in (("Left", "Right"), ("Right", "Left")):
             s = word[0]
             said = [o.format(s=s, o=far[0], S=word, O=far) if "{" in o else f"{o}_{s}" for o in others]
             out[name + word] = [(n,) for n in (name + word, name + s, *said, *(n[:-1] + word for n in said if n.endswith("_" + s)))]
-    return out | {n: [(n,), *ways] for n, ways in _WHOLE.items()}
+    for n, ways in _WHOLE.items():
+        out[n] = [(n,), *ways]
+    return out
 
 
 SHAPES = _table()  # our name -> the ways a file may say it

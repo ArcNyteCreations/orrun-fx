@@ -780,6 +780,8 @@ class SceneDopeSheet(QWidget):
     def _land(self, keep: bool) -> None:
         """The keys that follow the mouse stay where they are, or go back."""
         d, self._drag = self._drag, None
+        if d is None:
+            return
         df = d["at"] - d["from"]
         if self.snap:
             df = float(round(df))
@@ -788,7 +790,7 @@ class SceneDopeSheet(QWidget):
         self.update()
 
     def mousePressEvent(self, e) -> None:
-        if self._following:
+        if self._drag is not None and self._following:
             self._drag["at"] = self.frame_at(e.position().x())
             self._land(e.button() == Qt.MouseButton.LeftButton)
             return

@@ -160,9 +160,9 @@ class EditorFocus(QObject):
         t = e.type()
         if t == QEvent.Enter and self._may_take_focus():
             self.widget.setFocus(Qt.MouseFocusReason)
-        elif (t == QEvent.MouseMove and not e.buttons() and not self.widget.hasFocus()  # back from a panel over it: no Enter then
+        elif (t == QEvent.Type.MouseMove and not e.buttons() and not self.widget.hasFocus()  # back from a panel over it: no Enter then
               and (obj is not self.widget or self.widget.childAt(e.position().toPoint()) is None) and self._may_take_focus()):
-            self.widget.setFocus(Qt.MouseFocusReason)
+            self.widget.setFocus(Qt.FocusReason.MouseFocusReason)
         elif (t == QEvent.ShortcutOverride and e.key() in self.keys
               and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)):
             e.accept()

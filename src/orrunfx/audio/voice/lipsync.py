@@ -204,7 +204,7 @@ def solve(skin: np.ndarray, teeth: np.ndarray, face: str = "Claire", root: Path 
     B = skin[:, mask].reshape(len(skin), -1).astype(np.float64) @ D.T
     jaw, shut = names.index("jawOpen"), names.index("mouthClose")
     w, most = np.zeros((len(skin), n)), np.ones((len(skin), n))
-    chin = -D.reshape(n, -1, 3)[jaw, :, 1].min()
+    chin = -np.min(D.reshape(n, -1, 3)[jaw, :, 1])
     w[:, jaw] = most[:, shut] = np.clip(np.asarray(teeth) / (TEETH_OF_CHIN * chin), 0.0, 1.0)
     on[jaw] = False
     w[:, on] = bounded(A[np.ix_(on, on)], (B - w[:, [jaw]] * A[jaw])[:, on], follow, most[:, on])

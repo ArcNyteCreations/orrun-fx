@@ -72,6 +72,9 @@ class BoneTools:
         parts: list[str]
         placing: bool
         overlay: Any
+        body_of_part: Any
+        row: Any
+        joint_at: Any
 
         @property
         def view(self) -> Any: ...
@@ -334,9 +337,14 @@ class BoneTools:
         b = d["bone"]
         j = self.joint_spec(b)
         v = self.bones().get(b)
-        if j is None or v is None and "rest" not in d:
+        if j is None:
             return
-        at, d0 = d["rest"] if "rest" in d else (v["head"], np.subtract(v["tail"], v["head"]))
+        if "rest" in d:
+            at, d0 = d["rest"]
+        elif v is not None:
+            at, d0 = v["head"], np.subtract(v["tail"], v["head"])
+        else:
+            return
         Rp, tp = self._T(j.get("parent"))
         head = K.apply((Rp, tp), at)
         want = self._plane_point(pos, head) - head
