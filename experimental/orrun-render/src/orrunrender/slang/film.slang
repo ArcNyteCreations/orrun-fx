@@ -981,6 +981,7 @@ void film_body(uint3 tid)
         int walk_field = 0;    // the walk is in a brick field, and in a body's skin drawn on its mesh (walk_passes)
         int walk_skin = 0;
         int walk_in = 0;
+        float walk_back = 0.0;
         float walk_past = 0.0; // how far its step has come through what is no wall
         float4 erd4 = float4(0.0);
         float4 etd4 = float4(0.0);
@@ -993,6 +994,7 @@ void film_body(uint3 tid)
 #if FEAT_HAIR
         HairFrame hf = (HairFrame)0;
 #endif
+        float thin_back = 0.0;  // the last thing passed was a mesh: g_sheet_back of the next piece
         float t_skip = 0.0;  // how far the ray's origin moved past thin surfaces (triangle queries start at t = 0)
         float3 sig_in = float3(0.0);  // the path is inside a transmissive solid that absorbs this much (Beer-Lambert)
         int in_solid = 0;
@@ -1132,11 +1134,13 @@ void film_body(uint3 tid)
                 [loop]
                 for (;;)
                 {
+                    g_sheet_back = walk_past > 0.0 ? walk_back : 0.0;
                     Hit qw = scene_query(ro + rdir * walk_past, rdir, rtmin, rtmax - walk_past, rshadow);
                     if (FILM_STATS == 1) nst.x += 1.0;
                     if (walk_passes(qw, rdir, walk_field, walk_skin, walk_in))
                     {
                         walk_past += qw.t + THIN_STEP;
+                        walk_back = qw.kind == 1 ? THIN_STEP : 0.0;
                         if (walk_past < rtmax && it + 1 < cap)
                         {
                             it++;
@@ -1157,6 +1161,7 @@ void film_body(uint3 tid)
                     it++;
                 }
                 if (FILM_STATS == 2) nst.x += float(getRealtimeClock().x - t_w);
+                g_sheet_back = 0.0;
                 if (wk.done == 0)
                 {
                     trace = true;
@@ -1178,6 +1183,7 @@ void film_body(uint3 tid)
                 g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
                 g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
                 g_hair_skip = rk == 8 ? -2 : hair_skip;  // subsurface walks don't see hair (render.py)
+                g_sheet_back = st == ST_SSS ? (walk_past > 0.0 ? walk_back : 0.0) : (t_skip > 0.0 ? thin_back : 0.0);
                 uint t_q = FILM_STATS == 2 ? getRealtimeClock().x : 0u;
 #if FEAT_VIS || FEAT_ALPHA
                 {
@@ -1194,6 +1200,7 @@ void film_body(uint3 tid)
 #endif
                         if (q.kind == 4) g_hair_skip = q.prim;  // (a ray leaves a fibre from its surface)
                         gone += q.t + (q.kind == 4 ? 0.0 : THIN_STEP);
+                        g_sheet_back = q.kind == 1 ? THIN_STEP : 0.0;
                         q.kind = 0;
                         if (gone >= rtmax) break;
                     }
@@ -1203,6 +1210,7 @@ void film_body(uint3 tid)
 #else
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
 #endif
+                g_sheet_back = 0.0;
 #if FEAT_GLOW
                 if (st != ST_SSS && (rshadow == 0 || q.kind == 0))
                 {
@@ -1310,6 +1318,7 @@ void film_body(uint3 tid)
                     mg_path.passed += 1;
 #endif
                     float adv = q.t + THIN_STEP;
+                    thin_back = q.kind == 1 ? THIN_STEP : 0.0;
                     ro = ro + rdir * adv;
                     rtmax = rtmax - adv;
                     t_skip += adv;
@@ -2285,6 +2294,7 @@ void film_body(uint3 tid)
                     {
                         nee_b = nee_b * tp;
                         float adv = q.t + THIN_STEP;
+                        thin_back = q.kind == 1 ? THIN_STEP : 0.0;
                         ro = ro + rdir * adv;
                         rtmax = rtmax - adv;
                         t_skip += adv;
@@ -2696,6 +2706,7 @@ void film_body(uint3 tid)
                     if (walk_passes(q, wk.rd, walk_field, walk_skin, walk_in))  // as in the loop above
                     {
                         walk_past += q.t + THIN_STEP;
+                        walk_back = q.kind == 1 ? THIN_STEP : 0.0;
                         if (walk_past < wk.tmax)
                         {
                             ro = wk.rp + wk.rd * walk_past;

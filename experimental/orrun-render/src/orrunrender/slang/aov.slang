@@ -144,10 +144,11 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             g_hair_skip = skip;  // FR8: fibres show in the guides and shade AO
             // on past what the camera does not see. One call of scene_query in one loop: a second one is inlined too, and
             // doubled this program's compile time
-            Hit h;
+            Hit h = hit_none(tmax);
             float past = 0.0;
             for (int j = 0; ; j++)
             {
+                g_sheet_back = past > 0.0 && h.kind == 1 ? 1.0e-5 : 0.0;
                 h = scene_query(ro + rd * past, rd, skip >= 0 || j > 0 ? 0.0 : RAY_EPS, tmax - past, 0);
                 if (k != 0 || j >= 256 || h.kind == 0) break;
                 if (R.g_thin != 0 && h.kind == 1)  // a card whose holes only the picture knows (opacity 0 here): what is behind it
@@ -166,6 +167,7 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
                 if (h.kind == 4) g_hair_skip = h.prim;
                 past += h.t + (h.kind == 4 ? 0.0 : 1.0e-5);
             }
+            g_sheet_back = 0.0;
             if (h.kind != 0) h.t += past;
             GlowHit gh;
             gh.prim = -1;

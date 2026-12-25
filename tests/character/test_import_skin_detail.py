@@ -838,3 +838,47 @@ def test_an_eye_reaching_into_the_skin_leaves_no_mark(tmp_path):
         r.close()
     print("with / without", pics[1] / pics[0])
     assert np.allclose(pics[1], pics[0], rtol=0.01)
+
+
+@pytest.mark.slow  # compiles the film renderer with a look: 5 min without a graphics card
+def test_a_clear_card_crossing_the_skin_draws_no_line(tmp_path):
+    """A brow card's clear part dips into the forehead at a flat angle: what is within a hair behind it is still drawn."""
+    from types import SimpleNamespace
+
+    pytest.importorskip("slangpy")
+    from orrunrender.scene import Camera, Lamp, uv_sphere
+    from orrunrender.slang.film import FilmRenderer
+
+    from orrunfx.render import look_scene
+    from orrunfx.render import orrun as O
+
+    v, f = (np.asarray(a) for a in uv_sphere((0.0, 0.0, 0.0), 0.03, rings=192, segments=384))
+    x, z = np.meshgrid(*[np.linspace(-1, 1, 41)] * 2)
+    i = np.arange(41 * 41).reshape(41, 41)
+    q = np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 4)
+    d = np.stack([0.3 * x, np.full_like(x, -1.0), 0.3 * z], -1).reshape(-1, 3)
+    card = d / np.linalg.norm(d, axis=1, keepdims=True) * (0.03 + 1e-4 * x.reshape(-1, 1))  # from 0.1 mm inside to 0.1 mm outside
+    p = np.concatenate([v, card])
+    tris = np.concatenate([f, np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]) + len(v)])
+    of = np.repeat([0, 1], [len(f), 2 * len(q)])
+    uv = np.zeros((len(tris), 3, 2)) + [[0.1, 0.1], [0.2, 0.1], [0.1, 0.2]]
+    uv[-40:] += [0.72, 0]  # one strip out of the picture has hair on it, or there'd be nothing to draw
+    hair = np.zeros((32, 32), np.uint8)
+    hair[:, 28:] = 255
+    grey, solid = np.full((32, 32, 3), 200, np.uint8), np.full((4, 4), 255, np.uint8)
+    look = LR.FileLook(of, uv, [LR.Material("Std_Eye_R", grey, LR._orm(1.0, 0.0), solid, None, True),
+                                LR.Material("Female_Brow", grey, LR._orm(1.0, 0.0), hair, None, True)], [])  # fmt: skip
+    pkg = tmp_path / "s_v001" / "s.usda"
+    pkg.parent.mkdir()
+    BL.bake(pkg, p, tris, look, BL.AUTO)
+    b = O._Builder(O.Shot(scene=None, snap=SimpleNamespace(characters={"her": {"mesh": {"points": p, "triangles": tris}, "look": BL.find(pkg, tris)}})), 64, 64)
+    O._characters(b)
+    assert len(b.sc.meshes) == 1
+    b.sc.camera = Camera(position=(0, -1.1, 0), target=(0, 0, 0), up=(0, 0, 1), fov_deg=0.66, width=64, height=64)
+    b.sc.lamps.append(Lamp("point", 9.0, (1, 1, 1), (0.15, -1.0, 0.2), radius=0.05))
+    look_scene.finish(b)
+    b.sc.max_bounces = 0
+    r = FilmRenderer(b.sc)
+    got = np.asarray(r.render(16), float)[..., 1]
+    r.close()
+    assert got.min() > 0.3 * np.median(got)

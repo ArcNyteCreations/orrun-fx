@@ -20,6 +20,9 @@ extern static const bool SCENE_SHELLS = false;  // FR9 posed bodies, R.g_shell_t
 // FR8: what the next scene_query sees of the hair: -2 none (subsurface walks, guides), -1 all of it, k >= 0 all but
 // piece k (the ray leaves that fibre from exactly its surface; pass t_min 0 then, as render.py's strand_skip)
 static int g_hair_skip = -2;
+// How far before its start the next scene_query looks for skin drawn on its mesh: a ray that passed a clear card starts a little
+// behind it (THIN_STEP), and skin the card all but touches lay in that gap (black lines where a brow card dips into the skin)
+static float g_sheet_back = 0.0;
 
 static const float RAY_EPS = 1.0e-4;
 
@@ -328,7 +331,8 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
     if (SCENE_SHELLS && R.g_n_shells > 0 && (shadow == 0 || h.kind == 0))
     {
         float tc = fh.inst >= 0 ? fh.t : h.t;
-        FieldHit sf = shell_trace(field_miss(tc), o, d, t_min);
+        FieldHit sf = shell_trace(field_miss(tc + g_sheet_back), o - d * g_sheet_back, d, t_min);
+        sf.t -= g_sheet_back;
         if (sf.inst >= 0 && sf.t < tc)
         {
             if (shadow == 1) h.kind = 3;
