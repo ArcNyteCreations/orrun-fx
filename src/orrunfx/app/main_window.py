@@ -6757,7 +6757,7 @@ class MainWindow(QMainWindow):
         if result["node"] in self.engine.scene.graph["nodes"] and key not in self.engine.scene.object_names():
             self.ops.select(key)
         if name == "duplicate_object":
-            self.ops.start("move", at=self.ops.copied_at)
+            self.ops.copying = self.ops.start("move", at=self.ops.copied_at)
         elif len(self.engine.list_objects()["objects"]) == 1:
             self._frame_when_seen = result["node"]
             self._frame_first()
@@ -6778,7 +6778,7 @@ class MainWindow(QMainWindow):
     def _added_several(self, keys: list[str]) -> None:
         self.ops.set_picked(keys)
         if len(self.ops.several()) > 1:
-            self.ops.start("move", at=self.ops.copied_at)
+            self.ops.copying = self.ops.start("move", at=self.ops.copied_at)
 
     def _refresh_empties(self) -> None:
         """The empties and the lines to what the picked objects hang on, at the frame on show."""
@@ -10123,6 +10123,11 @@ class MainWindow(QMainWindow):
         st = self.stage
         if st is None or verb is None:
             return []
+        kept = self.__dict__.setdefault("_bench_low", {})  # each workspace keeps the bottom panels it was left with
+        low = [n for n, (side, _t) in STAGE_DRAWERS.items() if side == "bottom"]
+        left = getattr(self, "_bench_verb", None)
+        if left is not None and left != verb.name and st.bench.edge is None:
+            kept[left] = [n for n in low if n in self.stage_open]
         self._bench_verb = verb.name
         b = self._bench_for(verb.name)
         st.bench = b
@@ -10146,7 +10151,10 @@ class MainWindow(QMainWindow):
                     pinned.append(n)
         else:
             pinned = []
-        opened = pinned + (list(b.floating) if b.edge else list(verb.drawers))
+        own = list(b.floating) if b.edge else list(verb.drawers)
+        if not b.edge and verb.name in kept:
+            own = [n for n in own if n not in low] + kept[verb.name]
+        opened = pinned + own
         self._bench_prev = set(pinned)
         self._bench_pinning = st.pin_lay() is not None
         QTimer.singleShot(0, self, self._sync_map_card)  # Terrain: the map as an inset card (bible v3 section 7)

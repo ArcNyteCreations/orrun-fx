@@ -28,7 +28,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPen, QPolygonF
 
 from ..rig import solve as K
@@ -89,7 +89,7 @@ class BoneTools:
         def _project(self, pts) -> tuple[np.ndarray, np.ndarray]: ...
         def _unit_px(self, at: np.ndarray) -> float: ...
         def _tag(self, p: QPainter, text: str, at: QPointF, live: bool, swatch: str | None = None,
-                 strong: bool = False) -> None: ...  # fmt: skip
+                 strong: bool = False) -> QRectF: ...  # fmt: skip
         @staticmethod
         def _col(key: str, alpha: float | None = None) -> Any: ...
 

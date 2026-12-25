@@ -354,3 +354,34 @@ def test_a_light_is_in_the_add_menu_and_a_deleted_shape_is_named(app, w):
     w.notice = lambda text, *_a: said.append(text)
     w.delete_selected()
     assert said[-1] == "Deleted Cube"
+
+
+def test_a_copy_kept_in_place_says_so_and_a_pie_gives_the_keyboard_back(app, w):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+
+    from orrunfx.app.edit_mode import PieMenu
+
+    key = add(app, w, "field_box")
+    w.ops.duplicate()
+    settle(app, w)
+    said = []
+    w.notice = lambda text, *_a: said.append(text)
+    assert w.ops.moving and w.ops.copying
+    w.ops.now = (np.zeros(3), np.eye(3), np.ones(3))
+    w.ops.finish()
+    assert said[-1] == "Copied, in the same place" and not w.ops.copying
+    em = w.edit_mode
+    assert em.shown(f"{key}.+z") == "Cube.+z" and em.shown(f"{key}:1") == "Cube:1"
+    pie = PieMenu(w.viewport, "Joint", [("hinge", "Hinge")])
+    pie.popup(QPointF(300, 300))
+    QTest.keyClick(pie, Qt.Key.Key_1)
+    assert w.viewport.hasFocus() or w.focusWidget() is w.viewport
+
+
+def test_lighting_metal_paints_metal(app, w):
+    m = w.paint_mode
+    m.metal = 0.0
+    m.channels = {"color"}
+    m.toggle_channel("metal")
+    assert m.metal == 1.0

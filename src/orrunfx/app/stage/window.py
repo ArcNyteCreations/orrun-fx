@@ -227,6 +227,17 @@ class Drawer(GlassFrame):
             self.setMouseTracking(True)
         self.hide()
 
+    def title_room(self, width: int) -> QRect:
+        """The free part of the title row, between the title and the buttons, at this panel width."""
+        gap, used = _n("space.2"), 0
+        for i in range(self.head.count()):
+            item: Any = self.head.itemAt(i)
+            w = item.widget()
+            if w is not None and w is not self.title and not w.isHidden():
+                used += w.sizeHint().width() + self.head.spacing()
+        left = 2 * gap + self.title.sizeHint().width() + 2 * gap
+        return QRect(left, 0, max(0, width - left - used - 3 * gap), _n("size.row"))
+
     GRIP = 8  # px of the inner edge that resize the drawer
 
     def on_grip(self, x: float, y: float = 1e9) -> bool:
@@ -1944,11 +1955,14 @@ class StageChrome(QObject):
         shot = self.shot_rect()
         self.hint.resize(min(self.hint_label.sizeHint().width(), max(120, self.right_x() - self.left_x())),
                          self.hint_label.sizeHint().height())
-        hint_y = self.free_floor() - self.hint.height()
-        low = next((r for n, r in slots.items() if DRAWERS[n][0] == "bottom" and n not in held), None)
-        if low is not None:  # over an open bottom drawer it sits in the title row, never mid-shot
-            hint_y = low.top() + max(0, (_n("size.row") + 8 - self.hint.height()) // 2)
-        self.hint.move(max(self.left_x(), (shot.width() - self.hint.width()) // 2), hint_y)
+        hint_x, hint_y = max(self.left_x(), (shot.width() - self.hint.width()) // 2), self.free_floor() - self.hint.height()
+        low = next(((n, r) for n, r in slots.items() if DRAWERS[n][0] == "bottom" and n not in held), None)
+        if low is not None:  # in an open bottom panel's title row, between its title and its buttons, when it fits there
+            free = self.drawers[low[0]].title_room(low[1].width())
+            if self.hint.width() <= free.width():
+                hint_x = low[1].left() + free.left() + (free.width() - self.hint.width()) // 2
+                hint_y = low[1].top() + max(0, (_n("size.row") + 8 - self.hint.height()) // 2)
+        self.hint.move(hint_x, hint_y)
         running = opening and self.animate and self.host.isVisible()
         for n, r in slots.items():
             in_l = DRAWERS[n][0] == "bottom"  # a panel in the arm comes up with the arm's edge, not by itself
@@ -1963,7 +1977,9 @@ class StageChrome(QObject):
         for n in low_names():
             if n in self.split_btns:
                 self.split_btns[n].setVisible(len(lows) < LOW_MOST and not self.full and len(self.bench.groups if n in held else ()) < LOW_MOST)
-        self._set_rise(running)
+        # Only an opening panel runs up. Closing, and a pinned frame, are there at once: on a busy machine (a workspace
+        # setting itself up) the raised glass stood empty for seconds.
+        self._set_rise(running and bool(lows) and self.low_rise() > self._rise)
         self._place_hud()
         # the panels lie in the L, so over its glass
         for w in (*self.hud, self.heat_scale, *self.parts, self.pin_frame,

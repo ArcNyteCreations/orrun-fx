@@ -16,6 +16,7 @@ alone). Picking is done on the screen from the named features' exact geometry, s
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,6 +25,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from ..core import scene_objects as SO
 from .theme import TOKENS
 
 MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land", "plant", "village")
@@ -213,18 +215,25 @@ class PieMenu(QWidget):
 
     def mousePressEvent(self, e) -> None:
         i = next((i for i in range(len(self.items)) if self._rect(i).contains(e.position())), -1)
-        self.close()
+        self._done()
         if i >= 0 and e.button() == Qt.MouseButton.LeftButton:
             self.chosen.emit(self.items[i][0])
 
     def keyPressEvent(self, e) -> None:
         if e.key() == Qt.Key.Key_Escape:
-            self.close()
+            self._done()
             return
         k = e.key() - Qt.Key.Key_1
         if 0 <= k < len(self.items):
-            self.close()
+            self._done()
             self.chosen.emit(self.items[k][0])
+
+    def _done(self) -> None:
+        """Close, and hand the keyboard back to the view: left alone, Qt gives it to the next field (Find an object)."""
+        par = self.parentWidget()
+        if par is not None:
+            par.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.close()
 
     def focusOutEvent(self, e) -> None:
         self.close()
@@ -1539,7 +1548,7 @@ class EditMode(QObject):
         kinds = {"corner": "corner", "edge": "edge", "face": "face", "part": "part"}
         k = kinds[self._kind_of(self.selection[0])]
         owners = sorted({F.owners_of(s)[0] for s in self.selection})
-        of = owners[0] if len(owners) == 1 else f"{len(owners)} parts"
+        of = self.shown(owners[0]) if len(owners) == 1 else f"{len(owners)} parts"
         n = len(self.selection)
         cage = self._cage_parts()
         if len(owners) == 1 and owners[0] in cage:
@@ -1547,6 +1556,11 @@ class EditMode(QObject):
         prop = f" · proportional {self.prop_radius * MM:.0f} mm" if self.prop_on else ""
         return (f"Edit · {n} {k}{'s' if n != 1 else ''} of {of}" if k != "part" else
                 f"Edit · {n} part{'s' * (n != 1)}") + prop  # fmt: skip
+
+    def shown(self, feature: str) -> str:
+        """A shape or a feature of one, by the name the user sees in the list instead of its node's."""
+        graph = self.win.engine.scene.graph
+        return re.sub(r"[A-Za-z_]\w*", lambda m: SO.shown_name(graph, m[0]).split(" · ")[0] if m[0] in graph["nodes"] else m[0], feature)
 
     def _cage_parts(self) -> set[str]:
         f = self.field()

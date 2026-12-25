@@ -371,3 +371,34 @@ def test_play_and_the_range_are_shown_once(wide, app):
         w._fit_headers()
         assert not any(p.isVisible() for p in (w.play_btn, w.in_spin, w.out_spin, w.frame_label, *w.range_labels))
         assert w.stage.play_btn.isVisible()
+
+
+def test_a_workspace_switch_leaves_no_empty_glass_and_each_keeps_its_panels(wide, app):
+    """Judge, 2026-12-25: Texturing kept a raised, empty arm for seconds, and the split was gone on the way back."""
+    w, st = wide, wide.stage
+    w._stage_verb("Model")
+    for n in [n for n in w.stage_open if DRAWERS[n][0] == "bottom"]:
+        _toggle(w, app, n, False)
+    _toggle(w, app, "Graph", True)
+    w.split_drawer("Timeline")
+    st.animate = True
+    try:
+        w._stage_verb("Paint")
+        assert not st._low_open() and st._rise == 0, "the edge comes down with the panels, not after them"
+        w._stage_verb("Model")
+        assert {"Graph", "Timeline"} <= set(w.stage_open)
+    finally:
+        st.animate = False
+
+
+def test_a_long_hint_never_covers_the_panels_buttons(wide, app):
+    w, st = wide, wide.stage
+    for n in [n for n in w.stage_open if DRAWERS[n][0] == "bottom"]:
+        _toggle(w, app, n, False)
+    _toggle(w, app, "Graph", True)
+    d = st.drawers["Graph"]
+    for text in ("Moved Cube", "Edit mode · " + "G R S move rotate scale · " * 6):
+        st.set_hint(text)
+        app.processEvents()
+        for b in (w.graph_add_btn, w.graph_group_btn, w.graph_full_btn, st.split_btns["Graph"], d.close_btn):
+            assert not st.hint.geometry().intersects(b.rect().translated(b.mapTo(st.host, b.rect().topLeft()))), (text, b.text())

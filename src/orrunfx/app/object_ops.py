@@ -45,6 +45,7 @@ class ObjectOps(QObject, Picks):
         self.box = BoxPick(self)
         self.many: list[str] = []  # the objects that follow the mouse together, when there are several
         self.copied_at: QPoint | None = None
+        self.copying = False  # the move under way places a fresh copy
         self.kind: Any = None  # the move, turn or scale that follows the mouse now
         self.travel = False  # the move is to where it goes (Animate to Point), not of the thing itself
 
@@ -373,11 +374,11 @@ class ObjectOps(QObject, Picks):
                 self.cancel()
                 self.win.notice(str(e), 6000)
                 return
-        kind, key, travel = self.kind, self.key_, self.travel
+        kind, key, travel, copied = self.kind, self.key_, self.travel, self.copying
         self._end()
         if np.allclose(d, 0) and np.allclose(R, np.eye(3)) and np.allclose(s, 1.0):
             self.win._refresh_flags()
-            self.win.notice("Nothing changed", 1500)
+            self.win.notice("Copied, in the same place" if copied else "Nothing changed", 2500 if copied else 1500)
             return
         if travel:
             self._send_off([key], d)
@@ -411,11 +412,11 @@ class ObjectOps(QObject, Picks):
             self.cancel()
             self.win.notice(str(e), 6000)
             return
-        kind, keys, about, travel = self.kind, self.many, self.about, self.travel
+        kind, keys, about, travel, copied = self.kind, self.many, self.about, self.travel, self.copying
         self._end()
         if np.allclose(d, 0) and np.allclose(R, np.eye(3)) and np.allclose(s, 1.0):
             self.win._refresh_flags()
-            self.win.notice("Nothing changed", 1500)
+            self.win.notice("Copied, in the same place" if copied else "Nothing changed", 2500 if copied else 1500)
             return
         if travel:
             self._send_off(keys, d)
@@ -434,7 +435,7 @@ class ObjectOps(QObject, Picks):
         self.win.notice(f"{who} {'are' if self.many else 'is'} back where {'they were' if self.many else 'it was'}", 2000)
 
     def _end(self) -> None:
-        self.kind, self.travel = None, False
+        self.kind, self.travel, self.copying = None, False, False
         self.win._preview_pending = None
         app: Any = QApplication.instance()
         app.removeEventFilter(self)
