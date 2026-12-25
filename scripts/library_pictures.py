@@ -571,6 +571,7 @@ def main(want: list[str]) -> int:
         rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]
     else:
         rows = [r for r in rows if not SRC.lookup(r)["picture"]]
+        rows = [r for r in rows if r.startswith("place:")] + [r for r in rows[::-1] if not r.startswith("place:")]  # whole places first, then what was added last
     bad = 0
     keep = kept()
     started = time.monotonic()
