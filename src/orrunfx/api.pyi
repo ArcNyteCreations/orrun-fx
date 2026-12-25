@@ -3050,7 +3050,7 @@ def vehicle_wheels(node: str, wheels: list | None = None) -> dict:
 def vehicle_hitch(node: str, trailer: str = '', hitch: list | None = None, coupling: list | None = None) -> dict:
     """
     Hitch vehicle ``trailer`` behind vehicle ``node`` (no trailer: unhitch). A trailer may pull another. A Drive node
-    the trailer had is left out. ``hitch``: where ``node`` pulls, ``coupling``: where the trailer is pulled, each [forward,
+    the trailer had is hidden, with its object. ``hitch``: where ``node`` pulls, ``coupling``: where the trailer is pulled, each [forward,
     left, up] in metres from its model's origin (left out: the back and the front of the body, at axle height).
 
     [group: vehicles; changes the scene (undoable)]

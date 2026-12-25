@@ -353,7 +353,7 @@ class Run:
 
     def _corner(self, side: float, grip: float) -> float:
         """How much of what it can take a corner needs: of its tires' grip, or of its stand before it tips over."""
-        return abs(side) / G / max(min(self.v.grip * grip, self.v.tips[1]), 1e-9)
+        return float(abs(side) / G / max(min(self.v.grip * grip, self.v.tips[1]), 1e-9))
 
     def _pull(self, h: float) -> Order:
         """The order for a vehicle whose hitch point is taken along the path."""

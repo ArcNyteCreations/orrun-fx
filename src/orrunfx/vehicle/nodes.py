@@ -70,7 +70,7 @@ def _place(label, help="") -> ParamSpec:
 
 VEHICLE = {
     "wheels": (ParamSpec("Wheels", text=True, max_len=200_000, help="The parts that are wheels, as data (empty: parts called wheel or tire, or round shapes standing on the ground)"), ""),
-    "forward": (_pick("Forward", ("auto", "+X", "-X", "+Y", "-Y"), "The way it drives. Auto: along its wheelbase, to the plus side"), "auto"),
+    "forward": (_pick("Forward", ("auto", "+X", "-X", "+Y", "-Y"), "The way it drives. Auto: square to its axles; for a model that stands at an angle, the end nearest the axis chosen"), "auto"),
     "mass": (_num("Mass", "kg", soft=(0.0, 3000.0), step=1.0, dec=1, help="Of the body, without its wheels (0: from its size)"), 0.0),
     "center_of_mass": (_place("Center of Mass", "Moved from the body's middle, in the vehicle's own directions: forward, left, up. Lower leans less in corners"), (0.0, 0.0, 0.0)),
     "wheel_mass": (_num("Wheel Mass", "kg", soft=(0.0, 60.0), step=0.5, dec=2, help="Of each wheel (0: from its size)"), 0.0),

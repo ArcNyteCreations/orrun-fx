@@ -7549,7 +7549,8 @@ class MainWindow(QMainWindow):
 
     def _fill_node_params(self, node_id: str) -> None:
         got = self.ops.current()
-        if got is not None and got[1] and self.ops.end(got[0]) == node_id:  # a whole object: its place, then its shape
+        drives = self.engine.get_node(node_id)["type"] == "vehicle_drive"  # (its place comes from the drive: show that)
+        if got is not None and got[1] and self.ops.end(got[0]) == node_id and not drives:  # a whole object: its place, then its shape
             from . import transform_panel
 
             base = transform_panel.fill(self, got[0], under=lambda base: self._fill_sizes(node_id, base))
@@ -7588,6 +7589,8 @@ class MainWindow(QMainWindow):
 
             if (panel := village_mode.lens(self, node_id)) is not None:
                 self.params_layout.addWidget(panel)
+        if drives:
+            self._fill_vehicles(node_id)
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
         if t.name == "sim_scene":
@@ -7599,6 +7602,20 @@ class MainWindow(QMainWindow):
             if shapes is not None:
                 self.params_layout.addWidget(shapes)
         self.params_layout.addStretch(1)
+
+    def _fill_vehicles(self, drive: str) -> None:
+        """Under a Drive node's settings: those of the vehicle it moves and of what is hitched behind it."""
+        links = self.engine.scene.graph["links"]
+        at, socket = drive, "field"
+        while (at := next((k["from"] for k in links if k["to"] == at and k["in"] == socket), None)) is not None:
+            node = self.engine.get_node(at)
+            t = G.type_for(node)
+            if node["type"] != "vehicle":
+                break
+            panel = PropPanel(self.ops.label(at) if socket == "trailer" else t.label)
+            self._rows(panel, node["type"], NODE_OWNER + at, self._values_now(at, node["params"]), list(t.params), t.params)
+            self.params_layout.addWidget(panel)
+            socket = "trailer"
 
     def _fill_sizes(self, end: str, base: str) -> None:
         """The size and form of the shape an object starts from, right under its Transform: what is set first on a new one."""

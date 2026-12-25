@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMenu  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
+from orrunfx.app.widgets import PropPanel  # noqa: E402
 from orrunfx.core import scene_objects as SO  # noqa: E402
 
 
@@ -57,6 +58,10 @@ def test_make_vehicle_from_the_menu(win):
     g = w.engine.scene.graph
     assert SO.of_node(g, road) == road and not SO.records(g)[road].get("render", True)
     assert SO.of_node(g, "wheel_0") == SO.of_node(g, d) != SO.of_node(g, "street") and "street" in SO.shown(g)
+    w._on_graph_node(d)
+    w.rest()
+    panels = [p.toggle.text() for p in w.findChildren(PropPanel)]
+    assert "Parameters" in panels and "Vehicle" in panels  # the drive's settings and the vehicle's, not the hull's box
     copy = w.engine.duplicate_object(SO.of_node(g, d))
     assert w.engine.vehicle_report(copy["node"], 9)["speed"] > 1
 
