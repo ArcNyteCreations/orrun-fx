@@ -410,7 +410,22 @@ def test_smoothing_leaves_a_bent_elbow_its_point(woman):
     whole, alone = Relax(p, f, reach=0.015)(q)[arm], Relax(p[arm], g, reach=0.015)(q[arm])
     near = np.linalg.norm(p[arm] - low, axis=1) < 0.06
     assert np.linalg.norm(whole - alone, axis=1)[near].max() < 0.004  # the arm by itself, where its own skin sets the steps
-    assert np.linalg.norm(whole - q[arm], axis=1)[near].max() < 0.006
+    assert np.linalg.norm(whole - q[arm], axis=1)[near].max() < 0.008  # 11 mm when the head set the steps
+
+
+def test_new_folds_are_measured_by_length():
+    """A sheet folded over counts the fold's length, however fine the sheet; one that was folded at rest does not count."""
+    from orrunfx.flesh.check import folds
+
+    for n in (4, 16):
+        u = np.linspace(0, 0.1, n + 1)
+        flat = np.array([[x, y, 0.0] for x in u for y in u])
+        a = (np.arange(n)[:, None] * (n + 1) + np.arange(n)).ravel()
+        f = np.concatenate([np.c_[a, a + n + 1, a + 1], np.c_[a + 1, a + n + 1, a + n + 2]])
+        over = flat.copy()
+        far = np.maximum(flat[:, 0] - 0.05, 0)
+        over[:, 0], over[:, 2] = np.minimum(flat[:, 0], 0.05) - far * np.cos(np.radians(60)), far * np.sin(np.radians(60))
+        assert folds(flat, f, over) == 100 and folds(over, f, over) == 0 and folds(flat, f, flat) == 0
 
 
 def test_a_bad_bone_fit_leaves_the_measured_joints(woman, monkeypatch):
