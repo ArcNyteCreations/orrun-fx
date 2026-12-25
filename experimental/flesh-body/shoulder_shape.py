@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The left shoulder's shape with the arms raised to the side, three ways: as on main before the elbow fix (the
+flesh lifts the shoulder, the rig does not), now with the rig's collarbones still, and now with them raised by hand.
+slang-render cmd=experimental/flesh-body/shoulder_shape.py app=true target=obelisk gpu=4090"""
+
+import base64
+import json
+import os
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "slang-out"
+BEFORE = "02497a8"
+COLLAR = 14  # [degrees] of the 106 the arm is raised by
+
+
+def one(tag: str, who: str) -> None:
+    from orrunfx.character.import_body import build_character
+    from orrunfx.flesh import check
+    from orrunfx.flesh.model import TissueSettings
+    from orrunfx.flesh.setup import prepare
+    from orrunfx.flesh.solver import TissueSolver
+
+    check.MOVES["raised"] = ("Arms and collarbones raised", (("l_clavicle", (0, -1, 0), COLLAR), ("r_clavicle", (0, 1, 0), COLLAR),
+                                                             ("l_uparm", (0, -1, 0), 106 - COLLAR), ("r_uparm", (0, 1, 0), 106 - COLLAR)))
+    d = np.load(ROOT / "tests/data/bodies/makehuman.npz")
+    ch, _ = build_character("body", d[f"{who}_points"].astype(float), d["faces"])
+    s = TissueSolver(prepare(ch, str(OUT / "flesh-keep" / tag / who / "body.usda"), TissueSettings(substeps=24)), ch)
+    names = list(ch.skeleton.joints)
+    for m in ("side",) if tag == "before" else ("side", "raised"):
+        print("SHAPE", tag, who, json.dumps(check.run(s, m)), flush=True)
+        J, vol = s.model.J(s.nodes) / s.model.wanted, s.model.m.tet_p[:, 9].astype(float)
+        size, now = (np.bincount(s.model.muscle + 1, k, len(s.model.names) + 1)[1:] for k in (vol, vol * J))
+        print("  muscles:", "; ".join(f"{n} ({1e6 * a:.0f} ml) {100 * (b / a - 1):+.1f}" for n, a, b in zip(s.model.names, size, now, strict=True) if a > 0 and abs(b / a - 1) >= 0.02))
+        x, neck = s.points(), ch.skeleton.bind[names.index("c_neck"), :3, 3]  # only the shoulder: no more of the body is kept
+        f = np.asarray(s.faces)
+        c = x[f].mean(1) - neck
+        f = f[(c[:, 0] > 0.03) & (c[:, 0] < 0.36) & (c[:, 2] > -0.16)]
+        used, f = np.unique(f, return_inverse=True)
+        for what, k in (("points", np.round(1e4 * (x[used] - neck)).astype(np.int16)), ("faces", f.reshape(-1, 3).astype(np.uint16))):
+            print("SHOULDER", tag, who, m, what, base64.b64encode(zlib.compress(k.tobytes(), 9)).decode(), flush=True)
+    s.close()
+
+
+def main() -> None:
+    if len(sys.argv) > 2:
+        return one(*sys.argv[1:])
+    old = OUT / "before"
+    subprocess.run(["git", "fetch", "origin", "main"], cwd=ROOT, check=True)
+    subprocess.run(["git", "worktree", "add", "--detach", str(old), BEFORE], cwd=ROOT, check=True)
+    jobs = []
+    for tag, tree in (("before", old), ("now", ROOT)):
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tree / "src"), str(tree / "packages/splatchar/src")])}
+        jobs += [subprocess.Popen([sys.executable, __file__, tag, who], env=env) for who in ("woman", "heavy")]
+    bad = [p.wait() for p in jobs]
+    subprocess.run(["git", "worktree", "remove", "--force", str(old)], cwd=ROOT)
+    sys.exit(max(bad))
+
+
+if __name__ == "__main__":
+    main()
