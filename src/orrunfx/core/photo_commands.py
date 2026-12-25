@@ -346,7 +346,8 @@ class PhotoCommands:
         thing, [x, y, false] on what doesn't belong; and or in place of them ``box`` [x0, y0, x1, y1] round it. ``size`` picks between a
         part and the whole: "auto", "small", "medium", "large". With ``same_colour`` everything that looks like the clicked places is
         taken, all over the photo (snow patches, water); ``reach`` 0.02 to 0.5 is how unlike them it may look. ``smallest``: patches
-        under this many pixels are left out. ``without``: names of outlines to cut out. ``rings``: draw it yourself, closed outlines
+        under this many pixels are left out. ``without``: names of outlines to cut out (nearby bushes with white
+        flowers, out of the snow). ``rings``: draw it yourself, closed outlines
         [[[x, y], ...], ...]; one inside another is a hole. Returns {name, rings, points, share (of the photo), score}."""
         nid, node, data = self._photo(photo)
         name = str(name).strip()

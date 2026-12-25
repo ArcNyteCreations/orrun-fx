@@ -275,3 +275,15 @@ def test_a_real_terrain_is_seen_and_painted(tmp_path, shot):
     e.photo_outline("spot", rings=[[[200, 200], [260, 200], [260, 240], [200, 240]]])
     done = e.photo_paint("spot")
     assert done["on_land"] > 0.99 and done["square_metres"] > 1.0
+
+
+def test_cutting_out_leaves_no_slivers():
+    m, bush = np.zeros((300, 400), np.float32), np.zeros((300, 400), np.float32)
+    m[20:80, 50:200] = 1.0  # snow far from it
+    m[100:160, 50:90] = 1.0  # snow that reaches into it
+    m[200:260, 300:340] = 1.0  # flowers, all but a fringe inside
+    bush[130:300], bush[199:262, 299:339] = 1.0, 1.0
+    bush[130:300, 340:] = 0.0
+    bush[190:270, 338:342] = 0.0
+    got = work.cut_out(m, [bush]) > 0.5
+    assert got[20:80, 50:200].all() and got[100:130, 50:90].all() and got.sum() == 60 * 150 + 30 * 40

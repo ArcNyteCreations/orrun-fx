@@ -148,6 +148,30 @@ def test_trace_by_colour_and_lay_on_the_land(app, win):
     assert pw.outlines.count() == 1
 
 
+def test_one_outline_is_left_out_of_another(app, win, shot):
+    pw, e = win.photo_window, win.engine
+    q, _z = TRUE.project([[*SPOT, float(hills(*SPOT))]])
+    x = float(q[0, 0]) + 8  # the patch's right part
+    e.photo_outline("Bushes", rings=[[[x, 100], [470, 100], [470, 310], [x, 310]]])
+    pw.reload()
+    pw.tabs.setCurrentIndex(1)
+    pw.new_outline()
+    pw.ways["colour"].click()
+    pw.outline_name.setText("Patch")
+    click(app, win, pw.sheet, *q[0])
+    whole = e.photo_info()["outlines"][-1]
+    assert [a.text() for a in pw.cut_btn.menu().actions()] == ["Bushes"] and "without" not in whole["how"]
+    pw.cut_btn.menu().actions()[0].trigger()
+    settle(app, win)
+    made = {o["name"]: o for o in pw.data()["outlines"]}
+    assert "Bushes" in pw.cut_btn.text()
+    assert made["Patch"]["how"]["without"] == ["Bushes"]
+    assert max(p[0] for r in made["Patch"]["rings"] for p in r) < x + 1.5
+    pw.cut_btn.menu().actions()[0].trigger()
+    settle(app, win)
+    assert max(p[0] for r in pw.data()["outlines"][-1]["rings"] for p in r) > x + 5
+
+
 def test_a_photo_that_cannot_be_shown_comes_back(app, win):
     pw, e = win.photo_window, win.engine
     assert pw.land._image is not None

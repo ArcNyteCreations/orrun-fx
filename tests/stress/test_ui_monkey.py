@@ -2854,6 +2854,8 @@ def a_match_photo(r, w):
         pw.map_name.setText(r.choice(["", "Snow"]))
         pw.paint_btn.click()
     elif op == "list":
+        if pw.cut_btn.menu().actions() and r.random() < 0.5:
+            r.choice(pw.cut_btn.menu().actions()).trigger()
         if pw.outlines.count():
             pw.outlines.itemClicked.emit(pw.outlines.item(r.randrange(pw.outlines.count())))
         if pw.known.count():

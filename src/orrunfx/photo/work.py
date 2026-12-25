@@ -68,6 +68,24 @@ def rings_of(mask: np.ndarray, smallest: float) -> list:
     return [(np.round((r + 0.5) * 20) / 20).tolist() for r in rs]
 
 
+def cut_out(mask: np.ndarray, cuts: list) -> np.ndarray:
+    """``mask`` without ``cuts``, and without the slivers left along the edge of one and in the gap between two: outlines of neighbours
+    never quite meet."""
+    from scipy.ndimage import distance_transform_edt as far
+
+    wide = mask.shape[1]
+    edge, gap = max(3.0, 0.004 * wide), max(6.0, 0.012 * wide)
+    m = mask * (1.0 - np.stack(cuts).max(axis=0))
+    off = np.sort(np.stack([far(c <= 0.5) if (c > 0.5).any() else np.full(mask.shape, np.inf) for c in cuts]), axis=0)
+    clear = off[0] > edge
+    if len(cuts) > 1:
+        clear &= off[1] > gap
+    core = (m > 0.5) & clear
+    if not core.any():
+        return np.zeros_like(m)
+    return m * (far(~core) <= 1.5 * np.where(clear | (len(cuts) < 2), edge, gap))  # what hangs on to something bigger stays
+
+
 def trace(path: str, how: dict) -> tuple[list, float | None]:
     """The rings (pixels) of what ``how`` asks for, and how sure the network was (None for a colour). ``how``: clicks [[x, y, add]], box,
     size; or like = True for everything of the clicked colours, within ``reach``; ``smallest`` in pixels, and without the
@@ -85,8 +103,8 @@ def trace(path: str, how: dict) -> tuple[list, float | None]:
             sure = None
         else:
             m, sure = models.outline(rgb, str(stamp(path)), clicks, how.get("box"), how.get("size", "auto"))
-        for rings in how.get("without", ()):
-            m = m * (1.0 - mask_of(rings, (rgb.shape[1], rgb.shape[0])))
+        if how.get("without"):
+            m = cut_out(m, [mask_of(rings, (rgb.shape[1], rgb.shape[0])) for rings in how["without"]])
         return rings_of(m, float(how.get("smallest", 0.0))), sure
 
     return _once("trace", [stamp(path), how], make)
