@@ -25,14 +25,17 @@ names a Blender property this table does not list.
 | Locks | `lock_rotation_w` | Gap | gap: no 4D lock (no quaternion rotation yet) |
 | Locks | `lock_rotations_4d` | Gap | gap: as above |
 | Locks | `lock_scale` | Have | Lens > Transform > Locks: Lock scale (`lock_scale`, stored) |
-| Relations | `parent` | Have | Lens > Object > Relations: Parent (`parent`, stored) |
-| Relations | `parent_type` | Have | Lens > Object > Relations: Parent type (`parent_type`, stored) |
-| Relations | `parent_bone` | Gap | gap: bone parenting waits for rigs as objects |
-| Relations | `parent_vertices` | Gap | gap: vertex parenting needs mesh vertices (fields: a surface point instead, later) |
+| Relations | `parent` | Have | Lens > Object > Relations: Parent (`parent`); Object > Attach (docs/ATTACH.md) |
+| Relations | `parent_type` | Have | Lens > Object > Relations: Parent type (`parent_type`) |
+| Relations | `parent_bone` | Have | Lens > Object > Relations: Part (`parent_part`): a joint of a character |
+| Relations | `matrix_parent_inverse` | Have | set by Attach (`parent_inverse`) |
+| Relations | `constraints[Child Of].use_location_x` | Have | Lens > Object > Relations: Follows place, turn, scale (`parent_takes`) |
+| Relations | `constraints[Child Of].influence` | Have | attach, hand on and let go from a frame on (`parent_later`); gap: a share between 0 and 1 |
+| Relations | `parent_vertices` | Have | Part (`parent_part`): 1 or 3 points of a shape's mesh; gap: points of cloth or of a character's skin |
 | Relations | `track_axis` | Gap | gap: tracking lives in Constraints (not built) |
 | Relations | `up_axis` | Gap | gap: as above |
 | Relations | `pass_index` | Have | Lens > Object > Relations: Pass index (`pass_index`, stored) |
-| Collections | `users_collection` | Have | Lens > Object > Layers / sets: Sets (`sets`, stored); Lens > Object > Layers / sets: Layer (`layer`, stored) |
+| Collections | `users_collection` | Have | Lens > Object > Groups: Groups (`sets`); Lens > Object > Groups: Layer (`layer`, stored) |
 | Instancing | `instance_type` | Have | Lens > Object > Instancing: Instancing (`instancing`, stored) |
 | Instancing | `instance_collection` | Have | Lens > Object > Instancing: Instance set (`instance_collection`, stored) |
 | Instancing | `use_instance_faces_scale` | Have | Lens > Object > Instancing: Scale by face (`instance_scale`, stored) |
@@ -45,7 +48,7 @@ names a Blender property this table does not list.
 | Motion paths | `animation_visualization.motion_path.frame_step` | Have | Lens > Object > Motion paths: Step (`motion_path_step`, stored) |
 | Visibility | `hide_viewport` | Have | Lens > Visibility > Show in: In viewport (`show_viewport`, the viewport) |
 | Visibility | `hide_render` | Have | Lens > Visibility > Show in: In renders (`show_render`, renders) |
-| Visibility | `hide_select` | Have | Lens > Visibility > Show in: Selectable (`selectable`, stored) |
+| Visibility | `hide_select` | Have | Lens > Visibility > Show in: Selectable (`selectable`) |
 | Visibility | `visible_camera` | Have | Lens > Visibility > Ray visibility: Camera (`ray_camera`, renders) |
 | Visibility | `visible_diffuse` | Have | Lens > Visibility > Ray visibility: Diffuse (`ray_diffuse`, renders) |
 | Visibility | `visible_glossy` | Have | Lens > Visibility > Ray visibility: Glossy (`ray_glossy`, renders) |
@@ -66,7 +69,7 @@ names a Blender property this table does not list.
 | Viewport display | `display_bounds_type` | Have | Lens > Display > Look: Bounds shape (`bounds_type`, stored) |
 | Viewport display | `show_in_front` | Have | Lens > Display > Show: In front (`show_in_front`, the viewport) |
 | Viewport display | `display_type` | Have | Lens > Display > Look: Display as (`display_as`, the viewport) |
-| Viewport display | `color` | Have | Lens > Display > Look: Object colour (`colour`, the viewport) |
+| Viewport display | `color` | Have | Lens > Display > Look: Color view tint (`colour`, the viewport) |
 | Viewport display | `show_texture_space` | Not needed | not needed: no texture space on fields (parity map: field UV-free texturing) |
 | Viewport display | `show_all_edges` | Not needed | not needed: polygon display |
 | Line art | `lineart` | Gap | gap: per-object line art; the Drawn Lines look node inks a material's outline and edges |

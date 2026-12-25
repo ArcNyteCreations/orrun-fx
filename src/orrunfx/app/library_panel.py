@@ -844,7 +844,7 @@ class LibraryPanel(QWidget):
                 vp.camera = copy.copy(kept)
                 vp.camera.frame(np.min([b[0] for b in boxes], 0), np.max([b[1] for b in boxes], 0))
                 vp.camera.distance *= 0.8
-            img = view_image(vp, 960, 640)
+            img = view_image(vp, 960, 640, plain=True)
         finally:
             vp.camera = kept
         if img.isNull():

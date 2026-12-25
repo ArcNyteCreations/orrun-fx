@@ -104,6 +104,19 @@ def test_reaching_the_floor_bends_the_knees():
     assert abs(r.q[lim._index[("shin.R", "flex")]]) > 20.0
 
 
+def test_a_nudged_target_ends_as_near():
+    """Joints pressing on shared limits: the plain solve stopped 11 mm (25 with another numpy) from a hand's target, or
+    at 1 mm when the target was a tenth of a millimetre elsewhere."""
+    lim = JointLimits(build_plan("biped").character)
+    q0 = np.zeros(lim.D)
+    pins = [F.pin_here(lim, q0, j) for j in F.planted(lim, q0)]
+    target = lim.world(q0[None])[1][0, lim.sk.index("hand.R")] + [0.0, -0.35, -0.45]
+    rng = np.random.default_rng(0)
+    for nudge in (np.zeros(3), *rng.normal(size=(5, 3)) * 1e-4):
+        r = F.pull(lim, q0, "hand.R", target + nudge, pins)
+        assert r.error < 2e-3 and lim.allowed(r.q) and _pins_off(lim, r, r.pins) < 2e-3
+
+
 def test_centre_of_mass_goal(body):
     _name, lim, q0, pins = body
     R, t = lim.world(q0[None])

@@ -17,6 +17,12 @@ e.character_say("Girl", "Oh, wow... It's so much bigger than I thought.",
 e.render_final("0-179", "clip.mp4")
 ```
 
+## In the window
+
+Add > Person, or the **Person** tab of the right sidebar, makes someone and is the place for all of this: Body, Clothes, Hair, Moves and
+Face. A click on someone in the view picks them. Each control is one command below and one undo step. For "Walk there", "Sit there",
+"Turn there" and "Look there", press the button and click the place or the thing in the view (Esc leaves it), or name it under Where.
+
 ## Who
 
 `new_person(name, age, sex, weight, height_m, face, tone, eyes, shirt, shorts)` blends the MakeHuman artists' shapes (CC0) for that
@@ -26,27 +32,63 @@ age and puts our skeleton in. It takes about a minute with the skin's colours.
 (`base_layer=False`). Someone under 18 can't: there is no setting for it. Child shapes are drawn by artists, never scanned or
 measured from real children.
 
+## Ages
+
+`age` is years (1 to 90) or a name: toddler, young child, child, older child, teenager, young adult, adult, middle-aged, older adult,
+elder (`list_ages`). Heights are the medians of the CDC 2000 growth charts up to 20 and lose what people lose with age after that;
+a child's head is as large for the body as measured children's are (Domljan et al. 2024). `height_m` sets another height.
+
+`change_person(name, age="elder")` changes someone who is already in the scene: a new body is made, the outfit is cut to it, and hair,
+animation, face and lines stay. Travel in a walk is scaled to the new height. One undo step brings the old body back.
+
+## Outfits
+
+```python
+e.character_outfit("Girl", "winter coat", colours={"coat": "red"}, without=["scarf"])
+e.character_outfit("Girl", fabrics={"coat": "canvas"}, fit="loose")   # changes the one she wears
+e.character_outfit("Girl", "none")
+```
+
+Ready outfits: t-shirt and jeans, shirt and trousers, jumper and jeans, tracksuit, t-shirt and shorts, summer dress, jumper and skirt,
+pyjamas, winter coat, evening gown, villager, village dress, traveller, ranger, mage robe, noble. `list_outfits` names every piece, colour
+and fabric. They go on any character with our own skeleton, of any age and build, in about three seconds.
+
+| Choice | What it does |
+| --- | --- |
+| `colours`, `fabrics` | by piece; a colour is a name or three numbers (sRGB, 0 to 1). A dress's or coat's skirts follow it unless named |
+| `fit` | slim, regular, loose |
+| `without` | leaves pieces out |
+| `pieces` | changes a piece's cut (`{"top": {"sleeve": 1.9, "neck": "v"}}`: 1 is the elbow, 2 the wrist) or adds one (`{"belt": {"kind": "belt"}}`) |
+
+The clothes follow the skeleton and what simulated flesh does; skirts and cloaks are kept out of the legs and arms. They are not a cloth
+simulation: they don't swing or catch the wind. For that, make a garment with the cloth tools (docs/CLOTH.md). Skin well under
+the clothes isn't drawn, so it can't come through.
+
 ## Hair
 
-`character_hair(name, style, colour, settings)`. Styles: `bob`, `short`; `none` takes it off. Colours: black, dark brown, brown,
-light brown, red, blonde, grey, or `melanin` and `redness` as numbers.
+`character_hair(name, style, colour, settings)`. `none` takes it off. Colours: black, dark brown, brown, light brown, red, blonde, grey, or
+`melanin` and `redness` as numbers. Styles: short, bob, buzz cut, crew cut, side part, slicked back, pixie, short curls, afro, bob with a
+fringe, shoulder length, long straight, long wavy, long curls, ponytail, low ponytail, pigtails, bun.
 
 | Setting | What it does |
 | --- | --- |
-| `length` | in eye-to-crown heights: of a hair for `short`, how far under the eyes the ends hang for `bob` |
+| `length` | in eye-to-crown heights: of a hair for short and tied styles, how far under the eyes the ends hang for the others |
 | `fringe` | 0 none to 1 cut from deep behind the hairline |
 | `part` | -1 to 1, where the parting is |
-| `wave`, `volume` | how wavy, how far it stands off the head |
+| `wave`, `curl`, `volume` | how wavy, how tightly coiled, how far it stands off the head |
 | `count`, `seed` | film hairs (60,000), another scatter of the same style |
 
 420 guide hairs are moved by the hair solver (gravity, air, the head they rest on); film hairs follow the guides near them. Brows and
 lashes come with every person and ride the skin, so they follow blinks and frowns. The viewport shows 5,000 of the hairs.
-Hair meets the head and neck only, so styles end above the shoulders.
+Long hair is laid on the shoulders, or on the clothes there, wherever the head turns. While a pose is dragged by hand, hair only rides the head.
+
+`character_facial_hair(name, beard, brows, length, colour)`: beards are stubble, short, full, long, goatee and moustache (from 16 years
+on), brows natural, thin, thick, straight, arched and bushy. A beard follows the jaw when the person talks.
 
 ## Moving and looking
 
-- `character_motion(name, "stand")`: motion capture of a real person at ease (100STYLE, CC BY 4.0: keep the credit
-  `list_character_motions` gives). The layer `posture` lets the arms hang; fade it to taste.
+- `character_motion(name, "stand")`: motion capture of a real person at ease, and some seventy more: waves, walks, fights. Poses,
+  "walk to here", "sit on this" and the rest of what people can be told to do: [MOTIONS.md](MOTIONS.md).
 - `character_look_at(name, target, frame)`: the eyes go first, the head follows and takes `head` of the turn, a small blink
   goes with it, and the eyes hold the target while the body moves. `short_by` says how many degrees were out of reach.
 - `face_blink(name, start, end)`: uneven blinks, or exactly at the frames in `at`.
@@ -65,5 +107,5 @@ line on the right picture but does not stretch the voice.
 
 ## Not there yet
 
-Buttons and panels for these commands (the window is being rebuilt), sound while the timeline plays, clothes over the base layer from
-the cloth tools, long hair on shoulders, more motions and hairstyles.
+Buttons and panels for these commands (the window is being rebuilt), sound while the timeline plays, outfits that
+swing by cloth simulation.

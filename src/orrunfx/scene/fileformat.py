@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 38
+FORMAT_VERSION = 40
 
 
 class FormatError(ValueError):
@@ -354,10 +354,6 @@ def _v32_to_v33(d: dict) -> dict:
     return d
 
 
-# settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
-WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
-
-
 def _v33_to_v34(d: dict) -> dict:
     """Format 34: sand stays inside a tank's corners, and a wet bed has no false air pockets (``settings.tight_beds``).
     Older files keep the sand they were saved with."""
@@ -389,6 +385,33 @@ def _v36_to_v37(d: dict) -> dict:
 def _v37_to_v38(d: dict) -> dict:
     """Format 38: ``lighting.night`` (moons, stars and the milky band) and the Move nodes. Older files have neither."""
     return d
+
+
+def _v38_to_v39(d: dict) -> dict:
+    """Format 39: objects hang on other ones and lie in groups (docs/ATTACH.md): ``graph.sets``, and the object settings ``parent``,
+    ``parent_type``, ``sets`` and ``selectable`` do what they say. Older files stored those while nothing read them, so they are taken
+    out: an old shot stays as it was."""
+    g = d.get("graph")
+    if not isinstance(g, dict):
+        return d
+    g.pop("sets", None)
+    props = g.get("props")
+    for name in list(props) if isinstance(props, dict) else ():
+        if isinstance(props[name], dict):
+            props[name] = {k: v for k, v in props[name].items() if k not in ("parent", "parent_type", "sets", "selectable")}
+            if not props[name]:
+                del props[name]
+    return d
+
+
+def _v39_to_v40(d: dict) -> dict:
+    """Format 40: ``characters[].outfit``, a ready outfit's choices, and more hairstyles, brows and beards in ``hairstyle``.
+    Older files have none."""
+    return d
+
+
+# settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
+WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
 
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
@@ -430,6 +453,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     35: ("objects with names and looks, shapes that collide, cloth stiffness (none in older files); the floor stays on", _v35_to_v36),
     36: ("lines that characters say, and hairstyles (none in older files)", _v36_to_v37),
     37: ("a night sky, and moves from here to there (none in older files)", _v37_to_v38),
+    38: ("nothing is attached or grouped: older files only noted it", _v38_to_v39),
+    39: ("characters' ready outfits (none in older files)", _v39_to_v40),
 }
 
 

@@ -580,14 +580,17 @@ def _sheets(b: _Builder) -> None:
 def _cloth(b: _Builder) -> None:
     cloth = getattr(b.shot.snap, "cloth", None) or {}
     for name, c in cloth.items():
-        if name in b.shot.hidden:
+        if name in b.shot.hidden or c.get("of") in b.shot.hidden:
             continue
         tris = np.asarray(c["triangles"], np.int64)
         for panel, fabric, ids in c["panels"]:
             ids = np.asarray(ids, np.int64)
             if len(ids):
+                own = (c.get("colours") or {}).get(panel)  # a ready outfit's, as picked (sRGB)
+                own = None if own is None else _linear(own)
+                mat = b.object_material(name, fabric or "cotton", colour=own)
                 b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids],
-                       _first(b.object_material(name, fabric or "cotton"), lambda fabric=fabric: b.material(fabric or "cotton")))
+                       b.material(fabric or "cotton", colour=own) if mat is None else mat)
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
 
@@ -607,9 +610,11 @@ def _characters(b: _Builder) -> None:
             from orrunrender.strands import Strands
 
             b.sc.add_strands(Strands(*c["hair"].curves(), basis="linear", name=name))
+        if c.get("outfit_error"):
+            b.notes.append(f"{name}: drawn without the outfit ({c['outfit_error']})")
         m = c.get("mesh")
         if m and len(m["triangles"]):
-            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"]):
+            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden")):
                 continue
             if c.get("look_error"):
                 b.notes.append(f"{name}: drawn without its own look ({c['look_error']})")
@@ -642,14 +647,14 @@ def is_scan_skin(store) -> bool:
 EYE = ("eye", "iris", "sclera")
 
 
-def _worn_skin(b: _Builder, name: str, look, points) -> bool:
+def _worn_skin(b: _Builder, name: str, look, points, hidden=None) -> bool:
     """A creator character in its skin (``character.skin_look.SkinLook``): the baked rest store posed by a shell."""
     from orrunrender.principled import Principled
     from orrunrender.shell import ShellMap
     from orrunrender.skin import SkinParams
 
     try:
-        store, shell = look.posed(points, ShellMap)
+        store, shell = look.posed(points, ShellMap, hidden)
     except (OSError, ValueError, KeyError) as e:
         b.notes.append(f"{name}: drawn without its skin ({e})")
         return False
@@ -681,7 +686,7 @@ def _worn_skin(b: _Builder, name: str, look, points) -> bool:
     return True
 
 
-def _character_look(b: _Builder, name: str, look, points) -> bool:
+def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
     """An imported body in its file's own look (``character.body_look.BodyLook``): each part's rest store posed by a
     shell over the posed skin. False (and a note) when the look can't be read: the plain body is drawn."""
     from orrunrender.principled import Principled
@@ -691,9 +696,9 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
     from ..character.skin_look import SkinLook
 
     if isinstance(look, SkinLook):
-        return _worn_skin(b, name, look, points)
+        return _worn_skin(b, name, look, points, hidden)
     try:
-        parts = look.posed_parts(points, ShellMap)
+        parts = look.posed_parts(points, ShellMap, hidden)
     except (OSError, ValueError, KeyError) as e:
         b.notes.append(f"{name}: drawn without its textures ({e})")
         return False
@@ -1815,10 +1820,13 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     from ..weather.cover import adapted
     from ..core.snapshot import snapshot
 
+    from ..core.attach import carry_look
+
     sim = engine.sim
     snap = snapshot(engine, full=True)
-    shot = Shot(scene=engine.scene, snap=snap, look=adapted(look if look is not None else scene_look(engine.scene), snap), camera=camera,
-                frame=int(getattr(sim, "frame", 0) or 0) if frame is None else int(frame))
+    now = int(getattr(sim, "frame", 0) or 0) if frame is None else int(frame)
+    look = carry_look(look if look is not None else scene_look(engine.scene), engine.scene, now, engine.motion)
+    shot = Shot(scene=engine.scene, snap=snap, look=adapted(look, snap), camera=camera, frame=now)
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:
         shot.gas_volume = gas.volume()

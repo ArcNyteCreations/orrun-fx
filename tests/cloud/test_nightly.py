@@ -186,6 +186,16 @@ def test_a_nightly_is_run_again_only_if_it_still_fits():
     assert n.may_rerun({**run, "actor": {"login": "someone"}}, _utc(2026, 12, 22, 20))  # not a nightly
 
 
+def test_while_the_pc_is_in_use_only_the_runs_on_githubs_machines_start():
+    gh = FakeActions(_utc(2026, 12, 22, 11))
+    n.Night(gh, gh.clock, gh.sleep, lambda s: None, held=lambda: True).run()
+    assert {x[0] for x in gh.log} == {s.name for s in n.hosted(dt.date(2026, 12, 22))}
+    gh, answers = FakeActions(_utc(2026, 12, 22, 11)), iter([False, True])  # taken after the first run on it
+    n.Night(gh, gh.clock, gh.sleep, lambda s: None, held=lambda: next(answers, True)).run()
+    on_pc = [s.name for s in n.on_obelisk(dt.date(2026, 12, 22))]
+    assert [x[0] for x in gh.log if x[0] in on_pc] == on_pc[:1]
+
+
 def test_nothing_starts_outside_the_window():
     gh = FakeActions(_utc(2026, 12, 22, 5))
     with pytest.raises(RuntimeError, match="opens at 11:00"):

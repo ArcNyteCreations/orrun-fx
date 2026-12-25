@@ -46,6 +46,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from . import pc_hold
+
 API_URL = "https://api.runpod.io/v2"
 GITHUB_API = "https://api.github.com"
 DEFAULT_GPU = "NVIDIA GeForce RTX 4090"
@@ -608,6 +610,11 @@ def main(argv: list[str] | None = None) -> int:
         if a.render_minutes is not None:
             a.kind = job_kind(a.render_minutes)
         pat = os.environ.get("GH_RUNNER_PAT", "")
+        if bool(pat) and pc_hold.on_hold(a.repo, os.environ.get("GH_ACTIONS_TOKEN") or pat):
+            # not on a paid pod instead either: a hold is no reason to spend money
+            print(f"::notice::skipped: the PC is in use (an open issue has the label {pc_hold.LABEL})", file=sys.stderr)
+            print("none")
+            return 0
         free = bool(pat) and local_runner_free(a.repo, a.local_label, pat)
         online = free or (bool(pat) and a.kind == "long" and local_runner_online(a.repo, a.local_label, pat))
         queued = 0

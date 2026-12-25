@@ -40,9 +40,26 @@ def _head(ch, world):
     return world[i, :3, :3] @ np.linalg.inv(ch.skeleton.bind[i])[:3, :3], world[i] @ np.linalg.inv(ch.skeleton.bind[i])
 
 
-def head_place(c) -> np.ndarray:
-    """Between the eyes of a character at the start of the shot, world metres."""
-    ch, w = _world(c, 0.0)
+class StillFace:
+    """Where the eyes are on someone whose face doesn't move."""
+
+    def __init__(self, eyes: list):
+        self.eyes = eyes  # [(name, place)], as face.Face has them
+
+
+def still_face(c) -> StillFace:
+    from ..solvers.character import load_character
+
+    ch = load_character(c)
+    names = list(ch.skeleton.joints)
+    if not {*HEAD, "l_eye", "r_eye"} <= set(names):
+        raise CantLook("this body has no neck, head and eyes to look with")
+    return StillFace([(n, np.asarray(ch.skeleton.bind[names.index(n)][:3, 3], float)) for n in ("l_eye", "r_eye")])
+
+
+def head_place(c, t: float = 0.0) -> np.ndarray:
+    """Between the eyes of a character at ``t`` seconds, world metres."""
+    ch, w = _world(c, t)
     names = list(ch.skeleton.joints)
     return w[[names.index("l_eye"), names.index("r_eye")], :3, 3].mean(0) + np.asarray(c.position, float)
 

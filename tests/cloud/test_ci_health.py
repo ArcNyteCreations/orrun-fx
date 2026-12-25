@@ -635,3 +635,17 @@ def test_pr_only_runs_audio_zozo_blender_when_their_code_changes():
         assert key in jobs["where"]["outputs"]
     files = next(s for s in jobs["where"]["steps"] if s.get("id") == "files")["run"]
     assert "audio=true\\nzozo=true\\nblender=true" in files  # pushes and the nightly run everything
+
+
+def test_the_watchdog_leaves_nightly_runs_alone():
+    """2026-12-24: it cancelled the 4090 suite and the UI stress run after 95 to 105 minutes, though both are
+    planned to take longer. A thread's own hand-started run of the same workflow is still watched."""
+    run = {"id": 1, "name": "gpu-tests", "status": "in_progress", "conclusion": None, "run_attempt": 1,
+           "head_branch": "main", "event": "workflow_dispatch", "created_at": _iso(130), "updated_at": _iso(1),
+           "html_url": "u1", "head_sha": "s1"}
+    job = {"id": 11, "name": "test", "status": "in_progress", "started_at": _iso(125)}
+    for actor, cancelled in ((d.nightly.BOT, False), ("someone", True)):
+        fake = FakeGitHub({"actions/runs?": {"workflow_runs": [{**run, "actor": {"login": actor}}]},
+                           "actions/runs/1/jobs": {"jobs": [job]}, "actions/runs/1": {"status": "completed"}, "issues?": []})
+        d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
+        assert (("POST", "actions/runs/1/cancel") in [(m, p) for m, p, _ in fake.writes]) is cancelled

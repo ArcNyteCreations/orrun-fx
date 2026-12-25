@@ -323,12 +323,11 @@ class GammaStyle(QProxyStyle):
             isinstance(w, QPushButton) and w.isFlat())
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        if name == "panelHeader":  # a section header: a hairline rule under tracked capitals, never a chip
+        if name == "panelHeader":  # a section header: a quiet band the panel wide (mockup v4)
             s = _snap_rect(r, _dpr(w))
+            p.fillRect(s, _c("band.head"))
             if hover:
                 p.fillRect(s, _c("flat.hover"))
-            p.setPen(QPen(_c("flat.rule"), 1))
-            p.drawLine(QPointF(s.left(), s.bottom()), QPointF(s.right(), s.bottom()))
         elif flat:
             s = _snap_rect(r, _dpr(w))
             if on and not down:

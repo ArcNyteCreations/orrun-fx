@@ -396,7 +396,7 @@ class RenderCommands:
                     if shots and not looks_through:  # nothing in the scene depends on the camera
                         shots.append(replace(shots[0], camera=look_through, notes=list(shots[0].notes)))
                         continue
-                    with scene_view.through(cam):
+                    with scene_view.through(cam), scene_view.carried():
                         shots.append(O.shot_from_engine(self, camera=look_through, frame=now))
             except G.GraphError as e:
                 raise CommandError(f"the camera can't be used: {e}") from None
