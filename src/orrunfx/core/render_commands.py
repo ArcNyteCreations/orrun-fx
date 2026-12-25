@@ -272,7 +272,9 @@ class RenderCommands:
         return self._render_shot(frames, spp, width, height, [(camera, output)])[0]
 
     def _render_shot(self, frames: str, spp: int, width: int, height: int, takes: list[tuple[str, str]], numbers=None) -> list[dict]:
-        """:meth:`_render_takes`, all its pictures on one graphics device."""
+        """:meth:`_render_takes`, all its pictures on one graphics device, with one renderer for those that differ in their camera
+        alone."""
+        from contextlib import closing
         from importlib.util import find_spec
 
         from .commands import CommandError
@@ -281,10 +283,10 @@ class RenderCommands:
             raise CommandError("final renders need Orrun Render (the orrunrender package), which is not installed here")
         from ..render import orrun as O
 
-        with O.one_card():
-            return self._render_takes(frames, spp, width, height, takes, numbers)
+        with O.one_card(), closing(O.Kept()) as kept:
+            return self._render_takes(kept, frames, spp, width, height, takes, numbers)
 
-    def _render_takes(self, frames: str, spp: int, width: int, height: int, takes: list[tuple[str, str]], numbers=None) -> list[dict]:
+    def _render_takes(self, kept, frames: str, spp: int, width: int, height: int, takes: list[tuple[str, str]], numbers=None) -> list[dict]:
         """One pass of the simulation, every frame rendered through each of ``takes``: [(Camera node or "" for the one in use,
         output or "" for the settings' own)]. ``numbers``: only the files with these numbers. Returns render_final's answer for each."""
         from dataclasses import replace
@@ -441,7 +443,7 @@ class RenderCommands:
                     try:
                         res = O.render_scene(scene, per_frame, exr, png, exposure=float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)),
                                              info=frame_info(self.scene, number, look_through, use, (w, h), getattr(self, "scene_path", None)),
-                                             whole=(w, h) if part and not g["region_crop"] else None)
+                                             whole=(w, h) if part and not g["region_crop"] else None, kept=kept)
                     except BaseException:
                         RO.unclaim(made)
                         raise
@@ -453,6 +455,8 @@ class RenderCommands:
                         failed[t][str(number)] = why
                     rows[t].append({"frame": number, **res, "notes": notes + res["notes"]})
                     progress.report(sum(map(len, rows)), max(1, len(pairs)) * len(takes), f"frame {number}: {png}")
+            if not still:  # the simulation wants the graphics card's memory for its next step
+                kept.close()
         answers = []
         for t, clip in enumerate(clips):
             last = rows[t][-1]

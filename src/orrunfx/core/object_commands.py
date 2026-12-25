@@ -449,14 +449,14 @@ class ObjectCommands:
         """The middle of a shape at a frame: what it turns and scales about. For the UI."""
         return [float(x) for x in self._middle(self._shape(object)[1], frame)]
 
-    def shape_boxes(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-        """{object: (low corner, high corner)} of every shape that shows and has an end."""
+    def shape_boxes(self, frame: float = 0.0) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """{object: (low corner, high corner)} of every shape that shows and has an end, at a frame."""
         g = self.scene.graph or G.empty()
         out = {}
         for node in dict.fromkeys(([g["display"]] if g.get("display") in g["nodes"] and SO.display_shown(g) else []) + SO.shown(g)):
             try:
-                f = self.field(node, 0.0)
-                box = f.bounds() if f is not None else getattr(self.geometry(node, frame=0.0), "bounds", lambda: None)()
+                f = self.field(node, frame)
+                box = f.bounds() if f is not None else getattr(self.geometry(node, frame=frame), "bounds", lambda: None)()
             except Exception:  # noqa: BLE001 - a node that can't cook has no place; its own message says why
                 continue
             if box is not None and np.all(np.abs(np.asarray(box, float)) < 1e5):

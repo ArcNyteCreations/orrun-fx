@@ -42,6 +42,10 @@ SETTLE_EVERY = 8  # small steps
 MOST_CORNERS = 60_000  # in all sheets together; past this they still tear, but refine no further
 
 
+def _made_for(groups: int) -> SimpleNamespace:
+    return SimpleNamespace(groups=groups, frames=None, parts=None, longest=None)
+
+
 class TearingSheets(CrumpleSheets):
     """``CrumpleSheets`` whose specs may carry ``tear`` (times the material's tear strain; 0: never) and ``tear_size``
     (m, the smallest triangle side splitting makes)."""
@@ -85,7 +89,7 @@ class TearingSheets(CrumpleSheets):
         self.topology = 0  # counts changes of the mesh; 0: as built
         # what is worked out from the mesh, with the ``topology`` it was worked out for. In a type checkpoints don't walk
         # into: a sim put back a frame must not take these for its own
-        self._made_for = SimpleNamespace(groups=0, frames=None, parts=None)
+        self._made_for = _made_for(0)
         self._sides()
         self._home = {k: getattr(self, k) for k in ("ranges", "count", "faces", "edges", "quads", "v_sheet", "f_sheet", "made", "crack",
                                                     "e_col", "b_col", "fe", "qe", "count")}
@@ -135,25 +139,35 @@ class TearingSheets(CrumpleSheets):
 
     def stretch(self) -> tuple[np.ndarray, np.ndarray]:
         """Per triangle: its largest stretch as a share of what tears it (0 where nothing pulls it), and that pull's
-        direction on the sheet as it was made."""
+        direction on the sheet as it was made (0 where nothing pulls it)."""
         t1, t2, inv, _, rosette = self._frames()
         x = self.x.numpy().astype(float)
-        p = x[self.faces]
-        ds = np.stack([p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]], 2)
-        g = ds @ inv
-        c = np.einsum("fki,fkj->fij", g, g)
-        half, diff, off = 0.5 * (c[:, 0, 0] + c[:, 1, 1]), 0.5 * (c[:, 0, 0] - c[:, 1, 1]), c[:, 0, 1]
+        pa, pb, pc = (np.take(x, self.faces[:, k], 0) for k in range(3))
+        e1, e2 = pb - pa, pc - pa
+        g1, g2 = e1 * inv[:, 0, 0, None], e1 * inv[:, 0, 1, None] + e2 * inv[:, 1, 1, None]  # (inv is upper triangular)
+        dot = lambda a, b: a[:, 0] * b[:, 0] + a[:, 1] * b[:, 1] + a[:, 2] * b[:, 2]  # noqa: E731
+        aa, bb, off = dot(g1, g1), dot(g2, g2), dot(g1, g2)
+        half, diff = 0.5 * (aa + bb), 0.5 * (aa - bb)
         big = np.sqrt(np.maximum(half + np.hypot(diff, off), 0.0)) - 1.0
-        a = 0.5 * np.arctan2(off, diff)
-        cs, sn = np.cos(a), np.sin(a)
-        side = np.linalg.norm(p[:, [1, 2, 0]] - p, axis=2) / self.rest_len.numpy()[self.fe] - 1.0
-        s = np.einsum("fij,fj->fi", rosette, side)
-        now = s[:, 0] * cs * cs + 2 * s[:, 1] * cs * sn + s[:, 2] * sn * sn
-        e = self.s_edge[self.f_sheet]
-        yields = e[:, 1] + e[:, 2] * self.e_plastic.numpy()[self.fe].mean(1)
         lim = self.s_limit[self.f_sheet]
-        r = np.where((lim > 0) & (now > PULLED * yields), big / np.where(lim > 0, lim, 1.0), 0.0)
-        return np.maximum(r, 0.0), t1 * cs[:, None] + t2 * sn[:, None]
+        r, d = np.zeros(len(big)), np.zeros((len(big), 3))
+        on = np.flatnonzero((lim > 0) & (big > 0))  # the rest is looked at only where something may be pulled
+        share = big[on] / lim[on]
+        if not len(on) or share.max() < REFINE_AT:
+            r[on] = share  # (at most this much, and nothing happens below REFINE_AT)
+            return r, d
+        a = 0.5 * np.arctan2(off[on], diff[on])
+        cs, sn = np.cos(a), np.sin(a)
+        fe = self.fe[on]
+        long = np.stack([np.sqrt(dot(u, u)) for u in (e1[on], (pc - pb)[on], e2[on])], 1)
+        side = long / self.rest_len.numpy()[fe] - 1.0
+        s = np.einsum("fij,fj->fi", rosette[on], side)
+        now = s[:, 0] * cs * cs + 2 * s[:, 1] * cs * sn + s[:, 2] * sn * sn
+        e = self.s_edge[self.f_sheet[on]]
+        yields = e[:, 1] + e[:, 2] * self.e_plastic.numpy()[fe].mean(1)
+        r[on] = np.where(now > PULLED * yields, share, 0.0)
+        d[on] = t1[on] * cs[:, None] + t2[on] * sn[:, None]
+        return r, d
 
     # -- stepping ---------------------------------------------------------------------------------------------
     def step(self, dt: float) -> None:
@@ -227,12 +241,15 @@ class TearingSheets(CrumpleSheets):
         two agree (Rivara), so no triangle is cut across a short side and none has two edges halved at once."""
         if self.count >= MOST_CORNERS:
             return np.zeros(0, np.int64)
-        ln = np.linalg.norm(self.made[self.edges[:, 0]] - self.made[self.edges[:, 1]], axis=1)
-        # ties broken by the edge's number, the same way from both sides
-        rank = np.empty(len(ln), np.int64)
-        rank[np.lexsort((np.arange(len(ln)), np.round(ln, 9)))] = np.arange(len(ln))
-        k = np.argmax(rank[self.fe], axis=1)
-        longest = self.fe[np.arange(len(self.fe)), k]
+        got = self._made_for.longest
+        if got is None or got[0] != self.topology:
+            ln = np.linalg.norm(self.made[self.edges[:, 0]] - self.made[self.edges[:, 1]], axis=1)
+            # ties broken by the edge's number, the same way from both sides
+            rank = np.empty(len(ln), np.int64)
+            rank[np.lexsort((np.arange(len(ln)), np.round(ln, 9)))] = np.arange(len(ln))
+            k = np.argmax(rank[self.fe], axis=1)
+            got = self._made_for.longest = (self.topology, ln, self.fe[np.arange(len(self.fe)), k])
+        _, ln, longest = got
         hot = np.flatnonzero((r > REFINE_AT) & (ln[longest] > 2 * self.s_size[self.f_sheet] * 0.999))
         if not len(hot):
             return hot
@@ -257,14 +274,16 @@ class TearingSheets(CrumpleSheets):
         if r.max() < TIP:
             return np.zeros(0, np.int64)
         area = self._frames()[3]
-        t = np.zeros((self.count, 3, 3))
-        w = np.zeros(self.count)
-        per = (area * r)[:, None, None] * d[:, :, None] * d[:, None, :]
-        for k in range(3):
-            np.add.at(t, self.faces[:, k], per)
-            np.add.at(w, self.faces[:, k], area)
         near = np.unique(self.faces[r >= TIP])  # (an average over the triangles round it reaches that only here)
-        val, vec = np.linalg.eigh(t[near] / w[near][:, None, None])
+        at = np.full(self.count, -1, np.int64)
+        at[near] = np.arange(len(near))
+        fs = np.flatnonzero((at[self.faces] >= 0).any(1))
+        per = (area[fs] * r[fs])[:, None, None] * d[fs][:, :, None] * d[fs][:, None, :]
+        to = at[self.faces[fs]].T.ravel()
+        on = to >= 0
+        add = lambda a: np.bincount(to[on], np.tile(a, 3)[on], len(near))  # noqa: E731
+        t, w = np.stack([add(per[:, i, j]) for i in range(3) for j in range(3)], 1).reshape(-1, 3, 3), add(area[fs])
+        val, vec = np.linalg.eigh(t / w[:, None, None])
         over = val[:, 2] / np.array([1.0, TIP, FLANK])[self.crack[near]]
         hot = np.flatnonzero(over >= 1.0)
         if not len(hot):
@@ -484,7 +503,7 @@ class TearingSheets(CrumpleSheets):
         for k, a in self._home_arrays.items():
             setattr(self, k, wp.array(a, dtype=self._home_types[k], device=self.device))
         if self.topology:
-            self.topology, self._made_for = 0, SimpleNamespace(groups=-1, frames=None, parts=None)
+            self.topology, self._made_for = 0, _made_for(-1)
         self.lost_fold[:] = 0
         self.lost_work[:] = 0
         super().reset()

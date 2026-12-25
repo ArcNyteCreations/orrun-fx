@@ -25,8 +25,19 @@ HANDLES = ("auto", "vector", "aligned", "free")
 MAX_POINTS = 2000
 
 
+def place(co) -> list[float]:
+    """``co`` as [x, y, z]; ValueError when it isn't three finite numbers."""
+    try:
+        c = [float(v) for v in co]
+    except (TypeError, ValueError, OverflowError):
+        c = []
+    if len(c) != 3 or not np.isfinite(c).all():
+        raise ValueError(f"a curve point is [x, y, z], three numbers, not {co!r:.80}")
+    return c
+
+
 def point(co, radius: float = 1.0, tilt: float = 0.0, handle: str = "auto") -> dict:
-    c = [float(v) for v in co]
+    c = place(co)
     return {"co": c, "left": list(c), "right": list(c), "handle": handle, "radius": float(radius),
             "tilt": float(tilt)}  # fmt: skip
 
@@ -190,16 +201,17 @@ def move(pts: list, index: int, co=None, left=None, right=None, cyclic: bool = F
     p = out[index]
     c = np.asarray(p["co"], np.float64)
     if co is not None:
-        d = np.asarray(co, np.float64) - c
+        d = np.asarray(place(co)) - c
         p["co"] = list(c + d)
         p["left"] = list(np.asarray(p["left"]) + d)
         p["right"] = list(np.asarray(p["right"]) + d)
     for side, val in (("left", left), ("right", right)):
         if val is None:
             continue
+        val = place(val)
         if p["handle"] in ("auto", "vector"):
             p["handle"] = "aligned" if p["handle"] == "auto" else "free"
-        p[side] = [float(v) for v in val]
+        p[side] = list(val)
         if p["handle"] == "aligned":
             other = "right" if side == "left" else "left"
             v = np.asarray(val, np.float64) - c
