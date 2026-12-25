@@ -1,0 +1,193 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 40,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": null,
+    "cloth_backend": "auto",
+    "cloth_groups": false,
+    "cloth_unified": false,
+    "cloth_unified_hung": false,
+    "sims_together": false,
+    "rigid_engine": "newton",
+    "hair_engine": "warp",
+    "open_water": false,
+    "tight_beds": false,
+    "repeatable": false,
+    "sleep": true,
+    "rigid_substeps": 0,
+    "rigid_iterations": 0
+  },
+  "tank": null,
+  "rigid_boxes": [],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "weathers": [],
+  "forces": [],
+  "characters": [
+    {
+      "name": "hero",
+      "package": "characters/biped/biped.usda",
+      "tier": "far",
+      "flesh": {},
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "output": "mesh",
+      "blend": "limits",
+      "activation": "keys",
+      "solver": "character",
+      "channels": {
+        "lowerarm.L.rx": [
+          [
+            24.0,
+            60.0,
+            "ease"
+          ]
+        ],
+        "lowerarm.L.ry": [
+          [
+            24.0,
+            0.0,
+            "ease"
+          ]
+        ],
+        "lowerarm.L.rz": [
+          [
+            24.0,
+            0.0,
+            "ease"
+          ]
+        ],
+        "upperarm.L.rx": [
+          [
+            0.0,
+            0.0,
+            "ease"
+          ],
+          [
+            24.0,
+            80.0,
+            "ease"
+          ]
+        ],
+        "upperarm.L.ry": [
+          [
+            0.0,
+            0.0,
+            "ease"
+          ],
+          [
+            24.0,
+            0.0,
+            "ease"
+          ]
+        ],
+        "upperarm.L.rz": [
+          [
+            0.0,
+            0.0,
+            "ease"
+          ],
+          [
+            24.0,
+            40.0,
+            "ease"
+          ]
+        ]
+      },
+      "layers": [
+        {
+          "name": "nod",
+          "mode": "add",
+          "weight": 0.5,
+          "mute": false,
+          "channels": {}
+        }
+      ],
+      "contacts": [],
+      "live": [],
+      "speech": [],
+      "hairstyle": {
+        "style": "bob",
+        "length": 0.8,
+        "melanin": 0.5,
+        "redness": 0.35
+      },
+      "outfit": {
+        "outfit": "villager",
+        "colours": {
+          "top": "red"
+        }
+      },
+      "fps": 24.0
+    }
+  ],
+  "hair": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "sim_scene": null,
+  "markers": [],
+  "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "active_camera": "",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0,
+    "glare": 0.0,
+    "glare_size": 0.03,
+    "glare_streaks": 0,
+    "glare_angle": 0.0,
+    "options": {},
+    "viewing": {}
+  },
+  "lighting": null,
+  "matches": [],
+  "compose": null,
+  "graph": {
+    "nodes": {},
+    "links": []
+  },
+  "anim": null
+}

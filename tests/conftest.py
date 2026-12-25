@@ -135,7 +135,7 @@ def pytest_terminal_summary(terminalreporter):
 
 _ONE_WORKER_MODULES = {"test_cloth_gate.py", "test_fluid_tank_gate.py", "test_pod_crash_gate.py",
                        "test_modeling_modes.py", "test_sculpt_mode.py", "test_paint_mode.py", "test_scan_skin.py",
-                       "test_body_look.py", "test_person_skin.py", "test_rig_ui.py", "test_rig_mocap_ui.py"}
+                       "test_body_look.py", "test_person_skin.py", "test_rig_ui.py", "test_rig_mocap_ui.py", "test_armor.py"}
 
 # Slow tests that run only on the CPU (device="cpu"). The CPU CI jobs run them on every PR; the GPU job
 # deselects them (-m "not cpu_heavy") so its time goes to tests that touch CUDA.
