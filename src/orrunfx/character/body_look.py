@@ -289,7 +289,8 @@ def _sheet(points, tris, look, sel, picture: Path | None) -> tuple[dict, dict]:
     _u, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
     arrays = {"ids": v[first].astype(np.int32), "tris": inv.reshape(-1, 3).astype(np.int32), "uv": uv[first].astype(np.float32)}
     rough = float(_read(m.orm, look.uv[sel])[..., 1].mean() / 255.0)
-    return arrays, {"picture": picture.name, "roughness": round(rough, 4), "repeats": bool(whole), **({"shade": True} if m.shade else {})}
+    return arrays, {"picture": picture.name, "roughness": round(rough, 4), "repeats": bool(whole), **({"shade": True} if m.shade else {}),
+                    **({} if m.shine is None else {"shine": round(float(m.shine.mean()) / 255.0, 4)})}
 
 
 def _sized(img: np.ndarray, w: int, h: int) -> np.ndarray:
@@ -647,7 +648,8 @@ class BodyLook:
                     tris = tris[~hidden[ids][tris].all(1)]
                 if len(tris):
                     pts = np.asarray(posed, np.float64)[ids]
-                    says = {"picture": self.folder / p["picture"], "roughness": p["roughness"], "repeats": p["repeats"], "shade": p.get("shade", False)} if "picture" in p else {}
+                    says = {"picture": self.folder / p["picture"], "roughness": p["roughness"], "repeats": p["repeats"], "shade": p.get("shade", False),
+                            "shine": p.get("shine", 1.0)} if "picture" in p else {}
                     out.append((p["name"], p["kind"], says, (pts, tris, _smooth(pts, tris, self.rest[ids]), self.arrays.get(f"uv{k}"))))
                 continue
             j = p.get("shell", k)

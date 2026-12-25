@@ -771,7 +771,8 @@ def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv
         b.cards.add(b.sc.meshes[-1].material)
         return
     cover = at[3]
-    lobe = L.Lobe(V.to(cover, 3), {"base": V.to(at, 3), "roughness": V.const(max(says["roughness"], 0.05)), "ior": V.const(1.5)})
+    lobe = L.Lobe(V.to(cover, 3), {"base": V.to(at, 3), "roughness": V.const(max(says["roughness"], 0.05)), "ior": V.const(1.5),
+                                     "spec_level": V.const(0.5 * says.get("shine", 1.0))})
     text = L.dump(L.Shader([lobe], through=V.to(1.0 - cover, 3)))
     b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
     b.cards.add(b.sc.meshes[-1].material)

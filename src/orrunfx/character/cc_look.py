@@ -43,6 +43,7 @@ SWITCHES = {"activehumancolor": (), "activeblendmap": ("blendmapcolor", "blendma
             "active": ("skincolorrange", "range", "skinpreset", "red", "yellow", "black"),
             "basecolorblend2strength": ("basecolorblend2",), "basecolormapbrightness": (), "basecolormapsaturation": (),
             "blendmap2strength": ("eyeblendmap2",), "irisinnerscale": ("irisinnercolor", "innerirismask")}  # fmt: skip
+PLAIN_SHINE = 0.5  # the specular level of any plain surface (4 % seen straight on), as Blender counts it
 SKIN_ROUGHNESS_POWER = 0.75  # its skin's roughness to ours: the setting soupday's cc_blender_tools uses for Cycles
 
 
@@ -216,34 +217,39 @@ def _at(img: np.ndarray, h: int, w: int, rows: np.ndarray) -> np.ndarray:
 
 def _card(m: Material, s: Settings, picture) -> list[str]:
     """Lashes, brows and hair cards in place: the material's tint, and for the hair shader its own colour from
-    root to tip and its dyes. Character Creator doesn't publish that shader: the picture gives light and dark here, the
-    settings the colour. Its colours are light, not screen numbers: read as screen numbers brows come out half as bright
-    as in its own picture."""
+    root to tip and its dyes. Character Creator doesn't publish that shader. Where root and tip are at full strength nothing of
+    the picture's own colour is left, not even its light and dark: that is how cc_blender_tools mixes them, and CC4's own
+    picture shows one even brown. The colours are light, not screen numbers: read as screen numbers brows come out half
+    as bright as in its own picture. How much of a hair's plain shine is left, "Hair Specular Map Strength", goes with it."""
     used = []
     v, c = s.values, s.colours
     if v.get("activechangehaircolor") and v.get("useroottipcolor") and "rootcolor" in c and "tipcolor" in c:
         own = _to_linear(m.colour[..., :3] / 255.0).astype(np.float32)
+        own = 1.0 + min(max(v.get("basecolormapstrength", 1.0), 0.0), 1.0) * (own - 1.0)
         h, w = own.shape[:2]
-        rows, grey = np.arange(h), own.mean(-1, keepdims=True)
-        cover = _at(m.alpha.reshape(*m.alpha.shape[:2], -1)[..., :1], h, w, rows).astype(np.float32) + 1e-3
-        shade = np.clip(grey / max(float((grey * cover).sum() / cover.sum()), 1e-4), 0.25, 2.5)
+        rows = np.arange(h)
         root = picture("hairrootmap")
         t = np.full((h, w, 1), 0.5, np.float32) if root is None else _at(root[..., :1], h, w, rows).astype(np.float32) / 255.0
         if v.get("invertroottip"):
             t = 1.0 - t
         side = {k: min(max(v.get(f"{k}colorstrength", 1.0), 0.0), 1.0) for k in ("root", "tip")}
         k = side["root"] + t * (side["tip"] - side["root"])
-        out = own + k * ((c["rootcolor"] + t * (c["tipcolor"] - c["rootcolor"])) * shade - own)
+        out = own + k * ((c["rootcolor"] + t * (c["tipcolor"] - c["rootcolor"])) - own)
         strands = picture("hairidmap")
         for n in ("1st", "2nd") if strands is not None else ():
             dye, span = c.get(f"{n}dyecolor"), c.get(f"{n}dyedistributionfromgrayscale")
             if dye is not None and span is not None:
                 x = _at(strands[..., :1], h, w, rows).astype(np.float32) / 255.0
                 lo, mid, hi = (float(a) for a in span)
-                on = np.clip(np.minimum((x - lo) / max(mid - lo, 1e-3), (hi - x) / max(hi - mid, 1e-3)), 0.0, 1.0)
-                out += on * min(max(v.get(f"{n}dyestrength", 0.0), 0.0), 1.0) * (dye * shade - out)
+                on = _smooth(np.minimum((x - lo) / max(mid - lo, 1e-3), (hi - x) / max(hi - mid, 1e-3)))
+                out += on * min(max(v.get(f"{n}dyestrength", 0.0), 0.0), 1.0) * (dye - out)
         m.colour = np.round(255.0 * _to_srgb(out)).astype(np.uint8)
         used.append("hair colour")
+    if (k := v.get("hairspecularmapstrength")) is not None:
+        got = picture("specular")
+        level = min(max(k, 0.0), 1.0) * (1.0 if got is None else float(got[..., 0].mean()) / 255.0)
+        m.shine = np.full((4, 4), round(255.0 * min(level / PLAIN_SHINE, 1.0)), np.uint8)
+        used.append("hair shine")
     return used
 
 
@@ -297,8 +303,9 @@ def _eye_shadow(m: Material, s: Settings) -> list[str]:
     """The soft shade Character Creator lays over the eye, in place, from its settings alone (its picture is empty). Its sheet
     runs from the outer corner (u 0) to the inner, from the lower lid (v 0) to the upper. Each side is full up to its own
     number from the edge and gone at the range beyond. That reading and the plain strengths are ours: the shader isn't
-    published. It is a filter with no light of its own, or a black pupil would turn brown behind it: light crosses the sheet on its
-way in and out, so each crossing takes the root of what is left."""
+    published. Past the tear duct's place there is no shade (as cc_blender_tools reads that setting, faded over half of what is
+    left of the sheet): the pink corner of the eye stays pink. The sheet is a filter with no light of its own, or a black pupil
+    would turn brown behind it: light crosses it on its way in and out, so each crossing takes the root of what is left."""
     v, n = s.values, 256
     across = (np.arange(n, dtype=np.float32) + 0.5) / n
     u, down = np.meshgrid(across, across)  # rows from the upper lid
@@ -308,12 +315,14 @@ way in and out, so each crossing takes the root of what is left."""
         wide = (1.0 - a) * min(max(v.get(f"{name}range", 1.0), 0.0), 1.0)
         return (1.0 - _smooth((d - a) / max(wide, 1e-3))) * (dict.get(v, name) is not None)
 
+    duct = min(max(v.get("tearductposition", 1.0), 0.0), 1.0)
+    here = 1.0 - _smooth((u - duct) / (0.5 * (1.0 - duct))) if duct < 0.999 else 1.0
     left, light = np.ones((n, n), np.float32), np.zeros((n, n, 3), np.float32)
     for k in ("shadow", "shadow2"):
         clear = np.ones_like(left)
         for name, d in (("top", down), ("bottom", 1.0 - down), ("innercorner", 1.0 - u), ("outercorner", u)):
             clear *= 1.0 - side(k + name, d)
-        a = min(max(v.get(f"{k}strength", 0.0), 0.0), 1.0) * (1.0 - clear)
+        a = min(max(v.get(f"{k}strength", 0.0), 0.0), 1.0) * (1.0 - clear) * here
         light = light * (1.0 - a[..., None]) + a[..., None] * s.colours.get(f"{k}color", np.zeros(3, np.float32))
         left *= 1.0 - a
     cover = 1.0 - left
@@ -456,6 +465,13 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
         if got is not None or level < 0.995:
             m.shine = _scaled(np.full((4, 4), 255, np.uint8) if got is None else got[..., 0], level)
             used.append("shine mask" if got is not None else "shine")
+        if (got := picture("mouthcavitymaskandao")) is not None:  # red, green and blue: inside the mouth and nostrils nothing shines
+            shut = got[..., :3].min(-1)  # (its darkening, "Nostril Ao" and such, is left out: the light finds these places dark itself)
+            if m.shine is not None:
+                size = tuple(max(x) for x in zip(shut.shape, m.shine.shape, strict=True))
+                shut = np.round(_at(m.shine, *size, np.arange(size[0])) * (_at(shut, *size, np.arange(size[0])) / 255.0)).astype(np.uint8)
+            m.shine = shut
+            used.append("no shine in mouth and nostrils")
     skin = rough is not None and "microroughnessscale" in v and not v.get("keeporiginalroughness", 0.0)  # its skin shader
     power = SKIN_ROUGHNESS_POWER if skin else 1.0
     if micro is None and len(layers) < 2 and all(k == 1.0 and up for _i, k, up in layers):

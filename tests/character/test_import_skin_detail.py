@@ -547,6 +547,14 @@ def test_cards_take_character_creators_colours(tmp_path):
     m.colour = grey
     CC._card(m, says, lambda n: {"hairrootmap": root, "hairidmap": np.full((8, 8, 4), 150, np.uint8)}.get(n))
     assert np.abs(m.colour[0, 0] - screen(134, 67, 33.5)).max() <= 1  # half dyed where the strands' grey is the dye's
+    # at full strength the picture's own light and dark is gone; what is left of the plain shine is the maker's number
+    m.colour = np.tile(np.linspace(20, 250, 8).astype(np.uint8)[:, None, None], (1, 8, 3))
+    says.values["hairspecularmapstrength"] = 0.1
+    CC._card(m, says, lambda n: {"hairrootmap": root}.get(n))
+    assert np.ptp(m.colour[:, 0].astype(int), 0).max() == 0 and abs(m.shine.mean() / 255 - 0.2) < 0.01
+    v = np.array([[0, 0, 0], [1, 0, 0], [0, 0, 1.0]])
+    look = LR.FileLook(np.zeros(1, int), np.array([[[0, 0], [1, 0], [0, 1.0]]]), [m], [])
+    assert BL._sheet(v, np.array([[0, 1, 2]]), look, np.array([0]), tmp_path / "card.png")[1]["shine"] == pytest.approx(0.2, abs=0.01)
 
 
 def test_the_eye_is_painted_as_its_shader_says(tmp_path):
@@ -612,6 +620,9 @@ def test_the_shade_round_the_eyes_comes_from_its_settings(tmp_path):
         assert np.allclose(left[1], 0.9 * 0.75 + both / 255, atol=0.02)
         assert (left[1] < left[128]).all() and (left[128] < left[220]).all() and left[-1].sum() < left[220].sum()  # darkest under the upper lid
         assert left[1, 0] > left[1, 1] > left[1, 2]  # red-brown
+        m.colour[:] = 255
+        CC._eye_shadow(m, CC._settings({"Custom Shader": {"Variable": {**says, "Tear Duct Position": 0.8}}}))
+        assert m.alpha[1, 200] > 70 and m.alpha[:, 232:].max() == 0  # none on the pink corner
 
 
 def test_a_shine_mask_reaches_the_skins_tiles(tmp_path):
@@ -644,6 +655,22 @@ def two_balls(gap: float):
     v = np.asarray(v, float)[:, [2, 0, 1]]  # the poles, where triangles are finest, face each other
     up = np.array([0.025 + 0.5 * gap, 0.0, 0.0])
     return np.concatenate([v - up, v + up]), np.concatenate([f, np.asarray(f) + len(v)])
+
+
+def test_nothing_shines_inside_the_mouth(tmp_path):
+    """RLHead's cavity mask, whatever its size beside the specular mask's: dark in any of red, green and blue is a hollow."""
+    look = cc_file(tmp_path, _Specular=0.4)
+    doc = json.loads((tmp_path / "girl.json").read_text())
+    said = doc["girl"]["Object"]["girl"]["Meshes"]["body"]["Materials"]["Std Skin.Head"]["Custom Shader"]["Image"]
+    said["Specular Mask"], said["Mouth Cavity Mask and AO"] = {"Texture Path": "spec.png"}, {"Texture Path": "mouth.png"}
+    D.write_png(tmp_path / "spec.png", np.full((64, 64, 3), 128, np.uint8))
+    hollow = np.full((32, 32, 3), 255, np.uint8)
+    hollow[:, :8, 1] = 0
+    D.write_png(tmp_path / "mouth.png", hollow)
+    (tmp_path / "girl.json").write_text(json.dumps(doc))
+    CC.finish(look, tmp_path / "girl.fbx")
+    shine = look.materials[0].shine
+    assert shine.shape == (64, 64) and shine[:, :14].max() == 0 and abs(int(shine[0, 60]) - 128 * CC.SHINE * 0.4) <= 1
 
 
 def test_touching_skin_is_held_apart():

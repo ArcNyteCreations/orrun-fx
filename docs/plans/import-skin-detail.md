@@ -41,8 +41,8 @@ micro-normal. Its material then offers normal strength, roughness and subsurface
 Lashes, brows and hair cards are kept as the triangles they are, with their picture of colour and opacity (up to 2048
 pixels a side of what they use), and the film renderer reads it at every hit, shadows too. Cornea and tear line are thin
 clear films with a real reflection; the eye then loses the wet coat that stood in for them. Character Creator's tint,
-opacity and hair colours (root, tip, dyes) are read from the .json; its hair shader isn't published, so the picture gives
-light and dark and the settings the colour. All of it is body points, so poses and face shapes carry it.
+opacity and hair colours (root, tip, dyes) and plain shine are read from the .json; its hair shader isn't published, so they
+are mixed as cc_blender_tools does (see Third round). All of it is body points, so poses and face shapes carry it.
 
 | Blender | Here |
 | --- | --- |
@@ -121,7 +121,7 @@ The look check against CC4 on the licensed body runs on the owner's PC only, onc
   light, so the lens' effect is in the picture. **Gap:** no parallax from the side; iris depth, iris and sclera normals and corner darkness unused.
 - **Shade round the eyes** (`_eye_shadow`). The ranges are as cc_blender_tools hands them on; strengths are taken as written, not fitted.
   The sheet is a filter with no light of its own: drawn as a lit card it turned black pupils brown.
-  **Gap:** the arcs, blur and offsets are not used.
+  **Gap:** the arcs, blur, offsets and tear duct contrast are not used.
 - **Clear cards and the skin just behind them.** A ray that passed a card went on 0.01 mm behind it, past any skin in that gap: thin black
   lines where a brow card crosses the forehead. It now looks for skin from the card itself on (`g_sheet_back`, scene.slang).
 - **Light under the skin passes what lies in the skin** (`walk_passes`, film.slang): hair cards that dip into it, and other parts of the body,
@@ -129,6 +129,24 @@ The look check against CC4 on the licensed body runs on the owner's PC only, onc
   skin from outside (a nail) still ends the walk.
 - **Hair and brow colours are light, not screen numbers**: read the other way brows came out 7 to 11 L* too dark.
 - **Clear films** reflected a lamp only when the reflection was picked, and then counted its rarity again, so eye highlights were speckled.
+
+### Third round (2026-12-25)
+
+Read from cc_blender_tools' node groups (facts only, no code), each checked against CC4's own picture of the body.
+
+- **Brows too dark, gray and streaky.** The hair colour was multiplied by the picture's light and dark. With root and tip at full strength
+  nothing of the picture's colour is left; CC4 shows one even brown too. The plain shine of a card is "Hair Specular Map Strength" times a
+  normal surface's half (0.1 here: a fifth of what we drew, which is what grayed them). Dyes fade in smoothly.
+  **Gap:** no highlight along the hair, no light through it, and vertex colours are not read.
+- **Inner eye corners.** Black only without bounced light, where no lamp reaches them; with it they are red-brown (median L* 34 against 36).
+  CC4 has no shade past "Tear Duct Position", ours was darkest there.
+- **No shine inside mouth and nostrils** (`Mouth Cavity Mask and AO`: red, green, blue). Its darkening (nostril, lip gap, inner mouth
+  AO) is left out on purpose: traced light finds those places dark by itself. `Edge Roughness Multiplier` has no published meaning, and
+  cc_blender_tools leaves it out too.
+- **Freckles** (0.3 to 2.5 mm, red against green, on her cheek): 4.0 % in the picture, 3.9 % stored, 4.2 % rendered, 4.9 % in CC4's picture. So the
+  import and the render keep what the picture has at that size; the evenly lit test ball keeps all of it too, and about 8 % less with shine on top.
+  **Open:** over 1 to 5 mm we show about 0.75 of CC4's contrast, and an older Cycles picture was closer to CC4. Cause not found.
+- **Open:** lower lip and under the eyes stay a little shinier than CC4 (brightest 1 %: about 2 L* with bounced light, 3 to 4 without).
 
 ## Next step, not done here
 A CC4 FBX comes in at the wrong height (Kestrel: 1.797 m, approved 1.703 m). CC4 keeps body proportions as bone scale and
