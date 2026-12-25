@@ -545,7 +545,7 @@ def rerebrace(kit: Kit):
     tube = m["upper"]
     c = _crook(end, -1.0, 0.055 * kit.k, 0.75 * (end - top))
     out = np.arctan2(m["away"] @ tube.v, m["away"] @ tube.u)
-    first = lambda a: top + 0.050 * kit.k * smooth((-np.cos(a - out) - 0.1) / 0.8)  # hollowed out for the armpit  # noqa: E731
+    first = lambda a: top + 0.065 * kit.k * smooth((0.45 - np.cos(a - out)) / 1.2)  # hollowed out for the armpit  # noqa: E731
     wrap, front = 235.0, float(np.degrees(out))  # open against the chest
     sol = shell(kit, tube, first, c, wrap=wrap, front=front, relief=_limb_relief(kit, tube, top, end))
     straps = _straps(kit, tube, [top + 0.62 * (end - top)], wrap, front)
@@ -556,12 +556,12 @@ def vambrace(kit: Kit):
     s, k, p = _side(kit.name), kit.k, kit.p
     m = _arm(kit, s)
     tube = m["lower"]
-    end = m["low_long"] - (0.085 if f"{s} gauntlet" in kit.names else 0.028) * k  # a gauntlet's cuff goes over it
+    end = m["low_long"] - (0.085 if kit.name.replace("vambrace", "gauntlet") in kit.names else 0.028) * k  # a gauntlet's cuff goes over it
     c = _crook(m["hl"], 1.0, 0.045 * k, 0.08 * k)
     flare = lambda q, _a: 0.012 * p["flare"] * k * smooth((q - end + 0.03 * k) / (0.03 * k)) * 0.5  # noqa: E731
     sol = shell(kit, tube, c, end, extra=flare, relief=_limb_relief(kit, tube, m["hl"], end))
     r = tube.at(np.array([0.45 * m["low_long"], 0.75 * m["low_long"]]), np.zeros(2))
-    kit.memo[f"vambrace {s}"] = float(tube.at(np.linspace(0.5, 0.95, 10)[:, None] * m["low_long"], np.linspace(0, 6.2, 30)[None]).max()) + kit.t + 0.006 * p["flare"] * k
+    kit.memo[f"vambrace {s}"] = float(tube.at(np.linspace(0.5, 0.95, 10)[:, None] * m["low_long"], np.linspace(0, 6.2, 30)[None]).max()) + kit.t + (0.006 * p["flare"] + 2.2 * p["edge_size"]) * k
     del r
     kit.add([sol, *kit.rivet(sol, 0.03, only=lambda q: (q - m["wr"]) @ tube.d < -0.6 * m["low_long"] + 0.05 * k)], Slide(f"{s}_lowarm~"), group=f"{s} forearm")
 
@@ -644,7 +644,7 @@ def gauntlet(kit: Kit):
     wrist_r = float(low.at(np.full(30, cone), np.linspace(0, 6.2, 30)).max())
     jt = _joint(f, f"{s}_wrist", "flexion", unit(el - wr), ahead, back)
     around = f.x[(np.linalg.norm(f.x - wr, axis=1) < 0.05 * k) & (f.side == (1.0 if s == "l" else -1.0))]
-    _fit(jt, around, grow, (55.0, jt.whole - 40.0), 0.0, round_=wrist_r * 1.02 + kit.t)
+    _fit(jt, around, grow, (55.0, jt.whole - 40.0), 0.0, round_=1.16 * (wrist_r + kit.t))
     jt.r = jt.width = max(jt.r, jt.width)
     jt.mid, jt.square = 0.0, 2.0  # part of a ball: it turns every way in it
     tube = Tube(f.x[f.limb(s, "arm") & (f.down_arm > 1.2)], wr, el - wr, back, 0.0, 0.6 * cone, 0.0, soft=2)
@@ -881,6 +881,10 @@ def sabaton(kit: Kit):
     lo, hi = sorted((sides - jb.pivot) @ jb.axis)
     high = float(tube.at(np.array([b0]), np.zeros(1))[0]) + kit.t + h - ball[2]
     jb.r, jb.mid, jb.width = max(jb.r, 1.1 * high), 0.5 * (lo + hi), 0.5 * (hi - lo)
+    # its shoulders are as square as the foot's
+    S, A = np.meshgrid(b0 + np.linspace(-0.3, 0.3, 7) * jb.r, np.radians(np.linspace(-80, 80, 33)))
+    qx, _a, qr = jb.seen(tube.place(S, A, tube.at(S, A) + kit.t).reshape(-1, 3))
+    jb.r = min(max(jb.r, float((qr / np.maximum(jb.rim(qx) / jb.r, 0.55)).max())), 1.35 * high)
     room = np.sqrt(max(jb.r**2 - high**2, 0.0))
     psi = float(np.degrees(np.arcsin(min(high / jb.r, 0.97))))
     lames(kit, jb, foot, toes, (psi, psi), p["lames"], make=replace(mk, band=0.0), group=f"{s} toes", rivet=False, side=0.997, taper=0.0, edge="plain")
@@ -997,7 +1001,7 @@ def pauldron(kit: Kit):
     # angles about the front-to-back line through the joint: 0 to the neck, 90 up, then down the outside of the arm
     e1, e2, axis = -away, UP, FRONT
     arm = float(np.degrees(np.arctan2(m["d"] @ e2, m["d"] @ e1)) % 360.0)
-    last = arm - float(np.degrees(np.arcsin(min(m["arm"] / m["r"], 0.97)))) + 12.0
+    last = arm - float(np.degrees(np.arcsin(min(m["arm"] / m["r"], 0.97)))) - 1.0
     cop0, cop1 = 52.0, 150.0
     step = (last - cop1) / max(n - 1, 1)
     base = m["r"] + kit.t * 0.0
@@ -1668,7 +1672,7 @@ class Armor:
         self.probe = []
         for p in self.plates:
             n = len(p.solid.skin)
-            pick = np.arange(n) if n <= 260 else np.sort(rng.choice(n, 260, replace=False))
+            pick = np.arange(n) if n <= 420 else np.sort(rng.choice(n, 420, replace=False))
             self.probe.append((p.solid.skin[pick] - p.solid.normal[pick] * self.settings["pieces"][p.piece]["thickness"] * self.scale, p.solid.normal[pick]))
 
     # -- moving ---------------------------------------------------------------------------------------------------
@@ -1734,15 +1738,15 @@ class Armor:
             sh = world[first, :3, 3]
             x0 = np.concatenate([self.probe[i][0] @ F[i, :3, :3].T + F[i, :3, 3] for i in mine])
             R = np.eye(3)
-            for _turn in range(10):
+            for _turn in range(16):
                 q = (x0 - sh) @ R.T
-                got = self._contacts(q + sh, against, 0.003 * self.scale)
+                got = self._contacts(q + sh, against, 0.004 * self.scale)
                 if got is None:
                     break
                 n, at, need, _w = got
                 J = np.cross(at - sh, n)
                 w = need / need.max()
-                H = J.T @ (J * w[:, None]) + 0.02 * np.trace(J.T @ (J * w[:, None])) / 3 * np.eye(3)
+                H = J.T @ (J * w[:, None]) + 0.004 * np.trace(J.T @ (J * w[:, None])) / 3 * np.eye(3)
                 d = np.linalg.solve(H, J.T @ (w * need))
                 R = _rot(d * min(1.0, 0.25 / max(float(np.linalg.norm(d)), 1e-9))) @ R
             v = _rotvec(R)
@@ -1839,7 +1843,7 @@ class Armor:
             hp, hd = m[:3, :3] @ p.hinge[0] + m[:3, 3], m[:3, :3] @ p.hinge[1]
         size = 0.10 * k
         total = np.eye(4)
-        for _turn in range(7):
+        for _turn in range(10):
             q = x0 @ total[:3, :3].T + total[:3, 3]
             got = self._contacts(q, near, want, rest)
             if got is None:
