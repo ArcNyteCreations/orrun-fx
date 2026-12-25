@@ -90,8 +90,9 @@ def create_object(kind: str, name: str, **params) -> dict:
     inner_darts: [[u, v, width, length], ...] diamonds sewn shut, layer}],
     seams: [{a, a_edge, b, b_edge, reverse, stiffness}] (edges of different lengths gather),
     tacks: [{a: "panel:edge:k", b: "panel:edge:k"}], resolution, sew_time, pressure in Pa to inflate a
-    closed garment (zozo), layer (0 next to the body, higher outside), contact_offset in m (cloth thickness));
-    strap (start, end, width, material, across, resolution);
+    closed garment (zozo), layer (0 next to the body, higher outside), contact_offset in m (cloth thickness),
+    tear (0 never, 1 rips where the real fabric does), cut_by ("sword": boxes whose long edge cuts it));
+    strap (start, end, width, material, across, resolution, tear, cut_by);
     hardware (position, half_extents, rotation, material, density, velocity; shape box|frame|mesh, bar, slots,
     prong, fixed, keys: [{time, position, rotation}] to move a fixed piece; a mesh piece: source (OBJ, USD or glTF
     file), prim, scale, or points and triangles, a closed surface);

@@ -171,6 +171,10 @@ class Simulation:
         from ..solvers.sph_fluid import SPHFluidSolver
 
         self.scene = scene
+        if scene.garments or scene.straps:
+            from ..cloth.groups import with_blades
+
+            scene = with_blades(scene)
         self.device = default_device(scene.settings.device)
         solvers = {}
         auto_nedo = auto_unified = False

@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from ..solid.core import SolidCore
 
 SUBSTEPS = 24
+TEAR_SUBSTEPS = 4  # cloth steps between two looks at what has torn
+ASIDE = np.array([0.0, 0.0, -1.0e5])  # where the points no rip has used yet wait [m]
 SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving simulated skin (press_on)
 
 
@@ -100,6 +102,8 @@ class UnifiedClothSolver(ClothSolver):
     # what build() leaves (every method but build/close runs after it): the Newton model and state as built, the core
     model: Any
     state_0: Any
+    can_tear = True
+    tears: Any  # solid.tear.Tears when a garment or strap may rip or be cut, else None
     core: SolidCore
     rigid: Any  # solid.rigid.RigidSet when the cloth holds pieces, else None
     _imp_acc: Any
@@ -115,6 +119,8 @@ class UnifiedClothSolver(ClothSolver):
         self.unified_self_contact = self_contact
         self.core = cast("SolidCore", None)  # set by build()
         self.rigid = None
+        self.tears = None
+        self._air_u = None
         self.rides = None  # solid.rigid.RideSet: the pieces solved inside the cloth's step
         self._held: list = []
         self._piece_meshes: dict = {}
@@ -152,7 +158,11 @@ class UnifiedClothSolver(ClothSolver):
         for k in self._mirror_shape:  # two way: their reactions go back to the rigid solver
             m.shapes[k, 18] = float(k)
         self._setup_pieces(m, cols)
+        self._setup_tears(scene, m)
         self.core = SolidCore(m)
+        if self.tears is not None:
+            self.core.tears = True
+            self.core.rest_min = 2.3 * max(o["longest"] for o in self.objects.values() if "spare" in o)
         self.core.mode = "newton"
         self.core.newton_steps = self.newton_steps
         self.core.cg_iterations = self.cg_iterations
@@ -169,6 +179,90 @@ class UnifiedClothSolver(ClothSolver):
         self._push_mesh(rebuild=True)
         self._spring_seen = None
         self._shape_imp_left = None
+
+    # -- cloth that rips and is cut (solid/tear.py) ----------------------------------------------------------------
+    def _setup_tears(self, scene: Scene, m) -> None:
+        self.tears = None
+        torn = {n: o for n, o in self.objects.items() if "spare" in o}
+        self._blades: dict[str, tuple] = {}  # box -> (Newton body, half sizes)
+        if not torn:
+            return
+        from ..solid.tear import Part, Tears
+
+        boxes = {b.name: b for b in (*scene.animated_boxes, *scene.rigid_boxes)}
+        for n, o in torn.items():
+            for b in o["cut_by"]:
+                if b not in boxes:
+                    raise ValueError(f"{n!r} is cut by {b!r}, which is not a rigid or animated box")
+                if b not in self.body_of:
+                    raise ValueError(f"{n!r} is cut by {b!r}, which does not reach the cloth")
+                self._blades[b] = (self.body_of[b], np.asarray(boxes[b].half_extents, float))
+        far = [k for k, i in enumerate(self._shape_body) if i in {b for b, _h in self._blades.values()}]
+        self._blade_shapes = np.array(far, np.int64)  # a blade parts the cloth instead of pushing it
+        m.shapes[self._blade_shapes, 1:4] = ASIDE
+        rest = np.array(m.x, np.float64)
+        density = np.zeros(len(m.tri))
+        parts = []
+        for n, o in torn.items():
+            a, c = o["start"], o["count"]
+            rest[a:a + c] = o["flat"]
+            density[(m.tri[:, 0] >= a) & (m.tri[:, 0] < a + c)] = o["density"]
+            parts.append(Part(n, a, c - o["spare"], o["spare"], o["tear"], o["size"]))
+            m.x[a + c - o["spare"]:a + c] = ASIDE
+        self.tears = Tears(m, parts, rest, density)
+        self._apart = np.zeros((m.n, 3), np.float32)  # keeps panels and pieces far apart where rest_min measures
+        at = 0
+        for o in self.objects.values():
+            for lo, hi in o["panel_ranges"].values() or [(0, o["count"])]:
+                at += 1
+                self._apart[o["start"] + lo:o["start"] + hi, 0] = 50.0 * at
+        m.contact_rest = self._contact_rest()
+        self._blade_q = np.zeros((len(self._blades), 7))  # where the blades were at the last look
+
+    def _contact_rest(self) -> np.ndarray:
+        return (self.tears.rest + self._apart[self.tears.host]).astype(np.float32)
+
+    def _look_for_tears(self) -> None:
+        from ..solid.model import quat_matrix
+
+        t = self.tears
+        if self._sewing:
+            t.looked = False
+            return
+        x, v = self.core.positions(), self.core.velocities()
+        q = self.state_0.body_q.numpy().reshape(-1, 7).astype(float)
+        now = q[[b for b, _h in self._blades.values()]] if self._blades else self._blade_q
+        blades = [([n for n, o in self.objects.items() if name in o.get("cut_by", ())], half, *((p[:3], quat_matrix(p[3:])) for p in (was, at)))
+                  for (name, (_b, half)), was, at in zip(self._blades.items(), self._blade_q.copy(), now, strict=True)]
+        self._blade_q[...] = now
+        if not t.look(x, v, blades):
+            return
+        m = self.core.m
+        drag = np.zeros(m.n, np.float32)
+        np.add.at(drag, m.tri.ravel(), np.repeat(m.tri_p[:, 4] / 3.0, 3))
+        m.drag = drag * float(self.air_drag)
+        self.core.retopo(x, v, t.host, self._contact_rest())
+        self._sync_torn(x, v)
+
+    def _sync_torn(self, x=None, v=None) -> None:
+        """What the rest of the app reads: each piece's triangles, and the masses the forces go by."""
+        m = self.core.m
+        for o in self.objects.values():
+            if "spare" in o:
+                a, c = o["start"], o["count"]
+                o["triangles"] = (m.tri[(m.tri[:, 0] >= a) & (m.tri[:, 0] < a + c)] - a).astype(o["triangles"].dtype)
+        self.model.particle_mass.assign(m.mass)
+        self.model.particle_inv_mass.assign(np.where(m.mass > 0, 1.0 / np.maximum(m.mass, 1e-30), 0.0).astype(np.float32))
+        if x is not None:
+            self.state_0.particle_q.assign(self._seen(x))
+            self.state_0.particle_qd.assign(v)
+
+    def _seen(self, x: np.ndarray) -> np.ndarray:
+        """The points as others see them: those no rip has used yet lie on their piece's first one."""
+        if self.tears is not None:
+            for k, p in enumerate(self.tears.parts):
+                x[p.start + p.count + int(self.tears.used[k]):p.start + p.count + p.spare] = x[p.start]
+        return x
 
     # -- rigid pieces (hardware) and points held by moving bodies (solid/rigid.py) -------------------------------
     def _setup_pieces(self, m, cols) -> None:
@@ -404,6 +498,13 @@ class UnifiedClothSolver(ClothSolver):
                 self.rides.reset()
         if self.core is not None:
             q = self.state_0.particle_q.numpy()
+            if self.tears is not None:
+                self.tears.reset()
+                q = q.copy()
+                for p in self.tears.parts:
+                    q[p.start + p.count:p.start + p.count + p.spare] = ASIDE
+                self.core.retopo(q, np.zeros_like(q), self.tears.host, self._contact_rest())
+                self._sync_torn()
             self.core.write_state(q, np.zeros_like(q))
             self.core._fresh = True
 
@@ -425,6 +526,8 @@ class UnifiedClothSolver(ClothSolver):
             # Newton's body_qd: the centre of mass's velocity, then angular; the shape's centre moves with both
             c = world_pose(np.array([*com[b], 0, 0, 0, 1.0]), bq[b])[0]
             s[k, 11:14], s[k, 14:17] = bqd[b, :3] + np.cross(bqd[b, 3:], p - c), bqd[b, 3:]
+        if self._blades:
+            s[self._blade_shapes, 1:4] = ASIDE
         self.core.set_shapes(s)
 
     def graph_safe(self) -> bool:
@@ -435,7 +538,7 @@ class UnifiedClothSolver(ClothSolver):
 
     def step_many(self, dt: float, n: int) -> None:
         """``n`` substeps of ``dt`` in one submit (at most 64 at a time)."""
-        most = 64 if self._skins is None else SKIN_SUBSTEPS
+        most = min(64 if self._skins is None else SKIN_SUBSTEPS, 64 if self.tears is None else TEAR_SUBSTEPS)
         while n > most:
             self.step_many(dt, most)
             n -= most
@@ -477,6 +580,8 @@ class UnifiedClothSolver(ClothSolver):
             self._update_shapes(dt)
             self.core.step(dt * n, n)
             self._after(dt, n)
+        if self.tears is not None:
+            self._look_for_tears()
         air_u = getattr(self, "_air_u", None)
         if air_u is not None and getattr(self, "_gas_src", None) is not None:
             # the air drag's impulse goes back to the gas reversed, at the points' end positions (air_impulses)
@@ -767,7 +872,7 @@ class UnifiedClothSolver(ClothSolver):
             if self._sewing:
                 v = v * np.float32(np.exp(-self.SEW_DAMPING_RATE * dt * n))
                 self.core.write_state(None, v)
-            self.state_0.particle_q.assign(x)
+            self.state_0.particle_q.assign(self._seen(x))
             self.state_0.particle_qd.assign(v)
         if any(fc.bricks is None for fc in self._fields.values()) and self.model.particle_count:
             import warp as wp

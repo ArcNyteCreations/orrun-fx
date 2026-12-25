@@ -95,6 +95,7 @@ class SolidCore:
         self.contact_k = 1.0e4
         self.contact_kd = 1.0e-2
         self.query = 2.0 * model.radius
+        self.tears = False  # the cloth may come apart: ``retopo`` after the model's triangles changed
         self.eps_u = 1.0e-4
         self.gamma = 0.45
         self.cheb_rho = 0.0
@@ -210,6 +211,38 @@ class SolidCore:
         self.n_cmesh_pts = 0
         self.grid: dict[str, Any] | None = None
         self.info = buffer(self.dev, 8 * 64 + 4 * 64)
+
+    def _topology(self) -> None:
+        """Make again what goes with which points the triangles join."""
+        m = self.m
+        self.vadj_ptr, vadj, vkind = adjacency(m)
+        self._buf("vadj_ptr", self.vadj_ptr, np.int32)
+        self._buf("vadj", vadj, np.int32)
+        self._buf("vadj_kind", vkind, np.int32)
+        for k in ("tri", "tri_p", "hinge", "hinge_p"):
+            self._buf(k, getattr(m, k), np.int32 if getattr(m, k).dtype.kind in "iu" else np.float32)
+        self.edges, vptr, vedge = edges_of(m.tri, m.n)
+        self._buf("edge", self.edges, np.int32)
+        self._buf("vedge_ptr", vptr, np.int32)
+        self._buf("vedge", vedge, np.int32)
+        ne = len(self.edges)
+        self._buf("ee_n", np.zeros(ne), np.int32)
+        self._buf("ee", np.zeros(ne * self.lists), np.int32)
+        if self.smesh is not None:
+            self._buf("smesh_tri", m.tri, np.int32)
+            self._smesh_built = False
+        self._drop_recordings()
+        self._dirty = True
+
+    def retopo(self, x: np.ndarray, v: np.ndarray, host: np.ndarray, rest: np.ndarray) -> None:
+        """The cloth came apart (solid/tear.py): the model's triangles, hinges and masses changed in place, points moved within the
+        cloth and new ones took over from ``host``. ``rest``: where ``rest_min`` measures between. Newton mode only: the colours the
+        per-colour sweeps go by are not made again."""
+        before = self.read("vprev")
+        self._topology()
+        for name, a in (("x", x), ("v", v), ("vprev", before[host]), ("mass", self.m.mass), ("rest", rest)):
+            self.b[name].copy_from_numpy(np.array(a, np.float32).ravel())
+        self.set_drag(self.m.drag if self.m.drag is not None else np.zeros(self.m.n, np.float32))
 
     def _write_info(self) -> None:
         m = self.m
@@ -371,6 +404,8 @@ class SolidCore:
 
     def after_restore(self) -> None:
         """Write the checkpoint's buffers back (a new buffer where the size changed) and rebuild what points at them."""
+        if self.tears:  # the model's triangles are the checkpoint's now
+            self._topology()
         index = list(getattr(self, "ckpt_index", []))
         blob = np.ascontiguousarray(getattr(self, "ckpt", np.zeros(0, np.uint8)), np.uint8).ravel()
         off = 0

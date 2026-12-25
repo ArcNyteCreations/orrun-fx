@@ -170,6 +170,9 @@ class CacheRecorder:
             names += [s.name for s in getattr(sim.scene, "straps", []) if getattr(s, "solver", "cloth") == "cloth"]
             f["cloth"] = {n: c.positions(n).astype(np.float32).copy() for n in names if n in c.objects}
             self.cloth_faces = {n: c.triangles(n) for n in f["cloth"]}
+            torn = [x.name for x in (*sim.scene.garments, *getattr(sim.scene, "straps", [])) if x.name in f["cloth"] and (x.tear > 0 or x.cut_by)]
+            if torn:  # their triangles change as they tear
+                f["cloth_tris"] = {n: np.array(self.cloth_faces[n], np.int32) for n in torn}
             if hasattr(c, "hardware_names"):  # hardware pieces' poses (x, y, z, qx, qy, qz, qw)
                 hw = {n: np.asarray(c.hardware_transform(n), float).copy() for n in c.hardware_names()}
                 if hw:
@@ -301,13 +304,7 @@ class CacheRecorder:
         thick = {m.name: m.thickness for m in scene.metal_sheets}
         for ident, name in zip(idents, names, strict=True):
             m = w.prim(f"/World/{ident}", "Mesh", custom(orrunfx="metal_sheet"))
-            tris = [(f["frame"], f["sheet_tris"][name]) for f in self.frames if name in f.get("sheet_tris", {})]
-            if tris:  # it can tear: new triangles only on the frames they change
-                new = [t for i, t in enumerate(tris) if not i or not np.array_equal(t[1], tris[i - 1][1])]
-                w.attr(m, "faceVertexCounts", "int[]", samples=[(k, np.full(len(t), 3)) for k, t in new])
-                w.attr(m, "faceVertexIndices", "int[]", samples=new)
-            else:
-                _topology(w, m, faces[name])
+            _torn_topology(w, m, [(f["frame"], f["sheet_tris"][name]) for f in self.frames if name in f.get("sheet_tris", {})], faces[name])
             w.attr(m, "doubleSided", "uniform bool", True)
             w.attr(m, "primvars:orrunfx:thickness", "float", thick[name])
             w.attr(m, "points", "point3f[]", samples=[(f["frame"], f["sheets"][name]) for f in self.frames
@@ -332,7 +329,7 @@ class CacheRecorder:
             # an Xform holding the cloth Mesh ("geo") and, for a garment, its stitches and fasteners
             x = w.prim(f"/World/{ident}", "Xform", custom(orrunfx="garment" if name in garments else "outfit" if name in worn else "strap"))
             m = w.prim(f"{x}/geo", "Mesh")
-            _topology(w, m, faces[name])
+            _torn_topology(w, m, [(f["frame"], f["cloth_tris"][name]) for f in frames[name] if name in f.get("cloth_tris", {})], faces[name])
             w.attr(m, "doubleSided", "uniform bool", True)
             w.attr(m, "subdivisionScheme", "uniform token", "none")
             w.attr(m, "points", "point3f[]", samples=[(f["frame"], f["cloth"][name]) for f in frames[name]])
@@ -587,6 +584,16 @@ def uncovered(faces, hidden: np.ndarray):
     return counts[seen], indices[np.repeat(seen, counts)]
 
 
+def _torn_topology(w, m, tris: list, faces) -> None:
+    """A mesh's triangles; one that can tear (``tris``: (frame, triangles)) writes new ones only on the frames they change."""
+    if not tris:
+        _topology(w, m, faces)
+        return
+    new = [t for i, t in enumerate(tris) if not i or not np.array_equal(t[1], tris[i - 1][1])]
+    w.attr(m, "faceVertexCounts", "int[]", samples=[(k, np.full(len(t), 3)) for k, t in new])
+    w.attr(m, "faceVertexIndices", "int[]", samples=new)
+
+
 def outfit_pieces(scene) -> dict[str, tuple[str, tuple]]:
     """{"character.piece": (fabric, linear colour)} of every ready outfit in the scene."""
     from ..character.wardrobe import settings_of
@@ -717,7 +724,7 @@ __all__ = ["CacheRecorder", "np"]
 
 # -- frame dicts <-> named arrays in the frame cache ---------------------------------------------------------
 STATIC_FRAME = -1  # topology (faces) lives in this frame of the file
-_GROUPS = ("chunks", "bars", "skins", "joints", "sheets", "sheet_tris", "cloth", "hardware")
+_GROUPS = ("chunks", "bars", "skins", "joints", "sheets", "sheet_tris", "cloth", "cloth_tris", "hardware")
 
 
 def _flatten(f: dict) -> dict[str, np.ndarray]:

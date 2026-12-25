@@ -418,6 +418,10 @@ class Garment:
     # grading: the garment's sizes, base first ([] = ungraded), and the one its panels are cut in now
     sizes: list[str] = field(default_factory=list)
     size: str = ""
+    # rips and cuts (docs/CLOTH.md "Tearing and cutting", the Unified solver): times the stretch its fabric breaks at (1: as the
+    # real cloth, lower rips sooner, 0: never), and the names of boxes whose long edge cuts it, comma separated
+    tear: float = 0.0
+    cut_by: str = ""
 
 
 @dataclass
@@ -441,6 +445,8 @@ class Strap:
     group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     path: tuple[Vec3, ...] = ()
     holes: tuple[tuple[float, float], ...] = ()  # (distance from start, size): square holes on the centre line
+    tear: float = 0.0  # as a garment's
+    cut_by: str = ""
 
 
 @dataclass

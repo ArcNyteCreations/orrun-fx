@@ -417,7 +417,7 @@ def _v40_to_v41(d: dict) -> dict:
 
 def _v41_to_v42(d: dict) -> dict:
     """Format 42: painted areas (My Map's ``area`` marks), Terrain Snow and Terrain Cover nodes, and sand, snow and mud of any shape
-    or poured from it (``mpm_bodies[].flow`` and its settings). Older files have none."""
+    or poured from it (``mpm_bodies[].flow`` and its settings); cloth that tears (``tear`` and ``cut_by`` of garments and straps). Older files have none."""
     return d
 
 

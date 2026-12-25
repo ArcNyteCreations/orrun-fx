@@ -266,13 +266,16 @@ TOOLS = (("select", "select_set", "Select  (W): click an object"),
                                  "with the brush of the selected Groom Strokes node"))
 # Labels for parameters that have no ParamSpec yet (an imported character's body)
 FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose", "layer": "Layer",
-                   "contact_offset": "Thickness"}  # fmt: skip
+                   "contact_offset": "Thickness", "tear": "Tear", "cut_by": "Cut by"}  # fmt: skip
 FALLBACK_HELP = {"hold": "Seconds the body keeps its first pose before the shot plays (dressing sews in that time)",
                  "friction": "How much cloth grips the body (0 slides, 1 sticks)",
                  "layer": "0 lies next to the body, higher layers outside: at the start each layer is pushed clear "
                           "of the ones under it; while simulating every garment simply rests on what it touches",
                  "contact_offset": "How thick the cloth is to other cloth and the body [m]: 0.0005 to 0.001 lets "
-                                   "silk lie flush on what is under it"}  # fmt: skip
+                                   "silk lie flush on what is under it",
+                 "tear": "How far it stretches before it rips, times its fabric's own (1: as the real cloth; lower rips sooner); 0 never rips",
+                 "cut_by": "Boxes that cut it with their long edge as they sweep through, such as a sword's hidden box: names, comma "
+                           "separated"}  # fmt: skip
 GROUP_ROW = Qt.ItemDataRole.UserRole + 8  # a list row's group (core/groups.py)
 MEMBER_ROW = Qt.ItemDataRole.UserRole + 9  # an object's row inside a group; its own row is further up
 GROUP_COLOURS = (("Red", [0.93, 0.36, 0.36]), ("Orange", [0.95, 0.58, 0.27]), ("Yellow", [0.92, 0.8, 0.33]), ("Green", [0.45, 0.8, 0.45]),
@@ -343,7 +346,7 @@ PANELS = {
                          "patch_size", "patchiness", "lift")),
                 ("Storm", ("trigger_warm", "trigger_radius", "trigger_height", "trigger_count")),
                 ("Detail", ("seed", "max_tiles", "cfl", "max_steps"))),
-    "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")),
+    "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")), ("Tearing", ("tear", "cut_by")),
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
 OBJECT_NODES = ("rigid_box", "fluid_block", "breakable")  # node types that make an object

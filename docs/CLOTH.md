@@ -426,6 +426,26 @@ Fold lines (`Panel.folds`) take an optional sixth value, the angle at the line's
 from the first to the second along the line. Such a crease is not developable, so the flat parts beside it rest
 slightly bent too.
 
+### Tearing and cutting
+
+Garments and straps have two settings under **Tearing**:
+
+- **Tear** (`tear`): how far the cloth stretches before it rips, times its fabric's own breaking stretch
+  (`SheetMaterial.tear_strain`, typical elongation at break of a strip test: cotton 12 %, silk 20 %, leather 40 %). 1 rips as the
+  real cloth, 0.5 at half that stretch, 0 never. A rip opens square to the pull; its end gives at half the stretch, so a
+  rip that has started runs on.
+- **Cut by** (`cut_by`): names of rigid or animated boxes, comma separated. The box's long axis is the blade: it cuts where it sweeps through, and
+  it does not push the cloth (of this scene's cloth solver) aside. For a sword, attach a thin hidden box to it.
+
+Only the Unified solver tears cloth: Auto picks it for such a group, and `cloth_plan` says so when another one is pinned. Rips run along
+the cloth's triangle sides, whose points are first moved onto the rip's line (`src/orrunfx/solid/tear.py`), so a cut is straight whatever the
+mesh; a finer `resolution` gives finer rips. A sheet keeps as many spare points as it has points; when they are used up it
+rips no further. Within about two triangle sides of each other its points do not collide with the same panel, so that fresh
+edges can part. Caches, bakes and USD exports carry the changing triangles.
+
+Not yet: loose threads along a rip, thread-by-thread direction (warp and weft give alike), and garments worn by a moving character, which run
+on ZOZO unless the character has simulated flesh. Tests: `tests/solid/test_tear.py`.
+
 ## The 2D pattern window
 
 The **Cloth** workspace (Ctrl+7) puts a garment's flat pattern beside the 3D view, the way a pattern maker works.
