@@ -792,12 +792,12 @@ class ObjectCommands:
             if not np.allclose(back, np.eye(4), atol=1e-12):
                 for k in parts:
                     self._bake(k, back)
-            end = self._join(key, parts, rig is not None)
+            end = self._join_parts(key, parts, rig is not None)
             for k in hung:
                 self.attach_object([k], key, keep=True, frame=frame)
         return {"id": key if key in SO.records(self.scene.graph) else SO.of_node(self.scene.graph, end), "node": end}
 
-    def _join(self, key: str, parts: list[str], rigged: bool) -> str:
+    def _join_parts(self, key: str, parts: list[str], rigged: bool) -> str:
         """The union of the parts with an object, before its rig when it has one. Returns the object's last step."""
         from ..fields.commands import _insert_after
 
