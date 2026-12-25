@@ -100,7 +100,7 @@ def refs(e, out):
     e.add_reference_pictures(files, height=1.8)
     e.add_shape("field_capsule", "Body", {"center": [0.0, 0.0, 1.15], "radius": 0.15, "length": 0.45})
     e.add_shape("field_sphere", "Head", {"center": [0.0, 0.0, 1.65], "radius": 0.12})
-    return [0.0, 0.0, 0.9], 4.6, 118.0, 12.0
+    return [0.0, 0.0, 0.9], 4.6, 302.0, 12.0
 
 
 SCENES = {"basket": basket, "bench": bench, "street": street, "refs": refs}

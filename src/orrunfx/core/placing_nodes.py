@@ -29,6 +29,7 @@ MOST_ROPE = 600_000  # points of a rope with strands; a finer one is drawn smoot
 KINDS = ("rope", "cable", "chain")
 HANG = ("things", "bulbs", "flags", "cloths")
 FLAGS = np.array([[0.62, 0.05, 0.04], [0.85, 0.62, 0.10], [0.06, 0.20, 0.45], [0.80, 0.76, 0.66], [0.08, 0.32, 0.14]])
+CLOTHS = np.array([[0.88, 0.86, 0.80], [0.80, 0.74, 0.62], [0.55, 0.63, 0.70], [0.68, 0.50, 0.42], [0.72, 0.76, 0.66]])  # undyed linen first, and washed-out dyes
 
 
 def _place(label: str, help: str) -> ParamSpec:
@@ -255,8 +256,8 @@ def _cable(ctx, inputs, p):
         turns = whole / (LAY * d)
         m = max(n, int(math.ceil(10 * turns)) + 1)
         if 3 * m * max(5, int(p["sides"]) - 2) <= MOST_ROPE:
-            return {"geometry": _rope(ctx, _line(hang(A, B, length, np.linspace(0.0, 1.0, m), down), down), d, turns, max(5, int(p["sides"]) - 2)), "curve": line}
-    return {"geometry": _tube(ctx, {"geometry": line}, {"radius": 0.5 * d, "sides": int(p["sides"]), "twist": 0.0}, sides=True)["geometry"], "curve": line}
+            return {"geometry": _plain(_rope(ctx, _line(hang(A, B, length, np.linspace(0.0, 1.0, m), down), down), d, turns, max(5, int(p["sides"]) - 2))), "curve": line}
+    return {"geometry": _plain(_tube(ctx, {"geometry": line}, {"radius": 0.5 * d, "sides": int(p["sides"]), "twist": 0.0}, sides=True)["geometry"]), "curve": line}
 
 
 def _line(P: np.ndarray, down: np.ndarray) -> Geometry:
@@ -308,7 +309,7 @@ def _chain(A, B, length: float, whole: float, down, p) -> Geometry:
     side, flat = np.where(odd, X, Y), np.where(odd, -Y, X)  # each turned a quarter from the one before
     stretch = np.linalg.norm(np.diff(P, axis=0), axis=1) / pitch  # (above 1 only when it is pulled too far)
     M = np.stack([t * np.maximum(stretch, 1.0)[:, None], side, flat], 2)  # columns: where a link's own axes go
-    return I.make(Geometry.from_points(0.5 * (P[1:] + P[:-1])), [_link(p)], np.zeros(n, np.int64), M)
+    return I.make(Geometry.from_points(0.5 * (P[1:] + P[:-1])), [_plain(_link(p))], np.zeros(n, np.int64), M)
 
 
 # -- things along it ---------------------------------------------------------------------------------------------------------
@@ -373,6 +374,26 @@ def _hang_along(ctx, inputs, p):
     return {"geometry": I.make(Geometry.from_points(Q), things, which, M)}
 
 
+def _plain(g: Geometry) -> Geometry:
+    """``g`` (changed in place), over which the view draws no wires: a rope is nothing but lines (app/geo_overlay.py)."""
+    if g.count("prim"):
+        g.set_attrib("prim", "ready_made", np.ones(g.count("prim"), bool))
+    return g
+
+
+def _dyed(g: Geometry, colours, which: np.ndarray, roughness: float) -> Geometry:
+    """``g`` (changed in place) in several ``colours`` (as a screen shows them): face i in colour ``which[i]``."""
+    from . import look_nodes as LN
+    from . import looks as L
+    from . import values as V
+
+    for i in np.unique(which):
+        on = which == i
+        look = L.Shader([L.Lobe(V.to(V.const(1.0), 3), {"base": V.const(np.asarray(colours[i], float) ** 2.2, "colour"), "roughness": V.const(roughness), "n": LN.N()})])
+        LN.put(g, L.dump(look), V.host(1, lambda _here, on=on: on.astype(np.float32), "yes/no"))
+    return _plain(g)
+
+
 def _top(g: Geometry) -> np.ndarray:
     lo, hi = (np.asarray(v, float) for v in I.box_of(g))
     return np.array([0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), hi[2]])
@@ -399,9 +420,8 @@ def _bulb() -> Geometry:
     a = np.linspace(0.62, np.pi, 11)
     glass = _turned([(-0.024, 0.0), (-0.0241, 0.0135), *zip(-0.053 + 0.027 * np.cos(a[1:-1]), 0.027 * np.sin(a[1:-1]), strict=True), (-0.08, 0.0)])
     base = _turned([(0.0, 0.0), (0.0, 0.009), (-0.004, 0.0145), (-0.026, 0.0145), (-0.026, 0.0)])
-    glass.set_attrib("point", "Cd", np.tile([1.0, 0.86, 0.62], (glass.count("point"), 1)))
-    base.set_attrib("point", "Cd", np.tile([0.03, 0.03, 0.03], (base.count("point"), 1)))
-    return Geometry.merge([glass, base])
+    of = np.repeat([0, 1], [glass.count("prim"), base.count("prim")])
+    return _dyed(Geometry.merge([glass, base]), ((1.0, 0.86, 0.62), (0.12, 0.12, 0.12)), of, 0.25)
 
 
 def _sheets(on, at, k, length: float, down, p, rng) -> Geometry:
@@ -425,16 +445,14 @@ def _sheets(on, at, k, length: float, down, p, rng) -> Geometry:
         h = high * k[j] * (1.0 if flag else tall[j])
         bend = (0.10 if flag else 0.05) * h * wave[j] * v * np.sin(2.0 * np.pi * u * w * (1.0 if flag else 1.6) + phase[j] + 1.5 * v)
         parts.append(top + ((float(p["drop"]) + h * v)[..., None] * down).reshape(-1, 3) + bend.reshape(-1, 1) * side)
-        c = FLAGS[j % len(FLAGS)] if flag else np.array([0.78, 0.75, 0.68]) * rng.uniform(0.6, 1.0, 3)
-        colour.append(np.tile(c, (nu * nv, 1)))
+        colour.append(j % len(FLAGS) if flag else int(rng.integers(len(CLOTHS))))
     if not parts:
         return Geometry()
     if n * nu * nv > MAX_POINTS:
         raise GeometryError("too many flags: use a larger distance")
     out = Geometry.from_polys(np.concatenate(parts), np.concatenate([quads + j * nu * nv for j in range(n)]))
-    out.set_attrib("point", "Cd", np.concatenate(colour))
     out.set_attrib("point", "uv", np.tile(np.stack([u.ravel() + 0.5, 1.0 - v.ravel()], 1), (n, 1)))
-    return out
+    return _dyed(out, FLAGS if flag else CLOTHS, np.repeat(colour, len(quads)), 0.9)
 
 
 for _k in (PICTURE, CABLE, "hang_along"):

@@ -414,6 +414,19 @@ def test_a_rope_stays_when_what_holds_it_is_deleted(how, what):
     np.testing.assert_allclose(bounds(e, r), before, atol=1e-6)
 
 
+def test_hung_things_have_their_own_colours_and_no_wires_over_them():
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.render.look_scene import shown_colours
+
+    e = Engine()
+    r = e.hang_cable([0, 0, 3], [4, 0, 3], kind="rope")
+    assert not len(O.build(e.geometry(r["node"])).edges)
+    for hang, kinds in (("flags", 5), ("cloths", 3), ("bulbs", 2)):
+        g = I.real(e.geometry(e.hang_on_cable(r["id"], hang=hang, count=10)["node"]))
+        assert len({tuple(np.round(c, 3)) for c in shown_colours(g).values()}) >= kinds
+        assert not len(O.build(g).edges)
+
+
 def test_wind_leans_a_cable_and_leaves_its_ends():
     e = Engine()
     r = e.hang_cable([0, 0, 3], [4, 0, 3], kind="rope", sag=0.6)
