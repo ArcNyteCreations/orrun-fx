@@ -747,7 +747,7 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
 
 def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv) -> None:
     """A see-through part of an imported body: a clear film (cornea, tears), or a card with a picture of colour and opacity
-    (lashes, brows). The moving view, which reads no pictures, leaves the cards out."""
+    (lashes, brows), or a shade that only takes light away (round the eyes). The moving view, which reads no pictures, leaves the cards out."""
     from orrunrender.principled import Principled
 
     if kind == "clear":
@@ -765,8 +765,13 @@ def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv
         b.notes.append(f"{name}: not drawn ({e})")
         return
     at = V.image(src, V.attr("uv", 2), 0 if says["repeats"] else 1)
+    if says.get("shade"):
+        text = L.dump(L.Shader([], through=V.to(at, 3)))
+        b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
+        b.cards.add(b.sc.meshes[-1].material)
+        return
     cover = at[3]
-    lobe = L.Lobe(V.to(cover, 3), {"base": V.to(at, 3), "roughness": V.const(max(says["roughness"], 0.05)), "ior": V.const(1.0 if says["roughness"] >= 1.0 else 1.5)})  # (a shade, not a thing: no shine)
+    lobe = L.Lobe(V.to(cover, 3), {"base": V.to(at, 3), "roughness": V.const(max(says["roughness"], 0.05)), "ior": V.const(1.5)})
     text = L.dump(L.Shader([lobe], through=V.to(1.0 - cover, 3)))
     b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
     b.cards.add(b.sc.meshes[-1].material)

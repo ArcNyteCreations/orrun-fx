@@ -487,6 +487,48 @@ def test_a_card_shows_its_picture_and_what_is_behind_it(tmp_path):
     assert abs(albedo[24, 24] - albedo[24, 8]).max() < 0.02  # the denoiser is told of the wall, not of a card it can't read
 
 
+@pytest.mark.slow  # compiles the film renderer with a look: 4 min without a graphics card
+def test_a_black_pupil_stays_black_behind_the_shade(tmp_path):
+    """The shade round the eyes takes light away and adds none: white behind it is tinted, black stays black."""
+    from types import SimpleNamespace
+
+    pytest.importorskip("slangpy")
+    from orrunrender.scene import Camera, Lamp
+    from orrunrender.slang.film import FilmRenderer
+
+    from orrunfx.render import look_scene
+    from orrunfx.render import orrun as O
+
+    v, f, uv = quads([(-0.05, -0.05, 0), (-0.05, -0.05, 0.01)], 0.1)
+    uv[..., 1] = 1 - uv[..., 1]
+    solid, wall = np.full((4, 4), 255, np.uint8), np.zeros((32, 32, 3), np.uint8)
+    wall[:, 16:] = 230
+    m = LR.Material("Std_Eye_Occlusion_R", np.full((4, 4, 3), 255, np.uint8), LR._orm(0.5, 0.0), np.zeros((4, 4), np.uint8), None, True)
+    CC._eye_shadow(m, CC._settings({"Custom Shader": {"Variable": {"Shadow Color": [200, 60, 30], "Shadow Strength": 0.6, "Shadow Top": 1.0}}}))
+    look = LR.FileLook(np.array([0, 0, 1, 1]), uv, [LR.Material("Std_Eye_R", wall, LR._orm(1.0, 0.0), solid, None, True), m], [])
+    pkg = tmp_path / "s_v001" / "s.usda"
+    pkg.parent.mkdir()
+    BL.bake(pkg, v, f, look, BL.AUTO)
+    got = []
+    for hide in (False, True):
+        snap = SimpleNamespace(characters={"her": {"mesh": {"points": v, "triangles": f}, "look": BL.find(pkg, f)}})
+        b = O._Builder(O.Shot(scene=None, snap=snap), 24, 24)
+        O._characters(b)
+        if hide:
+            b.sc.meshes.pop()
+        b.sc.camera = Camera(position=(0, 0, 0.5), target=(0, 0, 0), up=(0, 1, 0), fov_deg=8.0, width=24, height=24)
+        b.sc.lamps.append(Lamp("point", 5.0, (1, 1, 1), (0.2, -0.3, 1.0), radius=0.05))
+        look_scene.finish(b)
+        b.sc.max_bounces = 0
+        r = FilmRenderer(b.sc)
+        got.append(np.asarray(r.render(32), float)[4:20, :, :3])
+        r.close()
+    (shaded, plain), black, white = got, np.s_[:, 3:9], np.s_[:, 15:21]
+    assert (shaded[black] <= plain[black] + 1e-4).all()
+    tint = shaded[white].mean((0, 1)) / plain[white].mean((0, 1))
+    assert np.allclose(tint, 0.4 + 0.6 * np.array([200, 60, 30]) / 255, atol=0.05)
+
+
 def test_cards_take_character_creators_colours(tmp_path):
     grey = np.full((8, 8, 3), 188, np.uint8)
     m = LR.Material("Std_Eyelash", grey, LR._orm(0.5, 0.0), np.full((8, 8), 255, np.uint8), None, True)
@@ -564,9 +606,12 @@ def test_the_shade_round_the_eyes_comes_from_its_settings(tmp_path):
         if not strength:
             assert m.alpha.max() == 0  # nothing to see: not drawn
             continue
-        left = (1 - m.alpha[:, 128] / 255.0) ** 2  # in and out
-        assert abs(left[1] - 0.9 * 0.75) < 0.01 and left[1] < left[128] < left[220]  # darkest under the upper lid
-        assert left[-1] < left[220] and m.colour[1, 128, 0] > 1.5 * m.colour[1, 128, 1]  # red-brown
+        assert m.shade  # a filter: it has no light of its own
+        left = LR._to_linear(m.colour[:, 128] / 255.0) ** 2  # in and out
+        both = 0.075 * np.array([85, 24, 14]) + 0.25 * np.array([61, 21, 11])  # the second lies over the first
+        assert np.allclose(left[1], 0.9 * 0.75 + both / 255, atol=0.02)
+        assert (left[1] < left[128]).all() and (left[128] < left[220]).all() and left[-1].sum() < left[220].sum()  # darkest under the upper lid
+        assert left[1, 0] > left[1, 1] > left[1, 2]  # red-brown
 
 
 def test_a_shine_mask_reaches_the_skins_tiles(tmp_path):
@@ -749,3 +794,47 @@ def test_roughness_kept_as_the_maker_asks(tmp_path):
     look = cc_file(tmp_path, **{"Keep Original Roughness": 1})
     CC.finish(look, tmp_path / "girl.fbx", micro_bump=0.0)
     assert np.abs(look.materials[0].orm[..., 1].astype(int) - 128).max() <= 1
+
+
+@pytest.mark.slow  # compiles the film renderer with skin: 5 min without a graphics card
+def test_an_eye_reaching_into_the_skin_leaves_no_mark(tmp_path):
+    """A lid's hidden edge lies inside the eyeball: the light under the skin goes on as if the eye weren't there."""
+    pytest.importorskip("slangpy")
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene, uv_sphere
+    from orrunrender.shell import ShellMap
+    from orrunrender.skin import SkinParams
+    from orrunrender.slang.film import FilmRenderer
+
+    from orrunfx.render.orrun import brickset_from_store
+
+    balls = [uv_sphere((0.0, 0.0, 0.0), r, rings=48, segments=96) for r in (0.008, 0.0077)]  # 0.3 mm under the skin
+    p = np.concatenate([np.asarray(v, float) for v, _f in balls])
+    f = np.concatenate([np.asarray(balls[0][1]), np.asarray(balls[1][1]) + len(balls[0][0])])
+    of = np.repeat([0, 1], len(f) // 2)
+    skin, eye = material(NAMES[0], 64), material("Std_Eye_R", 64)
+    skin.colour[:], eye.colour[:] = (214, 172, 150), 10
+    look = LR.FileLook(of, np.zeros((len(f), 3, 2)) + [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9]], [skin, eye], [])
+    pkg = tmp_path / "b_v001" / "b.usda"
+    pkg.parent.mkdir()
+    BL.bake(pkg, p, f, look)
+    got = BL.find(pkg, f)
+    pics = []
+    for with_eye in (False, True):
+        sc = Scene(camera=Camera(position=(0, -0.2, 0), target=(0, 0, 0), up=(0, 0, 1), fov_deg=2.5, width=16, height=16), environment=(1.0, 1.0, 1.0))
+        sc.max_bounces = 0
+        for name, kind, st, sh in got.posed_parts(p, ShellMap):
+            assert sh.sheet
+            if kind == "skin":
+                m = sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(exact=name in got.exact), bsdf=Principled(roughness=0.55))
+            elif with_eye:
+                m = sc.add_material(albedo=(0.05, 0.05, 0.05), bsdf=Principled(roughness=0.5))
+            else:
+                continue
+            sc.add_field(name, brickset_from_store(st, tiles=True), material=m, shell=sh)
+        assert len(sc.fields) == 1 + with_eye
+        r = FilmRenderer(sc)
+        pics.append(np.asarray(r.render(24), float)[..., :3].mean((0, 1)))
+        r.close()
+    print("with / without", pics[1] / pics[0])
+    assert np.allclose(pics[1], pics[0], rtol=0.01)

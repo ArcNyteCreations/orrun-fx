@@ -297,7 +297,8 @@ def _eye_shadow(m: Material, s: Settings) -> list[str]:
     """The soft shade Character Creator lays over the eye, in place, from its settings alone (its picture is empty). Its sheet
     runs from the outer corner (u 0) to the inner, from the lower lid (v 0) to the upper. Each side is full up to its own
     number from the edge and gone at the range beyond. That reading and the plain strengths are ours: the shader isn't
-    published. Light crosses the sheet on its way in and out, so each crossing takes the root of what is left."""
+    published. It is a filter with no light of its own, or a black pupil would turn brown behind it: light crosses the sheet on its
+way in and out, so each crossing takes the root of what is left."""
     v, n = s.values, 256
     across = (np.arange(n, dtype=np.float32) + 0.5) / n
     u, down = np.meshgrid(across, across)  # rows from the upper lid
@@ -318,9 +319,9 @@ def _eye_shadow(m: Material, s: Settings) -> list[str]:
     cover = 1.0 - left
     if cover.max() < 0.004:
         return []
-    m.colour = np.round(255.0 * _to_srgb(light / np.maximum(cover, 1e-6)[..., None])).astype(np.uint8)
-    m.alpha = np.round(255.0 * (1.0 - np.sqrt(left))).astype(np.uint8)
-    m.orm, m.mapped = _orm(1.0, 0.0), True
+    m.colour = np.round(255.0 * _to_srgb(np.sqrt(left[..., None] + light))).astype(np.uint8)
+    m.alpha = np.round(255.0 * cover).astype(np.uint8)
+    m.orm, m.mapped, m.shade = _orm(1.0, 0.0), True, True
     return ["the soft shade round the eyes"]
 
 

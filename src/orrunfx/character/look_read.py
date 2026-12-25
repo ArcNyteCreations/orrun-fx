@@ -32,6 +32,7 @@ class Material:
     rough_mapped: bool = False  # ... and the roughness
     normal_scaled: bool = False  # ``normal`` has a strength of the file's applied
     tinted: bool = False  # ``colour`` has a tint of the file's applied
+    shade: bool = False  # only takes light away: ``colour`` is what passes each time light crosses it, ``alpha`` where it is
     shine: np.ndarray | None = None  # (h, w) uint8, skin only: how much of its specular reflection is left
 
 

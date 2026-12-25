@@ -495,6 +495,28 @@ bool vis_skip(Hit h, int ray, int lm)
 
 static const float THIN_STEP = 1.0e-5;  // past a thin surface before the ray goes on (scene units)
 
+#if FEAT_SSS
+// Whether q is no wall for a walk under a brick field's surface: a mesh lying in it (a hair card dipping into the skin), and
+// for the skin of a body drawn on its mesh (`in_skin`) its other parts where they reach into the skin (an eyeball behind a
+// lid). `inside` counts the parts the walk is in: one met from within that it never went into closes the skin (a nail).
+bool walk_passes(Hit q, float3 d, int in_field, int in_skin, inout int inside)
+{
+    if (in_field == 0) return false;
+    if (q.kind == 1) return true;
+    if (!SCENE_SHELLS || in_skin == 0 || q.kind != 3) return false;
+    int s = R.g_inst_shell[q.prim];
+    if (s < 0 || R.g_sh_on[s] == 0 || R.g_mat_skb[R.g_inst[q.prim].mat].z > 0.0) return false;
+    if (dot(q.fg, d) < 0.0)
+    {
+        inside++;
+        return true;
+    }
+    if (inside == 0) return false;
+    inside--;
+    return true;
+}
+#endif
+
 // OpenPBR thin_walled: what a thin transmissive surface hit along d lets straight through (transmission x
 // (1 - Fresnel) x base colour); 0 for every other surface. Path rays pass it with this chance, shadow rays with this
 // weight, so skin under a nail plate gets direct light (a solid dielectric only gets it as caustics).
@@ -956,6 +978,10 @@ void film_body(uint3 tid)
         // layered skin: whether the epidermis scatters (skin.py "layered"), its slab's answers for light coming back up
         // (rd back down, td out), the walk's medium for a walk restarted under the epidermis, and how many restarts
         int epi_on = 0;
+        int walk_field = 0;    // the walk is in a brick field, and in a body's skin drawn on its mesh (walk_passes)
+        int walk_skin = 0;
+        int walk_in = 0;
+        float walk_past = 0.0; // how far its step has come through what is no wall
         float4 erd4 = float4(0.0);
         float4 etd4 = float4(0.0);
         float4 wk_a4 = float4(0.0);
@@ -1106,8 +1132,20 @@ void film_body(uint3 tid)
                 [loop]
                 for (;;)
                 {
-                    Hit qw = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+                    Hit qw = scene_query(ro + rdir * walk_past, rdir, rtmin, rtmax - walk_past, rshadow);
                     if (FILM_STATS == 1) nst.x += 1.0;
+                    if (walk_passes(qw, rdir, walk_field, walk_skin, walk_in))
+                    {
+                        walk_past += qw.t + THIN_STEP;
+                        if (walk_past < rtmax && it + 1 < cap)
+                        {
+                            it++;
+                            continue;
+                        }
+                        qw.kind = 0;
+                    }
+                    else qw.t += walk_past;
+                    walk_past = 0.0;
                     sss_advance(wk, qw);
                     if (wk.done == 0) sss_prepare(wk);
                     if (wk.done != 0) break;
@@ -2628,6 +2666,10 @@ void film_body(uint3 tid)
                     if (h.kind == 1) p_in = x - n * min(RAY_EPS, 0.01 / maxc4(sig));
                     if (SCENE_FIELDS && h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
                     wk = sss_begin(p_in, n, wo, sig, a4, walk_beta(beta), randi(rng));
+                    walk_field = h.kind == 3 ? 1 : 0;
+                    walk_skin = SCENE_SHELLS && h.kind == 3 && skb.z > 0.0 && R.g_inst_shell[h.prim] >= 0 && R.g_sh_on[R.g_inst_shell[h.prim]] != 0 ? 1 : 0;
+                    walk_in = 0;
+                    walk_past = 0.0;
                     if (FILM_STATS == 1) nst.w += 1.0;
                     sss_prepare(wk);
                     if (wk.done != 0)
@@ -2651,6 +2693,22 @@ void film_body(uint3 tid)
 #if FEAT_SSS
                 if (!walked)
                 {
+                    if (walk_passes(q, wk.rd, walk_field, walk_skin, walk_in))  // as in the loop above
+                    {
+                        walk_past += q.t + THIN_STEP;
+                        if (walk_past < wk.tmax)
+                        {
+                            ro = wk.rp + wk.rd * walk_past;
+                            rdir = wk.rd;
+                            rtmin = 0.0;
+                            rtmax = wk.tmax - walk_past;
+                            trace = true;
+                            continue;
+                        }
+                        q.kind = 0;
+                    }
+                    else q.t += walk_past;
+                    walk_past = 0.0;
                     sss_advance(wk, q);
                     if (wk.done == 0) sss_prepare(wk);
                 }

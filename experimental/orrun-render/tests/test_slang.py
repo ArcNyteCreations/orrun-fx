@@ -840,6 +840,26 @@ def test_film_ray_tracing_pipeline_and_walk_loop_keep_the_picture():
     assert np.array_equal(rt, old)
 
 
+def test_a_card_lying_in_the_skin_leaves_no_mark():
+    """A brow card that dips into the skin is no wall for the light under it (it took the red away: blue-green marks)."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.skin import PRESETS
+
+    got = []
+    for card in (False, True):
+        s = _sky(16)
+        s.unit_scale = 0.01
+        s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 12), s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"]))
+        if card:  # upright sheets through the ball, up to 0.15 mm under its surface
+            a = np.linspace(-0.2, 0.2, 9)
+            v = np.array([[x, y, z] for x in a for y, z in ((-0.62, -0.2), (0.62, -0.2), (0.62, 0.2), (-0.62, 0.2))])
+            f = np.array([[4 * k + i for i in t] for k in range(len(a)) for t in ((0, 1, 2), (0, 2, 3))])
+            s.add_mesh("card", v, f, s.add_material(albedo=(0.05, 0.03, 0.02)))
+        got.append(_film_variant(s, spp=32))
+    print("with / without", got[1].mean((0, 1)) / got[0].mean((0, 1)))
+    assert np.allclose(got[1].mean((0, 1)), got[0].mean((0, 1)), rtol=0.01)
+
+
 def test_film_clamping_limits_light_per_sample():
     """Render settings' clamping (Cycles' Light Paths > Clamping): an indirect limit lowers a lit Cornell box's
     bounce light, a direct limit its first-hit light too, and limits above every sample change nothing."""

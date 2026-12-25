@@ -120,7 +120,11 @@ The look check against CC4 on the licensed body runs on the owner's PC only, onc
 - **Eyes** (`cc_look._eye`). CC4 publishes no formula; `IRIS_SEEN` and `PUPIL_SEEN` are read off one body's CC4 picture. Our cornea bends no
   light, so the lens' effect is in the picture. **Gap:** no parallax from the side; iris depth, iris and sclera normals and corner darkness unused.
 - **Shade round the eyes** (`_eye_shadow`). The ranges are as cc_blender_tools hands them on; strengths are taken as written, not fitted.
+  The sheet is a filter with no light of its own: drawn as a lit card it turned black pupils brown.
   **Gap:** the arcs, blur and offsets are not used.
+- **Light under the skin passes what lies in the skin** (`walk_passes`, film.slang): hair cards that dip into it, and other parts of the body,
+  such as an eyeball behind a lid. As walls they took red light away. Blender's walk also meets only its own object. A part that closes the
+  skin from outside (a nail) still ends the walk.
 - **Hair and brow colours are light, not screen numbers**: read the other way brows came out 7 to 11 L* too dark.
 - **Clear films** reflected a lamp only when the reflection was picked, and then counted its rarity again, so eye highlights were speckled.
 
