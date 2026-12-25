@@ -49,6 +49,7 @@ class VillageMode(DrawMode):
         self.places: dict = {}  # name -> village.layout.Place
         self.left: list[str] = []  # what found no room
         self.error = ""
+        self._turned: dict[tuple, float] = {}  # (layout, building) -> degrees sent while the worker is still on it
         self._key, self._busy, self._got = "", False, None
 
     # -- which village -------------------------------------------------------------------------------------------------
@@ -209,11 +210,25 @@ class VillageMode(DrawMode):
     # -- changing ------------------------------------------------------------------------------------------------------
     def send(self, **what) -> None:
         if self.picked is not None and self.node in self.engine.scene.graph.get("nodes", {}):
+            if self.win.pending == 0:
+                self._turned.clear()
+            if "turn" in what:
+                self._turned[(self.node, self.picked)] = float(what["turn"])
+            elif "pinned" in what.get("settings", {}):  # put back
+                self._turned.pop((self.node, self.picked), None)
             self.win.send_args("building_change", {"node": self.node, "building": self.picked, **what})
+
+    def facing(self) -> float:
+        """The way the picked building was last told to face, in degrees: the village is laid out again some time after
+        that, and the next turn of a held key goes on from it."""
+        if self.win.pending and (self.node, self.picked) in self._turned:
+            return self._turned[(self.node, self.picked)]
+        pinned = self.changes().get("pinned")
+        return float(pinned[2]) if pinned else float(np.degrees(self.places[self.picked].turn))
 
     def turn(self, by: float) -> None:
         if self.picked is not None:
-            self.send(turn=round((np.degrees(self.places[self.picked].turn) + by + 180.0) % 360.0 - 180.0, 1))
+            self.send(turn=round((self.facing() + by + 180.0) % 360.0 - 180.0, 1))
 
     def set(self, key: str, value) -> None:
         self.send(settings={key: value})
