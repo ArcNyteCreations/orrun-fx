@@ -468,20 +468,41 @@ def life(e: Engine, key: str) -> None:
         crowd(e, node, 24.0, 26.0, 9.0)
 
 
+def plot(e: Engine) -> None:
+    """The ground of a village with its street, for one building beside it. (On a terrain it would need a program of its own, and that
+    takes the renderer longer to compile than all the pictures.)"""
+    from orrunfx.village.design import KINDS
+
+    e.create_node("village_people", "folk", {"count": 1})
+    e.create_node("village_buildings", "list", {"without": ",".join(k for k in KINDS if k != "well"), "extra": '[{"kind": "well", "pinned": [0, -140, 0]}]'})
+    e.create_node("village_layout", "plot", {})
+    e.create_node("village_build", "yard", {"ground": "whole", "detail": "far", "from_camera": False, "props": False})
+    for a, out, b in (("folk", "people", "list"), ("list", "buildings", "plot"), ("plot", "village", "yard")):
+        e.connect(a, out, b, out)
+    e.set_node_flag("yard", "display")
+
+
+def single(e: Engine, ref: str, yaw: float, pitch: float) -> None:
+    from orrunfx.core import instances
+
+    plot(e)
+    e.library_place(ref)
+    node = newest(e, "building")
+    front = float(instances.bounds(e.geometry(node))[0].min(0)[1])
+    e.set_node_param(node, "at", [0.0, 5.5 - front, 0.0])  # its front on the street
+    whole(e, node, yaw, pitch)
+
+
 def house(e: Engine, key: str) -> None:
-    earth(e, 0.7)
-    e.library_place(f"house:{key}")
-    whole(e, newest(e, "building"), -32.0, 11.0)
+    single(e, f"house:{key}", -32.0, 11.0)
 
 
 def ruin(e: Engine, key: str) -> None:
-    earth(e, 0.8)
-    e.library_place(f"ruin:{key}")
-    whole(e, newest(e, "building"), -32.0, 14.0)
+    single(e, f"ruin:{key}", -32.0, 14.0)
 
 
 # Where some places show best what they are: (what the camera looks at, how far off, yaw, degrees down)
-SHOWN = {"mining_camp": ((-14.0, 2.0, 1.0), 72.0, -30.0, 20.0), "orc_camp": ((15.0, 1.0, 1.0), 56.0, -12.0, 17.0), "dwarven_village": ((16.9, -34.1, 1.0), 72.0, -73.5, 18.0),
+SHOWN = {"mining_camp": ((-14.0, 2.0, 1.0), 72.0, -30.0, 20.0), "orc_camp": ((19.0, 0.0, 1.5), 40.0, -14.0, 14.0), "dwarven_village": ((18.0, -42.0, 1.0), 60.0, -112.0, 15.0),
          "elven_village": ((100.2, 28.8, 8.2), 40.0, 150.0, -9.0)}  # (from the ground, up at the tree houses)
 
 

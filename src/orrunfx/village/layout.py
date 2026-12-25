@@ -145,7 +145,11 @@ class Layout:
         if self.square:
             near.disc(*self.centre, 0.92 * self.square, 2.5, 0.95)
         for p in self.places:
-            near.rect(p.corners(0.0), 1.1, 0.72)
+            if p.design.reach is None:
+                near.rect(p.corners(0.0), 1.1, 0.72)
+            else:  # a tent, a heap or a tree has no corners to walk round
+                q = p.corners(0.0)
+                near.disc(*q.mean(0), 0.25 * (math.dist(q[0], q[1]) + math.dist(q[1], q[2])), 2.5, 0.72)
             if p.yard:
                 near.rect(p.corners(0.0, p.yard), 0.8, 0.34)
         for cx, cy, t, hx, hy, crop in self.fields:

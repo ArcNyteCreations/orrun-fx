@@ -872,7 +872,7 @@ def heap(k: Kit, m, r, high, tone, at=(0, 0, 0), stones=60, long_=1.0) -> None:
     wob = 1 + 0.14 * np.sin(2 * t + rng.uniform(0, 6)) + 0.08 * np.sin(5 * t + rng.uniform(0, 6))
     P = np.stack([long_ * r * s * wob * np.cos(t), r * s * wob * np.sin(t), high * (1 - s**1.15) - 0.05], -1)
     P[..., 2] += 0.09 * S.noise(P.reshape(-1, 3), 1.6, 4, 3).reshape(s.shape) * (1 - s**8)
-    lattice(k, "crag", P + at, tone * 0.8)
+    lattice(k, "mortar", P + at, tone * 0.8)  # (grit: nothing has grown on it yet)
     for _ in range(stones if m.skin else stones // 5):
         a, q = rng.uniform(0, 6.28), math.sqrt(rng.random()) * 1.08
         g = float(np.clip(rng.lognormal(0.5, 0.45), 0.7, 3.6)) * (0.8 + 0.5 * q)
