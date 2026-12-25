@@ -111,7 +111,13 @@ class Relax:
         A = sp.coo_matrix((1 / np.maximum(np.r_[ln, ln], 1e-4), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(n, n)).tocsr()
         size = np.asarray(A.sum(1)).ravel()
         self.S = sp.diags(0.5 / np.maximum(size, 1e-12)) @ A + sp.diags(np.where(size > 0, 0.5, 1.0))
-        self.steps = int(np.clip(2 * (reach / float(np.median(ln))) ** 2, 4, 200))
+        usual = float(np.median(ln))
+        self.steps = int(np.clip(2 * (reach / usual) ** 2, 4, 200))
+        # each step spreads as far as a point's own edges are long. A head's fine mesh sets the number of steps, and the coarse
+        # elbow was smoothed twice as wide as meant, until its bone came through: points with longer edges go slower
+        own = np.bincount(np.r_[e[:, 0], e[:, 1]], np.r_[ln, ln], n) / np.maximum(np.bincount(e.ravel(), minlength=n), 1)
+        slow = np.minimum(1.0, (usual / np.maximum(own, 1e-6)) ** 2)
+        self.S = (sp.diags(1 - slow) + sp.diags(slow) @ self.S).tocsr()
         self.low, self.high = low * reach, high * reach
         self.nb = np.asarray(A.argmax(1)).ravel()  # the neighbour that turns the frame
         smooth = self._smooth(self.rest)
@@ -143,7 +149,11 @@ class Relax:
         moved = np.asarray(moved, float)
         p = moved[self.first]
         s = self._smooth(p)
-        shift = s + np.einsum("nij,nj->ni", self._frame(s), self.offset) - p
+        turn = self._frame(s)
+        shift = s + np.einsum("nij,nj->ni", turn, self.offset) - p
+        # smoothing also shrinks what is round, as the point of a bent elbow: that part of what it takes inward is given back
+        n = turn[:, :, 0]
+        shift += np.minimum(np.maximum(-(self._smooth(shift) * n).sum(1), 0), np.maximum(-(shift * n).sum(1), 0))[:, None] * n
         w = np.clip((np.linalg.norm(shift, axis=1) - self.low) / (self.high - self.low), 0, 1)
         if not (w > 0).any() or amount <= 0:
             return moved

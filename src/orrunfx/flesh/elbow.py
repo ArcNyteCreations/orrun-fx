@@ -101,12 +101,9 @@ def fit_arm(side: str, goal: dict) -> dict:
 def sits(bones: dict, points, faces, joints, bind) -> dict:
     """How the forearms (``bones``: name -> points) lie in the skin of a body at rest. side -> (how far the radius or the ulna sticks
     out of it [mm], how far the radius is turned from the thumb's side at the wrist [degrees])."""
-    from scipy.spatial import KDTree
-
-    from .geom import inside, sample
+    from .geom import outside
 
     names, at, out = list(joints), np.asarray(bind, float)[:, :3, 3], {}
-    skin = KDTree(sample((points, faces), 200000))
     for side in ("left", "right"):
         r, u = (np.asarray(bones[f"{side.title()} {b}"], float) for b in ("radius", "ulna"))
         joint = lambda n, s=side[0]: at[names.index(f"{s}_{n}")]  # noqa: E731
@@ -115,7 +112,5 @@ def sits(bones: dict, points, faces, joints, bind) -> dict:
         flat = lambda v, d=d: v - (v @ d) * d  # noqa: E731
         low = lambda v, d=d: v[v @ d > np.quantile(v @ d, 0.9)].mean(0)  # noqa: E731
         a, b = flat(low(r) - low(u)), flat(joint("index1") - joint("pinky1"))
-        both = np.concatenate([r, u])
-        bare = both[~inside((points, faces), both)]
-        out[side] = (round(1e3 * float(skin.query(bare)[0].max(initial=0.0)), 1), round(float(np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b)), a @ b))), 1))
+        out[side] = (round(1e3 * outside((points, faces), np.concatenate([r, u])), 1), round(float(np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b)), a @ b))), 1))
     return out

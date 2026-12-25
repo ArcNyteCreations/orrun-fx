@@ -391,6 +391,28 @@ def test_the_check_sees_an_arm_that_bends_on_its_own(woman):
     assert arm_bend(sk, W, p, put(turn("r_lowarm", 30)), turn("r_lowarm", 10))[0] == pytest.approx(20, abs=1)
 
 
+def test_smoothing_leaves_a_bent_elbow_its_point(woman):
+    """The coarse skin of an arm was smoothed twice as wide as meant, as the head's fine skin set the number of steps: 5 to 12 mm
+    of bone came through the point of a bent elbow."""
+    from orrunfx.flesh.check import turned
+    from orrunfx.flesh.solver import skinned
+
+    r, p, f = woman
+    W = np.zeros((len(p), len(r.joints)))
+    for c in range(r.joint_indices.shape[1]):
+        np.add.at(W, (np.arange(len(p)), r.joint_indices[:, c]), r.joint_weights[:, c])
+    up, low, end = (r.bind[r.joints.index(f"r_{k}"), :3, 3] for k in ("uparm", "lowarm", "wrist"))
+    q = skinned(p, W, turned(r.bind, r.parents, r.joints.index("r_lowarm"), np.cross(low - up, end - low), np.radians(100)) @ np.linalg.inv(r.bind))
+    arm = np.unique(f[(np.linalg.norm(p[f] - low, axis=2) < 0.2).all(1)])
+    ids = np.full(len(p), -1)
+    ids[arm] = np.arange(len(arm))
+    g = ids[f[(ids[f] >= 0).all(1)]]
+    whole, alone = Relax(p, f, reach=0.015)(q)[arm], Relax(p[arm], g, reach=0.015)(q[arm])
+    near = np.linalg.norm(p[arm] - low, axis=1) < 0.06
+    assert np.linalg.norm(whole - alone, axis=1)[near].max() < 0.004  # the arm by itself, where its own skin sets the steps
+    assert np.linalg.norm(whole - q[arm], axis=1)[near].max() < 0.006
+
+
 def test_a_bad_bone_fit_leaves_the_measured_joints(woman, monkeypatch):
     from orrunfx.character import import_body
     from orrunfx.flesh import fit

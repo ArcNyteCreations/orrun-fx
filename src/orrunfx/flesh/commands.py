@@ -35,6 +35,7 @@ FIXES = {"broke_down": ("The simulation broke down", {"substeps": 2}, "Take smal
          "volume_pct": ("The body changes volume", {"volume": 4}, "Keep volume harder"),
          "muscle_pct": ("A muscle changes volume", {}, "No setting is known to help"),
          "arm_bend_deg": ("The arm bends more or less than it was posed", {}, "Import the body again: its shoulders and elbows then sit on its bones"),
+         "elbow_out_mm": ("A bone comes through the skin of the bent elbow", {"smooth": 0.5}, "Smooth the skin less"),
          "forearm_out_mm": ("A forearm bone sticks out of the skin", {}, "No setting is known to help"),
          "forearm_turn_deg": ("A forearm's bones do not face the way the hand does", {}, "No setting is known to help")}  # fmt: skip
 
