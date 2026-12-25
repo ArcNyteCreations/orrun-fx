@@ -181,4 +181,9 @@ def wear(st: B.BrickStore, src: CharacterSource, skin: R.Skin, age: float, seed:
         )
     pores = float(np.interp(age, *PORES))
     RL.wear(st, brick, facing, p, w, r, age, pores, 1.0, seed, float({**R.SURFACE, **skin.surface}["definition"]))
+    # the body file has no bumps of its own, only its smooth normals. The renderer lights stored normals in place of the
+    # relief's, so with them here the pores and lines got neither light nor shine (a third of Cycles' contrast, now all of it)
+    st.tile_channels.pop("normal", None)
+    for level in st.levels:
+        level.tiles.pop("normal", None)
     st.hair_cov = (np.zeros((0, 3)), np.zeros(0), 1.0)  # ty: ignore[missing-attribute]  (dark spots here are moles, not hair)

@@ -107,3 +107,11 @@ Goal: skin that reads as skin from a hand's width to a portrait. The first versi
 - In: `new_person` bakes the creator's skin (`character/person_skin.py`); redder lips with Definition. Look check: three grown faces in the
   portrait light on the 4090 (`examples/talking_character/faces.py`), shown to Arc before it merges.
 - Out: skin nodes on these people, new clothes or hair, the light presets (the talking clip's work).
+
+## Pores lost in the render (found and fixed 2026-12-24)
+
+People made by age kept the body file's smooth normals beside our pores. The renderer lights stored normals in place of the
+relief's, so pores and lines got neither light nor shine. The same cheek in Blender Cycles (our shape, color, roughness and lamps)
+showed them. Share of Cycles' pore pattern in the raw picture: 0.34 with the stored normals, 0.99 without; Cycles given the same smooth
+normals drops to 0.30. `person_skin.wear` now takes them out. Characters from the creator never had them, and imported bodies keep
+theirs: their bumps are in that map.

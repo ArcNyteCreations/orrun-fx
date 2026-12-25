@@ -33,6 +33,13 @@ def test_the_store_carries_our_skin(baked):
     assert not len(st.hair_cov[0])  # moles are not taken for stubble
 
 
+def test_no_smooth_normals_hide_the_pores(baked):
+    """Stored normals are lit in place of the relief's (slang/scene.slang field_normals)."""
+    _src, st = baked
+    assert "normal" not in st.tile_channels
+    assert all("normal" not in level.tiles for level in st.levels)
+
+
 @pytest.mark.parametrize(("tone", "more"), [(0.1, 4), (0.95, 2.5)])
 def test_lips_are_redder_than_the_face(baked, tone, more):
     src, _st = baked
