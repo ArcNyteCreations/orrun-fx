@@ -113,7 +113,7 @@ def test_definition_widens_a_faces_pores_evenly_and_leaves_the_body():
 
 
 def test_wide_pores_are_shallow_and_each_its_own():
-    from orrunrender import recipe as RC
+    RC = pytest.importorskip("orrunrender.recipe")
 
     n = 400
     x, y = np.meshgrid(np.arange(n) * 0.05, np.arange(n) * 0.05)

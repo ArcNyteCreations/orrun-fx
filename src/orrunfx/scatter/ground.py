@@ -287,7 +287,7 @@ class Skin:
             wide = np.linalg.norm(c - mid[:, None], axis=2).max(1)
             want = np.where(np.linalg.norm(mid - np.asarray(reach[0], float), axis=1) <= wide + reach[1], want, 0.0)
         _enough(want.sum(), "Scatter")
-        f = np.arange(len(self.T))
+        f = np.arange(len(self.T), dtype=np.int64)  # (numpy 1 on Windows counts in 32 bits, and the ids below need more)
         if even:  # neighbours take turns: golden steps along a walk that keeps near triangles together
             u = np.empty(len(f))
             u[self._walk()] = (np.arange(len(f)) * 0.6180339887498949 + unit(hash2(np.zeros(1, int), np.zeros(1, int), seed, 5))[0]) % 1.0
@@ -375,7 +375,7 @@ class Along:
             s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(e, axis=1))])
             want = s[-1] * density
             n = int(want) + (want % 1.0 >= turn[i])
-            k = np.arange(n)
+            k = np.arange(n, dtype=np.int64)
             h = hash2(k, 0 * k + i, seed, 41)
             at = (k + 0.5) / max(n, 1) * s[-1] if even else unit(rehash(h, 1)) * s[-1]
             j = np.clip(np.searchsorted(s, at, side="right") - 1, 0, len(e) - 1)

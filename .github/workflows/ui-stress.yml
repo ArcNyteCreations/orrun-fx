@@ -24,14 +24,17 @@ concurrency:
 
 jobs:
   stress:
-    name: ${{ matrix.os }} stress
+    name: ${{ matrix.os }} stress ${{ matrix.part }}
     runs-on: ${{ matrix.os }}
-    # the stress tests then the whole suite in random order, on GitHub's runners only; ran past 60 min on 2026-12-15
-    timeout-minutes: 120
+    # a quarter of the seeds, then a quarter of the whole suite in random order, on GitHub's runners only. One job for all
+    # of it was still busy with the first seeds after two hours (2026-12-25): with no graphics card a water surface
+    # takes tens of seconds a frame, and Windows' Mesa keeps no compiled code between runs.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
+        part: [1, 2, 3, 4]
     env:
       QT_QPA_PLATFORM: offscreen
       ORRUNFX_SIMKIT_CACHE: ${{ github.workspace }}/.shader-cache/simkit
@@ -78,18 +81,26 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .shader-cache
-          key: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-${{ github.run_id }}
+          key: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-${{ github.run_id }}-${{ matrix.part }}
           restore-keys: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-
+      - name: More swap
+        # as in tests.yml: the machine ran out of memory and went away (2026-12-25: "lost communication with the server")
+        if: runner.os == 'Linux'
+        run: |
+          sudo fallocate -l 16G /extra-swap && sudo chmod 600 /extra-swap && sudo mkswap /extra-swap >/dev/null && sudo swapon /extra-swap || true
+          free -m
       - name: Stress
         shell: bash
         env:  # dispatch inputs reach the script as env, never pasted into it (review 2026-12-13, SEC-19)
           SEEDS_IN: ${{ github.event.inputs.seeds }}
           STEPS_IN: ${{ github.event.inputs.steps || '300' }}
         run: |
-          # fresh seeds every night (the run number), plus any given by hand
+          # fresh seeds every night (the run number), or the ones given by hand; this part takes every fourth
           base=$(( GITHUB_RUN_NUMBER * 100 ))
-          seeds="$SEEDS_IN"
-          [ -z "$seeds" ] && seeds=$(seq -s, $base $((base + 29)))
+          all="$SEEDS_IN"
+          [ -z "$all" ] && all=$(seq -s, $base $((base + 23)))
+          seeds=$(echo "$all" | tr ',' '\n' | awk -v k=${{ matrix.part }} 'NR % 4 == k % 4' | paste -sd, -)
+          [ -n "$seeds" ] || { echo "no seed left for this part"; exit 0; }
           echo "seeds: $seeds"
           ORRUNFX_STRESS_SEEDS="$seeds" ORRUNFX_STRESS_STEPS="$STEPS_IN" \
             python -m pytest -q -n auto --dist loadgroup tests/stress
@@ -100,12 +111,14 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .shader-cache
-          key: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-${{ github.run_id }}
+          key: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-${{ github.run_id }}-${{ matrix.part }}
       - name: Whole suite in a shuffled order
         # a new order every night: a test that only passes after another one (shared state, a cache,
         # a leftover file) fails here; rerun locally with: pytest -p randomly --randomly-seed=<run number>
         if: github.event_name != 'push'
         shell: bash
+        env:
+          ORRUNFX_SHARD: ${{ matrix.part }}/4
         run: |
           python -m pip install -q pytest-randomly
           python -m pytest -q -n auto --dist loadgroup -m "not serial" --randomly-seed="$GITHUB_RUN_NUMBER"

@@ -600,8 +600,7 @@ def test_the_well_of_every_style_is_whole(style):
 
 def test_buildings_share_one_program_of_the_renderer():
     """Compiling a film program takes minutes, so another building must not need another one."""
-    from orrunrender import matgraph
-
+    matgraph = pytest.importorskip("orrunrender.matgraph")
     from orrunfx.render import orrun
 
     names = set()
@@ -617,8 +616,7 @@ def test_buildings_share_one_program_of_the_renderer():
 
 
 def test_other_peoples_buildings_share_one_program_too():
-    from orrunrender import matgraph
-
+    matgraph = pytest.importorskip("orrunrender.matgraph")
     from orrunfx.render import orrun
 
     names = set()
@@ -632,7 +630,8 @@ def test_other_peoples_buildings_share_one_program_too():
 def test_a_program_does_not_depend_on_the_order_of_the_looks():
     from types import SimpleNamespace as NS
 
-    from orrunrender.matgraph import MatGraph, program
+    matgraph = pytest.importorskip("orrunrender.matgraph")
+    MatGraph, program = matgraph.MatGraph, matgraph.program
 
     a, b, c = (NS(graph=MatGraph(f"code {k} mg_cover_@", n)) for k, n in (("a", 1), ("b", 2), ("c", 3)))
     one, two = program(NS(materials=[a, NS(graph=None), b])), program(NS(materials=[b, a]))

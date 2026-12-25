@@ -218,7 +218,8 @@ def design(kind: str, people: People | str = "human", style: Style | str = "", w
             raise ValueError(f"a {kind} can't have a {bad}")
         g = larger(kind, folk.scale, wealth)
         _, box, door, _ = FREE[kind]
-        d.reach, d.door = tuple(g * x for x in box), tuple(g * x for x in door)
+        x0, y0, x1, y1 = box
+        d.reach, d.door = (g * x0, g * y0, g * x1, g * y1), (g * door[0], g * door[1])
         return d
     rng = named_rng(seed, kind, "plan")
     say = lambda name, chance: bool(change[name]) if change.get(name) is not None else rng.random() < chance  # noqa: E731

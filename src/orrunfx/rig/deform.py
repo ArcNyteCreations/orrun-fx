@@ -46,9 +46,8 @@ def flat(f: FieldModel) -> FieldModel:
         R, t, k = R @ R1, t + k * (R @ t1), k * k1
         new = {key: v for key, v in n.items() if key != "transform"}
         if n["kind"] in SHAPES and n["kind"] not in ("edge", "halfspace"):
-            new["transform"] = {"translate": [float(v) for v in t], "rotate": K.to_euler(R)}
-            if abs(k - 1.0) > 1e-12:
-                new["transform"]["scale"] = float(k)
+            size = {"scale": float(k)} if abs(k - 1.0) > 1e-12 else {}
+            new["transform"] = {"translate": [float(v) for v in t], "rotate": K.to_euler(R), **size}
         elif n["kind"] not in OPS or set(new) - {"kind", "children", "blend"} or (new.get("blend", "sharp") != "sharp" and abs(k - 1.0) > 1e-12):
             return False
         elif any(uses[c] > 1 or not give(c, R, t, k, made) for c in children_of(n)):

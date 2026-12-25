@@ -836,7 +836,7 @@ def crag(k: Kit, m, wide, deep, high, mouth, tone=ROCK, turf=False, seed=0) -> C
     w, h, d = mouth
     cx, cy, ch = (0.25 * (q[:-1, :-1] + q[1:, :-1] + q[1:, 1:] + q[:-1, 1:]) for q in (X, Y, H))
     hole = (np.abs(cx) < 0.5 * w + 0.1) & (cy < face + d) & (ch < h + 0.9)
-    keep = (np.maximum.reduce([H[:-1, :-1], H[1:, :-1], H[1:, 1:], H[:-1, 1:]]) > 0.02) & ~hole
+    keep = (np.stack([H[:-1, :-1], H[1:, :-1], H[1:, 1:], H[:-1, 1:]]).max(0) > 0.02) & ~hole
     lattice(k, "turf" if turf else "crag", P, tone, keep)
     return up
 

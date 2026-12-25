@@ -79,11 +79,15 @@ def pump(app, seconds=0.0):
 
 
 def settle(app, w, timeout=600):
-    # A hang detector, not a speed limit: 30 seeds share 4 CPUs on a CI runner (-n auto), where a cook that
-    # takes 50 s alone went past the old 120 s twice on main (December 2026, issue 74). A real hang still
-    # fails here, and says what the window was waiting for.
-    end = time.time() + timeout
+    # A hang detector, not a speed limit: ``timeout`` runs from the last thing that got done. Seeds share 4 CPUs on a
+    # CI runner without a graphics card, where the 200 commands a session leaves behind take longer than any one
+    # limit (2026-12-25). A real hang still fails here, and says what the window was waiting for.
+    end, last = time.time() + timeout, None
     while w.busy or w.pending:
+        live = getattr(w.worker, "live", None)
+        now = (w.pending, getattr(w, "_work", None), w.log.count(), live.frame if live is not None else None)
+        if now != last:
+            end, last = time.time() + timeout, now
         if time.time() >= end:
             activity = [w.log.item(i).text() for i in range(max(0, w.log.count() - 15), w.log.count())]
             import faulthandler
@@ -93,7 +97,7 @@ def settle(app, w, timeout=600):
             live = getattr(w.worker, "live", None)  # and the sim process, when the worker waits on it
             if live is not None:
                 print(f"sim process (alive {live.alive}, frame {live.frame}), last output:\n{live.log}", file=sys.stderr)
-            pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered; "
+            pytest.fail(f"the window got nothing done for {timeout} s: {w.pending} command(s) still unanswered; "
                         f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
         app.processEvents()
         time.sleep(0.01)
@@ -2879,6 +2883,7 @@ def run_monkey(app, w, errors, seed, steps):
         raise AssertionError(f"seed {seed}, after {' → '.join(log[-20:])}: {e}\nactivity: {activity}") from None
 
 
+@pytest.mark.timeout(2400)  # settle finds hangs; CI's 600 s ended the whole test process while shaders compiled
 @pytest.mark.parametrize("seed", SEEDS)
 def test_monkey(app, window, errors, seed):
     run_monkey(app, window, errors, seed, STEPS)

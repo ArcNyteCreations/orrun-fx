@@ -118,7 +118,7 @@ def _rigid_solver(scene, substeps: int):
         try:
             sim_device()
         except Exception as exc:  # noqa: BLE001 - no usable GPU driver, whatever it says
-            log.warning("no Vulkan device for the rigid solver (%s); Newton takes the bodies", exc)
+            log.warning("no Vulkan device for the rigid solver (%s); Newton takes the bodies", str(exc))  # its text: a log that keeps the error keeps the whole old solver
         else:
             from ..solvers.rigid_slang import SlangRigidSolver
 
