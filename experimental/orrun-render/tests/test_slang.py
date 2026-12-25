@@ -884,3 +884,27 @@ def test_film_v2_sampling_is_unbiased(case):
     # 4x4 blocks: no region biased beyond the noise
     blk = lambda x: x.reshape(8, 4, 8, 4, -1).mean((1, 3))
     assert float(np.abs(blk(a) - blk(b)).mean()) < 0.03 * a.mean()
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_exact_skin_shows_its_surface_colour(live):
+    """SkinParams.exact: in even white light a pale pink ball, which the six skin values can't make, has its own colour."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene, uv_sphere
+    from orrunrender.skin import SkinParams
+    from orrunrender.slang.film import FilmRenderer
+    from orrunrender.slang.renderer import SlangRenderer
+
+    want = np.array([0.80, 0.52, 0.40])
+    s = Scene()
+    s.environment = (1.0, 1.0, 1.0)
+    v, t = uv_sphere((0, 0, 0), 0.3, rings=32, segments=64)
+    m = s.add_material(albedo=tuple(want), subsurface=1.0, skin=SkinParams(melanin=0.05, blood=0.03, exact=True),
+                       bsdf=Principled(roughness=0.55, ior=1.0, specular_ior_level=0.0))  # fmt: skip
+    s.add_mesh("ball", v, t, m, normals=v / np.linalg.norm(v, axis=1, keepdims=True))
+    s.camera = Camera(position=(0, -3, 0), target=(0, 0, 0), up=(0, 0, 1), fov_deg=4.0, width=16, height=16)
+    r = (SlangRenderer if live else FilmRenderer)(s)
+    got = np.asarray(r.render(256), float)[..., :3].mean((0, 1))
+    r.close()
+    print("live" if live else "film", got, want)
+    assert np.abs(got / want - 1).max() < 0.08
