@@ -138,11 +138,16 @@ UI on 2026-12-20; this section is its in-repo summary.
 
 | What | Value | Rule |
 | --- | --- | --- |
-| Latched (on) | grey `latch.fill` #3A444C + amber square `latch.mark` #FF9F2E, 8 px | Slab and obsidian buttons alike, and stylesheet buttons (`LatchMarks`). No cyan fill, underline, side bar, lamp or notch. The square is a shape, so it reads in greyscale and forced colours |
+| Latched (on) | steel blue, `latch.top` #41566A down to `latch.fill` #2B3C4B with a lit edge (mockup v4, approved 2026-12-23; grey before) + amber square `latch.mark` #FF9F2E, 8 px | Slab and obsidian buttons alike, and stylesheet buttons (`LatchMarks`). No cyan fill, underline, side bar, lamp or notch. The square is a shape, so it reads in greyscale and forced colours |
 | Focus | amber ring #FF9F2E inside a white outline | Every kind of control |
 | Live data | cyan | Playhead, cache range, live readouts only. Never button state, focus, outlines, headings or decoration |
 | Warning | yellow `state.warning` #FFD23F | Always its triangle mark plus the word, never amber |
 | Selection | white + dark keyline + corner brackets | Every accent hue failed on the water demo (1.05 to 1.42:1); the keyline holds at 12.1:1 |
+
+**Icons on the bars** say their name and key beside them at once (`NameTag`; set the button's `tag` to the side it goes
+on), and what they do when the pointer stays. End a tip with the key in brackets, "(G)", and the tag shows it. Sidebar tabs
+and object rows are tinted by what they are about (`tint.*`); section headers are filled bands (`band.head`); the picked row
+is `row.pick` with an amber bar.
 
 The owner confirmed #3A444C, #FF9F2E and #FFD23F in the real app (2026-12-13). State is never colour alone: a lamp
 shows a shape, a colour and a word together. Text roles on the bed: value `text.value` #F2F7FA (numbers, names),

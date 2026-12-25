@@ -47,9 +47,9 @@ def tools(win) -> list[LegTool]:
     v = win.viewport
     out = [LegTool("select", "Select", "tool_select", "Click an object to select it  (W)", on=v.tool == "select"),
            LegTool("move", "Move", "tool_move", "Drag an object to move it (Shift: up and down). G moves the selected one "
-                   "at once", on=v.tool == "move"),
-           LegTool("rotate", "Rotate", "tool_rotate", "Drag to turn the object. R turns the selected one at once", on=v.tool == "rotate"),
-           LegTool("scale", "Scale", "tool_scale", "Drag to make the object bigger or smaller. S scales the selected one at once",
+                   "at once  (G)", on=v.tool == "move"),
+           LegTool("rotate", "Rotate", "tool_rotate", "Drag to turn the object. R turns the selected one at once  (R)", on=v.tool == "rotate"),
+           LegTool("scale", "Scale", "tool_scale", "Drag to make the object bigger or smaller. S scales the selected one at once  (S)",
                    on=v.tool == "scale")]
     if win.workspace in MODEL_WORKSPACES:
         now = getattr(win, "field_tool", None) if v.tool == "field" else None

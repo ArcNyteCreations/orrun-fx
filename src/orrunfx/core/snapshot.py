@@ -120,7 +120,8 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
     """The engine's frame for the viewport; ``full``: every fluid particle (final renders), not the view's share."""
     sim = engine.sim
     if sim is None:
-        return Snapshot(0, 0.0, characters=character_view.gather(engine), cloth=cloth_view.gather(engine))
+        characters = character_view.gather(engine)
+        return Snapshot(0, 0.0, characters=characters, cloth=cloth_view.gather(engine) | character_view.outfits(characters))
     s = Snapshot(sim.frame, sim.time, stats=sim.stats(), step_ms=step_ms)
     if "fluid" in sim.solvers:
         f: Any = sim.solvers["fluid"]  # an SPHFluidSolver
@@ -141,7 +142,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}
         s.sheet_v = {sh.name: m.core.velocities(sh.name) for sh in m.sheets if sh.tear > 0}
     s.characters = character_view.gather(engine)
-    s.cloth = cloth_view.gather(engine)
+    s.cloth = cloth_view.gather(engine) | character_view.outfits(s.characters)
     if "hair" in sim.solvers:
         h = sim.solvers["hair"]
         s.hair = {name: h.segments(name) for name in h.solvers}

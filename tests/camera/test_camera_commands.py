@@ -2,6 +2,7 @@
 """Camera commands: ready shots, use, aim, focus, direct, cuts, takes and view settings (docs/CAMERAS.md)."""
 
 import math
+import os
 
 import numpy as np
 import pytest
@@ -186,7 +187,7 @@ def test_takes_are_one_pass_over_the_simulation(e, monkeypatch, tmp_path):
     monkeypatch.setattr(e, "step", lambda n=1: (steps.append(n), step(n))[1])
 
     def draw(scene, settings, exr, png, **kw):
-        drawn.append((png.rsplit("/", 1)[-1], tuple(np.round(scene.camera.basis()[0], 3))))
+        drawn.append((os.path.basename(png), tuple(np.round(scene.camera.basis()[0], 3))))
         return {"seconds": 0.0, "spp": 1, "denoised": False, "notes": [], "png": png, "exr": exr}
 
     monkeypatch.setattr(O, "render_scene", draw)

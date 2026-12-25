@@ -35,7 +35,7 @@ class PropDef:
     label: str
     tray: str
     section: str
-    kind: str  # bool | int | float | vec3 | bvec3 | enum | text | colour
+    kind: str  # bool | int | float | vec3 | bvec3 | enum | text | colour | matrix | stages
     default: object
     blender: str  # the Blender RNA property it answers (Object.<name>), for the inventory diff
     help: str = ""
@@ -47,6 +47,7 @@ class PropDef:
     step: float = 1.0
     most: int = 256  # characters of a text
     effect: str = "stored"  # what acts on it; "stored": nothing yet
+    hidden: bool = False  # no row in the sidebar: a command writes it (attach_object)
 
     def check(self, v):
         """The value in its stored form, or PropError."""
@@ -81,12 +82,16 @@ class PropDef:
                 if v is None or len(v) != 3:
                     raise TypeError
                 return v
+            elif k == "matrix":
+                return _matrix(v, self.key)
+            elif k == "stages":
+                return _stages(v, self.key)
             elif k == "enum":
                 if v not in self.options:
                     raise PropError(f"{self.key} must be one of {self.options}; got {v!r}")
                 return v
             elif k == "text":
-                if not isinstance(v, str) or len(v) > 256:
+                if not isinstance(v, str) or len(v) > self.most:
                     raise TypeError
                 return v
         except (TypeError, ValueError) as e:
@@ -98,20 +103,60 @@ class PropDef:
         return v
 
 
+def _matrix(v, what: str) -> list[float]:
+    """A 4x4 matrix as 16 numbers by rows ([] = none: it changes nothing)."""
+    v = [float(x) for x in v]
+    if len(v) not in (0, 16) or not all(math.isfinite(x) and abs(x) < 1e9 for x in v):
+        raise PropError(f"{what}: a matrix is 16 finite numbers, by rows")
+    if v and v[12:] != [0.0, 0.0, 0.0, 1.0]:
+        raise PropError(f"{what}: the last row of the matrix is 0, 0, 0, 1")
+    return v
+
+
+STAGE = {"frame", "parent", "parent_type", "parent_part", "parent_takes", "parent_inverse"}
+MOST_STAGES = 256
+
+
+def _stages(v, what: str) -> list[dict]:
+    """What an object is attached to from some frames on, in the order of the frames."""
+    if not isinstance(v, (list, tuple)) or len(v) > MOST_STAGES or not all(isinstance(r, dict) for r in v):
+        raise PropError(f"{what}: a list of at most {MOST_STAGES} changes")
+    out = []
+    for r in v:
+        if set(r) - STAGE or "frame" not in r:
+            raise PropError(f"{what}: each change has a frame and may have {sorted(STAGE - {'frame'})}")
+        f = r["frame"]
+        if isinstance(f, bool) or not isinstance(f, (int, float)) or not math.isfinite(f) or abs(f) > 1e6:
+            raise PropError(f"{what}: a change's frame is a number")
+        kept = {k: COMMON_BY_KEY[k].check(x) for k, x in r.items() if k != "frame"}
+        out.append({"frame": f, **{k: x for k, x in kept.items() if x != COMMON_BY_KEY[k].default}})
+    out.sort(key=lambda r: r["frame"])
+    if len({r["frame"] for r in out}) != len(out):
+        raise PropError(f"{what}: one change a frame")
+    return out
+
+
 def _p(key, label, tray, section, kind, default, blender, **kw) -> PropDef:
     return PropDef(key, label, tray, section, kind, default, blender, **kw)
 
 
 COMMON: tuple[PropDef, ...] = (
     # OBJECT: relations, sets, instancing, motion paths
-    _p("parent", "Parent", "OBJECT", "Relations", "text", "", "parent", help="The object this one moves with"),
-    _p("parent_type", "Parent type", "OBJECT", "Relations", "enum", "OBJECT", "parent_type",
-       options=("OBJECT", "BONE", "VERTEX")),
+    _p("parent", "Parent", "OBJECT", "Relations", "text", "", "parent", help="The object this one moves with",
+       effect="the scene: Object > Attach (core/attach.py)"),
+    _p("parent_type", "Parent type", "OBJECT", "Relations", "enum", "OBJECT", "parent_type", options=("OBJECT", "BONE", "VERTEX"),
+       effect="the scene", help="The whole object, one joint of a character, or 1 or 3 points of a shape's mesh"),
+    _p("parent_part", "Part", "OBJECT", "Relations", "text", "", "parent_bone", effect="the scene",
+       help="The joint (hand.L), or the points' numbers (12, 40, 77)"),
+    _p("parent_takes", "Follows place, turn, scale", "OBJECT", "Relations", "bvec3", [True, True, True], "constraints[Child Of].use_location_x",
+       effect="the scene", help="Which of the parent's place, turn and scale it takes"),
+    _p("parent_inverse", "Offset", "OBJECT", "Relations", "matrix", [], "matrix_parent_inverse", effect="the scene", hidden=True),
+    _p("parent_later", "Later changes", "OBJECT", "Relations", "stages", [], "constraints[Child Of].influence", effect="the scene", hidden=True),
     _p("pass_index", "Pass index", "OBJECT", "Relations", "int", 0, "pass_index", lo=0, hi=32767,
        help="A number for compositing masks (object index pass)"),
-    _p("sets", "Sets", "OBJECT", "Layers / sets", "text", "", "users_collection",
-       help="Comma-separated sets this object belongs to (Blender's collections)"),
-    _p("layer", "Layer", "OBJECT", "Layers / sets", "text", "", "users_collection",
+    _p("sets", "Groups", "OBJECT", "Groups", "text", "", "users_collection", most=1024, effect="the viewport and renders",
+       help="The groups it is in, with commas (Blender's collections)"),
+    _p("layer", "Layer", "OBJECT", "Groups", "text", "", "users_collection",
        help="The composition layer that holds this object's opinions"),
     _p("instancing", "Instancing", "OBJECT", "Instancing", "enum", "NONE", "instance_type",
        options=("NONE", "POINTS", "BRICKS", "COLLECTION"),
@@ -142,7 +187,7 @@ COMMON: tuple[PropDef, ...] = (
     # VISIBILITY: the chips (viewport, render, selectable) and ray visibility
     _p("show_viewport", "In viewport", "VISIBILITY", "Show in", "bool", True, "hide_viewport", effect="the viewport"),
     _p("show_render", "In renders", "VISIBILITY", "Show in", "bool", True, "hide_render", effect="renders"),
-    _p("selectable", "Selectable", "VISIBILITY", "Show in", "bool", True, "hide_select"),
+    _p("selectable", "Selectable", "VISIBILITY", "Show in", "bool", True, "hide_select", effect="picking in the view"),
     _p("ray_camera", "Camera", "VISIBILITY", "Ray visibility", "bool", True, "visible_camera", effect="renders"),
     _p("ray_diffuse", "Diffuse", "VISIBILITY", "Ray visibility", "bool", True, "visible_diffuse", effect="renders"),
     _p("ray_glossy", "Glossy", "VISIBILITY", "Ray visibility", "bool", True, "visible_glossy", effect="renders"),
@@ -172,16 +217,19 @@ COMMON: tuple[PropDef, ...] = (
        options=("TEXTURED", "SOLID", "WIRE", "BOUNDS"), effect="the viewport"),
     _p("bounds_type", "Bounds shape", "DISPLAY", "Look", "enum", "BOX", "display_bounds_type",
        options=("BOX", "SPHERE", "CYLINDER", "CONE", "CAPSULE")),
-    _p("colour", "Object colour", "DISPLAY", "Look", "colour", [1.0, 1.0, 1.0, 1.0], "color", effect="the Color view; its look in renders is in its Look section"),
+    _p("colour", "Color view tint", "DISPLAY", "Look", "colour", [1.0, 1.0, 1.0, 1.0], "color", effect="the Color view; its look in renders is in its Look section"),
 )
 CUSTOM_KEY = "custom"  # custom properties: {name: number | text}
 COMMON_BY_KEY = {p.key: p for p in COMMON}
 
 
+# what a shape has: the rest of the settings reach only what is simulated so far
+SHAPE = ("parent", "parent_type", "parent_part", "parent_takes", "parent_inverse", "parent_later", "sets", "selectable")
+
+
 def props_for(kind: str) -> tuple[PropDef, ...]:
-    """Every common setting an object of this kind has (all kinds share them; a kind may add its own later)."""
-    del kind
-    return COMMON
+    """Every common setting an object of this kind has."""
+    return tuple(COMMON_BY_KEY[k] for k in SHAPE) if kind in ("shape", "camera", "light") else COMMON
 
 
 def defaults(kind: str) -> dict:
@@ -269,6 +317,8 @@ class Tray:
 def trays(kind: str) -> list[Tray]:
     out: dict[str, Tray] = {t: Tray(t, TRAY_TITLES[t]) for t in TRAYS}
     for p in props_for(kind):
+        if p.hidden:
+            continue
         out[p.tray].sections.setdefault(p.section, []).append(p)
     return list(out.values())
 

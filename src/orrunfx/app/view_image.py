@@ -16,14 +16,25 @@ itself (the glass stage then takes those copies instead of grabbing on a timer).
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget
 
 
-def view_image(viewport: QWidget, width: int | None = None, height: int | None = None) -> QImage:
+def view_image(viewport: Any, width: int | None = None, height: int | None = None, plain: bool = False) -> QImage:
     """The viewport's picture as a QImage (at ``width`` x ``height`` when the viewport can render to a size;
-    otherwise its own size, for the caller to scale)."""
+    otherwise its own size, for the caller to scale). ``plain``: the shot alone, without handles or the selection's line."""
+    if not plain or getattr(viewport, "plain", True):  # (a view without the switch draws nothing over the shot)
+        return _taken(viewport, width, height)
+    viewport.plain = True
+    try:
+        return _taken(viewport, width, height)
+    finally:
+        viewport.plain = False
+
+
+def _taken(viewport: Any, width: int | None, height: int | None) -> QImage:
     render: Callable[[int | None, int | None], QImage] | None = getattr(viewport, "render_to_image", None)
     if render is not None:
         return render(width, height)

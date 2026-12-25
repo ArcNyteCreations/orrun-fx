@@ -114,13 +114,21 @@ def outline(p: dict) -> np.ndarray:
 def places(scene, frame: float, frames: dict | None = None) -> list[tuple[str, dict, np.ndarray, np.ndarray]]:
     """(name, values, position, rotation matrix) of each force at a frame. ``frames``: name -> (position, rotation matrix)
     of the boxes they ride on."""
+    from ..camera import motion
+    from ..core import attach as AT
+
     out = []
+    on = AT.attached(getattr(scene, "graph", None))
+    where = AT.Places(scene.graph, scene, frame, motion.of(scene)) if on else None
     for f in getattr(scene, "forces", ()):
         p = at_frame(f, frame)
         x, R = pose({**p, "attach_to": ""})
         ride = (frames or {}).get(p["attach_to"]) if p["attach_to"] else None
         if ride is not None:
             x, R = np.asarray(ride[0], float) + ride[1] @ x, ride[1] @ R
+        if where is not None and f.name in on:
+            at, turn, k = AT.split(where.carried(f.name))
+            x, R = at + k * turn @ x, turn @ R
         out.append((f.name, p, x, R))
     return out
 

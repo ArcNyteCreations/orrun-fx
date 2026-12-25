@@ -82,7 +82,7 @@ def test_object_and_select_menus_act_on_the_scene(app, window):
     assert not window.viewport.hidden
     sel = top(window, "Select")
     sel.aboutToShow.emit()
-    objs = next(a.menu() for a in sel.actions() if a.menu() is not None)
+    objs = next(a.menu() for a in sel.actions() if a.menu() is window.select_objects_menu)
     objs.aboutToShow.emit()
     assert set(names) <= set(menu_texts(objs))
 

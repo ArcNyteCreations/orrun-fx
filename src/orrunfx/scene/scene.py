@@ -719,6 +719,8 @@ class Character:
     speech: list[dict] = field(default_factory=list)
     # and the hair on a person's head, as numbers (character.hairdo.settings_of); {}: none
     hairstyle: dict[str, Any] = field(default_factory=dict)
+    # format 40 (docs/plans/outfits-hair-ages.md): the ready outfit worn, as choices (character.wardrobe.settings_of); {}: none
+    outfit: dict[str, Any] = field(default_factory=dict)
     fps: float = 24.0
 
     def __post_init__(self) -> None:

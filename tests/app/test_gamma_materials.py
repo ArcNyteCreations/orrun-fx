@@ -156,16 +156,17 @@ def test_press_is_felt_at_once(stage_tokens):
     assert _lum(QColor(slab_down.pixel(48, 2))) < _lum(QColor(slab_up.pixel(48, 1)))
 
 
-def test_latched_is_grey_with_an_amber_square(stage_tokens):
-    """Owner, 2026-12-14: latched buttons are grey with an amber square in them, slab and flat alike."""
+def test_latched_is_steel_with_an_amber_square(stage_tokens):
+    """Latched buttons are steel blue with an amber square in them, slab and flat alike (the owner approved the steel of
+    mockup v4 on 2026-12-23; plain grey before, 2026-12-14)."""
     amber = QColor(stage_tokens["latch.mark"])
     m = stage_tokens["latch.mark.size"]
     for kind in ("slab", "flat"):
         on, off = _button(kind, on=True), _button(kind)
         assert QColor(on.pixel(6 + m // 2, 16)) == amber
         assert QColor(off.pixel(6 + m // 2, 16)) != amber
-        grey = QColor(on.pixel(80, 8))
-        assert abs(grey.red() - grey.blue()) < 30 and grey.lightness() > QColor(off.pixel(80, 8)).lightness()
+        steel = QColor(on.pixel(80, 8))
+        assert 10 < steel.blue() - steel.red() < 50 and steel.lightness() > QColor(off.pixel(80, 8)).lightness()
     assert QColor(stage_tokens["state.warning"]).hue() - amber.hue() >= 12  # warnings are yellow, apart from amber
 
 

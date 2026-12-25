@@ -85,9 +85,8 @@ def paint_obsidian(p: QPainter, r: QRectF, cut: float, down: bool = False, hover
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     body = QLinearGradient(r.topLeft(), r.bottomLeft())
     if latched and not down:
-        top = colour(str(TOKENS["latch.fill"]))
-        body.setColorAt(0.0, top.lighter(118))
-        body.setColorAt(1.0, top.darker(130))
+        body.setColorAt(0.0, colour(str(TOKENS["latch.top"])))
+        body.setColorAt(1.0, colour(str(TOKENS["latch.fill"])))
     else:
         body.setColorAt(0.0, colour(TOKENS["obsidian.bottom" if down else "obsidian.top"]))
         body.setColorAt(1.0, colour(str(TOKENS["obsidian.bottom"])))
@@ -575,6 +574,19 @@ def paint_obsidian_body(p: QPainter, path: QPainterPath, r: QRectF,
     for i, w in enumerate((10.0, 6.0, 3.0)):  # the inner shadow: three soft strokes, darker at the edge
         p.setPen(QPen(QColor(0, 0, 0, int(255 * OBSIDIAN["shadow"] * (0.25 + 0.25 * i))), w))
         p.drawPath(path)
+    p.restore()
+
+
+def paint_latch(p: QPainter, path: QPainterPath, r: QRectF) -> None:
+    """The face of whatever is on: steel, lighter at the top, with a lit edge (mockup v4)."""
+    g = QLinearGradient(r.topLeft(), r.bottomLeft())
+    g.setColorAt(0.0, colour(str(TOKENS["latch.top"])))
+    g.setColorAt(1.0, colour(str(TOKENS["latch.fill"])))
+    p.save()
+    p.fillPath(path, QBrush(g))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(colour(str(TOKENS["latch.edge"])), 1.0))
+    p.drawPath(path)
     p.restore()
 
 

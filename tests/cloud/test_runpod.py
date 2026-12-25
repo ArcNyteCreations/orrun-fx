@@ -7,6 +7,7 @@ import json
 import pytest
 
 from orrunfx.cloud import runpod
+from orrunfx.cloud.pc_hold import on_hold
 from orrunfx.cloud.runpod import RunPodClient, RunPodError
 
 
@@ -533,6 +534,30 @@ _CLOUD_FUNDED = runpod.cloud_funded
 def _no_billing_calls(monkeypatch):
     """pick asks RunPod for the balance; tests never reach the network (unknown balance = funded, as before)."""
     monkeypatch.setattr(runpod, "cloud_funded", lambda key, transport=None: bool(key))
+    monkeypatch.setattr(runpod.pc_hold, "on_hold", lambda repo, token="", **_: False)
+
+
+@pytest.mark.parametrize("label", ["pc-ci", "local-gpu"])
+def test_nothing_goes_to_the_pc_or_a_paid_pod_while_the_pc_is_in_use(monkeypatch, capsys, label):
+    monkeypatch.setenv("GH_RUNNER_PAT", "p")
+    monkeypatch.setenv("RUNPOD_API_KEY", "k")
+    monkeypatch.setattr(runpod, "local_runner_free", lambda *a, **k: True)
+    monkeypatch.setattr(runpod, "local_queue", lambda *a, **k: 0)
+    for held, want in ((True, "none"), (False, "local")):
+        monkeypatch.setattr(runpod.pc_hold, "on_hold", lambda repo, token="", held=held: held)
+        assert runpod.main(["pick", "--repo", "o/r", "--local-label", label]) == 0
+        assert capsys.readouterr().out.split() == [want]
+
+
+def test_the_hold_is_an_open_issue_and_no_answer_counts_as_held():
+    def dead(url, token):
+        raise OSError("no network")
+
+    seen = []
+    assert on_hold("o/r", "t", get=lambda url, token: seen.append(url) or [{"number": 1}])
+    assert "state=open" in seen[0] and "labels=pc-in-use" in seen[0]
+    assert not on_hold("o/r", "t", get=lambda url, token: [])
+    assert on_hold("o/r", "t", get=dead, sleep=lambda s: None)
 
 
 def _billing(status=200, data=None):
