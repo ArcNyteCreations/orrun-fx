@@ -532,3 +532,26 @@ def test_the_keys_of_a_joint_are_replaced_as_the_timeline_does():
     assert e._channels(pose)["arm.2"] == {"value": [0.0, 40.0, 0.0]}
     with pytest.raises(CommandError, match="no keys"):
         e.rig_set_keys(pose, {"arm.1": []})
+
+
+@pytest.mark.parametrize("first", ["low", "top"])
+def test_an_arm_of_hinges_hangs_together_whichever_is_made_first(first):
+    """Bots, 2026-12-25: a hinge on the seam of two boxes hung the upper one on the base, and it stayed in the air."""
+    e, rig, pose = moved_arm()
+    low, top = "field_box2", "field_box3"
+    at = {low: [0.5, 0, 1.025], top: [0.5, 0, 2.075]}
+    for b in (low, top) if first == "low" else (top, low):
+        e.rig_body(rig, b, [b])
+        got = e.rig_joint(rig, "hinge", parent="auto", child=b, id=b, anchor=at[b], axis=[0, 1, 0])
+    assert got.get("rehung", []) == ([] if first == "low" else [top])
+    parents = {j["child"]: j["parent"] for j in e._rig(rig)["joints"]}
+    assert parents == {low: "world", top: low}
+    e.rig_joint_remove(rig, top)
+    e.rig_joint_remove(rig, low)
+    made = e.rig_chain(rig, "arm", points=[[0, 0, 0], [0, 0, 1.02], [0, 0, 2.07], [0, 0, 3.05]], bind=True)
+    assert len(made["bound"]) == 3, "a body left without its joint is free for the bones"
+
+
+def test_a_mast_drawn_a_little_askew_gets_no_twin():
+    e, rig, _pose = moved_arm()
+    assert e.rig_chain(rig, "mast", points=[[0.1, 0, 0], [0.04, 0, 1], [0.0, 0, 2]])["bones"] == ["mast.1", "mast.2"]

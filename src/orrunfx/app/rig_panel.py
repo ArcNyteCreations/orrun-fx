@@ -245,9 +245,11 @@ class RigPanel(GlassFrame):
                     w.hide()
                     w.deleteLater()
             self._key = key
+            self.key_btn.hide()
             if j is not None:
                 self._build(j, row)
         if j is not None:
+            self.key_btn.setVisible(m.joint in m.info.get("free", []) and S.has_channel(j))
             self._refill(j, row)
         self.fields.setVisible(j is not None)
 
@@ -259,6 +261,12 @@ class RigPanel(GlassFrame):
         free = m.joint in m.info.get("free", [])
         if free and not isinstance(row.get("value"), list) and S.has_channel(j):
             self._scrub("value", ANGLE if ang else LENGTH, "Value", r, lambda v: m.pose_value(m.joint, v / k))
+            self.grid.addWidget(self.key_btn, r, 2)
+            r += 1
+        elif free and S.has_channel(j):  # a ball joint: posed by dragging, keyed here
+            lab = QLabel("Pose: drag it in the view")
+            lab.setFont(ui_font("size.xs"))
+            self.grid.addWidget(lab, r, 0, 1, 2)
             self.grid.addWidget(self.key_btn, r, 2)
             r += 1
         if "limits" in row:

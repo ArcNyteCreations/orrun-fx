@@ -245,7 +245,8 @@ class RigCommands:
     ) -> dict:
         """Add a joint. Tree joints (fixed, hinge, ball, slider, spring, screw) hang ``child`` on ``parent``; give
         ``at`` (a feature name: a pin's wall, a seam, a face) to snap the anchor and axis, or ``anchor`` and
-        ``axis`` by hand. Pistons and pins take ``a`` and ``b`` ({body, point}) and ``solves``; gears, belts and
+        ``axis`` by hand. ``parent`` "auto" is the body right at the anchor, and joints made before it that hang on the
+        world there hang on ``child`` from now on (``rehung``). Pistons and pins take ``a`` and ``b`` ({body, point}) and ``solves``; gears, belts and
         racks ``driver`` and ``driven`` (with ``ratio``, the gears' shapes, or a rack's ``radius``); aim ``body``,
         ``axis``, ``target``; IK ``end`` and ``chain``; driver ``driven`` and ``expr``. Limits are degrees or
         metres. ``motor`` {limit} and ``break`` {force, torque} set Physical mode's strength."""
@@ -276,9 +277,23 @@ class RigCommands:
         while jid in taken:
             jid, k = f"{base}{k}", k + 1
         j["id"] = jid
+        rehung = []
+        if kind in S.TREE and parent == "auto":
+            from . import bones as BN
+
+            f = self._rest_field(r)
+            j["parent"] = BN.touching(f, rig, S._vec(j["anchor"], "anchor"), child)
+            if j["parent"] in rig["bodies"] and child in BN.above(rig, j["parent"]):
+                j["parent"] = S.WORLD
+            up = BN.above(rig, j["parent"])
+            for o in rig["joints"]:
+                if (o["kind"] in S.TREE and o.get("parent") == S.WORLD and o["child"] not in up
+                        and o["child"] != child and BN.touching(f, rig, o["anchor"], o["child"]) == child):  # fmt: skip
+                    o["parent"] = child
+                    rehung.append(o["child"])
         rig["joints"].append(j)
         self._set_rig(r, rig, f"add {kind} {jid}")
-        return {"rig": r, "joint": j}
+        return {"rig": r, "joint": j, **({"rehung": rehung} if rehung else {})}
 
     def rig_joint_set(self, node: str, id: str, changes: dict) -> dict:
         """Change joint ``id``: any of its fields (limits, axis, anchor, motor, break, ratio, solves...). A key
@@ -569,7 +584,8 @@ class RigCommands:
             else:
                 raise S.RigError("give the chain's points or a stroke's rays")
             lo, hi = f.bounds()
-            base = BN.side_name(name, pts[0][0], 0.015 * float(np.max(np.subtract(hi, lo))))
+            xs = [p[0] for p in pts]  # a side only when the whole chain is on it: a mast drawn a little askew is no limb
+            base = BN.side_name(name, 0.0 if min(xs) < 0 < max(xs) else min(xs, key=abs), 0.015 * float(np.max(np.subtract(hi, lo))))
             names = BN.add_chain(rig, base, pts, parent, kind)
             out_ik = None
             if ik:

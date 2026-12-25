@@ -2771,7 +2771,8 @@ def rig_joint(node: str, kind: str, id: str = '', parent: str = 'world', child: 
     """
     Add a joint. Tree joints (fixed, hinge, ball, slider, spring, screw) hang ``child`` on ``parent``; give
     ``at`` (a feature name: a pin's wall, a seam, a face) to snap the anchor and axis, or ``anchor`` and
-    ``axis`` by hand. Pistons and pins take ``a`` and ``b`` ({body, point}) and ``solves``; gears, belts and
+    ``axis`` by hand. ``parent`` "auto" is the body right at the anchor, and joints made before it that hang on the
+    world there hang on ``child`` from now on (``rehung``). Pistons and pins take ``a`` and ``b`` ({body, point}) and ``solves``; gears, belts and
     racks ``driver`` and ``driven`` (with ``ratio``, the gears' shapes, or a rack's ``radius``); aim ``body``,
     ``axis``, ``target``; IK ``end`` and ``chain``; driver ``driven`` and ``expr``. Limits are degrees or
     metres. ``motor`` {limit} and ``break`` {force, torque} set Physical mode's strength.

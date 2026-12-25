@@ -228,3 +228,56 @@ def test_three_copied_cubes_become_a_bending_arm_with_one_drag_and_its_keys_are_
     w._scene_keys({chan: []})
     settle(app, w)
     assert chan not in w.scene_dope.sheet.model.channels
+
+
+def test_an_arm_of_joints_is_posed_by_dragging_its_parts_and_keyed(app, w):  # noqa: F811
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    ids = arm(lambda c, **k: getattr(w.engine, c)(**k))
+    w.send("join_objects", objects=ids)
+    settle(app, w)
+    w.select_object(ids[0]) if hasattr(w, "select_object") else w.ops.select(ids[0])
+    settle(app, w)
+    w.edit_mode.set_mode("rig")
+    settle(app, w)
+    w.frame_all()
+    settle(app, w)
+    m, box, v = w.rig_mode, w.rig_panel, w.viewport
+    said, notice = [], w.notice
+    w.notice = lambda *a, **k: (said.append(a[0]), notice(*a, **k))[1]
+    for part, z in ((ids[1], 1.0), (ids[2], 2.0)):
+        w.engine.rig_body(m.rig_node, part, [part])
+        w.send("rig_joint", node=m.rig_node, kind="ball", parent="auto", child=part, id=part, anchor=[0, 0, z])
+        settle(app, w)
+    assert any("Part 3 turns on Part 2" in s for s in said), said
+    m.set_tool("pose")
+    settle(app, w)
+
+    def at(p) -> QPoint:
+        return QPoint(*map(int, v.camera.project(np.array([p], float), v.width(), v.height())[0][0]))
+
+    a = at([0.0, -0.2, 1.8])
+    b = QPointF(a.x() + 90, a.y() + 30)
+    QTest.mousePress(v, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, a)
+    QApplication.sendEvent(v, QMouseEvent(QMouseEvent.Type.MouseMove, b, v.mapToGlobal(b), Qt.MouseButton.NoButton,
+                                          Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))  # fmt: skip
+    QTest.mouseRelease(v, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, b.toPoint())
+    settle(app, w)
+    turn = m.row(ids[1]).get("value")
+    assert m.joint == ids[1] and max(map(abs, turn)) > 5, "the part dragged turns on its joint"
+    assert box.key_btn.isVisibleTo(box)
+    box.key_btn.click()
+    settle(app, w)
+    assert "Keyed Part 2 at frame 0" in said and w._key_frames() == [0], "the key is told, and marked on the ruler"
+
+    m.win.edit_mode.set_mode("object")
+    settle(app, w)
+    w.ops.select(ids[1])  # a part, in the list
+    settle(app, w)
+    nodes = set(w.engine.scene.graph["nodes"])
+    w.edit_mode.set_mode("rig")
+    settle(app, w)
+    assert set(w.engine.scene.graph["nodes"]) == nodes and [j["id"] for j in m.joints()] == ids[1:], "the rig it is part of, not a new one"

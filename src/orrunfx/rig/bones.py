@@ -552,8 +552,10 @@ def bindable_parts(f: FieldModel) -> list[str]:
 
 
 def free_parts(f: FieldModel, rig: dict) -> list[str]:
-    """The parts that no body and no soft skin holds yet."""
-    owner, held = S.owner_of(rig), set((rig.get("skin") or {}).get("parts", []))
+    """The parts that nothing moves yet: in no body and no soft skin, or in a body left without a joint and a bone."""
+    hung = {j["child"] for j in rig["joints"] if j["kind"] in S.TREE}
+    owner = {p: b for p, b in S.owner_of(rig).items() if b in hung or rig["bodies"][b].get("bone")}
+    held = set((rig.get("skin") or {}).get("parts", []))
     return [p for p in bindable_parts(f) if p not in owner and p not in held]
 
 
@@ -563,6 +565,32 @@ def parts_through(f: FieldModel, rig: dict, bones: list[str], n: int = 24) -> li
     s = np.linspace(0.02, 0.98, n)[:, None]
     lines = np.concatenate([np.asarray(bs[b]["head"], float) * (1 - s) + np.asarray(bs[b]["tail"], float) * s for b in bones])
     return [p for p in free_parts(f, rig) if F.placement(r, p)[0] > 0 and np.any(r.evaluate(lines - F.placement(r, p)[1], p)[0] < 0)]
+
+
+def touching(f: FieldModel, rig: dict, at, child: str) -> str:
+    """The body that a joint of ``child`` at ``at`` hangs on: the one whose part is right there; the world when that part is
+    in no body, or nothing is near."""
+    r, owner = f.recipe(), S.owner_of(rig)
+    lo, hi = f.bounds()
+    best, near = S.WORLD, 0.05 * float(np.max(np.subtract(hi, lo)))
+    p = np.asarray(at, np.float64)[None]
+    for part in bindable_parts(f):
+        pol, off = F.placement(r, part)
+        if pol > 0 and owner.get(part) != child:
+            d = float(r.evaluate(p - off, part)[0][0])
+            if d < near - 1e-9:
+                best, near = owner.get(part, S.WORLD), d
+    return best
+
+
+def above(rig: dict, body: str) -> set[str]:
+    """The bodies that ``body`` hangs on, up to the world, itself included."""
+    up = {j["child"]: j.get("parent", S.WORLD) for j in rig["joints"] if j["kind"] in S.TREE}
+    out: set[str] = set()
+    while body and body != S.WORLD and body not in out:
+        out.add(body)
+        body = up.get(body, S.WORLD)
+    return out
 
 
 def auto_bind(f: FieldModel, rig: dict, parts: list[str] | None = None, bones_only: list[str] | None = None,

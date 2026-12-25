@@ -18,6 +18,9 @@ Posing a character (whole-body drags, live in-betweens, the physics ghost) is in
 
 ## Joints
 
+A new joint hangs its part on the body it touches at that point (`parent` "auto"), and a part already hung on the world there
+follows it, so an arm can be built from either end.
+
 | Kind | Moves | Notes |
 | --- | --- | --- |
 | hinge, ball, slider, screw, spring | tree joints | value in degrees or metres; limits default ±180°, ±90° |
@@ -41,7 +44,7 @@ a white needle at the value, amber only at a limit; cyan only on live values in 
 | Pick a part (Shift adds) or a joint | click |
 | Bind the picked parts into a body | B |
 | Add a joint: hover a pin, seam or face, click, pick the kind from the pie | J |
-| Pose | drag the needle (turning joints sweep, sliding joints follow the axis) |
+| Pose | drag the part, or the needle (turning joints sweep, sliding joints follow the axis) |
 | Key the joint (or all joints); the keys show in the Animation timeline, where they move, copy and delete like any other | I |
 | Clear rotation / location | Alt+R / Alt+G |
 | Kinematic / Physical | P |

@@ -189,7 +189,7 @@ class BoneTools:
         part = self._pick(pos, "part") if pos is not None else None
         base = "bone"
         if part:
-            base = self.win.ops.label(part)
+            base = self.named(part)
             for a, b in BN.SIDES:
                 for x in (a, b):
                     if base.endswith(x) and len(base) > len(x):
@@ -283,6 +283,30 @@ class BoneTools:
         t = float(n @ (through - o)) / den
         return o + t * d
 
+    def named(self, body: str) -> str:
+        """A part's or body's name as the object list has it."""
+        return self.win.ops.label(body).split(" · ")[0] if body in self.engine.scene.graph["nodes"] else body
+
+    def drag_part(self, pos: QPointF, part: str) -> None:
+        """Pose: a part dragged turns on the joint it hangs on."""
+        body = self.body_of_part(part)
+        j = next((x for x in self.joints() if x["kind"] in S.TREE and x["child"] == body), None) if body else None
+        if j is None:
+            self.win.notice(f"{self.named(part)} has no joint yet: 1 Build, click it, then Joint (J)", 6000)
+            return
+        self.joint = j["id"]
+        if j["id"] not in (self.info.get("free") or []):
+            self.win.notice(f"{self.named(j['id'])} is set by {self.row(j['id']).get('by') or 'another joint'}", 4000)
+            return
+        if j["kind"] not in ("ball", "hinge"):
+            return
+        Rp, tp = self._T(j.get("parent"))
+        R, _t = self._T(body)
+        head = K.apply((Rp, tp), j["anchor"])
+        arm = np.asarray(R).T @ (self._plane_point(pos, head) - head)  # as it lies at rest
+        if float(np.linalg.norm(arm)) > 1e-6:
+            self.bone_drag = {"bone": j["id"], "press": pos, "now": pos, "value": None, "rest": (np.asarray(j["anchor"], float), arm)}
+
     def start_pose_drag(self, pos: QPointF, bone: str) -> bool:
         free = set(self.info.get("free") or [])
         c = self.chain_of(bone)
@@ -310,15 +334,15 @@ class BoneTools:
         b = d["bone"]
         j = self.joint_spec(b)
         v = self.bones().get(b)
-        if j is None or v is None:
+        if j is None or v is None and "rest" not in d:
             return
+        at, d0 = d["rest"] if "rest" in d else (v["head"], np.subtract(v["tail"], v["head"]))
         Rp, tp = self._T(j.get("parent"))
-        head = K.apply((Rp, tp), v["head"])
+        head = K.apply((Rp, tp), at)
         want = self._plane_point(pos, head) - head
         if float(np.linalg.norm(want)) < 1e-9:
             return
         local = np.asarray(Rp).T @ want
-        d0 = np.subtract(v["tail"], v["head"])
         if j["kind"] == "ball":
             d["value"] = [round(float(x), 3) for x in K.to_euler(K.min_rot(d0, local))]
         elif j["kind"] == "hinge":
@@ -513,6 +537,11 @@ class BoneTools:
                 self.bind_part(part, bool(e.modifiers() & Qt.KeyboardModifier.AltModifier))
                 return True
             return False
+        if self.tool == "pose" and self.joint_at(pos) is None and (part := self._pick(pos, "part")) is not None:
+            self.bone, self.parts = None, [part]
+            self.drag_part(pos, part)
+            self.refresh()
+            return True
         if b is not None and self.tool == "build":
             self.bone, self.joint, self.parts = b, None, []
             self.refresh()

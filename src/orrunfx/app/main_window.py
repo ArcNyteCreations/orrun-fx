@@ -10404,6 +10404,11 @@ class MainWindow(QMainWindow):
         """The frames the selected object (or node) has keys on: the ruler's diamonds."""
         node = self.engine.scene.graph["nodes"].get(self.selected_node or self.selected or "")
         out = {round(_K.frame(k)) for keys in (node or {}).get("anim", {}).values() for k in keys}
+        rig = getattr(self, "rig_mode", None)
+        if rig is not None and rig.active:  # Rig mode: the keys of its joints
+            from .scene_dope import rig_keys
+
+            out |= {round(_K.frame(k)) for keys in rig_keys(self.engine.scene.graph["nodes"].get(rig.pose_node or "", {})).values() for k in keys}
         return sorted(out)
 
     def _range_typed(self, start: int, end: int) -> None:
