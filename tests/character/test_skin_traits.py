@@ -612,6 +612,7 @@ def test_a_wrong_people_file_is_named(folders):
     for bad in ({"pigment": "green"}, {"details": 5}, {"eyes": 3}, {"shape": [1]}, {"tone": 1}):
         with pytest.raises(ValueError):
             PE.check({**d, **bad})
+    (folders / "peoples").mkdir(parents=True, exist_ok=True)  # it is only there once a people was saved
     (folders / "peoples" / "broken.json").write_text(json.dumps({**d, "pigment": "green"}))
     got = Engine().list_peoples()
     (folders / "peoples" / "broken.json").unlink()
