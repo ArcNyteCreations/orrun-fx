@@ -163,3 +163,56 @@ def test_a_pinned_solver_that_cannot_tear_says_so():
     s = _hanging(tear=1.0, pin="vbd")
     p = plan(s, available={"vbd": True, "unified": True})
     assert any("will not tear" in n for n in p.notes)
+
+
+def _pulled(far, **k):
+    """A flag held by its top edge whose lower one is pulled down ``far`` metres in 0.4 s."""
+    from orrunfx.scene.scene import AnimatedBox, Attachment, Garment, Keyframe, Panel, Scene
+
+    s = Scene()
+    s.garments.append(Garment("flag", sew_time=0.0, tear=1.0, panels=[Panel(
+        name="f", outline=[(0, 0), (0.8, 0), (0.8, 0.8), (0, 0.8)], material="cotton", position=(-0.4, 0, 1.0), rotation=(90, 0, 0))], **k))
+    s.attachments.append(Attachment("flag", "f:2", "world"))
+    if far:
+        s.animated_boxes.append(AnimatedBox("bar", (0.5, 0.02, 0.02), keys=[Keyframe(0, (0, 0, 1.0)), Keyframe(0.4, (0, 0, 1.0 - far))]))
+        s.attachments.append(Attachment("flag", "f:0", "bar"))
+        s.coupling = [{"source": s.animated_boxes[0].solver, "target": "cloth", "mode": "one_way"}]
+    return s
+
+
+def test_a_hard_pull_rips_a_sheet_in_two_not_to_shreds(vulkan):
+    from orrunfx.core.simulation import Simulation
+
+    a = Simulation(_pulled(0.3, resolution=0.05))
+    a.step(14)
+    c = a.solvers["cloth"]
+    t = c.triangles("flag")
+    n = len(c.positions("flag"))
+    e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]]])
+    lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)[1]
+    big = np.sort(np.bincount(lab[t[:, 0]]))[::-1]
+    a.close()
+    assert big[1] > 0.2 * len(t) and big[:3].sum() > 0.95 * len(t)
+
+
+def test_playing_again_after_reset_rips_the_same(vulkan):
+    from orrunfx.core.simulation import Simulation
+
+    s = _hanging(cut_by="sword")
+    a = Simulation(s)
+    c = a.solvers["cloth"]
+    a.step(5)
+    t, x = c.triangles("flag").copy(), c.positions("flag").copy()
+    a.reset()
+    a.step(5)
+    assert np.array_equal(c.triangles("flag"), t) and np.array_equal(c.positions("flag"), x)
+    a.close()
+
+
+def test_cloth_that_can_tear_needs_no_other_body(vulkan):
+    from orrunfx.core.simulation import Simulation
+
+    a = Simulation(_pulled(0, resolution=0.1))
+    a.step(2)
+    assert np.isfinite(a.solvers["cloth"].positions("flag")).all()
+    a.close()

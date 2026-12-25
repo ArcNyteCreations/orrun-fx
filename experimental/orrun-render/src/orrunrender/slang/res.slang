@@ -54,7 +54,9 @@ struct GroundStore    // one store's surface (ground.py STORE_DT)
     int first;        // its first brick in g_gd_w (250 words a brick)
     int base;         // its first level-0 row
     float cell;       // the cell the textures' height was put into the geometry at (0: it was not)
-    float3 pad;
+    float glint;      // snow: the share of its crystals that can mirror the sun (0: none do)
+    int gl_k;         // the layer that has them
+    float pad;
 };
 
 struct NtcInfo        // neural texture tier (ntc.py): one store's model

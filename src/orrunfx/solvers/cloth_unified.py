@@ -210,6 +210,7 @@ class UnifiedClothSolver(ClothSolver):
             parts.append(Part(n, a, c - o["spare"], o["spare"], o["tear"], o["size"]))
             m.x[a + c - o["spare"]:a + c] = ASIDE
         self.tears = Tears(m, parts, rest, density)
+        self._whole_drag = np.array(m.drag, copy=True)  # of the untorn cloth
         self._apart = np.zeros((m.n, 3), np.float32)  # keeps panels and pieces far apart where rest_min measures
         at = 0
         for o in self.objects.values():
@@ -230,8 +231,9 @@ class UnifiedClothSolver(ClothSolver):
             t.looked = False
             return
         x, v = self.core.positions(), self.core.velocities()
-        q = self.state_0.body_q.numpy().reshape(-1, 7).astype(float)
-        now = q[[b for b, _h in self._blades.values()]] if self._blades else self._blade_q
+        now = self._blade_q
+        if self._blades:  # (a scene without a body has no places of bodies)
+            now = self.state_0.body_q.numpy().reshape(-1, 7).astype(float)[[b for b, _h in self._blades.values()]]
         blades = [([n for n, o in self.objects.items() if name in o.get("cut_by", ())], half, *((p[:3], quat_matrix(p[3:])) for p in (was, at)))
                   for (name, (_b, half)), was, at in zip(self._blades.items(), self._blade_q.copy(), now, strict=True)]
         self._blade_q[...] = now
@@ -500,6 +502,7 @@ class UnifiedClothSolver(ClothSolver):
             q = self.state_0.particle_q.numpy()
             if self.tears is not None:
                 self.tears.reset()
+                self.core.m.drag = self._whole_drag.copy()
                 q = q.copy()
                 for p in self.tears.parts:
                     q[p.start + p.count:p.start + p.count + p.spare] = ASIDE

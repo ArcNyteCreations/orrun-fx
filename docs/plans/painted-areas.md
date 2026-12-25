@@ -24,8 +24,10 @@ in metres. The photo tools write `area` marks; everything here reads a map and d
   poke through where it is thin. It thins to an edge over a set width, and does not stay on slopes steeper than a set angle.
 - **Surface.** Three kinds, from field descriptions: *fresh* (soft swells), *wind-packed* (sastrugi: ridges along the wind),
   *old* (summer snow: suncups, bowls 0.2 to 0.8 m wide with sharp rims down the slope, dust on the rims).
-- **Light.** Snow is a scatterer: light goes in and comes out centimetres away, more so in blue. Closed-form albedo and reflectance
-  from grain size and dust (Warren 1982; Kokhanovsky and Zege 2004), not a white paint. Sun glints from single crystals close up.
+- **Light.** Each kind has a thick layer's own white for its grain size and dust (numbers from Warren 1982 and Kokhanovsky and
+  Zege 2004, kept as constants). Light goes in and comes out centimetres away, so fine grain is not shaded by its own slope: the
+  surface's shading is blurred by that spread (`look/ground.py _made_snow`). Up close a few crystals mirror the sun
+  (`gd_crystals`). Not done: light that crosses a shadow's edge or glows through a thin rim (true scattering paths).
 - **No photo texture.** The free snow scan the ground used has footprints in it, and shows as a repeated picture.
 
 ## Out of scope
@@ -39,7 +41,8 @@ milky lake water and the lake's own import (photo tools, lake thread).
 2. **Thickness is real:** in the middle of a painted patch the built surface stands the set depth over the bare ground (within
    10 % on flat ground); outside it the ground is unchanged to the bit.
 3. **Edge:** the snow thins to nothing within the edge width of the outline, with no step over one cell at its rim.
-4. **Hollows and humps:** snow is deeper in hollows than on humps, and none lies on slopes 10 degrees over the angle it holds to.
+4. **Hollows and humps:** snow is deeper in hollows than on humps, and none lies on slopes 10 degrees over the angle it holds to
+   (slopes of the land without what *Levels over* evens out: snow lies over a steep bump narrower than that).
 5. **Seams:** tiles, rings and regions agree as they do without snow.
 6. **Old scenes:** a terrain without snow builds the same bricks; ground pictures without snow layers do not change.
 7. **Look, numbers:** diffuse albedo in the visible for each kind within the measured range (fresh 0.85 to 0.95, wind-packed 0.75 to 0.88,

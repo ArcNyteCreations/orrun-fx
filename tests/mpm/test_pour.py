@@ -148,3 +148,33 @@ def test_a_pour_off_its_whole_surface_goes_out_on_every_side():
     t, x, v = _pour(MpmBody("p", flow="inflow", lasts=1.0, speed=0.0, push_out=1.0, shape="sphere", lo=(-0.1, -0.1, 0.4), hi=(0.1, 0.1, 0.6)))
     out = (x - [0, 0, 0.5]) / np.linalg.norm(x - [0, 0, 0.5], axis=1)[:, None]
     assert len(t) > 1000 and (np.einsum("ij,ij->i", v, out) > 0.8).all() and np.abs(out.mean(0)).max() < 0.05
+
+
+@pytest.mark.parametrize(("kind", "params", "volume"), [
+    ("field_torus", {"major_radius": 0.15, "minor_radius": 0.04, "center": [0, 0, 0.4]}, 2 * np.pi**2 * 0.15 * 0.04**2),
+    ("field_box", {"size": [0.4, 0.3, 0.05], "center": [0, 0, 0.5]}, 0.006)])
+def test_a_model_is_filled_to_its_own_volume_at_the_usual_cell(kind, params, volume):
+    from orrunfx.core.commands import Engine
+    from orrunfx.solvers.mpm import fill
+
+    e = Engine()
+    e.create_node(kind, "m", params)
+    e.pour_from_model("m", use="body", name="b")
+    d = e.scene.mpm_domains[0].cell / 2
+    assert len(fill(e.scene, e.scene.mpm_bodies[0], d)) * d**3 == pytest.approx(volume, rel=0.02)
+
+
+def test_two_bodies_with_different_friction_rest_at_different_angles(vulkan):
+    from orrunfx.core.simulation import Simulation
+
+    def angle(friction):
+        s = Scene()
+        s.mpm_domains.append(MpmDomain("d", (-0.6, -0.6, 0), (0.6, 0.6, 0.6), cell=0.03))
+        s.mpm_bodies.append(MpmBody("h", "sand", "cylinder", lo=(-0.12, -0.12, 0), hi=(0.12, 0.12, 0.3), friction_angle=friction))
+        a = Simulation(s)
+        a.step(30)
+        x = a.solvers["mpm"].positions()
+        a.close()
+        return np.degrees(np.arctan2(x[:, 2].max(), np.percentile(np.hypot(x[:, 0], x[:, 1]), 95)))
+
+    assert angle(45.0) > angle(15.0) + 10.0

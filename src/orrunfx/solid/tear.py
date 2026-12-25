@@ -25,6 +25,8 @@ GIVES = {TIP: 0.5, FLANK: 3.0}  # x the breaking stretch: the mesh is too coarse
 APART = 6.0  # triangle sides between a new rip and the end of one there is (the nearer ones run on instead)
 ROUNDS = 3  # points a rip may run on by in one look
 MOST_STARTS = 4  # new rips in one look
+RUNNING = 6  # looks after a rip last ran on in which its sheet is taken to be giving way there
+FRESH = 2.0  # x the breaking stretch a new rip needs meanwhile: the pull is going out of the sheet, though not yet everywhere
 SNAP = 0.45  # share of a side a point may be moved to meet the rip's line
 THIN = 0.2  # a moved point may not leave a triangle smaller than this share of what it was
 STROKE = 12  # looks without a cut after which the blade's path is forgotten
@@ -63,6 +65,7 @@ class Tears:
         self.open = np.zeros((nt, 3), bool)  # side i (corner i to i + 1) has come apart
         self.mark = np.zeros(n, bool)  # points on the blade's path
         self.idle = 0
+        self.ran = np.full(len(parts), RUNNING, np.int32)  # looks since a rip of each part last opened or ran on
         self.moved = False  # a point was moved within the cloth in this look
         self.held = model.mass == 0.0  # pinned to the world (the spares are too, until they are used)
         self._hinge_corners()
@@ -83,6 +86,7 @@ class Tears:
         self.open[:] = False
         self.mark[:] = False
         self.idle = 0
+        self.ran[:] = RUNNING
         self._ring = None
         self.looked = False
 
@@ -167,6 +171,7 @@ class Tears:
         self.idle = 0 if cut or self.moved else self.idle + 1
         if self.idle > STROKE:
             self.mark[:] = False
+        self.ran += self.ran < RUNNING
         for k in range(ROUNDS):
             got = self._rip(x, v, start=k == 0)
             if not got:
@@ -230,6 +235,7 @@ class Tears:
         done: set[int] = set()
         busy: set[int] = set()  # triangles changed in this round: their stretch is no longer what was measured
         starts = 0
+        calm = self.ran.copy()  # as this look began: rips that start together may
         for c in cand.tolist():
             q = int(pts[c])
             ring = self.ring.get(q, [])
@@ -239,11 +245,14 @@ class Tears:
                 if not start or starts >= MOST_STARTS:
                     continue
                 part = self.parts[self.of[ring[0]]]
+                if over[c] < FRESH and calm[self.of[ring[0]]] < RUNNING:
+                    continue
                 near = np.array([t for t in (*tips.tolist(), *done) if part.start <= t < part.start + part.count + part.spare], np.int64)
                 if len(near) and np.linalg.norm(self.rest[near] - self.rest[q], axis=1).min() < APART * part.size:
                     continue
             got = self._open_at(q, way[c], x, v)
             if got:
+                self.ran[self.of[ring[0]]] = 0
                 starts += int(q not in tips)
                 done |= got
                 for g in got:

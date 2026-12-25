@@ -36,6 +36,7 @@ LIP = 0.3  # metres: no lip stands taller, however deep the snow
 CHUNK = 64
 KEPT = 512
 SEEN = 0.12  # a map weaker than this holds no snow (a blurred outline fades out here)
+RIDGE = 0.045  # how round the ridges between sun hollows are (of a hollow's width squared): the sun melts a sharp one first
 DEFAULTS = {"type": "old", "depth": 1.0, "edge": 2.0, "smooth": 3.0, "fill": 0.8, "holds": 50.0, "uneven": 0.3, "relief": 1.0,
             "cups": 0.45, "wind": 0.0, "dirt": 0.3}
 FROM_LAND = ("altitude", "slope", "flow", "curvature")  # masks that ask the land
@@ -221,17 +222,17 @@ class Snow:
         return out, spots * (0.35 + 0.65 * (1 - f + f * rim))
 
     def _cells(self, u, v, salt: int) -> np.ndarray:
-        """Bowls round scattered middles, 0 at each middle and up to 1 where they meet, in a crease."""
+        """Bowls round scattered middles, 0 at each middle and up to 1 where they meet, in a rounded ridge."""
         i, j = np.floor(u).astype(np.int64), np.floor(v).astype(np.int64)
-        best = np.full(len(u), np.inf)
+        near = np.zeros(len(u))
         for a in (-1, 0, 1):
             for b in (-1, 0, 1):
                 h = hash2(i + a, j + b, self.seed, salt)
                 du = i + a + 0.15 + 0.7 * unit(h) - u
                 dv = j + b + 0.15 + 0.7 * unit(rehash(h, 1)) - v
                 r = 0.85 + 0.3 * unit(rehash(h, 2))
-                best = np.minimum(best, (du * du + dv * dv) / (r * r))
-        return np.minimum(best / 0.62, 1.0)
+                near += np.exp((du * du + dv * dv) / (r * r) * (-1 / RIDGE))
+        return np.clip(-RIDGE * np.log(np.maximum(near, 1e-30)) / 0.62, 0.0, 1.0)
 
 
 def _pow2(v: float) -> float:

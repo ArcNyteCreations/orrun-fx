@@ -42,6 +42,25 @@ float2 gd_slope(float4 v)
     return xy / sqrt(max(1.0 - dot(xy, xy), 0.02));
 }
 
+static const float GD_CRYSTAL = 0.0005; // the smallest crystal that shows alone, metres
+static const float GD_GLINT_FAR = 0.02;  // a footprint too wide to tell crystals apart, metres
+static const float GD_GLINT_ROUGH = 0.15;
+
+// Snow's crystals: a few, one to a cell about a pixel wide, are turned their own way and mirror the light like ice does. share: how much
+// of the surface is snow. (ground.py ``crystals`` gives the same.)
+void gd_crystals(float glint, float share, float3 pl, float foot, inout float rough, inout float3 g)
+{
+    if (foot <= 0.0 || foot >= GD_GLINT_FAR) return;
+    int lv = max(int(ceil(log2(foot / GD_CRYSTAL))), 0);
+    int3 c = int3(floor(pl / (GD_CRYSTAL * exp2(float(lv)))));
+    int k = c.z * 64 + lv;
+    float2 u = gd_hash(c.xy, k * 4 + 1);
+    if (u.x >= glint * share) return;
+    float2 v = gd_hash(c.xy, k * 4 + 2);
+    g += (float3(u.y, v.x, v.y) * 2.0 - 1.0) * 0.3;
+    rough = lerp(GD_GLINT_ROUGH, rough, foot / GD_GLINT_FAR);
+}
+
 // The eight weights at in-brick cell coordinates p (0..8) of level-0 row b
 void gd_weights(GroundStore gs, int b, float3 p, out float w[8])
 {
@@ -166,6 +185,7 @@ GroundAt gd_eval(int gi, int b, float3 p, float3 pl, float3 n, float foot)
     r.h = 0.0;
     float cut = max(top - GD_DEPTH, 0.0);
     float sum = 0.0;
+    float snow = 0.0;
     for (int k = 0; k < 6; k++)
     {
         float s = max(ls[k] - cut, 0.0);
@@ -175,6 +195,7 @@ GroundAt gd_eval(int gi, int b, float3 p, float3 pl, float3 n, float foot)
         r.rough += lr[k] * s;
         r.g += lg[k] * s;
         r.h += lm[k] * s;
+        if (k == gs.gl_k) snow = s;
     }
     if (sum > 0.0)
     {
@@ -182,6 +203,7 @@ GroundAt gd_eval(int gi, int b, float3 p, float3 pl, float3 n, float foot)
         r.rough /= sum;
         r.g /= sum;
         r.h /= sum;
+        if (gs.glint > 0.0) gd_crystals(gs.glint, snow / sum, pl, foot, r.rough, r.g);
     }
     r.c = clamp(r.c * exp2((w[6] - 0.5) * GD_TINT), 0.0, 1.0);
     return r;

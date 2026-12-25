@@ -50,9 +50,28 @@ def fill(scene: Scene, b: MpmBody, spacing: float) -> np.ndarray:
         return seed_body(b, spacing)
     from ..coupling.forces import _rotate
 
-    sh = shape_of(scene, b)
-    x = sh.seeds(spacing, 200_000_000) * spacing
-    x = x + (0.5 + np.random.default_rng(int(b.seed)).uniform(-0.5, 0.5, x.shape)) * spacing
+    sh, rng = shape_of(scene, b), np.random.default_rng(int(b.seed))
+    # Finer cells, k to a particle's side, each say how much of them is inside; going through them particle cell by particle cell, one
+    # is placed whenever k^3 of them have come together. A full cell gets one, and the edge adds up to the shape's own volume
+    # wherever the lattice lies.
+    k = 4 if float(np.prod(2 * sh.half / spacing)) < 2e5 else 2
+    step = spacing / k
+    n = np.ceil(2 * sh.half / spacing).astype(np.int64) + 1  # particle cells across
+    if int(np.prod(n)) > 200_000_000:
+        raise ValueError(f"MPM body {b.name!r}: {int(np.prod(n)):,} particles; use a bigger domain cell")
+    fine = np.stack(np.meshgrid(*[np.arange(k)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    yz = np.stack(np.meshgrid(np.arange(n[1]), np.arange(n[2]), indexing="ij"), -1).reshape(-1, 2)
+    out, owed = [], float(rng.random())
+    some = max(1, 40_000 // len(yz))
+    for a in range(0, int(n[0]), some):  # (in slabs: a model asks its field at every place)
+        i = np.arange(a, min(a + some, int(n[0])))
+        big = np.column_stack([np.repeat(i, len(yz)), np.tile(yz, (len(i), 1))])
+        at = (big[:, None] * k + rng.permutation(fine)[None]).reshape(-1, 3) * step - 0.5 * n * spacing
+        total = owed + np.cumsum(np.clip(0.5 - sh.sdf(at + 0.5 * step) / step, 0.0, 1.0)) / k**3
+        out.append(at[np.floor(total) > np.floor(np.concatenate([[owed], total[:-1]]))])
+        owed = float(total[-1] % 1.0)
+    x = np.concatenate(out)
+    x = x + rng.uniform(0.0, 1.0, x.shape) * step
     if not len(x):
         raise ValueError(f"MPM body {b.name!r} is thinner than its particles: use a smaller domain cell")
     return x @ _rotate(b.rotation).T + 0.5 * (np.asarray(b.lo, np.float64) + np.asarray(b.hi, np.float64))

@@ -19,11 +19,11 @@ from orrunfx.app import ground_shot_gpu as GS
 # name -> (kind of snow, its settings, metres from the eye to the patch's middle, its half width and depth, the eye's height, the
 # sun's height and way from the camera's back, vertical field of view)
 SHOTS = {
-    "old_edge": ("old", {}, 6.0, (4.0, 5.5), 1.5, (28.0, -75.0), 45.0),
-    "old_low": ("old", {"depth": 0.7}, 3.2, (2.4, 3.5), 0.45, (22.0, -80.0), 40.0),
-    "old_field": ("old", {"depth": 2.0, "edge": 4.0}, 45.0, (22.0, 30.0), 6.0, (35.0, -70.0), 45.0),
-    "wind_low": ("wind-packed", {"depth": 0.6}, 5.0, (9.0, 12.0), 0.8, (14.0, -80.0), 45.0),
-    "fresh_low": ("fresh", {"depth": 0.35, "fill": 0.5}, 5.0, (9.0, 12.0), 1.0, (25.0, -60.0), 45.0),
+    "old_edge": ("old", {}, 6.0, (4.0, 5.5), 1.5, (38.0, -75.0), 45.0),
+    "old_low": ("old", {"depth": 0.7}, 3.2, (2.4, 3.5), 0.45, (36.0, -80.0), 40.0),
+    "old_field": ("old", {"depth": 2.0, "edge": 4.0}, 45.0, (22.0, 30.0), 6.0, (38.0, -70.0), 45.0),
+    "wind_low": ("wind-packed", {"depth": 0.6}, 5.0, (9.0, 12.0), 0.8, (24.0, -80.0), 45.0),
+    "fresh_low": ("fresh", {"depth": 0.35, "fill": 0.5}, 5.0, (9.0, 12.0), 1.0, (38.0, -70.0), 45.0),
 }
 
 
@@ -85,7 +85,7 @@ def shot(name: str) -> int:
     print(f"{name}: built in {time.time() - t0:.1f} s, {np.linalg.norm(d):.1f} m away, eye {eye}", flush=True)
     path = os.path.join(os.environ.get("ORRUNFX_SHOT_DIR") or os.environ.get("TEMP") or "/tmp", f"film_{name}.png")
     t0 = time.time()
-    exposure = float(getattr(s.look, "exposure", 0.0) or 0.0)
+    exposure = float(getattr(s.look, "exposure", 0.0) or 0.0) + float(os.environ.get("ORRUNFX_SHOT_EV", "1.0"))  # snow near white, as one photographs it
     out = O.render_scene(sc, O.Settings(width=width, height=height, spp=spp), png=path, exposure=exposure)
     print(f"{name}: final render {time.time() - t0:.1f} s, spp {spp}, exposure {exposure:.2f}, notes {json.dumps(notes + out['notes'])}", flush=True)
     from PySide6.QtGui import QImage
