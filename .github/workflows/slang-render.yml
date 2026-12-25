@@ -103,8 +103,8 @@ jobs:
             moonhome) target=obelisk ;;  # no pod: the measure job runs on the moonhome label (PC_LABEL), pick's pod path stays off
             *) if [ -z "$GH_RUNNER_PAT" ] || [ -z "$RUNPOD_API_KEY" ]; then target=obelisk
                else
-                 got=$(python3 -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label "$PC_LABEL" --kind short || echo local)
-                 case "$got" in cloud) target=runpod ;; none) target=none ;; *) target=obelisk ;; esac  # none: Arc's PCs are in use (pc_hold)
+                 got=$(python3 -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label "$PC_LABEL" --kind short --held-as held || echo local)
+                 case "$got" in cloud) target=runpod ;; held) target=none ;; *) target=obelisk ;; esac  # held: the PC is in use (pc_hold); a PC that is only off is waited for
                fi ;;
           esac
           echo "target=$target" >> "$GITHUB_OUTPUT"

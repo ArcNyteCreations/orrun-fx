@@ -549,6 +549,17 @@ def test_nothing_goes_to_the_pc_or_a_paid_pod_while_the_pc_is_in_use(monkeypatch
         assert capsys.readouterr().out.split() == [want]
 
 
+def test_a_workflow_can_tell_a_pc_in_use_from_one_that_is_off(monkeypatch, capsys):
+    """slang-render skips its run while the PC is in use, and waits for a PC that is only off."""
+    monkeypatch.setenv("GH_RUNNER_PAT", "p")
+    monkeypatch.delenv("RUNPOD_API_KEY", raising=False)
+    monkeypatch.setattr(runpod, "local_runner_free", lambda *a, **k: False)
+    for held, want in ((True, "held"), (False, "none")):
+        monkeypatch.setattr(runpod.pc_hold, "on_hold", lambda repo, token="", held=held: held)
+        assert runpod.main(["pick", "--repo", "o/r", "--local-label", "local-gpu", "--held-as", "held"]) == 0
+        assert capsys.readouterr().out.split() == [want]
+
+
 def test_the_hold_is_an_open_issue_and_no_answer_counts_as_held():
     def dead(url, token):
         raise OSError("no network")
