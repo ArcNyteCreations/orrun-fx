@@ -453,7 +453,7 @@ class PerformCommands(DressCommands):
                     wav.write(path, got, rate, 24)
                     x, rate = wav.read(path)
             x = np.asarray(x, float)
-            track = lipsync.track(x.mean(1) if x.ndim == 2 else x, rate, FEELING.get(feeling))
+            track = lipsync.track(x.mean(1) if x.ndim == 2 else x, rate, FEELING.get(feeling)).worn(face.mouth())
         except (OSError, ValueError, tts.TTSError, lipsync.LipSyncError) as e:
             raise _err(str(e)) from None
         n = int(np.ceil(track.seconds * float(c.fps)))

@@ -28,6 +28,7 @@ from PIL import Image  # noqa: E402
 
 from orrunfx.audio import wav  # noqa: E402
 from orrunfx.audio.voice import lipsync  # noqa: E402
+from orrunfx.audio.voice.mouth import Mouth  # noqa: E402
 from orrunfx.character import cc_look, gaze  # noqa: E402
 from orrunfx.character import face as F  # noqa: E402
 from orrunfx.character.look_read import FileLook  # noqa: E402
@@ -40,7 +41,7 @@ from orrunfx.solvers.character import load_character  # noqa: E402
 
 CLEAR = re.compile(r"cornea|occlu|tear", re.I)  # see-through parts: left out here
 CARDS = re.compile(r"brow|lash", re.I)  # hair drawn on cards: with its opacity picture, or not at all
-LAYERS = 8  # cards a pixel looks through
+LAYERS = 64  # cards a pixel looks through; brows can lie over 40 deep
 SIZE = 640
 POSES = {"rest": {}, "blink": {"eyeBlinkLeft": 1, "eyeBlinkRight": 1}, "jaw open": {"jawOpen": 1}, "talk": {"jawOpen": 0.35},
          "m": {"jawOpen": 0.35, "mouthClose": 0.35}, "smile": {"mouthSmileLeft": 1, "mouthSmileRight": 1}, "o": {"mouthFunnel": 0.8, "jawOpen": 0.3},
@@ -160,10 +161,13 @@ def shoot(head: Head, points: np.ndarray, cam, size: int):
         out[left] += (clear[left] * a)[:, None] * rgb
         clear[left] *= 1 - a
         solid[left[a == 1.0]] = f[a == 1.0]
-        start[left] = far + 2e-5
+        start[left] = far + 1e-6
         left = left[a < 1.0]
         if not len(left):
             break
+    else:  # still inside the cards: the rest of the pixel gets the last card's colour
+        out[left] += clear[left][:, None] * rgb[a < 1.0]
+        clear[left] = 0.0
     out += clear[:, None] * np.array([0.62, 0.68, 0.75])
     return solid, (np.clip(out, 0, 1) * 255).astype(np.uint8).reshape(size, size, 3)
 
@@ -180,13 +184,15 @@ def main() -> int:
     if a.solve:
         x, rate = wav.read(a.sound)
         got = lipsync.track(np.asarray(x, float).reshape(len(x), -1).mean(1), rate)
-        np.savez_compressed(a.solve, names=np.array(got.names), weights=got.weights, fps=got.fps)
+        np.savez_compressed(a.solve, names=np.array(got.names), weights=got.weights, fps=got.fps, lips=got.lips,
+                            sizes=got.mouth.sizes, lifts=got.mouth.lifts, spots=got.mouth.spots)
         return 0
     if a.body is None or a.out is None:
         ap.error("a body and --out are needed")
     if a.track:
         with np.load(a.track) as z:
-            known = lipsync.FaceTrack(tuple(str(n) for n in z["names"]), z["weights"], float(z["fps"]))
+            names = tuple(str(n) for n in z["names"])
+            known = lipsync.FaceTrack(names, z["weights"], float(z["fps"]), Mouth(names, z["sizes"], z["lifts"], z["spots"]), z["lips"])
         lipsync.track = lambda *_a, **_k: known
     a.out.mkdir(parents=True, exist_ok=True)
     wp.config.quiet = True
@@ -229,6 +235,9 @@ def main() -> int:
     rows = [np.hstack(tiles[i:i + 4]) for i in range(0, len(tiles), 4)]
     Image.fromarray(np.vstack(rows)).save(a.out / "poses.png")
     got["seen"] = seen
+    mouth = f.mouth()  # what the lip sync has to go by: found lips, and the sizes of her shapes against the voice's own face
+    got["lips_found"] = mouth.lifts is not None
+    got["sizes"] = {n: round(mouth.even(n), 3) for n in mouth.names if n.startswith(("jaw", "mouth"))}
     got["blink_leaves_open"] = round(seen["blink"]["eye_px"] / max(seen["rest"]["eye_px"], 1), 3)
     print(json.dumps(got, indent=1), flush=True)
     (a.out / "face.json").write_text(json.dumps(got, indent=1), encoding="utf-8")

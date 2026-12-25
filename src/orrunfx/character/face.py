@@ -53,6 +53,12 @@ class Face:
             least = np.minimum(np.linalg.norm(self.rest[at] - c, axis=1), LID_OVER * r + LID_GAP)
             self.eyes.append((np.searchsorted(self.ids, e), c, at, least))
 
+    def mouth(self):
+        """The sizes of the shapes and what they do to the lips (audio/voice/mouth.py), for speech made on another head."""
+        from ..audio.voice.mouth import measure
+
+        return measure(self.names, self.rest, self.shapes.reshape(len(self.names), -1, 3), np.stack([e[1] for e in self.eyes]))
+
     def vector(self, weights: dict) -> np.ndarray:
         w = np.zeros(len(self.names))
         for n, v in weights.items():

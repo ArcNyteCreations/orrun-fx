@@ -36,3 +36,6 @@ speech shapes: our lip sync drives the 52); HD wrinkle maps.
 - F4 A file without shapes imports as before, and OBJ, USD and glTF bodies are unchanged.
 - F5 On Kestrel (Obelisk only): lids meet at a full blink, lower teeth and tongue follow the jaw, eyes stay in their sockets; numbers
   first, then the quick preview clip for Arc.
+- F6 Speech fits the head: the opening between the lips follows the voice's own face within 1 mm on every head, whatever the size of
+  its shapes, and the lips meet on m, b and p (`audio/voice/mouth.py`, `FaceTrack.worn`). A weight of 0.6 is a different distance on
+  each head, and the voice's face also rests in a slight frown; worn as they were, those made Kestrel look tense (2026-12-24).
