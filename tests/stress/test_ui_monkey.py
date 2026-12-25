@@ -886,6 +886,10 @@ def a_stage_bits(r, w):
     op = r.choice(["frame", "resize", "verb", "search", "keys", "mode"])
     if op == "frame" and hasattr(w, "graph_frame_btn"):
         w.graph_frame_btn.click()
+        w.graph_group_btn.click()
+        w.graph_add_btn.click()
+        if (menu := QApplication.activePopupWidget()) is not None:
+            menu.close()
     elif op == "resize":
         n = r.choice([n for n, d in st.drawers.items() if d.resizable])
         st.resize_drawer(n, None if r.random() < 0.2 else r.randint(-100, 3000))
@@ -2796,6 +2800,117 @@ def a_several_objects(r, w):
         w.act_add_empty.trigger()
 
 
+def _menu_actions(menu):
+    """Every action of a menu that can be pressed, those of its submenus too."""
+    acts, todo = [], [menu]
+    while todo:
+        for a in todo.pop().actions():
+            if a.menu():
+                todo.append(a.menu())
+            elif a.isEnabled() and not a.isSeparator():
+                acts.append(a)
+    return acts
+
+
+def a_motion(r, w):
+    """Many keys at once in Curves, the Clean Up tools, a curve's modifiers, constraints, sounds on the timeline, Sync, and Key All
+    (docs/plans/motion-cleanup.md)."""
+    from PySide6.QtWidgets import QMenu
+
+    from orrunfx.app import clean_panel as CLEAN
+
+    op = r.choice(["keys", "keys", "clean", "modifiers", "constrain", "sound", "sound_menu", "move_sound", "switch", "sync", "key_all",
+                   "group"])
+    nodes = [k for k, n in w.engine.scene.graph["nodes"].items() if n.get("type") == "rigid_box"]
+    ed = w.curves
+    if op in ("keys", "clean", "modifiers"):
+        if not nodes:
+            return
+        k = r.choice(nodes)
+        for comp in r.sample("xyz", 2):  # something to work on, positions a body can have
+            w._graph_edit("set_keyframes", node=k, param="position", component=comp,
+                          keys=[[f, r.uniform(0.2, 0.8), "bezier"] for f in range(0, 50, 7)])  # fmt: skip
+        if k not in w.engine.scene.graph["nodes"]:
+            return
+        w._on_graph_node(k)
+        w._refresh_anim()
+    if op == "keys" and ed.channels:
+        ed.select_all()
+        if ed.rows() and r.random() < 0.5:
+            ed.choose({c: r.sample(i, max(1, len(i) // 2)) for c, i in ed.rows().items() if i})
+        do = r.choice(["grab", "scale", "copy", "duplicate", "delete", "menu"])
+        if do in ("grab", "scale"):
+            QTest.keyClick(ed, Qt.Key_G if do == "grab" else Qt.Key_S)
+            QTest.keyClicks(ed, r.choice(["2", "-3", "0.5", "x4", "y0.1"]))
+            QTest.keyClick(ed, r.choice([Qt.Key_Return, Qt.Key_Escape]))
+        elif do == "copy":
+            ed.copy()
+            w.go_to(r.randint(0, 40))
+            ed.paste()
+        elif do == "duplicate":
+            ed.duplicate()
+            QTest.keyClick(ed, r.choice([Qt.Key_Return, Qt.Key_Escape]))
+        elif do == "delete":
+            ed.delete_chosen()
+        elif rows := {c: i for c, i in ed.rows().items() if i}:
+            c = r.choice(sorted(rows))
+            m = ed.key_menu(c, r.choice(rows[c]))
+            r.choice(_menu_actions(m)).trigger()
+            m.deleteLater()
+    elif op == "clean" and ed.channels:
+        paths = [CLEAN.path_of(ed.node, c) for c in ed.channels]
+        CLEAN.run(w, r.choice([n for n in CLEAN.TOOLS if n != "clean_up"]), paths, r.choice([None, (7.0, 35.0)]), ask=False)
+    elif op == "modifiers":
+        w.modifiers_btn.click()
+        if ed.channels:
+            ed.select_all()
+        w.curve_modifiers.refresh()
+        chan = w.curve_modifiers.channel()
+        if chan:
+            w.curve_modifiers._send(CLEAN.path_of(ed.node, chan), [{"type": t} for t in r.sample(["smooth", "lag", "spring", "noise", "stepped"], r.randint(0, 2))])
+    elif op == "constrain":
+        keys = w.ops.seen()
+        if keys:
+            m = QMenu(w)
+            w.ops.fill_constraints(m, [r.choice(keys)])
+            if acts := _menu_actions(m):
+                r.choice(acts).trigger()
+            m.deleteLater()
+    elif op == "sound" and len(w.engine.scene.sounds) < 4:  # Add Sound opens a file dialog; the path is given here
+        w._sound_edit("add_sound", file=_test_sound(), frame=float(r.randint(-5, 60)))
+    elif op in ("sound_menu", "move_sound") and w.engine.scene.sounds:
+        id_ = r.choice(list(w.engine.scene.sounds))["id"]
+        if op == "move_sound":
+            w.sound.move(id_, r.randint(-20, 20))
+        else:
+            m = w.sound.menu(id_)
+            r.choice(_menu_actions(m)).trigger()
+            m.deleteLater()
+    elif op == "switch":
+        r.choice([w.act_play_audio, w.act_audio_scrub]).trigger()
+        w.go_to(r.randint(0, 48))
+    elif op == "sync":
+        r.choice(list(w.sync_actions.values())).trigger()
+    elif op == "key_all" and w.rig.on and w.rig_panel is not None:
+        w.rig_panel.key_all_btn.click()
+    elif op == "group":
+        w.group_btn.click()
+    for d in w.findChildren(CLEAN.SettingsDialog):  # a tool that asks first: answered
+        r.choice([d.accept, d.reject])()
+        d.deleteLater()
+
+
+def _test_sound():
+    """A quarter second of a tone, made once."""
+    from orrunfx.audio import wav
+
+    p = Path(tempfile.gettempdir()) / f"orrunfx_monkey_{os.getpid()}.wav"
+    if not p.exists():
+        t = np.arange(12000) / 48000
+        wav.write(p, np.repeat(0.2 * np.sin(2 * np.pi * 440 * t)[:, None], 2, 1), 48000, 24)
+    return str(p)
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -2816,6 +2931,7 @@ ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
 ACTIONS.append((a_village, 2))  # Village mode (docs/VILLAGES.md)
 ACTIONS.append((a_several_objects, 4))  # Attach, group, select several (docs/ATTACH.md)
+ACTIONS.append((a_motion, 4))  # docs/plans/motion-cleanup.md
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 

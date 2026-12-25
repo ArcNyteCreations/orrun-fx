@@ -36,6 +36,8 @@ picking something up in the middle of a shot, and Alt+P, "Clear Parent from Fram
   turned or scaled; G, R and S always work.
 - Fields scale evenly with what they are on; a mesh also takes an uneven scale.
 
+To aim at something, travel along a curve, or trail behind what an object is on, add a constraint: [CONSTRAINTS.md](CONSTRAINTS.md).
+
 ## Groups
 
 Groups are Blender's collections: they keep the object list tidy. They come first in the list, and an object's row is inside its

@@ -35,7 +35,7 @@ from ..core import render_options as RO
 from ..core import scene_view
 from ..core.camera_commands import take_output
 from ..core.render_camera import camera_of
-from ..audio.voice.onto_video import lines_of, problem
+from ..audio.voice.onto_video import problem, sounds_of
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
 
@@ -341,7 +341,7 @@ class FinalRender(QObject):
 
             shown = [f for _, f in RO.frame_pairs(rs, frames or [])]
             if why := (video_problem(clip, g) or video_sizes(scene, rs, shown, camera)
-                       or problem(lines_of(scene, shown), str(g.get("video_sound") or ""))):
+                       or problem(sounds_of(scene, shown), str(g.get("video_sound") or ""))):
                 win.notice(f"Not rendered: {why}", 8000)
                 return False
         motion = win.engine.motion
@@ -395,7 +395,7 @@ class FinalRender(QObject):
                 stills.append(png)
                 if clip and len(stills) == len(pairs):
                     more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps),
-                                     "lines": lines_of(scene, [f for _, f in pairs])}
+                                     "lines": sounds_of(scene, [f for _, f in pairs])}
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
                 O.write_job(path, built, per_frame, exr, png, float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)), **more)
                 self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files})

@@ -305,6 +305,10 @@ def validate_scene(scene, known: set | None = None) -> None:
         if m["frame"] in frames:
             raise ValueError(f"two markers at frame {m['frame']}")
         frames.add(m["frame"])
+    if scene.sounds:
+        from ..audio.strips import check_all
+
+        check_all(scene.sounds)
     names = set()
     for b in getattr(scene, "bricks", ()):
         if not isinstance(b, dict) or set(b) - {"frames"} != {"name", "store"}:

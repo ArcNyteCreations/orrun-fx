@@ -17,7 +17,8 @@ Interpolation from a key to the next (the key's ``i``):
 Outside the keys the channel extrapolates: ``hold`` (default), ``linear`` (the end slope), ``cycle``,
 ``cycle_offset`` (each repeat continues from the last value), ``bounce`` (ping-pong). Modifiers then apply in order:
 ``{"type": "noise", "strength", "scale", "phase", "seed"}``, ``{"type": "stepped", "step", "offset"}``,
-``{"type": "limits", "min", "max"}``, ``{"type": "cycles"}`` (cycle extrapolation on both sides).
+``{"type": "limits", "min", "max"}``, ``{"type": "cycles"}`` (cycle extrapolation on both sides); since scene format 41 also
+smooth, lag, spring, generator, function and envelope, and more settings on all of them (``modifiers.py``).
 """
 
 from __future__ import annotations
@@ -28,9 +29,10 @@ import math
 import numpy as np
 
 from . import keys as K
+from . import modifiers as M
 
 EXTRAPOLATIONS = ("hold", "linear", "cycle", "cycle_offset", "bounce")
-MODIFIERS = ("noise", "stepped", "limits", "cycles")
+MODIFIERS = M.TYPES
 _OUT_FIRST = ("back", "elastic", "bounce")
 _C1 = 1.70158
 _C3 = _C1 + 1.0
@@ -55,7 +57,7 @@ def channel_parts(ch) -> tuple[list, str, list]:
     for m in mods:
         if not isinstance(m, dict) or m.get("type") not in MODIFIERS:
             raise CurveError(f"a modifier is a dict with type one of {', '.join(MODIFIERS)}; got {m!r}")
-    if any(m["type"] == "cycles" for m in mods):
+    if any(m["type"] == "cycles" and M.old(m) for m in mods):
         ex = "cycle" if ex not in ("cycle", "cycle_offset", "bounce") else ex
     return ks, ex, mods
 
@@ -69,7 +71,10 @@ def check_channel(ch) -> dict | list:
         if ch.get("extrapolation", "hold") != "hold":
             out["extrapolation"] = ch["extrapolation"]
         if mods:
-            out["modifiers"] = [dict(m) for m in mods]
+            try:
+                out["modifiers"] = [dict(m) if M.old(m) else M.check(m) for m in mods]
+            except M.ModifierError as e:
+                raise CurveError(str(e)) from None
         return out
     return ks
 
@@ -192,6 +197,58 @@ def handles_at(ks, i: int) -> dict[str, tuple[float, float]]:
         else:
             out[side] = (-(f1 - f0) / 3.0, (2.0 * p0 - 9.0 * p1 + 18.0 * p2 - 5.0 * p3) / 6.0 - p3)
     return out
+
+
+def held_at(ks, f: float) -> list:
+    """The same curve with a key at frame ``f``, whose segments no longer depend on the keys further away (a smooth curve's do): what
+    comes on one side of it can then change and the other side plays as before."""
+    v = K.value(ks[0])
+    if isinstance(v, (list, tuple)):  # one number at a time; they share their frames
+        each = [held_at([K.make(K.frame(k), K.value(k)[c], K.interp(k), **{n: [x[0], x[1][c]] if n in ("hl", "hr") else x for n, x in K.extras(k).items()})
+                         for k in ks], f) for c in range(len(v))]  # fmt: skip
+        out = []
+        for row in zip(*each, strict=True):
+            ex = K.extras(row[0])
+            for n in ("hl", "hr"):
+                if n in ex:
+                    ex[n] = [ex[n][0], [K.extras(k)[n][1] for k in row]]
+            out.append(K.make(K.frame(row[0]), [K.value(k) for k in row], K.interp(row[0]), **ex))
+        return out
+    ks = [K.copy(k) for k in ks]
+    if not K.frame(ks[0]) - 1e-6 <= f <= K.frame(ks[-1]) + 1e-6:
+        return ks
+    i = min(range(len(ks)), key=lambda n: abs(K.frame(ks[n]) - f))
+    new = abs(K.frame(ks[i]) - f) > 1e-6
+    if new:
+        i = next(n for n, k in enumerate(ks) if K.frame(k) > f)
+    flat = new and K.interp(ks[i - 1]) in ("constant", "linear")
+    segments = [a for a in ((i - 2, i - 1, i) if new else (i - 1, i))
+                if 0 <= a < len(ks) - 1 and (K.interp(ks[a]) in ("smooth", "bezier") or new and not flat and a == i - 1)]  # fmt: skip
+    handles = {j: handles_at(ks, j) for a in segments for j in (a, a + 1)}
+    for j, h in handles.items():
+        ex = {**K.extras(ks[j]), **{n: [float(x), float(y)] for n, (x, y) in h.items()}, "ht": "free"}
+        ks[j] = K.make(K.frame(ks[j]), K.value(ks[j]), "bezier" if j in segments else K.interp(ks[j]), **ex)
+    if flat:
+        ks.insert(i, K.make(f, float(value_at(ks, f)), K.interp(ks[i - 1])))
+    elif new:  # cut the Bezier segment in two (de Casteljau)
+        a, b = ks[i - 1], ks[i]
+        one, four = np.array([K.frame(a), K.value(a)], float), np.array([K.frame(b), K.value(b)], float)
+        p = [one, one + np.array(K.extras(a)["hr"]), four + np.array(K.extras(b)["hl"]), four]
+        lo, hi, u = 0.0, 1.0, 0.5
+        for _ in range(60):
+            u = 0.5 * (lo + hi)
+            x = (1 - u) ** 3 * p[0][0] + 3 * u * (1 - u) ** 2 * p[1][0] + 3 * u * u * (1 - u) * p[2][0] + u**3 * p[3][0]
+            lo, hi = (u, hi) if x < f else (lo, u)
+        q = [(1 - u) * p[n] + u * p[n + 1] for n in range(3)]
+        r = [(1 - u) * q[n] + u * q[n + 1] for n in range(2)]
+        m = (1 - u) * r[0] + u * r[1]
+
+        def give(k, **h):
+            return K.make(K.frame(k), K.value(k), K.interp(k), **{**K.extras(k), **{n: [float(z) for z in d] for n, d in h.items()}})
+
+        ks[i - 1], ks[i] = give(a, hr=q[0] - p[0]), give(b, hl=q[2] - p[3])
+        ks.insert(i, K.make(f, float(m[1]), "bezier", hl=[float(z) for z in r[0] - m], hr=[float(z) for z in r[1] - m], ht="free"))
+    return ks
 
 
 def with_handle(ks, i: int, side: str, dx: float, dy: float, align: bool = True) -> list:
@@ -366,6 +423,25 @@ def _keyed(ks, ex, t):
     return v, d
 
 
+def _cycled(ks, ex, m: dict, t):
+    """The keys repeated as a Cycles modifier says: each side its own way, and only so many times."""
+    f0, fl = K.frame(ks[0]), K.frame(ks[-1])
+    span = fl - f0
+    if len(ks) == 1 or f0 <= t <= fl:
+        return _keyed(ks, ex, t)
+    side = "before" if t < f0 else "after"
+    how, most = M.of(m, side), int(M.of(m, f"{side}_cycles"))
+    if how == "none":
+        return _keyed(ks, ex, t)
+    hold = 1.0
+    if most and (f0 - t if side == "before" else t - fl) > most * span:  # past the last copy: its end holds
+        t, hold = (f0 - most * span if side == "before" else fl + most * span), 0.0
+        inner = t + (1e-9 if side == "before" else -1e-9) * span
+        v, d = _keyed(ks, {"repeat": "cycle", "repeat_offset": "cycle_offset", "repeat_mirrored": "bounce"}[how], inner)
+        return v, hold * d
+    return _keyed(ks, {"repeat": "cycle", "repeat_offset": "cycle_offset", "repeat_mirrored": "bounce"}[how], t)
+
+
 # ------------------------------------------------------------------ public
 def sample(ch, t: float):
     """(value, rate per frame) of a channel (key list or channel dict) at frame ``t``. Scalars come back as float,
@@ -374,6 +450,42 @@ def sample(ch, t: float):
     if not ks:
         raise CurveError("a channel without keyframes has no keyed value")
     t = float(t)
+    if all(M.old(m) for m in mods):
+        return _as_ever(lambda t: _keyed(ks, ex, t), mods, t)
+    cycles = next((m for m in mods if m["type"] == "cycles" and not M.old(m) and not m.get("mute")), None)
+    start = K.frame(ks[0]) if ex == "hold" and cycles is None else min(K.frame(ks[0]), 0.0)
+    fn = (lambda t: _keyed(ks, ex, t)) if cycles is None else (lambda t: _cycled(ks, ex, cycles, t))
+    key = (repr(ks), ex, repr(cycles)) if any(m["type"] in ("lag", "spring") for m in mods) else None
+    return _clean(*modified(fn, mods, start, key)(t))
+
+
+def modified(fn, mods: list[dict], start: float, key=None):
+    """``fn`` (a time -> value, rate) with modifiers on it, as a function of the same kind. ``start`` is where it begins, for what
+    looks back; ``key`` stands for ``fn`` where the same key always means the same values (None: nothing is kept)."""
+    i = 0
+    while i < len(mods):
+        j = i
+        while j < len(mods) and M.old(mods[j]):
+            j += 1
+        if j > i:  # these go together the way they did before there were others
+            fn = _run(fn, mods[i:j])
+        else:
+            j = i + 1
+            fn = M.chain(fn, mods[i:j], start, None if key is None else (key, repr(mods[:i])), _noise)
+        i = j
+    return fn
+
+
+def _run(fn, mods):
+    return lambda t: _as_ever(fn, mods, t)
+
+
+def _clean(v, d):
+    return (v, d) if isinstance(v, np.ndarray) and v.ndim else (float(v), float(d))
+
+
+def _as_ever(fn, mods, t: float):
+    """The modifiers there were before scene format 41, exactly as they were worked out then."""
     stepped = [m for m in mods if m["type"] == "stepped"]
     for m in stepped:
         step = float(m.get("step", 2.0))
@@ -381,7 +493,7 @@ def sample(ch, t: float):
         if step <= 0:
             raise CurveError("a stepped modifier's step must be > 0 frames")
         t = off + math.floor((t - off) / step + 1e-9) * step
-    v, d = _keyed(ks, ex, t)
+    v, d = fn(t)
     if stepped:
         d = 0.0 * d
     for m in mods:

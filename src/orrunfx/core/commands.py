@@ -47,6 +47,7 @@ from ..paint.commands import PAINT_COMMANDS, PAINT_READS, PaintCommands
 from ..scene.compose_commands import COMPOSE_COMMANDS, COMPOSE_READS, ComposeCommands
 from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS, AnimTools
 from ..rig.anim_commands import ANIM_COMMANDS, ANIM_READS, SKEL_COMMANDS, AnimCommands
+from ..rig.clean_commands import CLEAN_COMMANDS, CleanCommands
 from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..rig.part_commands import RIG_PART_COMMANDS, RIG_PART_READS, RigPartCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
@@ -113,6 +114,8 @@ from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .object_commands import OBJECT_COMMANDS, OBJECT_READS, ObjectCommands
 from .attach_commands import ATTACH_COMMANDS, ATTACH_READS, AttachCommands
+from ..audio.strip_commands import STRIP_COMMANDS, STRIP_READS, StripCommands
+from .constraint_commands import CONSTRAINT_COMMANDS, CONSTRAINT_READS, ConstraintCommands
 from .move_commands import MOVE_COMMANDS, MoveCommands
 from .window_commands import WINDOW_COMMANDS, WINDOW_READS, WindowCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
@@ -159,8 +162,13 @@ OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
 def _drop_props(graph: dict, names) -> None:
     """A deleted object's small settings (graph["props"], scene/object_props.py) go with it, so a later object with
     the same name starts from the defaults."""
-    props = graph.get("props") or {}
+    from . import constraints as CN
+
     gone = set(names)
+    for k in graph.get("props") or {}:  # what aims at it has no target now, and doesn't take the next of that name
+        if any(c.get("target") in gone for c in CN.rows(graph, k)):
+            graph["props"] = {**graph["props"], k: {**graph["props"][k], CN.KEY: CN.aimless(CN.rows(graph, k), gone)}}
+    props = graph.get("props") or {}
     if gone & set(props):
         graph["props"] = {k: v for k, v in props.items() if k not in gone}
         if not graph["props"]:
@@ -525,8 +533,8 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, VehicleCommands, AnimCommands, AnimTools,
+class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, ConstraintCommands, StripCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, VehicleCommands, AnimCommands, CleanCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, PhotoCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands):
     """Holds one scene and, once built, its running simulation.
@@ -877,7 +885,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         else:  # the step's graph was live once, so it was checked then: cook it (cache hits), no copy, no re-check
             self._adopt(self.scene, check=False)
             self._forked = self.scene.graph  # shared with the undo steps, like an edit's fork
-        if not changed and (attach.attached(before.graph) or attach.attached(self.scene.graph)):
+        if not changed and (attach.carried_names(before.graph) or attach.carried_names(self.scene.graph)):
             changed = _sim_changed(before, self.scene)  # what hangs on something acts from where that is
         if changed:  # marker-only changes keep the cooked simulation
             self._invalidate()
@@ -1171,6 +1179,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         name, kind = self._props_of(name)
         if not isinstance(values, dict) or not values:
             raise CommandError("values must be a non-empty {setting: value} map")
+        if "constraints" in values:
+            raise CommandError("constraints are set with add_constraint, set_constraint and remove_constraint")
         if set(values) & {"parent", "parent_type", "parent_part", "parent_takes"}:
             return self._set_parent(name, dict(values))
         probe = {"props": copy.deepcopy(self.scene.graph.get("props") or {})}
@@ -2649,7 +2659,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         chans = sorted(set(n.get("anim", {})) | set(n.get("expr", {})))
         return {"node": node, "time_dependent": g.time_dependent(node),
                 "channels": {c: {"keys": [_K.copy(k) for k in n.get("anim", {}).get(c, [])],
-                                 "expression": n.get("expr", {}).get(c)} for c in chans}}
+                                 "expression": n.get("expr", {}).get(c), **copy.deepcopy(g.curve(node, c))} for c in chans}}
 
     @_guarded(mutates=False)
     def evaluate_param(self, node: str, param: str, frame: float = 0.0) -> Any:
@@ -2717,10 +2727,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         def change(g):
             AS.register(defn)
             g.store_asset(defn)
-            anim, expr = {}, {}
+            anim, expr, curves = {}, {}, {}
             for p in defn["params"]:  # keys and expressions on promoted parameters move to the asset node
                 node_id, _, param = p["target"].partition(".")
-                for key, into in (("anim", anim), ("expr", expr)):
+                for key, into in (("anim", anim), ("expr", expr), ("curves", curves)):
                     for chan, val in g.nodes[node_id].get(key, {}).items():
                         if chan.split(".")[0] == param:
                             into[p["name"] + chan[len(param):]] = copy.deepcopy(val)
@@ -2732,7 +2742,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             N.tidy(g)
             nid = g.add_node(tname, g.unique_id(tname.removeprefix(AS.PREFIX)), pos=wiring["pos"])
             g.edit_node(nid)[N.KEY] = level  # where the selection was (None: the top level)
-            for key, val in (("anim", anim), ("expr", expr)):
+            for key, val in (("anim", anim), ("expr", expr), ("curves", curves)):
                 if val:
                     g.edit_node(nid)[key] = val
             for src, out, inp in wiring["inputs"]:
@@ -2787,7 +2797,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                 k, _, param = p["target"].partition(".")
                 m = g.nodes[made[k]]
                 m["params"][param] = copy.deepcopy(n["params"][p["name"]])
-                for key in ("anim", "expr"):
+                for key in ("anim", "expr", "curves"):
                     for chan in [c for c in m.get(key, {}) if c.split(".")[0] == param]:
                         del m[key][chan]
                     for chan, val in n.get(key, {}).items():
@@ -4028,6 +4038,10 @@ for _name in OBJECT_COMMANDS:  # whole objects: name, show, move, copy, key (doc
     setattr(Engine, _name, _guarded(mutates=_name not in OBJECT_READS)(getattr(Engine, _name)))
 for _name in ATTACH_COMMANDS:  # objects that move with others, groups, several at once (docs/ATTACH.md)
     setattr(Engine, _name, _guarded(mutates=_name not in ATTACH_READS)(getattr(Engine, _name)))
+for _name in CONSTRAINT_COMMANDS:  # objects that aim at, travel along or trail behind something (docs/CONSTRAINTS.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in CONSTRAINT_READS)(getattr(Engine, _name)))
+for _name in STRIP_COMMANDS:  # sounds on the timeline (docs/SOUND.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in STRIP_READS)(getattr(Engine, _name)))
 for _name in MOVE_COMMANDS:  # from here to there (docs/MOVE.md)
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in EFFECT_COMMANDS:  # ready effects (docs/EFFECTS.md)
@@ -4091,7 +4105,7 @@ for _name in VEHICLE_COMMANDS:  # vehicles (docs/VEHICLES.md)
     setattr(Engine, _name, _guarded(mutates=_name not in VEHICLE_READS)(getattr(Engine, _name)))
 for _name in TOOL_COMMANDS:  # drag to pose, live in-betweens, layers, the physics ghost, motion scores
     setattr(Engine, _name, _guarded(mutates=_name not in TOOL_READS)(getattr(Engine, _name)))
-for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS):  # the animation core: each key/channel edit is one undo step
+for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS):  # the animation core: each key/channel edit is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in ANIM_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
@@ -4105,13 +4119,13 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *RIG_PART_COMMANDS, *VEHICLE_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *RIG_PART_COMMANDS, *VEHICLE_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
-    *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
+    *SOUND_COMMANDS, *STRIP_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *VILLAGE_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *PHOTO_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

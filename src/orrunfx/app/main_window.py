@@ -90,6 +90,7 @@ from ..core import scene_objects as SO
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..core.move_commands import MOVE_COMMANDS
 from ..core.attach_commands import ATTACH_COMMANDS
+from ..core.constraint_commands import CONSTRAINT_COMMANDS
 from ..core.object_commands import OBJECT_COMMANDS
 from ..core.plant_commands import PLANT_COMMANDS, PLANT_READS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
@@ -99,7 +100,7 @@ from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
 from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS
 from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
 from ..character.acting_commands import ACT_EDITS
-from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS
+from ..character.anim_tools import REST, TOOL_COMMANDS, TOOL_READS
 from ..character.skin_commands import SKIN_EDITS, SKIN_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..rig.part_commands import RIG_PART_COMMANDS
@@ -120,6 +121,10 @@ from .person_panel import PERSON_EDITS
 from .character_panel import CharacterPanel
 from .skin_page import wear_now
 from .create_panel import CreatePanel, NewCharacterDialog
+from . import clean_panel as CLEAN
+from .timeline_sound import TimelineSound
+from ..audio.strip_commands import STRIP_COMMANDS, STRIP_READS
+from .curve_editor import OWN_KEYS as CURVE_KEYS
 from .curve_editor import CurveEditor
 
 # control rig edits that change a character's keys: the Dope Sheet, Lens and handles follow them
@@ -128,6 +133,10 @@ RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig
              "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
              *(c for c in TOOL_COMMANDS if c not in TOOL_READS))
 CURVE_BRUSH = {"part": "pinch", "length": "grow", "clump": "pinch"}  # the Groom tab's brushes, as a Curve Brush node names them
+SYNC = {"every_frame": ("Play Every Frame", "Shows every frame, however long each takes; sound runs on by itself"),
+        "drop": ("Frame Dropping", "Leaves frames out when drawing is slower than the frame rate"),
+        "audio": ("Sync to Audio", "Shows the frame that belongs to what you hear; without sound, every frame")}  # fmt: skip
+CONSTRAINT_CHANNEL = "constraint:"  # Curves channels of an object's constraints
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
 from .node_editor import NodeView
@@ -917,6 +926,19 @@ class MainWindow(QMainWindow):
                               "crash-safe cache. A crash or low memory stops only the bake; Bake again carries on")
         self.act_cancel = A("Cancel Cook", self.cancel_cook, None, "cancel")
         A("Escape", self.escape, Qt.Key_Escape)
+        self.act_play_audio = A("Play Audio", lambda _: self._sound_switches(), None, "time", checkable=True, checked=True,
+                                tip="Hear characters' lines and the timeline's sounds")
+        self.act_audio_scrub = A("Audio Scrubbing", lambda _: self._sound_switches(), None, "time", checkable=True, checked=True,
+                                 tip="Hear a short piece at each frame you drag the playhead over")
+        self.act_add_sound = A("Add Sound…", lambda: self.sound.add(), None, "add",
+                               tip="Put a sound file on the timeline, from the playhead on")
+        self.sync_mode = "audio"
+        self.sync_group = QActionGroup(self)
+        self.sync_actions = {}
+        self._ticking = False  # the playhead is being moved by Play
+        for mode, (word, tip) in SYNC.items():
+            a = self.sync_actions[mode] = A(word, lambda _=False, m=mode: self.set_sync(m), None, None, checkable=True, checked=mode == "audio", tip=tip)
+            self.sync_group.addAction(a)
         self.act_marker = A("Add Marker", lambda: self.add_marker(), "M", "marker_hlt")
         self.act_rename_marker = A("Rename Marker…", lambda: self.edit_marker(self.slider.value()), None, "marker")
         self.act_remove_marker = A("Remove Marker", self.remove_marker, None, "x")
@@ -1113,6 +1135,7 @@ class MainWindow(QMainWindow):
 
         self.attach_menu = filled("Parent", "linked", self.ops.fill_attach)
         self.detach_menu = filled("Clear Parent", "unlinked", self.ops.fill_detach)
+        self.constraint_menu = filled("Constraints", "radiobut_on", self.ops.fill_constraints)
         self.group_menu = filled("Group", "object_group", self.ops.fill_group)
         self.pivot_menu = filled("Several Turn About", "orientation", self.ops.fill_pivot)
         self.cut_menu, self.join_menu, self.overlap_menu = (
@@ -1121,7 +1144,7 @@ class MainWindow(QMainWindow):
                                              ("Keep Overlap With", "overlap", "Only what is in both shapes stays")))
         self.act_join_shapes = A("Join", lambda: self.ops.join(), None, None, tip="The picked shapes become one object  (Ctrl+J)")
         self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, self.pivot_menu, None, self.act_duplicate, self.act_rename, self.act_key, self.act_travel,
-                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.group_menu, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
+                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.constraint_menu, self.group_menu, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
         self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
                                  tip="Select tool  (W)")
         self.act_select_none = A("Select None", self.deselect, "Alt+A", "x")
@@ -1169,6 +1192,7 @@ class MainWindow(QMainWindow):
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
+                                               *self.sync_actions.values(), self.act_play_audio, self.act_audio_scrub, self.act_add_sound, None,
                                                self.act_field_physical, self.act_field_hardware,
                                                self.act_field_collider, self.act_field_water, self.act_field_pour,
                                                self.act_field_drain, None, self.act_vehicle, self.act_fissure, self.act_join])
@@ -1728,7 +1752,8 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(self.node_dock, self.spreadsheet_dock)
         # curves: keyframed and expression channels of the selected node (Blender's Graph Editor)
         self.curves = CurveEditor()
-        EditorFocus.install(self.curves, (Qt.Key_Home, Qt.Key_F, Qt.Key_N, Qt.Key_X, Qt.Key_Delete))
+        EditorFocus.install(self.curves, CURVE_KEYS)
+        self.curves.manyEdited.connect(lambda n, new: self._scene_keys({(n, c): keys for c, keys in new.items()}))
         self.curves.keysEdited.connect(lambda n, c, keys: self._anim_edit("set_keyframes", n, c, keys=keys))
         self.curves.keyAdded.connect(lambda n, c, f, v: self._anim_edit("set_keyframe", n, c, frame=f, value=v))
         self.curves.keyDeleted.connect(lambda n, c, f: self._anim_edit("delete_keyframe", n, c, frame=f))
@@ -1740,8 +1765,22 @@ class MainWindow(QMainWindow):
                                                        checkable=True))
         norm.setChecked(True)
         norm.toggled.connect(self.curves.set_normalize)
+        self.modifiers_btn = self.curves_dock.header.add(icon_button("options", "Modifiers: smooth, lag, spring, noise and more on the chosen curve", checkable=True))
         self.curves_dock.header.add(icon_button("render_animation", "Bake: a key on every frame of the selected curve  (B)",
                                                 lambda: self.curves.bake()))
+        self.curve_modifiers = CLEAN.ModifierPanel(self)
+        self.curve_modifiers.hide()
+        side = QHBoxLayout()
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(0)
+        area: Any = self.curves_dock.widget().layout()
+        area.removeWidget(self.curves)
+        side.addWidget(self.curves, 1)
+        side.addWidget(self.curve_modifiers)
+        area.addLayout(side)
+        self.modifiers_btn.toggled.connect(lambda on: (self.curve_modifiers.setVisible(on), self.curve_modifiers.refresh()))
+        self.curves.chosen.connect(self.curve_modifiers.refresh)
+        self.curves.fill_clean = self._curves_clean
         self.tabifyDockWidget(self.node_dock, self.curves_dock)
         self.node_dock.raise_()
         self.coupling_list = QListWidget()  # shown in Scene properties
@@ -1923,6 +1962,9 @@ class MainWindow(QMainWindow):
                 on = words
             elif isinstance(name, str):
                 on = name in keep
+            elif it.data(0, Qt.UserRole + 1) is not None:  # an output of a character is shown with it, and is no match itself
+                it.setHidden(False)
+                return False
             else:  # a heading goes when all its rows do; a character's two outputs go with it
                 on = not below and it.parent() is not None
             it.setHidden(not (on or any(below)))
@@ -3553,7 +3595,8 @@ class MainWindow(QMainWindow):
             return m
 
         self.timeline_menus: list[QToolButton] = []
-        menu_button("Playback", [self.loop_btn, self.realtime_btn, None, self.act_cook, self.act_bake,
+        menu_button("Playback", [self.loop_btn, self.realtime_btn, None, *self.sync_actions.values(), None, self.act_play_audio,
+                                 self.act_audio_scrub, self.act_add_sound, None, self.act_cook, self.act_bake,
                                  self.act_cancel, self.act_reset])
         self.marker_menu = menu_button("Marker", [self.act_marker, self.act_rename_marker, self.act_remove_marker])
         hd.lay.addSpacing(6)
@@ -3616,7 +3659,11 @@ class MainWindow(QMainWindow):
         self.slider = TimelineWidget()
         self.slider.setRange(0, self.end_frame)
         self.slider.set_play_range(0, self.end_frame)
+        self.sound = TimelineSound(self, self._sounds_drawn, lambda why: self.notice(f"Sound: {why}", 8000))
+        self.slider.soundMoved.connect(self.sound.move)
+        self.slider.soundMenu.connect(self.sound.menu)
         self.slider.valueChanged.connect(self._scrub)
+        self.slider.valueChanged.connect(self._scrub_sound)
         self.slider.valueChanged.connect(self._time_changed)
         self.slider.valueChanged.connect(lambda _v: self._refresh_empties())
         self.slider.rangeChanged.connect(self._on_range_dragged)
@@ -3640,6 +3687,7 @@ class MainWindow(QMainWindow):
         self.scene_dope = SceneDopePanel(self.slider, self._scene_keys, self.slider.setValue)
         self.scene_dope.sheet.resized = self._dope_resized
         self.scene_dope.sheet.on_mirror = self._mirror_key
+        self.scene_dope.sheet.fill_clean = self._dope_clean
         EditorFocus.install(self.scene_dope.sheet)
         self.scene_dope.sheet.on_refused = lambda why: self.notice(why, 5000)
         self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
@@ -5488,7 +5536,45 @@ class MainWindow(QMainWindow):
 
     def _update_play_interval(self) -> None:
         fps = self.engine.scene.settings.fps or 24.0
-        self.play_timer.setInterval(round(1000 / fps) if self.realtime_btn.isChecked() else PLAY_MIN_MS)
+        if self._keeps_time():  # looks at the clock twice a frame
+            self.play_timer.setInterval(max(PLAY_MIN_MS, round(500 / fps)))
+        else:
+            self.play_timer.setInterval(round(1000 / fps) if self.realtime_btn.isChecked() or self.sound.audible else PLAY_MIN_MS)
+
+    def _keeps_time(self) -> bool:
+        """Playing skips frames to keep the time: Frame Dropping, or Sync to Audio while there is something to hear."""
+        return self.sync_mode == "drop" or self.sync_mode == "audio" and self.sound.audible
+
+    def set_sync(self, mode: str) -> None:
+        """Blender's Sync: "every_frame", "drop" or "audio"."""
+        self.sync_mode = mode
+        self.sync_actions[mode].setChecked(True)
+        self._sound_restart()
+
+    def _sound_switches(self) -> None:
+        self.sound.on, self.sound.scrubbing = self.act_play_audio.isChecked(), self.act_audio_scrub.isChecked()
+        self._sound_restart()
+
+    def _sound_restart(self) -> None:
+        if self.play_timer.isActive():
+            self.sound.stop()
+            self.sound.play(self.slider.value())
+            self._update_play_interval()
+
+    def _sound_edit(self, command: str, **args) -> None:
+        self.send(command, **args)  # nothing to cook: the pictures stay
+
+    def _sounds_drawn(self, rows: list[dict]) -> None:
+        """The timeline's sounds are mixed: their waves under the ruler."""
+        self.slider.set_sounds(rows)
+        self._dope_resized()
+
+    def _scrub_sound(self, frame: int) -> None:
+        if self.play_timer.isActive():
+            if not self._ticking and self.sound.start is not None:  # moved by hand while it plays: go on from there
+                self.sound.play(frame)
+        elif not self.busy:
+            self.sound.scrub(frame)
 
     def toggle_play(self) -> None:
         if self.play_timer.isActive():
@@ -5500,6 +5586,7 @@ class MainWindow(QMainWindow):
         self._update_play_interval()
         self._play_times = []
         self._paused_busy = False  # playing again: the frame still cooking is play's, not a pause's
+        self.sound.play(self.slider.value())
         self.play_timer.start()
         self.play_btn.setIcon(icon("pause"))
         self.play_btn.setChecked(False)
@@ -5508,6 +5595,7 @@ class MainWindow(QMainWindow):
         if self.play_timer.isActive() and self.busy:  # Pause while a frame cooks: that frame still finishes
             self._paused_busy = True
         self.play_timer.stop()
+        self.sound.stop()
         self.play_btn.setIcon(icon("play"))
         self._show_rate()
 
@@ -5515,12 +5603,31 @@ class MainWindow(QMainWindow):
         """Only keyed shapes, a moving camera or a still scene: a frame needs no simulating, just showing."""
         return not self.engine.scene.object_names() and not self.engine.effect_outputs()
 
-    def _tick(self):
+    def _tick(self) -> None:
+        self._ticking = True
+        try:
+            self._next_frame()
+        finally:
+            self._ticking = False
+
+    def _next_frame(self) -> None:
         cur = self.slider.value()
         nxt = cur + 1
+        def there(f: int) -> bool:
+            return self.has_frame(f) or f <= self.last_cooked or self._nothing_simulated()
+
+        if self.sound.start is None and there(nxt):  # it waited for frames to be simulated
+            self.sound.play(cur)
+        if self._keeps_time() and self.sound.start is not None:
+            nxt = int(self.sound.frame_now() + 1e-6)
+            if nxt <= cur:
+                return
+            if nxt <= self.slider.range_out and not there(nxt):  # the newest there is, then one at a time as they are simulated
+                nxt = self.last_cooked if cur < self.last_cooked else cur + 1
         if nxt > self.slider.range_out:
             if self.loop_btn.isChecked():
                 self.slider.setValue(min(self.slider.range_in, self.last_cooked))
+                self.sound.play(self.slider.value())
             else:
                 self.stop()
             return
@@ -5532,10 +5639,12 @@ class MainWindow(QMainWindow):
                 self.slider.setValue(nxt)
                 self._count_played_frame()
         elif self.busy:
+            self.sound.stop()  # goes on from the frame that is being simulated
             return
         elif cur > self.last_cooked:  # the playhead was put past the simulated frames: play from the last one
             self.slider.setValue(self.last_cooked)
         else:
+            self.sound.stop()
             self.send("step", frames=1)
 
     def _count_played_frame(self) -> None:
@@ -5821,7 +5930,7 @@ class MainWindow(QMainWindow):
         self._follow_pick()
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, "create_fissure",
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS, "create_fissure",
                     "set_joint", "join_nearest", "remove_joint",
                     "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
@@ -5840,10 +5949,11 @@ class MainWindow(QMainWindow):
         if name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene") \
                 and getattr(self, "render_panel", None) is not None and self.render_panel.isVisible():
             self.render_panel.reload()
-        if (name in LIGHTING_COMMANDS or name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene")):
+        lit = name in LIGHTING_COMMANDS or name in CONSTRAINT_COMMANDS  # (a lamp may follow something)
+        if (lit or name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene")):
             if getattr(self, "lighting_panel", None) is not None and self.lighting_panel.isVisible():
                 self.lighting_panel.reload()
-            if name in LIGHTING_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene"):
+            if lit or name in ("undo", "redo", "new_scene", "load_scene"):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
@@ -5857,6 +5967,10 @@ class MainWindow(QMainWindow):
             self._person_done(name, result, origin)
         if changes_scene(name):
             self.person_panel.on_done(name, result)
+        if changes_scene(name) or name in ("undo", "redo", "new_scene", "load_scene"):
+            self.sound.refresh()
+        if name in STRIP_COMMANDS and name not in STRIP_READS:
+            self._update_undo_buttons()
         if name in FLESH_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene", "create_object", "delete_object",
                                               "set_param", "run_script"):
             self._flesh_done(name)
@@ -6106,7 +6220,7 @@ class MainWindow(QMainWindow):
             self.edit_mode.on_failed(message)
             if origin == "UI":
                 self.notice(message.split(":", 1)[1].strip(), 8000)
-        if message.split(":", 1)[0] in ATTACH_COMMANDS and origin == "UI":  # why it can't be done, and what to do instead
+        if message.split(":", 1)[0] in (*ATTACH_COMMANDS, *CONSTRAINT_COMMANDS) and origin == "UI":  # why it can't be done, and what to do instead
             self.ops.done_word = ""
             self.notice(message.split(":", 1)[1].strip(), 10000)
         if message.split(":", 1)[0] in SCULPT_COMMANDS:
@@ -6405,7 +6519,7 @@ class MainWindow(QMainWindow):
             g.setExpanded(True)
         if self.outliner.topLevelItemCount() == 0:  # an empty Find says what to do, never a blank pane (judges r12)
             empty = QTreeWidgetItem(["Empty scene. Shift+A adds an object", ""])
-            empty.setFlags(Qt.NoItemFlags)
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
             empty.setForeground(0, QColor(TOKENS["text.dim"]))
             self.outliner.addTopLevelItem(empty)
         self._hang_rows(scene)
@@ -6615,7 +6729,7 @@ class MainWindow(QMainWindow):
                 rows[n].addChild(more)
         for i in reversed(range(self.outliner.topLevelItemCount())):  # headings whose rows are all in groups now
             head: Any = self.outliner.topLevelItem(i)
-            if not head.childCount() and not head.data(0, GROUP_ROW) and head.flags() != Qt.NoItemFlags:
+            if not head.childCount() and not head.data(0, GROUP_ROW) and head.flags() != Qt.ItemFlag.NoItemFlags:
                 self.outliner.takeTopLevelItem(i)
         for n, it in rows.items():
             it.setExpanded(n not in self._folded)
@@ -7482,6 +7596,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "scene_dope", None) is not None and not self.scene_dope.isHidden():
             self.scene_dope.sheet.updateGeometry()
         extra = self.scene_dope.wanted_height() if getattr(self, "scene_dope", None) is not None else 0
+        extra += self.slider.sound_height()
         if getattr(self, "stage", None) is not None and getattr(self.stage, "timeline_extra", 0) != extra:
             self.stage.timeline_extra = extra  # the Timeline strip grows by the Dope Sheet's rows
             self.stage.place()
@@ -7500,12 +7615,12 @@ class MainWindow(QMainWindow):
         for node, keys in rigs.items():
             self._graph_edit("rig_set_keys", node=node, keys=keys)
         edits = {at: keys for at, keys in edits.items() if not at[1].startswith(JOINT)}
-        if any(owner in self._bodies for owner, _ in edits):
+        if any(owner in self._bodies or chan.startswith(CONSTRAINT_CHANNEL) for owner, chan in edits):
             bent = sorted({o for (o, chan), keys in edits.items() if o in self._bodies and not chan.startswith("muscle:")
                            and _bent(self._bodies[o][1].channels.get(chan, []), keys)})  # fmt: skip
             if any(self.engine.scene.find(o).blend != "curves" for o in bent):
                 self.notice(f"{', '.join(bent)} now plays its curves as drawn", 5000)
-            self._graph_edit("anim_edit_keys", edits={f"{o}/{chan}": keys for (o, chan), keys in edits.items()},
+            self._graph_edit("anim_edit_keys", edits={CLEAN.path_of(o, chan): keys for (o, chan), keys in edits.items()},
                              **({"blend": "curves"} if bent else {}))
             return
         out = []
@@ -7654,6 +7769,10 @@ class MainWindow(QMainWindow):
             from . import attach_panel
 
             if (rel := attach_panel.panel(self, node_id)) is not None:
+                self.params_layout.addWidget(rel)
+            from . import constraint_panel
+
+            if (rel := constraint_panel.panel(self, node_id)) is not None:
                 self.params_layout.addWidget(rel)
         if t.name == "bake":  # N4: bake the frames to disk, or go back to live
             self._fill_bake_lens(node_id, node["params"])
@@ -9217,7 +9336,29 @@ class MainWindow(QMainWindow):
         dlg.destroyed.connect(lambda *_: setattr(self, "expression_dialog", None))
         dlg.open()
 
+    def _curves_clean(self, menu: QMenu) -> None:
+        """The Clean Up menu of the chosen keys: their channels, and their stretch of frames."""
+        ed = self.curves
+        chans = list(ed.rows()) or [c for c, x in ed.channels.items() if x.get("keys")]
+        CLEAN.fill(self, menu, [CLEAN.path_of(ed.node, c) for c in chans] if ed.node else [], ed.span())
+
+    def _dope_clean(self, menu: QMenu) -> None:
+        sel = sorted(self.scene_dope.sheet.model.selected)
+        frames = [f for _n, _c, f in sel]
+        paths = [CLEAN.path_of(n, c) for n, c in dict.fromkeys((n, c) for n, c, _f in sel) if c != REST]
+        CLEAN.fill(self, menu, paths, (min(frames), max(frames)) if len(set(frames)) > 1 else None)
+
     def _anim_edit(self, command: str, node: str, chan: str, **args) -> None:
+        if chan.startswith(CONSTRAINT_CHANNEL):
+            path = CLEAN.path_of(node, chan)
+            if command == "set_keyframes":
+                self._graph_edit("anim_edit_keys", edits={path: args["keys"]})
+            elif command == "set_keyframe":
+                self._graph_edit("anim_set_key", path=path, frame=float(args["frame"]), value=float(args.get("value") or 0.0),
+                                 interpolation=args.get("interpolation", getattr(self, "key_interpolation", "smooth")))
+            elif command == "delete_keyframe":
+                self._graph_edit("anim_delete_key", path=path, frame=float(args["frame"]))
+            return
         if chan.startswith(MUSCLE_CHANNEL):  # a character's muscle channel (keys in seconds, values 0..1)
             self._muscle_edit(command, node, chan[len(MUSCLE_CHANNEL):], **args)
             return
@@ -9281,7 +9422,8 @@ class MainWindow(QMainWindow):
         if self._curves_seen is not None and self._curves_seen[0] == now:  # nothing moved since they were drawn
             return {chan: dict(x, keys=[_K.copy(k) for k in x["keys"]]) for chan, x in self._curves_seen[1].items()}
         bare = dataclasses.replace(c, layers=[])
-        out = {chan: {"keys": keys, "expression": None, "samples": []} for chan, keys in want.items()}
+        out: dict[str, Any] = {chan: {"keys": keys, "expression": None, "samples": [], "how": {k: v for k, v in body.channels[chan].items() if k != "keys"}
+                      if isinstance(body.channels[chan], dict) else {}} for chan, keys in want.items()}  # fmt: skip
         try:
             for f in times:
                 pose = MO.played_pose(bare, f / fps) if joint else {}
@@ -9295,6 +9437,23 @@ class MainWindow(QMainWindow):
             for x in out.values():
                 x["samples"] = [(f, float(A.evaluate_keys(x["keys"], f))) for f in times]
         self._curves_seen = (now, {chan: dict(x) for chan, x in out.items()})
+        return out
+
+    def _constraint_curves(self, key: str, lo: float, hi: float) -> dict:
+        """The keyed numbers of an object's constraints for the Curves editor."""
+        from ..anim import curve as C
+
+        out, head = {}, f"{CONSTRAINT_CHANNEL}{key}/"
+        for path, ch in ((self.engine.scene.anim or {}).get("channels") or {}).items():
+            if not path.startswith(head):
+                continue
+            keys, how, mods = C.channel_parts(ch)
+            if keys:
+                a, b = min(lo, keys[0][0]), max(hi, keys[-1][0])
+                step = max(0.25, (b - a) / 300.0)
+                out[CONSTRAINT_CHANNEL + path[len(head):]] = {
+                    "keys": [_K.copy(k) for k in keys], "expression": None, "how": {"extrapolation": how, "modifiers": mods},
+                    "samples": [(a + i * step, float(C.value_at(ch, a + i * step))) for i in range(int((b - a) / step) + 1)]}  # fmt: skip
         return out
 
     def _muscle_edit(self, command: str, name: str, muscle: str, **args) -> None:
@@ -9321,6 +9480,8 @@ class MainWindow(QMainWindow):
             return {}, set()
         if c is None or not getattr(c, "muscles", None):
             return {}, set()
+        from ..solvers.character import _muscle_at
+
         fps = float(self.engine.scene.settings.fps)
         channels, frames = {}, set()
         for m, keys in c.muscles.items():
@@ -9328,8 +9489,10 @@ class MainWindow(QMainWindow):
             frames |= {round(k[0]) for k in fk}
             a, b = min([lo, *(k[0] for k in fk)]), max([hi, *(k[0] for k in fk)])
             step = max(0.25, (b - a) / 300.0)
-            samples = [(a + i * step, A.evaluate_keys(fk, a + i * step)) for i in range(int((b - a) / step) + 1)]
-            channels[MUSCLE_CHANNEL + m] = {"keys": fk, "expression": None, "samples": samples}
+            samples = [(a + i * step, _muscle_at(c, m, keys, (a + i * step) / fps, A.evaluate_keys)) for i in range(int((b - a) / step) + 1)]
+            ch = (c.channels or {}).get(MUSCLE_CHANNEL + m)
+            channels[MUSCLE_CHANNEL + m] = {"keys": fk, "expression": None, "samples": samples,
+                                            "how": {k: v for k, v in ch.items() if k != "keys"} if isinstance(ch, dict) else {}}
         return channels, frames
 
     def _time_changed(self, frame: int) -> None:
@@ -9404,14 +9567,21 @@ class MainWindow(QMainWindow):
                         f += step
                 except G.GraphError:
                     pass
-                channels[chan] = {"keys": keys, "expression": n.get("expr", {}).get(chan), "samples": samples}
+                channels[chan] = {"keys": keys, "expression": n.get("expr", {}).get(chan), "samples": samples, "how": dict(n.get("curves", {}).get(chan) or {})}
         elif self.selected in self._bodies:  # a character: the picked joint's curves and its muscle channels
             muscles, _ = self._muscle_channels(self.selected, lo, hi)
             channels = {**self._body_curves(self.selected, lo, hi), **muscles}
             frames = {f for ch in self._bodies[self.selected][1].channels.values()
                       for f in (k[0] for k in (ch["keys"] if isinstance(ch, dict) else ch))}  # fmt: skip
             node = self.selected if channels else None
+        thing = node if node and node not in self._bodies else self.selected if self.selected not in self._bodies else None
+        held = self._constraint_curves(thing, lo, hi) if thing else {}
+        if held:
+            node, channels = node or thing, {**channels, **held}
+            frames |= {k[0] for x in held.values() for k in x["keys"]}
+        self.curves.fps = float(self.engine.scene.settings.fps)
         self.curves.set_channels(node, channels, (lo, hi))
+        self.curve_modifiers.refresh()
         self.slider.keyframes = sorted(frames)
         self.slider.update()
 
@@ -10701,6 +10871,7 @@ class MainWindow(QMainWindow):
         self._close_map()
         self.library_panel.shut()
         self.stop()
+        self.sound.close()
         self.thread.quit()
         self.geo_jobs.close()
         if self.brick_jobs is not None:

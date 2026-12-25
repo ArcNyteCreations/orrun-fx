@@ -1361,6 +1361,8 @@ class Scene:
     sim_scene: dict | None = None
     # Timeline markers for shot notes: {"frame": int, "name": str, "note": str}, sorted by frame
     markers: list[dict[str, Any]] = field(default_factory=list)
+    # Sounds on the timeline (format 41, audio/strips.py): {"id", "file", "start", ...}
+    sounds: list[dict[str, Any]] = field(default_factory=list)
     # Node editor layout: node id -> [x, y]. View-only; it never changes the simulation.
     node_layout: dict[str, list[float]] = field(default_factory=dict)
     # Brick objects (docs/BRICK_EDITS.md): {"name", "store": "sha256:<hex>"}; the stores are saved next to the
@@ -1499,6 +1501,7 @@ class Scene:
             coupling=list(data.get("coupling", [])),
             sim_scene=dict(data["sim_scene"]) if data.get("sim_scene") else None,
             markers=[dict(m) for m in data.get("markers", [])],
+            sounds=[dict(x) for x in data.get("sounds") or []],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
             render=render_settings_from_dict(data.get("render") or {}),

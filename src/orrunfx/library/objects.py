@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core import constraints as CN
 from ..core import network_edit as NE
 from ..core import nodegraph as G
 from ..coupling.forces import rename_weights
@@ -206,8 +207,12 @@ def capture(engine, names: list[str], files: Path) -> tuple[dict, list[str]]:
     props = {k: v for k, v in dict(graph.get("props") or {}).items() if _belongs(k, objects | set(keep))}
     if props:
         data["props"] = copy.deepcopy(props)
-        on = {n for k, p in props.items() if p.get("parent") or p.get("parent_later") or p.get("parent_inverse")
-              for n in (k, p.get("parent"), *(r.get("parent") for r in p.get("parent_later") or ()))}
+        keys = {p: ch for p, ch in ((scene.anim or {}).get("channels") or {}).items()
+                if p.startswith(CN.OWNER) and p[len(CN.OWNER):].split("/")[0] in props}  # fmt: skip
+        if keys:
+            data["constraint_keys"] = copy.deepcopy(keys)
+        on = {n for k, p in props.items() if p.get("parent") or p.get("parent_later") or p.get("parent_inverse") or p.get("constraints")
+              for n in (k, p.get("parent"), *(c.get("target") for c in p.get("constraints") or ()), *(r.get("parent") for r in p.get("parent_later") or ()))}
         recs = {k: copy.deepcopy(r) for k, r in (graph.get("objects") or {}).items() if k in on and r.get("node") in keep}
         if recs:  # what hangs on something, and what it hangs on, are known by these
             data["records"] = recs
@@ -274,6 +279,9 @@ def _rehang(p: dict, names: dict[str, str], by) -> None:
     """What an object of the asset hangs on, after the renames and the move ``by``; when that did not come along it lets go."""
     from ..core.attach import KEYS, rigid
 
+    if p.get("constraints"):  # they look at the copy of what came along; at nothing when it did not
+        p["constraints"] = [{**c, "target": "" if _new_name(c["target"], names) == c["target"] and c["target"] not in names else _new_name(c["target"], names)}
+                            if c.get("target") else c for c in p["constraints"]]  # fmt: skip
     rows = [p, *(p.get("parent_later") or ())]
     if any(r.get("parent") and _new_name(r["parent"], names) == r["parent"] and r["parent"] not in names for r in rows):
         for k in KEYS:
@@ -320,7 +328,7 @@ def _move_nodes(g: G.Graph, new: list[str], by: list[float], show: str) -> dict[
                     continue  # its place is measured from the body it rides on, which moves
                 if n["type"] == "hair_object":
                     continue  # its fibres and body are moved before it
-                if not moves or any(c.split(".")[0] in moves for c in n.get("expr", {})):
+                if not moves or any(c.split(".")[0] in moves for c in (*n.get("expr", {}), *n.get("curves", {}))):
                     wrap("transform", k, out, "objects")
                     continue
                 for p in moves:
@@ -442,6 +450,13 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
         note_use(g, [names[n] for n in data.get("roots") or () if n in names] or list(names.values())[:1])
 
     engine._edit("place", change)
+    if data.get("constraint_keys"):
+        st: dict[str, Any] = dict(engine.scene.anim or {"channels": {}, "layers": []})
+        new = {}
+        for p, ch in data["constraint_keys"].items():
+            who, _, rest = p[len(CN.OWNER) :].partition("/")
+            new[f"{CN.OWNER}{_new_name(who, names)}/{rest}"] = copy.deepcopy(ch)
+        engine.scene.anim = {**st, "channels": {**(st.get("channels") or {}), **new}}
     if held or data.get("joints") or data.get("bricks"):
         engine._checkpoint("place")
         scene = engine.scene

@@ -318,9 +318,9 @@ class RenderCommands:
                 for clip, (cam, _out) in zip(clips, takes, strict=True):
                     if clip and (why := video_problem(clip, g) or video_sizes(self.scene, rs, [f for _, f in pairs], cam, width, height)):
                         raise ValueError(why)
-                from ..audio.voice.onto_video import lines_of, problem
+                from ..audio.voice.onto_video import problem, sounds_of
 
-                if why := problem(lines_of(self.scene, [f for _, f in pairs]), str(g.get("video_sound") or "")):
+                if why := problem(sounds_of(self.scene, [f for _, f in pairs]), str(g.get("video_sound") or "")):
                     raise ValueError(why)
         except (ValueError, TypeError) as e:
             raise CommandError(str(e)) from None
@@ -461,12 +461,12 @@ class RenderCommands:
         for t, clip in enumerate(clips):
             last = rows[t][-1]
             if clip is not None:
-                from ..audio.voice.onto_video import lines_of
+                from ..audio.voice.onto_video import sounds_of
                 from ..render.picture import PictureError
 
                 try:
                     last["video"] = O.join_video(clip, stills[t], float(self.scene.settings.fps), g,
-                                                 lines=lines_of(self.scene, [f for _, f in pairs]))
+                                                 lines=sounds_of(self.scene, [f for _, f in pairs]))
                 except PictureError as e:
                     raise CommandError(str(e)) from None
             n = len(rows[t])

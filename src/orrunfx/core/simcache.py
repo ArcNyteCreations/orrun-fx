@@ -41,7 +41,7 @@ from typing import Any, Protocol
 import numpy as np
 
 # Never change a simulation: the final render, the lights, where nodes sit, markers on the timeline.
-SIM_IGNORED = ("render", "lighting", "matches", "node_layout", "markers")
+SIM_IGNORED = ("render", "lighting", "matches", "node_layout", "markers", "sounds")
 NODE_IGNORED = ("pos", "label", "comment", "color", "collapsed", "flags_ui")
 SECONDS_KEYS = ("keys",)  # lists of {"time": s, ...}
 SECONDS_TIMES = ("release", "release_time", "engage_time", "start")  # one time in seconds (None: never)
@@ -51,11 +51,11 @@ MAX_EVALS = 400_000  # graph channel evaluations (frames x animated channels) be
 
 def sim_dict(scene) -> dict:
     """The parts of a scene (or its dict) a simulation reads."""
-    from . import attach
+    from . import attach, constraints
 
     graph = scene.get("graph") if isinstance(scene, dict) else getattr(scene, "graph", None)
     paths = {}
-    if attach.attached(graph):  # what hangs on something acts from where that carries it
+    if attach.carried_names(graph):  # what hangs on something, or follows a path, acts from where that carries it
         if isinstance(scene, dict):
             from ..scene.scene import Scene
 
@@ -71,7 +71,7 @@ def sim_dict(scene) -> dict:
     if d.get("anim"):  # the render camera's keys move no sim
         from .render_camera import without
 
-        d["anim"] = without(d["anim"])
+        d["anim"] = constraints.without(without(d["anim"]))  # (what follows from a constraint's keys is in the paths above)
     if d.get("graph"):  # nor do camera nodes
         from ..camera.nodes import without as no_cameras
 
@@ -326,7 +326,7 @@ def _graph_frame(x, y, fps: float, end: int) -> float:
     animated, first = [], math.inf
     for nid in sorted(nx):
         a, b = _sans(nx[nid], NODE_IGNORED), _sans(ny[nid], NODE_IGNORED)
-        if a != b and (_sans(a, ("anim", "expr", "params")) != _sans(b, ("anim", "expr", "params"))):
+        if a != b and (_sans(a, ("anim", "expr", "curves", "params")) != _sans(b, ("anim", "expr", "curves", "params"))):
             return 0  # the type, version, a flag changed
         pa, pb = a.get("params") or {}, b.get("params") or {}
         if pa != pb:  # a parameter: times and key lists like an object's fields, anything else from frame 0
@@ -340,7 +340,7 @@ def _graph_frame(x, y, fps: float, end: int) -> float:
         chans = sorted(set(a.get("anim") or {}) | set(a.get("expr") or {}) | set(b.get("anim") or {})
                        | set(b.get("expr") or {}))
         animated += [(nid, c) for c in chans]
-    curves_same = all((nx[n].get("anim"), nx[n].get("expr")) == (ny[n].get("anim"), ny[n].get("expr")) for n in nx)
+    curves_same = all(nx[n].get(k) == ny[n].get(k) for n in nx for k in ("anim", "expr", "curves"))
     reads = first < math.inf and any(nx[n].get("expr") or ny[n].get("expr") for n in nx)
     if not animated or (curves_same and not reads):
         return first  # no curve changed, and no expression could read the plain value that did

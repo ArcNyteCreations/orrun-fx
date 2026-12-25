@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from . import constraints as CN
 from . import scene_objects as SO
 
 KEYS = ("parent", "parent_type", "parent_part", "parent_takes", "parent_inverse", "parent_later")
@@ -66,6 +67,16 @@ def parents_of(data: dict | None, name: str) -> list[str]:
     return list(dict.fromkeys(s.parent for s in stages(((data or {}).get("props") or {}).get(name)) if s.parent))
 
 
+def carried_names(data: dict | None) -> list[str]:
+    """Every object that is not drawn at its own place: it hangs on something, or has constraints."""
+    return [k for k in (data or {}).get("props") or {} if CN.working(data, k) or stages(((data or {}).get("props") or {})[k])]
+
+
+def needs(data: dict | None, name: str) -> list[str]:
+    """What says where an object is: what it hangs on, and what its constraints look at."""
+    return list(dict.fromkeys([*parents_of(data, name), *CN.targets(data, name)]))
+
+
 def parent_at(data: dict | None, name: str, frame: float = 0.0) -> Stage | None:
     """What an object hangs on at a frame, or None."""
     now = _at(stages(((data or {}).get("props") or {}).get(name)), frame)
@@ -92,8 +103,16 @@ def children(data: dict | None, name: str, deep: bool = False) -> list[str]:
 
 
 def loops(data: dict | None, name: str, to: str) -> bool:
-    """Whether hanging ``name`` on ``to`` would make a loop."""
-    return name == to or to in children(data, name, deep=True)
+    """Whether hanging ``name`` on ``to``, or aiming it there, would make a loop."""
+    todo, seen = [to], set()
+    while todo:
+        k = todo.pop()
+        if k == name:
+            return True
+        if k not in seen:
+            seen.add(k)
+            todo += needs(data, k)
+    return False
 
 
 # -- matrices ----------------------------------------------------------------------------------------------------------
@@ -232,12 +251,45 @@ class Places:
     def __init__(self, data: dict, scene, frame: float, motion=None):
         self.data, self.scene, self.frame, self.motion = data, scene, float(frame), motion
         self.fps = float(scene.settings.fps) if scene is not None else 24.0
+        self._hung: dict[str, np.ndarray] = {}
         self._done: dict[str, np.ndarray] = {}
         self._busy: set[str] = set()
+        self._own: dict[str, np.ndarray | None] = {}
+        self.paths: dict[str, Any] = {}  # the curves at this frame (constraints.py)
+        self._times: dict[float, Places] = {self.frame: self}  # shared by the places at other frames that this one asks for, as are:
+        self.trails: Any = {}
+        self.signs: dict[str, str | None] = {}
 
-    def carried(self, name: str) -> np.ndarray:
-        """``F``: what is put in front of an object's own place at this frame."""
-        got = self._done.get(name)
+    def at(self, frame: float) -> Places:
+        """The same objects at another frame."""
+        got = self._times.get(frame)
+        if got is None:
+            got = Places(self.data, self.scene, frame, self.motion)
+            got._times, got.trails, got.signs = self._times, self.trails, self.signs
+            self._times[frame] = got
+        return got
+
+    def number(self, name: str, c: dict, setting: str) -> float:
+        """A constraint's number at this frame: its keys', else what it is set to."""
+        p = CN.channel(name, c["id"], setting)
+        anim = getattr(self.scene, "anim", None) or {}
+        if p in (anim.get("channels") or {}) or any(p in (ly.get("channels") or {}) for ly in anim.get("layers") or ()):
+            from ..anim import store as AS
+
+            v = AS.evaluate(anim, self.frame, paths=[p]).get(p)
+            if v is not None:
+                return float(v)
+        return float(CN.of(c, setting))
+
+    def kind(self, name: str, part: str) -> str:
+        """How ``part`` of an object is meant: a joint of a character, or points of a mesh."""
+        if not part:
+            return "OBJECT"
+        return "BONE" if any(c.name == name for c in getattr(self.scene, "characters", ()) or ()) else "VERTEX"
+
+    def hung(self, name: str) -> np.ndarray:
+        """What an object hangs on puts this in front of its own place, before its constraints."""
+        got = self._hung.get(name)
         if got is not None:
             return got
         now = _at(stages((self.data.get("props") or {}).get(name)), self.frame)
@@ -251,8 +303,45 @@ class Places:
                 out = _taking(on, now.takes) @ now.matrix if on is not None else EYE
         finally:
             self._busy.discard(name)
+        self._hung[name] = out
+        return out
+
+    def carried(self, name: str) -> np.ndarray:
+        """``F``: what is put in front of an object's own place at this frame: what it hangs on, then its constraints."""
+        got = self._done.get(name)
+        if got is not None:
+            return got
+        out = self.hung(name)
+        mark = name + "/constraints"
+        if CN.working(self.data, name):
+            if mark in self._busy:
+                return out
+            self._busy.add(mark)
+            try:
+                out = CN.apply(self, name, out)
+            finally:
+                self._busy.discard(mark)
         self._done[name] = out
         return out
+
+    def own(self, name: str) -> np.ndarray | None:
+        """An object's own place, before anything carries it."""
+        if name not in self._own:
+            self._own[name] = self._find_own(name)
+        return self._own[name]
+
+    def _find_own(self, name: str) -> np.ndarray | None:
+        node = SO.end_of(self.data, name)
+        if node is None and name in self.data["nodes"] and self._is_shape(name):
+            if is_camera(self.data, name):
+                return self._camera(name, own=True)
+            node = name
+        if node is not None:
+            return own_place(self.data, node, self.frame, self.fps)
+        if name.startswith(LIGHT):
+            li = _light(self.scene, name)
+            return None if li is None else rigid(li["position"], _facing(li["direction"]))
+        return self._simulated(name, "")
 
     def place(self, name: str, type: str = "OBJECT", part: str = "") -> np.ndarray | None:
         """The world frame of an object, of a character's joint, or on points of a mesh; None when there is no such thing."""
@@ -265,13 +354,10 @@ class Places:
             if type == "VERTEX":
                 return self._on_points(node, part)
             return self.carried(name) @ own_place(self.data, node, self.frame, self.fps)
-        if name.startswith(LIGHT):
-            li = _light(self.scene, name)
-            return None if li is None else self.carried(name) @ rigid(li["position"], _facing(li["direction"]))
-        own = self._simulated(name, part if type == "BONE" else "")
+        own = self._simulated(name, part) if type == "BONE" and part else self.own(name)
         return None if own is None else self.carried(name) @ own
 
-    def _camera(self, name: str) -> np.ndarray | None:
+    def _camera(self, name: str, own: bool = False) -> np.ndarray | None:
         from .render_camera import camera_at
 
         asked = _solving.get()
@@ -279,7 +365,12 @@ class Places:
             return None
         was = _solving.set(asked | {name})
         try:
-            cam = camera_at(self.scene, self.frame, name, self.motion)
+            if own:
+                from ..camera import solve as S
+
+                cam = S.path(self.scene, name, self.frame, self.motion).at(self.frame)
+            else:
+                cam = camera_at(self.scene, self.frame, name, self.motion)
         finally:
             _solving.reset(was)
         return None if cam is None else camera_frame(cam)
@@ -392,7 +483,7 @@ def joint_number(lim, joint: str) -> int | None:
 def placed(data: dict, scene, frame: float, motion=None, still: Iterable[str] = ()) -> dict:
     """The graph to cook for a picture at ``frame``: every attached shape carried to where it is. The same object when nothing
     is attached. ``still``: objects left at their own place (one that is being modelled)."""
-    on = [k for k in attached(data) if k not in still]
+    on = [k for k in carried_names(data) if k not in still]
     if not on:
         return data
     where = Places(data, scene, frame, motion)
@@ -463,7 +554,7 @@ def moves(g, node: str) -> bool:
     data = g.data
     if not data.get("props"):
         return False
-    key = next((k for k in attached(data) if SO.end_of(data, k) == node), None)
+    key = next((k for k in carried_names(data) if SO.end_of(data, k) == node), None)
     return key is not None and _moves(g, key, set())
 
 
@@ -472,7 +563,7 @@ def _moves(g, name: str, seen: set[str]) -> bool:
         return False
     seen.add(name)
     st = stages((g.data.get("props") or {}).get(name))
-    if len(st) > 1:
+    if len(st) > 1 or CN.working(g.data, name):  # (a constraint's keys, its travel or its trail)
         return True
     for p in [s.parent for s in st if s.parent]:
         node = SO.end_of(g.data, p)
@@ -488,7 +579,7 @@ def _moves(g, name: str, seen: set[str]) -> bool:
 def carry_camera(cam: dict | None, scene, name: str, frame: float, motion=None) -> dict | None:
     """A camera's picture settings, carried by what the camera hangs on."""
     data = getattr(scene, "graph", None) or {}
-    if not cam or not name or name not in attached(data):
+    if not cam or not name or not (CN.working(data, name) or stages((data.get("props") or {}).get(name))):
         return cam
     x, R, _ = split(Places(data, scene, frame, motion).carried(name))
     out = dict(cam)
@@ -499,8 +590,8 @@ def carry_camera(cam: dict | None, scene, name: str, frame: float, motion=None) 
 
 
 def lamps(scene) -> list[str]:
-    """The lamps that hang on something."""
-    return [k for k in attached(getattr(scene, "graph", None)) if k.startswith(LIGHT)]
+    """The lamps that hang on something or have constraints."""
+    return [k for k in carried_names(getattr(scene, "graph", None)) if k.startswith(LIGHT)]
 
 
 def carry_look(look, scene, frame: float, motion=None, view: bool = False):
@@ -540,13 +631,15 @@ def check(data: dict) -> None:
     for k, p in (data.get("props") or {}).items():
         if not isinstance(p, dict):
             raise GraphError(f"the settings of {k!r} are not settings")
-        for key in {*KEYS, "sets"} & set(p):
+        for key in {*KEYS, CN.KEY, "sets"} & set(p):
             try:
                 COMMON_BY_KEY[key].check(p[key])
             except PropError as e:
                 raise GraphError(f"{k!r}: {e}") from None
         if any(loops(data, k, up) for up in parents_of(data, k)):
             raise GraphError(f"{k!r} hangs on itself")
+        if any(loops(data, k, up) for up in CN.targets(data, k)):
+            raise GraphError(f"a constraint of {k!r} leads back to itself")
 
 
 def _light(scene, name: str) -> dict | None:
@@ -582,21 +675,22 @@ def known_before(scene, data: dict, name: str, seen: frozenset = frozenset()) ->
         return True
     if SO.end_of(data, name) is None and not any(o.name == name for k in ("characters", "animated_boxes", "forces", "gas_sources")
                                                  for o in getattr(scene, k, ()) or ()):  # fmt: skip
-        return False
-    return all(known_before(scene, data, p, seen | {name}) for p in parents_of(data, name))
+        if name not in data["nodes"] or CN._own_curve(data, name, 0.0, float(scene.settings.fps)) is None:  # a curve just drawn
+            return False
+    return all(known_before(scene, data, p, seen | {name}) for p in needs(data, name))
 
 
 def needs_motion(scene) -> bool:
-    """Whether something hangs on what the simulation moves."""
+    """Whether something hangs on, or looks at, what the simulation moves."""
     data = getattr(scene, "graph", None) or {}
-    return any(not known_before(scene, data, k) for k in attached(data))
+    return any(not known_before(scene, data, k) for k in carried_names(data))
 
 
 def for_sim(scene):
     """The scene a simulation is built from: what hangs on something gets its path as keys. The same object when nothing that
     the simulation holds is attached."""
     data = getattr(scene, "graph", None) or {}
-    on = attached(data)
+    on = carried_names(data)
     if not on:
         return scene
     sims = [k for k in on if simulated_child(scene, k)]
@@ -636,8 +730,9 @@ def gas_paths(scene) -> dict[str, list]:
 def _path(scene, data: dict, name: str) -> list[tuple[int, np.ndarray, np.ndarray, float]]:
     """(frame, place, turn, size) of ``F`` at every frame until nothing in it moves any more."""
     out = []
+    where = Places(data, scene, 0.0)
     for f in range(last_frame(scene, data, name) + 1):
-        out.append((f, *split(Places(data, scene, f).carried(name))))
+        out.append((f, *split(where.at(float(f)).carried(name))))
     return out
 
 
@@ -648,8 +743,10 @@ def last_frame(scene, data: dict, name: str) -> int:
 
     fps = float(scene.settings.fps)
     g = G.Graph({k: v for k, v in data.items() if k != "props"})  # (what carries a node is counted by itself)
-    last, todo, seen = 0.0, [name], set()
+    last, more_after, todo, seen = 0.0, 0.0, [name], set()
     pointed = {s.parent for st in attached(data).values() for s in st if s.type == "VERTEX"}  # on their points: every step counts
+    pointed |= {c["target"] for k in CN.held(data) for c in CN.rows(data, k) if c.get("target") and (c.get("part") or c["type"] == "follow_path")}
+    chans = ((getattr(scene, "anim", None) or {}).get("channels") or {}).items()
     while todo:
         k = todo.pop()
         if k in seen:
@@ -657,7 +754,16 @@ def last_frame(scene, data: dict, name: str) -> int:
         seen.add(k)
         st = stages((data.get("props") or {}).get(k))
         last = max([last, *(s.frame for s in st if math.isfinite(s.frame))])
-        todo += [s.parent for s in st if s.parent]
+        todo += needs(data, k)
+        for c in CN.rows(data, k) if CN.working(data, k) else ():
+            if c.get("mute"):
+                continue
+            more_after += CN.settles(c)
+            if c["type"] == "follow_path" and not CN.of(c, "fixed_position"):
+                last = max(last, CN.of(c, "start_frame") + _offset_at_end(c, dict(chans).get(CN.channel(k, c["id"], "offset"))) + CN.of(c, "frames") if CN.of(c, "clamp") else 1000.0)
+        for p, ch in chans:
+            if p.startswith(f"{CN.OWNER}{k}/"):
+                last = max(last, *(_ends(ch)))
         node = SO.end_of(data, k)
         if node is not None:
             for n in SO.upstream(data, node) | {node} if k in pointed else placing(data, node):
@@ -666,6 +772,7 @@ def last_frame(scene, data: dict, name: str) -> int:
                 elif g.time_dependent(n) and (g.nodes[n].get("expr") or not g.nodes[n].get("anim")):
                     last = max(last, 1000.0)  # an expression says no end
                 last = max([last, *(float(key[0]) for keys in g.nodes[n].get("anim", {}).values() for key in keys)])
+                last = max([last, *(e for c, v in g.nodes[n].get("curves", {}).items() for e in _ends({"keys": g.nodes[n].get("anim", {}).get(c, []), **v}))])
         for c in getattr(scene, "characters", ()) or ():
             if c.name == k:
                 from ..anim.layers import reach
@@ -678,7 +785,35 @@ def last_frame(scene, data: dict, name: str) -> int:
         for f in getattr(scene, "forces", ()) or ():
             if f.name == k:
                 last = max([last, *(float(key[0]) for keys in (f.anim or {}).values() for key in keys)])
-    return min(int(math.ceil(last)), MOST_FRAMES)
+    return min(int(math.ceil(last + (more_after if last > 0.0 else 0.0))), MOST_FRAMES)
+
+
+def _offset_at_end(c: dict, ch) -> float:
+    """Follow Path's Offset once its keys are over (that they move it until then is counted by themselves)."""
+    from ..anim import curve as C
+    from ..anim import keys as K
+
+    keys = C.channel_parts(ch)[0] if ch is not None else []
+    return float(C.value_at(ch, max(K.frame(k) for k in keys))) if keys else float(CN.of(c, "offset"))
+
+
+def _ends(ch) -> tuple[float, ...]:
+    """The last frame at which a keyed channel changes, with what its modifiers add; nothing says no end: 1000."""
+    from ..anim import curve as C
+    from ..anim import keys as K
+    from ..anim import modifiers as M
+
+    keys, more, mods = C.channel_parts(ch)
+    if not keys:
+        return (0.0,)
+    end = float(K.frame(keys[-1]))
+    for m in mods:
+        if m.get("mute"):
+            continue
+        if m["type"] in ("noise", "cycles", "function", "generator"):
+            return (1000.0,)
+        end += M.memory(m) if m["type"] in ("lag", "spring") else 0.0 if m["type"] == "limits" else M.reach([m])[1]
+    return (end if more == "hold" else 1000.0,)
 
 
 def _keyframes(path, fps: float, own) -> list:
@@ -703,7 +838,7 @@ def _on_path(scene, data: dict, name: str, o, kind: str):
 
     fps = float(scene.settings.fps)
     st = stages(data["props"][name])
-    if kind != "animated_boxes" and len(st) == 1 and st[0].type == "OBJECT" and any(b.name == st[0].parent for b in scene.rigid_boxes):
+    if kind != "animated_boxes" and not CN.working(data, name) and len(st) == 1 and st[0].type == "OBJECT" and any(b.name == st[0].parent for b in scene.rigid_boxes):
         return _riding(scene, data, st[0], o, kind)
     path = _path(scene, data, name)
     size = path[0][3]
@@ -761,5 +896,5 @@ def _riding(scene, data: dict, st: Stage, o, kind: str):
     return replace(o, attach_to=st.parent, center=tuple(float(v) for v in x + R @ np.asarray(o.center, float)))
 
 
-__all__ = ["KEYS", "LIGHT", "MOVER", "Places", "Stage", "attached", "base_of", "carry_by", "carry_camera", "carry_look", "chain", "check", "children", "for_sim", "camera_frame", "gas_paths", "is_camera", "joint_number", "known_before",
-           "lamps", "loops", "moves", "needs_motion", "own_place", "parent_at", "parents_of", "placed", "point_numbers", "rigid", "simulated_child", "split", "stages"]
+__all__ = ["KEYS", "LIGHT", "MOVER", "Places", "Stage", "attached", "base_of", "carried_names", "carry_by", "carry_camera", "carry_look", "chain", "check", "children", "for_sim", "camera_frame", "gas_paths", "is_camera", "joint_number", "known_before",
+           "lamps", "loops", "moves", "needs", "needs_motion", "own_place", "parent_at", "parents_of", "placed", "point_numbers", "rigid", "simulated_child", "split", "stages"]

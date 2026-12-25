@@ -89,7 +89,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "vehicles": ("vehicle_add", "vehicle_wheels", "vehicle_hitch", "vehicle_report"),  # any model on wheels (docs/VEHICLES.md)
     # the one animation core and skeleton schema (docs/plans/rig-foundation.md): channels in frames, keys with
     # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
-    "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "skel_info",
+    "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "anim_clean_up",
+             "anim_smooth", "anim_decimate", "anim_fix_flips", "anim_bake_channels", "skel_info",
              "skel_export", "pose_drag", "pose_key", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake",
              "anim_layer", "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
@@ -129,14 +130,17 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "activate_object", "object_place", "place_object", "transform_object", "transform_objects", "duplicate_object",
                 "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "find_objects", "attach_object",
                 "detach_object", "object_attachment", "character_joints", "group_objects", "ungroup_objects", "set_group", "remove_group",
-                "list_groups", "combine_objects", "join_objects"),
+                "list_groups", "combine_objects", "join_objects",
+                # aim at, travel along, trail behind (docs/CONSTRAINTS.md)
+                "add_constraint", "set_constraint", "remove_constraint", "object_constraints"),
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
     "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)
     "match": ("match_start", "match_set_point", "match_remove_point", "match_remove", "match_set_height", "get_match",
               "match_check", "match_transfer"),
     "markers": ("add_marker", "remove_marker", "list_markers"),
-    "sound": ("list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
+    # sounds on the timeline, then what a simulation sounds like (docs/SOUND.md)
+    "sound": ("add_sound", "set_sound", "remove_sound", "list_sounds", "list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
     "acoustics": ("acoustics_status", "acoustics_fetch_steam_audio", "acoustics_load", "acoustics_export_blend",
                   "acoustics_box", "acoustics_add_box", "acoustics_place", "acoustics_remove",
                   "acoustics_set_material", "acoustics_materials", "acoustics_estimate", "acoustics_bake",

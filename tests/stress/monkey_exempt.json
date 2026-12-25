@@ -13,6 +13,7 @@
   "library_panel:library_missing_btn": "downloads models; tests/app/test_library_panel.py presses it with the download replaced",
   "main_window:act_import_character": "opens a modal file dialog",
   "main_window:act_import_scene": "opens a modal file dialog (the monkey's 'scene_file' step imports a test file by path)",
+  "main_window:act_add_sound": "opens a modal file dialog (the monkey's 'motion' step adds a sound by path)",
   "main_window:act_import_prop": "opens a modal file dialog (the monkey's 'prop' step imports a test prop by path)",
   "photo_window:open_btn": "opens a modal file dialog (the monkey's 'a_match_photo' step opens a photo by path)",
   "photo_window:models_btn": "opens the components dialog, which can start downloads",

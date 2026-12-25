@@ -17,8 +17,9 @@ from typing import TYPE_CHECKING, Any
 
 from ..anim import curve as C
 from ..anim import keys as K
+from ..anim import modifiers as M
 from ..anim import store as AS
-from ..core import render_camera
+from ..core import attach, constraints, render_camera
 
 ANIM_COMMANDS = ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel")
 SKEL_COMMANDS = ("skel_info", "skel_export")
@@ -112,7 +113,9 @@ class AnimCommands:
 
             return rig_channels(obj).get(target)
         if kind == "node":
-            return (obj.get("anim") or {}).get(target)
+            from ..scene.anim_store import node_channel
+
+            return node_channel(obj, target)
         return ((self.scene.anim or {}).get("channels") or {}).get(path)
 
     def _write_channel(self, label: str, kind, owner, target, obj, path, ch) -> None:
@@ -136,16 +139,17 @@ class AnimCommands:
             else:
                 st["channels"][path] = ch
             self.scene.anim = st
-            if path not in render_camera.PATHS:  # the render camera never changes a simulation
+            if path not in render_camera.PATHS and not (path.startswith(constraints.OWNER) and attach.for_sim(self.scene) is self.scene):
+                # (the render camera never changes a simulation, nor does a constraint of what is not in one)
                 self._invalidate()
             return
         keys = None if ch is None else C.channel_parts(ch)[0]
-        if isinstance(ch, dict) and (ch.get("extrapolation", "hold") != "hold" or ch.get("modifiers")):
-            raise _err(f"{path}: extrapolation and modifiers are kept on character and scene channels; node and rig "
-                       "channels hold keys only (until the Animate bench phase)")
+        more = {"extrapolation": ch.get("extrapolation", "hold"), "modifiers": ch.get("modifiers") or []} if isinstance(ch, dict) else {}
         if kind == "node":
             def change(g):
                 g.set_keys(owner, target, keys or [])
+                if more and keys:
+                    g.set_curve(owner, target, **more)
 
             self._edit(label, change)
             return
@@ -160,6 +164,10 @@ class AnimCommands:
                 c.pop("value", None)
             else:
                 c.pop("keys", None)
+            for k, v in more.items():
+                c.pop(k, None)
+                if keys and v and v != "hold":
+                    c[k] = v
             chans[target] = c
             g.set_param(owner, "channels", json.dumps(chans))
 
@@ -263,32 +271,64 @@ class AnimCommands:
         return {"path": path, "keys": [_plain_key(k) for k in K.scale_time(left, 1.0 / s)], "dirty": _range(dirty, s)}
 
     def anim_set_channel(self, path: str, extrapolation: str | None = None, modifiers: list | None = None) -> dict:
-        """How channel ``path`` goes on past its keys (``extrapolation``: hold, linear, cycle, cycle_offset, bounce) and
-        its modifiers (``[{"type": "noise", "strength", "scale", "phase", "seed"}, {"type": "stepped", "step",
-        "offset"}, {"type": "limits", "min", "max"}, {"type": "cycles"}]``; [] removes them). Character and scene
-        channels; one undo step."""
+        """How channel ``path`` goes on past its keys (``extrapolation``: hold, linear, cycle, cycle_offset, bounce) and its
+        ``modifiers``, a list worked from first to last ([] removes them); the keys stay as they are. {"type": "smooth", "sigma",
+        "width"} evens out shake; {"type": "lag", "frames"} trails behind; {"type": "spring", "frames" (one swing), "damping"
+        (0.01 to 1)} wobbles as it settles; {"type": "noise", "strength", "scale", "phase", "seed", "offset", "depth", "lacunarity",
+        "roughness", "blend"}; {"type": "stepped", "step", "offset"}; {"type": "limits", "min", "max", "min_frame", "max_frame"};
+        {"type": "cycles", "before", "after", "before_cycles", "after_cycles"}; {"type": "generator", "mode", "coefficients",
+        "additive"}; {"type": "function", "function", "amplitude", "multiplier", "offset", "value_offset", "additive"};
+        {"type": "envelope", "reference", "min", "max", "points"}. Each may have "mute", "influence", "start", "end", "blend_in" and
+        "blend_out". Lengths are frames. On a node they come after an expression. A character plays its curves as drawn from then on
+        (blend "curves"). One undo step."""
         kind, owner, target, obj = self._anim_owner(path)
-        if kind not in ("character", "scene"):
-            raise _err(f"{path}: extrapolation and modifiers are kept on character and scene channels; node and rig "
-                       "channels hold keys only (until the Animate bench phase)")
         old = self._channel_now(kind, target, obj, path)
+        if old is None and kind == "node" and target in (obj.get("expr") or {}):
+            return self._expression_curve(path, owner, target, extrapolation, modifiers)
         if old is None:
             raise _err(f"{path} has no keys yet; key it first (anim_set_key)")
+        s = self._fps_scale(kind, obj)
         ch = dict(old) if isinstance(old, dict) else {"keys": old}
         if extrapolation is not None:
             ch["extrapolation"] = extrapolation
         if modifiers is not None:
-            ch["modifiers"] = list(modifiers)
+            ch["modifiers"] = modifiers
         try:
+            if modifiers is not None:
+                ch["modifiers"] = [M.scaled(M.check(m), s) if s != 1.0 else M.check(m) for m in modifiers]
             ch = C.check_channel(ch)
             C.sample(ch, 0.0)
         except (C.CurveError, K.KeyError_, TypeError, ValueError) as e:
             raise _err(f"{path}: {e}") from None
         self._write_channel(f"channel {path}", kind, owner, target, obj, path, ch)
+        if kind == "character" and isinstance(ch, dict) and obj.blend != "curves" and not target.startswith("muscle:"):
+            self._as_curves(obj)
         dirty = AS.dirty_range({"channels": {path: old}}, {"channels": {path: ch}})
         dirty = _range(dirty, self._fps_scale(kind, obj))
         return {"path": path, "extrapolation": ch.get("extrapolation", "hold") if isinstance(ch, dict) else "hold",
-                "modifiers": ch.get("modifiers", []) if isinstance(ch, dict) else [], "dirty": dirty}
+                "modifiers": [M.scaled(m, 1.0 / s) if s != 1.0 else m for m in ch.get("modifiers", [])] if isinstance(ch, dict) else [],
+                "dirty": dirty}
+
+    def _expression_curve(self, path: str, node: str, chan: str, extrapolation, modifiers) -> dict:
+        """Modifiers on a channel that an expression alone drives."""
+        if extrapolation not in (None, "hold"):
+            raise _err(f"{path} has no keys to go on from; an expression says its value at every frame")
+        self._edit(f"channel {path}", lambda g: g.set_curve(node, chan, None, modifiers))
+        now = ((self.scene.graph["nodes"][node].get("curves") or {}).get(chan) or {}).get("modifiers", [])
+        return {"path": path, "extrapolation": "hold", "modifiers": now, "dirty": [None, None]}
+
+    def _as_curves(self, c) -> None:
+        """The character plays each channel as its curve is drawn; every joint is keyed on every pose it had, so nothing jumps."""
+        from ..character.commands import _per_joint, _rig_limits
+
+        if c.blend == "limits":
+            lim = _rig_limits(c.package)
+            if lim is not None:
+                keys = [{"time": k.time, "pose": {j: list(v) for j, v in k.pose.items()}, **({} if k.root is None else {"root": list(k.root)})} for k in c.keys]
+                c.keys = [type(c.keys[0])(k["time"], {j: tuple(v) for j, v in k["pose"].items()}, tuple(k["root"]) if "root" in k else None)
+                          for k in _per_joint(lim, keys)]  # fmt: skip
+        c.blend = "curves"
+        self._invalidate()
 
     # -- skeleton ---------------------------------------------------------------------------------------------------
     def _skeleton_of(self, name: str, anatomy: bool = True):

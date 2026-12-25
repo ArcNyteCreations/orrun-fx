@@ -67,6 +67,7 @@ class ObjectCommands:
     _cooked_to: Any
     _bake: Any
     attach_object: Any
+    _constraint_keys: Any
     _undo: Any
     _redo: Any
     field: Any
@@ -413,12 +414,14 @@ class ObjectCommands:
 
     def _inward(self, key: str, d, dR, P, at: float):
         """A step in the world, in the space of what carries an object: (move, turn, pivot)."""
-        if not AT.stages((self.scene.graph.get("props") or {}).get(key)) or key in self.own_space:
+        if key not in AT.carried_names(self.scene.graph) or key in self.own_space:
             return d, dR, P
-        F = AT.Places(self.scene.graph, self.scene, at, self.motion).carried(key)
+        where = AT.Places(self.scene.graph, self.scene, at, self.motion)
+        F = where.hung(key)
         back = np.linalg.inv(F)
         R = AT.split(F)[1]
-        P2 = None if P is None else back[:3, :3] @ np.asarray(P, float) + back[:3, 3]
+        seen = np.linalg.inv(where.carried(key))  # the pivot is a point of it as it is shown, with its constraints
+        P2 = None if P is None else seen[:3, :3] @ np.asarray(P, float) + seen[:3, 3]
         return back[:3, :3] @ np.asarray(d, float), R.T @ np.asarray(dR, float) @ R, P2
 
     def move_simulated(self, name: str, d, dR, s, P, at: float = 0.0) -> dict:
@@ -439,7 +442,7 @@ class ObjectCommands:
             for r in new:
                 if r.get("parent") == key:
                     f = float(r["frame"])
-                    F = AT.Places(self.scene.graph, self.scene, f, self.motion).carried(k)
+                    F = AT.Places(self.scene.graph, self.scene, f, self.motion).hung(k)
                     for a in AT.KEYS:
                         r.pop(a, None)
                     r["parent_inverse"] = [float(v) for v in F.reshape(-1)]
@@ -883,7 +886,9 @@ class ObjectCommands:
             g.data["display"] = new
             return k, new
 
+        was = object if object in names else SO.of_node(self.scene.graph, end) or ""
         key, node = self._edit(f"duplicate {label}", change)
+        self._constraint_keys(was, key, copy=True)
         if np.any(d):
             undo = list(self._undo)
             self.transform_object(key, move=[float(x) for x in d])

@@ -64,6 +64,10 @@ def fill(win, key: str, under=None) -> str | None:
 
     if (rel := attach_panel.panel(win, key)) is not None:
         win.params_layout.addWidget(rel)
+    from . import constraint_panel
+
+    if (rel := constraint_panel.panel(win, key)) is not None:
+        win.params_layout.addWidget(rel)
     if any(s.type == "field" for s in G.type_for(nodes[at["base"]]).outputs):
         win.params_layout.addWidget(_physics(win, key))
     return at["base"]

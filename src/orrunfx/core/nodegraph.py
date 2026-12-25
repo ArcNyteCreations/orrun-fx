@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, fields, replace
 from functools import partial
 from typing import Any
 
+from ..anim import curve as _C
 from ..anim import keys as _K
 from ..coupling.forces import lengths
 from ..coupling.sim_scene import PAIRS
@@ -1241,7 +1242,7 @@ class Graph:
                              f"version {newest} needs {sorted(t.params)}")
         n["params"] = {k: _plain(self._checked(t, k, v)) for k, v in params.items()}
         n["version"] = newest
-        for key in ("anim", "expr"):
+        for key in ("anim", "expr", "curves"):
             chans = {c: x for c, x in n.get(key, {}).items() if c.split(".")[0] in t.params}
             if chans:
                 n[key] = chans
@@ -1404,6 +1405,50 @@ class Graph:
             n.get("anim", {}).pop(channel, None)
             if not n.get("anim"):
                 n.pop("anim", None)
+            Graph._drop_curve(n, channel)
+
+    @staticmethod
+    def _drop_curve(n: dict, channel: str) -> None:
+        """How a channel goes on and its modifiers leave with the last thing they worked on."""
+        if channel in n.get("curves", {}) and channel not in n.get("anim", {}) and channel not in n.get("expr", {}):
+            n["curves"].pop(channel)
+            if not n["curves"]:
+                n.pop("curves")
+
+    def curve(self, node_id: str, channel: str) -> dict:
+        """{"extrapolation", "modifiers"} of a channel, as far as it has any."""
+        return self._node(node_id).get("curves", {}).get(channel) or {}
+
+    def set_curve(self, node_id: str, channel: str, extrapolation: str | None = None, modifiers: list | None = None) -> dict:
+        """How a keyed channel goes on past its keys, and what works on it after its keys and its expression."""
+        spec, _ = self._channel(node_id, channel)
+        n = self._mut(node_id)
+        keys = n.get("anim", {}).get(channel)
+        if not keys and channel not in n.get("expr", {}):
+            raise GraphError(f"{node_id}.{channel} has no keys and no expression yet; key it first")
+        if spec.toggle:
+            raise GraphError(f"{node_id}.{channel} is on or off: it takes no modifiers")
+        now = dict(n.get("curves", {}).get(channel) or {})
+        for k, v in (("extrapolation", extrapolation), ("modifiers", modifiers)):
+            if v is not None:
+                now[k] = v
+        now = self._checked_curve(node_id, channel, now)
+        n.setdefault("curves", {}).pop(channel, None)
+        if now:
+            n["curves"][channel] = now
+        if not n["curves"]:
+            n.pop("curves")
+        return now
+
+    @staticmethod
+    def _checked_curve(node_id: str, channel: str, c) -> dict:
+        if not isinstance(c, dict) or set(c) - {"extrapolation", "modifiers"} or not isinstance(c.get("modifiers", []), (list, tuple)):
+            raise GraphError(f"node {node_id!r}, channel {channel!r}: curves hold extrapolation and modifiers")
+        try:
+            got = _C.check_channel({**c, "keys": [[0.0, 0.0, "linear"]]})
+        except (_C.CurveError, TypeError, ValueError) as e:
+            raise GraphError(f"node {node_id!r}, channel {channel!r}: {e}") from None
+        return {k: v for k, v in got.items() if k != "keys"} if isinstance(got, dict) else {}
 
     def set_expression(self, node_id: str, channel: str, text: str) -> None:
         """Give a channel an expression; empty text removes it. The expression is checked by evaluating it
@@ -1414,6 +1459,7 @@ class Graph:
             n.get("expr", {}).pop(channel, None)
             if not n.get("expr"):
                 n.pop("expr", None)
+            self._drop_curve(n, channel)
             return
         try:
             A.parse(text)
@@ -1437,12 +1483,14 @@ class Graph:
         if channel is None:
             n.pop("anim", None)
             n.pop("expr", None)
+            n.pop("curves", None)
             return
         self._channel(node_id, channel)
         self._store_keys(n, channel, [])
         n.get("expr", {}).pop(channel, None)
         if not n.get("expr"):
             n.pop("expr", None)
+        self._drop_curve(n, channel)
 
     def set_values_at(self, node_id: str, values: dict, frame: float = 0.0, fps: float = 24.0) -> list[str]:
         """Set parameters the way a drag in the viewport does: a component with keyframes gets a key at
@@ -1486,6 +1534,31 @@ class Graph:
     def channel_value(self, node_id: str, channel: str, frame: float, fps: float = 24.0, _stack=(), it: int = 0) -> float:
         """One channel's value at a frame: keyframes (or the plain value), then the expression on top. ``it`` is
         the pass of the zone the node cooks in (``I`` in expressions, core/zones.py)."""
+        curve = self._node(node_id).get("curves", {}).get(channel)
+        if curve:
+            return self._curved(node_id, channel, curve, frame, fps, _stack, it)
+        return self._bare_value(node_id, channel, frame, fps, _stack, it)
+
+    def _curved(self, node_id: str, channel: str, curve: dict, frame: float, fps: float, _stack, it: int) -> float:
+        """A channel that goes on past its keys, or has modifiers: they come after the expression."""
+        n = self._node(node_id)
+        keys, text, mods = n.get("anim", {}).get(channel), n.get("expr", {}).get(channel), curve.get("modifiers") or []
+        try:
+            if keys and not text:
+                value = _C.value_at({"keys": keys, **curve}, frame)
+            else:
+                def fn(t: float) -> tuple[float, float]:
+                    at = lambda x: self._bare_value(node_id, channel, x, fps, _stack, it, curve)  # noqa: E731
+                    return at(t), (at(t + 0.01) - at(t - 0.01)) / 0.02
+
+                value = _C.modified(fn, mods, min(0.0, _K.frame(keys[0])) if keys else 0.0)(float(frame))[0]
+        except _C.CurveError as e:
+            raise GraphError(f"{node_id}.{channel}: {e}") from None
+        spec, _ = self._channel(node_id, channel)
+        return self._check_value(node_id, channel, spec, float(value), frame)
+
+    def _bare_value(self, node_id: str, channel: str, frame: float, fps: float, _stack, it: int, curve: dict | None = None) -> float:
+        """A channel's keys (or plain value) and its expression, without modifiers."""
         spec, comp = self._channel(node_id, channel)
         n = self._node(node_id)
         here = f"{node_id}.{channel}"
@@ -1494,7 +1567,8 @@ class Graph:
         param = A.split_channel(channel)[0]
         keys = n.get("anim", {}).get(channel)
         if keys:
-            value = A.evaluate_keys(keys, frame)
+            whole: Any = {"keys": keys, "extrapolation": curve["extrapolation"]} if curve and "extrapolation" in curve else keys
+            value = A.evaluate_keys(whole, frame)
         else:
             plain = n["params"][param]
             value = plain[comp] if comp is not None else plain
@@ -1541,7 +1615,7 @@ class Graph:
         """Whether the node's parameters can change with the frame (keys that differ, or an expression)."""
         n = self._node(node_id)
         t = self.type_of(node_id)
-        if n.get("expr") or t.time_dependent or (t.name in scene_view.READS and scene_view.moves(self.data)):
+        if n.get("expr") or any(c.get("modifiers") for c in n.get("curves", {}).values()) or t.time_dependent or (t.name in scene_view.READS and scene_view.moves(self.data)):
             return True
         if t.timed is not None and t.timed(n.get("params", {})):
             return True
@@ -1652,6 +1726,12 @@ class Graph:
                     raise GraphError(f"node {k!r}, channel {chan!r}: {e}") from None
                 for key in anim[chan]:
                     self._check_value(k, chan, spec, _K.value(key), _K.frame(key))
+            curves = n.get("curves", {})
+            if not isinstance(curves, dict) or any(c not in anim and c not in expr for c in curves):
+                raise GraphError(f"node {k!r}: curves must be {{keyed channel: ...}}")
+            for chan, c in curves.items():
+                self._channel(k, chan)
+                curves[chan] = self._checked_curve(k, chan, c)
             for chan, text in expr.items():
                 self._channel(k, chan)
                 try:
@@ -1946,7 +2026,7 @@ class Graph:
             if name in places and tuple(getattr(f, name)) != tuple(self._start(n, name)):
                 res.warnings.append(f"{maker}: its {name} is keyframed and moved by a later node; the keyframes are left out")
                 continue
-            keys[chan] = copy.deepcopy(k)
+            keys[chan] = copy.deepcopy(k) if chan not in n.get("curves", {}) else self._played_out(maker, chan, k, n["curves"][chan])
             if name in starts:  # one that starts at 0 says nothing of the scale: the others do
                 by = grown.get(name, next(iter(grown.values()), 1.0))
                 if kind == "liquid_body":  # its cell is never keyed, so it says how much bigger the tap was made
@@ -1954,6 +2034,22 @@ class Graph:
                 if abs(by - 1.0) > 1e-9:
                     self._scale_keys(keys[chan], by)
         return replace(f, anim=keys) if keys else f
+
+    @staticmethod
+    def _played_out(maker: str, chan: str, keys: list, curve: dict) -> list:
+        """A curve with modifiers as a key a frame, for a solver that reads keys: up to its end, and as long as it still swings."""
+        from ..anim import modifiers as M
+
+        a, b = _K.frame(keys[0]), _K.frame(keys[-1])
+        mods = curve.get("modifiers") or []
+        if curve.get("extrapolation", "hold") != "hold" or any(m["type"] not in ("lag", "spring", "smooth", "limits", "stepped") for m in mods):
+            b = max(b, 1000.0)  # it goes on and on
+        b += sum(M.memory(m) / 3.0 for m in mods if m["type"] in ("lag", "spring")) + sum(M.of(m, "width") for m in mods if m["type"] == "smooth")
+        ch = {"keys": keys, **curve}
+        try:
+            return [[float(f), float(_C.value_at(ch, float(f))), "linear"] for f in range(math.floor(a), min(math.ceil(b), math.floor(a) + 20_000) + 1)]
+        except _C.CurveError as e:
+            raise GraphError(f"{maker}.{chan}: {e}") from None
 
     @staticmethod
     def _scale_keys(keys: list, by: float) -> None:
@@ -2006,7 +2102,7 @@ class Graph:
              "multi": [s.name for s in t.inputs if s.multi],
              "params": copy.deepcopy(n["params"]), "pos": list(n["pos"]), "help": t.help,
              "type_label": t.label}  # fmt: skip
-        for extra in ("anim", "expr"):
+        for extra in ("anim", "expr", "curves"):
             if n.get(extra):
                 d[extra] = copy.deepcopy(n[extra])
         d["flags"] = {"display": self.data.get("display") == k, **{f: self.flag(k, f)

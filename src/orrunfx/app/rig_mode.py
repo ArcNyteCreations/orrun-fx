@@ -527,8 +527,9 @@ class RigMode(QObject, BoneTools):
     def pose_value(self, jid: str, value) -> None:
         self.send("rig_pose_set", joint=jid, value=value, frame=self.frame())
 
-    def key(self) -> None:
-        self.send("rig_key", joints=[self.joint] if self.joint and self.joint in self.info.get("free", []) else None,
+    def key(self, every: bool = False) -> None:
+        """Key the picked joint at this frame; with none picked, or ``every``, all that move."""
+        self.send("rig_key", joints=[self.joint] if not every and self.joint and self.joint in self.info.get("free", []) else None,
                   frame=self.frame())  # fmt: skip
 
     def clear(self, what: str) -> None:

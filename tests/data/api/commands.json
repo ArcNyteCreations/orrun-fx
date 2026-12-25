@@ -62,6 +62,14 @@
   "activate_object": {
    "object": "required"
   },
+  "add_constraint": {
+   "frame": "optional",
+   "objects": "required",
+   "part": "optional",
+   "target": "optional",
+   "type": "required",
+   "values": "optional"
+  },
   "add_dart": {
    "at": "optional",
    "depth": "optional",
@@ -190,6 +198,12 @@
    "name": "required",
    "scale": "optional"
   },
+  "add_sound": {
+   "file": "required",
+   "frame": "optional",
+   "name": "optional",
+   "values": "optional"
+  },
   "add_sublayer": {
    "index": "optional",
    "path": "required"
@@ -220,13 +234,43 @@
    "name": "required",
    "start": "optional"
   },
+  "anim_bake_channels": {
+   "bake_modifiers": "optional",
+   "channels": "required",
+   "end": "optional",
+   "interpolation": "optional",
+   "remove_outside": "optional",
+   "start": "optional",
+   "step": "optional"
+  },
   "anim_channels": {
    "owner": "optional"
+  },
+  "anim_clean_up": {
+   "allowed": "optional",
+   "allowed_move": "optional",
+   "end": "optional",
+   "feet": "optional",
+   "keys": "optional",
+   "name": "required",
+   "shake": "optional",
+   "sigma": "optional",
+   "start": "optional"
   },
   "anim_contacts": {
    "end": "optional",
    "name": "required",
    "start": "optional"
+  },
+  "anim_decimate": {
+   "allowed": "optional",
+   "channels": "required",
+   "end": "optional",
+   "mode": "optional",
+   "ratio": "optional",
+   "start": "optional",
+   "threshold": "optional",
+   "together": "optional"
   },
   "anim_delete_key": {
    "frame": "required",
@@ -241,6 +285,11 @@
    "owner": "optional",
    "paths": "optional",
    "velocity": "optional"
+  },
+  "anim_fix_flips": {
+   "channels": "required",
+   "end": "optional",
+   "start": "optional"
   },
   "anim_inbetween": {
    "end": "optional",
@@ -276,6 +325,19 @@
    "interpolation": "optional",
    "path": "required",
    "value": "required"
+  },
+  "anim_smooth": {
+   "blend_in_out": "optional",
+   "channels": "required",
+   "cutoff": "optional",
+   "end": "optional",
+   "factor": "optional",
+   "method": "optional",
+   "order": "optional",
+   "samples": "optional",
+   "sigma": "optional",
+   "start": "optional",
+   "width": "optional"
   },
   "anim_tween": {
    "amount": "optional",
@@ -2477,6 +2539,7 @@
   "list_shots": {},
   "list_sky_covers": {},
   "list_sound_materials": {},
+  "list_sounds": {},
   "list_stitch_styles": {},
   "list_tap_presets": {},
   "list_weather_presets": {},
@@ -2617,6 +2680,9 @@
    "friction": "optional",
    "object": "required",
    "on": "optional"
+  },
+  "object_constraints": {
+   "object": "required"
   },
   "object_look": {
    "clear": "optional",
@@ -3074,6 +3140,12 @@
   "remove_bricks": {
    "name": "required"
   },
+  "remove_constraint": {
+   "constraint": "optional",
+   "frame": "optional",
+   "keep": "optional",
+   "object": "required"
+  },
   "remove_coupling": {
    "source": "required",
    "target": "required"
@@ -3128,6 +3200,9 @@
   "remove_size": {
    "garment": "required",
    "name": "required"
+  },
+  "remove_sound": {
+   "sound": "required"
   },
   "remove_sublayer": {
    "path": "required"
@@ -3521,6 +3596,13 @@
    "name": "required",
    "values": "required"
   },
+  "set_constraint": {
+   "constraint": "required",
+   "frame": "optional",
+   "index": "optional",
+   "object": "required",
+   "values": "optional"
+  },
   "set_coupling": {
    "mode": "optional",
    "source": "required",
@@ -3708,6 +3790,10 @@
    "longitude": "required",
    "time": "required",
    "utc_offset": "optional"
+  },
+  "set_sound": {
+   "sound": "required",
+   "values": "required"
   },
   "set_sticky_note": {
    "colour": "optional",

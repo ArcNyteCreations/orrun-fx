@@ -117,7 +117,7 @@ def facts(path, scene=None, camera: str = "") -> dict:
     w, h = (p["width"], p["height"]) if p.get("width") and p.get("height") else (r.width, r.height)
     words = said(scene)
     under = str(RO.of(r)["video_sound"]).strip()
-    return {"fps": float(scene.settings.fps), "width": int(w), "height": int(h), "sound": bool(words or under or lines(scene, range(0, 2))), "said": words}
+    return {"fps": float(scene.settings.fps), "width": int(w), "height": int(h), "sound": bool(words or under or scene.sounds or lines(scene, range(0, 2))), "said": words}
 
 
 # -- which render a frame belongs to ---------------------------------------------------------------------------------

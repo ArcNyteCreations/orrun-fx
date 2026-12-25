@@ -108,7 +108,7 @@ class AttachCommands:
             if self.sim is not None and self.sim.frame == math.floor(frame) and self.sim.frame not in self.motion.frames:
                 self._note_motion()
             return any(f >= math.floor(frame) and name in row for f, row in list(self.motion.frames.items()))
-        return all(self._cooked_to(p, frame) for p in AT.parents_of(self.scene.graph, name))
+        return all(self._cooked_to(p, frame) for p in AT.needs(self.scene.graph, name))
 
     # -- attaching ------------------------------------------------------------------------------------
     def attach_object(self, objects: Any, to: str, part: str = "", keep: bool = True, frame: float = 0.0, from_here: bool = False,
@@ -144,7 +144,7 @@ class AttachCommands:
             raise CommandError(f"{self._name(on)} is scaled to nothing, so nothing can be attached to it")
         for k in kids:
             if keep:
-                offset = np.linalg.inv(there) @ where.carried(k)
+                offset = np.linalg.inv(there) @ where.hung(k)
             else:
                 own = self._own(k, frame)
                 x, R, _ = AT.split(own)
@@ -312,7 +312,7 @@ class AttachCommands:
         label = f"let go of {many}"
         if stretch or from_here and frame > 0.0:
             where = self._places(frame)
-            self._put_stages(label, {k: self._staged(k, {"parent_inverse": _nums(where.carried(k)) if keep else []}, frame, from_here, stretch)
+            self._put_stages(label, {k: self._staged(k, {"parent_inverse": _nums(where.hung(k)) if keep else []}, frame, from_here, stretch)
                                      for k in kids})
         else:
             with self._as_one(label):
@@ -323,7 +323,7 @@ class AttachCommands:
         """Take the attachment away. What was carried goes into the object's own settings where they can hold it, else it stays
         as an offset."""
         where = self._places(frame)
-        F = {k: where.carried(k) for k in kids}
+        F = {k: where.hung(k) for k in kids}
         rest = {k: None for k in AT.KEYS}
         self._put_stages("let go", {k: rest for k in kids})
         if not keep:
@@ -731,7 +731,8 @@ class AttachCommands:
             for new in made.values():
                 p = props.get(new) or {}
                 rows = [{**r, "parent": made.get(r.get("parent", ""), r.get("parent", ""))} for r in p.get("parent_later", ())]
-                values = {**({"parent": made[p["parent"]]} if p.get("parent") in made else {}), **({"parent_later": rows} if rows else {})}
+                aims = [{**c, "target": made[c["target"]]} if c.get("target") in made else c for c in p.get("constraints", ())]
+                values = {**({"constraints": aims} if aims != p.get("constraints", []) else {}), **({"parent": made[p["parent"]]} if p.get("parent") in made else {}), **({"parent_later": rows} if rows else {})}
                 if values:
                     fix[new] = values
 
