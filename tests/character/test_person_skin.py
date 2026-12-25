@@ -11,6 +11,17 @@ from orrunfx.character import skin_optics as SO
 from orrunfx.character.scan_skin import srgb_to_lab
 
 
+# the tests with a baked person: minutes on a processor, and on every test process at once each bake hit its 10 min limit
+# (2026-12-25). So one process, more room, and not on pull requests (the merge queue and the nightly run them)
+baked_person = [pytest.mark.slow, pytest.mark.timeout(1800)]
+
+
+def with_a_person(test):
+    for mark in baked_person:
+        test = mark(test)
+    return test
+
+
 @pytest.fixture(scope="module")
 def baked(tmp_path_factory):
     """A person's baked skin store, coarse, and where the parts of the face are."""
@@ -25,6 +36,7 @@ def baked(tmp_path_factory):
     return kept["src"], look.stores()[0]
 
 
+@with_a_person
 def test_the_store_carries_our_skin(baked):
     _src, st = baked
     assert {"skin_epi", "skin_derm", "roughmetal", "pores", "relief"} <= set(st.tile_channels)
@@ -33,6 +45,7 @@ def test_the_store_carries_our_skin(baked):
     assert not len(st.hair_cov[0])  # moles are not taken for stubble
 
 
+@with_a_person
 def test_no_smooth_normals_hide_the_pores(baked):
     """Stored normals are lit in place of the relief's (slang/scene.slang field_normals)."""
     _src, st = baked
@@ -40,6 +53,7 @@ def test_no_smooth_normals_hide_the_pores(baked):
     assert all("normal" not in level.tiles for level in st.levels)
 
 
+@with_a_person
 @pytest.mark.parametrize(("tone", "more"), [(0.1, 4), (0.95, 2.5)])
 def test_lips_are_redder_than_the_face(baked, tone, more):
     src, _st = baked
@@ -55,6 +69,7 @@ def test_tone_goes_from_pale_to_dark_and_children_have_faint_pores():
     assert np.interp(6, *PS.PORES) < 0.5 < np.interp(20, *PS.PORES)
 
 
+@with_a_person
 def test_a_childs_skin_is_more_even_and_its_lips_paler(baked):
     src, _st = baked
     lips, brow = src.masks["lips"] > 0.9, src.masks["brow"] > 0.8
@@ -64,6 +79,7 @@ def test_a_childs_skin_is_more_even_and_its_lips_paler(baked):
     assert 2 < gap[0] < gap[1] - 0.5
 
 
+@with_a_person
 def test_each_nail_sits_on_the_artists_nail(baked):
     src, _st = baked
     p = src.mesh_points[src.masks["fingernails"] > 0.5]
@@ -77,6 +93,7 @@ def test_each_nail_sits_on_the_artists_nail(baked):
     assert len(plates) == 10 and (under.sum(0) == 1).all()  # every point of the nails lies under one plate
 
 
+@with_a_person
 def test_the_eyelids_skin_is_at_the_eyelids(baked):
     src, _st = baked
     lids = src.mesh_points[src.masks["eyelids"] > 0.5]
@@ -84,6 +101,7 @@ def test_the_eyelids_skin_is_at_the_eyelids(baked):
     assert abs(eyes[:, 2].mean() - lids[:, 2].mean()) < 0.004
 
 
+@with_a_person
 def test_people_have_their_own_marks_and_none_in_the_mouth(baked):
     src, _st = baked
     ref = PS._reference(src, PS.nail_plates(src))
