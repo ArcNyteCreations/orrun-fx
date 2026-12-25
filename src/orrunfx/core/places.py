@@ -8,6 +8,7 @@ the camera stands, how high the water is) belong to that terrain preset's first 
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from .commands import Engine
 
 GROUP = "Places"
+WORN = {"herb.worn": 0.7}  # grass that has stood a while: some blades bent, snapped, bitten off or dry
 
 
 class _Set:
@@ -256,7 +258,8 @@ def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | 
     e.create_node("rock_preset", "boulders", {"preset": "granite_boulder", "count": 6, "variants": 5, "detail": 1.0}, pos=[0.0, -240.0])
     e.connect("boulders", "field", "terrain_build", "rocks")
     e.plants_add("boreal forest", climate="alpine", density=0.55, size=400.0, center=[245.0, -540.0], seed=3, name="woods")  # on the valley floor, below the view
-    e.plants_add("meadow grass", climate="alpine", density=4.0, size=60.0, center=[500.0, -447.0], seed=5, name="grass")
+    tufts = e.plants_add("meadow grass", climate="alpine", density=4.0, size=60.0, center=[500.0, -447.0], seed=5, name="grass")
+    e.plant_set(tufts["nodes"]["plant"], WORN)
     return _done(e)
 
 
@@ -394,14 +397,16 @@ def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = N
                               lo=(x0 - 60.0, y0 - 25.0, z0 - 3.0), hi=(x0 + 60.0, y0 + 110.0, z0 + 30.0))))
     _land(e, "river_plain", 512.0, 2.0, 0.03)
     # a closed turf with longer clumps in it; the hall stays open to see
-    e.plants_add("lawn grass", density=9.0, size=34.0, center=[x0, y0 + 4.0], seed=2, name="short_grass")
+    turf = e.plants_add("lawn grass", density=9.0, size=34.0, center=[x0, y0 + 4.0], seed=2, name="short_grass")
+    e.plant_set(turf["nodes"]["plant"], WORN)
     g = _Set()
-    g.node("long_grass", "plant", species="meadow grass")
-    g.node("long_grass_grown", "grow_plant", trunk=False)
-    g.wire("long_grass.plant long_grass_grown.plant")
+    for i in range(1, 5):  # four tufts to pick from
+        g.node(f"long_grass_{i}", "plant", species="meadow grass", seed=i, settings=json.dumps(WORN))
+        g.node(f"long_grass_{i}_grown", "grow_plant", trunk=False)
+        g.wire(f"long_grass_{i}.plant long_grass_{i}_grown.plant")
     for name, at, wide in (("clumps_left", (x0 - 9.6, y0 + 3.0), 13.0), ("clumps_right", (x0 + 10.4, y0 + 3.0), 13.0), ("clumps_front", (x0, y0 - 6.2), 7.0)):
         g.node(name, "scatter_things", name=name, density=14.0, size=wide, center=[*at, z0], scale_low=0.3, scale_high=0.75, clump=0.75, clump_size=1.6, lean=8.0)
-        g.wire(f"long_grass_grown.geometry {name}.things", f"land.terrain {name}.terrain")
+        g.wire(*(f"long_grass_{i}_grown.geometry {name}.things" for i in range(1, 5)), f"land.terrain {name}.terrain")
         g.shown.append(name)
     g.put(e, "let the grass grow long", "long_clumps")
     e.plants_add("meadow", density=0.7, size=60.0, center=[x0, y0 + 46.0], seed=2, name="meadow")

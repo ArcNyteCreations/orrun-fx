@@ -251,13 +251,16 @@ def patch(s: Species, seed: int, state: State, level: str, size: float, tufts: f
     i, j = (a.ravel()[:n] for a in np.meshgrid(np.arange(side), np.arange(side)))
     h = hash2(i, j, seed, 77)
     x, y = (((i + unit(rehash(h, 1))) / side - 0.5) * size * 1.08, ((j + unit(rehash(h, 2))) / side - 0.5) * size * 1.08)
-    some = [made(s, age, 11 * seed + v, state, level) for v in range(3)]
+    many = 9 if s.herb.worn > 0 else 3  # different tufts
+    some = [made(s, age, 11 * seed + v, state, level) for v in range(many)]
     a, big = 2 * np.pi * unit(rehash(h, 3)), 0.6 + 0.7 * unit(rehash(h, 4))
+    if s.herb.worn > 0:
+        big = big * (1.0 + s.herb.worn * (0.8 * unit(rehash(h, 6)) - 0.4))
     if level == "far":
         big = big * 1.35
     A = np.zeros((n, 3, 3))
     A[:, 0, 0], A[:, 0, 1], A[:, 1, 0], A[:, 1, 1], A[:, 2, 2] = np.cos(a), -np.sin(a), np.sin(a), np.cos(a), 1.0
-    g = I.make(Geometry.from_points(np.stack([x, y, 0 * x], 1)), some, (unit(rehash(h, 5)) * 3).astype(int), A * big[:, None, None])
+    g = I.make(Geometry.from_points(np.stack([x, y, 0 * x], 1)), some, (unit(rehash(h, 5)) * many).astype(int), A * big[:, None, None])
     g = I.realize(g)
     if len(_PATCH) > 200:
         _PATCH.clear()

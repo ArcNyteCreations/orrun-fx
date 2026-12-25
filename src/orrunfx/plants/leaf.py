@@ -158,6 +158,40 @@ def blade(outline: str, wide: float, lobes: int, depth: float, teeth: float, fol
     return Sheet(_folded(P[used], fold, curl, wave if detail == 2 else 0.0, wide), T, at[used], np.zeros(len(used)))
 
 
+def worn_blade(outline: str, wide: float, fold: float, curl: float, twist: float, snap: float, snapped: float, cut: float, detail: int) -> Sheet:
+    """A blade that has had a life: it bends down over ``curl`` degrees and turns ``twist`` degrees about itself, folds over sharply by
+    ``snapped`` degrees at ``snap`` of its length (0: nowhere), and ends torn at ``cut`` of its length (1: whole, with its point)."""
+    fine = np.linspace(0.0, 1.0, 513)
+    hw = half_width(outline, fine)
+    t = np.linspace(0.0, cut, {0: 3, 1: 6, 2: 14}[detail] + 1)
+    if snap:
+        t = np.unique(np.concatenate([t[np.abs(t - snap) > 0.04], [snap - 0.02, snap + 0.02]]))
+    w = np.interp(t, fine, hw) * 0.5 * wide / max(float(hw.max()), 1e-9)
+    if cut >= 1.0:
+        w[-1] = 0.0
+    s = np.array([-1.0, 0.0, 1.0])
+    # along the middle: which way it heads, and where that leads
+    a = np.radians(curl) * t + (np.radians(snapped) * np.clip((t - snap) / 0.02 * 0.5 + 0.5, 0.0, 1.0) if snap else 0.0)
+    mid, step = (a[1:] + a[:-1]) / 2, np.diff(t)
+    x, z = (np.concatenate([[0.0], np.cumsum(step * f(mid))]) for f in (np.cos, np.sin))
+    turn, up = np.radians(twist) * t, np.radians(fold)
+    y0, n0 = w[:, None] * s * math.cos(up), w[:, None] * np.abs(s) * math.sin(up)
+    y = y0 * np.cos(turn)[:, None] - n0 * np.sin(turn)[:, None]
+    n = y0 * np.sin(turn)[:, None] + n0 * np.cos(turn)[:, None]
+    P = np.stack([x[:, None] + n * np.sin(a)[:, None], y, -z[:, None] + n * np.cos(a)[:, None]], -1)
+    if cut < 1.0:  # torn, so its end isn't square
+        P[-1] += np.array([[0.035, 0, 0], [-0.03, 0, 0], [0.01, 0, 0]]) * min(1.0, wide * 20.0)
+    m = len(t)
+    at = np.stack([np.repeat(t[:, None], 3, 1), np.repeat(s[None], m, 0), 1.0 - np.abs(np.repeat(s[None], m, 0))], -1)
+    i = (np.arange(m - 1)[:, None] * 3 + np.arange(2)[None]).ravel()
+    T = np.concatenate([np.column_stack([i, i + 3, i + 4]), np.column_stack([i, i + 4, i + 1])])
+    P = P.reshape(-1, 3)
+    u, v, q = (P[T[:, k]] for k in range(3))
+    T = T[np.linalg.norm(np.cross(v - u, q - u), axis=1) > 1e-12]
+    used, T = np.unique(T, return_inverse=True)
+    return Sheet(P[used], T.reshape(-1, 3), at.reshape(-1, 3)[used], np.zeros(len(used)))
+
+
 def _shoelace(x, y) -> float:
     return abs(float(0.5 * np.sum(x * np.roll(y, -1) - y * np.roll(x, -1))))
 
