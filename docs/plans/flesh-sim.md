@@ -226,8 +226,8 @@ put, none in the solver:
   earlier keep their joints until they are imported again.
 - **The shoulder no longer lifts by itself.** The hand is the rig's, so a shoulder that rose on its own pushed the forearm into it. The ball
   stays where the rig's collarbone carries it; the blade turns about it and the collarbone still reaches the blade. With arms to the side
-  and the rig's collarbones still, the collarbone goes 3.5 mm into a rib; raised by 12 to 16 degrees it is clear. Next: let the rig
-  raise its collarbone with the arm.
+  and the rig's collarbones still, the collarbone goes 3.5 mm into a rib; raised by 12 to 16 degrees it is clear. The rig now raises
+  it with the arm (see "The collarbone rises with the arm").
 - **Every forearm was 12 % too short and turned the wrong way.** The atlas' fingers touch, so the template's hands slid 40 mm down it and its
   wrist landed in the hand; and the atlas stands palms forward, our bodies thumbs forward. `scripts/flesh_atlas/forearm.py` turns the
   atlas' radius 95 degrees round its ulna, relaxes the flesh round them so that muscles keep their volume, and lays the template on
@@ -264,10 +264,18 @@ Free bodies, 24 steps, 8 mm, before -> after:
 The third body, the woman with straightened elbows, passes six poses; with the arms to the side the front part of the left deltoid (56 ml)
 loses 5.8 % (3.1 % on the woman as made, 1.5 % on the CC4 body). It is pinched between the tip of the shoulder blade and the upper arm
 bone, which is what a collarbone that stays down does: with the rig's collarbones raised by 14 of the 106 degrees it loses 4.2 % and
-passes. It waits for the rig to raise its collarbone (`experimental/flesh-body/deltoid.py`).
+passes (`experimental/flesh-body/deltoid.py`).
 
 The subclavius (3 to 6 ml, does not show) changes by up to 40 % with the arms raised and the collarbones still, and by 9 % or less with
 them raised by 14 degrees: it swelled, and now shrinks, because the collarbone is not where a real one goes.
+
+### The collarbone rises with the arm
+
+`splatchar.rig.collar`: an imported body's collarbone turns up by 0.146 of its arm's raise from rest, setting in over 20 degrees: 14 degrees
+with the arms 106 up to the side, about 6 with them forward. The arm keeps the turn it was posed with and moves along with the shoulder (the
+hand 30 and 12 mm). With the arm at rest or lower nothing changes, and a shrug adds nothing to itself. Every place that places joints asks the
+skeleton, so posing, IK, the flesh and exported skeletons agree; joint limits are still read on the pose as set. The share is saved in the
+package: bodies imported before keep their old poses until they are imported again. `collar.ON = False` turns it off for all.
 
 ## Cloth on the flesh (step 6)
 

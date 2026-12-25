@@ -31,6 +31,7 @@ class Skeleton:
     joints: list[str]  # original names, parents before children
     parents: list[int]  # -1 for roots
     bind: np.ndarray  # (J, 4, 4) world-space bind matrices, column vectors (M @ p)
+    collar: float = 0.0  # share of an arm's raise its collarbone takes (rig.collar); 0: it only moves when posed
 
     def __post_init__(self):
         self.bind = np.asarray(self.bind, dtype=np.float64)
@@ -42,6 +43,14 @@ class Skeleton:
 
     def index(self, name: str) -> int:
         return self.joints.index(name)
+
+    def settle(self, R: np.ndarray) -> np.ndarray:
+        """Parent-relative turns (..., J, 3, 3) as they are shown: with the collarbones raised by their arms."""
+        if not self.collar:
+            return R
+        from .rig.collar import raised
+
+        return raised(self, R)
 
     def paths(self) -> list[str]:
         return joint_paths(self.joints, self.parents)

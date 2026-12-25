@@ -167,6 +167,7 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
     from splatchar.package import Body
     from splatchar.rig.autoligament import grow_ligaments_for
     from splatchar.rig.biarticular import fit_two_joint_for
+    from splatchar.rig.collar import SHARE
 
     ch = zanatomy_body(name=name, ligaments=False)
     att, report = rig_body(points, faces, from_character(ch), log=log)
@@ -197,6 +198,7 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
     ch.ligaments = grow_ligaments_for(ch, whole_range=True)
     fit_two_joint_for(ch)
     free_fists(ch)
+    ch.skeleton.collar = SHARE  # last: what the joints allow is measured without it
     return ch, report
 
 

@@ -14,6 +14,7 @@ convention, decided here once and stored as the joint's ``side``:
 from __future__ import annotations
 
 import re
+from functools import partial
 
 import numpy as np
 
@@ -78,6 +79,12 @@ def dof_of_spec(d) -> Dof:
     return Dof(d.name, tuple(d.axis), float(d.min_deg), float(d.max_deg), float(getattr(d, "rest_deg", 0.0)))
 
 
+def _collarbones(own: type, share: float, skel: Skeleton, R: np.ndarray) -> np.ndarray:
+    """Turns with the collarbones raised by the character's own kind of skeleton."""
+    js = skel.joints
+    return own([j.name for j in js], [j.parent for j in js], np.array([j.bind for j in js]), share).settle(R)
+
+
 def from_character(ch, convention: str = "auto", with_anatomy: bool = True) -> Skeleton:
     """A splatchar ``Character`` (e.g. ``zanatomy_body()``): its skeleton, joint DOFs and limits, and, with
     ``with_anatomy``, its bone chains, extra bone segments, muscles (origin, via, insertion), ligaments and organs
@@ -88,6 +95,8 @@ def from_character(ch, convention: str = "auto", with_anatomy: bool = True) -> S
     roles = {j: s.role for j, s in specs.items()}
     out = from_arrays(sk.joints, sk.parents, sk.bind, convention, getattr(ch, "name", "character"),
                       getattr(ch, "source", ""), dofs, roles)  # fmt: skip
+    if getattr(sk, "collar", 0.0):
+        out.settle = partial(_collarbones, type(sk), sk.collar)
     for j, s in specs.items():
         if getattr(s, "bone_radius", None) is not None:
             out.joint(j).props["bone_radius"] = float(s.bone_radius)
