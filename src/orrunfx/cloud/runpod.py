@@ -575,6 +575,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--timeout", type=float, default=900)
     k = sub.add_parser("pick", help="print local, cloud or none (local GPU runner first)")
     k.add_argument("--repo", required=True)
+    k.add_argument("--held-as", default="none", help="what to print while the PC is in use (label pc-in-use)")
     k.add_argument("--local-label", default="local-gpu")
     k.add_argument("--gpus", type=int, default=1)
     k.add_argument("--kind", default="short", choices=KINDS,
@@ -613,7 +614,7 @@ def main(argv: list[str] | None = None) -> int:
         if bool(pat) and pc_hold.on_hold(a.repo, os.environ.get("GH_ACTIONS_TOKEN") or pat):
             # not on a paid pod instead either: a hold is no reason to spend money
             print(f"::notice::skipped: the PC is in use (an open issue has the label {pc_hold.LABEL})", file=sys.stderr)
-            print("none")
+            print(a.held_as)
             return 0
         free = bool(pat) and local_runner_free(a.repo, a.local_label, pat)
         online = free or (bool(pat) and a.kind == "long" and local_runner_online(a.repo, a.local_label, pat))

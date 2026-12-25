@@ -18,7 +18,7 @@ from . import nodegraph as G
 from . import scene_objects as SO
 from . import validate as V
 
-MOVE_COMMANDS = ("animate_move", "stop_moving")
+MOVE_COMMANDS = ("animate_move", "animate_objects", "stop_moving")
 _FAR = 1e6
 
 
@@ -37,6 +37,13 @@ class MoveCommands:
     _is_land: Any
     _places: Any
     _cooked_to: Any
+    _child: Any
+    _several: Any
+    _tops: Any
+    _name: Any
+    _as_one: Any
+    together: Any
+    object_middle: Any
 
     def animate_move(self, name: str, to: list | None = None, by: list | None = None, start: list | None = None,
                      seconds: float | None = None, start_frame: float | None = None, bend: list | None = None,
@@ -93,6 +100,38 @@ class MoveCommands:
         if name in self.scene.object_names():
             raise CommandError(_SIMULATED.format(name=name))
         raise CommandError(f"nothing in the scene is called {name!r}")
+
+    def animate_objects(self, objects: list, by: list, frame: float = 0.0, seconds: float = 2.0) -> dict:
+        """animate_move for several objects as one: each goes ``by`` the same offset [x, y, z] in metres from where it is at
+        ``frame``, in ``seconds``. One that has a Move already keeps its times and goes to that place instead. What hangs on
+        another one of them rides along. One undo step; when one of them can't go, none does."""
+        from .commands import CommandError
+        from .object_commands import _vec
+
+        keys, d = self._several(objects), _vec(by, "by")
+        tops, fps = self._tops(keys), self.scene.settings.fps
+        for k in tops:
+            if self._child(k)[1] in ("camera", "light"):
+                raise CommandError(f"{self._name(k)} is not moved with the others: move cameras and lamps by their own settings")
+        if self.together(keys, tops, d, np.eye(3), np.ones(3), np.zeros(3), float(frame)):
+            raise CommandError("one of them hangs on another for only a part of the shot, or follows only a part of its move, so they "
+                               "can't travel as one: send them one at a time")
+        new: dict[str, Any] = {"by": [float(x) for x in d], "start_frame": float(frame), "seconds": seconds}
+        ways: dict[str, dict[str, Any]] = {}
+        for k in tops:  # every place is read before anything moves
+            g = G.Graph(self.scene.graph)
+            node = SO.end_of(g.data, k)
+            if node is None or g.nodes[node]["type"] not in M.TYPES.values():
+                ways[k] = new
+                continue
+            p = g.params_at(node, float(frame), fps)  # the place is meant without what the bob adds on this frame
+            bob = M.at(p, float(frame), fps)[1] - M.at({**p, "bob": 0.0}, float(frame), fps)[1]
+            if bob.any() and k in AT.attached(g.data) and (F := self._carried_at(k, float(frame))) is not None:
+                bob = F[:3, :3] @ bob
+            ways[k] = {"to": [round(float(x), 6) for x in np.asarray(self.object_middle(k, float(frame))) + d - bob]}
+        with self._as_one(f"move {self._name(keys[0]) if len(keys) == 1 else f'{len(keys)} objects'}"):
+            moved = [self.animate_move(k, **way) for k, way in ways.items()]
+        return {"moved": moved}
 
     def stop_moving(self, name: str) -> dict:
         """Take away the move that animate_move gave to something nodes make: it stands where it was made again, and what was

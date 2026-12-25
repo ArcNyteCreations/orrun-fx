@@ -176,7 +176,7 @@ def test_a_render_uses_the_material_and_name_of_now(vulkan):
         shot = SimpleNamespace(scene=s, snap=SimpleNamespace(bodies=None, cuts=None, chunks=None), hidden=set(), look=SimpleNamespace(materials={}))
         names = []
         b = SimpleNamespace(shot=shot, notes=[], sc=SimpleNamespace(meshes=[], own_motion={}), material=lambda *a, **k: None,
-                            mesh=lambda name, *a, **k: names.append(name))
+                            mesh=lambda name, *a, **k: names.append(name), solids=lambda n: 0)
         O._pieces(b)
         return cuts.tree_of(s), names
 

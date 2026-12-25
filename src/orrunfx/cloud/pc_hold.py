@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Keeps automatic runs off the owner's PC (Obelisk) while an open issue carries the label ``pc-in-use``.
+"""Keeps automatic runs off the owner's PCs (Obelisk and MoonHome) while an open issue carries the label ``pc-in-use``.
 
-Arc uses that PC. Opening such an issue holds it back at once, for the nightly (orrunfx.cloud.nightly) and for every
-workflow that asks ``orrunfx.cloud.runpod pick`` for a machine; closing the issue frees it. No commit is needed. A run
-that names Obelisk by hand (``target=obelisk``) is a person's or a thread's own choice and is not stopped here.
+Arc uses those PCs. Opening such an issue holds them back at once, for the nightly (orrunfx.cloud.nightly) and for every
+workflow that asks ``orrunfx.cloud.runpod pick`` for a machine; closing the issue frees them. No commit is needed. A run
+that names a PC by hand (``target=obelisk`` or ``moonhome``) is a person's or a thread's own choice and is not stopped here.
 """
 
 from __future__ import annotations

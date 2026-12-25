@@ -99,6 +99,19 @@ def test_a_crack_runs_from_its_tip_and_does_not_start_beside_another():
     assert not len(far)
 
 
+def test_a_sheet_put_back_can_tear_again():
+    s = _sheets()
+    home = s.x.numpy().copy()
+    seen = []
+    for _ in range(2):
+        s.x.assign(home * np.float32([1.3, 1, 1]))  # pulled far past what it stands
+        assert s.tear() and s.topology
+        seen.append((s.faces.copy(), s.crack.copy()))
+        s.reset()
+        assert not s.topology and np.array_equal(s.x.numpy(), home)
+    assert all(np.array_equal(a, b) for a, b in zip(*seen, strict=True))
+
+
 def test_a_cut_across_a_sheet_makes_two():
     s = _sheets()
     x = s.made

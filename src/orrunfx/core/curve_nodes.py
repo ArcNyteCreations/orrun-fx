@@ -24,14 +24,16 @@ def curve_points(ctx_id: str, text: str) -> list:
         raise GraphError(f"node {ctx_id!r}: points are not JSON ({e})") from None
     if not isinstance(pts, list):
         raise GraphError(f"node {ctx_id!r}: points must be a list")
-    pts = [CV.point(p) if isinstance(p, (list, tuple)) else p for p in pts]  # [x, y, z] alone: an auto point
-    for p in pts:
-        p.setdefault("left", list(p["co"]))
-        p.setdefault("right", list(p["co"]))
-        p.setdefault("handle", "auto")
-        p.setdefault("radius", 1.0)
-        p.setdefault("tilt", 0.0)
     try:
+        pts = [CV.point(p) if isinstance(p, (list, tuple)) else p for p in pts]  # [x, y, z] alone: an auto point
+        for i, p in enumerate(pts):
+            if not isinstance(p, dict):
+                raise ValueError(f"point {i}: not a point")
+            p.setdefault("left", list(p["co"]))
+            p.setdefault("right", list(p["co"]))
+            p.setdefault("handle", "auto")
+            p.setdefault("radius", 1.0)
+            p.setdefault("tilt", 0.0)
         CV.check(pts)
     except (ValueError, TypeError, KeyError) as e:
         raise GraphError(f"node {ctx_id!r}: {e}") from None
