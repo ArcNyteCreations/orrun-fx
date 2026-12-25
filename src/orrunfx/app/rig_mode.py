@@ -92,6 +92,7 @@ class RigMode(QObject, BoneTools):
         self.pose_node: str | None = None
         self.joint: str | None = None  # the picked joint
         self.parts: list[str] = []  # the picked parts
+        self.came_with: list[str] = []  # the objects picked when Rig mode began
         self.hover: str | None = None  # a joint under the mouse
         self.labels = True
         self.placing = False  # J: waiting for a click on a pin, seam or face
@@ -143,23 +144,28 @@ class RigMode(QObject, BoneTools):
         """Rig mode on the displayed field: its Rig and Pose nodes, made if it has none. False if refused."""
         g = self.engine.scene.graph
         n = g.get("display")
-        if n not in g.get("nodes", {}):
-            self.win.notice("Rig mode works on a field: show a field node first (its display flag)", 6000)
+        self.came_with = list(self.win.ops.several())  # what was picked: Join Parts makes one model of it
+
+        def refuse(why: str) -> bool:
+            picked = (self.win.selected, self.win.selected_node)
+            self.win.refuse(why, lambda: not self.active and self.engine.scene.graph.get("display") == n
+                            and (self.win.selected, self.win.selected_node) == picked)
             return False
+
+        if n not in g.get("nodes", {}):
+            return refuse("Rig mode works on a solid shape, and none is selected: add one (Add > Shape) or click one first")
         t = g["nodes"][n]["type"]
         if t in ("rig", "rig_pose"):
             try:
                 self.rig_node, self.pose_node = self.engine._rig_nodes(n)
             except Exception as e:  # noqa: BLE001 - CommandError: a Pose node with nothing wired in
-                self.win.notice(str(e), 6000)
-                return False
+                return refuse(str(e))
             if self.pose_node is None:
                 self.win.send_args("rig_add", {"node": n})
                 self._entering = True
         else:
             if self.engine.field(n, frame=self.frame()) is None:
-                self.win.notice("Rig mode works on a field model: show a field node first, then pick Rig", 6000)
-                return False
+                return refuse(f"{self.win.ops.label(n)} is not a solid shape, so it takes no joints. Rig mode works on shapes from Add > Shape")
             self.rig_node = self.pose_node = None
             self._entering = True
             self.win.send_args("rig_add", {"node": n})
@@ -359,6 +365,47 @@ class RigMode(QObject, BoneTools):
             return
         self.win.send_args(cmd, {"node": self.pose_node, **args})
 
+    def parts_there(self) -> list[str]:
+        """The parts of the model in Rig mode, which joints go between."""
+        try:
+            f = self.engine.field(self.pose_node, frame=self.frame()) if self.pose_node else None
+        except Exception:  # noqa: BLE001 - it does not cook: the status says so
+            return []
+        return [] if f is None else list(f.shapes())
+
+    def why_no_joints(self) -> str:
+        """What stands between this model and its first joint; it stays in the box until that is done."""
+        ops, parts = self.win.ops, self.parts_there()
+        if len(parts) == 1:
+            more = "press Join Parts to make one model of it and the others" if self.can_join() else "add another shape first (Add > Shape)"
+            return f"{ops.label(self.pose_node)} is one part, and a joint goes between two: {more}"
+        if not self.parts:
+            return "No joints yet: click the part that moves"
+        return f"Now press J, then click the edge or pin {self.win.ops.label(self.parts[0])} turns on"
+
+    def can_join(self) -> list[str]:
+        """The other solid shapes that can become parts of this model: those picked before Rig mode, else all there are."""
+        ops = self.win.ops
+        there = [k for k, _name in ops.others()]
+        return [k for k in there if k in self.came_with] or there
+
+    def join_parts(self) -> None:
+        """Join Parts: with several shapes picked before Rig mode, those; else a list to choose from."""
+        ops = self.win.ops
+        got, more = ops.current(), self.can_join()
+        if got is None or not more:
+            self.win.notice("There is no other solid shape to join it with: Add > Shape makes one", 5000)
+        elif set(more) <= set(self.came_with):
+            ops.join([*more, got[0]])
+        else:
+            def fill(m) -> None:
+                if len(more) > 1:
+                    m.addAction("All of Them", lambda: ops.join([*more, got[0]]))
+                    m.addSeparator()
+                for k in more:
+                    m.addAction(ops.label(k), lambda k=k: ops.join([k, got[0]]))
+            ops.popup(fill)
+
     def bind(self) -> None:
         """B: the picked parts become one body (named after the first part, or the body it is already in)."""
         if not self.parts or not self.rig_node:
@@ -459,7 +506,7 @@ class RigMode(QObject, BoneTools):
         if self.pose_node and self.pose_node not in g.get("nodes", {}):  # undone or deleted: back to Object mode
             self.win.edit_mode.set_mode("object")
             return
-        if name in RIG_COMMANDS and name not in RIG_READS or name in ("undo", "redo", "set_node_param", "load_scene",
+        if name in RIG_COMMANDS and name not in RIG_READS or name in ("undo", "redo", "set_node_param", "join_objects", "load_scene",
                                                                       "new_scene", "frame"):  # fmt: skip
             self.refresh()
 

@@ -369,7 +369,7 @@ class Link:
     def _system_device(self, value: str) -> None:
         _device(value)
         if not self._starting:
-            self.w.notice("Compute device changes when the simulation next resets (Home)", 5000)
+            self.w.notice("Compute device changes when the simulation next resets (Shift+Home)", 5000)
 
     def _undo(self, _v=None) -> None:
         steps, mb = self.prefs.get("system.undo_steps"), self.prefs.get("system.undo_memory_mb")

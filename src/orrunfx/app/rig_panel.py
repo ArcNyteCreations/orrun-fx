@@ -115,6 +115,11 @@ class RigPanel(GlassFrame):
         self.rows_lay.setContentsMargins(0, 0, 0, 0)
         self.rows_lay.setSpacing(2)
         lay.addWidget(self.rows)
+        self.join_btn = StageButton("Join Parts", "Make one model of this shape and others, so joints can go between them. It takes "
+                                    "this shape's material; one undo takes them apart again")  # fmt: skip
+        self.join_btn.setObjectName("rigJoinParts")
+        self.join_btn.clicked.connect(self.mode.join_parts)
+        lay.addWidget(self.join_btn)
         acts = QHBoxLayout()
         acts.setSpacing(int(TOKENS["space.1"]))
         self.bind_btn = StageButton("Bind", "The picked parts move together as one body (B)")
@@ -320,8 +325,8 @@ class RigPanel(GlassFrame):
         m = self.mode
         rows = {r["id"]: r for r in m.info.get("rows") or []}
         joints = m.joints()
-        self.list_label.setText(m.info.get("story", "") if joints else
-                                "No joints yet: click a part, B, then J and click its pin")  # fmt: skip
+        self.list_label.setText(m.info.get("story", "") if joints else m.why_no_joints())
+        self.join_btn.setVisible(m.tool == "build" and bool(m.can_join()))
         self.list_label.setWordWrap(True)
         # bones draw themselves in the view (R2a): the list keeps the other joints, and any bone joint in trouble
         bones = m.bones()

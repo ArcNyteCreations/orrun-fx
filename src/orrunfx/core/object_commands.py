@@ -15,7 +15,7 @@ from . import scene_objects as SO
 from . import validate as V
 
 OBJECT_COMMANDS = ("list_objects", "add_shape", "rename_object", "show_object", "object_look", "object_collides", "activate_object", "transform_object",
-                   "object_place", "place_object", "duplicate_object", "combine_objects", "remove_object", "key_object")
+                   "object_place", "place_object", "duplicate_object", "combine_objects", "join_objects", "remove_object", "key_object")
 OBJECT_READS = ("list_objects", "object_place")
 COMBINE = {"cut": "subtract", "join": "union", "overlap": "intersect"}  # how: the Field Boolean's mode
 # a transform node for each kind of result: (its type, the wire's name)
@@ -741,6 +741,55 @@ class ObjectCommands:
 
         end = self._edit(f"{how} {SO.label(data, key)}", change)
         return {"id": SO.of_node(self.scene.graph, end), "node": end}
+
+    def join_objects(self, objects: list) -> dict:
+        """Make several solid shapes one object, so that joints can go between them (Rig mode) and they move as one. The first
+        keeps its name, place and look, which all of it takes; the others become its parts, listed under it. A rig that the first
+        has already gets them as parts too. One undo step."""
+        from ..fields.commands import _insert_after
+        from .commands import CommandError
+
+        if not isinstance(objects, list) or len(set(map(str, objects))) < 2:
+            raise CommandError("Name two shapes or more to join")
+        data = self.scene.graph
+        got = list(dict.fromkeys(self._shape(str(o)) for o in objects))
+        if len(got) < 2:
+            raise CommandError("They are one object already")
+        for i, (key, n) in enumerate(got):
+            if self._kind_of(data, n) != "field":
+                raise CommandError(f"{SO.label(data, key)} is not a solid shape, so it can't be joined")
+            if any(n in SO.upstream(data, m) for j, (_, m) in enumerate(got) if j != i):
+                raise CommandError(f"{SO.label(data, key)} is already a part of another one of them")
+        (key, a), others = got[0], got[1:]
+
+        def out(g: G.Graph, n: str) -> str:
+            return next(s.name for s in g.type_of(n).outputs if s.type == "field")
+
+        def change(g: G.Graph) -> None:
+            for _k, n in got:
+                SO.adopt(g, n)
+            under = a
+            while g.nodes[under]["type"] in ("rig", "rig_pose"):  # a rig joints the parts that go into it
+                under = next(e["from"] for e in g.links if e["to"] == under and e["in"] == "field")
+            both = under
+            if not (g.nodes[under]["type"] == "field_boolean" and g.nodes[under]["params"].get("mode") == COMBINE["join"]):
+                x, y = g.nodes[under]["pos"]
+                both = g.add_node("field_boolean", g.unique_id(f"{under}_join"), {"mode": COMBINE["join"]}, [x + 220.0, y])
+                if g.nodes[under].get("net"):
+                    g.edit_node(both)["net"] = g.nodes[under]["net"]
+                if under == a:
+                    g.connect(under, out(g, under), both, "a")
+                else:
+                    _insert_after(g, under, both, "a")
+            for _k, n in others:
+                g.connect(n, out(g, n), both, "b")
+            end = both if under == a else a
+            SO.put(g.data, SO.of_node(g.data, a) or key, node=end)
+            g.data["display"] = end
+
+        self._edit(f"join {len(got)} objects", change)
+        now = SO.of_node(self.scene.graph, self.scene.graph["display"])
+        return {"id": now, "node": SO.end_of(self.scene.graph, now)}
 
     def duplicate_object(self, object: str, move: list | None = None) -> dict:
         """A copy of an object, with its own steps, beside it by ``move`` [m] (none: in the same place, as in Blender,

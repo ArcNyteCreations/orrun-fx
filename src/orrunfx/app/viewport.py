@@ -193,6 +193,7 @@ class ViewportControls:
         self._hover_name: str | None = None
         # on_pick_node(node): a click on the displayed mesh where a field node made it (its ``shape`` faces)
         self.on_pick_node = None
+        self.into_part = False  # this press is a double click: it goes into the object, to the shape under the cursor
         # field modeling tools (F4): tool "field" with field_kind pull | bevel | slot | loopcut; the window gets
         # on_field_drag(kind, data) while dragging (a live preview) and on_field_gesture(kind, data) on release
         self.field_kind = "pull"
@@ -1250,6 +1251,10 @@ class ViewportControls:
         top = self.scene.tank.hi[2] if self.scene.tank is not None else floor + 1.0
         return [float(hit[0]), float(hit[1]), float(floor + 0.85 * (top - floor))]
 
+    def picture_of(self) -> tuple:
+        """What a picture of the view is made from, to tell whether the one on screen shows it."""
+        return (self.scene, self.snapshot, self.overlay_field, self.overlay_frame)
+
     def shown_fields(self) -> list:
         """The LiveFields drawn as solid things: the active one and the scene's other objects."""
         return [lv for lv in (self.overlay_field, *self.overlay_object_fields) if lv is not None]
@@ -1468,6 +1473,13 @@ class ViewportControls:
             start = ray_plane_z(o, d, centre[2])
             self._tool_drag = (name, start, e.position())
             self.ghost = (name, np.zeros(3))
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        self.into_part = True
+        try:
+            self.mousePressEvent(e)
+        finally:
+            self.into_part = False
 
     def _node_locked(self, node: str, skip) -> bool:
         if not skip or self.scene is None:

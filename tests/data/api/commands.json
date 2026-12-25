@@ -1,5 +1,5 @@
 {
- "api": "1.30",
+ "api": "1.31",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2324,6 +2324,9 @@
   "join_nearest": {
    "kind": "optional",
    "name": "required"
+  },
+  "join_objects": {
+   "objects": "required"
   },
   "key_object": {
    "frame": "required",

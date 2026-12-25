@@ -249,3 +249,28 @@ def test_undo_history_goes_back_several_steps(app, w):
     m.actions()[1].trigger()
     m.close()
     wait_until(lambda: rows(w) == {}, 60, pump=app.processEvents, what="both steps undone")
+
+
+def test_a_click_shows_what_the_list_shows_and_a_double_click_goes_into_the_part(app, w):
+    """A moved shape clicked in the view showed the settings and arrows of the shape it started from, where that still was."""
+    a = add(app, w, "field_sphere")
+    w.send("transform_object", object=a, move=[1.5, 0.5, 0.2])
+    settle(app, w)
+    w.frame_all()
+    w.ops.select(a)
+    settle(app, w)
+    listed, arrows = w.selected_node, [np.array(g.desc["origin"]) for g in w.viewport.handles]
+    w.deselect()
+    settle(app, w)
+    p = at(w, middle(w, a) + [0.25, 0, 0.2])  # on the ball, beside its arrows
+    QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, p)
+    settle(app, w)
+    w.viewport.follow_handles()
+    assert w.selected_node == listed == w.ops.end(a)
+    assert arrows and np.allclose([g.desc["origin"] for g in w.viewport.handles], arrows)
+    assert np.allclose(arrows[0], middle(w, a), atol=0.05), "the arrows are on the ball"
+    QTest.mouseDClick(w.viewport, Qt.LeftButton, Qt.NoModifier, p)
+    settle(app, w)
+    w.viewport.follow_handles()
+    assert w.selected_node != listed and w.ops.current() == (a, True), "the ball it is made from"
+    assert np.allclose(w.viewport.handles[0].desc["origin"], middle(w, a), atol=0.05), "its arrows are where it is seen"

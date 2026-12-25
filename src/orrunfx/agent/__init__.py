@@ -124,7 +124,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "activate_object", "object_place", "place_object", "transform_object", "transform_objects", "duplicate_object",
                 "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "find_objects", "attach_object",
                 "detach_object", "object_attachment", "character_joints", "group_objects", "ungroup_objects", "set_group", "remove_group",
-                "list_groups", "combine_objects"),
+                "list_groups", "combine_objects", "join_objects"),
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
     "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)

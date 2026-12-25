@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ruff: noqa: F811 - pytest fixtures shared from test_object_ops
+"""Join (Ctrl+J) and Rig mode's Join Parts: separate shapes become one model that joints can bend, and what stands in the way
+stays on screen until it is gone (ten judges, 2026-12-24)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+from test_object_ops import app, key, settle, w  # noqa: F401 - fixtures
+
+from orrunfx.core.commands import CommandError, Engine
+
+
+def arm(send) -> list[str]:
+    """Three boxes on top of each other, each of its own colour."""
+    ids = []
+    for i in range(3):
+        ids.append(send("add_shape", type="field_box", name=f"Part {i + 1}", params={"size": [0.4, 0.4, 1.0], "center": [0.0, 0.0, 0.5 + i]})["id"])
+        send("object_look", object=ids[-1], colour=[0.2 * i, 0.5, 0.5])
+    return ids
+
+
+def test_joined_shapes_are_one_object_with_a_joint_that_bends_and_one_undo_parts_them():
+    e = Engine()
+    e.new_scene()
+    a, b, c = arm(lambda _c, **k: getattr(e, _c)(**k))
+    got = e.join_objects([a, b, c])
+    assert got["id"] == a and e.field(got["node"]).shapes() == [a, b, c]
+    assert {o["id"]: o["inside"] for o in e.list_objects()["objects"]} == {a: None, b: a, c: a}
+    r = e.rig_add(got["node"])
+    e.rig_body(r["rig"], "top", [c])
+    e.rig_joint(r["rig"], "hinge", child="top", anchor=[0, 0, 2.0], axis=[0, 1, 0])
+    e.rig_pose_set(r["pose"], "top", 90.0)
+    hi = e.field(r["pose"]).bounds()[1]
+    assert hi[0] == pytest.approx(1.0, abs=0.05) and hi[2] == pytest.approx(2.2, abs=0.05), "the top part lies over to one side"
+    d = e.add_shape("field_box", name="Hand", params={"size": [0.2, 0.2, 0.2], "center": [1.0, 0.0, 0.2]})["id"]
+    e.join_objects([a, d])
+    assert d in e.field(e.list_objects()["objects"][0]["node"]).shapes()
+    assert e.rig_report(r["pose"])["joints"], "the rig it had is still there, and has the new part to joint"
+    assert e.scene.graph["display"] == r["pose"]
+    e.undo()
+    assert next(o for o in e.list_objects()["objects"] if o["id"] == d)["inside"] is None
+    with pytest.raises(CommandError, match="already"):
+        e.join_objects([a, b])
+    with pytest.raises(CommandError, match="two"):
+        e.join_objects([a])
+
+
+def test_rig_mode_says_what_is_missing_until_join_parts_does_it(app, w):
+    a, b, c = arm(lambda _c, **k: getattr(w.engine, _c)(**k))
+    w._refresh_scene()
+    w.ops.set_picked([a, b, c])
+    settle(app, w)
+    active = w.ops.current()[0]
+    w.edit_mode.set_mode("rig")
+    settle(app, w)
+    m, box = w.rig_mode, w.rig_panel
+    assert m.active and "one part" in box.list_label.text() and not box.join_btn.isHidden()
+    box.join_btn.click()
+    settle(app, w)
+    assert m.active and sorted(m.parts_there()) == sorted([a, b, c])
+    assert "one part" not in box.list_label.text() and box.join_btn.isHidden()
+    m.parts = [c]
+    m.refresh()
+    assert "J" in box.list_label.text()
+    w.undo()
+    settle(app, w)
+    assert all(o["inside"] is None for o in w.engine.list_objects()["objects"])
+    assert active in m.parts_there() or not m.active
+
+
+def test_ctrl_j_joins_the_picked_shapes_into_the_active_one(app, w):
+    a, b, _c = arm(lambda _c, **k: getattr(w.engine, _c)(**k))
+    w._refresh_scene()
+    w.ops.set_picked([a, b], active=a)
+    settle(app, w)
+    key(w, Qt.Key_J, Qt.ControlModifier)
+    settle(app, w)
+    assert {o["id"]: o["inside"] for o in w.engine.list_objects()["objects"]}[b] == a and w.ops.current() == (a, True)
+    lo, hi = w.engine.field(w.ops.end(a)).bounds()
+    assert np.allclose(hi[2] - lo[2], 2.0, atol=0.05)
+
+
+def test_a_refusal_stays_until_its_cause_is_gone(app, w):
+    blocked = [True]
+    w.refuse("No way through", lambda: blocked[0])
+    for _ in range(3):  # its time is up, again and again
+        w._notice_timer.stop()
+        w._notice_over()
+        assert "No way through" in w.notice_label.text()
+    w.notice("Something else", 10)
+    w._notice_over()
+    assert "No way through" in w.notice_label.text()
+    blocked[0] = False
+    w._notice_over()
+    assert w.notice_label.text() == ""
+
+
+def test_paint_says_when_the_view_does_not_draw_it(app, w):
+    w.add_shape("field_sphere")
+    settle(app, w)
+    w.set_shading("solid")
+    w.edit_mode.set_mode("paint")
+    settle(app, w)
+    if w.viewport.shading != "rendered":
+        assert not w.paint_mode.panel.unseen.isHidden() and "Rendered" in w.paint_mode.panel.unseen.text() + w.paint_mode.why_unseen()
+    w.edit_mode.set_mode("object")

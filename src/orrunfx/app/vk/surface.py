@@ -34,6 +34,7 @@ from PySide6.QtWidgets import QWidget
 BACKDROP_EVERY = 0.12  # s between the copies handed to the glass stage (as the GL viewport)
 BACKDROP_SCALE = 16  # they are this many times smaller than the frame
 PACE_MS = 4  # while the last frame's GPU work is unfinished, the next frame waits this long and asks again
+BEHIND_S = 0.3  # a picture out of date for less than this is on its way, not late
 
 
 def render_device():
@@ -168,6 +169,9 @@ class VkSurfaceWidget(QWidget):
         self._backdrop_t = 0.0
         self._readback_img: QImage | None = None
         self._pending = False
+        self._on_screen: tuple | None = None  # what the last finished frame shows, and what the one being drawn will
+        self._drawing: tuple | None = None
+        self._behind_since: float | None = None
         # frame pacing: the last shown frame's submission; no new frame is recorded until it finished, so a slow or
         # shared GPU (another app's jobs, a long path-traced frame) never backs the queue up into a blocking
         # acquire/present on the window's thread (SlangPy holds Python's lock while it waits)
@@ -237,6 +241,24 @@ class VkSurfaceWidget(QWidget):
         if done:
             self._inflight = None
         return not done
+
+    def picture_of(self) -> tuple:
+        """What a picture is made from, to tell whether the one on screen shows it."""
+        return ()
+
+    def behind(self) -> bool:
+        """Whether what is on screen has been out of date for a moment: the status then can't say Ready."""
+        if self._drawing is not None and not self.gpu_busy():
+            self._on_screen, self._drawing = self._drawing, None
+        now, seen = self.picture_of(), self._on_screen
+        same = seen is not None and len(now) == len(seen) and all(
+            a == b if isinstance(a, (int, float)) else a is b for a, b in zip(now, seen, strict=True))
+        if same or not self.isVisible():
+            self._behind_since = None
+            return False
+        t = time.monotonic()
+        self._behind_since = self._behind_since or t
+        return t - self._behind_since > BEHIND_S
 
     def _frame_tick(self) -> None:
         self._pending = False
@@ -366,6 +388,7 @@ class VkSurfaceWidget(QWidget):
     def _show_frame(self) -> None:
         w, h = self.device_size()
         t0 = time.perf_counter()
+        shows = self.picture_of()
         dev = self.device
         on_surface = self._ensure_surface(w, h)
         enc = dev.create_command_encoder()
@@ -412,6 +435,7 @@ class VkSurfaceWidget(QWidget):
             if small is not None:
                 self._backdrop_wait = (None, small)
                 self._backdrop_flush()
+        self._drawing = shows
         self.frame_ms = (time.perf_counter() - t0) * 1e3
         self.frame_done(self.frame_ms)
 

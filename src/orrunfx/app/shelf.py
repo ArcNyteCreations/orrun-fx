@@ -50,7 +50,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool("Create", "character", "Character", "outliner_ob_armature", "Import a character package"),
     Tool("Create", "marker", "Marker", "marker_hlt", "Add a marker at this frame  (M)"),
     Tool("Simulate", "play", "Play", "play", "Play or pause  (Space)"),
-    Tool("Simulate", "reset", "Reset", "file_refresh", "Back to frame 0  (Home)"),
+    Tool("Simulate", "reset", "Reset", "file_refresh", "Back to frame 0  (Shift+Home)"),
     Tool("Simulate", "cook", "Cook all", "render_animation", "Cook every frame to the end of the range"),
     Tool("Simulate", "cancel", "Stop", "cancel", "Stop cooking, keeping the frames already cooked  (Esc)"),
     Tool("Rig", "pose", "Pose", "outliner_ob_armature", "Pose the selected character: drag a joint, hand or foot on the body"),

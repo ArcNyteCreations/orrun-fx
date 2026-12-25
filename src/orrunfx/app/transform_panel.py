@@ -17,9 +17,10 @@ ROWS = (("location", "Location", " m", 0.01, 4, "Where its centre is"),
         ("scale", "Scale", "", 0.01, 4, "How much bigger or smaller than its own size"))
 
 
-def fill(win, key: str) -> str | None:
+def fill(win, key: str, under=None) -> str | None:
     """Add the title, the Transform and the Look sections of a shape to the sidebar. Returns the node that holds the shape's own
-    settings, or None when it has no place of its own (points, a curve set)."""
+    settings, or None when it has no place of its own (points, a curve set). ``under(base)`` adds what comes right under the
+    Transform."""
     try:
         at = win.engine.object_place(key, float(win.slider.value()))
     except CommandError:
@@ -52,6 +53,8 @@ def fill(win, key: str) -> str | None:
     b.clicked.connect(lambda: win.ops.key())
     panel.body_layout.addWidget(b)
     win.params_layout.addWidget(panel)
+    if under is not None:
+        under(at["base"])
     from . import look_panel, move_view
 
     if not win.ops.is_empty(key):
@@ -64,6 +67,10 @@ def fill(win, key: str) -> str | None:
     if any(s.type == "field" for s in G.type_for(nodes[at["base"]]).outputs):
         win.params_layout.addWidget(_physics(win, key))
     return at["base"]
+
+
+def _simulated(scene) -> bool:
+    return any(getattr(scene, k, None) for k in ("rigid_boxes", "breakables", "fluids", "garments", "straps", "liquid_bodies", "gas_domains", "mpm_bodies", "hair"))
 
 
 def _physics(win, key: str) -> PropPanel:
@@ -79,6 +86,11 @@ def _physics(win, key: str) -> PropPanel:
     tick.clicked.connect(lambda on: win.ops.collides(key, bool(on)))
     panel.body_layout.addWidget(tick)
     win._collides = tick
+    if mu is None and _simulated(win.engine.scene):
+        off = QLabel("Cloth, liquid and rigid boxes pass through it while this is off")
+        off.setObjectName("faint")
+        off.setWordWrap(True)
+        panel.body_layout.addWidget(off)
     if mu is not None:
         line = QHBoxLayout()
         lab = QLabel("Friction")

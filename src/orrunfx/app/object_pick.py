@@ -350,13 +350,17 @@ class Picks:
         return node is not None and g["nodes"][AT.base_of(g, node)]["type"] == "empty"
 
     def carried(self) -> np.ndarray | None:
-        """How far what the active object hangs on has moved it, for its handles; None when it is turned or scaled too (the
-        handles work in the object's own place; G, R and S work anywhere)."""
+        """How far the active object's handles go along with it: what it hangs on has moved it, and a part picked inside it is
+        moved by the steps after that part. None when they turn or scale it too (the handles work in the object's own place;
+        G, R and S work anywhere)."""
         got = self.current()
         e = self.win.engine
-        if got is None or not got[1] or got[0] in e.own_space or not AT.stages((self.graph.get("props") or {}).get(got[0])):
+        if got is None or not got[1]:
             return np.zeros(3)
-        F = AT.Places(self.graph, e.scene, float(self.win.slider.value()), e.motion).carried(got[0])
+        at, end, node = float(self.win.slider.value()), self.end(got[0]), self.win.selected_node
+        F = AT.moved_after(self.graph, node, end, at, e.scene.settings.fps) if end and node in self.graph["nodes"] else np.eye(4)
+        if got[0] not in e.own_space and AT.stages((self.graph.get("props") or {}).get(got[0])):
+            F = AT.Places(self.graph, e.scene, at, e.motion).carried(got[0]) @ F
         return F[:3, 3].copy() if np.allclose(F[:3, :3], np.eye(3), atol=1e-6) else None
 
     def ties(self) -> np.ndarray:

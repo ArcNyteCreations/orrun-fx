@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QAbstractSpinBox,
@@ -157,11 +158,20 @@ class EditorFocus(QObject):
         t = e.type()
         if t == QEvent.Enter and self._may_take_focus():
             self.widget.setFocus(Qt.MouseFocusReason)
+        elif (t == QEvent.MouseMove and not e.buttons() and not self.widget.hasFocus()  # back from a panel over it: no Enter then
+              and self.widget.childAt(e.position().toPoint()) is None and self._may_take_focus()):
+            self.widget.setFocus(Qt.MouseFocusReason)
         elif (t == QEvent.ShortcutOverride and e.key() in self.keys
               and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)):
             e.accept()
             return True
         return False
+
+    @staticmethod
+    def under_mouse() -> QWidget | None:
+        """The editor the mouse is right over, not over a panel or a button in it."""
+        w = QApplication.widgetAt(QCursor.pos())
+        return w if w is not None and any(isinstance(c, EditorFocus) for c in w.children()) else None
 
     def _may_take_focus(self) -> bool:
         from PySide6.QtWidgets import (

@@ -355,3 +355,31 @@ def test_a_click_between_the_fields_keeps_the_pick(app, win):
         QTest.mouseClick(at, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(at.width() - 2, at.height() - 2))
         settle(app, w)
         assert w.ops.current() == key, at
+
+
+def test_a_new_shapes_place_and_size_are_both_in_sight(app, win):
+    """Size was at the bottom of the panel, under the look, the parent and the physics, and new shapes came in away from the
+    middle (every table bot, 2026-12-24)."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QScrollArea
+
+    w = win
+    w.resize(1920, 1080)
+    w.set_shading("wire")  # the panel is what is looked at
+    for kind, _word, _art, _tip, params, up in w.SHAPES:
+        w.add_shape(kind)
+        settle(app, w)
+        key = w.ops.current()[0]
+        assert w.engine.object_place(key)["location"] == pytest.approx([0.0, 0.0, up]), kind
+        app.processEvents()
+        base = "field_box" if kind == "floor" else kind
+        assert w.engine.get_node(key)["type"] == base
+        for field in ((key, "location", "x"), *((o, k, a) for o, k, a in w._lens_spins if k in params)):
+            s = w._lens_spins[field]
+            box = s.parentWidget()
+            while box is not None and not isinstance(box, QScrollArea):
+                box = box.parentWidget()
+            seen = box.viewport()
+            assert seen.rect().contains(s.mapTo(seen, QPoint(0, 0))) and seen.rect().contains(s.mapTo(seen, s.rect().bottomRight())), (kind, field)
+        w.send("new_scene")
+        settle(app, w)

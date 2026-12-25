@@ -121,6 +121,17 @@ class ObjectOps(QObject, Picks):
         if got is not None:
             self.win._graph_edit("combine_objects", object=got[0], other=other, how=how)
 
+    def join(self, keys: list[str] | None = None) -> None:
+        """Ctrl+J: the picked shapes become one object, the active one's (the last picked), as in Blender."""
+        keys = keys or self.several()
+        if len(keys) < 2:
+            self.win.notice("Join needs two shapes or more: Shift+click them, then Ctrl+J", 5000)
+            return
+        looks = [SO.look(self.graph, k) for k in keys]
+        self.win._graph_edit("join_objects", objects=keys[::-1])
+        if any(x != looks[-1] for x in looks):
+            self.win.notice(f"One object has one material: all of it takes {self.label(keys[-1])}'s", 7000)
+
     def rename(self, key: str, text: str) -> None:
         text = text.strip()
         if text and text != SO.label(self.graph, key):  # (typing the name on show keeps it as the name)
