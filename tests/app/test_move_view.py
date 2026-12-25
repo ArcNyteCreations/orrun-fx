@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Follow Path by mouse: pick the place, the way with its three dots, and the sidebar's settings."""
+"""Animate to Point by mouse: pick the place, the way with its three dots, and the sidebar's settings."""
 
 import os
 

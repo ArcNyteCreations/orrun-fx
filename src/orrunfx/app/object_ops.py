@@ -45,7 +45,7 @@ class ObjectOps(QObject, Picks):
         self.box = BoxPick(self)
         self.many: list[str] = []  # the objects that follow the mouse together, when there are several
         self.kind: Any = None  # the move, turn or scale that follows the mouse now
-        self.travel = False  # the move is to where it goes (Follow Path), not of the thing itself
+        self.travel = False  # the move is to where it goes (Animate to Point), not of the thing itself
 
     # -- which object ---------------------------------------------------------------------------------
     @property
@@ -143,7 +143,7 @@ class ObjectOps(QObject, Picks):
         if off and self._told != (self.win.scene_path,):
             self._told = (self.win.scene_path,)
             names = ", ".join(self.label(k) for k in off[:3]) + ("..." if len(off) > 3 else "")
-            self.win.notice(f"It passes through {names} until you tick Collides (select the shape, then Physics in the sidebar)", 9000)
+            self.win.notice(f"It passes through {names} until you tick Collision (select the shape, then Physics in the sidebar)", 9000)
 
     def shown(self, key: str, what: str = "view") -> bool:
         return bool(SO.records(self.graph).get(key, {}).get(what, True))

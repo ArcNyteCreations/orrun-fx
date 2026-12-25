@@ -100,7 +100,7 @@ def test_the_status_never_says_ready_while_work_runs(app, w, monkeypatch):
         if w.pending:
             said.add(w.stage.status_text)
         time.sleep(0.02)
-    assert said and not any("Ready" in s or "Not cooked" in s for s in said), said
+    assert said and not any("Ready" in s or "Not simulated" in s for s in said), said
     go = [False]
 
     def work():

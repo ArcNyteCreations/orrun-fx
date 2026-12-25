@@ -107,7 +107,7 @@ class MoveCommands:
         out = next((s for s in g.type_of(node).outputs if s.type in M.TYPES), None)
         move, _, have = _end(g, node, out.name, out.type) if out is not None else (node, "", False)
         if not have:
-            raise CommandError(f"{name!r} has no Follow Path to remove")
+            raise CommandError(f"{name!r} has no Animate to Point to remove")
         before = next(((e["from"], e["out"]) for e in g.links if e["to"] == move), None)
 
         def change(g: G.Graph) -> None:

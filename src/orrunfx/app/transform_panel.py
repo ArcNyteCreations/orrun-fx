@@ -72,7 +72,7 @@ def _physics(win, key: str) -> PropPanel:
 
     mu = SO.records(win.engine.scene.graph).get(key, {}).get("collides")
     panel = PropPanel("Physics")
-    tick = QCheckBox("Collides")
+    tick = QCheckBox("Collision")
     tick.setChecked(mu is not None)
     tick.setToolTip("Cloth, liquid, smoke and rigid boxes stop at it instead of passing through.\n"
                     "Rigid boxes meet a keyed shape where it is at the first frame")

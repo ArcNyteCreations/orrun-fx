@@ -99,7 +99,7 @@ def panel(win, key: str) -> PropPanel | None:
         out.body_layout.addWidget(lab)
     if at["changes"]:
         line = QVBoxLayout()
-        for word, how, tip in (("Detach", {}, "Let it go for the whole shot; it stays where it is now"),
+        for word, how, tip in (("Clear Parent", {}, "Let it go for the whole shot; it stays where it is now"),
                                (f"Put Down at {frame:g}", {"from_here": True}, "Let it go from this frame on")):
             b = QPushButton(word)
             b.setToolTip(tip)
@@ -107,7 +107,7 @@ def panel(win, key: str) -> PropPanel | None:
             line.addWidget(b)
         out.body_layout.addLayout(line)
     if at["children"]:
-        b = QPushButton(f"Select What Hangs on It ({len(at['children'])})")
+        b = QPushButton(f"Select Children ({len(at['children'])})")
         b.clicked.connect(lambda: ops.set_picked(at["children"]))
         out.body_layout.addWidget(b)
     _groups(win, key, out)
@@ -141,7 +141,7 @@ def _groups(win, key: str, out: PropPanel) -> None:
     add.activated.connect(lambda i: win.send("group_objects", objects=[key], name=add.currentData() or win.ops.free_group()) if i else None)
     line.addWidget(add)
     out.body_layout.addLayout(line)
-    tick = QCheckBox("Can be clicked in the view")
+    tick = QCheckBox("Selectable")
     tick.setToolTip("Off: clicks and boxes in the view pass it by; the list still selects it")
     tick.setChecked(((g.get("props") or {}).get(key) or {}).get("selectable", True) is not False)
     tick.clicked.connect(lambda on: win.send("set_object_props", name=key, values={"selectable": bool(on)}))

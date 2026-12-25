@@ -216,7 +216,7 @@ def test_a_cloth_sheet_drapes_over_a_shape_that_collides(app, win, monkeypatch):
     w.autocook_btn.setChecked(False)
     w.add_object("garment")
     settle(app, w)
-    assert any("passes through Sphere until you tick Collides" in t for t in said)
+    assert any("passes through Sphere until you tick Collision" in t for t in said)
     key = next(o["id"] for o in w.engine.list_objects()["objects"] if o["node"])
     assert w.selected.startswith("cloth")
     w.ops.collides(key, True)
