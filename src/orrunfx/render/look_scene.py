@@ -421,7 +421,7 @@ def bring_beside(b, rows, given: dict) -> None:
     if not here:
         return
     i = next(iter(here.values()))
-    both = {**USUAL, **(FOLK if here.keys() & FOLK.keys() else {})}
+    both = {**USUAL, **(FOLK if here.keys() & (FOLK.keys() - {"embers", "flame"}) else {})}
     g = {**given, **b.looks[i][3]}
     made = (look_code.matgraph(L.load(look(n))[0], sizes, rows, False, g) for n, sizes in both.items())
     b.sc.materials[i].graph.beside = [(m.code, m.lobes) for m in made]

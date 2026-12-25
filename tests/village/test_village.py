@@ -790,3 +790,69 @@ def test_a_kind_without_walls_knows_how_high_it_stands():
         b = build(D.design(kind, P.whose(kind), "", 0.5, 1), "village")
         top = max([b.boxes()[..., 2].max() if len(b.which) else 0.0] + [np.asarray(s.geo.attribs["point"]["P"])[:, 2].max() for s in b.sheets])
         assert 0.8 * TALL[kind] < top < 1.2 * TALL[kind], (kind, top)
+
+
+# -- faults a review found, 2026-12-24 ----------------------------------------------------------------------------------------------
+def test_a_kind_made_of_skins_stands_on_the_land():
+    from orrunfx.village.terrace import terrace
+
+    for kind in ("great tree", "spring", "tree house", "hide tent", "mine"):
+        b = build(D.design(kind, P.whose(kind)), "far")
+        assert terrace(b, lambda x, y: 0 * x + 100.0, sheets=True)[0] == pytest.approx(100.0), kind
+    up, bank = terrace(build(D.design("great tree", "elf"), "far"), lambda x, y: 0.2 * x, sheets=True)
+    assert up > 0.2 and bank is not None
+
+
+def test_a_style_of_your_own_is_kept_to():
+    mine = ST.own("half timber", wash=(0.1, 0.2, 0.3), cover="tile", pitch=45, shutters="both")
+    for k in range(12):
+        v = ST.varied(mine, 0.8, np.random.default_rng(k))
+        assert (v.wash, v.cover, v.pitch, v.shutters, v.roof, v.pattern) == (mine.wash, mine.cover, mine.pitch, mine.shutters, mine.roof, mine.pattern) and v.tint != mine.tint
+
+
+def test_large_people_get_the_room_their_tents_take():
+    from dataclasses import replace
+
+    for kind, who in (("hide tent", "orc"), ("bower", "elf")):
+        for height in (P.PEOPLES[who].height, 2.6, 4.0):
+            d = D.design(kind, replace(P.PEOPLES[who], height=height), "", 1.0, 1)
+            q = np.vstack([np.asarray(s.geo.P, float) for s in build(d, "far").sheets])
+            q, box = q[q[:, 2] < 1.8], d.box()
+            assert q[:, 0].min() > box[0] - 0.7 and q[:, 1].min() > box[1] - 0.7 and q[:, 0].max() < box[2] + 0.7 and q[:, 1].max() < box[3] + 0.7, (kind, height)
+
+
+def test_no_fire_or_lamp_burns_in_a_ruin():
+    for kind in ("war fire", "orc forge", "smelter", "mountain hall", "mine", "spring"):
+        d = D.design(kind, P.whose(kind))
+        for age, lit in ((0.0, True), (1.0, False)):
+            b = build(d, "village", A.wear(d, age, "time", 1, ()))
+            lamps = b.tone[[b.names[w] == "lamp" for w in b.which]]
+            glows = any(s.look in ("embers", "flame") for s in b.sheets) or bool(len(lamps) and lamps[:, :3].max() > 0.1)
+            assert glows == lit, (kind, age)
+
+
+def test_a_rule_of_your_own_means_the_kind_it_names():
+    needs = P.what_they_build(P.Settlement("elf", count=200), (*P.RULES, P.rule_from({"kind": "tavern", "least": 1})))
+    assert "tavern" in {n.kind for n in needs}
+
+
+def test_one_you_changed_keeps_its_style_when_the_town_shrinks():
+    big = P.Settlement("human", count=3000, style="half timber", variety=0.8, size="town")
+    small = P.changed(big, count=700)
+    was = {n.name: n for n in P.what_they_build(big) if n.kind in ("tavern", "smithy", "bakery")}
+    assert len({n.style for n in was.values()}) > 1
+    for name, n in was.items():
+        now = P.kept(small, n.kind, name)
+        assert (now.style, now.variety, now.seed, now.wealth) == (n.style, n.variety, n.seed, n.wealth)
+
+
+def test_no_bridge_runs_through_a_roof():
+    o = Y.layout(P.Settlement("elf", count=200, work=(("crafts", 1.0),), wealth=0.7, evenness=0.9, seed=18), FLAT)
+    assert o.bridges
+    for a, b in o.bridges:
+        t = np.linspace(0, 1, 60)[:, None]
+        line = np.asarray(a) + (np.asarray(b) - np.asarray(a)) * t
+        for p in o.places:
+            if p.design.kind in ("pavilion", "elven hall", "bower"):
+                near = np.hypot(*(line[:, :2] - p.corners().mean(0)).T).min()
+                assert near > 3.0 or p.z + p.design.tall() < line[:, 2].min(), p.need.name

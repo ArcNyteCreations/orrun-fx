@@ -266,6 +266,27 @@ def _erfinv(x):
     return np.sign(x) * np.sqrt(np.sqrt(t * t - L / a) - t)
 
 
+def _shared(s: Settlement) -> float:
+    """How well built the buildings everyone uses are."""
+    return min(1.0, s.wealth + 0.15)
+
+
+def _need(s: Settlement, kind, why, name, wealth, people=0, near=(), room=1.0) -> Need:
+    """A building with the style and the chance numbers its name gives it."""
+    plain = isinstance(s.style, str) or STYLES.get(s.style.name) == s.style  # a style changed by hand is kept to
+    variety = s.variety * (0.45, 1.0, 1.0, 1.0)[_SIZES.index(s.size)]  # a village's houses went up together
+    style = among(s.built_in, wealth, variety, named_rng(s.seed, name, "style")) if plain else ""
+    style = style if plain and style != s.built_in else s.style or s.folk.style
+    return Need(kind, why, name, wealth, people, near, room, int(named_rng(s.seed, name).integers(1 << 30)), style, variety=variety)
+
+
+def kept(s: Settlement, kind: str, name: str) -> Need:
+    """One you changed, when the rules no longer ask for it: built as it was."""
+    mine = OWN.get((s.folk.name, s.built_in), {})
+    shared = {mine.get(r.kind, (r.kind,))[0] for r in RULES}
+    return _need(s, kind, "You changed it, so it stays", name, _shared(s) if kind in shared else s.wealth)
+
+
 def what_they_build(s: Settlement, rules: Iterable[Rule] = RULES) -> list[Need]:
     """Every building of the place and why it is there, the shared ones first."""
     s.checked()
@@ -274,20 +295,17 @@ def what_they_build(s: Settlement, rules: Iterable[Rule] = RULES) -> list[Need]:
 
     mine = OWN.get((s.folk.name, s.built_in), {})
     crowd = _SIZES.index(s.size)
-    plain = isinstance(s.style, str) or STYLES.get(s.style.name) == s.style  # a style changed by hand is kept to
-    variety = s.variety * (0.45, 1.0, 1.0, 1.0)[crowd]  # a village's houses went up together
 
-    def add(kind, why, wealth, people=0, near=(), room=1.0):
-        kind, why = mine.get(kind, (kind, why))
+    def add(kind, why, wealth, people=0, near=(), room=1.0, theirs=True):
+        if theirs:
+            kind, why = mine.get(kind, (kind, why))
         seen[kind] = seen.get(kind, 0) + 1
         name = f"{kind} {seen[kind]}"
-        style = among(s.built_in, wealth, variety, named_rng(s.seed, name, "style")) if plain else ""
-        style = style if plain and style != s.built_in else s.style or s.folk.style
-        out.append(Need(kind, why, name, wealth, people, near, room, int(named_rng(s.seed, name).integers(1 << 30)), style, variety=variety))
+        out.append(_need(s, kind, why, name, wealth, people, near, room))
 
     for r in rules:
         for _ in range(how_many(r, s)):
-            add(r.kind, r.why, min(1.0, s.wealth + 0.15), 0, r.near, r.room)
+            add(r.kind, r.why, _shared(s), 0, r.near, r.room, r in RULES)  # (a rule of your own means the kind it names)
     farm = s.share("farming") + s.share("herding")
     for i, w in enumerate(households(s)):
         farmer = named_rng(s.seed, "farmer", i).random() < farm and crowd < 2

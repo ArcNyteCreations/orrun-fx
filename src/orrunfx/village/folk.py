@@ -1165,3 +1165,20 @@ TALL = {
     "great tent": 7.1, "trophies": 5.8, "war fire": 2.0, "orc forge": 4.2, "lookout": 10.8, "beast pen": 2.7, "mine": 7.3, "mine shaft": 4.8,
     "spoil heap": 2.9, "ore wash": 2.7, "smelter": 4.8, "delved house": 5.0, "mountain hall": 12.3,
 }  # fmt: skip
+
+
+def larger(kind: str, f: float, wealth: float) -> float:
+    """How much more room than in the table above one takes that is made for large people."""
+    if kind == "hide tent":
+        return max(1.0, (1.9 + 1.3 * wealth) * f / 3.25)
+    if kind == "bower":
+        return max(1.0, ((2.5 + 0.7 * wealth) * (0.4 + 0.6 * f) + 1.1) / 4.6)
+    return 1.0
+
+
+def cold(k: Kit) -> None:
+    """Fires and lamps are out where nobody has lived for long."""
+    for s in k.sheets:
+        if s.look == "embers":
+            s.look = "ground"
+    k.tone = [(0.02, 0.02, 0.02, t[3]) if n == "lamp" else t for n, t in zip(k.names, k.tone, strict=True)]

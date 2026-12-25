@@ -983,6 +983,7 @@ def _bridges(out: Layout) -> list[tuple]:
     at = np.array([(p.x, p.y) for p in T])
     trees = np.array([(p.x, p.y) for p in out.places if p.need.kind in ("tree house", "great tree")])
     top = [p.z + tree_level(p.design) for p in T]
+    roofs = np.array([(*p.corners().mean(0), 0.5 * max(b[2] - b[0], b[3] - b[1]), p.z + p.design.tall()) for p in out.places if p.need.kind not in ("tree house", "great tree") for b in [p.design.box()]]).reshape(-1, 4)
     D = np.linalg.norm(at[:, None] - at, axis=2)
     many, made = np.zeros(len(T), int), []
     for i, j in sorted(zip(*np.triu_indices(len(T), 1), strict=True), key=lambda q: D[q]):
@@ -993,6 +994,10 @@ def _bridges(out: Layout) -> list[tuple]:
         s = (trees - at[i]) @ u
         near = np.abs((trees - at[i]) @ np.array([-u[1], u[0]]))
         if ((s > 1.0) & (s < D[i, j] - 1.0) & (near < 2.6)).any():
+            continue
+        t = (roofs[:, :2] - at[i]) @ u  # nor through a roof
+        off = np.abs((roofs[:, :2] - at[i]) @ np.array([-u[1], u[0]]))
+        if ((t > -roofs[:, 2]) & (t < D[i, j] + roofs[:, 2]) & (off < roofs[:, 2] + 0.8) & (roofs[:, 3] > min(top[i], top[j]) - 1.5)).any():
             continue
         turns = [math.atan2(v[1], v[0]) - p.turn for v, p in ((u, T[i]), (-u, T[j]))]
         if any(abs((a + 0.5 * math.pi - 0.3 + math.pi) % (2 * math.pi) - math.pi) < 0.85 for a in turns):  # where the stair comes up

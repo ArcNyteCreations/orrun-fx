@@ -15,7 +15,7 @@ from . import openings as O
 from . import roofs as R
 from . import walls as W
 from .design import Design, Hearth, Part, Stair
-from .folk import FREE
+from .folk import FREE, cold
 from .kit import GROUND, OAK_IN, Built, Kit, frame, rot, unit
 from .walls import Hole, Wall
 
@@ -120,6 +120,8 @@ class _Maker:
             return
         if self.d.kind in FREE:
             FREE[self.d.kind][0](self.k, self, self.d.people.scale, self.d.wealth)
+            if self.wear.age >= 0.5:
+                cold(self.k)
             return
         for n, p in enumerate(self.d.parts):
             self.part(n, p)

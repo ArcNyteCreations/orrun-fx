@@ -438,7 +438,7 @@ USUAL = {
     "glass": _TURN,
     "street": {**_TURN, "wet": 1, "worn": 1},
 }
-# And what else other peoples and miners build of (folk.py): brought in only where one of these is there
+# And what else other peoples and miners build of (folk.py): brought in only where one of these is there, a fire aside, since any house has one
 FOLK = {
     **dict.fromkeys(("treebark", "hide", "bone", "crag", "turf", "glow"), _TONED),
     "leaf": {"c0": 4, "c1": 4, "c2": 4, "tone": 4, "at": 3},

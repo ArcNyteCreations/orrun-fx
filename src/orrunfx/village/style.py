@@ -119,11 +119,14 @@ def varied(s: Style, variety: float, rng) -> Style:
     """The same way of building by another hand: its own colour of wash and paint, darker or paler timber, a steeper roof, a jetty or none."""
     if variety <= 0:
         return s
+    yours = STYLES.get(s.name) != s  # changed by hand: only its colours shift a little, as between two batches of the same paint
     v = float(variety)
     mixed = lambda a, b, t: tuple(x + (y - x) * t for x, y in zip(a, b, strict=True))  # noqa: E731
     turn = lambda t, much: tuple(x * g for x, g in zip(t, rng.uniform(1 - much, 1 + much) * rng.uniform(1 - 0.3 * much, 1 + 0.3 * much, 3), strict=True))  # noqa: E731
     kw: dict = {"stone": turn(s.stone, 0.35 * v), "tint": turn(s.tint, 0.45 * v), "oak": turn(s.oak, 0.75 * v), "high": s.high * rng.uniform(1 - 0.12 * v, 1 + 0.12 * v), "windows": s.windows * rng.uniform(1 - 0.3 * v, 1 + 0.4 * v)}
-    if s.name in MIX:
+    if yours:
+        kw = {k: kw[k] for k in ("stone", "tint", "oak")}
+    elif s.name in MIX:
         kw |= {"wash": mixed(s.wash, WASHES[rng.integers(len(WASHES))], min(1.0, 1.5 * v)), "paint": mixed(s.paint, PAINTS[rng.integers(len(PAINTS))], min(1.0, 1.5 * v))}
         if s.shutters != "none" and rng.random() < 0.6 * v:
             kw["shutters"] = ("none", "left", "right", "both")[rng.integers(4)]
@@ -133,7 +136,7 @@ def varied(s: Style, variety: float, rng) -> Style:
             kw["jetty"] = s.jetty * (rng.random() > 0.5 * v) * rng.uniform(1 - 0.4 * v, 1 + 0.4 * v)
         if s.cover in ("tile", "slate") and rng.random() < 0.35 * v:
             kw["cover"] = "slate" if s.cover == "tile" else "tile"
-    if s.roof != "flat" and s.pitch:
+    if not yours and s.roof != "flat" and s.pitch:
         kw["pitch"] = s.pitch + float(rng.uniform(-9.0, 7.0)) * v
         if s.roof == "gable" and rng.random() < 0.3 * v:
             kw["roof"] = "hip"

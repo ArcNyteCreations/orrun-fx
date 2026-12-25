@@ -23,7 +23,7 @@ from ..village import roofs as VR
 from ..village import style as VS
 from ..village import town as VT
 from ..village import walls as VW
-from ..village.kit import MODELS, named_rng
+from ..village.kit import MODELS
 from .geometry import Geometry
 from .nodegraph import KEY_EXTRA, GraphError, Socket
 from .scatter_nodes import box_of, box_param, flag, from_json, ground_of, num, pick, said, text, vec, whole
@@ -118,7 +118,7 @@ def _buildings(G, S, p, ctx):
         for name in change:  # one you changed stays when the others grow fewer
             kind = str(name).rstrip("0123456789").strip()
             if name not in known and kind in VD.KINDS:
-                needs.append(VP.Need(kind, "You changed it, so it stays", name, s.wealth, 0, seed=int(named_rng(s.seed, name).integers(1 << 30)), style=s.style or s.folk.style))
+                needs.append(VP.kept(s, kind, name))
         needs = [n for n in needs if n.kind not in out and n.name not in out]
         needs = [_with(n, change[n.name]) if n.name in change else n for n in needs]
         return Buildings(s, tuple(needs), tuple(rules))
@@ -314,7 +314,7 @@ def _building(G, S, p, ctx):
             from ..village.terrace import terrace, turned
 
             ground = Land(t, None, 0.5, None, getattr(t, "stand", None))
-            up, bank = terrace(b, turned(lambda x, y: ground.at(x, y)[0][:, 2], at, math.radians(p["turn"])), p["seed"])
+            up, bank = terrace(b, turned(lambda x, y: ground.at(x, y)[0][:, 2], at, math.radians(p["turn"])), p["seed"], sheets=d.reach is not None)
             at = at + [0.0, 0.0, up]
             items = [(b, R, at), *([(bank, R, at)] if bank else [])]
         g = plan(d)

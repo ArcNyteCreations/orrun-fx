@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .folk import FREE, TALL
+from .folk import FREE, TALL, larger
 from .kit import named_rng
 from .people import PEOPLES, People
 from .roofs import PITCH
@@ -152,7 +152,9 @@ class Design:
 
     def tall(self) -> float:
         """How high it stands: to its eaves, or to its top for one with no walls of its own."""
-        return TALL.get(self.kind) or max((p.eaves for p in self.parts), default=2.0)
+        if self.kind in TALL:
+            return TALL[self.kind] * larger(self.kind, self.people.scale, self.wealth)
+        return max((p.eaves for p in self.parts), default=2.0)
 
     def box(self) -> tuple[float, float, float, float]:
         """What it covers with its eaves."""
@@ -214,7 +216,9 @@ def design(kind: str, people: People | str = "human", style: Style | str = "", w
     if kind in FREE:
         if bad := next((w for w in ("wing", "shed", "loft", "chimney") if change.get(w) is True), None):
             raise ValueError(f"a {kind} can't have a {bad}")
-        _, d.reach, d.door, _ = FREE[kind]
+        g = larger(kind, folk.scale, wealth)
+        _, box, door, _ = FREE[kind]
+        d.reach, d.door = tuple(g * x for x in box), tuple(g * x for x in door)
         return d
     rng = named_rng(seed, kind, "plan")
     say = lambda name, chance: bool(change[name]) if change.get(name) is not None else rng.random() < chance  # noqa: E731

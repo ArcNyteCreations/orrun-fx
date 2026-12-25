@@ -15,10 +15,15 @@ EDGE = 0.8  # metres of level ground round what stands there
 STEEP = 0.62  # how steep banked earth lies
 
 
-def terrace(b: Built, land, seed: int = 1, cell: float = 0.25) -> tuple[float, Built | None]:
-    """(how high the building has to stand, the bank of earth round it). ``land(x, y)``: the ground's height in the building's own frame."""
+def terrace(b: Built, land, seed: int = 1, cell: float = 0.25, sheets: bool = False) -> tuple[float, Built | None]:
+    """(how high the building has to stand, the bank of earth round it). ``land(x, y)``: the ground's height in the building's own frame.
+    ``sheets``: what is one skin and not laid of pieces stands on the ground as well (a trunk, a tent, a heap of rock)."""
     box = b.boxes()
     low = box[box[:, 0, 2] < 0.3]
+    if sheets:
+        P = np.vstack([np.zeros((0, 3)), *(np.asarray(s.geo.P, float) for s in b.sheets)])
+        at = np.unique(np.round(P[P[:, 2] < 0.3, :2] / cell), axis=0) * cell
+        low = np.concatenate([low, np.stack([np.column_stack([at - 0.01, 0 * at[:, :1]]), np.column_stack([at + 0.01, 0 * at[:, :1]])], 1)])
     if not len(low):
         return 0.0, None
     a, c = low[:, 0, :2].min(0), low[:, 1, :2].max(0)

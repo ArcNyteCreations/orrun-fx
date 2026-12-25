@@ -21,7 +21,7 @@ any of it aged into a ruin. Code: `src/orrunfx/village/` (what is built), `src/o
 1. **Village People** says who they are: the people (human, elf, dwarf, orc, or your own body height and household), the size
    (village, town, city, capital), how many, what they live from, how rich and how evenly, who leads, how threatened, what faith.
 2. **What They Build** turns that into a list, each with its *why*. The rules are a table, not code: *Own rules* takes rows that
-   replace or add to the usual ones. *Leave out*, *Changes* and *Added* hold what you decided on single buildings.
+   replace or add to the usual ones, and mean the kind they name (a tavern in an elven village is then a tavern, not a pavilion). *Leave out*, *Changes* and *Added* hold what you decided on single buildings.
 3. **Village Layout** finds each a place: streets first, then what must stand together or apart (the smithy off the thatch, the
    smokehouse by the water at the edge), a way to every door, a wall when they need one. Ways keep to a limit people can walk (a
    street rises 12 cm a metre, a lane 16, a path 22, a doorstep path 30), also where two meet, and none runs through a building.
