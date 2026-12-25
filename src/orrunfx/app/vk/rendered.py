@@ -573,6 +573,7 @@ class RenderedView:
         self.results = results  # UiResults: the bake thread's news reaches the window only through it
         self.baker: NtcBaker | None = None
         self._stale = False
+        self._new_model = False  # a bake landed: the next renderer is a new one, the one that is up can't take the model
         self.film_notes: list[str] = []
         self.status: str | None = None  # the line over the view while a scene is prepared, or why Rendered stopped
         self._colour: tuple = ()  # what the display pass was last given: view, display, exposure, colour settings
@@ -630,7 +631,7 @@ class RenderedView:
             self._baked()
 
     def _baked(self) -> None:
-        self._stale = True
+        self._stale = self._new_model = True
         if self.on_baked is not None:
             self.on_baked()
 
@@ -865,7 +866,7 @@ class RenderedView:
         whole = self.film_preview and can_bake()  # the still view's film preview: film mode on a hardware GPU
         kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings,
               "room": any(_paint_in(x) is not None for x in key or ())}  # for a quick picture of the paint
-        if self.sv is not None and self._retiled(sc, exposure, plan, not _quick(key)):
+        if self.sv is not None and not self._new_model and self._retiled(sc, exposure, plan, not _quick(key)):
             self.key, self.failed, self.status = key, None, None
             self.notes = notes
             self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
@@ -879,6 +880,7 @@ class RenderedView:
                 film = self.sv.take_film() or film
             self.sv.release()
         self.sv = None  # the old renderer's GPU memory goes before the new one's
+        self._new_model = False
         self._film_kw = kw
         try:
             self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=exposure,

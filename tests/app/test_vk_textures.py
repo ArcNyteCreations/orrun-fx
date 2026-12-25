@@ -113,6 +113,8 @@ def test_textures_off_the_import_show_the_display_colour(vk_app, prop):
     assert red < 0.005 and blue < 0.005
 
 
+@pytest.mark.slow  # two renderers and a bake: 9 min without a graphics card
+@pytest.mark.timeout(1800)
 def test_auto_bakes_neural_models_in_the_background(vk_app, prop, monkeypatch):
     """Auto over budget: the renderer wants the store neural, the baker makes its model on its own device (here
     with a test-sized schedule), and the next frame rebuilds the view with the model: still the checker."""
@@ -128,6 +130,7 @@ def test_auto_bakes_neural_models_in_the_background(vk_app, prop, monkeypatch):
     rv.ntc_settings = NTC.TrainSettings(**FAST_BAKE)
     monkeypatch.setattr(RD, "_BAKER", [])  # a baker of this test's own
     monkeypatch.setattr(RD, "can_bake", lambda: True)  # lavapipe: the app only bakes on hardware GPUs
+    monkeypatch.setattr(RD, "can_warm", lambda: False)  # but its programs are still made here, not by a helper first
     rv.drop()
     _rendered(vp, 1)
     assert rv.baker is RD.shared_baker() and any("baking" in n for n in rv.notes), rv.notes

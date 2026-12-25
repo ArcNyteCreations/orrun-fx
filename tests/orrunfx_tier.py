@@ -1,7 +1,8 @@
 """pytest plugin for the pull-request tier (orrunfx.cloud.pr_tier; registered in conftest.pytest_configure).
 
-* ``ORRUNFX_PR_TIER=1``: deselect what a PR leaves to main and the nightly. ``ORRUNFX_PR_SKIP`` holds the
-  measured list (newline-separated ids, ``module::`` for a whole module), from the ``where`` job.
+* ``ORRUNFX_PR_TIER=1``: deselect what a PR leaves to main and the nightly. ``ORRUNFX_PR_MAP=<map>``: the
+  measured times that say which tests are heavy (pr_tier.heavy); ``ORRUNFX_PR_SKIP`` adds ids by hand (one per line,
+  ``module::`` for a whole module).
 * ``ORRUNFX_SHARD=k/n`` with ``ORRUNFX_DURATIONS_MAP=<map>``: keep only shard ``k``'s modules.
   A map alone also puts the longest modules first (CI passes xdist ``--no-loadscope-reorder`` to keep that order).
 * ``ORRUNFX_DURATIONS_OUT=<folder>``: write each test's setup, call and teardown seconds there (one file
@@ -98,6 +99,8 @@ class TierPlugin:
         if not _on("ORRUNFX_PR_TIER"):
             return
         skip = {s.strip() for s in os.environ.get("ORRUNFX_PR_SKIP", "").splitlines() if s.strip()}
+        if path := os.environ.get("ORRUNFX_PR_MAP"):
+            skip |= set(heavy(read_map(Path(path))))
         keep, drop = [], []
         for item in items:
             (drop if deselected(item.nodeid, skip) else keep).append(item)
