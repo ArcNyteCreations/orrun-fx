@@ -171,7 +171,7 @@ def _at(img: np.ndarray, h: int, w: int, rows: np.ndarray) -> np.ndarray:
 
 
 def _card(m: Material, s: Settings, picture) -> list[str]:
-    """Lashes, brows and hair cards in place: the material's opacity and tint, and for the hair shader its own colour from
+    """Lashes, brows and hair cards in place: the material's tint, and for the hair shader its own colour from
     root to tip and its dyes. Character Creator doesn't publish that shader: the picture gives light and dark here, the
     settings the colour."""
     used = []

@@ -465,8 +465,8 @@ def test_a_card_shows_its_picture_and_what_is_behind_it(tmp_path):
 def test_cards_take_character_creators_colours(tmp_path):
     grey = np.full((8, 8, 3), 188, np.uint8)
     m = LR.Material("Std_Eyelash", grey, LR._orm(0.5, 0.0), np.full((8, 8), 255, np.uint8), None, True)
-    CC._card(m, CC._settings({"Diffuse Color": [149.94] * 3, "Opacity": 0.9}), lambda *_n: None)
-    assert abs(int(m.colour[0, 0, 0]) - 110) <= 1 and m.alpha[0, 0] == 230  # multiplied as light, not as screen numbers
+    CC._card(m, CC._settings({"Diffuse Color": [149.94] * 3}), lambda *_n: None)
+    assert abs(int(m.colour[0, 0, 0]) - 110) <= 1  # multiplied as light, not as screen numbers
     says = CC._settings({"Custom Shader": {"Variable": {"ActiveChangeHairColor": 1, "UseRootTipColor": 1, "RootColor": [68, 34, 17],
                                                         "TipColor": [51, 23, 11], "_1st Dye Color": [200, 100, 50], "_1st Dye Strength": 0.5,
                                                         "_1st Dye Distribution from Grayscale": [100, 150, 200]}}})  # fmt: skip
