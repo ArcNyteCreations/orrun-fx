@@ -1,0 +1,66 @@
+# Plate armor for characters
+
+Arc, 2026-12-25: the film has a lot of fantasy armor; build it from a position of knowledge. Research:
+`orrun-fx/research/armor-and-clothing.md` in the project files (its section 7, steps 1 and 2). Sewn clothing, mail and saved outfit files
+are the other thread's ("Dress characters in sewn film costumes").
+
+## Goal
+Name a style and a character is in full plate that fits their body. Change any piece's shape, metal or edge, by the numbers or by picking,
+and animate without redoing anything: plates stay stiff, slide over each other at the joints and don't cut through one another.
+
+## Scope
+1. **Pieces**, each shaped from the body it goes on: helm, gorget, cuirass (breast and back), fauld, tassets, pauldrons, rerebraces, couters,
+   vambraces, gauntlets, cuisses, poleyns, greaves, sabatons. Any can be left out; left and right can differ.
+2. **Build**: real thickness, rounded, rolled or roped edges, a raised border in another metal, rivets, leather straps with buckles, keel,
+   flutes, points, spikes, horns, wings, crest.
+3. **Metals and finish**: steel, dark steel, bronze, brass, copper, gold, silver or any colour; polished, satin, hammered, worn.
+4. **Ready armors** as starting points, fantasy ones included, and `size`, `points`, `flutes`... over all pieces at once.
+5. **Joints**: lames at the elbows, knees, shoulders, wrists, fingers, waist, neck, ankles and toes that share the joint's turn.
+6. Commands (API 1.44), a page part in the Person tab, scene format 51, final renders and exports.
+7. What cloth needs: `armory.colliders(character, times)` for tabards and cloaks to rest on.
+
+## Out of scope
+Mail, scale and lamellar armor, sewn padding, tooled leather, engraving, dents from blows, armor from a picture, armor for bodies without
+our skeleton (creatures with other limbs).
+
+## How
+- **Measures** come from `wardrobe.body_of` (shared with the outfits) and what is worn underneath.
+- **A plate** is a surface over the limb or trunk, cut to an outline, then given thickness and edges. Holes (sights, breaths) are cuts too.
+- **Joints cross nothing by construction.** Lames at a hinge are surfaces of revolution about the joint's own axis, one inside the
+  other, so turning one never brings it nearer to the next; at the shoulder and wrist they are parts of spheres about the joint. Each
+  takes a share of the turn, and no more than its slot allows, as sliding rivets do; the rest goes to the next one.
+- **What hangs or floats** (pauldrons, tassets, fauld) is then moved off what lies under it, by the least turn and shift.
+- The body itself is never changed; what is well under plates isn't drawn.
+
+## Blender's settings for this area, and ours
+Read from Blender 5.3.1 (`bpy`). Blender has no armor tool; these are the parts one would build it from.
+
+| Blender | Here |
+| --- | --- |
+| Solidify: Thickness | `thickness` |
+| Solidify: Offset | outward always: the inside keeps its clearance |
+| Solidify: Even Thickness, Fill Rim, High Quality Normals | always on |
+| Solidify: Clamp, Angle Clamp, creases, Flat Faces, Boundary Shape, Merge Threshold | not needed: the plates are made without the folds these repair |
+| Solidify: Material Offset, Rim Material Offset | `trim` metal and `trim_width` of the border |
+| Solidify: vertex groups | not on armor; make a piece editable (`armor_to_objects`) and use the mesh tools |
+| Bevel: Width, Segments, Profile | `edge` (plain, rolled, roped) and `edge_size` |
+| Bevel: limit method, miter, harden normals, face strength | not needed: only plate edges are rounded, normals are exact |
+| Shrinkwrap: Target, Offset | the body, with `clearance` and `over` (what is worn underneath) |
+| Shrinkwrap: Wrap Method, Snap Mode, Subdivision Levels, axes, Project Limit | not needed: pieces are drawn round the body, not projected |
+| Mirror | both sides made alike; `left pauldron` and so on for one side |
+| Array: Count, Relative Offset, Object Offset | `lames` |
+| Copy Rotation / Armature: Influence | each lame's share of the turn, worked out; `play` is how far one slides |
+| Limit Rotation, Floor | `play`; the pass that lifts plates off each other |
+| Child Of, bone parenting | automatic, with the turn of the forearm left out where a real vambrace stays put |
+| Materials: Metallic, Roughness, Base Color, Anisotropic | `metal`, `finish`, `colours`; a look made of nodes can be put on a piece |
+
+## Checks
+- **P1** every ready armor builds on a man, a woman, a child of 10, a heavy and a thin adult.
+- **P2** at rest no plate cuts another and no drawn skin or cloth comes through a plate (over 1 mm).
+- **P3** hinges: elbow, knee and finger lames don't cut each other anywhere in the joint's range, 2 degree steps, and leave no gap between
+  neighbours.
+- **P4** over the 74 ready motions: share of frames and of plate edges that cut another plate, reported; limit 0.5 % of edges in the worst motion.
+- **P5** plates are closed, face outward, have no zero-area triangles; thickness is what was asked.
+- **P6** a scene with armor saves, opens, undoes; older scenes open unchanged.
+- **P7** a final render shows metal, border and leather; every button in the page is pressed by the UI test.
+- **P8** a fresh check against this file; pictures from the real app for Arc.
