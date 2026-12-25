@@ -1,0 +1,294 @@
+[
+ {
+  "id": "p01",
+  "file": "Elf cosplayer (23488636862).jpg",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/30/Elf_cosplayer_%2823488636862%29.jpg/960px-Elf_cosplayer_%2823488636862%29.jpg",
+  "rotate": 0,
+  "licence": "CC BY-SA 2.0, Gage Skidmore",
+  "description": "elf in a long green gown with a laced bodice and chain belt",
+  "fantasy": true,
+  "expected": {
+   "gown": [
+    "calf",
+    "ankle",
+    "knee"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "cape": "no",
+   "belt": "yes"
+  },
+  "cannot_describe": "bodice laced over gown; layers"
+ },
+ {
+  "id": "p02",
+  "file": "Altmer High Elf Skyrim cosplayer 2013 Calgary Expo cropped.jpg",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/Altmer_High_Elf_Skyrim_cosplayer_2013_Calgary_Expo_cropped.jpg/960px-Altmer_High_Elf_Skyrim_cosplayer_2013_Calgary_Expo_cropped.jpg",
+  "rotate": 0,
+  "licence": "CC BY 3.0, Canoe1967",
+  "description": "armoured elf archer with a fur drape",
+  "fantasy": true,
+  "expected": {
+   "top": [
+    "waist",
+    "hip",
+    "thigh"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "pants": [
+    "ankle",
+    "calf"
+   ],
+   "skirt": null,
+   "cape": "either",
+   "belt": "either"
+  },
+  "cannot_describe": "armour, fur, boots, gloves"
+ },
+ {
+  "id": "p03",
+  "file": "Woman in Medieval Dress or Costume (20).JPG",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/35/Woman_in_Medieval_Dress_or_Costume_%2820%29.JPG/960px-Woman_in_Medieval_Dress_or_Costume_%2820%29.JPG",
+  "rotate": 0,
+  "licence": "Public domain, Paul Mercuri",
+  "description": "woman in a long blue gown",
+  "fantasy": false,
+  "expected": {
+   "gown": [
+    "ankle"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "cape": "no",
+   "belt": "no"
+  },
+  "cannot_describe": "veil"
+ },
+ {
+  "id": "p04",
+  "file": "Woman in Medieval Dress or Costume (8).JPG",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/84/Woman_in_Medieval_Dress_or_Costume_%288%29.JPG/960px-Woman_in_Medieval_Dress_or_Costume_%288%29.JPG",
+  "rotate": 0,
+  "licence": "Public domain, Paul Mercuri",
+  "description": "woman in a long patterned gown",
+  "fantasy": false,
+  "expected": {
+   "gown": [
+    "ankle"
+   ],
+   "sleeves": [
+    "long",
+    "elbow"
+   ],
+   "cape": "no",
+   "belt": "no"
+  },
+  "cannot_describe": "under sleeves"
+ },
+ {
+  "id": "p05",
+  "file": "Man in Medieval Dress or Costume (12).JPG",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f4/Man_in_Medieval_Dress_or_Costume_%2812%29.JPG/500px-Man_in_Medieval_Dress_or_Costume_%2812%29.JPG",
+  "rotate": 0,
+  "licence": "Public domain, Paul Mercuri",
+  "description": "man seen from behind, short pleated coat, hanging cloak, hose",
+  "fantasy": false,
+  "expected": {
+   "top": [
+    "thigh",
+    "knee"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "pants": [
+    "ankle"
+   ],
+   "skirt": null,
+   "cape": "either",
+   "belt": "yes"
+  },
+  "cannot_describe": "hat, open coat"
+ },
+ {
+  "id": "p06",
+  "file": "Man in Medieval Dress or Costume (35).JPG",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d4/Man_in_Medieval_Dress_or_Costume_%2835%29.JPG/960px-Man_in_Medieval_Dress_or_Costume_%2835%29.JPG",
+  "rotate": 0,
+  "licence": "Public domain, Paul Mercuri",
+  "description": "man in a short flared tunic and hose",
+  "fantasy": false,
+  "expected": {
+   "top": [
+    "thigh",
+    "hip"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "pants": [
+    "ankle"
+   ],
+   "skirt": null,
+   "cape": "either",
+   "belt": "either"
+  },
+  "cannot_describe": "layered tabard"
+ },
+ {
+  "id": "p07",
+  "file": "Man in Medieval Dress or Costume (15).JPG",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/58/Man_in_Medieval_Dress_or_Costume_%2815%29.JPG/500px-Man_in_Medieval_Dress_or_Costume_%2815%29.JPG",
+  "rotate": 0,
+  "licence": "Public domain, Paul Mercuri",
+  "description": "man in a parti-coloured tunic, belt and hose",
+  "fantasy": false,
+  "expected": {
+   "top": [
+    "thigh"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "pants": [
+    "ankle"
+   ],
+   "skirt": null,
+   "cape": "no",
+   "belt": "yes"
+  },
+  "cannot_describe": "two-colour cloth, buttons"
+ },
+ {
+  "id": "p08",
+  "file": "Accolade by Edmund Blair Leighton.jpg",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/38/Accolade_by_Edmund_Blair_Leighton.jpg/500px-Accolade_by_Edmund_Blair_Leighton.jpg",
+  "rotate": 0,
+  "licence": "Public domain, E. B. Leighton",
+  "description": "standing woman in a long white gown (The Accolade)",
+  "fantasy": true,
+  "expected": {
+   "gown": [
+    "ankle"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "cape": "either",
+   "belt": "yes"
+  },
+  "cannot_describe": "hanging sleeves, crown"
+ },
+ {
+  "id": "p09",
+  "file": "Pyle pirate captain.jpg",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b9/Pyle_pirate_captain.jpg/500px-Pyle_pirate_captain.jpg",
+  "rotate": 90,
+  "licence": "Public domain, Howard Pyle",
+  "description": "pirate in a long red coat",
+  "fantasy": false,
+  "expected": {
+   "top": [
+    "thigh",
+    "knee"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "pants": [
+    "knee",
+    "calf",
+    "ankle"
+   ],
+   "skirt": null,
+   "cape": "no",
+   "belt": "yes"
+  },
+  "cannot_describe": "open coat, hat, boots"
+ },
+ {
+  "id": "p10",
+  "file": "Cosplay of (wizard) Hatsune Miku.jpg",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6b/Cosplay_of_%28wizard%29_Hatsune_Miku.jpg/960px-Cosplay_of_%28wizard%29_Hatsune_Miku.jpg",
+  "rotate": 0,
+  "licence": "CC BY 4.0, Rose Abrams",
+  "description": "wizard costume: white shirt, long black skirt, wide dark robe",
+  "fantasy": true,
+  "expected": {
+   "top": [
+    "waist",
+    "hip",
+    "thigh",
+    "knee",
+    "ankle"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "skirt": [
+    "ankle",
+    "calf"
+   ],
+   "pants": null,
+   "cape": "either",
+   "belt": "either"
+  },
+  "cannot_describe": "open robe, tie, wig"
+ },
+ {
+  "id": "p11",
+  "file": "Highlander-kilt.jpg",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/06/Highlander-kilt.jpg/960px-Highlander-kilt.jpg",
+  "rotate": 0,
+  "licence": "CC BY 2.5, David Ball",
+  "description": "man in a kilt, dark shirt and leather jerkin",
+  "fantasy": false,
+  "expected": {
+   "top": [
+    "waist",
+    "hip"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "skirt": [
+    "knee",
+    "calf"
+   ],
+   "pants": null,
+   "cape": "either",
+   "belt": "yes"
+  },
+  "cannot_describe": "jerkin, gauntlets, pouch, boots"
+ },
+ {
+  "id": "p12",
+  "file": "Renaissance fair - people 81.JPG",
+  "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/29/Renaissance_fair_-_people_81.JPG/960px-Renaissance_fair_-_people_81.JPG",
+  "rotate": 0,
+  "licence": "CC BY-SA 3.0, Piotrus",
+  "description": "jester sitting on grass",
+  "fantasy": false,
+  "expected": {
+   "top": [
+    "hip",
+    "thigh"
+   ],
+   "sleeves": [
+    "long"
+   ],
+   "pants": [
+    "ankle",
+    "calf"
+   ],
+   "skirt": null,
+   "cape": "no",
+   "belt": "either"
+  },
+  "cannot_describe": "hood with horns, tabard, boots"
+ }
+]
