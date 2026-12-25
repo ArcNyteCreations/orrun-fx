@@ -546,7 +546,7 @@ def rerebrace(kit: Kit):
     c = _crook(end, -1.0, 0.055 * kit.k, 0.75 * (end - top))
     out = np.arctan2(m["away"] @ tube.v, m["away"] @ tube.u)
     first = lambda a: top + 0.065 * kit.k * smooth((0.45 - np.cos(a - out)) / 1.2)  # hollowed out for the armpit  # noqa: E731
-    wrap, front = 235.0, float(np.degrees(out))  # open against the chest
+    wrap, front = 200.0, float(np.degrees(out))  # open against the chest
     sol = shell(kit, tube, first, c, wrap=wrap, front=front, relief=_limb_relief(kit, tube, top, end))
     straps = _straps(kit, tube, [top + 0.62 * (end - top)], wrap, front)
     kit.add([sol, *kit.rivet(sol, 0.035, only=lambda q: (q - m["el"]) @ -tube.d < 0.07 * kit.k), *straps], Slide(f"{s}_uparm"), group=f"{s} upper arm")
@@ -857,8 +857,9 @@ def greave(kit: Kit):
     tube = m["lower"]
     end = m["low_long"] - (0.019 if kit.name.replace("greave", "sabaton") in kit.names else 0.012) * k
     wrap = 360.0 if p["wrap"] > 0.95 else 120.0 + 180.0 * p["wrap"]
+    arch = 0.015 if kit.name.replace("greave", "sabaton") in kit.names else 0.0  # higher over the instep, for the foot to come up
     flare = lambda q, a: 0.012 * p["flare"] * k * smooth((q - end + 0.04 * k) / (0.04 * k))  # noqa: E731
-    low = lambda a: end + 0.018 * k * smooth((np.abs(np.degrees(a)) - 100) / 60) - 0.004 * k  # noqa: E731
+    low = lambda a: end + 0.018 * k * smooth((np.abs(np.degrees(a)) - 100) / 60) - (0.004 + arch * (1 - smooth((np.abs(np.degrees(a)) - 25) / 60))) * k  # noqa: E731
     bell = flare
     if kit.name.replace("greave", "sabaton") in kit.names:
         ja, out = _ankle(kit, s)
@@ -926,7 +927,7 @@ def sabaton(kit: Kit):
     line = np.linspace(0.2 * ja.r, 1.1 * ja.r, 60)
     _x, ang, rr = ja.seen(tube.place(line, np.zeros(60), tube.at(line, np.zeros(60)) + kit.t))
     low_end = float(np.degrees(ang[int(np.argmin(np.abs(rr - ja.r)))]))
-    up = 36.0
+    up = 26.0
     first = 0.98 * ja.r
     side_on = lambda a: smooth((np.abs(np.degrees(a)) - 40) / 35)  # its sides meet the toes', under the lames  # noqa: E731
 
@@ -936,7 +937,7 @@ def sabaton(kit: Kit):
         for _ in range(4):
             y = (tube.place(x, a, own + lift) - jb.pivot) @ jb.axis
             up_to = np.sqrt(np.maximum(jb.rim(y) ** 2 - (x - b0) ** 2, 0.0)) + jb.pivot[2] - h - kit.t - 0.0036 * k  # (borders, rivets)
-            lift = 0.5 * lift + 0.5 * np.clip(up_to / np.maximum(np.cos(a), 0.3) - own, -0.5 * grow, 0.03 * k)
+            lift = 0.5 * lift + 0.5 * np.clip(up_to / np.maximum(np.cos(a), 0.3) - own, -0.8 * grow, 0.03 * k)
         return lift * (1 - smooth((np.abs(np.degrees(a)) - 55) / 30)) * (1.0 - smooth((np.abs(x - b0) - 0.9 * room) / (0.045 * k)))
 
     arch = lambda a: b0 - 0.9 * room * (1 - side_on(a)) - 0.0015 * k  # noqa: E731
@@ -1158,7 +1159,7 @@ def _trunk(kit: Kit) -> dict:
     b, j = f.b, f.j
     waist, neck = b.waist + 0.015 * b.size, j["c_neck"][2]
     hip = 0.5 * (j["l_upleg"][2] + j["r_upleg"][2])
-    on = (f.arm < 0.25) & (f.head < 0.5)
+    on = (f.arm < 0.08) & (f.head < 0.5)  # without the fold at the armpit, which goes when the arm hangs
     o = np.array([0.5 * (j["root"][0] + j["c_neck"][0]), b.axis[1], 0.0])
     grow = kit.grow
     tube = Tube(f.x[on], o, UP, FRONT, hip - 0.12 * b.size, neck + 0.03 * k, grow, step=0.01, slab=0.012, soft=8)
@@ -1184,7 +1185,8 @@ def cuirass(kit: Kit):
         chest = 0.014 * k * p["waist"] * np.sin(np.clip(t, 0, 1.4) / 1.4 * np.pi) ** 2
         belly = 0.040 * k * p["belly"] * np.exp(-(((t - 0.42) / 0.42) ** 2)) * np.clip(front, 0, 1) ** 1.5
         lip = 0.010 * k * smooth(1 - (z - z0) / (0.02 * k))
-        return chest + belly + lip
+        beside = np.abs(np.sin(a)) ** 6 * smooth(t - 0.2)  # close under the arms
+        return chest * (1.0 - beside) + belly + lip - 0.4 * kit.grow * beside
 
     def relief(z, a):
         t = np.clip((z - z0) / (high - z0), 0, 1)
@@ -1203,7 +1205,7 @@ def cuirass(kit: Kit):
     breast = shell(kit, tube, z0, high, wrap=196.0, extra=grow, relief=relief, trim=trim)
     seam = lambda q: np.abs(np.arctan2((q - tube.o) @ tube.v, (q - tube.o) @ tube.u)) > np.radians(84)  # noqa: E731
     back = shell(kit, tube, z0, high, wrap=180.0, front=180.0, trim=lambda z, a, x: trim(z, a + np.pi, x), grow=-kit.t - 0.0012 * k,
-                 extra=lambda z, a: 0.5 * 0.014 * k * p["waist"] * np.sin(np.clip((z - z0) / (zc - z0), 0, 1.4) / 1.4 * np.pi) ** 2 + 0.010 * k * smooth(1 - (z - z0) / (0.02 * k)))
+                 extra=lambda z, a: grow(z, a + np.pi) - 0.5 * 0.014 * k * p["waist"] * np.sin(np.clip((z - z0) / (zc - z0), 0, 1.4) / 1.4 * np.pi) ** 2)
     solids = [breast, back, *kit.rivet(breast, 0.04, only=seam)]
     straps = _shoulder_straps(kit, breast, back)
     kit.add([*solids, *straps], Slide(CHEST), group="trunk")
@@ -1798,11 +1800,15 @@ class Armor:
             R = np.eye(3)
             for _turn in range(16):
                 q = (x0 - sh) @ R.T
-                got = self._contacts(q + sh, against, 0.004 * self.scale)
+                got = self._contacts(q + sh, against, 0.010 * self.scale)
                 if got is None:
                     break
                 n, at, need, _w = got
                 J = np.cross(at - sh, n)
+                able = need < np.radians(22.0) * np.linalg.norm(J, axis=1)  # close to the armpit a swing hardly moves anything
+                if not able.any() or need[able].max() < 0.0004 * self.scale:
+                    break
+                J, need = J[able], need[able]
                 w = need / need.max()
                 H = J.T @ (J * w[:, None]) + 0.004 * np.trace(J.T @ (J * w[:, None])) / 3 * np.eye(3)
                 d = np.linalg.solve(H, J.T @ (w * need))
