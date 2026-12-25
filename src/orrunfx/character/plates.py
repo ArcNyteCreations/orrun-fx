@@ -248,7 +248,7 @@ def plate(x: np.ndarray, out: np.ndarray, keep: np.ndarray | None, make: Make, c
             u2, l2 = np.roll(u, -1), np.roll(l_, -1)
             tris += [np.stack([u, l_, l2], 1), np.stack([u, l2, u2], 1)]
             parts += [np.full(m, ring_part)] * 2
-        if make_edge != "plain":
+        if make_edge != "plain" and m * np.linalg.norm(np.roll(a, -1, 0) - a, axis=1).mean() > 14.0 * make.edge_size:  # not a breath hole's
             tube_p, tube_t = _roll(a, nr, side, th, make.edge_size, make_edge == "roped")
             pts.append(tube_p)
             tris.append(tube_t + at)

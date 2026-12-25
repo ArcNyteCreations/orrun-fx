@@ -269,11 +269,12 @@ class Joint:
     width: float = 0.0
     mid: float = 0.0
     r: float = 0.0
+    square: float = 2.6  # how upright its ends stand
 
     def rim(self, x) -> np.ndarray:
         """The inside radius at ``x`` along the axis."""
         q = np.clip(np.abs((np.asarray(x, float) - self.mid) / self.width), 0.0, 1.0)
-        return self.r * (1.0 - q**2.6) ** (1 / 2.6)
+        return self.r * (1.0 - q**self.square) ** (1 / self.square)
 
     def place(self, x, a, r) -> np.ndarray:
         x, a, r = np.broadcast_arrays(x, a, r)
@@ -346,7 +347,7 @@ def _reach_of(jt: Joint, tube: Tube, sign: float, start: float, thick: float, ha
 
 def lames(kit: Kit, jt: Joint, a: str, b: str, ends: tuple[float, float], n: int, *, lap: float = 9.0, cop: float = 0.0, keel: float = 0.0,
           flutes: int = 0, points: float = 0.0, side: float = 0.95, dress=None, order: int = 0, group: str = "", make: Make | None = None,
-          rivet: bool = True, taper: float = 0.45) -> list:  # fmt: skip
+          rivet: bool = True, taper: float = 0.45, edge: str | None = None) -> list:  # fmt: skip
     """``n`` lames over a hinge, sharing its turn: ``ends`` are the angles taken by the plates either side. Each is part of
     a surface of revolution about the hinge. The middle one is outermost (``cop``: how much it is domed)."""
     k = kit.k
@@ -384,9 +385,8 @@ def lames(kit: Kit, jt: Joint, a: str, b: str, ends: tuple[float, float], n: int
         edge_x = (1.0 - np.abs(np.sin(0.5 * np.pi * B))) * jt.width + 1e-6
         keep = np.minimum(edge_a, edge_x + 0.002 * k)
         free = np.where(np.abs(q) < 0.92, 0.05, 0.0)
-        flat = middle and not (kit.p["edge"] == "plain")
         s = PL.plate(jt.place(x, ang, r), jt.place(x, ang, r + 0.01) - jt.place(x, ang, r), keep, mk, relief=relief,
-                     edge=kit.p["edge"] if flat else "plain", band=mk.band if middle else 0.0, free=free)  # fmt: skip
+                     edge=(edge or mk.edge) if middle else "plain", band=mk.band if middle else 0.0, free=free)  # fmt: skip
         if s is None:
             continue
         solids = [s]
@@ -488,8 +488,8 @@ def _arm(kit: Kit, s: str) -> dict:
     mine = f.limb(s, "arm") & (f.hand < 0.5)
     up_long, low_long = np.linalg.norm(el - sh), np.linalg.norm(wr - el)
     grow = kit.grow
-    upper = Tube(f.x[mine & (f.arm > 0.9) & (f.down_arm < 1.15)], sh, el - sh, jt.e2, 0.1 * up_long, up_long, grow)
-    lower = Tube(f.x[mine & (f.down_arm > 0.85)], el, wr - el, jt.e2, 0.0, 1.0 * low_long, grow)
+    upper = Tube(f.x[mine & (f.arm > 0.9) & (f.down_arm < 1.15)], sh, el - sh, jt.e2, 0.1 * up_long, up_long, grow, slab=0.012, soft=9)
+    lower = Tube(f.x[mine & (f.down_arm > 0.85)], el, wr - el, jt.e2, 0.0, 1.0 * low_long, grow, slab=0.010, soft=6)
     # the forearm turns inside its plate, so towards the wrist the plate gets round
     t = smooth((lower.s / low_long - 0.45) / 0.45)[:, None]
     lower.r = (1 - t) * lower.r + t * lower.r.max(1, keepdims=True)
@@ -823,7 +823,7 @@ def greave(kit: Kit):
             solids.append(PL.tube(x, np.full(40, 0.0014 * k), PL.METAL, 8))
     else:
         solids += _straps(kit, tube, [m["hl"] + 0.3 * (end - m["hl"]), m["hl"] + 0.75 * (end - m["hl"])], wrap)
-    kit.memo[f"greave {s}"] = float(tube.at(np.full(30, end), np.linspace(0, 6.2, 30)).max()) + kit.t + 0.012 * p["flare"] * k
+    kit.memo[f"greave {s}"] = lambda a, more=kit.t + 0.012 * p["flare"] * k: tube.at(end, a) + more
     kit.add(solids, Slide(f"{s}_lowleg"), group=f"{s} shin")
 
 
@@ -847,37 +847,42 @@ def sabaton(kit: Kit):
     tube = Tube(np.concatenate([top, top * [1, 1, 0] + [0, 0, h - 0.004 * k]]), o, ahead, UP, 0.02 * k, toe, grow, step=0.004, slab=0.006, soft=5)
     # the toes' lames
     jb = _joint(f, f"{s}_ball", "flexion", -ahead, ahead, UP)
+    jb.square = 5.0
     near = mine[np.abs((mine - ball) @ ahead) < 0.035 * k]
     _fit(jb, near[near[:, 2] > ball[2] - 0.004 * k], grow, (50.0, 130.0), 0.0)
     b0 = at(ball)
-    halfw = float(tube.at(np.full(2, b0), np.pi * np.array([0.5, 1.5])).max()) + kit.t
+    sides = tube.place(np.full(2, b0), np.pi * np.array([0.5, 1.5]), tube.at(np.full(2, b0), np.pi * np.array([0.5, 1.5])) + kit.t + 0.0015 * k)
+    lo, hi = sorted((sides - jb.pivot) @ jb.axis)
     high = float(tube.at(np.array([b0]), np.zeros(1))[0]) + kit.t + h - ball[2]
-    jb.r, jb.width = max(jb.r, 1.1 * high), max(jb.width, 1.08 * halfw + abs(jb.mid))
+    jb.r, jb.mid, jb.width = max(jb.r, 1.1 * high), 0.5 * (lo + hi), 0.5 * (hi - lo)
     room = np.sqrt(max(jb.r**2 - high**2, 0.0))
     psi = float(np.degrees(np.arcsin(min(high / jb.r, 0.97))))
-    lames(kit, jb, foot, toes, (psi, psi), p["lames"], make=replace(mk, band=0.0), group=f"{s} toes", rivet=False, side=0.93, taper=0.15)
+    lames(kit, jb, foot, toes, (psi, psi), p["lames"], make=replace(mk, band=0.0), group=f"{s} toes", rivet=False, side=0.997, taper=0.0, edge="plain")
     ja = _joint(f, f"{s}_talocrural", "dorsiflexion", unit(f.j_at(f"{s}_lowleg") - ank), ahead, ahead + UP)
-    shin = kit.memo.get(f"greave {s}", 0.0) or float(m["lower"].at(np.full(30, m["low_long"] - 0.02 * k), np.linspace(0, 6.2, 30)).max())
-    around = f.x[f.limb(s, "leg") & (np.linalg.norm(f.x - ank, axis=1) < 0.075 * k)]
-    _fit(ja, around, grow, (30.0, ja.whole - 15.0), 0.0, round_=1.06 * shin)
-    ja.r = ja.width = max(ja.r, ja.width)
+    ja.square = 4.0
+    around = f.x[f.limb(s, "leg") & (np.linalg.norm(f.x - ank, axis=1) < 0.07 * k)]
+    _fit(ja, around, grow, (30.0, ja.whole - 15.0), 0.0)
+    shin = kit.memo.get(f"greave {s}") or (lambda a: m["lower"].at(m["low_long"] - 0.02 * k, a))
+    ja.r = max(ja.r, 1.05 * float(shin(np.radians(np.linspace(-50.0, 50.0, 21))).max()))
+    ja.width = max(ja.width, float(shin(np.pi * np.array([0.5, 1.5])).max()) + 0.002 * k)
     first = 0.80 * ja.r
-    arch = lambda a: b0 - 0.9 * room + 0.0 * a  # noqa: E731
+    side_on = lambda a: smooth((np.abs(np.degrees(a)) - 40) / 35)  # its sides meet the toes', under the lames  # noqa: E731
+    arch = lambda a: b0 - 0.9 * room * (1 - side_on(a)) - 0.0015 * k  # noqa: E731
     sol = shell(kit, tube, lambda a: first + 0.012 * k * smooth((np.abs(np.degrees(a)) - 40) / 50) * -1.0, arch, wrap=196.0, make=mk, edge="plain",
                 relief=_limb_relief(kit, tube, first, b0, 60.0, 0.005))  # fmt: skip
     kit.add([sol, *kit.rivet(sol, 0.03, 0.008, r=0.0026)], Slide(foot), group=f"{s} foot")
-    lames(kit, ja, f"{s}_lowleg", foot, (38.0, 12.0), 3, make=replace(mk, band=0.0), group=f"{s} ankle", rivet=False, side=0.88)
+    lames(kit, ja, f"{s}_lowleg", foot, (38.0, 12.0), 3, make=replace(mk, band=0.0), group=f"{s} ankle", rivet=False, side=0.99, taper=0.1)
 
     def tip(x, a):  # the toe cap closes round, or runs to a point
         t = np.clip((x - 0.55 * toe - 0.45 * b0) / (long - 0.55 * toe - 0.45 * b0), 0, 1)
         end = np.sqrt(np.clip(1 - t ** (2.4 - 1.3 * p["toe"]), 0.0004, 1))
         return (end - 1.0) * tube.at(x, a) * (0.35 + 0.65 * np.abs(np.sin(a)) + 0.65 * smooth((t - 0.6) / 0.4) * (1 - np.abs(np.sin(a))))
 
-    cap = shell(kit, tube, b0 + 0.9 * room, long, wrap=196.0, extra=tip, make=mk, edge="plain")
+    cap = shell(kit, tube, lambda a: b0 + 0.9 * room * (1 - side_on(a)) + 0.0015 * k, long, wrap=196.0, extra=tip, make=mk, edge="plain")
     kit.add(cap, Slide(toes), group=f"{s} toe")
     # the heel, and a leather sole
     back = Tube(mine[(mine - ank) @ ahead < 0.03 * k], np.array([ank[0], ank[1], floor]), UP, -ahead, 0.0, 0.9 * (ank[2] - floor), grow, step=0.004, soft=4)
-    heelp = shell(kit, back, 0.002 * k, lambda a: (ank[2] - floor) * (0.66 - 0.35 * smooth((np.abs(np.degrees(a)) - 35) / 60)), wrap=210.0, make=mk, edge="plain")
+    heelp = shell(kit, back, 0.002 * k, lambda a: (ank[2] - floor) * (0.85 - 0.40 * smooth((np.abs(np.degrees(a)) - 45) / 60)), wrap=210.0, make=mk, edge="plain")
     kit.add([heelp, *kit.rivet(heelp, 0.03, 0.008, r=0.0026)], Slide(foot), group=f"{s} foot")
     side = np.cross(UP, ahead)
     flat = np.stack([(mine - o) @ ahead, (mine - o) @ side], 1)
@@ -1344,7 +1349,8 @@ def helm(kit: Kit):
     tall = m["crown"] - c[2]
     zlow = {"great helm": chin - 0.030 * k, "barbute": chin - 0.022 * k, "close helm": chin - 0.016 * k, "sallet": eye[2] - 0.045 * k,
             "open": eye[2] - 0.050 * k, "circlet": eye[2] + 0.012 * k}[style]  # fmt: skip
-    cols = kit.cells(2 * np.pi * 0.11 * k, 40)
+    fine = 0.6 if style == "great helm" else 1.0  # its breath holes are small
+    cols = kit.cells(2 * np.pi * 0.11 * k / fine, 40)
     cols += cols % 2
     a = 2 * np.pi * np.arange(cols) / cols  # 0 the face
     off = np.angle(np.exp(1j * a))
@@ -1365,7 +1371,7 @@ def helm(kit: Kit):
         rr = rim[None] * np.where(t < 0.42, t / 0.42 * 0.93, 0.93 + 0.07 * (t - 0.42) / 0.58)
         z = np.where(t < 0.42, flat - 0.010 * k * (t / 0.42) ** 2, flat - 0.010 * k - (flat - 0.010 * k - c[2]) * ((t - 0.42) / 0.58))
         bowl = np.concatenate([c[:2] + rr[..., None] * round_[None, :, :2], np.broadcast_to(z, rr.shape)[..., None]], -1)
-    deep = kit.cells(c[2] - zlow, 4)
+    deep = kit.cells((c[2] - zlow) / fine, 4)
     zz = np.linspace(c[2], zlow, deep)[1:]
     low = []
     rim = np.linalg.norm((bowl[-1] - c)[:, :2], axis=1)
@@ -1380,7 +1386,13 @@ def helm(kit: Kit):
         ease = {"great helm": 0.0, "barbute": -0.004, "close helm": -0.010}.get(style, 0.0) * k * down
         rim = np.maximum(np.maximum(want, 0.985 * rim), rim + ease - 0.0006 * k)
         low.append(np.concatenate([c[:2] + (rim + nape)[:, None] * round_[:, :2], np.full((cols, 1), z)], 1))
-    x = np.concatenate([bowl, np.stack(low)]) if low else bowl
+    if low:  # drawn even: a face's shape doesn't show in its helm
+        q = np.concatenate([bowl[-1:], np.stack(low)])
+        rim = _drape(np.linalg.norm((q - c)[..., :2], axis=-1), 10, True)
+        rim += (np.linalg.norm((bowl[-1] - c)[:, :2], axis=1) - rim[0]) * np.linspace(1, 0, len(rim))[:, None] ** 2
+        x = np.concatenate([bowl, np.concatenate([c[:2] + rim[1:, :, None] * round_[None, :, :2], q[1:, :, 2:]], -1)])
+    else:
+        x = bowl
     z = x[..., 2]
     A = np.broadcast_to(np.degrees(off), z.shape)
     out = x - (c - [0, 0, 0.02 * k])
@@ -1452,8 +1464,8 @@ def _holes(lat, y, A, k, z0: float, rows: int, cols: int, one: bool) -> np.ndarr
     keep = np.full(lat.shape, 1.0)
     for i in range(rows):
         for j in range(cols):
-            u, v = (0.022 + 0.011 * j + (0.0055 if i % 2 else 0)) * k, (z0 - 0.010 * i) * k
-            d = np.hypot(lat - u, y - v) - 0.0024 * k
+            u, v = (0.020 + 0.0105 * j + (0.00525 if i % 2 else 0)) * k, (z0 - 0.0095 * i) * k
+            d = np.hypot(lat - u, y - v) - 0.0026 * k
             keep = np.minimum(keep, np.where(A > 0, 1.0, d) if one else d)
     return keep
 
@@ -1463,25 +1475,26 @@ def _visor(kit: Kit, x, c, eye, chin, zlow, off, cols) -> list:
     k, p = kit.k, kit.p
     a = np.degrees(off)
     on = np.argsort(a)
-    on = on[np.abs(a[on]) < 82.0]
+    on = on[np.abs(a[on]) < 88.0]
+    fine = 0.0019 * k  # its breath holes are small
     top, bot = eye[2] + 0.040 * k, max(zlow + 0.010 * k, chin - 0.012 * k)
-    rows = kit.cells(top - bot, 14)
-    zs = np.linspace(top, bot, rows)
+    zs = np.linspace(top, bot, int((top - bot) / fine))
+    across = np.linspace(-82.0, 82.0, int(np.radians(164.0) * 0.10 * k / fine) | 1)
     col = x[:, on]
     r = np.stack([np.interp(-zs, -col[3:, i, 2], np.linalg.norm(col[3:, i, :2] - c[:2], axis=1)) for i in range(len(on))], 1)
-    r = r + kit.t + 0.0022 * k + 1.0 * p["edge_size"] * k
-    A, Z = np.meshgrid(a[on], zs)
+    r = np.stack([np.interp(across, a[on], q) for q in r]) + kit.t + 0.0022 * k + 1.0 * p["edge_size"] * k
+    A, Z = np.meshgrid(across, zs)
     y = Z - eye[2]
     # the snout: forward of the mouth, sharper with "beak"
     snout = (0.008 + 0.050 * p["beak"]) * k * np.exp(-(((y + 0.045 * k) / (0.036 * k)) ** 2)) * np.maximum(1 - np.sqrt((A / 62.0) ** 2 + 0.002), 0) ** (1.0 + 0.5 * p["beak"])
     ridge = 0.004 * k * np.maximum(1 - np.abs(A) / 20, 0)
-    shelf = 0.006 * k * np.exp(-(((y + 0.0085 * k) / (0.007 * k)) ** 2)) * smooth((70 - np.abs(A)) / 20)  # a lip under the sight
+    shelf = 0.0035 * k * np.exp(-(((y + 0.010 * k) / (0.008 * k)) ** 2)) * smooth((80 - np.abs(A)) / 60)  # a lip under the sight
     r = r + snout + ridge + shelf
     w = np.radians(A)
     pts = np.stack([c[0] + r * np.sin(w), c[1] - r * np.cos(w), Z], -1)
     lat = np.radians(np.abs(A)) * r
     slit = np.maximum(np.abs(y) - 0.0045 * k, np.abs(lat - 0.040 * k) - 0.034 * k)
-    keep = np.minimum(slit, _holes(lat, y, A, k, -0.034, 4, 5, one=False))
+    keep = np.minimum(slit, _holes(lat, y, A, k, -0.036, 4, 5, one=False))
     # its sides narrow to the hinges
     narrow = smooth((np.abs(A) - 48) / 34)
     hi, lo = top - narrow * 0.018 * k, bot + narrow * 0.062 * k
@@ -1820,7 +1833,7 @@ def _covered(plates: list, x: np.ndarray, scale: float) -> np.ndarray:
     from scipy.spatial import cKDTree
 
     out = np.zeros(len(x), bool)
-    for group in dict.fromkeys(p.group for p in plates if p.hides):
+    for group in dict.fromkeys(p.group for p in plates if p.hides and not p.group.endswith((" ankle", " toes", " wrist"))):
         mine = [p.solid for p in plates if p.group == group and len(p.solid.skin)]
         if not mine:
             continue
@@ -1833,8 +1846,13 @@ def _covered(plates: list, x: np.ndarray, scale: float) -> np.ndarray:
         i = np.where(ok, i, 0)
         gone = q[i] - x[near]
         up = np.einsum("ij,ij->i", gone, n[i])
+        up = np.where(far < (0.07 if group == "head" else 0.04) * scale, up, -1.0)
         margin = 0.016 if group.endswith("glove") else 0.020
         out[near[ok & (up > -0.002 * scale) & (up > 0.55 * far) & (d[i] > margin * scale)]] = True
+    # and so is all that is near it, or a gap that opens as the plates move would show a hole
+    seen = np.flatnonzero(~out)
+    if len(seen) and out.any():
+        out &= cKDTree(x[seen]).query(x, distance_upper_bound=0.008 * scale)[0] >= 0.008 * scale
     return out
 
 
