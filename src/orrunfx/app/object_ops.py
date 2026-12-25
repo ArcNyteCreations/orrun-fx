@@ -13,7 +13,7 @@ from typing import Any
 import math
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPointF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication
 
@@ -44,6 +44,7 @@ class ObjectOps(QObject, Picks):
         self._told: tuple | None = None  # the scene in which say_what_passes_through spoke
         self.box = BoxPick(self)
         self.many: list[str] = []  # the objects that follow the mouse together, when there are several
+        self.copied_at: QPoint | None = None
         self.kind: Any = None  # the move, turn or scale that follows the mouse now
         self.travel = False  # the move is to where it goes (Animate to Point), not of the thing itself
 
@@ -100,6 +101,7 @@ class ObjectOps(QObject, Picks):
 
     # -- one-shot edits -------------------------------------------------------------------------------
     def duplicate(self) -> None:
+        self.copied_at = QCursor.pos()  # the copy follows the mouse from here, however long making it takes
         got = self.picked("duplicate it")
         if got is not None and len(self.several()) > 1:
             self.win._graph_edit("duplicate_objects", objects=self.several())
@@ -184,9 +186,9 @@ class ObjectOps(QObject, Picks):
     def moving(self) -> bool:
         return self.kind is not None
 
-    def start(self, kind: str, drag: bool = False, travel: bool = False) -> bool:
+    def start(self, kind: str, drag: bool = False, travel: bool = False, at: QPoint | None = None) -> bool:
         """``drag``: with a tool, the button held; letting go keeps it. Else until a click. ``travel``: a move that
-        becomes a way from here to there, over time."""
+        becomes a way from here to there, over time. ``at``: where the mouse was (on the screen) when it was asked for."""
         if self.moving:
             self.cancel()
         got = self.picked({"move": "move it", "turn": "rotate it", "scale": "scale it"}[kind])
@@ -226,9 +228,10 @@ class ObjectOps(QObject, Picks):
         self.axis: int | None = None
         self.typed = ""
         self.nudge = np.zeros(3)
-        at = v.mapFromGlobal(QCursor.pos())
-        self.at = QPointF(at) if v.rect().contains(at) else QPointF(self._screen(self.pivot)[0] + 80.0, self._screen(self.pivot)[1])
-        self.press = QPointF(self.at)
+        now = v.mapFromGlobal(QCursor.pos())
+        self.at = QPointF(now) if v.rect().contains(now) else QPointF(self._screen(self.pivot)[0] + 80.0, self._screen(self.pivot)[1])
+        asked = v.mapFromGlobal(at) if at is not None else now
+        self.press = QPointF(asked) if v.rect().contains(asked) and v.rect().contains(now) else QPointF(self.at)
         self.turned = 0.0  # added up move by move, so a turn can pass 180 degrees
         self.mods = Qt.KeyboardModifier.NoModifier
         v.setFocus()

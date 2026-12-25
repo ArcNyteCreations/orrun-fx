@@ -329,3 +329,28 @@ def test_several_go_from_here_to_there(app, w):
         assert np.allclose(w.engine.object_middle(k, 0), m, atol=1e-3), "nothing jumps"
         assert np.allclose(w.engine.object_middle(k, end), m + [0, 2, 0], atol=1e-3)
     assert len(w.engine.get_history()["undo"]) == n + 1
+
+
+def test_a_copy_follows_from_where_the_mouse_was_when_asked(app, w):
+    """The copy takes a moment: what the mouse did meanwhile counts, as in Blender (a slow machine said "Nothing changed")."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QCursor
+
+    add(app, w, "field_box")
+    QCursor.setPos(w.viewport.mapToGlobal(QPoint(300, 300)))
+    here = QCursor.pos()
+    QCursor.setPos(w.viewport.mapToGlobal(QPoint(420, 300)))
+    assert w.ops.start("move", at=here)
+    assert (w.ops.at - w.ops.press).x() == 120
+    w.ops.cancel()
+
+
+def test_a_light_is_in_the_add_menu_and_a_deleted_shape_is_named(app, w):
+    w.add_light_menu.actions()[0].trigger()
+    settle(app, w)
+    assert w.engine.get_lighting()["lights"][-1]["kind"] == "point"
+    add(app, w, "field_box")
+    said = []
+    w.notice = lambda text, *_a: said.append(text)
+    w.delete_selected()
+    assert said[-1] == "Deleted Cube"

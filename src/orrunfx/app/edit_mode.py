@@ -1929,7 +1929,7 @@ class EditMode(QObject):
                 + ("   ·   X-RAY" if self.xray else ""))  # fmt: skip
         st = getattr(self.win, "stage", None)
         x = (st.left_x() if st is not None else 12)
-        y = (st.top_y() if st is not None else 12)
+        y = 12 if st is None else st.view_text.geometry().bottom() + 6 if st.view_text.isVisible() else st.top_y()  # under the view's own text
         f = QFont(self.view.font())
         f.setPixelSize(max(12, int(TOKENS.get("size.xs", 12))))
         p.setFont(f)

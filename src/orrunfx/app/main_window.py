@@ -1067,12 +1067,17 @@ class MainWindow(QMainWindow):
         self.add_shape_menu.setIcon(icon("mesh_cube"))
         for key, word, art, tip, _params, _up in self.SHAPES:
             self.add_shape_menu.addAction(icon(art), word, lambda k=key: self.add_shape(k)).setToolTip(tip)
+        self.add_light_menu = QMenu("Light")
+        self.add_light_menu.setIcon(icon("light_sun"))
+        for kind, word, tip in (("point", "Point", "A bulb: light in every direction"), ("sun", "Sun", "Parallel light from far away"),
+                                ("spot", "Spot", "A cone of light"), ("area", "Area", "A soft panel of light")):
+            self.add_light_menu.addAction(icon("light_sun"), word, lambda k=kind: self.add_lamp(k)).setToolTip(tip + ", aimed at the scene's middle")
         self.act_add_camera = A("Camera", lambda: self.camera_view.add(), None, "outliner_ob_camera",
                                 tip="A camera that sees what the view shows now. Its lens and rigs are on the sidebar's Cameras page")
         self.act_add_empty = A("Empty", lambda: self.add_empty(), None, "empty_axis", tip="A point no render shows, to attach things to and to key")
         self.act_add_person = A("Person", lambda: self.show_person(new=True), None, "person",
                                 tip="A dressed person of any age: say who they are on the sidebar's Person page")
-        self.add_menu = menu("Add", [self.add_shape_menu, self.act_add_person, self.act_add_empty, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
+        self.add_menu = menu("Add", [self.add_shape_menu, self.add_light_menu, self.act_add_person, self.act_add_empty, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
                                      self.act_add_fluid, self.act_add_cloth, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
@@ -3385,6 +3390,11 @@ class MainWindow(QMainWindow):
         elif self.node_view.selected_link() is None and not self.node_view.selected_nodes():
             self.deselect()
 
+    def add_lamp(self, kind: str) -> None:
+        """Add > Light: a lamp aimed at the scene's middle; its settings are on the sidebar's Lighting page."""
+        self.send("add_light", kind=kind)
+        self.notice(f"Added a {kind} light. Its settings are on the sidebar's Lighting page", 5000)
+
     def _in_nodes(self) -> bool:
         """Whether the keyboard is in the node editor: X there deletes the node, not the object it is a step of."""
         f = QApplication.focusWidget()
@@ -3413,8 +3423,9 @@ class MainWindow(QMainWindow):
             return
         if got is not None and got[1] and not self._in_nodes():  # over the shot or the list: the whole object
             self.selected_node = None
+            word = self.ops.label(got[0])  # before it is gone, and its name with it
             self._graph_edit("remove_object", object=got[0])
-            self.notice(f"Deleted {self.ops.label(got[0])}", 3000)
+            self.notice(f"Deleted {word}", 3000)
             return
         if self.selected_node and not self.selected:
             node, self.selected_node = self.selected_node, None
@@ -6746,7 +6757,7 @@ class MainWindow(QMainWindow):
         if result["node"] in self.engine.scene.graph["nodes"] and key not in self.engine.scene.object_names():
             self.ops.select(key)
         if name == "duplicate_object":
-            self.ops.start("move")
+            self.ops.start("move", at=self.ops.copied_at)
         elif len(self.engine.list_objects()["objects"]) == 1:
             self._frame_when_seen = result["node"]
             self._frame_first()
@@ -6767,7 +6778,7 @@ class MainWindow(QMainWindow):
     def _added_several(self, keys: list[str]) -> None:
         self.ops.set_picked(keys)
         if len(self.ops.several()) > 1:
-            self.ops.start("move")
+            self.ops.start("move", at=self.ops.copied_at)
 
     def _refresh_empties(self) -> None:
         """The empties and the lines to what the picked objects hang on, at the frame on show."""
