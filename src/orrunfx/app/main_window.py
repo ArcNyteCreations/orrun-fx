@@ -1103,9 +1103,9 @@ class MainWindow(QMainWindow):
             self._combine_menu(*m) for m in (("Cut Hole With", "cut", "The picked shape loses what is inside another one"),
                                              ("Join With", "join", "The picked shape and another one become one shape"),
                                              ("Keep Overlap With", "overlap", "Only what is in both shapes stays")))
-        self.act_join = A("Join", lambda: self.ops.join(), None, None, tip="The picked shapes become one object  (Ctrl+J)")
+        self.act_join_shapes = A("Join", lambda: self.ops.join(), None, None, tip="The picked shapes become one object  (Ctrl+J)")
         self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, self.pivot_menu, None, self.act_duplicate, self.act_rename, self.act_key, self.act_travel,
-                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.group_menu, None, self.act_join, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
+                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.group_menu, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
         self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
                                  tip="Select tool  (W)")
         self.act_select_none = A("Select None", self.deselect, "Alt+A", "x")

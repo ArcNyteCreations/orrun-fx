@@ -479,7 +479,7 @@ def a_window(r, w):
         if len(w.engine.list_objects()["objects"]) < 6:
             w.add_shape(r.choice([s[0] for s in w.SHAPES]))
         for _ in range(r.randint(1, 3)):
-            do = r.choice(["turn", "scale", "move", "copy", "key", "rename", "view", "render", "pick", "delete"])
+            do = r.choice(["turn", "scale", "move", "copy", "key", "rename", "view", "render", "pick", "delete", "join"])
             got = w.ops.current()
             if do in ("turn", "scale", "move"):
                 w.ops.start(do)
@@ -496,6 +496,9 @@ def a_window(r, w):
                 w.outliner.setCurrentItem(r.choice(list(w._shape_items().values())))
             elif do == "delete" and r.random() < 0.3:
                 w.delete_selected()
+            elif do == "join":  # Ctrl+J, with one picked too: it says what it needs
+                w.ops.set_picked(r.sample(w.ops.seen(), min(len(w.ops.seen()), r.randint(1, 3))))
+                w.ops.join()
     elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
         m = w.node_view.add_menu()
         m.search.setText(r.choice(["rigid", "box", "sol", "zzz", ""]))
@@ -2255,7 +2258,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join", "act_join_shapes",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )

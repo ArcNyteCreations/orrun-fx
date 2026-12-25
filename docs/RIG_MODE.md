@@ -49,6 +49,9 @@ a white needle at the value, amber only at a limit; cyan only on live values in 
 | Part tags on/off | L |
 | Back to Object mode | Tab |
 
+Joints go between the parts of **one** model. **Join Parts** in the Rig box makes one of separate shapes: those picked before Rig
+mode, else the ones you choose from its list. It is Object > Join (Ctrl+J), and one undo takes them apart again.
+
 Click-a-pin snapping: a cylinder or cone gives a hinge on its axis (at the seam when you point at an edge), a
 straight seam gives a hinge along it, a flat face a slider along its normal, a sphere a ball. The axis sign is
 normalised so its first nonzero component is positive (a lid hinged on +y opens with negative angles).
