@@ -73,11 +73,12 @@ def test_the_ground_is_where_a_place_expects_it():
     def ground(name, x, y):
         return float(reader(TP.preset(name), 0.5)(np.array([x]), np.array([y]))[0])
 
-    for place, land in (("mountain_morning", "granite_peaks"), ("old_ruin", "river_plain"), ("night_lake", "glacial_valley")):
+    for place, land in (("mountain_morning", None), ("old_ruin", "river_plain"), ("night_lake", "glacial_valley")):
         e = Engine()
         e.new_scene(place)
         x, y, z = e.scene.render.camera["eye"]
-        under = max(ground(land, x, y), LAKE if place == "night_lake" else -math.inf)
+        own = land or float(reader(e._terrain("layers")[1], 0.5)(np.array([x]), np.array([y]))[0])  # the mountain has a terrain of its own
+        under = own if land is None else max(ground(land, x, y), LAKE if place == "night_lake" else -math.inf)
         assert 0.8 < z - under < 3.0, place
     assert abs(ground("river_plain", RUIN[0], RUIN[1]) - RUIN[2]) < 0.5
     assert ground("glacial_valley", 0.0, 150.0) > LAKE + 1.0 > LAKE - 1.0 > ground("glacial_valley", -38.0, 68.0)

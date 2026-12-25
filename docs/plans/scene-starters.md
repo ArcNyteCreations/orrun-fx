@@ -55,7 +55,11 @@ them; the darkest tenth):
 | Sci-fi hangar | 1.41 | 2.03 | 0.17 | 0.13 |
 | Stormy | 0.94 | 1.33 | 0.46 | 0.23 |
 
-- `cottage_interior`, `cave`, `old_ruin` and `night_lake` build their things as nodes in one edit; `mountain_morning` is the terrain,
-  rock and plant commands alone. Every place's nodes are laid out in columns towards the picture.
+- `cottage_interior`, `cave`, `old_ruin` and `night_lake` build their things as nodes in one edit; `mountain_morning` builds its
+  terrain as nodes and adds rocks and plants with the commands. Every place's nodes are laid out in columns towards the picture.
 - Reeds at the lake are scattered things, not a plant community: the lake is a sheet, so the ground there does not count as wet.
 - The lake, the pool and the terrain are separate: raising the water is moving one grid.
+- Far slopes need shape of their own or they look like plastic: gullies, ledges and ridged noise above a height, on the lake's hill
+  and the mountains. The mountain starts from Terrain Macro, not a preset: a preset's own snow line and materials win over a Climate
+  or Auto Material node placed after it.
+- Bare stone (ruin, cave) has worn edges, pits, lichen and patchy moss.
