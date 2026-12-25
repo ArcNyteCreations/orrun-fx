@@ -44,14 +44,19 @@ def wear(d: Design, age: float | str, cause: str = "time", seed: int = 1, keep=(
     return Worn(d, min(a, 1.0), cause, seed, tuple(keep))
 
 
-def _settled(h, step: float, foot: float) -> np.ndarray:
-    """What is left of a broken wall's edge after years: no peak narrower than 0.9 m, no side steeper than masonry stands, and steps as
-    high as its courses."""
-    n = max(1, round(0.45 / step))
+def _no_peaks(h, step: float, wide: float) -> np.ndarray:
+    """A wall's edge without what stands up narrower than ``wide``."""
+    n = max(1, round(wide / 2 / step))
     p = np.pad(h, n, mode="edge")
     low = np.array([p[i : i + 2 * n + 1].min() for i in range(len(h))])
     p = np.pad(low, n, mode="edge")
-    out = np.array([p[i : i + 2 * n + 1].max() for i in range(len(h))])
+    return np.array([p[i : i + 2 * n + 1].max() for i in range(len(h))])
+
+
+def _settled(h, step: float, foot: float) -> np.ndarray:
+    """What is left of a broken wall's edge after years: no peak narrower than 0.9 m, no side steeper than masonry stands, and steps as
+    high as its courses."""
+    out = _no_peaks(h, step, 0.9)
     i = np.arange(len(h)) * step
     rise_ = 2.0
     up, down = np.minimum.accumulate(out - rise_ * i) + rise_ * i, (np.minimum.accumulate((out + rise_ * i)[::-1])[::-1]) - rise_ * i
@@ -88,14 +93,14 @@ class Worn(Wear):
         """How high a wall still stands at a place: the same for every storey over it."""
         x, y = np.asarray(x, float), np.asarray(y, float)
         q = np.column_stack([x.ravel(), y.ravel(), 0 * x.ravel()]) + self.phase
-        n = 0.5 + 0.5 * np.clip(S.noise(q, 0.42, 3, 0) * 1.25, -1, 1)
+        n = 0.5 + 0.5 * np.clip(S.noise(q, 0.30, 3, 0) * 1.25, -1, 1)
         rough = 0.10 * S.noise(q, 3.1, 2, 3)
         h = top - (top - base) * np.clip(self.walls_lost * (0.18 + 1.05 * n), 0, 0.95)
         near = np.full(x.size, np.inf)
         for p in self.d.parts:  # corners hold longest
             for c in p.corners(0):
                 near = np.minimum(near, np.hypot(x.ravel() - c[0], y.ravel() - c[1]))
-        h = h + (top - h) * 0.5 * np.exp(-((near / 1.0) ** 2)) + rough * (self.walls_lost > 0)
+        h = h + (top - h) * 0.5 * np.exp(-((near / 1.9) ** 2)) + rough * (self.walls_lost > 0)
         for bx, by, r in self.breach:
             s = np.hypot(x.ravel() - bx, y.ravel() - by) / r
             h = np.where(s < 1.25, np.minimum(h, base + 0.25 + (top - base) * np.clip(s - 0.25, 0, 1) ** 1.5 + rough), h)
@@ -140,20 +145,23 @@ class Worn(Wear):
         if w.kind in SOFT and (self.walls_lost > (0.30 if inner else 0.42) or h.min() < w.z0 + 0.3):
             h = np.full(n, w.z0 - 0.01) if self.walls_lost > 0.25 or inner else h
         now = np.minimum(was, h)
-        for hole in w.holes:  # a lintel with a gap over it, or rotten: what it held is gone down to the sill
+        if w.kind not in SOFT:
+            now = np.minimum(now, _settled(now, us[1] - us[0], w.z0))
+        for hole in w.holes:  # a lintel with a gap over it, or rotten: what it held is gone down to the sill, and its sides still stand
             on = (us > hole.a - 0.18) & (us < hole.b + 0.18)
             if hole.kind == "gap" and inner:
                 continue
-            if on.any() and (now[on].min() < hole.hi + 0.20 or named_rng(self.seed, name, hole.name).random() < 0.55 * self.walls_lost):
+            if on.any() and (now[on].min() < hole.hi + 0.20 or named_rng(self.seed, name, hole.name).random() < 0.30 * self.walls_lost):
                 z = hole.lo if hole.kind == "window" else w.z0
-                now = np.where((us > hole.a - 0.02) & (us < hole.b + 0.02), np.minimum(now, z), now)
+                beside = np.maximum(hole.a - 0.02 - us, us - hole.b - 0.02)
+                now = np.where(beside < 0, np.minimum(now, z), np.minimum(now, hole.hi + np.floor(2.0 * beside.clip(0) / 0.14) * 0.14))
                 a, b = w.at(hole.a - 0.02, 0), w.at(hole.b + 0.02, 0)
                 if not inner:
                     self.fallen.append((a[0], a[1], b[0], b[1], z))
         if (was - now).max() < 0.03:
             return None
-        if w.kind not in SOFT:
-            now = np.minimum(now, _settled(now, us[1] - us[0], w.z0))
+        if w.kind not in SOFT:  # a sliver left between two gaps falls too
+            now = np.minimum(now, _no_peaks(now, us[1] - us[0], 0.7))
         if not inner:
             self.low.append((np.array(w.start[:2], float), w.u[:2], us, now, was - now))
         self.lost.append((w, was, now, us))

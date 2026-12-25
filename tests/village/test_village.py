@@ -627,3 +627,14 @@ def test_a_program_does_not_depend_on_the_order_of_the_looks():
     a.graph.beside = [(b.graph.code, 2), (c.graph.code, 3)]
     alone, all_ = program(NS(materials=[a])), program(NS(materials=[c, a, b]))
     assert alone[:2] == all_[:2] and alone[2][0] == all_[2][1]
+
+
+def test_no_sliver_of_a_broken_wall_is_left_standing():
+    from orrunfx.village.age import _no_peaks
+
+    us = np.arange(0, 6, 0.05)
+    h = np.where(us < 2, 3.0, 1.0)
+    h[(us > 3.0) & (us < 3.3)] = 4.0
+    out = _no_peaks(h, 0.05, 0.7)
+    assert out[us > 2.5].max() == 1.0
+    assert out[us < 1.9].min() == 3.0
