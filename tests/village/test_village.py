@@ -856,3 +856,22 @@ def test_no_bridge_runs_through_a_roof():
             if p.design.kind in ("pavilion", "elven hall", "bower"):
                 near = np.hypot(*(line[:, :2] - p.corners().mean(0)).T).min()
                 assert near > 3.0 or p.z + p.design.tall() < line[:, 2].min(), p.need.name
+
+
+def test_great_trees_differ_and_grow_round_what_is_built_in_them():
+    """The plant system grows them: each has its own lean, girth and limbs, and none stands in the hall, the stair or a bridge."""
+    from orrunfx.village import trees
+
+    room = trees.Room(8.0, 4.2, 2.5, 5.0, (-1.571, -1.211, 0.8))
+    got = [trees.great(seed, 0.5, room) for seed in range(8)]
+    for t in got:
+        P = t.wood.P
+        assert not room.holds(P[t.wood.parent >= 0]).any()
+        crown = P[t.wood.tips() & (P[:, 2] > room.deck + 2.0)]
+        assert len(crown) > 60  # and it keeps a crown
+        stem = P[(t.wood.order == 0) & (P[:, 2] < room.deck - 2.4)]
+        assert np.hypot(*stem[np.argmax(stem[:, 2])][:2]) < 1.5  # its trunk is under the platform, where its limbs begin to go round
+    foot = np.array([t.wood.P[t.wood.parent < 0][0][:2] for t in got])
+    assert np.ptp([t.girth for t in got]) > 0.15 and np.linalg.norm(foot - foot.mean(0), axis=1).mean() > 0.25
+    again = trees.great.__wrapped__(3, 0.5, room)
+    assert np.array_equal(again.wood.P, got[3].wood.P)

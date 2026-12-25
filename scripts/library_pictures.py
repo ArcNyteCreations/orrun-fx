@@ -503,7 +503,7 @@ def ruin(e: Engine, key: str) -> None:
 
 # Where some places show best what they are: (what the camera looks at, how far off, yaw, degrees down)
 SHOWN = {"mining_camp": ((-14.0, 2.0, 1.0), 72.0, -30.0, 20.0), "orc_camp": ((19.0, 0.0, 1.5), 40.0, -14.0, 14.0), "dwarven_village": ((18.0, -42.0, 1.0), 60.0, -112.0, 15.0),
-         "elven_village": ((100.2, 28.8, 8.2), 40.0, 150.0, -9.0)}  # (from the ground, up at the tree houses)
+         "elven_village": ((104.0, 27.0, 9.0), 58.0, 158.0, -6.5)}  # (from the ground, up at the tree houses)
 
 
 def place(e: Engine, key: str) -> None:

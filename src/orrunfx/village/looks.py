@@ -350,14 +350,24 @@ def flame():
 
 
 def tree_bark():
-    """The smooth silver bark of the great trees, and wood that was led into its shape and never sawn."""
+    """The silver bark of the great trees, split and flaking (the fourth number of its tone is 1 more there: trees.BARKED), and wood that
+    was led into its shape and never sawn, which is smooth."""
     p, n, t = P(), facing(), tone()
+    old = smooth(0.4, 0.6, t.w)
+    moss = t.w - old
     streak = noise(vec(p.x * 13.0, p.y * 13.0, p.z * 1.6), 5.0, 0.6)
     fine = noise(vec(p.x * 70.0, p.y * 70.0, p.z * 9.0), 3.0)
     c = rgb(t) * (0.62 + 0.55 * streak + 0.22 * fine) * V.mix(vec(1.06, 1.0, 0.90), vec(0.92, 1.0, 1.02), smooth(0.4, 0.6, noise(p * 0.9, 2.0)))
-    low = 1.0 - smooth(0.0, 1.6, p.z + 0.8 * (noise(p * 1.7, 3.0) - 0.5))
-    c, _ = grown(c, t.w + low * 0.8, n.z * low, p, 1.0, 0.25)
-    return surface("silver bark", c, 0.72, bumped(streak * 0.7 + fine * 0.3, V.const(0.8), V.const(0.010), n), 0.35)
+    # split bark: a scan, bent out of line so that it doesn't repeat, darker in the cracks, with paler plates where it has flaked
+    bend = vec(noise(p * 0.7, 2.0), noise(p * 0.7 + 9.0, 2.0), noise(p * 0.5 + 17.0, 2.0)) * 0.5
+    scan = around("bark", p + bend, 1.1)
+    flaked = smooth(0.52, 0.60, noise(vec(p.x * 2.6, p.y * 2.6, p.z * 1.1) + 5.0, 4.0, 0.6))
+    rough = rgb(t) * f("pow", C3(V.to(rgb(scan), 1)) / GREY, 1.5) * V.mix(vec(0.50, 0.46, 0.40), vec(0.86, 0.85, 0.80), flaked) * (0.70 + 0.6 * noise(p * 0.45 + 3.0, 3.0))
+    c = V.mix(c, rough, old)
+    low = 1.0 - smooth(0.0, 1.6 + 1.4 * old, p.z + (0.8 + 1.4 * old) * (noise(p * 1.7, 3.0) - 0.5))
+    c, _ = grown(c, moss + low * 0.8 + 0.30 * old, n.z * low, p, 1.0, 0.25 + 0.35 * old)
+    relief = V.mix(streak * 0.7 + fine * 0.3, scan.w * 0.8 + streak * 0.2, old)
+    return surface("silver bark", c, 0.72 + 0.16 * old, bumped(relief, V.const(0.9), 0.010 + 0.020 * old, n), 0.3)
 
 
 def leaf():
@@ -431,7 +441,7 @@ _TONED = {**_TURN, "tone": 4}
 _CUT = {**_TONED, "at": 3, "dims": 4}
 USUAL = {
     **dict.fromkeys(("bark", "beam", "board", "brick", "flag", "rod", "slate", "tile", "walling"), _CUT),
-    **dict.fromkeys(("bed", "ground", "heap", "lime_out", "mortar", "pottery"), _TONED),
+    **dict.fromkeys(("bed", "earth", "ground", "heap", "lime_out", "mortar", "pottery"), _TONED),
     **dict.fromkeys(("cloth", "straw"), {**_TONED, "at": 3}),
     "lime_in": {**_TONED, "soot": 1},
     "iron": _TURN,

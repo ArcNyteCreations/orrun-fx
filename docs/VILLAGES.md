@@ -49,7 +49,7 @@ ordinary houses in it.
 
 | People | What they build | Where it comes from |
 |---|---|---|
-| Elves | Homes on platforms where great silver trees divide, stairs that wind round the trunk, bridges of woven branches between neighbours, open halls of ribs under roofs like leaves, bowers on the ground, a spring under arches, lamps | [Flets](https://tolkiengateway.net/wiki/Flet) and [the houses of Middle-earth](https://www.wikiwand.com/en/articles/Architecture_in_Middle-earth); [grown houses](https://en.uesp.net/wiki/Lore:Arboreal_Architecture) |
+| Elves | Homes on platforms where great silver trees divide (each grown by the plant system from its own seed, its limbs led round the hall), stairs that wind round the trunk, bridges of woven branches between neighbours, open halls of ribs under roofs like leaves, bowers on the ground, a spring under arches, lamps | [Flets](https://tolkiengateway.net/wiki/Flet) and [the houses of Middle-earth](https://www.wikiwand.com/en/articles/Architecture_in_Middle-earth); [grown houses](https://en.uesp.net/wiki/Lore:Arboreal_Architecture) |
 | Orcs | Hide tents on crossed poles, the chief's tent over giant ribs, skulls and bodies on pikes, a war fire, a forge under hides, a beast pen, lookouts, a wall of sharpened stakes that lean out | [Orcs in lore](https://en.uesp.net/wiki/Lore:Orc) |
 | Dwarves | A carved gate in the rock, homes dug into mounds behind fronts of cut stone with round doors, square stone houses, mines | [The houses of Middle-earth](https://www.wikiwand.com/en/articles/Architecture_in_Middle-earth) |
 

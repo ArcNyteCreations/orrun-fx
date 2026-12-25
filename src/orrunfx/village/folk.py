@@ -12,6 +12,7 @@ from collections.abc import Callable
 import numpy as np
 
 from . import parts as S
+from . import trees
 from . import walls as W
 from .kit import OAK_IN, OAK_OUT, Kit, frame, rot, unit
 
@@ -57,12 +58,15 @@ def tube(k: Kit, look, path, r, tone, around=10, lobes=None) -> None:
     d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
     side = np.cross(d[0], Z if abs(d[0][2]) < 0.9 else (1.0, 0, 0))
     a = 2 * np.pi * np.arange(around) / around
-    out = np.zeros((n, around, 3))
-    for i in range(n):
-        side = unit(side - (side @ d[i]) * d[i])
-        up = np.cross(d[i], side)
-        f = r[i] * (1.0 if lobes is None else lobes(a, i / max(n - 1, 1)))
-        out[i] = p[i] + (np.cos(a) * f)[:, None] * side + (np.sin(a) * f)[:, None] * up
+    sides, f = np.zeros((n, 3)), np.empty((n, around))
+    for i in range(n):  # carried along without twist
+        x, y, z = d[i]
+        c = side[0] * x + side[1] * y + side[2] * z
+        side = np.array([side[0] - c * x, side[1] - c * y, side[2] - c * z])
+        side /= max(math.sqrt(side[0] ** 2 + side[1] ** 2 + side[2] ** 2), 1e-12)
+        sides[i] = side
+        f[i] = r[i] * (1.0 if lobes is None else lobes(a, i / max(n - 1, 1)))
+    out = p[:, None] + (np.cos(a) * f)[..., None] * sides[:, None] + (np.sin(a) * f)[..., None] * np.cross(d, sides)[:, None]
     lattice(k, look, out, tone, wrap=True)
     for e in (0, n - 1):
         if r[e] > 0.012:
@@ -96,62 +100,78 @@ def moved(k: Kit, make: Callable, at, turn=0.0) -> None:
 
 
 # -- elves -----------------------------------------------------------------------------------------------------------------------
-def limbs(k: Kit, m, rng, base, r0, high, spread, many) -> list[np.ndarray]:
-    """The great arms of a tree from where its trunk divides; gives the places its leaves gather round."""
-    ends = []
-    a0 = rng.uniform(0, 6.28)
-    for j in range(many):
-        a = a0 + 2 * np.pi * (j + rng.uniform(-0.18, 0.18)) / many
-        u = np.array([math.cos(a), math.sin(a), 0.0])
-        far, up = spread * rng.uniform(0.85, 1.15), high * rng.uniform(0.80, 1.10)
-        p = curve([base, base + u * 0.42 * far + Z * 0.06 * up, base + u * 0.86 * far + Z * 0.42 * up, base + u * far + Z * up], 18)
-        r = r0 * np.linspace(0.62, 0.10, 18) ** 1.0
-        tube(k, "treebark", p, r, SILVER * rng.uniform(0.9, 1.08), 12, lambda q, s, j=j: 1 + 0.07 * np.sin(3 * q + 5 * s + j))
-        for i in (8, 11, 14):
-            for w in (-1, 1):
-                b = u * math.cos(0.9 * w) + np.cross(Z, u) * math.sin(0.9 * w)
-                L = spread * rng.uniform(0.30, 0.48)
-                e = p[i] + b * L + Z * L * rng.uniform(0.25, 0.8)
-                tube(k, "treebark", curve([p[i], p[i] + b * 0.5 * L + Z * 0.1 * L, e], 8), r[i] * np.linspace(0.62, 0.12, 8), SILVER, 7)
-                ends.append(e)
-        ends.append(p[-1])
-    return ends
+def tree(k: Kit, m, t: trees.Tree, rng, leaves: int, ground: float) -> None:
+    """Draws a great tree: its wood, thick and thin, its roots, no further than ``ground`` from the middle, and sprays of ``leaves``
+    along the shoots."""
+    sk, near = t.wood, m.skin
+    fine = k.cell < 0.3
+    bark = lambda much: (*(SILVER * np.asarray(t.bark) * much), trees.BARKED)  # noqa: E731
+    foot = sk.P[sk.parent < 0][0]
+    for run in trees.runs(sk):
+        stem = sk.parent[run[0]] < 0
+        r = sk.R[run].copy()
+        if not stem:
+            r[0] = min(r[0], 1.7 * r[1])  # a collar where it leaves the wood it grew from
+        if r.max() < (0.018 if near else 0.05):
+            continue
+        p = sk.P[run]
+        if stem:
+            p = np.vstack([p[0] - Z * 0.4, p])
+            r = np.concatenate([r[:1], r])
+        if r.max() < 0.09:  # thin wood as it grew
+            tube(k, "treebark", p, r, bark(rng.uniform(0.85, 1.05)), 5 if near else 4)
+            continue
+        way = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])
+        n = max(4, int(way[-1] / ((0.12 if stem else 0.2) if fine else 0.6)))
+        u = np.linspace(0, way[-1], n)
+        q = curve(p, n) if len(p) > 2 else curve(p[[0, -1]], n)
+        big = r.max()
+        for w in (0.35, 0.9, 2.3):  # it never grew straight
+            q += (0.10 * big / w * np.sin(w * u / max(big, 0.12) + rng.uniform(0, 6.28, (3, 1)))).T * (1, 1, 0.3) * np.minimum(u, 1.0)[:, None]
+        around = (84 if fine else 28) if stem else int(np.clip((44 if fine else 18) * big / 0.4, 7, 40))
+        tube(k, "treebark", q, np.interp(u, way, r), bark(1.0 if stem else rng.uniform(0.9, 1.05)), around, trees.ribs(rng, 0.75 if stem else 0.0))
+    a, g = rng.uniform(0, 6.28), t.girth
+    while a < 12.56:  # roots, each its own way and some of them forked
+        L = min(g * rng.uniform(1.3, 4.6), rng.uniform(0.75, 1.0) * (ground - 0.25 * g - float(np.hypot(*foot[:2]))))
+        thick = g * rng.uniform(0.20, 0.46)
+        _root(k, rng, foot, a, L, thick, g, bark(rng.uniform(0.85, 1.0)))
+        a += rng.uniform(0.45, 1.35)
+        if a - 6.28 > 6.0:
+            break
+    # leaves stand on the thin shoots
+    thin = np.flatnonzero((sk.R < 0.045) & (sk.parent >= 0))
+    if not len(thin):
+        return
+    k.part("leaves")
+    n = max(60, int(leaves * (1.0 if near else 0.30)))
+    grow = 1.0 if near else 1.75
+    out = sk.dirs()
+    middle = sk.P[thin].mean(0)
+    tall = max(float(np.ptp(sk.P[thin, 2])), 1.0)
+    for i in rng.choice(thin, n, replace=n > len(thin)):
+        q = sk.P[i] + rng.normal(0, 0.22, 3)
+        up = unit(0.8 * out[i] + 0.35 * unit(q - middle) + (0, 0, 0.7) + rng.normal(0, 0.35, 3))
+        c = float(np.clip(2.2 * t.gold + 0.35 * (q[2] - middle[2]) / tall + rng.normal(-0.15, 0.22), 0, 1.99))
+        j = int(c)
+        tone = LEAF[j] * (1 - c + j) + LEAF[min(j + 1, 2)] * (c - j)
+        k.add(f"leaves{rng.integers(3)}", q, frame(up, rng.normal(size=3) + (0, 0, 0.01)), grow * rng.uniform(0.6, 1.25), tone * rng.uniform(0.7, 1.25), 0.0, (1, 1, 1))
 
 
-def leaves(k: Kit, m, rng, ends, size, each, low=-1e9) -> None:
-    """Sprays of leaves round the ends of the branches, greener inside and golden where the sun is."""
-    middle = np.mean(ends, axis=0)
-    n = max(3, int(each * (1.0 if m.skin else 0.30)))
-    grow = 1.0 if m.skin else 1.75
-    for e in ends:
-        d = rng.normal(size=(n, 3))
-        d *= (rng.random(n) ** 0.45 / np.linalg.norm(d, axis=1))[:, None]
-        for q in e + d * size * (1.0, 1.0, 0.62):
-            if q[2] < low:
-                continue
-            out = unit(q - middle + (0, 0, 0.6))
-            t = float(np.clip(0.42 + 0.35 * out[2] + rng.normal(0, 0.24), 0, 1.99))
-            i = int(t)
-            c = LEAF[i] * (1 - t + i) + LEAF[min(i + 1, 2)] * (t - i)
-            turn = frame(unit(out + rng.normal(0, 0.45, 3)), rng.normal(size=3) + (0, 0, 0.01))
-            s = grow * rng.uniform(0.75, 1.25)
-            k.add(f"leaves{rng.integers(3)}", q, turn, s, c * rng.uniform(0.8, 1.2), 0.0, (1, 1, 1))
-
-
-def trunk(k: Kit, rng, r, high) -> None:
-    """A trunk with its roots, fluted like a pillar."""
-    ph = rng.uniform(0, 6.28, 3)
-    s = np.concatenate([np.linspace(0, 0.16, 12), np.linspace(0.18, 1, 26)])
-    p = np.column_stack([0.10 * np.sin(3 * s + ph[0]) * s, 0.10 * np.sin(2.3 * s + ph[1]) * s, high * s - 0.35])
-    w = r * (0.72 + 0.20 * np.exp(-s * 5) + 0.62 * np.exp(-s * 34) + 0.10 * s**4)
-    tube(k, "treebark", p, w, SILVER, 72 if k.cell < 0.3 else 24,
-         lambda a, q: 1 + (0.30 * math.exp(-q * 16) + 0.05) * np.cos(6 * a + ph[2] + 0.6 * np.sin(2 * a)) + 0.022 * np.sin(17 * a + 9 * q))
-    for j in range(6):  # roots run out over the ground
-        a = -ph[2] / 6 + j * np.pi / 3 + rng.normal(0, 0.1)
-        u = np.array([math.cos(a), math.sin(a), 0])
-        L = r * rng.uniform(1.2, 2.2)
-        side = np.cross(Z, u) * rng.normal(0, 0.5)
-        tube(k, "treebark", curve([u * 0.7 * r + Z * 0.55 * r, u * (r + 0.35 * L) + Z * 0.16, u * (r + L) + side - Z * 0.22], 12), np.linspace(0.36, 0.07, 12) * r, SILVER * 0.94, 9)
+def _root(k: Kit, rng, foot, a, long_, thick, girth, tone, fork=True) -> None:
+    n = 14
+    s = np.linspace(0, 1, n)
+    turn = a + np.cumsum(rng.normal(0, 0.11, n)) * 1.0
+    step = long_ / (n - 1)
+    way = np.cumsum(np.column_stack([np.cos(turn), np.sin(turn)]) * step, axis=0)
+    high = 0.55 * girth * np.exp(-s * 5.5) + 0.05 * np.sin(9 * s + a) * (1 - s) - 0.30 * s**2 - 0.02
+    p = np.column_stack([foot[0] + 0.25 * girth * math.cos(a) + way[:, 0], foot[1] + 0.25 * girth * math.sin(a) + way[:, 1], high])
+    tube(k, "treebark", p, thick * (1 - 0.82 * s**0.8), tone, 10, trees.ribs(rng, 0.0))
+    if fork and long_ > 2.2 * girth and rng.random() < 0.7:
+        i = rng.integers(4, 8)
+        side = rng.choice((-1, 1)) * rng.uniform(0.4, 0.9)
+        u = np.array([math.cos(turn[i] + side), math.sin(turn[i] + side), 0.0])
+        L = long_ * rng.uniform(0.3, 0.5)
+        tube(k, "treebark", curve([p[i], p[i] + 0.5 * L * u + Z * 0.02, p[i] + L * u - Z * (p[i][2] + 0.18)], 8), 0.6 * thick * (1 - 0.82 * s[i] ** 0.8) * np.linspace(1, 0.25, 8), tone, 7)
 
 
 def lantern(k: Kit, at, size=0.16, hang=0.35) -> None:
@@ -300,20 +320,21 @@ def stair(k: Kit, m, r, z, rng, a1) -> None:
 def tree_house(k: Kit, m, f, wealth) -> None:
     """A home where a great tree divides: a platform, a hall of ribs and leaves on it, and a stair that winds up the trunk."""
     rng = k.part("great tree")
-    r = 1.05 + 0.35 * wealth + rng.uniform(0, 0.2)
-    z = tree_level(m.d)
-    trunk(k, rng, r, z + 0.3)
-    base = Z * (z - 1.3)
-    ends = limbs(k, m, rng, base, r, rng.uniform(13.0, 15.0), 6.8 + wealth, 7)
-    k.part("platform")
-    R = platform(m.d)
+    z, R = tree_level(m.d), platform(m.d)
+    t = trees.great(m.d.seed, round(wealth, 2), tree_room(m.d, f))
+    r = t.girth
+    tree(k, m, t, rng, 1050, 6.0)
+    rng = k.part("platform")
     wood = PALE * 0.78
     door = -0.5 * np.pi
-    n = 14
-    a = 2 * np.pi * np.arange(n) / n + door + np.pi / n
-    for t in a:  # curved struts from the trunk
-        u = np.array([math.cos(t), math.sin(t), 0])
-        tube(k, "treebark", curve([u * 0.7 * r + Z * (z - 2.6), u * 0.55 * R + Z * (z - 0.95), u * 0.97 * R + Z * (z - 0.13)], 9), np.linspace(0.15, 0.06, 9), SILVER, 7)
+    n = int(rng.integers(8, 12))
+    low = t.wood.P[(t.wood.order == 0) & (t.wood.P[:, 2] > z - 4.5) & (t.wood.P[:, 2] < z + 0.5)]
+    for a in 2 * np.pi * (np.arange(n) + rng.uniform(-0.3, 0.3, n)) / n + door + np.pi / n:  # boughs led out from the trunk to carry it
+        u = np.array([math.cos(a), math.sin(a), 0])
+        h = z - rng.uniform(1.7, 3.4)
+        c = low[np.argmin(np.abs(low[:, 2] - h))] * (1, 1, 0) if len(low) else np.zeros(3)
+        aside = np.cross(Z, u) * rng.normal(0, 0.35)
+        tube(k, "treebark", curve([c + u * 0.6 * r + Z * h, u * 0.5 * R + aside + Z * (z - rng.uniform(0.8, 1.2)), u * 0.97 * R + Z * (z - 0.13)], 10), np.linspace(rng.uniform(0.13, 0.22), 0.06, 10), (*(SILVER * np.asarray(t.bark)), trees.BARKED), 8, trees.ribs(rng, 0.0))
     if m.skin:
         x = -R
         while x < R:
@@ -342,8 +363,7 @@ def tree_house(k: Kit, m, f, wealth) -> None:
     stair(k, m, R - 0.75, z, rng, door + 0.36)
     k.part("hall in the tree")
     rib_hall(k, m, Z * z, R * 0.60, 2.9 * f, 7, open_=0.45, floor=0.10, tall=1.45)
-    rng = k.part("leaves")
-    leaves(k, m, rng, ends, 2.5, 17, z + 7.6)
+    rng = k.part("lamps")
     for j in range(5 if m.skin else 0):
         t = rng.uniform(0, 6.28)
         lantern(k, (R * 0.98 * math.cos(t), R * 0.98 * math.sin(t), z - rng.uniform(0.7, 1.6)), 0.12, 0.6)
@@ -385,7 +405,13 @@ def spiked(k: Kit, wide, out, high=3.0) -> None:
 
 def tree_level(d) -> float:
     """How high the platform of a tree house is."""
-    return 7.2 + 0.8 * (d.seed % 4)
+    return 6.6 + 3.8 * ((d.seed * 0.6180339887) % 1.0)
+
+
+def tree_room(d, f: float) -> trees.Room:
+    """What the tree has to grow round: the hall, the head of the stair, and the bridges."""
+    R = platform(d)
+    return trees.Room(tree_level(d), R, 0.60 * R, 2.9 * f * 1.75, (-0.5 * math.pi, -0.5 * math.pi + 0.36, *(float(e[1]) for e in d.extras if e[0] == "bridge")))
 
 
 def platform(d) -> float:
@@ -395,11 +421,7 @@ def platform(d) -> float:
 def great_tree(k: Kit, m, f, wealth) -> None:
     """One of the old trees they build round: it stands alone, with a ring seat and lamps."""
     rng = k.part("great tree")
-    r = rng.uniform(0.8, 1.15)
-    z = rng.uniform(5.5, 8.0)
-    trunk(k, rng, r, z + 0.4)
-    ends = limbs(k, m, rng, Z * (z - 0.8), r, rng.uniform(7.0, 10.0), rng.uniform(5.2, 6.8), 6)
-    leaves(k, m, k.part("leaves"), ends, 2.4, 17, z)
+    tree(k, m, trees.great(m.d.seed, round(wealth, 2)), rng, 900, 3.0)
 
 
 def bower(k: Kit, m, f, wealth) -> None:
@@ -1164,7 +1186,7 @@ FREE: dict[str, tuple[Callable, tuple[float, float, float, float], tuple[float, 
 
 # how high each stands, metres (measured on seeds 0 and 1; tests/village keeps it true)
 TALL = {
-    "tree house": 23.4, "great tree": 18.7, "bower": 10.9, "pavilion": 14.0, "elven hall": 21.2, "spring": 3.3, "hide tent": 6.5,
+    "tree house": 27.7, "great tree": 19.0, "bower": 10.9, "pavilion": 14.0, "elven hall": 21.2, "spring": 3.3, "hide tent": 6.5,
     "great tent": 7.1, "trophies": 5.8, "war fire": 2.0, "orc forge": 4.2, "lookout": 10.8, "beast pen": 2.7, "mine": 11.5, "mine shaft": 4.8,
     "spoil heap": 2.9, "ore wash": 2.7, "smelter": 4.8, "delved house": 5.0, "mountain hall": 12.3,
 }  # fmt: skip
