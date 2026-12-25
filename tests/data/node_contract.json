@@ -10329,6 +10329,107 @@
    "w": 0.0
   }
  },
+ "vehicle@1": {
+  "inputs": [
+   "field",
+   "trailer"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "ackermann": 1.0,
+   "anti_roll": 0.0,
+   "balance": "auto",
+   "braking": 9.0,
+   "camber": 0.0,
+   "caster": 0.0,
+   "center_of_mass": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "coupling": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "damping": 0.35,
+   "differential": "open",
+   "drawbar_parts": "",
+   "drive": "rear",
+   "forward": "auto",
+   "grip": 1.0,
+   "hitch": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "mass": 0.0,
+   "max_steering": 35.0,
+   "pull": 4.0,
+   "rolling_resistance": 0.012,
+   "softness": 0.05,
+   "steering": "front",
+   "stiffness": 0.0,
+   "suspension": true,
+   "tire_bounce": 0.1,
+   "top_speed": 0.0,
+   "travel": 0.0,
+   "wheel_mass": 0.0,
+   "wheels": "",
+   "wobble": 0.0
+  }
+ },
+ "vehicle_drive@1": {
+  "inputs": [
+   "field",
+   "curve",
+   "path",
+   "ground"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "along": "speed",
+   "banking": 1.0,
+   "brake": 0.0,
+   "bulge": 1.0,
+   "drift": 0.0,
+   "end": "stop",
+   "floor": 0.0,
+   "floor_on": false,
+   "grip": 1.0,
+   "ground": "auto",
+   "hand_brake": 0.0,
+   "limits": true,
+   "mode": "follow path",
+   "motor": true,
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "moving": true,
+   "offset": 0.0,
+   "overshoot": 0.0,
+   "response": 0.4,
+   "speed": 8.0,
+   "start": 1.0,
+   "start_at": 0.0,
+   "steer": 0.0,
+   "steer_blend": 0.0,
+   "stick": 1.0,
+   "substeps": 0,
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "wheel_spin": 1.0
+  }
+ },
  "village_build@1": {
   "inputs": [
    "village"

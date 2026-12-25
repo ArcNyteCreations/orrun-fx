@@ -2281,7 +2281,7 @@ def a_rig_mode(r, w):
     box = getattr(w, "rig_panel", None)
     if step == "button" and box is not None:
         btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
-                        box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn, box.join_btn,
+                        box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn, box.join_btn, box.parts_btn,
                         *box.tool_buttons.values(), *box.soft_buttons])  # R2a: bone sub-tools; R2b: soft weights
         # R2b's soft weight buttons, by name (the coverage check reads names): lock, smooth, mirror, dual quaternion
         assert set(box.soft_buttons) == {box.lock_btn, box.smooth_btn, box.wmirror_btn, box.dq_btn}
@@ -2318,7 +2318,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join", "act_join_shapes",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_vehicle", "act_join", "act_join_shapes",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )

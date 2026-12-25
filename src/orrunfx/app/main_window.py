@@ -102,6 +102,8 @@ from ..character.acting_commands import ACT_EDITS
 from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS
 from ..character.skin_commands import SKIN_EDITS, SKIN_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
+from ..rig.part_commands import RIG_PART_COMMANDS
+from ..vehicle.commands import VEHICLE_COMMANDS, VEHICLE_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from ..weather.presets import WEATHER_PRESETS
@@ -1148,6 +1150,9 @@ class MainWindow(QMainWindow):
                              tip="A crack that runs through the ground along a curve, starting on the frame on screen "
                                  "(put it where the foot lands). Uses the selected Field Spline, or makes a curve across "
                                  "the ground to bend in Curve mode")
+        self.act_vehicle = A("Make Vehicle", self.make_vehicle, None, "mod_physics",
+                             tip="Finds the wheels of the selected model and drives it along a curve you can bend, from the frame "
+                                 "on screen. Springs, steering, grip and hitch are then settings of its Vehicle and Drive nodes")
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
@@ -1166,7 +1171,7 @@ class MainWindow(QMainWindow):
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
                                                self.act_field_collider, self.act_field_water, self.act_field_pour,
-                                               self.act_field_drain, None, self.act_fissure, self.act_join])
+                                               self.act_field_drain, None, self.act_vehicle, self.act_fissure, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -5706,6 +5711,16 @@ class MainWindow(QMainWindow):
             name, k = f"{node}_hw{k}", k + 1
         self.send("field_to_hardware", node=node, name=name)
 
+    def make_vehicle(self) -> None:
+        """Simulate > Make Vehicle, on the selected model."""
+        g = self.engine.scene.graph or {"nodes": {}}
+        got = self.ops.current()
+        node = self.ops.end(got[0]) if got is not None and got[1] else self.selected_node
+        if node not in g["nodes"] or self.engine.field(node, frame=self.slider.value()) is None:
+            self.notice("Select the model first: its wheels are the parts called wheel or tire, or round shapes on the ground")
+            return
+        self.send_args("vehicle_add", {"node": node, "start": float(self.slider.value())})
+
     def field_to_collider(self) -> None:
         """Simulate > Use Field As Collider, on the selected field node (FS4)."""
         node = self.selected_node or self.selected
@@ -5892,6 +5907,10 @@ class MainWindow(QMainWindow):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "vehicle_add" and isinstance(result, dict):
+            self.node_view.select_node(result["drive"])
+            self._on_graph_node(result["drive"])
+            self.notice(f"Found {len(result['wheels'])} wheels. Press play: it follows its path, which you can bend in Curve mode", 8000)
         if name == "create_fissure" and isinstance(result, dict):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {result['node']}: bend its path ({result['curve']}) in Curve mode; its settings are on the "
@@ -5965,12 +5984,17 @@ class MainWindow(QMainWindow):
             self.edit_mode.on_done(name, result)
         if name in SCULPT_COMMANDS or name in SCULPT_OTHER_EDITS:
             self.sculpt_mode.on_done(name, result)
-        if name in RIG_COMMANDS and name not in RIG_READS:  # Rig mode: the rig or the pose changed the field
+        if name in VEHICLE_COMMANDS and name not in VEHICLE_READS:
             self._refresh_scene()
             self._refresh_markers()
             self._update_undo_buttons()
             self._scene_changed(self.slider.value())
-        if name in RIG_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
+        if (name in RIG_COMMANDS and name not in RIG_READS) or name == "rig_part_add":  # Rig mode: the rig or the pose changed the field
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in RIG_COMMANDS or name in RIG_PART_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
                                             "load_scene", "new_scene", "connect", "disconnect", "join_objects"):
             self.rig_mode.on_done(name, result)
         draws = CURVE_COMMANDS + RETOPO_COMMANDS
@@ -7602,7 +7626,8 @@ class MainWindow(QMainWindow):
 
     def _fill_node_params(self, node_id: str) -> None:
         got = self.ops.current()
-        if got is not None and got[1] and self.ops.end(got[0]) == node_id:  # a whole object: its place, then its shape
+        drives = self.engine.get_node(node_id)["type"] == "vehicle_drive"  # (its place comes from the drive: show that)
+        if got is not None and got[1] and self.ops.end(got[0]) == node_id and not drives:  # a whole object: its place, then its shape
             from . import transform_panel
 
             base = transform_panel.fill(self, got[0], under=lambda base: self._fill_sizes(node_id, base))
@@ -7641,6 +7666,8 @@ class MainWindow(QMainWindow):
 
             if (panel := village_mode.lens(self, node_id)) is not None:
                 self.params_layout.addWidget(panel)
+        if drives:
+            self._fill_vehicles(node_id)
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
         if t.name == "sim_scene":
@@ -7652,6 +7679,20 @@ class MainWindow(QMainWindow):
             if shapes is not None:
                 self.params_layout.addWidget(shapes)
         self.params_layout.addStretch(1)
+
+    def _fill_vehicles(self, drive: str) -> None:
+        """Under a Drive node's settings: those of the vehicle it moves and of what is hitched behind it."""
+        links = self.engine.scene.graph["links"]
+        at, socket = drive, "field"
+        while (at := next((k["from"] for k in links if k["to"] == at and k["in"] == socket), None)) is not None:
+            node = self.engine.get_node(at)
+            t = G.type_for(node)
+            if node["type"] != "vehicle":
+                break
+            panel = PropPanel(self.ops.label(at) if socket == "trailer" else t.label)
+            self._rows(panel, node["type"], NODE_OWNER + at, self._values_now(at, node["params"]), list(t.params), t.params)
+            self.params_layout.addWidget(panel)
+            socket = "trailer"
 
     def _fill_sizes(self, end: str, base: str) -> None:
         """The size and form of the shape an object starts from, right under its Transform: what is set first on a new one."""
