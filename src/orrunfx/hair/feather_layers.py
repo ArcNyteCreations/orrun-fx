@@ -131,7 +131,7 @@ def _beside(P, T, N, X, wide, cup, L, j, q, K) -> np.ndarray:
 # -- order ---------------------------------------------------------------------------------------------------------------------------
 def neighbours(s: Sheets) -> np.ndarray:
     """(m, 2) pairs of feathers whose sheets come near each other, i < j."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     S, K = s.P.shape[:2]
     if S < 2:
@@ -142,7 +142,7 @@ def neighbours(s: Sheets) -> np.ndarray:
     pts = s.P[:, pick].reshape(-1, 3)
     own = np.repeat(np.arange(S), len(pick))
     need = np.repeat(reach + step * (2 if K > 8 else 1), len(pick))
-    tree = cKDTree(pts)
+    tree = KDTree(pts)
     got = tree.query_pairs(2.0 * float(need.max()), output_type="ndarray")
     a, b = own[got[:, 0]], own[got[:, 1]]
     d = np.linalg.norm(pts[got[:, 0]] - pts[got[:, 1]], axis=1)
@@ -414,6 +414,20 @@ def _share(s: Sheets, up: np.ndarray, low: np.ndarray, gap: float, max_lift: flo
     _move(s, np.arange(S), np.clip(h, -lim, lim), np.clip(g, -lim, lim), s.half.max(1)[:, None], was)
 
 
+CLEAR = 0.15  # so much of the gap may be missing
+EXTRA = 0.12  # how far the last laying may still raise a feather in one go, as a slope
+PILED = 0.1  # what is this deep in others (share of its length) after the shared fit is a pile, not a layer
+
+
+def _lacks(s: Sheets, up: np.ndarray, low: np.ndarray, gap: float) -> np.ndarray:
+    """(S,) how far (m) each feather still has to rise off those under it."""
+    S, K = s.P.shape[:2]
+    q = np.full((S, K, len(COLS)), -np.inf)
+    for a in range(0, len(up), 8192):
+        _needs(s, up[a : a + 8192], low[a : a + 8192], gap, up[a : a + 8192], q)
+    return q[:, 1:].max((1, 2))
+
+
 def _move(s: Sheets, me: np.ndarray, h: np.ndarray, g: np.ndarray, W: np.ndarray, was: np.ndarray) -> None:
     """Raise feathers by ``h`` (n, K) and roll them so that ``g`` more is gained at ``W`` to the right."""
     P = s.P[me] + h[..., None] * s.N[me]
@@ -426,10 +440,10 @@ def _move(s: Sheets, me: np.ndarray, h: np.ndarray, g: np.ndarray, W: np.ndarray
     s.P[me], s.T[me], s.N[me], s.X[me] = P, T, N, np.cross(T, N)
 
 
-def separate(s: Sheets, order: np.ndarray, gap: float = 5e-4, max_lift: float = 35.0, skin=None, share: int = 3,
-             passes: int = 2) -> np.ndarray:
+def separate(s: Sheets, order: np.ndarray, gap: float = 5e-4, max_lift: float = 35.0, skin=None, share: int = 6,
+             passes: int = 4) -> np.ndarray:
     """Lay the feathers on each other from the bottom up, in place. ``skin``: a MeshQuery they stay outside of. Returns (S,) how
-    deep each still sits in what is under it (m; 0 for clear ones), which only ``max_lift`` (degrees) can leave."""
+    deep each still sits in what is under it (m; 0 for clear ones): only ``max_lift`` (degrees) and heaps can leave that."""
     S, K = s.P.shape[:2]
     C = len(COLS)
     u = np.linspace(0.0, 1.0, K)
@@ -442,10 +456,18 @@ def separate(s: Sheets, order: np.ndarray, gap: float = 5e-4, max_lift: float = 
     was = np.linspace(0.0, 1.0, K)[None] * s.L[:, None]
     reach = np.sin(np.radians(max_lift)) * was
     up, low = stacked()
+    lack = np.full(S, np.inf)  # (not looked at yet)
     if len(up) or skin is not None:
         for _ in range(share):
             _share(s, up, low, SLACK * gap, max_lift, skin)
         up, low = stacked()  # (they have moved)
+        lack = _lacks(s, up, low, gap)
+    # where a coat runs together from all sides, feathers lie in a heap that no order of layers makes flat: nothing is laid on those, or
+    # the heap would lift everything round it
+    piled = np.isfinite(lack) & (lack > PILED * s.L)
+    all_up, all_low = up, low
+    if piled.any():
+        up, low = up[~piled[low]], low[~piled[low]]
     by = np.argsort(order[up], kind="stable")
     up, low = up[by], low[by]
     level = np.zeros(S, int)
@@ -461,21 +483,25 @@ def separate(s: Sheets, order: np.ndarray, gap: float = 5e-4, max_lift: float = 
     wcut = np.searchsorted(level[who], np.arange(top + 2))
     left = np.zeros(S)
     fade = smooth01(u / 0.12)[None, :, None]
-    moved = np.ones(S, bool)  # since what lies on it was last laid
+    moved = np.zeros(S, bool)  # since what lies on it was last laid
     ground = np.full((S, K, C), -np.inf)  # what the skin asks
     for turn in range(max(passes, 1) + 1):
-        again = moved.copy()
+        again = moved.copy() if turn else lack > CLEAR * gap
         again[up[moved[low]]] = True
         moved[:] = False
-        if skin is not None and again.any():
-            f = np.flatnonzero(again)
+        if skin is not None and (again.any() or not turn):
+            f = np.flatnonzero(again) if turn else np.arange(S)
             p = s.samples(f)
             q = _at_stations(gap - skin(p.reshape(-1, 3)).reshape(p.shape[:3]), K)
             ground[f] = np.where(q > -3.0 * gap - 0.5 * s.half[f][..., None], q * fade, -np.inf)
+            if not turn:
+                again |= ground[:, 1:].max((1, 2)) > CLEAR * gap
         for v in range(top + 1):
             pick = slice(cut[v], cut[v + 1])
             i, j = up[pick], low[pick]
             again[i[moved[j]]] = True  # something under it moved just now
+            if 0 < turn < passes:
+                again[i[piled[i]]] = False  # once is enough in a heap
             me = who[wcut[v] : wcut[v + 1]]
             me = me[again[me]]
             if not len(me):
@@ -486,9 +512,13 @@ def separate(s: Sheets, order: np.ndarray, gap: float = 5e-4, max_lift: float = 
                 _needs(s, i[use], j[use], gap, np.searchsorted(me, i[use]), q)  # (who is sorted by number within a level)
             q[:, 0] = -np.inf  # the root stays
             if turn == passes:  # only looking
+                here = again[all_up] & (level[all_up] == v) & piled[all_low]
+                if here.any():
+                    _needs(s, all_up[here], all_low[here], gap, np.searchsorted(me, all_up[here]), q)
+                    q[:, 0] = -np.inf
                 left[me] = np.maximum((q - gap)[:, 1:].max((1, 2)), 0.0)
                 continue
-            busy = q.max((1, 2)) > 0
+            busy = q.max((1, 2)) > CLEAR * gap
             if not busy.any():
                 continue
             me, q = me[busy], q[busy]
@@ -499,6 +529,6 @@ def separate(s: Sheets, order: np.ndarray, gap: float = 5e-4, max_lift: float = 
             h = np.maximum(h.reshape(-1, K), (q - COLS * g[..., None]).max(2))
             h = np.where(np.isfinite(h), h, 0.0)
             A, B = _along(h - g, u), _along(h + g, u)
-            A, B = np.minimum(A, reach[me]), np.minimum(B, reach[me])
+            A, B = (np.minimum(k, np.minimum(reach, EXTRA * was)[me]) for k in (A, B))
             _move(s, me, 0.5 * (A + B), 0.5 * (B - A), W, was[me])
     return left

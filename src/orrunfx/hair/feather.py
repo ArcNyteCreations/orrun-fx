@@ -419,7 +419,7 @@ def _hash(seed: int, *parts) -> np.ndarray:
             h = (h ^ (h >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
             h = (h ^ (h >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
             h = h ^ (h >> np.uint64(31))
-    return (h >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+    return np.asarray(h >> np.uint64(11), np.float64) / float(1 << 53)
 
 
 def _wave(seed: int, ids: np.ndarray, side: np.ndarray, v: np.ndarray, freq: float) -> np.ndarray:
@@ -438,7 +438,6 @@ def make_barbs(types: list[FeatherType], weight: np.ndarray, flip: np.ndarray, i
     B = max(4, round(many * float(np.clip(how.shown, 0.0, 1.0))))
     M = int(how.points) or max(t.barbs.shape[2] for t in types)
     ts = [t.resampled(B, M) for t in types]
-    S = len(weight)
     one = weight.max(1) > 0.999
     pick = weight.argmax(1)
     barbs, cd = np.stack([t.barbs for t in ts]), np.stack([t.cd for t in ts])

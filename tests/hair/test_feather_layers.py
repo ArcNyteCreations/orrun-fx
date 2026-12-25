@@ -145,3 +145,22 @@ def test_the_least_rise_and_roll():
     for dh, dg in rng.normal(0, 0.3, (300, 2)):  # no other choice is cheaper
         ok = ((h + dh)[:, None] + FL.COLS * (g + dg)[:, None] >= q).all(1)
         assert ((h + dh) ** 2 + FL.ROLL_COST * (g + dg) ** 2 >= cost - 1e-9)[ok].all()
+
+
+def test_a_heap_where_a_coat_runs_together_lifts_nothing_else():
+    """Feathers hanging down a ball all meet at its foot. The rest of the coat must lie as flat as if they did not."""
+    k = 17
+    rng = np.random.default_rng(1)
+    z = np.linspace(-0.97, 0.9, 420)
+    turn = np.arange(420) * 2.399963 + rng.normal(0, 0.03, 420)
+    a = np.arccos(z)[:, None] + np.linspace(0, 0.3, k)  # each runs down its meridian and past the foot
+    n = np.stack([np.sin(a) * np.cos(turn)[:, None], np.sin(a) * np.sin(turn)[:, None], np.cos(a)], -1)
+    P = 0.2 * n * (1 + 0.04 * np.linspace(0, 1, k))[:, None]
+    e = F.settings_edges(0.42, 0.45, 0.55, 0.6, 0.6, 0.1)
+    wide = np.stack([np.interp(np.linspace(0, 1, k), e[s][:, 0], np.abs(e[s][:, 1]), left=0) for s in range(2)])[None] * 0.061
+    s = FL.Sheets(P.copy(), n.copy(), np.repeat(wide, 420, 0), np.full(420, 0.7))
+    left = FL.separate(s, FL.rank(s), 4e-4, skin=lambda p: np.linalg.norm(p, axis=1) - 0.2)
+    clear = z > -0.4
+    moved = np.linalg.norm(s.P - P, axis=2).max(1)
+    assert moved[clear].max() < 0.012 and left[clear].max() < 4e-4
+    assert not [p for p in crossings(s) if clear[list(p)].all()]

@@ -1,5 +1,5 @@
 {
- "api": "1.33",
+ "api": "1.41",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -86,6 +86,14 @@
    "panel": "required",
    "style": "optional",
    "to": "optional"
+  },
+  "add_feathers": {
+   "clean": "optional",
+   "count": "optional",
+   "kinds": "optional",
+   "length": "optional",
+   "object": "optional",
+   "seed": "optional"
   },
   "add_fold": {
    "angle": "optional",
@@ -205,6 +213,14 @@
    "params": "optional",
    "part": "required",
    "window": "required"
+  },
+  "add_wing": {
+   "feathers": "optional",
+   "fold": "optional",
+   "name": "optional",
+   "other_side": "optional",
+   "rows": "optional",
+   "size": "optional"
   },
   "aim_camera": {
    "camera": "required",

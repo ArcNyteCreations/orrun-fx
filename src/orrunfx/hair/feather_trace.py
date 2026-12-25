@@ -220,7 +220,7 @@ def find_mask(rgba: np.ndarray, threshold: float = 0.0, shadow: bool = True) -> 
         raise TraceError("no feather stands out from the background; try a picture with a plain backdrop, or change Threshold")
     size = np.bincount(label.ravel())
     size[0] = 0
-    m = ND.binary_fill_holes(label == size.argmax())
+    m = ND.binary_fill_holes(label == int(np.argmax(size)))
     if m.mean() < 0.002:
         raise TraceError("what stands out from the background is too small to be the feather")
     if m.mean() > 0.95:
