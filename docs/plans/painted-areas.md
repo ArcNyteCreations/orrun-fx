@@ -10,6 +10,7 @@ Build 3 of the Houdini gap overview: any shape, any painted area. The snow is fi
 3. **Pouring.** Sand, snow and mud start from any model and can keep pouring, with their own friction.
 4. **Smoke.** Smoke and fire start from any model; explosions have a direction and trails.
 5. **Breaking.** Cracks follow a drawn line; a hit starts sparks, dust or a splash.
+6. **Tearing.** Cloth rips under a pull and is cut by a blade (added 2026-12-25, from Arc's note on the overview: combat scenes).
 
 ## One form for a painted area
 
@@ -51,5 +52,7 @@ milky lake water and the lake's own import (photo tools, lake thread).
     leave smoke along their paths.
 12. **Cracks:** with a drawn line, pieces' borders follow it within one small piece's size; without one the pieces are as before.
 13. **Hits:** an effect starts on the frame and at the place of the hit, only when the hit is hard enough; replay gives the same.
-14. **Blender:** its settings for each area listed beside ours, gaps named.
-15. **Fresh check** of the branch against this list.
+14. **Tearing:** a blade cuts a hanging sheet in two and the cut half falls; a pull rips only past the fabric's own limit, square to
+    the pull; going back and playing again gives the same rip; caches keep it.
+15. **Blender:** its settings for each area listed beside ours, gaps named.
+16. **Fresh check** of the branch against this list.
