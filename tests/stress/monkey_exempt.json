@@ -13,6 +13,7 @@
   "library_panel:library_missing_btn": "downloads models; tests/app/test_library_panel.py presses it with the download replaced",
   "main_window:act_import_character": "opens a modal file dialog",
   "main_window:act_import_scene": "opens a modal file dialog (the monkey's 'scene_file' step imports a test file by path)",
+  "main_window:act_add_sound": "opens a modal file dialog (the monkey's 'motion' step adds a sound by path)",
   "main_window:act_import_prop": "opens a modal file dialog (the monkey's 'prop' step imports a test prop by path)",
   "match_points:match_save_btn": "saves the scene (a file dialog when it has no name yet), the main window's own Save",
   "story_panel:open_btn": "opens the finished film in the computer's own video player",

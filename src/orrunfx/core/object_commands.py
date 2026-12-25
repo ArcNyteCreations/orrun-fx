@@ -67,6 +67,7 @@ class ObjectCommands:
     _cooked_to: Any
     _bake: Any
     attach_object: Any
+    _constraint_keys: Any
     _undo: Any
     _redo: Any
     field: Any

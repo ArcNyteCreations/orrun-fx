@@ -23,6 +23,8 @@ class ConstraintCommands:
     scene: Any
     motion: Any
     _as_one: Any
+    anim_set_key: Any
+    character_joints: Any
     _bake: Any
     _child: Any
     _edit: Any
@@ -183,7 +185,7 @@ class ConstraintCommands:
                 raise CommandError(f"{self._name(on)} is not made from a curve; draw one with curve_new, or Add > Curve")
             return on, ""
         if not part and any(c.name == on for c in self.scene.characters):
-            joints = self.character_joints(on)["joints"]  # type: ignore[attr-defined]
+            joints = self.character_joints(on)["joints"]
             low = {j.lower(): j for j in joints}
             part = next((low[n] for n in CHEST if n in low), "")
         self._part(on, part)
@@ -258,7 +260,7 @@ class ConstraintCommands:
         return ch is not None and bool(C.channel_parts(ch)[0])
 
     def _key_number(self, key: str, id: str, setting: str, frame: float, value: float) -> None:
-        self.anim_set_key(CN.channel(key, id, setting), frame, value)  # type: ignore[attr-defined]
+        self.anim_set_key(CN.channel(key, id, setting), frame, value)
 
     def _forget_keys(self, key: str, id: str) -> None:
         for path in list((self.scene.anim or {}).get("channels") or {}):

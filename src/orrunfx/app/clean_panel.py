@@ -68,21 +68,20 @@ TOOLS: dict[str, tuple[str, str, str, dict[str, Any], tuple[PropDef, ...]]] = {
 }  # fmt: skip
 
 
-class ToolDialog(QDialog):
-    """One tool's settings. It does not stop the app; OK sends one command, which is one undo step."""
+class SettingsDialog(QDialog):
+    """A few settings. It does not stop the app; OK sends them all at once, which is one undo step."""
 
-    def __init__(self, win, name: str, send: Callable[[dict], None], where: str):
+    def __init__(self, win, title: str, about: str, rows: list[tuple[PropDef, Any]], send: Callable[[dict], None]):
         super().__init__(win)
-        word, tip, _command, _always, fields = TOOLS[name]
-        self.setWindowTitle(word)
+        self.setWindowTitle(title)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         lay = QVBoxLayout(self)
-        intro = QLabel(f"{tip}. {where}")
+        intro = QLabel(about)
         intro.setWordWrap(True)
         lay.addWidget(intro)
-        self.values: dict[str, Any] = {p.key: p.default for p in fields}
-        for p in fields:
-            row = PropRow(p, p.default, False, word, self._set)
+        self.values: dict[str, Any] = {p.key: v for p, v in rows}
+        for p, v in rows:
+            row = PropRow(p, v, False, title, self._set)
             row.setToolTip(p.help)
             row.editor.setAccessibleName(p.label)
             lay.addWidget(row)
@@ -96,9 +95,9 @@ class ToolDialog(QDialog):
         self.values[key] = value
 
 
-def run(win, name: str, paths: list[str], span: tuple[float, float] | None, ask: bool = True) -> ToolDialog | None:
+def run(win, name: str, paths: list[str], span: tuple[float, float] | None, ask: bool = True) -> SettingsDialog | None:
     """Ask for a tool's settings, then send it for ``paths``, on the keys from ``span[0]`` to ``span[1]`` (None: all of them)."""
-    _word, _tip, command, always, fields = TOOLS[name]
+    word, tip, command, always, fields = TOOLS[name]
     part = {} if span is None else {"start": span[0], "end": span[1]}
     owner = paths[0].rpartition("/")[0] if name == "clean_up" else None
 
@@ -109,7 +108,8 @@ def run(win, name: str, paths: list[str], span: tuple[float, float] | None, ask:
         send({p.key: p.default for p in fields})
         return None
     who = owner or (paths[0] if len(paths) == 1 else f"{len(paths)} channels")
-    dlg = ToolDialog(win, name, send, f"For {who}, {'all keys' if span is None else f'frames {span[0]:g} to {span[1]:g}'}.")
+    where = "all keys" if span is None else f"frames {span[0]:g} to {span[1]:g}"
+    dlg = SettingsDialog(win, word, f"{tip}. For {who}, {where}.", [(p, p.default) for p in fields], send)
     dlg.open()
     return dlg
 
@@ -164,7 +164,8 @@ STRETCH = ("influence", "start", "end", "blend_in", "blend_out")
 
 
 def _prop(type_: str, key: str) -> PropDef:
-    kind, default, lo, hi = {**M.COMMON, **M.FIELDS[type_]}[key]
+    row: Any = {**M.COMMON, **M.FIELDS[type_]}[key]
+    kind, default, lo, hi = row
     word, tip = WORDS.get(key, (key.replace("_", " ").title(), NAMES[type_][1]))
     if key == "frames":
         word, tip = ("Frames", "How far it trails behind") if type_ == "lag" else ("Swing", "Frames one swing takes")
@@ -225,8 +226,8 @@ class ModifierPanel(QScrollArea):
         self.shown = now
         page = QWidget()
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(8, 6, 8, 8)
-        lay.setSpacing(6)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
         if ed.node is None or chan is None:
             hint = QLabel("Choose a keyed channel")
             hint.setWordWrap(True)
@@ -272,7 +273,7 @@ class ModifierPanel(QScrollArea):
         box.setObjectName(f"modifier_{i}_{t}")
         lay = QVBoxLayout(box)
         lay.setContentsMargins(0, 4, 0, 4)
-        lay.setSpacing(3)
+        lay.setSpacing(4)
 
         def change(key: str, value) -> None:
             new = dict(m)
@@ -307,7 +308,7 @@ class ModifierPanel(QScrollArea):
         more = QWidget()
         ml = QVBoxLayout(more)
         ml.setContentsMargins(0, 0, 0, 0)
-        ml.setSpacing(3)
+        ml.setSpacing(4)
         for key in STRETCH:
             ml.addWidget(self._row(m, t, key, change))
         b = _button("Influence and Range", "How much of it, and between which frames", lambda: None)
@@ -345,4 +346,4 @@ def _button(text: str, tip: str, slot) -> QToolButton:
     return b
 
 
-__all__ = ["TOOLS", "ModifierPanel", "ToolDialog", "fill", "path_of", "run"]
+__all__ = ["TOOLS", "ModifierPanel", "SettingsDialog", "fill", "path_of", "run"]

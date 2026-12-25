@@ -369,7 +369,8 @@ def _sign(at: Places, name: str) -> str | None:
 
     if at.scene is None or not AT.known_before(at.scene, at.data, name):
         return None
-    todo, seen, said, kept = [name], set(), [at.fps], []
+    todo, seen, kept = [name], set(), []
+    said: list[Any] = [at.fps]
     chans = ((getattr(at.scene, "anim", None) or {}).get("channels") or {}).items()
     while todo:
         k = todo.pop()

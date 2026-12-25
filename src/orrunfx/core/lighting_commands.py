@@ -172,6 +172,7 @@ class LightingCommands:
         _edit: Any
         _as_one: Any
         _drop_children: Any
+        _constraint_keys: Any
 
         def _checkpoint(self, label: str) -> None: ...
         def _map_proxies(self) -> Any: ...

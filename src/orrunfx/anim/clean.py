@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -197,7 +198,8 @@ def fewer(t, Y, allowed, judge: Callable[[np.ndarray, slice], np.ndarray] | None
         return Fit(at, Y.copy(), np.repeat((Y[1:] - Y[:1]) / (t[1] - t[0]), 2, 0))
     stay = np.zeros(N, bool)
     stay[[0, N - 1, *(int(k) for k in keep)]] = True
-    key, exact = stay.copy(), np.zeros(N, bool)
+    key: Any = stay.copy()
+    exact: Any = np.zeros(N, bool)
     exact[[0, N - 1]] = True
     fit = _solve(t, Y, np.flatnonzero(key), exact[key])
     e = _errors(t, Y, fit, allowed, judge)
@@ -205,7 +207,7 @@ def fewer(t, Y, allowed, judge: Callable[[np.ndarray, slice], np.ndarray] | None
     while e.max() > 1.0 and more:
         at, more = np.flatnonzero(key), False
         for a, b in zip(at[:-1], at[1:], strict=True):
-            j = a + int(np.argmax(e[a : b + 1]))
+            j = int(a) + int(np.argmax(e[a : b + 1]))
             if e[j] <= 1.0:
                 continue
             if key[j] or b - a < 2:  # a key itself is off: it stops giving way to its neighbours

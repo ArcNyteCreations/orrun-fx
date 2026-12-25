@@ -69,7 +69,7 @@ def parents_of(data: dict | None, name: str) -> list[str]:
 
 def carried_names(data: dict | None) -> list[str]:
     """Every object that is not drawn at its own place: it hangs on something, or has constraints."""
-    return [k for k in (data or {}).get("props") or {} if CN.working(data, k) or stages(data["props"][k])]
+    return [k for k in (data or {}).get("props") or {} if CN.working(data, k) or stages(((data or {}).get("props") or {})[k])]
 
 
 def needs(data: dict | None, name: str) -> list[str]:
@@ -256,7 +256,7 @@ class Places:
         self._busy: set[str] = set()
         self._own: dict[str, np.ndarray | None] = {}
         self.paths: dict[str, Any] = {}  # the curves at this frame (constraints.py)
-        self._times = {self.frame: self}  # shared by the places at other frames that this one asks for, as are:
+        self._times: dict[float, Places] = {self.frame: self}  # shared by the places at other frames that this one asks for, as are:
         self.trails: Any = {}
         self.signs: dict[str, str | None] = {}
 

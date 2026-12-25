@@ -30,15 +30,41 @@ def lines_of(scene, frames) -> list[tuple[str, float, float]]:
     return out
 
 
+def sounds_of(scene, frames) -> list[tuple]:
+    """Everything heard in a video of the scene ``frames``: the lines (``lines_of``) and the timeline's own sounds, each of those
+    (sound file, the second it is first heard at, volume, {"cut_start", "cut_end": seconds left out at its ends, "pan"})."""
+    from .. import strips as ST
+
+    at = np.asarray(list(frames), float)
+    out: list[tuple] = list(lines_of(scene, frames))
+    if not len(at):
+        return out
+    fps = float(scene.settings.fps)
+    for x in getattr(scene, "sounds", ()):
+        f = ST.of(x, "start")
+        begins = f + ST.of(x, "offset_start")
+        if ST.of(x, "mute") or begins > at[-1] + 1:
+            continue
+        i = np.interp(begins, at, np.arange(len(at))) if begins >= at[0] else begins - at[0]  # as for a line
+        more = {"cut_start": ST.of(x, "offset_start") / fps, "cut_end": ST.of(x, "offset_end") / fps, "pan": ST.of(x, "pan")}
+        out.append((str(ST.path_of(x["file"])), float(i) / fps, ST.of(x, "volume"), more))
+    return out
+
+
 def mix(lines, seconds: float, out: Path, under: str = "") -> Path:
-    """The ``lines`` (``lines_of``) as one stereo WAV ``seconds`` long at ``out``, over the sound file ``under`` if given. Quietened
+    """The ``lines`` (``sounds_of``) as one stereo WAV ``seconds`` long at ``out``, over the sound file ``under`` if given. Quietened
     as a whole if it would clip."""
     from .. import wav
 
     n = max(1, int(round(seconds * RATE)))
     total = np.zeros((n, 2))
-    for path, start, volume in [*lines, *([(under, 0.0, 1.0)] if under.strip() else [])]:
+    for path, start, volume, *more in [*lines, *([(under, 0.0, 1.0)] if under.strip() else [])]:
         x = _sound(path)
+        if more:
+            from ..mixdown import sides
+
+            m = more[0]
+            x = sides(x[int(round(m["cut_start"] * RATE)) : max(0, len(x) - int(round(m["cut_end"] * RATE)))], m["pan"])
         i = int(round(start * RATE))
         a, b = max(i, 0), min(i + len(x), n)
         if b > a:

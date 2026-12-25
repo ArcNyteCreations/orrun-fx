@@ -22,9 +22,9 @@ make a value or an object trail and wobble; change many keys in one drag; hear t
   frames, which is what a hand animator wants. Feet that stood before the clean-up are put back where they stood.
 - **M4 Constraints are carried like attachments** (`core/constraints.py`, evaluated in `attach.Places`): so the view, renders,
   motion blur, lamps, cameras and simulations need nothing of their own. Stored in the object's props under `constraints`.
-  Track To, Damped Track, Locked Track, Follow Path as in Blender, and Lag (ours: trailing, or a wobble).
-  Their numbers can be keyed as channels `<object>/<constraint>.<setting>` of the scene's own store.
-- **M5 Curves editor** edits a selection: click, Shift, box, all; move, scale, delete, copy and paste, smooth, decimate, handle and
+  Track To, Damped Track, Locked Track, Follow Path as in Blender, and Lag (trailing) and Spring (a wobble) of ours.
+  Influence, Offset and Offset Factor can be keyed, as channels `constraint:<object>/<id>.<setting>` of the scene's own store.
+- **M5 Curves editor** edits a selection: click, Shift, box, all; move, scale, delete, copy and paste, duplicate, slider tools, smooth, decimate, handle and
   interpolation types. One drag is one `anim_edit_keys`, one undo step. The same drag on several channels moves all of them.
 - **M6 Sound follows the playhead**: the lines characters say and sounds put on the timeline; drawn as a wave; plays with Play,
   a short piece while scrubbing, with Blender's Sync choices.

@@ -1567,7 +1567,8 @@ class Graph:
         param = A.split_channel(channel)[0]
         keys = n.get("anim", {}).get(channel)
         if keys:
-            value = A.evaluate_keys({"keys": keys, "extrapolation": curve["extrapolation"]} if curve and "extrapolation" in curve else keys, frame)
+            whole: Any = {"keys": keys, "extrapolation": curve["extrapolation"]} if curve and "extrapolation" in curve else keys
+            value = A.evaluate_keys(whole, frame)
         else:
             plain = n["params"][param]
             value = plain[comp] if comp is not None else plain

@@ -135,7 +135,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "match": ("match_start", "match_set_point", "match_remove_point", "match_remove", "match_set_height", "get_match",
               "match_check", "match_transfer"),
     "markers": ("add_marker", "remove_marker", "list_markers"),
-    "sound": ("list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
+    # sounds on the timeline, then what a simulation sounds like (docs/SOUND.md)
+    "sound": ("add_sound", "set_sound", "remove_sound", "list_sounds", "list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
     "acoustics": ("acoustics_status", "acoustics_fetch_steam_audio", "acoustics_load", "acoustics_export_blend",
                   "acoustics_box", "acoustics_add_box", "acoustics_place", "acoustics_remove",
                   "acoustics_set_material", "acoustics_materials", "acoustics_estimate", "acoustics_bake",

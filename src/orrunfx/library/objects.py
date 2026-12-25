@@ -451,7 +451,7 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
 
     engine._edit("place", change)
     if data.get("constraint_keys"):
-        st = dict(engine.scene.anim or {"channels": {}, "layers": []})
+        st: dict[str, Any] = dict(engine.scene.anim or {"channels": {}, "layers": []})
         new = {}
         for p, ch in data["constraint_keys"].items():
             who, _, rest = p[len(CN.OWNER) :].partition("/")

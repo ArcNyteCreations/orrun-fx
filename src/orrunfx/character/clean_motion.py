@@ -5,6 +5,7 @@ feet standing where they stood and every joint inside its limit. Frames are the 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -219,7 +220,7 @@ def lighter(lim, m: Clean, stands: list, allowed: float, allowed_move: float, co
     if count is not None:
         return Clean(m.frames, m.names, m.E, m.root, CL.fewer_by_count(m.frames, Y, count, size / max(allowed, 1e-9)))
     want = sorted({j for j, *_ in stands})
-    true = _joints_at(lim, m.names, Y, want) if want else None
+    true: Any = _joints_at(lim, m.names, Y, want) if want else None
     on = np.zeros((len(Y), len(want)), bool)
     for j, a, b, _ in stands:
         on[a : b + 1, want.index(j)] = True
@@ -263,7 +264,7 @@ def _dofs_near(lim, m: Clean):
             continue
         own = _dof_rotations(lim, ks, Q[:, ks])
         A = np.stack([Rot.from_matrix(_dof_rotations(lim, ks, Q[:, ks] + h * np.eye(len(ks))[k]) @ own.transpose(0, 2, 1)).as_rotvec() for k in range(len(ks))], 2)
-        turn = lambda e: Rot.from_euler("xyz", e, degrees=True)  # noqa: E731
+        turn: Any = lambda e: Rot.from_euler("xyz", e, degrees=True)  # noqa: E731
         back = turn(m.E[:, i]).inv()
         B = np.stack([(turn(m.E[:, i] + h * np.eye(3)[k]) * back).as_rotvec() for k in range(3)], 2)
         slope.append((ks, np.arange(3 * i, 3 * i + 3), np.linalg.pinv(A, rcond=1e-3) @ B))

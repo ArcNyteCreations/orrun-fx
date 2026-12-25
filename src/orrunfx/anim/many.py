@@ -75,8 +75,7 @@ def delete(curves: Curves, rows: Rows) -> Curves:
 
 def interpolation(curves: Curves, rows: Rows, name: str, easing: str | None = None) -> Edit | None:
     """How the curve leaves the chosen keys; ``easing``: in, out or in_out."""
-    more = {} if easing is None else {"e": easing}
-    return _placed(curves, rows, lambda _c, k: _with(k, interp=name, **more))
+    return _placed(curves, rows, lambda _c, k: _with(k, interp=name) if easing is None else _with(k, interp=name, e=easing))
 
 
 def handles(curves: Curves, rows: Rows, kind: str) -> Edit:

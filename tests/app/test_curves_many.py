@@ -218,9 +218,9 @@ def test_window_one_step_clean_up_and_modifiers(app, w):
 
     menu = ed.key_menu(f"{pkey}.x", 3)
     _entry(menu, "Clean Up", "Smooth (Gaussian)").trigger()
-    from orrunfx.app.clean_panel import ToolDialog
+    from orrunfx.app.clean_panel import SettingsDialog
 
-    dlg = w.findChild(ToolDialog)
+    dlg = w.findChild(SettingsDialog)
     assert dlg is not None and dlg.isVisible()
     dlg.accept()
     settle(app, w)
@@ -228,7 +228,7 @@ def test_window_one_step_clean_up_and_modifiers(app, w):
     assert len(ks) == 25 and abs(K.value(ks[12]) - 1.5) < 0.01, "the shake is out"
     ed.select_all()
     _entry(ed.key_menu(f"{pkey}.x", 3), "Clean Up", "Decimate (Allowed Change)").trigger()
-    next(d for d in w.findChildren(ToolDialog) if d.isVisible()).accept()
+    next(d for d in w.findChildren(SettingsDialog) if d.isVisible()).accept()
     settle(app, w)
     assert len(w.engine.scene.graph["nodes"][b]["anim"][f"{pkey}.y"]) < 6
 

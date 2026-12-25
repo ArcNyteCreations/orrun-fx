@@ -48,7 +48,7 @@ class CleanCommands:
         def _tools_on(self, name: str) -> Any: ...
         def _tools_done(self, c) -> None: ...
         def _merge_steps(self, last) -> int | None: ...
-        def _edit_character_keys(self, c, chans: dict, how: str, rest: list[float]) -> None: ...
+        _edit_character_keys: Any
         def anim_edit_keys(self, edits: dict, blend: str | None = None) -> dict: ...
         def anim_set_channel(self, path: str, extrapolation: str | None = None, modifiers: list | None = None) -> dict: ...
 
@@ -243,9 +243,9 @@ class CleanCommands:
             col = 0
             for x in xs:
                 n = x["Y"].shape[1]
-                parts = [CL.keys_of(t, fit, col + c) for c in range(n)]
+                parts: list[Any] = [CL.keys_of(t, fit, col + c) for c in range(n)]
                 col += n
-                keys = parts[0] if not x["many"] else [
+                keys: Any = parts[0] if not x["many"] else [
                     K.make(p[0]["f"], [q["v"] for q in p], "bezier", hl=[p[0]["hl"][0], [q["hl"][1] for q in p]],
                            hr=[p[0]["hr"][0], [q["hr"][1] for q in p]], ht="aligned") for p in zip(*parts, strict=True)]  # fmt: skip
                 if x["target"].startswith("muscle:"):
@@ -350,7 +350,7 @@ class CleanCommands:
             m = CM.joined(lim, m, was, ends)
         size = max(float(allowed), 1e-4)
         move = 0.005 * size if allowed_move is None else max(float(allowed_move), 1e-6)
-        fit = CM.lighter(lim, m, stands, size, move, None if keys is None else int(keys))
+        fit: Any = CM.lighter(lim, m, stands, size, move, None if keys is None else int(keys))
         moves = bool(np.abs(m.root).max() > 1e-9) or any(k.root is not None for k in c.keys)
         new = CM.channels(fit, moves)
 

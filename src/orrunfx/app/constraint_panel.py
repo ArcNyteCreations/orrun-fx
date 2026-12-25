@@ -4,6 +4,8 @@ Blender's settings (docs/CONSTRAINTS.md)."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
 
@@ -94,7 +96,7 @@ def _one(win, key: str, c: dict, i: int, many: int) -> QWidget:
     box.setObjectName(f"constraint_{c['id']}")
     lay = QVBoxLayout(box)
     lay.setContentsMargins(0, 0, 0, 8)
-    lay.setSpacing(3)
+    lay.setSpacing(4)
     head = QHBoxLayout()
     on = QCheckBox(c["label"])
     on.setChecked(not values["mute"])
@@ -125,7 +127,7 @@ def _one(win, key: str, c: dict, i: int, many: int) -> QWidget:
         more = QWidget()
         ml = QVBoxLayout(more)
         ml.setContentsMargins(0, 0, 0, 0)
-        ml.setSpacing(3)
+        ml.setSpacing(4)
         for s in rest:
             ml.addWidget(_row(win, key, c, s, change))
         opened = win.__dict__.setdefault("_open_constraints", set())  # stays open while the sidebar is filled again
@@ -168,14 +170,15 @@ class _KeyIt(QObject):
 
     def __init__(self, win, key: str, c: dict, s: str, row: PropRow):
         super().__init__(row)
-        self.win, self.key, self.s, self.row = win, key, s, row
+        self.win, self.key, self.s = win, key, s
+        self.row: Any = row
         self.c = {**c["values"], "id": c["id"], "type": c["type"]}
         self.path = CN.channel(key, c["id"], s)
         self.button = icon_button("keyframe_hlt", "Key it at this frame")
         self.button.setAccessibleName(f"Key {row.p.label}")
         self.button.setCheckable(True)
         self.button.clicked.connect(self.press)
-        row.layout().addWidget(self.button)
+        self.row.layout().addWidget(self.button)
         self.show_frame()
         win.slider.valueChanged.connect(self.show_frame)
 
@@ -217,7 +220,7 @@ def _row(win, key: str, c: dict, s: str, change) -> QWidget:
             return  # clicked into and left as it was at this frame: nothing to key
         change(s, new)
 
-    row = PropRow(p, v, v != p.default, key, edited)
+    row: Any = PropRow(p, v, v != p.default, key, edited)
     if p.kind == "enum" and set(p.options) <= set(AXES):
         for i, o in enumerate(p.options):
             row.editor.setItemText(i, AXES[o])
@@ -229,7 +232,7 @@ def _row(win, key: str, c: dict, s: str, change) -> QWidget:
 
 def _line(word: str, tip: str, w: QWidget) -> QHBoxLayout:
     line = QHBoxLayout()
-    line.setContentsMargins(10, 0, 0, 0)
+    line.setContentsMargins(8, 0, 0, 0)
     line.setSpacing(8)
     lab = QLabel(word)
     lab.setMinimumWidth(88)
