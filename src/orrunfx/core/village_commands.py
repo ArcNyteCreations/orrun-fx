@@ -126,10 +126,10 @@ class VillageCommands:
                     _wire(g, made["layout"], "land", ln["to"], ln["in"])
                 for k, n in list(g.nodes.items()):  # and plants and scatters keep off the houses
                     if n["type"] in ("grow_plants", "plant_community", "scatter_things") and any(ln["to"] == k and ln["from"] == made["layout"] for ln in g.links):
-                        keep = made.setdefault("clear", add("scatter_where", "off_the_village", {"use_low": False, "use_high": True, "high": 0.12, "what": "village"}, 1))
-                        if not any(ln["to"] == keep and ln["in"] == "map" for ln in g.links):
-                            _wire(g, made["layout"], "built", keep, "map")
-                        _wire(g, keep, "rule", k, "rules")
+                        if "clear" not in made:  # one for them all
+                            made["clear"] = add("scatter_where", "off_the_village", {"use_low": False, "use_high": True, "high": 0.12, "what": "village"}, 1)
+                            _wire(g, made["layout"], "built", made["clear"], "map")
+                        _wire(g, made["clear"], "rule", k, "rules")
             last = made["village"] = add("village_build", base, {"age": float(age), "cause": cause, "ground": "patch" if src is not None else "whole"})
             _wire(g, made["layout"], "village", last, "village")
             if src is not None and not any(n["type"] == "terrain_to_field" for n in g.nodes.values()):

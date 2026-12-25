@@ -14,7 +14,7 @@ import numpy as np
 from . import openings as O
 from . import roofs as R
 from . import walls as W
-from .design import Design, Hearth, Part, Stair
+from .design import CHIMNEYS, Design, Hearth, Part, Stair
 from .folk import FREE, cold
 from .kit import GROUND, OAK_IN, Built, Kit, frame, rot, unit
 from .walls import Hole, Wall
@@ -196,7 +196,7 @@ class _Maker:
             w.top = self._gable(p, roof, w)
             w.holes = holes + [Hole(**vars(h)) for h in p.gable_holes.get(side, [])]
         for h in self.d.hearths:
-            if h.part == n and h.kind in ("stack", "hood", "forge", "oven") and i == 0:
+            if h.part == n and h.kind in CHIMNEYS and i == 0:
                 q = np.array([h.x, h.y]) - np.array(a)
                 if abs(float(q @ w.out[:2]) + s.thick) < 0.1 and abs(float(np.dot(h.way, w.out[:2])) + 1) < 0.1:
                     w.soot = (float(q @ w.u[:2]), 0.35)
@@ -219,7 +219,7 @@ class _Maker:
     def _stack_at(self, n, side) -> bool:
         """Whether a chimney goes up this end wall."""
         way = {1: (-1.0, 0.0), 3: (1.0, 0.0)}.get(side)
-        return any(h.part == n and h.kind in ("stack", "forge", "oven") and h.way == way for h in self.d.hearths) and self.d.style.gable != "frame"
+        return any(h.part == n and h.kind in CHIMNEYS and h.way == way for h in self.d.hearths) and self.d.style.gable != "frame"
 
     def _gable(self, p, roof, w: Wall):
         base = np.array([w.start[0], w.start[1]])
