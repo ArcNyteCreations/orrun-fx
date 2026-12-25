@@ -39,10 +39,12 @@ jobs:
     outputs:
       windows: ${{ steps.pick.outputs.windows || '"windows-latest"' }}
       code: ${{ steps.files.outputs.code }}
+      # merge queue: the PR run that already passed on exactly this code; empty = test as usual (cloud/queue_reuse.py)
+      reuse: ${{ steps.reuse.outputs.run }}
       audio: ${{ steps.files.outputs.audio }}
-      zozo: ${{ steps.files.outputs.zozo }}
-      blender: ${{ steps.files.outputs.blender }}
-      native: ${{ steps.files.outputs.native }}
+      zozo: ${{ steps.reuse.outputs.zozo || steps.files.outputs.zozo }}
+      blender: ${{ steps.reuse.outputs.blender || steps.files.outputs.blender }}
+      native: ${{ steps.reuse.outputs.native || steps.files.outputs.native }}
       nativecore: ${{ steps.files.outputs.nativecore }}
       # PRs: heavy tests left to main and the nightly (orrunfx.cloud.pr_tier, from main's measured times)
       prskip: ${{ steps.tier.outputs.ids }}
@@ -145,6 +147,14 @@ jobs:
           want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified|interchange)/|^tests/test_scene\.py$|^src/orrunfx/(fields|terrain|rocks)/|^tests/(terrain|rocks)/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore
           grep -E '^(audio|zozo|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - id: reuse
+        name: Did the PR's own checks already pass on exactly this code? (merge queue)
+        if: github.event_name == 'merge_group'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+          REF: ${{ github.event.merge_group.head_ref }}
+        run: python3 -m orrunfx.cloud.queue_reuse tests --repo "$GITHUB_REPOSITORY" --ref "$REF" --tree "$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT" || true
       - name: Test impact map from main
         # written by main's Linux 3.13 job (which tests ran which source files); the newest one wins
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -266,6 +276,10 @@ jobs:
       # test impact selection on PRs: the affected test files, or empty for the whole suite
       SELECTED: ${{ needs.where.outputs.tests != 'all' && needs.where.outputs.tests != 'none' && needs.where.outputs.tests || '' }}
       RUN_TESTS: ${{ needs.where.outputs.code == 'true' && needs.where.outputs.tests != 'none' }}
+      # a PR part lists the tests it passed; the merge queue leaves those out on the same code (cloud/queue_reuse.py)
+      ORRUNFX_PASSED_OUT: ${{ github.event_name == 'pull_request' && format('{0}/passed-linux-{1}.json', github.workspace, matrix.shard) || '' }}
+      ORRUNFX_REUSE: ${{ needs.where.outputs.reuse != '' && '1' || '' }}
+      ORRUNFX_PASSED_IN: ${{ github.workspace }}/passed-on-the-pr
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: needs.where.outputs.code == 'true'
@@ -333,6 +347,16 @@ jobs:
           sudo fallocate -l 16G /extra-swap && sudo chmod 600 /extra-swap && sudo mkswap /extra-swap >/dev/null && sudo swapon /extra-swap || true
           free -m
         shell: bash
+      - name: The tests that passed on the PR with the same code (merge queue)
+        # a failed download only means that this part runs all its tests
+        if: env.RUN_TESTS == 'true' && needs.where.outputs.reuse != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          run-id: ${{ needs.where.outputs.reuse }}
+          github-token: ${{ github.token }}
+          pattern: passed-*-linux-*
+          path: passed-on-the-pr
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
         # coverage is measured on one job only, since it slows the run by a fifth, and only on full runs
         # (a selected subset can't meet the 80% floor). On main each test is recorded with the lines it ran,
@@ -393,6 +417,21 @@ jobs:
         with:
           path: impact-map.json
           key: test-impact-map-${{ github.sha }}-${{ github.run_id }}  # a re-run finds it saved already: fine
+      - name: Which code this part passed on
+        id: tree
+        if: env.RUN_TESTS == 'true' && github.event_name == 'pull_request'
+        shell: bash
+        run: echo "id=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: List of passed tests, for the merge queue
+        if: env.RUN_TESTS == 'true' && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: passed-${{ steps.tree.outputs.id }}-linux-${{ matrix.shard }}of${{ needs.where.outputs.nshards }}
+          path: passed-linux-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true  # a rerun of this part
       - name: Golden image differences
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -432,6 +471,10 @@ jobs:
       PYTEST_CI: --reruns 1 --timeout=600 --timeout-method=thread
       SELECTED: ${{ needs.where.outputs.tests != 'all' && needs.where.outputs.tests != 'none' && needs.where.outputs.tests || '' }}
       RUN_TESTS: ${{ needs.where.outputs.code == 'true' && needs.where.outputs.tests != 'none' }}
+      # a PR part lists the tests it passed; the merge queue leaves those out on the same code (cloud/queue_reuse.py)
+      ORRUNFX_PASSED_OUT: ${{ github.event_name == 'pull_request' && format('{0}/passed-windows-{1}.json', github.workspace, matrix.shard) || '' }}
+      ORRUNFX_REUSE: ${{ needs.where.outputs.reuse != '' && '1' || '' }}
+      ORRUNFX_PASSED_IN: ${{ github.workspace }}/passed-on-the-pr
       ORRUNFX_PR_TIER: ${{ github.event_name == 'pull_request' && '1' || '' }}
       ORRUNFX_PR_SKIP: ${{ needs.where.outputs.prskip }}
     defaults:
@@ -502,6 +545,16 @@ jobs:
           echo 'VK_ICD_FILENAMES=C:\no-vulkan-driver.json' >> "$GITHUB_ENV"
           # its 32 threads would get as many workers, which starve each other and whoever uses the PC
           echo 'PYTEST_XDIST_AUTO_NUM_WORKERS=8' >> "$GITHUB_ENV"
+      - name: The tests that passed on the PR with the same code (merge queue)
+        # a failed download only means that this part runs all its tests
+        if: env.RUN_TESTS == 'true' && needs.where.outputs.reuse != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          run-id: ${{ needs.where.outputs.reuse }}
+          github-token: ${{ github.token }}
+          pattern: passed-*-windows-*
+          path: passed-on-the-pr
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
         if: env.RUN_TESTS == 'true'
         env:
@@ -529,6 +582,21 @@ jobs:
           path: ${{ runner.temp }}/durations/
           if-no-files-found: ignore
           retention-days: 1
+      - name: Which code this part passed on
+        id: tree
+        if: env.RUN_TESTS == 'true' && github.event_name == 'pull_request'
+        shell: bash
+        run: echo "id=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: List of passed tests, for the merge queue
+        if: env.RUN_TESTS == 'true' && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: passed-${{ steps.tree.outputs.id }}-windows-${{ matrix.shard }}of${{ needs.where.outputs.nwinshards }}
+          path: passed-windows-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true  # a rerun of this part
       - name: Golden image differences
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

@@ -27,6 +27,7 @@ concurrency:
 permissions:
   contents: read
   pull-requests: read  # list a PR's files
+  actions: read  # merge queue: did the PR's installer job pass on the same code (cloud/queue_reuse.py)
 
 jobs:
   changes:
@@ -36,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10  # lists changed files
     outputs:
-      installer: ${{ steps.files.outputs.installer }}
+      installer: ${{ steps.reuse.outputs.installer || steps.files.outputs.installer }}
     steps:
       - id: files
         env:
@@ -61,6 +62,16 @@ jobs:
             echo "installer=false" >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: github.event_name == 'merge_group' && steps.files.outputs.installer == 'true'
+      - id: reuse
+        name: Did the PR's own installer job already pass on exactly this code? (merge queue)
+        if: github.event_name == 'merge_group' && steps.files.outputs.installer == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+          REF: ${{ github.event.merge_group.head_ref }}
+        run: python3 -m orrunfx.cloud.queue_reuse installer --repo "$GITHUB_REPOSITORY" --ref "$REF" --tree "$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT" || true
 
   installer:
     name: build, install and self-test
@@ -250,6 +261,19 @@ jobs:
           name: release-files
           path: release/
           retention-days: 7
+      - name: Note which code passed, for the merge queue
+        id: tree
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: tree=$(git rev-parse 'HEAD^{tree}') && echo "id=$tree" >> "$GITHUB_OUTPUT" && echo "$tree" > installer-passed.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          name: installer-passed-${{ steps.tree.outputs.id }}
+          path: installer-passed.txt
+          retention-days: 7
+          overwrite: true
 
   clean-machine:
     # PRE_RELEASE 2.5, docs/handoff/CLEAN_MACHINE_TEST.md: the built installer on a fresh runner with Python
