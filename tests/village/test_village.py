@@ -400,6 +400,38 @@ def test_a_village_goes_on_land_with_plants_and_a_second_one_beside_it():
     assert any(ln["from"] == a["nodes"]["layout"] and ln["out"] == "land" and ln["to"] == b["nodes"]["layout"] for ln in e.scene.graph["links"])
 
 
+def test_one_rule_keeps_everything_that_grows_off_a_village():
+    e = Engine()
+    e.create_node("terrain_macro", "land", {"size": 128, "cell": 12.0, "steps": 10, "uplift": 0.1, "seed": 4})
+    plants = [e.plants_add(k, on="land")["nodes"]["plants"] for k in ("oak", "beech", "oak")]
+    r = e.village_add(count=30, on="land")
+    g = e.scene.graph
+    rules = [k for k, n in g["nodes"].items() if k.startswith("off_the_village")]
+    assert rules == [r["nodes"]["clear"]]  # not one more, wired to nothing, for each kind of plant
+    assert {ln["to"] for ln in g["links"] if ln["from"] == rules[0]} == set(plants)
+
+
+def test_a_loft_window_stands_beside_every_kind_of_chimney():
+    from orrunfx.village.design import design
+
+    seen = set()
+    for style in ("shanty", next(k for k, v in ST.STYLES.items() if v.chimney == "stack")):
+        for seed in range(8):
+            d = design("house", "human", style, 0.6, seed, loft=True)
+            for n, p in enumerate(d.parts):
+                for side in range(4):
+                    holes = p.gable_holes.get(side, [])  # (a low gable has no room beside a chimney, and gets none)
+                    c = np.array(p.corners(len(p.storeys) - 1))
+                    a, b = c[side], c[(side + 1) % 4]
+                    u = (b - a) / np.linalg.norm(b - a)
+                    for h in d.hearths:
+                        if h.part == n and h.kind != "open" and np.dot(h.way, (u[1], -u[0])) < -0.9:  # it goes up this end
+                            at = np.dot(np.array([h.x, h.y]) - a, u)
+                            assert all(q.b < at - 0.42 or q.a > at + 0.42 for q in holes), (style, seed, h.kind)
+                            seen.add(h.kind)
+    assert seen == {"stack", "hood"}
+
+
 def test_two_villages_on_flat_ground_stand_apart_and_a_mesh_is_refused():
     e = Engine()
     a, b = e.village_add(count=30), e.village_add(count=30)
