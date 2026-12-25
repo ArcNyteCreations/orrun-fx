@@ -120,6 +120,8 @@ def arm_bend(skeleton, W, rest, rig, seen) -> float:
         for keys, a, b in ((("uparm",), "uparm", "lowarm"), (("lowarm", "wrist_twist"), "lowarm", "wrist")):
             own = W[:, [n.startswith(tuple(s + k for k in keys)) for n in names]].sum(1) > 0.9
             d = at[names.index(s + b)] - at[names.index(s + a)]
+            t = (rest - at[names.index(s + a)]) @ d / (d @ d)
+            own &= t < 0.6 if a == "uparm" else t > 0.4  # flesh pressed together in the bend turns less than its bone
             way.append([_turn(rest[own], p[own]) @ d / np.linalg.norm(d) for p in (rig, seen)])
         told, got = (np.degrees(np.arccos(np.clip(way[0][k] @ way[1][k], -1, 1))) for k in (0, 1))
         worst = max(worst, got - told, key=abs)
