@@ -67,6 +67,10 @@ SEED_PORE = 0x9E3779B9
 SEED_PORE_KEEP = 0x5BD1E995
 PORE_DENSITY_MAX = 600.0  # per cm^2: the pores tile's top value
 PORE_LATTICE_MM = 10.0 / np.sqrt(PORE_DENSITY_MAX)  # one fixed jittered lattice; density picks which points are pits
+# Pits up to this radius (mm) are as deep as they are wide and all alike. Wider ones, a face's visible pores, are funnels: none
+# deeper than this, each its own width from here up to the full radius, and up to PORE_SHALLOW of their depth less.
+PORE_DEEP_MM = 0.125
+PORE_SHALLOW = 0.7
 PORE_KEEP_SOFT = 0.05  # a pit grows in over this much of the occupancy as density rises past its own threshold
 SEED_CELL = 0x85EBCA6B
 # C3 dynamic wrinkles: gain per unit of compression strain (1 - lmin) and of stretch (lmax - 1), (creases, relief),
@@ -169,11 +173,15 @@ def h_pores(p_mm: np.ndarray, n: np.ndarray, density: np.ndarray, size: np.ndarr
                 v = pt - pm
                 dn = (v * nn).sum(1)
                 r = np.linalg.norm(v - dn[:, None] * nn, axis=1)
-                x = np.clip(r / rho, 0.0, 1.0)
                 keep = 1.0 - smoothstep(PORE_CUT[0] * S, PORE_CUT[1] * S, np.abs(dn))  # no pit pops in or out
-                u = hash3(cc, SEED_PORE_KEEP)[:, 0]
+                own = hash3(cc, SEED_PORE_KEEP)
+                u = own[:, 0]
+                wide = np.maximum(rho - PORE_DEEP_MM, 0.0)
+                ri = np.where(wide > 0, PORE_DEEP_MM + wide * own[:, 1], rho)
+                deep = np.minimum(rho, PORE_DEEP_MM) * (1.0 - PORE_SHALLOW * own[:, 2] * np.minimum(wide / PORE_DEEP_MM, 1.0))
+                x = np.clip(r / ri, 0.0, 1.0)
                 keep = keep * smoothstep(u - PORE_KEEP_SOFT, u + PORE_KEEP_SOFT, occ)
-                pit = np.where(r < rho, -rho * (1 - x * x) ** 2 * keep, 0.0)
+                pit = np.where(r < ri, -deep * (1 - x * x) ** 2 * keep, 0.0)
                 best = np.minimum(best, pit)
     out[on] = best
     return out

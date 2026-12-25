@@ -296,6 +296,9 @@ def place(layer: Layer, ref: Reference, mask: Callable[[np.ndarray, np.ndarray],
 # fitted to palm against ventral forearm L* of 15 people (docs/plans/skin-traits.md, Sources)
 PALM_PIGMENT = 0.0030
 # what a mark adds to the pigment (melanin fraction, share of the skin's own) at darkness 1, and how brown-black it is
+# At definition 1 a freckle on light skin loses this share of its brown-black pigment and has this much more blood: a rendered one
+# was darker than the skin but no redder, and looked gray-green beside it (judged).
+FRECKLE_RED = (0.7, 0.6)
 MARK_LOOK = {"freckles": (0.09, 0.8), "moles": (0.28, 0.5), "age spots": (0.06, 0.45)}
 # The face's unevenness 1 to 7 mm across at definition 1: how far ln melanin and ln blood swing, the median of forehead, cheek,
 # nose and chin on three scanned heads. The heads differ by 2 to 3 times.
@@ -429,7 +432,9 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
             hit = c > 0
             more = c[hit] * (add * (0.06 / np.maximum(epi[hit], 0.06)) + share * mel[hit])
             if kind == "freckles":  # redder than the skin where it is light
-                eu[hit] -= 0.25 * np.minimum(c[hit], 1) * (1 - smoothstep(0.1, 0.25, mel[hit]))
+                fair = np.minimum(c[hit], 1) * (1 - smoothstep(0.1, 0.25, mel[hit]))
+                eu[hit] -= (0.25 + (FRECKLE_RED[0] - 0.25) * min(much, 1.0)) * fair
+                blood[hit] *= 1 + FRECKLE_RED[1] * min(much, 1.0) * fair
             else:
                 eu[hit] += (0.92 - eu[hit]) * np.minimum(c[hit], 1) * (1.0 if kind == "moles" else 0.6)
             mel[hit] += more

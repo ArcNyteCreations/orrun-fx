@@ -21,13 +21,16 @@ SLOW_R = 4  # texels across a tile for what changes slowly
 # held at the largest size the recipe takes. Otberg's 200 openings a cm2 of 0.11 mm are too fine to see.
 CHEEK = (65.0, 0.22)
 # Definition 1 deepens the fine lines to what primary skin lines measure, 20-100 um (EEMCO's range, quoted in
-# pmc.ncbi.nlm.nih.gov/articles/PMC11202021): the recipe's 12 um on a face and 22 um elsewhere become 30 and 40.
-DEEPER = {"face": 1.5, "body": 0.8}
+# pmc.ncbi.nlm.nih.gov/articles/PMC11202021): the recipe's 12 um on a face and 22 um elsewhere become 48 and 40. A face's cells
+# also grow by LARGER, to about half a millimetre: finer ones were lost in a rendered close-up (judged).
+DEEPER = {"face": 3.0, "body": 0.8}
+LARGER = 0.5
 PORE_MOST = 0.25  # mm: the largest the recipe takes
 # Definition 1 gives a face its pores at full width: 0.16-0.22 mm2 is a circle of 0.45-0.53 mm. Their channel then holds up to WIDE mm
-# instead. Only the cheeks were measured; the other parts are judged by eye against them. (a cm2, mm)
+# instead. Only the cheeks were measured; the other parts are judged by eye against them. (a cm2, the widest in mm): the renderer
+# makes each its own width from 0.25 mm up to it, so about half are wide enough to be counted.
 WIDE = 0.6
-VISIBLE = {"face": (60.0, 0.44), "cheek": (65.0, 0.48), "tzone": (80.0, 0.42), "nose": (110.0, 0.5)}
+VISIBLE = {"face": (110.0, 0.52), "cheek": (130.0, 0.57), "tzone": (150.0, 0.52), "nose": (200.0, 0.58)}
 
 
 def put(st: B.BrickStore, ch: B.TileChannel, brick: np.ndarray, facing: np.ndarray, vals: np.ndarray) -> None:
@@ -95,6 +98,7 @@ def wear(st: B.BrickStore, brick, facing, p, weights: dict[str, np.ndarray], r: 
     fr = w["friction"]
     dens, wide = pores_of(w, fr, old, pores, definition)
     deep, cell = RM.relief_values(at, w, fr, old, seed)
+    cell = cell * (1 + LARGER * min(definition, 1.0) * (w["face"] > 0.4))
     deep = deep * (1 + definition * np.where(w["face"] > 0.4, DEEPER["face"], DEEPER["body"]) * (1 - np.clip(fr, 0, 1)))
     vals: dict[str, Any] = {
         "pores": np.stack([dens, wide], 1),

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A cheek, eye and nose from close by (108 mm across), to judge pores and fine lines by. Run it like ``faces.py``: first a small
-picture, then the full one, ``slang-out/pores_*.png``."""
+"""A cheek, eye and nose from close by (108 mm across), to judge pores and fine lines by. Run it like ``faces.py``: first a
+patch, then the whole, ``slang-out/pores_*.png``."""
 
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from orrunrender.slang.film import FilmRenderer
 
 START = time.time()
 WIDE = 0.108  # m across the picture
-SIZES = ((686, 438, 24), (1372, 877, 64))  # width, height, samples
+SIZES = ((0.036, 460, 360, 64), (WIDE, 1372, 877, 64))  # m across, width, height, samples: a patch of cheek first
 
 
 def say(what: str) -> None:
@@ -44,16 +45,16 @@ def main() -> None:
     store.activate()
     out = Path("slang-out").resolve()
     out.mkdir(exist_ok=True)
-    sizes = SIZES if not os.environ.get("PORES_TEST") else ((171, 110, 1),)
+    sizes = SIZES[: 1 if "patch" in sys.argv else 2] if not os.environ.get("PORES_TEST") else ((WIDE, 171, 110, 1),)
     e = Engine()
     r = e.new_person("cheek", age=28, sex="female", tone=0.1, eyes="blue")
     say("made")
     z = 0.936 * r["height_m"]  # the eyes
     look, eye = [-0.041, -0.1, z - 0.024], [-0.041, -1.1, z - 0.024]
     with O.one_card():
-        for w, h, spp in sizes:
+        for wide, w, h, spp in sizes:
             e.set_render_settings(width=w, height=h, denoise=not os.environ.get("PORES_TEST"))
-            tall = 2 * 57.29578 * (0.5 * WIDE * h / w) / (look[1] - eye[1])
+            tall = 2 * 57.29578 * (0.5 * wide * h / w) / (look[1] - eye[1])
             e.create_camera("cheek", eye=eye, target=look, fov=tall)
             e.apply_light_preset("portrait", eye=eye, lo=[-0.2, -0.15, z - 0.3], hi=[0.2, 0.09, z + 0.15])
             e.set_lighting(exposure=0.7, world={"color": [0.12, 0.12, 0.13]}, no_backdrop=True)

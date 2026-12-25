@@ -98,8 +98,24 @@ def test_definition_widens_a_faces_pores_evenly_and_leaves_the_body():
     at = {d: np.stack(RL.pores_of(w, np.zeros(3), 0.0, 1.0, d), 1) for d in (0.0, 0.5, 1.0, 3.0)}
     np.testing.assert_allclose(at[0.5], (at[0.0] + at[1.0]) / 2)
     np.testing.assert_allclose(at[3.0][2], at[0.0][2])
-    assert at[1.0][0, 1] == 0.5
+    assert at[1.0][0, 1] == RL.VISIBLE["nose"][1]
     big = [
         np.stack(RL.pores_of(w, np.zeros(3), 0.0, 2.0, d), 1) for d in (0.0, 1e-4)
     ]  # Pores at 2: no jump as it leaves 0
     np.testing.assert_allclose(big[0], big[1], rtol=0.01)
+
+
+def test_wide_pores_are_shallow_and_each_its_own():
+    from orrunrender import recipe as RC
+
+    n = 400
+    x, y = np.meshgrid(np.arange(n) * 0.05, np.arange(n) * 0.05)
+    p, up = np.stack([x.ravel(), y.ravel(), np.full(n * n, 0.2)], 1), np.tile([0.0, 0.0, 1.0], (n * n, 1))
+    old, new = (RC.h_pores(p, up, np.full(n * n, 100.0), np.full(n * n, s)) for s in (0.25, 0.58))
+    assert -old.min() == pytest.approx(0.125, abs=0.01)  # as deep as it is wide, as before
+    assert -new.min() <= RC.PORE_DEEP_MM + 1e-9
+    assert (new < -0.01).sum() > 1.5 * (old < -0.01).sum()  # wider
+    bottoms = new.reshape(n, n)[1:-1, 1:-1]
+    least = np.min([np.roll(new.reshape(n, n), s, a)[1:-1, 1:-1] for s in (1, -1) for a in (0, 1)], 0)
+    deep = -bottoms[(bottoms < least) & (bottoms < -0.02)]
+    assert len(deep) > 100 and deep.std() > 0.15 * deep.mean()

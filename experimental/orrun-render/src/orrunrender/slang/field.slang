@@ -55,6 +55,8 @@ static const float PORE_CUT1 = 0.5;
 static const float PORE_DENSITY_MAX = 600.0;
 static const float PORE_LATTICE_MM = 0.408248290463863;  // 10 / sqrt(PORE_DENSITY_MAX)
 static const float PORE_KEEP_SOFT = 0.05;
+static const float PORE_DEEP_MM = 0.125;
+static const float PORE_SHALLOW = 0.7;
 static const float RELIEF_BASE_MM = 0.2;
 static const float COUPLE_MM = 0.1;
 static const float COUPLE_MELANIN = 0.35;
@@ -1672,11 +1674,16 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
                     float r = length(v - n * dn);
                     if (abs(dn) < PORE_CUT1 * lat && r < rho)
                     {
-                        float x = r / rho;
-                        float u = hash3(cx, cy, cz, 0x5BD1E995u).x;
+                        float3 own = hash3(cx, cy, cz, 0x5BD1E995u);
+                        float u = own.x;
+                        float wide = max(rho - PORE_DEEP_MM, 0.0);  // a face's visible pores: funnels, each its own (recipe.h_pores)
+                        float ri = wide > 0.0 ? PORE_DEEP_MM + wide * own.y : rho;
+                        if (r >= ri) continue;
+                        float deep = min(rho, PORE_DEEP_MM) * (1.0 - PORE_SHALLOW * own.z * min(wide / PORE_DEEP_MM, 1.0));
+                        float x = r / ri;
                         float keep = (1.0 - smoothstep_(PORE_CUT0 * lat, PORE_CUT1 * lat, abs(dn)))
                                      * smoothstep_(u - PORE_KEEP_SOFT, u + PORE_KEEP_SOFT, occ);
-                        best = min(best, -rho * (1.0 - x * x) * (1.0 - x * x) * keep);
+                        best = min(best, -deep * (1.0 - x * x) * (1.0 - x * x) * keep);
                     }
                 }
         h += best * crest * fpo;
