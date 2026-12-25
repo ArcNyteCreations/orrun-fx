@@ -12,11 +12,14 @@ the same place:
 Each error is written, with its traceback, to a rotating log (``orrunfx.log``, 1 MB x 5) in the app's log
 folder, and shown as a small non-modal toast at the bottom right of the window ("Save Scene Quick failed:
 PermissionError: ...") with Details and Copy. Nothing quits and nothing blocks: undo history is untouched, so
-Ctrl+Z still works. Errors from other threads are passed to the main thread before any widget is touched.
+Ctrl+Z still works. A crash in native code (a graphics driver, Qt) ends the app with no chance to say anything: the
+interpreter then writes where every thread was to ``crash.log`` beside the log, and the next start moves that into the log.
+Errors from other threads are passed to the main thread before any widget is touched.
 """
 
 from __future__ import annotations
 
+import faulthandler
 import logging
 import logging.handlers
 import os
@@ -207,6 +210,7 @@ class ErrorReporter:
             self.bake_log.addHandler(self.handler)
         except OSError as e:  # a read-only home: still show toasts
             print(f"error log not opened: {e}", file=sys.stderr)
+        self.crash_file = self._watch_for_crashes(self.folder) if self.handler is not None else None
         self.toast = Toast(window) if window is not None else None
         self.bridge = _Bridge()
         self.bridge.report.connect(self._show, Qt.QueuedConnection)
@@ -224,8 +228,34 @@ class ErrorReporter:
             self.log.removeHandler(self.handler)
             self.bake_log.removeHandler(self.handler)
             self.handler.close()
+        if self.crash_file is not None:
+            faulthandler.disable()
+            self.crash_file.close()
+            Path(self.crash_file.name).unlink(missing_ok=True)
         if self.toast is not None:
             self.toast.hide()
+
+    def _watch_for_crashes(self, folder: Path):
+        """Keep ``crash-<pid>.log`` open for the interpreter to write to when native code crashes, and put what earlier runs
+        left there into the log. Returns the file, or None."""
+        from .recovery import pid_alive
+
+        try:
+            for old in folder.glob("crash-*.log"):
+                pid = old.stem.removeprefix("crash-")
+                if pid.isdigit() and int(pid) != os.getpid() and pid_alive(int(pid)):
+                    continue  # another window's
+                if text := old.read_text(encoding="utf-8", errors="replace").strip():
+                    self.log.error("The app crashed last time (process %s):\n%s", pid, text)
+                old.unlink()
+            if faulthandler.is_enabled():  # someone's already (a test run): theirs stays
+                return None
+            f = open(folder / f"crash-{os.getpid()}.log", "w", encoding="utf-8")  # noqa: SIM115 - faulthandler keeps it
+            faulthandler.enable(file=f, all_threads=True)
+            return f
+        except (OSError, ValueError) as e:
+            self.log.warning("crash reports are off: %s", e)
+            return None
 
     # -- hooks ---------------------------------------------------------------------------------
     def excepthook(self, exc_type, exc, tb) -> None:

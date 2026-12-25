@@ -58,16 +58,16 @@ class Ladder(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(colour(TOKENS["bg.raised"]))
+        p.setBrush(colour(str(TOKENS["bg.raised"])))
         p.drawRoundedRect(QRectF(self.rect()), 4, 4)
         p.setFont(ui_font("size.sm", mono=True))
         for i, s in enumerate(self.steps):
             r = QRectF(0, i * ROW, WIDE, ROW)
             if i == self.pick:
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(colour(TOKENS["text.hi"]))
+                p.setBrush(colour(str(TOKENS["text.hi"])))
                 p.drawRoundedRect(r.adjusted(4, 4, -4, -4), 4, 4)
-            p.setPen(colour(TOKENS["bg.app"] if i == self.pick else TOKENS["text"]))
+            p.setPen(colour(str(TOKENS["bg.app"] if i == self.pick else TOKENS["text"])))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, f"{s:g}")
 
 

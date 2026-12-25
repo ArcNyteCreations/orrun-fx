@@ -53,7 +53,7 @@ class Field:
         return self.widget.isEnabled() and not (isinstance(self.widget, QAbstractSpinBox) and self.widget.isReadOnly())
 
 
-def shown(w: QWidget) -> Any:
+def shown(w: Any) -> Any:
     """The value a field shows."""
     if isinstance(w, QCheckBox):
         return w.isChecked()
@@ -61,10 +61,10 @@ def shown(w: QWidget) -> Any:
         return w.currentText()
     if isinstance(w, QLineEdit):
         return w.text()
-    return w.value()  # type: ignore[attr-defined]
+    return w.value()
 
 
-def show(w: QWidget, v: Any) -> None:
+def show(w: Any, v: Any) -> None:
     """Put ``v`` in a field without sending it."""
     was = w.blockSignals(True)
     try:
@@ -77,7 +77,7 @@ def show(w: QWidget, v: Any) -> None:
         elif isinstance(w, LinesEdit):
             w.put(str(v))
         else:
-            w.setValue(v)  # type: ignore[attr-defined]
+            w.setValue(v)
     finally:
         w.blockSignals(was)
 
@@ -112,6 +112,7 @@ class SettingFields(QObject):
     def __init__(self, win):
         super().__init__(win)
         self.win = win
+        self.app: Any = QApplication.instance()
         self.fields: dict[QWidget, Field] = {}
         self.over: Field | None = None  # the one under the mouse
 
@@ -130,7 +131,6 @@ class SettingFields(QObject):
             return None
 
     def default(self, owner: str, key: str) -> Any:
-        from .. import scene as S
         from ..core.setting_commands import field_default
         from ..scene.scene import Joint
         from .main_window import CT, JOINT_OWNER, TOOL_OWNER
@@ -239,20 +239,21 @@ class SettingFields(QObject):
     def paste(self, f: Field) -> None:
         if not f.usable():
             return
-        text, w = QApplication.clipboard().text(), f.widget
+        text = QApplication.clipboard().text()
+        w: Any = f.widget
         v = from_text(text, f.read())
         if v is None or (isinstance(w, QComboBox) and w.findText(v) < 0):
             self.win.notice(f"{text[:40]!r} doesn't fit {f.label}" if text else "Nothing to paste")
             return
         if isinstance(w, QAbstractSpinBox):
-            v = min(max(v, w.minimum()), w.maximum())  # type: ignore[attr-defined]
+            v = min(max(v, w.minimum()), w.maximum())
         f.write(v)
 
     # -- the keys, for the field under the mouse ------------------------------------------------------------------------
     def _leave(self) -> None:
         if self.over is not None:
             self.over = None
-            QApplication.instance().removeEventFilter(self)
+            self.app.removeEventFilter(self)
 
     @staticmethod
     def _typing() -> bool:
@@ -263,7 +264,7 @@ class SettingFields(QObject):
         t = e.type()
         if t == QEvent.Type.Enter and obj in self.fields:
             if self.over is None:
-                QApplication.instance().installEventFilter(self)
+                self.app.installEventFilter(self)
             self.over = self.fields[obj]
         elif t == QEvent.Type.Leave and self.over is not None and self.fields.get(obj) is self.over:
             self._leave()

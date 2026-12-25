@@ -30,7 +30,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton, QToolButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QPushButton, QToolButton  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
@@ -2868,6 +2868,54 @@ def check_consistent(w):
 # GitHub's Windows machines have no Vulkan driver, which every PC the app runs on has: a sim added there can only say so.
 # (ui-stress installs the app's lavapipe on them, which sets this variable, and runs 30 seeds a night with sims)
 NO_VULKAN = sys.platform == "win32" and "GITHUB_ACTIONS" in os.environ and not os.environ.get("ORRUNFX_LAVAPIPE_ICD")
+
+
+def a_everyday(r, w):
+    """Reset, copy, paste and presets on a field, saved views, find and arrange nodes (docs/plans/everyday-interface.md)."""
+    sf = w.setting_fields
+    op = r.choice(["menu", "menu", "ladder", "preset", "view", "view", "find", "tidy", "buttons"])
+    fields = [x for x in sf.fields if x.isVisible()]
+    if op == "menu" and fields:
+        rows = [a for a in sf.menu(r.choice(fields)).actions() if a.isEnabled() and not a.isSeparator()]
+        r.choice(rows).trigger()
+    elif op == "ladder":
+        spins = [x for x in fields if hasattr(x, "ladder")]
+        if spins:
+            s = r.choice(spins)
+            at = s.mapToGlobal(s.rect().center())
+            s.ladder.press(at)
+            s.ladder.open()
+            s.ladder.move(at + QPoint(0, r.randrange(-60, 60)))
+            s.ladder.move(at + QPoint(r.randrange(40, 200), 0))
+            s.ladder.end(keep=r.random() < 0.5)
+    elif op == "preset":
+        nodes = [k for k, n in w.engine.scene.graph["nodes"].items() if n["params"]]
+        if nodes:
+            k = r.choice(nodes)
+            kind = w.engine.scene.graph["nodes"][k]["type"]
+            sf.save_preset(k, kind, f"monkey {r.randrange(10**9)}")
+            m = QMenu()
+            sf.fill_presets(m, k)
+            r.choice([a for a in m.actions() if a.menu() is None and a.text() and not a.text().endswith("…")]).trigger()
+    elif op == "view":
+        if r.random() < 0.5:
+            w.saved_views.save(f"View {r.randrange(4)}")
+        else:
+            r.choice(w.act_views).trigger()
+    elif op == "find":
+        w.node_view.findRequested.emit()
+        w.palette.input.setText(r.choice(["box", "s", "zz"]))
+        QTest.keyClick(w.palette.input, r.choice([Qt.Key.Key_Return, Qt.Key.Key_Escape]))
+        w.palette.hide()
+    elif op == "tidy":
+        w.node_view.tidy()
+    elif op == "buttons" and getattr(w, "stage", None) is not None:
+        r.choice([w.graph_add_btn, w.graph_group_btn, w.group_btn]).click()
+        if (menu := QApplication.activePopupWidget()) is not None:
+            menu.close()
+
+
+ACTIONS.append((a_everyday, 4))
 
 
 def run_monkey(app, w, errors, seed, steps):

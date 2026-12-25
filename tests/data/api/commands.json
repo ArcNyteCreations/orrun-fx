@@ -1,5 +1,5 @@
 {
- "api": "1.33",
+ "api": "1.39",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -332,6 +332,10 @@
    "seed": "optional",
    "shape": "optional",
    "variation": "optional"
+  },
+  "apply_setting_preset": {
+   "name": "required",
+   "to": "optional"
   },
   "arrange_panel": {
    "gap": "optional",
@@ -1601,6 +1605,10 @@
    "panel": "required",
    "point": "required"
   },
+  "delete_setting_preset": {
+   "kind": "optional",
+   "name": "required"
+  },
   "delete_sticky_note": {
    "note": "required"
   },
@@ -2474,11 +2482,15 @@
   "list_peoples": {},
   "list_presets": {},
   "list_pyro_presets": {},
+  "list_setting_presets": {
+   "kind": "optional"
+  },
   "list_shots": {},
   "list_sky_covers": {},
   "list_sound_materials": {},
   "list_stitch_styles": {},
   "list_tap_presets": {},
+  "list_views": {},
   "list_weather_presets": {},
   "list_windows": {},
   "load_scene": {
@@ -3077,9 +3089,16 @@
    "garment": "required",
    "index": "required"
   },
+  "remove_view": {
+   "name": "required"
+  },
   "rename_object": {
    "name": "required",
    "object": "required"
+  },
+  "rename_view": {
+   "name": "required",
+   "to": "required"
   },
   "render_final": {
    "camera": "optional",
@@ -3109,6 +3128,10 @@
    "seed": "optional"
   },
   "reset": {},
+  "reset_params": {
+   "name": "required",
+   "params": "optional"
+  },
   "retopo_edit": {
    "axis": "optional",
    "co": "optional",
@@ -3334,6 +3357,19 @@
   },
   "save_scene": {
    "path": "required"
+  },
+  "save_setting_preset": {
+   "name": "required",
+   "overwrite": "optional",
+   "source": "optional"
+  },
+  "save_view": {
+   "distance": "required",
+   "fov": "optional",
+   "name": "required",
+   "pitch": "required",
+   "target": "required",
+   "yaw": "required"
   },
   "scatter_edit": {
    "action": "required",

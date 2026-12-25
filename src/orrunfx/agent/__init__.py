@@ -108,6 +108,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view"),  # the terrain generator
     "villages": ("village_lists", "village_add", "village_set", "village_read", "building_add", "building_change"),  # docs/VILLAGES.md
     "plants": ("plants_list", "plants_add", "life_add", "plant_set", "plant_shape", "plants_wind", "scatter_edit", "own_map_add", "own_maps", "land_draw", "own_map_picture"),  # docs/PLANTS.md
+    # settings back to their defaults, presets of the user's own, places to look from
+    "settings_and_views": ("reset_params", "list_setting_presets", "save_setting_preset", "apply_setting_preset", "delete_setting_preset",
+                           "list_views", "save_view", "rename_view", "remove_view"),
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     # people by age, their hair, a face that acts, gaze, lines with lip sync (docs/PEOPLE.md)
     "people": ("new_person", "list_hairstyles", "character_hair", "list_character_motions", "character_motion",
