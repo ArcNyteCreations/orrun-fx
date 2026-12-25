@@ -443,6 +443,8 @@ mesh; a finer `resolution` gives finer rips. A sheet keeps as many spare points 
 rips no further. Within about two triangle sides of each other its points do not collide with the same panel, so that fresh
 edges can part. Caches, bakes and USD exports carry the changing triangles.
 
+Blender's cloth has no tearing, so there is no setting of its to match.
+
 Not yet: loose threads along a rip, thread-by-thread direction (warp and weft give alike), and garments worn by a moving character, which run
 on ZOZO unless the character has simulated flesh. Tests: `tests/solid/test_tear.py`.
 

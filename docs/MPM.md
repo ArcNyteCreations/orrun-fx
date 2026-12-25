@@ -34,6 +34,19 @@ Everything a pour gives is worked out before the simulation starts (`src/orrunfx
 cache are exact. It also takes its memory from the start: a full 30 cm stream at 2 m/s in 2 cm cells is about 140,000 particles a
 second.
 
+Against Blender's particle emitter (it has no solver for sand, snow or mud):
+
+| Blender | Ours | |
+|---|---|---|
+| Number, Frame Start, End | *Amount* in litres a second, *Starts at*, *Pours for*, *On* | Have |
+| Lifetime and its randomness | grains stay; the domain's kill height takes the ones that fall away | Other way |
+| Emit from Volume | the whole shape's inside (Flow: body) or its opening (inflow) | Have |
+| Emit from Faces | *Push out* | Have |
+| Emit from Vertices, a vertex group for the density | | Not yet |
+| Normal, Object Align X Y Z, Object Velocity, Randomize | *Push out* or *Speed*, *Velocity*, *Shape's own motion*, *Randomize speed* | Have |
+| Tangent, Tangent Phase | | Not yet |
+| Seed | *Seed* | Have |
+
 ## Materials (`src/orrunfx/mpm/materials.py`)
 
 | Preset | Model | Defaults |

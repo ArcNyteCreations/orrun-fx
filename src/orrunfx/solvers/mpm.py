@@ -59,14 +59,16 @@ def fill(scene: Scene, b: MpmBody, spacing: float) -> np.ndarray:
     n = np.ceil(2 * sh.half / spacing).astype(np.int64) + 1  # particle cells across
     if int(np.prod(n)) > 200_000_000:
         raise ValueError(f"MPM body {b.name!r}: {int(np.prod(n)):,} particles; use a bigger domain cell")
-    fine = np.stack(np.meshgrid(*[np.arange(k)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    half = 0.5 * spacing * n
+    fine = np.stack(np.meshgrid(np.arange(k), np.arange(k), np.arange(k), indexing="ij"), -1).reshape(-1, 3)
     yz = np.stack(np.meshgrid(np.arange(n[1]), np.arange(n[2]), indexing="ij"), -1).reshape(-1, 2)
-    out, owed = [], float(rng.random())
+    out: list[np.ndarray] = []
+    owed = float(rng.random())
     some = max(1, 40_000 // len(yz))
     for a in range(0, int(n[0]), some):  # (in slabs: a model asks its field at every place)
         i = np.arange(a, min(a + some, int(n[0])))
-        big = np.column_stack([np.repeat(i, len(yz)), np.tile(yz, (len(i), 1))])
-        at = (big[:, None] * k + rng.permutation(fine)[None]).reshape(-1, 3) * step - 0.5 * n * spacing
+        big = np.asarray(np.column_stack([np.repeat(i, len(yz)), np.tile(yz, (len(i), 1))]), np.int64)
+        at = (big[:, None] * k + rng.permutation(fine)[None]).reshape(-1, 3) * step - half
         total = owed + np.cumsum(np.clip(0.5 - sh.sdf(at + 0.5 * step) / step, 0.0, 1.0)) / k**3
         out.append(at[np.floor(total) > np.floor(np.concatenate([[owed], total[:-1]]))])
         owed = float(total[-1] % 1.0)
