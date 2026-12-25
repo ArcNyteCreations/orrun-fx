@@ -62,3 +62,12 @@ thin sheet; it stays in the path's width, also where the path crosses itself; or
 fear; walking stays on uneven ground, jumping and falling follow gravity, climbing keeps to the surface; fights; limits on speed,
 acceleration and turning; the same run twice is the same; older Copies on Points unchanged. Side by side with Blender's own Boids
 on the same start: spacing and alignment. A clip from the app.
+
+## Results, 2026-12-25
+
+- Side by side with Blender 5.3.1 (300 boids thrown into a 6 m cube at random, 10 s, maximum speed 5 m/s, personal space 0.5 m):
+  at our defaults, the 7 nearest agree in direction 0.96 (1 is exactly the same way) and the flock is 5 m across. Blender's
+  Separate and Flock rules give 0.85 and 3 m with Average, 0.27 and 13 m with Fuzzy at its default limits. Some of Blender's boids end
+  up in the same place (nearest two 0 m apart); here none is nearer than 0.3 m.
+- Speed on 4 processor cores: 300 boids 7 ms a step, 3,000 boids about 50 ms.
+- In the app: the ready Flock goes round two pillars wired into *collider* and closes up behind them.

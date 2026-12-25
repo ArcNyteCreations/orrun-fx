@@ -12,6 +12,7 @@ it since). Read when there: ``id``, ``pscale``, ``team``, ``fight``."""
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
@@ -89,11 +90,16 @@ class Things:
         self.P = np.asarray(shape.P, float) if shape is not None and shape.count("point") else None
         self.solid = self.s is not None or ground is not None
 
-    def ray(self, p: np.ndarray, d: np.ndarray, reach: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """(how far to the first hit, inf for none; the surface's normal there, toward where the ray came from)."""
+    def ray(self, p: np.ndarray, d: np.ndarray, reach: np.ndarray, sure: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        """(how far to the first hit, inf for none; the surface's normal there, toward where the ray came from). A ray can slip through
+        right on the edge between two faces: ``sure`` sends those that hit nothing again, a hair to the side."""
         t, nrm = np.full(len(p), np.inf), np.zeros((len(p), 3))
         if self.s is not None and len(p):
-            far, tri, _w = self.s.ray(p, d, reach)
+            far, tri = (np.array(a) for a in self.s.ray(p, d, reach)[:2])
+            miss = np.flatnonzero(tri < 0) if sure else np.zeros(0, int)
+            if len(miss):
+                a = _side(d[miss], np.full(len(miss), 0.7548))
+                far[miss], tri[miss] = self.s.ray(p[miss] + 2e-4 * a, d[miss], reach[miss])[:2]
             hit = tri >= 0
             if hit.any():
                 t[hit], nrm[hit] = far[hit], self.s.normal(tri[hit])
@@ -130,7 +136,7 @@ def _moving(g: Geometry, ctx, name: str, thing: Geometry | None) -> np.ndarray:
         return np.zeros(3)
     if thing.has_attrib("point", "v"):
         return np.asarray(thing.read("point", "v"), float).reshape(-1, 3).mean(0)
-    key, now, t = f"flock_{name}", np.asarray(thing.P, float).mean(0), float(ctx.time)
+    key, now, t = re.sub(r"\W", "_", f"flock_{ctx.node_id}_{name}"), np.asarray(thing.P, float).mean(0), float(ctx.time)
     v, since = np.zeros(3), t
     if f"{key}_at" in g.attribs["detail"]:
         at, was, last = (np.asarray(g.read("detail", f"{key}_{k}"), float).reshape(-1) for k in ("at", "v", "time"))
@@ -174,22 +180,22 @@ _SETTINGS: dict[str, tuple[ParamSpec, object]] = {
     "fear": (_num("Fear Factor", 0.0, 1.0, (0.0, 1.0), help="They flee when the danger is above this: 0 at once, 0.9 only just before it"), 0.0),
     "collision": (_strength("Avoid Collision", "Steer round what is in the way"), 2.0),
     "avoid_boids": (_yes("Boids", "Avoid Collision looks out for other boids"), True),
-    "avoid_things": (_yes("Deflectors", "Avoid Collision looks out for the shapes wired into collider and the ground"), True),
+    "avoid_things": (_yes("Deflectors", "The shapes wired into collider and the ground stop them, and Avoid Collision steers round them; off, they fly through"), True),
     "look_ahead": (_num("Look Ahead", 0.0, 100.0, (0.0, 5.0), 0.1, "s", help="How long before a hit they start to turn"), 1.0),
     "leader": (_strength("Follow Leader", "Follow what is wired into leader, or else the first of the boids"), 0.0),
     "leader_distance": (_num("Leader distance", 0.0, 1e5, (0.0, 10.0), 0.1, "m", help="How far behind the leader they follow"), 1.0),
     "leader_line": (_yes("Line", "Each follows the one before it"), False),
     "leader_queue": (ParamSpec("Queue Size", "", 0, 1_000_000, 0, 100, 1, 0, integer=True,
-                               help="How many boids follow one leader; then the next is a leader (0: one leader for all)"), 0),
+                               help="How many boids follow one leader; then the next is a leader (0: one leader for all). With a leader wired in it counts with Line only: a line for each queue"), 0),
     "average": (_strength("Average Speed", "Keep to a speed of their own and wander"), 0.5),
     "speed": (_num("Speed", 0.0, 1.0, (0.0, 1.0), help="The speed they like, as a share of the maximum speed"), 0.6),
     "wander": (_num("Wander", 0.0, 1.0, (0.0, 1.0), help="How much each strays from its direction"), 0.2),
     "level": (_num("Level", 0.0, 1.0, (0.0, 1.0), help="How much they prefer to fly level"), 0.2),
     "fight": (_strength("Fight", "Attack or flee, where a Boids Fight node comes before this one"), 3.0),
     # what each one sees
-    "neighbours": (ParamSpec("Neighbours", "", 1, 64, 1, 20, 1, 0, integer=True, help="How many of the nearest it watches; starlings watch six or seven"), 7),
+    "neighbours": (ParamSpec("Neighbours", "", 1, 64, 1, 20, 1, 0, integer=True, help="How many of the nearest it matches direction with and keeps apart from; starlings watch six or seven"), 7),
     "sight": (_num("Sight", 0.001, 1e5, (0.1, 20.0), 0.1, "m", help="How far it sees others: groups nearer than this join up"), 5.0),
-    "view": (_num("View angle", 0.0, 360.0, (0.0, 360.0), 5.0, "°", 0, help="How far round it sees; what is behind it is not seen"), 300.0),
+    "view": (_num("View angle", 0.0, 360.0, (0.0, 360.0), 5.0, "°", 0, help="How far round it sees those it matches direction with; Stay together goes by all within Sight"), 300.0),
     # in the air
     "use_flight": (_yes("Allow Flight", "They can move in the air"), True),
     "use_land": (_yes("Allow Land", "They can move on the ground and on the shapes wired into collider"), False),
@@ -252,8 +258,7 @@ class Flock:
         new = not g.has_attrib("point", "heading")
         spin = 2 * np.pi * _own(self.ids, p["seed"], 1)
         any_way = np.column_stack([np.cos(spin), np.sin(spin), np.zeros(n)])
-        self.heading = _read(g, "heading", m, 3, 0.0)
-        self.heading = _unit(self.heading, _unit(self.v, any_way))
+        self.nose = _unit(_read(g, "heading", m, 3, 0.0), _unit(self.v, any_way))  # as it is turned; Pitch is in this
         self.up = _unit(_read(g, "up", m, 3, UP), UP) if not new else np.broadcast_to(UP, (n, 3)).copy()
         # new ones start in the air when they can fly, else they fall until there is land under them (0 is both)
         self.nrm = self.up.copy()  # the land under each
@@ -263,7 +268,12 @@ class Flock:
         elif not (p["use_land"] or p["use_climb"]):
             self.state[:] = AIR
         self.felt = self.v - _read(g, "flock_v", m, 3, 0.0) if g.has_attrib("point", "flock_v") else np.zeros((n, 3))
+        # a push too weak to move what stands on land leaves no trace
+        weak = (self.state == LAND) & (_len(self.felt) < float(p["land_stick_force"]) * self.dt)
+        self.v = np.where(weak[:, None], self.v - self.felt, self.v)
+        self.felt[weak] = 0.0
         self.on_land()
+        self.heading = np.where((_len(self.v) > 1e-6 * self.most)[:, None], _unit(self.v), self.nose)  # the way it goes
 
     def on_land(self) -> None:
         """The limits for where each boid is now."""
@@ -572,17 +582,17 @@ class Flock:
     # -- air and land ------------------------------------------------------------------------------------------------
     def under(self, P: np.ndarray, above: np.ndarray, below: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(how high the land under each place is, -inf for none; its normal)."""
-        t, nrm = self.things.ray(P + UP * above[:, None], np.broadcast_to(-UP, P.shape), above + below)
+        t, nrm = self.things.ray(P + UP * above[:, None], np.broadcast_to(-UP, P.shape), above + below, sure=True)
         return np.where(np.isfinite(t), P[:, 2] + above - np.where(np.isfinite(t), t, 0.0), -np.inf), nrm
 
     def land_or_fly(self) -> None:
         """Who takes off, who comes down."""
         p, st = self.p, self.state
-        if not (p["use_land"] or p["use_climb"]) or not p["use_flight"] or not self.things.solid:
+        if not (p["use_land"] or p["use_climb"]) or not p["use_flight"]:
             return
         room = np.maximum(self.space, 2 * self.tall)
         high = np.zeros(self.n)
-        if self.aim is not None:
+        if self.aim is not None and self.things.solid:
             z = self.under(self.aim, np.full(self.n, 0.01), np.full(self.n, 1e6))[0]
             high = np.where(np.isfinite(z), self.aim[:, 2] - z, np.inf)
             flat = _len((self.aim - self.P)[:, :2])
@@ -622,7 +632,7 @@ class Flock:
         # a push from outside: too weak and it stands fast, else it is thrown
         push = _len(self.felt) / max(dt, 1e-9)
         stands = st == LAND
-        thrown = stands & (push > max(float(p["land_stick_force"]), 1e-3)) & (self.felt[:, 2] > 1e-3 * G)
+        thrown = stands & (push > 1e-3) & (self.felt[:, 2] > 1e-3 * G)
         st[thrown] = AIR if flies else FALL
         new = np.where(thrown[:, None], self.v, new)
 
@@ -690,12 +700,12 @@ class Flock:
             leap = np.zeros(len(w), bool)
         to = P + v * dt
         # what is too high to step on stops them where it is
-        t, nrm = self.things.ray(P + UP * (step - tall)[:, None], _unit(v), _len(v) * dt + tall)
+        t, nrm = self.things.ray(P + UP * (step - tall)[:, None], _unit(v), _len(v) * dt + tall, sure=True)
         wall = np.isfinite(t) & (nrm[:, 2] < 0.5)
         if wall.any():
             side = _unit(nrm * [1.0, 1.0, 0.0])
             slid = v - np.minimum((v * side).sum(1), 0.0)[:, None] * side
-            t2 = self.things.ray(P + UP * (step - tall)[:, None], _unit(slid), _len(slid) * dt + tall)[0]
+            t2 = self.things.ray(P + UP * (step - tall)[:, None], _unit(slid), _len(slid) * dt + tall, sure=True)[0]
             v = np.where(wall[:, None], np.where(np.isfinite(t2)[:, None], 0.0, slid), v)
             to = P + v * dt
         feet = np.column_stack([to[:, :2], P[:, 2] - tall])
@@ -730,7 +740,7 @@ class Flock:
             u, P = v[w], self.P[w]
             far = _len(u) * self.dt
             skin = 1e-3 + 0.05 * self.tall[w]
-            t, nrm = self.things.ray(P, _unit(u), far + skin)
+            t, nrm = self.things.ray(P, _unit(u), far + skin, sure=True)
             hit = np.isfinite(t)
             if not hit.any():
                 break
@@ -747,7 +757,10 @@ class Flock:
         """(heading, up) of each: nose along its way, leaning into turns."""
         p, dt = self.p, self.dt
         speed = _len(v)
-        head = np.where((speed > 0.02 * self.most)[:, None], _unit(v), self.heading)
+        way = _unit(v)
+        if float(p["pitch"]) != 1.0:  # (on land the ground tips them)
+            way = np.where((self.state == AIR)[:, None], _unit(way * [1.0, 1.0, float(p["pitch"])], self.nose), way)
+        head = np.where((speed > 0.02 * self.most)[:, None], way, self.nose)
         pulls = (v - self.v) / max(dt, 1e-9)
         pulls = _limit(pulls - (pulls * head).sum(1)[:, None] * head, 5 * G)
         pulls[:, 2] = 0.0
@@ -779,9 +792,6 @@ def _flock(ctx, inputs, p):
     v_all = PN._velocity(g)
     v_all[m] = v
     g.set_attrib("point", "v", v_all)
-    if float(p["pitch"]) != 1.0:  # (on land the ground tips them)
-        tip = head * np.where((f.state == AIR)[:, None], np.array([1.0, 1.0, float(p["pitch"])]), 1.0)
-        head = _unit(tip, f.heading)
     _write(g, "heading", m, head)
     _write(g, "up", m, up)
     if p["use_land"] or p["use_climb"] or not p["use_flight"]:
@@ -796,7 +806,7 @@ _BATTLE: dict[str, tuple[ParamSpec, object]] = {
     "health": (_num("Health", 0.0, 1e6, (0.0, 10.0), 0.1, help="Health of a boid when it is born"), 1.0),
     "strength": (_num("Strength", 0.0, 1e6, (0.0, 10.0), 0.1, "/s", help="Health an attack takes, at most, a second"), 0.5),
     "aggression": (_num("Aggression", 0.0, 1e4, (0.0, 10.0), 0.1, help="They attack enemies up to this many times stronger, and flee from others"), 2.0),
-    "accuracy": (_num("Accuracy", 0.0, 1.0, (0.0, 1.0), help="How much of an attack hits; the rest varies at random"), 1.0),
+    "accuracy": (_num("Accuracy", 0.0, 1.0, (0.0, 1.0), help="How often an attack hits, and how hard: 1 always at full strength, 0 never"), 1.0),
     "range": (_num("Range", 0.0, 1e5, (0.0, 10.0), 0.1, "m", help="How near an enemy has to be to be hit"), 1.0),
     "distance": (_num("Fight Distance", 0.0, 1e5, (0.0, 100.0), 0.1, "m", help="They attack enemies at most this far away"), 20.0),
     "flee_distance": (_num("Flee Distance", 0.0, 1e5, (0.0, 100.0), 0.1, "m", help="They flee until they are this far away"), 20.0),
@@ -819,7 +829,10 @@ def _flock_fight(ctx, inputs, p):
     n, dt = int(m.sum()), float(ctx.step)
     if not n:
         return {"geometry": g}
-    health = _read(g, "health", m, 1, float(p["health"]))
+    # those born since the last step have no health yet
+    health, seen = _read(g, "health", m, 1, 0.0), _read(g, "flock_born", m, 1, 0.0) > 0
+    health = np.where(~seen & (health <= 0), float(p["health"]), health)
+    _write(g, "flock_born", m, np.ones(n, np.int64), whole=True)
     team = _read(g, "team", m, 1, 0.0)
     P = np.asarray(g.P, float)[m]
     alive = health > 0
@@ -846,7 +859,8 @@ def _flock_fight(ctx, inputs, p):
             hits = attack & (d <= float(p["range"]))
             luck = _own(ids[mine], int(p["seed"]), 1 + int(round(float(ctx.time) * 1e4)) % 1_000_000)
             acc = float(p["accuracy"])
-            np.add.at(hurt, foe[hits], (float(p["strength"]) * dt * (acc + (1 - acc) * luck * acc))[hits])
+            hits &= luck < acc
+            np.add.at(hurt, foe[hits], float(p["strength"]) * dt * (acc + (1 - acc) * luck[hits]))
     health = np.maximum(health - hurt, 0.0)
     wish[(health <= 0) | (_len(wish) * reach <= 0)] = 0.0
     _write(g, "health", m, health)

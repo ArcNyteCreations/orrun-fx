@@ -68,7 +68,7 @@ wired up, with a plain dart on each boid: wire any other shape into the copies i
   Collision, Follow Leader, Average Speed (with Wander and Level) and Fight.
 - **What to wire in:** *path*, any curve, followed the way it is drawn (a closed one goes round; at the end of an open one they
   mill about); *goal*, what they head for; *avoid*, what they flee from; *collider*, shapes they go round and cannot pass
-  through; *leader*, something to follow in place of the first boid. All of them may move.
+  through (unless *Deflectors* is off); *leader*, something to follow in place of the first boid. All of them may move.
 - **On land:** turn on *Allow Land* and they walk on the ground and the collider shapes; with *Allow Flight* too, they land
   at a goal that lies on the ground and take off for one in the air or out of fear. *Jump Speed* lets them reach a goal above
   them, *Allow Climbing* lets them crawl over the goal.

@@ -163,6 +163,8 @@ def test_no_way_through_a_sheet_or_the_ground():
     kw = {**OFF, "goal": 1.0, "separate": 1.0, "collision": 0.001, "look_ahead": 0.01, "air_speed_max": 30.0, "air_acc_max": 20.0}  # too fast to turn
     g = fly(crowd(80, 1.0, (-6, 0, 5.0), v=(20.0, 0, 0)), 60, {"collider": sheet, "goal": boids([[8, 0, 5.0]])}, **kw)
     assert g.P[:, 0].max() < 0.0
+    seam = boids([[-6, 0, 5.3], [-6, 0, 5.0], [-6, 1.3, 5.3]], (20.0, 0, 0))  # the first two fly right at an edge between faces
+    assert fly(seam, 60, {"collider": cook("transform_geometry", slab(0.0, 60.0), rotate=(0.0, 90.0, 0.0))}, **OFF).P[:, 0].max() < 0.0
     low = []
     fly(crowd(80, 1.0, (0, 0, 2.0), v=(0, 0, -20.0)), 60, {"goal": boids([[0, 0, -5.0]])}, each=lambda g: low.append(g.P[:, 2].min()), **kw)
     assert min(low) > 0.0
@@ -209,7 +211,7 @@ def test_along_a_path_and_round_a_closed_one():
     ring = cook("curve_shape", radius=5.0, position=(0.0, 0.0, 5.0))
     g = fly(crowd(60, 0.8, (5, 0, 5.0), v=(0, 3.0, 0)), 400, {"path": ring}, path_width=1.0,
             each=lambda g: off.append(np.hypot(np.linalg.norm(g.P[:, :2], axis=1) - 5, g.P[:, 2] - 5).max()))  # fmt: skip
-    assert max(off) < 2.5
+    assert max(off[200:]) < 1.3
     c = np.cross(g.P * [1, 1, 0], V(g))[:, 2]
     assert (c > 0).all()  # still going round the way it is drawn
 
@@ -230,8 +232,10 @@ def test_following_a_leader():
     g = fly(crowd(6, 1.0, v=(2.0, 0, 0)), 120, leader_line=True, leader_distance=1.0, **lead)
     x = g.P[:, 0]
     assert (np.diff(x) < 0).all() and np.allclose(-np.diff(x), 1.0, atol=0.35)  # a line, in order
-    r = fly(crowd(9, 1.0, v=(2.0, 0, 0)), 24, leader_queue=2, **{**lead, "separate": 0.0})
-    assert r.count("point") == 9
+    start = np.array([[0, 6.0 * (i // 3) + 0.3 * (i % 3), 20.0] for i in range(9)])
+    P = fly(boids(start, (2.0, 0, 0)), 96, leader_queue=2, leader_distance=1.0, **{**lead, "separate": 0.0}).P.reshape(3, 3, 3)
+    assert np.allclose(P[:, 0, 0:1] - P[:, 1:, 0], 1.0, atol=0.2)  # numbers 0, 3 and 6 lead, two behind each
+    assert np.allclose(P[:, :, 1], [[0], [6], [12]], atol=0.4)
     ship = [np.array([0.2 * f, 0, 20.0]) for f in range(200)]
     g = fly(crowd(6, 1.0, v=(2.0, 0, 0)), 150, lambda f: {"leader": boids([ship[f]])}, leader_distance=2.0, **{**lead, "average": 0.0}, air_speed_max=8.0)
     behind = ship[150][0] - g.P[:, 0]
@@ -333,6 +337,13 @@ def test_the_land_stick_force():
         h.set_attrib("point", "v", V(g) + [0, 0, a * DT])
         return fly(h, 3, start=4, land_stick_force=stick, **kw).P[0, 2]
 
+    def slid(stick):
+        h = g.copy()
+        h.set_attrib("point", "v", V(g) + [0.5, 0, 0])
+        return cook("flock", h, 4, land_stick_force=stick, **{**kw, "average": 1.0, "wander": 0.0}).read("point", "v")[0][0]
+
+    assert slid(50.0) == pytest.approx(V(cook("flock", g, 4, land_stick_force=50.0, **{**kw, "average": 1.0, "wander": 0.0}))[0, 0])
+    assert abs(slid(0.0) - slid(50.0)) > 0.1
     assert pushed(30.0, 50.0) == pytest.approx(0.1) and pushed(60.0, 50.0) > 0.15
 
 
@@ -362,7 +373,16 @@ def test_a_fight():
     left = np.asarray(g.read("point", "team"))
     assert (left == 0).sum() >= 10 and (left == 1).sum() < 3
     hurt = cook("flock_fight", boids([[0, 0, 5], [0.5, 0, 5.0]], 0.0, team=[0, 1]), strength=24.0, remove=False)
+    pair = boids([[0, 0, 5], [0.5, 0, 5.0]], 0.0, team=[0, 1])
+    left = [np.asarray(cook("flock_fight", pair, strength=12.0, accuracy=a, remove=False).read("point", "health")).tolist() for a in (0.0, 1.0)]
+    assert left[0] == [1.0, 1.0] and left[1] == pytest.approx([0.5, 0.5])
     assert hurt.group("point", "dead").all() and np.allclose(hurt.read("point", "fight"), 0.0)
+
+
+def test_those_born_later_have_health_too():
+    g = cook("flock_fight", boids([[0, 0, 5.0]], 0.0, team=[0]), health=3.0)
+    g = cook("flock_fight", Geometry.merge([g, boids([[9, 0, 5.0]], 0.0, team=[1])]), 2, health=3.0)
+    assert np.allclose(g.read("point", "health"), 3.0)
 
 
 # -- how they are turned, and copies on them ---------------------------------------------------------------------
@@ -377,6 +397,33 @@ def test_banking_and_pitch():
     climb = boids([[0, 0, 5.0]], (1.0, 0, 1.0))
     assert cook("flock", climb, pitch=0.0, **OFF).read("point", "heading")[0].tolist() == pytest.approx([1, 0, 0])
     assert cook("flock", climb, **OFF).read("point", "heading")[0].tolist() == pytest.approx([0.5**0.5, 0, 0.5**0.5])
+
+
+def test_pitch_changes_how_they_tip_and_not_how_they_fly():
+    a, b = (fly(boids([[0, 0, 5.0]], (2.0, 0, 0)), 48, {"goal": boids([[3, 0, 20.0]])}, pitch=k) for k in (0.0, 1.0))
+    assert np.allclose(a.P, b.P) and a.P[0, 2] > 7.0
+    assert abs(a.read("point", "heading")[0][2]) < 1e-9 < b.read("point", "heading")[0][2]
+
+
+def test_two_flocks_with_their_own_leaders():
+    g = crowd(8, 1.0, v=(1.0, 0, 0))
+    g.set_group("point", "a", np.arange(8) < 4)
+    kw = {**OFF, "leader": 1.0}
+    t = G.NODE_TYPES["flock"]
+    for f in range(1, 6):
+        for node, group, x in (("one", "a", 0.0), ("two", "!a", 5.0)):
+            thing = Geometry.from_points([[x, 0, 20.0]])
+            g = t.cook(G.Ctx(node, frame=f), {s.name: None for s in t.inputs} | {"geometry": g, "leader": thing}, {**t.defaults, **kw, "group": group})["geometry"]
+    assert np.allclose(g.read("detail", "flock_one_leader_v"), 0.0) and np.allclose(g.read("detail", "flock_two_leader_v"), 0.0)
+
+
+def test_climbers_take_off_from_danger_without_any_ground():
+    ball = cook("sphere_mesh", radius=1.0, rows=24, columns=48, center=(0.0, 0.0, 5.0))
+    kw = {"use_climb": True, "ground": False}
+    g = fly(boids([[0, 0, 6.05]], (0.5, 0, 0), pscale=[0.1]), 5, {"goal": ball}, **kw)
+    assert g.read("point", "flock_state")[0] == F.CLIMB
+    g = fly(g, 5, {"goal": ball, "avoid": boids([g.P[0] + [0.5, 0, 0]])}, start=6, **kw)
+    assert g.read("point", "flock_state")[0] == F.AIR
 
 
 @pytest.mark.parametrize("front", ["x", "y", "z", "-x", "-y", "-z"])
@@ -403,7 +450,7 @@ def test_how_fast_a_target_moves_is_known_at_any_steps_a_frame():
         for k in range(4):  # what is outside the zone changes only from frame to frame
             ctx = G.Ctx("n", frame=f - 1 + (k + 1) / 4, dt=DT / 4)
             g = t.cook(ctx, {s.name: None for s in t.inputs} | {"geometry": g, "goal": thing}, dict(t.defaults))["geometry"]
-            speed = np.asarray(g.read("detail", "flock_goal_v")).reshape(3)
+            speed = np.asarray(g.read("detail", "flock_n_goal_v")).reshape(3)
             if f in (2, 3):
                 assert speed.tolist() == pytest.approx([0.1 / DT, 0, 0])
     assert np.allclose(speed, 0.0)  # it has stopped
