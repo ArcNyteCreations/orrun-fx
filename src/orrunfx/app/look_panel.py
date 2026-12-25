@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The sidebar's Look: what an object is made of to look at (its material, colour, roughness and metal), the same in the
+"""The sidebar's Material: what an object is made of to look at (its material, colour, roughness and metal), the same in the
 view and in every render (core/scene_objects.py keeps it)."""
 
 from __future__ import annotations
@@ -14,16 +14,16 @@ from ..core import scene_objects as SO
 from .widgets import PropPanel
 
 KINDS = {"rigid_box": "plastic", "garment": None, "metal_sheet": "sheet_steel"}  # simulated objects with a look, and their own material
-OWN = "Its own"
+OWN = "Default"  # no library material chosen: the look it came with
 
 
 def panel(win, key: str, default: str | None) -> PropPanel:
-    """The Look section of the object ``key``; ``default``: the library material it has while none is chosen (None: its own)."""
+    """The Material section of the object ``key``; ``default``: the library material it has while none is chosen (None: its own)."""
     from .main_window import ScrubSpinBox, _to_the_view
 
     look = SO.look(win.engine.scene.graph, key)
     base = win.viewport.render_look().material(look.get("material", default) or "plastic")
-    box = PropPanel("Look")
+    box = PropPanel("Material")
     grid = QGridLayout()
     grid.setHorizontalSpacing(8)
     grid.setVerticalSpacing(4)
@@ -50,7 +50,7 @@ def panel(win, key: str, default: str | None) -> PropPanel:
         pick.addItem(m.capitalize(), m)
     pick.setCurrentIndex(max(0, pick.findData(look.get("material"))))
     pick.activated.connect(lambda _i: win.ops.look(key, material=pick.currentData()) if pick.currentData() else win.ops.look(key, clear=True))
-    row("Material", "What it is made of. Choosing one brings its own colour", pick)
+    row("Preset", "A ready-made material, which brings its own colour. Default: the look it came with", pick)
 
     now = win.viewport.object_rgb(key, _own_rgb(win, key, default))
     colour = QColor.fromRgbF(*now)
@@ -102,7 +102,7 @@ def panel(win, key: str, default: str | None) -> PropPanel:
         row(word, f"{tip}. It shows in Lit, Rendered and the final render", s)
     box.body_layout.addLayout(grid)
     if look:
-        b = widgets["reset"] = QPushButton("Reset look")
+        b = widgets["reset"] = QPushButton("Reset Material")
         b.setToolTip("Back to the look it came with")
         b.clicked.connect(lambda: win.ops.look(key, clear=True))
         box.body_layout.addWidget(b)

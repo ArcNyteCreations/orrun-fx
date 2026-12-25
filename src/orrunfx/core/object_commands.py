@@ -819,7 +819,7 @@ class ObjectCommands:
         key, node = self._shape(object)
         carrier, node = self._carried(node)
         if carrier and what in ("all", "location"):
-            raise CommandError(f"{SO.label(self.scene.graph, key)} already moves from here to there. Change where and when in its Move "
+            raise CommandError(f"{SO.label(self.scene.graph, key)} already follows a path. Change where and when in its Follow Path "
                                "settings, or key only its rotation or scale")  # fmt: skip
         kind = self._kind_of(self.scene.graph, node)
         if kind not in MOVER:

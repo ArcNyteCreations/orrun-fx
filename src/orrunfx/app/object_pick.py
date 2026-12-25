@@ -21,8 +21,8 @@ from ..core import scene_objects as SO
 from ..core.commands import CommandError
 
 PIVOT_WORDS = {"middle": "Shared Middle", "own": "Each One's Own Middle", "active": "The Active Object"}
-GROUPED = (("children", "Children"), ("all_children", "Children, All the Way Down"), ("parent", "What It Is Attached To"),
-           ("siblings", "Attached to the Same Thing"), ("group", "In the Same Group"), ("kind", "Of the Same Kind"))
+GROUPED = (("children", "Immediate Children"), ("all_children", "Children"), ("parent", "Parent"),
+           ("siblings", "Siblings"), ("group", "Group"), ("kind", "Type"))
 COMMON = ("hand", "head", "forearm", "chest", "spine", "hips", "pelvis", "foot")  # the joints things are most often put on
 SIDES = {"L": "Left", "R": "Right"}
 FAR = 6  # px the mouse goes before a press in the Select tool is a box
