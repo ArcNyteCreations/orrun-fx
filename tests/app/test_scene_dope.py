@@ -2,6 +2,7 @@
 """The scene Dope Sheet (bible v3 section 5, plan B5): rows, key types, hold bars, box select, move, scale, snap,
 interpolation and delete as one undo step, and the speed gate (500 channels x 2,000 keys at 60 fps)."""
 
+import json
 import os
 import time
 
@@ -411,3 +412,20 @@ def test_limbs_are_named_the_way_an_animator_says_them():
     assert limb_label("index1 (left) to index3 (left)") == "index (left)"
     assert limb_label("wing (left) to tip (left)") == "wing to tip (left)"
     assert limb_label("tail1 to fin") == "tail1 to fin"
+
+
+def test_joint_keys_move_along_when_a_characters_keys_are_picked_with_them():
+    """Edits that hold a character once went out whole as anim_edit_keys, which knows no joint of a rig."""
+    from types import SimpleNamespace as NS
+
+    from orrunfx.app.main_window import MainWindow
+
+    rig = {"type": "rig_pose", "params": {"channels": json.dumps({"hinge": {"keys": [[0, 10.0, "linear"], [12, 40.0, "linear"]]}})}}
+    said = []
+    w = NS(_bodies={"hero": (None, NS(channels={}))}, notice=lambda *a: None,
+           engine=NS(scene=NS(graph={"nodes": {"arm": rig}}, find=lambda n: NS(blend="curves"))),
+           _graph_edit=lambda name, **a: said.append((name, a)))  # fmt: skip
+    MainWindow._scene_keys(w, {("arm", "joint:hinge"): [[0, 0, "linear"], [20, 1, "linear"]], ("hero", "rx"): [[5, 1.0, "linear"]]})
+    assert [n for n, _ in said] == ["rig_set_keys", "anim_edit_keys"]
+    assert said[0][1]["node"] == "arm" and [list(k)[:2] for k in said[0][1]["keys"]["hinge"]] == [[0, 10.0], [20, 40.0]]
+    assert list(said[1][1]["edits"]) == ["hero/rx"]

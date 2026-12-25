@@ -7386,14 +7386,6 @@ class MainWindow(QMainWindow):
 
     def _scene_keys(self, edits: dict) -> None:
         """The Dope Sheet moved, scaled, retyped or deleted keys: one undo step for all their channels."""
-        if any(owner in self._bodies for owner, _ in edits):
-            bent = sorted({o for (o, chan), keys in edits.items() if o in self._bodies and not chan.startswith("muscle:")
-                           and _bent(self._bodies[o][1].channels.get(chan, []), keys)})  # fmt: skip
-            if any(self.engine.scene.find(o).blend != "curves" for o in bent):
-                self.notice(f"{', '.join(bent)} now plays its curves as drawn", 5000)
-            self._graph_edit("anim_edit_keys", edits={f"{o}/{chan}": keys for (o, chan), keys in edits.items()},
-                             **({"blend": "curves"} if bent else {}))
-            return
         from ..anim import keys as KEYS
         from .scene_dope import JOINT, rig_keys
 
@@ -7405,10 +7397,17 @@ class MainWindow(QMainWindow):
                     KEYS.make(k[0], KEYS.value(o), k[2], **KEYS.extras(o)) for k in keys for o in [was[int(k[1])]]]
         for node, keys in rigs.items():
             self._graph_edit("rig_set_keys", node=node, keys=keys)
+        edits = {at: keys for at, keys in edits.items() if not at[1].startswith(JOINT)}
+        if any(owner in self._bodies for owner, _ in edits):
+            bent = sorted({o for (o, chan), keys in edits.items() if o in self._bodies and not chan.startswith("muscle:")
+                           and _bent(self._bodies[o][1].channels.get(chan, []), keys)})  # fmt: skip
+            if any(self.engine.scene.find(o).blend != "curves" for o in bent):
+                self.notice(f"{', '.join(bent)} now plays its curves as drawn", 5000)
+            self._graph_edit("anim_edit_keys", edits={f"{o}/{chan}": keys for (o, chan), keys in edits.items()},
+                             **({"blend": "curves"} if bent else {}))
+            return
         out = []
         for (node, chan), keys in edits.items():
-            if chan.startswith(JOINT):
-                continue
             param, comp = A.split_channel(chan)
             e = {"node": node, "param": param, "keys": keys}
             if comp is not None:
