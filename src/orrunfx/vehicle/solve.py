@@ -95,6 +95,7 @@ class State:
     load: np.ndarray  # N on the ground
     slip: np.ndarray  # share of the grip used
     normal: np.ndarray  # (n, 3) the ground's way up at each wheel
+    high: np.ndarray  # m from each wheel's middle square to the ground (its radius, when it hangs clear)
     bar: float = 0.0  # a drawbar's angle, radians
     dip: float = 0.0  # m/s2 the motor adds after a while to hold its speed
 
@@ -110,13 +111,14 @@ class Car:
         self.v = v
         z = np.zeros(n)
         self.s = State(np.asarray(x, float), np.asarray(q, float), np.zeros(3), np.zeros(3), z.copy(), z.copy(), z.copy(), z.copy(),
-                       np.zeros((n, 2)), z.copy(), z.copy(), v.load.copy(), z.copy(), np.tile(UP, (n, 1)))  # fmt: skip
+                       np.zeros((n, 2)), z.copy(), z.copy(), v.load.copy(), z.copy(), np.tile(UP, (n, 1)), v.radius.copy())  # fmt: skip
         self.Iinv = np.linalg.inv(v.inertia)
         self.relax = 0.8 * v.radius  # m a tire rolls before it answers a new slip angle
         self.stand = (v.load + v.wheel_mass * G)
         self.K = 9.0 * self.stand / self.relax  # N/m the tread resists: 9 times its load per radian of slip angle
         lm = v.load / G + v.wheel_mass
         self.C = 1.4 * np.sqrt(self.K * lm)
+        self.quick = min(math.sqrt(v.base / 2.5), 1.0)  # small things are steered and driven quicker
         self.slow = 0.25 * np.sqrt(G * self.relax)
         tall = float(v.shape.hi[2] - v.shape.lo[2])
         self.hull_k = v.total * G / max(0.012 * max(tall, float(v.radius.max())), 1e-9)
@@ -197,6 +199,9 @@ class Car:
         stiff = v.tire_spring * (1.0 + 8.0 * np.clip(press / (0.35 * v.radius) - 1.0, 0.0, 1.0))
         load = np.where(on, np.maximum(stiff * press - v.tire_damper * (sv * N_dir).sum(1), 0.0), 0.0)
         s.press, s.load, s.normal = press, load, nrm
+        under = 0.5 * (P[:, 6, 0] + P[:, 6, 1])
+        under[:, 2] = H[:, 6].mean(1)
+        s.high = np.clip(((hub - under) * nrm).sum(1), 0.0, v.radius * 1.2)
 
         tf = cross(ax, N_dir)
         tf /= np.maximum(np.linalg.norm(tf, axis=1, keepdims=True), 1e-9)
@@ -257,8 +262,7 @@ class Car:
         want = v.steer * s.bar if v.drawbar else v.steer_angles(float(np.clip(o.steer, -v.max_steer, v.max_steer)))
         if o.lead is not None and not v.drawbar:
             want = v.steer_angles(o.steer)  # (as the path needs it: drive.py keeps it within reach)
-        rate = 6.0 * h if o.lead is None else 1.0
-        s.steer = s.steer + (want - s.steer) * min(rate * 2.0, 1.0)
+        s.steer = s.steer + (want - s.steer) * (1.0 if o.lead is not None else min(12.0 * h / self.quick, 1.0))
 
     def _tires(self, h: float, o: Order, load, along, across, press, ground_f) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(N along, N across, 1/s each wheel turns after this step)."""
@@ -320,7 +324,7 @@ class Car:
         now = float(s.v @ fwd)
         want = o.speed if v.top_speed <= 0 else float(np.clip(o.speed, -v.top_speed, v.top_speed))
         climb = G * float(fwd[2])
-        a = float(np.clip((want - now) / max(0.15, 2 * h), -v.pull, v.pull)) + climb + v.rolling * G * np.sign(want)
+        a = float(np.clip((want - now) / max(0.15 * self.quick, 2 * h), -v.pull, v.pull)) + climb + v.rolling * G * np.sign(want)
         s.dip += float(np.clip(want - now, -1.0, 1.0)) * h * 0.4 if abs(want - now) < 0.2 * max(abs(want), 0.5) else 0.0
         s.dip = float(np.clip(s.dip, -0.3 * v.pull, 0.3 * v.pull))
         a = float(np.clip(a + s.dip, -1.5 * v.pull, 1.5 * v.pull))
@@ -455,6 +459,8 @@ class Train:
         self._hitches(h, orders)
         for c, o in zip(self.cars, orders, strict=True):
             c.move(h, o)
+        if self.tow is not None:
+            self.tow.p = self.tow.p + h * self.tow.v
         self._bars()
 
     def _bars(self) -> None:

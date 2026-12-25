@@ -374,9 +374,9 @@ def _between(tr: Tree, part: str, R: np.ndarray, t: np.ndarray) -> dict:
     return _put(A.T @ R @ A, A.T @ (R @ a + t - a) / s)
 
 
-def pressed(child: str, name: str, radius: float, width: float, press: float, bulge: float, up) -> dict[str, dict]:
+def pressed(child: str, name: str, radius: float, width: float, high: float, press: float, bulge: float, up) -> dict[str, dict]:
     """Parts that press a tire flat: ``child`` is upright round the origin with Z up and its axle along Y; its foot is cut off
-    ``press`` above where it hung, square to ``up``, and what was there goes out to the sides."""
+    ``high`` below its middle, square to ``up``, and what was there (``press`` of it) goes out to the sides."""
     r, w = radius, 0.5 * width
     out: dict[str, dict] = {}
     top = child
@@ -388,7 +388,7 @@ def pressed(child: str, name: str, radius: float, width: float, press: float, bu
                                 "lo": [-1.15 * r, -1.6 * w, -1.05 * r], "hi": [1.15 * r, 1.6 * w, 1.05 * r]}  # fmt: skip
         top = f"{name}:bulge"
     n = np.asarray(up, np.float64)
-    out[f"{name}:ground"] = {"kind": "halfspace", "normal": [float(-v) for v in n], "offset": float(n[2] * (r - press))}
+    out[f"{name}:ground"] = {"kind": "halfspace", "normal": [float(-v) for v in n], "offset": float(high)}
     out[f"{name}:foot"] = {"kind": "intersect", "children": [top, f"{name}:ground"]}
     return out
 
@@ -397,7 +397,8 @@ def posed(f: FieldModel, node_id: str, body: tuple[np.ndarray, np.ndarray], move
           tires: dict[str, dict]) -> FieldModel:  # fmt: skip
     """``f`` as the vehicle stands: the whole moved by ``body`` (R, t), and each part of ``moves`` by its own (R, t), both
     from where the field was modelled. ``tires``: part -> {"owner": the moved part it belongs to, "middle" and "axle" of the
-    wheel as it stands, "ground": the ground's way up there, "radius", "width", "press", "bulge"}."""
+    wheel as it stands, "ground": the ground's way up there, "radius", "width", "high": from its middle to the
+    ground, "press": how much of it that takes away, "bulge"}."""
     tr = Tree(f)
     nodes, tags = f.nodes, f.tags
     B, b = body
@@ -419,7 +420,7 @@ def posed(f: FieldModel, node_id: str, body: tuple[np.ndarray, np.ndarray], move
         name = f"{part}:tire"
         new[f"{name}:in"] = {"kind": "union", "children": [part],
                              "transform": {**_put(Q.T @ Ro @ A, Q.T @ (Ro @ a + to - mid)), "scale": float(k)}}  # fmt: skip
-        new |= pressed(f"{name}:in", name, q["radius"], q["width"], q["press"], q["bulge"], Q.T @ up)
+        new |= pressed(f"{name}:in", name, q["radius"], q["width"], q["high"], q["press"], q["bulge"], Q.T @ up)
         # and back, so that what stands above the part puts it where it was
         new[name] = {"kind": "union", "children": [f"{name}:foot"],
                      "transform": {**_put(A.T @ Ro.T @ Q, A.T @ (Ro.T @ (mid - to) - a) / k), "scale": 1.0 / float(k)}}  # fmt: skip

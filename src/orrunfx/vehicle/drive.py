@@ -52,6 +52,7 @@ class Snap:
     steer: np.ndarray
     press: np.ndarray
     normal: np.ndarray
+    high: np.ndarray
     bar: np.ndarray  # the way its drawbar points, in its own frame
     speed: float = 0.0
     load: np.ndarray = field(default_factory=lambda: np.zeros(0))
@@ -67,7 +68,7 @@ class Snap:
             return a * (1 - t) + b * t
 
         return Snap(m(self.x, o.x), q, m(self.u, o.u), m(self.turn, o.turn), m(self.steer, o.steer), m(self.press, o.press),
-                    m(self.normal, o.normal), m(self.bar, o.bar), m(self.speed, o.speed), m(self.load, o.load),
+                    m(self.normal, o.normal), m(self.high, o.high), m(self.bar, o.bar), m(self.speed, o.speed), m(self.load, o.load),
                     m(self.slip, o.slip), m(self.touch, o.touch))  # fmt: skip
 
 
@@ -305,8 +306,7 @@ class Run:
                 self.at_end = True
             # aim at a spot ahead on the path: the circle through it from the axle that doesn't steer
             axle = v.fixed_axle()
-            quick = min(math.sqrt(v.base / 2.5), 1.0)  # small things turn quicker
-            look = max(0.9 * v.base, abs(sp) * max(self.st.response, 0.02) * quick)
+            look = max(0.9 * v.base, abs(sp) * max(self.st.response, 0.02) * car.quick)
             goal = self.path.at(self.m + ((axle - self.mid) + (-look if back else look))).place
             d = car.R.T @ (goal - car.point(np.array([axle, 0.0, 0.0])))
             bend = 2.0 * float(d[1]) / max(float(d[0] ** 2 + d[1] ** 2), 1e-9)
@@ -316,7 +316,7 @@ class Run:
         over = (sp - want) if want >= 0 else (want - sp)
         motor = now["motor"] > 0.5
         if motor and v.powered and over > 0.02 * max(abs(want), 0.5):
-            brake = max(brake, float(np.clip(over / 0.35 / max(v.braking, 1e-6), 0.0, 1.0)))
+            brake = max(brake, float(np.clip(over / (0.35 * car.quick) / max(v.braking, 1e-6), 0.0, 1.0)))
         if self.at_end:
             want, brake = 0.0, 1.0 if abs(sp) < 1.0 else max(brake, 0.5)
         self.want = want
@@ -331,7 +331,6 @@ class Run:
         p = self._tow_point(self.train.ground, self.m)
         v = (p - tow.p) / h
         tow.v = np.array([v[0], v[1], float(np.clip(v[2], -3 * max(abs(self.speed), 0.5), 3 * max(abs(self.speed), 0.5)))])
-        tow.p = tow.p + h * tow.v
         self.corner = 0.0
         return Order(motor=False, brake=float(np.clip(self.now["brake"], 0, 1)), grip=self.now["grip"])
 
@@ -368,7 +367,7 @@ class Run:
                 bar = c.R.T @ (a - c.point(v.pivot))
             sp = float(s.v @ c.R[:, 0])
             out.append(Snap(s.x.copy(), s.q.copy(), s.u.copy(), s.turn.copy(), s.steer.copy(), s.press.copy(), s.normal.copy(),
-                            bar, sp, s.load.copy(), s.slip.copy(), c.touch))  # fmt: skip
+                            s.high.copy(), bar, sp, s.load.copy(), s.slip.copy(), c.touch))  # fmt: skip
         return Frame(out, self.m, getattr(self, "want", 0.0) or self.speed, corner, getattr(self, "off", 0.0))
 
     def at(self, frame: float) -> Frame:
@@ -403,7 +402,7 @@ class Run:
             s = self.path.at(fr.metres)
             R = frames(s)
             stands = np.array([self.mid, 0.0, float((v.hub[:, 2] - v.radius).min())])
-            a = Snap(s.place - R @ stands, _quat(R), 0 * first.u, first.turn, first.steer, 0 * first.press, first.normal, first.bar,
+            a = Snap(s.place - R @ stands, _quat(R), 0 * first.u, first.turn, first.steer, 0 * first.press, first.normal, 1.2 * v.radius, first.bar,
                      first.speed, first.load, first.slip, first.touch)  # fmt: skip
             cars[0] = first = a.mixed(first, stick)
         if np.any(move) or np.any(turn):
