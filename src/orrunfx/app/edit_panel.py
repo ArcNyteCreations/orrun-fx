@@ -257,7 +257,7 @@ class EditPanel(GlassFrame):
         if isinstance(raw, list):  # a part move: no single number
             self.op_row.setVisible(False)
             return
-        self.op_label.setText(f"Op {i + 1} · {OP_WORDS[op['op']]} {_short(op['target'])}  ·  {label}"
+        self.op_label.setText(f"Op {i + 1} · {OP_WORDS[op['op']]} {_short(self.mode.shown(op['target']))}  ·  {label}"
                               + (f"  {spec.unit}" if spec.unit else ""))
         key = (op["id"], op["op"])
         if self.scrub is None or key != self._op_key:
@@ -304,11 +304,11 @@ class EditPanel(GlassFrame):
             b = StageButton("", f"Op {i + 1}: {st}" + (f": {row['reason']}" if row.get("reason") else "")
                             + ". Click: show it; right-click: repair")  # fmt: skip
             b.setObjectName("editModeOp")
-            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {_short(op['target'])}  ·  {st}")
+            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {_short(self.mode.shown(op['target']))}  ·  {st}")
             b.setStyleSheet(f"color: {_rgb(STATE_COLOUR[st])}; text-align: left;")
             b.setCheckable(True)
             b.setChecked(i == self.mode.active_op)
-            b.setAccessibleName(f"Op {i + 1} {OP_WORDS[op['op']]} {op['target']}, {st}")
+            b.setAccessibleName(f"Op {i + 1} {OP_WORDS[op['op']]} {self.mode.shown(op['target'])}, {st}")
             b.clicked.connect(lambda _=False, k=i: self._pick(k))
             b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             b.customContextMenuRequested.connect(lambda _p, k=i: self.repair_menu(k).popup(QCursor.pos()))

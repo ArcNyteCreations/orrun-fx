@@ -253,6 +253,8 @@ class PaintMode(DrawMode):
     def toggle_channel(self, ch: str) -> None:
         if ch in CHANNEL_WORDS:
             self.channels ^= {ch}
+            if ch == "metal" and ch in self.channels and self.metal <= 0.0:
+                self.metal = 1.0  # lit to paint metal: at 0 the strokes would show nothing
             self.refresh()
 
     def cycle_tip(self) -> None:

@@ -348,8 +348,8 @@ class RigPanel(GlassFrame):
         self.rows.setVisible(bool(joints))
         for j in joints[-MAX_ROWS:]:
             st = rows.get(j["id"], {}).get("state", "ok")
-            b = StageButton(f"{STATE_GLYPH.get(st, '•')} {j['id']} · {S.WORDS[j['kind']]} · {st}",
-                            f"Pick {j['id']}", checkable=True)  # fmt: skip
+            b = StageButton(f"{STATE_GLYPH.get(st, '•')} {self.mode.named(j['id'])} · {S.WORDS[j['kind']]} · {st}",
+                            f"Pick {self.mode.named(j['id'])}", checkable=True)  # fmt: skip
             b.setObjectName("rigJointRow")
             b.setChecked(j["id"] == m.joint)
             b.clicked.connect(lambda _=False, jid=j["id"]: self._pick(jid))
