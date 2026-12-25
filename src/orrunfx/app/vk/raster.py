@@ -78,6 +78,7 @@ class Raster:
         self._matcap = None
         self._matcap_key = None
         self._empty = None
+        self._no_paint: tuple | None = None  # what the field pass binds for a field without paint
         self.sampler = device.create_sampler(
             min_filter=spy.TextureFilteringMode.linear, mag_filter=spy.TextureFilteringMode.linear,
             address_u=spy.TextureAddressingMode.clamp_to_edge, address_v=spy.TextureAddressingMode.clamp_to_edge,
@@ -494,15 +495,54 @@ class Raster:
 
         return self.kept("field:%x" % id(packed), (packed,), make)
 
+    def _paint_buffers(self, pack) -> tuple:
+        """The buffers of a paint_view.Pack. After a brush stroke only the texels it changed go up."""
+        name = "paint:%x" % id(pack.keys)  # (a stroke's pack shares its bricks with the one before)
+        got = self._kept.get(name)
+        old = got[0][0] if got is not None else None
+        if old is not None and old is not pack:
+            if old.keys is pack.keys and (all(pack.texels[c] is old.texels[c] for c in pack.texels)
+                                          or (pack.before is not None and pack.before() is old)):
+                assert got is not None
+                keys, bricks, *tex = got[1]
+                enc = None
+                for buf, c in zip(tex, pack.texels, strict=True):
+                    for start, n in pack.runs.get(c, ()) if pack.texels[c] is not old.texels[c] else ():
+                        enc = enc or self.dev.create_command_encoder()
+                        enc.upload_buffer_data(buf, 4 * start, np.ascontiguousarray(pack.texels[c][start:start + n]))
+                if enc is not None:
+                    self.dev.submit_command_buffer(enc.finish())
+                self._kept[name] = ((pack,), got[1])
+            else:
+                self.drop(name)
+
+        def make():
+            return (self.static_buffer(pack.keys, np.uint32), self.static_buffer(pack.bricks, np.uint32, cols=2),
+                    *(self.static_buffer(pack.texels[c], np.uint32) for c in pack.texels))
+
+        return self.kept(name, (pack,), make)
+
     def field(self, live, *, base, pixel: float, mode: int = 0, line=(1.0, 1.0, 1.0), alpha: float = 1.0,
               edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None,
-              look=None) -> None:
+              look=None, paint: bool = True) -> None:
         """Trace ``live`` (field_store.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
         block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map). ``look`` (Lit): (roughness,
         mottle scale m, mottle amount, second colour[, snow (F0, micro depth m, glints per m^2, micro scale m),
         wrap rgb]) of the surface's own material; None: the film's roughness. Textures read through the store's rest
-        offsets (MPM) where it has them."""
+        offsets (MPM) where it has them. The field's paint shows in Solid and Lit (a picture's own textures in Lit only)."""
         spy = self.spy
+        pack = getattr(live, "paint", None)
+        if mode not in (0, 3) or look or not paint or (pack is not None and mode == 0 and not pack.painted):
+            pack = None
+        if pack is not None:
+            pb = self._paint_buffers(pack)
+            p_rows, p_ints = self.buffer(pack.rows, cols=4), self.buffer(pack.ints, np.int32, cols=4)
+        else:
+            if self._no_paint is None:
+                u = self.static_buffer(np.zeros(1), np.uint32)
+                self._no_paint = (u, self.static_buffer(np.zeros(2), np.uint32, cols=2), u, u, u, self.static_buffer(np.zeros(4), cols=4),
+                                  self.static_buffer(np.zeros(4), np.int32, cols=4))
+            *pb, p_rows, p_ints = self._no_paint
         pk = live.packed
         t_idx, t_at, t_rg, t_rc, t_rs = self._field_textures(pk)
         lev_lo = [spy.int4(0, 0, 0, 0)] * 8
@@ -523,7 +563,8 @@ class Raster:
                                  1.0 if pk.get("rest") is not None else 0.0),
              "index": t_idx, "rest": t_rs,
              "atlas": t_at,
-             "ranges": t_rg, "recs": t_rc}
+             "ranges": t_rg, "recs": t_rc, "p_n": pack.parts if pack is not None else 0, "p_pad": spy.int3(0, 0, 0),
+             "p_rows": p_rows, "p_ints": p_ints, "p_keys": pb[0], "p_bricks": pb[1], "p_col": pb[2], "p_rm": pb[3], "p_emi": pb[4]}
         st = State(blend=state.blend or mode != 4, depth_test=state.depth_test,
                    depth_write=state.depth_write, cull="none" if ortho_dir is not None else "front",
                    normals=state.normals, bias=state.bias)

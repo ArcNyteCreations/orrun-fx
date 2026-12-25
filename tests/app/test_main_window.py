@@ -196,6 +196,43 @@ def test_auto_cook_resimulates_to_the_playhead(app, window):
     assert sorted(window.frames) == [0, 1, 2, 3]
 
 
+def test_edits_while_it_cooks_again_never_move_the_playhead(app, window):
+    """The frame went to 0 and walked back after an edit; a second edit on the way took the frame it had reached for the
+    one being worked on, and stayed there (bots, 2026-12-25)."""
+    window.step(8)
+    wait(app, lambda: not window.busy)
+    assert window.slider.value() == 8
+    from PySide6.QtCore import QObject, Slot
+
+    seen = set()
+
+    class Look(QObject):  # (a plain function would run on the worker's thread, beside the window)
+        @Slot(object)
+        def look(self, snap):
+            window._on_frame(snap)
+            seen.add((window.slider.value(), window.frame_label.text()))
+
+    see = Look()
+    window.worker.frameReady.disconnect(window._on_frame)
+    window.worker.frameReady.connect(see.look)
+    try:
+        for density in (310.0, 320.0, 330.0):
+            window._edit("light", "density", None, density)
+            wait(app, lambda: window.cooking is not None and window.last_cooked >= 2)
+        window._edit("light", "density", None, 340.0)  # and two at once
+        window._edit("light", "density", None, 345.0)
+        wait(app, lambda: not window.busy and window.cooking is None)
+    finally:
+        window.worker.frameReady.disconnect(see.look)
+        window.worker.frameReady.connect(window._on_frame)
+    assert seen == {(8, "F 008")}
+    assert sorted(window.frames) == list(range(9)) and window.engine.sim.frame == 8
+    assert window.viewport.snapshot.frame == 8
+    window.step(1)  # the playhead goes with a frame that was asked for
+    wait(app, lambda: not window.busy)
+    assert window.slider.value() == 9
+
+
 def test_auto_cook_off_only_rebuilds(app, window):
     window.autocook_btn.setChecked(False)
     window.step(2)

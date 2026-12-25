@@ -852,7 +852,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             R.field(live, base=display, pixel=pixel, mode=1, line=self.mode_colour(kind) or VM.wire_colour(),
                     edge_alpha=0.3, grid_step=step)
         else:
-            R.field(live, base=self.mode_colour(kind) or display, pixel=pixel, grid_step=step)
+            plain = self.mode_colour(kind)  # a view that says something with the colour hides the paint
+            R.field(live, base=plain or display, pixel=pixel, grid_step=step, paint=plain is None)
 
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""

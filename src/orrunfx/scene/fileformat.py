@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 41
+FORMAT_VERSION = 46
 
 
 class FormatError(ValueError):
@@ -416,6 +416,12 @@ def _v40_to_v41(d: dict) -> dict:
     return d
 
 
+def _views(d: dict) -> dict:
+    """Format 46: ``views``, saved places to look from (core/view_commands.py). Older files have none."""
+    d.setdefault("views", [])
+    return d
+
+
 # settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
@@ -462,6 +468,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     38: ("nothing is attached or grouped: older files only noted it", _v38_to_v39),
     39: ("characters' ready outfits (none in older files)", _v39_to_v40),
     40: ("modifiers on every channel, look at and follow path, sounds on the timeline (none in older files)", _v40_to_v41),
+    **{v: ("nothing: the number is held for a build of the same day", lambda d: d) for v in range(41, 45)},
+    45: ("saved views (none in older files)", _views),
 }
 
 

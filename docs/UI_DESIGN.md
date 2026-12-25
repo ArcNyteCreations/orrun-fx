@@ -198,6 +198,14 @@ key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB
   range. Drag sideways to scrub (Shift fine), arrow keys step (Shift ×10), Return or a click types, Esc puts it back.
   The fill bar is **neutral grey always**, focused or not; the amber ring shows focus (owner: this beats the
   re-judge's "cyan while focused").
+- **The step ladder** (`app/ladder.py`). Hold the mouse still on a number: a column of steps (100 to 0.0001) opens. Move up
+  or down to pick one, then sideways to change the number by it. A drag that starts at once scrubs; a click types.
+- **Defaults** (`app/setting_fields.py`). A white bar in front of a setting's name says it is changed. Right-click has Reset
+  to Default Value, Reset All to Default Values, Copy and Paste; over a field, Backspace, Ctrl+C and Ctrl+V do the same. A
+  panel that makes its own number fields calls `win.setting_fields.track_spin`. Reset All and presets leave alone where a
+  thing is, what it is joined to and what was made by hand (`stays`, `core/setting_commands.py`).
+- **Presets.** The user's own, one small file each in `presets/` of the asset library: a node's settings, or the shot's
+  whole lighting (Lighting > My Presets).
 - **Motion.** Nothing moves while the app is idle. Movement comes only from what the user did, such as a drawer
   opening.
 

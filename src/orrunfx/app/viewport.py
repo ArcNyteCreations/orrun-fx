@@ -46,7 +46,7 @@ _LIGHT = np.array([0.35, -0.5, 0.8]) / np.linalg.norm([0.35, -0.5, 0.8])
 ORBIT_STEP = 0.008  # radians per pixel of mouse at orbit speed 1
 PAN_STEP = 0.0015  # camera distances per pixel at pan speed 1
 ZOOM_STEP = 0.9  # distance factor per wheel notch at zoom speed 1
-NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": False, "alt_orbit": True}
+NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": True, "auto_depth": True, "alt_orbit": True}
 HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
 
@@ -124,6 +124,22 @@ class OrbitCamera:
         s = 0.5 * h / math.tan(0.5 * self.fov)
         d = f + ((x - w * 0.5) / s) * r + ((h * 0.5 - y) / s) * u
         return self.eye(), d / np.linalg.norm(d)
+
+    def aim_at(self, p) -> None:
+        """Keep the picture, and turn, slide and zoom by point ``p``'s distance from now on (Blender's Auto Depth)."""
+        e, (f, _r, _u) = self.eye(), self.basis()
+        depth = float((np.asarray(p, float) - e) @ f)
+        if np.isfinite(depth) and depth > 1e-4:
+            self.target, self.distance = e + f * depth, depth
+
+    def turn_about(self, p, yaw: float, pitch: float) -> None:
+        """Turn to ``yaw`` and ``pitch`` round point ``p``, which stays where it is on the screen."""
+        rel, was = np.asarray(p, float) - self.eye(), self.basis()
+        at = [float(rel @ v) for v in was]
+        self.yaw, self.pitch = yaw, pitch
+        now = self.basis()
+        eye = np.asarray(p, float) - sum(a * v for a, v in zip(at, now, strict=True))
+        self.target = eye + now[0] * self.distance
 
     MIN_FRAME_RADIUS = 0.05  # framing a single point (zero-size bounds) still leaves the camera 5 cm of room
 
@@ -309,6 +325,7 @@ class ViewportControls:
         self.lock_camera = False  # orbiting and zooming move the camera looked through
         self.on_camera_moved = None  # (ShotCamera, orbit camera, final): with the lock on
         self.on_view_zoom = self.on_view_pan = None  # the wheel and a pan while looking through a camera
+        self._pivot: np.ndarray | None = None  # what lay under the mouse where a turn or slide of the view began
         self._locked = None  # the orbit camera a locked move works on
         self.on_spot = None  # (world point | None, object there | None): the one click a panel waits for
         self.on_focus_pick = None  # (world point, camera of the view): Ctrl+Alt+click while looking through a camera
@@ -987,6 +1004,19 @@ class ViewportControls:
         self._navigate(self.camera, kind, dx, dy)
         self.update()
 
+    FAR = 20.0  # times the view's distance: ground further off than this is background, not a thing to turn round
+
+    def _nav_from(self, pos) -> None:
+        """A turn, slide or zoom begins at ``pos``: by what lies under it (Preferences > Navigation > Auto Depth), or as
+        before over empty space."""
+        self._pivot = None
+        if not self.nav["auto_depth"] or self.looking_through() or not isinstance(self.camera, OrbitCamera):
+            return
+        at = self.surface_at(pos)
+        if at is not None and np.linalg.norm(np.asarray(at) - self.camera.eye()) < self.FAR * self.camera.distance:
+            self.camera.aim_at(at)
+            self._pivot = np.asarray(at, float)
+
     def _move_shot(self, change, final: bool = False) -> None:
         """Move the camera looked through as if it were the orbit camera (Lock Camera to View)."""
         shot = self.camera
@@ -1001,13 +1031,18 @@ class ViewportControls:
     def _navigate(self, camera, kind: str, dx: float, dy: float) -> None:
         if kind == "orbit":
             k = ORBIT_STEP * self.nav["orbit"]
-            camera.yaw -= dx * k
-            camera.pitch = min(1.5, max(-1.5, camera.pitch + dy * k))  # under the floor too, as in Blender
+            yaw, pitch = camera.yaw - dx * k, min(1.5, max(-1.5, camera.pitch + dy * k))  # under the floor too, as in Blender
+            if self._pivot is not None and camera is self.camera:
+                camera.turn_about(self._pivot, yaw, pitch)
+            else:
+                camera.yaw, camera.pitch = yaw, pitch
         elif kind == "zoom":
             camera.distance *= ZOOM_STEP ** (-dy / 40.0 * self.nav["zoom"])
         else:
             _, r, u = camera.basis()
             k = camera.distance * PAN_STEP * self.nav["pan"]
+            if self._pivot is not None and camera is self.camera:  # what was grabbed goes with the mouse
+                k = camera.distance * 2.0 * math.tan(0.5 * camera.fov) / max(1, self.view_height()) * self.nav["pan"]
             camera.target = camera.target + (-dx * r + dy * u) * k
 
     def zoom_wheel(self, e) -> None:
@@ -1023,7 +1058,9 @@ class ViewportControls:
                 self.on_view_zoom(1.0 / factor)
             return
         if self.nav["zoom_to_mouse"]:
-            # the point under the mouse at the target's depth stays under the mouse (Blender's Zoom to Mouse)
+            # the point under the mouse stays under the mouse (Blender's Zoom to Mouse Position)
+            self._nav_from(e.position())
+            self._pivot = None
             o, d = self._ray(e.position())
             f = self.camera.basis()[0]
             depth = self.camera.distance / max(float(d @ f), 1e-3)
@@ -1082,13 +1119,15 @@ class ViewportControls:
             self._tool_press(e)
             return
         if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and alt):
-            mode = "pan" if e.modifiers() & Qt.ShiftModifier else "orbit"
+            mods = e.modifiers()
+            mode = "pan" if mods & Qt.ShiftModifier else "zoom" if mods & Qt.KeyboardModifier.ControlModifier else "orbit"
         else:
             mode = "pan"
+        self._nav_from(e.position())
         self._drag = (mode, e.position())
 
     def mouseReleaseEvent(self, e):
-        self._drag = self._box_press = None
+        self._drag = self._box_press = self._pivot = None
         if self._locked is not None:
             self._move_shot(lambda c: None, final=True)
         if self.cloth_drag is not None or self.cloth_stroke is not None:

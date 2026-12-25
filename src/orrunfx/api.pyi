@@ -1798,7 +1798,7 @@ def delete_sticky_note(note: str) -> dict:
 
 def move_network_items(positions: dict | None = None, boxes: dict | None = None, notes: dict | None = None, dots: list | None = None) -> dict:
     """
-    Lay out nodes ({name: [x, y]}), boxes and notes ({id: [x, y, w, h]}) and wire dots
+    Lay out nodes and subnets ({name: [x, y]}), boxes and notes ({id: [x, y, w, h]}) and wire dots
     ([[from, out, to, in, [[x, y], ...]]]) in one undo step: dragging a box moves what it holds. Layout
     only; the simulation is kept.
 
@@ -6653,6 +6653,76 @@ def story_export(output: str = '', draft: bool = False) -> dict:
     frames, seconds, width, height, rendered (scene frames made now), sound, subtitles}.
 
     [group: story; never changes the scene]
+    """
+
+
+# --- settings_and_views ----------------------------------------------------------------------------------
+
+def reset_params(name: str, params: list[str] | None = None) -> dict:
+    """
+    Put settings of node or object ``name`` back to their defaults in one undo step: those in ``params``, or
+    (none given) every one except where it is, what it is joined to and what was made in it by hand. Keys and expressions on them go too.
+
+    [group: settings_and_views; changes the scene (undoable)]
+    """
+
+def list_setting_presets(kind: str = '') -> dict:
+    """
+    The user's saved presets: name and kind ("lighting", or a node type such as "field_box"). ``kind``: only those.
+
+    [group: settings_and_views; reads only]
+    """
+
+def save_setting_preset(name: str, source: str = 'lighting', overwrite: bool = False) -> dict:
+    """
+    Keep settings under ``name`` for use in any scene: those of node or object ``source``, or the shot's whole
+    lighting ("lighting"). A name that is taken is refused unless ``overwrite``.
+
+    [group: settings_and_views; reads only]
+    """
+
+def apply_setting_preset(name: str, to: str = 'lighting') -> dict:
+    """
+    Put a saved preset on node or object ``to``, or on the shot's lighting ("lighting"), in one undo step. Settings
+    the preset doesn't know stay; one that no longer fits the node is refused and nothing changes.
+
+    [group: settings_and_views; changes the scene (undoable)]
+    """
+
+def delete_setting_preset(name: str, kind: str = 'lighting') -> dict:
+    """
+    Delete one of the user's saved presets (a file; scenes that used it keep their settings).
+
+    [group: settings_and_views; reads only]
+    """
+
+def list_views() -> list[dict]:
+    """
+    The scene's saved views, in the order of their keys: name, target [m], distance [m], yaw, pitch and fov [radians].
+
+    [group: settings_and_views; reads only]
+    """
+
+def save_view(name: str, target: list[float], distance: float, yaw: float, pitch: float, fov: float = 0.6981317) -> list[dict]:
+    """
+    Save a view under ``name`` (one of that name is replaced): looking at ``target`` [m] from ``distance`` [m], turned
+    ``yaw`` and tilted ``pitch`` (radians; a positive pitch looks down), ``fov`` radians high.
+
+    [group: settings_and_views; changes the scene (undoable)]
+    """
+
+def rename_view(name: str, to: str) -> list[dict]:
+    """
+    Give a saved view another name.
+
+    [group: settings_and_views; changes the scene (undoable)]
+    """
+
+def remove_view(name: str) -> list[dict]:
+    """
+    Forget a saved view.
+
+    [group: settings_and_views; changes the scene (undoable)]
     """
 
 

@@ -17,6 +17,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication
 
+from .. import lengths
 from ..core import scene_objects as SO
 from ..core.commands import CommandError
 from .object_pick import BoxPick, Picks
@@ -267,6 +268,8 @@ class ObjectOps(QObject, Picks):
         return None if abs(den) < 1e-9 else o + float((self.pivot - o) @ normal) / den * d
 
     def _number(self) -> float | None:
+        if self.kind == "move":
+            return lengths.parse(self.typed)
         try:
             return float(self.typed)
         except ValueError:
@@ -488,6 +491,8 @@ class ObjectOps(QObject, Picks):
             return True
         if e.key() in NUDGE:
             return self.kind == "move"
+        if self.kind == "move" and self.typed and e.text() in ("m", "c"):
+            return True  # a unit: 5mm, 5cm
         return bool(e.text()) and e.text() in "0123456789.,-"
 
     def _key(self, e) -> None:
@@ -500,6 +505,8 @@ class ObjectOps(QObject, Picks):
             return
         if k == Qt.Key.Key_Backspace:
             self.typed = self.typed[:-1]
+        elif self.kind == "move" and self.typed and e.text() in ("m", "c") and lengths.begun(self.typed + e.text()):
+            self.typed += e.text()  # the unit of the length typed: 5mm, 5cm
         elif k in KEYS:
             self.axis = None if self.axis == KEYS[k] else KEYS[k]
         elif k in OTHER:

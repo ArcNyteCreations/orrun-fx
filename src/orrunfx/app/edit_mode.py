@@ -4,7 +4,7 @@ Blender's Edit Mode keys, on fields (docs/EDIT_MODE.md).
 
 Tab enters Edit mode on the displayed field. 1 2 3 4 pick Vertex, Edge, Face or Part selection; a click selects,
 a drag draws a box (W cycles box, lasso and paint), Alt clicks a loop, Ctrl+Alt a ring. G R S move, turn and scale
-with X Y Z and typed numbers (millimetres, degrees), Ctrl snaps; E extrudes, I insets, Ctrl+B bevels (wheel:
+with X Y Z and typed numbers (metres, or 5mm and 5cm; degrees), Ctrl snaps; E extrudes, I insets, Ctrl+B bevels (wheel:
 segments, C: profile), Ctrl+R loop cuts, G G slides a loop cut. Every confirmed tool is one op in the object's Field
 Edit node (``fields.edit``), sent through the engine like any other edit, so it undoes and an agent sees it.
 
@@ -25,6 +25,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from .. import lengths
 from ..core import scene_objects as SO
 from .theme import TOKENS
 
@@ -45,6 +46,7 @@ EDGE_ITEMS = [("bridge", "Bridge Faces"), ("slide", "Edge Slide"), ("crease", "C
 EXTRUDE_ITEMS = [("extrude", "Extrude Region"), ("spin", "Spin"), ("cage", "Convert to Cage")]
 VECTOR_MOVES = ("part", "edge", "corner")  # moved by a vector in the view plane; faces move along their normal
 MM = 1000.0
+NOT_LENGTHS = ("rotate", "scale", "spin", "slide", "cslide", "crease")  # tools whose typed number has another unit
 
 
 def _col(key: str, alpha: float | None = None) -> QColor:
@@ -939,7 +941,7 @@ class EditMode(QObject):
         else:
             self.prop_on = not self.prop_on
         self.win.notice(f"Proportional editing {'on' if self.prop_on else 'off'} · {self.prop_curve} · "
-                        f"{self.prop_radius * MM:.0f} mm (wheel while moving: size)", 3000)  # fmt: skip
+                        f"{lengths.words(self.prop_radius)} (wheel while moving: size)", 3000)  # fmt: skip
         self.changed.emit()
 
     def merge_pie(self) -> None:
@@ -1167,7 +1169,9 @@ class EditMode(QObject):
         return None if s is None else s.centre
 
     def typed_value(self, m: Modal) -> Any:
-        """The typed number in the tool's unit: mm for lengths, degrees for turns, a factor for scale."""
+        """The typed number in the tool's unit: a length in metres ("5mm" and "5cm" too), degrees, or a factor for scale."""
+        if m.kind not in NOT_LENGTHS:
+            return lengths.parse(m.typed)
         try:
             v = float(m.typed.replace(",", "."))
         except ValueError:
@@ -1176,9 +1180,7 @@ class EditMode(QObject):
             return v
         if m.kind in ("slide", "cslide"):
             return max(-0.95, min(0.95, v))
-        if m.kind == "crease":
-            return max(0.0, min(1.0, v))
-        return v / MM
+        return max(0.0, min(1.0, v))  # crease
 
     def modal_key(self, e) -> bool:
         m = self.modal
@@ -1195,6 +1197,10 @@ class EditMode(QObject):
             m.path.pop()
             if not m.path:
                 m.face = m.plane = None
+            self._label()
+            return True
+        if m.typed and t.lower() in ("m", "c") and m.kind not in NOT_LENGTHS and lengths.begun(m.typed + t.lower()):
+            m.typed += t.lower()  # the unit of the length typed: 5mm, 5cm
             self._label()
             return True
         if k in (Qt.Key.Key_X, Qt.Key.Key_Y, Qt.Key.Key_Z) and m.kind in ("move", "rotate", "scale", "spin"):
@@ -1419,20 +1425,20 @@ class EditMode(QObject):
         elif m.kind == "scale":
             text = f"Scale ×{v[m.axis] if m.axis is not None else v[0]:.3f}{ax}{typed}"
         elif m.kind == "move" and isinstance(v, list):
-            text = "Move " + "  ".join(f"{'XYZ'[i]} {v[i] * MM:+.1f}" for i in range(3)) + f" mm{ax}{typed}"
+            text = "Move " + "  ".join(f"{'XYZ'[i]} {lengths.words(v[i], sign=True)}" for i in range(3)) + f"{ax}{typed}"
         elif m.kind == "bevel":
             seg = "exact" if not m.segments else f"{m.segments} segments"
             shape = f", shape {m.shape:.2f}" if m.profile == "curve" else ""
-            text = (f"Bevel {m.profile} R {float(v) * MM:.2f} mm · {seg}{shape}{typed}\n"
+            text = (f"Bevel {m.profile} R {lengths.words(float(v))} · {seg}{shape}{typed}\n"
                     "wheel: segments · C: profile · Shift+wheel: curve shape")
         elif m.kind == "inset":
-            text = f"Inset {float(v) * MM:.2f} mm{typed}"
+            text = f"Inset {lengths.words(float(v))}{typed}"
         else:
-            text = f"{m.kind.title()} {float(v) * MM:+.2f} mm{typed}"
+            text = f"{m.kind.title()} {lengths.words(float(v), sign=True)}{typed}"
         if self.snap_on:
             text += f"  · snap {self.snap_target}"
         if self._prop_applies(m):
-            text += f"  · proportional {self.prop_curve} {self.prop_radius * MM:.0f} mm (wheel)"
+            text += f"  · proportional {self.prop_curve} {lengths.words(self.prop_radius)} (wheel)"
         self.label = (text, m.cursor)
         self.win.status_left.setText(text.split("\n")[0]) if hasattr(self.win, "status_left") else None
         if self.overlay is not None:
@@ -1553,7 +1559,7 @@ class EditMode(QObject):
         cage = self._cage_parts()
         if len(owners) == 1 and owners[0] in cage:
             of += " (cage)"
-        prop = f" · proportional {self.prop_radius * MM:.0f} mm" if self.prop_on else ""
+        prop = f" · proportional {lengths.words(self.prop_radius)}" if self.prop_on else ""
         return (f"Edit · {n} {k}{'s' if n != 1 else ''} of {of}" if k != "part" else
                 f"Edit · {n} part{'s' * (n != 1)}") + prop  # fmt: skip
 

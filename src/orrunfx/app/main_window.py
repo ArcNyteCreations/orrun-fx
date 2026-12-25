@@ -72,7 +72,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from .. import __version__
+from .. import __version__, lengths
 from ..anim import keys as _K
 from ..cloth import tools as CT
 from ..cloth.commands import PATTERN_COMMANDS
@@ -168,6 +168,8 @@ from .timeline import TimelineWidget
 from .viewport import Viewport
 from .widgets import Area, AreaHeader, EditorFocus, LinesEdit, PlaceholderCombo, PropPanel, ReflowBar, icon_button, join
 from .geo_jobs import GeoJobs
+from .ladder import LadderDrag
+from .setting_fields import SettingFields
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
@@ -463,7 +465,9 @@ class ScrubSpinBox(QDoubleSpinBox):
         super().__init__()
         self._press = None
         self.dragging = False
+        self.ladder = LadderDrag(self, self.value, self._scrub, lambda: (self.decimals(), self.maximum() - self.minimum(), self.singleStep()))
         self._fresh = False
+        self.send_once = False  # its owner listens to valueChanged: a drag says so once, when it ends
         self._came_with = 0.0
         self.lineEdit().installEventFilter(self)
         self.lineEdit().setCursor(QCursor(Qt.SizeHorCursor))
@@ -473,24 +477,33 @@ class ScrubSpinBox(QDoubleSpinBox):
         if et == QEvent.MouseButtonPress and e.button() == Qt.LeftButton:
             self._press = (e.position().x(), self.value())
             self.dragging = False
+            if not self.isReadOnly():
+                self.ladder.press(e.globalPosition().toPoint())
         elif et == QEvent.MouseMove and self._press is not None:
+            if self.ladder.move(e.globalPosition().toPoint()):
+                self.dragging = True
+                return True
             dx = e.position().x() - self._press[0]
             if self.dragging or abs(dx) > 3:
                 self.dragging = True
                 fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
-                self.setValue(self._press[1] + round(dx / 4) * self.singleStep() * fine)
+                self._scrub(self._press[1] + round(dx / 4) * self.singleStep() * fine)
                 return True
         elif et == QEvent.MouseButtonDblClick and e.button() == Qt.LeftButton:
             # the whole number, so typing replaces it (judges 12-13: double-click took one word of "0.000",
             # and typing 2 gave 0.2)
             self._press, self.dragging = None, False
+            self.ladder.end()
             self.lineEdit().setFocus(Qt.MouseFocusReason)
             self.selectAll()
             return True
         elif et == QEvent.MouseButtonRelease and self._press is not None:
-            was = self.dragging
+            was, moved = self.dragging, self.value() != self._press[1]
             self._press, self.dragging = None, False
+            self.ladder.end()
             if was:
+                if self.send_once and moved:
+                    self.valueChanged.emit(self.value())
                 self.editingFinished.emit()
                 return True
             if self._fresh:  # the click that enters the field picks the whole number, as Blender's fields do
@@ -499,12 +512,24 @@ class ScrubSpinBox(QDoubleSpinBox):
                 return True
         return super().eventFilter(obj, e)
 
+    def _scrub(self, v: float) -> None:
+        """Show ``v`` while the mouse drags."""
+        if self.send_once:
+            was = self.blockSignals(True)
+            self.setValue(v)
+            self.blockSignals(was)
+            self.lineEdit().setText(self.prefix() + self.textFromValue(self.value()) + self.suffix())
+        else:
+            self.setValue(v)
+
     def validate(self, text: str, pos: int):
         """A number past the field's limit can be typed and becomes the limit, as in Blender. Qt drops the digit that would pass
         it, so 230 became 23 in a field that ends at 50 (bots, 2026-12-23)."""
         state, *rest = super().validate(text, pos)
         if state == QValidator.State.Invalid and self._number(text) is not None:
             state = QValidator.State.Acceptable
+        elif state == QValidator.State.Invalid and self.suffix().strip() == "m" and lengths.begun(text.removesuffix(self.suffix())):
+            state = QValidator.State.Intermediate  # "5c", on the way to "5cm"
         return (state, *rest)
 
     def valueFromText(self, text: str) -> float:
@@ -512,7 +537,11 @@ class ScrubSpinBox(QDoubleSpinBox):
         return super().valueFromText(text) if v is None else min(max(v, self.minimum()), self.maximum())
 
     def _number(self, text: str) -> float | None:
-        v, ok = self.locale().toDouble(text.removeprefix(self.prefix()).removesuffix(self.suffix()).strip())
+        text = text.removeprefix(self.prefix()).removesuffix(self.suffix()).strip()
+        v, ok = self.locale().toDouble(text)
+        if not ok and self.suffix().strip() == "m":  # "5mm" in a field of metres
+            v = lengths.parse(text)
+            return v
         return v if ok and math.isfinite(v) else None
 
     def focusInEvent(self, e):
@@ -550,10 +579,11 @@ class ScrubSpinBox(QDoubleSpinBox):
                 return True
         return super().event(e)
 
-    @staticmethod
-    def _not_a_number(e) -> bool:
+    def _not_a_number(self, e) -> bool:
         if e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
             return False  # copy, paste, undo in the field; the window's own shortcuts reach it anyway
+        if self.half_typed and self.suffix().strip() == "m" and e.key() in (Qt.Key.Key_M, Qt.Key.Key_C):
+            return False  # the unit of a length: 5mm, 5cm
         return e.key() == Qt.Key.Key_Home or Qt.Key.Key_F1 <= e.key() <= Qt.Key.Key_F12 or e.text() == " " or (e.text() or chr(0))[0].isalpha()
 
     half_typed = False  # keys were typed that are not taken yet (Qt's own isModified misses the first key after a refill)
@@ -566,6 +596,8 @@ class ScrubSpinBox(QDoubleSpinBox):
         """Return takes the number and Escape puts the old one back; both leave the field, so the next key is a tool
         of the view again and not text in some other field."""
         if e.key() == Qt.Key.Key_Escape:
+            self.ladder.end(keep=False)
+            self._press, self.dragging = None, False
             self.setValue(self._came_with)
         elif e.key() not in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.half_typed = self.half_typed or bool(e.text()) and e.key() not in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab)
@@ -689,6 +721,7 @@ class MainWindow(QMainWindow):
         None keeps them for this window only, as tests want). prefs: the user's Preferences (app/prefs.py;
         None = factory defaults kept in memory only). layout: ignored (Stage is the only layout)."""
         super().__init__()
+        self.setting_fields = SettingFields(self)  # (panels built below give it their fields)
         self.stage: Any = None  # a StageChrome, built last (_enter_stage); restoring the settings already asks for it
         self.setWindowTitle("orrun-fx")
         self.resize(1600, 960)
@@ -718,6 +751,8 @@ class MainWindow(QMainWindow):
         self.frames: dict[int, Snapshot] = {}
         self.baked = None  # the last bake's frames (core/baked.py), read from its file as the playhead meets them
         self.pending = 0  # commands sent to the worker and not yet answered
+        self._resim: dict | None = None  # the build an edit sent, until its first frame is here (_scene_changed)
+        self._keep_playhead: int | None = None  # where the playhead stays while an edit's frames cook again
         self._typed: dict[tuple[str, str], list] = {}  # vectors sent and not yet answered (typed_over)
         self._sent: dict[tuple, float] = {}  # numbers typed and not yet answered (show_sent)
         self._work = ("Working", time.monotonic())  # the running job's name and start, for the status
@@ -849,6 +884,9 @@ class MainWindow(QMainWindow):
         self.retopo_mode.attach()
         from .paint_mode import PaintMode
 
+        from .saved_views import SavedViews
+
+        self.saved_views = SavedViews(self)
         self.paint_mode = PaintMode(self)  # Paint mode: brushes, layers and folders on the shown field
         self.paint_mode.attach()
         from .cut_mode import CutMode
@@ -1232,6 +1270,7 @@ class MainWindow(QMainWindow):
                                  tip="While looking through a camera, orbit, pan and zoom move the camera")
         self.act_render_takes = A("Render Takes", lambda: self.render_takes(), None, "render_animation",
                                   tip="Render the play range once through each camera, from the same simulation")
+        self.act_views = [A(f"Go to Saved View {i}", lambda _=False, i=i: self.saved_views.go(i - 1), f"Alt+{i}", None) for i in range(1, 10)]
         self.act_handles = A("Show Handles", self.set_handles_visible, "Ctrl+`", "empty_arrows", checkable=True,
                              checked=True, tip="Show the selected node's handles in the viewport  (Ctrl+`)")
         self.act_handle_next = A("Next Handle", lambda: self.cycle_handle(1), "]", None,
@@ -1271,6 +1310,7 @@ class MainWindow(QMainWindow):
             m.addAction(icon(icon_name), f"{label} View", lambda k=key: self.set_view(k))
         m.addAction(icon("zoom_all"), "Frame All", self.frame_all).setShortcut(QKeySequence("F"))
         m.addSeparator()
+        self.saved_views.fill(m.addMenu("Saved Views"))
         cams = m.addMenu(icon("view_camera"), "Cameras")
         cams.addActions([self.act_look_through, self.act_camera_to_view, self.act_camera_lock, self.act_render_takes])
         known = self.camera_view.cameras() if getattr(self, "camera_view", None) is not None else {}
@@ -1721,6 +1761,7 @@ class MainWindow(QMainWindow):
         self.node_view.assetRequested.connect(self.package_asset)
         self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
         self.node_view.editRequested.connect(self._network_edit)
+        self.node_view.findRequested.connect(self.find_node)
         self.node_view.clip_provider = lambda ids: self.engine.copy_nodes(ids)
         self.node_view.paramChanged.connect(self._node_param_scrubbed)
         self._preview_frame = 0.0  # the frame node previews draw (read on the preview thread, never the slider)
@@ -4498,6 +4539,7 @@ class MainWindow(QMainWindow):
 
     def _end_cook(self, message: str | None = None) -> None:
         self.cooking = None
+        self._keep_playhead = None
         self.slider.cooking_to = None
         self.slider.update()
         for w in (self.cook_label, self.cook_bar, self.cancel_btn):
@@ -4550,14 +4592,15 @@ class MainWindow(QMainWindow):
         """The scene was edited: rebuild, then re-cook up to target if auto-cook is on. The frames before the first
         one the edit changes stay: the play process carries on from the newest checkpoint before it
         (core/simcache.py), and the rebuilt sim's first frame says which one (``_on_frame`` drops the rest)."""
-        kept = dict(self.frames)
+        kept = {**(self._resim["frames"] if self._resim else {}), **self.frames}  # (the edit before may still be building)
         self._clear_cache()
         here = self.slider.value()
-        # auto-cook off: the rebuilt frame 0 must not take the playhead away from the frame being worked on (judges
-        # Mira and Theo, 2026-12-14: an edit never moves the playhead; the Pose tool's dog jumped back to frame 0)
-        if not (self.auto_cook and target > 0) and here > 0:
-            self._keep_playhead = here
-        self._resim = {"frames": kept, "cook": target if self.auto_cook and target > 0 else None}
+        # an edit never moves the playhead (judges Mira and Theo, 2026-12-14): neither the rebuilt frame 0 nor the frames
+        # cooked again after it take it away from the frame being worked on (``_hold_playhead``). A second edit while
+        # those cook read a walking playhead as the frame to go back to, and lost the real one (2026-12-25)
+        self._keep_playhead = here if here > 0 else None
+        self._resim = {"frames": kept, "cook": target if self.auto_cook and target > 0 else None,
+                       "after": self.pending}  # commands sent before this build: their frames are of the scene before it
         self.send("build")
 
     # -- view controls ------------------------------------------------------------------------
@@ -4618,7 +4661,8 @@ class MainWindow(QMainWindow):
         self._show_heat_scale()
         self._show_light()
         if (paint := getattr(self, "paint_mode", None)) is not None and paint.active and paint.panel is not None:
-            paint.panel.sync()  # it says when this view doesn't draw paint
+            paint.panel.say_unseen()
+            paint.panel._fit()
 
     # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
     SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
@@ -5347,6 +5391,30 @@ class MainWindow(QMainWindow):
         s.sync()
 
     # -- command palette ----------------------------------------------------------------------
+    def node_entries(self) -> list[Entry]:
+        """Every node of the graph, inside subnets too, to go to by name."""
+        from ..core import nets as N
+
+        g = self.engine.scene.graph
+        out = []
+        for k, n in g["nodes"].items():
+            word, name = G.type_for(n).label, self.ops.label(k)
+            where = " › ".join(p["label"] for p in N.path(g, n.get(N.KEY))[1:])
+            title = name if word.lower() in name.lower() else f"{name}  ({word})"
+            out.append(Entry(title, f"Node in {where}" if where else "Node", lambda k=k: self.go_to_node(k), hint=G.type_for(n).help))
+        return out
+
+    def find_node(self) -> None:
+        """Ctrl+F in the node editor: type a name, Return goes to that node."""
+        self.palette.open(self.node_entries, "Find a node by name or kind…")
+
+    def go_to_node(self, node: str) -> None:
+        """Open the node editor on ``node``, selected and in the middle."""
+        if self.stage is not None:
+            self._set_drawer("Graph", True)
+        if not self.node_view.go_to(node):
+            self.notice(f"{self.ops.label(node)} is not in the graph any more")
+
     def open_palette(self) -> None:
         if self.palette.isVisible():  # Ctrl+K toggles (focus may sit outside the palette's field)
             self.palette.hide()
@@ -5478,6 +5546,11 @@ class MainWindow(QMainWindow):
         e += [Entry(f"Go to marker {m['name'] or m['frame']} (frame {m['frame']})", "Timeline",
                     lambda f=m["frame"]: self.go_to(f), hint=m.get("note", "")) for m in self.engine.scene.markers]
         e += [Entry(f"{label} view", "View", lambda k=key: self.set_view(k)) for key, _, label in VIEWS]
+        e += self.node_entries()
+        e += [Entry("Find node…", "View", self.find_node, "Ctrl+F"), Entry("Arrange nodes", "View", self.node_view.tidy, "L")]
+        e += [Entry("Save view…", "View", self.saved_views.save)]
+        e += [Entry(f"Saved view: {v['name']}", "View", lambda i=i: self.saved_views.go(i), f"Alt+{i + 1}" if i < 9 else "")
+              for i, v in enumerate(self.saved_views.views())]
         e += [Entry(f"{label} shading", "View", lambda k=key: self.set_shading(k), "Z", hint=tip)
               for key, _, label, tip in shadings() if key != self.viewport.shading]
         v = self.viewport
@@ -5881,6 +5954,8 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if self._resim is not None:
+            self._resim["after"] = max(0, self._resim["after"] - 1)
         self._edit_waiting = self._edit_waiting and self.pending > 0
         self._all_taken()
         if self.stage is not None and self.stage._note.startswith("Empty scene"):
@@ -6003,6 +6078,8 @@ class MainWindow(QMainWindow):
                     "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
+            self._update_undo_buttons()
+        elif name in ("save_view", "rename_view", "remove_view"):  # each is one undo step
             self._update_undo_buttons()
         elif (name in MATCH_COMMANDS and name not in MATCH_READS) or (name in FLESH_COMMANDS and name not in FLESH_READS):
             self._update_undo_buttons()
@@ -6230,6 +6307,8 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if self._resim is not None:
+            self._resim["after"] = max(0, self._resim["after"] - 1)
         self._all_taken()
         self._edit_waiting = self._edit_waiting and self.pending > 0
         if self.pending == 0:
@@ -6294,8 +6373,9 @@ class MainWindow(QMainWindow):
         self._refresh_scene()  # a refused command changes nothing, but never let the views drift from the engine
 
     def _on_frame(self, snap: Snapshot) -> None:
-        resim = getattr(self, "_resim", None)
-        hold = None
+        resim = self._resim
+        if resim is not None and resim["after"] > 0:
+            return  # a cook that was stopped, or the build of an edit another one followed: not this scene's frame
         if resim is not None:  # the first frame of a sim rebuilt after an edit: it carries on from snap.frame
             self._resim = None
             if getattr(self.worker, "kept_play", None) is not None:  # only frames of the run play.orc carried on
@@ -6305,8 +6385,6 @@ class MainWindow(QMainWindow):
                             wear_now(old.characters, snap.characters, self._worn_at(f, old.characters))
                         self.frames[f] = old
                         self.engine.motion.note(self.engine.scene, old)
-            if snap.frame > 0:
-                hold, self._keep_playhead = getattr(self, "_keep_playhead", None), None
         self.frames[snap.frame] = snap
         self.engine.motion.note(self.engine.scene, snap)  # cameras that follow or feel it, whichever process stepped it
         self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
@@ -6314,47 +6392,54 @@ class MainWindow(QMainWindow):
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
             self._count_played_frame()
-        if hold is not None and self.cooking is None and not self.play_timer.isActive():
-            # an edit never moves the playhead: show the kept frame there, or the newest one before it
-            shown = self.frames.get(hold) or self.frames[max(f for f in self.frames if f <= max(hold, snap.frame))]
-            self.slider.update()
-            self._show(shown)
-            self.frame_label.setText(f"F {hold:03d}")
-            self.time_label.setText(f"{hold / (self.engine.scene.settings.fps or 24.0):.2f} s")
-            self._time_changed(hold)
-            return
-        # held through every rebuild an edit (or a burst of them) sends, until a real frame arrives
-        if snap.frame != 0 or self.cooking is not None or self.play_timer.isActive():
-            self._keep_playhead = None
-        elif getattr(self, "_keep_playhead", None) is not None:
-            here = self.slider.value()
-            self.slider.update()  # the playhead stays; the simulation shows its first frame until a cook
-            self.notice(f"Frame {here} is not cooked since the edit: simulated objects show frame 0 until you cook",
-                        6000)
-            self._show(snap)
-            self.frame_label.setText(f"F {here:03d}")
-            self.time_label.setText(f"{here / (self.engine.scene.settings.fps or 24.0):.2f} s")
-            self._time_changed(here)
+        if self.play_timer.isActive() or (resim is None and self.cooking is None and snap.frame > 0):
+            self._keep_playhead = None  # playing, or a frame someone asked for: the playhead goes with it
+        elif self._keep_playhead is not None:
+            self._hold_playhead(snap, resim)
             return
         self.slider.blockSignals(True)
         self.slider.setValue(snap.frame)
         self.slider.blockSignals(False)
         self.slider.update()
         self._time_changed(snap.frame)
-        if self.cooking is not None:
-            self.cook_bar.setValue(snap.frame)
-            self.cook_label.setText(f"Cooking {snap.frame} / {self.cooking['target']}")
-            self._show_cook_badge(f"Live preview · cooking {snap.frame} / {self.cooking['target']}")
+        self._cook_progress(snap.frame)
         self._show(snap)
         if resim is not None and resim["cook"] is not None:
             self.cook_to(resim["cook"])
+
+    def _cook_progress(self, frame: int) -> None:
+        if self.cooking is not None:
+            self.cook_bar.setValue(frame)
+            self.cook_label.setText(f"Cooking {frame} / {self.cooking['target']}")
+            self._show_cook_badge(f"Live preview · cooking {frame} / {self.cooking['target']}")
+
+    def _hold_playhead(self, snap: Snapshot, resim: dict | None) -> None:
+        """A frame simulated again after an edit: the picture shows the newest one up to the playhead, which stays."""
+        here = self._keep_playhead
+        shown = self.frames.get(here) or self.frames[max((f for f in self.frames if f <= here), default=snap.frame)]
+        self.slider.update()
+        if resim is not None or shown is snap:
+            self._show(shown)
+            self.frame_label.setText(f"F {here:03d}")
+            self.time_label.setText(f"{here / (self.engine.scene.settings.fps or 24.0):.2f} s")
+        self._time_changed(here)
+        self._cook_progress(snap.frame)
+        if resim is None:
+            return
+        if resim["cook"] is not None:
+            self.cook_to(resim["cook"])
+        elif snap.frame == 0:  # held through every rebuild a burst of edits sends
+            self.notice(f"Frame {here} is not cooked since the edit: simulated objects show frame 0 until you cook", 6000)
+            return
+        if self.cooking is None:
+            self._keep_playhead = None
 
     def _on_preview(self, snap: Snapshot) -> None:
         """The scene was edited and is not simulated: draw where everything starts (a garment fresh from the
         pattern window), unless cooked frames are on show."""
         if not self.frames:
             first = not (self.viewport.snapshot is not None and getattr(self.viewport.snapshot, "cloth", None))
-            if getattr(self, "_resim", None) is not None:
+            if self._resim is not None:
                 snap = self._keep_flowing(snap)
             self.viewport.set_snapshot(snap)
             self._show_heat_scale()
@@ -6380,6 +6465,8 @@ class MainWindow(QMainWindow):
 
     def _scrub(self, frame: int) -> None:
         # scrub through cached frames instantly; nothing is re-simulated
+        if self._keep_playhead is not None:
+            self._keep_playhead = frame  # an edit's frames are still cooking: it is held where it was put last
         snap = self.frame_at(frame)
         if snap is None:
             cached = [f for f in self.frame_numbers() if f <= frame]
@@ -7498,6 +7585,7 @@ class MainWindow(QMainWindow):
 
     def _build_props(self) -> None:
         self._clear_params()
+        self._with_presets: set[str] = set()  # the owners whose first panel has the Presets button
         if getattr(self, "cloth_tool", None):
             self._fill_tool_props()
         if self.selected and self.selected not in self.engine.scene.object_names():
@@ -7718,6 +7806,7 @@ class MainWindow(QMainWindow):
                 grid.addWidget(field, row, 1)
                 if spec.toggle and (kind, key) in G.SWITCHES:
                     self._switch_decor(grid, row, field, owner, key)
+                self.setting_fields.add(owner, key, None, field, lab, spec.label, values[key])
                 row += 1
             elif spec.vector:
                 for i, (axis, v) in enumerate(zip("XYZ", values[key], strict=False)):
@@ -7729,6 +7818,7 @@ class MainWindow(QMainWindow):
                     spin = self._spin(owner, key, v, spec, axis.lower())
                     grid.addWidget(spin, row, 1)
                     self._anim_decor(grid, row, spin, owner, key, axis.lower())
+                    self.setting_fields.add(owner, key, axis.lower(), spin, lab, f"{spec.label} {axis}", values[key])
                     row += 1
                 grid.setRowMinimumHeight(row, 6)
                 row += 1
@@ -7741,8 +7831,12 @@ class MainWindow(QMainWindow):
                 spin = self._spin(owner, key, values[key], spec)
                 grid.addWidget(spin, row, 1)
                 self._anim_decor(grid, row, spin, owner, key, None)
+                self.setting_fields.add(owner, key, None, spin, lab, spec.label, values[key])
                 row += 1
         panel.body_layout.addLayout(grid)
+        if owner not in self._with_presets and panel.toggle.text() != "Transform" and (b := self.setting_fields.presets_button(owner)) is not None:
+            panel.add_to_header(b)  # one for all of a thing's panels
+            self._with_presets.add(owner)
 
     @staticmethod
     def _field_label(text: str, owner: str, key: str) -> QLabel:
@@ -8244,17 +8338,23 @@ class MainWindow(QMainWindow):
             return live
 
         def apply(live):
-            self.viewport.rest_view(0.0)
+            if not self.paint_mode.waiting:
+                self.viewport.rest_view(0.0)
             if live is not None and self.viewport.overlay_field is not None and self.viewport.overlay_field.node == node:
                 self.viewport.overlay_field = live
+                self.paint_mode.shown_now()
+            self.paint_mode.stop_waiting()
             self.viewport.update()
 
-        self.viewport.rest_view(2.0)  # (at most: it goes on with the picture)
+        if not (self.paint_mode.active and self.paint_mode.wait_for_paint()):
+            self.viewport.rest_view(2.0)  # (at most: it goes on with the picture)
         self.geo_jobs.submit("paint-quick", work, apply)
 
     def _apply_flags(self, result) -> None:
         if isinstance(result, str):
             self._log("error", result, {})
+            self.paint_mode.drying = []
+            self.paint_mode.shown_now()
             return
         status, display, live, err, templates, template_fields, effects, others, drawn_at = result
         self.viewport.overlay_frame = drawn_at
@@ -8265,6 +8365,7 @@ class MainWindow(QMainWindow):
         self.node_view.set_status(status["nodes"])
         self.viewport.overlay_display = display
         self.viewport.overlay_field = live
+        self.paint_mode.shown_now()
         self.viewport.overlay_templates = templates
         self.viewport.overlay_effects = effects
         self.viewport.overlay_object_fields = others
@@ -9166,6 +9267,8 @@ class MainWindow(QMainWindow):
         if node is None:  # not animatable: the menu only wedges
             def plain(pos, w):
                 m = QMenu(self)
+                self.setting_fields.fill(m, spin)
+                m.addSeparator()
                 self._add_wedge_action(m, owner, key, axis, spin)
                 m.popup(w.mapToGlobal(pos))
 
@@ -9190,6 +9293,8 @@ class MainWindow(QMainWindow):
             spin.setToolTip(f"= {text}\nRight-click to edit the expression")
         def full(pos, w):
             m = self.anim_menu(node, chan, spin)
+            m.addSeparator()
+            self.setting_fields.fill(m, spin)
             m.addSeparator()
             self._add_wedge_action(m, owner, key, axis, spin)
             m.popup(w.mapToGlobal(pos))

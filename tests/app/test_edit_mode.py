@@ -17,12 +17,12 @@ from orrunfx.app import view_modes as VM
 
 HERE = Path(__file__).resolve().parent
 
-# The same bracket in Blender 5.3 (mm scene units, default bevel = one flat segment): every key and click.
+# The same bracket in Blender 5.3 (a scene in metres, as ours: a length in mm takes its unit; default bevel = one flat segment): every key and click.
 BLENDER = [
-    "Tab", "3", "click top", "I", "6", "Enter", "E", "-", "4", "Enter",  # inset and sink the step
-    "click end", "E", "4", "0", "Enter",  # raise the block
+    "Tab", "3", "click top", "I", "6", "m", "m", "Enter", "E", "-", "4", "m", "m", "Enter",  # inset and sink the step
+    "click end", "E", "4", "0", "m", "m", "Enter",  # raise the block
     "Ctrl+R", "click (place, aimed by hover)", "right-click (keep centred)",  # loop cut
-    "2", "click edge", "Shift+click edge", "Ctrl+B", "2", "Enter",  # chamfer two edges
+    "2", "click edge", "Shift+click edge", "Ctrl+B", "2", "m", "m", "Enter",  # chamfer two edges
 ]
 
 

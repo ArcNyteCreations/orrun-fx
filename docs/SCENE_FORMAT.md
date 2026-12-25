@@ -64,6 +64,7 @@ Every `.orrun` file starts with its format:
 | 39 | Attaching and groups ([ATTACH.md](ATTACH.md)): the object settings `parent`, `parent_type`, `parent_part`, `parent_takes`, `parent_inverse`, `parent_later`, `sets` and `selectable`, also for shapes, cameras and lamps (`light:<name>`), and `graph.sets` (what a group has itself). Older files stored a parent, sets and selectable while nothing read them: those are cleared, so an old shot stays as it was |
 | 40 | Ready outfits ([PEOPLE.md](PEOPLE.md)): `characters[].outfit` (an outfit's name and the choices made: colours, fabrics, fit, pieces changed or left out), and in `characters[].hairstyle` more styles, `curl`, `beard`, `beard_length` and `brows`. Older files have none |
 | 41 | Motion clean-up ([plan](plans/motion-cleanup.md)): `curves` on a node (`{channel: {extrapolation, modifiers}}`, beside its `anim` keys) and the same two on rig pose channels; new modifiers `smooth`, `lag`, `spring`, `limits`, `envelope`, `function`, `generator`, `stepped`; the object setting `constraints` (look at, follow path, lag); `sounds` of the scene. Older files have none |
+| 46 | Saved views: `views[]`, each `name`, `target` [m], `distance` [m], `yaw`, `pitch` and `fov` (radians). Older files have none (41 to 45 are held for builds of the same day) |
 
 ## Node versions
 

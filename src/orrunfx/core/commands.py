@@ -133,6 +133,8 @@ from ..vehicle.commands import VEHICLE_COMMANDS, VEHICLE_READS, VehicleCommands
 from .village_commands import VILLAGE_COMMANDS, VILLAGE_READS, VillageCommands
 from .terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS, TerrainCommands
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
+from .setting_commands import SETTING_COMMANDS, SettingCommands
+from .view_commands import VIEW_COMMANDS, VIEW_READS, ViewCommands
 
 KINDS = {
     "rigid_box": RigidBox,
@@ -537,7 +539,7 @@ def hardware_piece(hw, name: str, position=None):
 class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, ConstraintCommands, StripCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, VehicleCommands, AnimCommands, CleanCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, PhotoCommands, LightingCommands, MatchCommands, FleshCommands,
-             HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands):
+             HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands, SettingCommands, ViewCommands):
     """Holds one scene and, once built, its running simulation.
 
     Every command that changes the scene is undoable: the engine keeps the
@@ -4109,6 +4111,11 @@ for _name in TOOL_COMMANDS:  # drag to pose, live in-betweens, layers, the physi
 for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS):  # the animation core: each key/channel edit is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in ANIM_READS)(getattr(Engine, _name)))
 
+for _name in SETTING_COMMANDS:  # defaults and the user's own presets; saving and deleting one changes no scene
+    setattr(Engine, _name, _guarded(mutates=_name in ("reset_params", "apply_setting_preset"))(getattr(Engine, _name)))
+for _name in VIEW_COMMANDS:  # places to look from: one undo step each, the simulation stays
+    setattr(Engine, _name, _guarded(mutates=_name not in VIEW_READS)(getattr(Engine, _name)))
+
 COMMANDS = [
     "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "sim_report", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
@@ -4128,5 +4135,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *RIG_PART_COMMANDS, *VEHICLE_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *STRIP_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *VILLAGE_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *PHOTO_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *VILLAGE_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *PHOTO_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SETTING_COMMANDS, *VIEW_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

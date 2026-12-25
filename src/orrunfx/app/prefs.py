@@ -184,7 +184,8 @@ SETTINGS: tuple[Setting, ...] = (
     S("nav.pan_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="orbit"),
     S("nav.zoom_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="zoom"),
     S("nav.invert_zoom", "navigation", "bool", False, group="zoom"),
-    S("nav.zoom_to_mouse", "navigation", "bool", False, group="zoom"),
+    S("nav.zoom_to_mouse", "navigation", "bool", True, group="zoom"),
+    S("nav.auto_depth", "navigation", "bool", True, group="orbit"),
     S("nav.alt_orbit", "navigation", "bool", True, group="mouse"),
     # -- components (outside tools and models, components.toml) -----------------------------------------------
     S("components.home", "components", "path", "", restart=True),

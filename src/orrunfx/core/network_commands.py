@@ -135,24 +135,27 @@ class NetworkEditCommands:
 
     def move_network_items(self, positions: dict | None = None, boxes: dict | None = None,
                            notes: dict | None = None, dots: list | None = None) -> dict:
-        """Lay out nodes ({name: [x, y]}), boxes and notes ({id: [x, y, w, h]}) and wire dots
+        """Lay out nodes and subnets ({name: [x, y]}), boxes and notes ({id: [x, y, w, h]}) and wire dots
         ([[from, out, to, in, [[x, y], ...]]]) in one undo step: dragging a box moves what it holds. Layout
         only; the simulation is kept."""
+        from . import nets as N
         from .commands import CommandError
 
+        subs = N.nets(self.scene.graph)
         if positions:
             if not isinstance(positions, dict):
                 raise CommandError("positions is {node name: [x, y]}")
             nodes = self.scene.graph["nodes"]
             for k, v in positions.items():
-                if k not in nodes:
+                if k not in nodes and k not in subs:
                     raise CommandError(f"no node {k!r}")
                 if not isinstance(v, (list, tuple)) or len(v) != 2 or not all(NE._num(c) for c in v):
                     raise CommandError(f"{k}: a node position is [x, y]")
 
         def change(g: G.Graph):
+            rec = N.editable(g) if any(k in subs for k in positions or ()) else {}
             for k, v in (positions or {}).items():
-                g.edit_node(k)["pos"] = [float(v[0]), float(v[1])]
+                (rec[k] if k in rec else g.edit_node(k))["pos"] = [float(v[0]), float(v[1])]
             NE.move(g, boxes, notes, dots)
 
         self._edit("move", change)

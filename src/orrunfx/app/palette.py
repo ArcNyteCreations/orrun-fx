@@ -115,18 +115,19 @@ class CommandPalette(QFrame):
     """Floating search box. Type, arrow keys to choose, Enter to run, Esc to close."""
 
     ran = Signal(str)
+    HINT = "Search actions, presets, objects and nodes…"
 
     def __init__(self, parent: QWidget, entries: Callable[[], list[Entry]]):
         super().__init__(parent)
         self.setObjectName("palettePopup")
         self.backdrop = None  # Stage: the blurred shot this box is frosted over (glass.Backdrop)
-        self.entries = entries
+        self.entries = self._all = entries
         self._shown: list[Entry] = []
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
         self.input = QLineEdit()
-        self.input.setPlaceholderText("Search actions, presets and objects…")
+        self.input.setPlaceholderText(self.HINT)
         self.input.textChanged.connect(self.refresh)
         self.input.installEventFilter(self)
         lay.addWidget(self.input)
@@ -157,7 +158,10 @@ class CommandPalette(QFrame):
         paint_glass(p, QRectF(self.rect()), "drawer", True, None, True, self.backdrop.region(self))
         p.end()
 
-    def open(self) -> None:
+    def open(self, entries: Callable[[], list[Entry]] | None = None, hint: str = "") -> None:
+        """Show it, empty. ``entries``: search only these this time (the node editor's Find Node)."""
+        self.entries = entries or self._all
+        self.input.setPlaceholderText(hint or self.HINT)
         p = self.parentWidget()
         w = min(560, p.width() - 40)
         self.setGeometry((p.width() - w) // 2, 64, w, 380)
