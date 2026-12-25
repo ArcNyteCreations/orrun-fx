@@ -221,7 +221,9 @@ def test_panels_come_out_of_the_bottom_arm_and_the_sidebar_stays_beside_them(wid
     d = st.drawers[name]
     arm = st.view_l.arm_rect().toRect().translated(st.view_l.pos())
     assert d.is_open and st.side_on() and st.sidebar.isVisible()
-    assert d.geometry().bottom() + 1 == arm.top() and not d.geometry().intersects(arm)
+    assert d.geometry().bottom() + 1 == st.strip_y(), "it ends at the strip of buttons, which never moves"
+    assert d.geometry().top() == arm.top() and arm.contains(d.geometry()), "the arm's own edge is up: one piece of glass"
+    assert arm.left() == MARGIN == d.geometry().left(), "almost in the corner"
     side = st.sidebar.geometry().translated(st.view_l.pos())
     assert not d.geometry().intersects(side), "the settings are never covered"
     usual = d.target.height()
@@ -245,3 +247,84 @@ def test_the_library_and_the_graph_share_the_bottom_side_by_side(wide, app):
     assert not st.drawers["Graph"].is_open and st.drawers["Library"].is_open and st.drawers["Timeline"].is_open
     for n in ("Library", "Timeline"):
         _toggle(wide, app, n, False)
+
+
+SIZES = [(1366, 768), (1920, 1080), (2560, 1440), (3840, 2160)]
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_arm_rises_as_one_piece_and_two_panels_share_it(wide, app, size):
+    """Owner, 2026-12-25: a panel raises the bottom L's own edge, the L reaches almost into the corner, and it splits in two."""
+    w, st = wide, wide.stage
+    w.resize(*size)
+    app.processEvents()
+    for n in [n for n in w.stage_open if DRAWERS[n][0] == "bottom"]:
+        _toggle(w, app, n, False)
+
+    def arm():
+        return st.view_l.arm_rect().toRect().translated(st.view_l.pos())
+
+    def tools():
+        return st.main_l.geometry().bottom() if st.leg_on else 0
+
+    assert st.low_rise() == 0 and arm().top() == st.strip_y() and arm().left() == MARGIN
+    strip = st.view_l.arm.mapTo(st.host, st.view_l.arm.rect().topLeft())
+    _toggle(w, app, "Graph", True)
+    g = st.drawers["Graph"]
+    assert arm().top() == g.geometry().top() < st.strip_y() and arm().left() == MARGIN
+    assert st.view_l.arm.mapTo(st.host, st.view_l.arm.rect().topLeft()) == strip, "the buttons stay where they are"
+    assert tools() < arm().top(), "the tool column ends above the edge"
+    assert st.split_btns["Graph"].isVisible() and not st.low_grip.isVisible()
+
+    next(a for a in st.split_menu("Graph").actions() if a.text() == "Timeline").trigger()
+    app.processEvents()
+    t = st.drawers["Timeline"]
+    room = st.low_rect()
+    assert g.is_open and t.is_open and g.geometry().right() + 1 == t.geometry().left(), "the newest is on the right"
+    assert room.contains(g.geometry()) and room.contains(t.geometry()) and g.width() + t.width() == room.width()
+    assert st.low_grip.isVisible() and not st.split_btns["Graph"].isVisible()
+    for share in (0.0, 1.0, 0.6):  # the line between them: each keeps room to work in
+        st.low_split = share
+        st.place()
+        assert min(g.width(), t.width()) >= min(280, int(0.4 * room.width()) - 1)
+    st.low_split = 0.5
+    _toggle(w, app, "Library", True)
+    assert [n for n in w.stage_open if DRAWERS[n][0] == "bottom"] == ["Graph", "Library"], "a third takes the newest one's half"
+    for n in ("Library", "Graph"):
+        _toggle(w, app, n, False)
+    assert st.low_rise() == 0 and arm().top() == st.strip_y()
+
+
+def test_shift_and_a_panels_button_open_it_beside_the_open_one(wide, app, monkeypatch):
+    from orrunfx.app.stage import window as SW
+
+    w, st = wide, wide.stage
+    _toggle(w, app, "Graph", True)
+    monkeypatch.setattr(SW.QGuiApplication, "keyboardModifiers", staticmethod(lambda: Qt.ShiftModifier))
+    st.drawer_buttons["Timeline"].click()
+    monkeypatch.undo()
+    assert {"Graph", "Timeline"} <= set(w.stage_open)
+    st.drawer_buttons["Timeline"].click()
+    assert "Timeline" not in w.stage_open and "Graph" in w.stage_open
+    _toggle(w, app, "Graph", False)
+
+
+def test_the_arm_runs_up_with_the_panel_in_it(wide, app):
+    """While it moves, the panel stands at the arm's edge and is cut off at the strip: never a card over the L."""
+    from PySide6.QtTest import QTest
+
+    w, st = wide, wide.stage
+    st.animate = True
+    w._set_drawer("Graph", True)
+    seen = set()
+    for _ in range(400):
+        QTest.qWait(5)
+        d = st.drawers["Graph"]
+        arm = st.view_l.arm_rect().toRect().translated(st.view_l.pos())
+        assert d.y() == arm.top()
+        seen.add(d.y())
+        if st._rise == st.low_rise():
+            break
+    assert st._rise == st.low_rise() > 0 and d.mask().isEmpty()
+    st.animate = False
+    _toggle(w, app, "Graph", False)

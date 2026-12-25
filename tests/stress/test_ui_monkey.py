@@ -608,6 +608,16 @@ def a_window(r, w):
                 QTest.keyClick(w.viewport, r.choice([Qt.Key_N, Qt.Key_T]))
         elif r.random() < 0.5:
             w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
+        elif r.random() < 0.15:  # a second panel beside the open one, and the line between them
+            if r.random() < 0.6:
+                m = w.stage.split_menu(r.choice(list(w.stage.split_btns)))
+                acts = [a for a in m.actions() if a.isEnabled()]
+                if acts:
+                    r.choice(acts).trigger()
+                m.deleteLater()
+            else:
+                w.stage.low_split = r.random()
+                w.stage.place()
         elif r.random() < 0.3:  # F6 / Shift+F6 area cycle, F10 menus (closed again), Ctrl+K toggle, Quick start
             k = r.choice(["f6", "shift_f6", "f10", "palette", "quick"])
             if k in ("f6", "shift_f6"):
@@ -2726,7 +2736,7 @@ def a_several_objects(r, w):
     from PySide6.QtWidgets import QMenu
 
     o = w.ops
-    op = r.choice(["all", "some", "invert", "grouped", "box", "attach", "detach", "group", "row", "move", "copy", "empty", "pivot"])
+    op = r.choice(["all", "some", "invert", "grouped", "box", "attach", "detach", "group", "row", "move", "copy", "empty", "pivot", "drop", "fold"])
     keys = o.seen()
     if op == "all":
         w.act_select_all.trigger()
@@ -2757,6 +2767,17 @@ def a_several_objects(r, w):
         rows = [it for it in w._list_rows() if it.flags() & Qt.ItemIsSelectable]
         for it in r.sample(rows, min(2, len(rows))):
             it.setSelected(not it.isSelected())
+    elif op == "drop":  # rows dragged into a group, out of every group, or a group into another
+        lst, rows = w.outliner, w._list_rows()
+        if rows:
+            lst.setCurrentItem(r.choice(rows))
+            load, to = lst.picked_up(), r.choice(["", *(lst.home(it) for it in rows)])
+            if load is not None and lst.can_drop(load, to):
+                lst.on_drop(load, to, r.random() < 0.3)
+    elif op == "fold":
+        for it in w._list_rows():
+            if r.random() < 0.3:
+                it.setExpanded(not it.isExpanded())
     elif op == "move" and o.several():
         if o.start(r.choice(["move", "turn", "scale"])):
             r.choice([o.finish, o.cancel])()

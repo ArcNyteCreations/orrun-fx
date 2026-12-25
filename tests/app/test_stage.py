@@ -144,7 +144,7 @@ def _settle(w, timeout_ms=5000):
     QTest.qWait(50)
     for _ in range(timeout_ms // 20):
         if all(dr._anim.state() != QPropertyAnimation.Running for dr in w.stage.drawers.values()
-               if isinstance(dr, Drawer)):
+               if isinstance(dr, Drawer)) and w.stage._rise == w.stage.low_rise():  # and the bottom arm's edge
             return
         QTest.qWait(20)
     raise AssertionError("a drawer kept sliding")
@@ -158,8 +158,8 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     _settle(w)  # the slide-in finishes (a fixed wait was too short on a loaded PC runner, #379)
     vw = w.viewport.width()
     assert d["Pattern"].is_open and d["Pattern"].parent() is w.viewport  # over the shot, at its side
-    leg_right = w.stage.main_l.x() + w.stage.main_l.leg_w
-    assert d["Pattern"].geometry().left() > leg_right and d["Pattern"].geometry().top() > w.stage.main_l.arm_h
+    leg = w.stage.main_l.leg.geometry().translated(w.stage.main_l.pos())
+    assert not d["Pattern"].geometry().intersects(leg) and d["Pattern"].geometry().top() > w.stage.main_l.arm_h
     side = w.stage.sidebar
     assert side.objects.isAncestorOf(w.outliner) and w.outliner.isVisible()
     assert d["Lens"].isAncestorOf(w.params) and side.isAncestorOf(d["Lens"])
@@ -179,7 +179,7 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     )
     pat, graph = d["Pattern"].geometry(), d["Graph"].geometry()
     assert not pat.intersects(graph) and pat.bottom() == graph.bottom(), "side by side on the bottom arm"
-    assert d["Graph"].geometry().bottom() < w.stage.view_l.y() + w.stage.view_l.height() - w.stage.view_l.arm_h
+    assert d["Graph"].geometry().bottom() + 1 == w.stage.strip_y()
     assert set(w.stage_open) == {"Pattern", "Lens", "Graph"}
     assert {n for n, b in w.stage.drawer_buttons.items() if b.isChecked()} == set(w.stage_open) - {"Lens"}
     assert w.close_last_drawer() and "Graph" not in w.stage_open

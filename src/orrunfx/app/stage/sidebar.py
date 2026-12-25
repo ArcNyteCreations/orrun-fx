@@ -337,8 +337,10 @@ class Sidebar(QWidget):
         if self.on_page is not None:
             self.on_page(name)
 
-    def set_objects(self, find: QWidget, tree: QWidget) -> None:
+    def set_objects(self, find: QWidget, tree: QWidget, *buttons: QWidget) -> None:
         self._find_row.addWidget(find, 1)
+        for b in buttons:
+            self._find_row.addWidget(b)
         self._objects_lay.addWidget(tree, 1)
         find.show()
         tree.show()

@@ -158,6 +158,89 @@ def test_groups_in_the_list(app, w):
     assert w.ops.several() == [], "a click passes a locked group by"
 
 
+def group_row(w, name):
+    from orrunfx.app.main_window import GROUP_ROW
+
+    return next(it for it in w._list_rows() if it.data(0, GROUP_ROW) == name)
+
+
+def inside(w, name):
+    row = group_row(w, name)
+    return [w._row_key(row.child(i)) for i in range(row.childCount()) if w._row_key(row.child(i))]
+
+
+def drag(app, w, what, onto, keep=False):
+    """Drag a list row onto another one (None: the empty part of the list), through the list's own drag events."""
+    from PySide6.QtCore import QMimeData, QPoint
+    from PySide6.QtGui import QDragMoveEvent, QDropEvent
+
+    from orrunfx.app.object_list import MIME
+
+    lst = w.outliner
+    lst.setCurrentItem(what)
+    lst.load = lst.picked_up()
+    mods = Qt.ControlModifier if keep else Qt.NoModifier
+    data = QMimeData()
+    data.setData(MIME, b"rows")
+    pos = lst.visualItemRect(onto).center() if onto is not None else QPoint(20, lst.viewport().height() - 2)
+    acts = Qt.MoveAction | Qt.CopyAction
+    over = QDragMoveEvent(pos, acts, data, Qt.LeftButton, mods)
+    lst.dragMoveEvent(over)
+    if over.isAccepted():
+        lst.dropEvent(QDropEvent(pos, acts, data, Qt.LeftButton, mods))
+    lst.load = None
+    settle(app, w)
+    return over.isAccepted()
+
+
+def row_of(w, key):
+    return next(it for it in w._list_rows() if w._row_key(it) == key)
+
+
+def test_objects_live_inside_their_group_and_are_dragged_in_and_out(app, w):
+    a, b = two(app, w)
+    w.send("group_objects", objects=[], name="Props")
+    w.send("group_objects", objects=[], name="Set")
+    settle(app, w)
+    w.resize(1500, 1400)
+    settle(app, w)
+    assert w.outliner.topLevelItem(0).text(0) == "Props", "groups come first"
+    assert drag(app, w, row_of(w, a), group_row(w, "Props"))
+    assert inside(w, "Props") == [a] and sum(w._row_key(it) == a for it in w._list_rows()) == 1, "one row, in its group"
+    assert drag(app, w, row_of(w, b), row_of(w, a)) and inside(w, "Props") == [a, b], "a drop on a member goes in its group"
+    assert not any(w.outliner.topLevelItem(i).text(0) == "Shapes" for i in range(w.outliner.topLevelItemCount())), "no empty heading"
+    assert drag(app, w, row_of(w, a), group_row(w, "Set"), keep=True)
+    assert inside(w, "Props") == [a, b] and inside(w, "Set") == [a], "Ctrl keeps it in both"
+    assert drag(app, w, group_row(w, "Set"), group_row(w, "Props"))
+    assert w.outliner.home(group_row(w, "Set").parent()) == "Props"
+    assert not drag(app, w, group_row(w, "Props"), group_row(w, "Set")), "a group never goes in itself"
+    group_row(w, "Props").setExpanded(False)
+    w._refresh_scene()
+    assert not group_row(w, "Props").isExpanded(), "a folded group stays folded"
+    group_row(w, "Props").setExpanded(True)
+    assert drag(app, w, row_of(w, b), None) and b not in inside(w, "Props")
+    w.undo()
+    settle(app, w)
+    assert b in inside(w, "Props"), "one undo step"
+
+
+def test_what_hangs_on_an_object_and_the_filter_work_inside_groups(app, w):
+    a, b = two(app, w)
+    w.send("attach_object", objects=[a], to=b)
+    w.send("group_objects", objects=[b], name="Set")
+    settle(app, w)
+    assert w._row_key(row_of(w, a).parent()) == b and inside(w, "Set") == [b], "its child comes along"
+    w.send("group_objects", objects=[a], name="Other")
+    settle(app, w)
+    assert inside(w, "Other") == [a], "a child in another group is shown there"
+    w.find_edit.setText(w.ops.label(a))
+    app.processEvents()
+    assert not row_of(w, a).isHidden() and not group_row(w, "Other").isHidden() and row_of(w, b).isHidden()
+    w.find_edit.clear()
+    app.processEvents()
+    assert not row_of(w, b).isHidden()
+
+
 def test_an_empty_is_drawn_picked_and_holds(app, w):
     a, b = two(app, w)
     w.ops.set_picked([a, b])
