@@ -399,6 +399,7 @@ def quads(places, size):
 
 
 def test_a_spread_out_part_stays_within_the_renderers_levels():
+    pytest.importorskip("orrunrender")
     from orrunrender.slang.renderer import MAX_LEVELS
 
     assert MAX_LEVELS == BL.MOST_LEVELS
@@ -460,7 +461,7 @@ def test_see_through_parts_are_kept_and_follow_the_body(tmp_path):
 def test_a_card_shows_its_picture_and_what_is_behind_it(tmp_path):
     from types import SimpleNamespace
 
-    pytest.importorskip("slangpy")
+    pytest.importorskip("orrunrender")
     from orrunrender.scene import Camera, Lamp
     from orrunrender.slang.aov import denoise_features
     from orrunrender.slang.film import FilmRenderer
@@ -492,7 +493,7 @@ def test_a_black_pupil_stays_black_behind_the_shade(tmp_path):
     """The shade round the eyes takes light away and adds none: white behind it is tinted, black stays black."""
     from types import SimpleNamespace
 
-    pytest.importorskip("slangpy")
+    pytest.importorskip("orrunrender")
     from orrunrender.scene import Camera, Lamp
     from orrunrender.slang.film import FilmRenderer
 
@@ -649,6 +650,7 @@ def test_a_shine_mask_reaches_the_skins_tiles(tmp_path):
 
 def two_balls(gap: float):
     """Two skin balls of 25 mm with ``gap`` metres between them, as closed lips have: (points, triangles)."""
+    pytest.importorskip("orrunrender")
     from orrunrender.scene import uv_sphere
 
     v, f = uv_sphere((0.0, 0.0, 0.0), 0.025, rings=48, segments=96)
@@ -731,7 +733,7 @@ def mesh_hits(p, f, o, d):
 
 def test_imported_skin_is_hit_where_its_mesh_is(tmp_path):
     """Lips 0.05 mm apart, posed: every ray meets the skin where the body's own triangles are, also in the seam."""
-    pytest.importorskip("slangpy")
+    pytest.importorskip("orrunrender")
     from orrunrender.principled import Principled
     from orrunrender.scene import Scene
     from orrunrender.shell import ShellMap
@@ -826,7 +828,7 @@ def test_roughness_kept_as_the_maker_asks(tmp_path):
 @pytest.mark.slow  # compiles the film renderer with skin: 5 min without a graphics card
 def test_an_eye_reaching_into_the_skin_leaves_no_mark(tmp_path):
     """A lid's hidden edge lies inside the eyeball: the light under the skin goes on as if the eye weren't there."""
-    pytest.importorskip("slangpy")
+    pytest.importorskip("orrunrender")
     from orrunrender.principled import Principled
     from orrunrender.scene import Camera, Scene, uv_sphere
     from orrunrender.shell import ShellMap
@@ -872,7 +874,7 @@ def test_a_clear_card_crossing_the_skin_draws_no_line(tmp_path):
     """A brow card's clear part dips into the forehead at a flat angle: what is within a hair behind it is still drawn."""
     from types import SimpleNamespace
 
-    pytest.importorskip("slangpy")
+    pytest.importorskip("orrunrender")
     from orrunrender.scene import Camera, Lamp, uv_sphere
     from orrunrender.slang.film import FilmRenderer
 
