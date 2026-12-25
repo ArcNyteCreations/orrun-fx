@@ -219,6 +219,9 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
 
     if not m.mapped and (got := picture("basecolor")) is not None:
         m.colour, m.mapped = got[..., :3], True
+    if m.alpha.min() == 255 and (got := picture("opacity")) is not None:  # an FBX reaches us without its opacity picture
+        m.alpha = got[..., 0]
+        used.append("opacity")
     if CARDS.search(m.name):
         used += _card(m, s, picture)
     said = 1.0 if m.normal_scaled else s.strength.get("normal", 1.0)  # (an .mtl's own -bm is applied already)

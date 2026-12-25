@@ -208,3 +208,22 @@ def test_a_scaled_prop_does_not_pose_the_body(made):
             n.data.local[:2, :3, :3] = np.eye(3)
             n.data.local[3, :3, :3] *= 1.3  # one eye
     assert all(m.ndim == 2 for _, _, m in body_parts(s))
+
+
+def test_an_fbx_gets_its_opacity_pictures_from_the_settings_beside_it(tmp_path):
+    """Lashes and brows are cards: without the picture they would be solid strips."""
+    import json
+
+    from PIL import Image
+
+    from orrunfx.character import cc_look
+    from orrunfx.character.look_read import FileLook, Material
+
+    a = np.zeros((8, 8), np.uint8)
+    a[:, ::2] = 200
+    Image.fromarray(a).save(tmp_path / "o.png")
+    (tmp_path / "b.json").write_text(json.dumps({"b": {"Materials": {"Female_Brow": {"Textures": {"Opacity": {"Texture Path": "o.png"}}}}}}))
+    flat = np.full((4, 4, 3), 90, np.uint8)
+    m = Material("Female_Brow", flat, flat, np.full((4, 4), 255, np.uint8), mapped=True)
+    cc_look.finish(FileLook(np.zeros(0, int), np.zeros((0, 3, 2)), [m]), tmp_path / "b.fbx")
+    assert m.alpha.shape == (8, 8) and set(np.unique(m.alpha)) == {0, 200}
