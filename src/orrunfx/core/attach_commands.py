@@ -55,6 +55,10 @@ class AttachCommands:
     remove_light: Any
     delete_node: Any
     _drop_children: Any
+    _holds_with: Any
+    _cables_among: Any
+    _cable_holders: Any
+    _let_cables_go: Any
     show_object: Any
     _map_proxies: Any
     field: Any

@@ -2,7 +2,7 @@
 """Placing things in the real app window (docs/PLACING.md). Not a pytest file: ``python tests/app/placing_shots.py <out> [name ...]``
 (slang-render workflow: cmd=tests/app/placing_shots.py, app=true).
 
-- ``crate``: apples, lemons and onions dropped into a crate.   - ``bench``: tools settled on a table, small things dropped between them.
+- ``basket``: apples, lemons and onions dropped into a basket.   - ``bench``: tools settled on a table, small things dropped between them.
 - ``street``: lanterns, flags and washing between houses.   - ``refs``: front and side pictures round a figure being modelled.
 Prints the pictures as VK_SHOT lines. PLACING_LOOK=lit: the quick view in place of Rendered, for a processor."""
 
@@ -41,13 +41,13 @@ def away(e, *keys: str) -> None:
         e.show_object(k, view=False, render=False)
 
 
-def crate(e, _out):
-    box = prop(e, "wooden_crate_01", (0, 0, 0), 12.0)
+def basket(e, _out):
+    box = prop(e, "wicker_basket_01", (0, 0, 0), 12.0)
     fruit = [prop(e, k, (2.0 + 0.3 * i, 0, 0)) for i, k in enumerate(("food_apple_01", "lemon", "yellow_onion"))]
-    print("crate", e.drop_copies(fruit, count=30, on=box, random_size=0.12, seed=2), flush=True)
+    print("basket", e.drop_copies(fruit, count=22, on=box, random_size=0.12, seed=2), flush=True)
     lo, hi = e.object_box(box)
     away(e, *fruit)
-    return (0.5 * (lo + hi)).tolist(), 1.5 * float(max(hi - lo)) + 0.3, 235.0, 38.0
+    return (0.5 * (lo + hi)).tolist(), 2.0 * float(max(hi - lo)) + 0.3, 235.0, 38.0
 
 
 def bench(e, _out):
@@ -103,7 +103,7 @@ def refs(e, out):
     return [0.0, 0.0, 0.9], 4.6, 118.0, 12.0
 
 
-SCENES = {"crate": crate, "bench": bench, "street": street, "refs": refs}
+SCENES = {"basket": basket, "bench": bench, "street": street, "refs": refs}
 
 
 def shoot(name: str, out: Path) -> None:
