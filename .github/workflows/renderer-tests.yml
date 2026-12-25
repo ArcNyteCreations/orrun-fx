@@ -29,7 +29,7 @@ jobs:
     # 4 GB, and four at once took the 16 GB machine down (issue 686). Nearly all the time is lavapipe compiling shaders,
     # on one core a program: a test that only wants a still picture passes still=True, and the live view's tests build
     # only what their scene uses (tests/conftest.py). Move a file between the parts to keep them about even
-    timeout-minutes: 40
+    timeout-minutes: 55  # GitHub's AMD EPYC 7763 machines take twice as long: cut at 40 with one test to go (2026-12-25)
     strategy:
       fail-fast: false
       matrix:
