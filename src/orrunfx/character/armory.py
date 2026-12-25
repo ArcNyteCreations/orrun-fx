@@ -1104,16 +1104,20 @@ def pauldron(kit: Kit):
     egg = 1.0 - (np.abs(v) ** 2.5 + np.abs(u) ** 2.5) ** (1 / 2.5)
     egg = egg + 0.07 * p["points"] * np.maximum(1 - np.abs(u) / 0.22, 0) * (v > 0)
     keep = egg * top_r * np.radians(to_arm)
+    keep = np.minimum(keep, np.abs((c + need[..., None] * way)[..., 0] - f.j["c_neck"][0]) - (0.004 + 1.5 * p["edge_size"]) * k)  # beside the other one
     if bad.any():
         from scipy.ndimage import distance_transform_edt, gaussian_filter
 
         keep = np.minimum(keep, gaussian_filter(distance_transform_edt(~bad) - distance_transform_edt(bad), 2.0) * kit.detail * k - 0.008 * k)
-    head = [q.solid.skin for q in kit.plates if q.group == "head"]
-    pts = c + need[..., None] * way
-    if head:  # the helm has to turn beside it
-        keep = np.minimum(keep, cKDTree(np.concatenate(head)).query(pts.reshape(-1, 3), distance_upper_bound=0.2)[0].reshape(keep.shape) - (0.022 + 0.35 * p["edge_size"]) * k)
     dome = 0.55 * (size - 1.0) * top_r * np.clip(egg * 1.8, 0, 1) ** 0.8 + 0.010 * k * np.clip(egg, 0, 1) ** 0.7
     relief = dome + k * smooth(egg / 0.25) * (0.012 * p["keel"] * _keel(np.clip(u * 1.5, -1, 1)) + 0.003 * _flutes(np.clip(u * 1.15, -1, 1), p["flutes"]))
+    head = [q.solid.points[::3] for q in kit.plates if q.group == "head"]  # with its wings and horns
+    pts = c + need[..., None] * way
+    helm = cKDTree(np.concatenate(head)) if head else None
+    if helm is not None:  # it has to turn beside this
+        for x in (pts, pts + (dome + 0.012 * k * p["keel"] + kit.t)[..., None] * way):
+            keep = np.minimum(keep, helm.query(x.reshape(-1, 3), distance_upper_bound=0.2)[0].reshape(keep.shape) - (0.022 + 0.35 * p["edge_size"]) * k)
+            keep = np.where(_inside(helm.data, x, 0.016 * k), -0.01 * k, keep)
     sol = PL.plate(pts, way, keep, kit.make(), relief=relief)
     if sol is None:
         return
@@ -1126,11 +1130,25 @@ def pauldron(kit: Kit):
             j = int(np.argmin(((sol.skin - at) ** 2).sum(1)))
             solids.append(_spike(sol.skin[j], unit(sol.normal[j] + 0.3 * UP), (0.075 - 0.02 * abs(e)) * size * k, 0.015 * k, 0.012 * k * away))
     if p["guard"]:
-        solids += _guard(kit, sol, c, away, p["guard"])
+        solids += _guard(kit, sol, c, away, p["guard"], helm)
     kit.add(solids, Slide(a_u.a, a_c, tuple(c), 0, n, play=24.0), order=60, group=f"{s} shoulder", clear=("trunk", "neck", "mantle", "head"), lift=0.06 * k)
 
 
-def _guard(kit: Kit, sol: Solid, c: np.ndarray, away: np.ndarray, high: float) -> list:
+def _inside(helm: np.ndarray, x: np.ndarray, room: float) -> np.ndarray:
+    """Which points are in the space the helm turns in: above its lower edge and no farther out than it goes there."""
+    low = helm[:, 2].min()
+    rim = helm[helm[:, 2] < low + 0.05]
+    mid = 0.5 * (rim[:, :2].min(0) + rim[:, :2].max(0))
+    a = np.arctan2(rim[:, 1] - mid[1], rim[:, 0] - mid[0])
+    far = np.zeros(36)
+    np.maximum.at(far, ((a / (2 * np.pi)) % 1.0 * 36).astype(int) % 36, np.hypot(*(rim[:, :2] - mid).T))
+    far = np.maximum.reduce([far, np.roll(far, 1), np.roll(far, -1)])
+    q = x[..., :2] - mid
+    here = far[((np.arctan2(q[..., 1], q[..., 0]) / (2 * np.pi)) % 1.0 * 36).astype(int) % 36]
+    return (x[..., 2] > low - room) & (np.hypot(q[..., 0], q[..., 1]) < here + room)
+
+
+def _guard(kit: Kit, sol: Solid, c: np.ndarray, away: np.ndarray, high: float, helm) -> list:
     """The upright plate beside the neck that catches a blow at it."""
     k = kit.k
     a = np.radians(np.linspace(-62, 62, 27))
@@ -1146,6 +1164,21 @@ def _guard(kit: Kit, sol: Solid, c: np.ndarray, away: np.ndarray, high: float) -
     feet[:, 2] = np.convolve(np.pad(feet[:, 2], 3, mode="edge"), np.ones(7) / 7, "valid")
     h = (0.02 + 0.055 * high) * k * np.cos(a * 1.15) ** 0.7
     t = np.linspace(0, 1, 9)[:, None]
+    if helm is not None:  # no higher than the helm leaves room for
+        for _ in range(12):
+            x = feet[None] + (t * h)[..., None] * UP - (0.25 * t**2 * h)[..., None] * away
+            near = helm.query(x.reshape(-1, 3))[0].reshape(x.shape[:2]).min(0) < 0.014 * k
+            near |= _inside(helm.data, x, 0.012 * k).any(0)
+            if not near.any():
+                break
+            h = np.where(np.convolve(near, np.ones(5), "same") > 0, 0.8 * h, h)
+        ok = np.r_[0, (h > 0.012 * k).astype(int), 0]
+        starts, ends = np.flatnonzero(np.diff(ok) > 0), np.flatnonzero(np.diff(ok) < 0)
+        if not len(starts) or (ends - starts).max() < 9:
+            return []
+        i = int(np.argmax(ends - starts))
+        run = slice(starts[i], ends[i])
+        h, feet, ring = np.convolve(np.pad(h[run], 2, mode="edge"), np.ones(5) / 5, "valid"), feet[run], ring[run]
     x = feet[None] + (t * h)[..., None] * UP - (0.25 * t**2 * h)[..., None] * away * 1.0
     s = PL.plate(x, np.broadcast_to(-ring[None], x.shape) * -1.0, None, kit.make(band=0.6 * kit.make().band))
     return [s] if s is not None else []
@@ -1263,16 +1296,26 @@ def fauld(kit: Kit):
     from scipy.interpolate import RegularGridInterpolator
 
     get = RegularGridInterpolator((-zs[:, 0], a[0]), r, bounds_error=False, fill_value=None)
-    first = 0.010 * k + 2.2 * p["edge_size"] * k  # over the cuirass's lower edge
-    kit.memo["fauld"] = {"low": low, "r": lambda z, q: get(np.stack([-np.asarray(z), np.asarray(q) % (2 * np.pi)], -1)) + first + n * deep}
+    first = np.full(72, 0.010 * k + 2.2 * p["edge_size"] * k)  # over the cuirass's lower edge
+    under = [q.points for q in kit.memo.get("cuirass", ())]
+    if under:
+        x = np.concatenate(under)
+        x = x[x[:, 2] < z0 + 0.018 * k] - tube.o
+        way = np.arctan2(x @ tube.v, x @ tube.u) % (2 * np.pi)
+        over = np.hypot(x @ tube.u, x @ tube.v) - get(np.stack([np.full(len(x), -z0), way], -1)) + 0.0025 * k
+        np.maximum.at(first, (way / (2 * np.pi) * 72).astype(int) % 72, over)
+        wide = np.maximum.reduce([np.roll(first, i) for i in range(-3, 4)])
+        first = np.mean([np.roll(wide, i) for i in range(-3, 4)], 0)
+    first = (lambda q, f=np.r_[first, first[0]]: np.interp(np.asarray(q) % (2 * np.pi), (np.arange(73) + 0.5) * 2 * np.pi / 72, f, period=2 * np.pi))
+    kit.memo["fauld"] = {"low": low, "r": lambda z, q: get(np.stack([-np.asarray(z), np.asarray(q) % (2 * np.pi)], -1)) + first(q) + n * deep}
     pivot = tuple(np.array([tube.o[0], tube.o[1], z0]))
     for i in range(n):
         hi = z0 + 0.012 * k - i * (each - lap)
         lo = hi - each
-        grown = first + i * deep
+        grown = i * deep
         last = i == n - 1
         bot = lambda q, lo=lo, last=last: lo - (0.018 * k * p["points"] * np.maximum(1 - np.abs(np.degrees(q)) / 18, 0) if not last else 0.0) + (0.030 * k * np.exp(-((np.degrees(q) / 20) ** 2)) if last else 0.0)  # noqa: E731
-        extra = lambda z, q, g=grown: get(np.stack([-z, q % (2 * np.pi)], -1)) + g - tube.at(z, q)  # noqa: E731
+        extra = lambda z, q, g=grown: get(np.stack([-z, q % (2 * np.pi)], -1)) + first(q) + g - tube.at(z, q)  # noqa: E731
         sol = shell(kit, tube, bot, hi, extra=extra, edge=p["edge"] if last else "plain", band=None if last else 0.0)
         riv = []
         if sol is not None and p["rivets"]:
