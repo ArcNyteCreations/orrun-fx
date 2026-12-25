@@ -257,7 +257,7 @@ def _tint(m: Material, s: Settings) -> list[str]:
 
 
 def _mouth(m: Material, s: Settings, picture) -> list[str]:
-    """Teeth, gums and tongue in place: the brightness and paleness set for each. The gums' mask is white on the gums."""
+    """Teeth, gums and tongue in place: the brightness and paleness set for each. CC4's "Gums Mask" is white on the teeth."""
     v = s.values
     if "teethbrightness" in v or "gumsbrightness" in v:
         gums = picture("gumsmask")
@@ -281,7 +281,7 @@ def _mouth(m: Material, s: Settings, picture) -> list[str]:
         if gums is None:
             c = made[True]
         else:
-            t = _at(gums[..., :1], h, w, rows).astype(np.float32) / 255.0
+            t = 1.0 - _at(gums[..., :1], h, w, rows).astype(np.float32) / 255.0
             c = made[False] + t * (made[True] - made[False])
         out[rows] = np.round(255.0 * _to_srgb(c)).astype(np.uint8)
     m.colour = out

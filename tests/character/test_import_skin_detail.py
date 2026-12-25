@@ -578,7 +578,7 @@ def test_the_eye_is_painted_as_its_shader_says(tmp_path):
 
 def test_teeth_gums_and_tongue_take_their_brightness(tmp_path):
     mask = np.zeros((8, 8, 3), np.uint8)
-    mask[:, 4:] = 255
+    mask[:, :4] = 255  # white on the teeth
     D.write_png(tmp_path / "gums.png", mask)
     teeth = {"Custom Shader": {"Image": {"Gums Mask": {"Texture Path": "gums.png"}},
                                "Variable": {"Teeth Brightness": 0.7, "Teeth Desaturation": 0.0, "Gums Brightness": 0.9, "Gums Desaturation": 1.0}}}  # fmt: skip
