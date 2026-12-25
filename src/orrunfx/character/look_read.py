@@ -58,10 +58,44 @@ def read_rgba(source: Path | bytes) -> np.ndarray:
 
     if QImageReader.allocationLimit() < IMAGE_MB:
         QImageReader.setAllocationLimit(IMAGE_MB)
+    if not isinstance(source, bytes) and source.suffix.lower() == ".tga":  # Qt takes Character Creator's for icons
+        return read_tga(source)
     im = QImage.fromData(source) if isinstance(source, bytes) else QImage(str(source))
     if im.isNull():
         raise ValueError(f"{'an embedded image' if isinstance(source, bytes) else source.name} can't be read")
     return _decode(im)
+
+
+def read_tga(path: Path) -> np.ndarray:
+    """A Targa picture as (h, w, 4) uint8: grey, 24 or 32 bit, plain or run-length packed, with or without a footer."""
+    b = path.read_bytes()
+    bad = ValueError(f"{path.name} can't be read")
+    if len(b) < 18:
+        raise bad
+    kind, bits, flags = b[2], b[16], b[17]
+    w, h = int.from_bytes(b[12:14], "little"), int.from_bytes(b[14:16], "little")
+    if b[1] or kind not in (2, 3, 10, 11) or bits not in ((8,) if kind in (3, 11) else (24, 32)) or not w * h:
+        raise bad
+    n, size, at = bits // 8, w * h * (bits // 8), 18 + b[0]
+    if kind > 8:
+        out = bytearray()
+        while len(out) < size and at < len(b):
+            count, packed = (b[at] & 127) + 1, b[at] & 128
+            step = n if packed else n * count
+            out += b[at + 1:at + 1 + step] * (count if packed else 1)
+            at += 1 + step
+        body = bytes(out[:size])
+    else:
+        body = b[at:at + size]
+    if len(body) < size:
+        raise bad
+    a = np.frombuffer(body, np.uint8).reshape(h, w, n)
+    a = a[:: 1 if flags & 32 else -1, :: -1 if flags & 16 else 1]  # rows run up from the bottom unless bit 5 says down
+    out = np.full((h, w, 4), 255, np.uint8)
+    out[..., :3] = a if n == 1 else a[..., 2::-1]
+    if n == 4:
+        out[..., 3] = a[..., 3]
+    return out
 
 
 def _to_linear(c):

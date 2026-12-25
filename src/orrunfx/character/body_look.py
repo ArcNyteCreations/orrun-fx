@@ -29,6 +29,8 @@ VERSION = 2  # 2: skin parts that share one shell (``shell``, ``own``); written 
 SKIN_MM = 1.0  # skin cell and texel; a whole body at 1 mm is ~43,000 bricks and needs ~5 GB while it bakes
 AUTO = 0.0  # skin_mm: 1 mm cells with texels as fine as the file's own pictures (``skin_detail``)
 SKIN_MM_RANGE = (0.3, 4.0)
+MOST_LEVELS = 9  # of one store in the renderer (orrunrender.slang.renderer.MAX_LEVELS)
+MOST_R = 64  # texels across a brick's tile, at most
 PART_BRICKS = 20000  # a textured part's cell is its texture's own texel, but no finer than this many bricks allow
 SEE_THROUGH = 0.9  # a part whose mean opacity is under this is not solid
 SMOOTH_EDGE_M = 2.5e-3  # skin coarser than this gets one Loop step, as scans do (its shell gets the same)
@@ -247,7 +249,62 @@ def plain_cloth(m) -> list | None:
     return [round(float(x), 5) for x in _to_linear(c[:1] / 255.0)[0]]
 
 
-def _bake_part(points, tris, look, sel, log):
+def _halves(points, tris, sel) -> tuple[np.ndarray, np.ndarray] | None:
+    """The triangles ``sel`` cut in two at the widest gap between its loose pieces along any axis (None: no gap)."""
+    from splatchar.bodyrig.mesh import components
+
+    t = welded(points)[tris[sel]]
+    pieces, of = np.unique(components(t, len(points))[t[:, 0]], return_inverse=True)
+    lo, hi = np.full((len(pieces), 3), np.inf), np.full((len(pieces), 3), -np.inf)
+    np.minimum.at(lo, of, points[t].min(1))
+    np.maximum.at(hi, of, points[t].max(1))
+    best, cut = 0.0, None
+    for k in range(3):
+        order = np.argsort(lo[:, k])
+        gap = lo[order[1:], k] - np.maximum.accumulate(hi[order, k])[:-1]
+        if len(gap) and gap.max() > best:
+            best, cut = gap.max(), order[: int(gap.argmax()) + 1]
+    if cut is None:
+        return None
+    first = np.isin(of, cut)
+    return sel[first], sel[~first]
+
+
+def _bake_part(points, tris, look, sel, log) -> list[tuple[Any, np.ndarray]]:
+    """The part as [(store, its triangles)]: one store, or several where its pieces lie too far apart for one (nails on
+    hands and feet: a store as fine as their pictures can't reach from one to the other in the renderer's levels)."""
+    maps, t, cell = _part_maps(points, tris, look, sel)
+    out, todo = [], [sel]
+    while todo:
+        own = todo.pop(0)
+        least = _finest_cell(points[tris[own]])
+        if cell < least and (two := _halves(points, tris, own)) is not None:
+            todo = [*two, *todo]
+            continue
+        if len(own) < len(sel):
+            maps, t, _cell = _part_maps(points, tris, look, own)
+        out.append((_part_store(maps, t, cell, least, log), own))
+    return out
+
+
+def _finest_cell(p) -> float:
+    """The finest cell a store around ``p`` can have in the renderer's levels."""
+    p = p.reshape(-1, 3)
+    return float(np.ptp(p, axis=0).max()) * 1.02 / (8 << MOST_LEVELS)
+
+
+def _part_store(maps, t: float, cell: float, least: float, log):
+    from ..unified import materials as UM
+
+    r = 8
+    if cell < least:  # one long piece: bigger cells with more texels in each keep the picture's detail
+        r = min(4 * int(np.ceil(2 * least / cell)), MOST_R)
+        cell = max(cell * r / 8, least)
+    return UM.import_parts(maps, step=8 * cell / (t * r), r=r, log=log).refs[0]
+
+
+def _part_maps(points, tris, look, sel) -> tuple[dict, float, float]:
+    """(maps as ``import_parts`` takes them, texel size, the cell their detail asks for)."""
     from ..unified import colour as C
     from ..unified import materials as UM
     from . import scan_skin as SS
@@ -258,8 +315,7 @@ def _bake_part(points, tris, look, sel, log):
     t = C.texel_size(maps["colour"])
     fine = np.sqrt(C.surface_area(maps["colour"]) / (64 * PART_BRICKS))
     cell = float(np.clip(0.75 * t, max(fine, 5e-5), max(np.ptp(m.points, axis=0).max() / 40, fine, 5e-5)))
-    asm = UM.import_parts(maps, step=cell / t, log=log)
-    return asm.refs[0]
+    return maps, t, cell
 
 
 def _live_colours(points, tris, look, kinds) -> np.ndarray:
@@ -310,6 +366,11 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
     tmp.mkdir(parents=True)
     rep = welded(points)
     parts, arrays = [], {}
+    if skin_mm != AUTO and (kind_of == "skin").any():
+        least = np.ceil(_finest_cell(points[tris[kind_of == "skin"]]) * 1e5) / 100
+        if skin_mm < least:
+            notes.append(f"the skin is kept at {least:g} mm, not {skin_mm:g}: finer can't be drawn on a body this tall")
+            skin_mm = float(least)
 
     def add(name: str, kind: str, st, sel, steps: int):
         from . import scan_skin as SS
@@ -344,7 +405,8 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
                 arrays[f"ids{len(parts)}"], arrays[f"tris{len(parts)}"] = ids.astype(np.int32), inv.reshape(-1, 3).astype(np.int32)
                 parts.append({"name": look.materials[i].name, "kind": "cloth", "colour": cloth, "steps": 0, "bricks": 0})
             elif k == "part" and len(sel):
-                add(look.materials[i].name or f"part {i}", "part", _bake_part(points, tris, look, sel, log), sel, 0)
+                for st, own in _bake_part(points, tris, look, sel, log):
+                    add(look.materials[i].name or f"part {i}", "part", st, own, 0)
         if not parts:
             raise ValueError("every part of the file is see-through")
         np.savez(tmp / "mesh.npz", rest=points, rgb=_live_colours(points, tris, look, kinds),

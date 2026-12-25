@@ -332,3 +332,61 @@ def test_pieces_of_one_shell_survive_a_saved_scene(baked, tmp_path):
     for a, (*_x, b) in zip(got, parts, strict=True):
         assert np.array_equal(a.tets, b.tets) and a.trims == b.trims
         assert np.allclose(a.vertex_maps(), b.vertex_maps(), atol=1e-5)
+
+
+def tga(img, top: bool = False, packed: bool = False) -> bytes:
+    """(h, w, 3 or 4) uint8 as Character Creator writes a mask: 18 bytes, then blue, green, red, alpha; no footer."""
+    h, w, n = img.shape
+    rows = img if top else img[::-1]
+    px = np.concatenate([rows[..., 2::-1], rows[..., 3:]], -1).reshape(-1, n)
+    head = bytes([0, 0, 10 if packed else 2, *[0] * 9, w & 255, w >> 8, h & 255, h >> 8, 8 * n, 32 if top else 0])
+    if not packed:
+        return head + px.tobytes()
+    runs = b"".join(bytes([129]) + a.tobytes() if (a == b).all() else bytes([1]) + a.tobytes() + b.tobytes()
+                    for a, b in px.reshape(-1, 2, n))  # fmt: skip
+    return head + runs
+
+
+@pytest.mark.parametrize("n", [3, 4])
+@pytest.mark.parametrize("top", [False, True])
+@pytest.mark.parametrize("packed", [False, True])
+def test_a_tga_without_a_footer_reads(tmp_path, n, top, packed):
+    img = np.random.default_rng(1).integers(0, 256, (6, 300, n), np.uint8)
+    img[:3] = img[:1, :1]
+    p = tmp_path / "Std_Skin_Head_NMUILMask.tga"
+    p.write_bytes(tga(img, top, packed))
+    got = LR.read_rgba(p)
+    assert np.array_equal(got[..., :n], img) and (n == 4 or (got[..., 3] == 255).all())
+    p.write_bytes(tga(img, top, packed)[:-9])
+    with pytest.raises(ValueError, match="can't be read"):
+        LR.read_rgba(p)
+
+
+def quads(places, size):
+    """A square sheet of ``size`` at each place, all on the same whole picture."""
+    c = np.array([[0, 0], [1, 0], [1, 1], [0, 1.0]])
+    v = np.concatenate([np.c_[c * size, np.zeros(4)] + p for p in places])
+    f = np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(len(places))])
+    return v, f, np.concatenate([c[[[0, 1, 2], [0, 2, 3]]]] * len(places))
+
+
+def test_a_spread_out_part_stays_within_the_renderers_levels():
+    from orrunrender.slang.renderer import MAX_LEVELS
+
+    assert MAX_LEVELS == BL.MOST_LEVELS
+    m = material("Std_Nails", 256)
+    v, f, uv = quads([(0, 0, 0), (0.02, 0, 0), (1.2, 0, 0), (1.22, 0, 0), (0.6, 0, -1.2)], 0.01)  # two hands, a foot
+    look = LR.FileLook(np.zeros(len(f), int), uv, [m], [])
+    got = BL._bake_part(v, f, look, np.arange(len(f)), lambda _s: None)
+    assert sorted(np.concatenate([s for _st, s in got])) == list(range(len(f))) and len(got) == 3
+    for st, _s in got:
+        assert len(st.levels) <= MAX_LEVELS and st.cell < 5.1e-5 + 1e-9
+    # one long strip can't be cut: coarser cells, the same texels
+    v, f, uv = quads([(0, 0, 0)], 1.0)
+    v[:, 1] *= 0.002
+    look = LR.FileLook(np.zeros(len(f), int), uv, [material("Std_Strip", 4096)], [])
+    _maps, _t, cell = BL._part_maps(v, f, look, np.arange(2))
+    ((st, _s),) = BL._bake_part(v, f, look, np.arange(2), lambda _s: None)
+    r = st.tile_channels["colour"].r
+    assert cell < BL._finest_cell(v[f]) and len(st.levels) <= MAX_LEVELS and r > 8
+    assert st.cell * 8 / r <= cell * 1.01

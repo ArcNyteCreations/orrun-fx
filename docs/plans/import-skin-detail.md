@@ -60,7 +60,9 @@ The look check against CC4 on the licensed body runs on the owner's PC only, onc
   All in `tests/character/test_import_skin_detail.py`.
 - D7, whole body (27,420 triangles, four materials of 4K): 155 s for the textures (about 50 s of it the 1 mm fit),
   4.0 GB of memory at the peak (the 1 mm fit's), 307 MB on disk. Its pictures covered 0.24 to 0.46 mm a texel; a CC4 body with
-  a 0.12 mm face has about 2.5 times the texels, so expect 4 to 5 minutes and 700 to 800 MB there (an estimate).
+  a 0.12 mm face has about 2.5 times the texels, so expect 4 to 5 minutes and 700 to 800 MB there (an estimate; Kestrel took under 6.5 minutes on the PC).
+- First run on Kestrel found two faults, both fixed: a part spread over the body (nails) got more levels than the renderer
+  takes, so it is now cut into stores by hand and foot; and Qt can't open Character Creator's .tga masks, so we read them.
 - D8: `examples/cc4_compare/compare.py`, its lights and cameras tested against the sheet's numbers; no whole picture yet.
 - The parts of one skin scatter light across their borders in the live view too (`pt.slang`).
 - Found on the way: bump maps without tangents of their own (OBJ, FBX, USD) were read with up and down swapped. Fixed
