@@ -17,6 +17,12 @@ e.character_say("Girl", "Oh, wow... It's so much bigger than I thought.",
 e.render_final("0-179", "clip.mp4")
 ```
 
+## In the window
+
+Add > Person, or the **Person** tab of the right sidebar, makes someone and is the place for all of this: Body, Clothes, Hair, Moves and
+Face. A click on someone in the view picks them. Each control is one command below and one undo step. For "Walk there", "Sit there",
+"Turn there" and "Look there", press the button and click the place or the thing in the view (Esc leaves it), or name it under Where.
+
 ## Who
 
 `new_person(name, age, sex, weight, height_m, face, tone, eyes, shirt, shorts)` blends the MakeHuman artists' shapes (CC0) for that
@@ -86,8 +92,8 @@ on), brows natural, thin, thick, straight, arched and bushy. A beard follows the
 
 ## Moving and looking
 
-- `character_motion(name, "stand")`: motion capture of a real person at ease (100STYLE, CC BY 4.0: keep the credit
-  `list_character_motions` gives). The layer `posture` lets the arms hang; fade it to taste.
+- `character_motion(name, "stand")`: motion capture of a real person at ease, and some seventy more: waves, walks, fights. Poses,
+  "walk to here", "sit on this" and the rest of what people can be told to do: [MOTIONS.md](MOTIONS.md).
 - `character_look_at(name, target, frame)`: the eyes go first, the head follows and takes `head` of the turn, a small blink
   goes with it, and the eyes hold the target while the body moves. `short_by` says how many degrees were out of reach.
 - `face_blink(name, start, end)`: uneven blinks, or exactly at the frames in `at`.
@@ -107,4 +113,4 @@ line on the right picture but does not stretch the voice.
 ## Not there yet
 
 Buttons and panels for these commands (the window is being rebuilt), sound while the timeline plays, outfits that
-swing by cloth simulation, more motions.
+swing by cloth simulation.

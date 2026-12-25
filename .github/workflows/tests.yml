@@ -312,20 +312,27 @@ jobs:
         # shut down mid-run (PR 512's queue runs, parts 2 and 3). Swap rides out the peaks instead of losing the job.
         if: env.RUN_TESTS == 'true'
         run: |
-          sudo fallocate -l 8G /extra-swap && sudo chmod 600 /extra-swap && sudo mkswap /extra-swap >/dev/null && sudo swapon /extra-swap || true
+          sudo fallocate -l 16G /extra-swap && sudo chmod 600 /extra-swap && sudo mkswap /extra-swap >/dev/null && sudo swapon /extra-swap || true
           free -m
         shell: bash
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
         # coverage is measured on one job only, since it slows the run by a fifth, and only on full runs
         # (a selected subset can't meet the 80% floor). On main each test is recorded with the lines it ran,
-        # for the test impact map below.
+        # for the test impact map below. --cov-append: without it the worker that replaces a dead one erases the
+        # living workers' coverage files ("no such table: context", 13,544 errors on 2026-12-24).
         if: env.RUN_TESTS == 'true'
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
-          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
+          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
           # main's 3.13 run records every test's time for the PR tier's map (below)
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
-        run: lscpu | grep "Model name"; python -m pytest -q -n 3 --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
+          ORRUNFX_TEST_TRAIL: ${{ runner.temp }}/test-trail
+        # The watch line says each minute how much memory is left and which test each process is in: a machine that
+        # runs out shuts down and leaves nothing but this log (nightly and PR 707's queue run, 2026-12-24).
+        run: |
+          python tests/orrunfx_trail.py watch "$ORRUNFX_TEST_TRAIL" & trap "kill $!" EXIT
+          lscpu | grep "Model name"
+          python -m pytest -q -n 3 --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
         # not on PRs or the merge queue: speed limits only warn there, so the run proved nothing (nightly enforces them)

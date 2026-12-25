@@ -476,6 +476,9 @@ class GasDomainSolver:
         """Move sources that ride on bodies to where their body is now, with its velocity and spin."""
         cache = {}
         for s, src in zip(self.scene_sources, self.gas.sources, strict=True):
+            if getattr(s, "path", None):  # it hangs on something that keys move (core/attach.py)
+                self._along(s, src)
+                continue
             if not s.attach_to:
                 continue
             solver, i = self._bodies[s.attach_to]
@@ -491,6 +494,24 @@ class GasDomainSolver:
             share = s.ride_push / self.domain.time_scale  # the gas's seconds are not the body's
             src.velocity = tuple(np.array(s.velocity, float) + share * qd[i, :3])
             src.spin = tuple(float(share * x) for x in qd[i, 3:])
+
+    def _along(self, s, src) -> None:
+        """Move a source along the path it was given, a place and a turn a frame, with that motion's velocity and spin."""
+        from scipy.spatial.transform import Rotation
+
+        t = self.frame + self._calls / max(1, self._total_calls)
+        last = len(s.path) - 1
+        i = min(int(t), last)
+        j = min(i + 1, last)
+        w = min(t, last) - i
+        (_, a, Ra), (_, b, Rb) = s.path[i], s.path[j]
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        turn = Rotation.from_matrix(np.asarray(Rb) @ np.asarray(Ra).T).as_rotvec()
+        R = Rotation.from_rotvec(w * turn).as_matrix() @ np.asarray(Ra)
+        src.transform = (*((1.0 - w) * a + w * b), *Rotation.from_matrix(R).as_quat())
+        share = s.ride_push * self.fps / self.domain.time_scale  # the gas's seconds are not the source's
+        src.velocity = tuple(R @ np.array(s.velocity, float) + share * (b - a))
+        src.spin = tuple(float(share * x) for x in turn)
 
     def reaction_forces(self, source: str) -> ForceBatch | None:
         """Air drag of the gas on the bodies of ``source`` (lagged two-way coupling)."""

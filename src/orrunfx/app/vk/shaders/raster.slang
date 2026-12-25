@@ -255,6 +255,29 @@ Targets sheets_over_fs(BgOut i) {
     return t;
 }
 
+// The outline round the selected object: ``mask`` is that object drawn alone (its normal target: alpha 0 = not there)
+struct OutlineArgs { Texture2D<float4> mask; float4 line; float4 key; float width; float pad; };
+ParameterBlock<OutlineArgs> OutlineIn;
+
+[shader("fragment")]
+Targets outline_fs(BgOut i) {
+    int2 p = int2(i.pos.xy);
+    if (OutlineIn.mask.Load(int3(p, 0)).a > 0.5) discard;
+    float near = 0.0, wide = 0.0;
+    for (int k = 0; k < 16; k++) {
+        float2 o;
+        sincos(float(k) * 0.3926991, o.x, o.y);
+        near = max(near, step(0.5, OutlineIn.mask.Load(int3(p + int2(round(o * OutlineIn.width)), 0)).a));
+        near = max(near, step(0.5, OutlineIn.mask.Load(int3(p + int2(round(o * OutlineIn.width * 0.5)), 0)).a));
+        wide = max(wide, step(0.5, OutlineIn.mask.Load(int3(p + int2(round(o * (OutlineIn.width + 1.0))), 0)).a));
+    }
+    if (near + wide < 0.5) discard;
+    Targets t;
+    t.color = near > 0.5 ? OutlineIn.line : OutlineIn.key;  // a dark rim outside it: it reads on any shot
+    t.normal = 0.0;
+    return t;
+}
+
 // ---------------------------------------------------------------- thick lines
 // Each segment (a pair of points) becomes a screen-space quad ``width`` pixels wide with square caps, cut at the
 // camera plane (the GL viewport's geometry shader). Six vertices a segment; the fragment fades the outer half pixel.

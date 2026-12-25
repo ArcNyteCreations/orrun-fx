@@ -217,12 +217,13 @@ def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> R
 
 
 def solve_frames(lim, goals: list[Goal], targets: np.ndarray, Q0=None, iters: int = 20, tol: float = TOL,
-                 chunk: int = 256) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+                 chunk: int = 256, slide: str = "project") -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
     """Many poses at once: the same ``goals`` (joints, offsets, chains, weights) with per-pose ``targets``
     (N, G, 3), each pose descending from ``Q0`` (N, D) (default rest) by damped least squares, all poses in one
     batched forward kinematics and one batched limit check per step. Every step kept is allowed (the longest of
     1, 1/2, 1/4... that keeps every limit; a pose whose every step breaks one slides along it by projection, as
-    ``solve`` does). Returns (Q (N, D), errors (N, G) metres). Retargeting and baking
+    ``solve`` does; ``slide`` "joints" holds one joint at a time still instead, some ten times quicker and a little less
+    close at a limit). Returns (Q (N, D), errors (N, G) metres). Retargeting and baking
     use it: frames are independent, so a clip costs about as much as a few poses."""
     targets = np.asarray(targets, np.float64)
     N = len(targets)
@@ -231,11 +232,11 @@ def solve_frames(lim, goals: list[Goal], targets: np.ndarray, Q0=None, iters: in
     errs = np.zeros((N, len(goals)))
     for a in range(0, N, chunk):
         Q[a : a + chunk], errs[a : a + chunk] = _descend_frames(lim, goals, targets[a : a + chunk],
-                                                                Q[a : a + chunk], free, iters, tol)  # fmt: skip
+                                                                Q[a : a + chunk], free, iters, tol, slide)  # fmt: skip
     return Q, errs
 
 
-def _descend_frames(lim, goals, tg, Q, free, iters, tol):
+def _descend_frames(lim, goals, tg, Q, free, iters, tol, slide="project"):
     from .limits import _rodrigues
 
     n, nf = len(Q), len(free)
@@ -323,15 +324,28 @@ def _descend_frames(lim, goals, tg, Q, free, iters, tol):
         live[idx[~better & ~blocked]] = False  # converged: the best step is allowed and no better
         stuck = np.flatnonzero(~better & blocked)
         if len(stuck):
-            Cs = C[stuck][:, :2].reshape(-1, lim.D)
-            Ps = np.asarray(lim.project(Cs), np.float64).reshape(-1, lim.D)
+            if slide == "joints":
+                still = np.unique(dj)
+                n2 = 2 * len(still)
+                # (S, joints, 2, D): the full and a quarter step
+                Ps = np.repeat(C[stuck][:, None, [0, 2]], len(still), 1)
+                for i, j in enumerate(still):
+                    own = free[dj == j]
+                    Ps[:, i][:, :, own] = q[stuck][:, None, own]
+                Ps = Ps.reshape(-1, lim.D)
+                fine = (lim.values(Ps, cols) <= 1.0 + 1e-6).all(1).reshape(len(stuck), n2)
+            else:
+                Cs = C[stuck][:, :2].reshape(-1, lim.D)
+                Ps = np.asarray(lim.project(Cs), np.float64).reshape(-1, lim.D)
+                n2 = 2
+                fine = np.ones((len(stuck), 2), bool)
             Rs_, ts_, Pss = fk(Ps)
-            es = np.linalg.norm(Pss - np.repeat(tg[idx[stuck]], 2, 0), axis=2).reshape(len(stuck), 2, -1)
-            sc = (es**2 * wg).sum(2)
+            es = np.linalg.norm(Pss - np.repeat(tg[idx[stuck]], n2, 0), axis=2).reshape(len(stuck), n2, -1)
+            sc = np.where(fine, (es**2 * wg).sum(2), np.inf)
             b2 = np.argmin(sc, 1)
             # a slide must gain (1 % of the squared error, or reach the tolerance) to be worth another projection
             ok2 = sc[np.arange(len(stuck)), b2] < np.minimum(0.99 * cur[stuck], cur[stuck] - 1e-14)
-            pk = np.flatnonzero(ok2) * 2 + b2[ok2]
+            pk = np.flatnonzero(ok2) * n2 + b2[ok2]
             r2 = idx[stuck[ok2]]
             Q[r2], E[r2] = Ps[pk], es[np.flatnonzero(ok2), b2[ok2]]
             R[r2], t[r2], P[r2] = Rs_[pk], ts_[pk], Pss[pk]

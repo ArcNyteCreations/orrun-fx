@@ -65,6 +65,10 @@ jobs:
         id: machine
         run: |
           echo "cpu=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9\n' '-')" | tee -a "$GITHUB_OUTPUT"
+          # Without AVX-512 (AMD EPYC 7763) LLVM takes over twice as long and more memory to optimise a film program: in
+          # 14 runs on 2026-12-24 no part passed there. Unoptimised programs give the same pictures and compile in
+          # less than half the time.
+          grep -qw avx512f /proc/cpuinfo || echo GALLIVM_PERF=nopt | tee -a "$GITHUB_ENV"
       - name: More swap
         # one live view test and three shader compiles take over 16 GB at times, and a machine out of memory is shut down
         run: |
@@ -82,7 +86,9 @@ jobs:
           # the Slang renderer builds the shared brick page table with orrunfx.unified.layout (docs/BRICK_LAYOUT.md)
           PYTHONPATH: ${{ github.workspace }}/src
           ORRUNFX_REQUIRE_OIDN: "1"  # the step above installed it: film mode's denoiser test must not skip
-        run: python -m pytest -q -p no:cacheprovider -n ${{ matrix.workers }} --dist loadgroup --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.select }}
+        run: |
+          sudo prlimit --pid $$ --stack=1073741824:unlimited  # LLVM recurses deeply in an unoptimised program
+          python -m pytest -q -p no:cacheprovider -n ${{ matrix.workers }} --dist loadgroup --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.select }}
       - name: Keep them for the next run (a failed run's too, so what it finished isn't done again)
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

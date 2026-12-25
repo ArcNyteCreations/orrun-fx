@@ -97,6 +97,17 @@ def _box_mesh(ctx, inputs, p):
     return {"geometry": Geometry.from_polys(corners, faces)}
 
 
+@node("empty", "Empty", "geometry", "geometry", outputs=[GEO_OUT],
+      params={"center": ParamSpec("Center", unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True, help="Where it is"),
+              "size": ParamSpec("Size", "m", 0.001, 10_000.0, 0.01, 5.0, 0.01, help="How large its mark is drawn in the view"),
+              "show": ParamSpec("Drawn as", choices=("axes", "cube", "sphere", "circle", "arrow"), help="Its mark in the view")},
+      defaults={"center": (0.0, 0.0, 0.0), "size": 0.25, "show": "axes"},
+      summary="A point to attach things to, seen only in the view")
+def _empty(ctx, inputs, p):
+    """Makes nothing that a render shows: a place with a turn and a size, for other objects to hang on."""
+    return {"geometry": Geometry()}
+
+
 @node("sphere_mesh", "Sphere", "geometry", "geometry", outputs=[GEO_OUT],
       params={"radius": ParamSpec("Radius", "m", 0.001, 10_000.0, 0.05, 5.0, 0.01),
               "rows": ParamSpec("Rings", "", 3, 1000, 3, 64, 1, 0, integer=True, help="Rings from pole to pole"),

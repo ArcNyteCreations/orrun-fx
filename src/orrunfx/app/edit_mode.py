@@ -366,6 +366,26 @@ class EditMode(QObject):
 
     # -- modes ----------------------------------------------------------------------------------------------
     def set_mode(self, mode: str) -> bool:
+        was, self.win.engine.own_space = self.win.engine.own_space, self._own_space(mode)
+        ok = self._set_mode(mode)
+        if not ok:
+            self.win.engine.own_space = was
+        elif was != self.win.engine.own_space:
+            self.win._refresh_flags()
+            if self.win.engine.own_space:
+                self.win.notice("It is attached, so it is shown at its own place while you work on it. Tab puts it back", 6000)
+        return ok
+
+    def _own_space(self, mode: str) -> frozenset:
+        """The object being modelled, when it hangs on another one: brushes and points work in its own place."""
+        from ..core import attach as AT
+
+        got = self.win.ops.current() if mode not in ("object", "rig") else None
+        if got is None or not got[1] or not AT.stages((self.win.engine.scene.graph.get("props") or {}).get(got[0])):
+            return frozenset()
+        return frozenset([got[0]])
+
+    def _set_mode(self, mode: str) -> bool:
         if mode not in MODES:
             raise ValueError(f"unknown mode {mode!r}")
         if mode != "object" and mode not in NOT_READY:

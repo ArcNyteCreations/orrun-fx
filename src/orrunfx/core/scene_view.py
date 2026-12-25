@@ -14,6 +14,7 @@ MAY_READ = {"scatter_things": ("cull", "fade_to"), "grow_plants": ("by_camera",)
 FINAL = "scene_final"
 DIFFER = {FINAL, "plant_wind", "scatter_things", "grow_plant", "grow_plants", "plant_community", "dead_wood"}  # nodes that make something else for the final picture
 _final: ContextVar[bool] = ContextVar("final picture", default=False)
+_carried: ContextVar[bool] = ContextVar("everything where it is carried to", default=False)
 _through: ContextVar[str | None] = ContextVar("the camera of this picture", default=None)
 
 
@@ -28,6 +29,16 @@ def final():
 
 
 @contextmanager
+def carried():
+    """While this is open, an attached object that is being modelled is where it is carried to as well: a picture to keep."""
+    was = _carried.set(True)
+    try:
+        yield
+    finally:
+        _carried.reset(was)
+
+
+@contextmanager
 def through(camera: str):
     """While this is open, Render Camera is this Camera node and not the one in use: a take's picture."""
     was = _through.set(camera or None)
@@ -37,9 +48,13 @@ def through(camera: str):
         _through.reset(was)
 
 
-def for_picture(data: dict, scene=None, frame: float = 0.0, motion=None) -> dict:
+def for_picture(data: dict, scene=None, frame: float = 0.0, motion=None, still=()) -> dict:
     """The graph to cook now: ``data``, with ``scene``'s camera where it is at ``frame`` when that moves, marked as final while
-    :func:`final` is open."""
+    :func:`final` is open, and what is attached to something carried to where that is (core/attach.py; all but ``still``)."""
+    if data.get("props"):
+        from .attach import placed
+
+        data = placed(data, scene, frame, motion, () if _carried.get() else still)
     if scene is not None and data.get("view") is not None and (moves(data) or _through.get()):
         data = {**data, "view": view_of(scene, frame, motion) or data["view"]}
     return {**data, "final": True} if _final.get() else data

@@ -14,6 +14,7 @@ import numpy as np
 
 from ..core import instances as I
 from ..core.geometry import Geometry
+from ..core.np_compat import trapezoid
 from ..terrain.fmath import hash2, unit
 
 
@@ -240,7 +241,7 @@ def travelled(keys, frame: float, fps: float) -> float:
 
     n = max(int(np.ceil(abs(frame))), 1) * 2
     at = np.linspace(0.0, frame, n + 1)
-    return float(np.trapezoid([evaluate_keys(keys, f) for f in at], at) / max(fps, 1e-6))
+    return float(trapezoid([evaluate_keys(keys, f) for f in at], at) / max(fps, 1e-6))
 
 
 PLANTS = "plants"  # the name a force's Weights use for every plant
