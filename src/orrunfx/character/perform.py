@@ -147,8 +147,10 @@ class PerformCommands(DressCommands):
             raise _err(f"{name} has no face that moves; people made with new_person have one")
         return c, face, float(c.fps) / float(self.scene.settings.fps)
 
-    def _face_layer(self, c, layer: str, channels: dict, label: str, mode: str = "add", **fields) -> None:
+    def _face_layer(self, c, layer: str, channels: dict, label: str, mode: str = "add", look: dict | None = None, **fields) -> None:
         layers = [dict(x) for x in c.layers if x["name"] != layer]
+        if look is not None:  # the eyes' part of the same change
+            layers = [look if x["name"] == LOOK else x for x in layers]
         was = next((x for x in c.layers if x["name"] == layer), {"weight": 1.0, "mute": False})
         if channels:
             layers.append({"name": layer, "mode": mode, "weight": was["weight"], "mute": was["mute"], "channels": channels})
@@ -415,11 +417,13 @@ class PerformCommands(DressCommands):
 
     # -- the voice ------------------------------------------------------------------------------------------------
     def character_say(self, name: str, text: str = "", voice: str = "", sound: str = "", frame: float = 0.0,
-                      feeling: str = "", strength: float = 1.0, volume: float = 1.0, language: str = "English") -> dict[str, Any]:  # fmt: skip
+                      feeling: str = "", strength: float = 1.0, volume: float = 1.0, language: str = "English",
+                      head: float = 1.0) -> dict[str, Any]:  # fmt: skip
         """Character ``name`` says a line from ``frame``, with lip sync. Give a recording (``sound``: a WAV), or ``text``
         and a description of the ``voice`` ("a ten year old girl, clear and soft, full of wonder"): then the voice is
         made up from that description (Qwen3-TTS; no real person's voice is copied). ``feeling`` (an expression's name)
-        colours how the mouth moves, ``strength`` how far. The line's face is a layer named after it, its sound goes
+        colours how the mouth moves, ``strength`` how far. ``head``: how much the head moves with the voice (0 not at all, 1 as people's
+        do); the eyes stay on what they look at. The line's face is a layer named after it, its sound goes
         into rendered videos. One undo step. Needs the audio2face component, and qwen3-tts for ``text``."""
         from ..anim import keys as K
         from ..audio import wav
@@ -458,19 +462,37 @@ class PerformCommands(DressCommands):
         channels = {CHANNEL + q: [K.make(a + i, round(float(v), 4), "linear") for i, v in enumerate(w[:, j])]
                     for j, q in enumerate(track.names)
                     if q in face.index and not q.startswith(OURS) and w[:, j].max() > 0.01}  # fmt: skip
+        nod = _number("head", head, 0.0, 3.0)
+        look = next((dict(x) for x in c.layers if x["name"] == LOOK), None)
+        if nod:
+            from . import gaze, talk
+
+            first = max(0, int(np.floor(a - talk.BREATH_SECONDS * float(c.fps))))
+            frames = np.arange(first, int(np.ceil(a)) + n + int(0.5 * float(c.fps)) + 1, dtype=float)
+            turns = nod * talk.head_turns(x.mean(1) if x.ndim == 2 else x, rate, (frames - a) / float(c.fps), len(x) % 9973)
+            turns[[0, -1]] = 0.0
+            channels |= gaze.nods(c, turns, frames)
+            if look:
+                look["channels"] = gaze.held(look["channels"], frames, turns)
         taken = {x["name"] for x in c.speech} | {x["name"] for x in c.layers}
         line = next(f"line {i}" for i in range(1, 10**6) if f"line {i}" not in taken)
         said = {"name": line, "sound": str(path), "start": a, "volume": vol, "text": text}
-        self._face_layer(c, line, channels, f"{name} says a line", speech=[*c.speech, said])
+        self._face_layer(c, line, channels, f"{name} says a line", look=look, speech=[*c.speech, said])
         return {"name": name, "line": line, "sound": str(path), "seconds": round(len(x) / rate, 3),
-                "start": float(frame), "end": float(frame) + n / s, "shapes": sorted(p[len(CHANNEL):] for p in channels)}  # fmt: skip
+                "start": float(frame), "end": float(frame) + n / s, "shapes": sorted(p[len(CHANNEL):] for p in channels if p.startswith(CHANNEL))}  # fmt: skip
 
     def character_stop_saying(self, name: str, line: str) -> dict[str, Any]:
         """Take a line (its name from ``character_say``) and its lip sync off character ``name``. One undo step."""
         c, _face, _s = self._face_of(name)
         if not any(x["name"] == line for x in c.speech):
             raise _err(f"{name} has no line {line!r}; there is {[x['name'] for x in c.speech]}")
-        self._face_layer(c, line, {}, f"{name}: {line} off", speech=[x for x in c.speech if x["name"] != line])
+        from . import gaze
+
+        look = next((dict(x) for x in c.layers if x["name"] == LOOK), None)
+        turns, frames = gaze.nodded(c, next((x["channels"] for x in c.layers if x["name"] == line), {}))
+        if look and len(frames):  # the eyes made up for the head's part of the line
+            look["channels"] = gaze.held(look["channels"], frames, -turns)
+        self._face_layer(c, line, {}, f"{name}: {line} off", look=look, speech=[x for x in c.speech if x["name"] != line])
         return {"name": name, "lines": [x["name"] for x in c.speech]}
 
 

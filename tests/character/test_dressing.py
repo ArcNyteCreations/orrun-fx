@@ -339,3 +339,16 @@ def test_clothes_go_out_with_the_skeleton(scene):
     assert len(by["Man_skin"].data.counts) < len(whole) and by["Man_skin"].data.skin is not None
     red = next(m for m in doc.materials if m.name == "Man.top")
     assert red.colour[0] > 2 * red.colour[1]
+
+
+def test_hair_deep_in_a_bent_neck_comes_out():
+    from orrunfx.character.hairdo import _off_the_neck
+
+    a, z = np.meshgrid(np.linspace(0, 2 * np.pi, 40, endpoint=False), np.linspace(0, 0.1, 21))
+    skin = np.stack([0.05 * np.cos(a), 0.05 * np.sin(a), z], 2).reshape(-1, 3)
+    q = np.arange(20 * 40).reshape(20, 40)
+    b = np.roll(q, -1, 1)
+    tris = np.concatenate([np.stack([q, b, b + 40], 2), np.stack([q, b + 40, q + 40], 2)]).reshape(-1, 3)
+    x = np.tile([0.05, 0.0, 0.05], (3, 6, 1))
+    x[:, 2:, 0] -= np.array([0.01, 0.025, 0.035])[:, None]
+    assert np.hypot(*_off_the_neck(x, skin, tris)[:, 2:, :2].reshape(-1, 2).T).min() > 0.049

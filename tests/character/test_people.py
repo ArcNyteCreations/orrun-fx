@@ -135,6 +135,64 @@ def test_look_at_lands_on_the_target(scene):
         scene.character_look_at("Girl", [0.0, 5.0, 1.0], frame=10)  # behind them
 
 
+def test_a_wide_look_takes_the_upper_back_along(scene):
+    scene.character_motion("Girl", seconds=2)
+    c = scene.scene.characters[0]
+
+    def back():
+        look = next(x["channels"] for x in c.layers if x["name"] == "look at")
+        return max((abs(k[1]) for n, ks in look.items() if n.startswith("c_spine") for k in ks), default=0.0)
+
+    scene.character_look_at("Girl", [0.0, -3.0, 1.3], frame=10, seconds=0.5)
+    assert back() < 0.5  # a glance is for the eyes and head alone
+    got = scene.character_look_at("Girl", [0.7, -3.0, 3.6], frame=10, seconds=0.5)
+    assert 1.0 < back() < 10.0 and got["short_by"] < 1.0
+
+
+def _gaze(c, frame):
+    """(turn of the head, where the left eye points against the body), degrees to the left and up."""
+    from orrunfx.character import gaze
+
+    ch, w = gaze._world(c, frame / c.fps)
+    turn, _ = gaze._head(ch, w)
+    on = F.weights_at(c, F.find(c.package), frame / c.fps)
+    names = F.find(c.package).names
+    v = {d: float(on[list(names).index(f"eyeLook{d}Left")]) * F.TURN[d] for d in F.TURN}
+    a, b = np.radians([v["Out"] - v["In"], v["Up"] - v["Down"]])
+    d = turn @ np.array([np.sin(a) * np.cos(b), -np.cos(a) * np.cos(b), np.sin(b)])
+    return np.array(gaze.angles(turn @ np.array([0.0, -1.0, 0.0]))), np.array(gaze.angles(d))
+
+
+def test_the_head_moves_with_the_voice_and_the_eyes_stay(scene, tmp_path, monkeypatch):
+    """Dips on the loud syllables, still again after the line, the gaze on its target throughout; off again with the line."""
+    from orrunfx.audio import wav
+    from orrunfx.audio.voice import lipsync
+
+    rate = 24_000
+    t = np.arange(int(1.5 * rate)) / rate
+    loud = np.exp(-(((t - 0.4) / 0.06) ** 2)) + np.exp(-(((t - 1.1) / 0.06) ** 2))
+    path = wav.write(tmp_path / "a.wav", 0.5 * loud * np.sin(2 * np.pi * 220 * t), rate, 24)
+    flat = lipsync.FaceTrack(names=["jawOpen"], weights=np.full((90, 1), 0.2), fps=60.0)
+    monkeypatch.setattr(lipsync, "track", lambda *a, **k: flat)
+    scene.character_motion("Girl", seconds=4)
+    scene.character_look_at("Girl", [0.5, -3.0, 2.0], frame=0, seconds=0.3)
+    c = scene.scene.characters[0]
+    fps = float(c.fps)
+    frames = [round((1.0 + s) * fps) for s in (0.2, 0.4, 0.7, 1.1, 1.3, 2.2)]
+    before = [_gaze(c, f) for f in frames]
+    scene.character_say("Girl", sound=str(path), frame=round(fps), head=1.5)
+    after = [_gaze(c, f) for f in frames]
+    nod = np.array([a[0] - b[0] for a, b in zip(after, before, strict=True)])
+    assert nod[1, 1] < -1.0 and nod[3, 1] < -1.0  # down on both syllables
+    assert np.abs(nod[:-1]).max() < 12 and np.abs(nod[-1]).max() < 0.05
+    assert max(np.abs(a[1] - b[1]).max() for a, b in zip(after, before, strict=True)) < 1.0
+    scene.character_stop_saying("Girl", "line 1")
+    gone = [_gaze(c, f) for f in frames]
+    assert max(np.abs(np.subtract(a, b)).max() for a, b in zip(gone, before, strict=True)) < 0.1
+    scene.character_say("Girl", sound=str(path), frame=round(fps), head=0)
+    assert not any(n.startswith("c_") for n in c.layers[-1]["channels"])
+
+
 def test_expression_and_blink_are_undo_steps(scene):
     scene.face_expression("Girl", "smile", frame=10)
     assert scene.character_face("Girl", 10)["shapes"]["mouthSmileLeft"] == pytest.approx(0.55, abs=1e-3)

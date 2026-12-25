@@ -12,6 +12,9 @@ from .face import CHANNEL, TURN
 
 HEAD = ("c_neck", "c_head")
 SHARE = (0.4, 0.6)  # how neck and head split the head's turn
+TRUNK = ("c_spine2", "c_spine3")  # the upper back goes along with a wide turn
+TRUNK_SHARE = (0.09, 0.13)  # of such a turn, beside SHARE
+TRUNK_FROM = (8.0, 30.0)  # degrees of the head's turn where the back starts to help, and where it does all of its part
 MOST_HEAD = (65.0, 45.0)  # degrees sideways, up or down, that neck and head turn together
 EYES = {"side": 28.0, "up": 14.0, "down": 20.0}  # degrees people let their eyes turn before the head takes over
 SACCADE = 0.05  # seconds the eyes take to get there
@@ -76,32 +79,91 @@ def _smooth(x):
     return x**3 * (10 - 15 * x + 6 * x**2)
 
 
-def _turns(ch, pose: dict, yaw: float, pitch: float) -> dict[str, np.ndarray]:
-    """Euler degrees to add on neck and head so the head turns by ``yaw`` and ``pitch`` (its own rest axes, on top of
-    ``pose``): a few Gauss-Newton steps, the least turn that does it, without tilting the head."""
+def _helpers(ch, turn: float) -> dict[str, float]:
+    """{joint: its part} of the joints that turn the head by ``turn`` degrees."""
+    parts = dict(zip(HEAD, SHARE, strict=True))
+    if set(TRUNK) <= set(ch.skeleton.joints):
+        k = float(_smooth((abs(turn) - TRUNK_FROM[0]) / (TRUNK_FROM[1] - TRUNK_FROM[0])))
+        parts |= {j: k * p for j, p in zip(TRUNK, TRUNK_SHARE, strict=True) if k > 1e-3}
+    return parts
+
+
+def _turns(ch, pose: dict, yaw: float, pitch: float, parts: dict[str, float] | None = None) -> dict[str, np.ndarray]:
+    """Euler degrees to add on the joints of ``parts`` (None: neck and head) so the head turns by ``yaw`` and ``pitch`` (its own
+    rest axes, on top of ``pose``): a few Gauss-Newton steps, the least turn that does it, without tilting the head."""
     from scipy.spatial.transform import Rotation
 
     from splatchar.flesh.pose import world_from_spec
 
+    parts = parts or dict(zip(HEAD, SHARE, strict=True))
+
     def turned(x):
         p = {k: np.array(v, float) for k, v in pose.items()}
-        for j, part in zip(HEAD, x.reshape(2, 3), strict=True):
+        for j, part in zip(parts, x.reshape(-1, 3), strict=True):
             p[j] = p.get(j, np.zeros(3)) + part
         return _head(ch, world_from_spec(ch, p))[0]
 
-    now = turned(np.zeros(6))
-    goal = now @ Rotation.from_euler("ZX", [yaw, -pitch], degrees=True).as_matrix()
-    x = np.zeros(6)
-    even = np.diag(1.0 / np.repeat(SHARE, 3))
+    x = np.zeros(3 * len(parts))
+    goal = turned(x) @ Rotation.from_euler("ZX", [yaw, -pitch], degrees=True).as_matrix()
+    W = np.diag(np.repeat(list(parts.values()), 3))
     for _ in range(6):
         r = turned(x)
         err = np.degrees(Rotation.from_matrix(goal @ r.T).as_rotvec())
         if np.linalg.norm(err) < 1e-3:
             break
-        J = np.stack([np.degrees(Rotation.from_matrix(turned(x + e) @ r.T).as_rotvec()) for e in np.eye(6)], 1)
-        W = np.linalg.inv(even)
+        J = np.stack([np.degrees(Rotation.from_matrix(turned(x + e) @ r.T).as_rotvec()) for e in np.eye(len(x))], 1)
         x = x + W @ J.T @ np.linalg.solve(J @ W @ J.T + 1e-6 * np.eye(3), err)
-    return dict(zip(HEAD, x.reshape(2, 3), strict=True))
+    return dict(zip(parts, x.reshape(-1, 3), strict=True))
+
+
+def nods(c, turns: np.ndarray, frames: np.ndarray) -> dict[str, list]:
+    """Channels that turn the head by ``turns`` (T, 2: degrees to the person's left, up) at ``frames``, on neck and head."""
+    from ..anim import keys as K
+    from ..solvers.character import load_character, pose_at
+
+    ch = load_character(c)
+    pose = pose_at(c, float(frames[0]) / float(c.fps))
+    side, up = _turns(ch, pose, 1.0, 0.0), _turns(ch, pose, 0.0, 1.0)  # small turns simply add up
+    return {f"{j}.{q}": [K.make(float(f), round(float(a * side[j][i] + b * up[j][i]), 4), "linear")
+                         for f, (a, b) in zip(frames, turns, strict=True)]
+            for j in HEAD for i, q in enumerate(("rx", "ry", "rz"))}  # fmt: skip
+
+
+def nodded(c, channels: dict) -> tuple[np.ndarray, np.ndarray]:
+    """(turns, frames) that ``nods`` made these channels from."""
+    from ..anim import keys as K
+
+    names = [f"{j}.{q}" for j in HEAD for q in ("rx", "ry", "rz")]
+    if not all(n in channels for n in names):
+        return np.zeros((0, 2)), np.zeros(0)
+    frames = np.array([K.frame(k) for k in channels[names[0]]], float)
+    unit = nods(c, np.eye(2), frames[[0, 0]])
+    basis = np.array([[K.value(k) for k in unit[n]] for n in names], float)
+    value = np.array([[K.value(k) for k in channels[n]] for n in names], float)
+    return np.linalg.lstsq(basis, value, rcond=None)[0].T, frames
+
+
+def held(channels: dict, frames: np.ndarray, turns: np.ndarray) -> dict:
+    """The "look at" layer's ``channels`` with the eyes turned back by ``turns`` at ``frames``: they stay on what they look at
+    while the head moves by that much."""
+    from ..anim import keys as K
+    from ..anim.curve import value_at
+
+    out = dict(channels)
+    for side in ("Left", "Right"):
+        left = side == "Left"
+        for k, (plus, minus) in enumerate((("Out", "In") if left else ("In", "Out"), ("Up", "Down"))):
+            names = [f"{CHANNEL}eyeLook{d}{side}" for d in (plus, minus)]
+            if not any(n in channels for n in names):
+                continue
+            was = [np.array([float(value_at(channels[n], f)) if n in channels else 0.0 for f in frames]) for n in names]
+            now = was[0] * TURN[plus] - was[1] * TURN[minus] - turns[:, k]
+            for n, d, v in zip(names, (plus, minus), (now, -now), strict=True):
+                new = {float(f): K.make(float(f), round(float(x), 4), "linear")
+                       for f, x in zip(frames, np.clip(v / TURN[d], 0.0, 1.0), strict=True)}  # fmt: skip
+                old = [q for q in channels.get(n, []) if K.frame(q) not in new]
+                out[n] = sorted([*old, *new.values()], key=K.frame)
+    return out
 
 
 def look(c, face, target: np.ndarray, start: float, turn: float, end: float, share: float, old: dict, blink: bool):
@@ -133,9 +195,11 @@ def look(c, face, target: np.ndarray, start: float, turn: float, end: float, sha
         eyes = m[:3, :3] @ mid + m[:3, 3]
         return angles(r.T @ (target - place - eyes)), p
 
+    moved = (*HEAD, *(j for j in TRUNK if j in ch.skeleton.joints))
+
     def was(f):
         return {j: np.array([float(value_at(old[f"{j}.{q}"], f)) if f"{j}.{q}" in old else 0.0 for q in ("rx", "ry", "rz")])
-                for j in HEAD}  # fmt: skip
+                for j in moved}  # fmt: skip
 
     before = was(start)
     late = start + HEAD_LATE * fps
@@ -143,16 +207,16 @@ def look(c, face, target: np.ndarray, start: float, turn: float, end: float, sha
     if abs(yaw) > 150:
         raise CantLook("the target is behind them; turn the body first")
     hy, hp = (float(np.clip(share * a, -m, m)) for a, m in zip((yaw, pitch), MOST_HEAD, strict=True))
-    goal = _turns(ch, pose, hy, hp)
+    goal = dict.fromkeys(moved, np.zeros(3)) | _turns(ch, pose, hy, hp, _helpers(ch, float(np.hypot(hy, hp))))
     frames = np.unique(np.r_[start, np.arange(np.ceil(start), np.floor(end) + 1), end])
-    out: dict[str, list] = {f"{j}.{q}": [] for j in HEAD for q in ("rx", "ry", "rz")}
+    out: dict[str, list] = {f"{j}.{q}": [] for j in moved for q in ("rx", "ry", "rz")}
     eyes: dict[str, list] = {f"{CHANNEL}eyeLook{d}{side}": [] for d in TURN for side in ("Left", "Right")}
     first = {p: float(value_at(old[p], start)) if p in old else 0.0 for p in eyes}
     worst = 0.0
     for f in frames:
         k = float(_smooth((f - late) / turn))
-        now = {j: (1 - k) * before[j] + k * goal[j] for j in HEAD}
-        for j in HEAD:
+        now = {j: (1 - k) * before[j] + k * goal[j] for j in moved}
+        for j in moved:
             for q, v in zip(("rx", "ry", "rz"), now[j], strict=True):
                 out[f"{j}.{q}"].append(K.make(float(f), round(float(v), 4), "linear"))
         (y, p), _ = seen(f, now)

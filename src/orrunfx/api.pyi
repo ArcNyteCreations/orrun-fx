@@ -3266,12 +3266,13 @@ def character_look_at(name: str, target: list | str, frame: float = 0.0, seconds
     [group: people; changes the scene (undoable)]
     """
 
-def character_say(name: str, text: str = '', voice: str = '', sound: str = '', frame: float = 0.0, feeling: str = '', strength: float = 1.0, volume: float = 1.0, language: str = 'English') -> dict[str, Any]:
+def character_say(name: str, text: str = '', voice: str = '', sound: str = '', frame: float = 0.0, feeling: str = '', strength: float = 1.0, volume: float = 1.0, language: str = 'English', head: float = 1.0) -> dict[str, Any]:
     """
     Character ``name`` says a line from ``frame``, with lip sync. Give a recording (``sound``: a WAV), or ``text``
     and a description of the ``voice`` ("a ten year old girl, clear and soft, full of wonder"): then the voice is
     made up from that description (Qwen3-TTS; no real person's voice is copied). ``feeling`` (an expression's name)
-    colours how the mouth moves, ``strength`` how far. The line's face is a layer named after it, its sound goes
+    colours how the mouth moves, ``strength`` how far. ``head``: how much the head moves with the voice (0 not at all, 1 as people's
+    do); the eyes stay on what they look at. The line's face is a layer named after it, its sound goes
     into rendered videos. One undo step. Needs the audio2face component, and qwen3-tts for ``text``.
 
     [group: people; changes the scene (undoable)]
