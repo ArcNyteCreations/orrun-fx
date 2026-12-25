@@ -714,8 +714,8 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
             b.mesh(f"{name}.{part}", pts, np.arange(len(pts)).reshape(-1, 3), b.material("cotton", colour=store), normals=normals)
             continue
         if kind == "skin":  # a weak coat: a body lit by one hard lamp looked like plastic under the scans' stronger one
-            mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(), name=f"{name}.{part}",
-                                    bsdf=Principled(roughness=0.55, ior=1.44, coat_weight=0.05, coat_roughness=0.5,
+            mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(exact=part in look.exact), name=f"{name}.{part}",
+                                    bsdf=Principled(roughness=0.55, ior=1.44, coat_weight=0.0 if part in look.bare_shine else 0.05, coat_roughness=0.5,
                                                     coat_ior=1.44))
         else:  # an eye is wet; without a cornea in the file it gets the shine itself
             wet = {"coat_weight": 1.0, "coat_roughness": 0.03, "coat_ior": 1.376} if not cornea and any(

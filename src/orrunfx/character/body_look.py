@@ -23,9 +23,11 @@ from typing import Any
 
 import numpy as np
 
+from .skin_apart import hold_apart
+
 FOLDER = "look"
 MARK = "has_look"  # a file beside the folder: a package that lost its look folder says so
-VERSION = 3  # 2: skin parts that share one shell (``shell``, ``own``). 3: see-through sheets. Written only when a look has them
+VERSION = 3  # 2: skin parts that share one shell (``shell``, ``own``). 3: see-through sheets, ``apart``, ``exact``. Written only when a look has them
 SKIN_MM = 1.0  # skin cell and texel; a whole body at 1 mm is ~43,000 bricks and needs ~5 GB while it bakes
 AUTO = 0.0  # skin_mm: 1 mm cells with texels as fine as the file's own pictures (``skin_detail``)
 SKIN_MM_RANGE = (0.3, 4.0)
@@ -429,6 +431,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
     tmp.mkdir(parents=True)
     rep = welded(points)
     parts, arrays = [], {}
+    apart = points  # the skin's own rest shape: touching skin (closed lips) held apart, or the store would merge it
     if skin_mm != AUTO and (kind_of == "skin").any():
         least = np.ceil(_finest_cell(points[tris[kind_of == "skin"]]) * 1e5) / 100
         if skin_mm < least:
@@ -446,12 +449,20 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
 
     try:
         sel = np.nonzero((kind_of == "skin") & ok)[0]
-        pieces = _bake_pieces(points, tris, look, sel, skin_mm, log) if len(sel) else None
+        if len(sel):
+            held = hold_apart(points, rep[tris[sel]], (skin_mm or SKIN_MM) * 1e-3)
+            if held is not None:
+                apart = arrays["apart"] = held[rep]
+                log("skin that touches skin held apart for the bake")
+        pieces = _bake_pieces(apart, tris, look, sel, skin_mm, log) if len(sel) else None
         if pieces:
             found, steps, more = pieces
             notes += more
             for st, own, name in found:
                 add(name, "skin", st, sel, steps)
+                parts[-1]["exact"] = True
+                mats = np.unique(look.material[sel][own])
+                parts[-1]["file_roughness"] = all(look.materials[i].rough_mapped for i in mats)
                 if len(found) > 1:
                     k = len(parts) - 1
                     arrays[f"own{k}"] = own
@@ -459,7 +470,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
                     if k:
                         del arrays[f"ids{k}"], arrays[f"tris{k}"]
         elif len(sel):
-            st, steps = _bake_skin(points, tris, look, sel, skin_mm, log)
+            st, steps = _bake_skin(apart, tris, look, sel, skin_mm, log)
             add("skin", "skin", st, sel, steps)
         for i, k in enumerate(kinds):
             sel = np.nonzero((look.material == i) & ok)[0]
@@ -482,7 +493,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
             parts.append({"name": look.materials[i].name or f"part {i}", "kind": k, **says, "steps": 0, "bricks": 0})
         np.savez(tmp / "mesh.npz", rest=points, rgb=_live_colours(points, tris, look, kinds),
                  shown=np.nonzero(np.isin(kind_of, ("skin", "part")))[0].astype(np.int32), **arrays)  # fmt: skip
-        version = VERSION if any(p["kind"] in ("sheet", "clear") for p in parts) else 2 if any("shell" in p for p in parts) else 1
+        version = VERSION if "apart" in arrays or any(p["kind"] in ("sheet", "clear") or "exact" in p for p in parts) else 2 if any("shell" in p for p in parts) else 1
         doc = {"version": version, "topology": topology(tris), "points": len(points), "parts": parts,
                "notes": notes + look.notes, "skin_mm": skin_mm,
                "files": {p.relative_to(tmp).as_posix(): p.stat().st_size for p in sorted(tmp.rglob("*")) if p.is_file()}}
@@ -553,10 +564,24 @@ class BodyLook:
                 raise ValueError(f"{self.folder}: damaged ({e})") from None
         return self._stores
 
+    def baked(self, part: dict) -> np.ndarray:
+        """The rest points ``part``'s store was made from: the body's own, or its skin's with touching places held apart."""
+        return self.arrays.get("apart", self.rest) if part["kind"] == "skin" else self.rest
+
+    @property
+    def exact(self) -> set[str]:
+        """The skin parts whose colour tiles hold the file's own colour, to be drawn as that and not as the skin fit's."""
+        return {p["name"] for p in self.doc["parts"] if p.get("exact")}
+
+    @property
+    def bare_shine(self) -> set[str]:
+        """The skin parts whose roughness is the file's own: it says all of the shine, so no oily coat goes on top."""
+        return {p["name"] for p in self.doc["parts"] if p.get("file_roughness")}
+
     def _shell(self, k: int, part: dict, shell_map):
         """Part ``k``'s shell at rest. Measuring its room takes half a minute on a whole body, so the layers' depths are
         kept in the look folder (left out where it can't be written)."""
-        rest, tris = self.rest[self.arrays[f"ids{k}"]], self.arrays[f"tris{k}"]
+        rest, tris = self.baked(part)[self.arrays[f"ids{k}"]], self.arrays[f"tris{k}"]
         kept = self.folder / f"shell{k}.npz"
         depths = None
         try:
@@ -584,7 +609,7 @@ class BodyLook:
                 self._bared.clear()
             mid = np.asarray(shell.rest_shell, float)[shell.tets].mean(1)
             ids = self.arrays[f"ids{k}"]
-            self._bared[key] = ~hidden[ids[KDTree(self.rest[ids]).query(mid, workers=-1)[1]]]
+            self._bared[key] = ~hidden[ids[KDTree(self.baked(self.doc["parts"][k])[ids]).query(mid, workers=-1)[1]]]
         return self._bared[key]
 
     def posed_parts(self, posed: np.ndarray, shell_map, hidden=None) -> list[tuple[str, str, Any, Any]]:

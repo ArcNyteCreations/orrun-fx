@@ -19,6 +19,7 @@ from functools import lru_cache
 import numpy as np
 
 from . import scan_skin as SS
+from . import skin_optics as SO
 
 BASE_R = 8  # texels a tile side of the 1 mm store
 MOST_R = 64  # 0.125 mm, the most the tile fit takes: finer pictures are averaged down to it
@@ -222,8 +223,9 @@ def _texel_points(tiles, p, d, side: float) -> tuple[np.ndarray, np.ndarray]:
     return out, np.repeat(f, r * r)
 
 
-def _skin_values(st, cover, pts: np.ndarray, f: np.ndarray, rgb: np.ndarray, r: int) -> np.ndarray:
-    """The skin values (n, 6) of the texels of whole ``r`` x ``r`` tiles at ``pts``, facing ``f``, coloured ``rgb``."""
+def _skin_values(st, cover, pts: np.ndarray, f: np.ndarray, rgb: np.ndarray, r: int) -> tuple[np.ndarray, np.ndarray]:
+    """The skin values (n, 6) of the texels of whole ``r`` x ``r`` tiles at ``pts``, facing ``f``, coloured ``rgb``, and that
+    colour with the skin's own in place of hair's (n, 3; sRGB 0..255)."""
     n = np.zeros((len(pts), 3))
     n[np.arange(len(pts)), f // 2] = np.where(f % 2 == 0, 1.0, -1.0)
     e, d = (st._own_sample(k, pts, n, 0).astype(np.float64) for k in ("skin_epi", "skin_derm"))
@@ -232,7 +234,9 @@ def _skin_values(st, cover, pts: np.ndarray, f: np.ndarray, rgb: np.ndarray, r: 
     if cover is not None:  # under hair the colour is the hair's: the 1 mm fit has told the two apart
         hairy = cover.query(pts, distance_upper_bound=1.2e-3, workers=-1)[0] < np.inf
         out[hairy] = P[hairy]
-    return out
+        rgb = rgb.copy()
+        rgb[hairy] = np.clip(SO.lab_to_srgb(_model(P[hairy])), 0.0, 1.0) * 255.0
+    return out, rgb
 
 
 def _kept(st, new, chans) -> list:
@@ -266,7 +270,6 @@ def refine(
     ``rough_from_file``: whether a part's roughness is a picture (else the store's own values are kept); ``rougher`` is added to it."""
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
-    from ..character import skin_optics as SO
     from ..character import stores as S
     from ..unified import bricks as B
     from ..unified import materials as UM
@@ -341,10 +344,12 @@ def refine(
             tiles, made = {}, {}
             for name, key, r in (("normal", "normal", q.r), ("roughmetal", "orm", q.r), ("colour", "colour", q.r_skin)):
                 tiles[name] = t = Tiles(side, r).fit(p, d, np.concatenate(V[key]).astype(np.float32), iters=FIT_ITERS)
-                made[name] = new.encode_texels(chans[name], t.img)
+                if name != "colour":
+                    made[name] = new.encode_texels(chans[name], t.img)
             t = tiles["colour"]
             tp, tf = _texel_points(t, p, d, side)
-            fit = _skin_values(st, cover, tp + st.origin, tf, t.img.reshape(-1, 3), t.r)
+            fit, shown = _skin_values(st, cover, tp + st.origin, tf, t.img.reshape(-1, 3), t.r)
+            made["colour"] = new.encode_texels(chans["colour"], shown.reshape(t.img.shape).astype(np.float32))
             made["skin_epi"] = new.encode_texels(chans["skin_epi"], fit[:, [0, 1, 4]].reshape(-1, t.r * t.r, 3))
             made["skin_derm"] = new.encode_texels(chans["skin_derm"], fit[:, [2, 3, 5]].reshape(-1, t.r * t.r, 3))
             return t.keys, made

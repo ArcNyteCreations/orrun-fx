@@ -7,7 +7,11 @@ normal map and one roughness map a material, and applies the import's own ``bump
 Bump too fine for a texel is not dropped: it widens the highlight, so it goes into roughness.
 
 Character Creator does not publish its shader. The bump maps are added as slopes; the area roughness scales are added to
-the roughness map times its strength."""
+the roughness map times its strength.
+
+Skin drawn at that roughness is shinier than in CC4 itself. ``SKIN_ROUGHNESS_POWER`` brings it closer: the tuning of
+the author of cc_blender_tools (a Blender add-on for CC4 files, GPL; the number is a fact, no code is taken), not a formula
+of CC4's, checked on one body in Cycles against CC4's own picture."""
 
 from __future__ import annotations
 
@@ -27,9 +31,8 @@ STEEP = 0.1  # least blue a slope is read from
 MASKS = {"nmuil": ("nose", "mouth", "upperlid", "innerlid"), "cfulc": ("cheek", "forehead", "upperlip", "chin"),
          "en": ("ear", "neck"), "rgba": ("rchannel", "gchannel", "bchannel", "achannel")}
 MASK_NAMES = {"nmuil": "nosemouth", "cfulc": "cheekfore", "en": "earneck", "rgba": "rgbaarea"}  # fmt: skip
-
-
 CARDS = re.compile(r"lash|brow|hair|beard|mustache|moustache", re.I)
+SKIN_ROUGHNESS_POWER = 0.75  # its skin's roughness to ours: the setting soupday's cc_blender_tools uses for Cycles
 
 
 def _key(s: str) -> str:
@@ -273,9 +276,10 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
                 if x != rest:
                     areas.append((got[..., c], x - rest))  # the masks don't overlap: outside them all is ``rest``
         add += rest
+    power = SKIN_ROUGHNESS_POWER if rough is not None and "microroughnessscale" in v else 1.0  # its skin shader
     if micro is None and len(layers) < 2 and all(k == 1.0 and up for _i, k, up in layers):
         layers = []  # as it is
-    if not layers and micro is None and "roughness" not in used and scale == 1.0 and not add and not areas:
+    if not layers and micro is None and "roughness" not in used and scale == 1.0 and power == 1.0 and not add and not areas:
         return used, notes
     sizes = [i.shape[:2] for i, _k, _u in layers] + ([] if rough is None else [rough.shape])
     if micro is not None:
@@ -308,7 +312,7 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
         r = _at(rough, h, w, rows).astype(np.float32) / 255.0 * scale + add
         for img, x in areas:
             r = r + x * _at(img, h, w, rows).astype(np.float32) / 255.0
-        r = np.clip(r, 0.0, 1.0)
+        r = np.clip(r, 0.0, 1.0) ** power
         out[rows] = np.round(255.0 * np.clip((r**4 + 2.0 * lost) ** 0.25, 0.0, 1.0)).astype(np.uint8)
     if normal is not None:
         m.normal = normal

@@ -14,6 +14,13 @@ float vdh_alpha(float c)
     return clamp(1.0 - s * s, 0.0, 0.999999);
 }
 
+// ... and back: the colour of a deep medium with single-scattering albedo a (van de Hulst)
+float vdh_colour(float a)
+{
+    float s = sqrt(max(1.0 - a, 0.0));
+    return (1.0 - s) * (1.0 - 0.139 * s) / (1.0 + 1.17 * s);
+}
+
 float3 skin_table(StructuredBuffer<float4> tab, float lam)
 {
     float x = clamp(lam - 360.0, 0.0, 469.999);

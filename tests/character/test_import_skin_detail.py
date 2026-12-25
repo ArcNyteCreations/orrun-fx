@@ -10,6 +10,7 @@ import dressed_body as D
 import numpy as np
 import pytest
 from orrunfx_testing import fbx
+from scipy.spatial import KDTree
 
 from orrunfx.character import body_look as BL
 from orrunfx.character import cc_look as CC
@@ -111,7 +112,8 @@ def test_each_part_is_as_fine_as_its_pictures(baked):
     """D1, D2, D3."""
     pkg, v, f, look, report = baked
     got = BL.find(pkg, f)
-    assert [p["name"] for p in got.doc["parts"]] == [f"skin {n}" for n in NAMES] and got.doc["version"] == 2
+    assert [p["name"] for p in got.doc["parts"]] == [f"skin {n}" for n in NAMES] and got.doc["version"] == 3
+    assert got.exact == got.bare_shine == {p["name"] for p in got.doc["parts"]}
     assert any("Head at 0.12 mm" in n for n in report["notes"])
     for k, st in enumerate(got.stores()):
         mat = look.materials[k]
@@ -214,7 +216,8 @@ def test_character_creators_maps_are_combined(tmp_path):
     want = 0.2 * np.sin(2 * np.pi * (np.arange(512) + 0.5) / 32)
     assert np.abs(b[:, 1] / b[:, 2] - 0.5 * want / np.sqrt(1 - want**2)).max() < 0.02
     r = m.orm[256, :, 1] / 255
-    assert abs(r[100] - (0.5 * 0.8 + 0.05)) < 0.01 and abs(r[400] - (0.5 * 0.8 + 0.05 - 0.1)) < 0.01
+    k = CC.SKIN_ROUGHNESS_POWER
+    assert abs(r[100] - (0.5 * 0.8 + 0.05) ** k) < 0.01 and abs(r[400] - (0.5 * 0.8 + 0.05 - 0.1) ** k) < 0.01
     assert any("micro-normal" in n and "girl.json" in n for n in look.notes)
 
 
@@ -475,3 +478,49 @@ def test_cards_take_character_creators_colours(tmp_path):
     m.colour = grey
     CC._card(m, says, lambda n: {"hairrootmap": root, "hairidmap": np.full((8, 8, 4), 150, np.uint8)}.get(n))
     assert np.abs(m.colour[0, 0].astype(int) - (134, 67, 34)).max() <= 1  # half dyed where the strands' grey is the dye's
+
+
+def two_balls(gap: float):
+    """Two skin balls of 25 mm with ``gap`` metres between them, as closed lips have: (points, triangles)."""
+    from orrunrender.scene import uv_sphere
+
+    v, f = uv_sphere((0.0, 0.0, 0.0), 0.025, rings=48, segments=96)
+    v = np.asarray(v, float)[:, [2, 0, 1]]  # the poles, where triangles are finest, face each other
+    up = np.array([0.025 + 0.5 * gap, 0.0, 0.0])
+    return np.concatenate([v - up, v + up]), np.concatenate([f, np.asarray(f) + len(v)])
+
+
+def test_touching_skin_is_held_apart():
+    """Two surfaces 0.3 mm apart get room for the store's cells; skin further off stays where it is, to the bit."""
+    from orrunfx.character.skin_apart import GAP, hold_apart
+
+    p, f = two_balls(0.3e-3)
+    rep = BL.welded(p)
+    q = hold_apart(p, rep[f], 1e-3)[rep]
+    half = len(p) // 2
+    assert KDTree(p[:half]).query(p[half:])[0].min() < 0.4e-3
+    assert KDTree(q[:half]).query(q[half:])[0].min() > 0.75 * GAP * 1e-3
+    far = np.abs(p[:, 0]) > 0.04
+    assert far.any() and np.array_equal(q[far], p[far])
+    p, f = two_balls(8e-3)
+    assert hold_apart(p, BL.welded(p)[f], 1e-3) is None
+
+
+def test_closed_lips_keep_both_their_surfaces(tmp_path):
+    """In the baked store each spot of both surfaces has the skin at its place: none is merged or torn."""
+    p, f = two_balls(0.3e-3)
+    look = LR.FileLook(np.zeros(len(f), int), np.zeros((len(f), 3, 2)) + [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9]], [material(NAMES[0], 64)], [])
+    pkg = tmp_path / "b_v001" / "b.usda"
+    pkg.parent.mkdir()
+    BL.bake(pkg, p, f, look)
+    got = BL.find(pkg, f)
+    c = p[f]
+    on = np.nonzero((np.abs(c[..., 0]) < 1.5e-3).all(1) & (np.linalg.norm(np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]), axis=1) > 0))[0]
+    found = np.zeros(len(on), bool)
+    for part, st in zip(got.doc["parts"], got.stores(), strict=True):
+        back = got.baked(part)[f[on]].mean(1)
+        n = np.cross(got.baked(part)[f[on, 1]] - got.baked(part)[f[on, 0]], got.baked(part)[f[on, 2]] - got.baked(part)[f[on, 0]])
+        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        out, inn = st.distance(back + 0.5e-3 * n), st.distance(back - 0.5e-3 * n)
+        found |= (out > 0.2e-3) & (inn < -0.2e-3)
+    assert len(on) > 100 and found.mean() > 0.99

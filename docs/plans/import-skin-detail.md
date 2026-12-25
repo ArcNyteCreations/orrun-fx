@@ -71,6 +71,9 @@ bakes them in), changing the look after import.
   with the body; the denoiser's guides see past cards.
 - **D8** the CC4 test lights and cameras (`examples/cc4_compare/`) match the setup sheet's numbers.
 
+- **D10** two skin surfaces 0.3 mm apart (closed lips) both stay in the store, whole.
+- **D11** rendered skin shows the picture's colour, pale and pink skin included.
+
 The look check against CC4 on the licensed body runs on the owner's PC only, once that is free.
 
 ## Results (2026-12-24, 4 CPU cores, free body with made-up pictures)
@@ -87,9 +90,24 @@ The look check against CC4 on the licensed body runs on the owner's PC only, onc
 - Found on the way: bump maps without tangents of their own (OBJ, FBX, USD) were read with up and down swapped. Fixed
   for imported bodies; props and the Scan Skin Import node still read them the old way, since their results are shipped.
 - Character Creator's formulas are not published. Bump maps are added as slopes; roughness is the map times Original
-  Roughness Strength, plus Micro Roughness Scale, plus each area's scale. To be checked against CC4's own pictures.
+  Roughness Strength, plus Micro Roughness Scale, plus each area's scale, to the power 0.75 on skin. To be checked against CC4's own pictures.
 - The .json is read beside an FBX as well as an OBJ (tested through `import_package`). The FBX itself links only colour
   and normal map, so everything else comes from the .json.
+
+- Kestrel's first pictures (2026-12-24, rendered on the owner's PC and measured against Cycles and CC4) showed three faults of the import:
+  - **Lip line torn.** Surfaces less than about 2 mm apart run together in 1 mm cells. The skin is now stored from a copy of
+    the rest shape with such places held apart (`skin_apart.py`), and the shell closes them again. Edges of lids can still
+    miss specks: on a free head 0.5 % of spots had no surface near them, 2.2 % before.
+  - **Pale skin too dark, freckles weak.** The skin model can't make every colour a picture shows. Imported skin now takes
+    only the spread of light from the model, and its colour from the picture (`SkinParams.exact`), on a test ball within 1.5 L*.
+  - **Too glossy.** CC4 skin drawn at the roughness its settings add up to is shinier than in CC4. It is now raised to the
+    power 0.75. That is the tuning of soupday's cc_blender_tools (Blender add-on for CC4 files, GPL-3.0: read for facts, no
+    code taken), not CC4's published formula. On Kestrel in Cycles it came closer to CC4 than Unreal's mean of two
+    highlights (1.22 times). The thin coat we put on every body is left off where the
+    file brings a roughness. That closes part of the gap: lips, forehead and most of all the skin under the eyes stay shinier than CC4's. **Not read yet:** its specular
+    mask, cavity strength and mouth cavity map, lip gap shadow and edge roughness.
+  - Not faults: bounced light, the stored roughness, and plain gloss (a ball matches Cycles within about 1 %). CC4's own picture is tinted
+    cooler than the colour map, so our skin isn't tuned to it.
 
 ## Next step, not done here
 A CC4 FBX comes in at the wrong height (Kestrel: 1.797 m, approved 1.703 m). CC4 keeps body proportions as bone scale and

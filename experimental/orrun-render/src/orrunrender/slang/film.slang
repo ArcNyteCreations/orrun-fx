@@ -487,6 +487,12 @@ bool vis_skip(Hit h, int ray, int lm)
 }
 #endif
 
+#if FEAT_SPEC
+#define SKIN_ASKED(c) (c)
+#else
+#define SKIN_ASKED(c) ((c).xyzx)
+#endif
+
 static const float THIN_STEP = 1.0e-5;  // past a thin surface before the ray goes on (scene units)
 
 // OpenPBR thin_walled: what a thin transmissive surface hit along d lets straight through (transmission x
@@ -2571,6 +2577,12 @@ void film_body(uint3 tid)
                         }
                         float4 tcd4 = min(exp4(-(epi4 + es4)), tc4);
                         float4 tcs4 = tc4 - tcd4;
+                        if (R.g_mat_skb[m].w < 0.0)  // SkinParams.exact: what the layers send back, to the surface's colour
+                        {
+                            float4 rd4 = float4(vdh_colour(a4.x), vdh_colour(a4.y), vdh_colour(a4.z), vdh_colour(a4.w));
+                            float4 all4 = rc4 + tc4 * rd4 * etd4 / max(float4(1.0) - erd4 * rd4, float4(1.0e-3));
+                            beta = beta * col4(clamp(SKIN_ASKED(albedo) / max(all4, float4(1.0e-3)), float4(0.0), float4(8.0)));
+                        }
                         float mr = dot(rc4, float4(0.25));
                         float md = dot(tcd4, float4(0.25));
                         float ms = dot(tcs4, float4(0.25));
