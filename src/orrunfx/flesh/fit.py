@@ -62,8 +62,8 @@ class Warp:
 
         t = template()
         self.W = t.dense_weights()
-        hand = np.array([any(k in n for k in HANDS) for n in t.names])
-        use = self.W[:, hand].sum(1) < 0.05
+        hand = np.array([any(k in n for k in HANDS) and "twist" not in n for n in t.names])  # the twist joint is the forearm's
+        use = self.W[:, hand].sum(1) < 0.1
         R = bind[:, :3, :3] @ np.linalg.inv(a.bind[:, :3, :3])
         self.A = R * (np.maximum(sizes, 1e-3) / np.maximum(a.sizes, 1e-3))[:, None, None]
         self.t = bind[:, :3, 3] - np.einsum("jab,jb->ja", self.A, a.bind[:, :3, 3])
