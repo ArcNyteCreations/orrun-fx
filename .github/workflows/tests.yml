@@ -376,6 +376,21 @@ jobs:
           lscpu | grep "Model name"
           python -m pytest -q -n 3 --dist loadgroup --no-loadscope-reorder --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
+      - name: Which code this part passed on
+        id: tree
+        if: env.RUN_TESTS == 'true' && github.event_name == 'pull_request'
+        shell: bash
+        run: echo "id=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: List of passed tests, for the merge queue
+        if: env.RUN_TESTS == 'true' && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: passed-${{ steps.tree.outputs.id }}-linux-${{ matrix.shard }}of${{ needs.where.outputs.nshards }}
+          path: passed-linux-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true  # a rerun of this part
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
         # not on PRs or the merge queue: speed limits only warn there, so the run proved nothing (nightly enforces them)
         if: env.RUN_TESTS == 'true' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
@@ -417,21 +432,6 @@ jobs:
         with:
           path: impact-map.json
           key: test-impact-map-${{ github.sha }}-${{ github.run_id }}  # a re-run finds it saved already: fine
-      - name: Which code this part passed on
-        id: tree
-        if: env.RUN_TESTS == 'true' && github.event_name == 'pull_request'
-        shell: bash
-        run: echo "id=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
-      - name: List of passed tests, for the merge queue
-        if: env.RUN_TESTS == 'true' && github.event_name == 'pull_request'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: passed-${{ steps.tree.outputs.id }}-linux-${{ matrix.shard }}of${{ needs.where.outputs.nshards }}
-          path: passed-linux-${{ matrix.shard }}.json
-          if-no-files-found: ignore
-          retention-days: 7
-          overwrite: true  # a rerun of this part
       - name: Golden image differences
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
