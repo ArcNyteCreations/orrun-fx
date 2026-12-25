@@ -41,6 +41,8 @@ When the text says the land hides much of the water, the camera stands on the wr
 * **Box**: drag round the thing.
 * **Same Colour**: everything that looks like the clicked places, all over the photo: hundreds of snow patches in a few clicks. Shift+click
   something that only looks like it. **Range** is how unlike it may be.
+* **Leave Out** cuts other outlines out of this one. White flowers and dry branches near the camera look like snow: outline the bushes
+  with a click or two, then leave them out of the snow, and the lake with its glare too.
 
 **Put on the Land** paints only ground the photo shows. **Fill gaps** closes strips a dip or a bush hides, **Soft edge** fades it inwards, and
 **Leave Out What Stands in Front** uses the depth to skip people and trees near the camera. What a photo sees at a flat angle, such as the

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -457,6 +458,12 @@ class PhotoWindow(QWidget):
         self.smallest.valueChanged.connect(lambda _v: self.trace_again())
         for x in (self.part, self.reach, self.smallest):
             v.addWidget(x)
+        self.cuts: set[str] = set()
+        self.cut_btn = QPushButton("Leave Out: None")
+        self.cut_btn.setObjectName("photoCuts")
+        self.cut_btn.setToolTip("Outlines to cut out of this one: trace nearby bushes, then leave them out of the snow")
+        self.cut_btn.setMenu(QMenu(self.cut_btn))
+        v.addWidget(self.cut_btn)
         v.addWidget(self._button("Start Clicks Over", "photoClicksOver", "Forget this outline's clicks and trace afresh", self.clicks_over))
         v.addWidget(self._faint("ON THE LAND"))
         self.map_name = QLineEdit()
@@ -564,12 +571,33 @@ class PhotoWindow(QWidget):
             self.outlines.addItem(it)
             if o["name"] == self.outline:
                 self.outlines.setCurrentItem(it)
+        self._fill_cuts([o["name"] for o in outs])
         was = self.shore.currentData()
         self.shore.clear()
         self.shore.addItem("Shoreline: None", "")
         for o in outs:
             self.shore.addItem(f"Shoreline: {o['name']}", o["name"])
         self.shore.setCurrentIndex(max(0, self.shore.findData(was)))
+
+    def _fill_cuts(self, names: list[str]) -> None:
+        self.cuts &= set(names)
+        menu = self.cut_btn.menu()
+        menu.clear()
+        for n in names:
+            if n != self.outline:
+                act = menu.addAction(n)
+                act.setCheckable(True)
+                act.setChecked(n in self.cuts)
+                act.toggled.connect(lambda on, n=n: self.leave_out(n, on))
+        cut = [n for n in names if n in self.cuts and n != self.outline]
+        self.cut_btn.setText("Leave Out: " + (", ".join(cut) or "None"))
+        self.cut_btn.setEnabled(not menu.isEmpty())
+
+    def leave_out(self, name: str, on: bool) -> None:
+        self.cuts = self.cuts | {name} if on else self.cuts - {name}
+        cut = sorted(self.cuts - {self.outline})
+        self.cut_btn.setText("Leave Out: " + (", ".join(cut) or "None"))
+        self.trace_again()
 
     def _draw_marks(self, data: dict, outs: list) -> None:
         trace = self.tabs.currentIndex() == 1
@@ -868,6 +896,7 @@ class PhotoWindow(QWidget):
         self.outline = name
         self.outline_name.setText(name)
         how = next((o.get("how", {}) for o in self.data().get("outlines", ()) if o["name"] == name), {})
+        self.cuts = set(how.get("without", ()))
         if how and not how.get("drawn"):
             self.way = "colour" if how.get("like") else "box" if how.get("box") else "click"
             for w, v in ((self.reach, how.get("reach", self.reach.value())), (self.smallest, int(how.get("smallest", 0)))):
@@ -880,6 +909,7 @@ class PhotoWindow(QWidget):
 
     def new_outline(self) -> None:
         self.fresh = None
+        self.cuts = set()
         self.outline = ""
         self.outline_name.clear()
         self.outline_name.setFocus()
@@ -920,7 +950,8 @@ class PhotoWindow(QWidget):
         if box is None and not any(c[2] for c in clicks):
             return
         self.outline = name
-        args = {"clicks": clicks, "box": box, "size": self.part.currentData(), "same_colour": self.way == "colour", "reach": self.reach.value(), "smallest": float(self.smallest.value())}
+        args = {"clicks": clicks, "box": box, "size": self.part.currentData(), "same_colour": self.way == "colour", "reach": self.reach.value(), "smallest": float(self.smallest.value()),
+                "without": sorted(self.cuts - {name})}
         self._first("photo_outline", lambda e: e._photo_outline_job(self.photo, **args)[1], "Tracing…", {"name": name, **args})
 
     def trace_again(self) -> None:
