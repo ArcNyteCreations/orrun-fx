@@ -10,7 +10,7 @@ any of it aged into a ruin. Code: `src/orrunfx/village/` (what is built), `src/o
 |---|---|
 | A whole place | Library > Buildings > *Farming hamlet* and 14 more, or `village_add(work={"farming": 1})` |
 | It on your terrain | `village_add(on="land")`, or wire the terrain into **Village Layout** |
-| One house | Library > Buildings > *Cottage* and 25 more, or `building_add("cottage")` |
+| One house | Library > Buildings > *Cottage* and 25 more, or `building_add("cottage")`. On a terrain it stands on a level place of banked earth |
 | A ruin | Library > Buildings > *Ruined keep* and 5 more, or `building_add("keep", age=1.0, cause="attack")` |
 | One wall, roof, stair, floor, fence or table | The building part nodes: Tab, then *Villages and buildings* |
 

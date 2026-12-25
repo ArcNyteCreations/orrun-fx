@@ -356,13 +356,13 @@ class LibraryCommands:
     def _place_house(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         """One building, standing at ``pos``."""
         r = SRC.lookup(f"house:{key}")
-        return r["name"], self.building_add(key.replace("_", " "), at=pos)
+        return r["name"], self.building_add(key.replace("_", " "), at=pos, ground=True)
 
     def _place_ruin(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         from ..village.sets import RUINS
 
         r = RUINS[key]
-        return r.label, self.building_add(r.kind, r.people, pos, 0.0, r.age, r.cause, r.style, settings=r.settings, name=key)
+        return r.label, self.building_add(r.kind, r.people, pos, 0.0, r.age, r.cause, r.style, settings=r.settings, name=key, ground=True)
 
     def _place_start(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"start:{key}")

@@ -5608,9 +5608,10 @@ def village_read(node: str) -> dict:
     [group: villages; reads only]
     """
 
-def building_add(kind: str = 'cottage', people: str = 'human', at: list | None = None, turn: float = 0.0, age: float = 0.0, cause: str = 'time', style: str | None = None, seed: int = 1, detail: str = 'village', settings: dict | None = None, name: str | None = None) -> dict:
+def building_add(kind: str = 'cottage', people: str = 'human', at: list | None = None, turn: float = 0.0, age: float = 0.0, cause: str = 'time', style: str | None = None, seed: int = 1, detail: str = 'village', settings: dict | None = None, name: str | None = None, ground: bool | None = None) -> dict:
     """
     Put one building in the scene, as nodes you can go on editing. ``kind``: one of village_lists' buildings. ``at``: [x, y, z].
+    ``ground``: stand on the scene's terrain, whatever z says (without it: when ``at`` has no z).
     ``detail``: hero makes the rooms and furniture too. ``settings``: more of the Building node (wealth, wide, deep, storeys, roof, cover,
     pitch, wing, shed, loft, chimney, open, keep). Returns the nodes' names.
 

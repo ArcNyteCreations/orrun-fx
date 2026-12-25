@@ -318,6 +318,7 @@ class Rubble:
         self.nx, self.ny = int((b[2] - b[0] + 2 * g) / self.CELL) + 1, int((b[3] - b[1] + 2 * g) / self.CELL) + 1
         self.G = np.zeros((self.nx, self.ny))
         self.shut = np.zeros((self.nx, self.ny), bool)
+        self.tall = np.full(self.shut.shape, np.inf)  # how high the wall stands in a shut cell
         self.X = self.x0 + (np.arange(self.nx) + 0.5) * self.CELL
         self.Y = self.y0 + (np.arange(self.ny) + 0.5) * self.CELL
 
@@ -341,6 +342,7 @@ class Rubble:
                     i, j = int((p[0] - self.x0) / self.CELL), int((p[1] - self.y0) / self.CELL)
                     if 0 <= i < self.nx and 0 <= j < self.ny:
                         if h > 0.7:
+                            self.tall[i, j] = h if not self.shut[i, j] else max(self.tall[i, j], h)
                             self.shut[i, j] = True
                         else:
                             self.G[i, j] = max(self.G[i, j], h)
@@ -348,7 +350,14 @@ class Rubble:
             if h.kind != "open":
                 c = self.cells(h.x + h.way[0] * 0.4, h.y + h.way[1] * 0.4, 0.5 + 0.35 * h.wide * abs(h.way[1]), 0.5 + 0.35 * h.wide * abs(h.way[0]))
                 if c:
-                    self.shut[c] = True
+                    self.shut[c], self.tall[c] = True, np.inf
+
+    def brim(self, x, y, far) -> float:
+        """The lowest of what stands round a place: a heap slides down to it, and in a tower it can't rise over the walls."""
+        a = np.arange(12) * (math.pi / 6)
+        i = np.clip(((x + far * np.cos(a) - self.x0) / self.CELL).astype(int), 0, self.nx - 1)
+        j = np.clip(((y + far * np.sin(a) - self.y0) / self.CELL).astype(int), 0, self.ny - 1)
+        return float(np.where(self.shut[i, j], self.tall[i, j], self.G[i, j]).min())
 
     def rest(self, places, rx, ry, high):
         """The lowest of a few places for a piece; how high it lies there. None where walls stand in the way."""
@@ -358,7 +367,7 @@ class Rubble:
             if c is None or self.shut[c].any():
                 continue
             z = float(self.G[c].max())
-            if best is None or z < best[0]:
+            if (best is None or z < best[0]) and z < self.brim(x, y, 0.5 * (rx + ry) + 0.45) + 0.40:
                 best = (z, x, y, c)
         if best is None:
             return None
@@ -393,7 +402,7 @@ class Rubble:
             mud = stone == "mud"
             n = 0
             fails = 0
-            while left > 0 and n < most and fails < 400:
+            while left > 0 and n < most and fails < 1500:
                 e = shell_[rng.choice(len(shell_), p=share)]
                 out = 1.0 if rng.random() < 0.55 else -1.0
                 q = float(np.clip(rng.lognormal(math.log(0.20), 0.42), 0.09, 0.42)) * size ** 0.7

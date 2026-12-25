@@ -28,6 +28,19 @@ def _params(kind: str, given: dict, what: str) -> dict:
     return {k: json.dumps(v) if isinstance(v, dict | list) and k in ("rules", "extra", "changes", "settings") else v for k, v in given.items()}
 
 
+def _land(g) -> tuple[str, str] | None:
+    """The terrain things stand on in this scene: (node, its output)."""
+    if not any(n["type"].startswith("terrain") for n in g.nodes.values()):
+        return None
+    from .commands import CommandError
+
+    try:
+        src, out, into = _ground_in(g, None)
+    except CommandError:  # what is shown is no ground
+        return None
+    return (src, out) if into == "terrain" else None
+
+
 class VillageCommands:
     """Mixed into Engine."""
 
@@ -250,8 +263,9 @@ class VillageCommands:
         return {"building": building, "changes": mine, **({"no_room_for": none} if none else {}), "now": next((b for b in self.village_read(layout)["buildings"] if b["name"] == building), None)}
 
     def building_add(self, kind: str = "cottage", people: str = "human", at: list | None = None, turn: float = 0.0, age: float = 0.0, cause: str = "time", style: str | None = None, seed: int = 1, detail: str = "village",
-                     settings: dict | None = None, name: str | None = None) -> dict:  # fmt: skip
+                     settings: dict | None = None, name: str | None = None, ground: bool | None = None) -> dict:  # fmt: skip
         """Put one building in the scene, as nodes you can go on editing. ``kind``: one of village_lists' buildings. ``at``: [x, y, z].
+        ``ground``: stand on the scene's terrain, whatever z says (without it: when ``at`` has no z).
         ``detail``: hero makes the rooms and furniture too. ``settings``: more of the Building node (wealth, wide, deep, storeys, roof, cover,
         pitch, wing, shed, loft, chimney, open, keep). Returns the nodes' names."""
         from ..village.style import STYLES
@@ -263,15 +277,19 @@ class VillageCommands:
         p = _params("building", {"kind": kind, "people": people, "age": float(age), "cause": cause, "seed": int(seed), "detail": detail, "at": q[:3], "turn": float(turn), **(settings or {})}, "a building")
         p = {k: ("yes" if v else "no") if k in ("wing", "shed", "loft", "chimney") and isinstance(v, bool) else v for k, v in p.items()}
         made: dict = {}
+        stand = (at is None or len(at) < 3) if ground is None else ground
 
         def change(g):
             y = 60.0 * len(g.nodes)
+            land = _land(g) if stand else None
             last = made["building"] = _free(g, name or kind)
-            g.add_node("building", last, p, pos=[0.0, y])
+            g.add_node("building", last, {**p, "at": [*q[:2], 0.0]} if land else p, pos=[0.0, y])
             if style is not None:
                 made["style"] = _free(g, kind + "_style")
                 g.add_node("building_style", made["style"], {"base": style}, pos=[-230.0, y])
                 _wire(g, made["style"], "style", last, "style")
+            if land:
+                _wire(g, *land, last, "terrain")
             show = _show(g, last)
             if show != last:
                 made["shown"] = show

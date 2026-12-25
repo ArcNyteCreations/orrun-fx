@@ -12,6 +12,7 @@ from dataclasses import dataclass, fields, replace
 import numpy as np
 
 from ..scatter import Ground
+from ..scatter.ground import Land
 from ..terrain.core import Terrain
 from ..terrain.shapes import TerrainError
 from ..village import age as VA
@@ -288,11 +289,11 @@ _AUTO = ("as it comes", "yes", "no")
           "detail": pick("Detail", ("hero", "village", "far"), "village", "hero: rooms, stairs and furniture inside; village: every stone outside; far: plain walls and roofs"), "furnished": flag("Furnished", True, "With Detail at hero"),
           "models": flag("Library models", False, "Jars, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)"),
           "fine": num("Fineness", 1.0, 0.1, 4.0, (0.3, 2.0)), "open": num("Doors and shutters", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 shut, 1 wide open; can be animated"), **AGE,
-          "at": vec("At", (0.0, 0.0, 0.0), "m", "Where it stands", (-100.0, 100.0)), "turn": num("Turned", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", "0: its front looks along -Y", 1.0, 1)},
-          geos=(STYLE,), outs=(GEO, Socket("plan", "geometry")), category="village", cls="geometry", copies=True, wanted=False, summary="{kind}, {people}, age {age}")  # fmt: skip
+          "at": vec("At", (0.0, 0.0, 0.0), "m", "Where it stands; with a terrain wired in, Z is how far over its ground", (-100.0, 100.0)), "turn": num("Turned", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", "0: its front looks along -Y", 1.0, 1)},
+          geos=(STYLE, TERRAIN), outs=(GEO, Socket("plan", "geometry")), category="village", cls="geometry", copies=True, wanted=False, summary="{kind}, {people}, age {age}")  # fmt: skip
 def _building(G, S, p, ctx):
     """One building: planned room by room for the people it is for, then built of single stones, beams and bundles of straw. The outside is
-    the same at every detail. 'plan' has the outside walls, rooms and doors of every storey as curves."""
+    the same at every detail. On a terrain it stands on a level place of banked earth. 'plan' has the outside walls, rooms and doors of every storey as curves."""
 
     def make():
         ch = {k: p[k] for k in ("wide", "deep", "storeys", "pitch") if p[k] > 0} | {k: p[k] for k in ("roof", "cover") if p[k] != "as it comes"} | {k: p[k] == "yes" for k in ("wing", "shed", "loft", "chimney") if p[k] != "as it comes"}
@@ -305,11 +306,20 @@ def _building(G, S, p, ctx):
         b = build(d, p["detail"], VA.wear(d, p["age"], p["cause"], p["seed"], _keep(p["keep"])), p["furnished"], p["fine"])
         if p["open"] > 0:
             b = b.opened(p["open"])
-        R = rot(2, math.radians(p["turn"]))
+        R, at = rot(2, math.radians(p["turn"])), np.asarray(p["at"], float)
+        items = [(b, R, at)]
+        t = G.get("terrain")
+        if isinstance(t, Terrain):
+            from ..village.terrace import terrace, turned
+
+            ground = Land(t, None, 0.5, None, getattr(t, "stand", None))
+            up, bank = terrace(b, turned(lambda x, y: ground.at(x, y)[0][:, 2], at, math.radians(p["turn"])), p["seed"])
+            at = at + [0.0, 0.0, up]
+            items = [(b, R, at), *([(bank, R, at)] if bank else [])]
         g = plan(d)
         if g.count("point"):
-            g.attribs["point"]["P"] = np.asarray(g.P, float) @ R.T + np.asarray(p["at"], float)
-        return assemble([(b, R, tuple(p["at"]))], p["fine"], p["models"]), g
+            g.attribs["point"]["P"] = np.asarray(g.P, float) @ R.T + at
+        return assemble(items, p["fine"], p["models"]), g
 
     return said(ctx, make)
 

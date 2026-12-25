@@ -638,3 +638,55 @@ def test_no_sliver_of_a_broken_wall_is_left_standing():
     out = _no_peaks(h, 0.05, 0.7)
     assert out[us > 2.5].max() == 1.0
     assert out[us < 1.9].min() == 3.0
+
+
+def test_rubble_makes_heaps_not_columns():
+    from orrunfx.village import age as A
+    from orrunfx.village import build as B
+
+    for seed in (1, 2, 3):
+        d = D.design("keep", seed=seed, wealth=0.8)
+        w = A.wear(d, 0.95, "time", seed)
+        b = B.build(d, "village", w)
+        i = [n for n, m in enumerate(b.members) if m.name == "rubble"]
+        top = b.boxes()[np.isin(b.member, i)][:, 1, 2]
+        walls = max(float(now.max()) for _, _, now, _ in w.lost)
+        assert len(top) > 100
+        assert top.max() < walls + 0.6
+
+
+def test_a_building_on_a_slope_stands_on_banked_earth():
+    from orrunfx.village.terrace import terrace
+
+    b = build(D.design("cottage", seed=1), "village")
+    land = lambda x, y: 0.15 * np.asarray(x) + 5.0  # noqa: E731
+    up, bank = terrace(b, land)
+    box = b.boxes()
+    low = box[box[:, 0, 2] < 0.3]
+    assert up >= land(low[:, 1, 0].max(), 0) - 0.02  # no part of it is under the ground
+    (g, _), *_ = bank.cloths()
+    P = np.asarray(g.P, float)
+    around = np.hypot(P[:, 0] - low[:, 0, 0].min(), P[:, 1] - low[:, :, 1].mean()) < 0.5
+    assert abs(P[around, 2]).max() < 0.08  # level at the foot of its lowest wall
+    rim = P[P[:, 0] == P[:, 0].min()]
+    assert (rim[:, 2] + up < land(rim[:, 0], 0) + 0.02).all()  # and it runs out into the land
+    assert terrace(b, lambda x, y: 0 * np.asarray(x) + 2.0) == (2.0, None)
+
+
+def test_a_library_building_stands_on_the_terrain():
+    e = Engine()
+    e.create_node("terrain_macro", "land", {"size": 64, "cell": 2.0, "steps": 5, "uplift": 0.0, "base_relief": 1.5})
+    e.create_node("terrain_noise", "bumps", {"amplitude": 3.0, "scale": 28.0})
+    e.connect("land", "terrain", "bumps", "terrain")
+    e.create_node("terrain_to_field", "field", {"size": 60.0, "cell": 1.0})
+    e.connect("bumps", "terrain", "field", "terrain")
+    e.set_node_flag("field", "display")
+    e.library_place("house:hut", position=[10.0, 5.0, 40.0])
+    links = e.scene.graph["links"]
+    assert any(ln["from"] == "field" and ln["to"] == "hut" and ln["in"] == "terrain" for ln in links)
+    assert list(e.scene.graph["nodes"]["hut"]["params"]["at"]) == [10.0, 5.0, 0.0]
+    a = e.building_add("hut", at=[10.0, 5.0, 40.0])["nodes"]["building"]
+    assert not any(ln["to"] == a for ln in e.scene.graph["links"])
+    b = Engine()
+    n = b.building_add("hut")["nodes"]["building"]
+    assert not any(ln["to"] == n for ln in b.scene.graph["links"])
