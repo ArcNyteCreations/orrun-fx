@@ -52,6 +52,7 @@ struct Draw {
     StructuredBuffer<float4> place;
     StructuredBuffer<uint> which;
     StructuredBuffer<float> grown;
+    StructuredBuffer<float4> tone;  // copies 2: what each copy's colour is times the mesh's
 };
 ParameterBlock<Draw> D;
 
@@ -178,7 +179,9 @@ MeshOut mesh_vert(uint vid, uint iid) {
     o.rgb = D.base.rgb;
     if (D.stripes == 3) {  // a whole number under 2^24, which a float holds exactly
         uint q = uint(o.inside);  // (no + 0.5: from 2^23 on that rounds odd numbers up, and red 255 becomes 0)
-        o.rgb = lerp(float3(q & 255, (q >> 8) & 255, q >> 16) / 255.0, D.tint.rgb, D.tint.a);
+        float3 own = float3(q & 255, (q >> 8) & 255, q >> 16) / 255.0;
+        if (D.copies == 2) own = saturate(own * D.tone[D.which[iid]].rgb);
+        o.rgb = lerp(own, D.tint.rgb, D.tint.a);
         o.inside = 0.0;
     }
     o.pos = mul(F.view_proj, w);

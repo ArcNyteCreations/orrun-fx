@@ -175,8 +175,15 @@ def named(names) -> tuple[list[str], np.ndarray]:
     return list(seen), np.repeat(of, np.diff(np.r_[cut, len(a)]))
 
 
-def shown_colours(geo, most: int = 256) -> dict[str, tuple]:
-    """{look: its display colour} for views that draw a surface in one colour: the mean over some of its corners."""
+def shown_colours(geo, most: int = 256, given: dict | None = None) -> dict[str, tuple]:
+    """{look: its display colour} for views that draw a surface in one colour: the mean over some of its corners.
+    ``given``: {attribute: one value} for what the geometry does not say itself (a copy's own tone)."""
+    rows = {k: np.asarray(v, float)[None] for k, v in (given or {}).items()}
+    return {k: tuple(float(x) for x in c[0]) for k, c in copies_colours(geo, rows, 1, most).items()}
+
+
+def copies_colours(geo, given: dict, count: int, most: int = 256) -> dict[str, np.ndarray]:
+    """:func:`shown_colours` for ``count`` copies at once, a row each. ``given``: {attribute: a value a copy}."""
     out = {}
     names, which = named(geo.read("prim", LOOK))
     which = which[geo.vertex_prim()]
@@ -188,14 +195,19 @@ def shown_colours(geo, most: int = 256) -> dict[str, tuple]:
         at = at[:: max(1, len(at) // most)]
         try:
             v = L.seen_colour(L.load(text)[0])
-            env = {k: a[at] for k in V.attrs_of([v]) if (a := here.find(k)) is not None}
+            env = {}
+            for k in V.attrs_of([v]):
+                if (a := here.find(k)) is not None:
+                    env[k] = np.tile(a[at], (count,) + (1,) * (a.ndim - 1))
+                elif k in given:
+                    env[k] = np.repeat(given[k], len(at), axis=0)
             if "Cd" in env:
                 env["Cd"] = np.clip(env["Cd"], 0.0, None) ** 2.2
-            c = V.evaluate([v], len(at), env)[0]
+            c = V.evaluate([v], count * len(at), env)[0]
         except (V.ValueError_, KeyError):  # a look from a newer version: the display colour
             continue
-        c = np.nan_to_num(np.asarray(c, float)).mean(0)
-        out[key] = tuple(float(x) for x in np.clip(c, 0.0, 1.0) ** (1.0 / 2.2))
+        c = np.nan_to_num(np.asarray(c, float)).reshape(count, len(at), -1).mean(1)
+        out[key] = np.clip(c, 0.0, 1.0) ** (1.0 / 2.2)
     return out
 
 

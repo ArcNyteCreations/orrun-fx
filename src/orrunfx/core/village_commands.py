@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .plant_commands import _free, _ground_in, _refuse, _show, _wire
+from .terrain_commands import BUILD_NODE
 
 VILLAGE_COMMANDS = ("village_lists", "village_add", "village_set", "village_read", "building_add", "building_change")
 VILLAGE_READS = ("village_lists", "village_read")
@@ -131,12 +132,24 @@ class VillageCommands:
                         _wire(g, keep, "rule", k, "rules")
             last = made["village"] = add("village_build", base, {"age": float(age), "cause": cause, "ground": "patch" if src is not None else "whole"})
             _wire(g, made["layout"], "village", last, "village")
+            if src is not None and not any(n["type"] == "terrain_to_field" for n in g.nodes.values()):
+                made["land"] = self._land_shown(g, src, made["layout"], add)
             show = _show(g, last)
             if show != last:
                 made["shown"] = show
 
         self._edit(f"build a {size}", change)
         return {"nodes": made, **self.village_read(made["village"])}
+
+    def _land_shown(self, g, src: str, layout: str, add) -> str:
+        """A terrain nobody has built yet is only a map: build it, so that the village stands on something."""
+        x0, y0, x1, y1 = self._cooked_value(src, "terrain").extent()
+        size = min(max(x1 - x0, y1 - y0), 2048.0)
+        # (even ground: the village's own trodden earth lies a few centimetres over it)
+        nid = add("terrain_to_field", BUILD_NODE, {"size": size, "cell": max(1.0, size / 1024.0), "hero": False, "relief": 0.0}, 1)
+        _wire(g, layout, "land", nid, "terrain")
+        g.set_flag(nid, "display", True)
+        return nid
 
     def _beside(self, count: int) -> list[float] | None:
         """On flat ground: a middle that is clear of the villages that stand there already."""
