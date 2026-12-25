@@ -50,12 +50,14 @@ def one(who: str, moves: str) -> None:
     from orrunfx.flesh.solver import TissueSolver
 
     sys.path.insert(0, str(ROOT / "experimental/flesh-body"))
+    from arm_line import show
     from where import muscle
 
     s = TissueSolver(prepare(ch, str(keep), TissueSettings(substeps=24)), ch)
     for m in moves.split(","):
         print("ARM", who, json.dumps(run(s, m)), flush=True)
         posed = pose(ch.skeleton, m, 1.0)
+        show(who, m, ch.skeleton, s, posed)
         np.savez_compressed(OUT / f"arm-{who}-{m}.npz", seen=np.float32(s.points()), rig=np.float32(s.anchors()), world=posed, rest=np.float32(s.rest),
                             W=np.float32(s.W), faces=s.faces, bind=ch.skeleton.bind, joints=ch.skeleton.joints)  # to read the bend another way
         told = {f"{u} {f}": (arm_bend(ch.skeleton, s.W, s.rest, s.anchors(), s.points(), u, f), arm_bend(ch.skeleton, s.W, s.rest, None, s.points(), u, f, posed))
