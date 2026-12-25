@@ -266,7 +266,7 @@ def test_fog_and_the_sun_go_through_what_a_lamp_has_on_it():
     half[:, 4:] = 1.0
 
     def fog(lamp, **k):
-        s = Scene(camera=Camera(position=(0, 0, 6), target=(0, 0, 0), up=(0, 1, 0), width=48, height=48, fov_deg=20), lamps=[lamp], max_bounces=1, **k)
+        s = Scene(camera=Camera(position=(0, 0, 6), target=(0, 0, 0), up=(0, 1, 0), width=48, height=48, fov_deg=20), lamps=[lamp], max_bounces=0, **k)  # (no light from fog to fog)
         s.add_volume(fog_volume((-2, -2, 0), (2, 2, 2.4), 20.0))
         return film(s, 128)
 
@@ -275,7 +275,7 @@ def test_fog_and_the_sun_go_through_what_a_lamp_has_on_it():
     slide = fog(Lamp(**spot, fx=X.LampFx(pattern=X.Pattern(half, 0.3), gel=(1.0, 0.5, 0.0))))
     held = fog(Lamp(**spot), blockers=[X.Blocker("box", (-1.0, 0, 1.8), size=(2.0, 4.0, 0.1))])
     for a in (slide, held):
-        assert a[:, 27:, 0].mean() == pytest.approx(plain[:, 27:, 0].mean(), rel=0.1)
+        assert a[:, 31:, 0].mean() == pytest.approx(plain[:, 31:, 0].mean(), rel=0.05)  # (past the soft edge, 4 pixels wide)
         assert a[:, :21, 0].mean() < 0.35 * plain[:, :21, 0].mean()
     assert slide[..., 1].sum() == pytest.approx(0.5 * slide[..., 0].sum(), rel=0.02) and slide[..., 2].max() < 1e-6
     sun = {"kind": "sun", "power": 3.0, "position": (0, 0, 3), "angle": 0.01, "name": "sun"}
