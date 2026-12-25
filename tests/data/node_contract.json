@@ -5570,6 +5570,58 @@
    "length": 1.0
   }
  },
+ "look_room@1": {
+  "inputs": [
+   "at",
+   "width",
+   "height",
+   "depth",
+   "move",
+   "seed",
+   "walls",
+   "floor",
+   "variety",
+   "daylight",
+   "lamps",
+   "lit",
+   "warmth",
+   "curtains"
+  ],
+  "outputs": [
+   "light",
+   "distance",
+   "lit",
+   "random"
+  ],
+  "params": {
+   "curtains": 0.35,
+   "daylight": 0.3,
+   "depth": 4.5,
+   "floor": [
+    0.32,
+    0.2,
+    0.12
+   ],
+   "furniture": true,
+   "height": 2.8,
+   "lamps": 1.0,
+   "lit": 0.4,
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "seed": 0.0,
+   "variety": 0.6,
+   "walls": [
+    0.75,
+    0.7,
+    0.62
+   ],
+   "warmth": 2800.0,
+   "width": 4.0
+  }
+ },
  "look_seen@1": {
   "inputs": [
    "shader"

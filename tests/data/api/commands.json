@@ -62,6 +62,12 @@
   "activate_object": {
    "object": "required"
   },
+  "add_blocker": {
+   "**": "optional",
+   "kind": "optional",
+   "light": "optional",
+   "name": "optional"
+  },
   "add_constraint": {
    "frame": "optional",
    "objects": "required",
@@ -177,6 +183,11 @@
    "shape": "optional",
    "sides": "optional",
    "size": "optional"
+  },
+  "add_portals": {
+   "building": "optional",
+   "most": "optional",
+   "node": "required"
   },
   "add_reference": {
    "asset": "required",
@@ -3165,6 +3176,9 @@
    "path": "optional"
   },
   "redo": {},
+  "remove_blocker": {
+   "name": "required"
+  },
   "remove_bricks": {
    "name": "required"
   },
@@ -3628,6 +3642,10 @@
    "group": "optional",
    "limit": "optional",
    "query": "optional"
+  },
+  "set_blocker": {
+   "**": "optional",
+   "name": "required"
   },
   "set_brick_frames": {
    "frames": "required",

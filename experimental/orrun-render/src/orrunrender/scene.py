@@ -30,9 +30,11 @@ from pathlib import Path
 
 import numpy as np
 
+from . import lampfx
 from .controls import Controls, LineStyle, Visibility
 from .glare import Glare
 from .hole import BlackHole, Stars
+from .lampfx import LampFx
 from .matgraph import MatGraph
 from .portal import Portal
 from .principled import Principled
@@ -394,6 +396,7 @@ class Lamp:
     link: int = -1  # light linking (controls.Visibility.lights): its group, 0 to 30; -1 = it lights everything
     seen: Visibility | None = None  # which rays its light reaches: diffuse, glossy, transmission, volume
     volume: float = 1.0  # how much it lights fog, smoke and clouds, times what it gives things (Blender's Volume Scatter; not the sun's)
+    fx: LampFx | None = None  # gel, pattern, IES profile, flaps, how much it lights by kind of reflection (lampfx.py; film mode)
 
     def __post_init__(self) -> None:
         if self.kind not in LAMP_KINDS:
@@ -435,6 +438,7 @@ class LampGeometry:
     spread: dict[int, tuple] = field(default_factory=dict)  # area Spread: material -> (direction, tan half, norm)
     proxies: set[int] = field(default_factory=set)  # materials of what stands in for glowing things (glow.py)
     glow_material: int = 0  # what the glowing things themselves are made of
+    lamp_of: dict[int, Lamp] = field(default_factory=dict)  # the lamp behind each emitting material; -1 the sun
 
 
 @dataclass
@@ -529,6 +533,7 @@ class WetMap:
     rain: float = 0.0
 
 
+VOLUME_GRIDS = ("density", "temperature_grid", "flame", "glow_grid", "color_grid", "glow_rgb", "velocity")
 MAX_VOLUMES = 6  # a path walks through all of them at once (volume.slang vol_run_many)
 
 
@@ -561,6 +566,8 @@ class Scene:
     hole: BlackHole | None = None  # bends light round it (film mode, hole.py)
     glows: list = field(default_factory=list)  # glow.Glows: particles and curves (film mode)
     energy: list = field(default_factory=list)  # glow.EnergySurface: see-through sheets that add light (film mode)
+    blockers: list = field(default_factory=list)  # lampfx.Blocker: hold light back, never seen (film mode)
+    light_portals: list = field(default_factory=list)  # lampfx.LightPortal: openings daylight comes through (film mode)
     portals: list = field(default_factory=list)  # portal.Portal: discs that show another place (film mode)
     stars: Stars | None = None  # added to the world where the camera or a sharp reflection sees it (film mode)
     night: dict | None = None  # stars, milky way and moons added to the world, seen by the camera and mirrors (night.py)
@@ -614,7 +621,7 @@ class Scene:
             out.append(replace(la, seen=replace(seen, volume=False)))
             if la.volume > 0.0 and seen.volume:
                 air.append(replace(la, power=la.power * la.volume, seen=replace(
-                    seen, camera=False, diffuse=False, glossy=False, transmission=False, shadow=False)))
+                    seen, camera=False, diffuse=False, glossy=False, transmission=False, shadow=False, shown=False)))
         return out + air
 
     def with_lamp_geometry(self, air: bool = False) -> LampGeometry:
@@ -628,6 +635,7 @@ class Scene:
                      strands=list(self.strands), volumes=list(self.volumes), glows=list(self.glows), energy=list(self.energy),
                      lamps=[la for la in self.lamps if la.kind == "sun"])
         one_sided: set[int] = set()
+        lamp_of: dict[int, Lamp] = {}
         spot: dict[int, tuple] = {}
         sun = None
         for i, la in enumerate(self._air_lamps() if air else self.lamps):
@@ -639,6 +647,7 @@ class Scene:
                 one_minus_cos = 2.0 * math.sin(half / 2.0) ** 2
                 sun = {"dir": -la.direction, "cos": math.cos(half), "pdf": 1.0 / (2.0 * math.pi * one_minus_cos),
                        "rgb": col / (math.pi * math.sin(half) ** 2), "lightgroup": la.lightgroup}
+                lamp_of[-1] = la
                 continue
             if la.kind in ("point", "spot"):
                 r = max(la.radius, 1e-3)
@@ -662,6 +671,7 @@ class Scene:
             mi = sc.add_material(albedo=(0.0, 0.0, 0.0), emission=tuple(col / (math.pi * area)),
                                  name=name, lightgroup=la.lightgroup)
             sc.materials[mi].link, sc.materials[mi].seen = la.link, la.seen
+            lamp_of[mi] = la
             one_sided.add(mi)
             if la.kind == "spot":
                 cos_half = math.cos(la.spot_size / 2.0)
@@ -670,7 +680,7 @@ class Scene:
             if la.kind == "area" and la.spread < math.pi - 1e-6:
                 spread[mi] = (la.direction, *spread_terms(la.spread))
             sc.add_mesh(name, v, t, mi)
-        out = LampGeometry(sc, one_sided, spot, sun, spread)
+        out = LampGeometry(sc, one_sided, spot, sun, spread, lamp_of=lamp_of)
         if self.glows or self.energy:
             from . import glow
 
@@ -762,8 +772,9 @@ class Scene:
                              "skin=SkinParams(...))), whose values stand where the store has no tile")
         inst = FieldInstance(str(name), bricks, m, int(material))
         if shell is not None:
+            from .flow import FlowShell
             from .shell import ShellMap
-            if not isinstance(shell, ShellMap):
+            if not isinstance(shell, ShellMap | FlowShell):
                 raise TypeError("shell must be a shell.ShellMap")
             inst.shell = shell
         if hero is not None:  # (priority, cover (6,), band)
@@ -862,7 +873,10 @@ class Scene:
             "max_bounces": self.max_bounces,
             "gaussians": self.gaussians is not None,
             "lamps": [{**{k: list(v) if isinstance(v, tuple) else v for k, v in la.__dict__.items()},
-                       "seen": None if la.seen is None else asdict(la.seen)} for la in self.lamps],
+                       "seen": None if la.seen is None else asdict(la.seen),
+                       "fx": lampfx.plain(la.fx, arrays, f"lampfx{i}")} for i, la in enumerate(self.lamps)],
+            "blockers": [asdict(b) for b in self.blockers],
+            "light_portals": [asdict(p) for p in self.light_portals],
             "fields": [],
             "strands": [],
             "hole": None if self.hole is None else asdict(self.hole),
@@ -880,23 +894,26 @@ class Scene:
             if f.shell is not None and id(f.shell) not in shells:  # FR9: each shell once (rest sheet + pose)
                 k = shells[id(f.shell)] = len(shells)
                 sh = f.shell
-                arrays.update({f"shell{k}/rest": sh.rest, f"shell{k}/tris": sh.tris, f"shell{k}/h_in": sh.h_in,
-                               f"shell{k}/h_out": sh.h_out, f"shell{k}/rest_normals": sh.rest_normals,
-                               f"shell{k}/posed": sh.posed, f"shell{k}/posed_normals": sh.posed_normals})
-                if sh.tet_tri is not None:  # some of its tets are left out (a piece of a shell, a folded crease)
-                    arrays.update({f"shell{k}/tets": sh.tets, f"shell{k}/tet_tri": sh.tet_tri})
-                arrays[f"shell{k}/trims"] = np.asarray(sh.trims)
-                arrays[f"shell{k}/sheet"] = np.asarray(sh.sheet)
-                if sh.whole is not None:  # a piece: which shell of the scene's it was cut from, and that one's tets
-                    first = min(shells[id(x.shell)] for x in self.fields if x.shell is not None
-                                and x.shell.whole is sh.whole and id(x.shell) in shells)
-                    arrays[f"shell{k}/whole"] = np.asarray(first)
-                    if first == k:
-                        arrays[f"shell{k}/whole_tets"] = sh.whole.tets
-                if sh.subdiv is not None:  # the solver's sheet -> the shell's (Loop steps), as triplets
-                    S = sh.subdiv
-                    arrays.update({f"shell{k}/S_rows": S.rows, f"shell{k}/S_cols": S.cols,
-                                   f"shell{k}/S_vals": S.vals, f"shell{k}/S_shape": np.asarray(S.shape)})
+                if not hasattr(sh, "tris"):  # flow.FlowShell
+                    arrays.update({f"shell{k}/flow_{n}": getattr(sh, n) for n in ("rest_shell", "tets", "prev", "next")})
+                else:
+                    arrays.update({f"shell{k}/rest": sh.rest, f"shell{k}/tris": sh.tris, f"shell{k}/h_in": sh.h_in,
+                                   f"shell{k}/h_out": sh.h_out, f"shell{k}/rest_normals": sh.rest_normals,
+                                   f"shell{k}/posed": sh.posed, f"shell{k}/posed_normals": sh.posed_normals})
+                    if sh.tet_tri is not None:  # some of its tets are left out (a piece of a shell, a folded crease)
+                        arrays.update({f"shell{k}/tets": sh.tets, f"shell{k}/tet_tri": sh.tet_tri})
+                    arrays[f"shell{k}/trims"] = np.asarray(sh.trims)
+                    arrays[f"shell{k}/sheet"] = np.asarray(sh.sheet)
+                    if sh.whole is not None:  # a piece: which shell of the scene's it was cut from, and that one's tets
+                        first = min(shells[id(x.shell)] for x in self.fields if x.shell is not None
+                                    and x.shell.whole is sh.whole and id(x.shell) in shells)
+                        arrays[f"shell{k}/whole"] = np.asarray(first)
+                        if first == k:
+                            arrays[f"shell{k}/whole_tets"] = sh.whole.tets
+                    if sh.subdiv is not None:  # the solver's sheet -> the shell's (Loop steps), as triplets
+                        S = sh.subdiv
+                        arrays.update({f"shell{k}/S_rows": S.rows, f"shell{k}/S_cols": S.cols,
+                                       f"shell{k}/S_vals": S.vals, f"shell{k}/S_shape": np.asarray(S.shape)})
             if id(f.bricks) not in stores:
                 stores[id(f.bricks)] = len(stores)
                 from .field import to_arrays
@@ -908,7 +925,7 @@ class Scene:
         meta["volumes"] = []
         for i, v in enumerate(self.volumes):
             grids = {}
-            for gname in ("density", "temperature_grid", "flame", "glow_grid"):
+            for gname in VOLUME_GRIDS:
                 g = getattr(v, gname)
                 if g is not None:
                     arrays[f"vol{i}_{gname}_tiles"] = g.tiles
@@ -916,7 +933,7 @@ class Scene:
                     grids[gname] = {"voxel_size": g.voxel_size, "translation": list(g.translation)}
             meta["volumes"].append({"grids": grids, **{k: (list(x) if isinstance(x, tuple) else x)
                                     for k, x in v.__dict__.items()
-                                    if k not in ("density", "temperature_grid", "flame", "glow_grid")}})
+                                    if k not in VOLUME_GRIDS}})
         for key in ("glows", "energy"):
             meta[key] = []
             for i, g in enumerate(getattr(self, key)):
@@ -1003,8 +1020,12 @@ class Scene:
                     **{n[len(pre):]: arrays[n] for n in arrays.files if n.startswith(pre)}))
         if meta.get("env_map"):
             scene.env_map = EnvMap(arrays["env_map"], **meta["env_map"])
-        scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else from_dict(Visibility, v) if k == "seen" else v
-                               for k, v in la.items()})
+        scene.blockers = [lampfx.Blocker(**{k: tuple(v) if isinstance(v, list) else v for k, v in b.items()})
+                          for b in meta.get("blockers", [])]
+        scene.light_portals = [lampfx.LightPortal(**{k: tuple(v) if isinstance(v, list) else v for k, v in p.items()})
+                               for p in meta.get("light_portals", [])]
+        scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else from_dict(Visibility, v) if k == "seen"
+                               else lampfx.from_plain(v, arrays) if k == "fx" else v for k, v in la.items()})
                        for la in meta.get("lamps", [])]
         for i, m in enumerate(meta["meshes"]):
             mesh = scene.add_mesh(m["name"], arrays[f"mesh{i}_v"], arrays[f"mesh{i}_t"], m["material"],
@@ -1023,22 +1044,26 @@ class Scene:
                 if k not in shells:
                     from .shell import ShellMap
                     a = {n.split("/", 1)[1]: arrays[n] for n in arrays.files if n.startswith(f"shell{k}/")}
-                    shells[k] = ShellMap(a["rest"], a["tris"], a["h_in"], a["h_out"], a["rest_normals"], str(sname))
-                    if "S_rows" in a:
-                        from .shell import LinOp
-                        shells[k].subdiv = LinOp(a["S_rows"], a["S_cols"], a["S_vals"], tuple(int(x) for x in a["S_shape"]))
-                    shells[k].pose(a["posed"], a["posed_normals"])
-                    if "tets" in a:
-                        shells[k].tets, shells[k].tet_tri = a["tets"], a["tet_tri"]
-                    shells[k].trims = bool(a.get("trims", False))
-                    shells[k].sheet = bool(a.get("sheet", False))
-                    if "whole" in a:
-                        import copy
-                        i = int(a["whole"])
-                        if i not in wholes:
-                            wholes[i] = copy.copy(shells[k])
-                            wholes[i].tets, wholes[i].tet_tri = arrays[f"shell{i}/whole_tets"], None
-                        shells[k].whole = wholes[i]
+                    if "flow_tets" in a:
+                        from .flow import FlowShell
+                        shells[k] = FlowShell(*(a[f"flow_{n}"] for n in ("rest_shell", "tets", "prev", "next")), str(sname))
+                    else:
+                        shells[k] = ShellMap(a["rest"], a["tris"], a["h_in"], a["h_out"], a["rest_normals"], str(sname))
+                        if "S_rows" in a:
+                            from .shell import LinOp
+                            shells[k].subdiv = LinOp(a["S_rows"], a["S_cols"], a["S_vals"], tuple(int(x) for x in a["S_shape"]))
+                        shells[k].pose(a["posed"], a["posed_normals"])
+                        if "tets" in a:
+                            shells[k].tets, shells[k].tet_tri = a["tets"], a["tet_tri"]
+                        shells[k].trims = bool(a.get("trims", False))
+                        shells[k].sheet = bool(a.get("sheet", False))
+                        if "whole" in a:
+                            import copy
+                            i = int(a["whole"])
+                            if i not in wholes:
+                                wholes[i] = copy.copy(shells[k])
+                                wholes[i].tets, wholes[i].tet_tri = arrays[f"shell{i}/whole_tets"], None
+                            shells[k].whole = wholes[i]
                 sh = shells[k]
             k = int(f["store"])
             if k not in loaded:
@@ -1066,8 +1091,7 @@ class Scene:
             gr = {k: Grid(arrays[f"vol{i}_{k}_tiles"], arrays[f"vol{i}_{k}_blocks"], float(g["voxel_size"]),
                           tuple(g["translation"])) for k, g in vm["grids"].items()}
             kw = {k: (tuple(x) if isinstance(x, list) else x) for k, x in vm.items() if k != "grids"}
-            scene.add_volume(Volume(gr["density"], gr.get("temperature_grid"), gr.get("flame"),
-                                    glow_grid=gr.get("glow_grid"), **kw))
+            scene.add_volume(Volume(**gr, **kw))
         if meta["gaussians"]:
             ior, rough = meta.get("gaussian_sss", [1.4, 1.0])
             arrays = {k: arrays[k] for k in arrays.files}
@@ -1172,6 +1196,32 @@ def quat_shining(direction) -> tuple[float, float, float, float]:
     if s < 1e-9:
         return (1.0, 0.0, 0.0, 0.0) if c > 0 else (0.0, 1.0, 0.0, 0.0)
     return tuple(float(x) for x in quat_from_axis_angle(axis / s, math.atan2(s, c)))
+
+
+def quat_upright(direction, roll: float = 0.0) -> tuple[float, float, float, float]:
+    """As ``quat_shining``, with the lamp's local Y as near to up as it can be (Blender's aim: -Z along the way it shines, Y up),
+    then turned by ``roll`` radians about its local Z."""
+    z = -np.asarray(direction, dtype=np.float64)
+    z = z / np.linalg.norm(z)
+    x = np.cross((0.0, 0.0, 1.0), z)
+    if np.linalg.norm(x) < 1e-6:
+        x = np.array([1.0, 0.0, 0.0])
+    x = x / np.linalg.norm(x)
+    y = np.cross(z, x)
+    c, s = math.cos(roll), math.sin(roll)
+    m = np.stack([c * x + s * y, c * y - s * x, z], 1)
+    k = int(np.argmax([m.trace(), m[0, 0], m[1, 1], m[2, 2]]))
+    if k == 0:
+        q = np.array([1.0 + m.trace(), m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1]])
+    else:
+        i = k - 1
+        j, h = (i + 1) % 3, (i + 2) % 3
+        q = np.zeros(4)
+        q[0] = m[h, j] - m[j, h]
+        q[1 + i] = 1.0 + m[i, i] - m[j, j] - m[h, h]
+        q[1 + j] = m[j, i] + m[i, j]
+        q[1 + h] = m[h, i] + m[i, h]
+    return tuple(float(v) for v in q / np.linalg.norm(q))
 
 
 def _mesh_area(v: np.ndarray, t: np.ndarray) -> float:

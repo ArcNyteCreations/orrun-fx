@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.setting_commands import MISSING
+from .lamp_controls import LampControls, SoloRow
 
 MY_PRESETS = "My Presets"
 LAMP_KINDS = ("area", "spot", "point", "sun")
@@ -231,6 +232,8 @@ class LightingPanel(QWidget):
         row.addWidget(add)
         row.addWidget(self.remove_btn)
         v.addLayout(row)
+        self.solo = SoloRow(self)
+        v.addWidget(self.solo)
         form = QFormLayout()
         self.lamp_form = form
         self.name_edit = QLineEdit()
@@ -273,7 +276,10 @@ class LightingPanel(QWidget):
         self.follows = QVBoxLayout()  # what the picked lamp aims at
         form.addRow(self.follows)
         holder = QWidget()
-        holder.setLayout(form)
+        rows = QVBoxLayout(holder)
+        rows.addLayout(form)
+        self.extras = LampControls(self)  # what is on the lamp, what it lights, blockers
+        rows.addWidget(self.extras)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(holder)
@@ -300,6 +306,8 @@ class LightingPanel(QWidget):
         was, self._loading = self._loading, True  # reload calls this with _loading already set: keep it
         try:
             on = li is not None
+            self.extras.show_lamp(li)
+            self.solo.show_state()
             for w in (self.name_edit, self.enabled_box, self.kind_combo, self.color_edit, self.temp_box,
                       self.shape_combo, self.normalize_box, self.remove_btn, *self.lamp_boxes.values()):
                 w.setEnabled(on)
@@ -498,6 +506,7 @@ class LightingPanel(QWidget):
                 self.light_name = names[0] if names else None
             if self.light_name is not None:
                 self.lamp_list.setCurrentRow(names.index(self.light_name))
+            self.extras.reload(d)
             w = d.get("world", {})
             i = self.world_kind.findData(w.get("kind", "const"))
             self.world_kind.setCurrentIndex(max(i, 0))

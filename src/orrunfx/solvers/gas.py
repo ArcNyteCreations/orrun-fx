@@ -646,7 +646,24 @@ class GasDomainSolver:
             out["temperature"] = temp[live].astype(np.float16)
         if flame is not None:
             out["flame"] = flame[live].astype(np.float16)
+        out["velocity"] = self._drift(out["tiles"]).astype(np.float16)
         return out
+
+    def _drift(self, tiles: np.ndarray) -> np.ndarray:
+        """How fast the drawn leaves' gas goes [m/s of the shot]: (n, 4, 4, 4, 3), a value every other voxel (motion blur)."""
+        from ..gas.vdb import _centred
+
+        g = self.gas.grid
+        v = np.stack([_centred(g, c, a) for a, c in enumerate(("u", "v", "w"))], -1)
+        at = {tuple(t): i for i, t in enumerate(g.active_tiles().tolist())}
+        rows = np.array([at.get(tuple(t), -1) for t in (tiles // 2 if self.split else tiles).tolist()], np.int64)
+        if self.split:  # the air's voxels are twice as wide: an eighth of its leaf is one of the smoke's
+            cells = np.stack(np.meshgrid(*[np.arange(4)] * 3, indexing="ij"), -1)[None] + (tiles % 2 * 4)[:, None, None, None]
+            out = v[rows[:, None, None, None], cells[..., 0], cells[..., 1], cells[..., 2]]
+        else:
+            out = v[rows].reshape(len(rows), 4, 2, 4, 2, 4, 2, 3).mean((2, 4, 6))
+        out[rows < 0] = 0.0
+        return np.nan_to_num(out) * np.float32(self.domain.time_scale)
 
     def nonfinite(self) -> int:
         return self.gas.nonfinite() if self.vk and self.gas is not None else 0

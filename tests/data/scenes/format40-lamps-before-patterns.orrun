@@ -1,0 +1,440 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 40,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": null,
+    "cloth_backend": "auto",
+    "cloth_groups": true,
+    "cloth_unified": true,
+    "cloth_unified_hung": true,
+    "sims_together": true,
+    "rigid_engine": "slang",
+    "hair_engine": "slang",
+    "open_water": true,
+    "tight_beds": true,
+    "repeatable": false,
+    "sleep": true,
+    "rigid_substeps": 0,
+    "rigid_iterations": 0
+  },
+  "tank": null,
+  "rigid_boxes": [
+    {
+      "name": "box",
+      "position": [
+        0,
+        0,
+        0.5
+      ],
+      "half_extents": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "density": 800.0,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "solver": "rigid",
+      "sound_material": "auto",
+      "weld": "",
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "friction": 0.5,
+      "bounce": 0.0,
+      "spin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "move_damping": 0.0,
+      "turn_damping": 0.0,
+      "asleep": false
+    }
+  ],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "weathers": [],
+  "forces": [],
+  "characters": [],
+  "hair": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "sim_scene": null,
+  "markers": [],
+  "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "active_camera": "",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "Standard",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0,
+    "glare": 0.0,
+    "glare_size": 0.03,
+    "glare_streaks": 0,
+    "glare_angle": 0.0,
+    "options": {},
+    "viewing": {}
+  },
+  "lighting": {
+    "working_space": "Rec709",
+    "view": "Standard",
+    "exposure": 0.0,
+    "lights": [
+      {
+        "name": "key",
+        "kind": "area",
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "power": 0.22936139645328396,
+        "position": [
+          -0.08684058227932147,
+          -0.10349257591435444,
+          0.6140000000000001
+        ],
+        "direction": [
+          0.5566703992264193,
+          0.6634139481689383,
+          -0.5000000000000001
+        ],
+        "size": 0.06600000000000003,
+        "spot_angle": 45.0,
+        "spot_blend": 0.15,
+        "size_y": 0.09000000000000004,
+        "shape": "rectangle",
+        "spread": 180.0,
+        "temperature": 6500.0,
+        "use_temperature": false,
+        "exposure": 0.0,
+        "normalize": true,
+        "cast_shadow": true,
+        "camera": true,
+        "volume": 1.0,
+        "lightgroup": "",
+        "enabled": true
+      },
+      {
+        "name": "fill",
+        "kind": "area",
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "power": 0.08685875368645068,
+        "position": [
+          0.15667870530272807,
+          -0.10970761052990785,
+          0.5527339026075504
+        ],
+        "direction": [
+          -0.8160349234517084,
+          0.5713938048432698,
+          -0.08715574274765811
+        ],
+        "size": 0.09600000000000004,
+        "spot_angle": 45.0,
+        "spot_blend": 0.15,
+        "size_y": 0.12000000000000005,
+        "shape": "rectangle",
+        "spread": 180.0,
+        "temperature": 6500.0,
+        "use_temperature": false,
+        "exposure": 0.0,
+        "normalize": true,
+        "cast_shadow": true,
+        "camera": true,
+        "volume": 1.0,
+        "lightgroup": "",
+        "enabled": true
+      },
+      {
+        "name": "rim",
+        "kind": "area",
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "power": 0.014235745946576357,
+        "position": [
+          0.08109453935320679,
+          0.11581500473495228,
+          0.6019284488315492
+        ],
+        "direction": [
+          -0.5198367907256843,
+          -0.7424038765061041,
+          -0.42261826174069944
+        ],
+        "size": 0.018000000000000006,
+        "spot_angle": 45.0,
+        "spot_blend": 0.15,
+        "size_y": 0.10800000000000005,
+        "shape": "rectangle",
+        "spread": 60.0,
+        "temperature": 6500.0,
+        "use_temperature": false,
+        "exposure": 0.0,
+        "normalize": true,
+        "cast_shadow": true,
+        "camera": true,
+        "volume": 1.0,
+        "lightgroup": "",
+        "enabled": true
+      },
+      {
+        "name": "lamp",
+        "kind": "spot",
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "power": 644.2877753031133,
+        "position": [
+          -1.2,
+          -1.6,
+          1.7
+        ],
+        "direction": [
+          0.5144957554275265,
+          0.6859943405700353,
+          -0.5144957554275265
+        ],
+        "size": 0.05,
+        "spot_angle": 45.0,
+        "spot_blend": 0.15,
+        "size_y": 0.0,
+        "shape": "square",
+        "spread": 180.0,
+        "temperature": 6500.0,
+        "use_temperature": false,
+        "exposure": 0.0,
+        "normalize": true,
+        "cast_shadow": false,
+        "camera": false,
+        "volume": 0.5,
+        "lightgroup": "",
+        "enabled": true
+      }
+    ],
+    "world": {
+      "kind": "const",
+      "color": [
+        0.004,
+        0.004,
+        0.0044
+      ],
+      "strength": 1.0,
+      "zenith": [
+        0.13,
+        0.14,
+        0.16
+      ],
+      "horizon": [
+        0.34,
+        0.345,
+        0.355
+      ],
+      "ground": [
+        0.07,
+        0.07,
+        0.072
+      ],
+      "hdri": "",
+      "rotation": 0.0,
+      "sun_elevation": 15.0,
+      "sun_rotation": 0.0,
+      "sun_size": 0.545,
+      "sun_intensity": 1.0,
+      "sun_disc": true,
+      "altitude": 100.0,
+      "air": 1.0,
+      "aerosol": 1.0,
+      "ozone": 1.0
+    },
+    "floor": null,
+    "preset": "portrait",
+    "backdrop": {
+      "width": 0.4800000000000002,
+      "height": 0.2400000000000001,
+      "distance": 0.10800000000000005,
+      "radius": 0.05400000000000003,
+      "front": 0.36000000000000015,
+      "yaw": 0.0,
+      "centre": [
+        0.0,
+        0.0,
+        0.44
+      ],
+      "material": {
+        "name": "backdrop",
+        "base_color": [
+          0.18,
+          0.18,
+          0.18
+        ],
+        "metallic": 0.0,
+        "roughness": 0.9,
+        "ior": 1.5,
+        "alpha": 1.0,
+        "subsurface_weight": 0.0,
+        "subsurface_radius": [
+          1.0,
+          0.2,
+          0.1
+        ],
+        "subsurface_scale": 0.05,
+        "specular_ior_level": 0.5,
+        "transmission_weight": 0.0,
+        "absorption": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "coat_weight": 0.0,
+        "coat_roughness": 0.03,
+        "sheen_weight": 0.0,
+        "sheen_roughness": 0.5,
+        "emission_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "emission_strength": 0.0
+      }
+    },
+    "atmosphere": null,
+    "night": null,
+    "version": 1
+  },
+  "matches": [],
+  "compose": null,
+  "graph": {
+    "nodes": {
+      "box": {
+        "type": "rigid_box",
+        "version": 1,
+        "params": {
+          "position": [
+            0,
+            0,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "half_extents": [
+            0.06,
+            0.06,
+            0.06
+          ],
+          "density": 800.0,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "sound_material": "auto",
+          "friction": 0.5,
+          "bounce": 0.0,
+          "spin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "move_damping": 0.0,
+          "turn_damping": 0.0,
+          "asleep": "off"
+        },
+        "pos": [
+          0.0,
+          0.0
+        ]
+      },
+      "rigid_solver": {
+        "type": "rigid_solver",
+        "version": 1,
+        "params": {},
+        "pos": [
+          260.0,
+          0.0
+        ]
+      },
+      "output": {
+        "type": "output",
+        "version": 1,
+        "params": {},
+        "pos": [
+          520.0,
+          0.0
+        ]
+      }
+    },
+    "links": [
+      {
+        "from": "rigid_solver",
+        "out": "state",
+        "to": "output",
+        "in": "solvers"
+      },
+      {
+        "from": "box",
+        "out": "objects",
+        "to": "rigid_solver",
+        "in": "objects"
+      }
+    ]
+  },
+  "anim": null
+}

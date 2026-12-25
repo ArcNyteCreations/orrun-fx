@@ -57,6 +57,7 @@ OPTIONS: dict[str, Option] = {
     # -- the shutter
     "shutter_at": Option("Motion blur", pick("Shutter opens", ("start", "centre", "end")), "centre", "Position"),
     "shutter_curve": Option("Motion blur", words("Shutter curve", "time:open pairs, e.g. 0:0 0.2:1 0.8:1 1:0; empty is open throughout"), "", "Shutter Curve"),
+    "blur_flow": Option("Motion blur", n("Smoke and water", "×", 0.0, 100.0, (0.0, 4.0), 0.05, 2, "How far smoke, fire, water and sand blur: 1 is their true speed, 0 keeps them sharp"), 1.0, "Velocity Scale"),
     "rolling": Option("Motion blur", pick("Rolling shutter", ROLLING), "off", "Rolling Shutter"),
     "rolling_share": Option("Motion blur", n("Line time", "", 0.001, 1.0, (0.01, 1.0), 0.01), 0.1, "Rolling Shutter Duration"),
     # -- film
@@ -108,6 +109,8 @@ OPTIONS: dict[str, Option] = {
     "video_sound": Option("Files", words("Sound file", "A WAV that goes into the video", 4096), "", "Audio"),
     "overwrite": Option("Files", yes("Replace files that exist"), True, "Overwrite"),
     "placeholders": Option("Files", yes("Mark frames taken", "Writes an empty file first, so several machines can share a shot"), False, "Placeholders"),
+    "resume": Option("Files", yes("Go on after a stop", "Keeps the progress of a picture beside it while it renders: after a stop or a crash the same scene goes on from there"), True),
+    "tile_size": Option("Frame", whole("Tile size", 0, 16384, (0, 4096), "Draws a picture in tiles of at most this many pixels a side, to save graphics memory. 0: only one that is too large"), 0, "Tile Size"),
     "metadata": Option("Files", yes("Write details into files", "Scene, frame, time, camera, lens, samples and render time, in EXR, PNG, JPEG and video files"), True, "Metadata"),
     "burn_in": Option("Files", yes("Burn text into the picture"), False, "Burn Into Image"),
     "burn_what": Option("Files", words("What to burn", "Any of: scene date time frame camera lens focus size samples seconds note"), "scene frame camera lens", "Include"),

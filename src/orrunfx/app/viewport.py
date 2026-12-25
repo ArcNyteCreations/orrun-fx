@@ -168,9 +168,26 @@ class ViewportControls:
     def rest_view(self, seconds: float) -> None:
         """Rendered's still view stops refining for so long (the Vulkan view)."""
 
+    solo_light: str | None = None  # the lamp that shines alone in the view (Lighting panel, Solo); renders keep them all
     look_frame: float | None = None  # the frame the window shows, for lamps that hang on something
 
     def render_look(self):
+        """The Look Lit and Rendered light the scene with (``_whole_look``), with one lamp alone while it is on Solo."""
+        look, name = self._whole_look(), self.solo_light
+        if not name or not any(li.name == name for li in look.lights):
+            return look
+        was = getattr(self, "_solo_look", None)
+        if was is None or was[0] is not look or was[1] != name:
+            from dataclasses import replace
+
+            from ..look import World
+
+            alone = replace(look, lights=[replace(li, enabled=True) for li in look.lights if li.name == name], night=None,
+                            world=World(kind="const", color=(0.0, 0.0, 0.0)))
+            was = self._solo_look = (look, name, alone)
+        return was[2]
+
+    def _whole_look(self):
         """The Look Lit and Rendered light the scene with: one set with ``set_look`` (Vulkan viewport), else the scene's
         lighting (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
         (Rendered keys its scene on it)."""

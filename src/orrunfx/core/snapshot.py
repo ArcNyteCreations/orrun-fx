@@ -57,6 +57,8 @@ class Snapshot:
     mpm_grains: dict = field(default_factory=dict)
     # water (the FLIP liquid solver): its surface as a brick store, spray as droplets in it ({first body: store})
     liquid_surfaces: dict = field(default_factory=dict)
+    # how fast those surfaces, the sand's grains and the fluids' go: name -> cells (core/flow_cells.py), for motion blur
+    flows: dict = field(default_factory=dict)
     seas: dict = field(default_factory=dict)  # the open sea round an ocean's simulated piece: name -> (points, triangles)
     # weather (docs/WEATHER.md): the clouds as a volume (kept apart from the smoke), what falls and how wet the ground
     # is (solvers.weather.WeatherSolver.view); its snow lies in mpm_surfaces, its puddles in liquid_surfaces
@@ -127,6 +129,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         f: Any = sim.solvers["fluid"]  # an SPHFluidSolver
         s.points, s.speeds = fluid_view(f.x, f.v, cap=len(f.x) if full else 0)
         s.points_total = len(f.x)
+        s.flows |= _fluid_flow(engine, s, f)
     if "rigid" in sim.solvers:
         s.bodies = sim.solvers["rigid"].body_transforms().copy()
         s.cuts = cuts_of(sim.solvers["rigid"])
@@ -152,9 +155,11 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.mpm, s.mpm_radius = mpm_view(sim.solvers["mpm"])
         s.mpm_surfaces = {k: st for k, st in sim.solvers["mpm"].surface_stores().items() if st is not None}
         s.mpm_grains = sim.solvers["mpm"].grain_view(GRAIN_POINTS)
+        s.flows |= sim.solvers["mpm"].surface_flows()
     if "liquid" in sim.solvers:
         s.liquid_surfaces = {k: st for k, st in sim.solvers["liquid"].surface_stores().items() if st is not None}
         s.seas = sim.solvers["liquid"].sea_meshes()
+        s.flows |= sim.solvers["liquid"].surface_flows()
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()
@@ -174,6 +179,18 @@ def _snow_look():
     return (np.asarray(m.colour, np.float32), np.asarray(m.colour2, np.float32), float(m.roughness),
             {"mottle": tuple(m.mottle), "f0": float(m.f0), "micro": tuple(m.micro), "glints": float(m.glints),
              "wrap": tuple(m.wrap)})
+
+
+def _fluid_flow(engine, s: Snapshot, f) -> dict:
+    """The flow of the fluids' particles, under the name their surface is drawn by (render/orrun.py _liquid)."""
+    from .flow_cells import SAMPLES, cells_of
+
+    fluids = getattr(engine.scene, "fluids", ())
+    if not fluids or s.points is None or not len(s.points):
+        return {}
+    k = max(1, -(-len(f.x) // SAMPLES))
+    c = cells_of(f.x[::k].numpy(), f.v[::k].numpy(), 4.0 * float(fluids[0].spacing))
+    return {} if c is None else {fluids[0].name: c}
 
 
 def _weather(s: Snapshot, w, full: bool) -> None:

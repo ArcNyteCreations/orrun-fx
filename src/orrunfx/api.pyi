@@ -6202,7 +6202,12 @@ def set_light(name: str, target: list[float] | None = None, **values) -> dict:
     """
     Change a lamp's settings (get_lighting lists them; e.g. power, position, color, temperature,
     use_temperature, size, size_y, shape, spread, spot_angle, enabled); ``target`` aims it at a point; ``rename``
-    gives it a new name. One undo step.
+    gives it a new name. What it can have on it: gel (RGB let through), pattern (window, blinds, leaves, branches, bars,
+    grid, dots, breakup, clouds, water, gradient, or a picture file; "" none) with pattern_distance m, pattern_size and
+    pattern_offset [x, y], pattern_rotation deg, pattern_softness, pattern_strength, pattern_invert, pattern_repeat; flaps:
+    flap_length m with flap_left, flap_right, flap_top, flap_bottom (90 open .. -80 folded in); ies (a photometric file);
+    roll deg; diffuse, glossy, transmission, volume (how much it lights by kind of surface); cast_shadow; visible_camera;
+    portal (an area light in an opening that only guides the sky's light in). One undo step.
 
     [group: lighting; changes the scene (undoable)]
     """
@@ -6210,6 +6215,40 @@ def set_light(name: str, target: list[float] | None = None, **values) -> dict:
 def remove_light(name: str) -> dict:
     """
     Remove a lamp. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def add_blocker(kind: str = 'rectangle', name: str = '', light: str = '', **settings) -> dict:
+    """
+    Put in something that holds light back and is never seen itself, like a flag on a film set: kind rectangle, disk, box or
+    sphere. With ``light`` it works on that lamp alone and stands halfway between it and what it lights, facing it; else on
+    every lamp. Settings: position, rotation (deg about X, Y, Z; a flat one lies level at 0), size [x, y, z] m, density (1
+    stops all light), edge (0..1, fades out), color (tints what comes through), lights (names), enabled. Returns the
+    lighting. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def set_blocker(name: str, **values) -> dict:
+    """
+    Change a blocker's settings (add_blocker lists them); ``rename`` gives it a new name. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def remove_blocker(name: str) -> dict:
+    """
+    Take a blocker away. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def add_portals(node: str, building: str = '', most: int = 24) -> dict:
+    """
+    Put a light portal in every window and open gateway of a building made here, the largest first (at most ``most``), so that
+    daylight finds its way in and a room renders with less noise. ``node``: a Building node, or any node of a village with the
+    ``building``'s name (village_read lists them). Portals this command made there before are replaced. One undo step.
 
     [group: lighting; changes the scene (undoable)]
     """

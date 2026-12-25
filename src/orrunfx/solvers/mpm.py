@@ -394,6 +394,14 @@ class MpmSolver:
             t.surface_key = self.frame_calls
         return t.surface_stores
 
+    def surface_flows(self) -> dict:
+        """How fast each body goes (core/flow_cells.py), by name: motion blur of its surface and its grains."""
+        from ..core.flow_cells import cells_of
+
+        x, v = self.c.read("x"), self.c.read("v")
+        out = {b.name: cells_of(x[slice(*self.ranges[b.name])], v[slice(*self.ranges[b.name])], 2.0 * float(self.c.dx)) for b in self.bodies}
+        return {k: c for k, c in out.items() if c is not None}
+
     def grain_view(self, cap: int = 0) -> dict:
         """Render grains of each grained body (sand): name -> (positions (m, 3), shades (m,), grain radius), every
         k-th past ``cap`` in all. The grains start on the first call and move with every step after it."""
