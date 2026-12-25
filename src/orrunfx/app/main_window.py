@@ -1548,6 +1548,7 @@ class MainWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.params = QWidget()
         self.params.setObjectName("panel")
+        self.params.setMinimumWidth(1)  # as wide as the panel, whatever its longest button asks for: nothing scrolls sideways
         self.params_layout = QVBoxLayout(self.params)
         self.params_layout.setContentsMargins(8, 8, 8, 8)
         self.params_layout.setSpacing(6)

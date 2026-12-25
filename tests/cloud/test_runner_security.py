@@ -86,11 +86,16 @@ PWSH = shutil.which("pwsh") or shutil.which("powershell")
 
 
 @pytest.fixture(scope="module")
-def warm_pwsh():
+def warm_pwsh(tmp_path_factory):
     """PowerShell's first start on a fresh runner builds its module cache, which can take most of a minute when
     every xdist worker starts it at once (issues 166/167: two guard cases failed together, then passed on the
-    rerun). Start it once here, with room, so each guard case below only times the guard itself."""
-    subprocess.run([PWSH, "-NoProfile", "-Command", "exit 0"], capture_output=True, timeout=300)
+    rerun). Start it once here, with room, so each guard case below only times the guard itself.
+    Each worker has a cache folder of its own (Linux): PowerShell writes a start-up profile there at exit, and with
+    several at once every later start crashed on a damaged one ("The given assembly name was invalid", 2026-12-25)."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("pwsh-cache")))
+        subprocess.run([PWSH, "-NoProfile", "-Command", "exit 0"], capture_output=True, timeout=300)
+        yield
 
 
 def _guard_env(**extra) -> dict:

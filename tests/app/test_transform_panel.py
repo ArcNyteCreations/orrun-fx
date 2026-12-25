@@ -393,6 +393,26 @@ def test_a_new_shapes_place_and_size_are_both_in_sight(app, win):
         settle(app, w)
 
 
+def test_wide_letters_do_not_push_the_fields_out_of_the_panel(app, win):
+    """One long button made the whole panel wider than it shows, and every field's end was cut off (Windows without the app's
+    fonts, 2026-12-25)."""
+    import re
+
+    w, was = win, win.styleSheet()
+    try:
+        w.setStyleSheet(re.sub(r"font-size: *(\d+)px", lambda m: f"font-size: {round(int(m[1]) * 1.8)}px", was))
+        w.add_shape("field_box")
+        settle(app, w)
+        app.processEvents()
+        assert w.params.width() == w._params_scroll.viewport().width()
+        s = w._lens_spins[(w.ops.current()[0], "location", "x")]
+        assert s.mapTo(w.params, s.rect().bottomRight()).x() < w.params.width()
+    finally:
+        w.setStyleSheet(was)
+        w.send("new_scene")
+        settle(app, w)
+
+
 def test_tab_goes_down_the_size_of_a_box(app, win):
     """A bot, 2026-12-25: Tab after a new size lost the field, and the next keys went to the view."""
     from PySide6.QtCore import Qt
