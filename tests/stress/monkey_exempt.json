@@ -6,6 +6,7 @@
   "person_panel:sound_btn": "opens a modal file dialog, which blocks the monkey",
   "render_view:open_btn": "opens a modal file dialog, which blocks the monkey (tests/app/test_render_view.py opens files)",
   "render_view:save_btn": "opens a modal file dialog, which blocks the monkey (tests/app/test_render_view.py saves files)",
+  "lamp_controls:ies_btn": "opens a modal file dialog, which blocks the monkey (tests/core/test_lamp_extras.py sets files)",
   "terrain_panel:export_btn": "opens a modal folder dialog, which blocks the monkey (export runs as terrain_export)",
   "main_window:act_open": "opens a modal file dialog, which blocks the monkey",
   "main_window:act_save": "opens a modal Save As dialog, which blocks the monkey",

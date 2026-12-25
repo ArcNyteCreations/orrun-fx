@@ -27,6 +27,7 @@ class Rendered:
 
     def __init__(self, path, look: dict | None = None):
         self.path = Path(path)
+        self.finished = False  # a display picture: its view is in its colours already
         self.look: dict = {"view": "AgX", "display": "sRGB", "exposure": 0.0, "options": {}, **(look or {})}
         self.names: OrderedDict[str, list[tuple[str, str]]] = OrderedDict()  # layer -> (its letter, the file's channel)
         self.objects: dict[str, dict[int, str]] = {}  # Cryptomatte layer -> the names by number
@@ -89,6 +90,7 @@ class Rendered:
         self.height, self.width = a.shape[:2]
         self.names[COMBINED] = [(c, c) for c in "RGBA"]
         self._held[COMBINED] = a
+        self.finished = True
         self.look: dict = {"view": "Standard", "display": "sRGB", "exposure": 0.0, "options": {}}
 
     def close(self) -> None:
@@ -196,9 +198,9 @@ def span_of(name: str, a: np.ndarray, letters: str) -> tuple[float, float] | Non
 
 
 def shown(pic: Rendered, name: str, a: np.ndarray, channel: str = "Color", exposure: float = 0.0, gamma: float = 1.0,
-          span: tuple[float, float] | None = None) -> np.ndarray:
+          span: tuple[float, float] | None = None, view: str = "") -> np.ndarray:
     """Part ``a`` of a layer as display values (h, w, 3), 0 to 1. ``exposure`` (stops) and ``gamma`` come on top of the
-    picture's own, for looking only."""
+    picture's own, and ``view`` in place of its view ("": the one it was rendered with), for looking only."""
     from .picture import to_display
 
     letters = pic.letters(name)
@@ -206,7 +208,7 @@ def shown(pic: Rendered, name: str, a: np.ndarray, channel: str = "Color", expos
         return np.repeat(np.clip(a[..., letters.index("A")][..., None], 0.0, 1.0), 3, -1) if "A" in letters else np.ones((*a.shape[:2], 3))
     if pic.is_light(name):
         look = pic.look
-        out = to_display(np.nan_to_num(a[..., :3], posinf=65504.0), look["view"], float(look["exposure"]) + exposure, look["display"],
+        out = to_display(np.nan_to_num(a[..., :3], posinf=65504.0), view if view and not pic.finished else look["view"], float(look["exposure"]) + exposure, look["display"],
                          look["options"])
     else:
         out = np.clip(as_light(a, letters, span) * 2.0**exposure, 0.0, 1.0)

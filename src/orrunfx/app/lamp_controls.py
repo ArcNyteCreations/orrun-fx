@@ -83,6 +83,7 @@ class LampControls(QWidget):
             on.addWidget(p)
         v.addWidget(self.on_lamp)
         v.addWidget(self._blockers())
+        v.addWidget(self._portals())
         v.addStretch(1)
 
     # -- building ----------------------------------------------------------------------------------------------------
@@ -160,7 +161,7 @@ class LampControls(QWidget):
         self.ies.setObjectName("lampIes")
         self.ies.setToolTip("A photometric file (.ies) of a real lamp: how strongly it shines each way")
         self.ies.editingFinished.connect(lambda: self._put_ies(self.ies.text().strip()))
-        pick = QPushButton("Browse...")
+        self.ies_btn = pick = QPushButton("Browse...")
         pick.setToolTip("Choose a photometric file")
         pick.clicked.connect(self._pick_ies)
         row = QHBoxLayout()
@@ -204,13 +205,30 @@ class LampControls(QWidget):
         self.works_on = QComboBox()
         self.works_on.setObjectName("lampBlockerLamp")
         self.works_on.setMinimumWidth(90)
-        self.works_on.setToolTip("The lamp it holds back")
+        self.works_on.setToolTip("The lamp it holds back. An AI or a script can name several (set_blocker)")
         self.works_on.activated.connect(lambda _i: self._works_on())
         form.addRow("Works on", self.works_on)
         self.tint = Swatch("Tint", "The colour of the light that comes through", lambda rgb: self._set_blocker(color=rgb))
         form.addRow("Tint", self.tint)
         self._rows(form, "blocker", BLOCKER_FIELDS, BLOCKER_LIMITS, self.blocker, self._set_blocker)
         p.body_layout.addWidget(self.blocker_box)
+        return p
+
+    def _portals(self) -> PropPanel:
+        p = PropPanel("Portals in a Building", False)
+        p.toggle.setToolTip("Light portals in the windows and gateways, so that daylight finds its way in: rooms render with less noise")
+        row = QHBoxLayout()
+        self.building = QComboBox()
+        self.building.setObjectName("lampBuilding")
+        self.building.setMinimumWidth(90)
+        self.building.setToolTip("The building whose openings get them. In a village, pick the building in Village mode first")
+        self.portals_btn = QPushButton("Add")
+        self.portals_btn.setObjectName("lampAddPortals")
+        self.portals_btn.setToolTip("Put a portal in every opening, the largest first; those of an earlier click are replaced")
+        self.portals_btn.clicked.connect(self._add_portals)
+        row.addWidget(self.building, 1)
+        row.addWidget(self.portals_btn)
+        p.body_layout.addLayout(row)
         return p
 
     # -- what a click does ----------------------------------------------------------------------------------------------
@@ -253,6 +271,20 @@ class LampControls(QWidget):
         self.blocker_name = name  # it is the picked one once it is there
         self.panel._send("add_blocker", name=name, light=self.panel.light_name or "")
 
+    def _add_portals(self) -> None:
+        if (at := self.building.currentData()) is not None:
+            self.panel._send("add_portals", node=at[0], building=at[1])
+
+    def _buildings(self) -> list[tuple[str, tuple[str, str]]]:
+        """(what the list says, (node, building)) of what can get portals: Building nodes, and the village's picked building."""
+        win = self.panel.win
+        nodes = (win.engine.scene.graph or {}).get("nodes") or {}
+        out = [(k, (k, "")) for k, n in nodes.items() if n.get("type") == "building"]
+        mode = getattr(win, "village_mode", None)
+        if mode is not None and mode.picked is not None and mode.node in nodes:
+            out.append((f"{mode.picked} in {mode.node}", (mode.node, mode.picked)))
+        return out
+
     def _pick_blocker(self, item, _was=None) -> None:
         if self.panel._loading:
             return
@@ -272,6 +304,7 @@ class LampControls(QWidget):
         try:
             self.on_lamp.setEnabled(li is not None)
             li = li or {}
+            sun = li.get("kind") == "sun"
             self._fill("lamp", li)
             self.gel.show_colour(li.get("gel", (1.0, 1.0, 1.0)))
             name, last = str(li.get("pattern", "")), self.pattern.count() - 1
@@ -282,13 +315,17 @@ class LampControls(QWidget):
                 if w == "lamp" and key.startswith("pattern"):
                     b.setEnabled(bool(name))
                 elif w == "lamp" and key.startswith("flap") and key != "flap_length":
-                    b.setEnabled(float(li.get("flap_length", 0.0)) > 0)
+                    b.setEnabled(float(li.get("flap_length", 0.0)) > 0 and not sun)
+                elif w == "lamp" and key == "flap_length":
+                    b.setEnabled(not sun)  # (parallel light: nothing near the lamp shapes it)
             for c, key, at in ((self.invert, "pattern_invert", False), (self.repeat, "pattern_repeat", False), (self.shadow, "cast_shadow", True),
                                (self.camera, "visible_camera", False), (self.portal, "portal", False)):
                 c.setChecked(bool(li.get(key, at)))
             self.invert.setEnabled(bool(name))
             self.repeat.setEnabled(bool(name))
-            self.camera.setEnabled(li.get("kind") != "sun")
+            self.camera.setEnabled(not sun)
+            self.ies.setEnabled(not sun)
+            self.ies_btn.setEnabled(not sun)
             self.portal.setEnabled(li.get("kind") == "area")
             self.ies.setText(str(li.get("ies", "")))
         finally:
@@ -307,6 +344,13 @@ class LampControls(QWidget):
             self.blocker_name = names[0] if names else None
         if self.blocker_name:
             self.list.setCurrentRow(names.index(self.blocker_name))
+        was = self.building.currentData()
+        self.building.clear()
+        for text, at in self._buildings():
+            self.building.addItem(text, at)
+            if at == was:
+                self.building.setCurrentIndex(self.building.count() - 1)
+        self.portals_btn.setEnabled(self.building.count() > 0)
         self.works_on.clear()
         self.works_on.addItem("Every lamp", [])
         for li in d.get("lights", []):

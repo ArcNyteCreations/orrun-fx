@@ -986,6 +986,7 @@ def a_benches(r, w):
     elif op == "view_render":  # the render window's look and zoom (its keys and layers: tests/app/test_render_view.py)
         v = getattr(w, "render_view", None)
         if v is not None:
+            v.view_box.setCurrentIndex(r.randrange(v.view_box.count()))
             r.choice([v.reset_btn, v.one_btn, v.fit_btn]).click()
     elif op == "light" and r.random() < 0.3:  # a preset from the view that shows the light (the arm's Light button)
         from orrunfx.look import lighting as LT
@@ -1016,6 +1017,8 @@ def a_benches(r, w):
                     x.add_btn.click()
                 elif n < 0.6 and x.remove_btn.isEnabled():
                     x.remove_btn.click()
+                elif n < 0.65 and x.portals_btn.isEnabled():
+                    x.portals_btn.click()
                 else:
                     b = x.boxes[r.choice(list(x.boxes))]
                     if b.isEnabled():

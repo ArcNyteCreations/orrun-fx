@@ -116,3 +116,18 @@ def test_the_blur_of_water_can_be_longer_or_off():
 
     true = way()
     assert way(blur_flow=2.0) == pytest.approx(2 * true, rel=0.05) and way(blur_flow=0.0) == 0.0
+
+
+def test_the_sea_round_a_tank_moves_too():
+    from orrunfx.core.commands import Engine
+    from orrunfx.core.snapshot import snapshot
+    from orrunfx.render import orrun as O
+
+    e = Engine()
+    e.create_object("liquid_body", "bay", lo=[-2, -2, -1], hi=[2, 2, 0], cell=0.25, ocean_wind=8.0, ocean_fetch=1.0, ocean_extent=5.0)
+    e.step(1)
+    was = snapshot(e)
+    e.step(1)
+    sc = O.build_motion_scene(O.shot_from_engine(e), 32, 24, 0.5, prev_snap=was)[0]
+    sea = next(m for m in sc.meshes if "sea" in m.name)
+    assert sea.vertices_prev is not None and 1e-4 < np.abs(np.asarray(sea.vertices_prev) - np.asarray(sea.vertices)).max() < 1.0

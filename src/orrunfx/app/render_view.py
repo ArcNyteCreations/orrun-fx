@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.render_commands import RENDER_VIEWS
 from ..render import layers as L
 from .glass_tokens import qcolor
 from .theme import TOKENS
@@ -59,6 +60,7 @@ class Canvas(QWidget):
         self.a: L.Rendered | None = None
         self.b: L.Rendered | None = None
         self.layer, self.channel, self.exposure, self.gamma, self.mode = L.COMBINED, "Color", 0.0, 1.0, "Off"
+        self.view = ""  # the picture's own
         self.scale, self.origin = 1.0, QPointF(0.0, 0.0)  # screen pixels a picture pixel, where the picture's corner is
         self.fitted, self.split = True, 0.5
         self._levels: dict[tuple, list[np.ndarray]] = {}
@@ -82,10 +84,10 @@ class Canvas(QWidget):
             self.fit()
         self.update()
 
-    def set_look(self, exposure: float, gamma: float, channel: str, settled: bool = True) -> None:
-        if (exposure, gamma, channel) == (self.exposure, self.gamma, self.channel):
+    def set_look(self, exposure: float, gamma: float, channel: str, settled: bool = True, view: str = "") -> None:
+        if (exposure, gamma, channel, view) == (self.exposure, self.gamma, self.channel, self.view):
             return
-        self.exposure, self.gamma, self.channel = exposure, gamma, channel
+        self.exposure, self.gamma, self.channel, self.view = exposure, gamma, channel, view
         self._rough = not settled
         if self._rough:
             self._rest.start()
@@ -117,7 +119,7 @@ class Canvas(QWidget):
 
     def display(self, pic: L.Rendered, part: np.ndarray) -> np.ndarray:
         name = self._other_layer(pic)
-        return L.shown(pic, name, part, self.channel, self.exposure, self.gamma, self._spans.get((id(pic), name)))
+        return L.shown(pic, name, part, self.channel, self.exposure, self.gamma, self._spans.get((id(pic), name)), self.view)
 
     def whole(self, most: int = 512) -> np.ndarray | None:
         """The shown picture as display values, at most about ``most`` pixels a side (the histogram)."""
@@ -372,12 +374,18 @@ class RenderView(QDialog):
         self.channel_box.addItems(L.CHANNELS)
         self.channel_box.setToolTip("Which channels are drawn")
         self.channel_box.currentTextChanged.connect(lambda _t: self._relook())
+        self.view_box = QComboBox()
+        self.view_box.addItem("As rendered", "")
+        for k in RENDER_VIEWS:
+            self.view_box.addItem(k, k)
+        self.view_box.setToolTip("How light becomes colour on the screen (Blender's View Transform), for looking. The file is not changed")
+        self.view_box.currentIndexChanged.connect(lambda _i: self._relook())
         self.exposure_box = _spin(0.0, -16.0, 16.0, 0.1, "Exposure for looking, in stops. The file is not changed")
         self.gamma_box = _spin(1.0, 0.1, 5.0, 0.05, "Gamma for looking. The file is not changed")
         self.exposure_box.valueChanged.connect(lambda _v: self._relook(False))
         self.gamma_box.valueChanged.connect(lambda _v: self._relook(False))
         self.reset_btn = QPushButton("Reset")
-        self.reset_btn.setToolTip("Exposure 0 and gamma 1 again")
+        self.reset_btn.setToolTip("The picture as it was rendered: its view, exposure 0 and gamma 1")
         self.reset_btn.clicked.connect(self.reset_look)
         self.fit_btn = QPushButton("Fit")
         self.fit_btn.setToolTip("The whole picture in the window  (Home)")
@@ -387,7 +395,7 @@ class RenderView(QDialog):
         self.one_btn.clicked.connect(self.full_size)
         self.zoom_label = QLabel("100%")
         self.zoom_label.setObjectName("faint")
-        for text, w in (("Layer", self.layer_box), ("Channels", self.channel_box), ("Exposure", self.exposure_box), ("Gamma", self.gamma_box)):
+        for text, w in (("Layer", self.layer_box), ("Channels", self.channel_box), ("View", self.view_box), ("Exposure", self.exposure_box), ("Gamma", self.gamma_box)):
             lab = QLabel(text)
             lab.setObjectName("faint")
             row.addWidget(lab)
@@ -538,6 +546,7 @@ class RenderView(QDialog):
             if others:
                 before = max(others, key=lambda i: (self.at - i) % SLOTS == 1)
                 self.with_box.setCurrentIndex(others.index(old if old in others else before))
+            self.view_box.setEnabled(cur is None or not cur["picture"].finished)
             self.compare_box.setEnabled(bool(others))
             self.with_box.setEnabled(bool(others))
             self.info.setText("\n".join([cur["info"], *cur["notes"]]).strip() if cur else "")
@@ -592,10 +601,12 @@ class RenderView(QDialog):
 
     def _relook(self, settled: bool = True) -> None:
         if not self._busy:
-            self.canvas.set_look(self.exposure_box.value(), self.gamma_box.value(), self.channel_box.currentText(), settled)
+            self.canvas.set_look(self.exposure_box.value(), self.gamma_box.value(), self.channel_box.currentText(), settled,
+                                 str(self.view_box.currentData() or ""))
             self._count()
 
     def reset_look(self) -> None:
+        self.view_box.setCurrentIndex(0)
         self.exposure_box.setValue(0.0)
         self.gamma_box.setValue(1.0)
 

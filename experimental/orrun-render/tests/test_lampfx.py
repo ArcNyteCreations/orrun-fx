@@ -256,3 +256,28 @@ def test_the_camera_sees_a_lamp_that_is_shown():
     img = seen(seen=Visibility(shown=True))
     assert img[16, 16] == pytest.approx([10.0 / (math.pi * 0.25)] * 3, rel=0.01)  # past the hidden one in front of it
     assert img[1, 1].max() == 0.0
+
+
+def test_fog_and_the_sun_go_through_what_a_lamp_has_on_it():
+    """In fog alone, light through a half-black slide or past a blocker is on one side only; a sun's gel colours it."""
+    from orrunrender.fog import fog_volume
+
+    half = np.zeros((8, 8, 3))
+    half[:, 4:] = 1.0
+
+    def fog(lamp, **k):
+        s = Scene(camera=Camera(position=(0, 0, 6), target=(0, 0, 0), up=(0, 1, 0), width=48, height=48, fov_deg=20), lamps=[lamp], max_bounces=1, **k)
+        s.add_volume(fog_volume((-2, -2, 0), (2, 2, 2.4), 20.0))
+        return film(s, 128)
+
+    spot = {"kind": "spot", "power": 400.0, "position": (0, 0, 2), "spot_size": 0.7, "radius": 0.02, "name": "key"}
+    plain = fog(Lamp(**spot))
+    slide = fog(Lamp(**spot, fx=X.LampFx(pattern=X.Pattern(half, 0.3), gel=(1.0, 0.5, 0.0))))
+    held = fog(Lamp(**spot), blockers=[X.Blocker("box", (-1.0, 0, 1.8), size=(2.0, 4.0, 0.1))])
+    for a in (slide, held):
+        assert a[:, 27:, 0].mean() == pytest.approx(plain[:, 27:, 0].mean(), rel=0.1)
+        assert a[:, :21, 0].mean() < 0.35 * plain[:, :21, 0].mean()
+    assert slide[..., 1].sum() == pytest.approx(0.5 * slide[..., 0].sum(), rel=0.02) and slide[..., 2].max() < 1e-6
+    sun = {"kind": "sun", "power": 3.0, "position": (0, 0, 3), "angle": 0.01, "name": "sun"}
+    a, b = film(from_above([Lamp(**sun)]), 16), film(from_above([Lamp(**sun, fx=X.LampFx(gel=(1.0, 0.5, 0.0), ies=ies([0, 90], [0], [[9, 1]])))]), 16)
+    assert np.allclose(b.mean((0, 1)), a.mean((0, 1)) * (1.0, 0.5, 0.0), rtol=0.01)

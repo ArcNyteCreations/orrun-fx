@@ -73,11 +73,11 @@ Everything here is per lamp, in **Light > Lamps** and in `set_light`, `add_block
 colour and size only; the Rendered view, once still, and every render show all of it.
 
 - **Gel**: a colour filter. **Pattern**: light through a window, leaves, blinds or your own picture. **IES**: a real fitting's light profile.
-- **Flaps**: four barn doors, for point, spot and area lamps.
+- **Flaps**: four barn doors, for point, spot and area lamps (a sun takes neither flaps nor an IES file).
 - **What it lights**: the lamp's share of matte, glossy and see-through light, whether it casts shadows, and whether the camera sees it.
-- **Blockers**: a card, disc, box or ball that holds light back from the lamps you choose. The camera and other lamps don't see it.
+- **Blockers**: a card, disc, box or ball that holds light back from one lamp or all of them (from several with `set_blocker`). The camera and other lamps don't see it.
 - **Light portal**: an area lamp set to Portal gives no light. It shows the renderer where daylight comes in, so a room has less grain
-  at the same samples. *Portals in a building* puts one in every opening.
+  at the same samples. *Portals in a Building* (`add_portals`) puts one in every opening.
 - **Solo**: shows one lamp alone in the view. It is not saved and renders ignore it.
 
 The **Window Room** node draws a furnished room behind a flat window, another one for every window, without any geometry.

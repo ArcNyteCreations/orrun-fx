@@ -88,6 +88,16 @@ def test_blockers(app, window):
     wait(app, lambda: x.list.count() == 0 and x.blocker_box.isHidden())
 
 
+def test_portals_from_the_panel(app, window):
+    w, x = window, window.lighting_panel.extras
+    assert not x.portals_btn.isEnabled()
+    w.engine.building_add(kind="cottage", at=[5.0, 3.0, 0.0], detail="far")
+    w.lighting_panel.reload()
+    assert x.building.count() == 1
+    x.portals_btn.click()
+    wait(app, lambda: any(li.get("portal") for li in w.engine.get_lighting()["lights"]))
+
+
 def test_solo_is_the_views_own(app, window):
     w, p = window, window.lighting_panel
     pick(w, "spot")

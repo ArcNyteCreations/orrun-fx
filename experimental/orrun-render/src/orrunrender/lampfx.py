@@ -419,7 +419,7 @@ def record(lamp, fx: LampFx, blockers: list[Blocker], first: int) -> np.ndarray:
             r[0, 3] = 1.0 - min(max(float(p.strength), 0.0), 1.0)
         parts.append(np.concatenate([tex.reshape(-1, 3), np.zeros((h * w, 1))], 1).astype(np.float32))
         at += h * w
-    if fx.ies:
+    if fx.ies and lamp.kind != "sun":  # (a sun shines one way only)
         tab = read_ies(fx.ies)
         r[12, 2:] = (at, tab.shape[0])
         parts.append(np.repeat(tab.reshape(-1, 1), 4, 1).astype(np.float32))

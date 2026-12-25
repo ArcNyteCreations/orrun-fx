@@ -119,6 +119,8 @@ def test_window_shows_zooms_and_reads(app, tmp_path):
     v.exposure_box.setValue(1.0)
     up = c.whole(4096)
     assert np.allclose(up, P.to_display(first[3], "AgX", 1.5), atol=1e-6)
+    v.view_box.setCurrentText("Raw")
+    assert np.allclose(c.whole(4096), P.to_display(first[3], "Raw", 1.5), atol=1e-6)
     v.reset_look()
     assert np.allclose(c.whole(4096), P.to_display(first[3], "AgX", 0.5), atol=1e-6)
     for name in ("Depth", "Normal"):

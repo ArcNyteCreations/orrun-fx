@@ -104,6 +104,18 @@ def test_blockers(e):
             e.set_blocker("ball", **bad)
     e.remove_blocker("ball")
     assert "blockers" not in e.get_lighting()
+    e.undo()  # each command is one step
+    assert [b["name"] for b in e.get_lighting()["blockers"]] == ["ball"]
+    e.undo()
+    assert e.get_lighting()["blockers"][0]["name"] == "blocker1"
+
+
+def test_older_scenes_keep_their_shadows():
+    from orrunfx.scene.fileformat import _v44_to_v45
+
+    d = _v44_to_v45({"lighting": {"lights": [{"name": "a", "cast_shadow": False}, {"name": "b"}]}})
+    assert d["lighting"]["lights"] == [{"name": "a", "cast_shadow": True}, {"name": "b"}]
+    assert _v44_to_v45({}) == {} and _v44_to_v45({"lighting": None}) == {"lighting": None}
 
 
 def test_a_saved_scene_keeps_them(e, tmp_path):
@@ -126,6 +138,9 @@ def test_portals_stand_in_the_windows(e):
     for r in rows:  # each looks into the house, and lies level with the wall's outside
         assert (mid - np.array(r["position"][:2])) @ np.array(r["direction"][:2]) > 0.5
         assert 0.3 < r["position"][2] < 6.0
+    e.undo()
+    assert not any(x.get("portal") for x in e.get_lighting()["lights"])
+    e.redo()
     e.add_portals(node, most=2)  # again: the old ones go
     assert sum(bool(x.get("portal")) for x in e.get_lighting()["lights"]) == 2
     sc, _ = drawn(e)

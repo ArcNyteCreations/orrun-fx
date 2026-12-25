@@ -240,6 +240,8 @@ def colour(look: dict) -> None:
 def apply(look: dict) -> dict:
     """Lights, world and colour settings from the look. Returns what it made, for logging."""
     made = lights(look)
+    if look.get("blockers"):
+        print(f"blender_look: {len(look['blockers'])} blockers are Orrun Render's own; Blender's lamps shine past them")
     world(look)
     colour(look)
     return {"lights": len(made), "world": look.get("world", {}).get("kind", "gradient")}
