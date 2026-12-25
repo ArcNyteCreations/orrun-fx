@@ -503,6 +503,13 @@ def a_window(r, w):
             elif do == "join":  # Ctrl+J, with one picked too: it says what it needs
                 w.ops.set_picked(r.sample(w.ops.seen(), min(len(w.ops.seen()), r.randint(1, 3))))
                 w.ops.join()
+    elif op == "tab_menu" and r.random() < 0.4:  # the Graph's title row: Add (its menu, closed again), Group
+        if r.random() < 0.5:
+            w.graph_group_btn.click()
+        else:
+            w.graph_add_btn.click()
+            if (m := QApplication.activePopupWidget()) is not None:
+                m.close()
     elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
         m = w.node_view.add_menu()
         m.search.setText(r.choice(["rigid", "box", "sol", "zzz", ""]))
@@ -2736,7 +2743,7 @@ def a_several_objects(r, w):
     from PySide6.QtWidgets import QMenu
 
     o = w.ops
-    op = r.choice(["all", "some", "invert", "grouped", "box", "attach", "detach", "group", "row", "move", "copy", "empty", "pivot", "drop", "fold"])
+    op = r.choice(["all", "some", "invert", "grouped", "box", "attach", "detach", "group", "row", "move", "copy", "empty", "pivot", "drop", "fold", "new_group"])
     keys = o.seen()
     if op == "all":
         w.act_select_all.trigger()
@@ -2774,6 +2781,8 @@ def a_several_objects(r, w):
             load, to = lst.picked_up(), r.choice(["", *(lst.home(it) for it in rows)])
             if load is not None and lst.can_drop(load, to):
                 lst.on_drop(load, to, r.random() < 0.3)
+    elif op == "new_group":  # the object list's button
+        w.group_btn.click()
     elif op == "fold":
         for it in w._list_rows():
             if r.random() < 0.3:

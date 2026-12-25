@@ -284,7 +284,7 @@ def _output(ctx, inputs, p):
 @node("photo_match", "Photo Match", "camera", "geometry", inputs=[CAM_IN], outputs=[CAM_OUT],
       params={"picture": words("Photo", "The picture file this camera is matched to", 4096),
               "data": words("Matched", "Points, lines and outlines on the photo, as JSON (the Photo window and the photo commands write it)", 40_000_000)},
-      defaults={"picture": "", "data": ""}, summary="{picture}")  # fmt: skip
+      defaults={"picture": "", "data": ""}, summary="Matched to a photo[: {picture}|picture]")  # fmt: skip
 def _photo(ctx, inputs, p):
     """A photo and what is known about it: places paired with the scene, lines along its axes, outlines traced on it (docs/PHOTO.md).
     The Photo window matches the camera wired in here to it and lays the outlines on the land. The camera passes through unchanged."""
