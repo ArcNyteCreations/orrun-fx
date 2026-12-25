@@ -65,6 +65,17 @@ def test_bigger_lip_shapes_are_used_less_and_the_rest_of_the_face_is_left():
     assert np.abs(got[3, :8]).max() < 1e-6  # silence stays silent
 
 
+@pytest.mark.parametrize("other", [{}, {"jaw": 1.8}, {"lips": 0.3}])
+def test_lips_meet_although_other_shapes_hold_them_open(other):
+    """A quick m or b: the fit still asks for a funnel, which opens the lips, while the voice's own lips have met."""
+    track = spoken()
+    track.weights[1, 2] = 1.0
+    track.lips[1] = -0.01
+    got = track.worn(measure(NAMES, *head(**other)))
+    assert abs(openings(track, *head(**other))[1]) < CONTACT
+    assert got.weights[1, 2] <= 1.0 and got.weights[0, 2] == 0.0  # it gives way, and is never added
+
+
 def test_lips_are_found_in_front_of_the_teeth():
     rest, shapes, eyes = head()
     spots = measure(NAMES, rest, shapes, eyes).spots

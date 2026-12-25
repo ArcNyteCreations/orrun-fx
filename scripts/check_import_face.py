@@ -61,6 +61,22 @@ def _ray(m: wp.uint64, o: wp.vec3, start: wp.array(dtype=float), d: wp.array(dty
         uv[i] = wp.vec2(q.u, q.v)
 
 
+@wp.kernel
+def _shade(m: wp.uint64, p: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), seen: wp.array(dtype=float)):
+    i = wp.tid()
+    k = float(0.0)
+    for j in range(d.shape[0]):
+        q = wp.mesh_query_ray(m, p[i] + n[i] * 2e-4, wp.normalize(n[i] + d[j] * 0.99), 0.06)
+        if not q.result:
+            k += 1.0
+    seen[i] = k / float(d.shape[0])
+
+
+INSIDE = re.compile(r"teeth|tooth|tongue|gum", re.I)  # parts in the mouth: lit only through the opening of the lips
+AROUND = np.random.default_rng(1).normal(size=(64, 3))
+AROUND /= np.linalg.norm(AROUND, axis=1, keepdims=True)
+
+
 class Head:
     """The drawn triangles of the head, with a picture or a colour each."""
 
@@ -87,6 +103,8 @@ class Head:
                 uvs.append(np.zeros((int(own.sum()), 3, 2)) if x.uv is None else np.asarray(x.uv)[corner[own]])
             at += len(x.points)
         self.tris, self.uv, self.of = np.concatenate(tris), np.concatenate(uvs), np.concatenate(self.of)
+
+        self.inside = self.named(INSIDE.pattern)
 
     def named(self, what: str) -> np.ndarray:
         return np.array([bool(re.search(what, label, re.I)) for label, _, _ in self.what])[self.of]
@@ -158,6 +176,13 @@ def shoot(head: Head, points: np.ndarray, cam, size: int):
             if pic.shape[2] == 4:
                 a[mine] = at[:, 3]
         rgb *= (0.45 + 0.6 * np.clip(nn @ sun, 0, 1) + 0.1 * np.clip(nn[:, 2], 0, 1))[:, None]
+        deep = head.inside[f]
+        if deep.any():
+            at = cam[0] + rays[left[deep]] * far[deep, None]
+            open_ = wp.zeros(len(at), dtype=float)
+            wp.launch(_shade, len(at), [mesh.id, wp.array(at.astype(np.float32), dtype=wp.vec3), wp.array(nn[deep].astype(np.float32), dtype=wp.vec3),
+                                        wp.array(AROUND.astype(np.float32), dtype=wp.vec3), open_])  # fmt: skip
+            rgb[deep] *= (0.15 + 0.85 * np.sqrt(open_.numpy()))[:, None]  # the root stands in for light that bounces about in the mouth
         out[left] += (clear[left] * a)[:, None] * rgb
         clear[left] *= 1 - a
         solid[left[a == 1.0]] = f[a == 1.0]
@@ -170,6 +195,23 @@ def shoot(head: Head, points: np.ndarray, cam, size: int):
         clear[left] = 0.0
     out += clear[:, None] * np.array([0.62, 0.68, 0.75])
     return solid, (np.clip(out, 0, 1) * 255).astype(np.uint8).reshape(size, size, 3)
+
+
+def teeth_ahead(head: Head, rest: np.ndarray, lips: np.ndarray | None):
+    """A measure for posed points: how many mm the teeth stick out past the lips, at worst (below 0: they are all behind). For each 2 mm of
+    the mouth's width, the foremost tooth point against the foremost lip or cheek point above or below it."""
+    teeth, skin = np.unique(head.tris[head.named("teeth|tooth")]), np.unique(head.tris[~head.inside])
+    if lips is None or not len(teeth):
+        return lambda _p: None
+    mid = lips.mean((0, 1))
+    near = np.abs(rest[skin] - mid)
+    skin = skin[(near[:, 0] < 0.04) & (near[:, 2] < 0.014) & (rest[skin, 1] < rest[teeth, 1].max())]
+
+    def measure(p: np.ndarray) -> float:
+        a, b = (np.round((p[k, 0] - mid[0]) / 0.002).astype(int) for k in (teeth, skin))
+        return round(1000 * max((p[skin[b == i], 1].min() - p[teeth[a == i], 1].min() for i in np.intersect1d(a, b)), default=-1.0), 2)
+
+    return measure
 
 
 def main() -> int:
@@ -225,13 +267,15 @@ def main() -> int:
     ball = np.zeros(len(rest), bool)
     for x in f.eyes:
         ball[f.ids[x[0]]] = True
-    ball, teeth = ball[head.tris].all(1), head.named("teeth|tongue")
+    ball, teeth = ball[head.tris].all(1), head.inside
+    lips = f.mouth().spots
+    ahead = teeth_ahead(head, rest, rest[f.ids[lips]] if len(lips) else None)
     seen, tiles = {}, []
     for name, w in POSES.items():
         hit, im = shoot(head, face(w), front, SIZE)
         tiles.append(np.hstack([im, shoot(head, face(w), side, SIZE)[1]])[::2, ::2])
         hit = hit[hit >= 0]
-        seen[name] = {"eye_px": int(ball[hit].sum()), "mouth_px": int(teeth[hit].sum())}
+        seen[name] = {"eye_px": int(ball[hit].sum()), "mouth_px": int(teeth[hit].sum()), "teeth_ahead_mm": ahead(face(w))}
     rows = [np.hstack(tiles[i:i + 4]) for i in range(0, len(tiles), 4)]
     Image.fromarray(np.vstack(rows)).save(a.out / "poses.png")
     got["seen"] = seen
@@ -255,17 +299,22 @@ def main() -> int:
     ji, jw = np.asarray(ch.body.joint_indices), np.asarray(ch.body.joint_weights)
     inv = np.linalg.inv(np.asarray(ch.skeleton.bind))
     pipe = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{2 * SIZE}x{SIZE}", "-r", str(fps),
-                             "-i", "-", "-itsoffset", str(start / fps), "-i", str(a.sound), "-c:v", "libx264", "-crf", "18", "-pix_fmt",
+                             "-i", "-", "-i", str(a.sound), "-af", f"adelay={round(1000 * start / fps)}:all=1,aresample=48000", "-c:v", "libx264", "-crf", "18", "-pix_fmt",
                              "yuv420p", "-c:a", "aac", str(a.out / "talk.mp4")], stdin=subprocess.PIPE)  # fmt: skip
     assert pipe.stdin is not None
+    poke, opening = [], []
     for k in range(frames):
         t = k / fps
         world = gaze._world(c, t)[1]
         m = np.einsum("nk,nkab->nab", jw, (world @ inv)[ji])
         p = face({n: float(v) for n, v in zip(f.names, F.weights_at(c, f, t), strict=True)})
+        poke.append(ahead(p))
+        opening.append(round(1000 * float((p - rest)[f.ids[lips]][:, 0, 2].mean() - (p - rest)[f.ids[lips]][:, 1, 2].mean()), 2) if len(lips) else None)
         p = np.einsum("nab,nb->na", m[:, :3, :3], p) + m[:, :3, 3]
         pipe.stdin.write(np.hstack([shoot(head, p, cam, SIZE)[1] for cam in (front, side)]).tobytes())
     pipe.stdin.close()
+    got["talk"] = {"teeth_ahead_mm": poke, "lips_open_mm": opening}  # a value a frame
+    (a.out / "face.json").write_text(json.dumps(got, indent=1), encoding="utf-8")
     return pipe.wait()
 
 

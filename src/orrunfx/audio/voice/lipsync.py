@@ -33,7 +33,8 @@ FRONT = (2, 3, 4)  # of the five points on the lower teeth, the ones in front
 SEED = 20261224  # the network starts from noise: a fixed seed gives the same face for the same line
 FITTED = ("jaw", "mouth")  # shapes that are fitted to the size of the head that speaks
 OPENING = ("jawOpen", "mouthClose", "mouthLowerDownLeft", "mouthLowerDownRight", "mouthUpperUpLeft", "mouthUpperUpRight")
-HOLD = 3000.0  # how firmly the mouth's opening is held to the voice's, against leaving the weights as they are
+HOLD = 10000.0  # how firmly the mouth's opening is held to the voice's, against leaving the weights as they are
+LEAVE = 10.0  # how much rather the other mouth shapes stay as they are
 HOLD_EACH = 0.3  # and where each of the two lips is, against the opening between them
 CONTACT = 0.012  # eye distances between the points measured on the model's lips when they touch
 GAIN = (0.35, 1.25)  # how much less or more of a shape a head may need; a shape that hardly moves stays small
@@ -77,18 +78,17 @@ class FaceTrack:
         jaw, shut = self.names.index("jawOpen"), self.names.index("mouthClose")
         gain[shut] = gain[jaw]  # mouthClose undoes that much of the head's own jawOpen
         w = np.clip(self.weights * gain, 0.0, 1.0)
-        own = [self.names.index(n) for n in OPENING if n in by.names]
         if by.lifts is not None:
+            own = [j for j, n in enumerate(self.names) if n.startswith(FITTED) and n in by.names]
+            free = np.array([self.names[j] in OPENING for j in own])
             each = by.lifts[:, [by.names.index(self.names[j]) for j in own]]
             rows = np.concatenate([each[:1] - each[1:], HOLD_EACH * each])  # the opening first, then where each lip is
             goal = np.c_[self.lips[:, :1] - self.lips[:, 1:], HOLD_EACH * self.lips]
-            rest = [(j, by.names.index(n)) for j, n in enumerate(self.names) if j not in own and n in by.names]
-            moved = w[:, [j for j, _ in rest]] @ by.lifts[:, [i for _, i in rest]].T  # the other shapes move the lips too
-            goal -= np.c_[moved[:, :1] - moved[:, 1:], HOLD_EACH * moved]
-            most = np.ones((len(w), len(own)))
+            most = np.where(free, 1.0, w[:, own])  # a pucker or a smile may give way so that the lips meet, never grow
             if shut in own:
                 most[:, own.index(shut)] = w[:, jaw]
-            w[:, own] = bounded(HOLD * rows.T @ rows + np.eye(len(own)), w[:, own] + HOLD * goal @ rows, 0.0, most)
+            leave = np.where(free, 1.0, LEAVE)
+            w[:, own] = bounded(HOLD * rows.T @ rows + np.diag(leave), leave * w[:, own] + HOLD * goal @ rows, 0.0, most)
         return FaceTrack(self.names, w, self.fps)
 
 
