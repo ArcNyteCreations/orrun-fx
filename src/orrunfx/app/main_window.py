@@ -139,6 +139,7 @@ SYNC = {"every_frame": ("Play Every Frame", "Shows every frame, however long eac
 CONSTRAINT_CHANNEL = "constraint:"  # Curves channels of an object's constraints
 MUSCLE_CHANNEL = "muscle:"  # Curves channels of a character's muscle activations
 from .icons import icon
+from .names import FEATHERS
 from .node_editor import NodeView
 from .palette import CommandPalette, Entry
 from .pattern_editor import TOOLS as PATTERN_TOOLS
@@ -1073,6 +1074,10 @@ class MainWindow(QMainWindow):
         for key, fx in EFFECTS.items():
             a = self.add_effect_menu.addAction(fx.label, lambda k=key: self.add_effect(k))
             a.setToolTip(fx.help)
+        self.add_feather_menu = QMenu(FEATHERS["menu"])
+        self.add_feather_menu.setIcon(icon("outliner_data_curve"))
+        for key in ("cover", "wing", "other_wing"):
+            self.add_feather_menu.addAction(FEATHERS[key], lambda k=key: self.add_feathers(k)).setToolTip(FEATHERS[f"{key}_tip"])
         self.add_window_menu = QMenu("Windows")
         self.add_window_menu.setIcon(icon("window"))
         for key, win in WINDOWS.items():
@@ -1108,7 +1113,7 @@ class MainWindow(QMainWindow):
         self.add_menu = menu("Add", [self.add_shape_menu, self.add_light_menu, self.act_add_person, self.act_add_empty, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
                                      self.act_add_fluid, self.act_add_cloth, self.act_add_sheet,
                                      self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_feather_menu, self.add_window_menu, None, self.add_node_menu, None,
                                      self.act_import_scene, self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
                                      self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
@@ -2877,13 +2882,15 @@ class MainWindow(QMainWindow):
         self._refresh_handles()
         self.flesh_panel.selected()
 
-    def groom_target(self, create: bool = True) -> str | None:
-        """The node a viewport stroke goes into: the selected Curve Brush or Groom Strokes node, else the first Groom Strokes
-        in the graph, else (create) a new one wired into the first Groom Fibres node. None when there is no groom."""
+    def groom_target(self, create: bool = True, paint: bool = True) -> str | None:
+        """The node a viewport stroke goes into: the selected Curve Brush, Groom Strokes or Feather Paint node, else the first Groom
+        Strokes in the graph, else the first Feather Paint, else (create) a new Groom Strokes wired into the first Groom Fibres node. None
+        when there is no groom. ``paint``: whether Feather Paint will do (the hair brushes don't work in it)."""
         g = self.engine.scene.graph
         nodes = g["nodes"]
         for k in self.node_view.selected_nodes():
-            if nodes.get(k, {}).get("type") == "curves_brush":  # grass, vines: any curves
+            kind = nodes.get(k, {}).get("type")
+            if kind == "curves_brush" or (paint and kind == "feather_paint"):  # grass, vines: any curves
                 return k
         strokes = [k for k, n in nodes.items() if n.get("type") == "groom_strokes"]
         chosen = [k for k in self.node_view.selected_nodes() if k in strokes]
@@ -2891,6 +2898,9 @@ class MainWindow(QMainWindow):
             return (chosen or strokes)[0]
         if self._groom_made in self._reserved:  # made by an earlier stroke, still in the command queue
             return self._groom_made
+        painted = [k for k, n in nodes.items() if paint and n.get("type") == "feather_paint"]
+        if painted:
+            return painted[0]
         fibres = [k for k, n in nodes.items() if n.get("type") == "groom_fibres"]
         if not fibres or not create:
             return None
@@ -2942,13 +2952,15 @@ class MainWindow(QMainWindow):
             self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
             return
         self.send("set_node_param", name=node, param="radius", value=round(float(radius), 4))
+        if self._node_type(node) == "feather_paint":  # (it paints or clears; there is no less than nothing)
+            strength = abs(strength)
         self.send("set_node_param", name=node, param="strength", value=round(float(strength), 3))
 
     def set_groom_brush(self, brush: str) -> None:
         """A brush on the shelf's Groom tab: it becomes the Groom Strokes node's brush and the Groom tool goes on."""
         from .names import GROOM
 
-        node = self.groom_target()
+        node = self.groom_target(paint=False)
         if node is None:
             self.notice(GROOM["no_groom"], 5000)
             return
@@ -2965,7 +2977,7 @@ class MainWindow(QMainWindow):
             return
         self.cancel_cook()
         args = {"invert": True} if invert else {}  # Ctrl: shorten, thin back, unclump, comb the other way
-        if smooth:  # Shift: this stroke smooths, whatever the node's brush (smoothing has no inverse)
+        if smooth and self._node_type(node) != "feather_paint":  # Shift: this stroke smooths, whatever the node's brush (smoothing has no inverse)
             args = {"brush": "smooth"}
         self.send("groom_stroke", node=node, points=points, **args)
 
@@ -3069,6 +3081,13 @@ class MainWindow(QMainWindow):
     def add_effect(self, kind: str) -> None:
         """Add a ready effect (docs/EFFECTS.md): a subnet of nodes with its main settings on it."""
         self._graph_edit("create_effect", kind=kind)
+
+    def add_feathers(self, what: str) -> None:
+        """Feathers over the picked shape, or a wing of them (docs/FEATHERS.md)."""
+        if what == "cover":
+            self._graph_edit("add_feathers")
+        else:
+            self._graph_edit("add_wing", other_side=what == "other_wing")
 
     def add_window(self, kind: str, look: str = "") -> None:
         """Add a ready window (docs/WINDOWS.md), upright and turned to who is looking."""
@@ -5394,6 +5413,7 @@ class MainWindow(QMainWindow):
               for k, p in TAP_PRESETS.items()],
             *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
             *[Entry(f"Add {x.label.lower()} window", "Add", lambda k=k: self.add_window(k), hint=x.help) for k, x in WINDOWS.items() if k != "warning"],
+            *[Entry(FEATHERS[f"{k}_entry"], "Add", lambda k=k: self.add_feathers(k), hint=FEATHERS[f"{k}_tip"]) for k in ("cover", "wing", "other_wing")],
             Entry("Add warning window", "Add", lambda: self.add_window("warning"), hint=WINDOWS["warning"].help),
             Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
             Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),

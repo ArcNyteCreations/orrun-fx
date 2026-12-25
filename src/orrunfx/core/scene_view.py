@@ -12,7 +12,7 @@ from contextvars import ContextVar
 READS = {"scene_camera"}
 MAY_READ = {"scatter_things": ("cull", "fade_to"), "grow_plants": ("by_camera",), "plant_community": ("by_camera",), "plant_wind": ("own_within",)}  # only with one of these settings on
 FINAL = "scene_final"
-DIFFER = {FINAL, "plant_wind", "scatter_things", "grow_plant", "grow_plants", "plant_community", "dead_wood"}  # nodes that make something else for the final picture
+DIFFER = {FINAL, "feather_strands", "plant_wind", "scatter_things", "grow_plant", "grow_plants", "plant_community", "dead_wood"}  # nodes that make something else for the final picture
 _final: ContextVar[bool] = ContextVar("final picture", default=False)
 _carried: ContextVar[bool] = ContextVar("everything where it is carried to", default=False)
 _through: ContextVar[str | None] = ContextVar("the camera of this picture", default=None)

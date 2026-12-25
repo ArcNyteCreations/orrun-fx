@@ -1385,6 +1385,16 @@ def a_tap(r, w):
     w.add_tap(r.choice(list(TAP_PRESETS)))
 
 
+def a_feathers(r, w):
+    """Feathers on the picked shape or a wing of them; with some there, paint or clear a stroke on them."""
+    nodes = w.engine.scene.graph["nodes"]
+    if any(n["type"] == "feather_paint" for n in nodes.values()) and r.random() < 0.5:
+        a = [r.uniform(-1, 1) for _ in range(3)]
+        w._on_groom([a, [v + 0.05 for v in a]], invert=r.random() < 0.5, smooth=r.random() < 0.3)
+    else:
+        w.add_feathers(r.choice(["cover", "wing", "other_wing"]))
+
+
 def a_effect(r, w):
     """Add a ready energy effect (a subnet of nodes): force field, portal, beam, lightning, shockwave, spell, black hole."""
     from orrunfx.core.effect_presets import EFFECTS
@@ -2921,7 +2931,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_tap, 1), (a_effect, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_tap, 1), (a_effect, 1), (a_feathers, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_land_draw, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))

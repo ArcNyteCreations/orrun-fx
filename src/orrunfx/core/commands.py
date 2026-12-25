@@ -51,6 +51,7 @@ from ..rig.clean_commands import CLEAN_COMMANDS, CleanCommands
 from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..rig.part_commands import RIG_PART_COMMANDS, RIG_PART_READS, RigPartCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
+from ..hair.feather_commands import FEATHER_COMMANDS, FeatherCommands
 from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..character.creator_commands import CREATE_COMMANDS, CREATE_READS, CreatorCommands
@@ -533,7 +534,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, ConstraintCommands, StripCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, ConstraintCommands, StripCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, VehicleCommands, AnimCommands, CleanCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, PhotoCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands):
@@ -4050,7 +4051,7 @@ for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or b
     setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
 for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
     setattr(Engine, _name, _guarded(mutates=_name not in NETWORK_READS)(getattr(Engine, _name)))
-for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
+for _name in (*HAIR_COMMANDS, *FEATHER_COMMANDS):  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
     setattr(Engine, _name, _guarded(mutates=_name not in FIELD_READS)(getattr(Engine, _name)))
@@ -4121,7 +4122,7 @@ COMMANDS = [
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
     *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
-    *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
+    *PATTERN_COMMANDS, *HAIR_COMMANDS, *FEATHER_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *RIG_PART_COMMANDS, *VEHICLE_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],

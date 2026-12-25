@@ -3,7 +3,7 @@
 Orrun FX grows, simulates and renders hair, fur and every other thing that grows out of a skin:
 manes, whiskers, feathers, quills, spines, scales and tendrils. One system covers humans,
 animals and monsters. This page is the design and the gate for each phase. Code lives in
-`src/orrunfx/hair/`.
+`src/orrunfx/hair/`. Feathers with real barbs, wings and layering have a page of their own: [FEATHERS.md](FEATHERS.md).
 
 North star: a creature walks through wind and rain in a coat, its fur flattens under the
 coat and dries back up, its quills rise when it is scared, and the shot renders as soft,
