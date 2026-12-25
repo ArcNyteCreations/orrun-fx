@@ -138,12 +138,15 @@ def test_the_look_follows_a_pose(baked):
         kept.append(sh.rest_shell)
         assert sh.check()["inverted"] == 0
         t = sh.tris[::29]
-        back, rest = sh.to_rest(sh.posed[t].mean(1)), sh.rest[t].mean(1)
+        at = sh.posed[t].mean(1)
+        back, rest = sh.to_rest(at), sh.rest[t].mean(1)
         ok = np.isfinite(back).all(1)
         away = np.linalg.norm(back[ok] - rest[ok], axis=1)
         off = np.abs(parts[0][2].sample("colour", back[ok]) - parts[0][2].sample("colour", rest[ok])).mean(1)
-        print(name, "found", ok.mean(), "mm away p99", 1e3 * np.percentile(away, 99), "colour off", off.mean())
-        assert ok.mean() > 0.998 and np.percentile(away, 99) < 1e-4 and off.mean() < 0.5  # T5
+        # skin touching skin (lids, lips, toes) lies in two places of the shell at once, held apart at rest: either may answer
+        again = np.linalg.norm(sh.to_posed(back[ok]) - at[ok], axis=1)
+        print(name, "found", ok.mean(), "elsewhere", (away > 1e-4).mean(), "mm off p99", 1e3 * np.nanpercentile(again, 99), "colour off", off.mean())
+        assert ok.mean() > 0.998 and (away > 1e-4).mean() < 0.03 and np.nanpercentile(again, 99) < 1e-4 and off.mean() < 0.5  # T5
     assert (look.folder / "shell0.npz").is_file()
     again = BL.BodyLook(look.folder).posed_parts(v, shell.ShellMap)
     assert np.array_equal(again[0][3].rest_shell, kept[0])

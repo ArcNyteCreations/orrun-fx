@@ -450,7 +450,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
     try:
         sel = np.nonzero((kind_of == "skin") & ok)[0]
         if len(sel):
-            held = hold_apart(points, rep[tris[sel]], (skin_mm or SKIN_MM) * 1e-3)
+            held = hold_apart(points, rep[tris[sel]], min(skin_mm or SKIN_MM, SKIN_MM) * 1e-3)  # (coarser would bend the face)
             if held is not None:
                 apart = arrays["apart"] = held[rep]
                 log("skin that touches skin held apart for the bake")

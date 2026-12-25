@@ -214,14 +214,14 @@ def test_an_fbx_gets_its_opacity_pictures_from_the_settings_beside_it(tmp_path):
     """Lashes and brows are cards: without the picture they would be solid strips."""
     import json
 
-    from PIL import Image
+    from dressed_body import write_png
 
     from orrunfx.character import cc_look
     from orrunfx.character.look_read import FileLook, Material
 
     a = np.zeros((8, 8), np.uint8)
     a[:, ::2] = 200
-    Image.fromarray(a).save(tmp_path / "o.png")
+    write_png(tmp_path / "o.png", np.repeat(a[..., None], 3, 2))
     (tmp_path / "b.json").write_text(json.dumps({"b": {"Materials": {"Female_Brow": {"Textures": {"Opacity": {"Texture Path": "o.png"}}}}}}))
     flat = np.full((4, 4, 3), 90, np.uint8)
     m = Material("Female_Brow", flat, flat, np.full((4, 4), 255, np.uint8), mapped=True)
