@@ -104,6 +104,12 @@ def test_turn_change_put_back_and_take_out(app, win):
     QTest.keyClick(vp, Qt.Key_BracketLeft)
     done(app, win)
     assert abs((np.degrees(m.places[name].turn) - turn - 15.0 + 180) % 360 - 180) < 0.2
+    for _ in range(4):  # held down: faster than the village is laid out again
+        QTest.keyClick(vp, Qt.Key_BracketLeft)
+    wait_until(lambda: not win.busy and not win.pending, 120, pump=app.processEvents)
+    QTest.keyClick(vp, Qt.Key_BracketRight)  # the edits are in, the new layout may not be
+    done(app, win)
+    assert abs((np.degrees(m.places[name].turn) - turn - 60.0 + 180) % 360 - 180) < 0.2
     m.panel.boxes["storeys"].setValue(3)
     done(app, win)
     assert len(m.places[name].design.parts[0].storeys) == 3 and m.panel.back.isEnabled()
