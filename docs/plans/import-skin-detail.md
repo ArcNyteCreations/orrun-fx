@@ -34,7 +34,7 @@ micro-normal. Its material then offers normal strength, roughness and subsurface
 | pictures at full size | normal and roughness: yes. Colour: full on the finest part, half elsewhere |
 | normal strength, roughness | at import (`bump`, `skin_roughness`), **gap: not changeable afterwards without importing again** |
 | subsurface weight, radius | comes from the skin values, not a slider; Skin Adjust is for scanned heads only |
-| specular level per texel (CC4's SpecMask) | **gap: one value for all skin** (1.44 matches CC4's 0.4) |
+| specular level per texel (CC4's SpecMask, `_Specular`) | yes, up to our skin's own level (1.44, CC4's 0.4); **gap: not above it** |
 | micro-normal | read here; Blender's importers ignore it |
 
 ## See-through parts (added 2026-12-24: Blender draws them, so we do)
@@ -73,6 +73,8 @@ bakes them in), changing the look after import.
 
 - **D10** two skin surfaces 0.3 mm apart (closed lips) both stay in the store, whole.
 - **D11** rendered skin shows the picture's colour, pale and pink skin included.
+- **D12** a ray meets imported skin where the body's own triangles are, also between lips 0.05 mm apart, posed.
+- **D13** an eye's picture has the iris and pupil size of the cornea's settings; settings and pictures not used are named.
 
 The look check against CC4 on the licensed body runs on the owner's PC only, once that is free.
 
@@ -105,10 +107,22 @@ The look check against CC4 on the licensed body runs on the owner's PC only, onc
     power 0.75. That is the tuning of soupday's cc_blender_tools (Blender add-on for CC4 files, GPL-3.0: read for facts, no
     code taken), not CC4's published formula. On Kestrel in Cycles it came closer to CC4 than Unreal's mean of two
     highlights (1.22 times). The thin coat we put on every body is left off where the
-    file brings a roughness. That closes part of the gap: lips, forehead and most of all the skin under the eyes stay shinier than CC4's. **Not read yet:** its specular
-    mask, cavity strength and mouth cavity map, lip gap shadow and edge roughness.
+    file brings a roughness. That closes part of the gap: lips, forehead and most of all the skin under the eyes stay shinier than CC4's. **Not read yet:** its
+    cavity strength and mouth cavity map, lip gap shadow and edge roughness.
   - Not faults: bounced light, the stored roughness, and plain gloss (a ball matches Cycles within about 1 %). CC4's own picture is tinted
     cooler than the colour map, so our skin isn't tuned to it.
+
+### Second round (2026-12-25)
+
+- **Drawn on the mesh.** Skin that brings its own bump has no shape beyond its triangles, so rays now meet those (`ShellMap.on_sheet`) and the
+  store only colours them. A store loses a surface where two lie closer than its cells: that was what left small holes at the lids, eye
+  corners and lips. Skin without a bump picture still gets our relief and is drawn from its store as before.
+- **Eyes** (`cc_look._eye`). CC4 publishes no formula; `IRIS_SEEN` and `PUPIL_SEEN` are read off one body's CC4 picture. Our cornea bends no
+  light, so the lens' effect is in the picture. **Gap:** no parallax from the side; iris depth, iris and sclera normals and corner darkness unused.
+- **Shade round the eyes** (`_eye_shadow`). The ranges are as cc_blender_tools hands them on; strengths are taken as written, not fitted.
+  **Gap:** the arcs, blur and offsets are not used.
+- **Hair and brow colours are light, not screen numbers**: read the other way brows came out 7 to 11 L* too dark.
+- **Clear films** reflected a lamp only when the reflection was picked, and then counted its rarity again, so eye highlights were speckled.
 
 ## Next step, not done here
 A CC4 FBX comes in at the wrong height (Kestrel: 1.797 m, approved 1.703 m). CC4 keeps body proportions as bone scale and

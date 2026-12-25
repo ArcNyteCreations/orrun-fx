@@ -789,15 +789,26 @@ def creased(points, tris, degrees: float = 60.0) -> tuple[np.ndarray, np.ndarray
     return p[t].reshape(-1, 3), np.where(size > 1e-30, out / np.maximum(size, 1e-30), unit.repeat(3, 0))
 
 
+ROOT_DEPTH = 2e-3  # metres a hair may stand off the mesh it grew on (its store follows the mesh within a cell)
+
+
 def _posed_strands(strands, shell) -> None:
     """Hair grown on the rest body moved with the skin: each strand rides the shell tet its root sits in, whole, so a
     hair longer than the shell is thick stays straight. A hair with no skin under it is dropped (the bake closes over
     open eyes and mouths, which the shell leaves out)."""
     first = np.cumsum(strands.counts) - strands.counts
-    tet, _b = shell.locate(strands.points[first], shell.rest_shell)
+    A, at, det = shell.maps()
+    if shell.sheet:  # its tets only stand on the sheet: the one over the triangle nearest to the root, a hair's depth away
+        root = strands.points[first]
+        tri, w = shell.closest_on_rest(root)
+        on = np.full(len(shell.tris), -1)
+        on[shell.tets_triangles()] = np.arange(len(shell.tets))
+        far = np.linalg.norm(np.einsum("nk,nkd->nd", w, shell.rest[shell.tris[tri]]) - root, axis=1) > ROOT_DEPTH
+        tet = np.where(far | (on[tri] < 0) | (det[on[tri]] <= 0), -1, on[tri])
+    else:
+        tet, _b = shell.locate(strands.points[first], shell.rest_shell)
     keep = tet >= 0
     of = np.repeat(keep, strands.counts)
-    A, at, _det = shell.maps()
     k = np.repeat(tet, strands.counts)[of]
     strands.points = np.linalg.solve(A[k], (strands.points[of] - at[k])[..., None])[..., 0]
     strands.widths, strands.counts, strands.hair = strands.widths[of], strands.counts[keep], strands.hair[keep]

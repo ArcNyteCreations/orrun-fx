@@ -139,18 +139,18 @@ def test_the_parts_meet_without_a_gap(baked):
     whole = got._shell(0, got.doc["parts"][0], shell.ShellMap)
     for posed in (v, v * [1.3, 0.8, 1.0] + 0.3 * v[:, [2, 0, 1]]):
         parts = got.posed_parts(posed, shell.ShellMap)
-        assert sum(len(sh.tets) for *_x, sh in parts) == len(whole.tets)
+        assert sum(len(sh.tets) for *_x, sh in parts) == len(whole.tris)  # each triangle once
         edge = f[np.isin(f, np.intersect1d(f[look.material == 0], f[look.material == 1])).any(1)]
         w = np.random.default_rng(1).dirichlet([1, 1, 1], len(edge))
-        q = np.einsum("nk,nkd->nd", w, posed[edge])
+        q = np.einsum("nk,nkd->nd", w, v[edge])
         inside, near = np.zeros(len(q), int), np.zeros(len(q), bool)
         for _n, _k, st, sh in parts:
-            back = sh.to_rest(q)
-            ok = np.isfinite(back).all(1)
+            face, at = sh.closest_on_rest(q)
+            ok = np.isin(face, sh.tets_triangles())
             inside += ok
-            near[ok] |= np.abs(st.distance(back[ok])) < 5e-4
-            lean = np.linalg.norm(back[ok] - np.einsum("nk,nkd->nd", w, v[edge])[ok], axis=1)
-            assert lean.max() < 2e-4
+            near[ok] |= np.abs(st.distance(q[ok])) < 5e-4
+            drawn = np.einsum("nk,nkd->nd", at, sh.posed[sh.tris[face]])[ok]
+            assert np.linalg.norm(drawn - np.einsum("nk,nkd->nd", w, posed[edge])[ok], axis=1).max() < 3e-4
         assert (inside == 1).all() and near.all()
 
 
@@ -312,6 +312,31 @@ def test_a_mask_without_a_fourth_channel_and_skin_outside_the_masks(tmp_path):
     r = look.materials[0].orm[256, :, 1] / 255
     assert abs(r[100] - (0.45 + 0.1) ** CC.SKIN_ROUGHNESS_POWER) < 0.01 and abs(r[400] - (0.45 - 0.1) ** CC.SKIN_ROUGHNESS_POWER) < 0.01
     assert any("innerlid" in n for n in look.notes)
+
+
+def test_hair_on_an_imported_skin_rides_its_triangles(baked):
+    """Roots a little over and under the mesh, each kept by one part and moved with the skin; one off the skin is dropped."""
+    shell = pytest.importorskip("orrunrender.shell")
+    from orrunrender.strands import Strands
+
+    from orrunfx.render.orrun import _posed_strands
+
+    pkg, v, f, _look, _r = baked
+    now = v * [1.2, 0.9, 1.0] + [0.1, 0.0, 0.3]
+    k = np.arange(0, len(f), 37)
+    n = v[f[k]].mean(1)
+    up = n / np.linalg.norm(n, axis=1, keepdims=True)
+    root = np.concatenate([n + up * np.where(k % 2, 3e-4, -3e-4)[:, None], n[:1] + 0.02 * up[:1]])
+    pts = np.stack([root, root + 1e-3 * np.concatenate([up, up[:1]])], 1).reshape(-1, 3)
+    m = len(root)
+    total = 0
+    for *_x, sh in BL.find(pkg, f).posed_parts(now, shell.ShellMap):
+        s = Strands(pts.copy(), np.full(m, 2), np.full(2 * m, 1e-5))
+        _posed_strands(s, sh)
+        total += len(s.counts)
+        d = KDTree(now[f].mean(1)).query(s.points[::2])[0]
+        assert d.max() < 1e-3
+    assert total == len(k)
 
 
 def test_pieces_of_one_shell_survive_a_saved_scene(baked, tmp_path):

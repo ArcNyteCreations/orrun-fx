@@ -655,6 +655,29 @@ def test_film_thin_walled_plate_lets_the_sun_through():
     assert 0.7 * img["none"] < img["thin"] < 1.0 * img["none"]
 
 
+def test_a_clear_film_shows_a_lamp_without_speckle():
+    """A cornea over an eye: every camera ray that meets the film sees the lamp in it, weighed by the reflection, not
+    the few that happen to be picked for reflecting. So two renders agree and the highlight has its full strength."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Lamp, Scene
+    from orrunrender.slang import FilmRenderer
+
+    s = Scene(Camera((0, 0, 1), (0, 0, 0), up=(0, 1, 0), fov_deg=8, width=16, height=16))
+    s.environment, s.max_bounces = (0.0, 0.0, 0.0), 0
+    q = np.array([[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], float)
+    t = np.array([[0, 1, 2], [0, 2, 3]])
+    s.add_mesh("under", q - [0, 0, 0.1], t, s.add_material(albedo=(0.0, 0.0, 0.0)))
+    film = Principled(roughness=0.0, ior=1.376, transmission_weight=1.0, thin_walled=True)
+    s.add_mesh("film", q, t, s.add_material(albedo=(1.0, 1.0, 1.0), bsdf=film))
+    s.lamps.append(Lamp("area", power=10.0, position=(0, 0, 2), size=(2.0, 2.0)))
+    r = FilmRenderer(s, "vulkan")
+    a, b = (np.asarray(r.render(16, seed=k), float)[..., 1] for k in (1, 2))
+    radiance = 10.0 / (np.pi * 4.0)
+    f = ((1.376 - 1) / (1.376 + 1)) ** 2
+    assert abs((a + b).mean() / 2 / (radiance * f) - 1) < 0.08
+    assert np.abs(a - b).mean() < 0.4 * a.mean()  # (picked by chance alone it is over 1)
+
+
 def test_film_sliced_dispatches_match_one_submission():
     """Windows (TDR) path: one sample over slices of the frame, each its own submission, or several samples a
     dispatch once frames are quick; the picture is the same as the one-submission render, pixel for pixel."""
