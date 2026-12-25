@@ -319,6 +319,10 @@ PANELS = {
               ("Falloff", ("zone", "side", "falloff", "near", "far", "across_falloff", "across_near", "across_far")),
               ("Gusts", ("gusts", "gust_size", "churn", "world_gusts", "seed")),
               ("Felt by", ("solids", "cloth", "hair", "sand", "water", "smoke", "particles", "weights", "moves", "turns"))),
+    "mpm_body": (("Shape", ("material", "shape", "model", "lo", "hi", "rotation")),
+                 ("Flow", ("flow", "on", "start", "lasts", "litres", "speed", "push_out", "velocity", "inherit", "spread", "uneven")),
+                 ("Material", ("density", "stiffness", "poisson", "friction_angle", "yield_stress", "viscosity", "flow_index", "hardening",
+                               "seed"))),
     "liquid_body": (("Shape", ("shape", "model", "lo", "hi", "rotation", "attach_to", "grow", "skin")),
                     ("Flow", ("flow", "on", "litres", "speed", "push_out", "velocity", "inherit", "spread")),
                     ("Water", ("cell", "density", "viscosity", "tension", "contact_angle", "flip", "ground", "kill_height", "seed")),
@@ -579,7 +583,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_tap": "Adding {name}", "water_from_model": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_tap": "Adding {name}", "water_from_model": "Adding {name}", "pour_from_model": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -1022,6 +1026,10 @@ class MainWindow(QMainWindow):
                          ("jelly", "A soft elastic body that springs back")):
             a = self.add_mpm_menu.addAction(key.replace("_", " ").capitalize(), lambda k=key: self.add_mpm(k))
             a.setToolTip(tip)
+        self.add_mpm_menu.addSeparator()
+        for key, word in self.POURS:
+            a = self.add_mpm_menu.addAction(word, lambda k=key: self.add_mpm(k, pour=True))
+            a.setToolTip("A steady stream that falls out of a shape. Flow sets the amount, the speed and for how long")
         self.add_weather_menu = QMenu("Weather")
         self.add_weather_menu.setIcon(icon("matfluid"))
         for key, pre in WEATHER_PRESETS.items():
@@ -1151,13 +1159,23 @@ class MainWindow(QMainWindow):
                                 tip="Water comes in through the selected field node's shape; set its litres and speed")
         self.act_field_drain = A("Drain Water Through Field", lambda: self.field_to_water("outflow"), None, "mod_fluidsim",
                                  tip="Water that enters the selected field node's shape is taken out")
+        self.field_mpm_menu = QMenu("Sand, Snow or Mud from Field")
+        self.field_mpm_menu.setIcon(icon("particles"))
+        for use, verb, tip in (("inflow", "Pour", "comes steadily out of the selected field node's shape; set its amount and speed"),
+                               ("body", "Fill with", "in the shape of the selected field node, where it stands")):
+            for key, word in self.POURS:
+                word = word.removesuffix(" Pour")
+                self.field_mpm_menu.addAction(f"{verb} {word}", lambda k=key, u=use: self.field_to_mpm(k, u)).setToolTip(f"{word} {tip}")
+        if importlib.util.find_spec("slangpy") is None:
+            self.field_mpm_menu.setEnabled(False)
+            self.field_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
                                                self.act_field_collider, self.act_field_water, self.act_field_pour,
-                                               self.act_field_drain, None, self.act_fissure, self.act_join])
+                                               self.act_field_drain, self.field_mpm_menu, None, self.act_fissure, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -3344,8 +3362,10 @@ class MainWindow(QMainWindow):
         self._select_after = name
         self._scene_changed(target)
 
-    def add_mpm(self, material: str) -> None:
-        """A body of sand, snow, mud or jelly (MPM), with an MPM Domain round the tank or the ground the first
+    POURS = (("sand", "Sand Pour"), ("powder_snow", "Snow Pour"), ("mud", "Mud Pour"))  # Add > Sand, Snow and Mud: the ones that pour
+
+    def add_mpm(self, material: str, pour: bool = False) -> None:
+        """A body of sand, snow, mud or jelly (MPM), or a steady pour of it, with an MPM Domain round the tank or the ground the first
         time."""
         sc = self.engine.scene
         tank = sc.tank
@@ -3358,7 +3378,7 @@ class MainWindow(QMainWindow):
         if not sc.mpm_domains:
             self.send("create_object", kind="mpm_domain", name=self._new_name("mpm_domain"), lo=lo, hi=hi,
                       cell=0.04)  # a quick preview; a finer cell for the shot
-        name = self._new_name(material)
+        name = self._new_name(f"{material}_pour" if pour else material)
         dom = sc.mpm_domains[0] if sc.mpm_domains else None
         dlo, dhi = (list(dom.lo), list(dom.hi)) if dom is not None else (lo, hi)
         cx, cy = (dlo[0] + dhi[0]) / 2, (dlo[1] + dhi[1]) / 2
@@ -3366,8 +3386,14 @@ class MainWindow(QMainWindow):
         n = len(sc.mpm_bodies)
         x = cx + (0, 1, -1)[n % 3] * 2.25 * half  # centre, right, left, then a row above
         z0 = max(dlo[2], min(floor + 0.3 + (n // 3) * 2.5 * half, dhi[2] - 2 * half))
-        self.send("create_object", kind="mpm_body", name=name, material=material,
-                  lo=[x - half, cy - half, z0], hi=[x + half, cy + half, z0 + 2 * half])
+        if pour:  # a round mouth, a few cells wide, high enough to see it fall
+            r = min(max(0.35 * half, 2.0 * (float(dom.cell) if dom is not None else 0.04)), half)
+            z1 = min(z0 + 4 * half, dhi[2] - r)
+            self.send("create_object", kind="mpm_body", name=name, material=material, flow="inflow", shape="cylinder",
+                      lo=[x - r, cy - r, z1 - r], hi=[x + r, cy + r, z1])
+        else:
+            self.send("create_object", kind="mpm_body", name=name, material=material,
+                      lo=[x - half, cy - half, z0], hi=[x + half, cy + half, z0 + 2 * half])
         self._select_after = name
         self._scene_changed(target)
 
@@ -5316,6 +5342,8 @@ class MainWindow(QMainWindow):
               for k, p in WEATHER_PRESETS.items()],
             *[Entry(f"Add {p.label.lower()} (force)", "Add", lambda k=k: self.add_force(k), hint=p.help)
               for k, p in FORCE_PRESETS.items()],
+            *[Entry(f"Add {word.lower()}", "Add", lambda k=k: self.add_mpm(k, pour=True), hint="A steady stream that falls out of a shape")
+              for k, word in self.POURS],
             *[Entry(f"Add {p.label.lower()} (water)", "Add", lambda k=k: self.add_tap(k), hint=p.help)
               for k, p in TAP_PRESETS.items()],
             *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
@@ -5712,6 +5740,21 @@ class MainWindow(QMainWindow):
         self._select_after = name
         self._scene_changed(target)
 
+    def field_to_mpm(self, material: str, use: str) -> None:
+        """Simulate > Sand, Snow or Mud from Field."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (its shape is where the sand, snow or mud is)")
+            return
+        name = self._new_name(f"{node}_{material}")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("pour_from_model", node=node, material=material, use=use, name=name)
+        self._select_after = name
+        self._scene_changed(target)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         self._edit_waiting = self._edit_waiting and self.pending > 0
@@ -5742,7 +5785,7 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model"):
+        if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
@@ -5785,7 +5828,7 @@ class MainWindow(QMainWindow):
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, "create_fissure",
                     "set_joint", "join_nearest", "remove_joint",
-                    "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if name in ("set_object_props", "undo", "redo") and (now := self.frame_at(self.slider.value())) is not None:
@@ -5822,7 +5865,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()

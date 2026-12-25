@@ -3,7 +3,7 @@
 cmd input, target=moonhome; app side, as it opens the main window): honey poured on a slab, a dam break with foam, a
 crate in open sea, a gale's sea with whitecaps, a river that falls into a pool with a
 crate, sand poured into water, and docs/plans/taps-and-hoses.md: a tap over a basin, the basin drained, a hose swung over crates,
-a ring-shaped waterfall over a ball. Each is cooked in the app and shot in Lit and as the final render, printed
+a ring-shaped waterfall over a ball; and docs/MPM.md "Pouring": a sand heap, snow falling off a ring onto a ball. Each is cooked in the app and shot in Lit and as the final render, printed
 as base64 JPEG lines ("LIQUID_SHOT <name> <part>/<parts> <data>", liquid_shot_gpu.py). ``ORRUNFX_SHOT_ONLY``: names,
 comma separated; ``ORRUNFX_SHOT_COARSE``: cell sizes times this (local tries on lavapipe)."""
 
@@ -74,6 +74,16 @@ def scenes(k: float) -> dict:
             ("liquid_body", "ring_water", dict(flow="inflow", shape="model", model="ring", lo=[-0.19, -0.19, 0.78], hi=[0.19, 0.19, 0.82],
                                                velocity=[0, 0, -0.8], cell=0.0125 * k, foam=1.0))],
             ((0, 0, 0.35), 2.2, 18.0), (10, 36)),
+        "sand_pour": (None, [
+            ("mpm_domain", "box", dict(lo=[-0.6, -0.6, 0], hi=[0.6, 0.6, 1.0], cell=0.0125 * k)),
+            ("mpm_body", "sand", dict(material="sand", flow="inflow", shape="cylinder", lo=[-0.04, -0.04, 0.85], hi=[0.04, 0.04, 0.93],
+                                      speed=-1.2, lasts=2.5))],
+            ((0, 0, 0.35), 2.2, 18.0), (12, 60, 84)),
+        "snow_pour": (None, [
+            ("mpm_domain", "box", dict(lo=[-0.6, -0.6, 0], hi=[0.6, 0.6, 1.2], cell=0.0125 * k)),
+            ("mpm_body", "snow", dict(material="powder_snow", flow="inflow", shape="model", model="ring", lo=[-0.19, -0.19, 0.78],
+                                      hi=[0.19, 0.19, 0.82], litres=12.0, spread=6.0, uneven=0.2, lasts=2.5))],
+            ((0, 0, 0.35), 2.2, 18.0), (12, 60, 84)),
     }
 
 
@@ -123,7 +133,7 @@ def _ring(send) -> None:
     send("field_collider", node="ball", name="ball_wall")
 
 
-BEFORE = {"river": _banks, "tap": lambda send: _basin(send, True), "drain": _basin, "ring": _ring}  # what stands there, made first
+BEFORE = {"river": _banks, "tap": lambda send: _basin(send, True), "drain": _basin, "ring": _ring, "snow_pour": _ring}  # what stands there, made first
 AFTER = {"hose": _swing}
 
 

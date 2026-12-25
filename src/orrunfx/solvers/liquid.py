@@ -141,33 +141,33 @@ def _box_sdf(half, planes=()):
     return sdf
 
 
-def _model_node(scene: Scene, b: LiquidBody):
-    """The graph, and the output a water takes its shape from."""
+def _model_node(scene: Scene, b, what: str = "water"):
+    """The graph, and the output a water (or a sand body) takes its shape from."""
     from ..core import nodegraph as G
 
     graph = scene.graph or {"nodes": {}}
     if not b.model or b.model not in graph["nodes"]:
-        raise ValueError(f"water {b.name!r}: no node {b.model!r} to take its shape from (set Model to a field model's node)")
+        raise ValueError(f"{what} {b.name!r}: no node {b.model!r} to take its shape from (set Model to a field model's node)")
     g = G.Graph(graph)
     out = next((s.name for s in g.type_of(b.model).outputs if s.type == "field"), None)
     if out is None:
-        raise ValueError(f"water {b.name!r}: node {b.model!r} is not a field model")
+        raise ValueError(f"{what} {b.name!r}: node {b.model!r} is not a field model")
     return g, out
 
 
-def model_field(scene: Scene, b: LiquidBody):
+def model_field(scene: Scene, b, what: str = "water"):
     """The field model a water takes its shape from (None: it has a plain shape)."""
     if b.shape != "model":
         return None
     from ..fields.model import FieldModel
 
-    g, out = _model_node(scene, b)
+    g, out = _model_node(scene, b, what)
     f = g.evaluate(b.model, {}, 0.0, float(scene.settings.fps))[out]
     if not isinstance(f, FieldModel):
-        raise ValueError(f"water {b.name!r}: node {b.model!r} is not a field model")
+        raise ValueError(f"{what} {b.name!r}: node {b.model!r} is not a field model")
     lo, hi = f.bounds()
     if not np.isfinite([lo, hi]).all():
-        raise ValueError(f"water {b.name!r}: the field of {b.model!r} is endless; cut it with a box first")
+        raise ValueError(f"{what} {b.name!r}: the field of {b.model!r} is endless; cut it with a box first")
     return f
 
 

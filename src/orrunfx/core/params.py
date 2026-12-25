@@ -182,7 +182,8 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                    "in and it puffs apart; packed snow: snowballs and trodden snow, holds prints and "
                                    "breaks in clumps; mud: flows once pushed past its yield stress; jelly: springs "
                                    "back"),
-        "shape": ParamSpec("Shape", choices=("box", "sphere"), help="Fill the box, or the ball inside it"),
+        "shape": ParamSpec("Shape", choices=("box", "sphere", "cylinder", "model"),
+                           help="Fill the box, the ball or upright cylinder inside it, or a field model (named under Model)"),
         "lo": ParamSpec("Min corner", "m", -10_000.0, 10_000.0, -2.0, 2.0, 0.01, vector=True,
                         help="Lower corner of the body"),
         "hi": ParamSpec("Max corner", "m", -10_000.0, 10_000.0, -2.0, 2.0, 0.01, vector=True,
@@ -206,6 +207,18 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                help="Snow: how fast it gets harder as it packs (xi); 0: the snow's own (4.5)"),
         "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
                           help="Jitter of the particles' places (different grains, same body)"),
+        "model": ParamSpec("Model", text=True, max_len=64, help="Shape model: the node of the field model it takes its shape from, stretched to the box"),
+        "rotation": ParamSpec("Rotation", "°", -36000.0, 36000.0, -180.0, 180.0, 1.0, 1, vector=True, help="Turns the shape about its box's middle"),
+        "flow": ParamSpec("Flow", choices=("body", "inflow"), help="body: the shape is full at the start and drops; inflow: it pours steadily out of the shape"),
+        "on": ParamSpec("On", toggle=True, help="Inflow: pours while on; keyframe it to open and shut"),
+        "start": ParamSpec("Starts at", "s", 0.0, 100_000.0, 0.0, 20.0, 0.1, 2, help="Inflow: when it starts to pour"),
+        "lasts": ParamSpec("Pours for", "s", 0.0, 100_000.0, 0.1, 30.0, 0.1, 2, help="Inflow: for how long. The whole pour takes memory from the start"),
+        "litres": ParamSpec("Amount", "l/s", 0.0, 1.0e9, 0.0, 100.0, 0.1, 3, help="Inflow: litres a second; 0: a full stream, as much as its opening carries at its speed"),
+        "speed": ParamSpec("Speed", "m/s", -100.0, 100.0, -10.0, 10.0, 0.05, 2, help="Inflow: how fast it comes out along the shape's own Z; with no speed at all it falls out"),
+        "push_out": ParamSpec("Push out", "m/s", 0.0, 100.0, 0.0, 10.0, 0.05, 2, help="Inflow: speed away from the shape's surface; alone, it comes off the whole surface"),
+        "inherit": ParamSpec("Shape's own motion", "", -10.0, 10.0, 0.0, 1.0, 0.05, 2, help="Inflow: how much of the moving shape's speed it takes along"),
+        "spread": ParamSpec("Spread", "°", 0.0, 180.0, 0.0, 60.0, 1.0, 1, help="Inflow: the cone it sprays into"),
+        "uneven": ParamSpec("Randomize speed", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2, help="Inflow: up to this share faster or slower"),
     },
     "sim_scene": {
         "sand_water": ParamSpec("Sand and water", toggle=True, help="Sand, snow, mud and jelly sink, float and wade in water"),
@@ -758,8 +771,10 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
 }
 
 # MPM Body version 1: "snow" is Stomakhin et al. 2013's snow (kept for scenes made with it)
+MPM_POUR = ("model", "rotation", "flow", "on", "start", "lasts", "litres", "speed", "push_out", "inherit", "spread", "uneven")  # version 2 only
 MPM_BODY_V1 = {
-    **SPECS["mpm_body"],
+    **{k: v for k, v in SPECS["mpm_body"].items() if k not in MPM_POUR},
+    "shape": ParamSpec("Shape", choices=("box", "sphere"), help="Fill the box, or the ball inside it"),
     "material": ParamSpec("Material", choices=("sand", "snow", "mud", "jelly"),
                           help="sand: dry grains that pile and pour; snow: packs, holds prints, breaks in "
                                "clumps; mud: flows once pushed past its yield stress; jelly: springs back"),

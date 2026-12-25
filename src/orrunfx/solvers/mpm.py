@@ -31,6 +31,48 @@ WALL = 0.05  # tank wall thickness [m], as the rigid solver's statics
 SKIN_EXTRA = 0.0  # extra contact skin round meshes [m] on top of their own
 
 
+PLAIN = ("box", "sphere")  # filled by seed_body unless turned
+
+
+def shape_of(scene: Scene, b: MpmBody):
+    """The shape a body fills or pours from (flip/shapes.py), in its own frame."""
+    from ..flip.shapes import Shape
+    from .liquid import model_field
+
+    f = model_field(scene, b, "MPM body")
+    half = 0.5 * np.abs(np.asarray(b.hi, np.float64) - np.asarray(b.lo, np.float64))
+    return Shape(b.shape, half, *((f.distance, f.bounds()) if f is not None else ()))
+
+
+def fill(scene: Scene, b: MpmBody, spacing: float) -> np.ndarray:
+    """Particle places of a body of any shape, turned or not."""
+    if b.shape in PLAIN and not any(b.rotation):
+        return seed_body(b, spacing)
+    from ..coupling.forces import _rotate
+
+    sh = shape_of(scene, b)
+    x = sh.seeds(spacing, 200_000_000) * spacing
+    x = x + (0.5 + np.random.default_rng(int(b.seed)).uniform(-0.5, 0.5, x.shape)) * spacing
+    if not len(x):
+        raise ValueError(f"MPM body {b.name!r} is thinner than its particles: use a smaller domain cell")
+    return x @ _rotate(b.rotation).T + 0.5 * (np.asarray(b.lo, np.float64) + np.asarray(b.hi, np.float64))
+
+
+def pour(scene: Scene, b: MpmBody, spacing: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(when, where, velocity) of everything a pour gives (mpm/pour.py)."""
+    from ..core.validate import MAX_PARTICLES
+    from ..coupling.forces import _rotate, at_frame
+    from ..mpm.pour import births
+
+    fps = float(scene.settings.fps)
+
+    def place(t: float):
+        p = at_frame(b, round(t * fps, 6))
+        return p, 0.5 * (np.asarray(p["lo"], np.float64) + np.asarray(p["hi"], np.float64)), _rotate(p["rotation"])
+
+    return births(b, shape_of(scene, b), spacing, fps, MAX_PARTICLES, place)
+
+
 def seed_body(b: MpmBody, spacing: float) -> np.ndarray:
     """Particle places of a body: one at a random place (``seed``) in each cell of a lattice ``spacing`` apart
     through its box (or the ball inside it). Fully random within the cell: with a quarter-spacing jitter the
@@ -47,7 +89,7 @@ def seed_body(b: MpmBody, spacing: float) -> np.ndarray:
         c, r = (lo + hi) / 2, np.maximum((hi - lo) / 2, 1e-9)
         x = x[(((x - c) / r) ** 2).sum(1) <= 1.0]
     elif b.shape != "box":
-        raise ValueError(f"MPM body {b.name!r}: shape {b.shape!r} (box or sphere)")
+        raise ValueError(f"MPM body {b.name!r}: shape {b.shape!r} (box, sphere, cylinder or model)")
     return x
 
 
@@ -140,12 +182,19 @@ class MpmSolver:
         if (hi <= lo).any():
             raise ValueError(f"MPM domain {dom.name!r}: hi must be above lo on every axis")
         origin = lo - 3.0 * dx  # where the grid's blocks are counted from (the grid itself has no box)
-        xs, vs, mats, slots, plast, recs, waves, hard = [], [], [], [], [], [], [], []
-        self.ranges: dict[str, tuple[int, int]] = {}
+        xs, vs, mats, slots, plast, recs, waves, hard, late = [], [], [], [], [], [], [], [], []
+        self.spans: dict[str, tuple[int, int]] = {}  # name -> its particles, those of a pour still to come too
+        self._pours: dict[str, tuple] = {}  # name -> (when each comes, where, velocity, material slot)
         n0 = 0
         for b in self.bodies:
             m = M.resolve(b.material, **{k: getattr(b, k) for k in M.OVERRIDES})
-            x = seed_body(b, spacing)
+            v = None
+            if b.flow == "inflow":
+                when, x, v = pour(scene, b, spacing)
+                self._pours[b.name] = (when, x, v, len(recs))
+            else:
+                x = fill(scene, b, spacing)
+            late.append(np.full(len(x), v is not None))
             if len(x) and (x[:, 2] <= dom.kill_below).any():
                 raise ValueError(f"MPM body {b.name!r} starts below the MPM domain {dom.name!r}'s kill height "
                                  f"({dom.kill_below} m)")
@@ -155,10 +204,10 @@ class MpmSolver:
             hard.append(m.kind in M.SNOW_KINDS)
             mats.append(m)
             xs.append(x)
-            vs.append(np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape))
+            vs.append(v if v is not None else np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape))
             slots.append(np.full(len(x), slot, np.uint32))
             plast.append(M.plastic_starts(m, x, int(b.seed)))
-            self.ranges[b.name] = (n0, n0 + len(x))
+            self.spans[b.name] = (n0, n0 + len(x))
             n0 += len(x)
         self.materials = mats
         cat = (lambda a, w, dt: np.concatenate(a).astype(dt) if a else np.zeros((0, w), dt))
@@ -171,7 +220,8 @@ class MpmSolver:
                             np.concatenate(slots) if slots else np.zeros(0, np.uint32),
                             cat(plast, 2, np.float32).reshape(-1, 2), waves or [1.0], hard or [False],
                             gravity=scene.settings.gravity, ground=ground, ground_mu=mu, wall_mu=mu,
-                            kill_z=float(dom.kill_below), max_blocks=int(dom.max_blocks))
+                            kill_z=float(dom.kill_below), max_blocks=int(dom.max_blocks),
+                            late=np.concatenate(late) if self._pours else None)
         self.static_boxes = tank_boxes(scene, mu, dx, sealed=self.in_fluids,
                                        corners=bool(getattr(scene.settings, "tight_beds", False)))
         self._t = SimpleNamespace(boxes={}, fields=None, meshes={}, surface=None, dt=0.0, pushed=None)
@@ -183,6 +233,18 @@ class MpmSolver:
         self.time = 0.0
         self.frame_calls = 0
         self._t.dt = 0.0
+
+    @property
+    def ranges(self) -> dict[str, tuple[int, int]]:
+        """Each body's particles that are there now: a pour's come in order, so those still to come are after them."""
+        return {n: (a, a + int(np.searchsorted(self._pours[n][0], self.time)) if n in self._pours else e) for n, (a, e) in self.spans.items()}
+
+    def _let_in(self, dt: float) -> None:
+        """What the pours give in the next ``dt`` seconds, each as far back along its way as it is early."""
+        for name, (when, x, v, slot) in self._pours.items():
+            i, j = np.searchsorted(when, (self.time, self.time + dt))
+            if j > i:
+                self.c.wake(self.spans[name][0] + int(i), x[i:j] - v[i:j] * (when[i:j] - self.time)[:, None], v[i:j], slot)
 
     # -- coupling in ------------------------------------------------------------------------------------------------
     def set_colliders(self, source: str, colliders) -> None:
@@ -303,6 +365,8 @@ class MpmSolver:
             self._push()
         if self._wind is not None:
             self._ready_forces(dt)
+        if self._pours:
+            self._let_in(dt)
         self.c.run(dt)
         listener = getattr(self, "_listener", None)
         if listener is not None:
@@ -369,7 +433,7 @@ class MpmSolver:
         """(n, 3) each particle's material colour (linear RGB), for the viewport."""
         out = np.zeros((self.c.n, 3), np.float32)
         for b, m in zip(self.bodies, self.materials, strict=True):
-            a, e = self.ranges[b.name]
+            a, e = self.spans[b.name]
             out[a:e] = m.colour
         return out
 
@@ -383,13 +447,15 @@ class MpmSolver:
             d = self.domain
             t.surface_makers = {}
             for b, m in zip(self.bodies, self.materials, strict=True):
-                a, e = self.ranges[b.name]
+                a, e = self.spans[b.name]
                 grained = m.grains and not m.grains_broken  # (crumbs over a whole skin: the skin keeps its place)
                 t.surface_makers[b.name] = ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx, first=a, count=e - a,
                                                            radius=m.skin_radius or (GRAINED_SURFACE if grained else
                                                            SNOW_SURFACE if m.kind == "cam_clay" else None),
                                                            kernel=m.skin_kernel or None)
         if getattr(t, "surface_key", None) != self.frame_calls:
+            for name, (a, e) in self.ranges.items():
+                t.surface_makers[name].n = e - a  # (a pour's that are there)
             t.surface_stores = {name: mk.store(name, rest=True) for name, mk in t.surface_makers.items()}
             t.surface_key = self.frame_calls
         return t.surface_stores
@@ -404,7 +470,7 @@ class MpmSolver:
             sp = 0.5 * self.c.dx
             t.grains = {}
             for b, m in zip(self.bodies, self.materials, strict=True):
-                a, e = self.ranges[b.name]
+                a, e = self.spans[b.name]
                 if m.grains and e > a:
                     t.grains[b.name] = RenderGrains(self.c, a, e - a, m.grains, GRAIN_SPREAD * sp, seed=len(t.grains))
         total = sum(g.n * g.k for g in t.grains.values())
@@ -413,9 +479,10 @@ class MpmSolver:
         out = {}
         for name, g in t.grains.items():
             pos, shade = g.read(step)
+            there = -(-(self.ranges[name][1] - self.spans[name][0]) * g.k // step)  # (a pour's that have come)
             m = self.materials[[b.name for b in self.bodies].index(name)]
             if m.grains_broken:  # crumbs: only the grains of particles that broke (hysteresis: no flicker)
-                a, e = self.ranges[name]
+                a, e = self.spans[name]
                 pl = self.c.read("plast")[a:e]
                 coh, opened = pl[:, 1], pl[:, 0] - self.start_lnjp[a:e]  # (ln J_p up: it has dilated, opened up)
                 shown = getattr(t, "broken", {}).get(name)
@@ -426,7 +493,10 @@ class MpmSolver:
                 shown = np.where(shown, opened > 0.5 * OPENED, (coh < BROKEN_ON) & (opened > OPENED))
                 t.broken = {**getattr(t, "broken", {}), name: shown}
                 keep = np.repeat(shown, g.k)[::step]
+                keep[there:] = False
                 pos, shade = pos[keep], shade[keep]
+            else:
+                pos, shade = pos[:there], shade[:there]
             out[name] = (pos, shade, (m.grain_size or GRAIN_RADIUS) * sp * step ** (1.0 / 3.0))
         return out
 
@@ -499,6 +569,8 @@ def check_scene(scene: Scene) -> None:
         cell = float(dom.cell) if dom is not None else auto_domain(scene).cell
         if not cell > 0:
             raise ValueError(f"MPM domain of {b.name!r}: cell must be more than 0")
+        if b.flow != "body":
+            continue  # counted when it is worked out
         n = int(np.prod(np.maximum(np.floor((np.asarray(b.hi, float) - np.asarray(b.lo, float)) / (cell / 2)), 1)))
         total[b.solver] = total.get(b.solver, 0) + n
         if total[b.solver] > MAX_PARTICLES:
@@ -507,5 +579,13 @@ def check_scene(scene: Scene) -> None:
     for b in scene.mpm_bodies:
         if b.material not in M.PRESETS:
             raise ValueError(f"MPM body {b.name!r}: material {b.material!r} (one of {', '.join(M.PRESETS)})")
-        if any(not math.isfinite(v) for v in (*b.lo, *b.hi, *b.velocity)):
-            raise ValueError(f"MPM body {b.name!r}: box and velocity must be finite")
+        if any(not math.isfinite(v) for v in (*b.lo, *b.hi, *b.velocity, *b.rotation)):
+            raise ValueError(f"MPM body {b.name!r}: box, velocity and rotation must be finite")
+        if b.flow not in ("body", "inflow"):
+            raise ValueError(f"MPM body {b.name!r}: flow {b.flow!r} (body or inflow)")
+        if b.flow == "inflow" and not (b.start >= 0 and 0 <= b.lasts < 1e6 and b.litres >= 0):
+            raise ValueError(f"MPM body {b.name!r}: a pour starts at 0 s or later, for a time, with 0 or more litres a second")
+        if b.shape == "model":
+            from .liquid import _model_node
+
+            _model_node(scene, b, "MPM body")

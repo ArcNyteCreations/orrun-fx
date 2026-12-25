@@ -286,7 +286,7 @@ class Sheet:
         up = FG.up_of(nz)
         out = {"h": h, "nz": nz, "up": up, "W": W, "D": np.zeros_like(h)}
         out["tint"] = 0.5 + 0.5 * sp.tint * fbm(X, Y, self.t.seed, 14.0, 3, salt=811) if sp.tint > 0 else np.full_like(h, 0.5)
-        if white is not None:  # snow has one white, darker where dust gathers
+        if white is not None and dust is not None:  # snow has one white, darker where dust gathers
             out["tint"] = out["tint"] * (1 - 0.85 * white) + 0.85 * white * (0.5 - 0.22 * dust)
         cf = self.cliffs
         fade = cf.fade(c) if cf is not None else 0.0

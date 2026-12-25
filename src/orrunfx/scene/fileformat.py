@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 40
+FORMAT_VERSION = 42
 
 
 class FormatError(ValueError):
@@ -410,6 +410,17 @@ def _v39_to_v40(d: dict) -> dict:
     return d
 
 
+def _v40_to_v41(d: dict) -> dict:
+    """Format 41 is another build's step (motion tools)."""
+    return d
+
+
+def _v41_to_v42(d: dict) -> dict:
+    """Format 42: painted areas (My Map's ``area`` marks), Terrain Snow and Terrain Cover nodes, and sand, snow and mud of any shape
+    or poured from it (``mpm_bodies[].flow`` and its settings). Older files have none."""
+    return d
+
+
 # settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
@@ -455,6 +466,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     37: ("a night sky, and moves from here to there (none in older files)", _v37_to_v38),
     38: ("nothing is attached or grouped: older files only noted it", _v38_to_v39),
     39: ("characters' ready outfits (none in older files)", _v39_to_v40),
+    40: ("motion tools (none in older files)", _v40_to_v41),
+    41: ("painted snow and ground, and sand that pours (none in older files)", _v41_to_v42),
 }
 
 

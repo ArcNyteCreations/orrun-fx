@@ -116,8 +116,9 @@ def create_object(kind: str, name: str, **params) -> dict:
     gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
     push_out, mode max|add|remove, noise, start, end, attach_to: a rigid or animated box it rides on).
     mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
-    mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
-    density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
+    mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere|cylinder|model, lo, hi, rotation, velocity;
+    0 = its own: density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed; flow inflow pours it
+    steadily out of the shape: litres a second, speed, push_out, spread, uneven, start and lasts in s, on);
     liquid_body (water: shape box|sphere|cylinder|model, lo, hi, cell, flow body|inflow|outflow and, for a river,
     spring|drain|rain|lake; for a tap or drain see create_tap, for water shaped as a model water_from_model);
     force (type wind|vortex|turbulence|magnet|push|drag|spring|bend, position, rotation: it points along its own Z, speed, radius, reach...; see
@@ -1882,6 +1883,16 @@ def water_from_model(node: str, use: str = 'body', name: str = '', litres: float
     fills it, "inflow" pours from it, "outflow" takes out the water that enters it. litres a second and speed [m/s] as in
     create_tap; cell [m]: the water's detail (0: the scene's, or a 24th of the model). The model itself stays as it is:
     hide it, or a solid of the same shape holds the water in.
+
+    [group: taps; changes the scene (undoable)]
+    """
+
+def pour_from_model(node: str, material: str = 'sand', use: str = 'inflow', name: str = '', litres: float = 0.0, speed: float = 0.0, lasts: float = 5.0) -> dict:
+    """
+    Sand, snow, mud or jelly in the shape of a field model (the graph node of a field shape, sculpt or imported mesh),
+    where it stands: use "inflow" pours it steadily out for lasts seconds, "body" fills the shape once. litres a second
+    (0: a full stream); speed [m/s] along the model's Z (0: it falls out). Makes an MPM Domain when the scene has none. The model
+    itself stays as it is: hide it, or a solid of the same shape holds the material in.
 
     [group: taps; changes the scene (undoable)]
     """

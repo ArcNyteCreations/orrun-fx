@@ -303,7 +303,7 @@ def _namespace(parts: dict, ref: str) -> dict:
             n["net"] = f"{ref}{SEP}{n['net']}"
         if isinstance(n.get("expr"), dict):
             n["expr"] = {k: _rename_expr(v, renamed, ref) if isinstance(v, str) else v for k, v in n["expr"].items()}
-        if n.get("type") == "liquid_body" and isinstance(n.get("params"), dict):
+        if n.get("type") in ("liquid_body", "mpm_body") and isinstance(n.get("params"), dict):
             p = n["params"]
             p.update({key: rn(p[key]) for key in ("attach_to", "model") if p.get(key) in nodes})
         if n.get("type") == "force" and isinstance(n.get("params"), dict):  # the things it rides on and pulls came along

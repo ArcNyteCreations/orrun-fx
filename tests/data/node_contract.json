@@ -5975,6 +5975,7 @@
   ],
   "params": {
    "density": 0.0,
+   "flow": "body",
    "flow_index": 0.0,
    "friction_angle": 0.0,
    "hardening": 0.0,
@@ -5983,16 +5984,31 @@
     0.2,
     0.4
    ],
+   "inherit": 1.0,
+   "lasts": 5.0,
+   "litres": 0.0,
    "lo": [
     -0.2,
     -0.2,
     0.0
    ],
    "material": "sand",
+   "model": "",
+   "on": true,
    "poisson": 0.0,
+   "push_out": 0.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "seed": 0,
    "shape": "box",
+   "speed": 0.0,
+   "spread": 0.0,
+   "start": 0.0,
    "stiffness": 0.0,
+   "uneven": 0.0,
    "velocity": [
     0.0,
     0.0,

@@ -1036,8 +1036,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
         push_out, mode max|add|remove, noise, start, end, attach_to: a rigid or animated box it rides on).
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
-        mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
-        density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
+        mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere|cylinder|model, lo, hi, rotation, velocity;
+        0 = its own: density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed; flow inflow pours it
+        steadily out of the shape: litres a second, speed, push_out, spread, uneven, start and lasts in s, on);
         liquid_body (water: shape box|sphere|cylinder|model, lo, hi, cell, flow body|inflow|outflow and, for a river,
         spring|drain|rain|lake; for a tap or drain see create_tap, for water shaped as a model water_from_model);
         force (type wind|vortex|turbulence|magnet|push|drag|spring|bend, position, rotation: it points along its own Z, speed, radius, reach...; see
@@ -2140,6 +2141,51 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         big = max(b - a for a, b in zip(lo, hi, strict=True))
         return self._add_water(name, {"shape": "model", "model": node, "flow": use, "lo": lo, "hi": hi, "litres": litres, "speed": speed},
                                cell, big / 24, f"water from {node}")
+
+    @_guarded(mutates=True)
+    def pour_from_model(self, node: str, material: str = "sand", use: str = "inflow", name: str = "", litres: float = 0.0,
+                        speed: float = 0.0, lasts: float = 5.0) -> dict:
+        """Sand, snow, mud or jelly in the shape of a field model (the graph node of a field shape, sculpt or imported mesh),
+        where it stands: use "inflow" pours it steadily out for lasts seconds, "body" fills the shape once. litres a second
+        (0: a full stream); speed [m/s] along the model's Z (0: it falls out). Makes an MPM Domain when the scene has none. The model
+        itself stays as it is: hide it, or a solid of the same shape holds the material in."""
+        from ..solvers.liquid import model_field
+
+        _check(V.check_choice, use, ("inflow", "body"), "use")
+        spec = G.NODE_TYPES["mpm_body"].params
+        if node not in self.scene.graph["nodes"]:
+            raise CommandError(f"no node {node!r}")
+        name = name or self._library_name(f"{node}_{material}")
+        _check(V.check_name, name)
+        if name in self.scene.object_names() or name in self.scene.graph["nodes"]:
+            raise CommandError(f"object {name!r} already exists")
+        body = MpmBody(name, material=material, shape="model", model=node, flow=use, litres=litres, speed=speed, lasts=lasts)
+        try:
+            f = model_field(self.scene, body, "MPM body")
+        except (ValueError, G.GraphError) as e:
+            raise CommandError(str(e)) from None
+        assert f is not None
+        body.lo, body.hi = (tuple(float(v) for v in b) for b in f.bounds())
+        params = {k: getattr(body, k) for k in spec}
+        for k, v in params.items():
+            _check(spec[k].check, k, v)
+        _validate_box("mpm_body", {k: params[k] for k in ("lo", "hi")})
+        big = max(b - a for a, b in zip(body.lo, body.hi, strict=True))
+        room = max(1.0, 2.0 * big)
+        dom = {"lo": [body.lo[0] - room, body.lo[1] - room, min(0.0, body.lo[2])],
+               "hi": [body.hi[0] + room, body.hi[1] + room, body.hi[2] + 0.5 * big], "cell": min(max(big / 8, 0.005), 0.1)}
+        new_domain = "" if self.scene.mpm_domains else self._library_name("mpm_domain")
+
+        def change(g: G.Graph):
+            g.add_node("mpm_body", name, params)
+            solver = self._ensure_solver(g, "mpm")
+            g.connect(name, "objects", solver, "objects")
+            if new_domain:
+                g.add_node("mpm_domain", new_domain, dom)
+                g.connect(new_domain, "objects", solver, "objects")
+
+        self._edit(f"{material.replace('_', ' ')} from {node}", change)
+        return self.get_object(name)
 
     def _add_water(self, name: str, own: dict, cell: float, fine: float, what: str) -> dict:
         """A Water node that joins the scene's water, or is the first."""
@@ -4099,7 +4145,7 @@ COMMANDS = [
     *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
-    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
+    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,

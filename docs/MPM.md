@@ -8,11 +8,31 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 
 - **Add > Sand, Powder snow, Packed snow and Mud** drops a body of that material; the first one adds an **MPM Domain** round the tank
   (or a 2 x 2 x 1.5 m box on the ground).
-- Nodes: **MPM Domain** (where the grid starts, cell size, ground, friction, kill height, block budget), **MPM Body** (material, box or sphere, start
+- Nodes: **MPM Domain** (where the grid starts, cell size, ground, friction, kill height, block budget), **MPM Body** (material; a box, ball, cylinder or field model, turned any way; start
   velocity, material overrides; 0 keeps the preset), wired into an **MPM Solver**. One domain per solver.
 - A body gets 2 x 2 x 2 particles a cell. The cell size sets detail and cost: 4 cm previews quickly, 1-2 cm for
   a shot.
 - Scene format 10 added `mpm_domains` and `mpm_bodies` (docs/SCENE_FORMAT.md).
+
+## Pouring
+
+**Add > Sand, Snow and Mud > Sand Pour, Snow Pour, Mud Pour**, or set any MPM Body's **Flow** to inflow. The material comes
+steadily out of the shape, which can be a field model: select its node and use
+**Simulate > Sand, Snow or Mud from Field** (`pour_from_model`), or set Shape to model. The settings have the names Water's taps have
+([LIQUID.md](LIQUID.md)):
+
+- **Amount**: litres a second. 0 is a full stream: as much as the opening carries at its speed. Asked for less, the stream is
+  thinner; asked for more, it leaves faster.
+- **Speed** along the shape's own Z, **Velocity** along the world's axes, **Push out** away from the surface. Push out alone lets
+  it come off the whole surface (snow shaken off a branch). With none of them it falls out.
+- **Starts at**, **Pours for** and **On** (keyframe it to open and shut). The shape's corners and rotation can be keyframed too,
+  and **Shape's own motion** says how much of that motion the material takes along; the shape keeps its size. Amount, Speed and
+  Velocity can be keyframed; Push out and Spread keep their first value.
+- **Spread** is the cone it sprays into, **Randomize speed** makes some of it faster and some slower.
+
+Everything a pour gives is worked out before the simulation starts (`src/orrunfx/mpm/pour.py`), so a replay, a checkpoint and a
+cache are exact. It also takes its memory from the start: a full 30 cm stream at 2 m/s in 2 cm cells is about 140,000 particles a
+second.
 
 ## Materials (`src/orrunfx/mpm/materials.py`)
 

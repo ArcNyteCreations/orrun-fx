@@ -1328,7 +1328,10 @@ def a_mpm(r, w):
 
     if importlib.util.find_spec("slangpy") is None:
         return
-    w.add_mpm(r.choice(["sand", "powder_snow", "packed_snow", "mud", "jelly"]))
+    if r.random() < 0.3:
+        w.add_mpm(r.choice([k for k, _word in w.POURS]), pour=True)
+    else:
+        w.add_mpm(r.choice(["sand", "powder_snow", "packed_snow", "mud", "jelly"]))
 
 
 def a_water(r, w):

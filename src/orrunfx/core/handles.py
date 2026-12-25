@@ -96,6 +96,7 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "fluid_block": (_box_corners(),),
     "tank": (_box_corners(),),
     "liquid_body": (_box_corners(frame="rotation"), _turn("rotation", ("lo", "hi"), mean=True)),
+    "mpm_body": (_box_corners(frame="rotation"), _turn("rotation", ("lo", "hi"), mean=True)),
     "force": (_move("position"), _turn("rotation", ("position",)),
               _length("radius", 0, "Drag to set the radius", origin=("position",))),
     "transform": (_move("translate", "Drag to move every object"),),

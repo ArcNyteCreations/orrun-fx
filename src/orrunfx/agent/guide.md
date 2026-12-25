@@ -441,6 +441,7 @@ create_tap(preset="hose", name="hose", attach_to="arm", position=[0, 0, 0.1], ro
 set_keyframe(node="tap", param="on", frame=48, value=0)   # shut it; litres, speed, lo, hi, rotation play too
 create_tap(preset="drain", name="plughole", position=[0, 0, 0.03])
 water_from_model(node="jug", use="inflow", litres=2)   # any field model: use="body" fills it, "outflow" drains through it
+pour_from_model(node="jug", material="sand", litres=2, lasts=4)   # sand, powder_snow, packed_snow, mud or jelly; use="body" fills it
 ```
 
 ### Game windows in the scene: status, level up, quests, warnings
