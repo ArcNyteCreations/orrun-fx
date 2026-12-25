@@ -355,6 +355,22 @@ MADE = {"walling": lambda: stone("wall"), "flag": lambda: stone("floor"), "morta
         "paint": painted, "glass": glass, "flame": flame}  # fmt: skip
 
 
+# What the usual buildings are made of, with the attributes their pieces carry (kit.assemble). The renderer compiles these together,
+# so that a second building doesn't wait minutes for a program of its own (render/look_scene.bring_beside).
+_TURN = {"c0": 4, "c1": 4, "c2": 4, "nr": 3}
+_TONED = {**_TURN, "tone": 4}
+_CUT = {**_TONED, "at": 3, "dims": 4}
+USUAL = {
+    **dict.fromkeys(("bark", "beam", "board", "brick", "flag", "slate", "tile", "walling"), _CUT),
+    **dict.fromkeys(("bed", "ground", "heap", "lime_out", "mortar", "pottery"), _TONED),
+    **dict.fromkeys(("cloth", "straw"), {**_TONED, "at": 3}),
+    "lime_in": {**_TONED, "soot": 1},
+    "iron": _TURN,
+    "glass": _TURN,
+    "street": {**_TURN, "wet": 1, "worn": 1},
+}
+
+
 @lru_cache(None)
 def look(name: str) -> str:
     """The text of one of the looks above, for :func:`~orrunfx.core.look_nodes.put`."""

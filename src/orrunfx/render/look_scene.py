@@ -400,6 +400,7 @@ def finish(b) -> None:
             mat.seen = both(mat.seen, seen(b, s.seen))
         if s.lines:
             mat.line = line_style(s.lines, b.owners.get(i, ""), high, b.line_groups, given["film_gain"])
+    bring_beside(b, rows, given)
     colours: dict[int, tuple] = {}
     for me in b.sc.meshes:
         if me.material in b.looks and (me.attrs or me.copy_attrs):
@@ -409,6 +410,19 @@ def finish(b) -> None:
                 v = L.seen_colour(L.Shader([x.times(V.const(0.5)) if x.mode == "translucent" else x for x in L.load(text)[0].lobes]))
                 colours[me.material] = V.with_attrs([v], {k: V.const(x) for k, x in {**given, **own}.items()})[0], V.attrs_of([v])
             me.seen = seen_on(me, *colours[me.material])
+
+
+def bring_beside(b, rows, given: dict) -> None:
+    """A scene with one of a building's materials gets the code of all the usual ones, so another building needs no new program."""
+    from ..village.looks import USUAL, look
+
+    texts = {look(n): n for n in USUAL}
+    i = next((i for i, (text, _s, field, _o) in b.looks.items() if not field and text in texts), None)
+    if i is None:
+        return
+    g = {**given, **b.looks[i][3]}
+    made = (look_code.matgraph(L.load(look(n))[0], sizes, rows, False, g) for n, sizes in USUAL.items())
+    b.sc.materials[i].graph.beside = [(m.code, m.lobes) for m in made]
 
 
 def seen_on(me, colour: Value, asks, most: int = 256) -> tuple | None:

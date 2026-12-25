@@ -589,3 +589,41 @@ def test_a_ruins_walls_break_off_in_steps_not_spikes():
         now = A._settled(was, step, 0.0)
         assert (now <= was + 1e-9).all()
         assert np.abs(np.diff(now)).max() <= 2.0 * step + 0.14 + 1e-9
+
+
+@pytest.mark.parametrize("style", sorted(ST.STYLES))
+def test_the_well_of_every_style_is_whole(style):
+    """A colony's well has a post straight up, which once had no direction for its height: one bad number emptied the whole village."""
+    b = build(D.design("well", "human", style, 0.5, 1), "village")
+    assert np.isfinite(b.A).all() and np.isfinite(b.P).all()
+
+
+def test_buildings_share_one_program_of_the_renderer():
+    """Compiling a film program takes minutes, so another building must not need another one."""
+    from orrunrender import matgraph
+
+    from orrunfx.render import orrun
+
+    names = set()
+    for kind in ("hut", "keep", "bakery", "well"):
+        e = Engine()
+        e.building_add(kind, seed=1)
+        scene = orrun.build_scene(orrun.shot_from_engine(e), 64, 36)[0]
+        name, code, which = matgraph.program(scene)
+        used = {matgraph._key(g.code) for g in matgraph.graphs(scene) if g is not None}
+        assert len({w for w in which if w >= 0}) == len(used)
+        names.add(name)
+    assert len(names) == 1
+
+
+def test_a_program_does_not_depend_on_the_order_of_the_looks():
+    from types import SimpleNamespace as NS
+
+    from orrunrender.matgraph import MatGraph, program
+
+    a, b, c = (NS(graph=MatGraph(f"code {k} mg_cover_@", n)) for k, n in (("a", 1), ("b", 2), ("c", 3)))
+    one, two = program(NS(materials=[a, NS(graph=None), b])), program(NS(materials=[b, a]))
+    assert one[:2] == two[:2] and one[2] == [two[2][1], -1, two[2][0]]
+    a.graph.beside = [(b.graph.code, 2), (c.graph.code, 3)]
+    alone, all_ = program(NS(materials=[a])), program(NS(materials=[c, a, b]))
+    assert alone[:2] == all_[:2] and alone[2][0] == all_[2][1]

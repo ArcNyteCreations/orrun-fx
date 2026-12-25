@@ -270,12 +270,14 @@ class Kit:
         if not len(T):
             return
         if weld:
-            P, T = tidy(P, T, True)
+            P, T, attrs = *tidy(P, T, True), {}
         else:
             ar = np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1)
             used, T = np.unique(T[ar > 1e-10], return_inverse=True)
             P, T, attrs = P[used], T.reshape(-1, 3), {k: v[used] for k, v in attrs.items()}
         if len(T):
+            if look == "lime_in":  # (always there: without it the same look would be another program for the renderer)
+                attrs.setdefault("soot", np.zeros(len(P)))
             self.sheets.append(Sheet(look, S.solid(P, T, **attrs), (*tone, 0.0)[:4], self.now))
 
     # ---- timber
@@ -289,7 +291,8 @@ class Kit:
             return
         x = d / L
         r = self.rng
-        t = frame(x, np.cross(np.asarray(up, float), x))
+        side = np.cross(np.asarray(up, float), x)
+        t = frame(x, side if side @ side > 1e-8 else np.cross((0.0, 1.0, 0.0), x))  # (a post with its height asked for upwards)
         if r.random() < 0.5:
             t = t * (1.0, -1.0, -1.0)
         if r.random() < 0.5:
