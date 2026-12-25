@@ -145,7 +145,7 @@ LEG_CELL = 36  # px of one icon on the tool column (every target is at least 32 
 LEG_WRAP = 2  # icons side by side the tool column goes to for a raised bottom arm; past that the arm starts beside it
 LEG_RULE = 9  # px a rule between two sections of tools takes
 SIDE_LEAST = 260  # px the sidebar never gets narrower than
-LOW_LEAST = 280  # px each of two panels in the bottom arm keeps
+LOW_LEAST = 420  # px each of two panels in the bottom arm keeps: room for the title row of Nodes
 PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little air
 
 # leg icons at small widths (Blender's GPL set, icons.py); every icon button keeps its word as its name

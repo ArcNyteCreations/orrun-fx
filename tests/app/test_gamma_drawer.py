@@ -328,3 +328,46 @@ def test_the_arm_runs_up_with_the_panel_in_it(wide, app):
     assert st._rise == st.low_rise() > 0 and d.mask().isEmpty()
     st.animate = False
     _toggle(w, app, "Graph", False)
+
+
+def test_the_nodes_open_readable_and_whole_with_their_buttons(wide, app):
+    """Coordinator, 2026-12-25: the graph opens at the nearest zoom that fits, with the details, and no node cut in two that need not be."""
+    w, v = wide, wide.node_view
+    for _ in range(2):
+        w.send("add_shape", type="field_box")
+    _toggle(w, app, "Graph", True)
+    QApplication.processEvents()
+    v.frame_all()
+    seen = v.mapToScene(v.viewport().rect()).boundingRect()
+    assert v.lod == "mid" and v.transform().m11() >= v.DRAWER_FRAME - 1e-6
+    assert all(seen.contains(i.sceneBoundingRect()) for i in v.items_by_id.values()), "a small graph fits whole"
+    for _ in range(6):
+        w.send("add_shape", type="field_box")
+    v.frame_all()
+    seen = v.mapToScene(v.viewport().rect()).boundingRect()
+    whole = [i for i in v.items_by_id.values() if seen.contains(i.sceneBoundingRect())]
+    assert v.lod == "mid" and whole, "a big one: some nodes whole, never all of them too small to read"
+
+    for b in (w.graph_add_btn, w.graph_group_btn, w.graph_frame_btn, w.graph_full_btn):
+        assert b.isVisible() and st_inside(w.stage.drawers["Graph"], b)
+    asked = []
+    v.collapseRequested.connect(asked.append)
+    v.items_by_id[next(iter(v.items_by_id))].setSelected(True)
+    w.graph_group_btn.click()
+    assert asked, "Group is what Ctrl+G does"
+
+
+def st_inside(outer, inner):
+    return outer.rect().contains(inner.geometry())
+
+
+def test_play_and_the_range_are_shown_once(wide, app):
+    """The bottom arm has them, always; the Timeline over it doesn't repeat them, however its header folds."""
+    w = wide
+    _toggle(w, app, "Timeline", True)
+    for width in (1920, 1200, 1920):
+        w.resize(width, 1080)
+        app.processEvents()
+        w._fit_headers()
+        assert not any(p.isVisible() for p in (w.play_btn, w.in_spin, w.out_spin, w.frame_label, *w.range_labels))
+        assert w.stage.play_btn.isVisible()

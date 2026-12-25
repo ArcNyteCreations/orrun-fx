@@ -3473,7 +3473,8 @@ class MainWindow(QMainWindow):
     def _fold_rules(self):
         return {
             "viewport": ("show_text", self.display_row, self.shading_row, self.view_row),
-            "timeline": (self.rate_label, self.time_label, "autocook_text", self.timeline_menus, self.range_labels),
+            "timeline": (self.rate_label, self.time_label, "autocook_text", self.timeline_menus,
+                         *(() if self.transport_row.isHidden() else (self.range_labels,))),  # hidden: the bottom arm has them
         }
 
     def _set_folded(self, what, hide: bool) -> None:
@@ -3554,7 +3555,8 @@ class MainWindow(QMainWindow):
             icon_button("frame_next", "Next frame, cooking it if needed  (.)", lambda: self.step(1)),
             icon_button("ff", "Jump to end of range  (Shift+Right)", self.jump_end),
         ]
-        hd.add(join(transport))
+        self.transport_row = join(transport)
+        hd.add(self.transport_row)
         hd.stretch()
         self.frame_label = QLabel("F 000")
         self.frame_label.setObjectName("frame")
@@ -9593,9 +9595,9 @@ class MainWindow(QMainWindow):
         graph = scene.graph or {"nodes": {}}
         net = self.node_view.current_net
         if net is None or net not in NETS.nets(graph):
-            return _count(len(graph.get("nodes", {})), "graph", "node")
+            return _count(len(graph.get("nodes", {})), "scene", "node")
         label = NETS.nets(graph)[net].get("label", net).lower()
-        return _count(len(NETS.members(graph, net)), f"graph › {label}", "node")
+        return _count(len(NETS.members(graph, net)), f"scene › {label}", "node")
 
     def _on_graph_level(self, net) -> None:
         """The Graph now shows subnet ``net`` (None: the top): new nodes from the app land there."""
@@ -9722,6 +9724,13 @@ class MainWindow(QMainWindow):
             self.stage.set_view_modes(shadings(), self.viewport.shading)
             self._show_light()  # a window that opens in Lit or Rendered (kept between sessions)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
+            self.graph_add_btn = StageButton("Add", "Add a node  (Shift+A or Tab over the graph)")
+            self.graph_add_btn.clicked.connect(lambda _=False: self.node_view.add_menu().popup(
+                self.graph_add_btn.mapToGlobal(self.graph_add_btn.rect().bottomLeft())))
+            self.graph_group_btn = StageButton("Group", "Make a group of the selected nodes, one node you can go into  (Ctrl+G)")
+            self.graph_group_btn.clicked.connect(lambda _=False: self.node_view.collapse_selected())
+            for b in (self.graph_add_btn, self.graph_group_btn):
+                self.stage.drawers["Graph"].add_header_button(b)
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
             self.graph_frame_btn.clicked.connect(lambda _=False: self._frame_graph(True))
@@ -9731,6 +9740,8 @@ class MainWindow(QMainWindow):
             self.graph_full_btn.clicked.connect(lambda _=False: self.toggle_graph_full())
             self.stage.drawers["Graph"].add_header_button(self.graph_full_btn)
             self.stage.on_tool = self._leg_tool
+            for part in (self.transport_row, self.frame_label, *self.range_labels, self.in_spin, self.out_spin):
+                part.hide()  # the bottom arm under the Timeline has these, always
             self.shelf.hide()  # its tools are the icons of the tool column (View > Shelf tears it off as a window)
             # the sidebar: the object list on top, always; the properties under it, their tabs beside them
             self.outliner_dock.setWidget(QWidget())
