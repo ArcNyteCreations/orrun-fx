@@ -210,7 +210,7 @@ def _done(e: Engine) -> Scene:
 
 
 def _land(e: Engine, preset: str, size: float, cell: float, fine: float, crags: float | None = None, center: tuple[float, float] = (0.0, 0.0),
-          snow: float = 1100.0) -> None:
+          snow: float = 1100.0, grass: float = 800.0, bands: float = 0.55) -> None:
     """A terrain preset, its ground built finely where the camera stands. ``crags``: above this height the slopes are cut by gullies
     and broken into rock faces, for a mountain that is seen from afar."""
     e.create_node("terrain_preset", "land", {"preset": preset}, pos=[0.0, -400.0])
@@ -219,10 +219,10 @@ def _land(e: Engine, preset: str, size: float, cell: float, fine: float, crags: 
         k = _Set()
         k.node("high_ground", "terrain_mask", source="altitude", lo=crags, hi=100000.0, soft=40.0)
         k.node("gullies", "terrain_amplify", wavelength=150.0, amplitude=20.0, octaves=4, roughness=1.1, sharpness=2.0)
-        k.node("rock_bands", "terrain_strata", spacing=34.0, amount=0.55, sharpness=4.0, vary=1.0, warp=14.0, tilt=0.12, min_slope=0.35)
+        k.node("rock_bands", "terrain_strata", spacing=34.0, amount=bands, sharpness=4.0, vary=1.0, warp=14.0, tilt=0.12, min_slope=0.35)
         k.node("broken_rock", "terrain_noise", type="ridged", amplitude=4.0, scale=70.0, octaves=5, dimension=1.0, distortion=0.6)
         k.node("land_snow", "terrain_climate", snow_line=snow, wind=270.0)
-        k.node("land_layers", "terrain_material", rock_slope=30.0, grass_line=800.0)
+        k.node("land_layers", "terrain_material", rock_slope=30.0, grass_line=grass)
         k.wire("land.terrain gullies.terrain", "high_ground.feature gullies.mask", "gullies.terrain rock_bands.terrain", "high_ground.feature rock_bands.mask", "rock_bands.terrain broken_rock.terrain", "high_ground.feature broken_rock.mask",
                "broken_rock.terrain land_snow.terrain", "land_snow.terrain land_layers.terrain")
         k.put(e, "break up the slopes")
@@ -240,7 +240,7 @@ def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | 
         exposure=-2.1, world=World(kind="sky", sun_elevation=13.0, sun_rotation=122.0, altitude=1800.0, aerosol=1.4),
         atmosphere=Atmosphere(visibility=5000.0, color=(0.93, 0.95, 1.0), anisotropy=0.55, height=24.0, base=215.0, noise=0.35, noise_scale=90.0,
                               lo=(-2900.0, -2900.0, 150.0), hi=(620.0, 1000.0, 520.0))))
-    _land(e, "granite_peaks", 4096.0, 4.0, 0.03, crags=330.0, center=(-900.0, -950.0), snow=700.0)
+    _land(e, "granite_peaks", 4096.0, 4.0, 0.03, crags=330.0, center=(-900.0, -950.0), snow=520.0, grass=340.0, bands=0.0)  # granite has ledges of its own
     e.create_node("rock_preset", "boulders", {"preset": "granite_boulder", "count": 6, "variants": 5, "detail": 1.0}, pos=[0.0, -240.0])
     e.connect("boulders", "field", "terrain_build", "rocks")
     e.plants_add("boreal forest", climate="alpine", density=0.55, size=400.0, center=[245.0, -540.0], seed=3, name="woods")  # on the valley floor, below the view
