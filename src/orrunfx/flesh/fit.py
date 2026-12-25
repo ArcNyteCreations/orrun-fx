@@ -15,7 +15,7 @@ from scipy.spatial import KDTree
 
 from .atlas import Atlas, atlas
 from .breast import Chest
-from .elbow import fit_arm
+from .elbow import fit_arm, sits
 from .geom import inside, sample, thin, volume
 from .shapes import ARM_BONES, ARM_END, BONES, MUSCLES, WHOLE, follows
 
@@ -104,21 +104,23 @@ def whole(p, q):
     return s * a @ (U @ D @ Vt).T + q.mean(0), s
 
 
-def arm_joints(rigged) -> dict:
+def arm_joints(rigged) -> tuple[dict, dict]:
     """Where the shoulders and elbows of a body the import rig measured really are: joint -> the point its fitted bones turn
-    about. The rig's own are guessed from the skin, about 30 mm off."""
+    about. The rig's own are guessed from the skin, about 30 mm off. And how its forearms lie in the skin (``elbow.sits``)."""
     from .elbow import middle
     from .tissue import ball_of
 
-    a, out = atlas(), {}
+    a, out, bones = atlas(), {}, {}
     w = Warp(a, rigged.skin, rigged.bind, rigged.sizes)
     for side in ("left", "right"):
         S = side.title()
         blade = whole(a.shapes[f"{S} scapula"][0], w(a.shapes[f"{S} scapula"][0], follows(f"{S} scapula")))[0]
-        arm = fit_arm(side, {n: w(a.shapes[n][0], follows(n)) for n in ARM_BONES if n.startswith(S)})[f"{S} humerus"][0]
+        laid = fit_arm(side, {n: w(a.shapes[n][0], follows(n)) for n in ARM_BONES if n.startswith(S)})
+        bones |= {n: v for n, (v, _size) in laid.items()}
+        arm = bones[f"{S} humerus"]
         out[f"{side[0]}_uparm"] = ball_of((arm, a.shapes[f"{S} humerus"][1]), sample((blade, a.shapes[f"{S} scapula"][1]), 12000))[0]
         out[f"{side[0]}_lowarm"] = middle(side, arm)
-    return out
+    return out, sits(bones, rigged.skin, rigged.skin_faces, rigged.joints, rigged.bind)
 
 
 def fit(points, faces, rigged=None, log=None) -> Fitted:

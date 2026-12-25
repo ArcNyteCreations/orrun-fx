@@ -34,7 +34,9 @@ FIXES = {"broke_down": ("The simulation broke down", {"substeps": 2}, "Take smal
          "longest": ("A bit of flesh is pulled out into a spike", {"substeps": 2}, "Take smaller steps"),
          "volume_pct": ("The body changes volume", {"volume": 4}, "Keep volume harder"),
          "muscle_pct": ("A muscle changes volume", {}, "No setting is known to help"),
-         "arm_bend_deg": ("The arm bends more or less than it was posed", {}, "Import the body again: its shoulders and elbows then sit on its bones")}  # fmt: skip
+         "arm_bend_deg": ("The arm bends more or less than it was posed", {}, "Import the body again: its shoulders and elbows then sit on its bones"),
+         "forearm_out_mm": ("A forearm bone sticks out of the skin", {}, "No setting is known to help"),
+         "forearm_turn_deg": ("A forearm's bones do not face the way the hand does", {}, "No setting is known to help")}  # fmt: skip
 
 
 def slider_value(key: str, t: float) -> float:

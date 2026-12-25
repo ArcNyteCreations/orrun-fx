@@ -349,7 +349,7 @@ def test_an_imported_arm_bends_as_it_is_posed(woman):
     shapes = {n: (whole(a.shapes[n][0], w(a.shapes[n][0], follows(n)))[0], a.shapes[n][1]) for n in BONES if any(k in n for k in ("clavicle", "scapula", "femur", "hip"))}
     for side in ("left", "right"):
         shapes |= {n: (p, a.shapes[n][1]) for n, (p, _s) in fit_arm(side, {n: w(a.shapes[n][0], follows(n)) for n in ARM_BONES if n.startswith(side.title())}).items()}
-    real = arm_joints(r)
+    real, _lies = arm_joints(r)
     balls = {f"{s} {k}": np.r_[c, 0.02] for s in ("left", "right") for k, c in (("humerus", real[f"{s[0]}_uparm"]), ("thigh", r.bind[r.joints.index(f"{s[0]}_upleg"), :3, 3]))}
     moved = on_the_bones(r)
     assert np.allclose(np.linalg.det(moved.bind[:, :3, :3]), 1) and np.array_equal(moved.joint_weights, r.joint_weights)
@@ -392,11 +392,33 @@ def test_a_bad_bone_fit_leaves_the_measured_joints(woman, monkeypatch):
     from orrunfx.flesh import fit
 
     r = woman[0]
-    good = fit.arm_joints(r)
-    monkeypatch.setattr(fit, "arm_joints", lambda _r: {**good, "l_lowarm": good["l_lowarm"] + [0, 0.1, 0]})
+    good, lies = fit.arm_joints(r)
+    monkeypatch.setattr(fit, "arm_joints", lambda _r: ({**good, "l_lowarm": good["l_lowarm"] + [0, 0.1, 0]}, lies))
     said = []
     out = import_body.on_the_bones(r, said.append)
     left = [n.startswith(("l_uparm", "l_lowarm")) for n in r.joints]
     assert np.allclose(out.bind[left], r.bind[left]) and out.report["arms_kept"] == ["l"] and said
     j = r.joints.index("r_uparm")
     assert 0.015 < np.linalg.norm(out.bind[j, :3, 3] - r.bind[j, :3, 3]) < 0.045
+
+
+def test_forearms_of_a_body_made_with_straight_arms(woman):
+    """A straight arm says little about how it is turned: its bones once came out the wrong way round, 19 mm out of the skin."""
+    from splatchar.bodyrig import rig_mesh
+
+    from orrunfx.flesh.check import turned
+    from orrunfx.flesh.fit import arm_joints
+    from orrunfx.flesh.solver import skinned
+
+    r, points, faces = woman
+    names, W = list(r.joints), r.bind.copy()
+    for s in ("l_", "r_"):
+        a, b, c = (W[names.index(s + n), :3, 3] for n in ("uparm", "lowarm", "wrist"))
+        axis = np.cross(c - b, b - a)
+        W = turned(W, r.parents, names.index(s + "lowarm"), axis, np.arctan2(np.linalg.norm(axis), (b - a) @ (c - b)))
+    w = np.zeros((len(points), len(names)))
+    for k in range(r.joint_indices.shape[1]):
+        np.add.at(w, (np.arange(len(points)), r.joint_indices[:, k]), r.joint_weights[:, k])
+    for p in (points, skinned(points, w, W @ np.linalg.inv(r.bind))):
+        for out, turn in arm_joints(rig_mesh(p, faces))[1].values():
+            assert out < 4 and turn < 20

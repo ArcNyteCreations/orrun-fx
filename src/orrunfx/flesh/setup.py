@@ -17,7 +17,7 @@ from .groin import Groin
 from .model import TissueModel, TissueSettings, joint_weights
 from .pose import DRIVER
 
-VERSION = 5  # of the fit and the tissue builder: raise it when either gives other numbers
+VERSION = 6  # of the fit and the tissue builder: raise it when either gives other numbers
 
 
 def folder(package: str) -> Path:

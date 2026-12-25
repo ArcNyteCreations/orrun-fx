@@ -18,8 +18,11 @@ from .geom import thin
 # straight to 140 degrees and no bone enters another (scripts/flesh_atlas/elbow_axis.py)
 AXIS = {"left": ((0.20722, -0.07240, 1.12315), (0.959, 0.070, 0.274)), "right": ((-0.20760, -0.07245, 1.12368), (0.952, -0.085, -0.296))}
 ROLLER = 0.0105  # [m] its radius
-BENDS = np.radians((-5.0, 130.0))  # how far from the atlas' straight arm a body may have been made
+BENDS = np.radians((-22.0, 130.0))  # from the atlas' arm, which is bent by 14 degrees; from -20 on the bones start to meet
+CARRY = np.radians(10.0)  # how much more, or less, it may lean out from the upper arm: people differ by about this
+ROLL = np.radians(70.0)  # how much more, or less, than the atlas' a forearm may be turned
 HEAD = 0.04  # [m] the top of the upper arm's bone, round its ball
+WRIST = 4.0  # how much more the wrist end of the forearm counts than the elbow end
 SPACING = 0.008  # [m] between the points of a bone that say where it goes
 
 
@@ -71,20 +74,48 @@ def fit_arm(side: str, goal: dict) -> dict:
     long, spin = roller - ball, h.foot - h.head
     back = np.cross(h.axis, h.foot - h.at)
     long, spin, back = (v / np.linalg.norm(v) for v in (long, spin, back))
+    lean = np.cross(h.axis, spin)
+    lean /= np.linalg.norm(lean)
 
     def lay(k, pts):
-        bent, own, rolled, twist = k
+        bent, own, rolled, twist, out = k
         done = []
         for i, p in enumerate(pts):
             if i == 2:
                 p = _about(p, h.foot, rolled * spin)
             if i:  # a smaller notch sits a little farther back, or its tip goes into the upper arm's bone
+                p = _about(p, h.at, out * lean)
                 p = _about(h.at + own * (p - h.at) + max(1 - own, 0.0) * ROLLER * back, h.at, -bent * h.axis)
             done.append(_about(put(p), roller, twist * long))
         return done
 
     pick = [thin(goal[n], SPACING) for n in names]
     some, to = [p[i] for p, i in zip(rest, pick, strict=True)], [goal[n][i] for n, i in zip(names, pick, strict=True)]
-    k = least_squares(lambda k: np.concatenate([(a - b).ravel() for a, b in zip(lay(k, some), to, strict=True)]), [0.3, 1.0, 0.0, 0.0],
-                      bounds=([BENDS[0], 0.7, -np.pi, -1.0], [BENDS[1], 1.4, np.pi, 1.0])).x
+    # the wrist counts most: there is little room between bone and skin, and an error at the elbow grows on the way there
+    far = [1 + (WRIST - 1) * np.clip((p - h.at) @ spin / np.linalg.norm(h.foot - h.at), 0, 1)[:, None] ** 2 * (i > 0) for i, p in enumerate(some)]
+    k = least_squares(lambda k: np.concatenate([(w * (a - b)).ravel() for w, a, b in zip(far, lay(k, some), to, strict=True)]), [0.3, 1.0, 0.0, 0.0, 0.0],
+                      bounds=([BENDS[0], 0.7, -ROLL, -1.0, -CARRY], [BENDS[1], 1.4, ROLL, 1.0, CARRY])).x
     return {n: (p, float(size * (k[1] if i else 1.0))) for i, (n, p) in enumerate(zip(names, lay(k, rest), strict=True))}
+
+
+def sits(bones: dict, points, faces, joints, bind) -> dict:
+    """How the forearms (``bones``: name -> points) lie in the skin of a body at rest. side -> (how far the radius or the ulna sticks
+    out of it [mm], how far the radius is turned from the thumb's side at the wrist [degrees])."""
+    from scipy.spatial import KDTree
+
+    from .geom import inside, sample
+
+    names, at, out = list(joints), np.asarray(bind, float)[:, :3, 3], {}
+    skin = KDTree(sample((points, faces), 200000))
+    for side in ("left", "right"):
+        r, u = (np.asarray(bones[f"{side.title()} {b}"], float) for b in ("radius", "ulna"))
+        joint = lambda n, s=side[0]: at[names.index(f"{s}_{n}")]  # noqa: E731
+        d = joint("wrist") - joint("lowarm")
+        d /= np.linalg.norm(d)
+        flat = lambda v, d=d: v - (v @ d) * d  # noqa: E731
+        low = lambda v, d=d: v[v @ d > np.quantile(v @ d, 0.9)].mean(0)  # noqa: E731
+        a, b = flat(low(r) - low(u)), flat(joint("index1") - joint("pinky1"))
+        both = np.concatenate([r, u])
+        bare = both[~inside((points, faces), both)]
+        out[side] = (round(1e3 * float(skin.query(bare)[0].max(initial=0.0)), 1), round(float(np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b)), a @ b))), 1))
+    return out

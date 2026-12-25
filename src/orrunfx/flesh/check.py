@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from .elbow import sits
 from .pose import rot
 from .tissue import EDGE
 
@@ -33,7 +34,8 @@ FLEX = {"side": ("acromial_part_of_deltoid", "supraspinatus"),
 THIN = 0.005  # [m] the least flesh left between a bone and the floor
 LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
-MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0, "arm_bend_deg": 5.0}
+MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0, "arm_bend_deg": 5.0,
+         "forearm_out_mm": 5.0, "forearm_turn_deg": 30.0}
 
 
 def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
@@ -168,9 +170,9 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
     moved = (solver.nodes - solver.placed[0])[own] @ solver._root[2, :3]  # up and down, against where the bones carry it
     bent = arm_bend(sk, solver.W, solver.rest, solver.anchors(), solver.points())
     out = judge(solver.model, solver.nodes)
-    out["arm_bend_deg"] = bent
-    if abs(bent) > MARKS["arm_bend_deg"]:
-        out["misses"].append("arm_bend_deg")
+    lies = sits(solver.model.forearms, solver.rest, solver.faces, sk.joints, sk.bind).values()
+    out |= {"arm_bend_deg": bent, "forearm_out_mm": max(k[0] for k in lies), "forearm_turn_deg": max(k[1] for k in lies)}
+    out["misses"] += [k for k in ("arm_bend_deg", "forearm_out_mm", "forearm_turn_deg") if abs(out[k]) > MARKS[k]]
     return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **out, **shown(solver.rest, solver.faces, solver.points())}
 
 

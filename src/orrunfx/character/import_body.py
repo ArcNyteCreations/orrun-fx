@@ -77,13 +77,15 @@ def _facing(p: np.ndarray) -> int:
 
 
 FAR = 0.2  # of the upper arm's length: a real shoulder or elbow lies about 0.1 from where the skin puts it
+OUT, TURN = 10.0, 45.0  # [mm] a forearm bone may stick out of the skin, [degrees] the radius may lie off the thumb's side
 
 
 def on_the_bones(r, log=None):
     """The measured rig with its shoulders and elbows moved to where the real bones inside this body turn. An arm that turns
     about any other point leaves its socket, or pushes the forearm into the hand (docs/plans/flesh-sim.md). The skin, its
     weights and the wrists stay; the bones' own directions follow. An arm whose joints would move by more than FAR of its upper
-    arm keeps the measured ones: then the bones were fitted wrong, and the report says so."""
+    arm, or whose forearm does not lie in the skin as it should, keeps the measured ones: then the bones were fitted wrong, and the
+    report says so."""
     import dataclasses
 
     from splatchar.bodyrig.register import shortest_arc
@@ -91,12 +93,13 @@ def on_the_bones(r, log=None):
     from ..flesh.fit import arm_joints
 
     bind, sizes, at = r.bind.copy(), r.sizes.copy(), r.bind[:, :3, 3]
-    new, moved, kept = arm_joints(r), {}, []
+    (new, lies), moved, kept = arm_joints(r), {}, []
     for s in ("l_", "r_"):
         arm = np.linalg.norm(at[r.joints.index(s + "lowarm")] - at[r.joints.index(s + "uparm")])
         far = {s + n: float(np.linalg.norm(new[s + n] - at[r.joints.index(s + n)])) for n in ("uparm", "lowarm")}
         moved |= {n: round(1e3 * d, 1) for n, d in far.items()}
-        if max(far.values()) > FAR * arm:
+        out, turn = lies["left" if s == "l_" else "right"]
+        if max(far.values()) > FAR * arm or out > OUT or turn > TURN:
             kept.append(s[0])
             continue
         chain = [r.joints.index(s + n) for n in ("clavicle", "uparm", "lowarm", "wrist")]
@@ -112,7 +115,8 @@ def on_the_bones(r, log=None):
                     sizes[j] *= np.linalg.norm(now) / np.linalg.norm(old)
     if kept and log:
         log(f"The bones of {len(kept)} arm(s) do not sit well in this body, so its joints were left as measured")
-    return dataclasses.replace(r, bind=bind, sizes=sizes, report={**r.report, "joints_moved_mm": moved, "arms_kept": kept})
+    return dataclasses.replace(r, bind=bind, sizes=sizes, report={**r.report, "joints_moved_mm": moved, "arms_kept": kept, "forearm_out_mm": [lies[k][0] for k in ("left", "right")],
+                                                                       "forearm_turn_deg": [lies[k][1] for k in ("left", "right")]})
 
 
 def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None) -> tuple[AttachedBody, dict]:

@@ -142,6 +142,7 @@ class TissueModel:
         if self.bust:
             self.bust.hang(m, self.tri)
         self.bones = BonePose(shapes, joints, bind, {k[5:]: d[k] for k in d if k.startswith("ball ")})
+        self.forearms = {n: v for n, (v, _f) in shapes.items() if n.endswith((" radius", " ulna"))}
         self._solid(shapes)
 
     def _own(self, parts: dict):
