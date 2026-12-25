@@ -72,6 +72,9 @@ class SkinParams:
     # an added pigment over the epidermis (0 none .. 1): what it lets through is the surface's colour (its tiles' or the
     # material's albedo), reached by light that goes in and comes out again
     pigment: float = 0.0
+    # skin from a picture: what comes back is scaled to the surface's colour (its tiles' or the material's albedo). The six
+    # values still say how the light spreads inside; they alone can't make every pale or pink skin a picture shows
+    exact: bool = False
 
     def as_array(self) -> np.ndarray:
         return np.array([self.melanin, self.eumelanin, self.blood, self.oxygenation, self.epidermis_mm, self.scatter])
@@ -189,12 +192,12 @@ def epidermis_buffer() -> np.ndarray:
 def skin_arrays(skins, unit_scale: float) -> tuple[np.ndarray, np.ndarray]:
     """Per-material biophysical skin parameters for the shaders (zeros = not skin): a = (melanin, eumelanin,
     blood, oxygenation), b = (epidermis thickness in scene units, scatter multiplier, on,
-    added pigment)."""
+    added pigment, or -1: exact)."""
     a = np.zeros((max(len(skins), 1), 4), dtype=np.float32)
     b = np.zeros((max(len(skins), 1), 4), dtype=np.float32)
     for i, p in enumerate(skins):
         if p is None:
             continue
         a[i] = (p.melanin, p.eumelanin, p.blood, p.oxygenation)
-        b[i] = (p.epidermis_mm * 1e-3 / unit_scale, p.scatter, 1.0, p.pigment)
+        b[i] = (p.epidermis_mm * 1e-3 / unit_scale, p.scatter, 1.0, -1.0 if p.exact else p.pigment)
     return a, b

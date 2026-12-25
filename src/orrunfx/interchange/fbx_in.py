@@ -258,7 +258,8 @@ class _Reader:
                 if len(mats) else None
             d.nodes[self.at[i]].data = Mesh(pts, m["counts"], m["indices"], m.get("uv"),
                                             m.get("normals") if pts.ndim == 2 else None, material,  # moving: the first frame's
-                                            self._skin(m["skin"], pts.shape[-2], n["name"]) if "skin" in m else None)
+                                            self._skin(m["skin"], pts.shape[-2], n["name"]) if "skin" in m else None,
+                                            {s["name"]: (s["vertex"], s["offset"]) for s in m.get("shapes", ())})
 
     def _material(self, m: dict) -> Material:
         out = Material(m["name"] or "material", tuple(m["colour"]), m["metallic"], m["roughness"], m["opacity"],

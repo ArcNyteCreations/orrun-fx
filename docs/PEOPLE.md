@@ -87,6 +87,9 @@ on), brows natural, thin, thick, straight, arched and bushy. A beard follows the
 
 ## Moving and looking
 
+These work on people from `new_person` and on bodies imported from an FBX with face shapes (Character Creator's, say).
+
+
 - `character_motion(name, "stand")`: motion capture of a real person at ease, and some seventy more: waves, walks, fights. Poses,
   "walk to here", "sit on this" and the rest of what people can be told to do: [MOTIONS.md](MOTIONS.md).
 - `character_look_at(name, target, frame)`: the eyes go first, the head follows and takes `head` of the turn, on a wide turn the upper back helps, a small blink

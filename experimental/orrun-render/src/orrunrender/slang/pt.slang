@@ -346,6 +346,11 @@ SssExit sss_exit(float3 x, float3 n, float3 wo, Bssrdf b, int inst, int mat, flo
             FieldHit fh = field_trace(o, p.dir, 0.0, left);
             bool any = fh.inst >= 0 || fh.tri >= 0;
             bool same = (inst >= 0 && fh.inst == inst) || (mat >= 0 && fh.tri >= 0 && R.g_tris[fh.tri].w == mat);
+            if (!same && inst >= 0 && fh.inst >= 0 && R.g_inst_shell[inst] >= 0 && R.g_inst_shell[fh.inst] >= 0)
+            {
+                int om = R.g_inst[fh.inst].mat;  // the next piece of one posed skin (ShellMap.carve)
+                same = R.g_mat_skb[om].z > 0.0 && R.g_mat_skb[R.g_inst[inst].mat].z > 0.0;
+            }
             float3 yk = o + p.dir * fh.t;
             if (same)
             {
@@ -611,6 +616,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 bp = bssrdf_params(albedo, R.g_mat_sss_r[m].xyz, ska, skb);
                 float pig = R.g_mat_skb[m].w;  // an added pigment (SkinParams.pigment): half on the way in, half out
                 if (skb.z > 0.0 && pig > 0.0) bp.epi = bp.epi - 0.5 * pig * log(clamp(albedo, float3(0.004), float3(1.0)));
+                if (skb.z > 0.0 && pig < 0.0) bp.a = bp.a * clamp(albedo / max(bp.a * epidermis(bp, 1.0), float3(1.0e-5)), float3(0.0), float3(1.0e3));
                 float3 aeff = bp.a * epidermis(bp, 1.0);
                 if (PT_LIVE && bounce >= 1 && RT.on == 1)
                 {
@@ -650,6 +656,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
                     pm.roughness = rmv.x;
                     pm.metallic = rmv.y;
+                    pm.spec_level *= s_shine;
                     float4 anv = shade_aniso(fs);  // painted marks: the lobe along them
                     if (anv.w >= 0.0) pm.aniso = anv.w;  // the tiles' 0 (painted isotropic) wins too
                     if (anv.w > 0.0) { pm.ax_x = anv.x; pm.ax_y = anv.y; pm.ax_z = anv.z; }

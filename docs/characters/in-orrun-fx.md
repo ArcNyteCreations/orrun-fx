@@ -54,10 +54,22 @@ its skin gets weights, fingers included. How it works and what was measured:
   refused with the reason. Eyes, teeth and lashes may be pieces of their own; head, trunk, arms and legs may be split
   along texture seams but must meet.
 - The result reports the fit: `fit_p90_mm` and `hand_fit_p90_mm` (gap between our measuring body and the skin).
-- The file's textures and materials come along (`look=False` leaves them out), in one to three minutes more. Skin
-  becomes our own skin (melanin, blood and so on), baked at 1 mm; `skin_mm` goes down to 0.3 for close-ups, at a much
-  higher cost in memory and time. Eyes, teeth, nails and clothes keep their colour, roughness and normal maps.
-  See-through parts (cornea, tear line, lashes, hair cards) are left out and named in the result.
+- The file's textures and materials come along (`look=False` leaves them out), in some minutes more. Skin
+  becomes our own skin (melanin, blood and so on), each part stored as finely as its own pictures (about 0.125 mm for a
+  4K face); `skin_mm` sets one size for all of it instead. The file's roughness and bump are used, and `bump` and
+  `skin_roughness` adjust them. Our own pores are added only to a file without bump. Eyes, teeth, nails and clothes keep their colour, roughness and normal maps.
+  See-through parts are drawn with their own pictures of colour and opacity (lashes, brows, hair cards) or as a clear
+  film (cornea, tear line), and follow the body in any pose. The live view leaves them out. Lashes without a picture of
+  opacity, and parts whose opacity is 0 everywhere, are left out and named in the result.
+- A Character Creator body keeps its .json beside the model file (OBJ or FBX, same name): its second normal map,
+  tiled micro-normal, mask and roughness by area are read from there (`micro_bump` adjusts the micro-normal).
+  `examples/cc4_compare/compare.py` renders it under CC4's own test lights. Plan:
+  [imported skin detail](../plans/import-skin-detail.md).
+- An FBX's face shapes come along too, so the body can blink, look at things, make expressions and talk with the commands in
+  [People](../PEOPLE.md). Export from Character Creator with any of its facial profiles; files that use the ARKit names work
+  as well. The result's `face` says how many of our 52 shapes were found and names the missing ones. OBJ files can't hold
+  shapes, and those of glTF and USD files are not read yet. Character Creator keeps some proportions as sizes on the
+  bones: those are read from the FBX's first frame. Plan: [imported faces](../plans/import-face.md).
 - The look is kept in the package's `look` folder and follows every pose. Renders and the Rendered view draw it in
   full; the other views show one colour per mesh point. How it was checked:
   [the plan](../plans/import-body-textures.md).

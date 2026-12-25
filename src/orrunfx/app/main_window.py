@@ -5082,7 +5082,7 @@ class MainWindow(QMainWindow):
             name = stem
             while name in taken:
                 name, n = f"{stem}{n}", n + 1
-            self.notice(f"Importing {_P(path).name}: fitting our skeleton, then its textures (1 to 4 minutes)", 8000)
+            self.notice(f"Importing {_P(path).name}: fitting our skeleton, then its textures (2 to 5 minutes)", 8000)
             self.send("import_body", path=path, name=name)
 
     def edit_sliders(self, name: str, values: dict, final: bool) -> None:
@@ -6006,7 +6006,10 @@ class MainWindow(QMainWindow):
             self.create_name = character
             self.notice(f"Made {character}: shape it in the Create area")
         elif name == "import_body" and character:
-            notes = ((result or {}).get("look") or {}).get("notes", [])
+            face = (result or {}).get("face") or {}
+            notes = [*((result or {}).get("look") or {}).get("notes", []), *face.get("notes", [])]
+            if face.get("can"):
+                notes.insert(0, "its face can " + " and ".join(face["can"]))
             self.notice(". ".join([f"Imported {character}: pose it in Animate or the Character workspace", *notes]),
                         12000 if notes else 5000)
         elif name in ("promote_character", "publish_character") and isinstance(result, dict):

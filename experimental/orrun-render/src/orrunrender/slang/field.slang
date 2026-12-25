@@ -1413,8 +1413,13 @@ float2 lin_at(InstInfo ii, int ch, int f, int b, int t, float2 uv)
     return clamp(tile_read(ii, ch, b, t, f, uv).xy, 0.0, 1.0);
 }
 
+// How much of the material's specular level the last shade_roughmetal left. Skin is never metal, so an imported skin
+// (SkinParams.exact) keeps what its shine mask takes away in the metal channel instead.
+static float s_shine = 1.0;
+
 float2 shade_roughmetal(FieldShade fs, float rough, float metal)
 {
+    s_shine = 1.0;
     if (fs.ok == 0) return float2(rough, metal);
     if (FIELD_GROUND && fs.gd == 1) return float2(fs.gr, 0.0);
     InstInfo ii = inst_at(fs.inst);
@@ -1422,6 +1427,12 @@ float2 shade_roughmetal(FieldShade fs, float rough, float metal)
     float2 v = float2(0.0);
     if (fs.wb < 1.0) v += lin_at(ii, 1, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb);
     if (fs.wb > 0.0) v += lin_at(ii, 1, fs.fb, fs.bb, fs.tb, fs.ub) * fs.wb;
+    float4 skb = R.g_mat_skb[ii.mat];
+    if (skb.z > 0.0 && skb.w < 0.0)
+    {
+        s_shine = 1.0 - v.y;
+        v.y = 0.0;
+    }
     return v;
 }
 
@@ -2355,6 +2366,55 @@ FieldHit shell_tet(int s, int tet, float3 o, float3 d, float ta, float tb)
     return sub;
 }
 
+// A shell drawn on its sheet (R.g_sh_on): `tet` stands on one of the sheet's triangles, its first three vertices in rising
+// order. The edge tests take each edge the same way round for both triangles beside it, so no ray slips between them.
+// Returns t (-1: missed) and the corners' weights.
+float sheet_cross(int tet, float3 o, float3 d, float tmin, float tmax, out float3 w)
+{
+    int4 tv = R.g_tet_v[tet];
+    float3 a = sv_at(tv.x) - o, b = sv_at(tv.y) - o, c = sv_at(tv.z) - o;
+    w = float3(dot(cross(b, c), d), -dot(cross(a, c), d), dot(cross(a, b), d));
+    bool inside = (w.x >= 0.0 && w.y >= 0.0 && w.z >= 0.0) || (w.x <= 0.0 && w.y <= 0.0 && w.z <= 0.0);
+    float s = w.x + w.y + w.z;
+    if (!inside || s == 0.0) return -1.0;
+    w /= s;
+    float3 n = cross(b - a, c - a);
+    float den = dot(n, d);
+    if (den == 0.0) return -1.0;
+    float t = dot(n, a) / den;
+    return t > tmin && t < tmax ? t : -1.0;
+}
+
+// The hit there: shape from the posed triangle, everything the pictures say from the store's tiles at the rest point.
+FieldHit sheet_hit(int s, int tet, float3 d, float t, float3 w)
+{
+    int4 tv = R.g_tet_v[tet];
+    int up = tv.w - tv.x;  // a sheet vertex's copy in the outer layer
+    float3 ra = R.g_sv_rest[tv.x].xyz, rb = R.g_sv_rest[tv.y].xyz, rc = R.g_sv_rest[tv.z].xyz;
+    float3 rn = normalize(R.g_sv_rest[tv.x + up].xyz - ra) * w.x + normalize(R.g_sv_rest[tv.y + up].xyz - rb) * w.y
+              + normalize(R.g_sv_rest[tv.z + up].xyz - rc) * w.z;
+    float3 a = sv_at(tv.x), b = sv_at(tv.y), c = sv_at(tv.z);
+    float3 n = normalize(sv_at(tv.x + up) - a) * w.x + normalize(sv_at(tv.y + up) - b) * w.y
+             + normalize(sv_at(tv.z + up) - c) * w.z;
+    float3 g = cross(b - a, c - a);
+    if (dot(cross(rb - ra, rc - ra), rn) < 0.0) g = -g;
+    FieldHit fh = field_miss(t);
+    fh.inst = R.g_sh_on[s] - 1;
+    InstInfo ii = inst_at(fh.inst);
+    fh.ng = unit_or(g, d);
+    fh.normal = dot(n, fh.ng) > 0.0 ? normalize(n) : fh.ng;
+    fh.nm = mul(transpose(sv_map(tv.x) * w.x + sv_map(tv.y) * w.y + sv_map(tv.z) * w.z), inst_normal_matrix(ii));
+    float4 r = float4(ra * w.x + rb * w.y + rc * w.z, 1.0);
+    float3 pl = float3(dot(ii.w2o0, r), dot(ii.w2o1, r), dot(ii.w2o2, r));
+    // local normal of a rest-world normal: the transpose of local -> world, which is a rotation and one scale here
+    float3 nl = float3(dot(ii.w2o0.xyz, rn), dot(ii.w2o1.xyz, rn), dot(ii.w2o2.xyz, rn));
+    fh.nl = length(nl) > 0.0 ? normalize(nl) : float3(0.0, 0.0, 1.0);
+    fh.b = level0_row(R.g_store[ii.store].base, pl);
+    if (fh.b >= 0) fh.p = clamp((pl - R.g_blo[fh.b].xyz) / R.g_store[ii.store].cell, 0.0, 8.0);
+    fh.tet = tet;
+    return fh;
+}
+
 FieldHit shell_trace(FieldHit fh, float3 o, float3 d, float tmin)
 {
     RayDesc ray;
@@ -2370,6 +2430,17 @@ FieldHit shell_trace(FieldHit fh, float3 o, float3 d, float tmin)
         {
             int s = int(q.CandidateInstanceIndex());
             int tet = R.g_sh_tet0[s] + int(q.CandidatePrimitiveIndex());
+            if (R.g_sh_on[s] > 0)
+            {
+                float3 w;
+                float t = sheet_cross(tet, o, d, tmin, fh.t, w);
+                if (t > 0.0)
+                {
+                    fh = sheet_hit(s, tet, d, t, w);
+                    q.CommitProceduralPrimitiveHit(t);
+                }
+                continue;
+            }
             float2 sp = tet_span(tet, o, d);
             float ta = max(sp.x, tmin);
             float tb = min(sp.y, fh.t);
@@ -2402,6 +2473,12 @@ bool shell_occluded(float3 o, float3 d, float tmin, float tmax)
         {
             int s = int(q.CandidateInstanceIndex());
             int tet = R.g_sh_tet0[s] + int(q.CandidatePrimitiveIndex());
+            if (R.g_sh_on[s] > 0)
+            {
+                float3 w;
+                if (sheet_cross(tet, o, d, tmin, tmax, w) > 0.0) return true;
+                continue;
+            }
             float2 sp = tet_span(tet, o, d);
             float ta = max(sp.x, tmin);
             float tb = min(sp.y, tmax);

@@ -4470,7 +4470,7 @@ def publish_character(name: str, path: str = '') -> dict[str, Any]:
     [group: char_body; changes the scene (undoable)]
     """
 
-def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'auto', tier: str = 'background', position: list | None = None, look: bool = True, skin_mm: float = 0.0) -> dict[str, Any]:
+def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'auto', tier: str = 'background', position: list | None = None, look: bool = True, skin_mm: float = 0.0, bump: float = 1.0, micro_bump: float = 1.0, skin_roughness: float = 0.0) -> dict[str, Any]:
     """
     Make a posable character from a finished body mesh (OBJ, glTF/GLB, USD, FBX or Alembic); a
     skeleton in the file is left out. Its shape is kept exactly as it is; our skeleton, joint limits, bones and muscles are placed from the body's own shape
@@ -4479,8 +4479,12 @@ def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'aut
     size, in m, cm or mm). up: z, y or auto. The result says how closely our body fitted (fit_p90_mm,
     hand_fit_p90_mm). look also brings the file's textures and materials: skin becomes our skin, eyes, teeth and
     clothes keep their maps, see-through parts (cornea, lashes, hair cards) are left out and named under "look".
-    skin_mm: the skin's detail size, 0.3 to 4 (0: 1 mm; finer needs far more memory and time). About 20 s, and one
-    to three minutes more for the textures. One undo step.
+    skin_mm: 0 stores each part of the skin as finely as its own pictures (down to 0.125 mm, about a 4K face); 0.3 to 4 sets
+    one size for all of it. bump: times the strength of the file's bump. micro_bump: the same for the small bump
+    Character Creator tiles over the skin, read from the .json it writes beside an FBX. skin_roughness: added to
+    the skin's roughness, -1 to 1. An FBX's face shapes (Character Creator's, or any with the ARKit names) come along, so the
+    body can blink, look and talk; "face" says how many of our 52 were found and what is missing. About 20 s, and
+    some minutes more for the textures. One undo step.
 
     [group: char_body; changes the scene (undoable)]
     """

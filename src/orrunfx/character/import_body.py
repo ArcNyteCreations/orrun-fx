@@ -226,22 +226,32 @@ def read_body(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
 
 
 def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto", height_m: float = 0.0,
-                   look: bool = True, skin_mm: float = 0.0) -> tuple[str, dict]:  # fmt: skip
+                   look: bool = True, skin_mm: float = 0.0, bump: float = 1.0, micro_bump: float = 1.0,
+                   skin_roughness: float = 0.0) -> tuple[str, dict]:  # fmt: skip
     """:func:`_import_package` for every kind of file: an FBX or Alembic body goes through USD on the way."""
+    rest = (name, out_root, up, height_m, look, skin_mm, bump, micro_bump, skin_roughness)
     if Path(path).suffix.lower() not in (".fbx", ".abc"):
-        return _import_package(path, name, out_root, up, height_m, look, skin_mm)
+        return _import_package(path, path, *rest)
     import tempfile
 
-    from ..interchange.props import body_usd
+    from ..interchange.props import body_scene, body_usd
+    from . import import_face
 
+    scene = body_scene(path)
     with tempfile.TemporaryDirectory(prefix="orrunfx-body-") as tmp:
-        return _import_package(body_usd(path, tmp), name, out_root, up, height_m, look, skin_mm)
+        package, report = _import_package(body_usd(path, tmp, scene), path, *rest)
+    try:
+        report["face"] = import_face.bring(scene, package)
+    except Exception as e:  # noqa: BLE001 - the body itself is in; an odd face shape must not lose it
+        report["face"] = {"shapes": 0, "notes": [f"its face shapes were not brought in: {e or type(e).__name__}"]}
+    return package, report
 
 
-def _import_package(path: str | Path, name: str, out_root: Path, up: str = "auto", height_m: float = 0.0,
-                   look: bool = True, skin_mm: float = 0.0) -> tuple[str, dict]:  # fmt: skip
+def _import_package(path: str | Path, source: str | Path, name: str, out_root: Path, up: str, height_m: float, look: bool,
+                    skin_mm: float, bump: float, micro_bump: float, skin_roughness: float) -> tuple[str, dict]:  # fmt: skip
     """Read a mesh file, rig it and publish it as a character package: (root layer, report). ``look`` also brings its
-    textures and materials (``body_look``); a file whose look can't be read still imports, and the report says why."""
+    textures and materials (``body_look``); a file whose look can't be read still imports, and the report says why.
+    ``source``: the file the user picked, which ``path`` may be a converted copy of."""
     from splatchar.bodyrig import inside_out
     from splatchar.package import publish
 
@@ -256,13 +266,16 @@ def _import_package(path: str | Path, name: str, out_root: Path, up: str = "auto
     pub = publish(ch, out_root, note=f"imported body {Path(path).name}")
     report = {**report, **done}
     if look:
+        from .cc_look import finish
         from .look_read import read_look
 
         try:
             got = read_look(path)
             if flip:
                 got.uv = got.uv[:, ::-1]
-            report["look"] = body_look.bake(pub.path, p, f, got, skin_mm or body_look.SKIN_MM)
+            finish(got, source, bump, micro_bump)
+            got.skin_roughness = float(skin_roughness)
+            report["look"] = body_look.bake(pub.path, p, f, got, skin_mm)
         except Exception as e:  # noqa: BLE001 - the body itself is in; an odd texture must not lose it
             report["look"] = {"parts": [], "notes": [f"its textures were not brought in: {e or type(e).__name__}"]}
     return str(pub.path), report

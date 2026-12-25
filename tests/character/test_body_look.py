@@ -87,17 +87,17 @@ def test_every_format_gives_each_triangle_its_own_colour(files, kind):
         assert (m.alpha < 60).all() == (m.name == "Tearline")
     kinds, notes = BL.sort_parts(p, tris, look)
     got = {m.name: k for m, k in zip(look.materials, kinds, strict=True) if m.name}
-    assert got == {"Head": "skin", "Torso_Skin": "skin", "Buttons": "part", "Tearline": "left out"}
-    assert any("Tearline" in n for n in notes) and any("Buttons" in n for n in notes)
+    assert got == {"Head": "skin", "Torso_Skin": "skin", "Buttons": "part", "Tearline": "clear"}
+    assert not any("Tearline" in n for n in notes) and any("Buttons" in n for n in notes)
 
 
 def test_baked_colours_match_the_source_texture(baked):
     from orrunfx.character import skin_optics as SO
 
     pkg, v, f, report = baked
-    assert report["parts"] == ["skin (skin)", "Buttons (part)"]
+    assert report["parts"] == ["skin (skin)", "Buttons (part)", "Tearline (clear)"]
     look = found(pkg, f)
-    skin, buttons = look.stores()
+    skin, buttons, _tears = look.stores()
     m, _names = D.dress(v, f)
     mid = centres(v, f)
     n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
@@ -133,17 +133,20 @@ def test_the_look_follows_a_pose(baked):
     for name in ("elbow_90", "fist"):
         q = T.posed(att, T.owner_poses(att.skeleton)[name])
         parts = look.posed_parts(q, shell.ShellMap)
-        assert [p[:2] for p in parts] == [("skin", "skin"), ("Buttons", "part")]
+        assert [p[:2] for p in parts] == [("skin", "skin"), ("Buttons", "part"), ("Tearline", "clear")]
         sh = parts[0][3]
         kept.append(sh.rest_shell)
         assert sh.check()["inverted"] == 0
         t = sh.tris[::29]
-        back, rest = sh.to_rest(sh.posed[t].mean(1)), sh.rest[t].mean(1)
+        at = sh.posed[t].mean(1)
+        back, rest = sh.to_rest(at), sh.rest[t].mean(1)
         ok = np.isfinite(back).all(1)
         away = np.linalg.norm(back[ok] - rest[ok], axis=1)
         off = np.abs(parts[0][2].sample("colour", back[ok]) - parts[0][2].sample("colour", rest[ok])).mean(1)
-        print(name, "found", ok.mean(), "mm away p99", 1e3 * np.percentile(away, 99), "colour off", off.mean())
-        assert ok.mean() > 0.998 and np.percentile(away, 99) < 1e-4 and off.mean() < 0.5  # T5
+        # skin touching skin (lids, lips, toes) lies in two places of the shell at once, held apart at rest: either may answer
+        again = np.linalg.norm(sh.to_posed(back[ok]) - at[ok], axis=1)
+        print(name, "found", ok.mean(), "elsewhere", (away > 1e-4).mean(), "mm off p99", 1e3 * np.nanpercentile(again, 99), "colour off", off.mean())
+        assert ok.mean() > 0.998 and (away > 1e-4).mean() < 0.03 and np.nanpercentile(again, 99) < 1e-4 and off.mean() < 0.5  # T5
     assert (look.folder / "shell0.npz").is_file()
     again = BL.BodyLook(look.folder).posed_parts(v, shell.ShellMap)
     assert np.array_equal(again[0][3].rest_shell, kept[0])
@@ -329,7 +332,7 @@ def test_command_brings_the_look_into_the_scene(files, tmp_path, monkeypatch):
     with pytest.raises(CommandError, match="skin_mm"):
         e.import_body(str(files["obj"]), skin_mm=0.01)
     r = e.import_body(str(files["obj"]), name="someone", tier="far", skin_mm=SKIN_MM)
-    assert r["look"]["parts"] == ["skin (skin)", "Buttons (part)"]
+    assert r["look"]["parts"] == ["skin (skin)", "Buttons (part)", "Tearline (clear)"]
     v, f = T.makehuman("woman")
     from splatchar.package import read_character
 

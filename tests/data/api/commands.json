@@ -2273,12 +2273,15 @@
    "objects": "optional"
   },
   "import_body": {
+   "bump": "optional",
    "height_m": "optional",
    "look": "optional",
+   "micro_bump": "optional",
    "name": "optional",
    "path": "required",
    "position": "optional",
    "skin_mm": "optional",
+   "skin_roughness": "optional",
    "tier": "optional",
    "up": "optional"
   },

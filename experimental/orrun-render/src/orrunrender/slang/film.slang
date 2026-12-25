@@ -487,7 +487,35 @@ bool vis_skip(Hit h, int ray, int lm)
 }
 #endif
 
+#if FEAT_SPEC
+#define SKIN_ASKED(c) (c)
+#else
+#define SKIN_ASKED(c) ((c).xyzx)
+#endif
+
 static const float THIN_STEP = 1.0e-5;  // past a thin surface before the ray goes on (scene units)
+
+#if FEAT_SSS
+// Whether q is no wall for a walk under a brick field's surface: a mesh lying in it (a hair card dipping into the skin), and
+// for the skin of a body drawn on its mesh (`in_skin`) its other parts where they reach into the skin (an eyeball behind a
+// lid). `inside` counts the parts the walk is in: one met from within that it never went into closes the skin (a nail).
+bool walk_passes(Hit q, float3 d, int in_field, int in_skin, inout int inside)
+{
+    if (in_field == 0) return false;
+    if (q.kind == 1) return true;
+    if (!SCENE_SHELLS || in_skin == 0 || q.kind != 3) return false;
+    int s = R.g_inst_shell[q.prim];
+    if (s < 0 || R.g_sh_on[s] == 0 || R.g_mat_skb[R.g_inst[q.prim].mat].z > 0.0) return false;
+    if (dot(q.fg, d) < 0.0)
+    {
+        inside++;
+        return true;
+    }
+    if (inside == 0) return false;
+    inside--;
+    return true;
+}
+#endif
 
 // OpenPBR thin_walled: what a thin transmissive surface hit along d lets straight through (transmission x
 // (1 - Fresnel) x base colour); 0 for every other surface. Path rays pass it with this chance, shadow rays with this
@@ -950,6 +978,11 @@ void film_body(uint3 tid)
         // layered skin: whether the epidermis scatters (skin.py "layered"), its slab's answers for light coming back up
         // (rd back down, td out), the walk's medium for a walk restarted under the epidermis, and how many restarts
         int epi_on = 0;
+        int walk_field = 0;    // the walk is in a brick field, and in a body's skin drawn on its mesh (walk_passes)
+        int walk_skin = 0;
+        int walk_in = 0;
+        float walk_back = 0.0;
+        float walk_past = 0.0; // how far its step has come through what is no wall
         float4 erd4 = float4(0.0);
         float4 etd4 = float4(0.0);
         float4 wk_a4 = float4(0.0);
@@ -961,6 +994,7 @@ void film_body(uint3 tid)
 #if FEAT_HAIR
         HairFrame hf = (HairFrame)0;
 #endif
+        float thin_back = 0.0;  // the last thing passed was a mesh: g_sheet_back of the next piece
         float t_skip = 0.0;  // how far the ray's origin moved past thin surfaces (triangle queries start at t = 0)
         float3 sig_in = float3(0.0);  // the path is inside a transmissive solid that absorbs this much (Beer-Lambert)
         int in_solid = 0;
@@ -1100,8 +1134,22 @@ void film_body(uint3 tid)
                 [loop]
                 for (;;)
                 {
-                    Hit qw = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+                    g_sheet_back = walk_past > 0.0 ? walk_back : 0.0;
+                    Hit qw = scene_query(ro + rdir * walk_past, rdir, rtmin, rtmax - walk_past, rshadow);
                     if (FILM_STATS == 1) nst.x += 1.0;
+                    if (walk_passes(qw, rdir, walk_field, walk_skin, walk_in))
+                    {
+                        walk_past += qw.t + THIN_STEP;
+                        walk_back = qw.kind == 1 ? THIN_STEP : 0.0;
+                        if (walk_past < rtmax && it + 1 < cap)
+                        {
+                            it++;
+                            continue;
+                        }
+                        qw.kind = 0;
+                    }
+                    else qw.t += walk_past;
+                    walk_past = 0.0;
                     sss_advance(wk, qw);
                     if (wk.done == 0) sss_prepare(wk);
                     if (wk.done != 0) break;
@@ -1113,6 +1161,7 @@ void film_body(uint3 tid)
                     it++;
                 }
                 if (FILM_STATS == 2) nst.x += float(getRealtimeClock().x - t_w);
+                g_sheet_back = 0.0;
                 if (wk.done == 0)
                 {
                     trace = true;
@@ -1134,6 +1183,7 @@ void film_body(uint3 tid)
                 g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
                 g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
                 g_hair_skip = rk == 8 ? -2 : hair_skip;  // subsurface walks don't see hair (render.py)
+                g_sheet_back = st == ST_SSS ? (walk_past > 0.0 ? walk_back : 0.0) : (t_skip > 0.0 ? thin_back : 0.0);
                 uint t_q = FILM_STATS == 2 ? getRealtimeClock().x : 0u;
 #if FEAT_VIS || FEAT_ALPHA
                 {
@@ -1150,6 +1200,7 @@ void film_body(uint3 tid)
 #endif
                         if (q.kind == 4) g_hair_skip = q.prim;  // (a ray leaves a fibre from its surface)
                         gone += q.t + (q.kind == 4 ? 0.0 : THIN_STEP);
+                        g_sheet_back = q.kind == 1 ? THIN_STEP : 0.0;
                         q.kind = 0;
                         if (gone >= rtmax) break;
                     }
@@ -1159,6 +1210,7 @@ void film_body(uint3 tid)
 #else
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
 #endif
+                g_sheet_back = 0.0;
 #if FEAT_GLOW
                 if (st != ST_SSS && (rshadow == 0 || q.kind == 0))
                 {
@@ -1248,6 +1300,9 @@ void film_body(uint3 tid)
                 }
 #endif
                 float pp = min(colmax(tp), 1.0);
+                // seen by the camera, clear film (a cornea, a nail) reflects a few percent: with that few rays a lamp's
+                // highlight on it is speckled, so at least a quarter of them stop for it (the weights keep the mean)
+                if (bounce == 0 && op == 1.0 && colmax(tg) > 0.0) pp = min(pp, 0.75);
                 if (pp > 0.0 && randf(rng) < pp)
                 {
                     beta = beta * tp * (1.0 / pp);
@@ -1263,6 +1318,7 @@ void film_body(uint3 tid)
                     mg_path.passed += 1;
 #endif
                     float adv = q.t + THIN_STEP;
+                    thin_back = q.kind == 1 ? THIN_STEP : 0.0;
                     ro = ro + rdir * adv;
                     rtmax = rtmax - adv;
                     t_skip += adv;
@@ -2045,6 +2101,7 @@ void film_body(uint3 tid)
                             float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
                             pm.roughness = rmv.x;
                             pm.metallic = rmv.y;
+                            pm.spec_level *= s_shine;
                             float4 anv = shade_aniso(fs);  // painted marks: the lobe along them
                             if (anv.w >= 0.0) pm.aniso = anv.w;  // the tiles' 0 (painted isotropic) wins too
                             if (anv.w > 0.0) { pm.ax_x = anv.x; pm.ax_y = anv.y; pm.ax_z = anv.z; }
@@ -2237,6 +2294,7 @@ void film_body(uint3 tid)
                     {
                         nee_b = nee_b * tp;
                         float adv = q.t + THIN_STEP;
+                        thin_back = q.kind == 1 ? THIN_STEP : 0.0;
                         ro = ro + rdir * adv;
                         rtmax = rtmax - adv;
                         t_skip += adv;
@@ -2571,6 +2629,12 @@ void film_body(uint3 tid)
                         }
                         float4 tcd4 = min(exp4(-(epi4 + es4)), tc4);
                         float4 tcs4 = tc4 - tcd4;
+                        if (R.g_mat_skb[m].w < 0.0)  // SkinParams.exact: what the layers send back, to the surface's colour
+                        {
+                            float4 rd4 = float4(vdh_colour(a4.x), vdh_colour(a4.y), vdh_colour(a4.z), vdh_colour(a4.w));
+                            float4 all4 = rc4 + tc4 * rd4 * etd4 / max(float4(1.0) - erd4 * rd4, float4(1.0e-3));
+                            beta = beta * col4(clamp(SKIN_ASKED(albedo) / max(all4, float4(1.0e-4)), float4(0.0), float4(64.0)));
+                        }
                         float mr = dot(rc4, float4(0.25));
                         float md = dot(tcd4, float4(0.25));
                         float ms = dot(tcs4, float4(0.25));
@@ -2603,10 +2667,19 @@ void film_body(uint3 tid)
                     {
                         float4 t_in = exp4(-epi4 / max(abs(dot(wo, n)), 0.2));
                         beta = beta * col4(t_in);
+                        if (skb.z > 0.0 && R.g_mat_skb[m].w < 0.0)  // exact, as above: in and out of a layer that only absorbs
+                        {
+                            float4 all4 = float4(vdh_colour(a4.x), vdh_colour(a4.y), vdh_colour(a4.z), vdh_colour(a4.w)) * exp4(-3.0 * epi4);
+                            beta = beta * col4(clamp(SKIN_ASKED(albedo) / max(all4, float4(1.0e-4)), float4(0.0), float4(64.0)));
+                        }
                     }
                     if (h.kind == 1) p_in = x - n * min(RAY_EPS, 0.01 / maxc4(sig));
                     if (SCENE_FIELDS && h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
                     wk = sss_begin(p_in, n, wo, sig, a4, walk_beta(beta), randi(rng));
+                    walk_field = h.kind == 3 ? 1 : 0;
+                    walk_skin = SCENE_SHELLS && h.kind == 3 && skb.z > 0.0 && R.g_inst_shell[h.prim] >= 0 && R.g_sh_on[R.g_inst_shell[h.prim]] != 0 ? 1 : 0;
+                    walk_in = 0;
+                    walk_past = 0.0;
                     if (FILM_STATS == 1) nst.w += 1.0;
                     sss_prepare(wk);
                     if (wk.done != 0)
@@ -2630,6 +2703,23 @@ void film_body(uint3 tid)
 #if FEAT_SSS
                 if (!walked)
                 {
+                    if (walk_passes(q, wk.rd, walk_field, walk_skin, walk_in))  // as in the loop above
+                    {
+                        walk_past += q.t + THIN_STEP;
+                        walk_back = q.kind == 1 ? THIN_STEP : 0.0;
+                        if (walk_past < wk.tmax)
+                        {
+                            ro = wk.rp + wk.rd * walk_past;
+                            rdir = wk.rd;
+                            rtmin = 0.0;
+                            rtmax = wk.tmax - walk_past;
+                            trace = true;
+                            continue;
+                        }
+                        q.kind = 0;
+                    }
+                    else q.t += walk_past;
+                    walk_past = 0.0;
                     sss_advance(wk, q);
                     if (wk.done == 0) sss_prepare(wk);
                 }

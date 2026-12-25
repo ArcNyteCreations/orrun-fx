@@ -145,7 +145,8 @@ class PerformCommands(DressCommands):
         except (OSError, ValueError, KeyError) as e:
             raise _err(f"{name}: its face can't be read: {e}") from None
         if face is None:
-            raise _err(f"{name} has no face that moves; people made with new_person have one")
+            raise _err(f"{name} has no face that moves; people made with new_person have one, and so do bodies "
+                       "imported from an FBX that holds face shapes")
         return c, face, float(c.fps) / float(self.scene.settings.fps)
 
     def _face_layer(self, c, layer: str, channels: dict, label: str, mode: str = "add", **fields) -> None:
@@ -452,7 +453,7 @@ class PerformCommands(DressCommands):
                     wav.write(path, got, rate, 24)
                     x, rate = wav.read(path)
             x = np.asarray(x, float)
-            track = lipsync.track(x.mean(1) if x.ndim == 2 else x, rate, FEELING.get(feeling))
+            track = lipsync.track(x.mean(1) if x.ndim == 2 else x, rate, FEELING.get(feeling)).worn(face.mouth())
         except (OSError, ValueError, tts.TTSError, lipsync.LipSyncError) as e:
             raise _err(str(e)) from None
         n = int(np.ceil(track.seconds * float(c.fps)))
