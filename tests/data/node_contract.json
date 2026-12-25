@@ -8253,6 +8253,23 @@
    "wind": 270.0
   }
  },
+ "terrain_cover@1": {
+  "inputs": [
+   "terrain",
+   "map",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "holds": 90.0,
+   "material": "grass",
+   "rough": 0.5,
+   "rough_size": 2.0,
+   "strength": 1.0
+  }
+ },
  "terrain_detail@1": {
   "inputs": [
    "terrain",
@@ -8487,6 +8504,29 @@
    "ragged": 0.4,
    "shape": "volcano",
    "strength": 0.5
+  }
+ },
+ "terrain_snow@1": {
+  "inputs": [
+   "terrain",
+   "map",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "cups": 0.45,
+   "depth": 1.0,
+   "dirt": 0.3,
+   "edge": 2.0,
+   "fill": 0.8,
+   "holds": 50.0,
+   "relief": 1.0,
+   "smooth": 3.0,
+   "type": "old",
+   "uneven": 0.3,
+   "wind": 0.0
   }
  },
  "terrain_spline@1": {

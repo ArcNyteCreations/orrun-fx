@@ -53,6 +53,8 @@ class Material:
     rgb: tuple
     gain: tuple = (1.0, 1.0, 1.0)
     grain: float = 6.0  # the procedural stand-in's features a tile
+    snow: tuple = ()  # made here, not scanned: how strong its lumps, crumbs, grains and pits are
+    glint: float = 0.0  # share of its crystals that mirror the sun
 
 
 MATERIALS = {
@@ -71,6 +73,11 @@ MATERIALS = {
     "tuff": Material("rock_3", 1.5, 0.038, (0.44, 0.38, 0.30)),
     "moss": Material("mossy_rock", 3.0, 0.110, (0.42, 0.42, 0.34), (0.8, 1.0, 0.55), grain=24.0),
     "lichen": Material("lichen_rock", 2.0, 0.076, (0.27, 0.22, 0.18), (1.7, 1.9, 1.7), grain=24.0),
+    # Snow is made, not scanned (docs/plans/painted-areas.md): the free scans hold footprints. Colour: a thick layer's own white
+    # for its grain size and dust. One tile is a metre and 0.5 mm a texel.
+    "fresh snow": Material("", 1.0, 0.016, (0.955, 0.965, 0.975), snow=(1.0, 0.45, 0.10, 0.0), glint=0.004),
+    "packed snow": Material("", 1.0, 0.011, (0.915, 0.925, 0.94), snow=(0.8, 0.35, 0.16, 0.25), glint=0.003),
+    "old snow": Material("", 1.0, 0.016, (0.83, 0.828, 0.825), snow=(0.8, 0.45, 0.13, 0.35), glint=0.006),
 }
 # Whole cliff faces, metres wide, laid over a rock layer: their cracks and broken blocks are height, their light and dark (no
 # hue of their own) shades the rock's colour.
@@ -170,7 +177,7 @@ def folder() -> Path | None:
 def files(material: str) -> dict[str, Path] | None:
     """The material's four maps on disk, None when any is missing."""
     d = folder()
-    if d is None:
+    if d is None or _made_of(material).snow:
         return None
     out = {k: d / f"{_made_of(material).stem}_{k}_2k.jpg" for k in MAPS}
     return out if all(p.is_file() for p in out.values()) else None
@@ -245,6 +252,40 @@ def _stand_in(material: str, res: int) -> tuple[np.ndarray, np.ndarray, np.ndarr
     return col.astype(np.float32), np.stack([sx, sy], -1).astype(np.float32), np.full((res, res), 0.85, np.float32), h
 
 
+def _bands(res: int, seed: int, waves: tuple) -> np.ndarray:
+    """Tiling noise from bands of waves: (shortest, longest [shares of the tile], strength) each."""
+    rng = np.random.default_rng(seed)
+    f = np.hypot(np.fft.fftfreq(res)[:, None], np.fft.rfftfreq(res)[None]) * res  # waves a tile
+    out = np.zeros((res, res), np.float32)
+    for a, b, much in waves:
+        lo, hi = 1 / b, 1 / a
+        keep = np.exp(-0.5 * (np.log(np.maximum(f, 1e-6) / math.sqrt(lo * hi)) / (0.5 * math.log(hi / lo) + 1e-6)) ** 2) / np.maximum(f, 1e-6)
+        keep[0, 0] = 0
+        n = np.fft.irfft2(np.fft.rfft2(rng.standard_normal((res, res), np.float32)) * keep, s=(res, res))
+        out += (much * n / max(float(n.std()), 1e-12)).astype(np.float32)
+    return out
+
+
+def _made_snow(material: str, res: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A snow surface: lumps of a hand's width, crumbs of a centimetre or two, grains of a millimetre or two, and pits."""
+    m = MATERIALS[material]
+    lumps, crumbs, grains, pits = m.snow
+    seed = 77 + sum(ord(c) * (k + 1) for k, c in enumerate(material))
+    broad = _bands(res, seed, ((0.12, 0.4, lumps),))
+    small = _bands(res, seed + 1, ((0.005, 0.05, 1.0), (0.01, 0.025, 0.5)))
+    fine = _bands(res, seed + 2, ((0.0016, 0.004, 1.0),))
+    h = broad + crumbs * 0.35 * np.tanh(0.8 * small) + grains * fine * 0.35  # crumbs have flat tops: they are lumps, not waves
+    if pits:
+        h -= pits * np.maximum(_bands(res, seed + 3, ((0.03, 0.08, 1.0),)) - 0.6, 0.0)
+    lo, hi = np.quantile(h, 0.0005), np.quantile(h, 0.9995)
+    h = np.clip((h - lo) / (hi - lo), 0.0, 1.0)
+    k = m.height * res / m.metres / 2
+    sx, sy = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * k, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * k
+    shade = 1.0 - 0.10 * np.clip(-fine * grains * 3, 0, 1) - 0.06 * np.clip(-small * crumbs * 1.5, 0, 1)  # light is lost between grains
+    col = srgb_decode(np.array(m.rgb)) * shade[..., None]
+    return col.astype(np.float32), np.stack([sx, sy], -1).astype(np.float32), np.full((res, res), 0.75, np.float32), h.astype(np.float32)
+
+
 @dataclass(frozen=True)
 class Maps:
     """A material's mip chains: ``ca`` uint8 sRGB colour (cavities darkened) + height, ``nr`` uint8 the unit normal's
@@ -269,7 +310,9 @@ def maps(material: str, res: int = 1024) -> Maps:
 @functools.lru_cache(maxsize=24)
 def _maps(material: str, res: int, where: str | None) -> Maps:
     m = _made_of(material)
-    if where is None:
+    if m.snow:
+        col, slope, rough, h = _made_snow(material, res)
+    elif where is None:
         col, slope, rough, h = _stand_in(material, min(res, 512))
     else:
         f = {k: _read(Path(where) / f"{m.stem}_{k}_2k.jpg") for k in MAPS}
