@@ -238,6 +238,11 @@ put, none in the solver:
   degrees). Both are allowed now, and the wrist end counts more. A free body with its elbows straightened: radius at most 4 mm out,
   ulna 0, direction within 8 degrees. An arm that still fits badly keeps its measured joints, and the import report says how it lies.
 
+- **The point of a bent elbow came through the skin**, up to 12 mm on a CC4 body. The tissue covered it; the last smoothing of the shown
+  skin (`Relax`) uncovered it. Its number of steps came from the whole mesh, where a fine head rules, so an arm's coarser skin was
+  smoothed 31 mm wide instead of 15, and smoothing shrinks what is round. Points with longer edges now go slower, and what it takes
+  off a round shape is given back. Free bodies, bent to 110 degrees: 5 to 6 mm out before, 1 mm after. Mark: `elbow_out_mm` (3), read in the pose.
+
 New marks: `forearm_out_mm` (5), `forearm_turn_deg` (30, the radius off the thumb's side) and `arm_bend_deg` (5): the bend at the elbow as
 seen, against the rig's bones. It cuts the arm across: the upper arm runs from the shoulder's joint to its lowest clear cut, the forearm
 through its own. Readings over the upper arm's skin as a whole (12.7 degrees at worst) took in the skin near the armpit, which the rig's own
@@ -257,7 +262,9 @@ Free bodies, 24 steps, 8 mm, before -> after:
 | Lying on one side: finger extensor | -11.6 -> under 2 % | -14.0 -> under 2 % |
 
 The third body, the woman with straightened elbows, passes six poses; with the arms to the side the front part of the left deltoid (56 ml)
-loses 5.8 % (3.1 % on the woman as made). Open.
+loses 5.8 % (3.1 % on the woman as made, 1.5 % on the CC4 body). It is pinched between the tip of the shoulder blade and the upper arm
+bone, which is what a collarbone that stays down does: with the rig's collarbones raised by 14 of the 106 degrees it loses 4.2 % and
+passes. It waits for the rig to raise its collarbone (`experimental/flesh-body/deltoid.py`).
 
 The subclavius (3 to 6 ml, does not show) changes by up to 40 % with the arms raised and the collarbones still, and by 9 % or less with
 them raised by 14 degrees: it swelled, and now shrinks, because the collarbone is not where a real one goes.
