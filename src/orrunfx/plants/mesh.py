@@ -55,6 +55,8 @@ def leaf_colours(p: Plant, o: fo.Organs) -> tuple[np.ndarray, np.ndarray]:
     ant, brown = ant + (A[2] * (0.35 + 1.3 * o.sun) - ant) * t, brown + (A[3] - brown) * t + 0.5 * late * t
     dry = np.clip(st.dry * 1.5 - 0.5 * r2, 0.0, 1.0)
     chl, brown = chl * (1.0 - 0.96 * dry), brown + (0.16 - brown * 0.3) * dry
+    if o.dry is not None:  # single blades that dried early: pale straw
+        chl, brown = chl * (1.0 - 0.95 * o.dry), brown + (0.06 - brown * 0.3) * o.dry
     return leaf_colour(chl, car, ant, brown, L.thick, L.tint)
 
 

@@ -51,6 +51,16 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
 | Hair: melanin, redness, random color, roughness, radial roughness, random roughness, offset | Hair Color and Curl |
 | Hair: coat, IOR, direct color, tint, absorption, cross-section shape (Huang) | missing: the renderer's fibres have a fixed IOR, round section and pigment only |
 
+## Definition (follow-up, asked 2026-12-23: "I like the colors, but we need skin definition")
+Goal: skin that reads as skin from a hand's width to a portrait. The first version's pores and lines were there but faint (contrast of 1.3 to
+2.8 % below 1 mm).
+- In: a Definition slider (Skin Surface version 2): deeper fine lines, face pores at their measured width, and the 1 to 7 mm
+  color differences of scanned faces.
+- Out: scars, tattoos, peach fuzz, color differences on the body at that size (no measurements), finer texels.
+- **D1** at 0, and in older scenes, the skin is bit for bit what it was.
+- **D2** on a face, pigment and blood swing as far as the scans' fitted noise, and twice as far at 2.
+- **D3** the same cheek with it on and off, side by side, for Arc.
+
 ## Acceptance
 - **A1** a new character's render shows its tone: the rendered skin within 3 dE of the color its nodes ask for.
 - **A2** the tone slider reaches L* 20 and 74, in even steps (each tenth within 1 L* of an even step).
@@ -86,3 +96,27 @@ Scars, tattoos, new nose, lip, eye and jaw sliders, shape nodes per part, hair s
 - **Freckles** were hard to see in the first close-up, so each spot is darker now.
 - **Time**: a body's shape bakes once in about 13 s at 2 mm; each new skin on it takes seconds. A render's first shader compile
   on a CPU takes about 15 minutes, as for every film render.
+- **Definition** (D1 to D3): the first try, deeper lines and face colors alone, barely changed a render at 0.25 mm a pixel, though its colors
+  swing as the scans do (about 1.5 % in green from 1 to 4 mm). What was missing was pore width: the recipe held pores at 0.25 mm and real
+  cheek pores are 0.45 to 0.53. With that they show clearly at 0.15 mm a pixel (CPU, 288 px, 32 passes).
+
+## Skin that reads as human (asked 2026-12-24: "It could be the lighting but this doesn't look like human skin")
+
+- Causes found: the test picture had one hard sun, a grey sky and rough color handling of its own; creator bodies have no hair or brows;
+  and the people who do (`new_person`) had flat painted skin with one roughness and no relief.
+- In: `new_person` bakes the creator's skin (`character/person_skin.py`); redder lips with Definition. Look check: three grown faces in the
+  portrait light on the 4090 (`examples/talking_character/faces.py`), shown to Arc before it merges.
+- Out: skin nodes on these people, new clothes or hair, the light presets (the talking clip's work).
+
+## Pores lost in the render (found and fixed 2026-12-24)
+
+People made by age kept the body file's smooth normals beside our pores. The renderer lights stored normals in place of the
+relief's, so pores and lines got neither light nor shine. The same cheek in Blender Cycles (our shape, color, roughness and lamps)
+showed them. Share of Cycles' pore pattern in the raw picture: 0.34 with the stored normals, 0.99 without; Cycles given the same smooth
+normals drops to 0.30. `person_skin.wear` now takes them out. Characters from the creator never had them, and imported bodies keep
+theirs: their bumps are in that map.
+
+Once lit, the pores looked like pin pricks (Arc, 2026-12-24) and the fine lines like leather: both had been set while they were invisible. A
+face's visible pores are now dips at most 0.06 mm deep (0.125 before), uneven in width and depth and stretched along the skin's tension;
+there are fewer (90 a cm2 on a cheek, the top of Flament's 60-90) and a face's fine lines are 19 um deep instead of 48. On the test patch
+in Cycles the fine L* contrast went from 2.15 to 1.06; Kestrel's CC4 cheek measured 1.16 there. This changes only Definition above 0.

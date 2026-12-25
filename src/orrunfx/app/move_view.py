@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Move from Here to There in the window (docs/MOVE.md): its way drawn in the view with a dot to drag at the start, the end
+"""Animate to Point in the window (docs/MOVE.md): its way drawn in the view with a dot to drag at the start, the end
 and the middle, and its section in the sidebar.
 
 ``core/move_commands.py`` makes the move; ``object_ops.py`` lets the picked object follow the mouse to where it goes."""
@@ -68,16 +68,16 @@ def carrier(win, key: str) -> str | None:
 
 
 def section(win, key: str):
-    """The sidebar's Move section of a shape: its settings, or the button that starts one."""
+    """The sidebar's Animate to Point section of a shape: its settings, or the button that starts one."""
     from .main_window import NODE_OWNER
     from .widgets import PropPanel
 
-    panel = PropPanel("Move from Here to There")
+    panel = PropPanel("Animate to Point")
     node = carrier(win, key)
     if node is None:
-        b = QPushButton("Move from Here to There")
+        b = QPushButton("Pick Point")
         b.setObjectName("moveStart")
-        b.setToolTip("It follows the mouse to where it should go: click there. It sets off at the frame on screen and takes 2 seconds,\n"
+        b.setToolTip("Click where it should end up, and it travels there along a path you can bend. It sets off at the frame on screen and takes 2 seconds,\n"
                      "which you can change here afterwards")
         b.clicked.connect(lambda: win.ops.start("move", travel=True))
         panel.body_layout.addWidget(b)
@@ -87,7 +87,7 @@ def section(win, key: str):
     win._rows(panel, n["type"], NODE_OWNER + node, win._values_now(node, n["params"]), [k for k in FIRST if k in specs], specs)
     for c in panel.findChildren(QComboBox):  # a long choice must not make the sidebar wider
         c.setMinimumWidth(80)
-    b = QPushButton("Take the Move Away")
+    b = QPushButton("Remove Animation")
     b.setObjectName("moveRemove")
     b.setToolTip("It stays where it was made, and moves no more")
     b.clicked.connect(lambda: win._graph_edit("stop_moving", name=node))

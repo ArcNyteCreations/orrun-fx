@@ -291,7 +291,7 @@ def test_new_characters_wear_a_skin_and_one_undo_takes_it_back(tmp_path):
 def test_a_batch_shares_its_nodes_until_one_is_changed():
     e = Engine()
     e.create_character_batch(3, "bg", seed=2, people={"orc": 1})
-    assert sum(n["type"].startswith("skin_") for n in e.scene.graph["nodes"].values()) == 2
+    assert sum(n["type"].startswith("skin_") for n in e.scene.graph["nodes"].values()) == 3  # People, Surface, Character Skin
     before = {n: e._worn(n)[2].skin for n in ("bg1", "bg2", "bg3")}
     assert len({s.who["tone"] for s in before.values()}) == 3
     e.set_character_skin("bg2", {"moles": 3})
@@ -612,6 +612,7 @@ def test_a_wrong_people_file_is_named(folders):
     for bad in ({"pigment": "green"}, {"details": 5}, {"eyes": 3}, {"shape": [1]}, {"tone": 1}):
         with pytest.raises(ValueError):
             PE.check({**d, **bad})
+    (folders / "peoples").mkdir(parents=True, exist_ok=True)  # it is only there once a people was saved
     (folders / "peoples" / "broken.json").write_text(json.dumps({**d, "pigment": "green"}))
     got = Engine().list_peoples()
     (folders / "peoples" / "broken.json").unlink()
@@ -676,6 +677,92 @@ def test_a_keyed_setting_is_keyed_where_the_playhead_is():
     assert at == pytest.approx({0: 0.2, 8: 1.0, 10: 0.8}) and isinstance(at[8], float)
     e.set_character_skin("ada", {"redness": 1})
     assert isinstance(e.scene.graph["nodes"][node]["params"]["redness"], float)
+
+
+def test_definition_shows_more_of_the_skin(body, monkeypatch):
+    """Definition deepens the fine lines and makes a face uneven at a few millimetres; at 0 the skin is what it was before."""
+    monkeypatch.setattr(SB.RL, "FINEST", 3.9e-3)
+    b = SB.SkinBody(body[0], 3.9)
+    old, flat, on = (b.store(R.Skin((tone(unevenness=1.0),), surface=s)) for s in ({}, {"definition": 0.0}, {"definition": 1.0}))
+
+    def of(st, name):
+        return st.levels[0].decoded(st.tile_channels[name])
+
+    for name in ("skin_epi", "skin_derm", "relief", "pores"):
+        assert np.array_equal(of(old, name), of(flat, name)), name
+    assert 1.5 < of(on, "relief")[..., 0].max() / of(flat, "relief")[..., 0].max() < 2.6
+    size = {k: st.tile_channels["pores"].physical(of(st, "pores"))[..., 1] for k, st in (("flat", flat), ("on", on))}
+    assert size["flat"].max() <= 0.2501 and 0.4 < size["on"].max() <= 0.6  # measured cheek pores are 0.45 to 0.53 mm wide
+    assert size["on"].mean() > size["flat"].mean() and np.quantile(size["flat"] - size["on"], 0.99) < 0.01  # none get smaller
+    assert not np.array_equal(of(on, "skin_derm"), of(flat, "skin_derm"))
+
+
+def test_definition_on_a_face_swings_as_the_scans_measured(body):
+    at, face = body[1], body[1].weights["face"] > 0.9
+    face &= at.weights["lips"] < 0.05
+    a, b, c = (R.values(R.Skin((tone(unevenness=1.0),), surface={"definition": d}), at).v.astype(float) for d in (0.0, 1.0, 2.0))
+    for k in ("melanin", "blood"):
+        i = R.NAMES.index(k)
+        swing = np.log(b[face, i] / a[face, i])
+        f = R.FACE_FINE
+        most = f[k + "_1200um"] + f[k + "_3mm"]
+        assert abs(np.median(swing)) < 0.04 and 0.2 * most < swing.std() < 0.5 * most and abs(swing).max() <= most + 1e-3
+        assert np.log(c[face, i] / a[face, i]).std() == pytest.approx(2 * swing.std(), rel=0.05)
+    away, lips = at.weights["face"] == 0, at.weights["lips"]
+    assert np.allclose(a[away & (lips < 1e-6)], b[away & (lips < 1e-6)], rtol=1e-5, atol=0)
+    thin = R.NAMES.index("epidermis_mm")  # and the lips' skin is thinner, so they are redder
+    assert b[lips > 0.99, thin] == pytest.approx(R.LIPS_MM, abs=1e-3) and (a[lips > 0.99, thin] > 1.2 * R.LIPS_MM).all()
+    even = [R.values(R.Skin((tone(unevenness=0.0),), surface={"definition": d}), at).v[face, R.NAMES.index("blood")] for d in (0.0, 1.0)]
+    assert np.array_equal(*even)  # no unevenness means none at any definition
+
+
+def test_older_surface_nodes_keep_their_look_until_definition_is_set():
+    from orrunfx.core.nodegraph import NODE_VERSIONS
+
+    e = Engine()
+    e.new_character("hero")
+    node = next(k for k, n in e.scene.graph["nodes"].items() if n["type"] == "skin_surface")
+    assert e.scene.graph["nodes"][node]["params"]["definition"] == 1.0
+    n = e.scene.graph["nodes"][node]  # as a scene saved before has it
+    n["version"] = 1
+    n["params"] = {k: v for k, v in n["params"].items() if k in NODE_VERSIONS["skin_surface"][1].params}
+
+    def now():
+        return next(s["value"] for s in e.character_skin("hero")["sliders"] if s["id"] == "definition")
+
+    assert now() == 0.0
+    e.set_character_skin("hero", {"pores": 1.5})
+    assert now() == 0.0 and e.scene.graph["nodes"][node]["version"] == 1
+    e.set_character_skin("hero", {"definition": 0.7})
+    assert now() == 0.7 and e.scene.graph["nodes"][node]["params"]["pores"] == 1.5
+
+
+def test_a_copy_of_an_older_node_keeps_its_look():
+    """A skin two characters share becomes each one's own as it was, also when its Surface node is of the first version."""
+    from orrunfx.core.nodegraph import NODE_VERSIONS
+
+    e = Engine()
+    e.new_character("a1")
+    e.new_character("a2", people="")
+    nodes = e.scene.graph["nodes"]
+    n = next(n for n in nodes.values() if n["type"] == "skin_surface")
+    n["version"], n["params"] = 1, {k: v for k, v in n["params"].items() if k in NODE_VERSIONS["skin_surface"][1].params}
+    e.set_node_param(next(k for k, n in nodes.items() if n["type"] == "skin_output"), "character", "a1, a2")
+    e.set_character_skin("a2", {"pores": 1.2})
+    for name in ("a1", "a2"):
+        assert next(s["value"] for s in e.character_skin(name)["sliders"] if s["id"] == "definition") == 0.0, name
+
+
+def test_new_crowds_start_at_definition_one_and_the_live_view_leaves_it_out():
+    from orrunfx.character.skin_look import SkinLook
+
+    e = Engine()
+    e.create_character_batch(2, "ext")
+    on = e._worn("ext1")[2]
+    assert on.skin.surface["definition"] == 1.0
+    pkg = next(c.package for c in e.scene.characters if c.name == "ext1")
+    less = SN.replace(on, skin=SN.replace(on.skin, surface={**on.skin.surface, "definition": 0.0}))
+    assert np.array_equal(SkinLook(pkg, on).rgb, SkinLook(pkg, less).rgb)
 
 
 def test_the_skin_under_an_outfit_is_left_out(body):

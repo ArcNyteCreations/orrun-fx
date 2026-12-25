@@ -556,6 +556,7 @@ MODE_ROW = (
     ("retopo", "Retopo Mode", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
     ("land", "Land Mode", "Land mode: paint and draw on your own maps, terrain masks and splines, right on the ground"),
     ("plant", "Plant Mode", "Plant mode: draw branches onto a tree, or trim them off"),
+    ("village", "Village Mode", "Village mode: pick a building of a village, move it, turn it, change it or take it out"),
 )
 
 # the bottom arm's panel buttons: drawer -> (icon, the name people look for)
@@ -747,7 +748,7 @@ class StageChrome(QObject):
                                       ("prev", "frame_prev", "Previous frame  (,)", "Previous frame"),
                                       ("play", "play", "Play or pause the shot  (Space)", "Play"),
                                       ("next", "frame_next", "Next frame  (.)", "Next frame"),
-                                      ("end", "ff", "Jump to the last cooked frame  (Shift+Right)", "Jump to end")):
+                                      ("end", "ff", "Jump to end  (Shift+Right)", "Jump to end")):
             b = self._icon_button(glyph, tip, word)
             if key != "play":
                 b.clicked.connect(lambda _=False, k=key: self.on_transport(k) if self.on_transport is not None else None)
@@ -1185,6 +1186,10 @@ class StageChrome(QObject):
         c, glyph = state_mark(state)
         self._status = (c, glyph, word)
         self._status_face()
+        self.set_frame(frame, end)
+
+    def set_frame(self, frame: int, end: int) -> None:
+        """The playhead, on the ruler and in the view's text."""
         self.ruler.set_range(frame, end, self._cached)
         self._frame = frame
         self._say()
@@ -1665,7 +1670,7 @@ class StageChrome(QObject):
         foot_w = side - 2 * PAD if on else 250
         if W > 1100:  # a wide font: the foot reaches past the sidebar before the status loses its shortest words
             fm = self.cook_label.fontMetrics()
-            foot_w = max(foot_w, self._foot_need() + fm.horizontalAdvance("■ Not cooked") + 8)
+            foot_w = max(foot_w, self._foot_need() + fm.horizontalAdvance("■ Not simulated") + 8)
         need = self._bottom_lay.minimumSize().width() + foot_w + cut + 4 * PAD
         start = max(self.leg_x() if main_low + MARGIN > H - MARGIN - arm_h else MARGIN, min(start, W - MARGIN - need))
         vw = W - MARGIN - start

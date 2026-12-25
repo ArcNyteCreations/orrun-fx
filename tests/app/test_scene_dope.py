@@ -2,6 +2,7 @@
 """The scene Dope Sheet (bible v3 section 5, plan B5): rows, key types, hold bars, box select, move, scale, snap,
 interpolation and delete as one undo step, and the speed gate (500 channels x 2,000 keys at 60 fps)."""
 
+import json
 import os
 import time
 
@@ -149,6 +150,33 @@ def test_widget_paints_and_edits_through_the_mouse(app):
     sh.setFocus()
     QTest.keyClick(sh, Qt.Key_X)
     assert [k[0] for k in got[-1][("box", "position.z")]] == [0.0, 10.0]
+
+
+def test_g_moves_the_selected_keys_and_never_the_object(app, monkeypatch):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QCursor, QKeyEvent
+
+    panel, _ruler, got = _panel(app, NODES, end=100)
+    sh = panel.sheet
+    sh.model.open.add("box")
+    g = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key_G, Qt.NoModifier)
+    g.ignore()
+    sh.event(g)
+    assert not g.isAccepted(), "with no key picked, G is the window's"
+    sh.model.selected = {("box", "position.z", 20.0)}
+    sh.event(g)
+    assert g.isAccepted()
+    y = 20 + 3 * 18 + 9
+    monkeypatch.setattr(QCursor, "pos", staticmethod(lambda: sh.mapToGlobal(QPoint(int(sh.x_of(20)), y))))
+    for end, frames in ((Qt.Key_Escape, None), (None, [0.0, 10.0, 26.0])):
+        QTest.keyClick(sh, Qt.Key_G)
+        QTest.mouseMove(sh, QPoint(int(sh.x_of(26)), y))
+        if end:
+            QTest.keyClick(sh, end)
+            assert not got, "Esc puts them back"
+        else:
+            QTest.mouseClick(sh, Qt.LeftButton, pos=QPoint(int(sh.x_of(26)), y))
+            assert [k[0] for k in got[-1][("box", "position.z")]] == frames
 
 
 def test_500_channels_by_2000_keys_scroll_at_60_fps(app):
@@ -384,3 +412,20 @@ def test_limbs_are_named_the_way_an_animator_says_them():
     assert limb_label("index1 (left) to index3 (left)") == "index (left)"
     assert limb_label("wing (left) to tip (left)") == "wing to tip (left)"
     assert limb_label("tail1 to fin") == "tail1 to fin"
+
+
+def test_joint_keys_move_along_when_a_characters_keys_are_picked_with_them():
+    """Edits that hold a character once went out whole as anim_edit_keys, which knows no joint of a rig."""
+    from types import SimpleNamespace as NS
+
+    from orrunfx.app.main_window import MainWindow
+
+    rig = {"type": "rig_pose", "params": {"channels": json.dumps({"hinge": {"keys": [[0, 10.0, "linear"], [12, 40.0, "linear"]]}})}}
+    said = []
+    w = NS(_bodies={"hero": (None, NS(channels={}))}, notice=lambda *a: None,
+           engine=NS(scene=NS(graph={"nodes": {"arm": rig}}, find=lambda n: NS(blend="curves"))),
+           _graph_edit=lambda name, **a: said.append((name, a)))  # fmt: skip
+    MainWindow._scene_keys(w, {("arm", "joint:hinge"): [[0, 0, "linear"], [20, 1, "linear"]], ("hero", "rx"): [[5, 1.0, "linear"]]})
+    assert [n for n, _ in said] == ["rig_set_keys", "anim_edit_keys"]
+    assert said[0][1]["node"] == "arm" and [list(k)[:2] for k in said[0][1]["keys"]["hinge"]] == [[0, 10.0], [20, 40.0]]
+    assert list(said[1][1]["edits"]) == ["hero/rx"]

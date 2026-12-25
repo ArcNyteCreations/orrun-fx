@@ -18,7 +18,7 @@ from . import solve as K
 from . import spec as S
 
 RIG_COMMANDS = ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
-                "rig_key", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export",
+                "rig_key", "rig_set_keys", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export",
                 # R2a: bones and hard bind
                 "rig_medial", "rig_bone", "rig_chain", "rig_bone_remove", "rig_bone_mirror", "rig_bind",
                 "rig_bind_auto", "rig_ik", "rig_ik_fk",
@@ -245,7 +245,8 @@ class RigCommands:
     ) -> dict:
         """Add a joint. Tree joints (fixed, hinge, ball, slider, spring, screw) hang ``child`` on ``parent``; give
         ``at`` (a feature name: a pin's wall, a seam, a face) to snap the anchor and axis, or ``anchor`` and
-        ``axis`` by hand. Pistons and pins take ``a`` and ``b`` ({body, point}) and ``solves``; gears, belts and
+        ``axis`` by hand. ``parent`` "auto" is the body right at the anchor, and joints made before it that hang on the
+        world there hang on ``child`` from now on (``rehung``). Pistons and pins take ``a`` and ``b`` ({body, point}) and ``solves``; gears, belts and
         racks ``driver`` and ``driven`` (with ``ratio``, the gears' shapes, or a rack's ``radius``); aim ``body``,
         ``axis``, ``target``; IK ``end`` and ``chain``; driver ``driven`` and ``expr``. Limits are degrees or
         metres. ``motor`` {limit} and ``break`` {force, torque} set Physical mode's strength."""
@@ -276,9 +277,23 @@ class RigCommands:
         while jid in taken:
             jid, k = f"{base}{k}", k + 1
         j["id"] = jid
+        rehung = []
+        if kind in S.TREE and parent == "auto":
+            from . import bones as BN
+
+            f = self._rest_field(r)
+            j["parent"] = BN.touching(f, rig, S._vec(j["anchor"], "anchor"), child)
+            if j["parent"] in rig["bodies"] and child in BN.above(rig, j["parent"]):
+                j["parent"] = S.WORLD
+            up = BN.above(rig, j["parent"])
+            for o in rig["joints"]:
+                if (o["kind"] in S.TREE and o.get("parent") == S.WORLD and o["child"] not in up
+                        and o["child"] != child and BN.touching(f, rig, o["anchor"], o["child"]) == child):  # fmt: skip
+                    o["parent"] = child
+                    rehung.append(o["child"])
         rig["joints"].append(j)
         self._set_rig(r, rig, f"add {kind} {jid}")
-        return {"rig": r, "joint": j}
+        return {"rig": r, "joint": j, **({"rehung": rehung} if rehung else {})}
 
     def rig_joint_set(self, node: str, id: str, changes: dict) -> dict:
         """Change joint ``id``: any of its fields (limits, axis, anchor, motor, break, ratio, solves...). A key
@@ -376,6 +391,30 @@ class RigCommands:
             ch[jid] = c
         self._edit(f"key {len(names)} joints at {frame:g}", lambda g: g.set_param(p, "channels", json.dumps(ch)))
         return {"pose": p, "keyed": list(names), "frame": float(frame)}
+
+    def rig_set_keys(self, node: str, keys: dict) -> dict:
+        """Replace the keys of joints, as the Timeline does when they are moved, copied or deleted: ``{joint: [[frame, value,
+        interpolation], ...]}``. An empty list leaves the joint at the value it had at its first key."""
+        from ..anim import keys as AK
+
+        _r, p = self._need_pose(node)
+        ch = self._channels(p)
+        if not isinstance(keys, dict) or not keys:
+            raise _err("keys is {joint: [[frame, value, interpolation], ...]}")
+        for jid, new in keys.items():
+            if not (ch.get(jid) or {}).get("keys"):
+                raise _err(f"{jid} has no keys")
+            c = dict(ch[jid])
+            if new:
+                try:
+                    c["keys"] = AK.check(new)
+                except ValueError as e:
+                    raise _err(f"{jid}: {e}") from None
+            else:
+                c["value"] = AK.value(c.pop("keys")[0])
+            ch[jid] = c
+        self._edit(f"keys of {len(keys)} joints", lambda g: g.set_param(p, "channels", json.dumps(ch)))
+        return {"pose": p, "joints": sorted(keys)}
 
     def rig_clear(self, node: str, what: str = "all", joints: list | None = None) -> dict:
         """Put joints back at rest (their keys go too): ``rotation`` (hinges, balls, screws: Blender's Alt R),
@@ -486,12 +525,19 @@ class RigCommands:
             raise _err("the ray misses the model: click on its surface")
         return m
 
+    def _bind_through(self, rig_node: str, rig: dict, bones: list[str]) -> dict:
+        from . import bones as BN
+
+        f = self._rest_field(rig_node)
+        parts = BN.parts_through(f, rig, bones)
+        return BN.auto_bind(f, rig, parts, bones) if parts else {}
+
     def rig_bone(self, node: str, name: str, head: list, tail: list, parent: str = "world", kind: str = "ball",
-                 limits: list | None = None, mirror: bool | None = None) -> dict:  # fmt: skip
+                 limits: list | None = None, mirror: bool | None = None, bind: bool = False) -> dict:  # fmt: skip
         """Add bone ``name`` from ``head`` (where it turns) to ``tail``, hanging on bone ``parent`` (or the
         world); ``kind`` ball (default), hinge (axis across the bone) or fixed. A side in the name (``arm.L``)
         on a symmetric model also makes the other side's bone (``mirror`` false stops it). Parts bind with
-        rig_bind or rig_bind_auto."""
+        rig_bind or rig_bind_auto, or with ``bind`` at once: those the bone runs through that nothing holds yet."""
         from . import bones as BN
 
         r, _ = self._rig_nodes(node)
@@ -504,19 +550,20 @@ class RigCommands:
             made = [name]
             if self._mirror_default(self._rest_field(r), mirror, name):
                 made += BN.mirror_bones(rig, [name], set(BN.bindable_parts(self._rest_field(r))))
+            bound = self._bind_through(r, rig, made) if bind else {}
         except S.RigError as e:
             raise _err(str(e)) from None
         self._set_rig(r, rig, f"bone {name}")
-        return {"rig": r, "bones": made, "joint": j}
+        return {"rig": r, "bones": made, "joint": j, "bound": bound}
 
     def rig_chain(self, node: str, name: str, points: list | None = None, rays: list | None = None,
                   count: int | None = None, parent: str = "world", kind: str = "ball", ik: bool = False,
-                  pole: list | None = None, mirror: bool | None = None) -> dict:  # fmt: skip
+                  pole: list | None = None, mirror: bool | None = None, bind: bool = False) -> dict:  # fmt: skip
         """A chain of bones down a limb: ``name.1 .. name.n``. Give ``points`` (the joints, n + 1 of them) or
         ``rays`` (a stroke along the limb: [[origin, direction], ...] cast into the view; each lands in the middle
         of the volume and the run is cut into ``count`` even bones, default one per about three limb widths).
-        ``ik`` adds an IK chain on it (``pole``: the point its middle joint bends towards). Mirrors like
-        rig_bone."""
+        ``ik`` adds an IK chain on it (``pole``: the point its middle joint bends towards). Mirrors and binds like
+        rig_bone; with ``bind`` a stroke through several free parts gives each its own bone, jointed where they meet."""
         from . import bones as BN
 
         r, _ = self._rig_nodes(node)
@@ -533,11 +580,12 @@ class RigCommands:
                 if not isinstance(rays, list) or not all(isinstance(x, (list, tuple)) and len(x) == 2 for x in rays):
                     raise S.RigError("rays must be [[origin, direction], ...]")
                 pts = BN.stroke(f, [(S._vec(o, "origin"), S._vec(d, "direction", unit=True)) for o, d in rays],
-                                None if count is None else int(count))  # fmt: skip
+                                None if count is None else int(count), parts=BN.free_parts(f, rig) if bind else None)  # fmt: skip
             else:
                 raise S.RigError("give the chain's points or a stroke's rays")
             lo, hi = f.bounds()
-            base = BN.side_name(name, pts[0][0], 0.015 * float(np.max(np.subtract(hi, lo))))
+            xs = [p[0] for p in pts]  # a side only when the whole chain is on it: a mast drawn a little askew is no limb
+            base = BN.side_name(name, 0.0 if min(xs) < 0 < max(xs) else min(xs, key=abs), 0.015 * float(np.max(np.subtract(hi, lo))))
             names = BN.add_chain(rig, base, pts, parent, kind)
             out_ik = None
             if ik:
@@ -546,10 +594,11 @@ class RigCommands:
             made = list(names)
             if self._mirror_default(f, mirror, base):
                 made += BN.mirror_bones(rig, names, set(BN.bindable_parts(f)))
+            bound = self._bind_through(r, rig, made) if bind else {}
         except S.RigError as e:
             raise _err(str(e)) from None
         self._set_rig(r, rig, f"chain {base}")
-        return {"rig": r, "bones": made, "chain": names, "points": pts, "ik": out_ik}
+        return {"rig": r, "bones": made, "chain": names, "points": pts, "ik": out_ik, "bound": bound}
 
     def rig_bone_remove(self, node: str, name: str) -> dict:
         """Remove bone ``name``: its children hang on its parent, its parts stay where they are (the world holds

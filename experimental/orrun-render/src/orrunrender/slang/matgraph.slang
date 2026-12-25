@@ -89,8 +89,16 @@ float mg_table(int i, int n, float t)
     return lerp(R.g_mg_u[i + k], R.g_mg_u[i + k + 1], x - float(k));
 }
 
-// a picture's four numbers at uv (0..1, row 0 at the bottom), its pixels from i on: orrunfx.core.pictures read
-float4 mg_texel(int i, int2 size, int wrap, int2 p)
+// where numbers that all looks share stand (matgraph.py arrays)
+int mg_where(int i) { return (int(R.g_mg_u[i]) << 20) + int(R.g_mg_u[i + 1]); }
+float3 mg_bytes(float x)
+{
+    uint n = uint(x);
+    return float3(float(n & 255u), float((n >> 8) & 255u), float(n >> 16)) / 255.0;
+}
+
+// a picture's four numbers at uv (0..1, row 0 at the bottom), its pixels from i on: orrunfx.core.pictures read, ``how``: packed
+float4 mg_texel(int i, int how, int2 size, int wrap, int2 p)
 {
     if (wrap == 2 && (any(p < int2(0)) || any(p >= size))) return float4(0.0);
     if (wrap == 0) p = ((p % size) + size) % size;
@@ -101,17 +109,21 @@ float4 mg_texel(int i, int2 size, int wrap, int2 p)
         p = min(p, two - 1 - p);
     }
     else p = clamp(p, int2(0), size - 1);
-    return mg_u4(i + 4 * (p.y * size.x + p.x));
+    int k = p.y * size.x + p.x;
+    if (how == 0) return mg_u4(i + 4 * k);
+    float3 c = mg_bytes(R.g_mg_u[i + k]);
+    if ((how & 4) != 0) c = select(c <= float3(0.04045), c / 12.92, pow((c + 0.055) / 1.055, float3(2.4)));
+    return float4(c, (how & 2) != 0 ? mg_bytes(R.g_mg_u[i + size.x * size.y + k / 3])[k % 3] : 1.0);
 }
-float4 mg_image(int i, int2 size, int wrap, int smooth, float2 uv)
+float4 mg_image(int i, int how, int2 size, int wrap, int smooth, float2 uv)
 {
     float2 x = clamp(uv * float2(size), float2(-1.0e9), float2(1.0e9));
-    if (smooth == 0) return mg_texel(i, size, wrap, int2(floor(x)));
+    if (smooth == 0) return mg_texel(i, how, size, wrap, int2(floor(x)));
     x -= float2(0.5);
     float2 f = x - floor(x);
     int2 p = int2(floor(x));
-    return lerp(lerp(mg_texel(i, size, wrap, p), mg_texel(i, size, wrap, p + int2(1, 0)), f.x),
-                lerp(mg_texel(i, size, wrap, p + int2(0, 1)), mg_texel(i, size, wrap, p + int2(1, 1)), f.x), f.y);
+    return lerp(lerp(mg_texel(i, how, size, wrap, p), mg_texel(i, how, size, wrap, p + int2(1, 0)), f.x),
+                lerp(mg_texel(i, how, size, wrap, p + int2(0, 1)), mg_texel(i, how, size, wrap, p + int2(1, 1)), f.x), f.y);
 }
 
 // attribute ``slot`` of the mesh, ``b`` the place in the triangle

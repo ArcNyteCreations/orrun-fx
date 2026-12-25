@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Every kind of object has its settings in one order: where it is, what it looks like, then its own (judges, 2026-12-24)."""
+"""Every kind of object has its settings in one order: where it is, what it looks like, then its own (judges, 2026-12-24).
+A shape's size is part of where it is: it comes right under Transform (round 3, docs/plans/six-fixes.md)."""
 
 import os
 
@@ -60,8 +61,9 @@ def test_place_then_look_then_the_rest(w, kind, args):
     panels = [p for p in room.findChildren(PropPanel) if p.isVisible()]
     titles = [p.toggle.text().capitalize() for p in sorted(panels, key=lambda p: p.mapTo(room, p.rect().topLeft()).y())]
     if kind == "garment":  # a cloth is placed by its panels
-        assert titles[:2] == ["Look", "Fabric"], titles
+        assert titles[:2] == ["Material", "Fabric"], titles
     else:
-        assert titles[:2] == ["Transform", "Look"], titles
+        first = ["Transform", "Sphere", "Material"] if kind == "shape" else ["Transform", "Material"]
+        assert titles[: len(first)] == first, titles
         said = [lab.text() for lab in room.findChildren(QLabel) if lab.isVisible()]
         assert "Location X" in said and not any(s.startswith("Position") for s in said)

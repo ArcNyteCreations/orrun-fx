@@ -55,6 +55,10 @@ static const float PORE_CUT1 = 0.5;
 static const float PORE_DENSITY_MAX = 600.0;
 static const float PORE_LATTICE_MM = 0.408248290463863;  // 10 / sqrt(PORE_DENSITY_MAX)
 static const float PORE_KEEP_SOFT = 0.05;
+static const float PORE_DEEP_MM = 0.125;
+static const float PORE_FLAT_MM = 0.06;
+static const float PORE_SHALLOW = 0.8;
+static const float PORE_STRETCH = 0.4;
 static const float RELIEF_BASE_MM = 0.2;
 static const float COUPLE_MM = 0.1;
 static const float COUPLE_MELANIN = 0.35;
@@ -1413,8 +1417,13 @@ float2 lin_at(InstInfo ii, int ch, int f, int b, int t, float2 uv)
     return clamp(tile_read(ii, ch, b, t, f, uv).xy, 0.0, 1.0);
 }
 
+// How much of the material's specular level the last shade_roughmetal left. Skin is never metal, so an imported skin
+// (SkinParams.exact) keeps what its shine mask takes away in the metal channel instead.
+static float s_shine = 1.0;
+
 float2 shade_roughmetal(FieldShade fs, float rough, float metal)
 {
+    s_shine = 1.0;
     if (fs.ok == 0) return float2(rough, metal);
     if (FIELD_GROUND && fs.gd == 1) return float2(fs.gr, 0.0);
     InstInfo ii = inst_at(fs.inst);
@@ -1422,6 +1431,12 @@ float2 shade_roughmetal(FieldShade fs, float rough, float metal)
     float2 v = float2(0.0);
     if (fs.wb < 1.0) v += lin_at(ii, 1, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb);
     if (fs.wb > 0.0) v += lin_at(ii, 1, fs.fb, fs.bb, fs.tb, fs.ub) * fs.wb;
+    float4 skb = R.g_mat_skb[ii.mat];
+    if (skb.z > 0.0 && skb.w < 0.0)
+    {
+        s_shine = 1.0 - v.y;
+        v.y = 0.0;
+    }
     return v;
 }
 
@@ -1651,6 +1666,20 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
         sp = 10.0 / sqrt(po.x);
         fpo = recipe_fade(sp, fp);
     }
+    // the skin's tension: the direction tv in the tangent plane and how strong a (Langer's lines)
+    float a = min(sqrt(td.x * td.x + td.y * td.y), 1.0);
+    float ang = 0.5 * atan2(td.y, td.x);
+    int ax = f / 2;
+    float3 tv;
+    if (ax == 0) tv = float3(0.0, cos(ang), sin(ang));
+    else if (ax == 1) tv = float3(cos(ang), 0.0, sin(ang));
+    else tv = float3(cos(ang), sin(ang), 0.0);
+    float na = n[ax];  // lift along the facing axis into the tangent plane (recipe.tension_axis)
+    if (abs(na) < 1.0e-6) na = 1.0e-6;
+    float3 ea = float3(0.0, 0.0, 1.0);
+    if (ax == 0) ea = float3(1.0, 0.0, 0.0);
+    else if (ax == 1) ea = float3(0.0, 1.0, 0.0);
+    tv = normalize(tv - ea * (dot(tv, n) / na));
     if (po.x > 0.5 && crest > 0.0 && fpo > 0.0)  // pores
     {
         float rho = 0.5 * po.y;
@@ -1658,6 +1687,12 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
         float lat = PORE_LATTICE_MM;
         float3 q = pm / lat;
         float3 c0 = floor(q);
+        // a face's visible pores: shallow dips, each its own, stretched along the tension (recipe.h_pores)
+        float wide = max(rho - PORE_DEEP_MM, 0.0);
+        float flat_ = min(wide / PORE_DEEP_MM, 1.0);
+        float st = 1.0 + min(a, PORE_STRETCH);
+        float pull = flat_ * (1.0 - 1.0 / (st * st));
+        float dip = min(rho, PORE_DEEP_MM) + (PORE_FLAT_MM - PORE_DEEP_MM) * flat_;
         float best = 0.0;
         for (int ox = -1; ox < 2; ox++)
             for (int oy = -1; oy < 2; oy++)
@@ -1670,13 +1705,22 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
                     float3 v = pt - pm;
                     float dn = dot(v, n);
                     float r = length(v - n * dn);
+                    if (pull > 0.0)
+                    {
+                        float vt = dot(v, tv);
+                        r = sqrt(max(r * r - pull * vt * vt, 0.0));
+                    }
                     if (abs(dn) < PORE_CUT1 * lat && r < rho)
                     {
-                        float x = r / rho;
-                        float u = hash3(cx, cy, cz, 0x5BD1E995u).x;
+                        float3 own = hash3(cx, cy, cz, 0x5BD1E995u);
+                        float u = own.x;
+                        float ri = wide > 0.0 ? PORE_DEEP_MM + wide * own.y : rho;
+                        if (r >= ri) continue;
+                        float deep = dip * (1.0 - PORE_SHALLOW * own.z * flat_);
+                        float x = r / ri;
                         float keep = (1.0 - smoothstep_(PORE_CUT0 * lat, PORE_CUT1 * lat, abs(dn)))
                                      * smoothstep_(u - PORE_KEEP_SOFT, u + PORE_KEEP_SOFT, occ);
-                        best = min(best, -rho * (1.0 - x * x) * (1.0 - x * x) * keep);
+                        best = min(best, -deep * (1.0 - x * x) * (1.0 - x * x) * keep);
                     }
                 }
         h += best * crest * fpo;
@@ -1684,19 +1728,6 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
     float frl = recipe_fade(max(rl.y, 1.0e-3), fp);
     if (rl.x > 1.0e-5 && frl > 0.0)  // microrelief: Worley edges, the metric stretched along Langer's lines
     {
-        float a = min(sqrt(td.x * td.x + td.y * td.y), 1.0);
-        float ang = 0.5 * atan2(td.y, td.x);
-        int ax = f / 2;
-        float3 tv;
-        if (ax == 0) tv = float3(0.0, cos(ang), sin(ang));
-        else if (ax == 1) tv = float3(cos(ang), 0.0, sin(ang));
-        else tv = float3(cos(ang), sin(ang), 0.0);
-        float na = n[ax];  // lift along the facing axis into the tangent plane (recipe.tension_axis)
-        if (abs(na) < 1.0e-6) na = 1.0e-6;
-        float3 ea = float3(0.0, 0.0, 1.0);
-        if (ax == 0) ea = float3(1.0, 0.0, 0.0);
-        else if (ax == 1) ea = float3(0.0, 1.0, 0.0);
-        tv = normalize(tv - ea * (dot(tv, n) / na));
         float cs = max(rl.y, 1.0e-3);
         float kk = 1.0 - 1.0 / ((1.0 + a) * (1.0 + a));  // the metric |v|^2 - kk (v.t)^2: cells stretch along t
         float oct_l = log2(max(cs / RELIEF_BASE_MM, 1.0));
@@ -2355,6 +2386,55 @@ FieldHit shell_tet(int s, int tet, float3 o, float3 d, float ta, float tb)
     return sub;
 }
 
+// A shell drawn on its sheet (R.g_sh_on): `tet` stands on one of the sheet's triangles, its first three vertices in rising
+// order. The edge tests take each edge the same way round for both triangles beside it, so no ray slips between them.
+// Returns t (-1: missed) and the corners' weights.
+float sheet_cross(int tet, float3 o, float3 d, float tmin, float tmax, out float3 w)
+{
+    int4 tv = R.g_tet_v[tet];
+    float3 a = sv_at(tv.x) - o, b = sv_at(tv.y) - o, c = sv_at(tv.z) - o;
+    w = float3(dot(cross(b, c), d), -dot(cross(a, c), d), dot(cross(a, b), d));
+    bool inside = (w.x >= 0.0 && w.y >= 0.0 && w.z >= 0.0) || (w.x <= 0.0 && w.y <= 0.0 && w.z <= 0.0);
+    float s = w.x + w.y + w.z;
+    if (!inside || s == 0.0) return -1.0;
+    w /= s;
+    float3 n = cross(b - a, c - a);
+    float den = dot(n, d);
+    if (den == 0.0) return -1.0;
+    float t = dot(n, a) / den;
+    return t > tmin && t < tmax ? t : -1.0;
+}
+
+// The hit there: shape from the posed triangle, everything the pictures say from the store's tiles at the rest point.
+FieldHit sheet_hit(int s, int tet, float3 d, float t, float3 w)
+{
+    int4 tv = R.g_tet_v[tet];
+    int up = tv.w - tv.x;  // a sheet vertex's copy in the outer layer
+    float3 ra = R.g_sv_rest[tv.x].xyz, rb = R.g_sv_rest[tv.y].xyz, rc = R.g_sv_rest[tv.z].xyz;
+    float3 rn = normalize(R.g_sv_rest[tv.x + up].xyz - ra) * w.x + normalize(R.g_sv_rest[tv.y + up].xyz - rb) * w.y
+              + normalize(R.g_sv_rest[tv.z + up].xyz - rc) * w.z;
+    float3 a = sv_at(tv.x), b = sv_at(tv.y), c = sv_at(tv.z);
+    float3 n = normalize(sv_at(tv.x + up) - a) * w.x + normalize(sv_at(tv.y + up) - b) * w.y
+             + normalize(sv_at(tv.z + up) - c) * w.z;
+    float3 g = cross(b - a, c - a);
+    if (dot(cross(rb - ra, rc - ra), rn) < 0.0) g = -g;
+    FieldHit fh = field_miss(t);
+    fh.inst = R.g_sh_on[s] - 1;
+    InstInfo ii = inst_at(fh.inst);
+    fh.ng = unit_or(g, d);
+    fh.normal = dot(n, fh.ng) > 0.0 ? normalize(n) : fh.ng;
+    fh.nm = mul(transpose(sv_map(tv.x) * w.x + sv_map(tv.y) * w.y + sv_map(tv.z) * w.z), inst_normal_matrix(ii));
+    float4 r = float4(ra * w.x + rb * w.y + rc * w.z, 1.0);
+    float3 pl = float3(dot(ii.w2o0, r), dot(ii.w2o1, r), dot(ii.w2o2, r));
+    // local normal of a rest-world normal: the transpose of local -> world, which is a rotation and one scale here
+    float3 nl = float3(dot(ii.w2o0.xyz, rn), dot(ii.w2o1.xyz, rn), dot(ii.w2o2.xyz, rn));
+    fh.nl = length(nl) > 0.0 ? normalize(nl) : float3(0.0, 0.0, 1.0);
+    fh.b = level0_row(R.g_store[ii.store].base, pl);
+    if (fh.b >= 0) fh.p = clamp((pl - R.g_blo[fh.b].xyz) / R.g_store[ii.store].cell, 0.0, 8.0);
+    fh.tet = tet;
+    return fh;
+}
+
 FieldHit shell_trace(FieldHit fh, float3 o, float3 d, float tmin)
 {
     RayDesc ray;
@@ -2370,6 +2450,17 @@ FieldHit shell_trace(FieldHit fh, float3 o, float3 d, float tmin)
         {
             int s = int(q.CandidateInstanceIndex());
             int tet = R.g_sh_tet0[s] + int(q.CandidatePrimitiveIndex());
+            if (R.g_sh_on[s] > 0)
+            {
+                float3 w;
+                float t = sheet_cross(tet, o, d, tmin, fh.t, w);
+                if (t > 0.0)
+                {
+                    fh = sheet_hit(s, tet, d, t, w);
+                    q.CommitProceduralPrimitiveHit(t);
+                }
+                continue;
+            }
             float2 sp = tet_span(tet, o, d);
             float ta = max(sp.x, tmin);
             float tb = min(sp.y, fh.t);
@@ -2402,6 +2493,12 @@ bool shell_occluded(float3 o, float3 d, float tmin, float tmax)
         {
             int s = int(q.CandidateInstanceIndex());
             int tet = R.g_sh_tet0[s] + int(q.CandidatePrimitiveIndex());
+            if (R.g_sh_on[s] > 0)
+            {
+                float3 w;
+                if (sheet_cross(tet, o, d, tmin, tmax, w) > 0.0) return true;
+                continue;
+            }
             float2 sp = tet_span(tet, o, d);
             float ta = max(sp.x, tmin);
             float tb = min(sp.y, tmax);

@@ -45,7 +45,7 @@ class ObjectOps(QObject, Picks):
         self.box = BoxPick(self)
         self.many: list[str] = []  # the objects that follow the mouse together, when there are several
         self.kind: Any = None  # the move, turn or scale that follows the mouse now
-        self.travel = False  # the move is to where it goes (Move from Here to There), not of the thing itself
+        self.travel = False  # the move is to where it goes (Animate to Point), not of the thing itself
 
     # -- which object ---------------------------------------------------------------------------------
     @property
@@ -106,9 +106,9 @@ class ObjectOps(QObject, Picks):
         elif got is not None:
             self.win._graph_edit("duplicate_object", object=got[0])
 
-    def others(self) -> list[tuple[str, str]]:
-        """(id, name) of every solid shape the picked one can be cut with or joined to."""
-        got = self.current()
+    def others(self, key: str | None = None) -> list[tuple[str, str]]:
+        """(id, name) of every solid shape the picked one (or ``key``) can be cut with or joined to."""
+        got = self.current() if key is None else (key, True)
         if got is None or not got[1]:
             return []
         rows = [o for o in self.win.engine.list_objects()["objects"] if o["node"] and o["kind"] == "field"]
@@ -120,6 +120,17 @@ class ObjectOps(QObject, Picks):
         got = self.picked("cut or join it")
         if got is not None:
             self.win._graph_edit("combine_objects", object=got[0], other=other, how=how)
+
+    def join(self, keys: list[str] | None = None) -> None:
+        """Ctrl+J: the picked shapes become one object, the active one's (the last picked), as in Blender."""
+        keys = keys or self.several()
+        if len(keys) < 2:
+            self.win.notice("Join needs two shapes or more: Shift+click them, then Ctrl+J", 5000)
+            return
+        looks = [SO.look(self.graph, k) for k in keys]
+        self.win._graph_edit("join_objects", objects=keys[::-1], frame=float(self.win.slider.value()))
+        if any(x != looks[-1] for x in looks):
+            self.win.notice(f"One object has one material: all of it takes {self.label(keys[-1])}'s", 7000)
 
     def rename(self, key: str, text: str) -> None:
         text = text.strip()
@@ -143,7 +154,7 @@ class ObjectOps(QObject, Picks):
         if off and self._told != (self.win.scene_path,):
             self._told = (self.win.scene_path,)
             names = ", ".join(self.label(k) for k in off[:3]) + ("..." if len(off) > 3 else "")
-            self.win.notice(f"It passes through {names} until you tick Collides (select the shape, then Physics in the sidebar)", 9000)
+            self.win.notice(f"It passes through {names} until you tick Collision (select the shape, then Physics in the sidebar)", 9000)
 
     def shown(self, key: str, what: str = "view") -> bool:
         return bool(SO.records(self.graph).get(key, {}).get(what, True))

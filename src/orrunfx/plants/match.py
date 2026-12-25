@@ -149,6 +149,8 @@ def measure(s: Species, level: str, quick: bool = False) -> tuple[Fit, dict]:
 def name_of(s: Species) -> str:
     """A name for exactly these numbers (its words and sources left out)."""
     d = {k: v for k, v in to_dict(s).items() if k not in ("name", "latin", "source", "tags", "measured", "needs")}
+    if not s.herb.worn:  # a newer setting: without it a plant keeps the name it was measured under
+        d["herb"] = {k: v for k, v in d["herb"].items() if k != "worn"}
     return hashlib.sha256(json.dumps(d, sort_keys=True, default=float).encode()).hexdigest()[:16]
 
 

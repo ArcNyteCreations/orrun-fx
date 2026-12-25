@@ -28,12 +28,13 @@ class Organs:
     rand: np.ndarray  # (n,) 0..1
     sun: np.ndarray  # (n,) 0 deep in the crown .. 1 at its edge
     on: np.ndarray  # (n,) the joint each hangs on
+    dry: np.ndarray | None = None  # (n,) 0 green .. 1 straw, for those that dried before the rest
 
     def __len__(self) -> int:
         return len(self.P)
 
     def take(self, keep) -> Organs:
-        return Organs(self.sheet, *(getattr(self, k)[keep] for k in ("P", "X", "Z", "size", "rand", "sun", "on")))
+        return Organs(self.sheet, *(getattr(self, k)[keep] for k in ("P", "X", "Z", "size", "rand", "sun", "on")), None if self.dry is None else self.dry[keep])
 
 
 @dataclass

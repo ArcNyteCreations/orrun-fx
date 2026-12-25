@@ -288,6 +288,7 @@ class _Builder:
         self.asked = 0
         self.pieces = 0
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
+        self.cards: set[int] = set()  # materials of see-through cards, which only a look can draw
         self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
         self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
@@ -713,18 +714,24 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
     except (OSError, ValueError, KeyError) as e:
         b.notes.append(f"{name}: drawn without its textures ({e})")
         return False
+    has = lambda word, *kinds: any(word in p.lower() and k in kinds for p, k, *_ in parts)  # noqa: E731
+    cornea, brows = has("cornea", "clear"), has("brow", "sheet")
     for j, (part, kind, store, shell) in enumerate(parts):
+        if kind in ("sheet", "clear"):
+            _sheet(b, f"{name}.{part}", kind, store, *shell)
+            continue
         if kind == "cloth":
             pts, normals = creased(*shell)
             b.mesh(f"{name}.{part}", pts, np.arange(len(pts)).reshape(-1, 3), b.material("cotton", colour=store), normals=normals)
             continue
         if kind == "skin":  # a weak coat: a body lit by one hard lamp looked like plastic under the scans' stronger one
-            mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(), name=f"{name}.{part}",
-                                    bsdf=Principled(roughness=0.55, ior=1.44, coat_weight=0.05, coat_roughness=0.5,
+            mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(exact=part in look.exact), name=f"{name}.{part}",
+                                    bsdf=Principled(roughness=0.55, ior=1.44, coat_weight=0.0 if part in look.bare_shine else 0.05, coat_roughness=0.5,
                                                     coat_ior=1.44))
-        else:  # an eye is wet: the file's cornea, which carried that shine, is see-through and not drawn
-            wet = {"coat_weight": 1.0, "coat_roughness": 0.03, "coat_ior": 1.376} if any(
-                e in part.lower() for e in EYE) else {}
+        else:  # an eye is wet; without a cornea in the file it gets the shine itself, behind one it lies in fluid and has none
+            wet = {}
+            if any(e in part.lower() for e in EYE):
+                wet = {"specular_ior_level": 0.0} if cornea else {"coat_weight": 1.0, "coat_roughness": 0.03, "coat_ior": 1.376}
             mat = b.sc.add_material(albedo=(0.5, 0.5, 0.5), name=f"{name}.{part}", bsdf=Principled(**wet))
         key = (id(store), True)
         if key not in b.sets:  # a look's stores never change: its bricks' edges are worked out once, not for every picture
@@ -733,9 +740,42 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
             b.sets[key] = store.drawn
         b.sc.add_field(f"{name}.{j}.{part}"[:NAME_LIMIT], b.sets[key], material=mat, shell=shell)
         if kind == "skin":
-            _scan_hair(b, store, np.eye(4), shell)
+            _scan_hair(b, store, np.eye(4), shell, brows=not brows)
         b._grow(shell.posed_shell)
     return True
+
+
+def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv) -> None:
+    """A see-through part of an imported body: a clear film (cornea, tears), or a card with a picture of colour and opacity
+    (lashes, brows), or a shade that only takes light away (round the eyes). The moving view, which reads no pictures, leaves the cards out."""
+    from orrunrender.principled import Principled
+
+    if kind == "clear":
+        mat = b.sc.add_material(albedo=(1.0, 1.0, 1.0), name=name, bsdf=Principled(
+            roughness=0.0, ior=1.376 if "cornea" in name.lower() else 1.336, transmission_weight=1.0, thin_walled=True))
+        b.mesh(name, pts, tris, mat, normals=normals)
+        return
+    from ..core import looks as L
+    from ..core import pictures
+    from ..core import values as V
+
+    try:
+        src = pictures.source("image", str(says["picture"]), "colour")
+    except pictures.PictureError as e:
+        b.notes.append(f"{name}: not drawn ({e})")
+        return
+    at = V.image(src, V.attr("uv", 2), 0 if says["repeats"] else 1)
+    if says.get("shade"):
+        text = L.dump(L.Shader([], through=V.to(at, 3)))
+        b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
+        b.cards.add(b.sc.meshes[-1].material)
+        return
+    cover = at[3]
+    lobe = L.Lobe(V.to(cover, 3), {"base": V.to(at, 3), "roughness": V.const(max(says["roughness"], 0.05)), "ior": V.const(1.5),
+                                     "spec_level": V.const(0.5 * says.get("shine", 1.0))})
+    text = L.dump(L.Shader([lobe], through=V.to(1.0 - cover, 3)))
+    b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
+    b.cards.add(b.sc.meshes[-1].material)
 
 
 def creased(points, tris, degrees: float = 60.0) -> tuple[np.ndarray, np.ndarray]:
@@ -755,15 +795,26 @@ def creased(points, tris, degrees: float = 60.0) -> tuple[np.ndarray, np.ndarray
     return p[t].reshape(-1, 3), np.where(size > 1e-30, out / np.maximum(size, 1e-30), unit.repeat(3, 0))
 
 
+ROOT_DEPTH = 2e-3  # metres a hair may stand off the mesh it grew on (its store follows the mesh within a cell)
+
+
 def _posed_strands(strands, shell) -> None:
     """Hair grown on the rest body moved with the skin: each strand rides the shell tet its root sits in, whole, so a
     hair longer than the shell is thick stays straight. A hair with no skin under it is dropped (the bake closes over
     open eyes and mouths, which the shell leaves out)."""
     first = np.cumsum(strands.counts) - strands.counts
-    tet, _b = shell.locate(strands.points[first], shell.rest_shell)
+    A, at, det = shell.maps()
+    if shell.sheet:  # its tets only stand on the sheet: the one over the triangle nearest to the root, a hair's depth away
+        root = strands.points[first]
+        tri, w = shell.closest_on_rest(root)
+        on = np.full(len(shell.tris), -1)
+        on[shell.tets_triangles()] = np.arange(len(shell.tets))
+        far = np.linalg.norm(np.einsum("nk,nkd->nd", w, shell.rest[shell.tris[tri]]) - root, axis=1) > ROOT_DEPTH
+        tet = np.where(far | (on[tri] < 0) | (det[on[tri]] <= 0), -1, on[tri])
+    else:
+        tet, _b = shell.locate(strands.points[first], shell.rest_shell)
     keep = tet >= 0
     of = np.repeat(keep, strands.counts)
-    A, at, _det = shell.maps()
     k = np.repeat(tet, strands.counts)[of]
     strands.points = np.linalg.solve(A[k], (strands.points[of] - at[k])[..., None])[..., 0]
     strands.widths, strands.counts, strands.hair = strands.widths[of], strands.counts[keep], strands.hair[keep]
@@ -781,7 +832,7 @@ def scan_skin_material(sc, name: str = "scan skin") -> int:
                                            coat_ior=1.44))
 
 
-def _scan_hair(b: _Builder, st, matrix, shell=None) -> None:
+def _scan_hair(b: _Builder, st, matrix, shell=None, brows: bool = True) -> None:
     """The hair a scan's skin fit found (stubble; brows on a face), grown as strands on the store and, with ``shell``,
     carried to its pose."""
     from orrunrender.strands import Strands, vellus
@@ -792,7 +843,7 @@ def _scan_hair(b: _Builder, st, matrix, shell=None) -> None:
     info = getattr(st, "scan_info", None) or {}
     if hc is None or not len(hc[0]):
         return
-    plan = hair_plan(hc, info.get("eye_c"), brows=bool(info.get("face")))
+    plan = hair_plan(hc, info.get("eye_c"), brows=brows and bool(info.get("face")))
     key = (id(st), True)
     if key not in b.sets:
         b.sets[key] = brickset_from_store(st, tiles=True)
@@ -1107,6 +1158,9 @@ def _floor(b: _Builder) -> None:
 
     if not RO.of(getattr(b.shot.scene, "render", None))["floor"]:
         return
+    nodes = ((getattr(b.shot.scene, "graph", None) or {}).get("nodes") or {}).values()
+    if any(n["type"] == "village_build" and n["params"].get("ground") == "whole" for n in nodes):
+        return  # (a village on ground of its own: a floor at zero would cut through it)
     from ..solvers.liquid import SEA, body_of
 
     if any(n.endswith(SEA) and body_of(n) not in b.shot.hidden for n in (getattr(b.shot.snap, "seas", None) or {})):

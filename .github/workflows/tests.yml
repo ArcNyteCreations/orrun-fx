@@ -54,8 +54,8 @@ jobs:
       # lower: fewer parts finish sooner.
       shards: ${{ steps.parts.outputs.list }}
       nshards: ${{ steps.parts.outputs.n }}
-      # Windows parts: as above on PRs and in the queue; main and nightly full runs split in CI_MAIN_WIN_SHARDS
-      # (default 3), since one Windows job ran past its 60 minutes (the cap that keeps the PC runner free).
+      # Main and nightly full runs split in CI_MAIN_SHARDS (Linux, default 4) and CI_MAIN_WIN_SHARDS (Windows, default 6):
+      # on 2026-12-25 one Linux job was 47% through when its 2 hours were up, and a third of Windows 22% after its one.
       winshards: ${{ steps.parts.outputs.winlist }}
       nwinshards: ${{ steps.parts.outputs.winn }}
       durkey: ${{ steps.durations.outputs.cache-matched-key }}
@@ -68,10 +68,11 @@ jobs:
         env:
           PR_N: ${{ vars.CI_PR_SHARDS || '4' }}
           QUEUE_N: ${{ vars.CI_QUEUE_SHARDS || '4' }}
-          MAIN_WIN_N: ${{ vars.CI_MAIN_WIN_SHARDS || '3' }}
+          MAIN_N: ${{ vars.CI_MAIN_SHARDS || '4' }}
+          MAIN_WIN_N: ${{ vars.CI_MAIN_WIN_SHARDS || '6' }}
           DEPS_ACTIONS: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'dependabot/github_actions/') }}
         run: |
-          case "${{ github.event_name }}" in pull_request) n=$PR_N; w=$PR_N ;; merge_group) n=$QUEUE_N; w=$QUEUE_N ;; *) n=1; w=$MAIN_WIN_N ;; esac
+          case "${{ github.event_name }}" in pull_request) n=$PR_N; w=$PR_N ;; merge_group) n=$QUEUE_N; w=$QUEUE_N ;; *) n=$MAIN_N; w=$MAIN_WIN_N ;; esac
           [ "$DEPS_ACTIONS" != true ] || { n=1; w=1; }  # a Dependabot Actions bump: one small part (see files)
           case "$n" in ''|*[!0-9]*|0) n=1 ;; esac
           case "$w" in ''|*[!0-9]*|0) w=1 ;; esac
@@ -140,7 +141,7 @@ jobs:
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
           want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields|rigid|flesh|destruction)/|^src/orrunfx/simkit/(shaders/rigid|shaders/bvh|prims|vkreplay|readback)|^src/orrunfx/(anim/|character/motion\.py$)' audio
           want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields|flesh)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/|^src/orrunfx/(anim/|character/motion\.py$)' zozo
-          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|weather|core|coupling|interchange)/|blender|^src/orrunfx/(anim/|character/(motion|hairdo|face|person|ages|outfits|wardrobe|dressing|body_look)\.py$)' blender
+          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|weather|core|coupling|interchange)/|blender|^src/orrunfx/(anim/|character/(motion|hairdo|face|person|person_skin|ages|outfits|wardrobe|dressing|body_look)\.py$)' blender
           want '^native/|^\.github/workflows/tests\.yml$' native
           want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified|interchange)/|^tests/test_scene\.py$|^src/orrunfx/(fields|terrain|rocks)/|^tests/(terrain|rocks)/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore
           grep -E '^(audio|zozo|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
@@ -154,15 +155,15 @@ jobs:
           REF: ${{ github.event.merge_group.head_ref }}
         run: python3 -m orrunfx.cloud.queue_reuse tests --repo "$GITHUB_REPOSITORY" --ref "$REF" --tree "$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT" || true
       - name: Test impact map from main
-        # written by main's Linux 3.13 job (which tests ran which source files); the newest one wins
+        # written by main's `linux-maps` job (which tests ran which source files); the newest one wins
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: impact-map.json
-          key: test-impact-map-none
-          restore-keys: test-impact-map-
+          key: test-impact-map-v2-none
+          restore-keys: test-impact-map-v2-  # v2: the older one of 2026-12-25 knows only half the tests (a run cut off)
       - name: Test times from main
-        # written by main's Linux 3.13 job (every test's setup and call seconds); the newest one wins
+        # written by main's `linux-maps` job (every test's setup and call seconds); the newest one wins
         id: durations
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -226,8 +227,8 @@ jobs:
     # Matrix jobs must run (not be skipped) to report their check names; on docs-only PRs every step skips.
     needs: where
     runs-on: ${{ matrix.os }}
-    # PR parts usually take 10-20 min. Main's full run is one Linux job per Python (3.13 writes coverage and the
-    # test-time map, which need the whole suite) and passed 60 min on 2026-12-15; it never blocks anyone.
+    # PR parts usually take 10-20 min. Main's full run records coverage and every test's time on 3.13; the
+    # `linux-maps` job below puts its parts together. It never blocks anyone.
     # The merge queue runs the whole suite: 80, because GitHub's machines differ (2026-12-23: one part took 29 min on one and
     # 50 on another) and a part cut off at 60 drops its PR and restarts the ones behind it.
     timeout-minutes: ${{ github.event_name == 'pull_request' && 60 || github.event_name == 'merge_group' && 80 || 120 }}
@@ -348,8 +349,8 @@ jobs:
           pattern: passed-*-linux-*
           path: passed-on-the-pr
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
-        # coverage is measured on one job only, since it slows the run by a fifth, and only on full runs
-        # (a selected subset can't meet the 80% floor). On main each test is recorded with the lines it ran,
+        # coverage is measured on one Python only, since it slows the run by a fifth, and only on full runs
+        # (a selected subset can't meet the floor). On main each test is recorded with the lines it ran,
         # for the test impact map below. --cov-append: without it the worker that replaces a dead one erases the
         # living workers' coverage files ("no such table: context", 13,544 errors on 2026-12-24).
         if: env.RUN_TESTS == 'true'
@@ -387,41 +388,29 @@ jobs:
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
-          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=77{0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
+          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
         # exit 5 = no test in the selection is a timing test
         run: python -m pytest -q $PYTEST_CI -m serial $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
-      - name: Coverage ratchet (raise the floor when coverage grows)
-        # owner 2026-12-20: floor 77% (coverage was 77.8%, under the old 80%), no tests written just for the number;
-        # the floor only goes up: when a full run clears it by a whole point, raise --cov-fail-under above to match
-        if: env.RUN_TESTS == 'true' && matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && hashFiles('coverage.xml') != ''
+      - name: Where a test process hung or crashed (its last test and every thread's stack)
+        if: env.RUN_TESTS == 'true' && (failure() || cancelled())
+        run: python tests/orrunfx_trail.py "$RUNNER_TEMP/test-trail" || true
+        shell: bash
+      - name: Keep this part's coverage and test times
+        # not from a part cut off at its time limit: the maps would miss what it had left to run
+        if: env.RUN_TESTS == 'true' && !cancelled() && matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         shell: bash
         run: |
-          floor=$(grep -o -- '--cov-fail-under=[0-9]*' .github/workflows/tests.yml | head -1 | cut -d= -f2)
-          pct=$(python -c "import xml.etree.ElementTree as E; print(int(float(E.parse('coverage.xml').getroot().get('line-rate')) * 100))")
-          echo "coverage ${pct}% (floor ${floor}%)"
-          [ "$pct" -le "$floor" ] || echo "::warning::Coverage is ${pct}%: raise --cov-fail-under in tests.yml from ${floor} to ${pct} (ratchet)"
-      - name: Test impact map (which test files ran which source files) for PRs
-        if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('.coverage') != ''
-        run: PYTHONPATH=src python -m orrunfx.cloud.impact build-map --coverage .coverage --out impact-map.json
-        shell: bash
-      - name: Test times map (setup and call seconds per test) for the PR tier
-        if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13'
-        run: PYTHONPATH=src python -m orrunfx.cloud.pr_tier build --inputs "$RUNNER_TEMP/durations" --base test-durations.json --out test-durations.json
-        shell: bash
-      - name: Save test times map
-        if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('test-durations.json') != ''
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+          mkdir -p "$RUNNER_TEMP/part/durations"
+          cp .coverage "$RUNNER_TEMP/part/coverage.${{ matrix.shard }}"
+          cp "$RUNNER_TEMP"/durations/*.json "$RUNNER_TEMP/part/durations/" 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: env.RUN_TESTS == 'true' && !cancelled() && matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         with:
-          path: test-durations.json
-          key: test-durations-v3-${{ github.sha }}-${{ github.run_id }}
-          enableCrossOsArchive: true  # the Windows shards read it too
-      - name: Save test impact map
-        if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('impact-map.json') != ''
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: impact-map.json
-          key: test-impact-map-${{ github.sha }}-${{ github.run_id }}  # a re-run finds it saved already: fine
+          name: linux-part-${{ matrix.shard }}
+          path: ${{ runner.temp }}/part/
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Golden image differences
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -429,12 +418,6 @@ jobs:
           name: golden-diffs-ubuntu-latest-${{ matrix.python }}-${{ matrix.shard }}
           if-no-files-found: ignore
           path: tests/golden/_out/
-      - name: Coverage report
-        if: needs.where.outputs.code == 'true' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && (matrix.python == '3.13')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: coverage
-          path: coverage.xml
 
   test-windows:
     # Same check names as before ("windows-latest / Python 3.x"): main's branch protection requires them.
@@ -597,6 +580,87 @@ jobs:
           if-no-files-found: ignore
           path: tests/golden/_out/
 
+  linux-maps:
+    # main and nightly: the Linux 3.13 parts' coverage in one, held to its floor, and the two maps made of it for PRs and the
+    # queue (which test files ran which source files; every test's seconds)
+    name: Coverage and test maps
+    needs: [where, test]
+    if: ${{ !cancelled() && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && needs.where.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: The test times before
+        if: needs.where.outputs.durkey != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: test-durations.json
+          key: ${{ needs.where.outputs.durkey }}
+          enableCrossOsArchive: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: linux-part-*
+          path: ${{ runner.temp }}/parts
+      - name: Test times map (setup and call seconds per test) for the PR tier
+        # a part that is missing keeps its times from the map before
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/durations"
+          n=0  # two parts can hold a file of the same name
+          while IFS= read -r f; do n=$((n+1)); cp "$f" "$RUNNER_TEMP/durations/$n.json"; done < <(find "$RUNNER_TEMP/parts" -name '*.json')
+          [ "$n" -gt 0 ] || { echo "::warning::No Linux test times in this run"; rm -f test-durations.json; exit 0; }
+          PYTHONPATH=src python -m orrunfx.cloud.pr_tier build --inputs "$RUNNER_TEMP/durations" --base test-durations.json --out test-durations.json
+      - name: Save test times map
+        if: github.ref == 'refs/heads/main' && hashFiles('test-durations.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: test-durations.json
+          key: test-durations-v3-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true  # the Windows shards read it too
+      - uses: ./.github/actions/lock-constraints  # pip installs the versions in uv.lock (B37)
+      - name: Every part's coverage in one
+        id: all
+        shell: bash
+        run: |
+          got=$(find "$RUNNER_TEMP/parts" -name 'coverage.*' | wc -l)
+          if [ "$got" -ne "${{ needs.where.outputs.nshards }}" ]; then
+            echo "::error::Coverage of $got of ${{ needs.where.outputs.nshards }} parts: a part was cut off, so no coverage check and no new impact map"
+            exit 1
+          fi
+          python -m pip install -q coverage
+          python -m coverage combine $(find "$RUNNER_TEMP/parts" -name 'coverage.*')
+      - name: Test impact map (which test files ran which source files) for PRs
+        if: github.ref == 'refs/heads/main'
+        run: PYTHONPATH=src python -m orrunfx.cloud.impact build-map --coverage .coverage --out impact-map.json
+        shell: bash
+      - name: Save test impact map
+        if: github.ref == 'refs/heads/main' && hashFiles('impact-map.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: impact-map.json
+          key: test-impact-map-v2-${{ github.sha }}-${{ github.run_id }}  # a re-run finds it saved already: fine
+      - name: Coverage floor and ratchet
+        # owner 2026-12-20: floor 77% (coverage was 77.8%, under the old 80%), no tests written just for the number;
+        # the floor only goes up: when a full run clears it by a whole point, raise FLOOR to match
+        shell: bash
+        env:
+          FLOOR: "77"
+        run: |
+          python -m coverage xml -q
+          python -m coverage report --skip-covered --fail-under="$FLOOR"
+          pct=$(python -c "import xml.etree.ElementTree as E; print(int(float(E.parse('coverage.xml').getroot().get('line-rate')) * 100))")
+          echo "coverage ${pct}% (floor ${FLOOR}%)"
+          [ "$pct" -le "$FLOOR" ] || echo "::warning::Coverage is ${pct}%: raise FLOOR in tests.yml from ${FLOOR} to ${pct} (ratchet)"
+      - name: Coverage report
+        if: always() && hashFiles('coverage.xml') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage
+          path: coverage.xml
+
   windows-times:
     # main and nightly: the Windows parts' test times in one map, which balances the Windows parts of PRs and the queue
     needs: [where, test-windows]
@@ -670,7 +734,7 @@ jobs:
     # PRs: only when the core or native code changes, Linux only; main and nightly build both
     if: needs.where.outputs.code == 'true' && needs.where.outputs.nativecore == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45  # Windows: 25 was up in the last step (2026-12-24, 2026-12-25)
     strategy:
       fail-fast: false
       matrix:
@@ -893,7 +957,7 @@ jobs:
     # every finished tests run also wakes it (watchdog, retries, flaky quarantine, the ci-broken issue).
     # A dispatch, not workflow_run (tests/cloud/test_runner_security.py). Fork PRs get a read-only token.
     name: wake the CI doctor
-    needs: [where, test, test-windows, windows-times, linux-result, windows-result, zozo, blender, audio, native-core, rust]
+    needs: [where, test, test-windows, windows-times, linux-result, windows-result, zozo, blender, audio, native-core, rust, linux-maps]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5

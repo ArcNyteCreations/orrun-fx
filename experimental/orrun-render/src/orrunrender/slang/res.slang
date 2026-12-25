@@ -357,6 +357,7 @@ struct SceneRes
     int g_n_shells;
     StructuredBuffer<int> g_inst_shell;  // per instance: its shell (-1 = none)
     StructuredBuffer<int> g_sh_tet0;     // per shell: its first tet row
+    StructuredBuffer<int> g_sh_on;       // per shell: 1 + the instance drawn on its sheet itself (ShellMap.on_sheet), 0 = none
     StructuredBuffer<int4> g_tet_v;      // per tet: its 4 shell-vertex rows
     StructuredBuffer<float4> g_tet_m;    // per tet 3 rows: posed world -> rest world (A | b)
     StructuredBuffer<float4> g_sv_x;     // per shell vertex: posed position

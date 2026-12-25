@@ -655,6 +655,29 @@ def test_film_thin_walled_plate_lets_the_sun_through():
     assert 0.7 * img["none"] < img["thin"] < 1.0 * img["none"]
 
 
+def test_a_clear_film_shows_a_lamp_without_speckle():
+    """A cornea over an eye: every camera ray that meets the film sees the lamp in it, weighed by the reflection, not
+    the few that happen to be picked for reflecting. So two renders agree and the highlight has its full strength."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Lamp, Scene
+    from orrunrender.slang import FilmRenderer
+
+    s = Scene(Camera((0, 0, 1), (0, 0, 0), up=(0, 1, 0), fov_deg=8, width=16, height=16))
+    s.environment, s.max_bounces = (0.0, 0.0, 0.0), 0
+    q = np.array([[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], float)
+    t = np.array([[0, 1, 2], [0, 2, 3]])
+    s.add_mesh("under", q - [0, 0, 0.1], t, s.add_material(albedo=(0.0, 0.0, 0.0)))
+    film = Principled(roughness=0.0, ior=1.376, transmission_weight=1.0, thin_walled=True)
+    s.add_mesh("film", q, t, s.add_material(albedo=(1.0, 1.0, 1.0), bsdf=film))
+    s.lamps.append(Lamp("area", power=10.0, position=(0, 0, 2), size=(2.0, 2.0)))
+    r = FilmRenderer(s, "vulkan")
+    a, b = (np.asarray(r.render(16, seed=k), float)[..., 1] for k in (1, 2))
+    radiance = 10.0 / (np.pi * 4.0)
+    f = ((1.376 - 1) / (1.376 + 1)) ** 2
+    assert abs((a + b).mean() / 2 / (radiance * f) - 1) < 0.08
+    assert np.abs(a - b).mean() < 0.4 * a.mean()  # (picked by chance alone it is over 1)
+
+
 def test_film_sliced_dispatches_match_one_submission():
     """Windows (TDR) path: one sample over slices of the frame, each its own submission, or several samples a
     dispatch once frames are quick; the picture is the same as the one-submission render, pixel for pixel."""
@@ -817,6 +840,26 @@ def test_film_ray_tracing_pipeline_and_walk_loop_keep_the_picture():
     assert np.array_equal(rt, old)
 
 
+def test_a_card_lying_in_the_skin_leaves_no_mark():
+    """A brow card that dips into the skin is no wall for the light under it (it took the red away: blue-green marks)."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.skin import PRESETS
+
+    got = []
+    for card in (False, True):
+        s = _sky(16)
+        s.unit_scale = 0.01
+        s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 12), s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"]))
+        if card:  # upright sheets through the ball, up to 0.15 mm under its surface
+            a = np.linspace(-0.2, 0.2, 9)
+            v = np.array([[x, y, z] for x in a for y, z in ((-0.62, -0.2), (0.62, -0.2), (0.62, 0.2), (-0.62, 0.2))])
+            f = np.array([[4 * k + i for i in t] for k in range(len(a)) for t in ((0, 1, 2), (0, 2, 3))])
+            s.add_mesh("card", v, f, s.add_material(albedo=(0.05, 0.03, 0.02)))
+        got.append(_film_variant(s, spp=32))
+    print("with / without", got[1].mean((0, 1)) / got[0].mean((0, 1)))
+    assert np.allclose(got[1].mean((0, 1)), got[0].mean((0, 1)), rtol=0.01)
+
+
 def test_film_clamping_limits_light_per_sample():
     """Render settings' clamping (Cycles' Light Paths > Clamping): an indirect limit lowers a lit Cornell box's
     bounce light, a direct limit its first-hit light too, and limits above every sample change nothing."""
@@ -884,3 +927,28 @@ def test_film_v2_sampling_is_unbiased(case):
     # 4x4 blocks: no region biased beyond the noise
     blk = lambda x: x.reshape(8, 4, 8, 4, -1).mean((1, 3))
     assert float(np.abs(blk(a) - blk(b)).mean()) < 0.03 * a.mean()
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_exact_skin_shows_its_surface_colour(live):
+    """SkinParams.exact: in even white light a pale pink ball, which the six skin values can't make, and a very dark one have
+    their own colour."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene, uv_sphere
+    from orrunrender.skin import SkinParams
+    from orrunrender.slang.film import FilmRenderer
+    from orrunrender.slang.renderer import SlangRenderer
+
+    for want, melanin in (([0.80, 0.52, 0.40], 0.05), ([0.141, 0.061, 0.032], 0.284)):
+        s = Scene()
+        s.environment = (1.0, 1.0, 1.0)
+        v, t = uv_sphere((0, 0, 0), 0.3, rings=32, segments=64)
+        m = s.add_material(albedo=tuple(want), subsurface=1.0, skin=SkinParams(melanin=melanin, eumelanin=0.9, blood=0.03, exact=True),
+                           bsdf=Principled(roughness=0.55, ior=1.0, specular_ior_level=0.0))  # fmt: skip
+        s.add_mesh("ball", v, t, m, normals=v / np.linalg.norm(v, axis=1, keepdims=True))
+        s.camera = Camera(position=(0, -3, 0), target=(0, 0, 0), up=(0, 0, 1), fov_deg=4.0, width=16, height=16)
+        r = (SlangRenderer if live else FilmRenderer)(s)
+        got = np.asarray(r.render(256), float)[..., :3].mean((0, 1))
+        r.close()
+        print("live" if live else "film", got, want)
+        assert np.abs(got / want - 1).max() < 0.1

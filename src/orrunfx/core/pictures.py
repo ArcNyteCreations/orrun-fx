@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections import OrderedDict
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
@@ -26,6 +27,16 @@ IES_SIZE = (73, 181)  # a profile as a picture: every 5 degrees round, every deg
 
 class PictureError(ValueError_):
     pass
+
+
+@dataclass(frozen=True)
+class Picture:
+    """Stands for a picture's pixels where only its size is asked for."""
+
+    shape: tuple[int, int]
+
+    def __len__(self) -> int:
+        return 4 * self.shape[0] * self.shape[1]
 
 
 def source(kind: str, path: str, space: str = "") -> tuple:
@@ -66,6 +77,44 @@ def to_screen(c: np.ndarray) -> np.ndarray:
 
 def to_linear(c: np.ndarray) -> np.ndarray:
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+_packed: OrderedDict[tuple, tuple] = OrderedDict()
+
+
+def packed(src: tuple) -> tuple[np.ndarray, int]:
+    """A picture as the renderer holds it: (numbers, how they are packed), read back by matgraph.slang ``mg_texel``.
+
+    A picture of 8 bits a channel stays that: red, green and blue in one number (a float holds 24 bits exactly), and after all of
+    those the see-through part, three pixels to a number, when it has one. ``how``: 0 four plain numbers a pixel, else 1, plus 2
+    with a see-through part, plus 4 when the colours are a screen's. What is read back is the same either way."""
+    src = tuple(src)
+    if src in _packed:
+        _packed.move_to_end(src)
+        return _packed[src]
+    a = texels(src)
+    got = a.reshape(-1), 0
+    for screen in (False, True) if src[2] == "data" else (True, False):
+        c = to_screen(a[..., :3]) if screen else a[..., :3]
+        b = np.rint(np.concatenate([np.clip(c, 0, 1), np.clip(a[..., 3:], 0, 1)], -1) * 255.0).astype(np.uint8)
+        back = b.astype(np.float32) / np.float32(255.0)
+        if screen:
+            back[..., :3] = to_linear(back[..., :3])
+        if np.abs(back - a).max(initial=0.0) > 1e-6:
+            continue
+        b = b.reshape(-1, 4).astype(np.uint32)
+        n = b[:, 0] | b[:, 1] << 8 | b[:, 2] << 16
+        see = bool((b[:, 3] < 255).any())
+        if see:
+            s = np.pad(b[:, 3], (0, -len(b) % 3)).reshape(-1, 3)
+            n = np.concatenate([n, s[:, 0] | s[:, 1] << 8 | s[:, 2] << 16])
+        got = n.astype(np.float32), 1 + 2 * see + 4 * screen
+        break
+    got[0].flags.writeable = False
+    _packed[src] = got
+    while len(_packed) > 1 and sum(x[0].nbytes for x in _packed.values()) > _KEEP:
+        _packed.popitem(last=False)
+    return got
 
 
 def _image(path: str, space: str) -> np.ndarray:

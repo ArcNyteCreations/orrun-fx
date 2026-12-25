@@ -152,6 +152,19 @@ class PaintMode(DrawMode):
         self.path, self.source, self.last = [], None, None
         super().leave()
 
+    def can_be_seen(self) -> bool:
+        """Whether this computer has a view that draws a field's paint."""
+        from . import view_modes as VM
+
+        return VM.renderer() is not None and getattr(self.view, "device", None) is not None
+
+    def why_unseen(self) -> str:
+        """Why the paint does not show in the view on screen, or ""."""
+        if self.view.shading == "rendered":
+            return ""
+        return ("Your paint is kept, but only the Rendered view draws it" if self.can_be_seen() else
+                "Your paint is kept and shows in renders. This view can't draw it: that needs a graphics card with Vulkan")
+
     def _show_paint(self) -> None:
         """Only the Rendered view draws a field's paint: go there, and stay after (going back to Lit on Tab would
         hide the work just done). Software Vulkan is too slow for it and the dots view has no Rendered: there a

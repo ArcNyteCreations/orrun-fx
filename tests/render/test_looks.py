@@ -232,6 +232,52 @@ def test_a_picture_is_on_the_surface_the_right_way_up(engine, tmp_path):
     assert np.allclose(img[5, 2], (0, 0, 1), atol=0.01) and np.allclose(img[5, 5], 0.503, atol=0.01)
 
 
+@pytest.mark.parametrize("wrap, space, alpha, bits", [(0, "colour", True, 8), (1, "colour", False, 8), (2, "data", True, 8), (3, "data", False, 8), (0, "colour", True, 16)])
+def test_the_renderer_reads_a_packed_picture_as_numpy_does(tmp_path, wrap, space, alpha, bits):
+    """Two looks share the picture; one of them asks for its see-through part."""
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang import FilmRenderer
+    from PySide6.QtGui import QImage
+
+    from orrunfx.core import look_nodes  # noqa: F401
+    from orrunfx.core import pictures
+
+    h, w = 5, 7
+    px = np.random.default_rng(3).integers(0, 2**bits, (h, w, 4), np.uint16 if bits == 16 else np.uint8)
+    if not alpha:
+        px[..., 3] = 255
+    f = QImage.Format.Format_RGBA64 if bits == 16 else QImage.Format.Format_RGBA8888
+    assert QImage(px.tobytes(), w, h, px.strides[0], f).save(str(tmp_path / "p.png"))
+    src = source("image", str(tmp_path / "p.png"), space)
+    numbers, how = pictures.packed(src)
+    assert how == (0 if bits == 16 else 1 + 2 * alpha + 4 * (space == "colour"))
+    if bits == 8:
+        assert numbers.nbytes <= pictures.texels(src).nbytes / (3 if alpha else 4) + 8
+    c = V.image(src, V.attr("P", 3, "vector") * 1.7, wrap, 1)
+    sc = Scene(camera=Camera(position=(0.0, 0.0, 2.0), target=(0.0, 0.0, 0.0), up=(0.0, 1.0, 0.0), fov_deg=20.0, width=24, height=24), max_bounces=1)
+    sc.materials = []
+    for x, part in ((-1, V.vec(c.x, c.y, c.z)), (0, V.vec(c.w, c.w, c.x))):
+        from orrunrender.principled import Principled
+
+        m = sc.add_material(bsdf=Principled())
+        sc.materials[m].graph = matgraph(L.Shader(emit=part), {})
+        sc.add_mesh(f"s{x}", [[x, -1, 0], [x + 1, -1, 0], [x + 1, 1, 0], [x, 1, 0]], [[0, 1, 2], [0, 2, 3]], m)
+    from orrunrender import matgraph as RM
+
+    held = RM.arrays(sc, [0, 1])["g_mg_u"].size
+    assert held < numbers.size + 40  # once, not twice
+    with FilmRenderer(sc, "vulkan") as r:
+        r.render(256, seed=3)
+        got = np.asarray(r.image("srgb"), float)
+    half = np.tan(np.radians(10)) * 2
+    k = ((np.arange(24 * 8) + 0.5) / (24 * 8) * 2 - 1) * half
+    X, Y = np.meshgrid(k, -k)
+    want = pictures.read(src, wrap, 1, np.column_stack([X.ravel(), Y.ravel()]) * 1.7)
+    want = np.where(X.ravel()[:, None] < 0, want[:, :3], want[:, [3, 3, 0]]).reshape(192, 192, 3).reshape(24, 8, 24, 8, 3).mean((1, 3))
+    off = np.abs(got[..., :3] - want)
+    assert off.mean() < 0.012 and np.percentile(off, 90) < 0.03
+
+
 @pytest.mark.parametrize("wrap", range(4))
 def test_pictures_read_between_their_pixels(tmp_path, wrap):
     from orrunfx.core import pictures

@@ -125,6 +125,14 @@ def test_a_colour_typed_in_the_sidebar_is_the_view_s(app, win):
     settle(app, w)
     assert w.viewport.object_rgb(key, (0, 0, 0)) == pytest.approx((1.0, 0.0, 0.0), abs=1e-3)
     assert w._look_widgets["hex"].text() == "#ff0000"
+    for said in ("1f7acd", "##1F7ACD"):  # without its #, and after the one a double-click leaves standing (bots, 2026-12-25)
+        w.ops.look(key, colour=[1.0, 0.0, 0.0])
+        settle(app, w)
+        text = w._look_widgets["hex"]
+        text.setText(said)
+        text.editingFinished.emit()
+        settle(app, w)
+        assert w._look_widgets["hex"].text() == "#1f7acd"
     pick = w._look_widgets["material"]
     pick.setCurrentIndex(pick.findData("gold"))
     pick.activated.emit(pick.currentIndex())
@@ -216,7 +224,7 @@ def test_a_cloth_sheet_drapes_over_a_shape_that_collides(app, win, monkeypatch):
     w.autocook_btn.setChecked(False)
     w.add_object("garment")
     settle(app, w)
-    assert any("passes through Sphere until you tick Collides" in t for t in said)
+    assert any("passes through Sphere until you tick Collision" in t for t in said)
     key = next(o["id"] for o in w.engine.list_objects()["objects"] if o["node"])
     assert w.selected.startswith("cloth")
     w.ops.collides(key, True)
@@ -355,3 +363,84 @@ def test_a_click_between_the_fields_keeps_the_pick(app, win):
         QTest.mouseClick(at, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(at.width() - 2, at.height() - 2))
         settle(app, w)
         assert w.ops.current() == key, at
+
+
+def test_a_new_shapes_place_and_size_are_both_in_sight(app, win):
+    """Size was at the bottom of the panel, under the look, the parent and the physics, and new shapes came in away from the
+    middle (every table bot, 2026-12-24)."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QScrollArea
+
+    w = win
+    w.resize(1920, 1080)
+    w.set_shading("wire")  # the panel is what is looked at
+    for kind, _word, _art, _tip, params, up in w.SHAPES:
+        w.add_shape(kind)
+        settle(app, w)
+        key = w.ops.current()[0]
+        assert w.engine.object_place(key)["location"] == pytest.approx([0.0, 0.0, up]), kind
+        app.processEvents()
+        base = "field_box" if kind == "floor" else kind
+        assert w.engine.get_node(key)["type"] == base
+        for field in ((key, "location", "x"), *((o, k, a) for o, k, a in w._lens_spins if k in params)):
+            s = w._lens_spins[field]
+            box = s.parentWidget()
+            while box is not None and not isinstance(box, QScrollArea):
+                box = box.parentWidget()
+            seen = box.viewport()
+            assert seen.rect().contains(s.mapTo(seen, QPoint(0, 0))) and seen.rect().contains(s.mapTo(seen, s.rect().bottomRight())), (kind, field)
+        w.send("new_scene")
+        settle(app, w)
+
+
+def test_wide_letters_do_not_push_the_fields_out_of_the_panel(app, win):
+    """One long button made the whole panel wider than it shows, and every field's end was cut off (Windows without the app's
+    fonts, 2026-12-25)."""
+    import re
+
+    w, was = win, win.styleSheet()
+    try:
+        w.setStyleSheet(re.sub(r"font-size: *(\d+)px", lambda m: f"font-size: {round(int(m[1]) * 1.8)}px", was))
+        w.add_shape("field_box")
+        settle(app, w)
+        app.processEvents()
+        assert w.params.width() == w._params_scroll.viewport().width()
+        s = w._lens_spins[(w.ops.current()[0], "location", "x")]
+        assert s.mapTo(w.params, s.rect().bottomRight()).x() < w.params.width()
+    finally:
+        w.setStyleSheet(was)
+        w.send("new_scene")
+        settle(app, w)
+
+
+def test_tab_goes_down_the_size_of_a_box(app, win):
+    """A bot, 2026-12-25: Tab after a new size lost the field, and the next keys went to the view."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    w = win
+    w.activateWindow()
+    w.add_shape("field_box")
+    settle(app, w)
+    node = w.selected_node
+    size = [f for f in w._fields(w._params_scroll) if "size" in f.accessibleName().lower()][:3]
+    assert len(size) == 3, [f.accessibleName() for f in w._fields(w._params_scroll)]
+    QTest.mouseClick(size[0].lineEdit(), Qt.MouseButton.LeftButton)
+    for n in ("0.4", "0.5", "1.2"):
+        QTest.keyClicks(QApplication.focusWidget(), n)
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
+        settle(app, w)
+        assert QApplication.focusWidget() is not w.viewport and w._params_scroll.isAncestorOf(QApplication.focusWidget())
+    assert w.engine.scene.graph["nodes"][node]["params"]["size"] == pytest.approx([0.4, 0.5, 1.2])
+
+
+def test_the_colour_picker_shows_its_numbers():
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QAbstractSpinBox
+
+    from orrunfx.app.widgets import colour_dialog
+
+    d = colour_dialog(QColor("#1f7acd"))
+    boxes = d.findChildren(QAbstractSpinBox)
+    assert len(boxes) >= 6 and all(b.buttonSymbols() == QAbstractSpinBox.ButtonSymbols.NoButtons for b in boxes)
+    d.deleteLater()

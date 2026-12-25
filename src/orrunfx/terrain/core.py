@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import detail as _detail
+from . import grading as _grading
 from . import macro as M
 from . import heightmap as _heightmap
 from . import patterns as _patterns
@@ -130,7 +131,8 @@ class Terrain:
         return self._key
 
     def macro_key(self) -> str:
-        return _k({"world": self.world, "macro": self.macro_params, "features": list(self.features)})
+        shapes = [f for f in self.features if f["kind"] != "grading"]  # levelled ground is laid over the land, not solved with it
+        return _k({"world": self.world, "macro": self.macro_params, "features": shapes})
 
     @property
     def seed(self) -> int:
@@ -220,18 +222,20 @@ class Terrain:
         for f in self.features:  # roads flatten last, at full resolution
             if f["kind"] == "spline" and f["spline"] == "road":
                 h = _road(self, f, x, y, h)
+            elif f["kind"] == "grading":
+                h = _grading.graded(f, x, y, h)
         water = layers["water"]
         layers["water"] = np.where(water > h, water, -np.inf)
         return h, layers
 
     def _detail(self, i: int, s: dict, x, y) -> np.ndarray:
         cell = float(s.get("cell", self.cell / 8.0))
-        prefix_key = _k({"t": Terrain(self.world, self.macro_params, self.features, self.stages[:i]).recipe(),
-                         "s": s})
+        bare = Terrain(self.world, self.macro_params, [f for f in self.features if f["kind"] != "grading"], self.stages[:i])
+        prefix_key = _k({"t": bare.recipe(), "s": s})
         p = dict(s, coarse_cell=self.cell)
 
         def prefix(X, Y):
-            return self._eval(X, Y, i)[0]
+            return bare._eval(X, Y)[0]
 
         def area_of(X, Y):
             r = self.solve()

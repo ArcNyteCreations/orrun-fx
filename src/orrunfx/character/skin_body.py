@@ -29,7 +29,7 @@ from .regions import nails, vein_field, veins
 from .skin_maps import CHANNELS, NAMES
 from .skin_surface import CharacterSource
 
-VERSION = 7  # of what the cache holds: raise it when the bake changes
+VERSION = 10  # of what the cache holds: raise it when the bake changes
 DETAIL_MM = 1.0  # the skin's cell and texel
 DETAIL_RANGE = (0.5, 4.0)
 TILE_R = 8
@@ -301,7 +301,7 @@ class SkinBody:
     # -- skins ----------------------------------------------------------------------------------------------------------
     def key(self, skin: R.Skin, seed: int, extra: str = "") -> str:
         s = {**R.SURFACE, **skin.surface}
-        rest = json.dumps([seed, *(s[k] for k in ("roughness", "oiliness", "scatter", "pores", "wrinkles"))])
+        rest = json.dumps([seed, *(s[k] for k in ("roughness", "oiliness", "scatter", "pores", "wrinkles", "definition"))])
         return hashlib.sha256((skin.key(extra) + rest).encode()).hexdigest()[:20]
 
     def ready(self, key: str) -> bool:
@@ -354,7 +354,7 @@ class SkinBody:
         if "friction" in at.weights:
             s, tone = {**R.SURFACE, **skin.surface}, skin.base("tone")
             RL.wear(st, brick, facing, at.p, at.weights, TILE_R, float(tone.p["age"] if tone is not None else R.TONE["age"]),
-                    float(s["pores"]), float(s["wrinkles"]), seed)  # fmt: skip
+                    float(s["pores"]), float(s["wrinkles"]), seed, float(s["definition"]))  # fmt: skip
         return st
 
     def eyes(self, world: np.ndarray) -> list[np.ndarray]:

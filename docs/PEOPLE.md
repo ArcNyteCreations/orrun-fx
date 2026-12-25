@@ -26,7 +26,12 @@ Face. A click on someone in the view picks them. Each control is one command bel
 ## Who
 
 `new_person(name, age, sex, weight, height_m, face, tone, eyes, shirt, shorts)` blends the MakeHuman artists' shapes (CC0) for that
-age and puts our skeleton in. It takes about a minute with the skin's colours.
+age and puts our skeleton in. It takes one to four minutes with the skin.
+
+**Their skin is the creator's** (docs/characters/SKIN.md): pigment and blood by part of the face and body, light freckles on pale skin,
+moles that come with the years, pores at their real width (small on children), fine lines and fingerprints, and a sheen that is not the
+same everywhere. It is made with the person, from `tone` and `age`; someone made before 2026-12-24 keeps the plain painted skin until they
+are made again. The skin nodes and the Skin page still dress creator bodies only.
 
 **Everyone gets a T-shirt and shorts that are part of the body**: the skin beneath is not in the file. An adult can go without
 (`base_layer=False`). Someone under 18 can't: there is no setting for it. Child shapes are drawn by artists, never scanned or
@@ -86,6 +91,9 @@ Long hair is laid on the shoulders, or on the clothes there, wherever the head t
 on), brows natural, thin, thick, straight, arched and bushy. A beard follows the jaw when the person talks.
 
 ## Moving and looking
+
+These work on people from `new_person` and on bodies imported from an FBX with face shapes (Character Creator's, say).
+
 
 - `character_motion(name, "stand")`: motion capture of a real person at ease, and some seventy more: waves, walks, fights. Poses,
   "walk to here", "sit on this" and the rest of what people can be told to do: [MOTIONS.md](MOTIONS.md).

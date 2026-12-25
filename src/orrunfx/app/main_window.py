@@ -10,6 +10,7 @@ on the worker thread; the window only draws snapshots and sends commands.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import re
@@ -143,6 +144,7 @@ from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..render.object_settings import gone
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..core.village_commands import VILLAGE_COMMANDS, VILLAGE_READS
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
 from ..interchange import READS as SCENE_READS
 from ..library.commands import LIBRARY_COMMANDS
@@ -521,6 +523,26 @@ class ScrubSpinBox(QDoubleSpinBox):
             self.setStyleSheet(style)
             self.setToolTip(tip)
 
+    def event(self, e):
+        """A key no number holds, pressed with the mouse over the view or another editor, is that editor's: what was typed is
+        taken first. Shift+D after a typed value did nothing until Return (bots, 2026-12-24)."""
+        if e.type() == QEvent.Type.ShortcutOverride and self._not_a_number(e):
+            from .widgets import EditorFocus
+
+            there = EditorFocus.under_mouse()
+            if there is not None and there.window() is self.window():
+                self.interpretText()
+                there.setFocus(Qt.FocusReason.MouseFocusReason)  # leaving the field takes its number
+                QApplication.sendEvent(there, e)  # does it want the key before the window's shortcuts
+                return True
+        return super().event(e)
+
+    @staticmethod
+    def _not_a_number(e) -> bool:
+        if e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
+            return False  # copy, paste, undo in the field; the window's own shortcuts reach it anyway
+        return e.key() == Qt.Key.Key_Home or Qt.Key.Key_F1 <= e.key() <= Qt.Key.Key_F12 or e.text() == " " or (e.text() or chr(0))[0].isalpha()
+
     half_typed = False  # keys were typed that are not taken yet (Qt's own isModified misses the first key after a refill)
 
     def focusOutEvent(self, e):
@@ -562,7 +584,7 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
-              "add_shape": "Adding a shape", "place_object": "Placing it", "transform_object": "Moving it", "duplicate_object": "Duplicating it", "combine_objects": "Cutting it",
+              "add_shape": "Adding a shape", "place_object": "Placing it", "transform_object": "Moving it", "duplicate_object": "Duplicating it", "combine_objects": "Cutting it", "join_objects": "Joining them",
               "transform_objects": "Moving them", "duplicate_objects": "Duplicating them", "attach_object": "Attaching it", "detach_object": "Detaching it",
               "remove_object": "Deleting it", "rename_object": "Renaming it", "terrain_build": "Building the terrain", "set_fabric": "Changing the fabric", "object_look": "Changing its look", "object_collides": "Changing what it stops",
               "show_object": "Showing or hiding it", "activate_object": "Selecting it", "key_object": "Keying it", "build": "Updating the scene",
@@ -805,6 +827,10 @@ class MainWindow(QMainWindow):
 
         self.plant_mode = PlantMode(self)  # Plant mode: branches drawn on a tree and trimmed off it
         self.plant_mode.attach()
+        from .village_mode import VillageMode
+
+        self.village_mode = VillageMode(self)  # Village mode: single buildings picked, moved and changed in the shot
+        self.village_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
         from .paint_mode import PaintMode
@@ -879,8 +905,8 @@ class MainWindow(QMainWindow):
         self.act_next = A("Next Frame", lambda: self.step(1), ".", "frame_next")
         self.act_prev = A("Previous Frame", self.prev_frame, ",", "frame_prev")
         self.act_start = A("Jump to Start", self.jump_start, "Shift+Left", "rew")
-        self.act_end = A("Jump to Last Cooked Frame", self.jump_end, "Shift+Right", "ff")
-        self.act_reset = A("Reset Simulation", self.reset, "Home", "file_refresh")
+        self.act_end = A("Jump to End", self.jump_end, "Shift+Right", "ff")
+        self.act_reset = A("Reset Simulation", self.reset, "Shift+Home", "file_refresh")
         self.act_cook = A("Cook to End", lambda: self.cook_to(self.slider.range_out), None, "render_animation")
         self.act_bake = A("Bake to End", lambda: self.bake(), None, "file_refresh",
                           tip="Simulate to the end of the play range in a separate process, saving every frame to a "
@@ -894,7 +920,7 @@ class MainWindow(QMainWindow):
         self.realtime_btn = A("Real-time Playback", lambda _: self._update_play_interval(), None, "time",
                               checkable=True, checked=False,
                               tip="On: play at the scene frame rate. Off: show every frame as fast as it cooks.")
-        self.act_frame = A("Frame All", self.frame_all, None, "zoom_all")
+        self.act_frame = A("Frame All", self.frame_all, "Home", "zoom_all")
         self.act_max = A("Toggle Maximize Area", lambda: self.toggle_maximize(self.area_under_cursor() or "viewport"),
                          "Ctrl+Space", "fullscreen_enter")  # fmt: skip
         self.act_about = A("About orrun-fx", self.about)
@@ -1063,8 +1089,8 @@ class MainWindow(QMainWindow):
         self.act_turn = A("Rotate", lambda: self.ops.start("turn"), None, "tool_rotate", tip="Rotate the selection  (R)")
         self.act_scale = A("Scale", lambda: self.ops.start("scale"), None, "tool_scale", tip="Scale the selection  (S)")
         self.act_duplicate = A("Duplicate", self.ops.duplicate, None, "tool_duplicate", tip="A copy of the selection, which then follows the mouse  (Shift+D)")
-        self.act_travel = A("Move from Here to There", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
-                            tip="It follows the mouse to where it should go, and gets there over time: no keys to set")
+        self.act_travel = A("Animate to Point", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
+                            tip="Click where it should end up: it travels there over time, along a path you can bend, with no keys to set")
         self.act_rename = A("Rename", self.rename_selected, None, "greasepencil", tip="Type a new name in the list  (F2)")
         self.act_key = A("Insert Keyframe", lambda: self.ops.key(), None, "keyframe_hlt", tip="Key its location, rotation and scale at this frame  (I)")
         def filled(word, art, fill):
@@ -1074,16 +1100,17 @@ class MainWindow(QMainWindow):
             m.aboutToShow.connect(lambda: fill(m))
             return m
 
-        self.attach_menu = filled("Attach", "linked", self.ops.fill_attach)
-        self.detach_menu = filled("Detach", "unlinked", self.ops.fill_detach)
+        self.attach_menu = filled("Parent", "linked", self.ops.fill_attach)
+        self.detach_menu = filled("Clear Parent", "unlinked", self.ops.fill_detach)
         self.group_menu = filled("Group", "object_group", self.ops.fill_group)
         self.pivot_menu = filled("Several Turn About", "orientation", self.ops.fill_pivot)
         self.cut_menu, self.join_menu, self.overlap_menu = (
             self._combine_menu(*m) for m in (("Cut Hole With", "cut", "The picked shape loses what is inside another one"),
                                              ("Join With", "join", "The picked shape and another one become one shape"),
                                              ("Keep Overlap With", "overlap", "Only what is in both shapes stays")))
+        self.act_join_shapes = A("Join", lambda: self.ops.join(), None, None, tip="The picked shapes become one object  (Ctrl+J)")
         self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, self.pivot_menu, None, self.act_duplicate, self.act_rename, self.act_key, self.act_travel,
-                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.group_menu, None, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
+                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.group_menu, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
         self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
                                  tip="Select tool  (W)")
         self.act_select_none = A("Select None", self.deselect, "Alt+A", "x")
@@ -1237,6 +1264,10 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_max)
         m.addAction(self.act_search)
         m.addAction(self.act_start_screen)
+        for menu in (m, sh, ov):  # a tick, not a picture that hides whether it is on
+            for a in menu.actions():
+                if a.isCheckable():
+                    a.setIconVisibleInMenu(False)
 
     def _build_topbar(self):
         bar = QFrame()
@@ -1517,6 +1548,7 @@ class MainWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.params = QWidget()
         self.params.setObjectName("panel")
+        self.params.setMinimumWidth(1)  # as wide as the panel, whatever its longest button asks for: nothing scrolls sideways
         self.params_layout = QVBoxLayout(self.params)
         self.params_layout.setContentsMargins(8, 8, 8, 8)
         self.params_layout.setSpacing(6)
@@ -2452,7 +2484,7 @@ class MainWindow(QMainWindow):
         area.body_layout.addWidget(body, 1)
         self.viewport_hint = self._build_viewport_hint(self.viewport)
         self.viewport.on_pick = self._on_pick
-        self.viewport.on_pick_node = self.pick_node
+        self.viewport.on_pick_node = self.click_node
         self.viewport.on_field_drag = self._field_gesture_preview
         self.viewport.on_field_gesture = self._field_gesture
         # Slot (width, depth) and Draw Cut (shape, mode, cut_depth, grid, sides, corner_radius, inset_width), metres
@@ -2716,6 +2748,15 @@ class MainWindow(QMainWindow):
             return sorted(n for n, d in nodes.items()
                           if str(d.get("type", "")).startswith("field_") and d.get("type") != "field_to_mesh")
         return source.split("|")
+
+    def click_node(self, node: str) -> None:
+        """A click on a surface in the view picks the object it is part of, as a click on its row in the list does: the
+        same settings, and the arrows where it is. A double click goes into the shape that made that surface."""
+        key, inside = SO.of_node(self.engine.scene.graph, node), SO.parents(self.engine.scene.graph)
+        while key in inside:  # a part of a joined object, a cutter: the whole of it
+            key = inside[key]
+        end = self.ops.end(key) if key is not None else None
+        self.pick_node(node if end is None or self.viewport.into_part else end)
 
     def pick_node(self, node: str) -> None:
         """Select the graph node that made the surface clicked in the viewport (a field shape, or the cutter that
@@ -3088,11 +3129,9 @@ class MainWindow(QMainWindow):
               ("floor", "Plane", "mesh_plane", "A flat floor, 10 m wide, its top at ground height", {"size": (10.0, 10.0, 0.1)}, -0.05))
 
     def add_shape(self, kind: str) -> None:
-        """Add a plain shape as an object of its own, standing on the ground where the camera looks."""
+        """Add a plain shape as an object of its own, standing on the ground at the origin, where Blender's 3D cursor starts."""
         type_, word, _icon, _tip, params, up = next(s for s in self.SHAPES if s[0] == kind)
-        at = self.viewport.middle_point() if kind != "floor" else [0.0, 0.0, 0.0]
-        self._graph_edit("add_shape", type="field_box" if kind == "floor" else type_, name=word,
-                         params={**params, "center": [round(at[0], 3), round(at[1], 3), round(at[2] + up, 3)]})
+        self._graph_edit("add_shape", type="field_box" if kind == "floor" else type_, name=word, params={**params, "center": [0.0, 0.0, up]})
 
     def _wire_from_selected(self, node_type: str):
         """(source, output, input) to wire a new node of node_type under the one selected node, or None."""
@@ -3505,7 +3544,7 @@ class MainWindow(QMainWindow):
             icon_button("frame_prev", "Previous frame  (,)", self.prev_frame),
             self.play_btn,
             icon_button("frame_next", "Next frame, cooking it if needed  (.)", lambda: self.step(1)),
-            icon_button("ff", "Jump to the last cooked frame  (Shift+Right)", self.jump_end),
+            icon_button("ff", "Jump to end of range  (Shift+Right)", self.jump_end),
         ]
         hd.add(join(transport))
         hd.stretch()
@@ -3570,6 +3609,7 @@ class MainWindow(QMainWindow):
         self.scene_dope = SceneDopePanel(self.slider, self._scene_keys, self.slider.setValue)
         self.scene_dope.sheet.resized = self._dope_resized
         self.scene_dope.sheet.on_mirror = self._mirror_key
+        EditorFocus.install(self.scene_dope.sheet)
         self.scene_dope.sheet.on_refused = lambda why: self.notice(why, 5000)
         self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
         self.scene_dope.hide()
@@ -3586,7 +3626,7 @@ class MainWindow(QMainWindow):
         self.notice_label.setStyleSheet(f"color: {TOKENS['text']};")
         self._notice_timer = QTimer(self)
         self._notice_timer.setSingleShot(True)
-        self._notice_timer.timeout.connect(lambda: self.notice_label.setText(""))
+        self._notice_timer.timeout.connect(self._notice_over)
         # cook progress lives in the status bar, as Blender shows job progress
         self.cook_label = QLabel("")
         self.cook_bar = QProgressBar()
@@ -3607,6 +3647,22 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.status_right)
         ver = QLabel(f"orrun-fx {__version__}  ")
         sb.addPermanentWidget(ver)
+
+    _refused: tuple[str, Callable[[], bool]] | None = None
+
+    def refuse(self, text: str, still: Callable[[], bool]) -> None:
+        """Say why something can't be done, for as long as ``still`` says that it can't. Another notice may pass over it."""
+        self._refused = (text, still)
+        self.notice(text, 6000)
+
+    def _notice_over(self) -> None:
+        self.notice_label.setText("")
+        if self._refused is not None:
+            text, still = self._refused
+            if still():
+                self.notice(text, 1500)
+            else:
+                self._refused = None
 
     def notice(self, text: str, ms: int = 5000) -> None:
         self.notice_label.setText(text + "   ")
@@ -4463,6 +4519,8 @@ class MainWindow(QMainWindow):
         self.notice(f"{dict((k, l) for k, _, l, _ in shadings())[mode]} shading", 2000)
         self._show_heat_scale()
         self._show_light()
+        if (paint := getattr(self, "paint_mode", None)) is not None and paint.active and paint.panel is not None:
+            paint.panel.sync()  # it says when this view doesn't draw paint
 
     # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
     SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
@@ -5030,7 +5088,7 @@ class MainWindow(QMainWindow):
             name = stem
             while name in taken:
                 name, n = f"{stem}{n}", n + 1
-            self.notice(f"Importing {_P(path).name}: fitting our skeleton, then its textures (1 to 4 minutes)", 8000)
+            self.notice(f"Importing {_P(path).name}: fitting our skeleton, then its textures (2 to 5 minutes)", 8000)
             self.send("import_body", path=path, name=name)
 
     def edit_sliders(self, name: str, values: dict, final: bool) -> None:
@@ -5212,7 +5270,9 @@ class MainWindow(QMainWindow):
             Entry("Step one frame", "Action", lambda: self.step(1), "."),
             Entry("Previous frame", "Action", self.prev_frame, ","),
             Entry("Jump to start", "Action", self.jump_start, "Shift ←"),
-            Entry("Reset simulation", "Action", self.reset, "Home"),
+            Entry("Jump to end", "Action", self.jump_end, "Shift →"),
+            Entry("Jump to last simulated frame", "Action", self.jump_cooked),
+            Entry("Reset simulation", "Action", self.reset, "Shift+Home"),
             Entry(f"Undo {h['undo'][-1]}" if h["undo"] else "Undo", "Action", self.undo, "Ctrl+Z", enabled=bool(h["undo"])),
             Entry(f"Redo {h['redo'][0]}" if h["redo"] else "Redo", "Action", self.redo, "Ctrl+Shift+Z",
                   enabled=bool(h["redo"])),
@@ -5231,9 +5291,10 @@ class MainWindow(QMainWindow):
             *(Entry(m.title(), "Object", lambda m=m: m.popup(QCursor.pos()), "", m.menuAction().toolTip())
               for m in (self.cut_menu, self.join_menu, self.overlap_menu)),
             Entry("Scale object", "Object", lambda: self.ops.start("scale"), "S"),
-            Entry("Move from here to there", "Object", lambda: self.ops.start("move", travel=True),
-                  hint="Animate it without keys: pick where it goes and how many seconds it takes (tween, travel, fly, slide)"),
+            Entry("Animate to point", "Object", lambda: self.ops.start("move", travel=True),
+                  hint="Animate it without keys: pick where it goes and how many seconds it takes (move from here to there, tween, travel, fly, slide)"),
             Entry("Rename object", "Object", self.rename_selected, "F2"),
+            Entry("Join the picked shapes", "Object", self.ops.join, "Ctrl+J"),
             Entry("Insert keyframe", "Object", self.ops.key, "I", hint="Key the picked object's location, rotation and scale at this frame"),
             Entry("Add rigid box node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
             Entry("Add fluid block node", "Node", lambda: self.add_object("fluid_block"), "Tab"),
@@ -5383,6 +5444,11 @@ class MainWindow(QMainWindow):
         self.slider.setValue(min(self.slider.range_in, self.last_cooked))
 
     def jump_end(self) -> None:
+        """To End, as in every other app; the status says when that frame is not simulated yet."""
+        self.stop()
+        self.slider.setValue(self.slider.range_out)
+
+    def jump_cooked(self) -> None:
         self.stop()
         self.slider.setValue(self.last_cooked)
 
@@ -5876,7 +5942,7 @@ class MainWindow(QMainWindow):
             self._update_undo_buttons()
             self._scene_changed(self.slider.value())
         if name in RIG_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
-                                            "load_scene", "new_scene", "connect", "disconnect"):
+                                            "load_scene", "new_scene", "connect", "disconnect", "join_objects"):
             self.rig_mode.on_done(name, result)
         draws = CURVE_COMMANDS + RETOPO_COMMANDS
         if name in draws and name not in CURVE_READS + RETOPO_READS:  # Curve / Retopo mode changed the scene
@@ -5889,7 +5955,9 @@ class MainWindow(QMainWindow):
             self.retopo_mode.on_done(name, result)
         if name == "plant_shape" or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.plant_mode.on_done(name, result)
-        if name in PLANT_COMMANDS and name not in PLANT_READS:  # plants, own maps and what was drawn on the land
+        if name in VILLAGE_COMMANDS or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
+            self.village_mode.on_done(name, result)
+        if name in PLANT_COMMANDS and name not in PLANT_READS or name in VILLAGE_COMMANDS and name not in VILLAGE_READS:  # plants, villages, own maps and what was drawn on the land
             self._refresh_scene()
             self._update_undo_buttons()
             self._scene_changed(self.slider.value())
@@ -5946,7 +6014,10 @@ class MainWindow(QMainWindow):
             self.create_name = character
             self.notice(f"Made {character}: shape it in the Create area")
         elif name == "import_body" and character:
-            notes = ((result or {}).get("look") or {}).get("notes", [])
+            face = (result or {}).get("face") or {}
+            notes = [*((result or {}).get("look") or {}).get("notes", []), *face.get("notes", [])]
+            if face.get("can"):
+                notes.insert(0, "its face can " + " and ".join(face["can"]))
             self.notice(". ".join([f"Imported {character}: pose it in Animate or the Character workspace", *notes]),
                         12000 if notes else 5000)
         elif name in ("promote_character", "publish_character") and isinstance(result, dict):
@@ -5996,6 +6067,8 @@ class MainWindow(QMainWindow):
             self.curve_mode.on_failed(message)
         if message.startswith("plant_shape:"):
             self.plant_mode.on_failed(message)
+        if message.startswith("building_change:"):
+            self.village_mode.on_failed(message)
         if message.startswith("land_draw:"):
             self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
@@ -6092,10 +6165,29 @@ class MainWindow(QMainWindow):
         pattern window), unless cooked frames are on show."""
         if not self.frames:
             first = not (self.viewport.snapshot is not None and getattr(self.viewport.snapshot, "cloth", None))
+            if getattr(self, "_resim", None) is not None:
+                snap = self._keep_flowing(snap)
             self.viewport.set_snapshot(snap)
             self._show_heat_scale()
             if first and snap.cloth:
                 self.viewport.frame_all()
+
+    def _keep_flowing(self, snap: Snapshot) -> Snapshot:
+        """The start of an edited scene, with the water, smoke and sand of the picture before until the simulation being built
+        shows its own: they were gone from the view for seconds after every edit (judges, 2026-12-24)."""
+        was, scene = self.viewport.snapshot, self.engine.scene
+        if was is None:
+            return snap
+        keep: list[str] = []
+        if scene.fluids and snap.points is None:
+            keep += ["points", "speeds", "points_total"]
+        if scene.gas_domains and snap.gas_volume is None and snap.gas_points is None:
+            keep += ["gas_points", "gas_density", "gas_heat", "gas_voxel", "gas_volume"]
+        if scene.mpm_bodies and not snap.mpm:
+            keep += ["mpm", "mpm_radius", "mpm_surfaces", "mpm_grains"]
+        if getattr(scene, "liquid_bodies", None) and not snap.liquid_surfaces:
+            keep += ["liquid_surfaces"]
+        return replace(snap, **{k: getattr(was, k) for k in keep})
 
     def _scrub(self, frame: int) -> None:
         # scrub through cached frames instantly; nothing is re-simulated
@@ -6161,6 +6253,7 @@ class MainWindow(QMainWindow):
                                  else PRESETS[self.preset].label if self.preset in PRESETS
                                  else "recovered (unsaved)" if self.recovered_from else "untitled")
         self.viewport.hidden &= set(scene.object_names())
+        typing = self._name_being_typed()
         self.outliner.blockSignals(True)
         self.outliner.clear()
 
@@ -6262,6 +6355,7 @@ class MainWindow(QMainWindow):
             self.outliner.addTopLevelItem(empty)
         self._hang_rows(scene)
         self._mark_rows()
+        self._type_on(typing)
         self.outliner.blockSignals(False)
         self._apply_find_filter()
         self._refresh_empties()
@@ -6413,7 +6507,7 @@ class MainWindow(QMainWindow):
             if it is None or it.data(0, MEMBER_ROW) or now is None:
                 continue
             part = f", {joint_word(now.part)}" if now.type == "BONE" else ""
-            it.setToolTip(0, f"Attached to {self.ops._word(now.parent)}{part}. " + it.toolTip(0))
+            it.setToolTip(0, f"Parent: {self.ops._word(now.parent)}{part}. " + it.toolTip(0))
             it.setIcon(0, icon("linked", "active"))
             above = up
             while above is not None and above is not it:
@@ -6524,6 +6618,8 @@ class MainWindow(QMainWindow):
             todo += [it.child(k) for k in range(it.childCount())]
         return None
 
+    _named_row = ""  # the row whose name box opened last
+
     def _rename_row(self, it: QTreeWidgetItem) -> None:
         if not (self._row_key(it) or it.data(0, GROUP_ROW)):
             return
@@ -6531,7 +6627,33 @@ class MainWindow(QMainWindow):
         it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
         self.outliner.blockSignals(was)
         self.outliner.scrollToItem(it)
+        self._named_row = it.data(0, GROUP_ROW) or self._row_key(it) or ""
         self.outliner.editItem(it, 0)
+
+    def _name_box(self) -> QLineEdit | None:
+        """The name box open in the list (one just closed is still there, hidden)."""
+        return next((b for b in self.outliner.viewport().findChildren(QLineEdit) if b.isVisible()), None)
+
+    def _name_being_typed(self) -> tuple[str, str, int, int] | None:
+        """(row, text, where the picked part of it starts, its length) of the name box open in the list."""
+        box = self._name_box()
+        if box is None:
+            return None
+        start = box.selectionStart()
+        return (self._named_row, box.text(), start if start >= 0 else box.cursorPosition(), len(box.selectedText()))
+
+    def _type_on(self, typing: tuple[str, str, int, int] | None) -> None:
+        """The list was filled again while a name was typed in it: the box is opened again with what it held. Without it the
+        rest of the name ran as shortcuts (bots, 2026-12-24)."""
+        row, text, start, length = typing or ("", "", 0, 0)
+        it = next((r for r in self._list_rows() if row and (r.data(0, GROUP_ROW) or self._row_key(r)) == row), None)
+        if it is None:
+            return
+        self._rename_row(it)
+        box = self._name_box()
+        if box is not None:
+            box.setText(text)
+            box.setSelection(start, length) if length else box.setCursorPosition(start)
 
     def _row_changed(self, it: QTreeWidgetItem, column: int) -> None:
         """A row's name was typed over."""
@@ -6575,9 +6697,21 @@ class MainWindow(QMainWindow):
         if name == "duplicate_object":
             self.ops.start("move")
         elif len(self.engine.list_objects()["objects"]) == 1:
-            QTimer.singleShot(200, self, self.frame_all)
+            self._frame_when_seen = result["node"]
+            self._frame_first()
         if self.stage is not None and self.stage.side_page() is None:
             self.toggle_drawer("Lens", True)
+
+    def _frame_first(self) -> None:
+        """Bring the first shape of a scene into view, once the view has it."""
+        node, v = getattr(self, "_frame_when_seen", None), self.viewport
+        if node is None:
+            return
+        if node not in self.engine.scene.graph["nodes"]:
+            self._frame_when_seen = None
+        elif node in (getattr(v.overlay_field, "node", None), getattr(v.overlay_display, "label", None)):
+            self._frame_when_seen = None
+            self.frame_all()
 
     def _added_several(self, keys: list[str]) -> None:
         self.ops.set_picked(keys)
@@ -7099,7 +7233,8 @@ class MainWindow(QMainWindow):
             return None
         line = f.lineEdit() if isinstance(f, QAbstractSpinBox) else f if isinstance(f, QLineEdit) else None
         typed = (line.text(), line.cursorPosition()) if line is not None and (line.isModified() or getattr(f, "half_typed", False)) else None
-        held = (fields.index(f), len(fields), type(f), f.accessibleName(), typed)
+        like = [w for w in fields if type(w) is type(f) and w.accessibleName() == f.accessibleName()]
+        held = (fields.index(f), len(fields), type(f), f.accessibleName(), typed, like.index(f), len(like))
         f.blockSignals(True)  # it goes away half typed: that is not a value to take
         if line is not None:
             line.blockSignals(True)
@@ -7109,10 +7244,10 @@ class MainWindow(QMainWindow):
     def _give_field_back(self, room: QWidget, held: tuple | None) -> None:
         if held is None:
             return
-        i, n, kind, name, typed = held
+        i, n, kind, name, typed, k, many = held
         fields = self._fields(room)
         same = [w for w in fields if type(w) is kind and w.accessibleName() == name]
-        f = fields[i] if len(fields) == n and fields[i] in same else same[0] if len(same) == 1 else None
+        f = fields[i] if len(fields) == n and fields[i] in same else same[k] if len(same) == many else None
         if f is None:
             return
         f.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -7252,6 +7387,18 @@ class MainWindow(QMainWindow):
 
     def _scene_keys(self, edits: dict) -> None:
         """The Dope Sheet moved, scaled, retyped or deleted keys: one undo step for all their channels."""
+        from ..anim import keys as KEYS
+        from .scene_dope import JOINT, rig_keys
+
+        rigs: dict[str, dict] = {}
+        for (node, chan), keys in edits.items():
+            if chan.startswith(JOINT):  # each key's value says which of the joint's keys it was
+                was = rig_keys(self.engine.scene.graph["nodes"][node])[chan[len(JOINT):]]
+                rigs.setdefault(node, {})[chan[len(JOINT):]] = [
+                    KEYS.make(k[0], KEYS.value(o), k[2], **KEYS.extras(o)) for k in keys for o in [was[int(k[1])]]]
+        for node, keys in rigs.items():
+            self._graph_edit("rig_set_keys", node=node, keys=keys)
+        edits = {at: keys for at, keys in edits.items() if not at[1].startswith(JOINT)}
         if any(owner in self._bodies for owner, _ in edits):
             bent = sorted({o for (o, chan), keys in edits.items() if o in self._bodies and not chan.startswith("muscle:")
                            and _bent(self._bodies[o][1].channels.get(chan, []), keys)})  # fmt: skip
@@ -7381,7 +7528,7 @@ class MainWindow(QMainWindow):
         if got is not None and got[1] and self.ops.end(got[0]) == node_id:  # a whole object: its place, then its shape
             from . import transform_panel
 
-            base = transform_panel.fill(self, got[0])
+            base = transform_panel.fill(self, got[0], under=lambda base: self._fill_sizes(node_id, base))
             if base is not None:
                 self._pick = (got[0], node_id)
                 self._fill_shape(node_id, base)
@@ -7412,6 +7559,11 @@ class MainWindow(QMainWindow):
             from . import plant_panel
 
             self.params_layout.addWidget(plant_panel.build(self, node_id))
+        if t.category == "village":  # single buildings are changed in the shot
+            from . import village_mode
+
+            if (panel := village_mode.lens(self, node_id)) is not None:
+                self.params_layout.addWidget(panel)
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
         if t.name == "sim_scene":
@@ -7424,8 +7576,8 @@ class MainWindow(QMainWindow):
                 self.params_layout.addWidget(shapes)
         self.params_layout.addStretch(1)
 
-    def _fill_shape(self, end: str, base: str) -> None:
-        """An object's own settings under its Transform: the shape it starts from, then the steps that make it."""
+    def _fill_sizes(self, end: str, base: str) -> None:
+        """The size and form of the shape an object starts from, right under its Transform: what is set first on a new one."""
         node = self.engine.get_node(base)
         t = G.type_for(node)
         values = self._values_now(base, node["params"])
@@ -7435,7 +7587,10 @@ class MainWindow(QMainWindow):
             panel = PropPanel(t.label.removeprefix("Field "))
             self._rows(panel, node["type"], NODE_OWNER + base, values, keys, t.params)
             self.params_layout.addWidget(panel)
-        if t.category == "field":
+
+    def _fill_shape(self, end: str, base: str) -> None:
+        """The rest of an object's own settings: the shapes and steps that make it."""
+        if G.type_for(self.engine.get_node(base)).category == "field":
             from . import shapes_panel
 
             shapes = shapes_panel.build(self, end)
@@ -7799,7 +7954,7 @@ class MainWindow(QMainWindow):
                         template_fields.append(lf)
             effects = tuple(m for m in (mesh(k) for k in engine.effect_outputs() if k != disp) if m is not None)
             effects += tuple(m for m, lf, _e in others if m is not None and lf is None)
-            return status, display, live, err, templates, template_fields, effects, tuple(lf for _m, lf, _e in others if lf is not None)
+            return status, display, live, err, templates, template_fields, effects, tuple(lf for _m, lf, _e in others if lf is not None), frame
 
         if not jobs.sync:
             self._show_quick_paint(g, frame, field_view)
@@ -7844,7 +7999,8 @@ class MainWindow(QMainWindow):
         if isinstance(result, str):
             self._log("error", result, {})
             return
-        status, display, live, err, templates, template_fields, effects, others = result
+        status, display, live, err, templates, template_fields, effects, others, drawn_at = result
+        self.viewport.overlay_frame = drawn_at
         if err:
             self._log("error", f"field view: {err}", {})
         if self.pending == 0:
@@ -7866,6 +8022,7 @@ class MainWindow(QMainWindow):
         self._bake_fine(live)
         for lv in others:
             self._bake_fine_other(lv)
+        self._frame_first()
         self._refresh_handles()
         self._sync_field_shelf()
         self.cut_mode.refreshed()
@@ -9053,6 +9210,8 @@ class MainWindow(QMainWindow):
         if frame == getattr(self, "_anim_frame", None):
             return
         self._anim_frame = frame
+        if getattr(self, "stage", None) is not None:  # every readout at once, not at the next look round
+            self.stage.set_frame(int(frame), self.slider.range_out)
         if getattr(self, "camera_view", None) is not None:
             self.camera_view.sync()  # cameras move with the playhead
         self.curves.set_frame(frame)
@@ -9562,13 +9721,16 @@ class MainWindow(QMainWindow):
             from .plant_draw import PlantBox
 
             self.plant_mode.panel = PlantBox(self.viewport, self.plant_mode, self.stage)
+            from .village_mode import VillageBox
+
+            self.village_mode.panel = VillageBox(self.viewport, self.village_mode, self.stage)
             self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
             self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
             from .paint_panel import PaintPanel
 
             self.paint_mode.panel = PaintPanel(self.viewport, self.paint_mode, self.stage)
             for box in (self.edit_panel, self.sculpt_panel, self.rig_panel, self.curve_mode.panel, self.retopo_mode.panel,
-                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
+                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel, self.village_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
                 self.stage.sidebar.adopt(box)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
@@ -9658,6 +9820,8 @@ class MainWindow(QMainWindow):
             self.ops.popup(self.ops.fill_detach)
         elif e.key() == Qt.Key_G and e.modifiers() == Qt.ControlModifier:
             self.ops.popup(self.ops.fill_group)
+        elif e.key() == Qt.Key.Key_J and e.modifiers() == Qt.KeyboardModifier.ControlModifier:
+            self.ops.join()
         elif e.key() == Qt.Key_G and e.modifiers() == Qt.ShiftModifier:
             self.ops.popup(self.ops.fill_grouped)
         else:
@@ -10170,6 +10334,9 @@ class MainWindow(QMainWindow):
         r = getattr(self.viewport, "_rendered", None) if self.viewport.shading == "rendered" else None
         if r is not None and r.preparing:
             return "Getting the Rendered view ready…"
+        behind = getattr(self.viewport, "behind", None)  # a view that paints at once never is
+        if behind is not None and behind():
+            return "Drawing the view…"
         wants = getattr(self.viewport, "wants_frames", None)  # the Rendered view is still gathering light
         return "Rendering the view…" if wants is not None and wants() else ""
 
@@ -10232,14 +10399,14 @@ class MainWindow(QMainWindow):
         elif self.play_timer.isActive():
             self.stage.set_status("cooking", "Playing", frame, self.slider.range_out)
         elif self.frames and frame > self.last_cooked:  # past the cache: say the shot shows an older frame
-            self.stage.set_status("stale", f"Not cooked yet · showing frame {self.last_cooked}", frame,
+            self.stage.set_status("stale", f"Not simulated: press Play · showing frame {self.last_cooked}", frame,
                                   self.slider.range_out)
         elif doing := self.background_work():
             self.stage.set_status("cooking", doing, frame, self.slider.range_out)
         elif self.frames or not names:  # with nothing simulated there is nothing to cook
             self.stage.set_status("cooked", "Ready", frame, self.slider.range_out)
         else:
-            self.stage.set_status("stale", "Not cooked", frame, self.slider.range_out)
+            self.stage.set_status("stale", "Not simulated: press Play", frame, self.slider.range_out)
         self.stage.set_playing(self.play_timer.isActive())
 
     def _leg_tools(self) -> list:
@@ -10257,6 +10424,11 @@ class MainWindow(QMainWindow):
         """The frames the selected object (or node) has keys on: the ruler's diamonds."""
         node = self.engine.scene.graph["nodes"].get(self.selected_node or self.selected or "")
         out = {round(_K.frame(k)) for keys in (node or {}).get("anim", {}).values() for k in keys}
+        rig = getattr(self, "rig_mode", None)
+        if rig is not None and rig.active:  # Rig mode: the keys of its joints
+            from .scene_dope import rig_keys
+
+            out |= {round(_K.frame(k)) for keys in rig_keys(self.engine.scene.graph["nodes"].get(rig.pose_node or "", {})).values() for k in keys}
         return sorted(out)
 
     def _range_typed(self, start: int, end: int) -> None:

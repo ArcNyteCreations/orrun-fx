@@ -210,7 +210,7 @@ class AttachCommands:
                 raise CommandError(f"{name} is already a part of {self._name(on)} and moves with it")
         path = AT.simulated_child(self.scene, key)
         if kind == "simulated" and not path:
-            raise CommandError(f"{name} is moved by the simulation, so it can't hang on something. Attach a shape instead and turn on Collides, "
+            raise CommandError(f"{name} is moved by the simulation, so it can't hang on something. Attach a shape instead and turn on Collision, "
                                "or weld it to a rigid box")  # fmt: skip
         known = AT.known_before(self.scene, data, on)
         for c in AT.children(data, key, deep=True) if not known else ():  # what hangs on it goes along
@@ -224,7 +224,7 @@ class AttachCommands:
             raise CommandError(f"{name} acts on the simulation, so it can only hang on what moves by keys, not on {self._name(on)}")
         if "collides" in SO.records(data).get(key, {}) and not known:
             raise CommandError(f"things collide with {name}, so it can only hang on what moves by keys, not on {self._name(on)}. Turn its "
-                               "Collides off first")  # fmt: skip
+                               "Collision off first")  # fmt: skip
         if not self._cooked_to(on, frame):
             raise CommandError(f"where {self._name(on)} is at frame {frame:g} is not known yet: play or bake up to it first")
 

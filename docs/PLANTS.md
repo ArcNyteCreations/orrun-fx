@@ -59,6 +59,10 @@ Tint filters over the pigments, twisting limbs, crowns of any profile, and light
 from flowers. **Glow by**: always, *near* (wakes as someone comes, through **Plants React**), or *map* (wherever a map of yours is
 strong). **Drifting Spores** lets motes, pollen or lights drift off a plant on the wind.
 
+Grass has **Worn** (Low plant, `herb.worn`, 0 to 1): the share of blades that wind, feet and animals have got at. Some are snapped and
+hang over, some bitten off with a blunt end, some lie flat, some are dry and pale, and a patch is made of nine different tufts, not three.
+0, the setting of every species, is fresh grass.
+
 ## Climate and season
 
 Climate is data on an area; nothing is simulated. A **Climate** node is one of 12 kinds (temperate, boreal, savanna, desert and

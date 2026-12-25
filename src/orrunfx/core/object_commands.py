@@ -15,7 +15,7 @@ from . import scene_objects as SO
 from . import validate as V
 
 OBJECT_COMMANDS = ("list_objects", "add_shape", "rename_object", "show_object", "object_look", "object_collides", "activate_object", "transform_object",
-                   "object_place", "place_object", "duplicate_object", "combine_objects", "remove_object", "key_object")
+                   "object_place", "place_object", "duplicate_object", "combine_objects", "join_objects", "remove_object", "key_object")
 OBJECT_READS = ("list_objects", "object_place")
 COMBINE = {"cut": "subtract", "join": "union", "overlap": "intersect"}  # how: the Field Boolean's mode
 # a transform node for each kind of result: (its type, the wire's name)
@@ -64,6 +64,9 @@ class ObjectCommands:
     _let_go: Any
     motion: Any
     own_space: Any
+    _cooked_to: Any
+    _bake: Any
+    attach_object: Any
     _undo: Any
     _redo: Any
     field: Any
@@ -742,6 +745,97 @@ class ObjectCommands:
         end = self._edit(f"{how} {SO.label(data, key)}", change)
         return {"id": SO.of_node(self.scene.graph, end), "node": end}
 
+    def join_objects(self, objects: list, frame: float = 0.0) -> dict:
+        """Make several solid shapes one object, so that joints can go between them (Rig mode) and they move as one. The first
+        keeps its name, place and look, which all of it takes; the others become its parts, listed under it. A rig that the first
+        has already gets them as parts too. All stay where they are at ``frame``: the parts are let go from what they were attached to,
+        and what hung on them hangs on the whole. One undo step."""
+        from .commands import CommandError, _check
+
+        _check(V.check_number, frame, "frame", -1e6, 1e6)
+        if not isinstance(objects, list) or len(set(map(str, objects))) < 2:
+            raise CommandError("Name two shapes or more to join")
+        data = self.scene.graph
+        got = list(dict.fromkeys(self._shape(str(o)) for o in objects))
+        if len(got) < 2:
+            raise CommandError("They are one object already")
+        for i, (key, n) in enumerate(got):
+            if self._kind_of(data, n) != "field":
+                raise CommandError(f"{SO.label(data, key)} is not a solid shape, so it can't be joined")
+            if any(n in SO.upstream(data, m) for j, (_, m) in enumerate(got) if j != i):
+                raise CommandError(f"{SO.label(data, key)} is already a part of another one of them")
+        key, a = got[0]
+        parts = [k for k, _ in got[1:]]
+        steps = AT.chain(data, a)
+        rig = next((i for i, n in enumerate(steps) if data["nodes"][n]["type"] in ("rig", "rig_pose")), None)
+        if rig is not None and AT._movers(data, steps[:rig]) != steps[:rig]:
+            rig = None  # cut or bent after its rig: the parts go beside all of it
+        back = np.eye(4)
+        if rig:  # moved since it was rigged: what goes into the rig is moved along with it, so it is put back by as much first
+            M = AT._moved(G.Graph(data), steps[:rig], frame, float(self.scene.settings.fps))
+            _x, R, k = AT.split(M)
+            if not np.allclose(M[:3, :3], k * R, atol=1e-6 * max(1.0, k)):
+                raise CommandError(f"{SO.label(data, key)} was stretched after it was rigged, so nothing can be added to its rig: scale it evenly first")
+            back = np.linalg.inv(M)
+        held = [k for k in parts if AT.stages((data.get("props") or {}).get(k))]
+        if set(AT.parents_of(data, key)) & set(parts):  # it hung on what becomes a part of it
+            held.append(key)
+        for k in held:
+            for p in AT.parents_of(data, k):
+                if not self._cooked_to(p, frame):
+                    raise CommandError(f"where {SO.label(data, p)} is at frame {frame:g} is not known yet: play or bake up to it first")
+        hung = []  # (what hangs on a part all the time, how)
+        for k, st in AT.attached(data).items():
+            if len(st) == 1 and st[0].parent in parts and not st[0].part and k not in (key, *parts) and not AT.loops(data, k, key):
+                hung.append(k)
+
+        with self._as_one(f"join {len(got)} objects"):
+            if held:
+                self._let_go(held, True, frame)
+            if not np.allclose(back, np.eye(4), atol=1e-12):
+                for k in parts:
+                    self._bake(k, back)
+            end = self._join_parts(key, parts, rig is not None)
+            for k in hung:
+                self.attach_object([k], key, keep=True, frame=frame)
+        return {"id": key if key in SO.records(self.scene.graph) else SO.of_node(self.scene.graph, end), "node": end}
+
+    def _join_parts(self, key: str, parts: list[str], rigged: bool) -> str:
+        """The union of the parts with an object, before its rig when it has one. Returns the object's last step."""
+        from ..fields.commands import _insert_after
+
+        a = self._shape(key)[1]
+        others = [self._shape(k)[1] for k in parts]
+
+        def out(g: G.Graph, n: str) -> str:
+            return next(s.name for s in g.type_of(n).outputs if s.type == "field")
+
+        def change(g: G.Graph) -> None:
+            for n in (a, *others):
+                SO.adopt(g, n)
+            under = a
+            if rigged:  # a rig joints the parts that go into it
+                under = next(n for n in AT.chain(g.data, a)[::-1] if g.nodes[n]["type"] in ("rig", "rig_pose"))
+                under = next(e["from"] for e in g.links if e["to"] == under and e["in"] == "field")
+            both = under
+            if not (g.nodes[under]["type"] == "field_boolean" and g.nodes[under]["params"].get("mode") == COMBINE["join"]):
+                x, y = g.nodes[under]["pos"]
+                both = g.add_node("field_boolean", g.unique_id(f"{under}_join"), {"mode": COMBINE["join"]}, [x + 220.0, y])
+                if g.nodes[under].get("net"):
+                    g.edit_node(both)["net"] = g.nodes[under]["net"]
+                if under == a:
+                    g.connect(under, out(g, under), both, "a")
+                else:
+                    _insert_after(g, under, both, "a")
+            for n in others:
+                g.connect(n, out(g, n), both, "b")
+            end = both if under == a else a
+            SO.put(g.data, SO.of_node(g.data, a) or key, node=end)
+            g.data["display"] = end
+
+        self._edit(f"join {len(parts) + 1} objects", change)
+        return self.scene.graph["display"]
+
     def duplicate_object(self, object: str, move: list | None = None) -> dict:
         """A copy of an object, with its own steps, beside it by ``move`` [m] (none: in the same place, as in Blender,
         ready to be moved). It becomes the active one. One undo step."""
@@ -815,11 +909,11 @@ class ObjectCommands:
         _check(V.check_number, frame, "frame", -1e6, 1e6)
         if object in self.scene.object_names():
             raise CommandError(f"{SO.label(self.scene.graph, object)} is moved by the simulation, so its place can't be keyed. Key a shape "
-                               "instead, and turn on Collides for it to push simulated things")  # fmt: skip
+                               "instead, and turn on Collision for it to push simulated things")  # fmt: skip
         key, node = self._shape(object)
         carrier, node = self._carried(node)
         if carrier and what in ("all", "location"):
-            raise CommandError(f"{SO.label(self.scene.graph, key)} already moves from here to there. Change where and when in its Move "
+            raise CommandError(f"{SO.label(self.scene.graph, key)} is already animated to a point. Change where and when in its Animate to Point "
                                "settings, or key only its rotation or scale")  # fmt: skip
         kind = self._kind_of(self.scene.graph, node)
         if kind not in MOVER:

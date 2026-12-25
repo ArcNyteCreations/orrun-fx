@@ -21,7 +21,7 @@ from . import store as S
 KINDS: dict[str, tuple[str, str | None]] = {
     "object": ("Objects", "object"), "model": ("Models", "model"), "material": ("Materials", None),
     "lighting": ("Lighting", "lighting"), "sky": ("Skies", "sky"), "effect": ("Smoke, fire and weather", None),
-    "terrain": ("Terrains", None), "plant": ("Plants", None), "scene": ("Scenes", "scene"), "node": ("Node assets", None),
+    "terrain": ("Terrains", None), "plant": ("Plants", None), "building": ("Buildings", None), "scene": ("Scenes", "scene"), "node": ("Node assets", None),
 }
 PICTURES = Path(__file__).with_name("pictures")
 BUILT_IN = "Orrun FX"
@@ -110,11 +110,22 @@ def _plants() -> list[dict]:
     return out + [row(f"life:{k.replace(' ', '_')}", "plant", v.label, v.help, tags=["scatter", "age"], group="Signs of life and age") for k, v in SIGNS.items()]
 
 
+def _buildings() -> list[dict]:
+    from ..village.design import KINDS as MADE
+    from ..village.folk import FREE
+    from ..village.sets import PLACES, RUINS
+
+    out = [row(f"place:{k}", "building", p.label, p.help + ". Every house can be changed", tags=["village", p.people], group=p.group) for k, p in PLACES.items()]
+    out += [row(f"house:{k.replace(' ', '_')}", "building", title(k), FREE[k][3] if k in FREE else "Built of single stones, beams and straw; its size, style, people and age can be changed", tags=["building"], group="Buildings") for k in MADE]
+    return out + [row(f"ruin:{k}", "building", r.label, r.help, tags=["ruin", "age"], group="Ruins") for k, r in RUINS.items()]
+
+
 def _starts() -> list[dict]:
+    from ..core.places import GROUP, PLACES
     from ..scene.presets import PRESETS
 
-    return [row(f"start:{k}", "scene", p.label, p.description, tags=["start"], group="Start scenes")
-            for k, p in PRESETS.items()]
+    return [row(f"start:{k}", "scene", p.label, p.description, tags=["start", *(["place"] if p.group == GROUP else [])],
+                group=GROUP if p.group == GROUP else "Start scenes") for k, p in {**PLACES, **PRESETS}.items()]
 
 
 def _smart() -> list[dict]:
@@ -126,7 +137,7 @@ def _smart() -> list[dict]:
 
 @lru_cache(maxsize=1)
 def _built_in() -> tuple[dict, ...]:
-    return tuple(r for make in (_lighting, _effects, _weather, _forces, _covers, _terrains, _rocks, _plants, _starts, _smart) for r in make())
+    return tuple(r for make in (_lighting, _effects, _weather, _forces, _covers, _terrains, _rocks, _plants, _buildings, _starts, _smart) for r in make())
 
 
 def _shelf() -> list[dict]:

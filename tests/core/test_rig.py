@@ -477,3 +477,81 @@ def test_kinematic_springs_read_their_static_tension():
     assert row["tension"] == pytest.approx(50.0 - 200.0)
     with pytest.raises(CommandError, match="preload needs a stiffness"):
         e.rig_joint_set(out["rig"], "coil", {"stiffness": 0.0})
+
+
+def moved_arm(turn: float = 0.0, scale: float = 1.0):
+    """Three boxes on top of each other, each copied and moved as an object, made one model and rigged."""
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.new_scene()
+    a = e.add_shape("field_box", name="Base", params={"size": [1, 1, 1], "center": [0, 0, 0.5]})["id"]
+    b = e.duplicate_object(a, move=[0, 0, 1.05])["id"]
+    c = e.duplicate_object(b, move=[0, 0, 1.05])["id"]
+    if turn or scale != 1.0:
+        e.place_object(b, rotation=[0, 0, turn], scale=scale)
+    got = e.join_objects([a, b, c])
+    r = e.rig_add(got["node"])
+    return e, r["rig"], r["pose"]
+
+
+@pytest.mark.parametrize("turn, scale", [(0.0, 1.0), (30.0, 0.8)])
+def test_a_part_that_was_moved_as_an_object_can_be_picked_and_bent(turn, scale):
+    from orrunfx.fields import select as SEL
+
+    e, rig, pose = moved_arm(turn, scale)
+    plain = next(k["from"] for k in e.scene.graph["links"] if k["to"] == rig)
+    P = np.random.default_rng(0).uniform([-1, -1, -0.2], [1, 1, 3.4], (4000, 3))
+    assert np.allclose(e.field(plain).recipe().evaluate(P)[0], e.field(rig).recipe().evaluate(P)[0], atol=1e-6), "the same model"
+    parts = [SEL.pick(e.field(pose), np.array([3.0, 0.1, z]), np.array([-1.0, 0, 0]), "part").name for z in (0.5, 1.55, 2.6)]
+    assert len(set(parts)) == 3
+    got = e.rig_chain(rig, "arm", points=[[0, 0, 0.02], [0, 0, 1.02], [0, 0, 2.07], [0, 0, 3.05]], bind=True)
+    assert [got["bound"][p]["bone"] for p in parts] == ["arm.1", "arm.2", "arm.3"]
+    e.rig_pose_set(pose, "arm.3", [0.0, 90.0, 0.0])
+    lo, hi = e.field(pose).bounds()
+    assert hi[0] == pytest.approx(1.03, abs=0.06) and hi[2] == pytest.approx(2.57, abs=0.06), "only the top box lies over"
+
+
+def test_a_bone_takes_only_the_parts_it_runs_through():
+    e, rig, _pose = moved_arm()
+    got = e.rig_bone(rig, "top", [0, 0, 2.2], [0, 0, 3.0], bind=True)
+    assert len(got["bound"]) == 1
+    assert e.rig_bone(rig, "low", [0, 0, 0.1], [0, 0, 0.9])["bound"] == {}
+
+
+def test_the_keys_of_a_joint_are_replaced_as_the_timeline_does():
+    from orrunfx.core.commands import CommandError
+
+    e, rig, pose = moved_arm()
+    e.rig_chain(rig, "arm", points=[[0, 0, 0], [0, 0, 1], [0, 0, 2], [0, 0, 3]], bind=True)
+    e.rig_pose_set(pose, "arm.2", [0.0, 40.0, 0.0])
+    e.rig_key(pose, ["arm.2"], 0)
+    e.rig_set_keys(pose, {"arm.2": [[12, [0.0, 40.0, 0.0], "linear"], [24, [0.0, 0.0, 0.0], "smooth"]]})
+    assert e.rig_report(pose, 24)["rows"] and [k[0] for k in e._channels(pose)["arm.2"]["keys"]] == [12, 24]
+    e.rig_set_keys(pose, {"arm.2": []})
+    assert e._channels(pose)["arm.2"] == {"value": [0.0, 40.0, 0.0]}
+    with pytest.raises(CommandError, match="no keys"):
+        e.rig_set_keys(pose, {"arm.1": []})
+
+
+@pytest.mark.parametrize("first", ["low", "top"])
+def test_an_arm_of_hinges_hangs_together_whichever_is_made_first(first):
+    """Bots, 2026-12-25: a hinge on the seam of two boxes hung the upper one on the base, and it stayed in the air."""
+    e, rig, pose = moved_arm()
+    low, top = "field_box2", "field_box3"
+    at = {low: [0.5, 0, 1.025], top: [0.5, 0, 2.075]}
+    for b in (low, top) if first == "low" else (top, low):
+        e.rig_body(rig, b, [b])
+        got = e.rig_joint(rig, "hinge", parent="auto", child=b, id=b, anchor=at[b], axis=[0, 1, 0])
+    assert got.get("rehung", []) == ([] if first == "low" else [top])
+    parents = {j["child"]: j["parent"] for j in e._rig(rig)["joints"]}
+    assert parents == {low: "world", top: low}
+    e.rig_joint_remove(rig, top)
+    e.rig_joint_remove(rig, low)
+    made = e.rig_chain(rig, "arm", points=[[0, 0, 0], [0, 0, 1.02], [0, 0, 2.07], [0, 0, 3.05]], bind=True)
+    assert len(made["bound"]) == 3, "a body left without its joint is free for the bones"
+
+
+def test_a_mast_drawn_a_little_askew_gets_no_twin():
+    e, rig, _pose = moved_arm()
+    assert e.rig_chain(rig, "mast", points=[[0.1, 0, 0], [0.04, 0, 1], [0.0, 0, 2]])["bones"] == ["mast.1", "mast.2"]

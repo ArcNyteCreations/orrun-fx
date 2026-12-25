@@ -309,7 +309,7 @@ class RigControls:
     def _root4_at(self, t: float) -> np.ndarray:
         from ..solvers.character import root_at
 
-        c = self.w.engine.scene.find(self.name) if self.name else None
+        c = self._character()
         return np.array((root_at(c, t) if c is not None else None) or (0.0,) * 4, float)
 
     def _root_at(self, t: float) -> np.ndarray:
@@ -593,9 +593,13 @@ class RigControls:
         if self.name:
             self.w._graph_edit("anim_bake", name=self.name)
 
+    def _character(self):
+        """The rigged character; None with none, or when it has just been deleted and Rig mode hasn't been left yet."""
+        return next((o for o in self.w.engine.scene.objects() if o.name == self.name), None) if self.name else None
+
     def hold_state(self) -> str:
         """What the animator said about the joint picked last at this frame ("auto": nothing)."""
-        c = self.w.engine.scene.find(self.name) if self.name else None
+        c = self._character()
         f = self.time() * float(c.fps) if c is not None else 0.0
         return next((x["state"] for x in (c.contacts if c is not None else [])
                      if x["joint"] == self.picked() and x["start"] - 1e-3 <= f <= x["end"] + 1e-3), "auto")  # fmt: skip
@@ -607,7 +611,7 @@ class RigControls:
     def set_hold(self, state: str) -> None:
         """Say what the picked joint does from the key before this frame to the key after."""
         j = self.picked()
-        c = self.w.engine.scene.find(self.name) if self.name else None
+        c = self._character()
         if j is None or c is None:
             return
         s = float(self.w.engine.scene.settings.fps)
@@ -639,7 +643,7 @@ class RigControls:
 
     def _ask_ghost(self) -> None:
         """Work the ghost out again on a thread if the motion changed since the last one."""
-        c = self.w.engine.scene.find(self.name) if self.ghost_on and self.name else None
+        c = self._character() if self.ghost_on else None
         if c is None or self.closed:
             return
         import copy
@@ -682,7 +686,7 @@ class RigControls:
     def ghost_spans(self) -> list[dict]:
         """The ghost's spans in scene frames, each with its state in words ("working" while a newer one is made)."""
         g = self.ghost_data
-        c = self.w.engine.scene.find(self.name) if self.name else None
+        c = self._character()
         if not self.ghost_on or g is None or c is None:
             return []
         s = float(c.fps) / float(self.w.engine.scene.settings.fps)
@@ -705,11 +709,11 @@ class RigControls:
     def ghost_layer(self) -> dict | None:
         from ..character.motion import PHYSICS
 
-        c = self.w.engine.scene.find(self.name) if self.name else None
+        c = self._character()
         return next((x for x in (c.layers if c is not None else []) if x["name"] == PHYSICS), None)
 
     def accept_ghost(self) -> None:
-        c = self.w.engine.scene.find(self.name) if self.name else None
+        c = self._character()
         span = self._ghost_range(c) if c is not None else None
         if c is not None and span is not None:
             s = float(c.fps) / float(self.w.engine.scene.settings.fps)
@@ -904,7 +908,7 @@ class RigControls:
     def muscle_value(self, muscle: str) -> float:
         from ..solvers.character import activation_at
 
-        c = self.w.engine.scene.find(self.name) if self.name else None
+        c = self._character()
         if c is None or not muscle:
             return 0.0
         try:
@@ -923,7 +927,7 @@ class RigControls:
             self.w._graph_edit("set_param", name=self.name, param="activation", value="motion" if on else "keys")
 
     def from_motion(self) -> bool:
-        c = self.w.engine.scene.find(self.name) if self.name else None
+        c = self._character()
         return c is not None and c.activation == "motion"
 
     def limits_list(self, n: int = 5) -> list[tuple[str, float, str]]:

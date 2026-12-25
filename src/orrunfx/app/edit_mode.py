@@ -26,10 +26,10 @@ from PySide6.QtWidgets import QWidget
 
 from .theme import TOKENS
 
-MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land", "plant")
+MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land", "plant", "village")
 MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "paint": "Paint", "rig": "Rig", "curve": "Curve",
-              "retopo": "Retopo", "land": "Land", "plant": "Plant"}
-DRAW_MODES = ("curve", "retopo", "paint", "land", "plant")  # win.curve_mode, win.retopo_mode (draw_modes.py), win.paint_mode, win.land_mode, win.plant_mode
+              "retopo": "Retopo", "land": "Land", "plant": "Plant", "village": "Village"}
+DRAW_MODES = ("curve", "retopo", "paint", "land", "plant", "village")  # win.curve_mode, win.retopo_mode (draw_modes.py), win.paint_mode, win.land_mode, win.plant_mode, win.village_mode
 NOT_READY: dict[str, str] = {}  # modes still being built (none now: Sculpt M3 and Rig R1 are live)
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")
@@ -366,6 +366,8 @@ class EditMode(QObject):
 
     # -- modes ----------------------------------------------------------------------------------------------
     def set_mode(self, mode: str) -> bool:
+        if self.win.ops.moving:  # a copy that still follows the mouse stays where it is: the next click is the new mode's
+            self.win.ops.finish()
         was, self.win.engine.own_space = self.win.engine.own_space, self._own_space(mode)
         ok = self._set_mode(mode)
         if not ok:

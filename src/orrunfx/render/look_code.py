@@ -15,7 +15,7 @@ from ..core import nodegraph as _G  # noqa: F401  (first: the node modules load 
 from ..core import look_nodes, looks
 from ..core import pointprog as PP
 from ..core import values as V
-from ..core.pictures import texels
+from ..core.pictures import Picture, packed
 from ..core.values import Value
 
 # what a hit knows without the geometry's help: size and where it is in matgraph.slang's MgIn
@@ -38,7 +38,7 @@ class _Writer:
         self.sizes, self.own, self.slots = sizes, own, slots
         self.numbers: list[np.ndarray] = []
         self.count = 0
-        self.pictures: dict[int, int] = {}  # where a picture's pixels are, by their address: two that share one hold it once
+        self.shared: dict[int, tuple[int, np.ndarray]] = {}  # pictures by address: (where the number that says where it stands is, its pixels)
         self.rays = False
         self.lamps = False
 
@@ -53,20 +53,19 @@ class _Writer:
         for k in V.attrs_of(outs.values()):  # places a step to the side
             if k.endswith(("__du", "__dv")) and k[:-4] in self.slots:
                 known[k] = self.sizes[k[:-4]]
-        t, params = V.program(outs, known)
-        at = {}
-        for k, v in params.items():
-            where = v.__array_interface__["data"][0] if isinstance(v, np.ndarray) else None
-            at[k] = self.pictures[where] if where in self.pictures else self.add(v)
-            if where is not None:
-                self.pictures[where] = at[k]
+        t, params = V.program(outs, known, pixels=False)
+        big = {k for k, v in params.items() if isinstance(v, Picture)}
+        at = {k: self.add(v) for k, v in params.items() if k not in big}
 
         def table(name, n, x, picture=None):
             if picture is None:
                 return f"mg_table(s.u + {at[name]}, {n}, {x})"
             src, wrap, smooth = picture
-            h, w = texels(src).shape[:2]
-            return f"mg_image(s.u + {at[name]}, int2({w}, {h}), {wrap}, {smooth}, {x})"
+            h, w = params[name].shape
+            a, how = packed(src)
+            if id(a) not in self.shared:
+                self.shared[id(a)] = (self.add([0.0, 0.0]), a)
+            return f"mg_image(mg_where(s.u + {self.shared[id(a)][0]}), {how}, int2({w}, {h}), {wrap}, {smooth}, {x})"
 
         code = PP.slang(t, "U_", table)
         out = []
@@ -80,7 +79,7 @@ class _Writer:
                 src = f"mg_attr_step(s, {self.slots[k[:-4]]}, {int(k.endswith('v'))}){_SWIZ[n]}"
             out.append(f"        {_T[n]} A_{k} = {src};")
         for k, v in params.items():
-            if len(v) <= 4 and re.search(rf"\bU_{k}\b", code):
+            if k in at and len(v) <= 4 and re.search(rf"\bU_{k}\b", code):
                 out.append(f"        {_T[len(v)]} U_{k} = mg_u{len(v)}(s.u + {at[k]});")
         out += [f"        {_T[n]} A_{k} = {_T[n]}(0.0f);" for k, n in t.writes.items() if k not in t.reads]
         self.rays |= any(f"{r}(s," in code for r in ("mg_ao", "mg_bevel", "mg_ray4", "mg_lamp"))
@@ -162,7 +161,7 @@ def matgraph(s: looks.Shader, sizes: dict[str, int], lamps=(), field: bool = Fal
     for g in ("time", "frame", "dt", "index", "count"):
         code = code.replace(f"G_{g}", "0.0f")
     return MatGraph((d + "\n" + code) if d else code, n, np.concatenate([np.zeros(0, np.float32), *w.numbers]), attrs, bits, any("sss" in x.has for x in s.lobes), w.rays, s.through is not None,
-                    "N" if "N" in attrs else "")  # fmt: skip
+                    "N" if "N" in attrs else "", [*w.shared.values()])  # fmt: skip
 
 
 def plain(v: Value, given: dict, spare) -> np.ndarray:

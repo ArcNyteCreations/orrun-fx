@@ -144,18 +144,30 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             g_hair_skip = skip;  // FR8: fibres show in the guides and shade AO
             // on past what the camera does not see. One call of scene_query in one loop: a second one is inlined too, and
             // doubled this program's compile time
-            Hit h;
+            Hit h = hit_none(tmax);
             float past = 0.0;
             for (int j = 0; ; j++)
             {
+                g_sheet_back = past > 0.0 && h.kind == 1 ? 1.0e-5 : 0.0;
                 h = scene_query(ro + rd * past, rd, skip >= 0 || j > 0 ? 0.0 : RAY_EPS, tmax - past, 0);
-                if (fr.has_vis == 0 || k != 0 || j >= 256 || h.kind == 0) break;
+                if (k != 0 || j >= 256 || h.kind == 0) break;
+                if (R.g_thin != 0 && h.kind == 1)  // a card whose holes only the picture knows (opacity 0 here): what is behind it
+                {
+                    int cp = R.g_mat_pidx[R.g_tris[h.prim].w];
+                    if (cp >= 0 && R.g_pmats[cp].opacity <= 0.0)
+                    {
+                        past += h.t + 1.0e-5;
+                        continue;
+                    }
+                }
+                if (fr.has_vis == 0) break;
                 int row = h.kind == 4 ? int(R.g_st_hair2[R.g_st_curve[h.prim]].w)
                                       : 1 + (h.kind == 3 ? R.g_inst[h.prim].mat : R.g_tris[h.prim].w);
                 if ((R.g_vis[row].x & 1) == 0) break;
                 if (h.kind == 4) g_hair_skip = h.prim;
                 past += h.t + (h.kind == 4 ? 0.0 : 1.0e-5);
             }
+            g_sheet_back = 0.0;
             if (h.kind != 0) h.t += past;
             GlowHit gh;
             gh.prim = -1;
@@ -261,6 +273,7 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
                     float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
                     pm.roughness = rmv.x;
                     pm.metallic = rmv.y;
+                    pm.spec_level *= s_shine;
                     float4 anv = shade_aniso(fs);  // painted marks: the lobe along them
                     if (anv.w >= 0.0) pm.aniso = anv.w;  // the tiles' 0 (painted isotropic) wins too
                     if (anv.w > 0.0) { pm.ax_x = anv.x; pm.ax_y = anv.y; pm.ax_z = anv.z; }

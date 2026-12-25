@@ -67,6 +67,13 @@ SEED_PORE = 0x9E3779B9
 SEED_PORE_KEEP = 0x5BD1E995
 PORE_DENSITY_MAX = 600.0  # per cm^2: the pores tile's top value
 PORE_LATTICE_MM = 10.0 / np.sqrt(PORE_DENSITY_MAX)  # one fixed jittered lattice; density picks which points are pits
+# Pits up to this radius (mm) are as deep as they are wide and all alike. Wider ones, a face's visible pores, are shallow dips: the
+# more they pass it, the nearer to PORE_FLAT_MM deep, each its own width from here up to the full radius, up to PORE_SHALLOW of
+# their depth less, and stretched along the skin's tension by up to PORE_STRETCH. Deep round ones looked like pin pricks (Arc).
+PORE_DEEP_MM = 0.125
+PORE_FLAT_MM = 0.06
+PORE_SHALLOW = 0.8
+PORE_STRETCH = 0.4  # the lattice's neighbours reach no further
 PORE_KEEP_SOFT = 0.05  # a pit grows in over this much of the occupancy as density rises past its own threshold
 SEED_CELL = 0x85EBCA6B
 # C3 dynamic wrinkles: gain per unit of compression strain (1 - lmin) and of stretch (lmax - 1), (creases, relief),
@@ -148,7 +155,9 @@ def core_weight(p: np.ndarray, singular: np.ndarray | None, mm_unit: float) -> n
     return w
 
 
-def h_pores(p_mm: np.ndarray, n: np.ndarray, density: np.ndarray, size: np.ndarray) -> np.ndarray:
+def h_pores(p_mm: np.ndarray, n: np.ndarray, density: np.ndarray, size: np.ndarray, t: np.ndarray | None = None,
+            a: np.ndarray | None = None) -> np.ndarray:
+    """Pits (mm, <= 0) of ``density`` a cm^2 and ``size`` mm across. ``t``, ``a``: the tension (:func:`tension_axis`)."""
     out = np.zeros(len(p_mm))
     on = density > 0.5
     if not on.any():
@@ -158,6 +167,10 @@ def h_pores(p_mm: np.ndarray, n: np.ndarray, density: np.ndarray, size: np.ndarr
     S = np.full(len(pm), PORE_LATTICE_MM)
     occ = density[on] / PORE_DENSITY_MAX
     rho = 0.5 * size[on]
+    wide = np.maximum(rho - PORE_DEEP_MM, 0.0)
+    flat = np.minimum(wide / PORE_DEEP_MM, 1.0)
+    pull = np.zeros(len(pm)) if a is None else flat * (1.0 - 1.0 / (1.0 + np.minimum(a[on], PORE_STRETCH)) ** 2)
+    along = np.zeros_like(pm) if t is None else t[on]
     q = pm / S[:, None]
     c = np.floor(q).astype(np.int64)
     best = np.zeros(len(pm))
@@ -169,11 +182,16 @@ def h_pores(p_mm: np.ndarray, n: np.ndarray, density: np.ndarray, size: np.ndarr
                 v = pt - pm
                 dn = (v * nn).sum(1)
                 r = np.linalg.norm(v - dn[:, None] * nn, axis=1)
-                x = np.clip(r / rho, 0.0, 1.0)
+                r = np.sqrt(np.maximum(r * r - pull * (v * along).sum(1) ** 2, 0.0))
                 keep = 1.0 - smoothstep(PORE_CUT[0] * S, PORE_CUT[1] * S, np.abs(dn))  # no pit pops in or out
-                u = hash3(cc, SEED_PORE_KEEP)[:, 0]
+                own = hash3(cc, SEED_PORE_KEEP)
+                u = own[:, 0]
+                ri = np.where(wide > 0, PORE_DEEP_MM + wide * own[:, 1], rho)
+                deep = np.minimum(rho, PORE_DEEP_MM) + (PORE_FLAT_MM - PORE_DEEP_MM) * flat
+                deep = deep * (1.0 - PORE_SHALLOW * own[:, 2] * flat)
+                x = np.clip(r / ri, 0.0, 1.0)
                 keep = keep * smoothstep(u - PORE_KEEP_SOFT, u + PORE_KEEP_SOFT, occ)
-                pit = np.where(r < rho, -rho * (1 - x * x) ** 2 * keep, 0.0)
+                pit = np.where(r < ri, -deep * (1 - x * x) ** 2 * keep, 0.0)
                 best = np.minimum(best, pit)
     out[on] = best
     return out
@@ -471,8 +489,8 @@ def height(bs, p: np.ndarray, n: np.ndarray, mm_unit: float = 1e-3, parts: bool 
     hr = h_ridge(v["ridge_depth"][:, 0], phi, core)
     crest = core * smoothstep(*CREST, 0.5 * (1 + np.cos(phi))) + (1.0 - core) * 0.5
     crest = np.where(v["ridge_depth"][:, 0] > 0.005, crest, 1.0)
-    hp = h_pores(p_mm, n, v["pores"][:, 0], v["pores"][:, 1]) * crest
     t, a = tension_axis(v["tension_dir"], FT.facing_of(n), n)
+    hp = h_pores(p_mm, n, v["pores"][:, 0], v["pores"][:, 1], t, a) * crest
     hl = h_relief(p_mm, v["relief"][:, 0], v["relief"][:, 1], t, a)
     fp = np.broadcast_to(np.asarray(fp_mm, np.float64), (len(p),))
     if fp.max() > 0:

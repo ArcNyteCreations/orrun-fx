@@ -19,7 +19,8 @@ from .core import Terrain
 
 def terrain_nodes(graph: dict) -> dict:
     nodes = (graph or {}).get("nodes", {})
-    return {k: n for k, n in nodes.items() if str(n.get("type", "")).startswith("terrain_")}
+    on_land = {ln.get("to") for ln in (graph or {}).get("links", []) if ln.get("in") == "terrain"}
+    return {k: n for k, n in nodes.items() if str(n.get("type", "")).startswith("terrain_") or n.get("type") == "village_layout" and k in on_land}  # (a village levels it)
 
 
 def shown_node(graph: dict) -> str | None:
@@ -32,7 +33,7 @@ def shown_node(graph: dict) -> str | None:
     feeds_field = [ln["from"] for ln in links if nodes[ln["to"]]["type"] == "terrain_to_field" and ln["in"] == "terrain"]
     if feeds_field:
         return feeds_field[-1]
-    read = {ln["from"] for ln in links if ln.get("out") == "terrain"}
+    read = {ln["from"] for ln in links if ln.get("out") in ("terrain", "land")}
     ends = [k for k, n in nodes.items() if n["type"] not in ("terrain_to_field",) and k not in read
             and n["type"] not in ("terrain_shape", "terrain_spline", "terrain_mask")]
     return ends[-1] if ends else None
@@ -92,7 +93,8 @@ class TerrainWatch:
         self.error = None
         if node is not None:
             try:
-                t = self.cook(g, node).get("terrain")
+                got = self.cook(g, node)
+                t = got.get("terrain") or got.get("land")
             except Exception as exc:  # a half-wired graph: no terrain yet, say why
                 self.error = str(exc)
         self.terrain = t if isinstance(t, Terrain) else None

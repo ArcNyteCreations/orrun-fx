@@ -78,6 +78,7 @@ def _rig(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: nothing is wired into 'field'")
     try:
         rig = S.parse(p["rig"])
+        f = D.flat(f)
         D.check_parts(f, rig)
         out = FieldModel(f.nodes, f.root, f.tags)
         out.cached("rig", lambda: rig)

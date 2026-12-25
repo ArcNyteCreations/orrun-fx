@@ -297,11 +297,12 @@ def attrs_of(roots) -> dict[str, int]:
 
 
 # -- programs ---------------------------------------------------------------------------------------------------------
-def program(outs: dict[str, Value], attrs: dict[str, int], prefix: str = "") -> tuple[PP.Typed, dict]:
+def program(outs: dict[str, Value], attrs: dict[str, int], prefix: str = "", pixels: bool = True) -> tuple[PP.Typed, dict]:
     """A program that sets each attribute of ``outs``, and its parameters. ``attrs``: size of each attribute there is; one that
-    is missing gives its default. Every step is worked out once. ``prefix`` keeps parameters of joined programs apart."""
+    is missing gives its default. Every step is worked out once. ``prefix`` keeps parameters of joined programs apart.
+    Without ``pixels`` a picture's parameter is only its size."""
     roots = list(outs.values())
-    params: dict[str, tuple | np.ndarray] = {}
+    params: dict = {}  # name -> table, pixels or Picture
     now: dict[int, tuple] = {}
     body: list = []
     local: dict[str, int] = {}
@@ -355,10 +356,11 @@ def program(outs: dict[str, Value], attrs: dict[str, int], prefix: str = "") -> 
             params[name] = a[0]
             ir = keep(("table", 1, name, now[id(a[1])]))
         elif op == "image":
-            from .pictures import texels
+            from .pictures import Picture, texels
 
             name = f"{prefix}c{len(params)}"
-            params[name] = texels(a[0]).reshape(-1)
+            px = texels(a[0])
+            params[name] = px.reshape(-1) if pixels else Picture(px.shape[:2])
             ir = keep(("image", 4, name, a[0], *a[1], now[id(a[2])]))
         elif op == "comp":
             ir = ("comp", 1, now[id(a[0])], a[1])

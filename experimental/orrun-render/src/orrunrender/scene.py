@@ -393,6 +393,7 @@ class Lamp:
     spread: float = math.pi  # area lamps: Blender's Spread (radians, full angle; pi = no grid)
     link: int = -1  # light linking (controls.Visibility.lights): its group, 0 to 30; -1 = it lights everything
     seen: Visibility | None = None  # which rays its light reaches: diffuse, glossy, transmission, volume
+    volume: float = 1.0  # how much it lights fog, smoke and clouds, times what it gives things (Blender's Volume Scatter; not the sun's)
 
     def __post_init__(self) -> None:
         if self.kind not in LAMP_KINDS:
@@ -599,9 +600,27 @@ class Scene:
         self.lamps.append(lamp)
         return lamp
 
-    def with_lamp_geometry(self) -> LampGeometry:
+    def _air_lamps(self) -> list[Lamp]:
+        """The lamps, those with a ``volume`` factor as two in one place: one that lights things, one that lights the air. The
+        second ones come last, so a lamp's number stays."""
+        if not self.volumes:
+            return list(self.lamps)
+        out, air = [], []
+        for la in self.lamps:
+            if la.volume == 1.0 or la.kind == "sun":
+                out.append(la)
+                continue
+            seen = la.seen or Visibility()
+            out.append(replace(la, seen=replace(seen, volume=False)))
+            if la.volume > 0.0 and seen.volume:
+                air.append(replace(la, power=la.power * la.volume, seen=replace(
+                    seen, camera=False, diffuse=False, glossy=False, transmission=False, shadow=False)))
+        return out + air
+
+    def with_lamp_geometry(self, air: bool = False) -> LampGeometry:
         """A copy of the scene whose point, spot and area lamps are emissive meshes (spheres, rectangles,
-        ellipses) that emit what the Cycles lamp emits, plus the sun's parameters."""
+        ellipses) that emit what the Cycles lamp emits, plus the sun's parameters. ``air``: lamps light volumes by their
+        ``volume`` factor (for a renderer that draws volumes and reads ``Lamp.seen``)."""
         if not self.lamps and not self.glows and not self.energy:
             return LampGeometry(self, set(), {}, None)
         spread: dict[int, tuple] = {}
@@ -611,7 +630,7 @@ class Scene:
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
-        for i, la in enumerate(self.lamps):
+        for i, la in enumerate(self._air_lamps() if air else self.lamps):
             name = la.name or f"lamp{i}"
             col = np.asarray(la.color, dtype=np.float64) * la.power
             R = la.matrix()
@@ -864,6 +883,16 @@ class Scene:
                 arrays.update({f"shell{k}/rest": sh.rest, f"shell{k}/tris": sh.tris, f"shell{k}/h_in": sh.h_in,
                                f"shell{k}/h_out": sh.h_out, f"shell{k}/rest_normals": sh.rest_normals,
                                f"shell{k}/posed": sh.posed, f"shell{k}/posed_normals": sh.posed_normals})
+                if sh.tet_tri is not None:  # some of its tets are left out (a piece of a shell, a folded crease)
+                    arrays.update({f"shell{k}/tets": sh.tets, f"shell{k}/tet_tri": sh.tet_tri})
+                arrays[f"shell{k}/trims"] = np.asarray(sh.trims)
+                arrays[f"shell{k}/sheet"] = np.asarray(sh.sheet)
+                if sh.whole is not None:  # a piece: which shell of the scene's it was cut from, and that one's tets
+                    first = min(shells[id(x.shell)] for x in self.fields if x.shell is not None
+                                and x.shell.whole is sh.whole and id(x.shell) in shells)
+                    arrays[f"shell{k}/whole"] = np.asarray(first)
+                    if first == k:
+                        arrays[f"shell{k}/whole_tets"] = sh.whole.tets
                 if sh.subdiv is not None:  # the solver's sheet -> the shell's (Loop steps), as triplets
                     S = sh.subdiv
                     arrays.update({f"shell{k}/S_rows": S.rows, f"shell{k}/S_cols": S.cols,
@@ -986,6 +1015,7 @@ class Scene:
                 mesh.copy_attrs = {k: arrays[f"mesh{i}_c_{k}"] for k in m["copy_attrs"]} or None
         loaded: dict[int, object] = {}
         shells: dict[int, object] = {}
+        wholes: dict[int, object] = {}
         for f in meta.get("fields", []):
             sh = None
             if f.get("shell") is not None:
@@ -998,6 +1028,17 @@ class Scene:
                         from .shell import LinOp
                         shells[k].subdiv = LinOp(a["S_rows"], a["S_cols"], a["S_vals"], tuple(int(x) for x in a["S_shape"]))
                     shells[k].pose(a["posed"], a["posed_normals"])
+                    if "tets" in a:
+                        shells[k].tets, shells[k].tet_tri = a["tets"], a["tet_tri"]
+                    shells[k].trims = bool(a.get("trims", False))
+                    shells[k].sheet = bool(a.get("sheet", False))
+                    if "whole" in a:
+                        import copy
+                        i = int(a["whole"])
+                        if i not in wholes:
+                            wholes[i] = copy.copy(shells[k])
+                            wholes[i].tets, wholes[i].tet_tri = arrays[f"shell{i}/whole_tets"], None
+                        shells[k].whole = wholes[i]
                 sh = shells[k]
             k = int(f["store"])
             if k not in loaded:

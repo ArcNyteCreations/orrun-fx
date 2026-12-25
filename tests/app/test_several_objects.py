@@ -119,7 +119,7 @@ def test_attach_by_the_menu_and_let_go(app, w):
     assert np.allclose(middle(w, a) - was, [0, 1, 0])
     w.ops.set_picked([a])
     settle(app, w)
-    to = next(c for c in w._params_scroll.widget().findChildren(QComboBox) if c.accessibleName() == "Attached to")
+    to = next(c for c in w._params_scroll.widget().findChildren(QComboBox) if c.accessibleName() == "Parent")
     assert to.currentText() == "Sphere"
     w.ops.detach()
     settle(app, w)

@@ -36,7 +36,7 @@ def _forest(n=400, side=100.0):
     M = np.zeros((n, 3, 4))
     M[:, 0, 0] = M[:, 1, 1] = M[:, 2, 2] = 1.0
     M[:, :2, 3] = np.random.default_rng(4).uniform(-side / 2, side / 2, (n, 2))
-    colours = lambda g: np.where((np.arange(g.count("prim")) < trunk)[:, None], [0.4, 0.2, 0.1], [0.1, 0.5, 0.1])  # noqa: E731
+    colours = lambda one: (np.where((np.arange(one.geo.count("prim")) < trunk)[:, None], [0.4, 0.2, 0.1], [0.1, 0.5, 0.1]), None)  # noqa: E731
     normals = lambda P, T: np.tile([0.0, 0.0, 1.0], (len(P), 1))  # noqa: E731
     return CD.make([Many(g, M, {})], colours, normals)
 
@@ -87,3 +87,28 @@ def test_colours_go_with_their_parts():
     trunk, leaf = 102 + 256 * 51 + 65536 * 26, 26 + 256 * 128 + 65536 * 26
     for first, n in c.steps[0]:
         assert set(np.unique(c.rgb[c.T[first:first + n]])) == {trunk, leaf}
+
+
+def test_a_thin_slab_that_became_one_sheet_is_shaded_by_its_faces():
+    """The two sides of a shingle far away share their points: their mean normal says nothing and drew black."""
+    P = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    up = np.array([[0, 1, 2], [0, 2, 3]])
+    assert CD._folded(P, np.concatenate([up, up[:, ::-1]])).all()
+    assert not CD._folded(P, up).any()
+    box = Geometry.box((1.0, 1.0, 1.0)) if hasattr(Geometry, "box") else None
+    if box is not None:
+        assert not CD._folded(box.P, box.triangles()[0]).any()
+
+
+def test_each_copy_has_its_own_tone():
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.core.commands import Engine
+    from orrunfx.core.instances import light
+
+    e = Engine()
+    r = e.building_add("cottage", seed=3)
+    _base, many = light(e.geometry(r["building"] if "building" in r else r["nodes"]["building"]), CD.closed)
+    tones = [t for _f, t in map(O._copies_colours, many) if t is not None]
+    assert tones and all(np.isfinite(t).all() and np.ptp(t) > 0.01 for t in tones)
+    seen = {tuple(np.round(O._copies_colours(m)[0][0], 1)) for m in many}
+    assert len(seen) > 2  # timber, stone and thatch, not one grey

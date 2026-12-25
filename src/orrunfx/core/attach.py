@@ -151,11 +151,16 @@ def base_of(data: dict, node: str) -> str:
 
 def placing(data: dict, node: str) -> list[str]:
     """What says where a shape is: its transform and Move steps, the last one first, and the shape it starts from."""
+    *steps, base = chain(data, node)
+    return _movers(data, steps) + [base]
+
+
+def _movers(data: dict, steps: list[str]) -> list[str]:
+    """The transform and Move steps among ``steps``, without those switched off."""
     from .move_nodes import TYPES
 
     movers = {t for t, _ in MOVER.values()} | set(TYPES.values())
-    *steps, base = chain(data, node)
-    return [k for k in steps if data["nodes"][k]["type"] in movers and not data["nodes"][k].get("flags", {}).get("bypass")] + [base]
+    return [k for k in steps if data["nodes"][k]["type"] in movers and not data["nodes"][k].get("flags", {}).get("bypass")]
 
 
 def chain(data: dict, node: str) -> list[str]:
@@ -184,13 +189,31 @@ def _channels(g, node: str, param: str, frame: float, fps: float) -> np.ndarray:
 def own_place(data: dict, node: str, frame: float, fps: float) -> np.ndarray:
     """The frame of a shape that ends in ``node``, before anything carries it: its origin is the centre of the shape it starts
     from, its axes are turned and scaled as its transform and Move steps say."""
-    from . import move_nodes as M
     from . import nodegraph as G
 
     g = G.Graph(data)
     *steps, base = placing(data, node)
     c = _channels(g, base, "center", frame, fps) if "center" in g.nodes[base]["params"] else np.zeros(3)
-    out = rigid(c)
+    return _moved(g, steps, frame, fps) @ rigid(c)
+
+
+def moved_after(data: dict, node: str, end: str, frame: float, fps: float) -> np.ndarray:
+    """What the transform and Move steps between ``node``, a part of an object, and the object's ``end`` do to it."""
+    from . import nodegraph as G
+
+    if node == end or node not in (inside := SO.upstream(data, end)):
+        return np.eye(4)
+    path = [node]
+    while path[-1] != end:
+        path.append(next(e["to"] for e in data["links"] if e["from"] == path[-1] and (e["to"] == end or e["to"] in inside)))
+    return _moved(G.Graph(data), _movers(data, path[:0:-1]), frame, fps)
+
+
+def _moved(g, steps: list[str], frame: float, fps: float) -> np.ndarray:
+    """The transform and Move steps ``steps`` as one matrix, the last step first."""
+    from . import move_nodes as M
+
+    out = np.eye(4)
     for k in reversed(steps):
         if g.nodes[k]["type"] in M.TYPES.values():
             R, x = M.at(g.params_at(k, frame, fps), frame, fps)

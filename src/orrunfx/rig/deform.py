@@ -22,6 +22,53 @@ from . import solve as K
 from . import spec as S
 
 
+OPS = ("union", "subtract", "intersect")
+
+
+def flat(f: FieldModel) -> FieldModel:
+    """The same model with every turn or scale that stands over a group of shapes given to the shapes themselves, so that a
+    part which was moved, turned or scaled as an object can be picked and carried by a body like any other. What can't be told
+    that way (over a mirror, an array, a soft blend that is scaled, a shape used twice) stays as it is."""
+    nodes = f._nodes
+    if not any(n["kind"] in OPS and {"rotate", "scale"} & set(n.get("transform") or {}) for n in nodes.values()):
+        return f
+    from splatchar.model.recipe import SHAPES, children_of
+
+    uses: dict[str, int] = {}
+    for n in nodes.values():
+        for c in children_of(n):
+            uses[c] = uses.get(c, 0) + 1
+    out: dict[str, dict] = {}
+
+    def give(name: str, R: np.ndarray, t: np.ndarray, k: float, made: dict) -> bool:
+        n = nodes[name]
+        R1, t1, k1 = F.frame(n)
+        R, t, k = R @ R1, t + k * (R @ t1), k * k1
+        new = {key: v for key, v in n.items() if key != "transform"}
+        if n["kind"] in SHAPES and n["kind"] not in ("edge", "halfspace"):
+            size = {"scale": float(k)} if abs(k - 1.0) > 1e-12 else {}
+            new["transform"] = {"translate": [float(v) for v in t], "rotate": K.to_euler(R), **size}
+        elif n["kind"] not in OPS or set(new) - {"kind", "children", "blend"} or (new.get("blend", "sharp") != "sharp" and abs(k - 1.0) > 1e-12):
+            return False
+        elif any(uses[c] > 1 or not give(c, R, t, k, made) for c in children_of(n)):
+            return False
+        made[name] = new
+        return True
+
+    def walk(name: str) -> None:
+        n = nodes[name]
+        if n["kind"] in OPS and {"rotate", "scale"} & set(n.get("transform") or {}):
+            made: dict[str, dict] = {}
+            if give(name, np.eye(3), np.zeros(3), 1.0, made):
+                out.update(made)
+                return
+        for c in children_of(n):
+            walk(c)
+
+    walk(f.root)
+    return FieldModel({**nodes, **out}, f.root, f.tags) if out else f
+
+
 def check_parts(f: FieldModel, rig: dict) -> None:
     """Every part a body names (and every soft part) is a shape of ``f`` that a rig can move (not under a mirror,
     array or turn)."""

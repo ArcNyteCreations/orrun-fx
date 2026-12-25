@@ -26,6 +26,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from ..core import scene_objects as SO
 from ..rig import solve as K
 from ..rig import spec as S
 from ..rig.commands import RIG_COMMANDS, RIG_READS
@@ -92,6 +93,7 @@ class RigMode(QObject, BoneTools):
         self.pose_node: str | None = None
         self.joint: str | None = None  # the picked joint
         self.parts: list[str] = []  # the picked parts
+        self.came_with: list[str] = []  # the objects picked when Rig mode began
         self.hover: str | None = None  # a joint under the mouse
         self.labels = True
         self.placing = False  # J: waiting for a click on a pin, seam or face
@@ -143,23 +145,34 @@ class RigMode(QObject, BoneTools):
         """Rig mode on the displayed field: its Rig and Pose nodes, made if it has none. False if refused."""
         g = self.engine.scene.graph
         n = g.get("display")
-        if n not in g.get("nodes", {}):
-            self.win.notice("Rig mode works on a field: show a field node first (its display flag)", 6000)
+        whole, inside = SO.of_node(g, n), SO.parents(g)
+        while whole in inside:  # a part picked in the list: its joints are in the object it was joined into
+            whole = inside[whole]
+        if whole is not None and whole != SO.of_node(g, n) and (end := SO.end_of(g, whole)):
+            self.win.ops.select(whole)
+            n = end
+        self.came_with = list(self.win.ops.several())  # what was picked: Join Parts makes one model of it
+
+        def refuse(why: str) -> bool:
+            picked = (self.win.selected, self.win.selected_node)
+            self.win.refuse(why, lambda: not self.active and self.engine.scene.graph.get("display") == n
+                            and (self.win.selected, self.win.selected_node) == picked)
             return False
+
+        if n not in g.get("nodes", {}):
+            return refuse("Rig mode works on a solid shape, and none is selected: add one (Add > Shape) or click one first")
         t = g["nodes"][n]["type"]
         if t in ("rig", "rig_pose"):
             try:
                 self.rig_node, self.pose_node = self.engine._rig_nodes(n)
             except Exception as e:  # noqa: BLE001 - CommandError: a Pose node with nothing wired in
-                self.win.notice(str(e), 6000)
-                return False
+                return refuse(str(e))
             if self.pose_node is None:
                 self.win.send_args("rig_add", {"node": n})
                 self._entering = True
         else:
             if self.engine.field(n, frame=self.frame()) is None:
-                self.win.notice("Rig mode works on a field model: show a field node first, then pick Rig", 6000)
-                return False
+                return refuse(f"{self.win.ops.label(n)} is not a solid shape, so it takes no joints. Rig mode works on shapes from Add > Shape")
             self.rig_node = self.pose_node = None
             self._entering = True
             self.win.send_args("rig_add", {"node": n})
@@ -239,7 +252,7 @@ class RigMode(QObject, BoneTools):
             return f"{S.WORDS.get(j['kind'], j['kind']) if j else ''} {self.joint}".strip()
         if self.parts:
             return f"{len(self.parts)} part{'s' if len(self.parts) != 1 else ''}: {', '.join(self.parts[:3])}"
-        return self.info.get("story", "Rig")
+        return self.info.get("story", "Rig") if self.joints() else "No joints yet"  # (the box says what to do about it)
 
     def joints(self) -> list[dict]:
         return list(self.info.get("joints") or [])
@@ -359,6 +372,58 @@ class RigMode(QObject, BoneTools):
             return
         self.win.send_args(cmd, {"node": self.pose_node, **args})
 
+    def parts_there(self) -> list[str]:
+        """The parts of the model in Rig mode, which joints go between."""
+        try:
+            f = self.engine.field(self.pose_node, frame=self.frame()) if self.pose_node else None
+        except Exception:  # noqa: BLE001 - it does not cook: the status says so
+            return []
+        return [] if f is None else list(f.shapes())
+
+    def why_no_joints(self) -> str:
+        """What stands between this model and its first joint; it stays in the box until that is done."""
+        ops, parts = self.win.ops, self.parts_there()
+        if self.bone_placing:
+            return "Drag along the parts for a bone in each, or click where one bone starts and then where it ends (Esc: stop)"
+        if self.placing:
+            return f"Now click the edge, pin or face {self.win.ops.label(self.parts[0])} turns on (Esc: stop)"
+        if len(parts) == 1:
+            more = "press Join Parts to make one model of it and the others" if self.can_join() else "add another shape first (Add > Shape)"
+            return f"{ops.label(self.pose_node)} is one part, and a joint goes between two: {more}"
+        if not self.parts:
+            return "No joints yet: click the part that moves, or press Bone and drag along the parts"
+        return f"Now press J, then click the edge or pin {self.win.ops.label(self.parts[0])} turns on"
+
+    def model(self) -> str | None:
+        """The object in Rig mode, whatever is picked now."""
+        key, inside = SO.of_node(self.engine.scene.graph, self.pose_node), SO.parents(self.engine.scene.graph)
+        while key in inside:
+            key = inside[key]
+        return key
+
+    def can_join(self) -> list[str]:
+        """The other solid shapes that can become parts of this model: those picked before Rig mode, else all there are."""
+        key = self.model()
+        there = [] if key is None else [k for k, _name in self.win.ops.others(key)]
+        return [k for k in there if k in self.came_with] or there
+
+    def join_parts(self) -> None:
+        """Join Parts: with several shapes picked before Rig mode, those; else a list to choose from."""
+        ops = self.win.ops
+        key, more = self.model(), self.can_join()
+        if key is None or not more:
+            self.win.notice("There is no other solid shape to join it with: Add > Shape makes one", 5000)
+        elif set(more) <= set(self.came_with):
+            ops.join([*more, key])
+        else:
+            def fill(m) -> None:
+                if len(more) > 1:
+                    m.addAction("All of Them", lambda: ops.join([*more, key]))
+                    m.addSeparator()
+                for k in more:
+                    m.addAction(ops.label(k), lambda k=k: ops.join([k, key]))
+            ops.popup(fill)
+
     def bind(self) -> None:
         """B: the picked parts become one body (named after the first part, or the body it is already in)."""
         if not self.parts or not self.rig_node:
@@ -369,7 +434,16 @@ class RigMode(QObject, BoneTools):
         self.win.send_args("rig_body", {"node": self.rig_node, "body": body,
                                         "parts": list(dict.fromkeys([*have, *self.parts]))})  # fmt: skip
 
+    def _picked_parts(self) -> list[str]:
+        """The part picked in the object list, when none was clicked in the view."""
+        got, there = self.win.ops.current(), self.parts_there()
+        if got is None or got[0] == self.model():
+            return []
+        end = self.win.ops.end(got[0])
+        return [] if end is None else [p for p in there if p == end or p in SO.upstream(self.engine.scene.graph, end)]
+
     def start_place(self) -> None:
+        self.parts = self.parts or self._picked_parts()
         if not self.parts:
             self.win.notice("Pick the part to hang first (click it), then J and click its pin, seam or face", 5000)
             return
@@ -377,6 +451,7 @@ class RigMode(QObject, BoneTools):
         self.win.notice(
             "Click a pin (hinge on its axis), a seam (hinge along it) or a face (slider) · Esc cancels", 5000
         )
+        self.refresh()
 
     def _hover_place(self, pos: QPointF) -> None:
         name = self._pick(pos, "edge") or self._pick(pos, "face")
@@ -418,7 +493,7 @@ class RigMode(QObject, BoneTools):
         from ..fields import features as F
 
         owner_body = next((b for b in (self.body_of_part(o) for o in F.owners_of(feature)) if b and b != child), None)
-        self.win.send_args("rig_joint", {"node": self.rig_node, "kind": kind, "parent": owner_body or S.WORLD,
+        self.win.send_args("rig_joint", {"node": self.rig_node, "kind": kind, "parent": owner_body or "auto",
                                          "child": child, "at": feature, "id": child})  # fmt: skip
 
     def pose_value(self, jid: str, value) -> None:
@@ -446,11 +521,23 @@ class RigMode(QObject, BoneTools):
             self._entering = False
             self.rig_node, self.pose_node = result.get("rig"), result.get("pose")
         if name == "rig_joint" and isinstance(result, dict):
-            self.joint = (result.get("joint") or {}).get("id", self.joint)
+            j = result.get("joint") or {}
+            self.joint = j.get("id", self.joint)
+            if self.active and j.get("child"):
+                on = "the base" if j.get("parent") in (None, S.WORLD) else self.named(j["parent"])
+                more = f", and {', '.join(self.named(b) for b in result['rehung'])} on it" if result.get("rehung") else ""
+                self.win.notice(f"{self.named(j['child'])} turns on {on}{more}. Drag it in Pose (2) to try", 7000)
         if name in ("rig_bone", "rig_chain") and isinstance(result, dict):
             made = result.get("chain") or result.get("bones") or []
             if made:
                 self.bone, self.joint = made[-1], None
+            self._say_bound(result.get("bound") or {}, f"{len(result.get('bones') or [])} bones")
+        if name == "rig_bind_auto" and isinstance(result, dict):
+            self._say_bound(result.get("bound") or {}, "")
+        if name == "rig_key" and isinstance(result, dict) and self.active:
+            n = result["keyed"]
+            n = [self.named(x) for x in n]
+            self.win.notice(f"Keyed {', '.join(n) if len(n) < 4 else f'{len(n)} joints'} at frame {result['frame']:g}", 5000)
         if name == "rig_body" and isinstance(result, dict):
             self.parts = []
         if not self.active:
@@ -459,9 +546,23 @@ class RigMode(QObject, BoneTools):
         if self.pose_node and self.pose_node not in g.get("nodes", {}):  # undone or deleted: back to Object mode
             self.win.edit_mode.set_mode("object")
             return
-        if name in RIG_COMMANDS and name not in RIG_READS or name in ("undo", "redo", "set_node_param", "load_scene",
+        if name in RIG_COMMANDS and name not in RIG_READS or name in ("undo", "redo", "set_node_param", "join_objects", "load_scene",
                                                                       "new_scene", "frame"):  # fmt: skip
             self.refresh()
+
+    def _say_bound(self, bound: dict, made: str) -> None:
+        if not self.active:
+            return
+        names = ", ".join(self.win.ops.label(p).split(" · ")[0] for p in sorted(bound, key=lambda p: bound[p]["bone"]))
+        if bound:
+            text = f"{made}: " if made else ""
+            self.win.notice(f"{text}{names if len(bound) < 5 else f'{len(bound)} parts'} now {'move' if len(bound) > 1 else 'moves'} with "
+                            f"{'them' if len(set(v['bone'] for v in bound.values())) > 1 else next(iter(bound.values()))['bone']}", 7000)
+        elif made:
+            self.win.notice(f"{made} that carry nothing: the parts there already move with a joint or a bone. Remove that first (click it, X), "
+                            "or pick a bone and click its parts in Weights (3)", 9000)
+        else:
+            self.win.notice("Every part has its bone already. To change one: pick a bone, then click the part", 6000)
 
     def on_failed(self, message: str) -> None:
         if message.startswith("rig_add") and self._entering:
@@ -582,7 +683,7 @@ class RigMode(QObject, BoneTools):
         rides, rams = {}, set()
         for j in self.joints():
             if j["kind"] in S.TREE:
-                rides[j["child"]] = f"{S.WORDS[j['kind']]} {j['id']}"
+                rides[j["child"]] = S.WORDS[j["kind"]] if j["id"] == j["child"] else f"{S.WORDS[j['kind']]} {self.named(j['id'])}"
             elif j["kind"] == "piston":
                 rams |= {j.get("barrel"), j.get("rod")}
         f = self.engine.field(self.rig_node) if self.rig_node else None
@@ -602,7 +703,7 @@ class RigMode(QObject, BoneTools):
             if not pts:
                 continue
             sel = any(x in self.parts for x in parts)
-            self._tag(p, f"{b} · {rides.get(b, 'free')}", pts[0], live=False, swatch=PART_TINTS[i % len(PART_TINTS)],
+            self._tag(p, f"{self.named(b)} · {rides.get(b, 'free')}", pts[0], live=False, swatch=PART_TINTS[i % len(PART_TINTS)],
                       strong=sel)  # fmt: skip
 
     def _tag(self, p: QPainter, text: str, at: QPointF, live: bool, swatch: str | None = None,
@@ -640,6 +741,7 @@ class RigMode(QObject, BoneTools):
         if t == QEvent.Type.KeyPress:
             return self._key(e)
         if t == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.LeftButton:
+            self.view.setFocus(Qt.FocusReason.MouseFocusReason)  # the next key is Rig mode's (before: a pie takes it on)
             return self._press(e)
         if t == QEvent.Type.MouseMove:
             return self._move(e)
@@ -667,9 +769,7 @@ class RigMode(QObject, BoneTools):
             return not mods & Qt.KeyboardModifier.ControlModifier  # Shift+I: an IK chain
         if mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
             return False
-        if k in (Qt.Key.Key_R, Qt.Key.Key_G):
-            return alt
-        return not alt
+        return alt if k in (Qt.Key.Key_R, Qt.Key.Key_G) and not self.bone else k in (Qt.Key.Key_R, Qt.Key.Key_G) or not alt
 
     def _key(self, e) -> bool:
         if not self._ours(e):
@@ -714,6 +814,10 @@ class RigMode(QObject, BoneTools):
             self.start_place()
         elif k == Qt.Key.Key_I:
             self.key()
+        elif k in (Qt.Key.Key_R, Qt.Key.Key_G) and not e.modifiers() & Qt.KeyboardModifier.AltModifier:  # not the whole object
+            self.win.notice("Drag the bone to turn it (2 Pose)", 5000)
+            if self.tool != "pose":
+                self.set_tool("pose")
         elif k == Qt.Key.Key_R:
             self.clear("rotation")
         elif k == Qt.Key.Key_G:

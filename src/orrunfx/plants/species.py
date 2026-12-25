@@ -173,6 +173,7 @@ class Herb:
     cap_tall: float = 0.6
     stalk: float = 0.35  # a mushroom's stalk radius over its cap's
     warts: int = 0  # flecks on a cap
+    worn: float = 0.0  # share of a grass's blades that weather and animals have got at: bent over, snapped, bitten off, dry
 
 
 @dataclass(frozen=True)
@@ -194,7 +195,7 @@ HEADS = ("none", "ear", "plume", "flower")
 # numbers a plant can't grow outside of
 LIMITS = {"crown.height": (0.02, 300.0), "crown.height_rate": (0.1, 10_000.0), "crown.girth": (0.001, 50.0), "crown.width": (0.001, 50.0), "crown.width_power": (0.0, 3.0),
           "branching.vary": (0.0, 180.0), "branching.gnarl": (0.0, 180.0), "branching.stems": (1, 200), "branching.space": (0.02, 5.0),
-          "wood.power": (1.0, 6.0), "wood.tip": (0.0001, 0.5), "wood.flare": (0.0, 20.0), "rules.levels": (1, 4)}  # fmt: skip
+          "wood.power": (1.0, 6.0), "wood.tip": (0.0001, 0.5), "wood.flare": (0.0, 20.0), "rules.levels": (1, 4), "herb.worn": (0.0, 1.0)}  # fmt: skip
 
 
 # plants without wood: their radius from their height and from their foot

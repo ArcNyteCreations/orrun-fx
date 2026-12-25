@@ -29,6 +29,11 @@ class Material:
     alpha: np.ndarray
     normal: np.ndarray | None = None
     mapped: bool = False  # the colour comes from an image
+    rough_mapped: bool = False  # ... and the roughness
+    normal_scaled: bool = False  # ``normal`` has a strength of the file's applied
+    tinted: bool = False  # ``colour`` has a tint of the file's applied
+    shade: bool = False  # only takes light away: ``colour`` is what passes each time light crosses it, ``alpha`` where it is
+    shine: np.ndarray | None = None  # (h, w) uint8, skin and hair cards: how much of its specular reflection is left
 
 
 @dataclass
@@ -37,6 +42,7 @@ class FileLook:
     uv: np.ndarray  # (T, 3, 2) corner coordinates, v down (glTF's way)
     materials: list[Material]
     notes: list[str] = field(default_factory=list)
+    skin_roughness: float = 0.0  # added to the skin's own
 
 
 # -- images ---------------------------------------------------------------------------------------------------------
@@ -55,10 +61,44 @@ def read_rgba(source: Path | bytes) -> np.ndarray:
 
     if QImageReader.allocationLimit() < IMAGE_MB:
         QImageReader.setAllocationLimit(IMAGE_MB)
+    if not isinstance(source, bytes) and source.suffix.lower() == ".tga":  # Qt takes Character Creator's for icons
+        return read_tga(source)
     im = QImage.fromData(source) if isinstance(source, bytes) else QImage(str(source))
     if im.isNull():
         raise ValueError(f"{'an embedded image' if isinstance(source, bytes) else source.name} can't be read")
     return _decode(im)
+
+
+def read_tga(path: Path) -> np.ndarray:
+    """A Targa picture as (h, w, 4) uint8: grey, 24 or 32 bit, plain or run-length packed, with or without a footer."""
+    b = path.read_bytes()
+    bad = ValueError(f"{path.name} can't be read")
+    if len(b) < 18:
+        raise bad
+    kind, bits, flags = b[2], b[16], b[17]
+    w, h = int.from_bytes(b[12:14], "little"), int.from_bytes(b[14:16], "little")
+    if b[1] or kind not in (2, 3, 10, 11) or bits not in ((8,) if kind in (3, 11) else (24, 32)) or not w * h:
+        raise bad
+    n, size, at = bits // 8, w * h * (bits // 8), 18 + b[0]
+    if kind > 8:
+        out = bytearray()
+        while len(out) < size and at < len(b):
+            count, packed = (b[at] & 127) + 1, b[at] & 128
+            step = n if packed else n * count
+            out += b[at + 1:at + 1 + step] * (count if packed else 1)
+            at += 1 + step
+        body = bytes(out[:size])
+    else:
+        body = b[at:at + size]
+    if len(body) < size:
+        raise bad
+    a = np.frombuffer(body, np.uint8).reshape(h, w, n)
+    a = a[:: 1 if flags & 32 else -1, :: -1 if flags & 16 else 1]  # rows run up from the bottom unless bit 5 says down
+    out = np.full((h, w, 4), 255, np.uint8)
+    out[..., :3] = a if n == 1 else a[..., 2::-1]
+    if n == 4:
+        out[..., 3] = a[..., 3]
+    return out
 
 
 def _to_linear(c):
@@ -75,6 +115,13 @@ def _flat(*v) -> np.ndarray:
     """A 4 x 4 image of one 0..1 value a channel."""
     a = np.full((4, 4, len(v)), np.round(np.clip(v, 0.0, 1.0) * np.float64(255)), np.uint8)
     return a if len(v) > 1 else a[..., 0]
+
+
+def solid_of(img: np.ndarray) -> np.ndarray:
+    """(h, w) how solid an opacity picture (RGBA) says a card is: its alpha, or its grey where it has none. A colour picture
+    named as opacity means its own alpha; its red says nothing."""
+    grey = np.max(np.ptp(img[..., :3].astype(np.int16), axis=-1)) <= 8
+    return img[..., 3] if (img[..., 3] < 255).any() or not grey else img[..., 0]
 
 
 def _scaled(img: np.ndarray, k: float) -> np.ndarray:
@@ -203,11 +250,8 @@ def _mtl_material(name: str, m: dict[str, str], images: _Images) -> Material:
     solid = num("d", 1.0 - num("tr", 0.0))
     am, _ = image("map_d")
     if am is not None:
-        # a colour map named again here means its own alpha; its red is not how solid it is
-        grey = np.ptp(am[..., :3].astype(np.int16), axis=-1).max() <= 8
-        a = am[..., 3] if (am[..., 3] < 255).any() or not grey else am[..., 0]
         # exporters often write d 0 beside a map that says everything
-        alpha = _scaled(a, solid if solid > 0 else 1.0)
+        alpha = _scaled(solid_of(am), solid if solid > 0 else 1.0)
     else:
         alpha = _flat(solid)
     ns = num("ns", -1.0)
@@ -222,7 +266,8 @@ def _mtl_material(name: str, m: dict[str, str], images: _Images) -> Material:
     tint = kd if max(kd) - min(kd) > 0.02 else (1.0, 1.0, 1.0)
     return Material(name, _tinted(col[..., :3], tint) if col is not None else _flat(*_to_srgb(kd)),
                     _orm(rough if rm is None else rm[..., 0], num("pm", 0.0) if mm is None else mm[..., 0]),
-                    alpha, normal, col is not None)  # fmt: skip
+                    alpha, normal, col is not None, rm is not None, normal is not None and bm != 1.0,
+                    col is not None and tint is kd)  # fmt: skip
 
 
 def _read_obj(path: Path) -> FileLook:
@@ -332,7 +377,7 @@ def _gltf_material(g: dict, buffers: list[bytes], i: int | None, images: _Images
     nm = image(nref)
     return Material(name, _tinted(col[..., :3], factor[:3]) if col is not None else _flat(*_to_srgb(factor[:3])),
                     _orm(rough, metal, None if occ is None else occ[..., 0]), alpha,
-                    None if nm is None else _normal_map(nm, float(nref.get("scale", 1.0))), col is not None)  # fmt: skip
+                    None if nm is None else _normal_map(nm, float(nref.get("scale", 1.0))), col is not None, isinstance(rough, np.ndarray))  # fmt: skip
 
 
 def _gltf_place(ref: dict) -> tuple:
@@ -481,8 +526,10 @@ def _usd_material(mat, images: _Images) -> tuple[Material, str]:
         a = np.where(a >= 255.0 * cut, 255, 0).astype(np.uint8)
     occ = grey("occlusion", 1.0)
     _v, nt = read("normal", None)
-    return Material(name, col, _orm(grey("roughness", 0.5), grey("metallic", 0.0), occ if isinstance(occ, np.ndarray) else None),
-                    a, None if nt is None else _normal_map(nt[0]), t is not None), (coords or ["st"])[0]  # fmt: skip
+    rough = grey("roughness", 0.5)
+    return Material(name, col, _orm(rough, grey("metallic", 0.0), occ if isinstance(occ, np.ndarray) else None),
+                    a, None if nt is None else _normal_map(nt[0]), t is not None, isinstance(rough, np.ndarray),
+                    tinted=t is not None and not np.allclose(np.broadcast_to(t[2], 4)[:3], 1.0)), (coords or ["st"])[0]  # fmt: skip
 
 
 def _read_usd(path: Path) -> FileLook:

@@ -314,7 +314,7 @@ class Raster:
                 "extra": (0, 0, 0, 0), "centre": (0, 0, 0, 0), "first": 0, "indexed": 0, "stripes": 0, "flags": 0,
                 "chunk": 1, "lighting_override": 0, "alpha": 1.0, "fine": 0.0, "pos": e["f3"], "nrm": e["f3"],
                 "idx": e["u"], "val": e["f"], "rec": e["raw"], "boxes": e["f4"],
-                "copies": 0, "place": e["f4"], "which": e["u"], "grown": e["f"]}
+                "copies": 0, "place": e["f4"], "which": e["u"], "grown": e["f"], "tone": e["f4"]}
         full.update(d)
         for k, v in full.items():
             if k == "model":
@@ -405,11 +405,12 @@ class Raster:
         P, N, I, C, M = self.kept(name, (c,), lambda: (
             self.static_buffer(c.P, cols=3), self.static_buffer(c.N, cols=3), self.static_buffer(c.T.ravel(), np.uint32),
             self.static_buffer(c.rgb), self.static_buffer(c.M, cols=4)))
+        toned = {} if c.tone is None else {"tone": self.kept(name + "_tone", (c,), lambda: (self.static_buffer(c.tone, cols=4),))[0]}
         which, grown = self.kept(name + "_picked", (picked,), lambda: (
             self.static_buffer(picked.rows, np.uint32), self.static_buffer(picked.grown)))
         self._draw(prog, state, 1, {
             "base": (*base[:3], 1.0 - veil), "tint": (*base[:3], 0.0 if own else 1.0), "indexed": 1, "stripes": 3, "lighting_override": int(flat),
-            "extra": extra, "fine": 1.0, "pos": P, "nrm": N, "idx": I, "val": C, "copies": 1, "place": M, "which": which, "grown": grown},
+            "extra": extra, "fine": 1.0, "pos": P, "nrm": N, "idx": I, "val": C, "copies": 2 if toned else 1, "place": M, "which": which, "grown": grown, **toned},
             parts=[(3 * t, 3 * n, a, k) for t, n, a, k in picked.draws])
 
     def lines(self, pts, rgba, width: float = 1.0, depth: bool = True, keep: tuple | None = None) -> None:

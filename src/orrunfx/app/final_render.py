@@ -209,7 +209,8 @@ def _shown_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot
 
     shot = shot_from_view(viewport, engine, camera, objects=False)
     disp = (engine.scene.graph or {}).get("display")
-    seen = shot.frame
+    at = getattr(viewport, "overlay_frame", None)
+    seen = shot.frame if at is None else at  # without a simulation the snapshot stays at frame 0, whatever the view shows
     if frame is not None:
         shot.frame = int(frame)
     live = getattr(viewport, "overlay_field", None)
@@ -223,6 +224,10 @@ def _shown_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot
             shot.fields = O.field_items(engine, disp, shot.frame) or shot.fields
         elif shot.frame != seen and engine.node_key(disp, float(shot.frame), g) != engine.node_key(disp, float(seen), g):
             shot.fields = O.field_items(engine, disp, shot.frame) or []  # a field that moves
+        else:  # the view's own, with the blur of this frame
+            for f in shot.fields:
+                if f.near is not None and f.name == live.node:
+                    f.near = O.field_near(engine, live.node, shot.frame)
     if not was and not engine.effect_outputs() and (live is not None or not disp):
         return shot
     shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] not in was]
@@ -340,7 +345,10 @@ class FinalRender(QObject):
                 win.notice(f"Not rendered: {why}", 8000)
                 return False
         motion = win.engine.motion
-        pairs = RO.frame_pairs(rs, frames) if frames else [(None, None)]
+        if frames:
+            pairs = RO.frame_pairs(rs, frames)
+        else:  # without a simulation the snapshot is always frame 0's: the playhead says which frame it is
+            pairs = [(None, int(win.slider.value()) if win._nothing_simulated() else None)]
         keep = win.slider.value() if frames else None
         self.tmp = tempfile.TemporaryDirectory(prefix="orrunfx-render-")
         self.jobs, self.results = [], []
@@ -537,7 +545,7 @@ class RenderSettingsDialog(QDialog):
         size.addWidget(self.height_box, 1)
         form.addRow("Resolution", size)
         self.spp_box = self._spin(rs.spp, 1, 65536)
-        form.addRow("Samples a pixel", self.spp_box)
+        form.addRow("Samples", self.spp_box)
         self.bounce_box = self._spin(rs.max_bounces, 0, 64)
         form.addRow("Bounces", self.bounce_box)
         # Sampling (Cycles' Sampling panel): adaptive sampling and a time limit

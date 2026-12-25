@@ -56,8 +56,9 @@ KEYMAP: tuple[Key, ...] = (
     K("window", ".", "Next Frame", "Right", "Right"),
     K("window", ",", "Previous Frame", "Left", "Left"),
     K("window", "Shift+Left", "Jump to Start", "=", "Shift+Left"),
-    K("window", "Shift+Right", "Jump to Last Cooked Frame", "=", "Shift+Right"),
-    K("window", "Home", "Reset Simulation", "", ""),
+    K("window", "Shift+Right", "Jump to End", "=", "Shift+Right"),
+    K("window", "Home", "Frame All", "=", "Space+A"),
+    K("window", "Shift+Home", "Reset Simulation", "", ""),
     K("window", "Esc", "Escape", "=", "Esc"),
     K("window", "M", "Add Marker", "="),
     K("window", "Ctrl+M", "Scene Map", "", "", owner="Scene map"),
@@ -95,7 +96,6 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "F1", "Help for This", "=", "F1"),
     # -- the 3D viewport --------------------------------------------------------------------------------------
     K("viewport", "F", "Frame Selected", "Numpad .", "F"),
-    K("viewport", "Home", "Frame All", "=", "Space+A", shadow=True),
     K("viewport", "R", "Rotate", "=", "R"),
     K("viewport", "S", "Scale", "=", "E"),
     K("viewport", "N", "Sidebar", "="),
@@ -110,10 +110,11 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport", "A", "Select All", "=", "N"),
     K("viewport", "B", "Box Select", "="),
     K("viewport", "Shift+G", "Select What Goes With It…", "="),
-    K("viewport", "Ctrl+P", "Attach…", "=", "P (Parent)"),
-    K("viewport", "Alt+P", "Detach…", "=", ""),
+    K("viewport", "Ctrl+P", "Parent…", "=", "P (Parent)"),
+    K("viewport", "Alt+P", "Clear Parent…", "=", ""),
     K("viewport", "Ctrl+G", "Group…", "="),
     K("viewport", "F2", "Rename Object", "="),
+    K("viewport", "Ctrl+J", "Join", "="),
     K("viewport", "Tab", "Edit Mode", "=", owner="Modeling"),
     K("viewport", "Ctrl+Tab", "Mode Pie", "=", owner="Modeling"),
     K("viewport", "Q", "Quick Favourites", "=", status="planned"),
@@ -302,10 +303,7 @@ KEYMAP: tuple[Key, ...] = (
 )
 
 # Known issues the design review found; each has an owner and is checked off by removing it.
-REVIEW_NOTES = {
-    ("window", "Home"): "Home resets the simulation here but frames all in every editor; move Reset to "
-                        "Shift+Home (Blender has no reset key; Houdini uses the Restart button).",
-}
+REVIEW_NOTES: dict[tuple[str, str], str] = {}
 
 
 def parents(context: str) -> list[str]:

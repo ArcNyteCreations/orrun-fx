@@ -132,6 +132,10 @@ def missing(graph: dict | None) -> list[tuple[str, str]]:
     """(name, detail) of the models that a scene's node network uses and this computer lacks."""
     nodes = (graph or {}).get("nodes", {}).values()
     want = [(str(n["params"].get("item", "")).strip(), n["params"].get("detail", DETAIL)) for n in nodes if n["type"] == "library_model"]
+    if any(n["type"] in ("building", "village_build") and n["params"].get("models") for n in nodes):
+        from ..village.kit import MODEL_DETAIL, MODELS
+
+        want += [(k, MODEL_DETAIL) for k in MODELS.values() if k]
     return [(k, r) for k, r in dict.fromkeys(want) if k in props() and path(k, r) is None]
 
 

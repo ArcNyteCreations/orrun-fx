@@ -331,6 +331,203 @@
    ]
   }
  },
+ "building@1": {
+  "inputs": [
+   "style"
+  ],
+  "outputs": [
+   "geometry",
+   "plan"
+  ],
+  "params": {
+   "age": 0.0,
+   "at": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "cause": "time",
+   "chimney": "as it comes",
+   "cover": "as it comes",
+   "deep": 0.0,
+   "detail": "village",
+   "fine": 1.0,
+   "furnished": true,
+   "keep": "",
+   "kind": "cottage",
+   "loft": "as it comes",
+   "models": false,
+   "open": 0.0,
+   "people": "human",
+   "pitch": 0.0,
+   "roof": "as it comes",
+   "seed": 1,
+   "shed": "as it comes",
+   "storeys": 0,
+   "turn": 0.0,
+   "wealth": 0.5,
+   "wide": 0.0,
+   "wing": "as it comes"
+  }
+ },
+ "building_fence@1": {
+  "inputs": [
+   "curve"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "high": 1.05,
+   "kind": "wattle",
+   "length": 8.0,
+   "moss": 0.4,
+   "post": 2.2,
+   "rails": 2,
+   "seed": 1
+  }
+ },
+ "building_floor@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "deep": 3.0,
+   "gap": 0.004,
+   "made": "stone",
+   "pattern": "flags",
+   "ratio": 1.0,
+   "seed": 1,
+   "thick": 0.03,
+   "tile": 0.3,
+   "uneven": 0.3,
+   "wide": 3.0
+  }
+ },
+ "building_furniture@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "kind": "table",
+   "seed": 1,
+   "tall": 1.72
+  }
+ },
+ "building_roof@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "colour": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "cover": "thatch",
+   "deep": 4.8,
+   "eave": 0.5,
+   "gutter": false,
+   "high": 2.4,
+   "lost": 0.0,
+   "moss": 0.5,
+   "pitch": 0.0,
+   "seed": 1,
+   "shape": "gable",
+   "verge": 0.3,
+   "wide": 7.0
+  }
+ },
+ "building_stairs@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "going": 0.25,
+   "made": "wood",
+   "post": 1.0,
+   "rail": "right",
+   "rail_high": 0.9,
+   "rise": 2.6,
+   "risers": true,
+   "seed": 1,
+   "shape": "straight",
+   "step": 0.185,
+   "wide": 0.95
+  }
+ },
+ "building_style@1": {
+  "inputs": [
+   "style"
+  ],
+  "outputs": [
+   "style"
+  ],
+  "params": {
+   "base": "timber and stone",
+   "name": "",
+   "settings": ""
+  }
+ },
+ "building_style_change@1": {
+  "inputs": [
+   "style"
+  ],
+  "outputs": [
+   "style"
+  ],
+  "params": {
+   "colour": [
+    0.6,
+    0.55,
+    0.42
+   ],
+   "setting": "cover",
+   "value": 1.0,
+   "word": ""
+  }
+ },
+ "building_wall@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "arch": 0.0,
+   "broken": 0.0,
+   "door": "plank",
+   "door_high": 1.95,
+   "door_wide": 0.9,
+   "doors": 1,
+   "gable": 0.0,
+   "height": 2.6,
+   "kind": "rubble",
+   "leaves": 1,
+   "length": 4.0,
+   "moss": 0.4,
+   "open": 0.0,
+   "panes_across": 2,
+   "panes_up": 2,
+   "pattern": "arched",
+   "seed": 1,
+   "shutters": "both",
+   "sill": 1.0,
+   "thick": 0.0,
+   "window": "bars",
+   "window_high": 0.9,
+   "window_wide": 0.8,
+   "windows": 1
+  }
+ },
  "bundle_join@1": {
   "inputs": [
    "bundles"
@@ -7859,6 +8056,56 @@
    "wrinkles": 1.0
   }
  },
+ "skin_surface@2": {
+  "inputs": [
+   "skin",
+   "definition",
+   "pores",
+   "wrinkles",
+   "roughness",
+   "oiliness",
+   "scatter",
+   "coat",
+   "sheen",
+   "film"
+  ],
+  "outputs": [
+   "skin"
+  ],
+  "params": {
+   "anisotropic": 0.0,
+   "coat": 0.05,
+   "coat_ior": 1.44,
+   "coat_roughness": 0.5,
+   "coat_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "definition": 1.0,
+   "film": 0.0,
+   "film_ior": 1.33,
+   "ior": 1.44,
+   "oiliness": 1.0,
+   "pores": 1.0,
+   "roughness": 0.5,
+   "scatter": 1.0,
+   "sheen": 0.0,
+   "sheen_roughness": 0.5,
+   "sheen_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "specular": 0.5,
+   "specular_tint": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "wrinkles": 1.0
+  }
+ },
  "skin_tone@1": {
   "inputs": [
    "skin",
@@ -9978,6 +10225,104 @@
   "params": {
    "dimensions": "3",
    "w": 0.0
+  }
+ },
+ "village_build@1": {
+  "inputs": [
+   "village"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "age": 0.0,
+   "cause": "time",
+   "detail": "by distance",
+   "fine": 1.0,
+   "from_camera": true,
+   "furnished": true,
+   "ground": "patch",
+   "inside": "",
+   "keep": "",
+   "models": false,
+   "near": 170.0,
+   "open": 0.25,
+   "props": true,
+   "uneven": 0.3
+  }
+ },
+ "village_buildings@1": {
+  "inputs": [
+   "people"
+  ],
+  "outputs": [
+   "buildings"
+  ],
+  "params": {
+   "changes": "",
+   "extra": "",
+   "only": false,
+   "rules": "",
+   "without": ""
+  }
+ },
+ "village_layout@1": {
+  "inputs": [
+   "buildings",
+   "terrain"
+  ],
+  "outputs": [
+   "village",
+   "land",
+   "built",
+   "fields",
+   "ways"
+  ],
+  "params": {
+   "fields": true,
+   "find": true,
+   "flat": 0.0,
+   "middle": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "seed": 0,
+   "size": 0.0,
+   "spread": 1.0,
+   "wall": "as they need",
+   "yards": true
+  }
+ },
+ "village_people@1": {
+  "inputs": [
+   "style"
+  ],
+  "outputs": [
+   "people"
+  ],
+  "params": {
+   "count": 120,
+   "crafts": 0.0,
+   "evenness": 0.6,
+   "faith": "shrine",
+   "farming": 1.0,
+   "fishing": 0.0,
+   "herding": 0.0,
+   "household": 0.0,
+   "leader": "elder",
+   "logging": 0.0,
+   "mining": 0.0,
+   "people": "human",
+   "seed": 1,
+   "serving": 0.0,
+   "size": "village",
+   "tall": 0.0,
+   "threat": 0.2,
+   "trade": 0.0,
+   "variety": 0.5,
+   "war": 0.0,
+   "wealth": 0.4
   }
  },
  "volume_clip@1": {

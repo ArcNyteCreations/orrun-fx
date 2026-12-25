@@ -103,7 +103,7 @@ def test_object_properties_use_panels(app, window):
     window.select("heavy")
     app.processEvents()
     titles = [w.toggle.text() for w in window.params.findChildren(PropPanel) if w.isVisibleTo(window.params)]
-    assert titles[:2] == ["Transform", "Look"] and "Live" in titles
+    assert titles[:2] == ["Transform", "Material"] and "Live" in titles
 
 
 def test_switching_workspace_leaves_maximize(window):

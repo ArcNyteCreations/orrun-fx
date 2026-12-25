@@ -65,6 +65,7 @@ class Mesh:
     normals: np.ndarray | None = None  # (C, 3)
     material: np.ndarray | None = None  # (P,) index into Doc.materials, -1 for none
     skin: Skin | None = None
+    shapes: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)  # blend shape: points (K,), moves (K, 3)
 
 
 @dataclass
@@ -242,7 +243,8 @@ class Doc:
 def _data_in_basis(d, T: np.ndarray, iT: np.ndarray, turn: np.ndarray, scale: float):
     if isinstance(d, Mesh):
         skin = None if d.skin is None else replace(d.skin, bind=T @ d.skin.bind @ iT)
-        return replace(d, points=moved(T, d.points), skin=skin,
+        shapes = {k: (at, np.asarray(by, float) @ T[:3, :3].T) for k, (at, by) in d.shapes.items()}
+        return replace(d, points=moved(T, d.points), skin=skin, shapes=shapes,
                        normals=None if d.normals is None else np.asarray(d.normals) @ turn.T)
     if isinstance(d, MeshFrames):
         return MeshFrames([_data_in_basis(m, T, iT, turn, scale) for m in d.frames])

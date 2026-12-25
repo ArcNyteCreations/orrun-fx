@@ -1,5 +1,5 @@
 {
- "api": "1.30",
+ "api": "1.33",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -456,6 +456,28 @@
    "resolution": "optional"
   },
   "build": {},
+  "building_add": {
+   "age": "optional",
+   "at": "optional",
+   "cause": "optional",
+   "detail": "optional",
+   "ground": "optional",
+   "kind": "optional",
+   "name": "optional",
+   "people": "optional",
+   "seed": "optional",
+   "settings": "optional",
+   "style": "optional",
+   "turn": "optional"
+  },
+  "building_change": {
+   "at": "optional",
+   "building": "required",
+   "node": "required",
+   "remove": "optional",
+   "settings": "optional",
+   "turn": "optional"
+  },
   "capture_view": {
    "path": "optional",
    "width": "optional"
@@ -2273,12 +2295,15 @@
    "objects": "optional"
   },
   "import_body": {
+   "bump": "optional",
    "height_m": "optional",
    "look": "optional",
+   "micro_bump": "optional",
    "name": "optional",
    "path": "required",
    "position": "optional",
    "skin_mm": "optional",
+   "skin_roughness": "optional",
    "tier": "optional",
    "up": "optional"
   },
@@ -2324,6 +2349,10 @@
   "join_nearest": {
    "kind": "optional",
    "name": "required"
+  },
+  "join_objects": {
+   "frame": "optional",
+   "objects": "required"
   },
   "key_object": {
    "frame": "required",
@@ -3124,6 +3153,7 @@
    "parts": "required"
   },
   "rig_bone": {
+   "bind": "optional",
    "head": "required",
    "kind": "optional",
    "limits": "optional",
@@ -3142,6 +3172,7 @@
    "node": "required"
   },
   "rig_chain": {
+   "bind": "optional",
    "count": "optional",
    "ik": "optional",
    "kind": "optional",
@@ -3233,6 +3264,10 @@
    "radius": "optional",
    "seed": "optional",
    "spread": "optional"
+  },
+  "rig_set_keys": {
+   "keys": "required",
+   "node": "required"
   },
   "rig_snap": {
    "feature": "required",
@@ -3856,6 +3891,28 @@
   },
   "uv_seams_clear": {
    "node": "required"
+  },
+  "village_add": {
+   "age": "optional",
+   "cause": "optional",
+   "count": "optional",
+   "middle": "optional",
+   "name": "optional",
+   "on": "optional",
+   "people": "optional",
+   "seed": "optional",
+   "settings": "optional",
+   "size": "optional",
+   "style": "optional",
+   "work": "optional"
+  },
+  "village_lists": {},
+  "village_read": {
+   "node": "required"
+  },
+  "village_set": {
+   "node": "required",
+   "settings": "required"
   },
   "voice_a2f_importer": {},
   "voice_clean": {
