@@ -772,8 +772,9 @@ class Scene:
                              "skin=SkinParams(...))), whose values stand where the store has no tile")
         inst = FieldInstance(str(name), bricks, m, int(material))
         if shell is not None:
+            from .flow import FlowShell
             from .shell import ShellMap
-            if not isinstance(shell, ShellMap):
+            if not isinstance(shell, ShellMap | FlowShell):
                 raise TypeError("shell must be a shell.ShellMap")
             inst.shell = shell
         if hero is not None:  # (priority, cover (6,), band)
@@ -893,6 +894,9 @@ class Scene:
             if f.shell is not None and id(f.shell) not in shells:  # FR9: each shell once (rest sheet + pose)
                 k = shells[id(f.shell)] = len(shells)
                 sh = f.shell
+                if not hasattr(sh, "tris"):  # flow.FlowShell
+                    arrays.update({f"shell{k}/flow_{n}": getattr(sh, n) for n in ("rest_shell", "tets", "prev", "next")})
+                    continue
                 arrays.update({f"shell{k}/rest": sh.rest, f"shell{k}/tris": sh.tris, f"shell{k}/h_in": sh.h_in,
                                f"shell{k}/h_out": sh.h_out, f"shell{k}/rest_normals": sh.rest_normals,
                                f"shell{k}/posed": sh.posed, f"shell{k}/posed_normals": sh.posed_normals})
@@ -1040,22 +1044,26 @@ class Scene:
                 if k not in shells:
                     from .shell import ShellMap
                     a = {n.split("/", 1)[1]: arrays[n] for n in arrays.files if n.startswith(f"shell{k}/")}
-                    shells[k] = ShellMap(a["rest"], a["tris"], a["h_in"], a["h_out"], a["rest_normals"], str(sname))
-                    if "S_rows" in a:
-                        from .shell import LinOp
-                        shells[k].subdiv = LinOp(a["S_rows"], a["S_cols"], a["S_vals"], tuple(int(x) for x in a["S_shape"]))
-                    shells[k].pose(a["posed"], a["posed_normals"])
-                    if "tets" in a:
-                        shells[k].tets, shells[k].tet_tri = a["tets"], a["tet_tri"]
-                    shells[k].trims = bool(a.get("trims", False))
-                    shells[k].sheet = bool(a.get("sheet", False))
-                    if "whole" in a:
-                        import copy
-                        i = int(a["whole"])
-                        if i not in wholes:
-                            wholes[i] = copy.copy(shells[k])
-                            wholes[i].tets, wholes[i].tet_tri = arrays[f"shell{i}/whole_tets"], None
-                        shells[k].whole = wholes[i]
+                    if "flow_tets" in a:
+                        from .flow import FlowShell
+                        shells[k] = FlowShell(*(a[f"flow_{n}"] for n in ("rest_shell", "tets", "prev", "next")), str(sname))
+                    else:
+                        shells[k] = ShellMap(a["rest"], a["tris"], a["h_in"], a["h_out"], a["rest_normals"], str(sname))
+                        if "S_rows" in a:
+                            from .shell import LinOp
+                            shells[k].subdiv = LinOp(a["S_rows"], a["S_cols"], a["S_vals"], tuple(int(x) for x in a["S_shape"]))
+                        shells[k].pose(a["posed"], a["posed_normals"])
+                        if "tets" in a:
+                            shells[k].tets, shells[k].tet_tri = a["tets"], a["tet_tri"]
+                        shells[k].trims = bool(a.get("trims", False))
+                        shells[k].sheet = bool(a.get("sheet", False))
+                        if "whole" in a:
+                            import copy
+                            i = int(a["whole"])
+                            if i not in wholes:
+                                wholes[i] = copy.copy(shells[k])
+                                wholes[i].tets, wholes[i].tet_tri = arrays[f"shell{i}/whole_tets"], None
+                            shells[k].whole = wholes[i]
                 sh = shells[k]
             k = int(f["store"])
             if k not in loaded:
