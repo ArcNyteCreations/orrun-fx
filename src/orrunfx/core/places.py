@@ -248,12 +248,14 @@ def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | 
     k.node("ledges", "terrain_strata", spacing=42.0, amount=0.3, sharpness=5.0, vary=1.0, warp=16.0)
     k.node("broken_rock", "terrain_noise", type="ridged", amplitude=12.0, scale=70.0, octaves=6, dimension=0.6, distortion=0.6)
     k.node("cliffs", "terrain_cliffs", rock="granite", block=9.0, slope=40.0, rough=2.4)
-    k.node("snow", "terrain_climate", snow_line=460.0, wind=250.0)
+    k.node("snow", "terrain_climate", snow_line=390.0, snow_blend=80.0, snow_slope=55.0, wind=250.0)
     k.node("layers", "terrain_material", rock_slope=30.0, grass_line=330.0)
     k.wire("land.terrain rills.terrain", "rills.terrain ravines.terrain", "ravines.terrain gullies.terrain", "high_ground.feature gullies.mask", "gullies.terrain ledges.terrain",
            "ledges.terrain broken_rock.terrain", "high_ground.feature broken_rock.mask", "broken_rock.terrain cliffs.terrain", "cliffs.terrain snow.terrain", "snow.terrain layers.terrain")
     k.put(e, "raise the mountains")
     e.terrain_build(size=4096.0, cell=4.0, center=[-900.0, -950.0], node="layers", fine=0.03, follow_camera=True)
+    for name, value in {"rock": "slate", "crags": 1.2, "crags_size": 2.5, "tint": 0.8}.items():  # darker than granite, which looks like sand in this sun
+        e.set_node_param("terrain_build", name, value)
     e.set_node_flag("terrain_build", "display", True)
     e.create_node("rock_preset", "boulders", {"preset": "granite_boulder", "count": 6, "variants": 5, "detail": 1.0}, pos=[0.0, -240.0])
     e.connect("boulders", "field", "terrain_build", "rocks")
