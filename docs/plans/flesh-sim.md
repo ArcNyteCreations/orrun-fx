@@ -241,7 +241,17 @@ put, none in the solver:
 - **The point of a bent elbow came through the skin**, up to 12 mm on a CC4 body. The tissue covered it; the last smoothing of the shown
   skin (`Relax`) uncovered it. Its number of steps came from the whole mesh, where a fine head rules, so an arm's coarser skin was
   smoothed 31 mm wide instead of 15, and smoothing shrinks what is round. Points with longer edges now go slower, and what it takes
-  off a round shape is given back. Free bodies, bent to 110 degrees: 5 to 6 mm out before, 1 mm after. Mark: `elbow_out_mm` (3), read in the pose.
+  off a round shape is given back. Free bodies, bent to 110 degrees: 5 to 6 mm out before, 1 mm after. Marks: `elbow_out_mm` (3), what the pose adds
+  over rest, and `elbow_rest_mm` (5), what the fit leaves out at rest.
+- **Slowed too much, coarse skin keeps sharp folds.** Slowing by the square of the edges' length keeps the reach the same everywhere, but a
+  CC4 body's shoulders, knees and ankles then showed folds the wider smoothing had taken out. It goes by the length itself now.
+  `folds_mm`: length of the edges bent more than 90 degrees sharper than at rest. Free bodies, simulated round one joint (woman / heavy):
+
+  | | Not slowed | By the square | By the length (now) |
+  | --- | --- | --- | --- |
+  | Shoulder, arms to the side | 0 / 121 | 90 / 181 | 0 / 61 |
+  | Knee, squat | 524 / 1312 | 732 / 861 | 438 / 725 |
+  | Elbow, bent (woman / straight-armed) | 295 / 177 | 122 / 92 | 154 / 142 |
 
 New marks: `forearm_out_mm` (5), `forearm_turn_deg` (30, the radius off the thumb's side) and `arm_bend_deg` (5): the bend at the elbow as
 seen, against the rig's bones. It cuts the arm across: the upper arm runs from the shoulder's joint to its lowest clear cut, the forearm

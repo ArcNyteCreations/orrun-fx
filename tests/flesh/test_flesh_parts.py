@@ -426,6 +426,8 @@ def test_new_folds_are_measured_by_length():
         far = np.maximum(flat[:, 0] - 0.05, 0)
         over[:, 0], over[:, 2] = np.minimum(flat[:, 0], 0.05) - far * np.cos(np.radians(60)), far * np.sin(np.radians(60))
         assert folds(flat, f, over) == 100 and folds(over, f, over) == 0 and folds(flat, f, flat) == 0
+        big = np.concatenate([flat, 3 * flat + [1, 0, 0]])  # a larger piece beside it is the body: the small one no longer counts
+        assert folds(big, np.concatenate([f, f + len(flat)]), np.concatenate([over, 3 * flat + [1, 0, 0]])) == 0
 
 
 def test_a_bad_bone_fit_leaves_the_measured_joints(woman, monkeypatch):

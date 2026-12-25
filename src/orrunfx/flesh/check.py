@@ -106,8 +106,18 @@ def judge(model, x) -> dict:
 
 def folds(rest, faces, x) -> float:
     """How long the new folds of the skin as it is seen (``x``) are, all together: edges bent more than 90 degrees sharper than
-    at ``rest`` [mm]. A length, so that a finer skin doesn't count one fold many times."""
-    rest, x, faces = np.asarray(rest, float), np.asarray(x, float), np.asarray(faces)
+    at ``rest`` [mm]. A length, so that a finer skin doesn't count one fold many times. Only the largest piece counts, the body:
+    clothes imported with it fold as they like."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    rest, x = np.asarray(rest, float), np.asarray(x, float)
+    _, first, one = np.unique(np.round(rest, 6), axis=0, return_index=True, return_inverse=True)  # a seam does not part the skin
+    rest, x, faces = rest[first], x[first], one.ravel()[np.asarray(faces)]
+    links = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
+    piece = connected_components(coo_matrix((np.ones(len(links)), links.T), shape=(len(rest),) * 2), directed=False)[1][faces[:, 0]]
+    area = np.linalg.norm(np.cross(rest[faces[:, 1]] - rest[faces[:, 0]], rest[faces[:, 2]] - rest[faces[:, 0]]), axis=1)
+    faces = faces[piece == np.bincount(piece, area).argmax()]
     e = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1)
     o = np.lexsort((e[:, 1], e[:, 0]))
     e, t = e[o], np.tile(np.arange(len(faces)), 3)[o]
