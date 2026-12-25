@@ -2388,6 +2388,7 @@ from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/V
 from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)
 from . import code_node  # noqa: E402,F401  (registers code as a value: docs/VALUES.md)
 from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
+from . import room_nodes  # noqa: E402,F401  (registers Window Room)
 from . import anime_nodes  # noqa: E402,F401  (registers the drawn-film nodes: docs/CAMERAS.md)
 from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
 from . import copy_more_nodes  # noqa: E402,F401  (registers arrays, copies on faces and edges, varied copies: docs/PLANTS.md)

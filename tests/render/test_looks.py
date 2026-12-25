@@ -334,3 +334,40 @@ def test_every_layer_of_a_leaf_gets_its_light_in_every_sample():
     assert both.mean((0, 1)) == pytest.approx(alone.mean((0, 1)), rel=0.02)  # the sun is on this side: nothing comes through
     assert alone.mean() > 0.01
     assert both.std((0, 1)).max() < 0.05 * both.mean()
+
+
+def test_a_window_room_looks_the_same_in_the_renderer():
+    """The graph's room (NumPy) and the film's are the same picture, seen from the side."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang.film import FilmRenderer
+
+    from orrunfx.core import room_nodes as R
+
+    s = {k: V.const(v) for k, v in dict(width=4.0, height=2.8, depth=4.5, seed=0.0, variety=0.6, daylight=0.3, lamps=1.0, lit=0.5, warmth=2800.0,
+                                        curtains=0.35).items()}
+    s |= {"at": None, "move": V.const((0.0, 0.0, 0.0), "vector"), "walls": V.const((0.7, 0.7, 0.6), "colour"), "floor": V.const((0.3, 0.2, 0.1), "colour")}
+    outs = R._room(s, {"furniture": True}, None)
+    one = V.const((1.0, 1.0, 1.0))
+    shader = L.Shader([L.Lobe(one, {"base": V.const((0.0, 0.0, 0.0)), "roughness": V.const(1.0), "ior": V.const(1.0)})])
+    shader.emit = outs[0]
+    w, h, eye = 96, 54, np.array([5.0, -7.0, 3.4])
+    sc = Scene(camera=Camera(position=tuple(eye), target=(8.0, 0.0, 3.4), width=w, height=h, fov_deg=40), environment=(0, 0, 0), max_bounces=1)
+    sc.materials = []
+    m = sc.add_material(bsdf=Principled())
+    sc.materials[m].graph = matgraph(shader, {})
+    sc.add_mesh("wall", np.array([[-20, 0, -9], [40, 0, -9], [40, 0, 20], [-20, 0, 20]], float), np.array([[0, 1, 2], [0, 2, 3]]), m)
+    with FilmRenderer(sc, "vulkan") as r:
+        r.render(16, seed=1)
+        film = np.asarray(r.image("srgb"), float)
+    f = np.array([3.0, 7.0, 0.0]) / np.hypot(3.0, 7.0)
+    right = np.cross(f, [0, 0, 1])
+    y, x = np.mgrid[0:h, 0:w]
+    k = np.tan(np.radians(20.0))  # (the angle is the picture's width)
+    d = f + (((x + 0.5) * 2 - w) / w * k)[..., None] * right + ((h - (y + 0.5) * 2) / w * k)[..., None] * np.array([0, 0, 1.0])
+    d = (d / np.linalg.norm(d, axis=-1, keepdims=True)).reshape(-1, 3)
+    p = eye + d * (-eye[1] / d[:, 1])[:, None]
+    n = np.broadcast_to([0.0, -1.0, 0.0], p.shape)
+    want = V.evaluate([outs[0]], len(p), {"P": p, "N": n, "sh_ng": n, "sh_view": -d})[0].reshape(h, w, 3)
+    off = np.abs(film - want).max(-1)
+    assert np.median(off) < 0.01 * want.mean() and (off < 0.1 * want.mean()).mean() > 0.7, (np.median(off), want.mean(), film.mean())
