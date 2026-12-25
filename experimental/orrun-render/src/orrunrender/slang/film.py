@@ -1393,6 +1393,7 @@ class FilmRenderer(SlangRenderer):
     slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "0")) / 1000.0
     slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
     slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
+    slice_first = 1 << 13  # pixels in a kernel's first slices; the size then follows the measured rate
     _slice: tuple[int, int] | None = None  # (pixels, samples) of the last beauty dispatch; also the first guess
     slice_max_s = 0.0  # the longest sliced dispatch so far, GPU seconds (logs; under ~1 s keeps clear of TDR)
     # Checked between sliced dispatches: True stops the render (RenderAborted, the frame's sample count unchanged
@@ -1443,8 +1444,8 @@ class FilmRenderer(SlangRenderer):
         floor = min(npix, max(64, self.slice_min))
         learnt = self.__dict__.setdefault("_learnt", {})
         self.__dict__.setdefault("slice_log", [])  # (kernel, first pixel, pixels, GPU seconds) of every slice
-        if key not in learnt:  # first guess: one sample of 128k pixels
-            learnt[key] = self._slice if key == "film" and self._slice else (min(npix, max(floor, 1 << 16)), 1)
+        if key not in learnt:  # first a few pixels: 128k of a skin close-up took a 4080 past the limit at once
+            learnt[key] = self._slice if key == "film" and self._slice else (min(npix, floor, self.slice_first), 1)
         tile, k = learnt[key]
         tile = min(tile, npix)
         timed = self.slice_s > 0.0
