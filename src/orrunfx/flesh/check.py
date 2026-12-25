@@ -111,7 +111,10 @@ def shown(rest, faces, x) -> dict:
     return {"shown_torn": int(torn.sum()), "shown_torn_mm": round(1e3 * float((now - was)[torn].max(initial=0.0)), 1)}
 
 
-def arm_bend(skeleton, W, rest, rig, seen) -> float:
+UPPER, FORE = (0.0, 0.6), (0.4, 1.0)  # the parts of the upper arm and forearm that tell their direction
+
+
+def arm_bend(skeleton, W, rest, rig, seen, upper=UPPER, fore=FORE) -> float:
     """How much more the skin's arm bends at the elbow than the rig's [degrees], the worse of the two sides: the skin of the
     upper arm and of the forearm (``W`` its weights) as posed by the rig alone (``rig``) and as it is ``seen``."""
     names, at, worst = list(skeleton.joints), np.asarray(skeleton.bind, float)[:, :3, 3], 0.0
@@ -121,7 +124,8 @@ def arm_bend(skeleton, W, rest, rig, seen) -> float:
             own = W[:, [n.startswith(tuple(s + k for k in keys)) for n in names]].sum(1) > 0.9
             d = at[names.index(s + b)] - at[names.index(s + a)]
             t = (rest - at[names.index(s + a)]) @ d / (d @ d)
-            own &= t < 0.6 if a == "uparm" else t > 0.4  # flesh pressed together in the bend turns less than its bone
+            lo, hi = upper if a == "uparm" else fore
+            own &= (t > lo) & (t < hi)  # flesh pressed together in the bend turns less than its bone
             way.append([_turn(rest[own], p[own]) @ d / np.linalg.norm(d) for p in (rig, seen)])
         told, got = (np.degrees(np.arccos(np.clip(way[0][k] @ way[1][k], -1, 1))) for k in (0, 1))
         worst = max(worst, got - told, key=abs)

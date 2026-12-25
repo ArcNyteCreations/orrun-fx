@@ -19,7 +19,7 @@ BODIES = ROOT / "tests/data/bodies/makehuman.npz"
 
 def one(who: str, moves: str) -> None:
     from orrunfx.character.import_body import build_character
-    from orrunfx.flesh.check import run
+    from orrunfx.flesh.check import arm_bend, run
     from orrunfx.flesh.model import TissueSettings
     from orrunfx.flesh.setup import prepare
 
@@ -37,6 +37,9 @@ def one(who: str, moves: str) -> None:
     s = TissueSolver(prepare(ch, str(keep), TissueSettings(substeps=24)), ch)
     for m in moves.split(","):
         print("ARM", who, json.dumps(run(s, m)), flush=True)
+        told = {f"{u} {f}": arm_bend(ch.skeleton, s.W, s.rest, s.anchors(), s.points(), u, f)
+                for u in ((0, 1), (0, 0.6), (0.2, 0.8), (0.3, 1), (0.4, 0.8), (0.5, 1)) for f in ((0, 1), (0.2, 0.8), (0.4, 1))}
+        print("  bend by part of the arm looked at:", told, flush=True)
         mod, J = s.model, s.model.J(s.nodes) / s.model.wanted
         vol = mod.m.tet_p[:, 9].astype(float)
         size, now = (np.bincount(mod.muscle + 1, k, len(mod.names) + 1)[1:] for k in (vol, vol * J))
