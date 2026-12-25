@@ -82,6 +82,16 @@ def test_what_cannot_be_a_feather_says_so():
         FT.trace(np.ones((200, 100, 4)))
 
 
+def _inside(ring: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """Which points ``q`` (m, 2) lie in the closed line ``ring``: an odd number of its sides lie to their right."""
+    a, b = ring, np.roll(ring, -1, 0)
+    odd = np.zeros(len(q), bool)
+    for (ax, ay), (bx, by) in zip(a, b, strict=True):
+        if ay != by:
+            odd ^= ((ay > q[:, 1]) != (by > q[:, 1])) & (q[:, 0] < ax + (q[:, 1] - ay) * (bx - ax) / (by - ay))
+    return odd
+
+
 def _picture(angle: float, alpha: bool):
     """A drawn feather with a known mask and shaft, turned by ``angle``."""
     h = w = 500
@@ -113,8 +123,6 @@ def _picture(angle: float, alpha: bool):
 
 @pytest.mark.parametrize("angle,alpha", [(0.0, False), (0.6, False), (2.6, True), (-1.5, False)])
 def test_a_traced_picture_gives_the_outline_and_the_shaft(angle, alpha):
-    from matplotlib.path import Path
-
     rgba, mask, shaft, vane = _picture(angle, alpha)
     t = FT.trace(rgba)
     assert (t.mask & mask).sum() / (t.mask | mask).sum() > 0.97
@@ -129,7 +137,7 @@ def test_a_traced_picture_gives_the_outline_and_the_shaft(angle, alpha):
         dd = F.unit(np.column_stack([np.interp(e[:, 0], u, d[:, k]) for k in range(2)]))
         ring.append(at + e[:, 1:] * t.length * np.column_stack([dd[:, 1], -dd[:, 0]]))
     y, x = np.mgrid[0:500, 0:500]
-    got = Path(np.vstack([ring[0], ring[1][::-1]])).contains_points(np.column_stack([x.ravel(), y.ravel()])).reshape(500, 500)
+    got = _inside(np.vstack([ring[0], ring[1][::-1]]), np.column_stack([x.ravel(), y.ravel()])).reshape(500, 500)
     assert (got & vane).sum() / (got | vane).sum() > 0.97
     ft = FT.type_from_picture("a", rgba, F.Barbs(), 0.2)
     assert ft.cd[np.abs(ft.barbs[..., 1]) > 0.03][:, 0].max() < 0.6, "no backdrop in the colours"
@@ -171,13 +179,40 @@ def test_types_go_through_a_wire_unchanged():
         F.from_geometry(Geometry.from_points(np.zeros((3, 3))))
 
 
+def test_barbules_close_a_firm_vane_and_leave_air_in_a_loose_one():
+    """The look's comb of side fibres: what share of a barb is there, and that a shaft and a plain sheet stay whole."""
+    from orrunfx.core import values as V
+    from orrunfx.hair.feather_nodes import barbules
+
+    rng = np.random.default_rng(3)
+    here, tone = barbules()
+
+    def share(apart, across=None):
+        s = np.column_stack([rng.uniform(-1, 1, 20000) if across is None else np.full(20000, across), rng.uniform(0, 400, 20000),
+                             np.full(20000, apart), rng.integers(0, 90, 20000)]).astype(np.float32)  # fmt: skip
+        got, bright = V.evaluate([here, tone], 20000, {"strand": s})
+        assert set(np.unique(got)) <= {0.0, 1.0} and 0.5 < np.min(bright) and np.max(bright) < 1.3
+        return float(np.mean(got))
+
+    firm, worn, loose = share(0.0), share(0.5), share(1.0)
+    assert firm > 0.93 and 0.4 < worn < 0.75 and 0.1 < loose < 0.4
+    assert share(1.0, across=0.0) == 1.0, "the stem of a barb is never cut"
+
+
+def test_gaps_wear_a_vane_without_moving_its_shaft_ends():
+    t = F.make_type("a", 0.2, F.settings_edges(0.25, 0.4, 0.6, 0.5, 0.5, 0.15), F.Barbs())
+    whole, worn = (F.make_barbs([t], np.ones((1, 1)), np.zeros(1, bool), np.zeros(1, int), F.Vane(gaps=g)) for g in (0.0, 0.5))
+    assert np.array_equal(whole.uv[..., 0, :], worn.uv[..., 0, :])
+    assert whole.open.max() == 0.0 and worn.open[..., -1].mean() > worn.open[..., 0].mean() + 0.2
+    a, b = (np.abs(m.uv[..., -1, 1]) for m in (whole, worn))
+    assert (b <= a + 1e-12).all() and (b >= 0.87 * a).all(), "barbs only get shorter, and not by much"
+
+
 def test_barbs_touch_and_lie_on_the_bent_sheet():
     """F6: a whole vane has no gaps between neighbours, however the shaft is bent."""
-    from matplotlib.path import Path
-
     t = F.make_type("a", 0.2, F.settings_edges(0.25, 0.4, 0.6, 0.5, 0.5, 0.15), F.Barbs(), cup=0.6)
     for shown in (1.0, 0.25):
-        m = F.make_barbs([t], np.ones((1, 1)), np.zeros(1, bool), np.zeros(1, int), F.Vane(shown=shown))
+        m = F.make_barbs([t], np.ones((1, 1)), np.zeros(1, bool), np.zeros(1, int), F.Vane(shown=shown, gaps=0.0))
         s = np.linspace(0, 1, 17)
         P = np.stack([0.06 * s**2, 0.19 * s, 0.05 * s**2], -1)[None]
         W, quads, uv = F.ribbons(P, np.tile([0.0, 0, 1], (1, 17, 1)), m, np.array([t.cup]), 0.0)
@@ -188,7 +223,7 @@ def test_barbs_touch_and_lie_on_the_bent_sheet():
         q[:, 1] *= 0.85 * np.where(q[:, 1] < 0, e[0], e[1])
         covered = np.zeros(len(q), bool)
         for f in quads:
-            covered |= Path(flat[f]).contains_points(q, radius=1e-7) | Path(flat[f][::-1]).contains_points(q, radius=1e-7)
+            covered |= _inside(flat[f], q)
         assert covered.mean() > 0.995, q[~covered][:10]
         lay = F.on_shaft(P, np.tile([0.0, 0, 1], (1, 17, 1)), uv.reshape(1, -1, 2), np.array([t.cup]))
         assert np.abs(lay.reshape(W.shape) - W).max() < 1e-9

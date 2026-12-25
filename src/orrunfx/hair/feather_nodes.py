@@ -34,10 +34,10 @@ STATIONS = 17  # a feather is looked at in this many places when feathers are ke
 # length [m], width (share of the length), balance, widest, tip, base, quill, barb angle, barb curve, barbs per cm, down, cup, bow [deg],
 # shaft radius [mm]
 KIND = {
-    "contour": (0.06, 0.42, 0.45, 0.55, 0.6, 0.6, 0.1, 42.0, 0.35, 14.0, 0.3, 0.7, 0.0, 0.35),
-    "flight": (0.25, 0.17, 0.75, 0.6, 0.45, 0.5, 0.16, 35.0, 0.35, 12.0, 0.03, 0.5, 10.0, 1.3),
-    "covert": (0.09, 0.38, 0.4, 0.6, 0.75, 0.6, 0.12, 42.0, 0.35, 14.0, 0.18, 0.7, 4.0, 0.5),
-    "tail": (0.22, 0.2, 0.45, 0.75, 0.7, 0.4, 0.14, 38.0, 0.3, 12.0, 0.05, 0.3, 0.0, 1.1),
+    "contour": (0.06, 0.42, 0.45, 0.55, 0.6, 0.6, 0.1, 42.0, 0.35, 18.0, 0.3, 0.7, 0.0, 0.35),
+    "flight": (0.25, 0.17, 0.75, 0.6, 0.45, 0.5, 0.16, 35.0, 0.35, 14.0, 0.03, 0.5, 10.0, 1.3),
+    "covert": (0.09, 0.38, 0.4, 0.6, 0.75, 0.6, 0.12, 42.0, 0.35, 18.0, 0.18, 0.7, 4.0, 0.5),
+    "tail": (0.22, 0.2, 0.45, 0.75, 0.7, 0.4, 0.14, 38.0, 0.3, 14.0, 0.05, 0.3, 0.0, 1.1),
     "down": (0.035, 0.7, 0.5, 0.5, 0.6, 0.8, 0.04, 60.0, 0.1, 26.0, 1.0, 0.0, 0.0, 0.12),
 }
 _KEYS = ("length", "width", "balance", "widest", "tip", "base", "quill", "barb_angle", "barb_curve", "density", "down", "cup", "bow",
@@ -137,7 +137,7 @@ def _drawn(g: Geometry) -> tuple[list, list]:
               "shaft_colour": _rgb("Shaft colour", "Of the shaft"),
               "down_colour": _rgb("Down colour", "Of loose barbs")},
       defaults={"name": "", "kind": "contour", "length": 0.0, "width": 0.0, "balance": -1.0, "widest": -1.0, "tip": -1.0, "base": -1.0,
-                "quill": -1.0, "bow": 0.0, "density": 0.0, "barb_points": 7, "barb_angle": 0.0, "barb_curve": -1.0, "down": -1.0,
+                "quill": -1.0, "bow": 0.0, "density": 0.0, "barb_points": 9, "barb_angle": 0.0, "barb_curve": -1.0, "down": -1.0,
                 "cup": -1.0, "shaft": 0.0, "colour": (0.42, 0.32, 0.24), "tip_colour": (0.2, 0.14, 0.1), "tip_share": 0.12,
                 "bar_colour": (0.75, 0.66, 0.52), "bars": 0.0, "bar_width": 0.3, "edge_colour": (0.6, 0.5, 0.38), "edge_share": 0.0,
                 "shaft_colour": (0.8, 0.72, 0.58), "down_colour": (0.62, 0.58, 0.54)},
@@ -781,16 +781,38 @@ def _place(ctx, c: Coat, rest: Geometry | None, s: FL.Sheets, gap: float, side: 
 
 
 # -- barbs ------------------------------------------------------------------------------------------------------------------------------------------
+def barbules() -> tuple:
+    """(what is there: 1 or 0, brightness) at a place on a barb. A barb is a thin stem (ramus) with a comb of side fibres (barbules) that lean
+    to its tip. Hooked together they close the vane but for pinholes; let go, they stand apart with air between. ``strand`` on the points says
+    where a place is: across the barb (-1..1), along it in barbules, how far they have let go, and which barb it is."""
+    s = attr("strand", 4)
+    f, across, apart = V.f, V.f("abs", s[0]), s[2]
+    side = V.where(s[0] < 0.0, 0.0, 1.0)
+    along = s[1] - across * 2.5
+    cell = f("floor", along)
+    own = V.native("white", 1, (2,), V.vec(cell, V.f("floor", s[3] + 0.5) * 2.0 + side, 0.0, 0.0))
+    reach = 1.0 - own * (0.08 + 0.5 * apart)
+    wide = (1.0 - 0.72 * apart) * (1.0 - 0.3 * apart * across)
+    fibre = V.f("abs", along - cell - 0.5) * 2.0
+    stem = 0.14 - 0.05 * apart
+    here = V.where(across < stem, 1.0, V.where(across < reach, V.where(fibre < wide, 1.0, 0.0), 0.0))
+    # the stem is pale and smooth, a fibre is darker where it dips under the next one
+    tone = V.where(across < stem, 1.18, (0.86 + 0.22 * own) * (1.06 - 0.3 * fibre * fibre))
+    return here, tone
+
+
 def feather_look(rough: float, through: float, shine: float) -> str:
-    """How feathers take light, as a look of nodes that can be opened and changed: a Principled BSDF in the barbs' colours, and light through."""
-    c = attr("Cd", 3, "colour")
+    """How feathers take light, as a look of nodes that can be opened and changed: a Principled BSDF in the barbs' colours, light through,
+    and nothing between the side fibres."""
+    here, tone = barbules()
+    c = attr("Cd", 3, "colour") * tone
     white = V.const((1.0, 1.0, 1.0))
     has = {"base": c, "roughness": V.const(rough), "ior": V.const(1.54), "spec_level": V.const(0.4), "sheen_w": V.const(shine),
            "sheen_rough": V.const(0.3)}  # fmt: skip
     lobes = [looks.Lobe(white, has)]
     if through > 0:
         lobes.append(looks.Lobe(white, {"base": c * through}, "translucent"))
-    return looks.dump(looks.Shader(lobes), name="Feather")
+    return looks.dump(looks.Shader([b.times(here) for b in lobes], through=white * (1.0 - here)), name="Feather")
 
 
 @node("feather_strands", "Feather Strands", "hair", "hair", inputs=[Socket("feathers", GEO), Socket("types", GEO, multi=True), Socket("body", GEO)],
@@ -809,13 +831,16 @@ def feather_look(rough: float, through: float, shine: float) -> str:
               "ruffle": ParamSpec("Ruffle", "", 0.0, 5.0, 0.0, 1.0, 0.05, 2, help="Barbs out of line along the vane"),
               "ruffle_up": ParamSpec("Ruffle up", "", 0.0, 5.0, 0.0, 1.0, 0.05, 2, help="Barbs out of line above and below it"),
               "fluff": ParamSpec("Fluff", "", 0.0, 3.0, 0.0, 2.0, 0.05, 2, help="How far loose down stands off"),
+              "gaps": ParamSpec("Gaps", "", 0.0, 2.0, 0.0, 1.5, 0.05, 2, help="How far the tiny side fibres of the barbs (barbules) have let go of "
+                                "each other: 0 a closed vane, 0.5 a worn one, more: air between all of them. Renders show it"),
+              "barbules": ParamSpec("Barbules per mm", "", 1.0, 100.0, 5.0, 40.0, 1.0, 0, help="Side fibres along each barb; real feathers have 15 to 40"),
               "colour_variation": ParamSpec("Colour variation", "", 0.0, 1.0, 0.0, 0.5, 0.01, 2, help="How much brightness differs from feather to feather"),
               "roughness": ParamSpec("Roughness", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="Of the feather's own look (a material on the object replaces it)"),
               "translucency": ParamSpec("Translucency", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much light comes through"),
               "sheen": ParamSpec("Sheen", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="Soft light at grazing angles"),
               "seed": _seed("Another seed, other splits and ruffles")},
       defaults={"make": "ribbons", "shown": 0.2, "points": 0, "fill": 1.0, "tilt": 0.25, "splits": 0.6, "split_size": 0.35, "split_depth": 0.6,
-                "ruffle": 0.15, "ruffle_up": 0.1, "fluff": 1.0, "colour_variation": 0.12, "roughness": 0.55, "translucency": 0.35, "sheen": 0.15,
+                "ruffle": 0.15, "ruffle_up": 0.1, "fluff": 1.0, "gaps": 0.5, "barbules": 20.0, "colour_variation": 0.12, "roughness": 0.55, "translucency": 0.35, "sheen": 0.15,
                 "seed": 0},
       summary="Barbs as {make}")  # fmt: skip
 def _feather_strands(ctx, inputs, p):
@@ -835,7 +860,7 @@ def _feather_strands(ctx, inputs, p):
     ids = c.number("id", -1.0).astype(np.int64)
     ids = np.arange(len(c)) if (ids < 0).any() else ids
     how = F.Vane(1.0 if ctx.final or p["make"] == "curves" else float(p["shown"]), int(p["points"]),
-                 *(float(p[k]) for k in ("fill", "tilt", "splits", "split_size", "split_depth", "ruffle", "ruffle_up", "fluff")), seed=int(p["seed"]))  # fmt: skip
+                 *(float(p[k]) for k in ("fill", "tilt", "splits", "split_size", "split_depth", "ruffle", "ruffle_up", "fluff", "gaps")), seed=int(p["seed"]))  # fmt: skip
     if not ctx.final and not how.points and p["make"] == "ribbons":
         how = F.replace(how, points=5)
     P, N, L = c.even(STATIONS)
@@ -857,7 +882,7 @@ def _feather_strands(ctx, inputs, p):
         k = slice(a, a + 512)
         made = F.make_barbs(types, w[k], flip[k], ids[k], how)
         parts.append(_curves(P[k], N[k], L[k], cup[k], made, radius[k], shaft_cd[k], shade[k], ids[k]) if p["make"] == "curves" else
-                     _ribbons(P[k], N[k], cup[k], made, how.tilt, radius[k], shaft_cd[k], shade[k], 6 if ctx.final else 4))  # fmt: skip
+                     _ribbons(P[k], N[k], L[k], cup[k], made, 1e3 * float(p["barbules"]), how.tilt, radius[k], shaft_cd[k], shade[k], 6 if ctx.final else 4))  # fmt: skip
     out = _joined(parts)
     return {"geometry": _with_body(ctx, body, out if p["make"] == "curves" else _dressed(out, p))}
 
@@ -896,7 +921,7 @@ def _mesh(P, quads, **points) -> Geometry:
     g.prim_start = np.arange(len(quads) + 1, dtype=np.int64) * 4
     g.prim_closed = np.ones(len(quads), bool)
     for k, a in points.items():
-        g.set_attrib("point", k, a)
+        g.set_attrib("point", k, np.asarray(a, np.float32))  # (a big coat has millions of points)
     return g
 
 
@@ -904,7 +929,7 @@ def _joined(parts: list[Geometry]) -> Geometry:
     return parts[0] if len(parts) == 1 else Geometry.merge(parts)
 
 
-def _ribbons(P, N, cup, made, tilt, radius, shaft_cd, shade, sides) -> Geometry:
+def _ribbons(P, N, L, cup, made, barbules, tilt, radius, shaft_cd, shade, sides) -> Geometry:
     S = len(P)
     Q, quads, uv = F.ribbons(P, N, made, cup, tilt)
     n = Q[0].size // 3
@@ -915,17 +940,26 @@ def _ribbons(P, N, cup, made, tilt, radius, shaft_cd, shade, sides) -> Geometry:
     up = _at_u(F.squared(N, F.tangents(P)), made.uv[..., 0])
     face = np.where((face * up).sum(-1, keepdims=True) < 0, -face, face)  # both sides of the vane look up
     face = F.unit(np.where(size > 0.1, face, up))  # (a strip pinched to nothing has no face of its own)
-    cd = np.repeat(np.clip(made.cd * shade[:, None, None, None, None], 0.0, 1.0)[..., None, :], 2, 4)
+    cd = np.repeat(np.clip(made.cd * (shade[:, None, None, None] * made.tone)[..., None], 0.0, 1.0)[..., None, :], 2, 4)
+    round_ = 0.45 * F.unit(across)  # a barb is no flat strip: its sides lean away, so each one catches the light by itself
+    nrm = np.stack([F.unit(face - round_), F.unit(face + round_)], 4)
+    # where each point is on its barb, for the barbules that the look draws (barbules())
+    B, M = made.uv.shape[2:4]
+    step = np.linalg.norm(np.diff(made.uv, axis=3), axis=-1)
+    run = np.concatenate([np.zeros((S, 2, B, 1)), np.cumsum(step, 3)], 3) * L[:, None, None, None] * barbules
+    which = np.broadcast_to(np.arange(2 * B, dtype=float).reshape(1, 2, B, 1), run.shape)
+    strand = np.stack([np.stack([np.full(run.shape, e), run, made.open, which], -1) for e in (-1.0, 1.0)], 4)
     tube, tq = F.shaft_tubes(P, N, radius, sides)
     m = tube.shape[1] * sides
     mid = F.unit(tube - P[:, :, None])
     st = np.stack(np.broadcast_arrays(np.linspace(0.0, 1.0, P.shape[1])[None, :, None], np.zeros((1, 1, 1))), -1)
     pts = np.concatenate([Q.reshape(S, n, 3), tube.reshape(S, m, 3)], 1).reshape(-1, 3)
     faces = (np.concatenate([quads, tq + n])[None] + (np.arange(S) * (n + m))[:, None, None]).reshape(-1, 4)
-    nrm = np.concatenate([np.repeat(face[..., None, :], 2, 4).reshape(S, n, 3), mid.reshape(S, m, 3)], 1)
+    nrm = np.concatenate([nrm.reshape(S, n, 3), mid.reshape(S, m, 3)], 1)
     col = np.concatenate([cd.reshape(S, n, 3), np.repeat(np.clip(shaft_cd, 0, 1)[:, :, None], sides, 2).reshape(S, m, 3)], 1)
     sheet = np.concatenate([uv.reshape(S, n, 2), np.broadcast_to(st, (S, P.shape[1], sides, 2)).reshape(S, m, 2)], 1)
-    return _mesh(pts, faces, N=nrm.reshape(-1, 3), Cd=col.reshape(-1, 3), sheet=sheet.reshape(-1, 2))
+    strand = np.concatenate([strand.reshape(S, n, 4), np.zeros((S, m, 4))], 1)  # (a shaft has none: it is all there)
+    return _mesh(pts, faces, N=nrm.reshape(-1, 3), Cd=col.reshape(-1, 3), sheet=sheet.reshape(-1, 2), strand=strand.reshape(-1, 4))
 
 
 def _at_u(A: np.ndarray, u: np.ndarray) -> np.ndarray:

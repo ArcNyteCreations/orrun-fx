@@ -395,6 +395,7 @@ class Vane:
     ruffle: float = 0.0  # barbs out of line along the vane
     ruffle_up: float = 0.0  # and off it
     fluff: float = 1.0  # how much down stands off
+    gaps: float = 0.5  # how far the side fibres (barbules) have let go of each other
     seed: int = 0
 
 
@@ -408,6 +409,8 @@ class Made:
     half: np.ndarray
     cd: np.ndarray
     loose: np.ndarray
+    open: np.ndarray  # (S, 2, B, M) 0 barbules hooked into a closed vane .. 1 all apart, as in down
+    tone: np.ndarray  # (S, 2, B, M) brightness, from barb to barb and along each
 
 
 def _hash(seed: int, *parts) -> np.ndarray:
@@ -462,6 +465,8 @@ def make_barbs(types: list[FeatherType], weight: np.ndarray, flip: np.ndarray, i
     t = np.linspace(0.0, 1.0, M)
     side = np.arange(2)
     off = np.zeros(uv.shape[:4])
+    if how.gaps > 0:
+        half = _worn(uv, half, ids, t, how)
     if how.splits > 0 and how.split_size > 0:
         _split(uv, ids, v, t, how)
     if how.ruffle > 0:
@@ -478,8 +483,45 @@ def make_barbs(types: list[FeatherType], weight: np.ndarray, flip: np.ndarray, i
         uv[..., 0] += k * reach * 0.28 * t * np.sin(turn)
         uv[..., 1] *= 1.0 - k * 0.25 * a[..., None] * t
         off += k * reach * (0.45 * (c[..., None] - 0.35) * t**1.3 + 0.12 * t * np.cos(turn))
-        half = half * (1.0 - 0.75 * soft[..., None] * (0.3 + 0.7 * t))
-    return Made(uv, off, half, col, soft)
+        half = half * (1.0 - 0.5 * soft[..., None] * (0.3 + 0.7 * t))
+    return Made(uv, off, half, col, soft, _openness(ids, soft, t, how), _tones(ids, B, M, how.seed))
+
+
+def _openness(ids: np.ndarray, soft: np.ndarray, t: np.ndarray, how: Vane) -> np.ndarray:
+    """How far apart the barbules are: hooked together near the shaft, letting go at the rim and here and there along the vane."""
+    B = soft.shape[2]
+    I, s, b = ids[:, None, None], np.arange(2)[None, :, None], np.arange(B)[None, None]
+    worn = smooth01((_wave(how.seed + 21, ids, np.arange(2), np.linspace(0.0, 1.0, B), 17.0) - 0.25) / 0.6)
+    own = _hash(how.seed + 22, I, s, b) ** 3
+    rim = smooth01((t - (0.92 - 0.3 * _hash(how.seed + 23, I, s, b)[..., None])) / 0.25)
+    firm = how.gaps * (0.2 + 0.35 * worn[..., None] * t + 0.4 * own[..., None] * t + 0.8 * rim)
+    return np.clip(np.maximum(firm, soft[..., None] * (0.75 + 0.25 * min(how.gaps, 1.0))), 0.0, 1.0)
+
+
+def _tones(ids: np.ndarray, B: int, M: int, seed: int) -> np.ndarray:
+    """Brightness round 1: each barb has its own, neighbours are alike in streaks, and it drifts along the barb."""
+    I, s, b = ids[:, None, None], np.arange(2)[None, :, None], np.arange(B)[None, None]
+    streak = _wave(seed + 24, ids, np.arange(2), np.linspace(0.0, 1.0, B), 23.0)
+    ends = [_hash(seed + k, I, s, b) - 0.5 for k in (25, 26)]
+    t = np.linspace(0.0, 1.0, M)
+    return 1.0 + 0.07 * streak[..., None] + 0.22 * (ends[0][..., None] * (1.0 - t) + ends[1][..., None] * t)
+
+
+
+
+def _worn(uv: np.ndarray, half: np.ndarray, ids: np.ndarray, t: np.ndarray, how: Vane) -> np.ndarray:
+    """No barb is as long as the next, few lie quite beside it, and all end in a point: hairline gaps in the vane and a fine, uneven rim."""
+    S, _, B = uv.shape[:3]
+    I, s, b = ids[:, None, None], np.arange(2)[None, :, None], np.arange(B)[None, None]
+    k = min(how.gaps, 1.0)
+    space = np.abs(np.gradient(uv[..., 0, 0], axis=2))[..., None]
+    root = uv[..., :1, :].copy()
+    uv[:] = root + (uv - root) * (1.0 - k * 0.12 * _hash(how.seed + 31, I, s, b) ** 2)[..., None, None]
+    # little groups cling together, and leave the next group with a gap
+    pair = np.floor((b + 1.5 * _hash(how.seed + 32, I, s, b // 5)) / (2.0 + 3.0 * _hash(how.seed + 33, I, s, b // 13)))
+    lean = (_hash(how.seed + 34, I, s, pair) - 0.5) * 1.6 + (_hash(how.seed + 35, I, s, b) - 0.5) * 0.7
+    uv[..., 0] += k * space * lean[..., None] * t**1.6
+    return half * (1.0 - k * smooth01((t - 0.72) / 0.28) * 1.4 * 0.6)
 
 
 def _split(uv: np.ndarray, ids: np.ndarray, v: np.ndarray, t: np.ndarray, how: Vane) -> None:
