@@ -430,7 +430,7 @@ class Car:
         hub_b, ax_b = self.axles()
         hub, ax = s.x + hub_b @ self.R.T, ax_b @ self.R.T
         s.edge = np.zeros_like(s.edge)
-        for i in np.flatnonzero(s.press > 0.0):
+        for i in np.flatnonzero((s.press > 0.0) & ~v.hard):
             a, r = ax[i], float(v.radius[i])
             f = cross1(a, self.R[:, 2])
             f /= np.linalg.norm(f)

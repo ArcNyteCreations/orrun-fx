@@ -31,7 +31,11 @@ takes without tipping over; turn it off and `vehicle_report` says where it is to
 ## The vehicle
 
 - **Sizes**: 0 in Mass, Wheel Mass, Stiffness or Travel means "from the model": a body at rest sinks by a few percent of a wheel.
-- **Wheels one by one**: `vehicle_wheels` gives each its share of steering, motor and brake, and the part of it that squashes.
+- **Hard wheels**: Wheel Type **hard** is for wood, iron and solid plastic. The wheel always stays round, and every bump goes on.
+- **No suspension**: turn **Suspension** off and the wheels sit fast in the body. Over quick bumps springs pass on about a third of
+  the bump; a cart with neither springs nor tires hops several times its height. Lower Tire Grip to about 0.5 for iron on stone.
+- **Wheels one by one**: `vehicle_wheels` gives each its share of steering, motor and brake, the part of it that squashes, and
+  whether it is `hard` and `sprung` (a tractor has springs in front only).
 - **Hitch**: wire another Vehicle into **Trailer** (or `vehicle_hitch`), as many behind each other as you like. *Hitch* is where it
   pulls, *Pulled At* where it is pulled, in its own directions: forward, left, up.
 - **Two wheels in a line** (Balance auto) stay up and lean into turns.

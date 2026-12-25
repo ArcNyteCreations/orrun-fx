@@ -131,8 +131,9 @@ class VehicleCommands:
 
     def vehicle_wheels(self, node: str, wheels: list | None = None) -> dict:
         """Name a vehicle's wheels by hand, or read them (no ``wheels``). Each is a part name, or {part, tire: the part of it
-        that squashes, steer: -1 to 1 (its share of the steering, below 0 against it), drive and brake: 0 to 1, more: other
-        parts that turn with it}. An empty list finds them again. Returns each wheel with its measured middle, radius and
+        that squashes, steer: -1 to 1 (its share of the steering, below 0 against it), drive and brake: 0 to 1, hard: true for
+        wood, iron or solid plastic that never presses flat, sprung: false for a wheel that sits fast in the body, more: other
+        parts that turn with it}. Hard and sprung left out: as the vehicle's Wheel Type and Suspension say. An empty list finds them again. Returns each wheel with its measured middle, radius and
         width [m] and the weight on it [N]."""
         v, _ = self._vehicle_nodes(node)
         if wheels is not None:
@@ -146,6 +147,7 @@ class VehicleCommands:
         mid = c.shape.hub @ c.shape.frame.T
         return {"vehicle": v, "wheels": [
             {**w.to_dict(), "steer": float(c.steer[i]), "drive": float(c.drive[i]), "brake": float(c.brake[i]),
+             "hard": bool(c.hard[i]), "sprung": bool(c.sprung[i]),
              "middle": np.round(mid[i], 5).tolist(), "radius": round(float(c.radius[i]), 5), "width": round(float(c.width[i]), 5),
              "load": round(float(c.load[i]), 1)} for i, w in enumerate(c.wheels)]}  # fmt: skip
 

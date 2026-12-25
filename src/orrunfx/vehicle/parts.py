@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import replace
 
 import numpy as np
 
@@ -173,7 +174,7 @@ def companions(f: FieldModel, wheels: list[Wheel]) -> list[Wheel]:
             if np.linalg.norm(0.5 * (a + b) - c) < 0.5 * r and 0.5 * float(b[2] - a[2]) <= 1.01 * r:
                 more.append(k)
                 taken |= set(tr.under(k))
-        out.append(Wheel(w.part, w.tire, w.steer, w.drive, w.brake, more))
+        out.append(replace(w, more=more))
     return out
 
 
@@ -339,7 +340,7 @@ def measure(f: FieldModel, wheels: list[Wheel], forward: str, bar: tuple[str, ..
     for w in wheels:
         c, r, wide = _measure_wheel(tr, [w.part, *w.more], fr)
         tire = _tire_of(tr, w)
-        named.append(Wheel(w.part, tire, w.steer, w.drive, w.brake, w.more))
+        named.append(replace(w, tire=tire))
         hubs.append(c)
         radii.append(r)
         widths.append(wide)

@@ -10275,6 +10275,7 @@
    "top_speed": 0.0,
    "travel": 0.0,
    "wheel_mass": 0.0,
+   "wheel_type": "tire",
    "wheels": "",
    "wobble": 0.0
   }

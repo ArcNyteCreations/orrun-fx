@@ -336,3 +336,82 @@ def test_offset_factor_moves_it_by_keys():
     st = D.Settings(along="offset")
     run = D.Run([v], GR.Flat(0.0), ROAD, st, told(offset=lambda f: min(max(f, 0) / 96, 1.0)), FPS)
     assert run.at(48).metres == pytest.approx(0.5 * ROAD.length, rel=1e-6)
+
+
+def dropped(high=0.1, **kw):
+    """(how high it springs back as a share of the drop, the hardest knock in G, how far its body goes down past its rest)."""
+    v = vehicle(**kw)
+    t = S.Train([standing(v)], GR.Flat(0.0), FPS)
+    c = t.cars[0]
+    roll(t, 0.5, STILL)
+    rest = c.s.x[2]
+    c.s.x[2] += high
+    z, knock, last, n = [], [], [0.0], t.steps()
+
+    def note(_t):
+        z.append(c.s.x[2] - rest)
+        knock.append((c.s.v[2] - last[0]) * n * FPS / G + 1.0)
+        last[0] = c.s.v[2]
+
+    roll(t, 1.5, STILL, note)
+    z = np.array(z)
+    assert abs(z[-1]) < 0.002  # it comes to rest where it stood
+    return max(z[int(np.argmin(z)) :].max(), 0.0) / high, max(knock), -z.min()
+
+
+def test_without_springs_and_with_hard_wheels_it_knocks_harder():
+    _, soft, deep = dropped()
+    _, tires, _ = dropped(suspension=False)
+    back, hard, sunk = dropped(suspension=False, wheel_type="hard")
+    assert soft < 2.5 and tires > 1.5 * soft and hard > 1.8 * tires, (soft, tires, hard)
+    assert sunk < 0.02 < deep and 0.1 < back < 0.6  # nothing gives, and it hops
+
+
+def test_bumps_shake_a_wagon_more_than_a_car():
+    x = np.linspace(-20, 80, 4001)
+    bumps = GR.Along(Path.of(np.c_[x, 0 * x, 0.02 * np.sin(2 * np.pi * x / 1.7)]), 0.02)
+    shake = []
+    for kw in ({}, {"suspension": False}, {"suspension": False, "wheel_type": "hard"}):
+        v = vehicle(**kw)
+        run = drive([v], "follow path", Path.of([[-15.0, 0, 0], [70.0, 0, 0]]), bumps, speed=8.0)
+        run.at(72)
+        over = np.array([v.front, 0.0, 0.0])  # its body over the front axle
+        c = np.array([(f.cars[0].x + qmat(f.cars[0].q) @ over)[2] for f in run.frames[24:73]])
+        shake.append(float(np.ptp(c)) / 0.04)
+    assert shake[0] < 0.6 and shake[1] > 1.2 and shake[2] > 1.2 * shake[1], shake  # springs take the bump, a wagon hops over it
+
+
+def test_a_hard_wheel_stays_round_and_stands_on_the_ground():
+    x = np.linspace(-20, 80, 2001)
+    path = Path.of(np.c_[x, 0 * x, 0.05 * np.sin(2 * np.pi * x / 6.0)])
+    v = vehicle(suspension=False, wheel_type="hard")
+    ground = GR.Along(path, 0.02)
+    run = drive([v], "follow path", Path.of([[-15.0, 0, 0], [70.0, 0, 0]]), ground, speed=4.0)
+    run.at(60)
+    a = np.linspace(-1.2, 1.2, 97)
+    for f in run.frames[20:61]:
+        s = f.cars[0]
+        assert not s.press.any() and not s.edge.any()
+        R = qmat(s.q)
+        for i in range(4):
+            hub = s.x + R @ (v.hub[i] + [0, 0, s.u[i]])
+            rim = hub + v.radius[i] * (np.sin(a)[:, None] * R[:, 0] - np.cos(a)[:, None] * R[:, 2])
+            clear = rim[:, 2] - ground.height(rim)
+            assert clear.min() > -0.002, clear.min()
+            if s.load[i] > 0:
+                assert clear.min() < 0.004
+
+
+def test_wheels_can_be_hard_or_unsprung_one_by_one():
+    f = shape()
+    ws = M.wheels_of([{"part": "wheel0", "hard": True}, "wheel1", {"part": "wheel2", "sprung": False}, "wheel3"])
+    from carts import settings
+    from orrunfx.vehicle import parts as P
+
+    sh, ws = P.measure(f, ws, "+X")
+    v = M.build("v", sh, ws, settings())
+    assert v.hard.tolist() == [True, False, False, False] and v.sprung.tolist() == [True, True, False, True]
+    assert v.spring[2] > 50 * v.spring[3] and v.tire_spring[0] > 10 * v.tire_spring[1]
+    assert M.wheels_of([w.to_dict() for w in ws])[0].hard is True
+    with pytest.raises(M.VehicleError, match="true or false"):
+        M.wheels_of([{"part": "a", "hard": 1}])
