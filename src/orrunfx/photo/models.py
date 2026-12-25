@@ -170,3 +170,22 @@ def forget() -> None:
     with _LOCK:
         _NETS.clear()
         _SEEN.clear()
+
+
+def sky(rgb: np.ndarray, key: str) -> np.ndarray:
+    """The sky as a soft mask (0..1), zeros when there is none. The depth network says surely where some of it is (clouds low over a
+    ridge it often takes for land); clicked there, SAM finds the rest and its true edge."""
+    from scipy.ndimage import binary_erosion
+
+    h, w = rgb.shape[:2]
+    step = max(1, min(h, w) // 350)
+    far = nearness(rgb)[::step, ::step] <= 0
+    sure = binary_erosion(far, iterations=6)
+    ys, xs = np.nonzero(sure if sure.sum() > 50 else far)
+    if len(ys) < 20:
+        return np.zeros((h, w), np.float32)
+    clicks = []
+    for q in np.linspace(0.05, 0.95, 8):
+        x = int(np.quantile(xs, q, method="nearest"))
+        clicks.append((x * step, int(np.median(ys[xs == x])) * step, True))
+    return outline(rgb, key, clicks, None, "large")[0]

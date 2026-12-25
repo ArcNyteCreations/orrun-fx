@@ -3,7 +3,9 @@
 
 * points: a place in the photo and the same place in the scene;
 * lines: something that runs along the world's x, y or z axis (its vanishing point; the two-line method of fSpy and BLAM);
-* the skyline: where the land ends against the sky, against the photo's own.
+* the skyline: where the land ends against the sky, against the photo's own;
+* a shoreline: the edge of level water on the land, against its outline in the photo. A far skyline tells the angles well and the
+  place badly; a shore below the camera tells the place.
 
 The first guess for points is the orthogonal iteration of Lu, Hager and Mjolsness (2000), tried for many lenses and headings;
 for lines the closed form of two vanishing points (Caprile and Torre 1990)."""
@@ -52,6 +54,7 @@ class Found:
     free: tuple[str, ...]  # what of the lens was fitted
     place_unsure: float  # metres (one standard deviation, for clicks one pixel off); inf when the place isn't pinned down
     sky: float | None = None  # px, the median over the skyline
+    shore: float | None = None  # px, the median over the shoreline
     notes: list[str] = field(default_factory=list)
 
 
@@ -105,7 +108,7 @@ def line_error(cam: PhotoCamera, lines) -> np.ndarray:
     return out
 
 
-def _residual(cam: PhotoCamera, k: Known, sky) -> np.ndarray:
+def _residual(cam: PhotoCamera, k: Known, sky=None, shore=None) -> np.ndarray:
     out = []
     if len(k.px):
         p, z = cam.project(k.at)
@@ -118,6 +121,9 @@ def _residual(cam: PhotoCamera, k: Known, sky) -> np.ndarray:
     if sky is not None:
         ridge, line, weight = sky
         out.append(weight * _soft(sky_error(cam, ridge, line)))
+    if shore is not None:
+        points, off, weight = shore
+        out.append(weight * _soft(off(cam, points)))
     return np.concatenate(out) if out else np.zeros(1)
 
 
@@ -128,33 +134,50 @@ def _soft(e: np.ndarray) -> np.ndarray:
 
 
 def sky_error(cam: PhotoCamera, ridge: np.ndarray, line: np.ndarray) -> np.ndarray:
-    """How far (px, square to the skyline) each point of the land's ridge is from the photo's skyline ``line`` (a height for each
-    column; NaN where it isn't known)."""
+    """How far (px, square to the skyline) each point of the land's ridge is from the photo's skyline ``line``: a height for each
+    column, NaN where it isn't known, -inf where the land fills the column up to the top and inf where the sky does to the bottom.
+    Points beside the photo are held against its edge column, or a fit could bring its error down by turning away from the land; give
+    only those that are in the picture (:func:`_inside`)."""
     p, z = cam.project(ridge)
-    x = p[:, 0] - 0.5
-    ok = (z > 0) & (x >= 0) & (x <= len(line) - 1)
-    out = np.zeros(len(ridge))
-    i = np.clip(x, 0, len(line) - 1.001)
-    j = np.where(ok, i, 0).astype(int)
-    t = np.where(ok, i, 0) - j
-    y = line[j] * (1 - t) + line[np.minimum(j + 1, len(line) - 1)] * t
-    lo, hi = np.maximum(j - 3, 0), np.minimum(j + 3, len(line) - 1)
-    steep = (line[hi] - line[lo]) / np.maximum(hi - lo, 1)
-    e = (p[:, 1] - y) / np.sqrt(1.0 + steep**2)
-    good = ok & np.isfinite(e)
-    out[good] = e[good]
-    return out
+    w, h = cam.size
+    x = np.clip(p[:, 0] - 0.5, 0, w - 1)
+    j = x.astype(int)
+    k = np.minimum(j + 1, w - 1)
+    near = line[np.rint(x).astype(int)]
+    with np.errstate(invalid="ignore"):
+        y = np.where(np.isfinite(line[j]) & np.isfinite(line[k]), line[j] + (line[k] - line[j]) * (x - j), near)
+        lo, hi = np.maximum(j - 3, 0), np.minimum(j + 3, w - 1)
+        steep = (line[hi] - line[lo]) / np.maximum(hi - lo, 1)
+        e = (p[:, 1] - y) / np.sqrt(1.0 + np.where(np.isfinite(steep), steep, 0.0) ** 2)
+    e = np.where(np.isneginf(near), np.maximum(p[:, 1], 0.0), np.where(np.isposinf(near), np.minimum(p[:, 1] - h, 0.0), e))
+    return np.where(z > 0, np.where(np.isnan(near), 0.0, e), 20.0 * w)
 
 
-def _fit(start: PhotoCamera, k: Known, free, place: bool, sky=None):
+def _on_line(cam: PhotoCamera, ridge: np.ndarray, line: np.ndarray) -> np.ndarray:
+    """The error (px, never negative) where the photo has a skyline to compare with."""
+    ridge = _inside(cam, ridge)
+    if not len(ridge):
+        return np.zeros(0)
+    x = np.clip(np.rint(cam.project(ridge)[0][:, 0] - 0.5), 0, len(line) - 1).astype(int)
+    return np.abs(sky_error(cam, ridge, line))[np.isfinite(line[x])]
+
+
+def _inside(cam: PhotoCamera, ridge: np.ndarray) -> np.ndarray:
+    p, z = cam.project(ridge)
+    return ridge[(z > 0) & (p[:, 0] >= 0) & (p[:, 0] <= cam.size[0])]
+
+
+def _fit(start: PhotoCamera, k: Known, free, place: bool, sky=None, shore=None, hold=None):
     from scipy.optimize import least_squares
 
     span = float(np.linalg.norm(k.at - start.eye, axis=1).mean()) if len(k.at) else 1.0
     knobs = _Knobs(start, place, tuple(free), max(span, 1e-6))
-    if sky is None:
-        run = lambda v: _residual(knobs.camera(v), k, None)  # noqa: E731
-    else:
-        run = lambda v: _residual(knobs.camera(v), k, sky)  # noqa: E731
+
+    def run(v):
+        cam = knobs.camera(v)
+        e = _residual(cam, k, sky, shore)
+        return e if hold is None else np.concatenate([e, hold(cam)])
+
     got = least_squares(run, np.zeros(knobs.n), x_scale="jac", max_nfev=200, method="trf")
     return knobs.camera(got.x), float(got.cost), got.jac, knobs
 
@@ -302,7 +325,7 @@ def solve(known: Known, start: PhotoCamera, free=("focal",), place: bool = True,
         guesses += turned
     best = None
     first = tuple(f for f in free if f == "focal")
-    ranked = sorted(guesses, key=lambda c: float((_residual(c, known, None) ** 2).sum()))
+    ranked = sorted(guesses, key=lambda c: float((_residual(c, known) ** 2).sum()))
     for g in ranked[:8]:
         cam, cost, jac, knobs = _fit(g, known, first, place)
         if first != free:
@@ -330,7 +353,7 @@ def _stand(cam: PhotoCamera, k: Known) -> np.ndarray:
     return np.linalg.lstsq(P.sum(0), np.einsum("nij,nj->i", P, k.at), rcond=None)[0]
 
 
-def report(cam: PhotoCamera, known: Known, free, jac, knobs, notes, sky=None) -> Found:
+def report(cam: PhotoCamera, known: Known, free, jac, knobs, notes, sky=None, shore=None) -> Found:
     each = np.linalg.norm(cam.project(known.at)[0] - known.px, axis=1) if len(known.px) else np.zeros(0)
     lines = np.abs(line_error(cam, known.lines))
     e = np.concatenate([each, lines])
@@ -340,34 +363,100 @@ def report(cam: PhotoCamera, known: Known, free, jac, knobs, notes, sky=None) ->
         weak = S < 1e-7 * S.max()
         C = (W.T / np.where(weak, 1.0, S) ** 2) @ W
         unsure = math.inf if (np.abs(W[weak][:, 3:6]) > 1e-3).any() or len(S) < knobs.n else knobs.span * math.sqrt(max(float(np.trace(C[3:6, 3:6])), 0.0))
-    return Found(cam, float(np.sqrt((e * e).mean())) if len(e) else 0.0, each.tolist(), lines.tolist(), tuple(free), unsure, sky, notes)
+    return Found(cam, float(np.sqrt((e * e).mean())) if len(e) else 0.0, each.tolist(), lines.tolist(), tuple(free), unsure, sky, shore, notes)
 
 
-def to_skyline(known: Known, start: PhotoCamera, line: np.ndarray, ridge_of, free=("focal",), place: bool = False, rounds: int = 12) -> Found:
-    """Fit the camera so that the land ends where the photo's sky begins. ``line``: the skyline's height (px) for each column, NaN
-    where unknown. ``ridge_of(camera)`` gives the land's skyline as world points. Points and lines count along with it."""
+class Shore:
+    """How far (px) places are from the edge of ``mask`` (h, w; over a half on the water), less than 0 inside it."""
+
+    def __init__(self, mask: np.ndarray, step: int = 2):
+        from scipy.ndimage import distance_transform_edt
+
+        on = np.pad(mask[step // 2 :: step, step // 2 :: step] > 0.5, 1, mode="edge")
+        self.step, self.size = step, (mask.shape[1], mask.shape[0])
+        self.far = step * (distance_transform_edt(~on) - distance_transform_edt(on)) if on.any() and not on.all() else None
+
+    def __call__(self, cam: PhotoCamera, points: np.ndarray) -> np.ndarray:
+        from scipy.ndimage import map_coordinates
+
+        p, z = cam.project(points)
+        w, h = self.size
+        q = np.clip(p, 0, [w, h])
+        beside = np.linalg.norm(np.clip(p - q, -1e5, 1e5), axis=1)  # a place that left the picture is that much further off
+        d = map_coordinates(self.far, [q[:, 1] / self.step + 0.5, q[:, 0] / self.step + 0.5], order=1, mode="nearest")
+        return np.where(z > 0, np.abs(d) + beside, 20.0 * w)
+
+
+def to_land(known: Known, start: PhotoCamera, view, line: np.ndarray | None = None, water: Shore | None = None, shore: np.ndarray | None = None,
+            free=("focal",), place: bool = False, near: float = 30.0, ground=None, rounds: int = 20) -> Found:
+    """Fit the camera to the land: its skyline to the photo's (``line``: a height for each column, as :func:`sky_error` takes it), and
+    the points ``shore`` (n, 3) round level water to the water's outline in the photo. ``view`` is a :class:`land.View`. Points and
+    lines count along with them.
+
+    With ``place`` the camera may move; it is held to about ``near`` metres (one standard deviation) of where it starts and, with
+    ``ground(x, y)``, to its height over the ground there (within half a metre)."""
     free = tuple(f for f in FREE if f in free)
-    cam, best = start, None
-    w = start.size[0]
-    if np.isfinite(line).sum() < 0.1 * w:
+    if line is None and shore is None:
+        raise SolveError("give a skyline or a shoreline to match")
+    if line is not None and np.isfinite(line).sum() < 0.1 * start.size[0]:
         raise SolveError("too little sky is seen in this photo to match the land's skyline")
-    cam = _aimed(start, line, ridge_of(start))
+    if shore is not None and (water is None or water.far is None):
+        raise SolveError("the water's outline is empty")
+    cam = start if line is None else _aimed(start, line, view.ridge(start))
+    over = None if ground is None else start.eye[2] - ground(start.eye[0], start.eye[1])
+
+    def holding(c0: PhotoCamera):
+        plane = None
+        if ground is not None:  # flat for one round: the fit needs smooth slopes and the ground may have none
+            x, y = c0.eye[:2]
+            plane = float(ground(x, y)), float(ground(x + 1, y) - ground(x - 1, y)) / 2, float(ground(x, y + 1) - ground(x, y - 1)) / 2
+
+        def held(c: PhotoCamera) -> np.ndarray:
+            d = (c.eye - start.eye) / near
+            if plane is not None:
+                d[2] = (c.eye[2] - plane[0] - plane[1] * (c.eye[0] - x) - plane[2] * (c.eye[1] - y) - over) / 0.5
+            return d
+
+        return held
+
+    def seen_shore(c: PhotoCamera) -> np.ndarray:
+        s = _inside(c, shore)
+        return s[view.sees(c, s)] if len(s) else s
+
+    best = None
     for i in range(rounds):
-        ridge = ridge_of(cam)
-        if len(ridge) < 20:
-            raise SolveError("the land has no skyline in this view: turn the camera roughly the right way first")
-        weight = 40.0 / math.sqrt(len(ridge))  # the whole skyline counts as much as a few dozen points
-        use = free if i >= 2 else tuple(f for f in free if f == "focal")  # the lens's finer ones once it nearly fits
-        new, _cost, jac, knobs = _fit(cam, known, use, place, (ridge, line, weight))
-        off = np.abs(sky_error(new, ridge_of(new), line))
-        mid = float(np.median(off))
-        if best is None or mid < best[0]:
-            best = mid, new, jac, knobs, use
-        if np.linalg.norm(new.turn - cam.turn) < 1e-7 and np.linalg.norm(new.eye - cam.eye) < 1e-4 and i > 2:
+        sky = edge = None
+        if line is not None:
+            ridge = _inside(cam, view.ridge(cam))
+            if len(ridge) < 20:
+                raise SolveError("the land has no skyline in this view: turn the camera roughly the right way first")
+            sky = ridge, line, 40.0 / math.sqrt(len(ridge))  # the whole skyline counts as much as a few dozen points
+        if shore is not None:
+            s = seen_shore(cam)
+            if len(s) < 20:
+                raise SolveError("the water isn't in this view: turn the camera roughly the right way first")
+            edge = s, water, 40.0 / math.sqrt(len(s))
+        use = free if i >= 4 else tuple(f for f in free if f == "focal")  # turn first, then the place, then the lens's finer ones
+        move = place and i >= 2
+        new, _cost, jac, knobs = _fit(cam, known, use, move, sky, edge, holding(cam) if move else None)
+        ends = [None, None]
+        if line is not None:
+            off = _on_line(new, view.ridge(new), line)
+            ends[0] = float(np.median(off)) if len(off) >= 20 else math.inf
+        if shore is not None:
+            s = seen_shore(new)
+            ends[1] = float(np.median(np.abs(water(new, s)))) if len(s) >= 20 else math.inf
+        total = sum(e for e in ends if e is not None)
+        if best is None or i <= 4 or total < best[0]:  # what a freer round finds counts over a stiffer one's
+            best = total, new, jac, knobs, use, ends
+        still = np.linalg.norm(new.turn - cam.turn) < 1e-5 and np.linalg.norm(new.eye - cam.eye) < 0.01
+        if not math.isfinite(total) or (still and i > 4):
             break
         cam = new
-    mid, cam, jac, knobs, use = best
-    return report(cam, known, use, jac, knobs, [], mid)
+    total, cam, jac, knobs, use, ends = best
+    if not math.isfinite(total):
+        raise SolveError("no camera near this one sees the land like that: turn it roughly the right way first, or pair some points")
+    return report(cam, known, use, jac, knobs, [], *ends)
 
 
 def _aimed(cam: PhotoCamera, line: np.ndarray, ridge: np.ndarray) -> PhotoCamera:
