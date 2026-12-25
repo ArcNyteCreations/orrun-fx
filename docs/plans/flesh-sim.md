@@ -213,31 +213,42 @@ The ulna goes up to 2.6 mm into the upper arm's bone from 70 degrees on; mended 
 
 ## The elbow and the wrist (2026-12-25)
 
-A second CC4 body missed the muscle mark: a left finger flexor lost 5.4 % with the elbows bent, 5.2 % lying on one side. Two causes,
-both in where the bones are put, not in the solver:
+A second CC4 body missed the muscle mark: a left finger flexor lost 5.4 % with the elbows bent. All causes are in where the bones are
+put, none in the solver:
 
 - **Arm bones went into each other at the elbow**, up to 6 mm at rest and 9.5 mm bent on CC4 bodies. Each bone was fitted alone, and the
-  forearm turned about the middle of the upper arm bone's lower end. The atlas' own elbow bends from -10 to 140 degrees with no overlap about
-  one line, some 7 mm lower on the bone (`flesh/elbow.py`, found by `scripts/flesh_atlas/elbow_axis.py`). The three bones are now
-  fitted as that joint, whole and in real shape, and the forearm turns about its middle. Free bodies: at most 0.5 mm at rest
-  and 1.3 mm in any arm pose (was 2.9 at the elbow test).
-- **The forearm was pushed 13 to 37 mm into the hand** whenever the arm moved: the hand stays where the rig has it, but the real shoulder and
-  elbow turn elsewhere than the rig's. The muscles' ends at the wrist were crushed flat. The elbow and knee now give half of the way
-  (`GIVE` in `flesh/pose.py`), which leaves 19 mm at the worst and bends a straight arm up to 19 degrees more than the rig.
+  forearm turned about the middle of the upper arm bone's lower end. The atlas' own elbow bends from -10 to 140 degrees with no overlap
+  about one line (`flesh/elbow.py`, found by `scripts/flesh_atlas/elbow_axis.py`). The three bones are now fitted as that joint, whole
+  and in real shape. Free bodies: no overlap in any arm pose.
+- **The rig's shoulders and elbows sat 25 to 33 mm from the real ones**, so the forearm was pushed 13 to 37 mm into the hand whenever the arm
+  moved. On import they now move onto the fitted bones (`on_the_bones` in `character/import_body.py`); skin, weights and wrists stay. If a
+  joint would move by more than a fifth of the upper arm, the measured ones are kept and the report says so. Bodies imported
+  earlier keep their joints until they are imported again.
+- **The shoulder no longer lifts by itself.** The hand is the rig's, so a shoulder that rose on its own pushed the forearm into it. The ball
+  stays where the rig's collarbone carries it; the blade turns about it and the collarbone still reaches the blade. With arms to the side
+  and the rig's collarbones still, the collarbone goes 3.5 mm into a rib; raised by 12 to 16 degrees it is clear. Next: let the rig
+  raise its collarbone with the arm.
+- **Every forearm was 12 % too short and turned the wrong way.** The atlas' fingers touch, so the template's hands slid 40 mm down it and its
+  wrist landed in the hand; and the atlas stands palms forward, our bodies thumbs forward. `scripts/flesh_atlas/forearm.py` turns the
+  atlas' radius 95 degrees round its ulna, relaxes the flesh round them so that muscles keep their volume, and lays the template on
+  the atlas' own wrist. Bone sizes on the free bodies: forearm 0.88 -> 1.05, upper arm 0.96.
 
-Tried and dropped: firmer muscle ends (volume 3x, shape 4x) changed next to nothing and twice pulled an edge past the `longest` mark.
-Giving all of the way does little more for the numbers and bends a straight arm up to 25 degrees more.
+A new mark, `arm_bend_deg`: the arm that is seen bends within 5 degrees of what the rig says.
 
-Free bodies, 24 steps, 8 mm (RTX 4080), before -> after; every mark passes in all seven poses:
+Tried and dropped: firmer muscle ends (volume 3x, shape 4x) changed next to nothing. Letting the elbow give half of the way passed every
+mark but bent a CC4 body's straight arms by 40 degrees.
+
+Free bodies, 24 steps, 8 mm, before -> after:
 
 | | Woman | Heavy |
 | --- | --- | --- |
-| Elbows bent: pieces inside out | 0.031 -> 0.002 % | 0.022 -> 0.003 % |
-| Elbows bent: worst muscle | -3.5 -> -2.6 % | -4.4 -> -4.5 % |
-| Lying on one side: pieces inside out | 0.034 -> 0.008 % | 0.030 -> 0.008 % |
-| Lying on one side: finger extensor | -11.6 -> -5.0 % | -14.0 -> -3.1 % |
+| Elbows bent: pieces inside out | 0.031 -> 0.002 % | 0.022 -> 0.001 % |
+| Elbows bent: worst muscle | -3.5 -> -2.3 % | -4.4 -> -2.1 % |
+| Lying on one side: pieces inside out | 0.034 -> 0.002 % | 0.030 -> 0.002 % |
+| Lying on one side: finger extensor | -11.6 -> under 2 % | -14.0 -> under 2 % |
 
-The subclavius still gains up to 30 % with the arms raised. Neither change moved it, so it has another cause; it is 6 ml and does not show.
+The subclavius (3 to 6 ml, does not show) changes by up to 40 % with the arms raised and the collarbones still, and by 9 % or less with
+them raised by 14 degrees: it swelled, and now shrinks, because the collarbone is not where a real one goes.
 
 ## Cloth on the flesh (step 6)
 
