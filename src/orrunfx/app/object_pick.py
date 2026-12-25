@@ -263,8 +263,8 @@ class Picks:
     def fill_detach(self, m: QMenu) -> None:
         m.clear()
         on = [k for k in self.meant() if AT.stages((self.graph.get("props") or {}).get(k))]
-        for word, how in (("Detach (Stays Where It Is)", {}), (f"Detach From Frame {self.win.slider.value()} On", {"from_here": True}),
-                          ("Detach and Go Back", {"keep": False})):
+        for word, how in (("Clear Parent (Keep Transform)", {}), (f"Clear Parent from Frame {self.win.slider.value()} On", {"from_here": True}),
+                          ("Clear Parent (Go Back)", {"keep": False})):
             m.addAction(word, lambda how=how: self.detach(keep=how.get("keep", True), from_here=how.get("from_here", False))).setEnabled(bool(on))
 
     def fill_group(self, m: QMenu) -> None:

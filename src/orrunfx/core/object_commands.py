@@ -815,11 +815,11 @@ class ObjectCommands:
         _check(V.check_number, frame, "frame", -1e6, 1e6)
         if object in self.scene.object_names():
             raise CommandError(f"{SO.label(self.scene.graph, object)} is moved by the simulation, so its place can't be keyed. Key a shape "
-                               "instead, and turn on Collides for it to push simulated things")  # fmt: skip
+                               "instead, and turn on Collision for it to push simulated things")  # fmt: skip
         key, node = self._shape(object)
         carrier, node = self._carried(node)
         if carrier and what in ("all", "location"):
-            raise CommandError(f"{SO.label(self.scene.graph, key)} already follows a path. Change where and when in its Follow Path "
+            raise CommandError(f"{SO.label(self.scene.graph, key)} is already animated to a point. Change where and when in its Animate to Point "
                                "settings, or key only its rotation or scale")  # fmt: skip
         kind = self._kind_of(self.scene.graph, node)
         if kind not in MOVER:

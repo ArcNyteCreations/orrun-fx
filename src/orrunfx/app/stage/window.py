@@ -1665,7 +1665,7 @@ class StageChrome(QObject):
         foot_w = side - 2 * PAD if on else 250
         if W > 1100:  # a wide font: the foot reaches past the sidebar before the status loses its shortest words
             fm = self.cook_label.fontMetrics()
-            foot_w = max(foot_w, self._foot_need() + fm.horizontalAdvance("■ Not cooked") + 8)
+            foot_w = max(foot_w, self._foot_need() + fm.horizontalAdvance("■ Not simulated") + 8)
         need = self._bottom_lay.minimumSize().width() + foot_w + cut + 4 * PAD
         start = max(self.leg_x() if main_low + MARGIN > H - MARGIN - arm_h else MARGIN, min(start, W - MARGIN - need))
         vw = W - MARGIN - start

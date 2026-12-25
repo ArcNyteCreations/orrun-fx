@@ -73,8 +73,8 @@ round of bots and judges on the whole app, and replaces the sideways words, the 
   graph or the timeline.
 - **The list answers the view's keys** (Shift+D, G, R, S, I, X, F2), and a right click on a row opens the Object menu.
 - **The floor is off in a new scene** (overlays menu, Render page); the grid shows instead. Older scenes keep theirs.
-- **Standard words.** A label uses the word Blender uses for the same thing (Parent, Insert Keyframe, Follow Path, Material), or
-  another 3D app's when Blender has none. No sentences or home-made phrases as names; the tooltip explains, and search takes the plain words.
+- **Standard words.** A label uses the word Blender uses for the same thing (Parent, Insert Keyframe, Material), or
+  another 3D app's when Blender has none, and never Blender's word for something else (Follow Path needs a curve there). No sentences or home-made phrases as names; the tooltip explains, and search takes the plain words.
 - **Controls answer.** Every button does something or says why not, and long work names itself in the status.
 
 ### Benches: pinned panels per verb
@@ -225,7 +225,7 @@ in the chrome, and a node editor that read as a flow builder. Stylesheets draw t
 `object_marks.py`, `object_ops.py`, `transform_panel.py`, `look_panel.py`.
 
 - A selected object has an orange outline in the view and its row lit in the list. Hover shows its name.
-- The sidebar starts with its name, then Transform, Look (material and colour), Physics (Collides) and the settings of the shape.
+- The sidebar starts with its name, then Transform, Look (material and colour), Physics (Collision) and the settings of the shape.
 - G, R and S move, turn and scale under the mouse, with X, Y, Z and typed numbers. Object > Cut Hole With, Join With and Keep
   Overlap With list the other shapes.
 

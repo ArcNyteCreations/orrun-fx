@@ -447,7 +447,7 @@ def test_past_the_cache_the_status_says_not_cooked(stage):
     w.frames = {0: None, 1: None, 2: None}
     w.slider.setValue(40)
     w._stage_sync()
-    assert "Not cooked yet" in w.stage.status_text and "frame 2" in w.stage.status_text
+    assert "Not simulated" in w.stage.status_text and "frame 2" in w.stage.status_text
     w.frames = {}
 
 

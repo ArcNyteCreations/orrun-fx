@@ -1063,7 +1063,7 @@ class MainWindow(QMainWindow):
         self.act_turn = A("Rotate", lambda: self.ops.start("turn"), None, "tool_rotate", tip="Rotate the selection  (R)")
         self.act_scale = A("Scale", lambda: self.ops.start("scale"), None, "tool_scale", tip="Scale the selection  (S)")
         self.act_duplicate = A("Duplicate", self.ops.duplicate, None, "tool_duplicate", tip="A copy of the selection, which then follows the mouse  (Shift+D)")
-        self.act_travel = A("Follow Path", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
+        self.act_travel = A("Animate to Point", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
                             tip="Click where it should end up: it travels there over time, along a path you can bend, with no keys to set")
         self.act_rename = A("Rename", self.rename_selected, None, "greasepencil", tip="Type a new name in the list  (F2)")
         self.act_key = A("Insert Keyframe", lambda: self.ops.key(), None, "keyframe_hlt", tip="Key its location, rotation and scale at this frame  (I)")
@@ -1074,8 +1074,8 @@ class MainWindow(QMainWindow):
             m.aboutToShow.connect(lambda: fill(m))
             return m
 
-        self.attach_menu = filled("Attach", "linked", self.ops.fill_attach)
-        self.detach_menu = filled("Detach", "unlinked", self.ops.fill_detach)
+        self.attach_menu = filled("Parent", "linked", self.ops.fill_attach)
+        self.detach_menu = filled("Clear Parent", "unlinked", self.ops.fill_detach)
         self.group_menu = filled("Group", "object_group", self.ops.fill_group)
         self.pivot_menu = filled("Several Turn About", "orientation", self.ops.fill_pivot)
         self.cut_menu, self.join_menu, self.overlap_menu = (
@@ -5231,7 +5231,7 @@ class MainWindow(QMainWindow):
             *(Entry(m.title(), "Object", lambda m=m: m.popup(QCursor.pos()), "", m.menuAction().toolTip())
               for m in (self.cut_menu, self.join_menu, self.overlap_menu)),
             Entry("Scale object", "Object", lambda: self.ops.start("scale"), "S"),
-            Entry("Follow path", "Object", lambda: self.ops.start("move", travel=True),
+            Entry("Animate to point", "Object", lambda: self.ops.start("move", travel=True),
                   hint="Animate it without keys: pick where it goes and how many seconds it takes (move from here to there, tween, travel, fly, slide)"),
             Entry("Rename object", "Object", self.rename_selected, "F2"),
             Entry("Insert keyframe", "Object", self.ops.key, "I", hint="Key the picked object's location, rotation and scale at this frame"),
@@ -10232,14 +10232,14 @@ class MainWindow(QMainWindow):
         elif self.play_timer.isActive():
             self.stage.set_status("cooking", "Playing", frame, self.slider.range_out)
         elif self.frames and frame > self.last_cooked:  # past the cache: say the shot shows an older frame
-            self.stage.set_status("stale", f"Not cooked yet · showing frame {self.last_cooked}", frame,
+            self.stage.set_status("stale", f"Not simulated: press Play · showing frame {self.last_cooked}", frame,
                                   self.slider.range_out)
         elif doing := self.background_work():
             self.stage.set_status("cooking", doing, frame, self.slider.range_out)
         elif self.frames or not names:  # with nothing simulated there is nothing to cook
             self.stage.set_status("cooked", "Ready", frame, self.slider.range_out)
         else:
-            self.stage.set_status("stale", "Not cooked", frame, self.slider.range_out)
+            self.stage.set_status("stale", "Not simulated: press Play", frame, self.slider.range_out)
         self.stage.set_playing(self.play_timer.isActive())
 
     def _leg_tools(self) -> list:

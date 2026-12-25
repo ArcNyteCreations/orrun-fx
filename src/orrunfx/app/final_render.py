@@ -537,7 +537,7 @@ class RenderSettingsDialog(QDialog):
         size.addWidget(self.height_box, 1)
         form.addRow("Resolution", size)
         self.spp_box = self._spin(rs.spp, 1, 65536)
-        form.addRow("Samples a pixel", self.spp_box)
+        form.addRow("Samples", self.spp_box)
         self.bounce_box = self._spin(rs.max_bounces, 0, 64)
         form.addRow("Bounces", self.bounce_box)
         # Sampling (Cycles' Sampling panel): adaptive sampling and a time limit
