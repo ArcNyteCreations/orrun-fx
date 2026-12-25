@@ -209,7 +209,8 @@ def _shown_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot
 
     shot = shot_from_view(viewport, engine, camera, objects=False)
     disp = (engine.scene.graph or {}).get("display")
-    seen = shot.frame
+    at = getattr(viewport, "overlay_frame", None)
+    seen = shot.frame if at is None else at  # without a simulation the snapshot stays at frame 0, whatever the view shows
     if frame is not None:
         shot.frame = int(frame)
     live = getattr(viewport, "overlay_field", None)
@@ -340,7 +341,10 @@ class FinalRender(QObject):
                 win.notice(f"Not rendered: {why}", 8000)
                 return False
         motion = win.engine.motion
-        pairs = RO.frame_pairs(rs, frames) if frames else [(None, None)]
+        if frames:
+            pairs = RO.frame_pairs(rs, frames)
+        else:  # without a simulation the snapshot is always frame 0's: the playhead says which frame it is
+            pairs = [(None, int(win.slider.value()) if win._nothing_simulated() else None)]
         keep = win.slider.value() if frames else None
         self.tmp = tempfile.TemporaryDirectory(prefix="orrunfx-render-")
         self.jobs, self.results = [], []

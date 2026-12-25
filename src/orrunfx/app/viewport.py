@@ -279,6 +279,7 @@ class ViewportControls:
         # the displayed field node as its brick store (field_store.LiveField): traced on the GPU in every view mode,
         # picked on the CPU from the same bricks. Fields are never meshed for the view (the mesher is for export)
         self.overlay_field = None
+        self.overlay_frame: float | None = None  # the frame the displayed geometry was drawn for
         self.overlay_templates: list = []
         self.overlay_object_fields: tuple = ()  # LiveField of each other object in the scene that is a field (core/scene_objects.py)
         self.overlay_effects: tuple = ()  # OverlayMesh of each Effect Output that is not the displayed node

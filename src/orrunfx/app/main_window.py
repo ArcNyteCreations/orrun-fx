@@ -879,7 +879,7 @@ class MainWindow(QMainWindow):
         self.act_next = A("Next Frame", lambda: self.step(1), ".", "frame_next")
         self.act_prev = A("Previous Frame", self.prev_frame, ",", "frame_prev")
         self.act_start = A("Jump to Start", self.jump_start, "Shift+Left", "rew")
-        self.act_end = A("Jump to Last Cooked Frame", self.jump_end, "Shift+Right", "ff")
+        self.act_end = A("Jump to End", self.jump_end, "Shift+Right", "ff")
         self.act_reset = A("Reset Simulation", self.reset, "Home", "file_refresh")
         self.act_cook = A("Cook to End", lambda: self.cook_to(self.slider.range_out), None, "render_animation")
         self.act_bake = A("Bake to End", lambda: self.bake(), None, "file_refresh",
@@ -3505,7 +3505,7 @@ class MainWindow(QMainWindow):
             icon_button("frame_prev", "Previous frame  (,)", self.prev_frame),
             self.play_btn,
             icon_button("frame_next", "Next frame, cooking it if needed  (.)", lambda: self.step(1)),
-            icon_button("ff", "Jump to the last cooked frame  (Shift+Right)", self.jump_end),
+            icon_button("ff", "Jump to end of range  (Shift+Right)", self.jump_end),
         ]
         hd.add(join(transport))
         hd.stretch()
@@ -5212,6 +5212,8 @@ class MainWindow(QMainWindow):
             Entry("Step one frame", "Action", lambda: self.step(1), "."),
             Entry("Previous frame", "Action", self.prev_frame, ","),
             Entry("Jump to start", "Action", self.jump_start, "Shift ←"),
+            Entry("Jump to end", "Action", self.jump_end, "Shift →"),
+            Entry("Jump to last simulated frame", "Action", self.jump_cooked),
             Entry("Reset simulation", "Action", self.reset, "Home"),
             Entry(f"Undo {h['undo'][-1]}" if h["undo"] else "Undo", "Action", self.undo, "Ctrl+Z", enabled=bool(h["undo"])),
             Entry(f"Redo {h['redo'][0]}" if h["redo"] else "Redo", "Action", self.redo, "Ctrl+Shift+Z",
@@ -5383,6 +5385,11 @@ class MainWindow(QMainWindow):
         self.slider.setValue(min(self.slider.range_in, self.last_cooked))
 
     def jump_end(self) -> None:
+        """To End, as in every other app; the status says when that frame is not simulated yet."""
+        self.stop()
+        self.slider.setValue(self.slider.range_out)
+
+    def jump_cooked(self) -> None:
         self.stop()
         self.slider.setValue(self.last_cooked)
 
@@ -7799,7 +7806,7 @@ class MainWindow(QMainWindow):
                         template_fields.append(lf)
             effects = tuple(m for m in (mesh(k) for k in engine.effect_outputs() if k != disp) if m is not None)
             effects += tuple(m for m, lf, _e in others if m is not None and lf is None)
-            return status, display, live, err, templates, template_fields, effects, tuple(lf for _m, lf, _e in others if lf is not None)
+            return status, display, live, err, templates, template_fields, effects, tuple(lf for _m, lf, _e in others if lf is not None), frame
 
         if not jobs.sync:
             self._show_quick_paint(g, frame, field_view)
@@ -7844,7 +7851,8 @@ class MainWindow(QMainWindow):
         if isinstance(result, str):
             self._log("error", result, {})
             return
-        status, display, live, err, templates, template_fields, effects, others = result
+        status, display, live, err, templates, template_fields, effects, others, drawn_at = result
+        self.viewport.overlay_frame = drawn_at
         if err:
             self._log("error", f"field view: {err}", {})
         if self.pending == 0:
@@ -9053,6 +9061,8 @@ class MainWindow(QMainWindow):
         if frame == getattr(self, "_anim_frame", None):
             return
         self._anim_frame = frame
+        if getattr(self, "stage", None) is not None:  # every readout at once, not at the next look round
+            self.stage.set_frame(int(frame), self.slider.range_out)
         if getattr(self, "camera_view", None) is not None:
             self.camera_view.sync()  # cameras move with the playhead
         self.curves.set_frame(frame)

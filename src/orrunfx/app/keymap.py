@@ -56,7 +56,7 @@ KEYMAP: tuple[Key, ...] = (
     K("window", ".", "Next Frame", "Right", "Right"),
     K("window", ",", "Previous Frame", "Left", "Left"),
     K("window", "Shift+Left", "Jump to Start", "=", "Shift+Left"),
-    K("window", "Shift+Right", "Jump to Last Cooked Frame", "=", "Shift+Right"),
+    K("window", "Shift+Right", "Jump to End", "=", "Shift+Right"),
     K("window", "Home", "Reset Simulation", "", ""),
     K("window", "Esc", "Escape", "=", "Esc"),
     K("window", "M", "Add Marker", "="),

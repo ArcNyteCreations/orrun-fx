@@ -747,7 +747,7 @@ class StageChrome(QObject):
                                       ("prev", "frame_prev", "Previous frame  (,)", "Previous frame"),
                                       ("play", "play", "Play or pause the shot  (Space)", "Play"),
                                       ("next", "frame_next", "Next frame  (.)", "Next frame"),
-                                      ("end", "ff", "Jump to the last cooked frame  (Shift+Right)", "Jump to end")):
+                                      ("end", "ff", "Jump to end  (Shift+Right)", "Jump to end")):
             b = self._icon_button(glyph, tip, word)
             if key != "play":
                 b.clicked.connect(lambda _=False, k=key: self.on_transport(k) if self.on_transport is not None else None)
@@ -1185,6 +1185,10 @@ class StageChrome(QObject):
         c, glyph = state_mark(state)
         self._status = (c, glyph, word)
         self._status_face()
+        self.set_frame(frame, end)
+
+    def set_frame(self, frame: int, end: int) -> None:
+        """The playhead, on the ruler and in the view's text."""
         self.ruler.set_range(frame, end, self._cached)
         self._frame = frame
         self._say()
