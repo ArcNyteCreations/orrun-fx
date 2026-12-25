@@ -61,6 +61,10 @@ The view makes a share of the barbs (*Shown in view*, 0.2), each wider so that n
 other programs, or one plain sheet for each feather. The Solid view shows one mean colour; Rendered and the final show the real ones. The material is a Principled BSDF with
 light coming through; a look or material nodes after Feather Strands replace it.
 
+Up close each barb is a thin stem with a comb of side fibres (barbules), and there is air between them where they have let go of each other. *Gaps* says how
+worn a feather is: at 0 the vane is closed and its rim clean, 0.5 is a worn feather, above 1 it is ragged. *Barbules per mm* says how fine the comb is. The gaps
+let light and shadow through in renders; the quick views draw barbs whole.
+
 ## Limits
 
 - Feather Layering takes about 9 s for 1,300 dense feathers on a ball and under a second for a wing of 71 (4 processor cores), and runs again after each

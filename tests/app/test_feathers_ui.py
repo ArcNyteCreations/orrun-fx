@@ -26,7 +26,7 @@ def window():
     T.use_theme("classic")
 
 
-def test_feathers_from_the_menu_and_painted(window):
+def test_feathers_from_the_menu_and_painted(window, monkeypatch):
     app, w = window
 
     def settle():
@@ -39,6 +39,8 @@ def test_feathers_from_the_menu_and_painted(window):
         next(a for a in w.add_feather_menu.actions() if a.text() == FEATHERS[key]).trigger()
         settle()
 
+    send = w.send  # a thin coat: this is about the menu and the brush (tests/hair has the full coats)
+    monkeypatch.setattr(w, "send", lambda cmd, **k: send(cmd, **({"count": 60, **k} if cmd == "add_feathers" else k)))
     w.send("add_shape", type="sphere_mesh", name="Ball", params={"radius": 1.0, "rows": 8, "columns": 12})
     settle()
     pick("cover")
