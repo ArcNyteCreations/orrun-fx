@@ -272,6 +272,9 @@ def trace(rgba: np.ndarray, threshold: float = 0.0, turn_round: bool = False, mi
     first, last = M.argmax(1), cols - 1 - M[:, ::-1].argmax(1)
     path = _shaft_path(lum, M, first, last, middle)
     flat = np.column_stack([at_x[0] + step * path, at_y])
+    leaves = np.flatnonzero((path <= first) | (path >= last))  # it ends where it comes out of a tip that leans over, not at the topmost place
+    leaves = leaves[leaves > int(0.85 * rows)]
+    flat = flat[: int(leaves[0]) + 1] if len(leaves) else flat
     s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(flat, axis=0), axis=1))])
     even = np.linspace(0.0, s[-1], STATIONS)
     line = np.column_stack([np.interp(even, s, flat[:, k]) for k in range(2)])
@@ -305,32 +308,126 @@ def _shaft_path(lum: np.ndarray, M: np.ndarray, first: np.ndarray, last: np.ndar
         return ND.gaussian_filter1d(mid, rows / 40, mode="nearest")
     w = last - first + 1
     x = np.arange(cols)[None]
+    inside = (x - first[:, None] + 0.5) / w[:, None]
+    parts = _barbs_part(lum, M)
     best = None
     scale = max(1.0, rows / 250.0)
+    fine = ND.gaussian_filter1d(lum, scale, axis=1) - ND.gaussian_filter1d(lum, 3.5 * scale, axis=1)
+    # a shaft is judged against what lies beside it: bright down must not outshout a faint shaft in a dark vane
+    near = [ND.gaussian_filter(v, (rows / 25, rows / 25)) for v in (np.where(M, fine**2, 0.0), M.astype(float))]
+    busy = np.sqrt(near[0] / np.maximum(near[1], 1e-3))
+    fine = np.where(M, fine, 0.0) / np.maximum(busy, 0.15 * float(np.median(busy[M])) + 1e-6)
     for sign in (1.0, -1.0):
-        ridge = sign * (ND.gaussian_filter1d(lum, scale, axis=1) - ND.gaussian_filter1d(lum, 3.5 * scale, axis=1))
-        ridge = ND.gaussian_filter1d(ridge, rows / 60, axis=0)  # (it goes on along the feather; barbs don't)
-        ridge = np.where(M, ridge, 0.0)
+        ridge = _along(sign * fine, rows / 60)
         ridge = ridge / max(float(np.percentile(np.abs(ridge[M]), 95)), 1e-6)
-        inside = (x - first[:, None] + 0.5) / w[:, None]
         cost = -np.clip(ridge, -1.0, 2.0) + 0.6 * np.clip((np.abs(inside - 0.5) - 0.38) / 0.12, 0.0, 3.0) ** 2 + np.where(M, 0.0, 6.0)
-        total, back = cost.copy(), np.zeros((rows, cols), np.int8)
-        for r in range(1, rows):
-            p = np.pad(total[r - 1], 1, constant_values=np.inf)
-            three = np.stack([p[:-2] + 0.15, p[1:-1], p[2:] + 0.15])
-            k = three.argmin(0)
-            back[r] = k - 1
-            total[r] += three[k, np.arange(cols)]
-        j = int(total[-1].argmin())
-        path = np.empty(rows)
-        value = float(total[-1, j])
-        for r in range(rows - 1, -1, -1):
-            path[r] = j
-            j = int(np.clip(j + int(back[r, j]), 0, cols - 1))
+        cost -= 4.0 * parts
+        value, curve = _stiff_curve(cost, first, last)
         if best is None or value < best[0]:
-            best = value, path
+            best = value, _cheapest(cost + 4.0 * np.minimum(((x - curve[:, None]) / (0.05 * np.median(w))) ** 2, 9.0))
     path = ND.gaussian_filter1d(best[1], rows / 50, mode="nearest")
     return np.clip(path, first, last)
+
+
+def _cheapest(cost: np.ndarray) -> np.ndarray:
+    """The way from the first row to the last with the least cost, at most one column aside per row."""
+    rows, cols = cost.shape
+    total, back = cost.copy(), np.zeros((rows, cols), np.int8)
+    for r in range(1, rows):
+        p = np.pad(total[r - 1], 1, constant_values=np.inf)
+        three = np.stack([p[:-2] + 0.15, p[1:-1], p[2:] + 0.15])
+        k = three.argmin(0)
+        back[r] = k - 1
+        total[r] += three[k, np.arange(cols)]
+    j = int(total[-1].argmin())
+    path = np.empty(rows)
+    for r in range(rows - 1, -1, -1):
+        path[r] = j
+        j = int(np.clip(j + int(back[r, j]), 0, cols - 1))
+    return path
+
+
+def _stiff_curve(cost: np.ndarray, first: np.ndarray, last: np.ndarray) -> tuple[float, np.ndarray]:
+    """The cubic from end to end with the least cost: (its cost, a column for each row). A shaft is stiff, so of all bright lines in a
+    ruffled feather it is the one that such a curve can follow the whole way. Every coarse curve is tried, the best are then honed."""
+    from scipy import ndimage as ND
+
+    rows, cols = cost.shape
+    at = np.linspace(0, rows - 1, min(rows, 120)).round().astype(int)
+    knots = np.array([0.03, 0.35, 0.67, 0.95])
+    t = at / (rows - 1)
+    A = np.stack([np.prod([(t - knots[j]) / (knots[k] - knots[j]) for j in range(4) if j != k], axis=0) for k in range(4)])
+
+    def worth(q, c):
+        X = np.clip((q @ A).round().astype(int), 0, cols - 1)
+        return c[np.arange(len(at)), X].mean(1)
+
+    r = np.round(knots * (rows - 1)).astype(int)
+    lo, hi = (np.array([np.median(e[max(k - rows // 50, 0) : k + rows // 50 + 1]) for k in r]) for e in (first, last))
+    share = np.linspace(0.08, 0.92, 15)
+    q = (lo + (hi - lo) * np.stack(np.meshgrid(share[::3], share, share, share[::2], indexing="ij"), -1).reshape(-1, 4))
+    wide = float(np.median(last - first + 1)) / len(share)
+    q = q[np.argsort(worth(q, ND.gaussian_filter1d(cost, 0.5 * wide, axis=1)[at]), kind="stable")[:200]]
+    step = 0.5 * wide
+    while step > 0.4:
+        c = ND.gaussian_filter1d(cost, 0.5 * step, axis=1)[at]
+        now = worth(q, c)
+        for _ in range(3):
+            for k in range(4):
+                for d in (-step, step):
+                    new = q.copy()
+                    new[:, k] += d
+                    w = worth(new, c)
+                    better = w < now
+                    q[better], now = new[better], np.minimum(now, w)
+        step *= 0.6
+    now = worth(q, cost[at])
+    k = int(now.argmin())
+    u = np.arange(rows) / (rows - 1)
+    full = np.stack([np.prod([(u - knots[j]) / (knots[k2] - knots[j]) for j in range(4) if j != k2], axis=0) for k2 in range(4)])
+    return float(now[k]), np.clip(q[k] @ full, 0, cols - 1)
+
+
+def _along(v: np.ndarray, reach: float) -> np.ndarray:
+    """The strongest mean of ``v`` along a short line that leans up to 30 degrees: a shaft goes on along the feather, barbs don't."""
+    out = np.full(v.shape, -np.inf)
+    for a in np.radians(np.arange(-30.0, 31.0, 7.5)):
+        t = np.arange(-int(2 * reach), int(2 * reach) + 1)
+        k = np.exp(-0.5 * (t / reach) ** 2)
+        lean = np.tan(a)
+        half = int(np.ceil(abs(lean) * t[-1])) + 1
+        line = np.zeros((len(t), 2 * half + 1))
+        at = lean * t + half
+        lo = np.floor(at).astype(int)
+        i = np.arange(len(t))
+        line[i, lo] += k * (1.0 - (at - lo))
+        line[i, np.minimum(lo + 1, 2 * half)] += k * (at - lo)
+        out = np.maximum(out, _convolve(v, line / line.sum()))
+    return out
+
+
+def _convolve(v: np.ndarray, k: np.ndarray) -> np.ndarray:
+    from scipy import signal
+
+    return signal.fftconvolve(v, k[::-1, ::-1], mode="same")
+
+
+def _barbs_part(lum: np.ndarray, M: np.ndarray) -> np.ndarray:
+    """How well each place parts barbs that lean left from barbs that lean right, up to 1: they lean away from the shaft on both sides,
+    so it is 1 at the shaft of a feather whose barbs can be made out, and 0 everywhere where they can't."""
+    from scipy import ndimage as ND
+
+    rows = len(lum)
+    soft = ND.gaussian_filter(lum, 1.0)
+    gy, gx = np.gradient(soft)
+    deep = ND.binary_erosion(M, iterations=max(3, rows // 100))  # (the rim says nothing of barbs)
+    r = max(2.0, rows / 120)
+    xy, both = (ND.gaussian_filter(np.where(deep, v, 0.0), r) for v in (gx * gy, gx * gx + gy * gy))
+    floor = 0.02 * float(np.median(both[deep])) + 1e-7 if deep.any() else 1.0
+    lean = np.where(deep, 2.0 * xy / (both + floor), 0.0)  # + : barbs that go up to the left
+    left = np.cumsum(lean, axis=1)
+    score = (2.0 * left - left[:, -1:]) / np.maximum(deep.sum(1), 1)[:, None]
+    return np.where(M, ND.gaussian_filter1d(score, rows / 60, axis=0), 0.0)
 
 
 def type_from_picture(name: str, rgba: np.ndarray, spec: Barbs, length: float, threshold: float = 0.0, turn_round: bool = False,

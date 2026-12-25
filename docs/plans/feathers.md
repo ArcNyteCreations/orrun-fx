@@ -26,7 +26,8 @@ Its barbs are never stored: they are made from the feather types at the end, as 
 
 1. **Feather type** (`Feather Shape`, `Trace Feather`). Shaft, two edges and barbs, lying flat, at real size. From settings, from
    drawn curves (shaft, edges, and strokes that show how barbs run), or from a picture: outline by background or alpha, the
-   shaft by the best path along the ridge, colours from the picture. Barb points are kept in *sheet coordinates*: how far along
+   shaft as the stiff curve (a cubic, then honed) that best follows a thin line and has barbs leaning away on both sides,
+   colours from the picture. Barb points are kept in *sheet coordinates*: how far along
    the shaft, how far to the side. So however the shaft bends, barbs lie on the bent sheet.
 2. **Feather Types** gives each feather its type: chance by weight or a blend, limited by a skin attribute with the type's name
    (any map, painted or worked out) and by strokes from **Feather Paint** (the Groom tool draws them). Sets the size too.
@@ -34,8 +35,9 @@ Its barbs are never stored: they are made from the feather types at the end, as 
    rows of coverts; **Follow Main Feathers** carries any feathers along when the main ones move, keyed or simulated.
 4. **Feather Layering** keeps bent sheets apart. Order: one height number per feather from a least-squares fit over
    neighbours (upstream on top, and to one side within a row), so it has no loops; `layer` overrules it. Each feather may rise and
-   roll at each station along its shaft, not slide. First all share the correction, then one pass from the bottom up lifts what
-   still touches, with a rise that starts at the root and never makes a kink. A triangle test that shares no code with it checks.
+   roll at each station along its shaft, not slide. First all share the correction (6 rounds), then up to 4 passes from the bottom up
+   lift what still touches, with a rise that starts at the root and never makes a kink. Where a coat runs together (the foot of a
+   ball) feathers pile up without room: those get `crowded` and nothing is laid on them, so one heap never lifts the coat. A triangle test that shares no code with it checks.
 5. **Feather Strands** makes the barbs: ribbons for the view and renders, curves for other tools, or plain sheets. Splits,
    ruffling, down at the base. The view shows fewer, wider barbs; the final render makes all.
 
@@ -63,3 +65,13 @@ collision of feathers in the solver itself (Feather Layering runs after it), fie
 - F6 Barbs of neighbours touch with no gap where the vane is whole, and lie on the sheet.
 - F7 Speeds are measured and written here. The view stays usable for a coat of 2,000 feathers.
 - F8 Old scenes open as before; node contract, type check and ui_lint pass; pictures from the real app and a film render.
+
+## Measured (2026-12-25, 4 processor cores, no graphics card)
+
+- Feather Layering: 1,300 feathers on a ball 9 s; a wing of 71 feathers 0.7 to 1 s for each fold.
+- Feather Types: 2,000 feathers 0.26 s. Feather Strands for 2,000 feathers: view 0.6 s (0.4 million faces, 78 MB), final 3.9 s (2.3
+  million faces, 483 MB).
+- Tracing a 960 by 1280 photo: about 1.5 s. Tried on a real, ruffled body feather (public domain, Wikimedia Commons "A single white
+  feather closeup"): the outline, its split and the shaft are found. More photos have not been tried.
+- Known limits: around 30 feathers at the foot of a densely covered ball stay `crowded`; the quick views (Solid, Lit) show a feather as one
+  mean colour, as they do for every node look; Rendered and the final render show bars and tips.

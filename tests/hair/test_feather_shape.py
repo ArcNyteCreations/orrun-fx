@@ -136,6 +136,26 @@ def test_a_traced_picture_gives_the_outline_and_the_shaft(angle, alpha):
     assert ft.cd[..., 0].min() < 0.3
 
 
+def test_a_ruffled_feather_with_a_faint_shaft_is_traced_along_its_shaft():
+    """As on photos of real body feathers: bright loose down, a pale streak near one rim and a shaft that hardly shows."""
+    rgba, mask, shaft, vane = _picture(0.3, False)
+    y, x = np.mgrid[0:500, 0:500].astype(float)
+    c, s = np.cos(0.3), np.sin(0.3)
+    X, Y = (c * (x - 250) + s * (y - 250)) / 440, (-s * (x - 250) + c * (y - 250)) / 440 + 0.5
+    d = X - (0.12 * (Y - 0.5) ** 2 - 0.03)
+    rng = np.random.default_rng(4)
+    row = Y - 0.9 * np.abs(d)  # barbs lean up and away from the shaft, each with a brightness of its own
+    barbs = np.interp(row, np.linspace(-1, 1, 500), rng.random(500))
+    grey = 0.3 + 0.25 * barbs + 0.3 * np.exp(-(((Y - 0.4) / 0.12) ** 2)) * barbs
+    grey += 0.25 * np.exp(-(((d - 0.09) / 0.006) ** 2)) * (Y > 0.35) * (Y < 0.65)
+    grey += 0.06 * (np.abs(d) < 0.006)
+    rgba[mask, :3] = grey[mask][:, None]
+    rgba[~mask, :3] = 0.03 + rng.normal(0, 0.005, (int((~mask).sum()), 1))
+    t = FT.trace(rgba)
+    assert (t.mask & mask).sum() / (t.mask | mask).sum() > 0.96
+    assert _off_line(t.shaft, shaft).max() < 0.02 * 440
+
+
 def test_types_go_through_a_wire_unchanged():
     e = F.settings_edges(0.2, 0.3, 0.6, 0.5, 0.5, 0.15)
     a = F.make_type("a", 0.2, e, F.Barbs(down=0.2), cup=0.5)

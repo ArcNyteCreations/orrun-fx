@@ -261,7 +261,8 @@ class Coat:
         P, N, L = np.zeros((len(self), K, 3)), np.zeros((len(self), K, 3)), np.zeros(len(self))
         for _n, me, pts in self._groups():
             up = self.N[pts] if self.N is not None else np.broadcast_to([0.0, 0.0, 1.0], (*pts.shape, 3))
-            P[me], N[me], L[me] = F.even_shafts(np.asarray(self.g.P)[pts], up, K)
+            P[me], N[me], size = F.even_shafts(np.asarray(self.g.P)[pts], up, K)
+            L[me] = np.maximum(size, 1e-9)  # (a curve with no length is nothing, not an error)
         return P, N, L
 
     def number(self, name: str, default: float) -> np.ndarray:

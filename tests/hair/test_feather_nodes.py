@@ -268,3 +268,12 @@ def test_add_wing_makes_an_object_that_folds_by_key():
     assert np.abs(P.max(0)[1] + Q.min(0)[1]) < 0.01 and np.abs(P.max(0)[0] - Q.max(0)[0]) < 0.01  # a pair
     e.set_node_param(a["nodes"]["main"], "fold", 1.0)
     assert np.ptp(np.asarray(e.geometry(a["nodes"]["strands"]).P)[:, 0]) < 0.6 * np.ptp(P[:, 0])
+
+
+def test_a_saved_wing_opens_the_same(tmp_path):
+    e = Engine()
+    n = e.add_wing(feathers=8, rows=1, fold=0.3)["nodes"]["strands"]
+    e.save_scene(str(tmp_path / "wing.orrun"))
+    f = Engine()
+    f.load_scene(str(tmp_path / "wing.orrun"))
+    assert np.array_equal(np.asarray(e.geometry(n).P), np.asarray(f.geometry(n).P))
