@@ -22,8 +22,10 @@ from dataclasses import asdict, is_dataclass
 import numpy as np
 
 from . import night
+from .controls import Visibility
+from .lampfx import PATTERNS, Blocker, LampFx, LightPortal, Pattern, picture, read_ies
 from .principled import Principled
-from .scene import MAX_VOLUMES, EnvMap, Gaussians, Lamp, Material, Scene, Sky, quat_shining
+from .scene import MAX_VOLUMES, EnvMap, Gaussians, Lamp, Material, Scene, Sky, quat_shining, quat_upright
 
 # orrunfx.look.REC709_TO_ACESCG (Bradford D65 -> D60), inverted here to bring ACEScg colours back
 _REC709_TO_ACESCG = np.array([[0.613097, 0.339523, 0.047379],
@@ -95,6 +97,7 @@ def lamp_from_look(li, working_space: str = "Rec709") -> Lamp:
     color = np.asarray(_rgb(d.get("color", (1.0, 1.0, 1.0)), working_space))
     if d.get("use_temperature", False):
         color = color * np.asarray(blackbody_rgb(float(d.get("temperature", 6500.0))))
+    color = color * np.asarray(_rgb(d.get("gel", (1.0, 1.0, 1.0)), working_space))
     kw = dict(kind=kind, power=power, color=tuple(float(c) for c in color),
               position=tuple(map(float, d.get("position", (0.0, 0.0, 3.0)))),
               rotation=quat_shining(d.get("direction", (0.0, 0.0, -1.0))), name=str(d.get("name", "")),
@@ -110,7 +113,48 @@ def lamp_from_look(li, working_space: str = "Rec709") -> Lamp:
         kw["spread"] = math.radians(min(max(float(d.get("spread", 180.0)), 1.0), 180.0))
     if kind == "sun":
         kw["angle"] = math.radians(size)
+    k = {f: float(d.get(f, 1.0)) for f in ("diffuse", "glossy", "transmission")}
+    pattern, flap = str(d.get("pattern") or ""), float(d.get("flap_length") or 0.0)
+    if pattern or flap > 0 or d.get("ies") or d.get("roll") or d.get("portal"):  # what stands on a lamp stands upright
+        kw["rotation"] = quat_upright(d.get("direction", (0.0, 0.0, -1.0)), math.radians(float(d.get("roll") or 0.0)))
+    fx = LampFx(ies=str(d.get("ies") or ""), factors=tuple(k.values()),
+                flaps=tuple((float(d.get(f"flap_{side}", 90.0)), flap) for side in ("left", "right", "top", "bottom")),
+                pattern=None if not pattern else Pattern(
+                    pattern, float(d.get("pattern_distance", 0.5)), tuple(map(float, d.get("pattern_size", (0.0, 0.0)))),
+                    tuple(map(float, d.get("pattern_offset", (0.0, 0.0)))), math.radians(float(d.get("pattern_rotation", 0.0))),
+                    float(d.get("pattern_softness", 0.0)), bool(d.get("pattern_invert", False)),
+                    float(d.get("pattern_strength", 1.0)), bool(d.get("pattern_repeat", False))))
+    if not fx.plain:
+        kw["fx"] = fx
+    seen = Visibility(cast_shadow=bool(d.get("cast_shadow", True)), shown=bool(d.get("visible_camera", False)) and kind != "sun")
+    if seen != Visibility():
+        kw["seen"] = seen
     return Lamp(**kw)
+
+
+def _readable(d: dict, notes: list[str]) -> dict:
+    """A lamp's settings without a picture or a photometric file that can't be read; ``notes`` says which."""
+    d, name = dict(d), d.get("name", "")
+    if (p := str(d.get("pattern") or "")) and p not in PATTERNS:
+        try:
+            Pattern(p)
+            picture(p)
+        except (OSError, ValueError) as e:
+            notes.append(f"light {name!r}: its pattern can't be read ({e}); it shines without one")
+            d["pattern"] = ""
+    if p := str(d.get("ies") or ""):
+        try:
+            read_ies(p)
+        except (OSError, ValueError) as e:
+            notes.append(f"light {name!r}: its photometric file can't be read ({e}); it shines evenly")
+            d["ies"] = ""
+    return d
+
+
+def _turned(degrees) -> tuple[float, float, float, float]:
+    """Degrees about X, then Y, then Z (Blender's XYZ Euler) as (w, x, y, z)."""
+    (a, b, c), (x, y, z) = ([f(0.5 * math.radians(float(v))) for v in degrees] for f in (math.cos, math.sin))
+    return (a * b * c + x * y * z, x * b * c - a * y * z, a * y * c + x * b * z, a * b * z - x * y * c)
 
 
 def blackbody_rgb(kelvin: float) -> tuple[float, float, float]:
@@ -226,9 +270,13 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
         v, t = sweep_mesh(bd)
         scene.add_mesh("backdrop", v, t, len(scene.materials) - 1)
     for li in d.get("lights", []) or []:
-        lamp = lamp_from_look(li, space)
-        li_d = _as_dict(li)
-        later = [k for k, dv in (("cast_shadow", True), ("camera", True)) if li_d.get(k, dv) != dv]
+        li_d = _readable(_as_dict(li), notes)
+        lamp = lamp_from_look(li_d, space)
+        if li_d.get("portal") and lamp.kind == "area":
+            if li_d.get("enabled", True) and min(lamp.size) > 0:
+                scene.light_portals.append(LightPortal(lamp.position, lamp.rotation, lamp.size, lamp.name))
+            continue
+        later = []
         lamp.volume = max(float(li_d.get("volume", 1.0)), 0.0)
         if lamp.volume != 1.0 and lamp.kind == "sun":
             later.append("volume")
@@ -238,6 +286,16 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
             notes.append(f"light {lamp.name!r}: only one sun is drawn; this one is left out")
             continue
         scene.lamps.append(lamp)
+    here = {x.name for x in scene.lamps}
+    for bl in d.get("blockers") or ():
+        bl = _as_dict(bl)
+        on = tuple(bl.get("lights") or ())
+        if not bl.get("enabled", True) or on and not here & set(on):  # (its lamps are off or gone: nothing to hold back)
+            continue
+        scene.blockers.append(Blocker(
+            str(bl.get("kind", "rectangle")), tuple(map(float, bl.get("position", (0.0, 0.0, 2.0)))), _turned(bl.get("rotation", (0.0, 0.0, 0.0))),
+            tuple(max(float(v), 1e-4) for v in bl.get("size", (1.0, 1.0, 1.0))), float(bl.get("density", 1.0)), float(bl.get("edge", 0.0)),
+            _rgb(bl.get("color", (1.0, 1.0, 1.0)), space), tuple(x for x in on if x in here), str(bl.get("name", ""))))
     n = d.get("night")
     if n:
         n = _as_dict(n)

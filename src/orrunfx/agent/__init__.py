@@ -119,7 +119,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
                 "get_view_settings", "set_view_settings", "render_takes"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
-                 "remove_light", "add_moon", "set_moon", "remove_moon", "set_sky_time"),  # ... moons, a real place's sky; presets, lamps, world, sweep (docs/plans/lighting.md)
+                 "remove_light", "add_blocker", "set_blocker", "remove_blocker", "add_portals", "add_moon", "set_moon", "remove_moon", "set_sky_time"),  # ... moons, a real place's sky; presets, lamps, world, sweep (docs/plans/lighting.md)
     # whole objects: add, name, place, copy, key; several at once; attach to another object or a hand; groups (docs/ATTACH.md)
     "objects": ("list_objects", "add_shape", "add_empty", "rename_object", "show_object", "show_objects", "object_look", "object_collides",
                 "activate_object", "object_place", "place_object", "transform_object", "transform_objects", "duplicate_object",

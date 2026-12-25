@@ -199,3 +199,38 @@ def test_a_portal_keeps_the_light_and_loses_the_grain():
     grain = [float(np.sqrt(x.var(0, ddof=1).mean())) for x in (off, on)]
     print("grain without and with", grain)
     assert grain[1] < grain[0] / 3
+
+
+# -- Cast Shadow and the camera (controls.Visibility) ------------------------------------------------------------------
+
+
+def test_a_lamp_without_shadows_shines_through_everything():
+    from orrunrender.controls import Visibility
+
+    lid = quad("lid", [[-0.4, -0.4, 1.0], [0.4, -0.4, 1.0], [0.4, 0.4, 1.0], [-0.4, 0.4, 1.0]], 1)
+    open_ = film(from_above([down()]), 256)[24, 24]
+
+    def under(lamp, spp):
+        sc = from_above([lamp], [lid])
+        sc.materials[1].seen = Visibility(camera=False)  # the camera looks through the lid, light does not
+        return film(sc, spp)[24, 24]
+
+    shaded, through = under(down(), 64), under(down(seen=Visibility(cast_shadow=False)), 256)
+    assert shaded.max() < 0.02 * open_.max()
+    assert through == pytest.approx(open_, rel=0.03)
+
+
+def test_the_camera_sees_a_lamp_that_is_shown():
+    from orrunrender.controls import Visibility
+
+    cam = Camera(position=(0, 0, -2), target=(0, 0, 0), up=(0, 1, 0), width=32, height=32, fov_deg=40.0)
+
+    def seen(**k):
+        lamps = [Lamp("area", power=10.0, position=(0, 0, 1.0), size=(0.5, 0.5), name="back", **k),
+                 Lamp("area", power=50.0, position=(0, 0, 0.0), size=(0.5, 0.5), name="hidden")]
+        return film(Scene(camera=cam, materials=[Material()], meshes=[], lamps=lamps, environment=BLACK), 16)
+
+    assert seen()[16, 16].max() == 0.0
+    img = seen(seen=Visibility(shown=True))
+    assert img[16, 16] == pytest.approx([10.0 / (math.pi * 0.25)] * 3, rel=0.01)  # past the hidden one in front of it
+    assert img[1, 1].max() == 0.0

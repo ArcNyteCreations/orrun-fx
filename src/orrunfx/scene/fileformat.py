@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 40
+FORMAT_VERSION = 45
 
 
 class FormatError(ValueError):
@@ -410,6 +410,17 @@ def _v39_to_v40(d: dict) -> dict:
     return d
 
 
+def _unchanged(d: dict) -> dict:
+    """A step in which nothing an older file holds changes."""
+    return d
+
+
+def _v44_to_v45(d: dict) -> dict:
+    """Format 45: what a lamp has on it (``lighting.lights[]``: gel, pattern, flaps, photometric file, how much it lights by kind of
+    surface, whether the camera sees it, portal) and ``lighting.blockers``. Older files have none; an older build would leave them out."""
+    return d
+
+
 # settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
@@ -455,6 +466,11 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     37: ("a night sky, and moves from here to there (none in older files)", _v37_to_v38),
     38: ("nothing is attached or grouped: older files only noted it", _v38_to_v39),
     39: ("characters' ready outfits (none in older files)", _v39_to_v40),
+    40: ("nothing to change", _unchanged),
+    41: ("nothing to change", _unchanged),
+    42: ("nothing to change", _unchanged),
+    43: ("nothing to change", _unchanged),
+    44: ("patterns, gels, flaps and portals on lamps, and blockers (none in older files)", _v44_to_v45),
 }
 
 

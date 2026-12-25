@@ -63,6 +63,8 @@ Every `.orrun` file starts with its format:
 | 38 | `lighting.night`: moons, stars and the milky band ([plans/night-sky-and-move.md](plans/night-sky-and-move.md)), and the Move nodes ([MOVE.md](MOVE.md)). Older files have none of them, and keep the lamps they were lit with |
 | 39 | Attaching and groups ([ATTACH.md](ATTACH.md)): the object settings `parent`, `parent_type`, `parent_part`, `parent_takes`, `parent_inverse`, `parent_later`, `sets` and `selectable`, also for shapes, cameras and lamps (`light:<name>`), and `graph.sets` (what a group has itself). Older files stored a parent, sets and selectable while nothing read them: those are cleared, so an old shot stays as it was |
 | 40 | Ready outfits ([PEOPLE.md](PEOPLE.md)): `characters[].outfit` (an outfit's name and the choices made: colours, fabrics, fit, pieces changed or left out), and in `characters[].hairstyle` more styles, `curl`, `beard`, `beard_length` and `brows`. Older files have none |
+| 41 to 44 | Kept for work that lands together with 45; nothing in an older file changes |
+| 45 | What a lamp has on it ([RENDERING.md](RENDERING.md)): in `lighting.lights[]` `gel`, `pattern` and its numbers, `flap_*`, `ies`, `roll`, `diffuse`, `glossy`, `transmission`, `visible_camera` and `portal`, each written only when changed, and `lighting.blockers`. Older files have none and are lit as they were |
 
 ## Node versions
 

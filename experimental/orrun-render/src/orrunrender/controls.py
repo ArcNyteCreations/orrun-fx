@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 CAMERA, DIFFUSE, GLOSSY, TRANSMISSION, VOLUME, SHADOW, HOLDOUT, CATCHER = (1 << i for i in range(8))
+NO_SHADOW, SHOWN = 1 << 8, 1 << 9  # lamps: nothing throws a shadow in its light; the camera sees it
 ALL = -1  # a mask with every light group
 
 
@@ -28,11 +29,14 @@ class Visibility:
     catcher: bool = False  # only the shadow on it shows
     lights: int = ALL  # light groups (bits) that light it
     shadows: int = ALL  # light groups it throws a shadow from
+    cast_shadow: bool = True  # a lamp's: off, its light goes through everything (Blender's Cast Shadow of a light)
+    shown: bool = False  # a lamp's: the camera sees it shine (Blender's Ray Visibility > Camera, off for lights there too)
 
     def row(self, group: int = -1) -> tuple[int, int, int, int]:
         seen = (self.camera, self.diffuse, self.glossy, self.transmission, self.volume, self.shadow)
         bits = sum(1 << i for i, on in enumerate(seen) if not on)
         bits |= (HOLDOUT if self.holdout else 0) | (CATCHER if self.catcher else 0)
+        bits |= (0 if self.cast_shadow else NO_SHADOW) | (SHOWN if self.shown else 0)
         return bits, _i32(self.lights), _i32(self.shadows), group
 
 
@@ -86,8 +90,9 @@ class Controls:
 def table(scene) -> list[tuple[int, int, int, int]]:
     """``R.g_vis``: row 0 the sun, then the materials, then the strands. A row's last number is its group as a light."""
     base = Visibility()
-    suns = [la.link for la in scene.lamps if la.kind == "sun"]
-    rows = [base.row(suns[-1] if suns else -1)]
+    suns = [la for la in scene.lamps if la.kind == "sun"]
+    sun = Visibility(cast_shadow=suns[-1].seen.cast_shadow) if suns and suns[-1].seen else base
+    rows = [sun.row(suns[-1].link if suns else -1)]
     rows += [(m.seen or base).row(m.link) for m in scene.materials]
     rows += [(st.seen or base).row() for st in scene.strands]
     return rows

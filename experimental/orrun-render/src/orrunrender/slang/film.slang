@@ -89,6 +89,9 @@ import lens;
 #ifndef FEAT_LINE  // drawn lines (controls.py LineStyle)
 #define FEAT_LINE 0
 #endif
+#ifndef FEAT_SHOWN  // lamps the camera sees
+#define FEAT_SHOWN 0
+#endif
 #ifndef FEAT_GRAPH  // looks made of nodes (matgraph.py)
 #define FEAT_GRAPH 0
 #endif
@@ -472,7 +475,7 @@ int hit_mat(Hit h)
 }
 
 static const int VIS_CAMERA = 1, VIS_DIFFUSE = 2, VIS_GLOSSY = 4, VIS_TRANS = 8, VIS_VOLUME = 16, VIS_SHADOW = 32,
-                 VIS_HOLDOUT = 64, VIS_CATCHER = 128;
+                 VIS_HOLDOUT = 64, VIS_CATCHER = 128, VIS_NO_SHADOW = 256, VIS_SHOWN = 512;
 #if FEAT_VIS || FEAT_ALPHA
 int4 vis_of(Hit h)
 {
@@ -506,6 +509,7 @@ bool vis_skip(Hit h, int ray, int lm)
     if ((g_film.ctl1.z & CTL_CATCH_ONLY) != 0 && (v.x & VIS_CATCHER) == 0) return true;
     if (ray == VIS_SHADOW && lm >= -1)
     {
+        if ((R.g_vis[1 + lm].x & VIS_NO_SHADOW) != 0) return true;
         int g = R.g_vis[1 + lm].w;
         return g >= 0 && ((v.z >> g) & 1) == 0;
     }
@@ -1569,10 +1573,22 @@ void film_body(uint3 tid)
                 g_vl_pdf = vl_at == bounce - 1 && !sharp(pdf_bsdf) ? pdf_bsdf : 0.0;
 #endif
 #if FEAT_LAMPS
-                if (la.n_lamp_tris > 0 && bounce > 0)  // lamps add their light where a ray crosses one (not camera rays)
+                if (la.n_lamp_tris > 0 && (bounce > 0 || FEAT_SHOWN != 0))  // lamps add their light where a ray crosses one (not camera rays)
                 {
                     float tl = h.kind != 0 || cut ? h.t : 1.0e30;
                     LampHit lq = lamp_query(o, d, tl);
+#if FEAT_SHOWN
+                    float past = 0.0;  // the camera looks through the lamps it does not see, and through every lamp's back
+                    for (int k = 0; k < 64 && bounce == 0 && lq.ok == 1; k++)
+                    {
+                        if ((vis_lamp(R.g_tris[lq.prim].w) & VIS_SHOWN) != 0 && dot(lq.normal, d) < 0.0) break;
+                        past += lq.t + THIN_STEP;
+                        lq.ok = 0;
+                        if (past >= tl) break;
+                        lq = lamp_query(o + d * past, d, tl - past);
+                    }
+                    lq.t += past;
+#endif
                     if (lq.ok == 1 && dot(lq.normal, d) < 0.0)
                     {
 #if FEAT_VOL
@@ -1599,7 +1615,7 @@ void film_body(uint3 tid)
 #else
                         float pdf_l = tri_light_pdf(o, n_prev, lp, lq.t, cos_l);
 #endif
-                        c = c * mis_bsdf(pdf_bsdf, pdf_l);
+                        if (bounce > 0 || FEAT_SHOWN == 0) c = c * mis_bsdf(pdf_bsdf, pdf_l);
 #if FEAT_VOL && VOL_EQUI
                         if (prev_vol == 1 && pdf_l > 0.0) c = c * 0.0;  // the segment's equiangular sample has it
 #endif

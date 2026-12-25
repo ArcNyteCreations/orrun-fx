@@ -12,7 +12,7 @@ import json
 import math
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 # our field -> Principled BSDF v2 socket (kept in step with orrunfx.look.BLENDER_INPUTS by a test)
 BLENDER_INPUTS = {
@@ -83,9 +83,34 @@ def lights(look: dict) -> list:
         o = bpy.data.objects.new(d["name"], lamp)
         o.location = d.get("position", (0.0, 0.0, 3.0))
         _aim(o, d.get("direction", (0.0, 0.0, -1.0)))
+        _on_lamp(lamp, o, d)
         bpy.context.scene.collection.objects.link(o)
         made.append(o)
     return made
+
+
+def _on_lamp(lamp, o, d: dict) -> None:
+    """The settings a lamp only has in the file when they were changed (orrunfx.look.LIGHT_LATER)."""
+    if d.get("gel"):
+        lamp.color = [a * b for a, b in zip(lamp.color, d["gel"], strict=True)]
+    for ours, theirs in (("diffuse", "diffuse_factor"), ("glossy", "specular_factor"), ("transmission", "transmission_factor")):
+        if ours in d:
+            setattr(lamp, theirs, d[ours])
+    if d.get("roll"):
+        o.rotation_euler = (o.rotation_euler.to_matrix() @ Matrix.Rotation(math.radians(d["roll"]), 3, "Z")).to_euler()
+    if d.get("visible_camera"):
+        o.visible_camera = True
+    if d.get("portal") and d.get("kind") == "area":
+        lamp.shape, lamp.size_y = "RECTANGLE", d.get("size_y") or lamp.size
+        lamp.cycles.is_portal = True
+    if d.get("ies"):
+        lamp.use_nodes = True
+        nt = lamp.node_tree
+        ies = nt.nodes.new("ShaderNodeTexIES")
+        ies.mode, ies.filepath = "EXTERNAL", d["ies"]
+        nt.links.new(ies.outputs["Fac"], next(n for n in nt.nodes if n.type == "EMISSION").inputs["Strength"])
+    if d.get("pattern") or d.get("flap_length"):
+        print(f"blender_look: the pattern and flaps of {d['name']!r} are Orrun Render's own; Blender's lamp shines without them")
 
 
 def world(look: dict) -> bpy.types.World:

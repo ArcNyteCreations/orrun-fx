@@ -621,7 +621,7 @@ class Scene:
             out.append(replace(la, seen=replace(seen, volume=False)))
             if la.volume > 0.0 and seen.volume:
                 air.append(replace(la, power=la.power * la.volume, seen=replace(
-                    seen, camera=False, diffuse=False, glossy=False, transmission=False, shadow=False)))
+                    seen, camera=False, diffuse=False, glossy=False, transmission=False, shadow=False, shown=False)))
         return out + air
 
     def with_lamp_geometry(self, air: bool = False) -> LampGeometry:
@@ -1196,6 +1196,32 @@ def quat_shining(direction) -> tuple[float, float, float, float]:
     if s < 1e-9:
         return (1.0, 0.0, 0.0, 0.0) if c > 0 else (0.0, 1.0, 0.0, 0.0)
     return tuple(float(x) for x in quat_from_axis_angle(axis / s, math.atan2(s, c)))
+
+
+def quat_upright(direction, roll: float = 0.0) -> tuple[float, float, float, float]:
+    """As ``quat_shining``, with the lamp's local Y as near to up as it can be (Blender's aim: -Z along the way it shines, Y up),
+    then turned by ``roll`` radians about its local Z."""
+    z = -np.asarray(direction, dtype=np.float64)
+    z = z / np.linalg.norm(z)
+    x = np.cross((0.0, 0.0, 1.0), z)
+    if np.linalg.norm(x) < 1e-6:
+        x = np.array([1.0, 0.0, 0.0])
+    x = x / np.linalg.norm(x)
+    y = np.cross(z, x)
+    c, s = math.cos(roll), math.sin(roll)
+    m = np.stack([c * x + s * y, c * y - s * x, z], 1)
+    k = int(np.argmax([m.trace(), m[0, 0], m[1, 1], m[2, 2]]))
+    if k == 0:
+        q = np.array([1.0 + m.trace(), m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1]])
+    else:
+        i = k - 1
+        j, h = (i + 1) % 3, (i + 2) % 3
+        q = np.zeros(4)
+        q[0] = m[h, j] - m[j, h]
+        q[1 + i] = 1.0 + m[i, i] - m[j, j] - m[h, h]
+        q[1 + j] = m[j, i] + m[i, j]
+        q[1 + h] = m[h, i] + m[i, h]
+    return tuple(float(v) for v in q / np.linalg.norm(q))
 
 
 def _mesh_area(v: np.ndarray, t: np.ndarray) -> float:

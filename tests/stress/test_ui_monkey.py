@@ -965,7 +965,7 @@ def a_benches(r, w):
     if st is None:
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
-                   "window", "jobs", "render", "light", "flesh", "person"])
+                   "window", "jobs", "render", "view_render", "light", "flesh", "person"])
     if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
@@ -983,6 +983,10 @@ def a_benches(r, w):
         if p is not None and p.isVisible():
             p.spp_box.setValue(r.randint(1, 256))
             (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+    elif op == "view_render":  # the render window's look and zoom (its keys and layers: tests/app/test_render_view.py)
+        v = getattr(w, "render_view", None)
+        if v is not None:
+            r.choice([v.reset_btn, v.one_btn, v.fit_btn]).click()
     elif op == "light" and r.random() < 0.3:  # a preset from the view that shows the light (the arm's Light button)
         from orrunfx.look import lighting as LT
 
@@ -999,6 +1003,23 @@ def a_benches(r, w):
                 p.preset_buttons[r.choice(list(p.preset_buttons))].click()
             elif k < 0.6:
                 p.findChild(QPushButton, "lightingAdd").click()
+            elif k < 0.65 and p.light_name:  # what is on the lamp, blockers, Solo
+                x = p.extras
+                p.tabs.setCurrentIndex(1)
+                n = r.random()
+                if n < 0.2:
+                    p.solo.button.click()
+                elif n < 0.4:
+                    x.pattern.setCurrentIndex(r.randrange(x.pattern.count() - 1))
+                    x.pattern.activated.emit(x.pattern.currentIndex())
+                elif n < 0.5:
+                    x.add_btn.click()
+                elif n < 0.6 and x.remove_btn.isEnabled():
+                    x.remove_btn.click()
+                else:
+                    b = x.boxes[r.choice(list(x.boxes))]
+                    if b.isEnabled():
+                        b.setValue(r.uniform(max(b.minimum(), -5.0), min(b.maximum(), 5.0)))
             elif k < 0.67 and p.night_tab.boxes:  # the Night page: a moon more or less, its settings, the stars
                 t = p.night_tab
                 p.tabs.setCurrentWidget(t)

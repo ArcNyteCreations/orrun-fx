@@ -449,7 +449,8 @@ class FilmRenderer(SlangRenderer):
         rows = C.table(scene)
         bits = [r[0] for r in rows]
         self.has_catcher = any(b & C.CATCHER for b in bits)
-        self.has_vis = self.has_shares or any((b & 63) or r[1] != -1 or r[2] != -1 for b, r in zip(bits, rows, strict=True))
+        self.has_vis = self.has_shares or any((b & (63 | C.NO_SHADOW | C.SHOWN)) or r[1] != -1 or r[2] != -1 for b, r in zip(bits, rows, strict=True))
+        self.has_shown = any(b & C.SHOWN for b in bits)
         self.has_alpha = bool(ctl.transparent or self.has_catcher or any(b & C.HOLDOUT for b in bits))
         self.has_ctl = ctl.limits_paths
         self.controls = ctl
@@ -573,7 +574,7 @@ class FilmRenderer(SlangRenderer):
         # posed bodies: shell vertices between their keys (ShellMap.prev / next sheets), tet maps rebuilt from the rest
         # shell at the path's moment (field.slang tet_map)
         self._sh_keys: dict[int, np.ndarray] = {}
-        sv_rows, rest_rows = [], []
+        sv_rows = []
         for k, shm in enumerate(getattr(self, "shells", [])):
             v0, now = self._sh_v0[k], self._sh_now[k]
             pv, nx = getattr(shm, "prev", None), getattr(shm, "next", None)
@@ -1127,7 +1128,7 @@ class FilmRenderer(SlangRenderer):
                 "FEAT_NIGHT": int(getattr(self, "has_night", False)),
                 "FEAT_GLOW": int(getattr(self, "has_glow", False)), "FEAT_ENERGY": int(getattr(self, "has_energy", False)),
                 "FEAT_PORTAL": int(getattr(self, "has_portals", False)),
-                "FEAT_VIS": int(self.has_vis or self.has_catcher), "FEAT_ALPHA": int(self.has_alpha),
+                "FEAT_VIS": int(self.has_vis or self.has_catcher), "FEAT_SHOWN": int(self.has_shown), "FEAT_ALPHA": int(self.has_alpha),
                 "FEAT_CTL": int(self.has_ctl), "FEAT_LINE": int(self.has_lines),
                 "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
                 "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
