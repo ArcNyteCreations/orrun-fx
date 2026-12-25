@@ -68,7 +68,7 @@ nightly: `slow` tests, the UI monkey sessions, `tests/soak` and `tests/huge`, ev
 on main, and every module whose module or class fixture took over 8 s (all of it, since the fixture's cost moves
 to whichever of its tests runs first). Times come from the nightly's Linux 3.13 run on main, which writes each test's setup, call and
 teardown seconds (`ORRUNFX_DURATIONS_OUT`) to the Actions cache (`test-durations-v3-*`), on top of the map before, so a cancelled run
-loses no test's time; the `where` job reads the newest and passes the list as `ORRUNFX_PR_SKIP`. A test that gets slower drops out of the PR tier by itself.
+loses no test's time; the `where` job picks the newest and every part reads its heavy tests from it (`ORRUNFX_PR_MAP`). A test that gets slower drops out of the PR tier by itself.
 `tests/cloud/` and `tests/components/` always run. Locally: `ORRUNFX_PR_TIER=1 pytest -m "not slow and not
 serial"` is the PR tier without the measured list.
 
@@ -91,6 +91,11 @@ auto-merge joins it after its quick tier passes; the queue runs the test files t
 (impact selection on the diff from main to the candidate; slow and heavy tests included, Python 3.13, 4 parts per
 system) plus the installer when its files changed, and only a green candidate lands. Owner 2026-12-20: "stop running
 five million tests for things that don't need it"; the full suite runs nightly.
+**No test twice on the same code** (Arc, 2026-12-25; `src/orrunfx/cloud/queue_reuse.py`): when nothing else landed since
+the PR's checks ran, the candidate is the same git tree. The queue then leaves out every test that passed on the PR and
+skips the ZOZO, Blender, Rust and installer jobs that passed there, so only the slow and heavy tests are left. Each PR part
+uploads the tests it passed, named after the tree. A different tree, a fork, or anything skipped, cancelled, missing or
+unreadable: the queue tests as before.
 Threads never wait for it: they stack their next phase (CLAUDE.md).
 
 **What catches what the PR left out.** The merge queue's run on the candidate (heavy tests the change reaches), then the nightly (merges to

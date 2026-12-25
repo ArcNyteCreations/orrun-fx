@@ -124,8 +124,9 @@ def test_plugin_deselects_and_records_times(tmp_path):
         "    config.pluginmanager.register(TierPlugin(), 'orrunfx-tier')\n")
     (t / "test_a.py").write_text("def test_fast():\n    pass\n\ndef test_heavy():\n    pass\n")
     (t / "stress" / "test_ui_monkey.py").write_text("def test_monkey():\n    pass\n")
+    (tmp_path / "map.json").write_text('{"tests": {"tests/test_a.py::test_heavy": {"call": 60}, "tests/test_a.py::test_fast": {"call": 1}}}')
     env = {**_job_free_env(), "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
-           "ORRUNFX_PR_TIER": "1", "ORRUNFX_PR_SKIP": "tests/test_a.py::test_heavy\n",
+           "ORRUNFX_PR_TIER": "1", "ORRUNFX_PR_MAP": str(tmp_path / "map.json"),
            "ORRUNFX_DURATIONS_OUT": str(tmp_path / "d")}
     out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
                           "tests"], capture_output=True, text=True, cwd=tmp_path, env=env)
@@ -158,6 +159,8 @@ def test_main_and_nightly_still_run_everything_the_pr_tier_leaves_out():
     for job in ("test", "test-windows"):
         env = wf["jobs"][job]["env"]
         assert "pull_request" in env["ORRUNFX_PR_TIER"], job  # the tier is on for PRs only
+        restored = [s["with"]["path"] for s in wf["jobs"][job]["steps"] if "cache/restore" in s.get("uses", "")]
+        assert env["ORRUNFX_PR_MAP"] in restored, job  # the part has the map that names the heavy tests
     for name in full_runs.REQUIRED.values():
         won = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
         won = won.get("on", won.get(True))

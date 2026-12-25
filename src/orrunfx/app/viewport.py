@@ -168,7 +168,7 @@ class ViewportControls:
             return own
         scene = getattr(self, "scene", None)
         d = getattr(scene, "lighting", None) if scene is not None else None
-        if scene is not None and (lamps(scene) or any(k.startswith(LIGHT) for k in groups.off(scene.graph, "view"))):  # one hangs on something, or is hidden
+        if scene is not None and (lamps(scene) or any(k.startswith(LIGHT) for k in groups.off(getattr(scene, "graph", None), "view"))):  # one hangs on something, or is hidden
             m = motion.of(scene)
             at = float(getattr(getattr(self, "snapshot", None), "frame", 0) or 0) if self.look_frame is None else self.look_frame
             look = carry_look(scene_look(scene), scene, at, m, view=True)
