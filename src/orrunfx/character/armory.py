@@ -156,6 +156,8 @@ class Tube:
     M = 72
 
     def __init__(self, x: np.ndarray, o, d, u, lo: float, hi: float, grow: float, step: float = 0.006, slab: float = 0.006, soft: int = 4):
+        from scipy.ndimage import gaussian_filter, maximum_filter
+
         self.o, self.d = np.asarray(o, float), unit(np.asarray(d, float))
         self.u = unit(np.asarray(u, float) - self.d * (np.asarray(u, float) @ self.d))
         self.v = np.cross(self.d, self.u)
@@ -167,14 +169,11 @@ class Tube:
         if not have:
             raise ValueError("the body has too few points there to fit armor to")
         r = np.stack([rows[min(have, key=lambda h: abs(h - i))] for i in range(len(rows))])
-        need = r
-        for _ in range(soft):  # smooth, and nowhere inside what it goes round
-            r = 0.5 * r + 0.25 * (np.roll(r, 1, 1) + np.roll(r, -1, 1))
-            r = np.concatenate([r[:1], 0.25 * r[:-2] + 0.5 * r[1:-1] + 0.25 * r[2:], r[-1:]])
+        need, blur = r, lambda q, n=1.0: gaussian_filter(q, (n * soft / 4, n * 1.6 * (soft / 4) ** 0.5), mode=("nearest", "wrap"))
+        for _ in range(14):  # smooth, and nowhere inside what it goes round
+            r = blur(np.maximum(r, need))
         low = np.maximum(need - r, 0.0)
-        for _ in range(3):
-            low = np.maximum(low, 0.25 * (np.roll(low, 1, 1) + np.roll(low, -1, 1)) + 0.5 * low)
-            low = np.maximum(low, np.concatenate([low[:1], 0.5 * (low[:-2] + low[2:]), low[-1:]]))
+        low = blur(maximum_filter(low, (5, 9), mode=("nearest", "wrap")), 1.5)
         self.r = r + low + grow
 
     def at(self, s, a) -> np.ndarray:
@@ -489,7 +488,7 @@ def _arm(kit: Kit, s: str) -> dict:
     mine = f.limb(s, "arm") & (f.hand < 0.5)
     up_long, low_long = np.linalg.norm(el - sh), np.linalg.norm(wr - el)
     grow = kit.grow
-    upper = Tube(f.x[mine & (f.down_arm < 1.15)], sh, el - sh, jt.e2, 0.1 * up_long, up_long, grow)
+    upper = Tube(f.x[mine & (f.arm > 0.9) & (f.down_arm < 1.15)], sh, el - sh, jt.e2, 0.1 * up_long, up_long, grow)
     lower = Tube(f.x[mine & (f.down_arm > 0.85)], el, wr - el, jt.e2, 0.0, 1.0 * low_long, grow)
     # the forearm turns inside its plate, so towards the wrist the plate gets round
     t = smooth((lower.s / low_long - 0.45) / 0.45)[:, None]
@@ -528,7 +527,9 @@ def rerebrace(kit: Kit):
         return
     tube = m["upper"]
     c = _crook(end, -1.0, 0.055 * kit.k, 0.75 * (end - top))
-    sol = shell(kit, tube, top, c, relief=_limb_relief(kit, tube, top, end))
+    out = np.arctan2(m["away"] @ tube.v, m["away"] @ tube.u)
+    first = lambda a: top + 0.050 * kit.k * smooth((-np.cos(a - out) - 0.1) / 0.8)  # hollowed out for the armpit  # noqa: E731
+    sol = shell(kit, tube, first, c, relief=_limb_relief(kit, tube, top, end))
     kit.add([sol, *kit.rivet(sol, 0.035, only=lambda q: (q - m["el"]) @ -tube.d < 0.07 * kit.k)], Slide(f"{s}_uparm"), group=f"{s} upper arm")
 
 
@@ -678,7 +679,8 @@ def _finger(kit: Kit, s: str, n: str, back: np.ndarray, grow: float, mk: Make) -
             tip = at[3] - at[1]
             up = -up if (_rot(np.radians(20.0) * unit(f.dofs[c]["flexion"][0])) @ tip - tip) @ up > 0 else up
         jt = _joint(f, c, "flexion", to_a, unit(at[i + 1] - at[i]), up)
-        near = mine[np.linalg.norm(mine - at[i], axis=1) < 0.016 * k]
+        own = f.x[f.limb(s, "hand")] if i == 0 else mine  # a knuckle sits in the hand
+        near = own[(np.linalg.norm(own - at[i], axis=1) < 0.016 * k) & (np.abs((own - at[i]) @ jt.axis) < 0.011 * k)]
         if len(near) < 12:
             continue
         _fit(jt, near, grow, (60.0, jt.whole - 60.0), 0.0)
@@ -761,7 +763,7 @@ def _leg(kit: Kit, s: str) -> dict:
     up_long, low_long = np.linalg.norm(kn - hip), np.linalg.norm(ank - kn)
     grow = kit.grow
     upper = Tube(f.x[mine & (f.down_leg < 1.12) & (f.foot < 0.1)], hip, kn - hip, FRONT, 0.12 * up_long, up_long, grow, step=0.01, slab=0.008)
-    calf = f.x[mine & (f.down_leg > 0.88) & (f.down_leg < 2.05)]
+    calf = f.x[mine & (f.down_leg > 0.88) & (f.down_leg < 2.05) & (f.foot < 0.4)]
     lower = Tube(calf, kn, ank - kn, FRONT, 0.0, 1.0 * low_long, grow, step=0.01, slab=0.008)
     near = mine & (np.linalg.norm(f.x - kn, axis=1) < 0.12 * k)
     _fit(jt, f.x[near], grow, (58.0, jt.whole - 58.0), 0.0)
@@ -850,13 +852,14 @@ def sabaton(kit: Kit):
     b0 = at(ball)
     halfw = float(tube.at(np.full(2, b0), np.pi * np.array([0.5, 1.5])).max()) + kit.t
     high = float(tube.at(np.array([b0]), np.zeros(1))[0]) + kit.t + h - ball[2]
-    jb.r, jb.width = max(jb.r, 1.2 * high), max(jb.width, 1.08 * halfw + abs(jb.mid))
+    jb.r, jb.width = max(jb.r, 1.1 * high), max(jb.width, 1.08 * halfw + abs(jb.mid))
     room = np.sqrt(max(jb.r**2 - high**2, 0.0))
     psi = float(np.degrees(np.arcsin(min(high / jb.r, 0.97))))
     lames(kit, jb, foot, toes, (psi, psi), p["lames"], make=replace(mk, band=0.0), group=f"{s} toes", rivet=False, side=0.93, taper=0.15)
     ja = _joint(f, f"{s}_talocrural", "dorsiflexion", unit(f.j_at(f"{s}_lowleg") - ank), ahead, ahead + UP)
     shin = kit.memo.get(f"greave {s}", 0.0) or float(m["lower"].at(np.full(30, m["low_long"] - 0.02 * k), np.linspace(0, 6.2, 30)).max())
-    _fit(ja, mine, grow, (30.0, ja.whole - 5.0), 0.0, round_=1.12 * shin)
+    around = f.x[f.limb(s, "leg") & (np.linalg.norm(f.x - ank, axis=1) < 0.075 * k)]
+    _fit(ja, around, grow, (30.0, ja.whole - 15.0), 0.0, round_=1.06 * shin)
     ja.r = ja.width = max(ja.r, ja.width)
     first = 0.80 * ja.r
     arch = lambda a: b0 - 0.9 * room + 0.0 * a  # noqa: E731
@@ -913,23 +916,40 @@ def _shoulder(kit: Kit, s: str) -> dict:
     away = m["away"]
     q = f.x - c
     r = np.linalg.norm(q, axis=1)
-    out = (q @ unit(away + 0.6 * UP) > 0.35 * r) & (r < 0.14 * k) & (f.side == np.sign(away[0])) & (f.head < 0.1)
+    outside = q @ unit(away - d * (away @ d)) > 0.35 * np.linalg.norm(q - (q @ d)[:, None] * d, axis=1)  # the armpit doesn't count
+    out = outside & (r < 0.14 * k) & (q @ d < 0.045 * k) & (q @ away > 0.0) & (f.side == np.sign(away[0])) & (f.head < 0.1)
     R = float(np.quantile(r[out], 0.985)) + kit.grow
     tube = m["upper"]
-    arm = float(tube.at(np.full(30, 0.35 * m["up_long"]), np.linspace(0, 6.2, 30)).max()) + kit.t + 2.2 * kit.p["edge_size"] * k
-    R = max(R, 1.12 * arm)
+    turn = np.arctan2(away @ tube.v, away @ tube.u) + np.linspace(-1.3, 1.3, 27)
+    arm = float(tube.at(np.full(27, 0.4 * m["up_long"]), turn).max()) + kit.t + 2.2 * kit.p["edge_size"] * k
+    R = max(R, 1.2 * arm)
     top = 0.88 * np.sqrt(max(R * R - arm * arm, 0.0))
     got = {"c": c, "d": d, "r": R, "tube": top, "arm": arm, "away": away}
     kit.memo[f"shoulder {s}"] = got
     return got
 
 
-def _ball_clear(kit: Kit, x: np.ndarray, more: float) -> np.ndarray:
-    """How far points are outside both shoulders' balls: what the trunk's plates are cut to."""
+def _drape(z: np.ndarray, times: int, closed: bool = False) -> np.ndarray:
+    """A height field drawn smooth over ``z``, never under it by more than a hair. ``closed``: columns go round."""
+    from scipy.ndimage import gaussian_filter, maximum_filter
+
+    mode = ("nearest", "wrap" if closed else "nearest")
+    r = z
+    for _ in range(times):
+        r = gaussian_filter(np.maximum(r, z), 1.5, mode=mode)
+    return r + gaussian_filter(maximum_filter(np.maximum(z - r, 0.0), 7, mode=mode), 2.0, mode=mode)
+
+
+def _ball_clear(kit: Kit, x: np.ndarray, more: float, top: bool = False) -> np.ndarray:
+    """How far points are outside both shoulders' balls: what the trunk's plates are cut to. ``top``: but not on the slope
+    from the neck, where only the pauldron comes, over them."""
     out = np.full(x.shape[:-1], 1.0)
     for s in "lr":
         m = _shoulder(kit, s)
-        out = np.minimum(out, np.linalg.norm(x - m["c"], axis=-1) - m["r"] - more)
+        q = x - m["c"]
+        r = np.linalg.norm(q, axis=-1)
+        free = m["r"] * smooth(((q @ unit(UP - m["away"])) / np.maximum(r, 1e-9) - 0.70) / 0.2) if top else 0.0
+        out = np.minimum(out, r - m["r"] - more + free)
     return out
 
 
@@ -976,59 +996,42 @@ def pauldron(kit: Kit):
                 j = int(np.argmin(((sol.skin - at) ** 2).sum(1)))
                 riv.append(PL.rivets(sol.skin[[j]], sol.normal[[j]], 0.003 * k))
         kit.add([sol, *riv], Slide(a_u.a, a_c, tuple(c), i, n, play=24.0), order=20 + 2 * (n - i), group=f"{s} shoulder", clear=("trunk",), lift=0.0)
-    # the shoulder cop: on the same ball, and beyond it over the chest, the back and the gorget
-    under = [q.solid for q in kit.plates if q.group in ("trunk", "neck")]
-    reach_in = 52.0 + 10.0 * p["wing"]
-    top_r = base + (n - 1) * deep
-    size = p["size"]
-    wide = 62.0 + 26.0 * p["wing"]
-    rows, cols = kit.cells(np.radians(cop1 - cop0 + reach_in) * top_r * 1.1, 16), kit.cells(np.radians(2 * wide) * top_r * 1.1, 20)
-    A, B = np.meshgrid(np.linspace(cop0 - reach_in, cop1 + 6 + 8 * p["points"], rows), np.radians(np.linspace(-wide, wide, cols)), indexing="ij")
-    ang = np.radians(A)
-    way = np.sin(B)[..., None] * axis + (np.cos(B) * np.cos(ang))[..., None] * e1 + (np.cos(B) * np.sin(ang))[..., None] * e2
-    need = np.full(A.shape, top_r)
-    obstacles = [q.skin for q in under]
-    f = kit.f
+    # the shoulder cop: on the same ball, and beyond it over the chest, the back and the gorget. Its grid is laid out in
+    # degrees from its middle: down the arm, and to the front
+    f, top_r, size = kit.f, base + (n - 1) * deep, p["size"]
+    mid = np.radians(100.0)
+    e0, e_arm = np.cos(mid) * e1 + np.sin(mid) * e2, -np.sin(mid) * e1 + np.cos(mid) * e2
+    to_arm, to_neck = cop1 - 100.0 + 6.0 + 8.0 * p["points"], 62.0
+    front, rear = 76.0 + 26.0 * p["wing"], 68.0 + 26.0 * p["wing"]
+    per = np.degrees(kit.detail * k / top_r) / 1.1
+    A, B = np.meshgrid(np.arange(-to_neck - per, to_arm + 2 * per, per), np.arange(-rear - per, front + 2 * per, per), indexing="ij")
+    far = np.radians(np.hypot(A, B))
+    turn = np.arctan2(B, A)
+    way = np.cos(far)[..., None] * e0 + np.sin(far)[..., None] * (np.cos(turn)[..., None] * e_arm + np.sin(turn)[..., None] * axis)
+    under = [q.solid.skin for q in kit.plates if q.group in ("trunk", "neck")]
     body = f.x[(np.linalg.norm(f.x - c, axis=1) < 0.24 * k) & (f.head < 0.35) & (f.side == np.sign(away[0]))]
-    obstacles.append(body)
-    if obstacles:
-        ob = np.concatenate(obstacles) - c
-        rr = np.linalg.norm(ob, axis=1)
-        near = (rr < 0.26 * k) & (rr > 0.8 * top_r)
-        ob, rr = ob[near], rr[near]
-        gap = np.where(np.arange(len(obstacles[-1]) + sum(map(len, obstacles[:-1])))[near] < sum(map(len, obstacles[:-1])), 0.004 * k + p["edge_size"] * k, kit.grow)
-        tree = cKDTree(ob / rr[:, None])
-        hit = tree.query_ball_point(way.reshape(-1, 3), 0.11)
-        need = np.array([max((rr[h] + gap[h]).max(initial=0.0), top_r) for h in map(np.asarray, (x or [0] for x in hit))]).reshape(A.shape)
-        bad = need > 1.42 * top_r
-        lim = np.minimum(need, 1.42 * top_r)
-        for _ in range(10):
-            pad = np.pad(lim, 1, mode="edge")
-            lim = np.maximum(lim, 0.25 * (pad[:-2, 1:-1] + pad[2:, 1:-1] + pad[1:-1, :-2] + pad[1:-1, 2:]))
-        for _ in range(6):
-            pad = np.pad(lim, 1, mode="edge")
-            lim = np.maximum(0.2 * (pad[:-2, 1:-1] + pad[2:, 1:-1] + pad[1:-1, :-2] + pad[1:-1, 2:] + lim), np.minimum(need, 1.42 * top_r))
-        need = lim
-    else:
-        bad = np.zeros(A.shape, bool)
-    t = (A - cop0) / (cop1 - cop0)  # 0 at the ball's top edge, 1 at its lower one
-    u = np.degrees(B) / wide
-    # its outline: an egg, wider at the front and back with "wing"
-    mid_a, half_a = 0.5 * (cop0 - reach_in * 0.72 + cop1), 0.5 * (cop1 - cop0 + reach_in * 0.72)
-    v = (A - mid_a) / half_a
-    egg = 1.0 - (np.abs(v) ** 2.6 + np.abs(u) ** 2.6) ** (1 / 2.6)
+    room = [np.full(len(q), 0.004 * k + p["edge_size"] * k) for q in under] + [np.full(len(body), kit.grow)]
+    ob = np.concatenate([*under, body]) - c
+    rr = np.linalg.norm(ob, axis=1)
+    near = (rr < 0.26 * k) & (rr > 0.8 * top_r)
+    ob, rr, room = ob[near], rr[near], np.concatenate(room)[near]
+    need = np.full(A.shape, top_r)
+    if len(ob):
+        hit = cKDTree(ob / rr[:, None]).query_ball_point(way.reshape(-1, 3), 0.09)
+        need = np.array([max((rr[h] + room[h]).max(initial=0.0), top_r) for h in (np.asarray(h, int) for h in hit)]).reshape(A.shape)
+    bad = need > 1.95 * top_r
+    need = _drape(np.minimum(need, 1.95 * top_r), 24)
+    u, v = B / np.where(B > 0, front, rear), A / np.where(A > 0, to_arm, to_neck)
+    egg = 1.0 - (np.abs(v) ** 2.5 + np.abs(u) ** 2.5) ** (1 / 2.5)
     egg = egg + 0.07 * p["points"] * np.maximum(1 - np.abs(u) / 0.22, 0) * (v > 0)
-    keep = egg * top_r * np.radians(min(half_a, wide))
+    keep = egg * top_r * np.radians(to_arm)
     if bad.any():
-        from scipy.ndimage import distance_transform_edt
+        from scipy.ndimage import distance_transform_edt, gaussian_filter
 
-        keep = np.minimum(keep, (distance_transform_edt(~bad) - 1.5) * kit.detail * k)
+        keep = np.minimum(keep, gaussian_filter(distance_transform_edt(~bad) - distance_transform_edt(bad), 2.0) * kit.detail * k - 0.008 * k)
     dome = 0.55 * (size - 1.0) * top_r * np.clip(egg * 1.8, 0, 1) ** 0.8 + 0.010 * k * np.clip(egg, 0, 1) ** 0.7
     relief = dome + k * smooth(egg / 0.25) * (0.012 * p["keel"] * _keel(np.clip(u * 1.5, -1, 1)) + 0.003 * _flutes(np.clip(u * 1.15, -1, 1), p["flutes"]))
-    pts = c + need[..., None] * way
-    free = np.where((A > cop1 - 30) & (np.abs(u) < 0.6), 0.05, 1.0)
-    sol = PL.plate(pts, way, keep, kit.make(), relief=relief, free=None)
-    del t, free
+    sol = PL.plate(c + need[..., None] * way, way, keep, kit.make(), relief=relief)
     if sol is None:
         return
     solids = [sol, *kit.rivet(sol, 0.034)]
@@ -1076,7 +1079,7 @@ def _trunk(kit: Kit) -> dict:
     on = (f.arm < 0.25) & (f.head < 0.5)
     o = np.array([0.5 * (j["root"][0] + j["c_neck"][0]), b.axis[1], 0.0])
     grow = kit.grow
-    tube = Tube(f.x[on], o, UP, FRONT, hip - 0.12 * b.size, neck + 0.02 * k, grow, step=0.01, slab=0.009, soft=8)
+    tube = Tube(f.x[on], o, UP, FRONT, hip - 0.12 * b.size, neck + 0.03 * k, grow, step=0.01, slab=0.012, soft=8)
     got = {"waist": waist, "neck": neck, "hip": hip, "tube": tube, "size": b.size}
     kit.memo["trunk"] = got
     return got
@@ -1091,7 +1094,7 @@ def cuirass(kit: Kit):
     tube, z0, zn = m["tube"], m["waist"], m["neck"]
     # the waist is drawn in only as far as the body leaves room, so the taper widens what is above it
     zc = z0 + 0.55 * (zn - z0)
-    high = zn - 0.035 * k
+    high = zn + 0.024 * k
 
     def grow(z, a):
         t = (z - z0) / (zc - z0)
@@ -1109,17 +1112,20 @@ def cuirass(kit: Kit):
         return k * fade * (0.018 * p["keel"] * _keel(np.clip(q * 1.3, -1, 1)) + 0.0035 * _flutes(fan, p["flutes"]))
 
     armhole = 0.010 * k + kit.t
-    neck_r = lambda x: np.linalg.norm((x - kit.f.j["c_neck"])[..., :2], axis=-1)  # noqa: E731
-    dip = lambda a: 0.030 * k * np.clip(np.cos(a), 0, 1) ** 2  # noqa: E731
-    trim = lambda z, a, x: np.minimum(_ball_clear(kit, x, armhole), np.maximum(high - dip(a) - z, neck_r(x) - 0.5) if False else high - dip(a) - z + 0.0)  # noqa: E731
+
+    def trim(z, a, x):  # clear of the shoulders, and hollowed out for the neck
+        side = np.abs(x[..., 0] - tube.o[0]) / (0.105 * k)
+        dip = np.where(np.cos(a) > 0, 0.075, 0.030) * k * np.clip(1.0 - side**2, 0.0, 1.0)
+        return np.minimum(_ball_clear(kit, x, armhole), high - dip - z)
+
     breast = shell(kit, tube, z0, high, wrap=196.0, extra=grow, relief=relief, trim=trim)
     seam = lambda q: np.abs(np.arctan2((q - tube.o) @ tube.v, (q - tube.o) @ tube.u)) > np.radians(84)  # noqa: E731
-    back = shell(kit, tube, z0, high, wrap=180.0, front=180.0, trim=trim, grow=-kit.t - 0.0012 * k,
+    back = shell(kit, tube, z0, high, wrap=180.0, front=180.0, trim=lambda z, a, x: trim(z, a + np.pi, x), grow=-kit.t - 0.0012 * k,
                  extra=lambda z, a: 0.5 * 0.014 * k * p["waist"] * np.sin(np.clip((z - z0) / (zc - z0), 0, 1.4) / 1.4 * np.pi) ** 2 + 0.010 * k * smooth(1 - (z - z0) / (0.02 * k)))
     solids = [breast, back, *kit.rivet(breast, 0.04, only=seam)]
-    solids += _shoulder_straps(kit, breast, back)
-    kit.add(solids, Slide(CHEST), group="trunk")
-    kit.memo["cuirass"] = [q for q in (breast, back) if q is not None]
+    straps = _shoulder_straps(kit, breast, back)
+    kit.add([*solids, *straps], Slide(CHEST), group="trunk")
+    kit.memo["cuirass"] = [q for q in (breast, back, *straps) if q is not None]
 
 
 def _shoulder_straps(kit: Kit, breast: Solid | None, back: Solid | None) -> list:
@@ -1294,12 +1300,9 @@ def gorget(kit: Kit):
     z[0] = np.maximum(z[0], z0)
     for i in range(1, m):  # it never goes up on its way out, nor falls faster than sheet metal is drawn
         z[i] = np.clip(z[i], z[i - 1] - 1.35 * np.linalg.norm(xy[i] - xy[i - 1], axis=-1), None)
-    for _ in range(12):
-        pad = np.concatenate([z[:1], z, z[-1:]])
-        soft = 0.25 * (pad[:-2] + pad[2:]) + 0.25 * (np.roll(z, 1, 1) + np.roll(z, -1, 1))
-        z = np.maximum(z, soft) if _ < 6 else 0.5 * z + 0.5 * np.maximum(soft, z - 0.0006 * k)
+    z = _drape(z, 12, True)
     x = np.concatenate([xy, z[..., None]], -1)
-    keep = np.minimum(_ball_clear(kit, x, 0.004 * k + kit.t), ((1 - q) * long * shape + 1e-6))
+    keep = np.minimum(_ball_clear(kit, x, 0.004 * k + kit.t, True), ((1 - q) * long * shape + 1e-6))
     h = 0.0025 * k * _flutes(np.clip(np.angle(np.exp(1j * a)) / 1.6, -1, 1), p["flutes"])[None] * smooth(q / 0.3) * smooth((1 - q) / 0.3)
     mantle = PL.plate(x, np.broadcast_to(UP, x.shape), keep, kit.make(), closed=True, relief=np.broadcast_to(h, z.shape))
     kit.add([mantle, *kit.rivet(mantle, 0.034)], Slide(CHEST), group="neck")
