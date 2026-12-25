@@ -112,6 +112,7 @@ class CamerasPanel(QWidget):
         self.takes = self._button("Render takes", "cameraTakes", "Render the play range once through each camera that has Render As Its Own Take on, from the same simulation",
                                   lambda: self.win.render_takes())
         v.addWidget(self.takes)
+        v.addWidget(self._button("Match photo…", "cameraPhoto", "Find the camera that took a photo, and paint what is traced in it on the land", lambda: self.win.show_match_photo()))
         return page
 
     # -- what is picked --------------------------------------------------------------------------------------------------

@@ -8,10 +8,13 @@ camera stands and not on how it is turned, so turning and zooming in a fit cost 
 from __future__ import annotations
 
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable
 
 import numpy as np
+from scipy.ndimage import map_coordinates
 
 from . import outline
 from .lens import PhotoCamera
@@ -76,6 +79,50 @@ def headings(cam: PhotoCamera, margin: float = 0.05) -> tuple[float, float]:
     return m + lo - pad, m + hi + pad
 
 
+def beside(run, pieces) -> None:
+    """``run`` each piece, several at once: a real terrain takes about two seconds for a million places on one core."""
+    pieces = list(pieces)
+    if not pieces:
+        return
+    run(pieces[0])  # alone: a terrain works itself out on the first look
+    with ThreadPoolExecutor(max(1, min((os.cpu_count() or 2) - 1, 8))) as pool:
+        list(pool.map(run, pieces[1:]))
+
+
+def round_eye(land: Land, eye, a0: float, a1: float, n: int, m: int) -> Land:
+    """The same land, quick to read from places near ``eye``: its heights are taken once, along ``n`` headings from ``a0`` to ``a1`` at
+    ``m`` distances, each a fixed part further than the last, and read off between those. Elsewhere it asks the land itself."""
+    x0, y0, x1, y1 = land.box
+    far = max(math.hypot(x - eye[0], y - eye[1]) for x in (x0, x1) for y in (y0, y1))
+    lo, hi = math.log(NEAR), math.log(max(far, 2 * NEAR))
+    a, r = np.linspace(a0, a1, n), np.exp(np.linspace(lo, hi, m))
+    got = np.empty((n, m), np.float32)
+    rows = max(1, 500_000 // m)
+
+    def fill(i: int) -> None:
+        c, s = np.cos(a[i : i + rows, None]), np.sin(a[i : i + rows, None])
+        x, y = np.clip(eye[0] + c * r, x0, x1), np.clip(eye[1] + s * r, y0, y1)
+        got[i : i + rows] = np.asarray(land.height(x.ravel(), y.ravel())).reshape(x.shape)
+
+    beside(fill, range(0, n, rows))
+    mid = (a0 + a1) / 2
+
+    def height(x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        dx, dy = x - eye[0], y - eye[1]
+        i = ((np.arctan2(dy, dx) - mid + math.pi) % (2 * math.pi) - math.pi + mid - a0) / (a1 - a0) * (n - 1)
+        j = (np.log(np.maximum(np.hypot(dx, dy), 1e-9)) - lo) / (hi - lo) * (m - 1)
+        on = (i >= 0) & (i <= n - 1) & (j >= 0)
+        out = np.empty(x.shape)
+        if on.all():
+            return map_coordinates(got, [i, j], order=1, mode="nearest", output=np.float64)
+        out[on] = map_coordinates(got, [i[on], j[on]], order=1, mode="nearest", output=np.float64)
+        out[~on] = land.height(x[~on], y[~on])
+        return out
+
+    return Land(height, land.box)
+
+
 def table(land: Land, eye, a0: float, a1: float, n: int, m: int) -> Table:
     """``n`` headings, ``m`` distances, each a fixed part further than the last."""
     eye = np.asarray(eye, float)
@@ -89,8 +136,9 @@ def table(land: Land, eye, a0: float, a1: float, n: int, m: int) -> Table:
         leave = [np.where(d > 0, (hi - e) / d, np.where(d < 0, (lo - e) / d, np.inf)) for d, e, lo, hi in ((c, eye[0], x0, x1), (s, eye[1], y0, y1))]
     end = np.maximum(np.minimum(*leave), 0.0) * (1.0 - 1e-9)
     first = np.minimum(np.searchsorted(r, end), m - 1)  # the first distance past the end
-    rows = max(1, 1_000_000 // m)
-    for i in range(0, n, rows):  # in pieces, so that a fine table doesn't need gigabytes in between
+    rows = max(1, 500_000 // m)
+
+    def fill(i: int) -> None:
         d = np.minimum(r, end[i : i + rows, None])
         x, y = eye[0] + c[i : i + rows, None] * d, eye[1] + s[i : i + rows, None] * d
         on = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1) & (np.arange(m) <= first[i : i + rows, None]) & (d > 0)
@@ -98,22 +146,33 @@ def table(land: Land, eye, a0: float, a1: float, n: int, m: int) -> Table:
             t = np.full(x.shape, -np.inf)
             t[on] = (np.asarray(land.height(x[on], y[on]), float) - eye[2]) / d[on]
             steep[i : i + rows] = t
+
+    beside(fill, range(0, n, rows))  # in pieces, so that a fine table doesn't need gigabytes in between
     return Table(eye, a, r, steep, np.maximum.accumulate(steep, axis=1), end)
 
 
-def for_camera(land: Land, cam: PhotoCamera, fine: float = 1.0, margin: float = 0.05) -> Table:
-    """A table as fine as the photo: ``fine`` headings for each column, distances about as far apart as the headings."""
+def for_camera(land: Land, cam: PhotoCamera, fine: float = 1.0, margin: float = 0.05, along: float = 2.0) -> Table:
+    """A table as fine as the photo: ``fine`` headings for each column, ``along`` distances for each heading (2: about as far apart as those)."""
     a0, a1 = headings(cam, margin)
     n = int(np.clip(cam.size[0] * fine * (1 + 2 * margin), 64, 6000))
-    return table(land, cam.eye, a0, a1, n, int(np.clip(2 * n, 400, 6000)))
+    return table(land, cam.eye, a0, a1, n, int(np.clip(along * n, 400, 6000)))
 
 
-def ridge(t: Table) -> np.ndarray:
-    """The land's skyline as world points, one for each heading that has land."""
+def ridge(t: Table, land: Land | None = None) -> np.ndarray:
+    """The land's skyline as world points, one for each heading that has land. With ``land`` the highest look is sought again on the land
+    itself between the table's distances on either side."""
     j = np.argmax(t.steep, axis=1)
     top = t.steep[np.arange(len(t.a)), j]
     ok = np.isfinite(top) & (j > 0)
     r = t.far(np.arange(len(t.a)), j)
+    if land is not None and ok.any():
+        i, last = np.nonzero(ok)[0], len(t.r) - 1
+        near, far = t.far(i, j[i] - 1), t.far(i, np.minimum(j[i] + 1, last))
+        d = near[:, None] + (far - near)[:, None] * np.linspace(0, 1, 25)
+        z = np.asarray(land.height((t.eye[0] + np.cos(t.a[i, None]) * d).ravel(), (t.eye[1] + np.sin(t.a[i, None]) * d).ravel())).reshape(d.shape)
+        steep = (z - t.eye[2]) / d
+        k = np.argmax(steep, axis=1)
+        r[i], top[i] = d[np.arange(len(i)), k], steep[np.arange(len(i)), k]
     return np.stack([t.eye[0] + np.cos(t.a) * r, t.eye[1] + np.sin(t.a) * r, t.eye[2] + top * r], 1)[ok]
 
 
@@ -123,16 +182,49 @@ class View:
     def __init__(self, land: Land, fine: float = 0.5):
         self.land, self.fine = land, fine
         self._t: Table | None = None
+        self._near: tuple | None = None  # (eye, headings, the land read once round it)
+        self._circle: Table | None = None
+
+    def rough(self, cam: PhotoCamera) -> np.ndarray:
+        """The skyline all round from the camera's place, about two photo pixels fine: for trying many headings and lenses."""
+        c = self._circle
+        if c is None or np.abs(c.eye - cam.eye).max() > 1e-6:
+            n = int(np.clip(math.pi * cam.size[0] * cam.focal / 2, 720, 3000))
+            c = self._circle = table(self.land, cam.eye, -math.pi, math.pi, n, 800)
+        return ridge(c, self.land)
+
+    def _land(self, cam: PhotoCamera) -> Land:
+        a0, a1 = headings(cam, 0.3)
+        if self._near is None or np.linalg.norm(cam.eye - self._near[0]) > 100.0 or a0 < self._near[1] - 1e-9 or a1 > self._near[2] + 1e-9:
+            b0, b1 = headings(cam, 0.4)
+            n = int(np.clip(cam.size[0] * self.fine * 1.8, 1500, 6000))
+            self._near = cam.eye, b0, b1, round_eye(self.land, cam.eye, b0, b1, n, int(np.clip(2 * n, 400, 6000)))
+        return self._near[3]
 
     def table(self, cam: PhotoCamera) -> Table:
         a0, a1 = headings(cam, 0.0)
         t = self._t
         if t is None or np.abs(t.eye - cam.eye).max() > 1e-6 or a0 < t.a[0] - 1e-9 or a1 > t.a[-1] + 1e-9:
-            t = self._t = for_camera(self.land, cam, self.fine, 0.3)
+            t = self._t = for_camera(self._land(cam), cam, self.fine, 0.3, 1.0)
         return t
 
     def ridge(self, cam: PhotoCamera) -> np.ndarray:
-        return ridge(self.table(cam))
+        return ridge(self.table(cam), self.land)
+
+    def quick(self, cam: PhotoCamera) -> tuple[Table, np.ndarray]:
+        """A table and skyline good for a small picture, wherever near the last fine one the camera stands."""
+        a0, a1 = headings(cam, 0.25)
+        t = table(self._land(cam), cam.eye, a0, a1, 480, 600)
+        return t, ridge(t, self._land(cam))
+
+    def level(self, cam: PhotoCamera, z: float, t: Table | None = None) -> np.ndarray:
+        """Where the camera sees ground at height ``z``: (h, w) bool."""
+        w, h = cam.size
+        X, Y = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
+        p = hit(self.table(cam) if t is None else t, cam.rays(np.stack([X.ravel(), Y.ravel()], 1)))
+        d = np.linalg.norm(p - cam.eye, axis=1)
+        with np.errstate(invalid="ignore"):
+            return (np.abs(p[:, 2] - z) < 0.3 + 0.002 * d).reshape(h, w)
 
     def sees(self, cam: PhotoCamera, points: np.ndarray) -> np.ndarray:
         return in_sight(self.table(cam), points, 4.0 / (cam.size[0] * cam.focal))
@@ -321,3 +413,24 @@ def skyline(sky: np.ndarray) -> np.ndarray:
     c = np.arange(w)
     a, b = s[np.maximum(j - 1, 0), c], s[j, c]
     return np.where(ok, j - 0.5 + (a - 0.5) / np.maximum(a - b, 1e-6), np.where(on.all(0), np.inf, -np.inf))
+
+
+def shaded(t: Table, cam: PhotoCamera, land: Land, size: tuple[int, int]) -> np.ndarray:
+    """What the camera sees of the land as a plain lit picture (h, w, 3) uint8 to place points on: level ground bluish, sky dark."""
+    w, h = size
+    c = cam.scaled(size)
+    X, Y = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
+    p = hit(t, c.rays(np.stack([X.ravel(), Y.ravel()], 1)))
+    on = np.isfinite(p[:, 0])
+    out = np.full((w * h, 3), 28, np.uint8)
+    if on.any():
+        x, y = p[on, 0], p[on, 1]
+        d = np.maximum(np.linalg.norm(p[on] - cam.eye, axis=1) * 2.0 / (w * cam.focal), 0.05)  # over about a pixel, so far hills don't sparkle
+        gx = (np.asarray(land.height(x + d, y)) - np.asarray(land.height(x - d, y))) / (2 * d)
+        gy = (np.asarray(land.height(x, y + d)) - np.asarray(land.height(x, y - d))) / (2 * d)
+        lamp = cam.turn[0] * 0.6 - cam.turn[2] * [0.5, 0.5, 0.0] + [0, 0, 0.7]  # from the side, so folds show
+        lamp /= np.linalg.norm(lamp)
+        lit = np.clip((-gx * lamp[0] - gy * lamp[1] + lamp[2]) / np.sqrt(1 + gx * gx + gy * gy), 0, 1)
+        colour = np.where((np.hypot(gx, gy) < 1e-4)[:, None], [120, 170, 205], [205, 200, 190])
+        out[on] = np.clip(colour * (0.18 + 0.82 * lit)[:, None], 0, 255)
+    return out.reshape(h, w, 3)

@@ -54,7 +54,8 @@ class Found:
     free: tuple[str, ...]  # what of the lens was fitted
     place_unsure: float  # metres (one standard deviation, for clicks one pixel off); inf when the place isn't pinned down
     sky: float | None = None  # px, the median over the skyline
-    shore: float | None = None  # px, the median over the shoreline
+    shore: float | None = None  # px, the median over the shoreline that is in sight
+    water: float | None = None  # how much of the water in the photo and of the land's, together, is water in both (0 to 1)
     notes: list[str] = field(default_factory=list)
 
 
@@ -142,15 +143,22 @@ def sky_error(cam: PhotoCamera, ridge: np.ndarray, line: np.ndarray) -> np.ndarr
     w, h = cam.size
     x = np.clip(p[:, 0] - 0.5, 0, w - 1)
     j = x.astype(int)
-    k = np.minimum(j + 1, w - 1)
-    near = line[np.rint(x).astype(int)]
+    c = np.arange(w)
     with np.errstate(invalid="ignore"):
-        y = np.where(np.isfinite(line[j]) & np.isfinite(line[k]), line[j] + (line[k] - line[j]) * (x - j), near)
-        lo, hi = np.maximum(j - 3, 0), np.minimum(j + 3, w - 1)
-        steep = (line[hi] - line[lo]) / np.maximum(hi - lo, 1)
-        e = (p[:, 1] - y) / np.sqrt(1.0 + np.where(np.isfinite(steep), steep, 0.0) ** 2)
-    e = np.where(np.isneginf(near), np.maximum(p[:, 1], 0.0), np.where(np.isposinf(near), np.minimum(p[:, 1] - h, 0.0), e))
-    return np.where(z > 0, np.where(np.isnan(near), 0.0, e), 20.0 * w)
+        steep = (line[np.minimum(c + 3, w - 1)] - line[np.maximum(c - 3, 0)]) / (np.minimum(c + 3, w - 1) - np.maximum(c - 3, 0))
+    square = np.sqrt(1.0 + np.where(np.isfinite(steep), steep, 0.0) ** 2)
+
+    def beside(k):
+        """The error against column ``k``."""
+        at = line[k]
+        with np.errstate(invalid="ignore"):
+            e = (p[:, 1] - at) / square[k]
+        e = np.where(np.isneginf(at), np.maximum(p[:, 1], 0.0), np.where(np.isposinf(at), np.minimum(p[:, 1] - h, 0.0), e))
+        return np.where(np.isnan(at), 0.0, e)
+
+    # from one column to the next without a jump, or a fit stops dead with a point on the brink of one
+    e = beside(j) + (beside(np.minimum(j + 1, w - 1)) - beside(j)) * (x - j)
+    return np.where(z > 0, e, 20.0 * w)
 
 
 def _on_line(cam: PhotoCamera, ridge: np.ndarray, line: np.ndarray) -> np.ndarray:
@@ -353,7 +361,7 @@ def _stand(cam: PhotoCamera, k: Known) -> np.ndarray:
     return np.linalg.lstsq(P.sum(0), np.einsum("nij,nj->i", P, k.at), rcond=None)[0]
 
 
-def report(cam: PhotoCamera, known: Known, free, jac, knobs, notes, sky=None, shore=None) -> Found:
+def report(cam: PhotoCamera, known: Known, free, jac, knobs, notes, sky=None, shore=None, water=None) -> Found:
     each = np.linalg.norm(cam.project(known.at)[0] - known.px, axis=1) if len(known.px) else np.zeros(0)
     lines = np.abs(line_error(cam, known.lines))
     e = np.concatenate([each, lines])
@@ -363,7 +371,7 @@ def report(cam: PhotoCamera, known: Known, free, jac, knobs, notes, sky=None, sh
         weak = S < 1e-7 * S.max()
         C = (W.T / np.where(weak, 1.0, S) ** 2) @ W
         unsure = math.inf if (np.abs(W[weak][:, 3:6]) > 1e-3).any() or len(S) < knobs.n else knobs.span * math.sqrt(max(float(np.trace(C[3:6, 3:6])), 0.0))
-    return Found(cam, float(np.sqrt((e * e).mean())) if len(e) else 0.0, each.tolist(), lines.tolist(), tuple(free), unsure, sky, shore, notes)
+    return Found(cam, float(np.sqrt((e * e).mean())) if len(e) else 0.0, each.tolist(), lines.tolist(), tuple(free), unsure, sky, shore, water, notes)
 
 
 class Shore:
@@ -376,6 +384,13 @@ class Shore:
         self.step, self.size = step, (mask.shape[1], mask.shape[0])
         self.far = step * (distance_transform_edt(~on) - distance_transform_edt(on)) if on.any() and not on.all() else None
 
+    def small(self, size: tuple[int, int]) -> np.ndarray:
+        """The mask as a small picture, (h, w) bool."""
+        assert self.far is not None
+        (w, h), (W, H) = size, self.size
+        y, x = (np.arange(h) + 0.5) * H / h / self.step + 0.5, (np.arange(w) + 0.5) * W / w / self.step + 0.5
+        return self.far[np.ix_(np.clip(y.astype(int), 0, self.far.shape[0] - 1), np.clip(x.astype(int), 0, self.far.shape[1] - 1))] < 0
+
     def __call__(self, cam: PhotoCamera, points: np.ndarray) -> np.ndarray:
         from scipy.ndimage import map_coordinates
 
@@ -383,7 +398,7 @@ class Shore:
         w, h = self.size
         q = np.clip(p, 0, [w, h])
         beside = np.linalg.norm(np.clip(p - q, -1e5, 1e5), axis=1)  # a place that left the picture is that much further off
-        d = map_coordinates(self.far, [q[:, 1] / self.step + 0.5, q[:, 0] / self.step + 0.5], order=1, mode="nearest")
+        d = map_coordinates(self.far, [q[:, 1] / self.step + 0.5, q[:, 0] / self.step + 0.5], order=1, mode="nearest", output=np.float64)
         return np.where(z > 0, np.abs(d) + beside, 20.0 * w)
 
 
@@ -417,18 +432,24 @@ def to_land(known: Known, start: PhotoCamera, view, line: np.ndarray | None = No
             plane = float(ground(x, y)), float(ground(x + 1, y) - ground(x - 1, y)) / 2, float(ground(x, y + 1) - ground(x, y - 1)) / 2
 
         def held(c: PhotoCamera) -> np.ndarray:
-            d = (c.eye - start.eye) / near
+            d = (c.eye - spot) / hold
             if plane is not None:
-                d[2] = (c.eye[2] - plane[0] - plane[1] * (c.eye[0] - x) - plane[2] * (c.eye[1] - y) - over) / 0.5
+                d[2] = (c.eye[2] - plane[0] - plane[1] * (c.eye[0] - x) - plane[2] * (c.eye[1] - y) - over) / (0.5 if spot is start.eye else 0.1)
             return d
 
         return held
 
     def seen_shore(c: PhotoCamera) -> np.ndarray:
+        assert shore is not None
         s = _inside(c, shore)
         return s[view.sees(c, s)] if len(s) else s
 
-    best = None
+    level = 0.0 if shore is None else float(np.median(shore[:, 2]))
+    spot, hold = start.eye, near
+    if place and shore is not None and water is not None and line is not None and not len(known.at) and not len(known.lines):
+        cam = _stood(cam, start, view, line, water, level, near, ground, "focal" in free)
+        spot, hold = cam.eye, 0.1 * near  # only finer from here
+    best, since = None, 0
     for i in range(rounds):
         sky = edge = None
         if line is not None:
@@ -444,24 +465,72 @@ def to_land(known: Known, start: PhotoCamera, view, line: np.ndarray | None = No
         use = free if i >= 4 else tuple(f for f in free if f == "focal")  # turn first, then the place, then the lens's finer ones
         move = place and i >= 2
         new, _cost, jac, knobs = _fit(cam, known, use, move, sky, edge, holding(cam) if move else None)
-        ends = [None, None]
+        ends: list[float | None] = [None, None, None]
         if line is not None:
             off = _on_line(new, view.ridge(new), line)
             ends[0] = float(np.median(off)) if len(off) >= 20 else math.inf
-        if shore is not None:
+        if shore is not None and water is not None:
             s = seen_shore(new)
             ends[1] = float(np.median(np.abs(water(new, s)))) if len(s) >= 20 else math.inf
-        total = sum(e for e in ends if e is not None)
-        if best is None or i <= 4 or total < best[0]:  # what a freer round finds counts over a stiffer one's
-            best = total, new, jac, knobs, use, ends
-        still = np.linalg.norm(new.turn - cam.turn) < 1e-5 and np.linalg.norm(new.eye - cam.eye) < 0.01
-        if not math.isfinite(total) or (still and i > 4):
+            ends[2] = same_water(new, view, water, level)
+        total = sum(e for e in ends[:2] if e is not None) + (0.0 if ends[2] is None else 20.0 * (1.0 - ends[2]))
+        placed = spot is not start.eye
+        if best is None or total < best[0] or (i <= 4 and not placed):  # what a freer round finds counts over a stiffer one's
+            best, since = (total, new, jac, knobs, use, ends), i
+        still = np.linalg.norm(new.turn - cam.turn) < 3e-5 and np.linalg.norm(new.eye - cam.eye) < 0.02 * max(near, 0.1)
+        if not math.isfinite(total) or (still and i > 4) or (placed and i > max(since, 4) + 2):
             break
         cam = new
+    assert best is not None
     total, cam, jac, knobs, use, ends = best
     if not math.isfinite(total):
         raise SolveError("no camera near this one sees the land like that: turn it roughly the right way first, or pair some points")
-    return report(cam, known, use, jac, knobs, [], *ends)
+    notes = []
+    if ends[2] is not None and ends[2] < 0.6:
+        notes.append("the land hides or misplaces much of this water from here: start nearer to where the photo was taken, or let the camera move further")
+    return report(cam, known, use, jac, knobs, notes, *ends)
+
+
+def _few(size: tuple[int, int]) -> tuple[int, int]:
+    return 240, max(8, round(240 * size[1] / size[0]))
+
+
+def same_water(cam: PhotoCamera, view, water: Shore, level: float) -> float:
+    """The part of the photo's water and the land's, together, that is water in both. Told on a small picture."""
+    c = cam.scaled(_few(cam.size))
+    wet, seen = water.small(c.size), view.level(c, level, view.quick(c)[0])
+    return float((seen & wet).sum() / max((seen | wet).sum(), 1))
+
+
+def _stood(cam: PhotoCamera, start: PhotoCamera, view, line, water: Shore, level: float, near: float, ground, zoom: bool) -> PhotoCamera:
+    """The place round the start from where the land's water looks most like the photo's, with the skyline matched at each: a fit sees only
+    the shore that is in sight, so it can't tell by itself that a rise hides half the lake. Tried on a small picture."""
+    w, h = _few(cam.size)
+    k = w / cam.size[0]
+    few = line[np.clip(((np.arange(w) + 0.5) / k).astype(int), 0, len(line) - 1)] * k
+    wet = water.small((w, h))
+    over = None if ground is None else start.eye[2] - ground(*start.eye[:2])
+
+    def tried(x: float, y: float, base: PhotoCamera) -> tuple[float, PhotoCamera]:
+        c = replace(base, size=(w, h), eye=np.array([x, y, start.eye[2] if over is None else ground(x, y) + over]))
+        t, ridge = view.quick(c)
+        c = _aimed(c, few, ridge)[0]
+        for _ in range(2):
+            if len(r := _inside(c, ridge)) < 20:
+                return -math.inf, c
+            c = _fit(c, Known(), ("focal",) if zoom else (), False, (r, few, 40.0 / math.sqrt(len(r))))[0]
+        off = _on_line(c, ridge, few)
+        seen = view.level(c, level, t)
+        far2 = ((x - start.eye[0]) ** 2 + (y - start.eye[1]) ** 2) / near**2
+        return float((seen & wet).sum() / max((seen | wet).sum(), 1)) - 0.3 * float(np.median(off)) - 0.01 * far2, c
+
+    best = tried(*cam.eye[:2], cam)
+    for step in (near * 0.6, near * 0.2, near * 0.07, near * 0.025):
+        x, y = best[1].eye[:2]
+        reach = 3 if step > near * 0.5 else 2
+        got = [tried(x + i * step, y + j * step, best[1]) for i in range(-reach, reach + 1) for j in range(-reach, reach + 1) if i or j]
+        best = max([best, *got], key=lambda g: g[0])
+    return replace(best[1], size=cam.size)
 
 
 def _faced(known: Known, start: PhotoCamera, view, line: np.ndarray, zoom: bool) -> PhotoCamera:
@@ -476,18 +545,18 @@ def _faced(known: Known, start: PhotoCamera, view, line: np.ndarray, zoom: bool)
     for i in range(n):
         a = 2.0 * math.pi * i / n
         about = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1.0]])
-        c, off = _aimed(replace(start, turn=first @ about.T), line, view.ridge(replace(start, turn=first @ about.T)))
+        c, off = _aimed(replace(start, turn=first @ about.T), line, view.rough(start))
         tried.append((off, i, c))
     tried.sort()
     best = (math.inf, start)
     for _off, _i, c in tried[:4]:
         c = _zoomed(c, line, view, zoom)[0]
         for _ in range(2):
-            ridge = _inside(c, view.ridge(c))
+            ridge = _inside(c, view.rough(c))
             if len(ridge) < 20:
                 break
             c = _fit(c, known, ("focal",) if zoom else (), False, (ridge, line, 40.0 / math.sqrt(len(ridge))))[0]
-        off = _on_line(c, view.ridge(c), line)
+        off = _on_line(c, view.rough(c), line)
         if len(off) >= 20 and (e := float(np.minimum(off, 30.0).mean())) < best[0]:
             best = e, c
     return best[1]
@@ -496,7 +565,7 @@ def _faced(known: Known, start: PhotoCamera, view, line: np.ndarray, zoom: bool)
 def _zoomed(cam: PhotoCamera, line: np.ndarray, view, zoom: bool) -> tuple[PhotoCamera, float]:
     """The best of :func:`_aimed` with the lens as it is and, with ``zoom``, somewhat longer and shorter."""
     tries = [replace(cam, focal=cam.focal * k) for k in ((1.0, 0.94, 1.06, 0.88, 1.13, 0.8, 1.25, 0.65, 1.5) if zoom else (1.0,))]
-    return min((_aimed(c, line, view.ridge(c)) for c in tries), key=lambda got: got[1])
+    return min((_aimed(c, line, view.rough(c)) for c in tries), key=lambda got: got[1])
 
 
 def _aimed(cam: PhotoCamera, line: np.ndarray, ridge: np.ndarray) -> tuple[PhotoCamera, float]:

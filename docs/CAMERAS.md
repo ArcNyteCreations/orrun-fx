@@ -4,6 +4,8 @@ Film cameras made of nodes: a camera body, its lens, what it focuses on, what ca
 scene can hold many. Renders, exports and the viewport all look through the same solved path, and moving a camera never runs a simulation
 again. The plan and the list of settings against Blender's are in [plans/film-camera.md](plans/film-camera.md).
 
+To find the camera that took a photo, see [PHOTO.md](PHOTO.md).
+
 ## Quick start
 
 1. **View > Cameras** (or the Cameras drawer in Stage) lists the scene's cameras. Pick a ready shot, pick what it films, press **New camera**.

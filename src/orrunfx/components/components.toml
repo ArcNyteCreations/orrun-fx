@@ -189,6 +189,54 @@ modules = ["orrunfx.audio.voice.tts"]
 pins = { "orrunfx.audio.voice.tts:DESIGN_MODEL" = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "orrunfx.audio.voice.tts:CLONE_MODEL" = "Qwen/Qwen3-TTS-12Hz-1.7B-Base" }
 
 [[component]]
+id = "photo-models"
+name = "Photo models (SAM 2.1, Depth Anything V2 Small)"
+purpose = "Match Photo: traces what you click in a photo, finds the sky and what stands in front. Runs on the processor."
+group = "Scenes"
+product = "orrun-fx"
+required = false
+version = "2.1"
+licence = "Apache-2.0"
+licence_url = "https://www.apache.org/licenses/LICENSE-2.0"
+homepage = "https://github.com/facebookresearch/sam2"
+redistribute = true
+bundle = false
+source = "url"
+dest = "{components}/photo-models"
+env = { ORRUNFX_PHOTO_MODELS = "{dest}" }
+modules = ["orrunfx.photo.models"]
+
+[[component.files]]
+url = "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/vision_encoder.onnx"
+path = "vision_encoder.onnx"
+sha256 = "6fd992cf796e6ad5a29f3b92a127f2ce33f7f320d63c8b3f02bf3775f5f692f4"
+size = 702836
+
+[[component.files]]
+url = "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/vision_encoder.onnx_data"
+path = "vision_encoder.onnx_data"
+sha256 = "f8a5f1b14d02eb7ed3b3576ad6774b8ebcfef6cc20674d5f316d6144c60a08a5"
+size = 305746496
+
+[[component.files]]
+url = "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/prompt_encoder_mask_decoder.onnx"
+path = "prompt_encoder_mask_decoder.onnx"
+sha256 = "f39eeec20243ed1c8f2cd013812e77813d937ddbc800fa4bc703761adc7e63cd"
+size = 213114
+
+[[component.files]]
+url = "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/prompt_encoder_mask_decoder.onnx_data"
+path = "prompt_encoder_mask_decoder.onnx_data"
+sha256 = "445cd3f72a218815db10e336f4f1c46a6eb2713a0160a85af5365134607f32a7"
+size = 20958208
+
+[[component.files]]
+url = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx"
+path = "depth.onnx"
+sha256 = "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+size = 99060839
+
+[[component]]
 id = "audio2face"
 name = "Audio2Face-3D (NVIDIA)"
 purpose = "Lip sync: moves a character's face to a spoken line. Runs on the processor."

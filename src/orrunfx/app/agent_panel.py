@@ -32,6 +32,7 @@ from ..character.skin_commands import SKIN_READS
 from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.commands import CommandError
 from ..core.match_commands import MATCH_COMMANDS
+from ..core.photo_commands import PHOTO_COMMANDS
 from ..flesh.commands import FLESH_READS
 from ..library.commands import LIBRARY_CHANGES, LIBRARY_COMMANDS
 from ..mcp.live import CALL_TIMEOUT, LiveServer
@@ -50,6 +51,7 @@ READS = {"graph_status", "profile_graph", "node_cache_info", "clear_node_cache",
          *(n for n in LIBRARY_COMMANDS if n not in LIBRARY_CHANGES),  # saving to the library leaves the scene alone
          *SKIN_READS, *TOOL_READS,  # the physics ghost, contacts and scores only look
          *CAMERA_COMMANDS,  # a camera never changes the simulation
+         *(n for n in PHOTO_COMMANDS if n != "photo_paint"),  # nor does matching one; painting the land does
          *FLESH_READS, *MATCH_COMMANDS}  # matched points between body files never change the simulation
 
 

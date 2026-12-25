@@ -38,7 +38,8 @@ Blender has no matching of a single photo built in; people use the fSpy add-on f
 | Points of known places | add-ons | yes, mixed with lines |
 | Weight of a point | tracker | yes |
 | Error in pixels, whole and per point | tracker | yes |
-| Match to the skyline of the land | no | yes |
+| Match to the skyline of the land, any direction | no | yes |
+| Match to the shore of level water, finding the place | no | yes |
 | Tangential distortion | tracker | no: one photo cannot tell it from the optical centre |
 
 ## Out of scope
@@ -54,3 +55,13 @@ Building the lake scene; moving footage; a node that runs any model; MoGe-2 (its
 - The real models are tested where they are installed; elsewhere a stand-in is used.
 - Cracker Lake photo (private, not in the repo) against USGS elevation: the camera's skyline error in pixels, the traced shoreline
   against the survey's flat water, and a picture with outlines on the photo and on the land. The numbers go in "As built".
+
+## As built
+
+Cracker Lake photo (2122 x 1415) against the USGS 1 m survey, read every 2 m, on four processor cores:
+
+- Skyline 2.0 px off in the middle, shoreline 2.8 px, 85 % of the lake in the photo and of the lake in the survey together are lake in
+  both. Two starts 16 m apart, both about 50 m from the answer, end 0.7 m from each other. The first version only fitted the shore in sight and
+  stopped 34 m away behind a rise that hid most of the lake; the place is now searched for with the water's whole shape first.
+- From any direction the right heading is found; the shoreline match takes about 20 s, the first look for the sky 10 s.
+- Snow by colour: 701 patches, 576,000 m2, laid in 4 s. The part of the lake that the photo shows comes to 124,600 of the survey's 164,600 m2.

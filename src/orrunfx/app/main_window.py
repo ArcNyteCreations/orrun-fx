@@ -144,6 +144,7 @@ from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..render.object_settings import gone
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..core.photo_commands import PHOTO_COMMANDS
 from ..core.village_commands import VILLAGE_COMMANDS, VILLAGE_READS
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
 from ..interchange import READS as SCENE_READS
@@ -726,6 +727,7 @@ class MainWindow(QMainWindow):
         self.cloth_settings: dict[str, dict[str, float]] = {}  # each cloth tool's own settings
         self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
+        self.photo_window = None  # View > Match Photo, made when first opened
         self.match_window = None  # File > Match Points, made when first opened
         self.story_window = None  # Render > Story, made when first opened
         self._fitting = False
@@ -970,6 +972,8 @@ class MainWindow(QMainWindow):
         self.act_match_points = A("Match Points…", lambda: self.show_match_points(), None, "import",
                                   tip="Place the same named points on two bodies, check how well they match, and "
                                       "move a shape from one onto the other's own mesh")
+        self.act_match_photo = A("Match Photo…", lambda: self.show_match_photo(), None, "view_camera",
+                                 tip="Find the camera that took a photo, trace things in it (snow, a shoreline) and paint them on the land")
         self.act_import_body = A("Import Body…", lambda: self.import_body(), None, "import",
                                  tip="A finished body mesh (OBJ, glTF, USD, FBX or Alembic) in as a posable character: its shape "
                                      "stays as it is, our skeleton and skin weights are fitted to it, and its textures "
@@ -1319,7 +1323,7 @@ class MainWindow(QMainWindow):
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.export_menu,
                                        None, self.act_new_character,
                                        self.act_import_scene, self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
-                                       self.act_match_points, None, self.act_quit])
+                                       self.act_match_points, self.act_match_photo, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
         self.preset_actions: dict[str, QAction] = {}
@@ -5367,6 +5371,8 @@ class MainWindow(QMainWindow):
                   hint="Shots, titles, subtitles and sound put together into one video"),
             Entry("Match Points…", "File", lambda: self.show_match_points(),
                   hint="The same named points on two bodies, to move a shape from one to the other"),
+            Entry("Match Photo…", "File", lambda: self.show_match_photo(),
+                  hint="The camera that took a photo, and what is traced in it painted on the land"),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
             Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
@@ -5793,6 +5799,12 @@ class MainWindow(QMainWindow):
         if self.match_window is not None and (name in MATCH_COMMANDS or name in ("undo", "redo", "new_scene",
                                                                                   "load_scene", "run_script")):
             self.match_window.on_done(name, result)
+        if name in PHOTO_COMMANDS and origin == "UI":  # nodes may be new: the graph, the outliner and undo show them
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+        if self.photo_window is not None and self.photo_window.isVisible() and (name in PHOTO_COMMANDS or changes_scene(name) or name in CAMERA_COMMANDS):
+            self.photo_window.on_done(name, result)
         if name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene") \
                 and getattr(self, "render_panel", None) is not None and self.render_panel.isVisible():
             self.render_panel.reload()
@@ -5803,7 +5815,7 @@ class MainWindow(QMainWindow):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
-        if getattr(self, "camera_view", None) is not None and changes_scene(name) or name in (*CAMERA_COMMANDS, "add_marker", "remove_marker", "set_render_settings"):
+        if getattr(self, "camera_view", None) is not None and changes_scene(name) or name in (*CAMERA_COMMANDS, *PHOTO_COMMANDS, "add_marker", "remove_marker", "set_render_settings"):
             if name in CAMERA_COMMANDS and origin == "UI":  # nodes may be new: the graph, the outliner and undo show them
                 self._refresh_scene()
                 self._refresh_markers()
@@ -6060,6 +6072,8 @@ class MainWindow(QMainWindow):
             self.sculpt_mode.on_failed(message)
         if message.split(":", 1)[0] in MATCH_COMMANDS and self.match_window is not None:
             self.match_window.on_failed(*(x.strip() for x in message.split(":", 1)))
+        if message.split(":", 1)[0] in PHOTO_COMMANDS and self.photo_window is not None:
+            self.photo_window.on_failed(*(x.strip() for x in message.split(":", 1)))
         self.person_panel.on_failed(message)
         if message.split(":", 1)[0] in FLESH_COMMANDS:
             self._flesh_done(message.split(":", 1)[0])
@@ -8358,6 +8372,17 @@ class MainWindow(QMainWindow):
         self.match_window.raise_()
         self.match_window.activateWindow()
 
+    def show_match_photo(self) -> None:
+        """File > Match Photo: a photo beside the land, to find its camera and paint what is traced in it (docs/PHOTO.md)."""
+        from .photo_window import PhotoWindow
+
+        if self.photo_window is None:
+            self.photo_window = PhotoWindow(self)
+        self.photo_window.show()
+        self.photo_window.reload()
+        self.photo_window.raise_()
+        self.photo_window.activateWindow()
+
     def show_story(self) -> None:
         """Render > Story: shots put together into one video, in a window of its own."""
         from .story_panel import StoryWindow
@@ -10518,6 +10543,8 @@ class MainWindow(QMainWindow):
             self.story_window.shutdown()
         if self.match_window is not None:
             self.match_window.results.close()  # a body still being read must not land on a closed window
+        if self.photo_window is not None:
+            self.photo_window.results.close()
         self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()

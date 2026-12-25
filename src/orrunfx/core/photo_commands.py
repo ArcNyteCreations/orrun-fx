@@ -99,6 +99,8 @@ class PhotoCommands:
 
         cam = self._photo_camera(nid)
         at = camera_at(self.scene, 0.0, cam)
+        if at is None:
+            raise _refuse("this photo's camera is gone: open the photo again")
         lens = at.get("lens") or {}
         if lens.get("kind", "perspective") != "perspective" or lens.get("squeeze", 1.0) != 1.0 or any(lens.get(k) for k in LENS_PLAIN):
             raise _refuse("a photo is matched with a plain perspective lens: set its other distortions and its squeeze back first")
@@ -206,10 +208,10 @@ class PhotoCommands:
         out["at"] = {**cam.pose(), "fov": cam.fov()}
         return out
 
-    def photo_known(self, photo: str = "", points: list | None = None, lines: list | None = None, origin: list | None = None, length: dict | None = None) -> dict:
+    def photo_known(self, photo: str = "", points: list | None = None, lines: list | None = None, zero: list | None = None, length: dict | None = None) -> dict:
         """Say what is known about the photo; what is left out stays, [] or {} clears it. ``points``: [{"px": [x, y] in the photo, "at":
         [x, y, z] in the scene, "weight": 1}]. ``lines``: [{"axis": "x", "from": [x, y], "to": [x, y]}] drawn in the photo along
-        something that runs along the scene's x, y or z ("-x" for the other way), two or more for each of two axes. ``origin``: the
+        something that runs along the scene's x, y or z ("-x" for the other way), two or more for each of two axes. ``zero``: the
         pixel of the scene's origin, and ``length``: {"axis", "from", "to", "metres"} something of known size along an axis through
         it; both only count without points. Returns photo_info."""
         from ..photo.solve import AXES
@@ -240,8 +242,8 @@ class PhotoCommands:
             if not isinstance(lines, list) or len(lines) > 200:
                 raise _refuse("lines is a list of lines")
             data["lines"] = [along(d, "a line") for d in lines]
-        if origin is not None:
-            data["origin"] = px(origin, "origin") if origin else None
+        if zero is not None:
+            data["origin"] = px(zero, "zero") if zero else None
         if length is not None:
             data["length"] = {**along(length, "length"), "metres": _number(length.get("metres"), "metres", 1e-4, 1e6)} if length else None
         self._photo_put(nid, data, "photo points")
@@ -279,7 +281,7 @@ class PhotoCommands:
             return None if v is None or not math.isfinite(v) else round(float(v), digits)
 
         found = {"error": finite(got.error), "each": [finite(e) for e in got.each], "lines": [finite(e) for e in got.each_line], "skyline": finite(got.sky),
-                 "shoreline": finite(got.shore), "place_unsure": finite(got.place_unsure), "refined": list(got.free), "notes": notes}
+                 "shoreline": finite(got.shore), "same_water": finite(got.water), "place_unsure": finite(got.place_unsure), "refined": list(got.free), "notes": notes}
         data = {**data, "found": found}
         from ..camera import optics as O
 
