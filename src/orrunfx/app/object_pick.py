@@ -16,10 +16,19 @@ from PySide6.QtWidgets import QApplication, QMenu
 
 from ..camera.solve import cameras
 from ..core import attach as AT
+from ..core import constraints as CN
 from ..core import groups as GR
 from ..core import scene_objects as SO
 from ..core.commands import CommandError
 
+CONSTRAINT_TIPS = {
+    "track_to": "Always points at it, and stays upright",
+    "damped_track": "Always points at it, by the shortest turn",
+    "locked_track": "Turns about one axis only toward it, as a turret does",
+    "follow_path": "Goes along the curve, starting at this frame",
+    "lag": "Follows its own keys, parent and path late and softly",
+    "spring": "Swings past where it goes and settles, as a hanging lantern does",
+}
 PIVOT_WORDS = {"middle": "Shared Middle", "own": "Each One's Own Middle", "active": "The Active Object"}
 GROUPED = (("children", "Immediate Children"), ("all_children", "Children"), ("parent", "Parent"),
            ("siblings", "Siblings"), ("group", "Group"), ("kind", "Type"))
@@ -259,6 +268,47 @@ class Picks:
             for j in rest:
                 more.addAction(joint_word(j), lambda j=j: self.attach(kids, to, j, **how)).setToolTip(tip)
         sub.addAction("The Whole Character", lambda: self.attach(kids, to, **how)).setToolTip(tip)
+
+    def curves(self, kids: list[str]) -> list[str]:
+        """The objects made from a curve, for Follow Path."""
+        at = AT.Places(self.graph, self.win.engine.scene, float(self.win.slider.value()), self.win.engine.motion)
+        return [k for k in self.targets(kids) if CN.curve(at, k) is not None]
+
+    def constrain(self, kids: list[str], type_: str, to: str = "", part: str = "") -> None:
+        w = self.win
+        self.done_word = f"{CN.LABELS[type_]}: {self._names(kids)}" + (f" to {self._word(to)}" if to and type_ in CN.TRACKS else f" on {self._word(to)}" if to else "")
+        w._graph_edit("add_constraint", objects=kids, type=type_, target=to, part=part, frame=float(w.slider.value()))
+
+    def fill_constraints(self, m: QMenu, kids: list[str] | None = None) -> None:
+        """Add Constraint: each kind with what it can aim at. With several picked, the active one is the target."""
+        m.clear()
+        many, to = self.several(), []
+        if kids is None:
+            lamp = self.lamp()
+            kids = [lamp] if lamp else many[:-1] if len(many) > 1 else many or self.loose()
+            to = many[-1:] if len(many) > 1 or lamp and many else []
+        if not kids:
+            m.addAction("Select an Object First").setEnabled(False)
+            return
+        any_, lines = to or self.targets(kids), self.curves(kids)
+        lines = [k for k in to if k in lines] or lines
+        m.setToolTipsVisible(True)
+        for t, tip in CONSTRAINT_TIPS.items():
+            if t in ("lag", "spring"):
+                m.addAction(CN.LABELS[t], lambda t=t: self.constrain(kids, t)).setToolTip(tip)
+                continue
+            sub = m.addMenu(CN.LABELS[t])
+            sub.setToolTipsVisible(True)
+            names = lines if t == "follow_path" else any_
+            for k in names[:60]:
+                sub.addAction(self._word(k), lambda k=k, t=t: self.constrain(kids, t, k)).setToolTip(tip)
+            if not names:
+                sub.addAction("Add a Curve First (Add > Curve)" if t == "follow_path" else "No Other Object").setEnabled(False)
+            if t == "locked_track" or t == "follow_path":
+                m.addSeparator()
+        held = [k for k in kids if CN.rows(self.graph, k)]
+        m.addSeparator()
+        m.addAction("Clear Constraints", lambda: [self.win._graph_edit("remove_constraint", object=k) for k in held]).setEnabled(bool(held))
 
     def fill_detach(self, m: QMenu) -> None:
         m.clear()

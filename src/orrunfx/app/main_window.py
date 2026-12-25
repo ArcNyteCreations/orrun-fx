@@ -1108,6 +1108,7 @@ class MainWindow(QMainWindow):
 
         self.attach_menu = filled("Parent", "linked", self.ops.fill_attach)
         self.detach_menu = filled("Clear Parent", "unlinked", self.ops.fill_detach)
+        self.constraint_menu = filled("Constraints", "radiobut_on", self.ops.fill_constraints)
         self.group_menu = filled("Group", "object_group", self.ops.fill_group)
         self.pivot_menu = filled("Several Turn About", "orientation", self.ops.fill_pivot)
         self.cut_menu, self.join_menu, self.overlap_menu = (
@@ -1116,7 +1117,7 @@ class MainWindow(QMainWindow):
                                              ("Keep Overlap With", "overlap", "Only what is in both shapes stays")))
         self.act_join_shapes = A("Join", lambda: self.ops.join(), None, None, tip="The picked shapes become one object  (Ctrl+J)")
         self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, self.pivot_menu, None, self.act_duplicate, self.act_rename, self.act_key, self.act_travel,
-                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.group_menu, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
+                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.constraint_menu, self.group_menu, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
         self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
                                  tip="Select tool  (W)")
         self.act_select_none = A("Select None", self.deselect, "Alt+A", "x")
@@ -5814,10 +5815,11 @@ class MainWindow(QMainWindow):
         if name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene") \
                 and getattr(self, "render_panel", None) is not None and self.render_panel.isVisible():
             self.render_panel.reload()
-        if (name in LIGHTING_COMMANDS or name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene")):
+        lit = name in LIGHTING_COMMANDS or name in CONSTRAINT_COMMANDS  # (a lamp may follow something)
+        if (lit or name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene")):
             if getattr(self, "lighting_panel", None) is not None and self.lighting_panel.isVisible():
                 self.lighting_panel.reload()
-            if name in LIGHTING_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene"):
+            if lit or name in ("undo", "redo", "new_scene", "load_scene"):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
@@ -7616,6 +7618,10 @@ class MainWindow(QMainWindow):
             from . import attach_panel
 
             if (rel := attach_panel.panel(self, node_id)) is not None:
+                self.params_layout.addWidget(rel)
+            from . import constraint_panel
+
+            if (rel := constraint_panel.panel(self, node_id)) is not None:
                 self.params_layout.addWidget(rel)
         if t.name == "bake":  # N4: bake the frames to disk, or go back to live
             self._fill_bake_lens(node_id, node["params"])

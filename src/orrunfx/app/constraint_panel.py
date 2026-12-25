@@ -1,0 +1,273 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The sidebar's Constraints of an object, a camera or a lamp: what it aims at, travels along or trails behind, each with
+Blender's settings (docs/CONSTRAINTS.md)."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
+
+from ..anim import keys as K
+from ..core import constraints as CN
+from ..core.commands import CommandError
+from ..scene.object_props import PropDef
+from .attach_panel import MANY, _combo
+from .lens_trays import PropRow
+from .object_pick import common_joints, joint_word
+from .widgets import PropPanel, icon_button
+
+# setting: (label, what it does); numbers are in the units of core/constraints.py
+WORDS = {
+    "influence": ("Influence", "How much of it counts: 0 none, 1 all"),
+    "track_axis": ("Track Axis", "The side that points at the target"),
+    "up_axis": ("Up Axis", "The side that stays upward"),
+    "target_z": ("Target Z", "Up is the target's own Z, not the world's"),
+    "lock_axis": ("Locked Axis", "It turns about this axis only, as a turret does"),
+    "start_frame": ("Start Frame", "When it sets off"),
+    "frames": ("Frames", "How many frames it takes"),
+    "ease": ("Easing", "How it sets off and arrives"),
+    "clamp": ("Clamp", "Stops at the end of the curve. Off: it starts again, round and round"),
+    "offset": ("Offset", "Frames it goes later (or earlier, below 0)"),
+    "fixed_position": ("Fixed Position", "Stays at Offset Factor on the curve; key that to move it by hand"),
+    "offset_factor": ("Offset Factor", "Where on the curve: 0 its start, 1 its end"),
+    "follow_curve": ("Follow Curve", "Turns with the curve"),
+    "forward_axis": ("Forward Axis", "The side that goes first"),
+    "curve_radius": ("Curve Radius", "Grows and shrinks with the curve's radius"),
+    "place_offset": ("Side, Along, Up", "How far from the curve it is, in metres"),
+    "damping": ("Damping", "0.05 swings for long, 1 doesn't swing"),
+    "place": ("Location", "Its location trails"),
+    "turn": ("Rotation", "Its rotation trails"),
+}
+BLENDER = {"target_z": "use_target_z", "clamp": "Curve.use_path_clamp", "fixed_position": "use_fixed_location", "follow_curve": "use_curve_follow",
+           "curve_radius": "use_curve_radius", "track_axis": "track_axis", "up_axis": "up_axis", "lock_axis": "lock_axis", "offset": "offset",
+           "offset_factor": "offset_factor", "forward_axis": "forward_axis", "influence": "influence", "frames": "Curve.path_duration"}  # fmt: skip
+MORE = {"follow_path": ("offset", "fixed_position", "offset_factor", "forward_axis", "up_axis", "curve_radius", "influence"),
+        "track_to": ("target_z",)}  # fmt: skip
+AXES = {"x": "X", "y": "Y", "z": "Z", "-x": "-X", "-y": "-Y", "-z": "-Z"}
+
+
+def _prop(type_: str, key: str) -> PropDef:
+    kind, default, lo, hi = {**CN.FIELDS[type_], **CN.COMMON}[key]
+    word, tip = WORDS[key]
+    if type_ == "lag" and key == "frames":
+        tip = "How far behind it is: it has caught up after about this long"
+    elif type_ == "spring" and key == "frames":
+        tip = "How long one swing takes"
+    if key == "place_offset":
+        return PropDef(key, word, "OBJECT", "Constraints", "vec3", [0.0, 0.0, 0.0], "none", help=tip)
+    if isinstance(kind, tuple):
+        return PropDef(key, word, "OBJECT", "Constraints", "enum", default, BLENDER.get(key, "none"), options=kind, help=tip)
+    if kind == "yes":
+        return PropDef(key, word, "OBJECT", "Constraints", "bool", default, BLENDER.get(key, "none"), help=tip)
+    fine = key in ("influence", "offset_factor", "damping")
+    return PropDef(key, word, "OBJECT", "Constraints", "float", default, BLENDER.get(key, "none"), help=tip, lo=lo, hi=hi, decimals=2 if fine else 1, step=0.05 if fine else 1.0)
+
+
+def panel(win, key: str) -> PropPanel | None:
+    """Constraints of an object; None for something that can have none."""
+    try:
+        got = win.engine.object_constraints(key)
+    except CommandError:
+        return None
+    out = PropPanel("Constraints")
+    out.setAccessibleName("Constraints")
+    for i, c in enumerate(got["constraints"]):
+        out.body_layout.addWidget(_one(win, key, c, i, len(got["constraints"])))
+    add = QPushButton("Add Constraint")
+    add.setToolTip("Aim it at something, send it along a curve, or let it trail behind")
+    add.clicked.connect(lambda: win.ops.popup(lambda m: win.ops.fill_constraints(m, [key])))
+    out.body_layout.addWidget(add)
+    return out
+
+
+def _one(win, key: str, c: dict, i: int, many: int) -> QWidget:
+    values = c["values"]
+    send = lambda **kw: win._graph_edit("set_constraint", object=key, constraint=c["id"], **kw)  # noqa: E731
+
+    def change(s: str, v) -> None:
+        if v is None:
+            v = CN.FIELDS[c["type"]].get(s, CN.COMMON.get(s, (0, None)))[1]
+            v = list(v) if isinstance(v, tuple) else v
+        send(values={s: v}, **({"frame": float(win.slider.value())} if s in c["keyed"] else {}))
+
+    box = QWidget()
+    box.setObjectName(f"constraint_{c['id']}")
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 8)
+    lay.setSpacing(3)
+    head = QHBoxLayout()
+    on = QCheckBox(c["label"])
+    on.setChecked(not values["mute"])
+    on.setToolTip("Off: it does nothing for now")
+    on.clicked.connect(lambda yes: change("mute", not yes))
+    head.addWidget(on, 1)
+    if many > 1:
+        up = _tool("↑", "Work earlier: they work from first to last", lambda: send(index=i - 1))
+        up.setEnabled(i > 0)
+        head.addWidget(up)
+    head.addWidget(_tool("×", "Remove it; it goes back to its own place", lambda: win._graph_edit("remove_constraint", object=key, constraint=c["id"])))
+    lay.addLayout(head)
+    if c["problem"]:
+        bad = QLabel(c["problem"])
+        bad.setObjectName("errorReason")
+        bad.setWordWrap(True)
+        lay.addWidget(bad)
+    if "target" in values:
+        lay.addLayout(_target(win, key, c, change))
+        if "part" in values and values["target"]:
+            lay.addLayout(_part(win, c, change))
+    rest = MORE.get(c["type"], ())
+    names = [s for s in CN.FIELDS[c["type"]] if s not in ("target", "part")] + ["influence"]
+    shown = [s for s in dict.fromkeys(names) if s not in rest]
+    for s in shown:
+        lay.addWidget(_row(win, key, c, s, change))
+    if rest:
+        more = QWidget()
+        ml = QVBoxLayout(more)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(3)
+        for s in rest:
+            ml.addWidget(_row(win, key, c, s, change))
+        opened = win.__dict__.setdefault("_open_constraints", set())  # stays open while the sidebar is filled again
+        b = QToolButton()
+        b.setText("More")
+        b.setCheckable(True)
+        b.setChecked((key, c["id"]) in opened)
+        b.setToolTip("Its other settings")
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        more.setVisible(b.isChecked())
+
+        def show(yes: bool) -> None:
+            b.setArrowType(Qt.ArrowType.DownArrow if yes else Qt.ArrowType.RightArrow)
+            more.setVisible(yes)
+            (opened.add if yes else opened.discard)((key, c["id"]))
+
+        show(b.isChecked())
+        b.toggled.connect(show)
+        lay.addWidget(b)
+        lay.addWidget(more)
+    if c["type"] not in ("lag", "spring"):
+        keep = QPushButton("Apply")
+        keep.setToolTip("Remove it and leave the object where it is on this frame")
+        keep.clicked.connect(lambda: win._graph_edit("remove_constraint", object=key, constraint=c["id"], keep=True, frame=float(win.slider.value())))
+        lay.addWidget(keep)
+    return box
+
+
+def _tool(text: str, tip: str, slot) -> QToolButton:
+    b = QToolButton()
+    b.setText(text)
+    b.setToolTip(tip)
+    b.setAccessibleName(tip)
+    b.clicked.connect(lambda _=False: slot())
+    return b
+
+
+class _KeyIt(QObject):
+    """The key button of a number that can be keyed, and the number at the frame on screen."""
+
+    def __init__(self, win, key: str, c: dict, s: str, row: PropRow):
+        super().__init__(row)
+        self.win, self.key, self.s, self.row = win, key, s, row
+        self.c = {**c["values"], "id": c["id"], "type": c["type"]}
+        self.path = CN.channel(key, c["id"], s)
+        self.button = icon_button("keyframe_hlt", "Key it at this frame")
+        self.button.setAccessibleName(f"Key {row.p.label}")
+        self.button.setCheckable(True)
+        self.button.clicked.connect(self.press)
+        row.layout().addWidget(self.button)
+        self.show_frame()
+        win.slider.valueChanged.connect(self.show_frame)
+
+    def frame(self) -> float:
+        return float(self.win.slider.value())
+
+    def keys(self) -> list:
+        ch = ((self.win.engine.scene.anim or {}).get("channels") or {}).get(self.path) or []
+        return ch.get("keys", []) if isinstance(ch, dict) else ch
+
+    def here(self) -> bool:
+        return any(abs(K.frame(k) - self.frame()) < 1e-6 for k in self.keys())
+
+    def show_frame(self, _frame: int = 0) -> None:
+        on = self.here()
+        self.button.setChecked(on)
+        self.button.setToolTip("Delete the key at this frame" if on else "Key it at this frame")
+        spin = self.row.editor
+        if self.keys() and not spin.hasFocus():
+            spin.setValue(self.now())
+
+    def now(self) -> float:
+        return self.win.engine._places(self.frame()).number(self.key, self.c, self.s)
+
+    def press(self, _on: bool = False) -> None:
+        if self.here():
+            self.win._graph_edit("anim_delete_key", path=self.path, frame=self.frame())
+        else:
+            self.win._graph_edit("set_constraint", object=self.key, constraint=self.c["id"], values={self.s: self.row.editor.value()}, frame=self.frame())
+
+
+def _row(win, key: str, c: dict, s: str, change) -> QWidget:
+    p, v = _prop(c["type"], s), c["values"][s]
+    if s in c["keyed"]:
+        v = win.engine._places(float(win.slider.value())).number(key, {**c["values"], "id": c["id"], "type": c["type"]}, s)
+
+    def edited(s: str, new) -> None:
+        if new is not None and s in c["keyed"] and abs(new - row.key_it.now()) < 0.51 * 10.0 ** -p.decimals:
+            return  # clicked into and left as it was at this frame: nothing to key
+        change(s, new)
+
+    row = PropRow(p, v, v != p.default, key, edited)
+    if p.kind == "enum" and set(p.options) <= set(AXES):
+        for i, o in enumerate(p.options):
+            row.editor.setItemText(i, AXES[o])
+    row.editor.setAccessibleName(p.label)
+    if s in CN.KEYED:
+        row.key_it = _KeyIt(win, key, c, s, row)
+    return row
+
+
+def _line(word: str, tip: str, w: QWidget) -> QHBoxLayout:
+    line = QHBoxLayout()
+    line.setContentsMargins(10, 0, 0, 0)
+    line.setSpacing(8)
+    lab = QLabel(word)
+    lab.setMinimumWidth(88)
+    lab.setToolTip(tip)
+    w.setAccessibleName(word)
+    w.setToolTip(tip)
+    line.addWidget(lab)
+    line.addWidget(w, 1)
+    return line
+
+
+def _target(win, key: str, c: dict, change) -> QHBoxLayout:
+    now = c["values"]["target"]
+    box = _combo()
+    names = win.ops.curves([key]) if c["type"] == "follow_path" else win.ops.targets([key])[:MANY]
+    for k in dict.fromkeys([*([now] if now else []), *names]):
+        box.addItem(win.ops._word(k), k)
+    box.setCurrentIndex(box.findData(now))
+    box.activated.connect(lambda _i: change("target", box.currentData()) if box.currentData() != now else None)
+    return _line("Target", "The curve it goes along" if c["type"] == "follow_path" else "What it points at", box)
+
+
+def _part(win, c: dict, change) -> QHBoxLayout:
+    now = c["values"]["part"]
+    joints = win.ops.joints(c["values"]["target"])
+    if joints:
+        box = _combo()
+        box.addItem("The whole character", "")
+        near = common_joints(joints)
+        for j in dict.fromkeys([*([now] if now else []), *near, *joints]):
+            box.addItem(joint_word(j), j)
+        box.setCurrentIndex(max(0, box.findData(now)))
+        box.activated.connect(lambda _i: change("part", box.currentData()) if box.currentData() != now else None)
+        return _line("Part", "The part of the body it points at", box)
+    text = QLineEdit(now)
+    text.setPlaceholderText("all of it, or 12 or 12, 40, 77")
+    text.editingFinished.connect(lambda: change("part", text.text().strip()) if text.text().strip() != now else None)
+    return _line("Points", "1 or 3 points of its mesh, by number. Empty: its middle", text)
+
+
+__all__ = ["panel"]

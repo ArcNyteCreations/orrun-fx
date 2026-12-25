@@ -221,6 +221,8 @@ class LightingPanel(QWidget):
         self.where_label.setObjectName("faint")
         self.where_label.setWordWrap(True)
         form.addRow("Where", self.where_label)
+        self.follows = QVBoxLayout()  # what the picked lamp aims at
+        form.addRow(self.follows)
         holder = QWidget()
         holder.setLayout(form)
         scroll = QScrollArea()
@@ -273,6 +275,19 @@ class LightingPanel(QWidget):
                                      "at {:.2f}, {:.2f}, {:.2f} m, shining along {:.2f}, {:.2f}, {:.2f}".format(*p, *d))
         finally:
             self._loading = was
+            self._show_constraints()
+
+    def _show_constraints(self) -> None:
+        from ..core.attach import LIGHT
+        from .constraint_panel import panel
+
+        while (it := self.follows.takeAt(0)) is not None:
+            if (w := it.widget()) is not None:
+                w.hide()
+                w.deleteLater()
+        box = panel(self.win, LIGHT + self.light_name) if self.light_name and hasattr(self.win, "ops") else None
+        if box is not None:
+            self.follows.addWidget(box)
 
     def _set(self, **values) -> None:
         if self.light_name and not self._loading:
