@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from .lens import PhotoCamera
+from .lens import PhotoCamera, looking
 
 AXES = {"x": (1.0, 0, 0), "-x": (-1.0, 0, 0), "y": (0, 1.0, 0), "-y": (0, -1.0, 0), "z": (0, 0, 1.0), "-z": (0, 0, -1.0)}
 FREE = ("focal", "shift", "k1", "k2")
@@ -388,13 +388,14 @@ class Shore:
 
 
 def to_land(known: Known, start: PhotoCamera, view, line: np.ndarray | None = None, water: Shore | None = None, shore: np.ndarray | None = None,
-            free=("focal",), place: bool = False, near: float = 30.0, ground=None, rounds: int = 20) -> Found:
+            free=("focal",), place: bool = False, near: float = 30.0, ground=None, rounds: int = 20, around: bool = False) -> Found:
     """Fit the camera to the land: its skyline to the photo's (``line``: a height for each column, as :func:`sky_error` takes it), and
     the points ``shore`` (n, 3) round level water to the water's outline in the photo. ``view`` is a :class:`land.View`. Points and
     lines count along with them.
 
     With ``place`` the camera may move; it is held to about ``near`` metres (one standard deviation) of where it starts and, with
-    ``ground(x, y)``, to its height over the ground there (within half a metre)."""
+    ``ground(x, y)``, to its height over the ground there (within half a metre).
+    ``around``: every heading is tried for the first look, not only those near the start's."""
     free = tuple(f for f in FREE if f in free)
     if line is None and shore is None:
         raise SolveError("give a skyline or a shoreline to match")
@@ -402,7 +403,11 @@ def to_land(known: Known, start: PhotoCamera, view, line: np.ndarray | None = No
         raise SolveError("too little sky is seen in this photo to match the land's skyline")
     if shore is not None and (water is None or water.far is None):
         raise SolveError("the water's outline is empty")
-    cam = start if line is None else _aimed(start, line, view.ridge(start))
+    cam = start
+    if line is not None:
+        cam = _zoomed(start, line, view, "focal" in free)[0]
+        if around:
+            cam = _faced(known, start, view, line, "focal" in free)
     over = None if ground is None else start.eye[2] - ground(start.eye[0], start.eye[1])
 
     def holding(c0: PhotoCamera):
@@ -459,23 +464,62 @@ def to_land(known: Known, start: PhotoCamera, view, line: np.ndarray | None = No
     return report(cam, known, use, jac, knobs, [], *ends)
 
 
-def _aimed(cam: PhotoCamera, line: np.ndarray, ridge: np.ndarray) -> PhotoCamera:
-    """Turned sideways and up in whole pixels to where the skylines agree best, so that a rough start is good enough."""
+def _faced(known: Known, start: PhotoCamera, view, line: np.ndarray, zoom: bool) -> PhotoCamera:
+    """Of all headings the one whose skyline is most like the photo's: each is slid into place, the best few are fitted."""
+    wide = 2.0 * math.atan(1.0 / start.focal)
+    n = max(3, math.ceil(2.0 * math.pi / (0.35 * wide)))
+    level = start.turn[2] * [1, 1, 0]
+    if np.linalg.norm(level) < 1e-3:
+        level = np.array([0.0, 1.0, 0.0])
+    first = looking(np.zeros(3), level)  # level, whatever the start's tilt is: photos of a skyline nearly are
+    tried = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        about = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1.0]])
+        c, off = _aimed(replace(start, turn=first @ about.T), line, view.ridge(replace(start, turn=first @ about.T)))
+        tried.append((off, i, c))
+    tried.sort()
+    best = (math.inf, start)
+    for _off, _i, c in tried[:4]:
+        c = _zoomed(c, line, view, zoom)[0]
+        for _ in range(2):
+            ridge = _inside(c, view.ridge(c))
+            if len(ridge) < 20:
+                break
+            c = _fit(c, known, ("focal",) if zoom else (), False, (ridge, line, 40.0 / math.sqrt(len(ridge))))[0]
+        off = _on_line(c, view.ridge(c), line)
+        if len(off) >= 20 and (e := float(np.minimum(off, 30.0).mean())) < best[0]:
+            best = e, c
+    return best[1]
+
+
+def _zoomed(cam: PhotoCamera, line: np.ndarray, view, zoom: bool) -> tuple[PhotoCamera, float]:
+    """The best of :func:`_aimed` with the lens as it is and, with ``zoom``, somewhat longer and shorter."""
+    tries = [replace(cam, focal=cam.focal * k) for k in ((1.0, 0.94, 1.06, 0.88, 1.13, 0.8, 1.25, 0.65, 1.5) if zoom else (1.0,))]
+    return min((_aimed(c, line, view.ridge(c)) for c in tries), key=lambda got: got[1])
+
+
+def _aimed(cam: PhotoCamera, line: np.ndarray, ridge: np.ndarray) -> tuple[PhotoCamera, float]:
+    """Turned sideways and up in whole pixels to where the skylines agree best, so that a rough start is good enough; and how far (px)
+    they are apart then."""
     if len(ridge) < 20:
-        return cam
+        return cam, math.inf
     w = cam.size[0]
     p, z = cam.project(ridge)
-    p = p[(z > 0)]
+    p = p[(z > 0) & (np.abs(p[:, 0] - w / 2) < 2 * w)]
+    if len(p) < 20:
+        return cam, math.inf
     order = np.argsort(p[:, 0])
-    land = np.interp(np.arange(w) + 0.5, p[order, 0], p[order, 1])
+    land = np.interp(np.arange(w) + 0.5, p[order, 0], p[order, 1], left=np.nan, right=np.nan)
     best = (math.inf, 0, 0.0)
     step = max(w // 400, 1)
     x = np.arange(0, w, step)
+    known_columns = int(np.isfinite(line[x]).sum())
     for dx in range(-w // 5, w // 5 + 1, step):
         on = (x - dx >= 0) & (x - dx < w)
         d = line[x[on]] - land[x[on] - dx]
         d = d[np.isfinite(d)]
-        if len(d) < 0.4 * len(x):
+        if len(d) < 0.4 * known_columns:
             continue
         dy = float(np.median(d))
         e = float(np.abs(d - dy).mean())
@@ -486,4 +530,4 @@ def _aimed(cam: PhotoCamera, line: np.ndarray, ridge: np.ndarray) -> PhotoCamera
     a, b = math.atan(2.0 * dx / w / cam.focal), math.atan(2.0 * dy / w / cam.focal)
     about_up = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
     about_right = np.array([[1, 0, 0], [0, math.cos(b), -math.sin(b)], [0, math.sin(b), math.cos(b)]])
-    return replace(cam, turn=about_right @ about_up @ cam.turn)
+    return replace(cam, turn=about_right @ about_up @ cam.turn), best[0]
