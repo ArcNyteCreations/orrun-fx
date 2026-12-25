@@ -15,8 +15,9 @@ from scipy.spatial import KDTree
 
 from .atlas import Atlas, atlas
 from .breast import Chest
+from .elbow import fit_arm
 from .geom import inside, thin, volume
-from .shapes import ARM_END, BONES, MUSCLES, WHOLE, follows
+from .shapes import ARM_BONES, ARM_END, BONES, MUSCLES, WHOLE, follows
 
 HANDS = ("wrist", "thumb", "index", "middle", "ring", "pinky")
 LEGS = ("upleg", "lowleg", "foot", "talocrural", "subtalar", "transversetarsal", "ball")
@@ -129,9 +130,15 @@ def fit(points, faces, rigged=None, log=None) -> Fitted:
     say("Keeping the bones in shape")
     grouped = {n for g in WHOLE.values() for n in g}
     at, by, scale = [w.skin], [0 * w.skin], {}
+    arms = {}
+    for side in ("left", "right"):
+        arms |= fit_arm(side, {n: new[n] for n in ARM_BONES if n.startswith(side.title())})
     for g in [*WHOLE.values(), *([n] for n in BONES if n not in grouped)]:
         q = np.concatenate([new[n] for n in g])
-        r, s = whole(np.concatenate([a.shapes[n][0] for n in g]), q)
+        if g[0] in arms:  # bones of one joint: each alone, they would go into each other
+            r, s = arms[g[0]]
+        else:
+            r, s = whole(np.concatenate([a.shapes[n][0] for n in g]), q)
         pick = thin(q, 0.008)
         at.append(q[pick])
         by.append(r[pick] - q[pick])

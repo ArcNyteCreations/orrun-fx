@@ -2,19 +2,25 @@
 """Where a character's real bones are when its rig is posed.
 
 The rig's joints were guessed from the skin and sit up to 30 mm from the real ones, so bones that only copied them would
-leave their sockets. Here every bone turns in its own joint, and each limb bone is aimed so that its far end lands where the
-rig puts it: hands and feet stay where the animator put them. The rig has no shoulder blade; it follows the arm."""
+leave their sockets. Here every bone turns in its own joint, and each limb bone is aimed at where the rig puts its far end:
+hands and feet stay where the animator put them, and the elbow or knee gives a little to meet them (``GIVE``).
+The rig has no shoulder blade; it follows the arm."""
 
 from __future__ import annotations
 
 import numpy as np
 
+from .elbow import middle
 from .shapes import PARTS
 
 DRIVER = {"pelvis": "root", "loin": "c_spine1", "chest": "c_spine3", "neck": "c_neck", "skull": "c_head"}
 _LIMB = {"clavicle": "clavicle", "humerus": "uparm", "forearm": "lowarm", "hand": "wrist", "thigh": "upleg", "shank": "lowleg", "foot": "foot"}
 DRIVER |= {f"{s} {p}": f"{s[0]}_{j}" for s in ("left", "right") for p, j in _LIMB.items()}
 BLADE, COLLAR = 1 / 3, 0.2  # share of an arm's raise the shoulder blade turns, and the collarbone lifts
+# The real shoulder and elbow turn elsewhere than the rig's, so a forearm that keeps to the rig's elbow ends up to 37 mm inside
+# the hand and crushes the muscles' ends at the wrist. The elbow gives this share of the way to where it ends at the hand: all
+# of the way bends a straight arm up to 25 degrees more than the animator did, half of it 19.
+GIVE = 0.5
 
 
 def rot(axis, a) -> np.ndarray:
@@ -34,6 +40,18 @@ def aim(a, b) -> np.ndarray:
 def _raise(d) -> float:
     """How far an arm along ``d`` stands up from hanging straight down [rad]."""
     return float(np.arctan2(np.hypot(d[0], d[1]), -d[2]))
+
+
+def hinge_at(top, far, near, upper: float, lower: float) -> np.ndarray:
+    """Where the elbow (knee) goes between the shoulder ``top`` and the wrist ``far``, for bones ``upper`` and ``lower`` long:
+    as close as they allow to ``near``, where the rig has it."""
+    d = far - top
+    D = np.linalg.norm(d)
+    u = d / D
+    side = (near - top) - ((near - top) @ u) * u
+    D = np.clip(D, abs(upper - lower) + 1e-4, upper + lower - 1e-6)
+    x = (D * D + upper**2 - lower**2) / (2 * D)
+    return top + x * u + np.sqrt(max(upper**2 - x * x, 0.0)) * side / max(np.linalg.norm(side), 1e-9)
 
 
 def _end(v, side_of, length: float):
@@ -79,7 +97,7 @@ class BonePose:
             knee = _end(thigh, hip, 0.04)
             self.side[s] = {
                 "sign": sign, "inner": cl[o < o.min() + 0.012].mean(0), "outer": cl[o > o.max() - 0.012].mean(0), "flat": flat * np.sign(flat[1]),
-                "ball": ball, "elbow": _end(v(f"{S} humerus"), ball, 0.025), "wrist": at(f"{s[0]}_wrist"),
+                "ball": ball, "elbow": middle(s, v(f"{S} humerus")), "wrist": at(f"{s[0]}_wrist"),
                 "hip": hip, "knee": _roller(thigh, knee, knee - hip, np.array([0.0, 1.0, 0.0])), "ankle": at(f"{s[0]}_foot")}
 
     def __call__(self, world) -> dict:
@@ -105,16 +123,20 @@ class BonePose:
             for a, top, b, end, far, last, start in (("humerus", "ball", "forearm", "elbow", "wrist", "hand", out[f"{s} scapula"]),
                                                      ("thigh", "hip", "shank", "knee", "ankle", "foot", out["pelvis"])):
                 p0 = start[0] @ k[top] + start[1]
-                p1 = self._bone(out, rig, f"{s} {a}", k[top], k[end], p0, rig[f"{s} {a}"])
-                self._bone(out, rig, f"{s} {b}", k[end], k[far], p1, rig[f"{s} {last}"])
+                goal, reach = (rig[f"{s} {p}"][0] @ k[j] + rig[f"{s} {p}"][1] for p, j in ((a, end), (last, far)))
+                upper, lower = np.linalg.norm(k[end] - k[top]), np.linalg.norm(k[far] - k[end])
+                keep = p0 + upper * (goal - p0) / np.linalg.norm(goal - p0)
+                goal = keep + GIVE * (hinge_at(p0, reach, goal, upper, lower) - keep)
+                p1 = self._bone(out, rig, f"{s} {a}", k[top], k[end], p0, goal)
+                self._bone(out, rig, f"{s} {b}", k[end], k[far], p1, reach)
                 out[f"{s} {last}"] = rig[f"{s} {last}"]
         return out
 
     @staticmethod
     def _bone(out, rig, part, a, b, at, goal):
-        """A limb bone from joint a to joint b, its a end put at ``at`` and its b end aimed where ``goal`` carries b."""
+        """A limb bone from joint a to joint b, its a end put at ``at`` and its b end aimed at ``goal``."""
         R = rig[part][0]
-        R = aim(R @ (b - a), goal[0] @ b + goal[1] - at) @ R
+        R = aim(R @ (b - a), goal - at) @ R
         out[part] = (R, at - R @ a)
         return at + R @ (b - a)
 

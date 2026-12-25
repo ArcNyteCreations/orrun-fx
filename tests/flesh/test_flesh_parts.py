@@ -272,3 +272,67 @@ def test_a_bent_shin_rolls_on_the_thigh_bone(body):
         sunk = lambda at, deg: inside(thigh, (shin - at) @ rot((1.0, 0, 0), np.radians(deg)).T + at).mean()  # noqa: B023, E731
         assert sunk(low, 110) > 0.08  # about the middle of the whole end, as it was
         assert max(sunk(axis, deg) for deg in (30, 70, 110, 130)) < 0.01
+
+
+def _deepest(a, b) -> float:
+    """How deep the bone a goes into b [m]."""
+    from scipy.spatial import KDTree
+
+    from orrunfx.flesh.geom import inside, sample
+
+    p = sample(a, 20000)
+    p = p[inside(b, p)]
+    return float(KDTree(sample(b, 60000)).query(p)[0].max()) if len(p) else 0.0
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_bent_forearm_turns_on_the_upper_arm(body, side):
+    from orrunfx.flesh.elbow import _about, hinge, middle
+
+    shape, h = body[0].shapes, hinge(side)
+    arm, *lower = (shape[f"{side.title()} {b}"] for b in ("humerus", "ulna", "radius"))
+    for deg in (0, 45, 90, 135):
+        for v, f in lower:
+            assert _deepest((_about(v, h.at, -np.radians(deg) * h.axis), f), arm) < 3e-4
+    assert np.allclose(middle(side, 0.9 * arm[0] + 0.1), 0.9 * h.at + 0.1)  # found again on a fitted bone
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("bent, size", [(0, 0.92), (30, 0.92), (60, 1.05), (-5, 1.0)])
+def test_fitted_arm_bones_stay_out_of_each_other(body, side, bent, size):
+    """The forearm asked to a place a body's skin may put it: bent about a line a little off, and in another size."""
+    from scipy.spatial.transform import Rotation
+
+    from orrunfx.flesh.elbow import fit_arm, hinge
+    from orrunfx.flesh.fit import whole
+
+    shape, h = body[0].shapes, hinge(side)
+    names = [f"{side.title()} {b}" for b in ("humerus", "ulna", "radius")]
+    off = Rotation.from_rotvec([-np.radians(bent), 0, 0]).as_matrix()
+    goal = {n: shape[n][0] for n in names}
+    goal |= {n: size * (goal[n] - h.at) @ off.T + h.at + [0.0, 0.005, 0.003] for n in names[1:]}
+    got = fit_arm(side, goal)
+    for n in names:
+        again, s = whole(shape[n][0], got[n][0])
+        assert np.abs(again - got[n][0]).max() < 1e-6 and s == pytest.approx(got[n][1])  # its real shape
+        assert np.sqrt(((got[n][0] - goal[n]) ** 2).sum(1).mean()) < 0.015
+    arm, ulna, radius = ((got[n][0], shape[n][1]) for n in names)
+    deep = [_deepest(b, arm) for b in (ulna, radius)]
+    assert max(deep) < 0.001, deep
+    if bent == 30:  # each bone alone, as it was, misses that mark
+        assert _deepest((whole(shape[names[1]][0], goal[names[1]])[0], ulna[1]), arm) > 0.001
+
+
+def test_the_elbow_gives_until_the_forearm_ends_at_the_hand():
+    from orrunfx.flesh.pose import hinge_at
+
+    top, near = np.zeros(3), np.array([0.05, 0.0, -0.26])
+    for far in ([0.0, 0.1, -0.44], [0.2, -0.1, -0.1]):
+        e = hinge_at(top, np.array(far), near, 0.27, 0.24)
+        assert np.linalg.norm(e) == pytest.approx(0.27) and np.linalg.norm(e - far) == pytest.approx(0.24)
+        a = np.linspace(0, 2 * np.pi, 73)  # every other place these lengths allow is farther from the rig's elbow
+        u = np.array(far) / np.linalg.norm(far)
+        ring = (e @ u) * u + np.cos(a)[:, None] * (e - (e @ u) * u) + np.sin(a)[:, None] * np.cross(u, e)
+        assert np.linalg.norm(e - near) <= np.linalg.norm(ring - near, axis=1).min() + 1e-9
+    far = np.array([0.0, 0.0, -0.9])  # out of reach: a straight arm toward it
+    assert np.allclose(hinge_at(top, far, near, 0.27, 0.24), [0, 0, -0.27], atol=1e-3)
