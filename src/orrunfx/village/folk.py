@@ -814,7 +814,7 @@ def crag(k: Kit, m, wide, deep, high, mouth, tone=ROCK, turf=False, seed=0) -> C
         bend = 0.9 * S.noise(q, 0.20, 2, seed + 1).reshape(x.shape)
         a = np.clip((0.5 * wide - np.abs(x) - 0.5 + bend) / (0.42 * wide), 0, 1)
         b = np.clip((0.5 * deep - y - 0.4 + bend) / (0.62 * deep), 0, 1)
-        c = np.clip((y - face + 0.25 * bend * (np.abs(x) > 0.5 * mouth[0] + 0.8)) / (0.8 if not turf else 1.0), 0, 1)
+        c = np.clip((y - face + 0.20 * turf + 0.25 * bend * (np.abs(x) > 0.5 * mouth[0] + 0.8)) / (0.8 if not turf else 0.3 + 0.7 * np.clip((np.abs(x) - 0.33 * wide) / 0.6, 0, 1)), 0, 1)  # (earth lies right against the front of a house)
         lean = 1.0 if turf else 0.80 + 0.32 * S.noise(q, 0.11, 2, seed + 7).reshape(x.shape)  # one shoulder higher than the other
         h = high * lean * (a * (2 - a)) ** (0.8 if turf else 0.6) * (b * (2 - b)) ** (0.8 if turf else 0.6) * (0.70 + 0.30 * np.clip((y - face) / (0.35 * deep), 0, 1)) * c
         if turf:
@@ -1071,7 +1071,7 @@ def delved_house(k: Kit, m, f, wealth) -> None:
     """A home dug into a mound: a cut stone front, a round door, small deep windows and a chimney that comes up through the turf."""
     k.part("mound")
     w0, d0 = 9.5 + 2.5 * wealth, 9.0
-    up = crag(k, m, w0, d0, 4.5, (4.6, 2.3, 1.0), np.array([0.06, 0.066, 0.026]), True, m.d.seed % 40)
+    up = crag(k, m, w0, d0, 4.5, (4.6, 2.3, -0.1), np.array([0.06, 0.066, 0.026]), True, m.d.seed % 40)
     y = -0.5 * d0 + 0.95
     rng = k.part("front")
     tone = np.array([0.215, 0.205, 0.190]) * rng.uniform(0.85, 1.15)
