@@ -69,6 +69,7 @@ vehicles hitting each other or pushing loose solids, ruts pressed into the terra
 | 14 | Same frame asked in any order, half frames for motion blur | same result; between its neighbours |
 | 15 | Speed of a four-wheeler on terrain, processor | under 40 ms a frame |
 | 16 | Commands, undo, save and open, monkey presses the new entries, pictures from the real app | no error |
+| 18 | Hard wheels stay round and touch the ground; dropped 10 cm with no springs they knock at least 1.8 times as hard as tires, which knock twice as hard as springs | 2 mm |
 | 17 | Rig part saved from one model, fitted to another twice its size: joints land on the parts, moves the same angles | 1e-6 |
 
 ## Fresh check, 2026-12-25

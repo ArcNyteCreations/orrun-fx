@@ -14,7 +14,8 @@ G = 9.81
 AUTO_DENSITY = 200.0  # kg per m3 of the filled shape: a car's or a cart's mass over its outline
 WHEEL_SHARE = 0.04  # a wheel's mass next to the body's, unless its size says less
 SAG = 0.25  # springs left to the app give way by this share of the wheel's radius under the vehicle's weight
-STIFF_SAG = 0.02  # the same with the suspension off: next to nothing
+STIFF_SAG = 0.002  # the same with the suspension off: the wheels sit fast
+HARD_SAG = 0.002  # a hard wheel gives way by this share of its radius: what wood, iron and the ground under them give
 FORWARD = ("auto", "+X", "-X", "+Y", "-Y")
 WHICH = ("front", "rear", "all", "none", "by wheel")
 STEER = ("front", "rear", "all", "none", "drawbar", "by wheel")
@@ -28,13 +29,16 @@ class VehicleError(ValueError):
 @dataclass
 class Wheel:
     """One wheel. ``part`` is the field part that turns (its whole subtree), ``tire`` the part of it that squashes ("": the
-    outermost one). ``steer`` is its share of the steering angle (-1: against it), ``drive`` and ``brake`` its shares."""
+    outermost one). ``steer`` is its share of the steering angle (-1: against it), ``drive`` and ``brake`` its shares. ``hard``: it
+    never presses flat; ``sprung``: it has a spring (None: as the vehicle's Wheel Type and Suspension say)."""
 
     part: str
     tire: str = ""
     steer: float | None = None
     drive: float | None = None
     brake: float | None = None
+    hard: bool | None = None
+    sprung: bool | None = None
     more: list[str] = field(default_factory=list)  # other parts that turn with it (a hub cap)
 
     @staticmethod
@@ -42,22 +46,26 @@ class Wheel:
         if isinstance(d, str):
             d = {"part": d}
         if not isinstance(d, dict) or not isinstance(d.get("part"), str) or not d["part"]:
-            raise VehicleError('a wheel is {"part": name} (and tire, steer, drive, brake, more)')
-        odd = set(d) - {"part", "tire", "steer", "drive", "brake", "more"}
+            raise VehicleError('a wheel is {"part": name} (and tire, steer, drive, brake, hard, sprung, more)')
+        odd = set(d) - {"part", "tire", "steer", "drive", "brake", "hard", "sprung", "more"}
         if odd:
             raise VehicleError(f"wheel {d['part']}: unknown setting {sorted(odd)[0]!r}")
         for k in ("steer", "drive", "brake"):
             v = d.get(k)
             if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not -1 <= v <= 1):
                 raise VehicleError(f"wheel {d['part']}: {k} must be a number from -1 to 1")
+        for k in ("hard", "sprung"):
+            if d.get(k) is not None and not isinstance(d[k], bool):
+                raise VehicleError(f"wheel {d['part']}: {k} must be true or false")
         more = d.get("more") or []
         if not isinstance(more, list) or not all(isinstance(x, str) for x in more):
             raise VehicleError(f"wheel {d['part']}: more must list part names")
-        return Wheel(d["part"], str(d.get("tire") or ""), d.get("steer"), d.get("drive"), d.get("brake"), list(more))
+        return Wheel(d["part"], str(d.get("tire") or ""), d.get("steer"), d.get("drive"), d.get("brake"),
+                     d.get("hard"), d.get("sprung"), list(more))
 
     def to_dict(self) -> dict:
         d = {"part": self.part, "tire": self.tire, "steer": self.steer, "drive": self.drive, "brake": self.brake,
-             "more": self.more}
+             "hard": self.hard, "sprung": self.sprung, "more": self.more}
         return {k: v for k, v in d.items() if v not in ("", None, [])}
 
 
@@ -118,6 +126,8 @@ class Vehicle:
     anti_roll: float
     tire_spring: np.ndarray
     tire_damper: np.ndarray
+    hard: np.ndarray  # it never presses flat
+    sprung: np.ndarray  # it has a spring
     grip: float
     rolling: float
     steer: np.ndarray
@@ -314,15 +324,16 @@ def build(name: str, shape: Shape, wheels: list[Wheel], p: dict, pulls: float = 
     single = track < 0.3 * R
     balance = {"auto": single, "on": True, "off": False}[p["balance"]]
     load, _rest = standing_loads(hub, mass * G, [(back, pulls)] if pulls else [], None if stands else front)
-    sprung = bool(p["suspension"])
-    k = np.full(n, float(p["stiffness"])) if sprung and p["stiffness"] > 0 else load / ((SAG if sprung else STIFF_SAG) * shape.radius)
-    soft = max(float(p["softness"]), 0.004)
+    sprung = np.array([bool(p["suspension"]) if w.sprung is None else w.sprung for w in wheels])
+    hard = np.array([p["wheel_type"] == "hard" if w.hard is None else w.hard for w in wheels])
+    k = load / (np.where(sprung, SAG, STIFF_SAG) * shape.radius)
+    k = np.where(sprung, float(p["stiffness"]), k) if p["stiffness"] > 0 else k
+    soft = np.where(hard, HARD_SAG, max(float(p["softness"]), 0.004))
     kt = (load + wm * G) / (soft * shape.radius)
     lm = load / G
-    damping = float(p["damping"]) if sprung else 0.6
+    damping = np.where(sprung, float(p["damping"]), 0.3)
     travel = np.full(n, float(p["travel"])) if p["travel"] > 0 else 0.4 * shape.radius
-    if not sprung:
-        travel = 0.05 * shape.radius
+    travel = np.where(sprung, travel, 0.02 * shape.radius)
     I = shape.inertia * mass
     d = shape.com - com
     I = I + mass * (d @ d * np.eye(3) - np.outer(d, d))
@@ -331,7 +342,7 @@ def build(name: str, shape: Shape, wheels: list[Wheel], p: dict, pulls: float = 
     return Vehicle(
         name, shape, wheels, mass, com, I, hub, shape.radius.copy(), shape.width.copy(), wm, spin, load, k,
         2.0 * damping * np.sqrt(k * lm), travel, float(p["anti_roll"]), kt,
-        2.0 * 0.5 * (1.0 - float(p["tire_bounce"])) * np.sqrt(kt * wm) + 0.05 * (1.0 - float(p["tire_bounce"])) * np.sqrt(kt * lm),
+        2.0 * 0.5 * (1.0 - float(p["tire_bounce"])) * np.sqrt(kt * wm) + 0.05 * (1.0 - float(p["tire_bounce"])) * np.sqrt(kt * lm), hard, sprung,
         float(p["grip"]), float(p["rolling_resistance"]), steer, drive, brake, hand, math.radians(float(p["max_steering"])),
         float(p["ackermann"]), math.radians(float(p["camber"])), math.radians(float(p["caster"])), float(p["wobble"]),
         p["differential"], float(p["pull"]), float(p["braking"]), float(p["top_speed"]), _axles(hub, shape.radius), balance,

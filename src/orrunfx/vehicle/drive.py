@@ -419,7 +419,9 @@ class Run:
                 a = t.cars[i - 1].point(t.cars[i - 1].v.hitch) if i else t.towed.p
                 bar = c.R.T @ (a - c.point(v.pivot))
             sp = float(s.v @ c.R[:, 0])
-            out.append(Snap(s.x.copy(), s.q.copy(), s.u.copy(), s.turn.copy(), s.steer.copy(), s.press.copy(), s.normal.copy(),
+            # a hard wheel stays round: it is shown on the ground, by the hair that it and the ground gave way
+            lift = np.where(v.hard, s.press / np.maximum(s.normal @ c.R[:, 2], 0.5), 0.0)
+            out.append(Snap(s.x.copy(), s.q.copy(), s.u + lift, s.turn.copy(), s.steer.copy(), np.where(v.hard, 0.0, s.press), s.normal.copy(),
                             s.high.copy(), s.edge.copy(), bar, sp, s.load.copy(), s.slip.copy(), c.touch))  # fmt: skip
         return Frame(out, self.m, self.speed if self.want is None else self.want, corner, getattr(self, "off", 0.0))
 

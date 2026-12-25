@@ -13,7 +13,7 @@ import json
 import math
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -74,7 +74,7 @@ VEHICLE = {
     "mass": (_num("Mass", "kg", soft=(0.0, 3000.0), step=1.0, dec=1, help="Of the body, without its wheels (0: from its size)"), 0.0),
     "center_of_mass": (_place("Center of Mass", "Moved from the body's middle, in the vehicle's own directions: forward, left, up. Lower leans less in corners"), (0.0, 0.0, 0.0)),
     "wheel_mass": (_num("Wheel Mass", "kg", soft=(0.0, 60.0), step=0.5, dec=2, help="Of each wheel (0: from its size)"), 0.0),
-    "suspension": (_yes("Suspension", "Off: the wheels sit fast in the body, as on a wagon; only the tires give"), True),
+    "suspension": (_yes("Suspension", "Off: the wheels sit fast in the body, as on a farm cart, and every bump goes straight into it"), True),
     "stiffness": (_num("Stiffness", "N/m", soft=(0.0, 100000.0), step=100.0, dec=0, help="Of the spring at each wheel (0: from the weight on it)"), 0.0),
     "damping": (_num("Damping", hi=5.0, help="How soon it stops swinging: 0 swings on, 1 comes back without swinging"), 0.35),
     "travel": (_num("Travel", "m", soft=(0.0, 0.5), help="How far a wheel can go up or down (0: from its size)"), 0.0),
@@ -88,6 +88,7 @@ VEHICLE = {
     "braking": (_num("Max Braking", "m/s²", hi=1000.0, soft=(0.0, 20.0), step=0.1, dec=2, help="As far as the grip allows"), 9.0),
     "top_speed": (_num("Top Speed", "m/s", soft=(0.0, 80.0), step=0.5, dec=2, help="0: no limit"), 0.0),
     "grip": (_num("Tire Grip", hi=10.0, soft=(0.0, 2.0), help="Friction with the ground: about 1 on dry road, 0.7 wet, 0.3 snow, 0.1 ice"), 1.0),
+    "wheel_type": (_pick("Wheel Type", ("tire", "hard"), "Tire: air or rubber, presses flat under its load. Hard: wood, iron or solid plastic, always stays round and passes every bump on"), "tire"),
     "softness": (_num("Tire Softness", hi=0.3, soft=(0.0, 0.2), step=0.005, help="How far its own weight presses a tire flat, as a share of its radius"), 0.05),
     "tire_bounce": (_num("Tire Bounce", hi=1.0), 0.1),
     "rolling_resistance": (_num("Rolling Resistance", hi=1.0, soft=(0.0, 0.1), step=0.001, help="About 0.01 on road, 0.05 on grass, 0.2 in sand"), 0.012),
@@ -166,9 +167,7 @@ def _named(f: FieldModel, name: dict[str, str]) -> FieldModel:
 
 
 def _renamed(v: M.Vehicle, name: dict[str, str]) -> M.Vehicle:
-    from dataclasses import replace
-
-    ws = [M.Wheel(name[w.part], name.get(w.tire, w.tire), w.steer, w.drive, w.brake, [name[x] for x in w.more]) for w in v.wheels]
+    ws = [replace(w, part=name[w.part], tire=name.get(w.tire, w.tire), more=[name[x] for x in w.more]) for w in v.wheels]
     return replace(v, wheels=ws, bar=tuple(name[b] for b in v.bar))
 
 

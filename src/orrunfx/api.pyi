@@ -3099,8 +3099,9 @@ def vehicle_add(node: str, curve: str = '', ground: str = '', mode: str = 'follo
 def vehicle_wheels(node: str, wheels: list | None = None) -> dict:
     """
     Name a vehicle's wheels by hand, or read them (no ``wheels``). Each is a part name, or {part, tire: the part of it
-    that squashes, steer: -1 to 1 (its share of the steering, below 0 against it), drive and brake: 0 to 1, more: other
-    parts that turn with it}. An empty list finds them again. Returns each wheel with its measured middle, radius and
+    that squashes, steer: -1 to 1 (its share of the steering, below 0 against it), drive and brake: 0 to 1, hard: true for
+    wood, iron or solid plastic that never presses flat, sprung: false for a wheel that sits fast in the body, more: other
+    parts that turn with it}. Hard and sprung left out: as the vehicle's Wheel Type and Suspension say. An empty list finds them again. Returns each wheel with its measured middle, radius and
     width [m] and the weight on it [N].
 
     [group: vehicles; changes the scene (undoable)]

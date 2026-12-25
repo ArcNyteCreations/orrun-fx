@@ -114,6 +114,7 @@ class Spreadsheet(QWidget):
         self.setObjectName("panel")
         self.engine = engine
         self.node: str | None = None  # the node shown
+        self._behind = False  # it changed while hidden
         self.pinned: str | None = None
         self.cls = "point"
         self.frame = 0  # the timeline frame: animated nodes are shown as they are on it
@@ -231,8 +232,13 @@ class Spreadsheet(QWidget):
         if self.node:
             self.node_label.setText(self.node + ("  (pinned)" if self.pinned else ""))
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._behind:
+            self.refresh()
+
     def refresh(self) -> None:
-        """Re-read the node's geometry (after any scene change)."""
+        """Re-read the node's geometry (after any scene change); hidden behind another tab, once it is shown."""
         node = self.node
         if self.engine is None or not node or node not in self.engine.scene.graph["nodes"]:
             if self.pinned and node and self.engine is not None and node not in self.engine.scene.graph["nodes"]:
@@ -245,6 +251,9 @@ class Spreadsheet(QWidget):
             self.stack.setCurrentWidget(self.empty)
             return
         self.stack.setCurrentWidget(self.table)
+        self._behind = not self.isVisible() and not self.isWindow()
+        if self._behind:  # nobody sees it: reading a big node would hold the window up for nothing
+            return
         from ..core.commands import CommandError
 
         try:
