@@ -837,12 +837,17 @@ class _Maker:
             door = next((h for h in p.holes.get((0, 0), []) if h.name == "front"), None)
             if door is not None:
                 w = self.walls[(0, 0, 0)]
+                tone = np.array([0.26, 0.10, 0.05]) if d.kind != "smithy" else np.array([0.06, 0.07, 0.09])
+                if any(o[0] == "awning" for o in d.extras) and not w.ragged:  # on the front of the awning, which is where the bracket would go
+                    z = min(door.hi + 0.42, p.storeys[0].z + p.storeys[0].high - 0.1)
+                    k.plank(w.at(0.5 * (door.a + door.b), z - 0.42, -1.86), w.u, w.out, (1.05, 0.36, 0.035), tone)
+                    return
                 x = door.b + 0.5 if door.b + 0.9 < w.length else door.a - 0.5
                 z = door.hi + 0.45
                 k.beam(w.at(x, z, 0.1), w.at(x, z, -0.95), 0.06, tone=self.oak)
                 for s in (-0.35, -0.80):
                     k.add("bar", w.at(x, z - 0.10, s), frame(Z, w.u), (0.16, 0.8, 0.8), dims=(1, 1, 1))
-                k.plank(w.at(x, z - 0.42, -0.575), w.out, w.u, (0.62, 0.46, 0.035), np.array([0.26, 0.10, 0.05]) if d.kind != "smithy" else np.array([0.06, 0.07, 0.09]))
+                k.plank(w.at(x, z - 0.42, -0.575), w.out, w.u, (0.62, 0.46, 0.035), tone)
         elif what == "awning":
             w = self.walls.get((0, 0, 0))
             door = next((h for h in p.holes.get((0, 0), []) if h.name == "front"), None)
