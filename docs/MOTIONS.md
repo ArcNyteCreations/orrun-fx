@@ -38,6 +38,10 @@ Degrees: 0 looks along -Y, 90 along +X.
 **What counts as an object.** Anything in the object list, by its id or the name shown there: simulated objects and the shapes from
 Add > Shape alike.
 
+**Things that move.** Someone goes to, sits on or looks at where the thing is at the frame the direction starts, not where it was when
+the shot began, and doesn't follow it after that. `in_the_way` compares both frame by frame. What a simulation carries counts from
+where it carried it, as far as it has been run.
+
 **Sitting.** The seat is the object's largest level part at a height that person can sit at, so a child gets no answer for a
 bar stool, but an error that says which heights fit. They sit with their back to the backrest; without one, on the side they come from.
 For a chair made of several objects, name the seat or give a point on top of it.

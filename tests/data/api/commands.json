@@ -301,6 +301,12 @@
    "to": "optional",
    "turn": "optional"
   },
+  "animate_objects": {
+   "by": "required",
+   "frame": "optional",
+   "objects": "required",
+   "seconds": "optional"
+  },
   "api_docs": {
    "names": "required"
   },
@@ -1319,6 +1325,7 @@
   "character_say": {
    "feeling": "optional",
    "frame": "optional",
+   "head": "optional",
    "language": "optional",
    "name": "required",
    "sound": "optional",

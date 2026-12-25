@@ -867,6 +867,15 @@ def animate_move(name: str, to: list | None = None, by: list | None = None, star
     [group: move; changes the scene (undoable)]
     """
 
+def animate_objects(objects: list, by: list, frame: float = 0.0, seconds: float = 2.0) -> dict:
+    """
+    animate_move for several objects as one: each goes ``by`` the same offset [x, y, z] in metres from where it is at
+    ``frame``, in ``seconds``. One that has a Move already keeps its times and goes to that place instead. What hangs on
+    another one of them rides along. One undo step; when one of them can't go, none does.
+
+    [group: move; changes the scene (undoable)]
+    """
+
 def stop_moving(name: str) -> dict:
     """
     Take away the move that animate_move gave to something nodes make: it stands where it was made again, and what was
@@ -3266,12 +3275,13 @@ def character_look_at(name: str, target: list | str, frame: float = 0.0, seconds
     [group: people; changes the scene (undoable)]
     """
 
-def character_say(name: str, text: str = '', voice: str = '', sound: str = '', frame: float = 0.0, feeling: str = '', strength: float = 1.0, volume: float = 1.0, language: str = 'English') -> dict[str, Any]:
+def character_say(name: str, text: str = '', voice: str = '', sound: str = '', frame: float = 0.0, feeling: str = '', strength: float = 1.0, volume: float = 1.0, language: str = 'English', head: float = 1.0) -> dict[str, Any]:
     """
     Character ``name`` says a line from ``frame``, with lip sync. Give a recording (``sound``: a WAV), or ``text``
     and a description of the ``voice`` ("a ten year old girl, clear and soft, full of wonder"): then the voice is
     made up from that description (Qwen3-TTS; no real person's voice is copied). ``feeling`` (an expression's name)
-    colours how the mouth moves, ``strength`` how far. The line's face is a layer named after it, its sound goes
+    colours how the mouth moves, ``strength`` how far. ``head``: how much the head moves with the voice (0 not at all, 1 as people's
+    do); the eyes stay on what they look at. The line's face is a layer named after it, its sound goes
     into rendered videos. One undo step. Needs the audio2face component, and qwen3-tts for ``text``.
 
     [group: people; changes the scene (undoable)]
@@ -3347,7 +3357,7 @@ def character_pose(name: str, pose: str = 'relaxed', frame: float | None = None,
 
 def character_walk_to(name: str, target: list | str, frame: float | None = None, gait: str = 'walk', speed: float = 1.0, via: list | None = None, facing: float | list | str | None = None, distance: float | None = None) -> dict[str, Any]:
     """
-    Person ``name`` walks to ``target`` ([x, y] in metres, an object or another person) from ``frame`` (None: when
+    Person ``name`` walks to ``target`` ([x, y] in metres, an object or another person, where it is then) from ``frame`` (None: when
     their motion so far ends), and stands there: the strides are fitted so that they arrive exactly. ``gait``: walk,
     run, sneak, limp... (the motions of ``list_character_motions`` with a speed); ``speed`` 0.5 to 2 times its own.
     ``via``: points to pass on the way. ``facing`` at the end: degrees (0 looks along -Y, 90 along +X), or a point,

@@ -60,7 +60,10 @@ class CurveCommands:
                   radius: float = 0.01) -> dict:
         """Add a Field Spline (shown in the viewport) through ``points`` ([[x, y, z], ...], at least two; auto
         handles), swept with a ``profile`` (circle, rect, custom) of ``radius``. One undo step."""
-        pts = [CV.point(p) for p in (points or [[-0.15, 0, 0], [0.15, 0, 0]])]
+        try:
+            pts = [CV.point(p) for p in (points or [[-0.15, 0, 0], [0.15, 0, 0]])]
+        except (TypeError, ValueError) as e:  # (TypeError: ``points`` is no list)
+            raise _err(str(e)) from None
         if len(pts) < 2:
             raise _err("a curve needs at least two points")
         text = json.dumps(CV.recalc(pts), separators=(",", ":"))

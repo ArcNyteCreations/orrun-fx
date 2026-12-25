@@ -126,6 +126,7 @@ class PerformCommands(DressCommands):
         scene: Any
         _undo: list
 
+        def _box_at(self, b, frame: float) -> Any: ...
         def _find(self, name: str) -> Any: ...
         def _tools_write(self, label: str, c, **fields) -> None: ...
         def _creator_label(self, label: str) -> None: ...
@@ -232,8 +233,7 @@ class PerformCommands(DressCommands):
 
         c, _face, _s = self._face_of(name)
         if style == "none":
-            face = {"beard", "beard_length", "brows"} & set(c.hairstyle)  # a beard or shaped brows stay, in their colour
-            new: dict = {k: v for k, v in c.hairstyle.items() if k in FACE_KEYS} if face else {}
+            new: dict = {k: v for k, v in c.hairstyle.items() if k in FACE_KEYS}  # beard and brows stay, in their colour
         else:
             new = {**(c.hairstyle if c.hairstyle.get("style") == style else
                       {k: v for k, v in c.hairstyle.items() if k in ("count", *FACE_KEYS)}), "style": style}  # fmt: skip
@@ -269,7 +269,7 @@ class PerformCommands(DressCommands):
         before = len(self._undo)
         got = self.char_rig_import_motion(name, str(path), start=at)
         c = self._find(name)
-        if m.get("posture"):
+        if m.get("posture") and gaze.has_limbs(c):
             clip = motion_of(str(path))[0]
             p, n = clip.positions, list(clip.names)
             across = p[:, n.index("LeftHip")] - p[:, n.index("RightHip")]
@@ -282,7 +282,7 @@ class PerformCommands(DressCommands):
                     d = p[:, n.index(side + b)] - p[:, n.index(side + a)]
                     limbs[f"{s}_{limb}"] = np.stack([(d * x).sum(1), (d * y).sum(1), d[:, 2]], 1).mean(0)
             bare = copy.copy(c)  # as the motion alone leaves it
-            object.__setattr__(bare, "layers", [ly for ly in c.layers if ly["name"] != POSTURE])
+            object.__setattr__(bare, "layers", [ly for ly in c.layers if ly["name"] not in {POSTURE, LOOK, *(x["name"] for x in c.speech)}])
             channels = gaze.posture(bare, limbs, at * float(c.fps))
             layers = [ly for ly in c.layers if ly["name"] != POSTURE]
             self._tools_write(f"posture of {name}", c, layers=[
@@ -387,7 +387,9 @@ class PerformCommands(DressCommands):
 
             made = None if target in self.scene.object_names() else places.shape(self, target, float(frame))
             obj = made[0] if made else self._find(target)
-            at = 0.5 * (made[1].lo + made[1].hi) if made else getattr(obj, "position", None)
+            boxed = any(obj is b for b in (*self.scene.rigid_boxes, *self.scene.animated_boxes))
+            corners = self._box_at(obj, float(frame)) if boxed else None  # where it is then
+            at = 0.5 * (made[1].lo + made[1].hi) if made else corners.mean(0) if corners is not None else getattr(obj, "position", None)
             if at is None:
                 raise _err(f"{target!r} has no place to look at; give [x, y, z]")
             if any(obj is c for c in self.scene.characters):
@@ -415,11 +417,13 @@ class PerformCommands(DressCommands):
 
     # -- the voice ------------------------------------------------------------------------------------------------
     def character_say(self, name: str, text: str = "", voice: str = "", sound: str = "", frame: float = 0.0,
-                      feeling: str = "", strength: float = 1.0, volume: float = 1.0, language: str = "English") -> dict[str, Any]:  # fmt: skip
+                      feeling: str = "", strength: float = 1.0, volume: float = 1.0, language: str = "English",
+                      head: float = 1.0) -> dict[str, Any]:  # fmt: skip
         """Character ``name`` says a line from ``frame``, with lip sync. Give a recording (``sound``: a WAV), or ``text``
         and a description of the ``voice`` ("a ten year old girl, clear and soft, full of wonder"): then the voice is
         made up from that description (Qwen3-TTS; no real person's voice is copied). ``feeling`` (an expression's name)
-        colours how the mouth moves, ``strength`` how far. The line's face is a layer named after it, its sound goes
+        colours how the mouth moves, ``strength`` how far. ``head``: how much the head moves with the voice (0 not at all, 1 as people's
+        do); the eyes stay on what they look at. The line's face is a layer named after it, its sound goes
         into rendered videos. One undo step. Needs the audio2face component, and qwen3-tts for ``text``."""
         from ..anim import keys as K
         from ..audio import wav
@@ -458,12 +462,21 @@ class PerformCommands(DressCommands):
         channels = {CHANNEL + q: [K.make(a + i, round(float(v), 4), "linear") for i, v in enumerate(w[:, j])]
                     for j, q in enumerate(track.names)
                     if q in face.index and not q.startswith(OURS) and w[:, j].max() > 0.01}  # fmt: skip
+        nod = _number("head", head, 0.0, 3.0)
+        if nod:
+            from . import gaze, talk
+
+            first = max(0, int(np.floor(a - talk.BREATH_SECONDS * float(c.fps))))
+            frames = np.arange(first, int(np.ceil(a)) + n + int(0.5 * float(c.fps)) + 1, dtype=float)
+            turns = nod * talk.head_turns(x.mean(1) if x.ndim == 2 else x, rate, (frames - a) / float(c.fps), len(x) % 9973)
+            turns[[0, -1]] = 0.0
+            channels |= gaze.nods(c, turns, frames) | gaze.held(turns, frames)
         taken = {x["name"] for x in c.speech} | {x["name"] for x in c.layers}
         line = next(f"line {i}" for i in range(1, 10**6) if f"line {i}" not in taken)
         said = {"name": line, "sound": str(path), "start": a, "volume": vol, "text": text}
         self._face_layer(c, line, channels, f"{name} says a line", speech=[*c.speech, said])
         return {"name": name, "line": line, "sound": str(path), "seconds": round(len(x) / rate, 3),
-                "start": float(frame), "end": float(frame) + n / s, "shapes": sorted(p[len(CHANNEL):] for p in channels)}  # fmt: skip
+                "start": float(frame), "end": float(frame) + n / s, "shapes": sorted(p[len(CHANNEL):] for p in channels if p.startswith(CHANNEL) and not p[len(CHANNEL):].startswith(OURS))}  # fmt: skip
 
     def character_stop_saying(self, name: str, line: str) -> dict[str, Any]:
         """Take a line (its name from ``character_say``) and its lip sync off character ``name``. One undo step."""

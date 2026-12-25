@@ -47,3 +47,13 @@ def test_save_load_roundtrip(tmp_path):
     assert np.allclose(t.gaussians.positions, s.gaussians.positions)
     a, b = s.merged_triangles(), t.merged_triangles()
     assert all(np.array_equal(x, y) for x, y in zip(a, b))
+
+
+def test_used_points_are_uniques():
+    from orrunrender.scene import used_points
+
+    rng = np.random.default_rng(0)
+    for ids in (rng.integers(5, 900, (400, 3)), rng.integers(0, 2**40, (50, 3)), np.zeros((0, 3), np.int64), np.array([[7, 7, 7]], np.uint32)):
+        used, local = used_points(ids)
+        want, back = np.unique(ids.ravel(), return_inverse=True)
+        assert used.dtype == want.dtype and np.array_equal(used, want) and np.array_equal(local, back)
