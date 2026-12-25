@@ -35,7 +35,7 @@ SETTLE = 0.6  # seconds the sewn outfit hangs on the resting body before it is k
 MOVE = 1.2  # seconds the body takes from rest to the first pose
 MEET = 0.25  # the last part of the move, in which the body meets the shot's first frame exactly
 SETTLED = 0.03  # [m/s] cloth slower than this (its 95th percentile) hangs still
-DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches")  # of a garment: how renders draw it
+DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches", "quilt", "bindings")  # of a garment: how renders draw it
 MOST_SETTLE = 1.5  # seconds to wait for that at most
 SAME_POSE = 0.05  # degrees
 
@@ -179,7 +179,7 @@ def key_of(scene, r: dict) -> str:
     do not count."""
     def cut(o) -> dict:
         d = asdict(as_shut(o) if hasattr(o, "closures") else o)  # when it opens is the shot's business, not the fitting's
-        for k in ("pin", "group", "frays", "size", "sizes", "quilt", "bindings", "closures", *DRAWN):
+        for k in ("pin", "group", "frays", "size", "sizes", "closures", *DRAWN):
             d.pop(k, None)
         for p in d.get("panels", ()):
             for k in ("layout", "notches", "mirror", "grade"):  # the 2D pattern window's own

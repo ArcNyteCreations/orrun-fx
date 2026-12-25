@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The sidebar's Fabric: what a cloth is made of and how stiffly it bends, for all of its panels at once (set_fabric), and how final renders draw it (set_cloth_finish)."""
+"""The sidebar's Fabric: what a cloth is made of and how stiffly it bends, for all of its panels at once (set_fabric), how final renders draw it
+(set_cloth_finish, set_garment_trim), and when its buttons or zipper open (set_closure)."""
 
 from __future__ import annotations
 
@@ -77,7 +78,8 @@ def finish_panel(win, name: str) -> PropPanel:
         t.toggled.connect(lambda v: win.send("set_cloth_finish", garment=name, **{key: v}))
         return t
 
-    def number(word: str, value: float, lo: float, hi: float, decimals: int, step: float, tip: str, send, suffix: str = "") -> ScrubSpinBox:
+    def number(word: str, value: float, lo: float, hi: float, decimals: int, step: float, tip: str, send, suffix: str = "",
+               command: str = "set_cloth_finish") -> ScrubSpinBox:  # fmt: skip
         s = ScrubSpinBox()
         s.setRange(lo, hi)
         s.setDecimals(decimals)
@@ -93,7 +95,7 @@ def finish_panel(win, name: str) -> PropPanel:
         def done() -> None:
             if s.value() != last[0]:
                 last[0] = s.value()
-                win.send("set_cloth_finish", garment=name, **send(s.value()))
+                win.send(command, garment=name, **send(s.value()))
 
         s.editingFinished.connect(done)
         return s
@@ -123,7 +125,99 @@ def finish_panel(win, name: str) -> PropPanel:
     grid.addWidget(lab, 4, 0)
     grid.addWidget(levels, 4, 1)
     grid.addWidget(stitches, 5, 0, 1, 2)
+    quilt = number("Quilting", g.quilt["spacing"] * 1000 if g.quilt else 0.0, 0.0, 100.0, 0, 5, "How wide the padded channels are; 0 is none",
+                   lambda v: {"quilting": 0.0 if v < 7.5 else max(v, 15.0) / 1000}, " mm", "set_garment_trim")  # fmt: skip
+    quilt.setSpecialValueText("None")
+    now = g.bindings[0] if g.bindings else None
+    tape = QComboBox()
+    tape.setAccessibleName("Binding")
+    tape.setToolTip("A tape folded over every open edge")
+    tape.addItem("None", "none")
+    for m in M.SHEETS:
+        tape.addItem(m.replace("_", " ").capitalize(), m)
+    tape.setCurrentIndex(max(tape.findData(now["material"]), 0) if now else 0)
+    tape.activated.connect(lambda _i: win.send("set_garment_trim", garment=name, binding=tape.currentData()))
+    wide = number("Binding width", now["width"] * 1000 if now else 12.0, 4.0, 40.0, 0, 1, "How far the tape reaches onto the cloth",
+                  lambda v: {"binding_width": v / 1000}, " mm", "set_garment_trim")  # fmt: skip
+    wide.setEnabled(now is not None)
+    for row, (word, w) in enumerate((("Quilting", quilt), ("Binding", tape), ("Binding width", wide)), 6):
+        lab = QLabel(word)
+        lab.setObjectName("fieldLabel")
+        grid.addWidget(lab, row, 0)
+        grid.addWidget(w, row, 1)
     box.body_layout.addLayout(grid)
+    return box
+
+
+def closures_panel(win, name: str) -> PropPanel | None:
+    """When the garment's buttons and zippers open and close, in frames of the shot. None: it has none."""
+    from .main_window import ScrubSpinBox
+
+    scene = win.engine.scene
+    g = next(g for g in scene.garments if g.name == name)
+    if not g.closures:
+        return None
+    fps = float(scene.settings.fps)
+    box = PropPanel("Buttons and zippers")
+    for c in g.closures:
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
+        first = QComboBox()
+        first.setAccessibleName("Opens from")
+        first.setToolTip("The end that opens first; closing runs the other way")
+        first.addItem("Top", "top")
+        first.addItem("Bottom", "bottom")
+        first.setCurrentIndex(first.findData(c.get("first", "top")))
+        rows = {}
+        for r, (word, key, tip) in enumerate((("Opens", "opens", "Opens in the shot, between these frames"),
+                                              ("Closes", "closes", "Closes in the shot, between these frames"))):  # fmt: skip
+            t = QCheckBox(word)
+            t.setAccessibleName(f"{c['kind'].capitalize()} {word.lower()}")
+            t.setToolTip(tip)
+            t.setChecked(bool(c.get(key)))
+            ends = []
+            span = c.get(key) or ((1.0, 2.0) if key == "opens" else (3.0, 4.0))
+            for w, v in zip(("from", "to"), span, strict=True):
+                s = ScrubSpinBox()
+                s.setRange(0, 100000)
+                s.setDecimals(0)
+                s.setValue(round(v * fps))
+                s.setPrefix(f"{w} ")
+                s.setButtonSymbols(ScrubSpinBox.ButtonSymbols.NoButtons)
+                s.setAccessibleName(f"{word} {w} frame")
+                s.setToolTip(tip)
+                s.setEnabled(t.isChecked())
+                ends.append(s)
+            rows[key] = (t, ends)
+            grid.addWidget(t, r, 0)
+            for k, s in enumerate(ends):
+                grid.addWidget(s, r, k + 1)
+
+        def send(_v=None, c=c, rows=rows, first=first) -> None:
+            what: dict = {k: [e.value() / fps for e in ends] if t.isChecked() else None for k, (t, ends) in rows.items()}
+            for v in what.values():
+                if v:
+                    v[1] = max(v)
+            if (what["opens"], what["closes"], first.currentData()) != (c.get("opens"), c.get("closes"), c.get("first", "top")):
+                target = win.slider.value()
+                win.cancel_cook()
+                win.stop()
+                win.send("set_closure", garment=name, closure=c["name"], start=first.currentData(), **what)
+                win._scene_changed(target)
+
+        for t, ends in rows.values():
+            t.toggled.connect(send)
+            for s in ends:
+                s.editingFinished.connect(send)
+        first.activated.connect(send)
+        lab = QLabel("Opens from")
+        lab.setObjectName("fieldLabel")
+        grid.addWidget(lab, 2, 0)
+        grid.addWidget(first, 2, 1, 1, 2)
+        box.body_layout.addLayout(grid)
     return box
 
 
@@ -136,4 +230,4 @@ def _send(win, name: str, **what) -> None:
     win._scene_changed(target)
 
 
-__all__ = ["finish_panel", "panel"]
+__all__ = ["closures_panel", "finish_panel", "panel"]

@@ -466,9 +466,16 @@ def trim(g: Garment, p) -> None:
         g.subdivisions = 3
         g.contact_offset = max(g.contact_offset, 0.003)
     if p.binding:
-        sewn = {(s.a, s.a_edge) for s in g.seams} | {(s.b, s.b_edge) for s in g.seams}
-        g.bindings = [{"panel": q.name, "edge": e, "width": 0.012, "material": p.binding}
-                      for q in g.panels if q.name != "neckband" for e in range(len(q.outline)) if (q.name, e) not in sewn and not _held(q, e)]  # fmt: skip
+        g.bindings = [{"panel": q, "edge": e, "width": 0.012, "material": p.binding} for q, e in free_edges(g)]
+
+
+def free_edges(g: Garment) -> list[tuple[str, int]]:
+    """Every edge that shows as an edge: not sewn to another, and not stitched down as a pocket is."""
+    sewn = {(s.a, s.a_edge) for s in g.seams} | {(s.b, s.b_edge) for s in g.seams}
+    for c in g.closures:  # an opened zipper's edges are put aside, not free
+        if c["kind"] == "zipper":
+            sewn |= {(c["a"], c["a_edge"]), (c["b"], c["b_edge"])}
+    return [(q.name, e) for q in g.panels if q.name != "neckband" for e in range(len(q.outline)) if (q.name, e) not in sewn and not _held(q, e)]
 
 
 def _held(q: Panel, e: int) -> bool:

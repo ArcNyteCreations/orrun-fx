@@ -1505,9 +1505,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
               motion: str | None = None, resolution: float | None = None, replace: bool = True,
               character: str | None = None) -> dict:  # fmt: skip
         """Dress a person made in the app (``character``: their name), a body from import_character, or a box mannequin in an outfit drafted as real sewing patterns: tops (shirt, tunic, dress, robe,
-        hoodie; length waist|hip|thigh|knee|calf|ankle, sleeves none|short|elbow|long, neckline round|v|boat,
-        fit and sleeve_fit fitted|regular|loose, collar none|stand, hood), skirts and trousers (rise low|mid|high;
-        trousers thigh to ankle), capes, belts (buckle material) and belt items (pouch, sheath, canteen).
+        coat, gambeson, tabard, hoodie; length waist|hip|thigh|knee|calf|ankle, sleeves none|short|elbow|long, neckline round|v|boat,
+        fit and sleeve_fit fitted|regular|loose, collar none|stand|shirt, hood, opening none|front, closure none|buttons|zipper|clasp,
+        cuffs none|band|turned, pockets, quilt, binding, sides sewn|open; up to four tops in layers, each with its own name), skirts and trousers (rise low|mid|high;
+        trousers thigh to ankle; skirt pleats none|knife|box), capes (around: a cloak, with or without a hood), belts (buckle material) and belt items (pouch, sheath, canteen).
         Give a plain-English description, or an outfit spec ({name, body: {height, chest, waist, hips, arm_angle,
         position}, pieces: [{kind, material, length, sleeves, neckline, fit, sleeve_fit, collar, hood, rise, flare,
         buckle, items: [{kind, material, side}]}], resolution, motion: still|sway}; plan_outfit returns its JSON
@@ -1606,6 +1607,41 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self.scene.outfits = [x for x in self.scene.outfits if x["name"] != r["name"]]
         self._invalidate()
         return {"name": r["name"], "removed": there}
+
+    @_guarded(mutates=False)
+    def save_outfit(self, name: str, path: str) -> dict:
+        """Save a person's sewn outfit (``name``: the outfit or the person) to a file of its own, to put on somebody else."""
+        from ..cloth import outfit_file, worn
+
+        r = worn.record_of(self.scene, name)
+        if r is None:
+            raise CommandError(f"no sewn outfit called {name!r}")
+        p = _path(path)
+        try:
+            d = outfit_file.save(self.scene, r, p)
+        except (OSError, ValueError) as e:
+            raise CommandError(f"could not save the outfit: {e}") from None
+        return {"path": str(p), "pieces": sorted(d["garments"]), "edited": d["edited"]}
+
+    @_guarded(mutates=True)
+    def load_outfit(self, path: str, character: str) -> dict:
+        """Put a saved outfit on a person: its patterns are cut again to their body; fabrics, stitches, finish and closing times
+        come along. Patterns changed by hand are kept only on a body of the same size (the notes say which were not). Call
+        fit_outfit next. One undo step."""
+        from ..cloth import outfit_file
+
+        if not any(c.name == character for c in self.scene.characters):
+            raise CommandError(f"no person called {character!r} in the scene")
+        try:
+            data = outfit_file.read(_path(path))
+            trial = Scene.from_dict(self.scene.to_dict())
+            outfit_file.put_on(trial, data, character)
+            self._checkpoint(f"outfit for {character}")
+            summary = outfit_file.put_on(self.scene, data, character)
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            raise CommandError(f"could not put it on: {e}") from None
+        self._invalidate()
+        return summary
 
     def cancel_fit(self) -> bool:
         """Stop a running fit_outfit after the frame it is on (safe from any thread). The outfit stays as it was."""
@@ -4087,7 +4123,7 @@ for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMM
     setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
 # pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
-    setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points", "list_body_guides",
+    setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points", "list_body_guides", "list_closures",
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node networks N3)
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
@@ -4165,7 +4201,8 @@ for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS):  # the animation core: each key/c
 
 COMMANDS = [
     "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "sim_report", "set_tank", "create_object", "delete_object",
-    "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
+    "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit", "fit_outfit", "cancel_fit", "list_worn", "take_off_outfit", "save_outfit", "load_outfit",
+   
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",

@@ -290,12 +290,61 @@ def plan_outfit(description: str, name: str = 'character') -> dict:
     [group: cloth; reads only]
     """
 
+def fit_outfit(name: str, again: bool = False) -> dict:
+    """
+    Fit a person's sewn outfit (``name``: the outfit or the person): it is sewn on their resting body, then the body
+    moves into the shot's first pose with the clothes on, and the shot starts dressed like that. Needed after dress,
+    after a pattern changes and after the first pose changes (then only the move is done again; ``again`` sews anew).
+    Takes from seconds to minutes and says how far it is; cancel_fit stops it. One undo step.
+
+    [group: cloth; changes the scene (undoable)]
+    """
+
+def cancel_fit() -> bool:
+    """
+    Stop a running fit_outfit after the frame it is on (safe from any thread). The outfit stays as it was.
+
+    [group: cloth; reads only]
+    """
+
+def list_worn() -> list[dict]:
+    """
+    Every sewn outfit on a person: its name, the person, its pieces, its spec, and whether it is "fitted" to how the
+    shot starts, "pose" (sewn, but the shot starts in another pose now) or "new" (not fitted since it was cut).
+
+    [group: cloth; reads only]
+    """
+
+def take_off_outfit(name: str) -> dict:
+    """
+    Take a sewn outfit off a person (``name``: the outfit or the person): its pieces leave the scene. One undo step.
+
+    [group: cloth; changes the scene (undoable)]
+    """
+
+def save_outfit(name: str, path: str) -> dict:
+    """
+    Save a person's sewn outfit (``name``: the outfit or the person) to a file of its own, to put on somebody else.
+
+    [group: cloth; reads only]
+    """
+
+def load_outfit(path: str, character: str) -> dict:
+    """
+    Put a saved outfit on a person: its patterns are cut again to their body; fabrics, stitches, finish and closing times
+    come along. Patterns changed by hand are kept only on a body of the same size (the notes say which were not). Call
+    fit_outfit next. One undo step.
+
+    [group: cloth; changes the scene (undoable)]
+    """
+
 def dress(description: str = '', outfit: dict | None = None, name: str | None = None, motion: str | None = None, resolution: float | None = None, replace: bool = True, character: str | None = None) -> dict:
     """
     Dress a person made in the app (``character``: their name), a body from import_character, or a box mannequin in an outfit drafted as real sewing patterns: tops (shirt, tunic, dress, robe,
-    hoodie; length waist|hip|thigh|knee|calf|ankle, sleeves none|short|elbow|long, neckline round|v|boat,
-    fit and sleeve_fit fitted|regular|loose, collar none|stand, hood), skirts and trousers (rise low|mid|high;
-    trousers thigh to ankle), capes, belts (buckle material) and belt items (pouch, sheath, canteen).
+    coat, gambeson, tabard, hoodie; length waist|hip|thigh|knee|calf|ankle, sleeves none|short|elbow|long, neckline round|v|boat,
+    fit and sleeve_fit fitted|regular|loose, collar none|stand|shirt, hood, opening none|front, closure none|buttons|zipper|clasp,
+    cuffs none|band|turned, pockets, quilt, binding, sides sewn|open; up to four tops in layers, each with its own name), skirts and trousers (rise low|mid|high;
+    trousers thigh to ankle; skirt pleats none|knife|box), capes (around: a cloak, with or without a hood), belts (buckle material) and belt items (pouch, sheath, canteen).
     Give a plain-English description, or an outfit spec ({name, body: {height, chest, waist, hips, arm_angle,
     position}, pieces: [{kind, material, length, sleeves, neckline, fit, sleeve_fit, collar, hood, rise, flare,
     buckle, items: [{kind, material, side}]}], resolution, motion: still|sway}; plan_outfit returns its JSON
@@ -1293,6 +1342,31 @@ def set_cloth_finish(garment: str, solidify: bool | None = None, thickness: floa
     [group: pattern; changes the scene (undoable)]
     """
 
+def set_garment_trim(garment: str, quilting: float | None = None, binding: str | None = None, binding_width: float | None = None) -> dict:
+    """
+    What a tailor adds to a garment, drawn in final renders: ``quilting`` = the width of its stitched channels in metres
+    (0.015 to 0.1; 0 takes it out), ``binding`` = the material of a tape folded over every open edge ("none" takes it off)
+    and ``binding_width`` in metres (0.004 to 0.04). One undo step.
+
+    [group: pattern; changes the scene (undoable)]
+    """
+
+def list_closures(garment: str) -> list[dict]:
+    """
+    The buttons and zippers of a garment that can open and close in the shot: name, kind, and when they do.
+
+    [group: pattern; reads only]
+    """
+
+def set_closure(garment: str, closure: str = '', opens: list[float] | None = None, closes: list[float] | None = None, start: str = 'top') -> dict:
+    """
+    When a garment's buttons or zipper open and close in the shot: ``opens`` and ``closes`` are [start, end] in seconds,
+    one button or tooth after the other from ``start`` (top or bottom; closing runs back the other way). Neither: it
+    stays shut. The outfit does not need fitting again. One undo step.
+
+    [group: pattern; changes the scene (undoable)]
+    """
+
 def duplicate_panel(garment: str, panel: str, name: str, mirror: str = 'none') -> dict:
     """
     Copy a panel (seams are not copied). mirror "u" flips it left to right (a left sleeve from a right
@@ -1434,6 +1508,29 @@ def arrange_panel(garment: str, panel: str, point: str, wrap: bool = True, offse
     changes; simulate to sew it.
 
     [group: pattern; changes the scene (undoable)]
+    """
+
+def add_body_guide(name: str, character: str, start: str, end: str, radius: float, depth: float = 0.0, points: int = 4) -> dict:
+    """
+    Add a guide of your own to a person's body: a cylinder between two of their joints (``start`` to ``end``, as
+    list_body_guides names them), ``radius`` wide and ``depth`` deep [m] (0: round), with ``points`` places around it near each
+    end that panels can be put on (arrange_panel). For a bag, a tail, a forearm guard. A guide of the same name is replaced.
+
+    [group: pattern; changes the scene (undoable)]
+    """
+
+def remove_body_guide(name: str) -> dict:
+    """
+    Take a body guide away. Panels already put on it stay where they are.
+
+    [group: pattern; changes the scene (undoable)]
+    """
+
+def list_body_guides(character: str = '') -> dict:
+    """
+    The body guides you added, and with ``character`` that person's joints a guide can go between.
+
+    [group: pattern; reads only]
     """
 
 def set_edge_length(garment: str, panel: str, edge: int, length: float, anchor: str = 'start') -> dict:
@@ -1603,32 +1700,6 @@ def trace_pattern(garment: str, image: str, width: float = 1.0, name: str = 'tra
     auto_sew and arrange_panel. Returns {garment, panels, warnings}.
 
     [group: pattern; changes the scene (undoable)]
-    """
-
-
-# --- other -----------------------------------------------------------------------------------------------
-
-def add_body_guide(name: str, character: str, start: str, end: str, radius: float, depth: float = 0.0, points: int = 4) -> dict:
-    """
-    Add a guide of your own to a person's body: a cylinder between two of their joints (``start`` to ``end``, as
-    list_body_guides names them), ``radius`` wide and ``depth`` deep [m] (0: round), with ``points`` places around it near each
-    end that panels can be put on (arrange_panel). For a bag, a tail, a forearm guard. A guide of the same name is replaced.
-
-    [group: other; changes the scene (undoable)]
-    """
-
-def remove_body_guide(name: str) -> dict:
-    """
-    Take a body guide away. Panels already put on it stay where they are.
-
-    [group: other; changes the scene (undoable)]
-    """
-
-def list_body_guides(character: str = '') -> dict:
-    """
-    The body guides you added, and with ``character`` that person's joints a guide can go between.
-
-    [group: other; reads only]
     """
 
 

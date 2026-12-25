@@ -349,7 +349,7 @@ def test_mesh_objects_that_are_not_displayed_are_under_the_mouse_too(empty):
     assert name == "chair" and np.allclose(at, mid, atol=1e-6)
 
 
-def test_describe_outfit_cuts_then_fits(page, monkeypatch):
+def test_describe_outfit_cuts_then_fits(page, monkeypatch, tmp_path):
     from orrunfx.cloth import worn as W
 
     def run(s, seconds, tell, still_after=None):  # stands in for the solver
@@ -373,9 +373,42 @@ def test_describe_outfit_cuts_then_fits(page, monkeypatch):
     assert p.stop_btn.isVisible()
     p.stop_btn.click()
     go(w)
+    # kept in a file, and put on again
+    from PySide6.QtWidgets import QFileDialog
+
+    f = tmp_path / "tunic.outfit.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a: (str(f).removesuffix(".outfit.json"), ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_a: (str(f), ""))
+    p.keep_btn.click()
+    go(w)
+    assert f.exists()
     p.strip_btn.click()
     go(w)
     assert w.engine.list_worn() == [] and not w.engine.scene.garments and not p.strip_btn.isVisible()
+    p.fetch_btn.click()
+    go(w)
+    assert [x["state"] for x in w.engine.list_worn()] == ["fitted"] and p.keep_btn.isVisible()
+
+
+def test_closures_panel_opens_a_zipper(page):
+    from PySide6.QtWidgets import QCheckBox, QComboBox
+
+    from orrunfx.app.fabric_panel import closures_panel, finish_panel
+
+    w = page
+    w.engine.dress("a zipped canvas jacket", name="kit")
+    g = w.engine.scene.garments[0]
+    box = closures_panel(w, g.name)
+    next(t for t in box.findChildren(QCheckBox) if t.text() == "Opens").setChecked(True)
+    go(w)
+    g = w.engine.scene.garments[0]
+    assert g.closures[0]["opens"] == [1.0, 2.0] and len(w.engine.scene.snaps) > 3
+    trims = finish_panel(w, g.name)
+    tape = next(c for c in trims.findChildren(QComboBox) if c.accessibleName() == "Binding")
+    tape.setCurrentIndex(tape.findData("leather"))
+    tape.activated.emit(tape.currentIndex())
+    go(w)
+    assert w.engine.scene.garments[0].bindings
 
 
 def test_body_guide_dialog_and_menu(page):

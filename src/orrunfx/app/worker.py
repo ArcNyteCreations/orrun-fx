@@ -27,7 +27,7 @@ REPORTS = ("bake", "flesh_setup", "flesh_test", "fit_outfit")  # commands whose 
 
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
 PREVIEW_AFTER = {"new_scene", "load_scene", "create_object", "delete_object", "set_param", "undo", "redo",
-                 "translate_object", "dress", "fit_outfit", "take_off_outfit", *PATTERN_COMMANDS}
+                 "translate_object", "dress", "fit_outfit", "take_off_outfit", "load_outfit", *PATTERN_COMMANDS}
 # commands that change what the current frame shows without a rebuild: send that frame at once
 LIVE = {"set_character_sliders": lambda a: a.get("final") is False}
 # commands that read or write the engine's frame cache: with sims in their own process, the play process hands

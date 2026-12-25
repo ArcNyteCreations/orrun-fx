@@ -206,7 +206,7 @@ WORKSPACES = tuple(w.name for w in WS.WORKSPACES)  # table and docs: workspaces.
 # Panels each workspace shows until the user rearranges it (then their layout is kept).
 WORKSPACE_DOCKS = {w.name: w.docks for w in WS.enabled()}
 # character creation commands of the shared character core (docs/WORKSPACES.md "Creating characters")
-PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "list_fastener_styles", "arrangement_points", "list_body_guides")
+PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "list_fastener_styles", "arrangement_points", "list_body_guides", "list_closures")
 AUTO_SEW_MIN = 0.1  # the Auto sew button sews suggestions at least this sure (agents pick their own min_score)
 SCENE_FILES = " ".join(f"*{e}" for e in SCENE_READS)  # what the import dialogs show
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers", *SKIN_READS)
@@ -7820,6 +7820,8 @@ class MainWindow(QMainWindow):
         if kind == "garment" and any(g.name == name and g.panels for g in self.engine.scene.garments):
             self.params_layout.addWidget(fabric_panel.panel(self, name))
             self.params_layout.addWidget(fabric_panel.finish_panel(self, name))
+            if (closures := fabric_panel.closures_panel(self, name)) is not None:
+                self.params_layout.addWidget(closures)
 
     def _fill_scene_props(self) -> None:
         s = self.engine.scene.settings

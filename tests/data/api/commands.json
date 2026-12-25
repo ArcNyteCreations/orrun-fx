@@ -487,6 +487,7 @@
    "settings": "optional",
    "turn": "optional"
   },
+  "cancel_fit": {},
   "capture_view": {
    "path": "optional",
    "width": "optional"
@@ -2175,6 +2176,10 @@
    "net": "required",
    "save": "optional"
   },
+  "fit_outfit": {
+   "again": "optional",
+   "name": "required"
+  },
   "flesh_info": {
    "name": "required"
   },
@@ -2470,6 +2475,9 @@
   },
   "list_character_motions": {},
   "list_character_poses": {},
+  "list_closures": {
+   "garment": "required"
+  },
   "list_effects": {},
   "list_face_expressions": {},
   "list_fastener_styles": {},
@@ -2494,6 +2502,11 @@
   "list_tap_presets": {},
   "list_weather_presets": {},
   "list_windows": {},
+  "list_worn": {},
+  "load_outfit": {
+   "character": "required",
+   "path": "required"
+  },
   "load_scene": {
    "path": "required"
   },
@@ -3344,6 +3357,10 @@
    "type": "required",
    "version": "optional"
   },
+  "save_outfit": {
+   "name": "required",
+   "path": "required"
+  },
   "save_people": {
    "data": "required",
    "people": "required"
@@ -3461,6 +3478,13 @@
    "name": "required",
    "values": "required"
   },
+  "set_closure": {
+   "closes": "optional",
+   "closure": "optional",
+   "garment": "required",
+   "opens": "optional",
+   "start": "optional"
+  },
   "set_cloth_finish": {
    "garment": "required",
    "offset": "optional",
@@ -3511,6 +3535,12 @@
    "panel": "optional",
    "style": "optional",
    "to": "optional"
+  },
+  "set_garment_trim": {
+   "binding": "optional",
+   "binding_width": "optional",
+   "garment": "required",
+   "quilting": "optional"
   },
   "set_group": {
    "colour": "optional",
@@ -3815,6 +3845,9 @@
   },
   "take_from_window": {
    "node": "required"
+  },
+  "take_off_outfit": {
+   "name": "required"
   },
   "terrain_build": {
    "at": "optional",

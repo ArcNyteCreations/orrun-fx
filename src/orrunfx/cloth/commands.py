@@ -22,9 +22,10 @@ from . import edit as E
 from . import pattern as PT
 
 # these change how cloth is drawn or what it is laid on, not what it does: simulated frames stay
-KEEPS_FRAMES = ("set_cloth_finish", "add_body_guide", "remove_body_guide")
+KEEPS_FRAMES = ("set_cloth_finish", "set_garment_trim", "add_body_guide", "remove_body_guide")
 PATTERN_COMMANDS = (
-    "describe_pattern", "add_panel", "remove_panel", "set_panel", "set_fabric", "set_cloth_finish", "duplicate_panel", "transform_panel",
+    "describe_pattern", "add_panel", "remove_panel", "set_panel", "set_fabric", "set_cloth_finish",
+    "set_garment_trim", "list_closures", "set_closure", "duplicate_panel", "transform_panel",
     "move_pattern_points", "set_pattern_point", "insert_pattern_point", "delete_pattern_point",
     "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
     "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "add_body_guide", "remove_body_guide",
@@ -239,6 +240,63 @@ class PatternCommands:
                 setattr(g, k, v)
         return {"garment": garment, "solidify": g.solidify, "thickness": g.solid_thickness, "offset": g.solid_offset, "rim": g.solid_rim,
                 "subdivisions": g.subdivisions, "stitches": g.render_stitches}  # fmt: skip
+
+    def set_garment_trim(self, garment: str, quilting: float | None = None, binding: str | None = None, binding_width: float | None = None) -> dict:
+        """What a tailor adds to a garment, drawn in final renders: ``quilting`` = the width of its stitched channels in metres
+        (0.015 to 0.1; 0 takes it out), ``binding`` = the material of a tape folded over every open edge ("none" takes it off)
+        and ``binding_width`` in metres (0.004 to 0.04). One undo step."""
+        from . import materials as mats
+        from .tailor import free_edges
+
+        g = next((g for g in self.scene.garments if g.name == garment), None)
+        if g is None:
+            raise _err(f"no garment named {garment!r}; garments: {[g.name for g in self.scene.garments]}")
+        if quilting is not None and (isinstance(quilting, bool) or not isinstance(quilting, int | float) or not (quilting == 0 or 0.015 <= quilting <= 0.1)):
+            raise _err(f"quilting is a channel width from 0.015 to 0.1 m, or 0 for none, got {quilting!r}")
+        if binding is not None and binding != "none" and binding not in mats.SHEETS:
+            raise _err(f"binding is a sheet material or none, got {binding!r}; choose from {sorted(mats.SHEETS)}")
+        if binding_width is not None and (isinstance(binding_width, bool) or not isinstance(binding_width, int | float) or not 0.004 <= binding_width <= 0.04):
+            raise _err(f"binding_width is a number from 0.004 to 0.04 m, got {binding_width!r}")
+        quilt, bound = copy.deepcopy(g.quilt), copy.deepcopy(g.bindings)
+        if quilting is not None:
+            quilt = {**(quilt or {"pattern": "channels"}), "spacing": float(quilting)} if quilting else None
+        if binding == "none":
+            bound = []
+        elif binding is not None or (binding_width is not None and bound):
+            wide = float(binding_width or (bound[0]["width"] if bound else 0.012))
+            made = binding or bound[0]["material"]
+            bound = [{"panel": p, "edge": e, "width": wide, "material": made} for p, e in free_edges(g)]
+        if quilt != g.quilt or bound != g.bindings:
+            self._checkpoint(f"trim of {garment}")
+            if quilt and not g.quilt:
+                g.subdivisions = max(g.subdivisions, 3)  # fine enough to show the channels
+            g.quilt, g.bindings = quilt, bound
+        return {"garment": garment, "quilting": g.quilt["spacing"] if g.quilt else 0.0, "binding": g.bindings[0]["material"] if g.bindings else "none",
+                "binding_width": g.bindings[0]["width"] if g.bindings else 0.0, "subdivisions": g.subdivisions}  # fmt: skip
+
+    def list_closures(self, garment: str) -> list[dict]:
+        """The buttons and zippers of a garment that can open and close in the shot: name, kind, and when they do."""
+        g = next((g for g in self.scene.garments if g.name == garment), None)
+        if g is None:
+            raise _err(f"no garment named {garment!r}; garments: {[g.name for g in self.scene.garments]}")
+        return [{"name": c["name"], "kind": c["kind"], "opens": c.get("opens"), "closes": c.get("closes"), "start": c.get("first", "top")} for c in g.closures]
+
+    def set_closure(self, garment: str, closure: str = "", opens: list[float] | None = None, closes: list[float] | None = None,
+                    start: str = "top") -> dict:
+        """When a garment's buttons or zipper open and close in the shot: ``opens`` and ``closes`` are [start, end] in seconds,
+        one button or tooth after the other from ``start`` (top or bottom; closing runs back the other way). Neither: it
+        stays shut. The outfit does not need fitting again. One undo step."""
+        from .closures import find, set_times
+
+        try:
+            g, c = find(self.scene, garment, closure)
+            set_times(copy.deepcopy(self.scene), garment, c["name"], opens, closes, start)  # refuses before anything changes
+        except ValueError as e:
+            raise _err(str(e)) from None
+        self._checkpoint(f"{c['kind']} of {garment}")
+        c = set_times(self.scene, garment, c["name"], opens, closes, start)
+        self._invalidate()
+        return {"garment": garment, "closure": c["name"], "kind": c["kind"], "opens": c["opens"], "closes": c["closes"], "start": c["first"]}
 
     def duplicate_panel(self, garment: str, panel: str, name: str, mirror: str = "none") -> dict:
         """Copy a panel (seams are not copied). mirror "u" flips it left to right (a left sleeve from a right
