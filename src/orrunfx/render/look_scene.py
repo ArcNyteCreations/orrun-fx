@@ -175,8 +175,15 @@ def named(names) -> tuple[list[str], np.ndarray]:
     return list(seen), np.repeat(of, np.diff(np.r_[cut, len(a)]))
 
 
-def shown_colours(geo, most: int = 256) -> dict[str, tuple]:
-    """{look: its display colour} for views that draw a surface in one colour: the mean over some of its corners."""
+def shown_colours(geo, most: int = 256, given: dict | None = None) -> dict[str, tuple]:
+    """{look: its display colour} for views that draw a surface in one colour: the mean over some of its corners.
+    ``given``: {attribute: one value} for what the geometry does not say itself (a copy's own tone)."""
+    rows = {k: np.asarray(v, float)[None] for k, v in (given or {}).items()}
+    return {k: tuple(float(x) for x in c[0]) for k, c in copies_colours(geo, rows, 1, most).items()}
+
+
+def copies_colours(geo, given: dict, count: int, most: int = 256) -> dict[str, np.ndarray]:
+    """:func:`shown_colours` for ``count`` copies at once, a row each. ``given``: {attribute: a value a copy}."""
     out = {}
     names, which = named(geo.read("prim", LOOK))
     which = which[geo.vertex_prim()]
@@ -188,14 +195,19 @@ def shown_colours(geo, most: int = 256) -> dict[str, tuple]:
         at = at[:: max(1, len(at) // most)]
         try:
             v = L.seen_colour(L.load(text)[0])
-            env = {k: a[at] for k in V.attrs_of([v]) if (a := here.find(k)) is not None}
+            env = {}
+            for k in V.attrs_of([v]):
+                if (a := here.find(k)) is not None:
+                    env[k] = np.tile(a[at], (count,) + (1,) * (a.ndim - 1))
+                elif k in given:
+                    env[k] = np.repeat(given[k], len(at), axis=0)
             if "Cd" in env:
                 env["Cd"] = np.clip(env["Cd"], 0.0, None) ** 2.2
-            c = V.evaluate([v], len(at), env)[0]
+            c = V.evaluate([v], count * len(at), env)[0]
         except (V.ValueError_, KeyError):  # a look from a newer version: the display colour
             continue
-        c = np.nan_to_num(np.asarray(c, float)).mean(0)
-        out[key] = tuple(float(x) for x in np.clip(c, 0.0, 1.0) ** (1.0 / 2.2))
+        c = np.nan_to_num(np.asarray(c, float)).reshape(count, len(at), -1).mean(1)
+        out[key] = np.clip(c, 0.0, 1.0) ** (1.0 / 2.2)
     return out
 
 
@@ -405,6 +417,7 @@ def finish(b) -> None:
             mat.seen = both(mat.seen, seen(b, s.seen))
         if s.lines:
             mat.line = line_style(s.lines, b.owners.get(i, ""), high, b.line_groups, given["film_gain"])
+    bring_beside(b, rows, given)
     colours: dict[int, tuple] = {}
     for me in b.sc.meshes:
         if me.material in b.looks and (me.attrs or me.copy_attrs):
@@ -414,6 +427,21 @@ def finish(b) -> None:
                 v = L.seen_colour(L.Shader([x.times(V.const(0.5)) if x.mode == "translucent" else x for x in L.load(text)[0].lobes]))
                 colours[me.material] = V.with_attrs([v], {k: V.const(x) for k, x in {**given, **own}.items()})[0], V.attrs_of([v])
             me.seen = seen_on(me, *colours[me.material])
+
+
+def bring_beside(b, rows, given: dict) -> None:
+    """A scene with one of a building's materials gets the code of all the usual ones, so another building needs no new program."""
+    from ..village.looks import FOLK, USUAL, look
+
+    texts = {look(n): n for n in (*USUAL, *FOLK)}
+    here = {texts[text]: i for i, (text, _s, field, _o) in b.looks.items() if not field and text in texts}
+    if not here:
+        return
+    i = next(iter(here.values()))
+    both = {**USUAL, **(FOLK if here.keys() & (FOLK.keys() - {"embers", "flame"}) else {})}
+    g = {**given, **b.looks[i][3]}
+    made = (look_code.matgraph(L.load(look(n))[0], sizes, rows, False, g) for n, sizes in both.items())
+    b.sc.materials[i].graph.beside = [(m.code, m.lobes) for m in made]
 
 
 def seen_on(me, colour: Value, asks, most: int = 256) -> tuple | None:

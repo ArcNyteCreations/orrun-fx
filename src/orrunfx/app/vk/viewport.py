@@ -996,8 +996,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         nrm = O.shading_normals(m)
         display = self.object_rgb(m.label, _rgb("geo.display"))
         st = self._mesh_state
-        if not st.blend and not st.wire and self._film is None:
+        if not st.blend and not st.wire and self._film is None and not m.fine:
             st = State(bias=1.0)  # edges drawn later sit on top of the faces
+        elif m.copies is not None and st == State() and self._film is None and self.overlay_field is not None:
+            st = State(bias=-1.0)  # a field is drawn up to a pixel nearer than it is: a village's earth lies just over the land
         count = int(np.asarray(m.tris).size)
         runs = m.material_runs if sum(r[1] for r in m.material_runs) * 3 == count else []
         inside = m.inside if m.inside is not None and len(m.inside) == len(m.points) else None

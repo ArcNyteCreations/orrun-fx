@@ -28,6 +28,7 @@ from ..core.geometry import Geometry
 MAX_DRAW_POINTS = 2_000_000
 MAX_CROSSES = 200_000
 MAX_BOXES = 50_000
+MOST_TONES = 64  # colours a thing's copies are told apart by in the working view
 MAX_WIRED = 50_000  # polygons of copies that still get wires and outlines; a wood of leaves would be nothing but lines
 PICK_HERE = 60_000  # copies chosen for a camera while the frame waits; more are chosen in the background
 MAX_DRAW_TRIS = 2_000_000
@@ -151,8 +152,10 @@ def _copies(whole: Geometry, label: str) -> OverlayMesh | None:
     base, many = light(whole, copies_draw.closed)
     m = build(base, label) if base is not None and base.count("point") else None
     m = m or OverlayMesh(label=label)
+    m.edges = m.edges[:0]  # (the ground between the copies: its wires would show through them)
+    m.fine = True
     m.geo = m.whole = whole
-    m.copies = copies_draw.make(many, _face_colours, vertex_normals)
+    m.copies = copies_draw.make(many, _copies_colours, vertex_normals)
     if m.copies is not None:
         P = m.box if m.box is not None else m.points
         ends = [m.copies.box, *([np.array([np.min(P, 0), np.max(P, 0)])] if len(P) else [])]
@@ -160,8 +163,36 @@ def _copies(whole: Geometry, label: str) -> OverlayMesh | None:
     return m
 
 
-def _face_colours(g: Geometry) -> np.ndarray:
-    """The colour of every face: its look's, its material's or the display colour."""
+def _copies_colours(one) -> tuple[np.ndarray, np.ndarray | None]:
+    """(the colour of every face of a thing as its copies have it on average, what each copy's colour is times that)."""
+    from ..render.look_scene import copies_colours
+
+    g, n = one.geo, len(one.M)
+    if not g.has_attrib("prim", "look"):
+        return _face_colours(g), None
+    own = {k: np.asarray(v, float) for k, v in one.attrs.items() if not k.startswith("obj_")}
+    given, at = {k: v.mean(0, keepdims=True) for k, v in own.items()}, None
+    if (t := own.get("tone")) is not None and t.shape[1:] == (4,) and np.ptp(t[:, :3], axis=0).max() > 0.01:
+        # copies of about the same tone share an answer: a thing has some tens of tones, not one a tile
+        for fine in (24.0, 8.0, 3.0):
+            kinds, at = np.unique(np.round(t[:, :3] * fine), axis=0, return_inverse=True)
+            if len(kinds) <= MOST_TONES:
+                break
+        at = at.reshape(-1)
+        many = np.maximum(np.bincount(at), 1)
+        tones = np.stack([np.bincount(at, t[:, k]) / many for k in range(4)], axis=1)
+        given = {k: np.repeat(v, len(tones) + 1, axis=0) for k, v in given.items()}  # the mean first
+        given["tone"][1:] = tones
+    of = copies_colours(g, given, 1 if at is None else len(given["tone"]), 256 if at is None else 32)
+    faces = _face_colours(g, {k: tuple(c[0]) for k, c in of.items()})
+    if at is None or not of:
+        return faces, None
+    c = np.mean(list(of.values()), axis=0)
+    return faces, np.clip(c[1:] / np.maximum(c[0], 0.02), 0.25, 4.0)[at].reshape(n, 3)
+
+
+def _face_colours(g: Geometry, looks: dict | None = None) -> np.ndarray:
+    """The colour of every face: its look's, its material's or the display colour. ``looks``: {look: colour} where that is known."""
     from ..render.look_scene import named, shown_colours
     from .theme import TOKENS
 
@@ -169,7 +200,7 @@ def _face_colours(g: Geometry) -> np.ndarray:
     name = next((k for k in ("look", "material") if g.has_attrib("prim", k)), None)
     if name is None:
         return np.tile(np.asarray(plain, float), (g.count("prim"), 1))
-    of = shown_colours(g).get if name == "look" else material_rgb
+    of = (shown_colours(g) if looks is None else looks).get if name == "look" else material_rgb
     names, at = named(g.read("prim", name))
     return np.array([(of(x) if x else None) or plain for x in names], float).reshape(-1, 3)[at]
 

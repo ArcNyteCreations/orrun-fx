@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import math
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -30,6 +32,7 @@ from orrunfx.core.commands import Engine  # noqa: E402
 from orrunfx.library import sources as SRC  # noqa: E402
 
 W, H = 480, 320
+MINUTES = 25  # a run on a PC runner starts no picture after this; the next run on the same commit goes on from there
 SPP = int(os.environ.get("ORRUNFX_PICTURE_SPP", "128"))
 SMOKE = ("smoke_column", "smoke_trail", "dust_puff", "steam_vent")  # seen by daylight; fire and spells by night
 FRAMES = {"explosion": 8, "spell_burst": 4, "dust_puff": 10, "candle": 24, "torch": 30, "thruster": 24}  # else 48
@@ -341,6 +344,29 @@ def seen(e: Engine, node: str, yaw: float, pitch: float, room: float, most: floa
     e.apply_light_preset(light)
 
 
+def whole(e: Engine, node: str, yaw: float, pitch: float) -> None:
+    """All of what ``node`` made, however tall, as large as the picture lets it be."""
+    import numpy as np
+
+    from orrunfx.core import instances
+
+    lo, hi = instances.bounds(e.geometry(node))
+    lo, hi = lo.min(0), hi.max(0)
+    y, p, t = math.radians(yaw), math.radians(pitch), math.tan(math.radians(15.0))
+    back = np.array([math.cos(p) * math.sin(y), -math.cos(p) * math.cos(y), math.sin(p)])
+    right = np.array([math.cos(y), math.sin(y), 0.0])
+    q = np.array([[a, b, c] for a in (lo[0], hi[0]) for b in (lo[1], hi[1]) for c in (lo[2], hi[2])])
+    mid = 0.5 * (lo + hi)
+    for _ in range(8):  # the nearest camera that sees every corner, looking at the middle of what it sees
+        r = q - mid
+        x, u, z = r @ right, r @ np.cross(back, right), r @ back
+        far = 1.08 * max(float((np.abs(x) * H / W / t + z).max()), float((np.abs(u) / t + z).max()))
+        v = u / (far - z)
+        mid = mid + np.cross(back, right) * 0.5 * (v.max() + v.min()) * far
+    look(e, mid.tolist(), far, yaw, pitch)
+    e.apply_light_preset("partly_cloudy")
+
+
 def crowd(e: Engine, node: str, yaw: float, pitch: float, most: float) -> None:
     """Look at a few things that stand close together near the middle of what ``node`` scattered."""
     import numpy as np
@@ -446,6 +472,59 @@ def life(e: Engine, key: str) -> None:
         crowd(e, node, 24.0, 26.0, 9.0)
 
 
+def plot(e: Engine) -> None:
+    """The ground of a village with its street, for one building beside it. (On a terrain it would need a program of its own, and that
+    takes the renderer longer to compile than all the pictures.)"""
+    from orrunfx.village.design import KINDS
+
+    e.create_node("village_people", "folk", {"count": 1})
+    e.create_node("village_buildings", "list", {"without": ",".join(k for k in KINDS if k != "well"), "changes": '{"well 1": {"pinned": [0, -140, 0]}}'})
+    e.create_node("village_layout", "plot", {})
+    e.create_node("village_build", "yard", {"ground": "whole", "detail": "far", "from_camera": False, "props": False})
+    for a, out, b in (("folk", "people", "list"), ("list", "buildings", "plot"), ("plot", "village", "yard")):
+        e.connect(a, out, b, out)
+    e.set_node_flag("yard", "display")
+
+
+def single(e: Engine, ref: str, yaw: float, pitch: float) -> None:
+    from orrunfx.core import instances
+
+    plot(e)
+    e.library_place(ref)
+    node = newest(e, "building")
+    front = float(instances.bounds(e.geometry(node))[0].min(0)[1])
+    e.set_node_param(node, "at", [0.0, 5.5 - front, 0.0])  # its front on the street
+    whole(e, node, yaw, pitch)
+
+
+def house(e: Engine, key: str) -> None:
+    single(e, f"house:{key}", -32.0, 11.0)
+
+
+def ruin(e: Engine, key: str) -> None:
+    single(e, f"ruin:{key}", -32.0, 14.0)
+
+
+# Where some places show best what they are: (what the camera looks at, how far off, yaw, degrees down)
+SHOWN = {"mining_camp": ((-14.0, 2.0, 1.0), 72.0, -30.0, 20.0), "orc_camp": ((19.0, 0.0, 1.5), 40.0, -14.0, 14.0), "dwarven_village": ((18.0, -42.0, 1.0), 60.0, -112.0, 15.0),
+         "elven_village": ((104.0, 27.0, 9.0), 58.0, 158.0, -6.5)}  # (from the ground, up at the tree houses)
+
+
+def place(e: Engine, key: str) -> None:
+    """Over the roofs, from outside the last houses."""
+    from orrunfx.village.sets import PLACES
+
+    e.library_place(f"place:{key}")
+    node = newest(e, "village_build")
+    r = e.village_read(node)["radius"]
+    e.set_node_param(node, "near", 160.0 if PLACES[key].count < 400 else 110.0)
+    if key in SHOWN:
+        look(e, *SHOWN[key], 40.0)
+    else:
+        look(e, (0.0, 0.0, 2.0), 1.05 * r + 18.0, -38.0, 21.0)
+    e.apply_light_preset("partly_cloudy")
+
+
 def prop(e: Engine, key: str) -> None:
     """A ready-made model on plain ground, by daylight, seen a little from above."""
     from orrunfx.library import props as P
@@ -468,7 +547,7 @@ def prop(e: Engine, key: str) -> None:
 
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "rock": rock, "start": start, "effect": effect,
         "hdri": hdri, "cover": cover, "weather": weather, "force": force,
-        "plant": plant, "growth": growth, "life": life, "prop": prop}  # the quick ones first
+        "plant": plant, "growth": growth, "life": life, "prop": prop, "house": house, "ruin": ruin, "place": place}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:
@@ -509,7 +588,17 @@ def surfaces() -> None:
         store.activate()
 
 
+def kept() -> Path | None:
+    """On a PC runner: where this commit's finished pictures wait for the next run, which makes the ones still missing."""
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return None
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True, check=True).stdout.strip()
+    return Path.home() / ".cache" / "orrunfx-library-pictures" / head
+
+
 def main(want: list[str]) -> int:
+    from orrunfx.village.folk import FREE
+
     skies()
     surfaces()
     rows = [r["ref"] for p in MAKE for r in SRC.find() if r["ref"].startswith(f"{p}:")]
@@ -517,9 +606,21 @@ def main(want: list[str]) -> int:
         rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]
     else:
         rows = [r for r in rows if not SRC.lookup(r)["picture"]]
+        def turn(r: str) -> int:  # the places and buildings of other peoples first: they share a program, which takes minutes to compile
+            kind, _, key = r.partition(":")
+            return 0 if key in SHOWN else 1 if kind == "house" and key.replace("_", " ") in FREE else 2 if kind == "place" else 3
+
+        rows.sort(key=turn)
     bad = 0
-    for ref in rows:
+    keep = kept()
+    started = time.monotonic()
+    if keep:
+        rows = [r for r in rows if not (keep / (r.replace(":", "/", 1) + ".jpg")).exists()]
+    for i, ref in enumerate(rows):
         t0 = time.monotonic()
+        if keep and t0 - started > 60 * MINUTES:  # others use this graphics card too
+            sys.stdout.write(f"{len(rows) - i} pictures left for the next run: {' '.join(rows[i:])}\n")
+            break
         out = SRC.PICTURES / ref.replace(":", "/", 1)
         out = out.with_name(out.name + ".jpg")
         try:
@@ -528,8 +629,11 @@ def main(want: list[str]) -> int:
             traceback.print_exc()
             bad += 1
             continue
-        if os.environ.get("GITHUB_ACTIONS"):  # made on a PC runner: the job log carries the picture out
+        if keep:  # made on a PC runner: the job log carries the picture out
             sys.stdout.write(f"VK_SHOT {out.parent.name}/{out.name} {base64.b64encode(out.read_bytes()).decode()}\n")
+            done = keep / out.parent.name / out.name
+            done.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(out, done)
         sys.stdout.write(f"{ref}: saved in {time.monotonic() - t0:.0f} s\n")
         sys.stdout.flush()
     return 1 if bad else 0

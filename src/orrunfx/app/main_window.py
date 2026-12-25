@@ -144,6 +144,7 @@ from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..render.object_settings import gone
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..core.village_commands import VILLAGE_COMMANDS, VILLAGE_READS
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
 from ..interchange import READS as SCENE_READS
 from ..library.commands import LIBRARY_COMMANDS
@@ -826,6 +827,10 @@ class MainWindow(QMainWindow):
 
         self.plant_mode = PlantMode(self)  # Plant mode: branches drawn on a tree and trimmed off it
         self.plant_mode.attach()
+        from .village_mode import VillageMode
+
+        self.village_mode = VillageMode(self)  # Village mode: single buildings picked, moved and changed in the shot
+        self.village_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
         from .paint_mode import PaintMode
@@ -5949,7 +5954,9 @@ class MainWindow(QMainWindow):
             self.retopo_mode.on_done(name, result)
         if name == "plant_shape" or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.plant_mode.on_done(name, result)
-        if name in PLANT_COMMANDS and name not in PLANT_READS:  # plants, own maps and what was drawn on the land
+        if name in VILLAGE_COMMANDS or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
+            self.village_mode.on_done(name, result)
+        if name in PLANT_COMMANDS and name not in PLANT_READS or name in VILLAGE_COMMANDS and name not in VILLAGE_READS:  # plants, villages, own maps and what was drawn on the land
             self._refresh_scene()
             self._update_undo_buttons()
             self._scene_changed(self.slider.value())
@@ -6059,6 +6066,8 @@ class MainWindow(QMainWindow):
             self.curve_mode.on_failed(message)
         if message.startswith("plant_shape:"):
             self.plant_mode.on_failed(message)
+        if message.startswith("building_change:"):
+            self.village_mode.on_failed(message)
         if message.startswith("land_draw:"):
             self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
@@ -7550,6 +7559,11 @@ class MainWindow(QMainWindow):
             from . import plant_panel
 
             self.params_layout.addWidget(plant_panel.build(self, node_id))
+        if t.category == "village":  # single buildings are changed in the shot
+            from . import village_mode
+
+            if (panel := village_mode.lens(self, node_id)) is not None:
+                self.params_layout.addWidget(panel)
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
         if t.name == "sim_scene":
@@ -9707,13 +9721,16 @@ class MainWindow(QMainWindow):
             from .plant_draw import PlantBox
 
             self.plant_mode.panel = PlantBox(self.viewport, self.plant_mode, self.stage)
+            from .village_mode import VillageBox
+
+            self.village_mode.panel = VillageBox(self.viewport, self.village_mode, self.stage)
             self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
             self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
             from .paint_panel import PaintPanel
 
             self.paint_mode.panel = PaintPanel(self.viewport, self.paint_mode, self.stage)
             for box in (self.edit_panel, self.sculpt_panel, self.rig_panel, self.curve_mode.panel, self.retopo_mode.panel,
-                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
+                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel, self.village_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
                 self.stage.sidebar.adopt(box)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover

@@ -45,6 +45,7 @@ class CopyDraw:
     area: np.ndarray  # (copies,) of all its triangles
     box: np.ndarray  # (2, 3) around everything
     chance: Any = None  # (copies,) a number of its own in 0..1
+    tone: Any = None  # (copies, 4) what each copy's colour is times the thing's, None when they are all alike
 
     def __post_init__(self):
         if self.chance is None:
@@ -127,7 +128,8 @@ def closed(thing: Geometry, _how_many: int = 0) -> bool:
 
 
 def make(many: list[Many], colours, normals) -> CopyDraw | None:
-    """``colours(geo)``: an (r, g, b) in 0..1 for each face; ``normals(P, T)``: one a point."""
+    """``colours(one)``: an (r, g, b) in 0..1 for each face of a :class:`Many`'s thing, and what the colour of each of its
+    copies is times that (or None). ``normals(P, T)``: one a point."""
     many = [m for m in many if len(m.M) and tris_of(m.geo)]
     if not many:
         return None
@@ -137,7 +139,8 @@ def make(many: list[Many], colours, normals) -> CopyDraw | None:
     def one(a):
         m, most = a
         T, own = m.geo.triangles()
-        P, T, rgb = np.asarray(m.geo.P, float), np.asarray(T, np.int64), _packed(colours(m.geo))[np.asarray(own, np.int64)]
+        faces, tone = colours(m)
+        P, T, rgb = np.asarray(m.geo.P, float), np.asarray(T, np.int64), _packed(faces)[np.asarray(own, np.int64)]
         counts, out = [max(int(most), LEAST)], []
         while counts[-1] > LEAST:
             counts.append(max(counts[-1] // STEP, LEAST))
@@ -147,10 +150,10 @@ def make(many: list[Many], colours, normals) -> CopyDraw | None:
         for p, t, src in levels(P, T, counts) if counts else ():
             if len(t) and (not out or len(t) < 0.7 * len(out[-1][1])):
                 out.append((p, t, rgb[src]))
-        return [_piece(*x, normals) for x in out]
+        return [_piece(*x, normals) for x in out], tone
 
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
-        made = list(pool.map(one, zip(many, most, strict=True)))
+        made, own = zip(*pool.map(one, zip(many, most, strict=True)), strict=True)
     P, N, C, T, steps, v, t = [], [], [], [], [], 0, 0
     for pieces in made:
         rows = []
@@ -176,8 +179,12 @@ def make(many: list[Many], colours, normals) -> CopyDraw | None:
         area.append(s * s * 0.5 * np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1).sum())
         lo, hi = np.minimum(lo, (c - half).min(0)), np.maximum(hi, (c + half).max(0))
     f = lambda x: np.concatenate(x).astype(np.float32)  # noqa: E731
+    tone = None
+    if any(x is not None for x in own):
+        tone = np.ones((sum(len(m.M) for m in many), 4), np.float32)
+        tone[:, :3] = f([np.ones((len(m.M), 3)) if x is None else x for m, x in zip(many, own, strict=True)])
     return CopyDraw(f(P), f(N), f(C), np.concatenate(T).astype(np.uint32), steps, f([m.M for m in many]),
-                    np.cumsum([0, *(len(m.M) for m in many)]), f(centre), f(radius), f(area), np.array([lo, hi], np.float32))
+                    np.cumsum([0, *(len(m.M) for m in many)]), f(centre), f(radius), f(area), np.array([lo, hi], np.float32), tone=tone)
 
 
 def _packed(rgb) -> np.ndarray:
@@ -185,9 +192,20 @@ def _packed(rgb) -> np.ndarray:
     return q[:, 0] | q[:, 1] << 8 | q[:, 2] << 16
 
 
+def _folded(P, T) -> np.ndarray:
+    """The points whose faces look opposite ways: a thin slab whose two sides became one, where a mean normal says nothing."""
+    q = np.asarray(P, float)[T]
+    n = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+    at, a = T.ravel(), np.repeat(np.linalg.norm(n, axis=1), 3)
+    whole = np.bincount(at, a, minlength=len(P))
+    net = np.linalg.norm([np.bincount(at, np.repeat(n[:, k], 3), minlength=len(P)) for k in range(3)], axis=0)
+    return net < 0.4 * whole  # (0.58 at the corner of a box)
+
+
 def _piece(P, T, rgb, normals):
     """(points, triangles, normals, colours) with a point for each colour it has."""
-    N = np.asarray(normals(np.asarray(P, np.float32), T), np.float32)
+    N = np.array(normals(np.asarray(P, np.float32), T), np.float32)
+    N[_folded(P, T)] = 0.0  # (the view then shades each face by the way it lies)
     both, new = np.unique(T.ravel() << 24 | np.repeat(rgb, 3), return_inverse=True)
     at = both >> 24
     return np.asarray(P, np.float32)[at], new.reshape(-1, 3), N[at], (both & 0xFFFFFF).astype(np.float32)

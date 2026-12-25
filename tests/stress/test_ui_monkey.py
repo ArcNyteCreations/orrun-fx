@@ -2072,6 +2072,45 @@ def a_land_draw(r, w):
             return
 
 
+def a_village(r, w):
+    """Village mode: a small village, its buildings picked, dragged, turned, changed on the page and taken out, and undo."""
+    g = w.engine.scene.graph
+    m = w.village_mode
+    if not m.layouts():
+        for kind in ("people", "buildings", "layout"):  # where everything stands; its stones are too slow to build here
+            if f"mk_{kind}" not in g["nodes"]:
+                w._graph_edit("create_node", type=f"village_{kind}", name=f"mk_{kind}", params={"count": 40} if kind == "people" else {})
+        w._graph_edit("connect", source="mk_people", output="people", target="mk_buildings", input="people")
+        w._graph_edit("connect", source="mk_buildings", output="buildings", target="mk_layout", input="buildings")
+        return
+    if w.edit_mode.mode != "village":
+        w.pick_node(r.choice([k for k, n in g["nodes"].items() if n["type"].startswith("village_")]))
+        w.edit_mode.set_mode("village")
+        return
+    box, vp = m.panel, w.viewport
+    step = r.choice(["name", "name", "drag", "drag", "key", "key", "numbers", "numbers", "cover", "back", "undo", "leave"])
+    if step == "name" and m.places:
+        m.pick(r.choice([*m.places, "nobody"]))
+    elif step == "drag":
+        q = QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height())))
+        q1 = q + QPoint(r.randint(-90, 90), r.randint(-90, 90))
+        QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, q)
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))  # fmt: skip
+        QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
+    elif step == "key":
+        QTest.keyClick(vp, r.choice([Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Delete, Qt.Key_Escape, Qt.Key_Tab]))
+    elif step == "numbers" and box is not None:
+        r.choice(list(box.boxes.values())).setValue(r.choice([0.0, 0.4, 1.0, 6.0, 1e9]))
+    elif step == "cover" and box is not None:
+        box.cover.textActivated.emit(r.choice([box.cover.itemText(i) for i in range(box.cover.count())]))
+    elif step == "back" and box is not None:
+        (box.back if r.random() < 0.7 else box.out).click()
+    elif step == "undo":
+        w._graph_edit("undo")
+    elif step == "leave":
+        w.edit_mode.set_mode("object")
+
+
 def a_library(r, w):
     """The Library drawer: open and close it, kinds, words, the picture size, picking, favourites, Add, a drop in the
     shot, saving the selection, the item menu's Remove and its Undo. Nothing leaves the test's own library folder, and
@@ -2741,6 +2780,7 @@ ACTIONS.append((a_story, 4))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
+ACTIONS.append((a_village, 2))  # Village mode (docs/VILLAGES.md)
 ACTIONS.append((a_several_objects, 4))  # Attach, group, select several (docs/ATTACH.md)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
@@ -2872,6 +2912,25 @@ def test_cameras_mixed_with_everyday_steps(app, window, errors, seed):
         f = r.choices([a_cameras, a_undo_burst, a_timeline, a_click_viewport, a_drag_viewport, a_wheel, a_select], [8, 1, 2, 2, 2, 1, 1])[0]
         try:
             f(r, window)
+        except Exception:
+            errors.items.append(f"step {i} {f.__name__}:\n{traceback.format_exc()}")
+        pump(app, 0.0)
+        assert not errors.items, errors.items[0]
+    window.stop()
+    settle(app, window)
+    assert not errors.items, errors.items[0]
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_village_mode_mixed_with_everyday_steps(app, window, errors, seed):
+    r = random.Random(seed)
+    for i in range(30):
+        f = r.choices([a_village, a_undo_burst, a_click_viewport, a_drag_viewport, a_wheel, a_select], [10, 1, 1, 1, 1, 1])[0]
+        try:
+            f(r, window)
+            if f is a_village and window.village_mode.active and r.random() < 0.5:
+                settle(app, window)
+                window.village_mode.wait()
         except Exception:
             errors.items.append(f"step {i} {f.__name__}:\n{traceback.format_exc()}")
         pump(app, 0.0)

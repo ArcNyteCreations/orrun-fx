@@ -123,6 +123,7 @@ from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
 from .map_commands import MAP_COMMANDS, MapCommands
 from .plant_commands import PLANT_COMMANDS, PLANT_READS, PlantCommands
+from .village_commands import VILLAGE_COMMANDS, VILLAGE_READS, VillageCommands
 from .terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS, TerrainCommands
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
 
@@ -523,7 +524,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
-             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, RenderCommands, CameraCommands, LightingCommands, MatchCommands, FleshCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -4016,6 +4017,8 @@ for _name in TERRAIN_COMMANDS:  # the terrain generator: building a tile is one 
     setattr(Engine, _name, _guarded(mutates=_name not in TERRAIN_READS)(getattr(Engine, _name)))
 for _name in PLANT_COMMANDS:  # plants, scattered things and the user's own maps
     setattr(Engine, _name, _guarded(mutates=_name not in PLANT_READS)(getattr(Engine, _name)))
+for _name in VILLAGE_COMMANDS:  # villages, buildings and ruins
+    setattr(Engine, _name, _guarded(mutates=_name not in VILLAGE_READS)(getattr(Engine, _name)))
 for _name in WINDOW_COMMANDS:  # windows in the scene (docs/WINDOWS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in WINDOW_READS)(getattr(Engine, _name)))
 for _name in OBJECT_COMMANDS:  # whole objects: name, show, move, copy, key (docs/SCENE_OBJECTS.md)
@@ -4101,5 +4104,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *VILLAGE_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

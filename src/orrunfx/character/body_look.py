@@ -482,7 +482,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
                     if k:
                         del arrays[f"ids{k}"], arrays[f"tris{k}"]
         elif len(sel):
-            st, steps = _bake_skin(apart, tris, look, sel, skin_mm, log, wear)
+            st, steps = _bake_skin(apart, tris, look, sel, skin_mm or SKIN_MM, log, wear)
             add("skin", "skin", st, sel, steps)
         for i, k in enumerate(kinds):
             sel = np.nonzero((look.material == i) & ok)[0]

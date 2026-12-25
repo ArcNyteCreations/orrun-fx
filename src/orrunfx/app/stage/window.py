@@ -556,6 +556,7 @@ MODE_ROW = (
     ("retopo", "Retopo Mode", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
     ("land", "Land Mode", "Land mode: paint and draw on your own maps, terrain masks and splines, right on the ground"),
     ("plant", "Plant Mode", "Plant mode: draw branches onto a tree, or trim them off"),
+    ("village", "Village Mode", "Village mode: pick a building of a village, move it, turn it, change it or take it out"),
 )
 
 # the bottom arm's panel buttons: drawer -> (icon, the name people look for)
