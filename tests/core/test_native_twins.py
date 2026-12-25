@@ -363,6 +363,18 @@ def _phasor_sums():
     return [*phasor.phasor(x, y, wx, wy, 24.0, 7, 7001), *phasor.phasor(x.reshape(-1, 2), y.reshape(-1, 2), 1.0, 0.0, 8.0, 7)]
 
 
+def _feather_beside():
+    from orrunfx.hair import feather_layers as FL
+
+    k = np.linspace(0.0, 1.0, 9)
+    a = P64[:20, 2:] * 2.0
+    P = np.stack([P64[:20, :1] + 0.3 * k * np.sin(a), P64[:20, 1:2] + k, 0.4 * k**2 * np.cos(a)], -1)
+    s = FL.Sheets(P, np.tile([0.1, 0.0, 1.0], (20, 9, 1)), np.tile(0.2 * np.sin(np.pi * k), (20, 2, 1)), np.full(20, 0.5))
+    j = np.arange(20)
+    q = np.concatenate([s.samples((j + 1) % 20)[:, :, ::2].reshape(20, -1, 3), s.P], 1)  # near ones, and points on the shaft itself
+    return FL.beside(s.P, s.T, s.N, s.X, s.wide, s.cup, s.L, j, q.reshape(-1, 3))
+
+
 def _ground_heights():
     from orrunfx.look import ground
 
@@ -417,6 +429,7 @@ CALLS = {
     "winding_inside": lambda t: _winding_inside(),
     "voxel_fill": lambda t: _voxel_fill(),
     "rock_waves": lambda t: _rock_waves(),
+    "feather_beside": lambda t: _feather_beside(),
     "ground_heights": lambda t: _ground_heights(),
     "phasor_sums": lambda t: _phasor_sums(),
     "cliff_cut": lambda t: _cliff_cut(),

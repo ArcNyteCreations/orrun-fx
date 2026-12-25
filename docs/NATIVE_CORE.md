@@ -149,6 +149,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `rock_waves` (1M points, 4 octaves) | `rocks.noise` (rocks and terrain cliffs) | 125 vs 1561 ms |
 | `ground_heights` (1M points, 2048 and 1024 px levels) | `look.ground.layer_height` (texture depth in terrain and rocks); within rounding | 102 vs 1151 ms |
 | `phasor_sums` (1M points) | `terrain.phasor` (ravines) | 114 vs 2269 ms |
+| `feather_beside` (735k points, sheets of 17 stations) | `hair.feather_layers.beside` (feathers kept apart) | 52 vs 1232 ms |
 | `cliff_cut` (200k points near a wall) | `terrain.cliffs.carve` (terrain cliffs); within rounding | 115 vs 402 ms |
 | `triplanar_read` (1M texels, a 2048 px image on 3 axes) | `paint.fills._triplanar` (images and library materials on painted objects) | 97 vs 1687 ms |
 
