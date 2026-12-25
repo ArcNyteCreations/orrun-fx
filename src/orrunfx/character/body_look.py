@@ -233,13 +233,15 @@ def _bake_pieces(points, tris, look, sel, skin_mm, log) -> tuple[list, int, list
     used = np.unique(look.material[sel])
     if skin_mm:
         pieces, notes = [SD.Piece([int(i) for i in used], SD.BASE_R, SD.BASE_R, 0.0)], []
-    if all(q.r == SD.BASE_R for q in pieces) and not look.skin_roughness and not any(look.materials[i].rough_mapped for i in used):
+    if all(q.r == SD.BASE_R for q in pieces) and not look.skin_roughness and not any(
+            look.materials[i].rough_mapped or look.materials[i].shine is not None for i in used):
         return None
     st, steps = _bake_skin(points, tris, look, sel, cell, log)
     maps, _steps = _skin_maps(points, tris, look, sel)
     back = np.asarray(SS.Y_UP_TO_Z_UP).T
     maps = {k: [replace(pt, points=pt.points @ back, normals=pt.normals @ back) for pt in v] for k, v in maps.items()}
-    stores = SD.refine(st, maps, used, pieces, [look.materials[i].rough_mapped for i in used], look.skin_roughness, log)
+    stores = SD.refine(st, maps, used, pieces, [look.materials[i].rough_mapped for i in used], look.skin_roughness, log,
+                       [look.materials[i].shine for i in used])
     names = ["skin" if len(pieces) == 1 else f"skin {' '.join(look.materials[i].name for i in q.materials)}".strip() for q in pieces]
     return [(s, np.isin(look.material[sel], q.materials), n) for s, q, n in zip(stores, pieces, names, strict=True)], steps, notes
 
@@ -446,6 +448,8 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
         ids, inv = np.unique(rep[tris[sel]], return_inverse=True)
         arrays[f"ids{k}"], arrays[f"tris{k}"] = ids.astype(np.int32), inv.reshape(-1, 3).astype(np.int32)
         parts.append({"name": name, "kind": kind, "store": f"part{k}", "steps": steps, "bricks": len(st.levels[0])})
+        if kind == "part" or any(look.materials[i].normal is not None for i in np.unique(look.material[sel])):
+            parts[-1]["on_mesh"] = True  # (skin without a bump picture gets a relief of ours, which only the store has)
 
     try:
         sel = np.nonzero((kind_of == "skin") & ok)[0]
@@ -656,7 +660,10 @@ class BodyLook:
                 sh.pose(np.asarray(posed, np.float64)[self.arrays[f"ids{j}"]])
                 if bare is not None:
                     sh.keep_tets(bare)
-                sh.drop_inverted()
+                if p.get("on_mesh"):  # its stores have no shape beyond the mesh: draw the mesh, as Blender does
+                    sh.on_sheet()
+                else:
+                    sh.drop_inverted()
                 sh.trims = True  # a body file is open at the eyes and mouth; what the bake closes over there isn't drawn
                 whole[j] = sh
             sh = whole[j]

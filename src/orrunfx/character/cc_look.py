@@ -32,6 +32,17 @@ MASKS = {"nmuil": ("nose", "mouth", "upperlid", "innerlid"), "cfulc": ("cheek", 
          "en": ("ear", "neck"), "rgba": ("rchannel", "gchannel", "bchannel", "achannel")}
 MASK_NAMES = {"nmuil": "nosemouth", "cfulc": "cheekfore", "en": "earneck", "rgba": "rgbaarea"}  # fmt: skip
 CARDS = re.compile(r"lash|brow|hair|beard|mustache|moustache", re.I)
+SHINE = 0.08 / ((1.44 - 1) / (1.44 + 1)) ** 2  # its "_Specular" (Unreal's: 0.08 reflected at 1) as a share of our skin's own
+# Its eye shader draws the iris bigger than the picture has it. Not published: read off one body's picture (iris 12.0 mm and
+# pupil 5.7 mm across, "Iris UV Radius" 0.21, "Pupil Scale" 0.955). At its usual radius, 0.16, the iris comes out as painted.
+IRIS_PAINTED = 0.1265  # the iris' radius in its eye pictures, as a share of their width
+IRIS_SEEN = 0.776  # the radius it is seen at for an "Iris UV Radius" of 1 (the edge's fade, "Limbus UV Width Color", too)
+PUPIL_SEEN = 1.124  # how much its lens enlarges the pupil within the iris
+# settings that do nothing at 0, with what only they switch on: not worth a note then
+SWITCHES = {"activehumancolor": (), "activeblendmap": ("blendmapcolor", "blendmapstrength", "blendmask"),
+            "active": ("skincolorrange", "range", "skinpreset", "red", "yellow", "black"),
+            "basecolorblend2strength": ("basecolorblend2",), "basecolormapbrightness": (), "basecolormapsaturation": (),
+            "blendmap2strength": ("eyeblendmap2",), "irisinnerscale": ("irisinnercolor", "innerirismask")}  # fmt: skip
 SKIN_ROUGHNESS_POWER = 0.75  # its skin's roughness to ours: the setting soupday's cc_blender_tools uses for Cycles
 
 
@@ -39,16 +50,46 @@ def _key(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
+class _Seen(dict):
+    """A dict that remembers what was asked for, so an import can say what it left out."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.seen = set()
+
+    def __getitem__(self, k):
+        self.seen.add(k)
+        return super().__getitem__(k)
+
+    def __contains__(self, k):
+        self.seen.add(k)
+        return super().__contains__(k)
+
+    def get(self, k, default=None):
+        self.seen.add(k)
+        return super().get(k, default)
+
+
 @dataclass
 class Settings:
     """What the .json says about one material."""
 
-    images: dict[str, str] = field(default_factory=dict)  # basecolor, normal, roughness, normalmapblend, ... : file
+    images: dict[str, str] = field(default_factory=_Seen)  # basecolor, normal, roughness, normalmapblend, ... : file
     strength: dict[str, float] = field(default_factory=dict)  # of the images that have one, 1 = as painted
-    values: dict[str, float] = field(default_factory=dict)  # the shader's numbers
-    colours: dict[str, np.ndarray] = field(default_factory=dict)  # ... and its colours, 0 to 1 as on a screen
+    values: dict[str, float] = field(default_factory=_Seen)  # the shader's numbers
+    colours: dict[str, np.ndarray] = field(default_factory=_Seen)  # ... and its colours, 0 to 1 (light, not screen numbers)
     tint: np.ndarray | None = None  # what the colour picture is multiplied by
     opacity: float = 1.0
+    labels: dict[str, str] = field(default_factory=dict)  # each setting and picture as the file writes it
+    inside: bool = False  # it names a scattering of its own
+    glow: float = 0.0
+
+    def unused(self) -> list[str]:
+        """What it says that nothing asked for, but for what is switched off."""
+        off = {w for k, more in SWITCHES.items() if dict.get(self.values, k, 1.0) == 0.0 for w in (k, *more)}
+        out = [self.labels.get(k, k) for d in (self.values, self.colours, self.images) for k in d
+               if k not in d.seen and k not in off and not k.startswith("padding") and not (d is self.images and k in ("basecolor", "normal", "opacity"))]
+        return out + ["Subsurface Scatter"] * self.inside + ["Self Illumination"] * (self.glow > 0.0)
 
 
 def _number(v) -> float | None:
@@ -65,18 +106,21 @@ def _settings(m: dict) -> Settings:
             path = v.get("Texture Path") if isinstance(v, dict) else None
             if isinstance(path, str) and path:
                 out.images[_key(k)] = path
+                out.labels[_key(k)] = f"{k} picture"
                 n = _number(v.get("Strength"))
                 if n is not None:
                     out.strength[_key(k)] = n / 100.0
     values = custom.get("Variable")
     for k, v in (values if isinstance(values, dict) else {}).items():
-        n = _number(v)
-        if n is not None:
-            out.values[_key(k)] = n
+        out.labels.setdefault(_key(k), k)
         if (c := _colour(v)) is not None:
             out.colours[_key(k)] = c
+        elif (n := _number(v)) is not None:
+            out.values[_key(k)] = n
     out.tint = _colour(m.get("Diffuse Color"))
     n = _number(m.get("Opacity"))
+    out.inside = isinstance(m.get("Subsurface Scatter"), dict)
+    out.glow = _number(m.get("Self Illumination")) or 0.0
     out.opacity = 1.0 if n is None else min(max(n, 0.0), 1.0)
     return out
 
@@ -173,15 +217,16 @@ def _at(img: np.ndarray, h: int, w: int, rows: np.ndarray) -> np.ndarray:
 def _card(m: Material, s: Settings, picture) -> list[str]:
     """Lashes, brows and hair cards in place: the material's tint, and for the hair shader its own colour from
     root to tip and its dyes. Character Creator doesn't publish that shader: the picture gives light and dark here, the
-    settings the colour."""
+    settings the colour. Its colours are light, not screen numbers: read as screen numbers brows come out half as bright
+    as in its own picture."""
     used = []
     v, c = s.values, s.colours
     if v.get("activechangehaircolor") and v.get("useroottipcolor") and "rootcolor" in c and "tipcolor" in c:
-        own = m.colour[..., :3].astype(np.float32) / 255.0
+        own = _to_linear(m.colour[..., :3] / 255.0).astype(np.float32)
         h, w = own.shape[:2]
         rows, grey = np.arange(h), own.mean(-1, keepdims=True)
         cover = _at(m.alpha.reshape(*m.alpha.shape[:2], -1)[..., :1], h, w, rows).astype(np.float32) + 1e-3
-        shade = np.clip(grey / max(float((grey * cover).sum() / cover.sum()), 1e-3), 0.5, 1.5)
+        shade = np.clip(grey / max(float((grey * cover).sum() / cover.sum()), 1e-4), 0.25, 2.5)
         root = picture("hairrootmap")
         t = np.full((h, w, 1), 0.5, np.float32) if root is None else _at(root[..., :1], h, w, rows).astype(np.float32) / 255.0
         if v.get("invertroottip"):
@@ -197,12 +242,96 @@ def _card(m: Material, s: Settings, picture) -> list[str]:
                 lo, mid, hi = (float(a) for a in span)
                 on = np.clip(np.minimum((x - lo) / max(mid - lo, 1e-3), (hi - x) / max(hi - mid, 1e-3)), 0.0, 1.0)
                 out += on * min(max(v.get(f"{n}dyestrength", 0.0), 0.0), 1.0) * (dye * shade - out)
-        m.colour = np.round(255.0 * np.clip(out, 0.0, 1.0)).astype(np.uint8)
+        m.colour = np.round(255.0 * _to_srgb(out)).astype(np.uint8)
         used.append("hair colour")
-    elif s.tint is not None and s.tint.min() < 0.995:
-        m.colour = np.round(255.0 * _to_srgb(_to_linear(m.colour[..., :3] / 255.0) * _to_linear(s.tint))).astype(np.uint8)
-        used.append("tint")
     return used
+
+
+def _tint(m: Material, s: Settings) -> list[str]:
+    """What the material's colour picture is multiplied by, unless the file itself said it already."""
+    if s.tint is None or s.tint.min() >= 0.995 or m.tinted:
+        return []
+    m.colour = np.round(255.0 * _to_srgb(_to_linear(m.colour[..., :3] / 255.0) * _to_linear(s.tint))).astype(np.uint8)
+    m.tinted = True
+    return ["tint"]
+
+
+def _smooth(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3.0 - 2.0 * x)
+
+
+def _eye_shadow(m: Material, s: Settings) -> list[str]:
+    """The soft shade Character Creator lays over the eye, in place, from its settings alone (its picture is empty). Its sheet
+    runs from the outer corner (u 0) to the inner, from the lower lid (v 0) to the upper. Each side is full up to its own
+    number from the edge and gone at the range beyond. That reading and the plain strengths are ours: the shader isn't
+    published. Light crosses the sheet on its way in and out, so each crossing takes the root of what is left."""
+    v, n = s.values, 256
+    across = (np.arange(n, dtype=np.float32) + 0.5) / n
+    u, down = np.meshgrid(across, across)  # rows from the upper lid
+
+    def side(name: str, d: np.ndarray) -> np.ndarray:
+        a = min(max(v.get(name, 0.0), 0.0), 1.0)
+        wide = (1.0 - a) * min(max(v.get(f"{name}range", 1.0), 0.0), 1.0)
+        return (1.0 - _smooth((d - a) / max(wide, 1e-3))) * (dict.get(v, name) is not None)
+
+    left, light = np.ones((n, n), np.float32), np.zeros((n, n, 3), np.float32)
+    for k in ("shadow", "shadow2"):
+        clear = np.ones_like(left)
+        for name, d in (("top", down), ("bottom", 1.0 - down), ("innercorner", 1.0 - u), ("outercorner", u)):
+            clear *= 1.0 - side(k + name, d)
+        a = min(max(v.get(f"{k}strength", 0.0), 0.0), 1.0) * (1.0 - clear)
+        light = light * (1.0 - a[..., None]) + a[..., None] * s.colours.get(f"{k}color", np.zeros(3, np.float32))
+        left *= 1.0 - a
+    cover = 1.0 - left
+    if cover.max() < 0.004:
+        return []
+    m.colour = np.round(255.0 * _to_srgb(light / np.maximum(cover, 1e-6)[..., None])).astype(np.uint8)
+    m.alpha = np.round(255.0 * (1.0 - np.sqrt(left))).astype(np.uint8)
+    m.orm, m.mapped = _orm(1.0, 0.0), True
+    return ["the soft shade round the eyes"]
+
+
+def _eye(m: Material, s: Settings, images: _Images) -> list[str]:
+    """An eyeball in place, as the cornea's shader ``s`` paints it: the iris at its set size, its pupil, the whites from their
+    own picture, the brightness of both. Our cornea bends no light, so what the lens does to the sizes is in the picture."""
+    v, c = s.values, s.colours
+
+    def light(k: str) -> np.ndarray | None:
+        got = images.file(s.images[k]) if k in s.images else None
+        return None if got is None else _to_linear(got[..., :3] / 255.0).astype(np.float32)
+
+    iris = light("basecolor")
+    if iris is None:
+        iris = _to_linear(m.colour[..., :3] / 255.0).astype(np.float32)
+    whites = light("sclera")
+    if whites is None:
+        whites = iris
+    h, w = iris.shape[:2]
+    if min(h, w) < 16:
+        return []
+    edge = min(max(IRIS_SEEN * v.get("irisuvradius", 0.16), 0.02), 0.5)
+    fade = min(max(IRIS_SEEN * v.get("limbusuvwidthcolor", 0.055) / edge, 0.02), 1.0)
+    pupil = min(max(v.get("pupilscale", 1.0) * PUPIL_SEEN, 0.5), 2.0)
+    bright = max(v.get("iriscolorbrightness", 1.0), 0.0) * c.get("iriscolor", np.ones(3, np.float32))
+    pale = max(v.get("sclerabrightness", 1.0), 0.0)
+    out = np.empty((h, w, 3), np.uint8)
+    x = (np.arange(w, dtype=np.float32) + 0.5) / w - 0.5
+    for a in range(0, h, ROWS):
+        rows = np.arange(a, min(a + ROWS, h))
+        y = ((rows + 0.5) / h - 0.5).astype(np.float32)[:, None]
+        r = np.maximum(np.hypot(x, y), 1e-6)
+        q = r / edge  # 1 at the iris' edge
+        # where in the picture: the middle stretched for the pupil, and past the edge no further than its dark ring
+        at = np.minimum(q, 0.97) * (1.0 / pupil + (1.0 - 1.0 / pupil) * _smooth((q - 0.4) / 0.6)) * IRIS_PAINTED / r
+        u, t = (x * at + 0.5) * w - 0.5, (y * at + 0.5) * h - 0.5
+        i, j = (np.clip(np.floor(k).astype(np.int64), 0, n - 2) for k, n in ((u, w), (t, h)))
+        fu, ft = np.clip(u - i, 0.0, 1.0)[..., None], np.clip(t - j, 0.0, 1.0)[..., None]
+        inner = (iris[j, i] * (1 - fu) + iris[j, i + 1] * fu) * (1 - ft) + (iris[j + 1, i] * (1 - fu) + iris[j + 1, i + 1] * fu) * ft
+        k = _smooth((q - 0.95) / fade)[..., None]
+        out[rows] = np.round(255.0 * _to_srgb(inner * bright * (1 - k) + _at(whites, h, w, rows) * pale * k)).astype(np.uint8)
+    m.colour, m.mapped = out, True
+    return ["iris and pupil size, whites and their brightness"]
 
 
 def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: float,
@@ -225,6 +354,10 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
         m.alpha = _scaled(m.alpha, s.opacity)
     if card:
         used += _card(m, s, picture)
+    if "shadowstrength" in s.values and "shadowtop" in s.values:
+        return used + _eye_shadow(m, s), notes
+    if "hair colour" not in used:
+        used += _tint(m, s)
     said = 1.0 if m.normal_scaled else s.strength.get("normal", 1.0)  # (an .mtl's own -bm is applied already)
     if m.normal is None and (got := picture("normal")) is not None:
         m.normal = got[..., :3]
@@ -244,11 +377,11 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
         up = green_up(got)
         micro = k * _slopes(got, not v.get("flipmicronormaly", 0.0) if up is None else up)
         used.append("micro-normal")
-    def region(name: str) -> np.ndarray | None:
+    def region(name: str) -> str | None:
         for k, path in s.images.items():
             stem = re.sub(r"\.\w+$", "", path.replace("\\", "/").rsplit("/", 1)[-1]).lower()
             if k in (f"{name}mask", f"{name}map") or k.startswith(MASK_NAMES[name]) or stem.endswith(f"_{name}mask"):
-                return images.file(path)
+                return s.images[k]
         return None
 
     mask = picture("micronormalmask") if micro is not None else None
@@ -267,7 +400,9 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
         rest = v.get("unmaskedroughnessscale", 0.0)
         for name, parts in MASKS.items():
             by = [v.get(f"{p}roughnessscale", 0.0) for p in parts]
-            if not (any(by) or rest) or (got := region(name)) is None:
+            file = region(name)
+            got = images.file(file) if file is not None and (any(by) or rest) else None
+            if got is None:
                 if any(by):
                     notes.append(f"{m.name}: roughness of {', '.join(p for p, x in zip(parts, by, strict=False) if x)} left out, "
                                  "its mask is not in the .json")  # fmt: skip
@@ -280,6 +415,14 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
                 if x != rest:
                     areas.append((got[..., c], x - rest))  # the masks don't overlap: outside them all is ``rest``
         add += rest
+    if "microroughnessscale" not in v and m.orm[..., 2].max() == 0 and (got := picture("metallic")) is not None and got[..., 0].max() > 2:
+        m.orm = _orm(m.orm[..., 1], got[..., 0], m.orm[..., 0])
+        used.append("metal")
+    if v.get("specular") is not None and "microroughnessscale" in v:
+        level, got = min(max(v["specular"] * SHINE, 0.0), 1.0), picture("specularmask")
+        if got is not None or level < 0.995:
+            m.shine = _scaled(np.full((4, 4), 255, np.uint8) if got is None else got[..., 0], level)
+            used.append("shine mask" if got is not None else "shine")
     skin = rough is not None and "microroughnessscale" in v and not v.get("keeporiginalroughness", 0.0)  # its skin shader
     power = SKIN_ROUGHNESS_POWER if skin else 1.0
     if micro is None and len(layers) < 2 and all(k == 1.0 and up for _i, k, up in layers):
@@ -340,7 +483,16 @@ def finish(look: FileLook, source: str | Path, bump: float = 1.0, micro_bump: fl
     for m in look.materials:
         s = said.get(_key(m.name)) or said.get(_key(re.sub(r"[._]\d{3}$", "", m.name))) or Settings()
         used, notes = _finish(m, s, images, bump, micro_bump, sure_up, usual)
+        for part, lens in said.items():
+            if "irisuvradius" in lens.values and part.replace("cornea", "eye") == _key(m.name) != part:
+                used += _eye(m, lens, images)
         look.notes += notes
         if used:
             got.setdefault(", ".join(used), []).append(m.name)
     look.notes += [f"from {beside.name}: {k} ({', '.join(v)})" for k, v in got.items()] + images.notes
+    left: dict[str, list[str]] = {}
+    for m in look.materials:
+        s = said.get(_key(m.name))
+        if s is not None and (names := s.unused()):
+            left.setdefault(", ".join(names), []).append(m.name)
+    look.notes += [f"in {beside.name}, not used ({', '.join(v)}): {k}" for k, v in left.items()]

@@ -867,6 +867,7 @@ class Scene:
                 if sh.tet_tri is not None:  # some of its tets are left out (a piece of a shell, a folded crease)
                     arrays.update({f"shell{k}/tets": sh.tets, f"shell{k}/tet_tri": sh.tet_tri})
                 arrays[f"shell{k}/trims"] = np.asarray(sh.trims)
+                arrays[f"shell{k}/sheet"] = np.asarray(sh.sheet)
                 if sh.whole is not None:  # a piece: which shell of the scene's it was cut from, and that one's tets
                     first = min(shells[id(x.shell)] for x in self.fields if x.shell is not None
                                 and x.shell.whole is sh.whole and id(x.shell) in shells)
@@ -1011,6 +1012,7 @@ class Scene:
                     if "tets" in a:
                         shells[k].tets, shells[k].tet_tri = a["tets"], a["tet_tri"]
                     shells[k].trims = bool(a.get("trims", False))
+                    shells[k].sheet = bool(a.get("sheet", False))
                     if "whole" in a:
                         import copy
                         i = int(a["whole"])

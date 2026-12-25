@@ -1282,6 +1282,12 @@ class SlangRenderer:
                 if not cov["ok"]:
                     raise ValueError(f"shell {sh.name} doesn't hold field {inst.name}: {cov['outside']} of "
                                      f"{cov['samples']} surface samples outside it, {cov['overlap']} where it overlaps itself")
+        on = np.zeros(max(len(self.shells), 1), np.int32)
+        for k, sh in enumerate(self.shells):
+            if sh.sheet:
+                if len(groups[id(sh)]) != 1:
+                    raise ValueError(f"shell {sh.name}: drawn on its sheet, it carries one field, not {len(groups[id(sh)])}")
+                on[k] = groups[id(sh)][0] + 1
         ish = np.full(max(len(scene.fields), 1), -1, np.int32)
         tv, t0 = [], []
         self._sh_v0, self._sh_t0 = [], []
@@ -1308,16 +1314,20 @@ class SlangRenderer:
         self._sv_a = np.zeros((nvv, 3, 4), np.float32)
         for k, v0 in enumerate(self._sh_v0):
             self._pose_rows(k, self._sh_now[k], verts=v0 not in self._sh_v0[:k])
-        return {"g_inst_shell": ish, "g_sh_tet0": np.asarray(t0 or [0], np.int32),
+        rest = np.zeros((nvv if on.any() else 1, 4), np.float32)  # a sheet's hit is placed at rest by its vertices
+        if on.any():
+            for sh, v0 in zip(self.shells, self._sh_v0, strict=True):
+                rest[v0:v0 + len(sh.rest_shell), :3] = sh.rest_shell
+        return {"g_inst_shell": ish, "g_sh_tet0": np.asarray(t0 or [0], np.int32), "g_sh_on": on,
                 "g_tet_v": np.concatenate(tv).astype(np.int32) if tv else np.zeros((1, 4), np.int32),
                 "g_tet_m": self._tet_m, "g_sv_x": self._sv["x"], "g_sv_a": self._sv_a,
                 "g_sv_prev": self._sv["prev"], "g_sv_next": self._sv["next"],
-                "g_sv_mo": np.zeros((1, 4), np.float32), "g_sv_rest": np.zeros((1, 4), np.float32)}
+                "g_sv_mo": np.zeros((1, 4), np.float32), "g_sv_rest": rest}
 
     def _pose_rows(self, k: int, ps: np.ndarray, prev=None, next=None, verts: bool = True) -> None:
         sh = self.shells[k]
         A, b, det = sh.maps(ps)
-        if (det <= 0).any():
+        if (det <= 0).any() and not sh.sheet:
             raise ValueError(f"shell {sh.name}: {int((det <= 0).sum())} posed tets are folded or flat; a thinner "
                              "shell (ShellMap.build inner/outer) or a smoother pose")
         t0, v0, n = self._sh_t0[k], self._sh_v0[k], len(ps)

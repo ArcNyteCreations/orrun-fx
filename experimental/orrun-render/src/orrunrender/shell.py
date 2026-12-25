@@ -146,6 +146,10 @@ class ShellMap:
     whole: ShellMap | None = field(default=None, repr=False)
     tet_tri: np.ndarray | None = field(default=None, repr=False)  # each tet's triangle, once some tets are left out
 
+    # its store has no shape of its own beyond the sheet (an imported mesh with pictures): the sheet itself is drawn and the
+    # store only colours it (``on_sheet``). No crossing is lost where two surfaces lie closer than the store's cells.
+    sheet: bool = False
+
     def __post_init__(self):
         self.rest = np.asarray(self.rest, np.float64).reshape(-1, 3)
         self.tris = np.asarray(self.tris, np.int64).reshape(-1, 3)
@@ -274,6 +278,13 @@ class ShellMap:
         self.tet_tri = self.tets_triangles()[keep]
         self.tets = self.tets[keep]
 
+    def on_sheet(self) -> None:
+        """Draw the sheet's own triangles: keeps, for each, the tet of the outer prism that stands on it (its first three
+        vertices are the triangle's). A pose may fold the layers then; nothing is looked up through them."""
+        nv, t = len(self.rest), self.tets
+        self.keep_tets((t[:, :3] // nv == 1).all(1) & (t[:, 3] == t[:, 0] + nv))
+        self.sheet = True
+
     def tets_triangles(self) -> np.ndarray:
         """The sheet triangle each tet stands on."""
         if self.tet_tri is not None:
@@ -362,8 +373,10 @@ class ShellMap:
             return self.whole.vertex_maps(posed_shell)
         ps = self.posed_shell if posed_shell is None else posed_shell
         Y = ps[self.tets]
-        A, _b, _det = tet_maps(Y, self.rest_shell[self.tets])
+        A, _b, det = tet_maps(Y, self.rest_shell[self.tets])
         vol = np.abs(np.linalg.det(np.swapaxes(Y[:, 1:] - Y[:, :1], 1, 2))) / 6.0
+        if self.sheet:  # a folded layer says nothing about how its triangle turned
+            vol[det <= 0] = 0.0
         acc = np.zeros((len(ps), 3, 3))
         w = np.zeros(len(ps))
         for k in range(4):

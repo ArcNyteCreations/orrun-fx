@@ -728,9 +728,10 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
             mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(exact=part in look.exact), name=f"{name}.{part}",
                                     bsdf=Principled(roughness=0.55, ior=1.44, coat_weight=0.0 if part in look.bare_shine else 0.05, coat_roughness=0.5,
                                                     coat_ior=1.44))
-        else:  # an eye is wet; without a cornea in the file it gets the shine itself
-            wet = {"coat_weight": 1.0, "coat_roughness": 0.03, "coat_ior": 1.376} if not cornea and any(
-                e in part.lower() for e in EYE) else {}
+        else:  # an eye is wet; without a cornea in the file it gets the shine itself, behind one it lies in fluid and has none
+            wet = {}
+            if any(e in part.lower() for e in EYE):
+                wet = {"specular_ior_level": 0.0} if cornea else {"coat_weight": 1.0, "coat_roughness": 0.03, "coat_ior": 1.376}
             mat = b.sc.add_material(albedo=(0.5, 0.5, 0.5), name=f"{name}.{part}", bsdf=Principled(**wet))
         key = (id(store), True)
         if key not in b.sets:  # a look's stores never change: its bricks' edges are worked out once, not for every picture
@@ -765,7 +766,7 @@ def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv
         return
     at = V.image(src, V.attr("uv", 2), 0 if says["repeats"] else 1)
     cover = at[3]
-    lobe = L.Lobe(V.to(cover, 3), {"base": V.to(at, 3), "roughness": V.const(max(says["roughness"], 0.05)), "ior": V.const(1.5)})
+    lobe = L.Lobe(V.to(cover, 3), {"base": V.to(at, 3), "roughness": V.const(max(says["roughness"], 0.05)), "ior": V.const(1.0 if says["roughness"] >= 1.0 else 1.5)})  # (a shade, not a thing: no shine)
     text = L.dump(L.Shader([lobe], through=V.to(1.0 - cover, 3)))
     b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
     b.cards.add(b.sc.meshes[-1].material)

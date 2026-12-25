@@ -465,7 +465,8 @@ def test_a_card_shows_its_picture_and_what_is_behind_it(tmp_path):
 def test_cards_take_character_creators_colours(tmp_path):
     grey = np.full((8, 8, 3), 188, np.uint8)
     m = LR.Material("Std_Eyelash", grey, LR._orm(0.5, 0.0), np.full((8, 8), 255, np.uint8), None, True)
-    CC._card(m, CC._settings({"Diffuse Color": [149.94] * 3}), lambda *_n: None)
+    CC._tint(m, CC._settings({"Diffuse Color": [149.94] * 3}))
+    assert CC._tint(m, CC._settings({"Diffuse Color": [149.94] * 3})) == []  # once
     assert abs(int(m.colour[0, 0, 0]) - 110) <= 1  # multiplied as light, not as screen numbers
     says = CC._settings({"Custom Shader": {"Variable": {"ActiveChangeHairColor": 1, "UseRootTipColor": 1, "RootColor": [68, 34, 17],
                                                         "TipColor": [51, 23, 11], "_1st Dye Color": [200, 100, 50], "_1st Dye Strength": 0.5,
@@ -474,10 +475,77 @@ def test_cards_take_character_creators_colours(tmp_path):
     root[:, 4:] = 255
     m = LR.Material("Female_Brow", grey, LR._orm(0.5, 0.0), np.full((8, 8), 255, np.uint8), None, True)
     CC._card(m, says, lambda n: {"hairrootmap": root}.get(n))
-    assert np.abs(m.colour[0, 0].astype(int) - (68, 34, 17)).max() <= 1 and np.abs(m.colour[0, 7].astype(int) - (51, 23, 11)).max() <= 1
+    screen = lambda *c: 255 * LR._to_srgb(np.array(c) / 255)  # noqa: E731 (its shader takes them as light)
+    assert np.abs(m.colour[0, 0] - screen(68, 34, 17)).max() <= 1 and np.abs(m.colour[0, 7] - screen(51, 23, 11)).max() <= 1
     m.colour = grey
     CC._card(m, says, lambda n: {"hairrootmap": root, "hairidmap": np.full((8, 8, 4), 150, np.uint8)}.get(n))
-    assert np.abs(m.colour[0, 0].astype(int) - (134, 67, 34)).max() <= 1  # half dyed where the strands' grey is the dye's
+    assert np.abs(m.colour[0, 0] - screen(134, 67, 33.5)).max() <= 1  # half dyed where the strands' grey is the dye's
+
+
+def test_the_eye_is_painted_as_its_shader_says(tmp_path):
+    """The iris at the set size with its pupil, whites from their own picture, both brightened; what isn't used is named."""
+    n = 512
+    r = np.hypot(*np.meshgrid(*[(np.arange(n) + 0.5) / n - 0.5] * 2))
+    eye = np.where(r[..., None] < 0.055, (5, 5, 5), np.where(r[..., None] < 0.1265, (60, 90, 120), (200, 180, 170))).astype(np.uint8)
+    D.write_png(tmp_path / "eye.png", eye)
+    D.write_png(tmp_path / "whites.png", np.full((n, n, 3), 150, np.uint8))
+    says = {"Iris UV Radius": 0.21, "Pupil Scale": 0.955, "Limbus UV Width Color": 0.055, "Iris Color Brightness": 1.2,
+            "ScleraBrightness": 1.15, "Iris Depth Scale": 0.9, "BlendMap2 Strength": 0.0, "padding Last": 0.0}  # fmt: skip
+    cornea = {"Textures": {"Base Color": {"Texture Path": "eye.png"}},
+              "Custom Shader": {"Image": {"Sclera": {"Texture Path": "whites.png"}, "EyeBlendMap2": {"Texture Path": "no.png"}}, "Variable": says}}
+    (tmp_path / "girl.json").write_text(json.dumps({"girl": {"Materials": {"Std_Cornea_R": cornea, "Std_Eye_R": {"Textures": {}}}}}))
+    mats = [LR.Material(k, eye.copy(), LR._orm(0.5, 0.0), np.full((4, 4), 255, np.uint8), None, True) for k in ("Std_Eye_R", "Std_Eye_L", "Std_Cornea_R")]
+    look = LR.FileLook(np.zeros(1, int), np.zeros((1, 3, 2)), mats, [])
+    CC.finish(look, tmp_path / "girl.fbx")
+    line = mats[0].colour[n // 2, n // 2:].astype(int)
+    at = (np.arange(n // 2) + 0.5) / n
+    assert abs(at[np.argmax(line[:, 2] > 60)] - 0.076) < 0.003  # the pupil's edge
+    assert abs(at[np.argmax(line[:, 0] > 110)] - 0.175) < 0.008  # half way to the whites
+    light = lambda c: LR._to_linear(c / 255.0)  # noqa: E731
+    assert np.allclose(light(line[at.searchsorted(0.12)]), 1.2 * light(np.array([60, 90, 120])), atol=0.01)
+    assert np.allclose(light(line[-20]), 1.15 * light(np.array([150] * 3)), atol=0.01)
+    assert np.array_equal(mats[1].colour, eye)
+    left = next(x for x in look.notes if "not used (Std_Cornea_R)" in x)
+    assert "Iris Depth Scale" in left and not any(x in left for x in ("Pupil Scale", "BlendMap2", "padding", "Sclera picture"))
+
+
+def test_the_shade_round_the_eyes_comes_from_its_settings(tmp_path):
+    says = {"Shadow Color": [85, 24, 14], "Shadow Strength": 0.1, "Shadow Top": 0.27, "Shadow Top Range": 1.0, "Shadow Bottom": 0.05,
+            "Shadow Bottom Range": 0.3, "Shadow2 Color": [61, 21, 11], "Shadow2 Strength": 0.25, "Shadow2 Top": 0.15, "Shadow2 Top Range": 1.0}  # fmt: skip
+    empty = np.zeros((4, 4), np.uint8)
+    for strength in (1.0, 0.0):
+        m = LR.Material("Std_Eye_Occlusion_R", np.full((4, 4, 3), 255, np.uint8), LR._orm(0.5, 0.0), empty, None, True)
+        put = {k: x * strength if "Strength" in k else x for k, x in says.items()}
+        (tmp_path / "girl.json").write_text(json.dumps({"girl": {"Materials": {m.name: {"Custom Shader": {"Variable": put}}}}}))
+        CC.finish(LR.FileLook(np.zeros(1, int), np.zeros((1, 3, 2)), [m], []), tmp_path / "girl.fbx")
+        if not strength:
+            assert m.alpha.max() == 0  # nothing to see: not drawn
+            continue
+        left = (1 - m.alpha[:, 128] / 255.0) ** 2  # in and out
+        assert abs(left[1] - 0.9 * 0.75) < 0.01 and left[1] < left[128] < left[220]  # darkest under the upper lid
+        assert left[-1] < left[220] and m.colour[1, 128, 0] > 1.5 * m.colour[1, 128, 1]  # red-brown
+
+
+def test_a_shine_mask_reaches_the_skins_tiles(tmp_path):
+    """RLHead's specular mask: what it takes away is kept where a metal would be, and only for skin."""
+    look = cc_file(tmp_path, _Specular=0.4)
+    doc = json.loads((tmp_path / "girl.json").read_text())
+    mat = doc["girl"]["Object"]["girl"]["Meshes"]["body"]["Materials"]["Std Skin.Head"]
+    mat["Custom Shader"]["Image"]["Specular Mask"] = {"Texture Path": "spec.png"}
+    D.write_png(tmp_path / "spec.png", np.full((64, 64, 3), 128, np.uint8))
+    (tmp_path / "girl.json").write_text(json.dumps(doc))
+    CC.finish(look, tmp_path / "girl.fbx")
+    m = look.materials[0]
+    assert abs(int(m.shine.max()) - 128 * 0.4 * CC.SHINE) <= 1 and m.orm[..., 2].max() == 0
+    m.name, m.colour = NAMES[0], np.full((64, 64, 3), (200, 160, 140), np.uint8)
+    p, f = ball()[:2]
+    uv = np.zeros((len(f), 3, 2)) + [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9]]
+    pkg = tmp_path / "b_v001" / "b.usda"
+    pkg.parent.mkdir()
+    BL.bake(pkg, p, f, LR.FileLook(np.zeros(len(f), int), uv, [m], []))
+    st = BL.find(pkg, f).stores()[0]
+    metal = st.tile_texels("roughmetal")[2][..., 1]
+    assert abs(np.median(metal) - (255 - m.shine.max())) < 4
 
 
 def two_balls(gap: float):
@@ -524,6 +592,69 @@ def test_closed_lips_keep_both_their_surfaces(tmp_path):
         out, inn = st.distance(back + 0.5e-3 * n), st.distance(back - 0.5e-3 * n)
         found |= (out > 0.2e-3) & (inn < -0.2e-3)
     assert len(on) > 100 and found.mean() > 0.99
+
+
+def mesh_hits(p, f, o, d):
+    """Nearest crossing of each ray with the triangles, by brute force: (distance or inf, face normal)."""
+    a, e1, e2 = p[f[:, 0]], p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]]
+    n = np.cross(e1, e2)
+    t, k = np.full(len(o), np.inf), np.zeros(len(o), int)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for i in range(len(o)):
+            h = np.cross(d[i], e2)
+            det = (e1 * h).sum(1)
+            s = o[i] - a
+            u = (s * h).sum(1) / det
+            q = np.cross(s, e1)
+            v = (q @ d[i]) / det
+            x = np.where((u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9), (e2 * q).sum(1) / det, np.inf)
+            x[~(x > 0)] = np.inf
+            k[i] = x.argmin()
+            t[i] = x[k[i]]
+    return t, n[k] / np.linalg.norm(n[k], axis=1, keepdims=True)
+
+
+def test_imported_skin_is_hit_where_its_mesh_is(tmp_path):
+    """Lips 0.05 mm apart, posed: every ray meets the skin where the body's own triangles are, also in the seam."""
+    pytest.importorskip("slangpy")
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Scene
+    from orrunrender.shell import ShellMap
+    from orrunrender.skin import SkinParams
+    from orrunrender.slang.probe import Probe
+
+    from orrunfx.render.orrun import brickset_from_store
+
+    p, f = two_balls(0.05e-3)
+    look = LR.FileLook(np.zeros(len(f), int), np.zeros((len(f), 3, 2)) + [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9]], [material(NAMES[0], 64)], [])
+    look.materials[0].normal[:] = [128, 128, 255]
+    pkg = tmp_path / "b_v001" / "b.usda"
+    pkg.parent.mkdir()
+    BL.bake(pkg, p, f, look)
+    c, s = np.cos(0.4), np.sin(0.4)
+    now = (p * [1.0, 0.9, 1.1]) @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]]) + [0.3, 1.0, 1.5]
+    got = BL.find(pkg, f)
+    sc = Scene()
+    m = sc.add_material(bsdf=Principled(), subsurface=1.0, skin=SkinParams())
+    for name, _k, st, sh in got.posed_parts(now, ShellMap):
+        assert sh.sheet
+        sc.add_field(name, brickset_from_store(st, tiles=True), material=m, shell=sh)
+    fine = sc.fields[0].shell
+    rng = np.random.default_rng(1)
+    at = now.mean(0) + rng.normal(size=(3000, 3)) * [[0.03, 0.03, 0.03]]
+    at[:1500] = now.mean(0) + rng.normal(size=(1500, 3)) * 0.003  # the seam
+    o = at + 0.3 * np.array([0.1, -1.0, 0.2]) + rng.normal(size=at.shape) * 0.05
+    d = at - o
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    o, d = o.astype(np.float32).astype(float), d.astype(np.float32).astype(float)
+    want, n = mesh_hits(fine.posed, fine.tris, o, d)
+    t, inst, normal = Probe(sc, posed=True).trace(o, d)
+    hit = np.isfinite(want)
+    assert hit.sum() > 1500
+    assert (np.isfinite(t) != hit).mean() < 2e-3  # (an outline)
+    both = hit & np.isfinite(t)
+    assert np.abs(t - want)[both].max() < 1e-4 or np.mean(np.abs(t - want)[both] > 2e-6) < 2e-3
+    assert np.median((normal * n).sum(1)[both]) > 0.99
 
 
 def test_skin_run_into_skin_is_told_from_a_thin_edge():

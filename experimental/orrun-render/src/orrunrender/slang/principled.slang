@@ -712,7 +712,7 @@ Lobe ggx_eval(int kind, Closures c, float2 alpha2, float eta, float es, float3 w
     {
         if (c.only_t == 1) { refl = float4(0.0); fr = float4(0.0); }
         tran = c.glass_tt * (float4(1.0) - fr);
-        if (fresnel_dielectric(cos_hi, eta).x >= 1.0) tran = float4(0.0);
+        if (fresnel_dielectric(cos_hi, eta).x >= 1.0 || c.thin == 1) tran = float4(0.0);  // thin-walled: that light already passed straight
     }
     float tot = avg4(refl + tran);
     if (tot <= 0.0) return out_;
@@ -782,7 +782,7 @@ LobeSample ggx_sample(int kind, Closures c, float2 alpha2, float eta, float es, 
         cos_ho = fd.y;
         if (c.only_t == 1) { refl = float4(0.0); fr = float4(0.0); }
         tran = c.glass_tt * (float4(1.0) - fr);
-        if (fd.x >= 1.0) tran = float4(0.0);
+        if (fd.x >= 1.0 || c.thin == 1) tran = float4(0.0);  // (as in ggx_eval)
     }
     float tot = avg4(refl + tran);
     if (tot <= 0.0) return out_;

@@ -264,10 +264,12 @@ def refine(
     rough_from_file: list[bool],
     rougher: float = 0.0,
     log=lambda _s: None,
+    shine: list | None = None,
 ) -> list:
     """One store for each of ``pieces``, cut from ``st`` (``import_scan`` of the whole skin) with surface tiles as fine as
     the piece asks. ``maps``: the parts ``import_scan`` took, in the store's own axes; ``of``: each part's material;
-    ``rough_from_file``: whether a part's roughness is a picture (else the store's own values are kept); ``rougher`` is added to it."""
+    ``rough_from_file``: whether a part's roughness is a picture (else the store's own values are kept); ``rougher`` is added to it.
+    ``shine``: each part's picture of how much of its specular is left (None: all), kept as what is missing in the metal channel, which skin has no use for."""
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     from ..character import stores as S
@@ -334,6 +336,9 @@ def refine(
                     x[np.arange(len(x)), d[in_] // 2] = np.where(d[in_] % 2 == 0, 1.0, -1.0)
                     o = st._own_sample("roughmetal", p[in_].astype(np.float64) + st.origin, x, 0)
                     V["orm"].append(np.stack([o[:, 0], np.zeros(len(o)), np.zeros(len(o))], 1).astype(np.float32))
+                if shine is not None and shine[j] is not None:
+                    lost = np.repeat(255 - shine[j][..., None], 3, -1)
+                    V["orm"][-1][:, 1] = raster([replace(cut, texture=lost)], spacing, st.origin)[2][in_][:, 0]
                 P.append(p[in_])
                 D.append(d[in_])
             if not P:

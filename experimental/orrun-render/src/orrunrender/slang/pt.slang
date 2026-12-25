@@ -656,6 +656,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
                     pm.roughness = rmv.x;
                     pm.metallic = rmv.y;
+                    pm.spec_level *= s_shine;
                     float4 anv = shade_aniso(fs);  // painted marks: the lobe along them
                     if (anv.w >= 0.0) pm.aniso = anv.w;  // the tiles' 0 (painted isotropic) wins too
                     if (anv.w > 0.0) { pm.ax_x = anv.x; pm.ax_y = anv.y; pm.ax_z = anv.z; }

@@ -31,6 +31,8 @@ class Material:
     mapped: bool = False  # the colour comes from an image
     rough_mapped: bool = False  # ... and the roughness
     normal_scaled: bool = False  # ``normal`` has a strength of the file's applied
+    tinted: bool = False  # ``colour`` has a tint of the file's applied
+    shine: np.ndarray | None = None  # (h, w) uint8, skin only: how much of its specular reflection is left
 
 
 @dataclass
@@ -263,7 +265,8 @@ def _mtl_material(name: str, m: dict[str, str], images: _Images) -> Material:
     tint = kd if max(kd) - min(kd) > 0.02 else (1.0, 1.0, 1.0)
     return Material(name, _tinted(col[..., :3], tint) if col is not None else _flat(*_to_srgb(kd)),
                     _orm(rough if rm is None else rm[..., 0], num("pm", 0.0) if mm is None else mm[..., 0]),
-                    alpha, normal, col is not None, rm is not None, normal is not None and bm != 1.0)  # fmt: skip
+                    alpha, normal, col is not None, rm is not None, normal is not None and bm != 1.0,
+                    col is not None and tint is kd)  # fmt: skip
 
 
 def _read_obj(path: Path) -> FileLook:
@@ -524,7 +527,8 @@ def _usd_material(mat, images: _Images) -> tuple[Material, str]:
     _v, nt = read("normal", None)
     rough = grey("roughness", 0.5)
     return Material(name, col, _orm(rough, grey("metallic", 0.0), occ if isinstance(occ, np.ndarray) else None),
-                    a, None if nt is None else _normal_map(nt[0]), t is not None, isinstance(rough, np.ndarray)), (coords or ["st"])[0]  # fmt: skip
+                    a, None if nt is None else _normal_map(nt[0]), t is not None, isinstance(rough, np.ndarray),
+                    tinted=t is not None and not np.allclose(np.broadcast_to(t[2], 4)[:3], 1.0)), (coords or ["st"])[0]  # fmt: skip
 
 
 def _read_usd(path: Path) -> FileLook:

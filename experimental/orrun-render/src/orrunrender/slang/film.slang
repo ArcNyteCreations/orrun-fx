@@ -1254,6 +1254,9 @@ void film_body(uint3 tid)
                 }
 #endif
                 float pp = min(colmax(tp), 1.0);
+                // seen by the camera, clear film (a cornea, a nail) reflects a few percent: with that few rays a lamp's
+                // highlight on it is speckled, so at least a quarter of them stop for it (the weights keep the mean)
+                if (bounce == 0 && op == 1.0 && colmax(tg) > 0.0) pp = min(pp, 0.75);
                 if (pp > 0.0 && randf(rng) < pp)
                 {
                     beta = beta * tp * (1.0 / pp);
@@ -2051,6 +2054,7 @@ void film_body(uint3 tid)
                             float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
                             pm.roughness = rmv.x;
                             pm.metallic = rmv.y;
+                            pm.spec_level *= s_shine;
                             float4 anv = shade_aniso(fs);  // painted marks: the lobe along them
                             if (anv.w >= 0.0) pm.aniso = anv.w;  // the tiles' 0 (painted isotropic) wins too
                             if (anv.w > 0.0) { pm.ax_x = anv.x; pm.ax_y = anv.y; pm.ax_z = anv.z; }
