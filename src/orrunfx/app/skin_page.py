@@ -11,9 +11,9 @@ from functools import lru_cache
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
-from PySide6.QtWidgets import QCheckBox, QColorDialog, QComboBox, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget
 
-from .widgets import PropPanel
+from .widgets import PropPanel, colour_dialog
 
 GROUPS = ("Skin", "Marks", "Hair and eyes", "Pigment", "Advanced")
 CLOSED = ("Pigment", "Advanced")
@@ -163,8 +163,7 @@ class SkinRow:
         self.page.edit({self.id: self.value})
 
     def _pick(self) -> None:
-        d = QColorDialog(_shown(self.value), self.page)
-        d.setWindowTitle(self.label.text())
+        d = colour_dialog(_shown(self.value), self.page, self.label.text())
         d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         d.colorSelected.connect(self.picked)
         d.open()

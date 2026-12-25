@@ -144,10 +144,52 @@ def smooth(points, passes: int = 2) -> np.ndarray:
     return P
 
 
-def stroke(f: FieldModel, rays, count: int | None = None, bone_length: float | None = None) -> list[list[float]]:
+def part_run(f: FieldModel, P: np.ndarray, parts: list[str], n: int = 240) -> list[list[float]] | None:
+    """The joints of a run that goes through several of ``parts``: one bone for each, a joint where the run crosses from one
+    part to the next, and the ends at the outer sides of the first and the last. None when it stays in one part."""
+    r = f.recipe()
+    Q = np.asarray(resample(P, n))
+    on = [p for p in parts if F.placement(r, p)[0] > 0]
+    if len(on) < 2:
+        return None
+    D = np.stack([r.evaluate(Q - F.placement(r, p)[1], p)[0] for p in on])
+    D[~np.any(D < 0, axis=1)] = np.inf  # beside the run, not on it
+    near = np.argmin(D, axis=0)
+    first: dict[int, int] = {}
+    for i, p in enumerate(near):
+        first.setdefault(int(p), i)
+    keep = [p for p in first if np.isfinite(D[p]).any() and (near == p).mean() > 0.04]
+    if not 2 <= len(keep) <= 64:
+        return None
+
+    def end(at: np.ndarray, way: np.ndarray, part: int) -> np.ndarray:
+        """From a point inside ``part`` out to its side."""
+        size = float(np.max(np.subtract(*f.bounds()[::-1])))
+        far = at + np.linspace(0.0, size, 400)[:, None] * way / max(float(np.linalg.norm(way)), 1e-12)
+        out = np.flatnonzero(r.evaluate(far - F.placement(r, on[part])[1], on[part])[0] >= 0)
+        return far[out[0]] if len(out) else at
+
+    mids = [0.5 * (Q[first[p] - 1] + Q[first[p]]) for p in keep[1:]]
+    first_end, last_end = end(Q[0], Q[0] - mids[0], keep[0]), end(Q[-1], Q[-1] - mids[-1], keep[-1])
+
+    def barely(at: np.ndarray, joint: np.ndarray, side: np.ndarray) -> bool:
+        """The run only pokes into this part (a hand, when the drag stopped at the wrist)."""
+        return float(np.linalg.norm(at - joint)) < 0.35 * float(np.linalg.norm(side - joint))
+
+    pts = [*([] if barely(Q[0], mids[0], first_end) else [first_end]), *mids, *([] if barely(Q[-1], mids[-1], last_end) else [last_end])]
+    if len(pts) < 3:
+        return None
+    if min(np.linalg.norm(np.diff(pts, axis=0), axis=1)) < 1e-6:
+        return None
+    return [[float(v) for v in p] for p in pts]
+
+
+def stroke(f: FieldModel, rays, count: int | None = None, bone_length: float | None = None,
+           parts: list[str] | None = None) -> list[list[float]]:  # fmt: skip
     """A chain's joint positions from a stroke along a limb: each ray (``[origin, direction]``, the mouse path
     cast into the view) gives a medial point, the run is smoothed and cut into ``count`` bones (or bones about
-    ``bone_length`` long; default: one per about three limb widths, 2 to 12)."""
+    ``bone_length`` long; default: one per about three limb widths, 2 to 12).
+    With ``parts`` and no count, a run through several of them gets one bone for each (:func:`part_run`)."""
     pts, depth = [], []
     for o, d in rays:
         m = medial(f, o, d)
@@ -157,6 +199,8 @@ def stroke(f: FieldModel, rays, count: int | None = None, bone_length: float | N
     if len(pts) < 2:
         raise S.RigError("the stroke missed the model: drag along a limb, on its surface")
     P = smooth(pts)
+    if parts and count is None and (run := part_run(f, P, parts)):
+        return run
     length = float(np.linalg.norm(np.diff(P, axis=0), axis=1).sum())
     if count is None:
         if bone_length is None:
@@ -504,6 +548,48 @@ def bindable_parts(f: FieldModel) -> list[str]:
         except F.FeatureError:
             continue
         out.append(s)
+    return out
+
+
+def free_parts(f: FieldModel, rig: dict) -> list[str]:
+    """The parts that nothing moves yet: in no body and no soft skin, or in a body left without a joint and a bone."""
+    hung = {j["child"] for j in rig["joints"] if j["kind"] in S.TREE}
+    owner = {p: b for p, b in S.owner_of(rig).items() if b in hung or rig["bodies"][b].get("bone")}
+    held = set((rig.get("skin") or {}).get("parts", []))
+    return [p for p in bindable_parts(f) if p not in owner and p not in held]
+
+
+def parts_through(f: FieldModel, rig: dict, bones: list[str], n: int = 24) -> list[str]:
+    """The parts no body holds yet that one of ``bones`` runs through."""
+    r, bs = f.recipe(), S.bones(rig)
+    s = np.linspace(0.02, 0.98, n)[:, None]
+    lines = np.concatenate([np.asarray(bs[b]["head"], float) * (1 - s) + np.asarray(bs[b]["tail"], float) * s for b in bones])
+    return [p for p in free_parts(f, rig) if F.placement(r, p)[0] > 0 and np.any(r.evaluate(lines - F.placement(r, p)[1], p)[0] < 0)]
+
+
+def touching(f: FieldModel, rig: dict, at, child: str) -> str:
+    """The body that a joint of ``child`` at ``at`` hangs on: the one whose part is right there; the world when that part is
+    in no body, or nothing is near."""
+    r, owner = f.recipe(), S.owner_of(rig)
+    lo, hi = f.bounds()
+    best, near = S.WORLD, 0.05 * float(np.max(np.subtract(hi, lo)))
+    p = np.asarray(at, np.float64)[None]
+    for part in bindable_parts(f):
+        pol, off = F.placement(r, part)
+        if pol > 0 and owner.get(part) != child:
+            d = float(r.evaluate(p - off, part)[0][0])
+            if d < near - 1e-9:
+                best, near = owner.get(part, S.WORLD), d
+    return best
+
+
+def above(rig: dict, body: str) -> set[str]:
+    """The bodies that ``body`` hangs on, up to the world, itself included."""
+    up = {j["child"]: j.get("parent", S.WORLD) for j in rig["joints"] if j["kind"] in S.TREE}
+    out: set[str] = set()
+    while body and body != S.WORLD and body not in out:
+        out.add(body)
+        body = up.get(body, S.WORLD)
     return out
 
 

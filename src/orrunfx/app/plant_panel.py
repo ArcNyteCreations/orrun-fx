@@ -10,11 +10,11 @@ import json
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from ..core.plant_nodes import PART_LABEL, SETTINGS, read_setting
 from ..plants.presets import preset
-from .widgets import PropPanel
+from .widgets import PropPanel, pick_colour
 
 NONE = "Every setting of this plant. A dot marks what you changed."
 
@@ -100,7 +100,7 @@ class Row(QWidget):
 
     def _ask_colour(self) -> None:
         c = [min(1.0, max(0.0, b.value())) ** (1 / 2.2) for b in self.boxes]
-        got = QColorDialog.getColor(QColor.fromRgbF(*c), self, word(self.path))
+        got = pick_colour(QColor.fromRgbF(*c), self, word(self.path))
         if got.isValid():
             for b, x in zip(self.boxes, (got.redF(), got.greenF(), got.blueF()), strict=True):
                 with QSignalBlocker(b):

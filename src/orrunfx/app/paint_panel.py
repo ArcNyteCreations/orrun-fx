@@ -114,6 +114,14 @@ class PaintPanel(GlassFrame):
         head.addWidget(self.title, 1)
         head.addWidget(_label("Paint", "paintBoxKind"))
         lay.addLayout(head)
+        unseen = QHBoxLayout()  # stays for as long as the view on screen doesn't draw paint
+        self.unseen = _label("", "paintUnseen")
+        self.see_btn = StageButton("Rendered View", "Switch the view to Rendered, which draws the paint")
+        self.see_btn.setObjectName("paintSee")
+        self.see_btn.clicked.connect(lambda: mode.win.set_shading("rendered"))
+        unseen.addWidget(self.unseen, 1)
+        unseen.addWidget(self.see_btn)
+        lay.addLayout(unseen)
         # tool
         tools = QGridLayout()
         tools.setSpacing(2)
@@ -270,6 +278,10 @@ class PaintPanel(GlassFrame):
             self.hide()
             return
         self.title.setText(m.win.ops.label(m.host or m.node or ""))
+        why = m.why_unseen()
+        self.unseen.setText(why)
+        self.unseen.setVisible(bool(why))
+        self.see_btn.setVisible(bool(why) and m.can_be_seen())
         for k, b in self.tool_buttons.items():
             b.setChecked(k == m.tool)
         self.fill_btn.setVisible(m.tool == "fill")

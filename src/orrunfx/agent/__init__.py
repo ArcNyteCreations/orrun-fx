@@ -82,7 +82,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "welding": ("weld_heat_tint",),
     "retopo": ("retopo_new", "retopo_edit", "retopo_export", "uv_seam_add", "uv_seams_clear", "uv_report"),
     "rig": ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
-            "rig_key", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export", "rig_medial", "rig_bone",
+            "rig_key", "rig_set_keys", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export", "rig_medial", "rig_bone",
             "rig_chain", "rig_bone_remove", "rig_bone_mirror", "rig_bind", "rig_bind_auto", "rig_ik", "rig_ik_fk",
             "rig_soft", "rig_weights", "rig_weight_paint", "rig_weight_transfer", "rig_weight_probe"),
     # the one animation core and skeleton schema (docs/plans/rig-foundation.md): channels in frames, keys with
@@ -124,7 +124,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "activate_object", "object_place", "place_object", "transform_object", "transform_objects", "duplicate_object",
                 "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "find_objects", "attach_object",
                 "detach_object", "object_attachment", "character_joints", "group_objects", "ungroup_objects", "set_group", "remove_group",
-                "list_groups", "combine_objects"),
+                "list_groups", "combine_objects", "join_objects"),
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
     "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)

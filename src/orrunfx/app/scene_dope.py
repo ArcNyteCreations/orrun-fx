@@ -17,7 +17,7 @@ dimmed, markers run down as faint lines, and the playhead carries its frame numb
 
 Tool row: Search (names of objects, limbs, joints, channels), Only selected, Snap (whole frames), Interpolation (for the
 selected keys) and the count of selected keys. Click a key to select it (Shift adds; on a character the playhead goes
-there), drag on empty space to box-select, drag a selected key to move the selection (snapped; Ctrl drags a copy), S or
+there), drag on empty space to box-select, drag a selected key (or G) to move the selection (snapped; Ctrl drags a copy), S or
 Alt+drag scales the selection's timing round the playhead, Delete or X removes it, right-click for the rest. Every edit
 is one undo step (set_keyframes_many, or anim_edit_keys once a character is in it).
 
@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMenu, QToolButton, QToolTip, QVBoxLayout, QWidget
 
 from ..anim import keys as _K
@@ -86,7 +86,21 @@ class Body:
 # ("summary", "", "") | ("node", object or character, "") | ("chan", owner, channel)
 # | ("physics", character, "") | ("group", character, limb, "path" or "muscles") | ("joint", character, joint)
 Row = tuple[str, str, str]
+JOINT = "joint:"  # channels of a rig's joints: a key's value here is its place in the joint's own list (rig_keys)
 KeyId = tuple[str, str, float]  # (node, channel, frame)
+
+
+def rig_keys(n: dict) -> dict[str, list]:
+    """{joint: keys} of a Pose node."""
+    import json
+
+    if n.get("type") != "rig_pose":
+        return {}
+    try:
+        ch = json.loads(n["params"].get("channels") or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return {j: c["keys"] for j, c in ch.items() if isinstance(c, dict) and c.get("keys")}
 
 
 def chan_colour(chan: str) -> QColor:
@@ -129,6 +143,9 @@ class DopeModel:
         """Take every animated channel of the graph's nodes ({id: node dict with "anim"}) and of the characters."""
         old, self.bodies = self.channels, dict(bodies or {})
         want = {(nid, ch): keys for nid, n in nodes.items() for ch, keys in (n.get("anim") or {}).items() if keys}
+        for nid, n in nodes.items():
+            for j, keys in rig_keys(n).items():
+                want[(nid, JOINT + j)] = [[_K.frame(k), i, _K.interp(k)] for i, k in enumerate(keys)]
         for name, b in self.bodies.items():
             want.update({(name, ch): (c["keys"] if isinstance(c, dict) else c) for ch, c in b.channels.items()})
             if b.rest:
@@ -220,7 +237,7 @@ class DopeModel:
             if what.startswith(MUSCLE):
                 return what[len(MUSCLE):].replace("_", " ")
             return NAMES["parts"].get(what.rpartition(".")[2], what)
-        return what
+        return what.removeprefix(JOINT)
 
     def rows(self) -> list[Row]:
         key = ("rows", self.only, self.search, frozenset(self.open))
@@ -756,7 +773,25 @@ class SceneDopeSheet(QWidget):
         self.update()
         self.on_changed()
 
+    @property
+    def _following(self) -> bool:
+        return bool(self._drag and self._drag.get("follow"))
+
+    def _land(self, keep: bool) -> None:
+        """The keys that follow the mouse stay where they are, or go back."""
+        d, self._drag = self._drag, None
+        df = d["at"] - d["from"]
+        if self.snap:
+            df = float(round(df))
+        if keep and abs(df) > 1e-6:
+            self._shift(df, False)
+        self.update()
+
     def mousePressEvent(self, e) -> None:
+        if self._following:
+            self._drag["at"] = self.frame_at(e.position().x())
+            self._land(e.button() == Qt.MouseButton.LeftButton)
+            return
         pos = e.position()
         if pos.y() < RULER_H and pos.x() >= LABEL_W:  # the ruler: go to that frame
             self.on_seek(int(round(self.frame_at(pos.x()))))
@@ -911,7 +946,7 @@ class SceneDopeSheet(QWidget):
             text += f" · {NAMES['breakdown']}"
         if kind == "chan":
             v = next((k[1] for k in self.model.channels[(node, what)].keys if k[0] == frame), None)
-            return text if v is None else text + (f" · {round(100 * v)}% on" if what.startswith(MUSCLE) else f" · {v:.4g}")
+            return text if v is None or what.startswith(JOINT) else text + (f" · {round(100 * v)}% on" if what.startswith(MUSCLE) else f" · {v:.4g}")
         room = self.model.room(row, frame)
         if body is not None and room < 1.0:
             text += f" · {max(0, round(100 * room))}% room"
@@ -937,15 +972,22 @@ class SceneDopeSheet(QWidget):
             self.on_seek(int(round(hit[1])))
 
     def event(self, e) -> bool:
-        # Delete on selected keys deletes them, not the selected object (the window's shortcut)
-        if e.type() == QEvent.Type.ShortcutOverride and e.key() in DELETE_KEYS and self.model.selected:
+        # Delete, G and S on selected keys are the keys', not the selected object's (the window's shortcuts)
+        if e.type() == QEvent.Type.ShortcutOverride and self.model.selected and not e.modifiers() and (
+                e.key() in (*DELETE_KEYS, Qt.Key.Key_G, Qt.Key.Key_S) or self._following and e.key() == Qt.Key.Key_Escape):
             e.accept()
             return True
         return super().event(e)
 
     def keyPressEvent(self, e) -> None:
         k = e.key()
-        if k in DELETE_KEYS:
+        if self._following and k in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._land(k != Qt.Key.Key_Escape)
+        elif k == Qt.Key.Key_G and self.model.selected and not self._drag:  # they follow the mouse until a click, as in Blender
+            at = self.frame_at(self.mapFromGlobal(QCursor.pos()).x())
+            self._drag = {"kind": "move", "from": at, "at": at, "follow": True}
+            self.update()
+        elif k in DELETE_KEYS:
             self.delete_selected()
         elif k == Qt.Key.Key_A and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.select_all()
