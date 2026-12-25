@@ -47,7 +47,7 @@ def fill(win, key: str) -> str | None:
         grid.setRowMinimumHeight(row, 6)
         row += 1
     panel.body_layout.addLayout(grid)
-    b = QPushButton("Key at this frame  (I)")
+    b = QPushButton("Insert Keyframe  (I)")
     b.setToolTip("Key its location, rotation and scale at the frame on screen; move on, change it and key again to animate it")
     b.clicked.connect(lambda: win.ops.key())
     panel.body_layout.addWidget(b)

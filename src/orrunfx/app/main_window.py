@@ -1063,8 +1063,8 @@ class MainWindow(QMainWindow):
         self.act_turn = A("Rotate", lambda: self.ops.start("turn"), None, "tool_rotate", tip="Rotate the selection  (R)")
         self.act_scale = A("Scale", lambda: self.ops.start("scale"), None, "tool_scale", tip="Scale the selection  (S)")
         self.act_duplicate = A("Duplicate", self.ops.duplicate, None, "tool_duplicate", tip="A copy of the selection, which then follows the mouse  (Shift+D)")
-        self.act_travel = A("Move from Here to There", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
-                            tip="It follows the mouse to where it should go, and gets there over time: no keys to set")
+        self.act_travel = A("Follow Path", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
+                            tip="Click where it should end up: it travels there over time, along a path you can bend, with no keys to set")
         self.act_rename = A("Rename", self.rename_selected, None, "greasepencil", tip="Type a new name in the list  (F2)")
         self.act_key = A("Insert Keyframe", lambda: self.ops.key(), None, "keyframe_hlt", tip="Key its location, rotation and scale at this frame  (I)")
         def filled(word, art, fill):
@@ -5231,8 +5231,8 @@ class MainWindow(QMainWindow):
             *(Entry(m.title(), "Object", lambda m=m: m.popup(QCursor.pos()), "", m.menuAction().toolTip())
               for m in (self.cut_menu, self.join_menu, self.overlap_menu)),
             Entry("Scale object", "Object", lambda: self.ops.start("scale"), "S"),
-            Entry("Move from here to there", "Object", lambda: self.ops.start("move", travel=True),
-                  hint="Animate it without keys: pick where it goes and how many seconds it takes (tween, travel, fly, slide)"),
+            Entry("Follow path", "Object", lambda: self.ops.start("move", travel=True),
+                  hint="Animate it without keys: pick where it goes and how many seconds it takes (move from here to there, tween, travel, fly, slide)"),
             Entry("Rename object", "Object", self.rename_selected, "F2"),
             Entry("Insert keyframe", "Object", self.ops.key, "I", hint="Key the picked object's location, rotation and scale at this frame"),
             Entry("Add rigid box node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
@@ -6413,7 +6413,7 @@ class MainWindow(QMainWindow):
             if it is None or it.data(0, MEMBER_ROW) or now is None:
                 continue
             part = f", {joint_word(now.part)}" if now.type == "BONE" else ""
-            it.setToolTip(0, f"Attached to {self.ops._word(now.parent)}{part}. " + it.toolTip(0))
+            it.setToolTip(0, f"Parent: {self.ops._word(now.parent)}{part}. " + it.toolTip(0))
             it.setIcon(0, icon("linked", "active"))
             above = up
             while above is not None and above is not it:

@@ -131,7 +131,7 @@ def _euler(deg) -> np.ndarray:
     return _rotation(deg)
 
 
-@node("geometry_move", "Move from Here to There", "attribute", "attribute", inputs=[Socket("geometry", "geometry")],
+@node("geometry_move", "Follow Path", "attribute", "attribute", inputs=[Socket("geometry", "geometry")],
       outputs=[Socket("geometry", "geometry")], params=PARAMS, defaults=DEFAULTS, time_dependent=True, summary=_SUMMARY)  # fmt: skip
 def _geometry_move(ctx, inputs, p):
     """Carries geometry from Start to End in so many Seconds. No keys: drag the ends in the view."""
@@ -159,7 +159,7 @@ def _geometry_move(ctx, inputs, p):
     return {"geometry": g}
 
 
-@node("field_move", "Move Field from Here to There", "field", "field", inputs=[Socket("field", "field")],
+@node("field_move", "Field Follow Path", "field", "field", inputs=[Socket("field", "field")],
       outputs=[Socket("field", "field")], params=PARAMS, defaults=DEFAULTS, time_dependent=True, summary=_SUMMARY)  # fmt: skip
 def _field_move(ctx, inputs, p):
     """Carries a whole field from Start to End in so many Seconds. No keys: drag the ends in the view."""

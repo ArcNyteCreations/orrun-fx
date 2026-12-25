@@ -60,8 +60,8 @@ def test_place_then_look_then_the_rest(w, kind, args):
     panels = [p for p in room.findChildren(PropPanel) if p.isVisible()]
     titles = [p.toggle.text().capitalize() for p in sorted(panels, key=lambda p: p.mapTo(room, p.rect().topLeft()).y())]
     if kind == "garment":  # a cloth is placed by its panels
-        assert titles[:2] == ["Look", "Fabric"], titles
+        assert titles[:2] == ["Material", "Fabric"], titles
     else:
-        assert titles[:2] == ["Transform", "Look"], titles
+        assert titles[:2] == ["Transform", "Material"], titles
         said = [lab.text() for lab in room.findChildren(QLabel) if lab.isVisible()]
         assert "Location X" in said and not any(s.startswith("Position") for s in said)

@@ -211,7 +211,7 @@ def test_an_object_of_the_scene_moves_and_is_still_that_object(type_):
     assert np.allclose(p["location"], [0, 0, 5], atol=1e-6) and np.allclose(p["rotation"], [0, 0, 90])
     again = e.animate_move(a, to=[9, 0, 0])
     assert again["node"] == r["node"] and np.allclose(_place(e, a, fps), [9, 0, 0], atol=1e-6)
-    with pytest.raises(CommandError, match="already moves"):
+    with pytest.raises(CommandError, match="already follows a path"):
         e.key_object(a, 3)
 
 
@@ -239,7 +239,7 @@ def test_taking_a_move_away_keeps_what_was_done_with_the_thing():
     e.undo()
     assert move in e.scene.graph["nodes"], "one undo step"
     e.redo()
-    with pytest.raises(CommandError, match="no Move"):
+    with pytest.raises(CommandError, match="no Follow Path"):
         e.stop_moving(ball)
 
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Move from Here to There by mouse: pick the place, the way with its three dots, and the sidebar's settings."""
+"""Follow Path by mouse: pick the place, the way with its three dots, and the sidebar's settings."""
 
 import os
 
