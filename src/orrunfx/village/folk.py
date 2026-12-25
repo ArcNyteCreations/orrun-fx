@@ -18,7 +18,7 @@ from .kit import OAK_IN, OAK_OUT, Kit, frame, rot, unit
 
 Z = np.array([0.0, 0.0, 1.0])
 SILVER = np.array([0.44, 0.42, 0.37])  # the bark of the great trees
-PALE = np.array([0.66, 0.63, 0.55])
+PALE = np.array([0.50, 0.465, 0.39])  # weathered wood of the same trees
 LEAF = (np.array([0.115, 0.150, 0.030]), np.array([0.205, 0.180, 0.030]), np.array([0.300, 0.205, 0.035]))  # green to gold
 HIDES = (np.array([0.235, 0.150, 0.085]), np.array([0.165, 0.105, 0.062]), np.array([0.300, 0.215, 0.135]))
 BONE = np.array([0.56, 0.49, 0.36])
@@ -200,9 +200,9 @@ def rib_hall(k: Kit, m, at, r, high, n=8, wide=1.0, open_=0.5, floor=0.18, tall=
     f = np.linspace(0, 1, 7)
     t = np.linspace(0, 2 * np.pi, 49)
     disc = np.stack([wide * np.outer(f, np.cos(t)) * r * 1.06, np.outer(f, np.sin(t)) * r * 1.06, np.full((7, 49), floor)], -1) + c
-    lattice(k, "crag" if c[2] < 0.5 else "treebark", disc, PALE * 0.72)
+    lattice(k, "crag" if c[2] < 0.5 else "treebark", disc, (*(PALE * 0.9), float(c[2] < 0.5)))
     rim = np.stack([disc[-1], disc[-1] * 1.0 - Z * (floor + 0.3 if c[2] < 0.5 else 0.22)])
-    lattice(k, "crag" if c[2] < 0.5 else "treebark", rim, PALE * 0.72)
+    lattice(k, "crag" if c[2] < 0.5 else "treebark", rim, (*(PALE * 0.9), float(c[2] < 0.5)))
     # the walls: pale panels with a tall pointed arch in each side
     entry = int(np.argmin([U[j][1] + U[(j + 1) % n][1] for j in range(n)]))
     for j in range(n):
@@ -466,9 +466,9 @@ def spring(k: Kit, m, f, wealth) -> None:
     k.part("spring")
     r = 1.5
     P = np.stack([ring(q, z, 49) for q, z in ((r + 0.30, -0.1), (r + 0.22, 0.34), (r + 0.26, 0.46), (r, 0.48), (r - 0.06, 0.40), (r - 0.10, 0.05))])
-    lattice(k, "crag", P, PALE * 0.72)
+    lattice(k, "crag", P, (*(PALE * 0.9), 1.0))
     lattice(k, "glass", np.stack([ring(0.0, 0.36, 49), ring(r, 0.36, 49)]), (0.1, 0.1, 0.1))
-    lattice(k, "crag", np.stack([ring(0.0, 0.06, 49), ring(r, 0.06, 49)]), (0.09, 0.12, 0.12))
+    lattice(k, "crag", np.stack([ring(0.0, 0.06, 49), ring(r, 0.06, 49)]), (0.09, 0.12, 0.12, 1.0))
     for j in range(5):
         a = 2 * np.pi * j / 5 + 0.3
         u = np.array([math.cos(a), math.sin(a), 0])
@@ -894,7 +894,7 @@ def heap(k: Kit, m, r, high, tone, at=(0, 0, 0), stones=60, long_=1.0) -> None:
     wob = 1 + 0.14 * np.sin(2 * t + rng.uniform(0, 6)) + 0.08 * np.sin(5 * t + rng.uniform(0, 6))
     P = np.stack([long_ * r * s * wob * np.cos(t), r * s * wob * np.sin(t), high * (1 - s**1.15) - 0.05], -1)
     P[..., 2] += 0.09 * S.noise(P.reshape(-1, 3), 1.6, 4, 3).reshape(s.shape) * (1 - s**8)
-    lattice(k, "mortar", P + at, tone * 0.8)  # (grit: nothing has grown on it yet)
+    lattice(k, "mortar", P + at, tone * (0.50, 0.46, 0.40))  # (grit: nothing has grown on it yet)
     for _ in range(stones if m.skin else stones // 5):
         a, q = rng.uniform(0, 6.28), math.sqrt(rng.random()) * 1.08
         g = float(np.clip(rng.lognormal(0.5, 0.45), 0.7, 3.6)) * (0.8 + 0.5 * q)

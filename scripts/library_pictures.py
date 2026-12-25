@@ -474,7 +474,7 @@ def plot(e: Engine) -> None:
     from orrunfx.village.design import KINDS
 
     e.create_node("village_people", "folk", {"count": 1})
-    e.create_node("village_buildings", "list", {"without": ",".join(k for k in KINDS if k != "well"), "extra": '[{"kind": "well", "pinned": [0, -140, 0]}]'})
+    e.create_node("village_buildings", "list", {"without": ",".join(k for k in KINDS if k != "well"), "changes": '{"well 1": {"pinned": [0, -140, 0]}}'})
     e.create_node("village_layout", "plot", {})
     e.create_node("village_build", "yard", {"ground": "whole", "detail": "far", "from_camera": False, "props": False})
     for a, out, b in (("folk", "people", "list"), ("list", "buildings", "plot"), ("plot", "village", "yard")):

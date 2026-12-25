@@ -402,15 +402,16 @@ def bone():
 
 
 def crag():
-    """Bare rock and broken stone: beds, cracks, rust where water runs, moss where it is flat."""
+    """Bare rock and broken stone: beds, cracks, rust where water runs, moss where it is flat. With 1 for the fourth number of
+    its tone it is dressed stone, swept clean."""
     p, n, t = P(), facing(), tone()
     big, small = noise(p * 0.9, 6.0, 0.62), noise(p * 11.0, 6.0, 0.65)
     bed = noise(vec(p.x * 0.5, p.y * 0.5, p.z * 7.0 + 1.6 * big), 4.0, 0.6)
     crack = 1.0 - smooth(0.0, 0.028, f("abs", noise(p * 2.6 + 5.0, 5.0, 0.6) - 0.5))
-    c = rgb(t) * (0.45 + 0.60 * big + 0.35 * bed + 0.25 * small) * (1.0 - 0.55 * crack)
-    c = V.mix(c, vec(0.20, 0.095, 0.040), smooth(0.58, 0.72, noise(vec(p.x * 2.2, p.y * 2.2, p.z * 0.35) + 3.0, 4.0)) * 0.5)
-    c, _ = grown(c, smooth(0.45, 0.95, n.z) * 0.9, n.z, p, 0.6, 0.7)
-    return surface("bare rock", c, 0.92, bumped(big * 0.25 + bed * 0.3 + small * 0.45 - crack * 0.35, V.const(1.0), V.const(0.055), n), 0.3)
+    c = rgb(t) * (0.45 + 0.60 * big + 0.35 * bed + 0.25 * small) * (1.0 - 0.55 * crack * (1.0 - t.w))
+    c = V.mix(c, vec(0.20, 0.095, 0.040), smooth(0.58, 0.72, noise(vec(p.x * 2.2, p.y * 2.2, p.z * 0.35) + 3.0, 4.0)) * 0.5 * (1.0 - t.w))
+    c = V.mix(grown(c, smooth(0.45, 0.95, n.z) * 0.9, n.z, p, 0.6, 0.7)[0], c, t.w)
+    return surface("bare rock", c, 0.92, bumped(big * 0.25 + bed * 0.3 + small * 0.45 - crack * 0.35 * (1.0 - t.w), V.const(1.0), 0.055 - 0.049 * t.w, n), 0.3)
 
 
 def turf():
