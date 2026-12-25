@@ -126,7 +126,7 @@ class ObjectList(QTreeWidget):
         if self._over is None:
             return
         p = QPainter(self.viewport())
-        p.setPen(QPen(QColor(str(TOKENS["accent"])), 1))
+        p.setPen(QPen(QColor(str(TOKENS["text.hi"])), 1))
         r = self.viewport().rect()
         if self._over:
             row = next((it for it in self._rows() if self.group_of(it) == self._over), None)
