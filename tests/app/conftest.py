@@ -30,6 +30,7 @@ def _free_windows_made_here():
     try:
         from PySide6.QtCore import QCoreApplication, QEvent
         from PySide6.QtWidgets import QApplication
+        from shiboken6 import isValid
     except ImportError:  # pragma: no cover - app tests skip without Qt anyway
         yield
         return
@@ -52,7 +53,13 @@ def _free_windows_made_here():
             if timer is not None:
                 timer.stop()
             w.close()
-            w.deleteLater()
+        for _ in range(3 if new else 0):  # (one timer may start the next)
+            # PySide never lets go of QTimer.singleShot(0, widget, slot) when the widget is deleted before it fires, and
+            # through the slot the whole window stays, about 60 MB each: fire what a closed window left waiting first
+            app.processEvents()
+        for w in new:
+            if isValid(w):  # (a popup may have deleted itself just now)
+                w.deleteLater()
         if new:
             w = None
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)

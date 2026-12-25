@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -103,7 +104,8 @@ def _named(doc: Doc, name: str) -> int | None:
 
 def _bind_characters(doc: Doc, scene, frames) -> None:
     """Replace each character's per-frame skin by its rest mesh bound to its skeleton."""
-    from ..core.cache import _unique_idents
+    from ..character import wardrobe
+    from ..core.cache import _unique_idents, uncovered
     from ..solvers.character import load_character
 
     for c in getattr(scene, "characters", None) or []:
@@ -126,8 +128,17 @@ def _bind_characters(doc: Doc, scene, frames) -> None:
         w = np.asarray(b.joint_weights, float)
         w = w / np.maximum(w.sum(1, keepdims=True), 1e-30)
         uv = None if b.uvs is None or len(b.uvs) != len(b.face_indices) else np.asarray(b.uvs, float)
-        doc.nodes[skin].data = Mesh(np.asarray(b.points, float), np.asarray(b.face_counts, np.int64),
-                                    np.asarray(b.face_indices, np.int64), uv,
+        counts, indices = np.asarray(b.face_counts, np.int64), np.asarray(b.face_indices, np.int64)
+        try:
+            worn = wardrobe.make(c.package, c.outfit) if c.outfit else None
+        except (OSError, ValueError, KeyError, TypeError, IndexError):  # it isn't in the recording either
+            worn = None
+        if worn is not None:  # the skin under the clothes stays out, as in the views
+            if uv is not None:
+                uv = uv[np.repeat(~np.logical_and.reduceat(worn.hidden[indices], np.cumsum(counts) - counts), counts)]
+            counts, indices = uncovered((counts, indices), worn.hidden)
+            doc.notes.append(f"{c.name}: the clothes are written frame by frame")
+        doc.nodes[skin].data = Mesh(np.asarray(b.points, float), counts, indices, uv,
                                     skin=Skin(rig, np.asarray(b.joint_indices, np.int64), w))
         doc.notes.append(f"{c.name}: written as a skeleton and skin weights, without the simulated movement of its flesh")
 
@@ -135,7 +146,7 @@ def _bind_characters(doc: Doc, scene, frames) -> None:
 # -- looks ----------------------------------------------------------------------------------------------------------
 def _paint(doc: Doc, scene) -> None:
     """Give each object the plain colour, metal and roughness of its physical material."""
-    from ..core.cache import _ident
+    from ..core.cache import _ident, outfit_pieces
     from ..core.lighting_commands import scene_look
 
     look = scene_look(scene)
@@ -145,6 +156,8 @@ def _paint(doc: Doc, scene) -> None:
     named |= {g.name: g.panels[0].material for g in scene.garments if g.panels}
     named |= {s.name: s.material for s in getattr(scene, "straps", [])}
     named |= {f"{c.name}_skin": "skin" for c in getattr(scene, "characters", [])}
+    worn = outfit_pieces(scene)
+    named |= {k: k for k in worn}
     by_ident = {_ident(k): v for k, v in named.items()}
     known: dict[str, int] = {}
     for i, n in enumerate(doc.nodes):
@@ -158,7 +171,9 @@ def _paint(doc: Doc, scene) -> None:
             continue
         if name not in known:
             known[name] = len(doc.materials)
-            doc.materials.append(_plain(name, look.material(name)))
+            fabric, colour = worn.get(name, (name, None))
+            mat = _plain(name, look.material(fabric))
+            doc.materials.append(mat if colour is None else replace(mat, colour=colour))
         n.data.material = np.full(len(n.data.counts), known[name])
 
 

@@ -202,6 +202,7 @@ class SkinBody:
         self.folder = cache_dir() / h.hexdigest()[:20]
         self._shape: tuple | None = None
         self._shell: Any = None
+        self._bared: tuple[int, np.ndarray] | None = None
         self._skins: dict[str, B.BrickStore] = {}
 
     # -- the shape and where its texels are ---------------------------------------------------------------------------
@@ -364,10 +365,20 @@ class SkinBody:
         sk = self.ch.skeleton
         return carried(sk.joints, sk.bind, world, {s: eye_frame(self.src, s) for s in SIDES if self.src.has(f"{s}_eye")})
 
+    def _bare(self, shell, hidden: np.ndarray) -> np.ndarray:
+        """Which of the shell is not under clothes."""
+        from scipy.spatial import KDTree
+
+        key = hash(hidden.tobytes())
+        if self._bared is None or self._bared[0] != key:
+            mid = np.asarray(shell.rest_shell, float)[shell.tets].mean(1)
+            self._bared = key, ~hidden[KDTree(self.src.mesh_points).query(mid, workers=-1)[1]]
+        return self._bared[1]
+
     # -- posing -----------------------------------------------------------------------------------------------------------
-    def posed_shell(self, posed: np.ndarray, shell_map):
+    def posed_shell(self, posed: np.ndarray, shell_map, hidden: np.ndarray | None = None):
         """The shell that carries the store to the solver's skin ``posed``. The store holds the surface that goes through the
-        mesh's points; Loop steps from the surface's control points give the same one."""
+        mesh's points; Loop steps from the surface's control points give the same one. ``hidden``: (P,) points under clothes; the shell there is left out."""
         import copy
 
         s = self.src.surface
@@ -393,6 +404,8 @@ class SkinBody:
                 self._shell = sh
         sh = copy.copy(self._shell)
         sh.pose(s.control.solve(np.asarray(posed, np.float64)))
+        if hidden is not None:
+            sh.tets = sh.tets[self._bare(sh, hidden)]
         sh.drop_inverted()
         sh.trims = True  # skin that touches itself (closed lids, lips) leaves the shell no room for a few specks of it
         return sh

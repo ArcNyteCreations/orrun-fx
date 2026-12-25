@@ -244,13 +244,102 @@ def test_bare_rock_between_the_cliffs_is_cracked_too_and_grass_is_not(hills):
 def test_a_file_from_before_cliff_detail_keeps_its_look():
     g = G.Graph()
     g.add_node("terrain_to_field", "ground")
-    assert g.nodes["ground"]["params"]["crags"] == 1.0
+    assert g.nodes["ground"]["params"]["crags"] == g.nodes["ground"]["params"]["stones"] == 1.0
     d = copy.deepcopy(g.data)
-    for k in ("crags", "crags_size"):
+    for k in ("crags", "crags_size", "stones"):
         del d["nodes"]["ground"]["params"][k]
     old = G.Graph(d)
     old.validate()
-    assert old.nodes["ground"]["params"]["crags"] == 0.0
+    assert old.nodes["ground"]["params"]["crags"] == old.nodes["ground"]["params"]["stones"] == 0.0
+
+
+def test_stones_gather_at_the_foot_of_cliffs(mesas):
+    from orrunfx.terrain.scatter import point_layers
+
+    x, y = (v.ravel() for v in np.meshgrid(HERE[0] + np.arange(-60, 60, 0.7), HERE[1] + np.arange(-60, 60, 0.7)))
+    sh, bare = (TG.Sheet(mesas, TG.GroundSpec(stones=s), [0.25]) for s in (1.0, 0.0))
+    assert bare.stones is None
+    bank = sh.stones.bank(x, y)
+    assert 0.02 < (bank > 0.2).mean() < 0.6
+    up = sh.stand(x, y)[0] - bare.stand(x, y)[0]
+    assert np.abs(up[bank == 0]).max() < 1e-9 and up.min() > -1e-9 and 0.2 < up.max() < sh.cliffs.small
+    # a wall stands over every spot of it, and it is not on one
+    r = 1.7 * sh.stones.wide
+    on = np.flatnonzero(bank > 0.2)[::40]
+    h = TG.reader(mesas, 0.25)
+    a = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    round_ = np.max([h(x[on] + q * r * np.cos(t), y[on] + q * r * np.sin(t)) for t in a for q in (0.4, 0.7, 1.0)], axis=0)
+    assert (round_ - h(x[on], y[on]) > 0.3 * sh.cliffs.small).all()
+    assert point_layers(mesas, x[on], y[on], 1.0)["slope"].max() < 60
+    # the same however it is asked
+    again = TG.Sheet(mesas, TG.GroundSpec(), [0.25]).stones
+    np.testing.assert_array_equal(again.bank(x[::-7], y[::-7]), bank[::-7])
+    X, Y = np.meshgrid(HERE[0] + np.arange(0, 20, 0.25), HERE[1] + np.arange(0, 20, 0.25))
+    got = sh.stones.lay(X, Y, 0.25)
+    if got is not None:
+        part = again.lay(X[10:30, 5:40], Y[10:30, 5:40], 0.25)
+        np.testing.assert_array_equal(part[0], got[0][10:30, 5:40])
+
+
+def test_things_stand_on_the_built_bank(mesas):
+    """``stand`` has the bank as the bricks have it, the bare rock's cracks under it included."""
+    from orrunfx.terrain.scatter import point_layers
+
+    layers = FG.layers_of(TG.surfaces(mesas))
+    spec = TG.GroundSpec(layers=(FG.cragged(layers[0], 1.0), *layers[1:]))
+    sh = TG.Sheet(mesas, spec, [0.25])
+    i, j = int((HERE[0] - 30) * 4), int((HERE[1] - 30) * 4)
+    f = sh.raw(0, i, j, 240, 240)
+    X, Y = np.meshgrid(np.arange(i, i + 240) * 0.25, np.arange(j, j + 240) * 0.25)
+    rock = point_layers(mesas, X.ravel(), Y.ravel(), 0.25)["materials"][:, 0].reshape(X.shape)
+    on = (sh.stones.bank(X, Y) > 0.2) & (f["nz"] > 0.7) & (rock > 0.5)  # where the bank covers bare rock
+    assert on.sum() > 200
+    off = sh.stand(X[on], Y[on])[0] - (f["h"] + f["D"] / f["nz"])[on]
+    assert np.median(np.abs(off)) < 0.01 and np.percentile(np.abs(off), 90) < 0.06
+
+
+def test_loose_pieces_are_the_same_in_any_box(mesas):
+    s = TG.Sheet(mesas, TG.GroundSpec(), [0.25]).stones
+    x, y = HERE
+    whole = s.thrown((x - 40, y - 40, x + 40, y + 40), 0.4)
+    halves = [s.thrown((x + a, y - 40, x + b, y + 40), 0.4) for a, b in ((-40, 3.3), (3.3, 40))]
+    assert len(whole["id"]) > 50 and whole["size"].min() >= 0.4
+    two = np.concatenate([h["id"] for h in halves if h is not None])
+    np.testing.assert_array_equal(np.sort(two), np.sort(whole["id"]))
+    small, large = s.thrown((x - 40, y - 40, x + 40, y + 40), 0.4, 1.0), s.thrown((x - 40, y - 40, x + 40, y + 40), 1.0)
+    assert len(small["id"]) + len(large["id"]) == len(whole["id"])
+    assert s.bank(whole["x"], whole["y"]).min() > 0
+
+
+@pytest.mark.skipif(not native.has("cliff_cut"), reason="needs the compiled core (its CI job runs this): a minute with the twins")
+def test_loose_pieces_lie_on_the_ground_not_on_the_walls(mesas):
+    from orrunfx.rocks import presets as RP
+    from orrunfx.rocks.bricks import build
+
+    spec, look, cell = RP.preset("sandstone_boulder")
+    rock = build(spec, look, cell * 6)
+    x, y = HERE
+    box = (x - 30, y - 30, x + 30, y + 30)
+    spec = TG.GroundSpec(path=[([[x, y]], 0.0)], near=0.25, radius=25.0)
+    sh, _, placed, lean = TG.sheet_of(mesas, box, 1.0, spec, [rock])
+    M = placed[0]
+    assert len(M) > 40 and len(lean[0]) == len(M)
+    lo, hi = rock.bounds()
+    ctr = np.einsum("nij,j->ni", M[:, :, :3], (lo + hi) / 2) + M[:, :, 3]
+    z = sh.stand(ctr[:, 0], ctr[:, 1])[0]
+    half = 0.5 * (hi - lo)[2] * np.linalg.norm(M[:, :, 0], axis=1)
+    assert (np.abs(ctr[:, 2] - z) < 1.3 * half).all()  # neither in the air nor under the ground
+    assert np.hypot(*lean[0].T).max() < TG.REST
+    # the coarser rings have theirs too, larger ones only
+    far, size = np.hypot(ctr[:, 0] - x, ctr[:, 1] - y), (hi - lo).max() * np.linalg.norm(M[:, :, 0], axis=1)
+    small = TG.sheet_of(mesas, box, 1.0, TG.GroundSpec(path=[([[x, y]], 0.0)], near=0.25, radius=6.0), [rock])[2][0]
+    c2 = np.einsum("nij,j->ni", small[:, :, :3], (lo + hi) / 2) + small[:, :, 3]
+    s2 = (hi - lo).max() * np.linalg.norm(small[:, :, 0], axis=1)
+    out = np.hypot(c2[:, 0] - x, c2[:, 1] - y) > 13
+    assert out.sum() > 3 and s2[out].min() > 0.74 and (far < 26).any()
+    assert abs((s2 > 1.5).sum() - (size > 1.5).sum()) <= 2  # the large ones lie there whatever the rings
+    skin = sh.skin(np.array(box[:2]), np.array(box[2:]))
+    assert skin.at(np.column_stack([ctr[:, :2], z]))[:, 5].max() < 0.1
 
 
 def test_painted_ground_has_no_cracks():

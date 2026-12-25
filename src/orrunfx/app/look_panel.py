@@ -52,7 +52,7 @@ def panel(win, key: str, default: str | None) -> PropPanel:
     pick.activated.connect(lambda _i: win.ops.look(key, material=pick.currentData()) if pick.currentData() else win.ops.look(key, clear=True))
     row("Material", "What it is made of. Choosing one brings its own colour", pick)
 
-    now = win.viewport.object_rgb(key, _own_rgb(win, key))
+    now = win.viewport.object_rgb(key, _own_rgb(win, key, default))
     colour = QColor.fromRgbF(*now)
     swatch = widgets["colour"] = QToolButton()
     swatch.setObjectName("lookSwatch")
@@ -90,8 +90,15 @@ def panel(win, key: str, default: str | None) -> PropPanel:
         s.setButtonSymbols(ScrubSpinBox.ButtonSymbols.NoButtons)
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
         s.setAccessibleName(word)
-        was = s.value()
-        s.editingFinished.connect(lambda s=s, prop=prop, was=was: win.ops.look(key, **{prop: s.value()}) if s.value() != was else None)
+        was = {prop: win._sent.get((key, "look", prop), s.value()) if win.pending else s.value()}
+
+        def commit(s=s, prop=prop, was=was) -> None:
+            if s.value() != was[prop]:
+                was[prop] = s.value()
+                win.ops.look(key, **{prop: s.value()})
+
+        s.editingFinished.connect(commit)
+        win.show_sent(s, key, "look", prop)
         row(word, f"{tip}. It shows in Lit, Rendered and the final render", s)
     box.body_layout.addLayout(grid)
     if look:
@@ -102,10 +109,17 @@ def panel(win, key: str, default: str | None) -> PropPanel:
     return box
 
 
-def _own_rgb(win, key: str) -> tuple:
+def _own_rgb(win, key: str, default: str | None) -> tuple:
+    """The colour it is rendered in while nobody chose one."""
+    from .cloth_view import shade_rgb
     from .theme import TOKENS
 
-    c = QColor(TOKENS["solver.rigid" if key in win.engine.scene.object_names() else "geo.display"])
+    cloth = next((g for g in win.engine.scene.garments if g.name == key and g.panels), None)
+    if cloth is not None:
+        return tuple(float(c) for c in shade_rgb(cloth.panels[0].material))
+    if default is not None:
+        return tuple(float(c) ** (1 / 2.2) for c in win.viewport.render_look().material(default).base_color)
+    c = QColor(TOKENS["geo.display"])
     return c.redF(), c.greenF(), c.blueF()
 
 

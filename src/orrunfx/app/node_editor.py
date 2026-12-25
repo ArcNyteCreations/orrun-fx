@@ -387,6 +387,8 @@ class NodeItem(QGraphicsItem):
 
     def _make_tip(self) -> str:
         tip = self.node.get("help") or self.node["title"]
+        if self.node["title"] != self.node["id"]:  # what an expression or a command calls it
+            tip += f"\n\nIts id: {self.node['id']}"
         if self.outdated:
             tip = (f"Version {self.node['version']} of this node; version {self.node['latest_version']} is "
                    f"available (select it and press Upgrade in Properties)\n\n{tip}")

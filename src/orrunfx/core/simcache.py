@@ -51,7 +51,20 @@ MAX_EVALS = 400_000  # graph channel evaluations (frames x animated channels) be
 
 def sim_dict(scene) -> dict:
     """The parts of a scene (or its dict) a simulation reads."""
+    from . import attach
+
+    graph = scene.get("graph") if isinstance(scene, dict) else getattr(scene, "graph", None)
+    paths = {}
+    if attach.attached(graph):  # what hangs on something acts from where that carries it
+        if isinstance(scene, dict):
+            from ..scene.scene import Scene
+
+            scene = Scene.from_dict(json.loads(json.dumps(scene, default=_plain)))
+        scene = attach.for_sim(scene)
+        paths = attach.gas_paths(scene)
     d = scene.to_dict() if hasattr(scene, "to_dict") else dict(scene)
+    if paths:
+        d["gas_paths"] = paths
     d = json.loads(json.dumps(d, default=_plain))  # tuples -> lists, the same as after a save and load
     for k in SIM_IGNORED:
         d.pop(k, None)

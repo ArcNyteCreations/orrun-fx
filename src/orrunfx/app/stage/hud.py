@@ -59,6 +59,7 @@ class HudButton(StageButton):
         self.disc = disc
         self.setProperty("caps", False)
         self.setObjectName("hudButton")
+        self.setProperty("tag", "left" if disc else "below")
         self.setFont(ui_font("size.md"))
         if glyph:
             self.setIcon(icon(glyph))  # what dump_ui and screen readers see

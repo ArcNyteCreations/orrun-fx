@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The Lens's Shapes section (F4): every shape node that went into the selected field node, in order.
 
-Each row names the graph node (never an invented name), says whether it adds material or cuts it, and has
+Each row names the shape as the object list does, says whether it adds material or cuts it, and has
 Hide and Solo toggles that only change what the viewport shows (``MainWindow.set_shape_view``). Dragging a
 cutter up or down reorders the wires into its Field Boolean's B input (``field_reorder``, one undo step):
 each cutter is taken away in turn, so the order decides which one owns a face where two overlap.
@@ -13,6 +13,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QToolButton, QWidget
 
+from ..core import scene_objects as SO
 from .icons import icon
 from .widgets import PropPanel
 
@@ -52,7 +53,7 @@ class ShapeList(QListWidget):
         mark.setFixedWidth(12)
         mark.setToolTip("adds material" if r["adds"] else "cuts material away")
         lay.addWidget(mark)
-        lab = QLabel(r["name"])
+        lab = QLabel(SO.node_name(self.window_.engine.scene.graph, r["name"]))
         lab.setObjectName("shapeName")
         lay.addWidget(lab, 1)
         kind = QLabel(r["type"].replace("field_", "").replace("_", " "))

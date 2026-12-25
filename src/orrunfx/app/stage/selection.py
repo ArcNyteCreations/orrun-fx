@@ -87,11 +87,16 @@ class SelectionMarks(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.rects: list[QRectF] = []  # the selected objects on screen
         self.hover: QRectF | None = None  # the object under the mouse (not selected)
+        self.box: QRectF | None = None  # the box being drawn to select what it touches
 
     def set_marks(self, rects: list[QRectF], hover: QRectF | None) -> None:
         if (rects, hover) != (self.rects, self.hover):
             self.rects, self.hover = list(rects), hover
             self.update()
+
+    def set_box(self, box: QRectF | None) -> None:
+        self.box = None if box is None else QRectF(box)
+        self.update()
 
     def group(self) -> QRectF | None:
         """The bracket round a many-object selection (None for one object)."""
@@ -141,4 +146,8 @@ class SelectionMarks(QWidget):
             g = self.group()
             if g is not None:
                 self.brackets(p, g)
+        if self.box is not None:
+            for pen in self._pens(1.0):
+                p.setPen(pen)
+                p.drawRect(self.box)
         p.end()

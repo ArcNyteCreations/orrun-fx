@@ -21,7 +21,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-_area = np.trapezoid if hasattr(np, "trapezoid") else np.trapz  # (its name before numpy 2)
+from ..core.np_compat import trapezoid
+
 REACH = {"rain": 4000.0, "snow": 1500.0}  # a drop is drawn this many of its sizes away (1 mm: 4 m)
 SIZES = {"rain": np.array([0.4, 0.7, 1.0, 1.4, 1.9, 2.6, 3.5, 5.0, 8.0]),
          "snow": np.array([0.8, 1.5, 2.5, 4.0, 6.0, 9.0, 14.0, 20.0, 30.0, 40.0])}  # edges of the size classes [mm]
@@ -67,7 +68,7 @@ def spectrum(kind: str, rate: float):
         m, v = flake_mass(D), snow_speed(D)
         melted = (6.0 * m / (math.pi * 1000.0)) ** (1.0 / 3.0) * 1e3
         n = np.exp(-2.55 * rate**-0.48 * melted) * np.gradient(melted, D)
-    flux = float(_area(n * m * v, D))  # kg/m^2/s
+    flux = float(trapezoid(n * m * v, D))  # kg/m^2/s
     return D, n * (rate / 3600.0) / flux, m, v
 
 
@@ -77,7 +78,7 @@ def extinction(kind: str, rate: float) -> float:
         return 0.0
     D, n, _, _ = spectrum(kind, rate)
     fill = 1.0 if kind == "rain" else 0.35  # an aggregate's branches cover about a third of its disc
-    return float(_area(n * 2.0 * fill * math.pi / 4.0 * (D * 1e-3) ** 2, D))
+    return float(trapezoid(n * 2.0 * fill * math.pi / 4.0 * (D * 1e-3) ** 2, D))
 
 
 @dataclass
@@ -121,10 +122,10 @@ def falling(kind: str, rate: float, wind: tuple[float, float], t: float, eye, fo
     # Sizes inside a class are drawn from the usual spectrum, whatever the rate; how many there are makes up the rate
     grids = [np.linspace(edges[b], edges[b + 1], 65) for b in range(len(edges) - 1)]
     pdfs = [np.interp(g, D, usual) for g in grids]
-    per_drop = [_area(w * np.interp(g, D, m * v), g) / _area(w, g) for g, w in zip(grids, pdfs, strict=True)]
+    per_drop = [trapezoid(w * np.interp(g, D, m * v), g) / trapezoid(w, g) for g, w in zip(grids, pdfs, strict=True)]
 
     def density(n):  # drops per m^3 of every class
-        return [float(_area(np.interp(g, D, n * m * v), g) / k) for g, k in zip(grids, per_drop, strict=True)]
+        return [float(trapezoid(np.interp(g, D, n * m * v), g) / k) for g, k in zip(grids, per_drop, strict=True)]
 
     dens, heavy = density(n), density(spectrum(kind, HEAVY[kind])[1])
     expect = sum(d * 4.0 / 3.0 * math.pi * (REACH[kind] * edges[b + 1] * 1e-3 * reach) ** 3 * cone for b, d in enumerate(dens))
