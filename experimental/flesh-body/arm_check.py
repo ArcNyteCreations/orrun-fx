@@ -36,7 +36,7 @@ def straightened(p, faces):
 
 def one(who: str, moves: str) -> None:
     from orrunfx.character.import_body import build_character
-    from orrunfx.flesh.check import arm_bend, pose, run
+    from orrunfx.flesh.check import pose, run
     from orrunfx.flesh.model import TissueSettings
     from orrunfx.flesh.setup import prepare
 
@@ -60,9 +60,6 @@ def one(who: str, moves: str) -> None:
         show(who, m, ch.skeleton, s, posed)
         np.savez_compressed(OUT / f"arm-{who}-{m}.npz", seen=np.float32(s.points()), rig=np.float32(s.anchors()), world=posed, rest=np.float32(s.rest),
                             W=np.float32(s.W), faces=s.faces, bind=ch.skeleton.bind, joints=ch.skeleton.joints)  # to read the bend another way
-        told = {f"{u} {f}": (arm_bend(ch.skeleton, s.W, s.rest, s.anchors(), s.points(), u, f), arm_bend(ch.skeleton, s.W, s.rest, None, s.points(), u, f, posed))
-                for u in ((0, 1), (0, 0.6), (0.2, 0.8), (0.3, 1), (0.4, 0.8), (0.5, 1)) for f in ((0, 1), (0.2, 0.8), (0.4, 1))}
-        print("  bend by part of the arm looked at (against the rig's skin, its bones):", told, flush=True)
         mod, J = s.model, s.model.J(s.nodes) / s.model.wanted
         vol = mod.m.tet_p[:, 9].astype(float)
         size, now = (np.bincount(mod.muscle + 1, k, len(mod.names) + 1)[1:] for k in (vol, vol * J))

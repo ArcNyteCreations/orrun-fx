@@ -113,31 +113,35 @@ def shown(rest, faces, x) -> dict:
     return {"shown_torn": int(torn.sum()), "shown_torn_mm": round(1e3 * float((now - was)[torn].max(initial=0.0)), 1)}
 
 
-UPPER, FORE = (0.0, 0.6), (0.4, 1.0)  # the parts of the upper arm and forearm that tell their direction
+UPPER, FORE = ((0.6, 0.75), (0.75, 0.9)), ((0.5, 0.7), (0.7, 0.9))  # where the skin follows one bone, clear of armpit and elbow
 
 
-def arm_bend(skeleton, W, rest, rig, seen, upper=UPPER, fore=FORE, world=None) -> float:
-    """How much more the skin's arm bends at the elbow than the rig's [degrees], the worse of the two sides: the skin of the
-    upper arm and of the forearm (``W`` its weights) as posed by the rig alone (``rig``) and as it is ``seen``. With the rig's pose ``world``, against
-    its bones instead of its skin."""
-    names, at, worst = list(skeleton.joints), np.asarray(skeleton.bind, float)[:, :3, 3], 0.0
+def arm_bend(skeleton, W, rest, seen, world) -> tuple[float, float]:
+    """How much more the arm as it is ``seen`` bends at the elbow than the rig's bones do in the pose ``world`` [degrees], and how
+    far the middle of the upper arm then lies beside its bone [mm]; the worse side of each. The arm is cut across and each cut's
+    skin (``W`` its weights) carries the bone's line with it. The upper arm runs from the shoulder's joint to the lowest cut: above,
+    the skin hangs on the trunk too and says little about the arm. The forearm runs through its cuts."""
+    names, bind, world, worst, beside = list(skeleton.joints), np.asarray(skeleton.bind, float), np.asarray(world, float), 0.0, 0.0
     for s in ("l_", "r_"):
-        way, bones = [], []
-        for keys, a, b in ((("uparm",), "uparm", "lowarm"), (("lowarm", "wrist_twist"), "lowarm", "wrist")):
-            own = W[:, [n.startswith(tuple(s + k for k in keys)) for n in names]].sum(1) > 0.9
-            d = at[names.index(s + b)] - at[names.index(s + a)]
-            t = (rest - at[names.index(s + a)]) @ d / (d @ d)
-            lo, hi = upper if a == "uparm" else fore
-            own &= (t > lo) & (t < hi)  # flesh pressed together in the bend turns less than its bone
-            way.append([_turn(rest[own], p[own]) @ d / np.linalg.norm(d) for p in (rig if world is None else seen, seen)])
-            if world is not None:
-                j = names.index(s + a)
-                bones.append(np.asarray(world, float)[j, :3, :3] @ np.asarray(skeleton.bind, float)[j, :3, :3].T @ d / np.linalg.norm(d))
-        if bones:
-            way = [[b, w[1]] for b, w in zip(bones, way, strict=True)]
-        told, got = (np.degrees(np.arccos(np.clip(way[0][k] @ way[1][k], -1, 1))) for k in (0, 1))
-        worst = max(worst, got - told, key=abs)
-    return round(float(worst), 1)
+        rig, got = [], []
+        for keys, a, b, cuts in ((("uparm", "lowarm"), "uparm", "lowarm", UPPER), (("lowarm", "wrist_twist"), "lowarm", "wrist", FORE)):
+            own = W[:, [n.startswith(tuple(s + k for k in keys)) for n in names]].sum(1) > 0.5
+            j = names.index(s + a)
+            at, d = bind[j, :3, 3], bind[names.index(s + b), :3, 3] - bind[j, :3, 3]
+            M = world[j] @ np.linalg.inv(bind[j])
+            t, way, line = (rest - at) @ d / (d @ d), M[:3, :3] @ d, []
+            for lo, hi in cuts:
+                m = own & (t > lo) & (t < hi)
+                line.append(_turn(rest[m], seen[m]) @ (at + (lo + hi) / 2 * d - rest[m].mean(0)) + seen[m].mean(0))
+            if a == "uparm":
+                off = line[0] - world[j][:3, 3]
+                beside = max(beside, 1e3 * float(np.linalg.norm(off - off @ way * way / (way @ way))))
+                line[0] = world[j][:3, 3]
+            rig.append(way / np.linalg.norm(way))
+            got.append((line[1] - line[0]) / np.linalg.norm(line[1] - line[0]))
+        told, is_ = (np.degrees(np.arccos(np.clip(k[0] @ k[1], -1, 1))) for k in (rig, got))
+        worst = max(worst, float(is_ - told), key=abs)
+    return round(worst, 1), round(beside, 1)
 
 
 def _turn(p, q) -> np.ndarray:
@@ -174,11 +178,10 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
             progress(k + 1, frames)
     own = np.unique(solver.model.tet)
     moved = (solver.nodes - solver.placed[0])[own] @ solver._root[2, :3]  # up and down, against where the bones carry it
-    bent = arm_bend(sk, solver.W, solver.rest, solver.anchors(), solver.points())
-    seen = arm_bend(sk, solver.W, solver.rest, None, solver.points(), world=pose(sk, move, 1.0))
+    bent, beside = arm_bend(sk, solver.W, solver.rest, solver.points(), pose(sk, move, 1.0))
     out = judge(solver.model, solver.nodes)
     lies = sits(solver.model.forearms, solver.rest, solver.faces, sk.joints, sk.bind).values()
-    out |= {"arm_bend_deg": bent, "seen_bend_deg": seen, "forearm_out_mm": max(k[0] for k in lies), "forearm_turn_deg": max(k[1] for k in lies)}
+    out |= {"arm_bend_deg": bent, "arm_beside_mm": beside, "forearm_out_mm": max(k[0] for k in lies), "forearm_turn_deg": max(k[1] for k in lies)}
     out["misses"] += [k for k in ("arm_bend_deg", "forearm_out_mm", "forearm_turn_deg") if abs(out[k]) > MARKS[k]]
     return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **out, **shown(solver.rest, solver.faces, solver.points())}
 

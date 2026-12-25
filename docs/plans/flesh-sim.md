@@ -233,7 +233,16 @@ put, none in the solver:
   atlas' radius 95 degrees round its ulna, relaxes the flesh round them so that muscles keep their volume, and lays the template on
   the atlas' own wrist. Bone sizes on the free bodies: forearm 0.88 -> 1.05, upper arm 0.96.
 
-A new mark, `arm_bend_deg`: the arm that is seen bends within 5 degrees of what the rig says.
+- **A body made with straight arms got its forearm the wrong way round**, 19 mm out of the skin: the atlas' own elbow stands bent by
+  14 degrees, the fit could straighten it by only 5, and it knew no sideways lean between upper arm and forearm (bodies differ by 5 to 9
+  degrees). Both are allowed now, and the wrist end counts more. A free body with its elbows straightened: radius at most 4 mm out,
+  ulna 0, direction within 8 degrees. An arm that still fits badly keeps its measured joints, and the import report says how it lies.
+
+New marks: `forearm_out_mm` (5), `forearm_turn_deg` (30, the radius off the thumb's side) and `arm_bend_deg` (5): the bend at the elbow as
+seen, against the rig's bones. It cuts the arm across: the upper arm runs from the shoulder's joint to its lowest clear cut, the forearm
+through its own. Readings over the upper arm's skin as a whole (12.7 degrees at worst) took in the skin near the armpit, which the rig's own
+weights already leave 15 to 40 mm behind the bone in a raised arm. Cut by cut the forearm's skin sits on its bone to 1 mm in raised arms.
+The upper arm's drifts to 5 to 12 mm beside its bone two thirds of the way down and is back at the elbow: `arm_beside_mm` reports it, no mark yet.
 
 Tried and dropped: firmer muscle ends (volume 3x, shape 4x) changed next to nothing. Letting the elbow give half of the way passed every
 mark but bent a CC4 body's straight arms by 40 degrees.
@@ -246,6 +255,9 @@ Free bodies, 24 steps, 8 mm, before -> after:
 | Elbows bent: worst muscle | -3.5 -> -2.3 % | -4.4 -> -2.1 % |
 | Lying on one side: pieces inside out | 0.034 -> 0.002 % | 0.030 -> 0.002 % |
 | Lying on one side: finger extensor | -11.6 -> under 2 % | -14.0 -> under 2 % |
+
+The third body, the woman with straightened elbows, passes six poses; with the arms to the side the front part of the left deltoid (56 ml)
+loses 5.8 % (3.1 % on the woman as made). Open.
 
 The subclavius (3 to 6 ml, does not show) changes by up to 40 % with the arms raised and the collarbones still, and by 9 % or less with
 them raised by 14 degrees: it swelled, and now shrinks, because the collarbone is not where a real one goes.
