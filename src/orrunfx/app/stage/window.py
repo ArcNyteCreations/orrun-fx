@@ -4,7 +4,8 @@
 The top-left L: its arm holds the scene's name and the workspaces in whole words, its leg the tools as icons. The
 bottom-right L is thin along the bottom (panels, playback, the frame ruler) and thickens into the right sidebar
 (stage/sidebar.py): the object list over the properties, one piece of glass. Inside the view the controls float with
-nothing behind them (stage/hud.py). Clicking an object opens nothing over the shot: the sidebar describes it.
+nothing behind them (stage/hud.py). Clicking an object opens nothing over the shot: the sidebar describes it. A bottom panel is no card on the
+shot either: the bottom arm's own top edge rises and the panel sits in that glass (owner, 2026-12-25).
 
 The frame only shows and asks; MainWindow owns what happens (StageChrome takes callbacks). Slots never change
 job and never move when the selection changes: each part is placed from the viewport's size alone.
@@ -26,8 +27,9 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QTimer,
+    QVariantAnimation,
 )
-from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QPainter, QRegion
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 
 from ..theme import TOKENS
@@ -35,7 +37,7 @@ from ..icons import icon
 from .gamma_style import caps_font
 from .components import MIN_TARGET, GlassFrame, GlassL, HeatScale, MiniRuler, StageButton, state_mark, ui_font
 from .bench import Bench, PinLayout, can_pin, clamp_share, pin_layout, view_shift
-from .glass import Backdrop
+from .glass import Backdrop, colour
 from .hud import AxisBall, HudButton, HudRow, HudText
 from .selection import centre_third
 from .sidebar import Sidebar, side_width
@@ -107,7 +109,9 @@ DRAWERS = {
     "Flesh": ("side", "Simulated muscle, fat and skin of the selected character: set-up, layers, feel and test poses"),
 }
 
-# the bottom arm opens at most two panels, side by side: one that shows things (left) and one that edits (right)
+# the bottom arm holds at most two panels, side by side: one that shows things (left) and one that edits (right) go together
+# by themselves, any other two when asked (a panel's Split button, or Shift+click on a panel's button)
+LOW_MOST = 2
 SHELF = ("Pattern", "Map", "Library")
 
 
@@ -115,6 +119,16 @@ def drawer_slot(name: str) -> str:
     """Panels with the same slot take each other's place; panels with different slots stay open together."""
     side = DRAWERS[name][0]
     return "shelf" if name in SHELF else side
+
+
+def low_names() -> list[str]:
+    """The panels that open in the bottom arm."""
+    return [n for n, (side, _t) in DRAWERS.items() if side == "bottom"]
+
+
+def panel_word(name: str) -> str:
+    """A panel's name as its button and tab say it."""
+    return ARM_ICONS[name][1] if name in ARM_ICONS else TAB_WORDS.get(name, name)
 
 
 def _n(key: str) -> int:
@@ -128,8 +142,10 @@ DRAWER_TALL = {"Graph": 0.34, "Library": 0.36, "Map": 0.36, "Pattern": 0.45}  # 
 VIEW_LEAST = 160  # px of the view that a bottom drawer dragged taller always leaves
 COMPACT_W = 1400  # a small window: the centre of the shot is kept clearer (bible "1366 x 768")
 LEG_CELL = 36  # px of one icon on the tool column (every target is at least 32 px)
+LEG_WRAP = 2  # icons side by side the tool column goes to for a raised bottom arm; past that the arm starts beside it
 LEG_RULE = 9  # px a rule between two sections of tools takes
 SIDE_LEAST = 260  # px the sidebar never gets narrower than
+LOW_LEAST = 420  # px each of two panels in the bottom arm keeps: room for the title row of Nodes
 PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little air
 
 # leg icons at small widths (Blender's GPL set, icons.py); every icon button keeps its word as its name
@@ -152,9 +168,9 @@ class Drawer(GlassFrame):
     """A drawer: frosted glass in a fixed slot over the shot (design bible "Timeline drawer and panels").
 
     It holds an existing panel (the outliner, the properties, the timeline, the node network), has a title, a
-    close button and a mono footer caption, and slides in from its edge when it opens. Side drawers (Find, Lens,
-    Pattern) are cards floating at the sides; a bottom drawer (Timeline, Graph) grows upward from the bottom arm.
-    None auto-hides or moves at rest.
+    close button and a mono footer caption, and slides in from its edge when it opens. A bottom drawer (Timeline,
+    Graph) has no glass of its own: it lies inside the bottom arm, whose top edge rises for it. None auto-hides or
+    moves at rest.
     """
 
     def __init__(
@@ -172,7 +188,7 @@ class Drawer(GlassFrame):
         lay.setSpacing(_n("space.1"))
         head = QHBoxLayout()
         head.setContentsMargins(_n("space.2"), 0, 0, 0)
-        self.title = QLabel(name)
+        self.title = QLabel(panel_word(name) if side == "bottom" else name)  # the word its button on the arm has
         self.title.setObjectName("drawerTitle")
         tf = caps_font(ui_font("size.sm", bold=True))  # a header in tracked capitals, like the leg words (v3)
         self.title.setFont(tf)
@@ -210,6 +226,17 @@ class Drawer(GlassFrame):
         if self.resizable:
             self.setMouseTracking(True)
         self.hide()
+
+    def title_room(self, width: int) -> QRect:
+        """The free part of the title row, between the title and the buttons, at this panel width."""
+        gap, used = _n("space.2"), 0
+        for i in range(self.head.count()):
+            item: Any = self.head.itemAt(i)
+            w = item.widget()
+            if w is not None and w is not self.title and not w.isHidden():
+                used += w.sizeHint().width() + self.head.spacing()
+        left = 2 * gap + self.title.sizeHint().width() + 2 * gap
+        return QRect(left, 0, max(0, width - left - used - 3 * gap), _n("size.row"))
 
     GRIP = 8  # px of the inner edge that resize the drawer
 
@@ -363,6 +390,13 @@ class Drawer(GlassFrame):
     def paintEvent(self, _event) -> None:
         if self.pinned:  # the frame behind it is the glass
             return
+        if self.side == "bottom":  # the L behind it is the glass; focus shows as a line under the title
+            if self.focused:
+                g = self.title.geometry()
+                p = QPainter(self)
+                p.fillRect(QRect(g.left(), g.bottom() + 1, self.title.sizeHint().width(), 2), colour(str(TOKENS["text.value"])))
+                p.end()
+            return
         super().paintEvent(_event)
 
 
@@ -459,13 +493,10 @@ class PinFrame(GlassFrame):
 
     # -- painting: one glass slab, hairlines between groups and under each tab row -------------------------------
     def paintEvent(self, _event) -> None:
-        super().paintEvent(_event)
+        if self.edge != "bottom":  # at the bottom it lies in the raised arm of the L, which is the glass
+            super().paintEvent(_event)
         if self.lay is None:
             return
-        from PySide6.QtGui import QPainter
-
-        from .glass import colour
-
         p = QPainter(self)
         o = self.lay.frame.topLeft()
         rule = colour(str(TOKENS["flat.rule"]))
@@ -619,6 +650,14 @@ class StageChrome(QObject):
             if d.resizable:
                 d.on_resize = lambda w, n=name: self.resize_drawer(n, w)
                 d.on_resized = self.drawer_resized
+        self.on_split: Callable[[str], None] | None = None  # open this panel beside the one that is open
+        self.split_btns: dict[str, StageButton] = {}
+        for name in low_names():
+            b = self.split_btns[name] = self._icon_button(
+                "split_vertical", "Split: open another panel beside this one. Shift+click on a panel's button does it too", "Split", size=16)
+            b.setProperty("bare", True)
+            b.clicked.connect(lambda _=False, n=name, b=b: self.split_menu(n).popup(b.mapToGlobal(b.rect().bottomLeft())))
+            self.drawers[name].add_header_button(b)
         self.drawers["Graph"].adapt = False  # nodes carry their own solid bodies: the shot shows through fully
         self.animate = True  # drawers slide on open and close (off: Reduce motion, tests that need geometry now)
         self.parts = (self.main_l, self.view_l)
@@ -735,7 +774,7 @@ class StageChrome(QObject):
             b = self._icon_button(glyph, f"{word}: {DRAWERS[name][1]}", word, checkable=True)
             b.setObjectName(f"stagePanel_{word}")
             b.setProperty("tag", "above")
-            b.clicked.connect(lambda _=False, n=name: self.on_drawer(n))
+            b.clicked.connect(lambda _=False, n=name: self._panel_button(n))
             bl.addWidget(b)
             self.drawer_buttons[name] = b
         self.drawer_buttons["Pattern"].setVisible(False)  # only while dressing: elsewhere it has nothing to show
@@ -815,6 +854,31 @@ class StageChrome(QObject):
         fl.addWidget(self.side_btn)
         self.sidebar = Sidebar([n for n, (side, _t) in DRAWERS.items() if side == "side"], self.view_l)
         self.side_grip = _SideGrip(self)
+        self.low_grip = _LowGrip(self)
+        self._rise_anim = QVariantAnimation(self)
+        self._rise_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._rise_anim.valueChanged.connect(lambda v: self._rise_to(int(v)))
+
+    def _panel_button(self, name: str) -> None:
+        """A panel's button on the bottom arm. With Shift it opens beside what is open, as a second half."""
+        if QGuiApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier and self.on_split is not None:
+            self.on_split(name)
+            self.drawer_buttons[name].setChecked(name in self.open)
+        else:
+            self.on_drawer(name)
+
+    def split_menu(self, name: str) -> QMenu:
+        """A panel's Split button: which panel opens beside it."""
+        m = QMenu(self.host)
+        m.setObjectName("stageSplitMenu")
+        for n in low_names():
+            if n == name or n == "Pattern" and self.drawer_buttons["Pattern"].isHidden():
+                continue
+            glyph = ARM_ICONS[n][0] if n in ARM_ICONS else {"Curves": "sharpcurve"}.get(n, "grid")
+            a = m.addAction(icon(glyph), panel_word(n), lambda n=n: self.on_split(n) if self.on_split is not None else None)
+            a.setToolTip(DRAWERS[n][1])
+            a.setEnabled(n not in self.open)
+        return m
 
     def _build_hud(self) -> None:
         """What floats in the view with nothing behind it (stage/hud.py)."""
@@ -1031,6 +1095,7 @@ class StageChrome(QObject):
         """Open exactly these drawers (the rest close); only a change moves anything. The sidebar shows while one
         of its pages is among them."""
         self.open = [n for n in DRAWERS if n in open_ and n in self.drawers]
+        self._came = [n for n in self._came if n in self.open] + [n for n in self.open if n not in self._came]
         for n, b in self.drawer_buttons.items():
             b.setChecked(n in open_)
         self.drawer_buttons["Pattern"].setVisible(self._lit == "Dress" or "Pattern" in open_)
@@ -1039,8 +1104,8 @@ class StageChrome(QObject):
                 page == "Lens" and self.sidebar.page == "Scene"):
             self.sidebar.show_page(page)
         for n, d in self.drawers.items():
-            if n not in open_ and isinstance(d, Drawer):
-                d.close_(self.animate and self.host.isVisible())
+            if n not in open_ and isinstance(d, Drawer):  # a bottom one goes at once and the arm's edge comes down
+                d.close_(self.animate and self.host.isVisible() and d.side != "bottom")
         self.place(opening=True)
 
     def side_page(self) -> str | None:
@@ -1278,6 +1343,64 @@ class StageChrome(QObject):
     def rail_right(self) -> int:
         return MARGIN + self.leg_width()
 
+    # -- the raised bottom arm: its top edge goes up and the bottom panels lie in that same glass -----------------
+    _came: list[str] = []  # the open panels, oldest first: the newest of two in the arm is on the right
+    low_split = 0.5  # where two panels in the arm part, as a share of its width
+
+    def strip_y(self) -> int:
+        """The top of the bottom arm's strip of buttons: where the panels in the arm end."""
+        return self.host.height() - MARGIN - _n("l.arm")
+
+    def low_rect(self) -> QRect:
+        """The room for panels in the raised arm (empty: the arm is only its strip)."""
+        return QRect(self.low_x(), self.strip_y() - self.low_rise(), self.low_right() - self.low_x(), self.low_rise())
+
+    def low_right(self) -> int:
+        """Where the bottom panels end: the sidebar, or the arm's own end while that is hidden."""
+        return self.host.width() - MARGIN - (self.sidebar_width() if self.side_on() else 0)
+
+    def low_x(self) -> int:
+        """The bottom arm's left end: the window's corner less the margin. Only a tool column too long to end above it
+        keeps it out of the corner."""
+        return MARGIN if self._leg_clear else self.leg_x()
+
+    _leg_clear = True
+
+    def low_rise(self) -> int:
+        """How far the bottom arm's top edge is up: the height of what is open in it."""
+        if self._pinned_low():
+            lay = self.pin_lay()
+            return 0 if lay is None else lay.frame.height()
+        names = self._low_open()
+        if set(self.full) & set(names):  # the Graph in full view: up to the view's own controls
+            return max(_n("size.row") * 4, self.strip_y() - self.top_y())
+        return self._low_height(names) if names else 0
+
+    def _low_open(self) -> list[str]:
+        """The open bottom panels that no pinned frame holds, left to right."""
+        held = self.pinned_names()
+        names = [n for n in self.open if DRAWERS[n][0] == "bottom" and n not in held]
+        full = [n for n in names if n in self.full]
+        return full or sorted(names, key=lambda n: (n not in SHELF, self._came.index(n) if n in self._came else 0))
+
+    def split_low(self, name: str) -> None:
+        """Put a panel beside the pinned bottom frame's: a second group, or a tab of the second when there are two."""
+        b = self.bench
+        for g in b.groups:
+            if name in g and len(g) > 1:
+                g.remove(name)
+        b.active = [a if a in g else g[0] for a, g in zip(b.active, b.groups)]
+        if name in b.pinned():
+            return
+        if len(b.groups) < LOW_MOST:
+            b.groups.append([name])
+            b.active.append(name)
+            b.splits = [0.5]
+        else:
+            b.groups[-1].append(name)
+            b.active[-1] = name
+        self.bench_changed()
+
     def _pinned_low(self) -> bool:
         return self.bench.edge == "bottom" and self.pin_lay() is not None
 
@@ -1289,7 +1412,7 @@ class StageChrome(QObject):
         r = self.region()
         # the frame stands on the bottom arm: the L stays one piece from the window's corner
         if b.edge == "bottom":  # flush with the arm and the sidebar, as every panel that comes out of the L
-            lay = pin_layout(r.width() + MARGIN, r.height() - _n("l.arm"), b.edge, b.share, self.rail_right(),
+            lay = pin_layout(self.low_right() + MARGIN, r.height() - _n("l.arm"), b.edge, b.share, self.low_x() - MARGIN,
                              tuple(b.splits))
             return replace(lay, shot=lay.shot.intersected(r))
         return pin_layout(r.width(), r.height() - _n("l.arm") - MARGIN, b.edge, b.share, self.rail_right(), tuple(b.splits))
@@ -1426,10 +1549,9 @@ class StageChrome(QObject):
     def slots(self) -> dict[str, QRect]:
         """Where each open drawer sits: fixed slots from the viewport size and which drawers are open.
 
-        A bottom drawer comes up out of the bottom arm (owner, 2026-12-23): it starts where the arm starts and ends at
-        the sidebar, so the settings stay in reach while it is used. Untouched it keeps the centre third clear; its
-        top edge drags it taller. Two (one of SHELF, one of the others) share the room side by side."""
-        H = self.shot_rect().height()
+        A bottom drawer lies in the bottom arm, whose top edge is up for it (owner, 2026-12-25): from the window's left
+        corner to the sidebar, so the settings stay in reach while it is used. Untouched it keeps the centre third
+        clear; its top edge drags it taller. Two share the room, with a line between them to drag."""
         row = _n("size.row")
         top, left, right, floor = self.top_y(), self.left_x(), self.right_x(), self.floor_y()
         out: dict[str, QRect] = {}
@@ -1443,16 +1565,14 @@ class StageChrome(QObject):
                     out[n] = r.adjusted(inset, 0, -inset, -inset)
         open_ = [n for n in getattr(self, "open", []) if n not in held]
         bottom: QRect | None = None
-        full = set(self.full) & set(open_)  # a bottom drawer in full view (the Graph, N3)
-        low_ones = sorted((n for n in open_ if DRAWERS[n][0] == "bottom" and n not in full), key=lambda n: n not in SHELF)
+        low_ones = self._low_open()
         if low_ones:
-            # flush with the arm and the sidebar: it comes out of the L, and the settings beside it stay in reach
-            bottom = self._bottom_slot(low_ones, H, top, left, right + MARGIN, floor + MARGIN, row)
-            each = (bottom.width() - MARGIN * (len(low_ones) - 1)) // len(low_ones)
-            for i, n in enumerate(low_ones):
-                x = bottom.left() + i * (each + MARGIN)
-                w = each if i < len(low_ones) - 1 else bottom.right() + 1 - x
-                out[n] = QRect(x, bottom.top(), w, bottom.height())
+            bottom = self.low_rect()
+            at = bottom.left()
+            for n, share in zip(low_ones, (self._low_share(), 1.0) if len(low_ones) > 1 else (1.0,)):
+                end = bottom.left() + round(bottom.width() * share)
+                out[n] = QRect(at, bottom.top(), end - at, bottom.height())
+                at = end
         for n in open_:
             side = DRAWERS[n][0]
             if side in ("left", "right"):
@@ -1466,14 +1586,18 @@ class StageChrome(QObject):
                 if fit is not None:  # a card as tall as its content, never taller than the side allows
                     h = min(h, max(row * 3, fit))
                 out[n] = QRect(x, top, w, h)
-        for n in full:  # the whole view between the two Ls, up to an open right drawer
-            edge = min([r.left() - MARGIN for k, r in out.items() if DRAWERS[k][0] == "right"] or [right])
-            out[n] = QRect(left, top, max(row * 8, edge + MARGIN - left), max(row * 4, floor + MARGIN - top))
         return out
 
-    def _bottom_slot(self, names, H, top, left, right, floor, row) -> QRect:
-        """The room of the open bottom drawers: straight on top of the bottom arm, from where the arm starts to the
-        sidebar, as tall as the tallest of them asks for or as the user dragged it."""
+    def _low_share(self) -> float:
+        """The first of two panels' share of the arm: the user's, each keeping room to work in."""
+        w = max(1, self.low_right() - self.low_x())
+        least = min(0.4, LOW_LEAST / w)
+        return max(least, min(1.0 - least, self.low_split))
+
+    def _low_height(self, names) -> int:
+        """The height of the open bottom drawers: what the tallest of them asks for, or what the user dragged."""
+        H, top, floor, row = self.region().height(), self.top_y(), self.strip_y(), _n("size.row")
+
         def usual(n: str) -> int:
             # the Timeline is a strip that the Dope Sheet (a posed character's keys) grows by its rows
             if n in DRAWER_TALL:
@@ -1487,22 +1611,18 @@ class StageChrome(QObject):
             h = min(max(usual(n) for n in names), floor - (mid.bottom() + 1))  # untouched, the centre stays clear
         else:
             h = min(self.low_height, floor - top - VIEW_LEAST)
-        h = max(h, min(row * 3, floor - top - row * 2))  # a tiny window still shows a ruler and a track
-        x = self.view_l.x() if hasattr(self, "view_l") else left
-        x = max(left, min(x, right - row * 8))
-        return QRect(x, floor - h, right - x, h)
+        return max(h, min(row * 3, floor - top - row * 2))  # a tiny window still shows a ruler and a track
 
     def lift_px(self) -> int:
         """How far the shot moves up for the open bottom drawer: the free view above it keeps the subject centred."""
         held = self.pinned_names()
-        r = next((r for n, r in self.slots().items() if DRAWERS[n][0] == "bottom" and n not in held), None)
-        return 0 if r is None else max(0, (self.shot_rect().height() - r.top()) // 2)
+        if held and self._pinned_low() or not self._low_open():
+            return 0
+        return max(0, (self.shot_rect().height() - self.low_rect().top()) // 2)
 
     def free_floor(self) -> int:
         """The last free row above the bottom arm, or above the open bottom drawer."""
-        held = self.pinned_names()
-        tops = [r.top() for n, r in self.slots().items() if DRAWERS[n][0] == "bottom" and n not in held]
-        return min(tops) - MARGIN if tops else self.floor_y()
+        return self.low_rect().top() - MARGIN if self._low_open() else self.floor_y()
 
     def _sync_lift(self, animate: bool) -> None:
         """Move the shot only when the sidebar or a bottom drawer opens, closes or swaps; never on a resize or a growing strip."""
@@ -1561,7 +1681,7 @@ class StageChrome(QObject):
     def _place_main(self, W: int, H: int) -> None:
         """Shape the top-left L: the arm runs to the sidebar, the leg is as long as its icons."""
         arm_h, cut = _n("l.arm"), _n("chamfer.l")
-        self._leg_icons(H)
+        self._leg_icons()
         leg_w = self._leg_cols * LEG_CELL + 2 * PAD
         width = W - 2 * MARGIN
         arm_w = width - leg_w // 2 - cut
@@ -1609,9 +1729,10 @@ class StageChrome(QObject):
             if need() <= room:
                 return
 
-    def _leg_icons(self, H: int) -> list[QWidget]:
+    def _leg_icons(self) -> list[QWidget]:
         """Lay the leg's icons out: this workspace's kinds of work, a rule, the tools with a rule between sections;
-        in one column, or as many as the height needs."""
+        in one column, or as many as the height needs. For a raised bottom arm the column goes two wide, as Blender's does in
+        a low view; one that would need more keeps its length and the arm starts beside it."""
         members = [v.name for v in VERBS if v.group == self.open_group]
         kinds = members if len(members) > 1 else []
         for n, b in self.verb_buttons.items():
@@ -1623,7 +1744,7 @@ class StageChrome(QObject):
                 blocks.append([])
                 last = t.section
             blocks[-1].append(self.tool_buttons[t.key])
-        room = H - 2 * MARGIN - _n("l.arm") - 2 * PAD - _n("chamfer.l") - _n("l.arm") - 2 * MARGIN
+        room = self.strip_y() - 2 * MARGIN - _n("l.arm") - 2 * PAD - _n("chamfer.l")
         step = LEG_CELL + 2
 
         def height(cols: int) -> int:
@@ -1632,6 +1753,12 @@ class StageChrome(QObject):
         cols = 1
         while height(cols) > room and cols < 4:
             cols += 1
+        wide = cols
+        while height(wide) > room - self.low_rise() and wide < max(LEG_WRAP, cols):
+            wide += 1
+        self._leg_clear = not self.leg_on or height(wide) <= room - self.low_rise()
+        if self._leg_clear:
+            cols = wide
         self._leg_cols = cols
         for r in self._rules:
             r.hide()
@@ -1662,30 +1789,18 @@ class StageChrome(QObject):
         arm_h, cut = _n("l.arm"), _n("chamfer.l")
         on = self.side_on()
         side = self.sidebar_width()
-        # the arm starts a little in, so the two Ls never close into a frame, but clear of a long tool column
-        main_low = self.main_l.y() + self.main_l.height()
-        start = max(MARGIN, int(W * 0.13))
-        if main_low + MARGIN > H - MARGIN - arm_h:
-            start = max(start, self.leg_x())
+        start = self.low_x()  # almost into the corner: the tool column ends above it
         foot_w = side - 2 * PAD if on else 250
         if W > 1100:  # a wide font: the foot reaches past the sidebar before the status loses its shortest words
             fm = self.cook_label.fontMetrics()
             foot_w = max(foot_w, self._foot_need() + fm.horizontalAdvance("■ Not simulated") + 8)
-        need = self._bottom_lay.minimumSize().width() + foot_w + cut + 4 * PAD
-        start = max(self.leg_x() if main_low + MARGIN > H - MARGIN - arm_h else MARGIN, min(start, W - MARGIN - need))
         vw = W - MARGIN - start
         self._status_room = foot_w - self._foot_need()
         self._status_face()
-        if on:
-            vh = H - 2 * MARGIN
-            self.view_l.shape_to(vw, vh, arm_h, side)
-        else:
-            vh = arm_h + 1
-            self.view_l.shape_to(vw, vh, arm_h, min(side, vw // 2))
-        self.view_l.move(start, H - MARGIN - vh)
-        self.view_l.arm.setGeometry(cut + PAD, vh - arm_h + PAD, vw - foot_w - cut - 4 * PAD, arm_h - 2 * PAD)
+        self._foot_w = foot_w
         self.view_l.leg.hide()  # the sidebar and the foot are laid straight on the glass
-        self.foot.setGeometry(vw - foot_w - PAD, vh - arm_h + PAD, foot_w - PAD, arm_h - 2 * PAD)
+        self._shape_view(self._rise)
+        vh = H - 2 * MARGIN
         self.sidebar.setVisible(on)
         if on:
             top = PAD + 4
@@ -1693,9 +1808,57 @@ class StageChrome(QObject):
             self.sidebar.lay_tools()
         self.side_grip.setVisible(on)
         if on:
-            self.side_grip.setGeometry(self.view_l.x() + vw - side - 3, MARGIN + cut, 7, vh - arm_h - 2 * cut)
+            self.side_grip.setGeometry(self.view_l.x() + vw - side - 3, MARGIN + cut, 7,
+                                       max(1, vh - arm_h - self.low_rise() - 2 * cut))
         self.side_btn.setIcon(icon("outliner", size=18))
         self.side_btn.setToolTip("Hide the sidebar  (N)" if on else "Show the sidebar: objects and their settings  (N)")
+
+    _rise = 0  # px the arm's top edge is up right now (on its way to low_rise() while a panel opens)
+    _foot_w = 250
+
+    def _shape_view(self, rise: int) -> None:
+        """The bottom-right L with its arm ``rise`` px taller than the strip; the strip itself never moves."""
+        W, H = self.host.width(), self.host.height()
+        strip, cut, on, side = _n("l.arm"), _n("chamfer.l"), self.side_on(), self.sidebar_width()
+        start = self.low_x()
+        vw, arm_h = W - MARGIN - start, strip + rise
+        vh = H - 2 * MARGIN if on else arm_h + 1
+        self.view_l.rule = strip if rise > 0 else 0
+        self.view_l.shape_to(vw, vh, arm_h, side if on else min(side, vw // 2))
+        self.view_l.move(start, H - MARGIN - vh)
+        foot_w = self._foot_w
+        self.view_l.arm.setGeometry(cut + PAD, vh - strip + PAD, vw - foot_w - cut - 4 * PAD, strip - 2 * PAD)
+        self.foot.setGeometry(vw - foot_w - PAD, vh - strip + PAD, foot_w - PAD, strip - 2 * PAD)
+
+    def _set_rise(self, animate: bool) -> None:
+        """Bring the arm's top edge to the height of what is open: at once, or running there with the panels in it."""
+        to, an = self.low_rise(), self._rise_anim
+        if an.state() == QVariantAnimation.State.Running:
+            if an.endValue() == to and not animate:
+                self._rise_to(self._rise)  # something else moved: the edge keeps running
+                return
+            an.stop()
+        if not animate or to == self._rise:
+            self._rise_to(to)
+            return
+        an.setDuration(_n("motion.drawer"))
+        an.setStartValue(self._rise)
+        an.setEndValue(to)
+        an.start()
+
+    def _rise_to(self, px: int) -> None:
+        """The arm's edge is ``px`` up: the panels in it stand at that edge and end at the strip."""
+        self._rise = px
+        self._shape_view(px)
+        top, full = self.strip_y() - px, px == self.low_rise()
+        panels = [self.drawers[n] for n in self._low_open() if n in self.drawers]
+        for w in (*panels, self.low_grip):
+            t = w.target
+            w.move(t.x(), top)
+            if full:
+                w.clearMask()
+            else:
+                w.setMask(QRegion(0, 0, t.width(), max(1, px)))
 
     def _foot_need(self) -> int:
         """What the foot's fields take, the status aside."""
@@ -1792,21 +1955,35 @@ class StageChrome(QObject):
         shot = self.shot_rect()
         self.hint.resize(min(self.hint_label.sizeHint().width(), max(120, self.right_x() - self.left_x())),
                          self.hint_label.sizeHint().height())
-        hint_y = self.free_floor() - self.hint.height()
-        low = next((r for n, r in slots.items() if DRAWERS[n][0] == "bottom" and n not in held), None)
-        if low is not None and not self.full:  # over an open bottom drawer it sits in the title row, never mid-shot
-            hint_y = low.top() + max(0, (_n("size.row") + 8 - self.hint.height()) // 2)
-        self.hint.move(max(self.left_x(), (shot.width() - self.hint.width()) // 2), hint_y)
+        hint_x, hint_y = max(self.left_x(), (shot.width() - self.hint.width()) // 2), self.free_floor() - self.hint.height()
+        low = next(((n, r) for n, r in slots.items() if DRAWERS[n][0] == "bottom" and n not in held), None)
+        if low is not None:  # in an open bottom panel's title row, between its title and its buttons, when it fits there
+            free = self.drawers[low[0]].title_room(low[1].width())
+            if self.hint.width() <= free.width():
+                hint_x = low[1].left() + free.left() + (free.width() - self.hint.width()) // 2
+                hint_y = low[1].top() + max(0, (_n("size.row") + 8 - self.hint.height()) // 2)
+        self.hint.move(hint_x, hint_y)
+        running = opening and self.animate and self.host.isVisible()
         for n, r in slots.items():
-            pinned = n in held  # a pinned panel never slides: the frame is already there
-            self.drawers[n].open_at(r, animate=opening and self.animate and self.host.isVisible() and not pinned)
-        for n in held - set(slots):  # behind another tab
-            if n in self.drawers:
+            in_l = DRAWERS[n][0] == "bottom"  # a panel in the arm comes up with the arm's edge, not by itself
+            self.drawers[n].open_at(r, animate=running and not in_l)
+        for n in (held | set(self.open)) - set(slots):  # behind another tab, or behind a full view
+            if isinstance(self.drawers.get(n), Drawer):
                 self.drawers[n].close_(False)
+        lows = self._low_open()
+        self.low_grip.target = QRect(slots[lows[1]].left() - 3, slots[lows[1]].top(), 7, slots[lows[1]].height()) if len(lows) > 1 else QRect()
+        self.low_grip.setVisible(len(lows) > 1)
+        self.low_grip.setGeometry(self.low_grip.target)
+        for n in low_names():
+            if n in self.split_btns:
+                self.split_btns[n].setVisible(len(lows) < LOW_MOST and not self.full and len(self.bench.groups if n in held else ()) < LOW_MOST)
+        # Only an opening panel runs up. Closing, and a pinned frame, are there at once: on a busy machine (a workspace
+        # setting itself up) the raised glass stood empty for seconds.
+        self._set_rise(running and bool(lows) and self.low_rise() > self._rise)
         self._place_hud()
-        self.pin_frame.raise_()
-        for w in (*self.hud, self.heat_scale, *(d for d in self.drawers.values() if isinstance(d, Drawer)), self.hint, *self.parts,
-                  self.side_grip):
+        # the panels lie in the L, so over its glass
+        for w in (*self.hud, self.heat_scale, *self.parts, self.pin_frame,
+                  *(d for d in self.drawers.values() if isinstance(d, Drawer)), self.low_grip, self.side_grip, self.hint):
             w.raise_()
         self._chain_focus()
         self._sync_lift(opening and self.animate and self.host.isVisible())
@@ -1839,6 +2016,7 @@ class StageChrome(QObject):
             self.heat_scale.hide()
             self.side_grip.hide()
             self._note = ""
+            self.low_grip.hide()
             for d in self.drawers.values():
                 if isinstance(d, Drawer):
                     d.close_(False)
@@ -1883,3 +2061,40 @@ class _SideGrip(QWidget):
 
     def mouseDoubleClickEvent(self, _e) -> None:
         self.chrome.resize_sidebar(None)
+
+
+class _LowGrip(QWidget):
+    """The line between two panels in the bottom arm: drag to share the room, double-click for even halves."""
+
+    def __init__(self, chrome: StageChrome):
+        super().__init__(chrome.host)
+        self.setObjectName("stageLowGrip")
+        self.chrome = chrome
+        self.target = QRect()
+        self.setCursor(Qt.CursorShape.SplitHCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setToolTip("Drag to give one panel more room; double-click for even halves")
+        self._down = False
+        self.hide()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.fillRect(3, PAD, 1, self.height() - 2 * PAD, colour(str(TOKENS["flat.rule"])))
+        p.end()
+
+    def mousePressEvent(self, e) -> None:
+        self._down = e.button() == Qt.MouseButton.LeftButton
+
+    def mouseMoveEvent(self, e) -> None:
+        if self._down:
+            room = self.chrome.low_rect()
+            self.chrome.low_split = (self.x() + e.position().x() - room.left()) / max(1, room.width())
+            self.chrome.low_split = self.chrome._low_share()
+            self.chrome.place()
+
+    def mouseReleaseEvent(self, _e) -> None:
+        self._down = False
+
+    def mouseDoubleClickEvent(self, _e) -> None:
+        self.chrome.low_split = 0.5
+        self.chrome.place()

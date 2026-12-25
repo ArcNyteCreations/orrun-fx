@@ -591,6 +591,7 @@ class GlassL(GlassFrame):
         self.arm_h = 48  # the arm's thickness and the leg's width (StageChrome sets both)
         self.leg_w = 46
         self.points: list[QPointF] = []
+        self.rule = 0  # px from the bottom of a line across the arm: panels above it, the strip of buttons under it
 
     def shape_to(self, w: int, h: int, arm_h: int, leg_w: int) -> None:
         """Size the L: a w x h box, the arm arm_h thick, the leg leg_w wide."""
@@ -623,6 +624,9 @@ class GlassL(GlassFrame):
         behind = self.backdrop.region(self) if self.backdrop is not None else None
         paint_glass(p, QRectF(self.rect()), self.tier, self.focused, _px("chamfer.l"), False, behind,
                     self.adapt, shape=self.points, band=float(TOKENS["rim.width.small"]))
+        if self.rule:
+            end = self.width() - (self.leg_w if self.height() > self.arm_h + 2 else 0)
+            p.fillRect(QRectF(6, self.height() - self.rule, end - 12, 1), _c("flat.rule"))
         p.end()
 
 

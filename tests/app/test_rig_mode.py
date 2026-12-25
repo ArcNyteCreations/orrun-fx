@@ -33,6 +33,7 @@ def test_rig_mode_by_clicks_and_keys():
     )
     assert abs(h["posed"]) > 20, "dragging the needle swung the lid"
     assert h["keyed"] and h["cleared"] == 0.0 and h["undone"] == pytest.approx(h["posed"])
+    assert h["by_label"], "a click on the lid's label picks its hinge"
     assert h["left"], "Tab went back to Object mode"
     x = out["excavator"]
     assert x["story"].startswith("7 hinges, 3 pistons")
