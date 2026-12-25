@@ -257,6 +257,7 @@ class ViewportControls:
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
         # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
         self.arrange_points: list[dict] = []
+        self.arrange_body: Any = ()  # (K, 2, 3) lines round the body those points belong to, where it is not drawn in that pose
         self.on_arrange = None  # on_arrange(point name)
         self.character_show = "mesh"  # mesh, surfels or compare (two views side by side, one camera)
         self._compare_labels: list[QLabel] = []
@@ -2350,6 +2351,14 @@ class Viewport(ViewportControls, QWidget):
         if not self.arrange_points:
             return
         col = QColor(TOKENS["solver.cloth"])
+        if len(self.arrange_body):
+            xy, z = self.camera.project(self.arrange_body.reshape(-1, 3), w, h)
+            faint = QColor(col)
+            faint.setAlphaF(0.35)
+            p.setPen(QPen(faint, 1.0))
+            for (a, b), front in zip(xy.reshape(-1, 2, 2), (z > 0.01).reshape(-1, 2).all(1), strict=True):
+                if front:
+                    p.drawLine(QPointF(*a), QPointF(*b))
         for pt in self.arrange_points:
             pos = np.asarray(pt["position"], float)
             (a, b), z = self.camera.project(np.stack([pos, pos + 0.05 * np.asarray(pt["normal"], float)]), w, h)

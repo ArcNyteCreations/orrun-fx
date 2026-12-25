@@ -118,8 +118,10 @@ class Shell:
     half: np.ndarray  # (N,) half thickness used at each cloth point
 
 
-def hero_shell(g, gm, x: np.ndarray, hem_segments: int = HEM_SEGMENTS, ridge: float = RIDGE) -> Shell:
-    """The thick shell of garment ``g`` (meshed as ``gm``) on cloth positions ``x`` (one frame)."""
+def hero_shell(g, gm, x: np.ndarray, hem_segments: int = HEM_SEGMENTS, ridge: float = RIDGE,
+               thickness: float | None = None, offset: float = 0.0) -> Shell:  # fmt: skip
+    """The thick shell of garment ``g`` (meshed as ``gm``) on cloth positions ``x`` (one frame). ``thickness`` [m] instead of
+    the fabric's own, as asked for, room or no room; ``offset`` moves it across the sheet: -1 all inside, 1 all outside."""
     x = np.asarray(x, float)
     tris = np.asarray(gm.triangles, np.int64)
     n_pts = len(x)
@@ -127,6 +129,9 @@ def hero_shell(g, gm, x: np.ndarray, hem_segments: int = HEM_SEGMENTS, ridge: fl
     pairs = np.asarray(gm.seam_pairs, np.int64).reshape(-1, 2)
     half_p = half_thickness(g)
     room = np.array([_room(g, p) for p in g.panels])
+    if thickness is not None:
+        half_p = np.full(len(g.panels), 0.5 * float(thickness))
+        room = half_p * (1.0 + ridge)
     h = half_p[vp]
     n = _sewn_normals(vertex_normals(x, tris), pairs, x)
     sewn = np.zeros(n_pts, bool)
@@ -135,6 +140,8 @@ def hero_shell(g, gm, x: np.ndarray, hem_segments: int = HEM_SEGMENTS, ridge: fl
     lift = h.copy()
     if ridge > 0 and len(pairs):  # the seam allowance stands the cloth up a little along the seam
         lift[sewn] = np.minimum(h[sewn] * (1.0 + ridge), room[vp][sewn])
+    if offset:
+        x = x + n * (float(offset) * h)[:, None]
     outer = x + n * lift[:, None]
     inner = x - n * h[:, None]
     uv = pattern_uvs(gm, g.panels)

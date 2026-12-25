@@ -595,6 +595,9 @@ def _cloth(b: _Builder) -> None:
         if name in b.shot.hidden or c.get("of") in b.shot.hidden:
             continue
         tris = np.asarray(c["triangles"], np.int64)
+        g = next((g for g in b.shot.scene.garments if g.name == name), None) if c.get("kind") == "garment" else None
+        if g is not None and (g.solidify or g.subdivisions or g.render_stitches) and _finished_cloth(b, name, g, c):
+            continue
         for panel, fabric, ids in c["panels"]:
             ids = np.asarray(ids, np.int64)
             if len(ids):
@@ -605,6 +608,27 @@ def _cloth(b: _Builder) -> None:
                        b.material(fabric or "cotton", colour=own) if mat is None else mat)
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
+
+
+def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
+    """A garment smoothed, with its thickness, stitches and fasteners (cloth/finish.py)."""
+    from ..cloth.finish import finished
+
+    try:
+        d = finished(g, c["points"])
+    except (ValueError, IndexError) as e:  # a frame made from another cut of the pattern
+        b.notes.append(f"{name}: drawn as a plain sheet ({e})")
+        return False
+    for i, p in enumerate(g.panels):
+        ids = np.flatnonzero(d.panel == i)
+        if len(ids):
+            own = b.object_material(name, p.material or "cotton")
+            b.mesh(f"{name}.{p.name}", d.points, d.triangles[ids], b.material(p.material or "cotton") if own is None else own)
+    for j, (pts, tris, rgb) in enumerate(d.threads):
+        b.mesh(f"{name}.thread{j}", pts, tris, b.material("cotton", colour=rgb))
+    for j, (pts, tris, rgb) in enumerate(d.fasteners):
+        b.mesh(f"{name}.fastener{j}", pts, tris, b.material("plastic", colour=rgb))
+    return True
 
 
 def _characters(b: _Builder) -> None:

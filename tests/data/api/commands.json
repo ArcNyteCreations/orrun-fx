@@ -1,5 +1,5 @@
 {
- "api": "1.33",
+ "api": "1.43",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -61,6 +61,15 @@
   "acoustics_status": {},
   "activate_object": {
    "object": "required"
+  },
+  "add_body_guide": {
+   "character": "required",
+   "depth": "optional",
+   "end": "required",
+   "name": "required",
+   "points": "optional",
+   "radius": "required",
+   "start": "required"
   },
   "add_dart": {
    "at": "optional",
@@ -1669,6 +1678,7 @@
    "where": "required"
   },
   "dress": {
+   "character": "optional",
    "description": "optional",
    "motion": "optional",
    "name": "optional",
@@ -2451,6 +2461,9 @@
   },
   "list_ages": {},
   "list_assets": {},
+  "list_body_guides": {
+   "character": "optional"
+  },
   "list_bricks": {},
   "list_cameras": {
    "frame": "optional"
@@ -3012,6 +3025,9 @@
    "path": "optional"
   },
   "redo": {},
+  "remove_body_guide": {
+   "name": "required"
+  },
   "remove_bricks": {
    "name": "required"
   },
@@ -3444,6 +3460,15 @@
    "final": "optional",
    "name": "required",
    "values": "required"
+  },
+  "set_cloth_finish": {
+   "garment": "required",
+   "offset": "optional",
+   "rim": "optional",
+   "solidify": "optional",
+   "stitches": "optional",
+   "subdivisions": "optional",
+   "thickness": "optional"
   },
   "set_coupling": {
    "mode": "optional",

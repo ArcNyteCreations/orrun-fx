@@ -1,0 +1,249 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Sewn outfits on people made in the app (cloth/worn.py): cut to their body, fitted once, kept with the scene. The sewing
+itself runs in test_worn_zozo.py; here it is stood in for, so these run anywhere."""
+
+import json
+
+import numpy as np
+import pytest
+from scipy.spatial import cKDTree
+
+from orrunfx.character import person as P
+from orrunfx.cloth import arrange as A
+from orrunfx.cloth import worn as W
+from orrunfx.cloth.groups import plan
+from orrunfx.cloth.pattern import build_garment
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.scene.scene import PoseKey, Scene
+
+
+@pytest.fixture(scope="module")
+def package(tmp_path_factory):
+    return P.build("Ann", P.Spec(age=30, sex="female"), tmp_path_factory.mktemp("worn"), look=False)[0]
+
+
+@pytest.fixture
+def engine(package):
+    e = Engine()
+    e.create_object("character", "Ann", package=package, tier="far", position=[1.0, 0.5, 0.0])
+    return e
+
+
+@pytest.fixture
+def sewn(monkeypatch):
+    """Stands in for the solver: each stage hands back where its pieces started, 1 cm higher."""
+    seen = []
+
+    def run(s, seconds, tell, still_after=None):
+        r = s.outfits[0]
+        seen.append(s)
+        tell(0.5)
+        out = {}
+        given = W.starts(s)
+        for g in s.garments:
+            x = given[g.name]["points"] if g.name in given else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners).positions
+            out[g.name] = W._pack(x + [0.0, 0.0, 0.01])
+        for h in s.hardware:
+            out[h.name] = {"position": list(h.position), "rotation": list(h.rotation)}
+        assert r["character"] == "Ann"
+        return out, {g.name: 0.001 for g in s.garments}
+
+    monkeypatch.setattr(W, "_run", run)
+    return seen
+
+
+@pytest.fixture
+def still(sewn, monkeypatch):
+    """Nobody moves: the skin at rest stands in for the simulated flesh too (a minute a time on a processor)."""
+    from orrunfx.solvers import character as C
+
+    def frames(c, fps, device, after=1.0):
+        assert not c.keys
+        x, t = A.rest_body(c)
+        return np.zeros(1), x[None].astype(np.float32), t, 0.5
+
+    monkeypatch.setattr(C, "character_frames", frames)
+    return sewn
+
+
+def tunic(e, **more):
+    return e.dress("a wool tunic with long sleeves", character="Ann", resolution=0.05, **more)
+
+
+def test_patterns_are_cut_round_the_person(engine):
+    r = tunic(engine)
+    assert r["garments"] == ["Ann_outfit_top"] and r["body"] == []
+    assert not engine.scene.animated_boxes  # no mannequin inside them
+    b = r["outfit"]["body"]
+    assert b["height"] == pytest.approx(1.63, abs=0.03) and 0.75 < b["chest"] < 0.95
+    g = engine.scene.garments[0]
+    x = build_garment(g.panels, g.seams, g.resolution).positions
+    skin, _ = A.rest_body(engine.scene.characters[0])
+    assert np.abs(x[:, 0].mean() - 1.0) < 0.05
+    assert cKDTree(skin).query(x)[0].min() > 0.004  # nothing starts on the skin
+    assert {"source": "character", "target": "cloth", "mode": "one_way"} in engine.scene.coupling
+    assert [w["state"] for w in engine.list_worn()] == ["new"]
+
+
+def test_a_second_outfit_replaces_the_first(engine):
+    tunic(engine)
+    engine.dress("a cotton skirt and a cape", character="Ann", name="evening", resolution=0.05)
+    assert [r["name"] for r in engine.scene.outfits] == ["evening"]
+    assert {g.name for g in engine.scene.garments} == {"evening_skirt", "evening_cape"}
+    assert {a.target for a in engine.scene.attachments} == {"Ann"}
+    engine.undo()
+    assert [g.name for g in engine.scene.garments] == ["Ann_outfit_top"]
+
+
+def test_waistband_goes_to_the_waist(engine):
+    engine.dress("a cotton skirt", character="Ann", resolution=0.05)
+    goal = np.array([a.slide_to for a in engine.scene.attachments]) + engine.scene.characters[0].position
+    skin, _ = A.rest_body(engine.scene.characters[0])
+    d = cKDTree(skin).query(goal)[0]
+    assert len(goal) > 10 and d.max() < 0.03 and np.ptp(goal[:, 2]) < 0.035  # (a flared skirt dips a little)
+
+
+@pytest.mark.slow
+def test_fitting_keeps_the_drape_and_follows_the_pose(engine, sewn, monkeypatch):
+    monkeypatch.setattr(W, "MOVE", 0.25)
+    monkeypatch.setattr(W, "MEET", 0.1)
+    tunic(engine)
+    engine.set_param("Ann", "keys", [PoseKey(0.0, {"l_uparm": (0.0, 40.0, 0.0)}), PoseKey(1.0, {})])
+    with pytest.raises(W.NotFitted):
+        W.starts(engine.scene)
+    r = engine.fit_outfit("Ann")
+    assert r["status"] == "done" and r["posed"] and len(sewn) == 2
+    assert engine.list_worn()[0]["state"] == "fitted"
+    # the second stage ends on the very skin the shot starts with
+    times, frames, _, _ = sewn[1].body_frames["Ann"]
+    from orrunfx.solvers.character import character_frames
+
+    shot = character_frames(engine.scene.characters[0], 24.0, "cpu")[1][0] - engine.scene.characters[0].position
+    assert np.abs(frames[-1] - shot).max() < 1e-5 and np.abs(frames[0] - shot).max() > 0.05
+    # another first pose: only the move is done again
+    engine.set_param("Ann", "keys", [PoseKey(0.0, {"l_uparm": (0.0, 20.0, 0.0)}), PoseKey(1.0, {})])
+    assert engine.list_worn()[0]["state"] == "pose"
+    engine.fit_outfit("Ann_outfit")
+    assert len(sewn) == 3
+    # a changed pattern: sewn anew
+    engine.set_panel("Ann_outfit_top", "front", material="silk")
+    assert engine.list_worn()[0]["state"] == "new"
+    engine.fit_outfit("Ann")
+    assert len(sewn) == 5
+
+
+def test_moving_the_person_keeps_the_fit(engine, still):
+    tunic(engine)
+    engine.fit_outfit("Ann")
+    a = W.starts(engine.scene)["Ann_outfit_top"]["points"]
+    engine.set_param("Ann", "position", [3.0, 0.5, 0.0])
+    assert engine.list_worn()[0]["state"] == "fitted"
+    b = W.starts(engine.scene)["Ann_outfit_top"]["points"]
+    assert np.allclose(b - a, [2.0, 0.0, 0.0], atol=1e-5)
+
+
+def test_what_is_worn_over_the_skin_can_be_read(engine, still):
+    tunic(engine)
+    assert W.worn(engine.scene, "Ann") is None
+    engine.fit_outfit("Ann")
+    x, t, names = W.worn(engine.scene, "Ann")
+    assert names == ["Ann_outfit_top"] and t.max() < len(x) and abs(x[:, 0].mean()) < 0.05
+
+
+def test_saved_and_opened_again(engine, still, tmp_path):
+    tunic(engine)
+    engine.fit_outfit("Ann")
+    engine.save_scene(str(tmp_path / "a.orrun"))
+    s = Scene.load(tmp_path / "a.orrun")
+    assert W.state(s, s.outfits[0]) == "fitted"
+    assert np.allclose(W.starts(s)["Ann_outfit_top"]["points"], W.starts(engine.scene)["Ann_outfit_top"]["points"])
+
+
+def test_cancelled_fitting_changes_nothing(engine, still, monkeypatch):
+    tunic(engine)
+
+    def run(s, seconds, tell, still_after=None):
+        engine.cancel_fit()
+        if tell(0.1):
+            raise W.Stopped
+        raise AssertionError("went on")
+
+    monkeypatch.setattr(W, "_run", run)
+    steps = len(engine.get_history()["undo"])
+    assert engine.fit_outfit("Ann")["status"] == "cancelled"
+    assert engine.list_worn()[0]["state"] == "new" and len(engine.get_history()["undo"]) == steps
+
+
+def test_removing_the_person_or_the_pieces(engine):
+    tunic(engine)
+    engine.take_off_outfit("Ann")
+    assert not engine.scene.garments and not engine.scene.outfits
+    engine.undo()
+    assert engine.scene.garments and engine.scene.outfits
+    engine.delete_object("Ann")
+    assert not engine.scene.outfits
+    with pytest.raises(CommandError, match="no sewn outfit"):
+        engine.fit_outfit("Ann")
+
+
+def test_damaged_records_are_refused(engine, still, tmp_path):
+    tunic(engine)
+    engine.fit_outfit("Ann")
+    engine.save_scene(str(tmp_path / "a.orrun"))
+    d = json.loads((tmp_path / "a.orrun").read_text())
+    d["outfits"][0]["fit"]["start"]["Ann_outfit_top"]["points"] = "not a shape"
+    (tmp_path / "b.orrun").write_text(json.dumps(d))
+    with pytest.raises(CommandError, match="fit it again"):
+        Engine().load_scene(str(tmp_path / "b.orrun"))
+
+
+def test_worn_cloth_goes_to_zozo(engine):
+    tunic(engine)
+    g = plan(engine.scene, available={"zozo": True, "unified": True, "vbd": True, "nedo": True}).groups[0]
+    assert g.backend == "zozo" and "Ann" in g.reason
+
+
+# -- guides ---------------------------------------------------------------------------------------------------------
+def test_people_offer_guides_at_rest(engine):
+    names = [p["name"] for p in engine.arrangement_points()["points"]]
+    assert {"torso_front_chest", "arm_l_outer_upper", "leg_r_front_lower"} <= set(names)
+
+
+def test_own_guide_between_two_joints(engine):
+    joints = engine.list_body_guides("Ann")["joints"]
+    assert "l_lowarm" in joints and "l_wrist" in joints
+    made = engine.add_body_guide("Bracer", "Ann", "l_lowarm", "l_wrist", 0.05, points=6)
+    assert len(made["places"]) == 12
+    pts = {p["name"]: p for p in engine.arrangement_points()["points"]}
+    J = A.rest_joints(engine.scene.characters[0])
+    axis = J["l_lowarm"] - J["l_wrist"]
+    for n in made["places"]:
+        p = pts[n]
+        assert abs(np.dot(p["normal"], axis)) < 1e-4
+        assert np.linalg.norm(np.cross(np.array(p["position"]) - J["l_wrist"], axis)) / np.linalg.norm(axis) == pytest.approx(0.08, abs=1e-3)
+    engine.create_object("garment", "bracer", panels=[{"name": "p", "outline": [[0, 0], [0.2, 0], [0.2, 0.15], [0, 0.15]]}])
+    engine.arrange_panel("bracer", "p", "Bracer_start_1")
+    assert engine.scene.outfits[0]["pieces"] == ["bracer"]  # put on a person, so it is fitted with what they wear
+    engine.remove_body_guide("Bracer")
+    assert engine.list_body_guides()["guides"] == []
+    with pytest.raises(CommandError, match="no joint"):
+        engine.add_body_guide("X", "Ann", "tail", "l_wrist", 0.05)
+
+
+def test_a_garments_finish_is_drawn_only_and_undone(engine):
+    r = tunic(engine)
+    g = r["garments"][0] if isinstance(r.get("garments"), list) else engine.scene.garments[0].name
+    got = engine.set_cloth_finish(g, thickness=0.004, offset=1.0, rim=False, subdivisions=1, stitches=False)
+    assert got == {"garment": g, "solidify": True, "thickness": 0.004, "offset": 1.0, "rim": False, "subdivisions": 1, "stitches": False}
+    assert engine.undo()["resimulate"] is False  # the frames stay
+    assert engine.scene.garments[0].solid_thickness == 0.0 and engine.scene.garments[0].subdivisions == 2
+    assert engine.undo()["resimulate"] is True and not engine.scene.outfits  # the outfit itself
+    engine.redo()
+    n = len(engine.get_history()["undo"])
+    engine.set_cloth_finish(g, solidify=True)
+    assert len(engine.get_history()["undo"]) == n  # nothing changed
+    for bad in ({"thickness": -1.0}, {"offset": 2}, {"subdivisions": 1.5}, {"subdivisions": 9}, {"rim": 1}):
+        with pytest.raises(CommandError):
+            engine.set_cloth_finish(g, **bad)
+    with pytest.raises(CommandError, match="no garment"):
+        engine.set_cloth_finish("nobody")

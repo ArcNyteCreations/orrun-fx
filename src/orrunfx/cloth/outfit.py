@@ -317,6 +317,14 @@ class Frame:
         from it), where the arm is not simply straight along ``arm_dir`` (None: it is)."""
         return None
 
+    def shoulder_top(self, x: float) -> float | None:
+        """How high the shoulder is this far out from the body axis (None: a box mannequin's are square)."""
+        return None
+
+    def neck_base(self) -> float | None:
+        """Half the neck's width where it meets the shoulders (None: a box mannequin's neck is a thin post)."""
+        return None
+
     def arm_reach(self, side: str, t0: float, t1: float) -> float:
         """How far the arm reaches from its line (joint along arm_dir) between t0 and t1 along it."""
         return self.arm_r * math.sqrt(2.0)  # the box arm's corners
@@ -489,6 +497,10 @@ def _neck(half: float, h: float, depth: float, kind: str, n: int = 4) -> list[tu
     return pts
 
 
+ARMHOLE = 0.44  # round the shoulder and under the arm, as a share of the chest (tailors' tables: 37 cm on a chest of 85)
+ARMHOLE_EASE = {"fitted": 0.05, "regular": 0.08, "loose": 0.12}  # [m] and this much more, at a height of 1.75 m
+
+
 def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     h_res = o.resolution
     mat = p.material or DEFAULT_SHEET["top"]
@@ -499,19 +511,31 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     # shoulders: the panel also has to reach over the shoulder, half the body's depth
     h = z_top - z_hem + f.torso[1]
     z_top += max(0.0, 0.03 - (z_top - h))  # a floor-length cut starts a little higher, clear of the floor
-    drop = 0.03
     neck_half = {"round": 0.08, "v": 0.08, "boat": 0.12}[p.neckline] * o.body.height / 1.75
+    base = f.neck_base()
+    if base is not None:  # the opening clears the neck where it meets the shoulders, or the whole garment hangs from it
+        neck_half = max(neck_half, base + 0.022)
     depth_f = {"round": 0.09, "v": 0.15, "boat": 0.03}[p.neckline]
     depth_b = 0.03
     sleeves = p.sleeves != "none"
     # shoulder point: with sleeves just past the body's edge, so the cap sits on the arm; without, just
     # inside it, so the shoulder seam does not catch on the arm while it closes
-    shoulder_x = f.torso[0] + (0.035 if sleeves else -0.012)
+    shoulder_x = f.torso[0] + ((0.035 if base is None else 0.045) if sleeves else -0.012)
     inset = max(0.02, W / 2 - shoulder_x)
+    # the shoulder seam slopes as the shoulders do: cut squarer, it hangs from the shoulder's tip and stands open at the neck
+    drop, high, low = 0.03, f.shoulder_top(neck_half), f.shoulder_top(W / 2 - inset)
+    if high is not None and low is not None:
+        drop = min(max(high - low, 0.03), 0.12)
     # sleeve cut first: the armhole is drafted to take the sleeve cap
     arm_perim = 8 * f.arm_r
     wc = arm_perim * {"fitted": 1.2, "regular": 1.3, "loose": 1.5}[p.sleeve_fit or p.fit]
     cap_h = 0.08
+    wrist = wc * (0.85 if p.sleeves == "long" else 0.97)
+    if base is not None:  # a real shoulder: the armhole goes round it with room to move, and the sleeve's cap is cut to the armhole
+        scale = o.body.height / 1.75
+        half = (ARMHOLE * o.body.chest + ARMHOLE_EASE[p.fit] * scale) / 2
+        cap_h = min(max(math.sqrt(max(half * half - wc * wc / 4, 0.0)), cap_h), 0.13 * scale)
+        wc = max(wc, 2 * math.sqrt(half * half - cap_h * cap_h))
     cap = math.hypot(wc / 2, cap_h)
     dv = math.sqrt(max(cap * cap - inset * inset, 0.0)) if sleeves else 0.20
     dv = max(dv, 0.15)
@@ -560,7 +584,6 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     if sleeves:
         t0 = 0.09  # the sleeve starts this far down the arm, clear of the body; the seams pull it up
         length = {"short": 0.16 * o.body.height / 1.75, "elbow": 0.30 * o.body.height / 1.75, "long": f.arm_len - 0.20}[p.sleeves]
-        wrist = wc * (0.85 if p.sleeves == "long" else 0.97)
         q = [(-wrist / 2, 0.0), (wrist / 2, 0.0), (wc / 2, length), (0.0, length + cap_h), (-wc / 2, length)]
         for side in ("l", "r"):
             j, d = f.joints[side], f.arm_dir[side]
@@ -1079,9 +1102,19 @@ def character_frame(scene: Scene, o: Outfit) -> Frame | None:
     from .fit import mesh_frame
 
     mc = next((m for m in scene.mesh_colliders if m.name == o.character), None)
-    if mc is None:
-        raise OutfitError(f"no mesh body {o.character!r} in the scene; add it with import_character")
-    times, frames, tris, _ = body_frames(dc_replace(mc, hold=0.0))
+    who = next((c for c in scene.characters if c.name == o.character), None)
+    if mc is not None:
+        times, frames, tris, _ = body_frames(dc_replace(mc, hold=0.0))
+    elif who is not None:  # a person made in the app: cut around their body at rest, fitted to the shot afterwards
+        from .worn import body_mesh
+
+        try:
+            skin, tris = body_mesh(who)
+        except (OSError, ValueError) as e:
+            raise OutfitError(f"cannot dress {o.character!r}: {e}") from None
+        times, frames = np.zeros(1), (skin + np.asarray(who.position, float))[None]
+    else:
+        raise OutfitError(f"nobody named {o.character!r} in the scene; make a person, or add a body with import_character")
     if o.motion != "still":
         raise OutfitError("an outfit on a real character is dressed still; the character's own animation moves it")
     try:
@@ -1096,6 +1129,7 @@ def character_frame(scene: Scene, o: Outfit) -> Frame | None:
     m.pop("levels")
     o.body = Body(**{**m, "position": tuple(m["position"])})
     f.motion = (mc, times, frames) if len(times) > 1 else None
+    f.wearer = who if mc is None else None
     return f
 
 
@@ -1130,6 +1164,18 @@ def follow_body(boxes: list[AnimatedBox], mc, times: np.ndarray, frames: np.ndar
         b.keys = keys
 
 
+def _onto(who, boxes: list[AnimatedBox], b: Built) -> None:
+    """Hold to a person what was drafted to hold to the mannequin's boxes: the same places, on their own body."""
+    at = {x.name: np.asarray(x.keys[0].position, float) - np.asarray(who.position, float) for x in boxes}
+    turn = {x.name: euler_matrix(x.keys[0].rotation) for x in boxes}
+    for a in b.attachments:
+        if a.target in at:
+            if a.slide_to is not None:
+                x, y, z = turn[a.target] @ np.asarray(a.slide_to, float) + at[a.target]
+                a.slide_to = (round(float(x), 5), round(float(y), 5), round(float(z), 5))
+            a.target = who.name
+
+
 def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
     """Add the mannequin (or, on a real character, its hidden anchors) and the outfit to ``scene``."""
     f = character_frame(scene, o)
@@ -1139,12 +1185,19 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
         mc, times, frames = motion
         follow_body(boxes, mc, times, frames, max((g.sew_time for g in b.garments), default=0.0) + 0.5)
         b.notes.append(f"{mc.name!r} holds its first pose for {mc.hold:.1f} s while the outfit is sewn on, then its shot plays")
-    old = owned(scene, o.name)
+    who = getattr(f, "wearer", None)
+    if who is not None:
+        _onto(who, boxes, b)
+        boxes = []
+    was = [r for r in scene.outfits if r["name"] == o.name or (who is not None and r["character"] == who.name)]
+    old = [n for r in was for n in r["pieces"] if n in scene.object_names()] if was else owned(scene, o.name)
     if old and not replace:
         raise OutfitError(f"the scene already holds {o.name!r}; pass replace or pick another name")
     for n in old:
         scene.remove(n)
-    scene.attachments = [a for a in scene.attachments if not a.object.startswith(f"{o.name}_")]
+    gone = set(old)
+    scene.attachments = [a for a in scene.attachments if a.object not in gone]
+    scene.outfits = [r for r in scene.outfits if not any(r is w for w in was)]
     new = [*boxes, *b.garments, *b.straps, *b.hardware]
     taken = set(scene.object_names())
     for obj in new:
@@ -1152,8 +1205,12 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
             raise OutfitError(f"object {obj.name!r} already exists")
         scene.add(obj)
     scene.attachments += b.attachments
-    if not any(r["source"] == "anim" and r["target"] == "cloth" for r in scene.coupling):
-        scene.coupling.append({"source": "anim", "target": "cloth", "mode": "one_way"})
+    source = "anim" if who is None else "character"
+    if not any(r["source"] == source and r["target"] == "cloth" for r in scene.coupling):
+        scene.coupling.append({"source": source, "target": "cloth", "mode": "one_way"})
+    if who is not None:
+        scene.outfits.append({"name": o.name, "character": who.name, "at": [float(v) for v in who.position], "spec": o.to_dict(),
+                              "pieces": [x.name for x in new], "fit": {}})
     return {
         "outfit": o.to_dict(),
         "body": [x.name for x in boxes],

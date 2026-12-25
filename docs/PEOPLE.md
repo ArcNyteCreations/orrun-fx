@@ -54,6 +54,9 @@ e.character_outfit("Girl", fabrics={"coat": "canvas"}, fit="loose")   # changes 
 e.character_outfit("Girl", "none")
 ```
 
+Clothes that are really sewn (they hang, fold and swing) are made from words under **Sewn outfit** on the same page: see
+[CLOTH.md](CLOTH.md) "Sewn clothes on your people".
+
 Ready outfits: t-shirt and jeans, shirt and trousers, jumper and jeans, tracksuit, t-shirt and shorts, summer dress, jumper and skirt,
 pyjamas, winter coat, evening gown, villager, village dress, traveller, ranger, mage robe, noble. `list_outfits` names every piece, colour
 and fabric. They go on any character with our own skeleton, of any age and build, in about three seconds.

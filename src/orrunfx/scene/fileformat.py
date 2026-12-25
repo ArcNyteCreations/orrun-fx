@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 40
+FORMAT_VERSION = 50
 
 
 class FormatError(ValueError):
@@ -410,6 +410,21 @@ def _v39_to_v40(d: dict) -> dict:
     return d
 
 
+def _as_is(d: dict) -> dict:
+    """A format number taken by another change; nothing here differs."""
+    return d
+
+
+def _v49_to_v50(d: dict) -> dict:
+    """Format 50: ``outfits``, sewn clothes fitted to people made in the app (cloth/worn.py). Older files have none.
+    Renders draw garments smoothed, with a thickness and their stitches; older files keep the plain sheet they rendered with."""
+    for g in _list(d, "garments"):
+        g.setdefault("solidify", False)
+        g.setdefault("subdivisions", 0)
+        g.setdefault("render_stitches", False)
+    return d
+
+
 # settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
@@ -455,6 +470,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     37: ("a night sky, and moves from here to there (none in older files)", _v37_to_v38),
     38: ("nothing is attached or grouped: older files only noted it", _v38_to_v39),
     39: ("characters' ready outfits (none in older files)", _v39_to_v40),
+    **{v: ("nothing to change", _as_is) for v in range(40, 49)},
+    49: ("sewn outfits on people (none in older files); garments render as the plain sheet they were", _v49_to_v50),
 }
 
 

@@ -238,6 +238,14 @@ def _flesh_reason(scene) -> str:
     return f"it presses on the simulated flesh of {name}" if name else ""
 
 
+def _worn_reason(scene, g: Group) -> str:
+    """Why an outfit sewn onto a person goes to ZOZO, or '': it alone starts cloth from its fitted shape on a moving body."""
+    from .worn import wearer_of
+
+    r = next((r for r in (wearer_of(scene, n) for n in g.items) if r is not None), None)
+    return f"it is fitted to {r['character']}, who moves" if r else ""
+
+
 def _nedo_ok(scene, g: Group, preview: bool) -> bool:
     if not preview or scene.settings.repeatable:
         return False
@@ -312,7 +320,10 @@ def plan(scene, requested: str | None = None, preview: bool = False, available=N
             why = _two_way_reason(scene, g)
             uni = avail.get("unified", False) and _unified_ok(scene, g)
             flesh = uni and _flesh_reason(scene)
-            if flesh:
+            on = _worn_reason(scene, g)
+            if on and avail.get("zozo", False):
+                g.backend, g.reason = "zozo", on
+            elif flesh:
                 g.backend, g.reason = "unified", flesh
             elif why:
                 g.backend, g.reason = ("unified" if uni else "vbd"), f"{why}: needs two-way contact"

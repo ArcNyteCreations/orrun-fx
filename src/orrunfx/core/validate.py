@@ -148,6 +148,14 @@ def validate_scene(scene, known: set | None = None) -> None:
         from ..character.match.points import check_matches
 
         check_matches(scene.matches)
+    if getattr(scene, "outfits", None):
+        from ..cloth.worn import check_outfits
+
+        check_outfits(scene)
+    if getattr(scene, "body_guides", None):
+        from ..cloth.worn import check_guides
+
+        check_guides(scene)
     if scene.tank is not None:
         check_box(scene.tank.lo, scene.tank.hi, "tank")
     seen: set[str] = set()

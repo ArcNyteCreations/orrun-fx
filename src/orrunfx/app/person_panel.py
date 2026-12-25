@@ -45,7 +45,7 @@ from .stage.gamma_style import caps_font
 from .theme import TOKENS
 from .widgets import PropPanel, colour_dialog
 
-PERSON_EDITS = tuple(dict.fromkeys((*(n for n in PERFORM_COMMANDS if n not in PERFORM_READS), *ACT_EDITS, *DRESS_EDITS)))
+PERSON_EDITS = tuple(dict.fromkeys((*(n for n in PERFORM_COMMANDS if n not in PERFORM_READS), *ACT_EDITS, *DRESS_EDITS, "dress", "fit_outfit", "take_off_outfit")))
 NEW = "New person…"
 TICKS = 1000  # of a slider
 GROUND = 0.15  # metres: a click no higher than this over where they stand is a place to walk to, not a thing
@@ -131,6 +131,9 @@ class PersonPanel(QWidget):
         self.note = _faint()
         self.note.setObjectName("personNote")
         outer.addWidget(self.note)
+        self.stop_btn = self._button("Stop fitting", "personStopFit", "The outfit stays as it was", lambda: self.win.engine.cancel_fit())
+        self.stop_btn.hide()
+        outer.addWidget(self.stop_btn)
         self.tabs = QTabWidget()
         bar = _Tabs()
         bar.setStyleSheet("font-size: 12px;")
@@ -314,8 +317,56 @@ class PersonPanel(QWidget):
         self.pieces_grid.setColumnStretch(0, 1)
         self.pieces_box.body_layout.addLayout(self.pieces_grid)
         v.addWidget(self.pieces_box)
+        sewn = PropPanel("Sewn outfit")
+        self.words = QLineEdit()
+        self.words.setObjectName("personOutfitWords")
+        self.words.setAccessibleName("Outfit in words")
+        self.words.setPlaceholderText("a wool tunic with long sleeves and a belt")
+        self.words.setToolTip("Real sewing patterns are cut to this person and sewn on, so the cloth hangs, folds and swings")
+        self.words.textChanged.connect(lambda _t: self._show_sewn())
+        self.words.returnPressed.connect(self.describe_outfit)
+        sewn.body_layout.addWidget(self.words)
+        self.describe_btn = self._button("Describe Outfit", "personDescribeOutfit", "Cut and sew what the line above says", self.describe_outfit)
+        self.refit_btn = self._button("Fit Outfit", "personFitOutfit", "Sew it on again and take it into the pose the shot starts in",
+                                      lambda: self.send("fit_outfit", "Fitting the outfit"))
+        self.strip_btn = self._button("Take off", "personTakeOff", "Remove the sewn outfit", lambda: self.send("take_off_outfit", "Taking it off"))
+        for b in (self.describe_btn, self.refit_btn, self.strip_btn):
+            sewn.body_layout.addWidget(b)
+        self.sewn_note = _faint()
+        self.sewn_note.setObjectName("personSewnNote")
+        sewn.body_layout.addWidget(self.sewn_note)
+        v.addWidget(sewn)
         v.addStretch(1)
         return w
+
+    def describe_outfit(self) -> None:
+        text = self.words.text().strip()
+        if text and self.name is not None and not self.busy:
+            self.cancel()
+            self.busy, self.busy_word, self.busy_who = "dress", "Cutting the patterns", self.name
+            self.win.send("dress", description=text, character=self.name)
+            self._show_busy()
+
+    def _show_sewn(self) -> None:
+        from ..cloth.worn import record_of, state
+
+        scene = self.win.engine.scene
+        r = record_of(scene, self.name) if self.name is not None else None
+        self.describe_btn.setEnabled(bool(self.words.text().strip()))
+        self.refit_btn.setVisible(r is not None)
+        self.strip_btn.setVisible(r is not None)
+        text = "Nothing sewn yet."
+        if r is not None:
+            pieces = ", ".join(words(p.removeprefix(f"{r['name']}_")).lower() for p in r["pieces"])
+            text = {"fitted": f"Wears {pieces}, fitted to how the shot starts.",
+                    "pose": f"Wears {pieces}. The shot starts in another pose now: press Fit Outfit.",
+                    "new": f"Wears {pieces}. Not sewn on since it was cut: press Fit Outfit."}[state(scene, r)]
+        self.sewn_note.setText(text)
+
+    def progress(self, done: int, message: str) -> None:
+        """How far a fitting is."""
+        if self.busy == "fit_outfit" and message:
+            self.note.setText(f"Fitting the outfit: {message}, {done} %")
 
     def _hair(self) -> QWidget:
         w, v = self._page()
@@ -628,6 +679,7 @@ class PersonPanel(QWidget):
         whose = f"{self.busy_who}: " if self.busy_who not in (None, self.name) else ""
         self.note.setText(f"{whose}{self.busy_word}…" if on else "" if self.name else "Say who they are, then Add person.")
         self.note.setVisible(bool(self.note.text()))
+        self.stop_btn.setVisible(self.busy == "fit_outfit")
         for i in range(self.tabs.count()):
             scroll: Any = self.tabs.widget(i)
             scroll.widget().setEnabled(not on)
@@ -709,6 +761,8 @@ class PersonPanel(QWidget):
 
     def _show_clothes(self, c) -> None:
         from ..character.wardrobe import settings_of
+
+        self._show_sewn()
 
         worn = settings_of(c.outfit) if c.outfit else {}
         now = worn.get("outfit", "none")
@@ -837,6 +891,13 @@ class PersonPanel(QWidget):
                 self.win.notice(f"{self.busy_who} walks through {', '.join(result['in_the_way'])}: go round it with two walks", 8000)
         if self.isVisible():
             self.reload(mine and name in ("new_person", "change_person") and self.busy_who in (None, self.name))
+        if mine and name == "dress":  # cut: now sew it on, for who it was cut for (another page may be open by now)
+            if result.get("ignored"):
+                self.win.notice(f"Left out, not something we can sew yet: {', '.join(map(str, result['ignored']))}", 8000)
+            self.busy, self.busy_word = "fit_outfit", "Fitting the outfit"
+            self.win.send("fit_outfit", name=self.busy_who)
+            if self.isVisible():
+                self._show_busy()
 
     def on_failed(self, message: str) -> None:
         name, _, why = message.partition(":")

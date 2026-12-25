@@ -89,9 +89,19 @@ def body_points(scene, sim=None, extra=None) -> tuple[np.ndarray, list[str], lis
         if len(p):
             pts.append(p + np.asarray(m.position, float))
             names.append(m.name)
+    # a person made in the app stands at rest here: their patterns are cut and sewn around that pose, whatever the shot does
+    ours = {}
+    for c in getattr(scene, "characters", []) or []:
+        got = rest_body(c)
+        if got is not None:
+            ours[c.name] = got
     solver = sim.solvers.get("character") if sim is not None else None
     extra = extra or {}
     for c in getattr(scene, "characters", []) or []:
+        if c.name in ours:
+            pts.append(ours[c.name][0])
+            names.append(c.name)
+            continue
         if c.name in extra and len(extra[c.name]):
             pts.append(np.asarray(extra[c.name], float))
             names.append(c.name)
@@ -105,6 +115,77 @@ def body_points(scene, sim=None, extra=None) -> tuple[np.ndarray, list[str], lis
     if not pts:
         return np.zeros((0, 3)), names, warns
     return np.concatenate(pts), names, warns
+
+
+def rest_body(c) -> tuple[np.ndarray, np.ndarray] | None:
+    """A person's skin at rest where they stand, (points, triangles), or None for a body that is not one of our people."""
+    from .worn import body_mesh
+
+    try:
+        x, t = body_mesh(c)
+    except (OSError, ValueError, KeyError):
+        return None
+    return x + np.asarray(c.position, float), t
+
+
+def rest_joints(c) -> dict[str, np.ndarray]:
+    """Where a person's joints are at rest, where they stand."""
+    from pathlib import Path
+
+    from ..character.wardrobe import _body
+
+    b = _body(str(c.package), Path(c.package).stat().st_mtime_ns)
+    return {n: np.asarray(p, float) + np.asarray(c.position, float) for n, p in b.joints.items()}
+
+
+GUIDE_RADIUS = (0.005, 2.0)  # [m]
+GUIDE_POINTS = (2, 12)
+
+
+def guide_points(scene, gap: float = GAP) -> list[dict]:
+    """The arrangement points of the user's own guides: ``points`` of them round each cylinder, near its start and its end."""
+    out = []
+    for g in getattr(scene, "body_guides", None) or []:
+        c = next((c for c in scene.characters if c.name == g["character"]), None)
+        if c is None:
+            continue
+        joints = rest_joints(c)
+        if g["start"] not in joints or g["end"] not in joints:
+            continue
+        a, b = joints[g["start"]], joints[g["end"]]
+        length = float(np.linalg.norm(a - b))
+        if length < 1e-3:
+            continue
+        axis = (a - b) / length
+        front = _around(axis, np.array([0.0, -1.0, 0.0]) if abs(axis[1]) < 0.9 else np.array([0.0, 0.0, 1.0]))
+        left = np.cross(axis, front)
+        r = Region(g["name"], a, axis, length, float(max(g["radius"], g["depth"])), float(g["radius"]), float(g["depth"]))
+        for share, end in ((0.25, "start"), (0.75, "end")):
+            for i in range(int(g["points"])):
+                th = 2 * math.pi * i / int(g["points"])
+                n = math.cos(th) * front + math.sin(th) * left
+                at = a - axis * (share * length)
+                flat = 1.0 / math.hypot(math.sin(th) / r.half_x, math.cos(th) / r.half_y) + gap
+                out.append(_point(f"{g['name']}_{end}_{i + 1}", f"{g['name']}, {end}, {round(math.degrees(th))} degrees", r, at, n,
+                                  r.radius + gap, at + n * flat))  # fmt: skip
+    return out
+
+
+def outline(points: np.ndarray, triangles: np.ndarray, step: float = 0.06) -> list[np.ndarray]:
+    """Lines round a body at every ``step`` of its height, to show where it stands at rest: (K, 2, 3) segments each."""
+    out = []
+    for z in np.arange(points[:, 2].min() + 0.5 * step, points[:, 2].max(), step):
+        d = points[:, 2] - z
+        t = triangles[(d[triangles] >= 0).any(1) & (d[triangles] < 0).any(1)]
+        if not len(t):
+            continue
+        e = np.stack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]], axis=1)
+        da, db = d[e[..., 0]], d[e[..., 1]]
+        cut = (da >= 0) != (db >= 0)
+        w = np.where(cut, da / np.where(cut, da - db, 1.0), 0.0)[..., None]
+        p = points[e[..., 0]] * (1 - w) + points[e[..., 1]] * w
+        out.append(p[cut].reshape(-1, 2, 3))  # two of a cut triangle's edges are crossed
+    return out
 
 
 def _clusters(x: np.ndarray) -> list[tuple[float, float]]:

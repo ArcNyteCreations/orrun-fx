@@ -451,6 +451,15 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
         def arm_path(self, side):
             return paths.get(side)
 
+        def neck_base(self):
+            lp = torso_loop(self.z_shoulder + 0.0115 * H)
+            return float(np.abs(lp[:, 0] - cx).max()) if lp is not None else None
+
+        def shoulder_top(self, x):
+            near = (np.abs(np.abs(points[:, 0] - cx) - x) < 0.012) & (np.abs(points[:, 1] - cy) < 0.6 * self.torso[1] + 0.03)
+            near &= (points[:, 2] > self.z_chest) & (points[:, 2] < self.z_shoulder + 0.03 * H)  # not the jaw
+            return float(np.percentile(points[near, 2], 98)) if near.sum() > 3 else None
+
         def arm_reach(self, side, t0, t1):  # the arm's cuts down to the hand: an elbow may bend away from the line
             if side in paths:  # along the arm's own line: its thickness there
                 p = paths[side]

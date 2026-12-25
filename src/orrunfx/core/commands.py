@@ -1502,8 +1502,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=True)
     def dress(self, description: str = "", outfit: dict | None = None, name: str | None = None,
-              motion: str | None = None, resolution: float | None = None, replace: bool = True) -> dict:  # fmt: skip
-        """Dress a box mannequin in an outfit drafted as real sewing patterns: tops (shirt, tunic, dress, robe,
+              motion: str | None = None, resolution: float | None = None, replace: bool = True,
+              character: str | None = None) -> dict:  # fmt: skip
+        """Dress a person made in the app (``character``: their name), a body from import_character, or a box mannequin in an outfit drafted as real sewing patterns: tops (shirt, tunic, dress, robe,
         hoodie; length waist|hip|thigh|knee|calf|ankle, sleeves none|short|elbow|long, neckline round|v|boat,
         fit and sleeve_fit fitted|regular|loose, collar none|stand, hood), skirts and trousers (rise low|mid|high;
         trousers thigh to ankle), capes, belts (buckle material) and belt items (pouch, sheath, canteen).
@@ -1511,7 +1512,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         position}, pieces: [{kind, material, length, sleeves, neckline, fit, sleeve_fit, collar, hood, rise, flare,
         buckle, items: [{kind, material, side}]}], resolution, motion: still|sway}; plan_outfit returns its JSON
         Schema). Adds the mannequin (animated boxes named <name>_torso ...), the garments, hardware and
-        attachments; replaces an outfit of the same name."""
+        attachments; replaces an outfit of the same name. A person's outfit is cut around their body at rest: call
+        fit_outfit next, which sews it on and takes it into the shot's first pose."""
         from ..cloth.describe import parse_outfit
         from ..cloth.outfit import Outfit, OutfitError
         from ..cloth.outfit import dress as dress_scene
@@ -1524,8 +1526,12 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                 o, report = parse_outfit(description, name or "character")
             else:
                 raise CommandError("give a description or an outfit spec")
+            if character:
+                o.character = character
             if name:
                 o.name = name
+            elif o.character and any(c.name == o.character for c in self.scene.characters) and o.name in ("character", ""):
+                o.name = f"{o.character}_outfit"
             if motion:
                 o.motion = motion
             if resolution:
@@ -1539,6 +1545,72 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._invalidate()
         summary["notes"] = report["notes"] + summary["notes"]
         return {**summary, "used": report["used"], "ignored": report["ignored"]}
+
+    @_guarded(mutates=False)
+    def list_worn(self) -> list[dict]:
+        """Every sewn outfit on a person: its name, the person, its pieces, its spec, and whether it is "fitted" to how the
+        shot starts, "pose" (sewn, but the shot starts in another pose now) or "new" (not fitted since it was cut)."""
+        from ..cloth.worn import state
+
+        return [{"name": r["name"], "character": r["character"], "pieces": list(r["pieces"]), "outfit": r["spec"],
+                 "state": state(self.scene, r), "seam_gaps": dict(r["fit"].get("gaps", {}))} for r in self.scene.outfits]
+
+    _fit_stop = False
+
+    @_guarded(mutates=True)
+    def fit_outfit(self, name: str, again: bool = False) -> dict:
+        """Fit a person's sewn outfit (``name``: the outfit or the person): it is sewn on their resting body, then the body
+        moves into the shot's first pose with the clothes on, and the shot starts dressed like that. Needed after dress,
+        after a pattern changes and after the first pose changes (then only the move is done again; ``again`` sews anew).
+        Takes from seconds to minutes and says how far it is; cancel_fit stops it. One undo step."""
+        from ..cloth import worn
+
+        r = worn.record_of(self.scene, name)
+        if r is None:
+            names = ", ".join(x["name"] for x in self.scene.outfits) or "none yet"
+            raise CommandError(f"no sewn outfit called {name!r} (there are: {names})")
+        self._fit_stop = False
+
+        def tell(share: float, words: str) -> bool:
+            progress.report(int(share * 100), 100, words)
+            return self._fit_stop
+
+        if self.sim is not None:  # ZOZO runs one simulation at a time
+            self._invalidate()
+        try:
+            fit = worn.fit(self.scene, r, tell, again)
+        except worn.Stopped:
+            return {"name": r["name"], "status": "cancelled"}
+        except (ValueError, RuntimeError, ImportError) as e:
+            raise CommandError(f"could not fit {r['name']!r}: {e}") from None
+        progress.report(100, 100, "")
+        self._checkpoint(f"fit {r['name']}")
+        now = worn.record_of(self.scene, r["name"])
+        if now is not None:
+            now["fit"] = fit
+        self._invalidate()
+        return {"name": r["name"], "status": "done", "seam_gaps": fit["gaps"], "posed": bool(fit["pose"])}
+
+    @_guarded(mutates=True)
+    def take_off_outfit(self, name: str) -> dict:
+        """Take a sewn outfit off a person (``name``: the outfit or the person): its pieces leave the scene. One undo step."""
+        from ..cloth import worn
+
+        r = worn.record_of(self.scene, name)
+        if r is None:
+            raise CommandError(f"no sewn outfit called {name!r}")
+        self._checkpoint(f"take off {r['name']}")
+        there = [n for n in r["pieces"] if n in self.scene.object_names()]
+        for n in there:
+            self.scene.remove(n)
+        self.scene.outfits = [x for x in self.scene.outfits if x["name"] != r["name"]]
+        self._invalidate()
+        return {"name": r["name"], "removed": there}
+
+    def cancel_fit(self) -> bool:
+        """Stop a running fit_outfit after the frame it is on (safe from any thread). The outfit stays as it was."""
+        self._fit_stop = True
+        return True
 
     @_guarded(mutates=True)
     def create_fissure(self, target: list | None = None, origin: list | None = None, curve: str | None = None,
@@ -3822,7 +3894,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
     reads = any(s.field_colliders or any(w.surface for w in s.weathers) for s in (a, b))
     reads = any(s.field_colliders or any(w.surface for w in s.weathers) or any(w.shape == "model" for w in s.liquid_bodies)
                 for s in (a, b))
-    keys = _SIM_KEYS + (("graph",) if reads else ())
+    keys = _SIM_KEYS + (("graph",) if reads else ()) + (("characters",) if a.outfits or b.outfits else ())
     return not all(_same(_cooks(a.graph), _cooks(b.graph)) if k == "graph" else _same(getattr(a, k), getattr(b, k)) for k in keys)
 
 
@@ -3833,7 +3905,8 @@ def _cooks(graph: dict | None) -> dict:
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
-             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene", "weathers", "forces")  # fmt: skip
+             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene", "weathers", "forces", "outfits")  # fmt: skip
+_DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches")  # of a garment
 
 
 def _sim_part(d: dict) -> dict:
@@ -3842,8 +3915,12 @@ def _sim_part(d: dict) -> dict:
     if (d.get("field_colliders") or any(w.get("surface") for w in d.get("weathers") or ())
             or any(w.get("shape") == "model" for w in d.get("liquid_bodies") or ())):
         keys += ("graph",)  # these read their fields from the graph
+    if d.get("outfits"):  # sewn clothes lie on their people
+        keys += ("characters",)
     if "graph" in keys:
         d = {**d, "graph": _cooks(d.get("graph"))}
+    if d.get("garments"):
+        d = {**d, "garments": [{k: v for k, v in g.items() if k not in _DRAWN} for g in d["garments"]]}
     return {k: d.get(k) for k in keys}
 
 
@@ -4009,7 +4086,7 @@ for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMM
     setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
 # pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
-    setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points",
+    setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points", "list_body_guides",
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node networks N3)
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))

@@ -347,3 +347,57 @@ def test_mesh_objects_that_are_not_displayed_are_under_the_mouse_too(empty):
     v.overlay_effects = (OverlayMesh(points=pts, tris=np.array([[0, 1, 2]]), label="chair"),)
     at, name = v.thing_at(pos)
     assert name == "chair" and np.allclose(at, mid, atol=1e-6)
+
+
+def test_describe_outfit_cuts_then_fits(page, monkeypatch):
+    from orrunfx.cloth import worn as W
+
+    def run(s, seconds, tell, still_after=None):  # stands in for the solver
+        from orrunfx.cloth.pattern import build_garment
+
+        tell(0.5)
+        return {g.name: W._pack(build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners).positions) for g in s.garments}, {}
+
+    monkeypatch.setattr(W, "_run", run)
+    w, p = page, page.person_panel
+    p.tabs.setCurrentIndex(1)
+    assert not p.describe_btn.isEnabled() and not p.refit_btn.isVisible() and "Nothing sewn" in p.sewn_note.text()
+    p.words.setText("a wool tunic with long sleeves and a crown")
+    p.describe_btn.click()
+    assert p.busy == "dress"
+    go(w)
+    assert [x["state"] for x in w.engine.list_worn()] == ["fitted"] and not p.busy
+    assert "top" in p.sewn_note.text() and "fitted" in p.sewn_note.text()
+    assert not p.stop_btn.isVisible() and p.refit_btn.isVisible()
+    p.refit_btn.click()
+    assert p.stop_btn.isVisible()
+    p.stop_btn.click()
+    go(w)
+    p.strip_btn.click()
+    go(w)
+    assert w.engine.list_worn() == [] and not w.engine.scene.garments and not p.strip_btn.isVisible()
+
+
+def test_body_guide_dialog_and_menu(page):
+    from PySide6.QtWidgets import QMenu
+
+    from orrunfx.app.body_guides import GuideDialog, add_guide_actions, joint_words
+
+    w = page
+    assert joint_words("l_lowarm") == "Left lowarm" and joint_words("c_neck") == "Neck"
+    joints = w.engine.list_body_guides("Man")["joints"]
+    d = GuideDialog(w, "Man", joints, {"Guide"})
+    v = d.values()
+    assert v["name"] == "Guide 2" and v["start"] == "l_lowarm" and v["radius"] == pytest.approx(0.06)
+    w.send("add_body_guide", **v)
+    go(w)
+    menu = QMenu()
+    add_guide_actions(w, menu)
+    assert menu.actions()[0].text() == "Add Body Guide..."
+    remove = menu.actions()[1].menu().actions()
+    assert [a.text() for a in remove] == ["Guide 2"]
+    w._show_arrange_points(True)
+    assert any(x["region"] == "Guide 2" for x in w.viewport.arrange_points)
+    remove[0].trigger()
+    go(w)
+    assert not w.engine.scene.body_guides

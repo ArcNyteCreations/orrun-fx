@@ -418,6 +418,15 @@ class Garment:
     # grading: the garment's sizes, base first ([] = ungraded), and the one its panels are cut in now
     sizes: list[str] = field(default_factory=list)
     size: str = ""
+    # how a final render draws it (cloth/finish.py, format 50; older files keep the plain sheet): Blender's Solidify
+    # (thickness [m], 0 = the fabric's own; offset -1 in to 1 out; rim = rolled hems) and Subdivision Surface, and the
+    # stitches' thread
+    solidify: bool = True
+    solid_thickness: float = 0.0
+    solid_offset: float = 0.0
+    solid_rim: bool = True
+    subdivisions: int = 2
+    render_stitches: bool = True
 
 
 @dataclass
@@ -1385,6 +1394,12 @@ class Scene:
     # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing (older files).
     # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
     anim: dict[str, Any] | None = None
+    # Sewn outfits worn by people (format 50, cloth/worn.py): who wears which pieces, the spec they were cut from, and
+    # the draped shapes a shot starts with.
+    outfits: list[dict] = field(default_factory=list)
+    # The user's own body guides (format 50, cloth/arrange.py): {"name", "character", "start", "end" (joints), "radius",
+    # "depth", "points"}, a cylinder between two joints that panels are put on, beside the ones every body has.
+    body_guides: list[dict] = field(default_factory=list)
 
     # -- object access ----------------------------------------------------
     def _lists(self) -> dict[type, list]:
@@ -1437,6 +1452,11 @@ class Scene:
         self.attachments = [a for a in self.attachments if name not in (a.object, a.target)]
         self.snaps = [sn for sn in self.snaps if name not in (sn.a, sn.b)]  # a snap goes with either half
         self.joints = [j for j in self.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
+        self.body_guides = [x for x in self.body_guides if x.get("character") != name]
+        if self.outfits:
+            from ..cloth.worn import tidy
+
+            tidy(self)
 
     def colliders(self) -> list:
         """Objects other solvers see as colliders, in a fixed order: rigid boxes, then animated boxes."""
@@ -1507,6 +1527,8 @@ class Scene:
             compose=json.loads(json.dumps(data["compose"])) if data.get("compose") else None,
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
             anim=_anim_store(data.get("anim")),
+            outfits=json.loads(json.dumps(data["outfits"])) if data.get("outfits") else [],
+            body_guides=[dict(x) for x in data.get("body_guides", [])],
         )
 
     def save(self, path: str | Path) -> None:

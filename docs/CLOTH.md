@@ -302,6 +302,27 @@ Z up, metres, a `SkelRoot` with a UsdSkel skeleton, and a collision proxy at `/<
   plus the A-pose arm angle). Pass it as an outfit spec's `body` and the patterns are drafted to that
   character. The base body measures 86 / 69 / 90 cm, arms 46 degrees down, in 0.6 s.
 
+### Sewn clothes on your people
+
+`dress("a wool tunic with long sleeves", character="Ann")` cuts the patterns to a person made in the app (Add > Person), and
+`fit_outfit("Ann")` sews them on. In the app: the Person page, Clothes, **Sewn outfit**, **Describe Outfit**. Both use ZOZO.
+
+- **Cut to the body at rest**, arms out, whatever pose the shot starts in (`cloth/outfit.py character_frame`, with `fit.mesh_frame`).
+  The shoulder line follows the slope of the person's own shoulders, and a neckline is never narrower than their neck.
+- **The fitting run** (`cloth/worn.py fit`): the outfit is sewn on the resting body and settles; then the body moves to the pose the
+  shot starts in and the clothes follow. Both shapes are kept in the scene (`Scene.outfits`), so the shot starts dressed on its first
+  frame, and a new first pose needs only the second half again. A change to a pattern, a fabric or the body makes the kept shape stale:
+  the panel says so, and a simulation asks for Fit Outfit instead of starting from a wrong shape.
+- Moving the person or giving them another place to walk from needs no new fitting. Walks, poses and lines after the first frame never do.
+- Waistbands, belts and cloaks hang from the person's own skin, not from boxes.
+- `list_worn` says who wears what and whether it is fitted, `take_off_outfit` removes it, `cancel_fit` stops a run and keeps the old shape.
+- **Guides**: `arrangement_points(character)` lists the points of a person a pattern piece can be put on (`arrange_panel`, or a click in the
+  3D view while arranging). `add_body_guide` adds your own between two joints, for a tail, a bag strap or a thick coat.
+
+**In final renders** (`cloth/finish.py`) a garment's seams are closed, the sheet is smoothed (`subdivisions`, Loop's scheme, corrected so
+that it does not shrink), and it gets its thickness (`solidify`, with Blender's Thickness, Offset and Rim) and its topstitching as thread.
+`set_cloth_finish`, or "In final renders" in the sidebar, changes these; the simulated frames stay.
+
 ### Dressing an outfit on a character
 
 Give an outfit spec `character: <body name>` (a still mesh collider in the scene) and `dress` drafts and

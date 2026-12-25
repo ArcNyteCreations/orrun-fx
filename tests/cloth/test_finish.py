@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Cloth as final renders draw it (cloth/finish.py): smooth, closed at its seams, as thick as asked, with its thread."""
+
+import dataclasses
+
+import numpy as np
+import pytest
+
+from orrunfx.cloth import finish as F
+from orrunfx.cloth.pattern import build_garment
+from orrunfx.scene.scene import Garment, Panel, Seam
+
+
+def tube(stitch=None, resolution=0.02, **more):
+    """Two flat halves sewn into a tube 0.4 m round and 0.3 m high, draped as a true cylinder."""
+    half = [(0.0, 0.0), (0.2, 0.0), (0.2, 0.3), (0.0, 0.3)]
+    g = Garment("tube", [Panel("a", half, material="wool"), Panel("b", half, material="wool")],
+                [Seam("a", 1, "b", 3, stitch=stitch), Seam("a", 3, "b", 1, stitch=stitch)], resolution=resolution, **more)
+    gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+    u = gm.rest[:, 0] + 0.2 * (gm.vertex_panel == 1)
+    r = 0.4 / (2 * np.pi)
+    return g, np.column_stack([r * np.cos(u / r), r * np.sin(u / r), gm.rest[:, 1]])
+
+
+def volume(p, t):
+    return abs(float(np.einsum("ij,ij->i", p[t[:, 0]], np.cross(p[t[:, 1]], p[t[:, 2]])).sum())) / 6
+
+
+def open_edges(p, t):
+    """Edges used once, after points in the same place are taken as one."""
+    _, one = np.unique(np.round(p, 7), axis=0, return_inverse=True)
+    e = np.sort(one.ravel()[np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])], axis=1)
+    return int((np.unique(e, axis=0, return_counts=True)[1] == 1).sum())
+
+
+@pytest.mark.parametrize("levels", [0, 1, 2])
+def test_thickness_is_what_was_asked(levels):
+    g, x = tube(solid_thickness=0.004, subdivisions=levels)
+    d = F.finished(g, x)
+    assert volume(d.points, d.triangles) == pytest.approx(0.4 * 0.3 * 0.004, rel=0.05)
+    assert set(np.unique(d.panel)) == {0, 1} and len(d.uv) == len(d.points)
+
+
+def test_seams_close_and_the_sheet_smooths():
+    g, x = tube(solidify=False, subdivisions=2)
+    d = F.finished(g, x)
+    assert len(d.triangles) == 16 * len(build_garment(g.panels, g.seams, g.resolution).triangles)
+    r = np.hypot(d.points[:, 0], d.points[:, 1])
+    assert np.ptp(r) < 0.0035  # still the same tube, no dent along the seams
+    assert open_edges(d.points, d.triangles) == open_edges(*(lambda e: (e.points, e.triangles))(F.finished(
+        dataclasses.replace(g, subdivisions=0), x))) * 4  # only the two hems stay open
+    assert d.points[:, 2].min() == pytest.approx(0.0, abs=1e-9) and d.points[:, 2].max() == pytest.approx(0.3, abs=1e-9)
+
+
+def test_an_open_seam_is_not_pulled_shut():
+    g, x = tube(solidify=False, subdivisions=1)
+    gm = build_garment(g.panels, g.seams, g.resolution)
+    x = x + np.where(gm.vertex_panel[:, None] == 1, [0.0, 0.1, 0.0], 0.0)
+    d = F.finished(g, x)
+    assert np.ptp(d.points[:, 1]) == pytest.approx(np.ptp(x[:, 1]), abs=2e-3)
+
+
+def test_offset_moves_the_cloth_out():
+    g, x = tube(solid_thickness=0.004, subdivisions=0)
+    out = F.finished(dataclasses.replace(g, solid_offset=1.0), x)
+    mid = F.finished(g, x)
+    a, b = (np.hypot(d.points[:, 0], d.points[:, 1]).mean() for d in (out, mid))
+    assert abs(a - b) == pytest.approx(0.002, rel=0.25)
+
+
+def test_stitches_are_thread_lying_on_the_cloth():
+    g, x = tube(stitch={"style": "thread", "color": [0.8, 0.1, 0.1]}, solid_thickness=0.003)
+    d = F.finished(g, x)
+    assert len(d.threads) == 1
+    p, t, rgb = d.threads[0]
+    assert rgb == pytest.approx((0.8, 0.1, 0.1)) and len(t) > 500 and open_edges(p, t) == 0
+    off = np.abs(np.hypot(p[:, 0], p[:, 1]) - 0.4 / (2 * np.pi))
+    assert 0.0 < off.max() < 0.005
+    assert not F.finished(dataclasses.replace(g, render_stitches=False), x).threads

@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Cloth as a final render draws it: seams closed, smoothed, with a real thickness, and its stitches as thread.
+
+The solvers move a thin, fairly coarse sheet. ``finished`` turns one frame of it into the mesh a render draws, with
+Blender's words for the settings (they are fields of a Garment or Strap):
+
+* ``subdivisions``: smoothing steps (Subdivision Surface, Levels Render). Seams are welded first, so cloth runs smoothly
+  across a flat-felled seam and has no open slit; hems keep their line.
+* ``solidify``, ``solid_thickness`` (0: the fabric's own), ``solid_offset`` (-1 inward, 0 both ways, 1 outward) and
+  ``solid_rim``: the Solidify modifier, with rolled hems and seam ridges (cloth/hero.py).
+* ``render_stitches``: the thread of every stitched seam, as fine tubes.
+
+What does not change between frames is worked out once per garment (``Finish``). Pure numpy and scipy.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
+from types import SimpleNamespace
+
+import numpy as np
+from scipy import sparse
+
+from .hero import boundary_edges, hero_shell
+
+MOST_SUBDIVISIONS = 4
+CLOSE = 0.012  # seam points further apart than this are left open (a seam still being sewn, a rip) [m]
+THREAD_SIDES = 6
+
+
+def loop_step(tris: np.ndarray, n: int, crease: np.ndarray) -> tuple[sparse.csr_matrix, np.ndarray, np.ndarray]:
+    """One Loop subdivision step: the matrix taking ``n`` points to the finer ones, the finer triangles, and the edges
+    (E, 2) whose middles are the new points. ``crease`` points (hems, corners) follow their border alone."""
+    e = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
+    edges, inv, uses = np.unique(e, axis=0, return_inverse=True, return_counts=True)
+    inv = inv.ravel()
+    ne, nt = len(edges), len(tris)
+    # each new edge point: 3/8 of its ends, 1/8 of the two points opposite (the middle, on a border)
+    border = uses == 1
+    opposite = np.concatenate([tris[:, 2], tris[:, 0], tris[:, 1]])
+    inner = uses[inv] == 2
+    rows = [np.arange(ne), np.arange(ne), inv[inner]]
+    cols = [edges[:, 0], edges[:, 1], opposite[inner]]
+    end = np.where(uses == 2, 0.375, 0.5)
+    vals = [end, end, np.full(int(inner.sum()), 0.125)]
+    odd = sparse.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(ne, n))
+    # the old points: pulled towards their neighbours; along a border only towards the border's
+    ij = np.concatenate([edges, edges[:, ::-1]])
+    ring = sparse.csr_matrix((np.ones(len(ij)), (ij[:, 0], ij[:, 1])), shape=(n, n))
+    k = np.maximum(np.asarray(ring.sum(axis=1)).ravel(), 1.0)
+    beta = np.where(k == 3, 3.0 / 16.0, 3.0 / (8.0 * k))
+    be = edges[border]
+    bij = np.concatenate([be, be[:, ::-1]])
+    along = sparse.csr_matrix((np.ones(len(bij)), (bij[:, 0], bij[:, 1])), shape=(n, n))
+    kb = np.asarray(along.sum(axis=1)).ravel()
+    odd_edge = np.zeros(n, bool)  # a point on an edge of three sheets, or a corner, stays where it is
+    odd_edge[edges[uses > 2].ravel()] = True
+    fixed = odd_edge | crease | ((kb > 0) & (kb != 2))
+    on_border = (kb == 2) & ~fixed
+    free = (kb == 0) & ~fixed
+    even = sparse.diags(np.where(free, 1.0 - k * beta, 0.0)) + sparse.diags(np.where(free, beta, 0.0)) @ ring
+    even = even + sparse.diags(np.where(on_border, 0.75, 0.0)) + sparse.diags(np.where(on_border, 0.125, 0.0)) @ along
+    even = even + sparse.diags(np.where(fixed, 1.0, 0.0))
+    ab, bc, ca = (n + inv[i * nt:(i + 1) * nt] for i in range(3))
+    a, b, c = tris.T
+    fine = np.stack([np.stack(t, axis=1) for t in ((a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca))], axis=1).reshape(-1, 3)
+    return sparse.vstack([sparse.csr_matrix(even), odd]).tocsr(), fine, edges
+
+
+@dataclass
+class Finish:
+    """One garment's finishing: ``weld`` (N,) the welded point of each cloth point, ``smooth`` the matrix from welded points
+    to the fine welded ones, and the fine mesh cut open again along its seams, panel by panel."""
+
+    weld: np.ndarray
+    share: np.ndarray  # how many cloth points each welded one stands for
+    smooth: sparse.csr_matrix
+    of: np.ndarray  # (F,) fine point -> fine welded point
+    mesh: SimpleNamespace  # triangles, vertex_panel, rest, seam_pairs, tri_panel: what hero_shell reads
+    pairs: np.ndarray
+
+    def points(self, x: np.ndarray) -> np.ndarray:
+        """The fine sheet of cloth positions ``x``: (F, 3)."""
+        x = np.asarray(x, float)
+        w = np.zeros((len(self.share), 3))
+        np.add.at(w, self.weld, x)
+        w /= self.share[:, None]
+        # smoothing draws curved cloth in, onto the body under it: aim past the solver's points so it lands on them again
+        ends = self.smooth[:len(w)]
+        aim = w.copy()
+        for _ in range(3):
+            aim += w - ends @ aim
+        return (self.smooth @ aim)[self.of]
+
+    def open_at(self, x: np.ndarray) -> bool:
+        """Whether a seam still stands open in this frame (it is then drawn as it is, not welded shut)."""
+        if not len(self.pairs):
+            return False
+        d = np.linalg.norm(np.asarray(x)[self.pairs[:, 0]] - np.asarray(x)[self.pairs[:, 1]], axis=1)
+        return bool(d.max() > CLOSE)
+
+
+def _with_middles(e: np.ndarray, code: np.ndarray, m: int) -> np.ndarray:
+    """A run of points along a panel's edge, with the new point in the middle of each step (``code``: the edges, in order)."""
+    lo, hi = np.minimum(e[:-1], e[1:]), np.maximum(e[:-1], e[1:])
+    out = np.empty(2 * len(e) - 1, np.int64)
+    out[::2], out[1::2] = e, m + np.searchsorted(code, lo * m + hi)
+    return out
+
+
+def _welded(n: int, pairs: np.ndarray) -> np.ndarray:
+    if not len(pairs):
+        return np.arange(n)
+    g = sparse.csr_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n))
+    return sparse.csgraph.connected_components(g, directed=False)[1]
+
+
+def finish_of(gm, levels: int, weld: bool = True) -> Finish:
+    """``gm``: a garment's mesh (pattern.build_garment)."""
+    tris = np.asarray(gm.triangles, np.int64)
+    n = len(gm.positions)
+    pairs = np.asarray(gm.seam_pairs, np.int64).reshape(-1, 2)
+    label = _welded(n, pairs if weld else pairs[:0])
+    nw = int(label.max()) + 1
+    wt = label[tris]
+    keep = (wt[:, 0] != wt[:, 1]) & (wt[:, 1] != wt[:, 2]) & (wt[:, 0] != wt[:, 2])
+    tris, wt, tp = tris[keep], wt[keep], np.asarray(gm.tri_panel)[keep]
+    # corners of a hem stay corners: border points whose pattern turns sharply there, unless sewn to the next panel's
+    crease, share = np.zeros(nw, bool), np.bincount(label, minlength=nw).astype(float)
+    borders = [[np.asarray(e, np.int64) for e in panel] for panel in gm.panel_edges]
+    for panel in borders:
+        for a, b in zip(panel, [*panel[1:], *panel[:1]], strict=True):
+            if len(a) > 1 and len(b) > 1 and a[-1] == b[0]:
+                d0, d1 = (np.asarray(gm.rest, float)[e[i]] - np.asarray(gm.rest, float)[e[j]] for e, i, j in ((a, -1, -2), (b, 1, 0)))
+                if share[label[a[-1]]] == 1 and float(d0 @ d1) < 0.8 * np.linalg.norm(d0) * np.linalg.norm(d1):
+                    crease[label[a[-1]]] = True
+    start = np.asarray(gm.positions, float)
+    smooth = sparse.identity(nw, format="csr")
+    # the open mesh is refined in step with the welded one: same triangles in the same order, its own points
+    uv, vp = np.asarray(gm.rest, float), np.asarray(gm.vertex_panel)
+    of = label
+    at = wt
+    m = n
+    for _ in range(levels):
+        s, at_fine, _ = loop_step(at, smooth.shape[0], crease)
+        smooth = (s @ smooth).tocsr()
+        crease = np.concatenate([crease, np.zeros(s.shape[0] - len(crease), bool)])
+        e = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
+        edges, inv = np.unique(e, axis=0, return_inverse=True)
+        inv = inv.ravel()
+        nt = len(tris)
+        ab, bc, ca = (m + inv[i * nt:(i + 1) * nt] for i in range(3))
+        a, b, c = tris.T
+        fine = np.stack([np.stack(t, axis=1) for t in ((a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca))], axis=1).reshape(-1, 3)
+        uv = np.concatenate([uv, 0.5 * (uv[edges[:, 0]] + uv[edges[:, 1]])])
+        start = np.concatenate([start, 0.5 * (start[edges[:, 0]] + start[edges[:, 1]])])
+        code = edges[:, 0] * m + edges[:, 1]
+        borders = [[_with_middles(e, code, m) for e in panel] for panel in borders]
+        vp = np.concatenate([vp, vp[edges[:, 0]]])
+        m += len(edges)
+        grown = np.zeros(m, np.int64)
+        grown[fine.ravel()] = at_fine.ravel()
+        of, tris, at, tp = grown, fine, at_fine, np.repeat(tp, 4)
+    # fine points that stand on the same welded point lie along a seam
+    order = np.argsort(of, kind="stable")
+    same = of[order][1:] == of[order][:-1]
+    seam = np.column_stack([order[:-1][same], order[1:][same]])
+    used = np.zeros(m, bool)
+    used[tris.ravel()] = True
+    seam = seam[used[seam].all(axis=1)] if len(seam) else seam.reshape(-1, 2)
+    mesh = SimpleNamespace(triangles=tris, vertex_panel=vp, rest=uv, seam_pairs=seam, tri_panel=tp, positions=start, panel_edges=borders)
+    return Finish(label, share, smooth, of, mesh, pairs)
+
+
+@lru_cache(maxsize=24)
+def _cached(key: str, levels: int, weld: bool) -> Finish:
+    from ..scene.scene import garment_from_dict
+    from .pattern import build_garment
+
+    g = garment_from_dict(json.loads(key))
+    return finish_of(build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners), levels, weld)
+
+
+@lru_cache(maxsize=24)
+def _trims(key: str, levels: int, weld: bool):
+    from ..scene.scene import garment_from_dict
+    from .stitching import garment_trims, has_trims
+
+    g = garment_from_dict(json.loads(key))
+    return garment_trims(g, _cached(key, levels, weld).mesh) if has_trims(g) else None
+
+
+@dataclass
+class Drawn:
+    """A garment as a render draws it."""
+
+    points: np.ndarray
+    triangles: np.ndarray
+    panel: np.ndarray  # (T,) panel of each triangle
+    uv: np.ndarray  # (P, 2) pattern coordinates [m]
+    threads: list  # [(points, triangles, linear rgb)]
+    fasteners: list  # [(points, triangles, linear rgb)]
+
+
+def _look_free(g) -> dict:
+    """What the finishing depends on: the pattern, not how thick it is drawn."""
+    return {**asdict(g), "name": "", "solid_thickness": 0.0, "solid_offset": 0.0, "solidify": True, "solid_rim": True, "render_stitches": True}
+
+
+def finished(g, x: np.ndarray) -> Drawn:
+    """Garment ``g`` on cloth positions ``x`` (one frame), as a render draws it."""
+    key = json.dumps(_look_free(g), sort_keys=True, default=list)
+    levels = int(min(max(g.subdivisions, 0), MOST_SUBDIVISIONS))
+    f = _cached(key, levels, True)
+    if f.open_at(x):
+        f = _cached(key, levels, False)
+    p = f.points(x)
+    thread, metal = [], []
+    tr = _trims(key, levels, f.weld.max() + 1 < len(f.weld) or not len(f.pairs))
+    if tr is not None:
+        if g.solidify and g.solid_thickness:
+            tr = replace(tr, thickness=g.solid_thickness)
+        if g.render_stitches:
+            by: dict = {}
+            for c, r in zip(tr.curves(p), tr.runs, strict=True):
+                by.setdefault(tuple(r.style.color), []).append((c, r.style.diameter))
+            for loose, fr in zip(tr.loose(p), tr.frays, strict=True):
+                by.setdefault(tuple(fr.style.color), []).extend((c, fr.style.diameter) for c in loose)
+            thread = [(*threads(cs), rgb) for rgb, cs in by.items()]
+        metal = [(v, t, fp.style.color) for (v, t), fp in zip(tr.meshes(p), tr.fasteners, strict=True)]
+    if not g.solidify:
+        return Drawn(p, f.mesh.triangles, f.mesh.tri_panel, f.mesh.rest, thread, metal)
+    return Drawn(*solid(g, f.mesh, p), thread, metal)
+
+
+def solid(g, mesh, p: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    sh = hero_shell(g, mesh, p, hem_segments=4 if g.solid_rim else 1, thickness=g.solid_thickness or None, offset=g.solid_offset)
+    tris, panel = np.asarray(sh.triangles, np.int64), sh.panel
+    if not g.solid_rim:
+        keep = sh.side != 0
+        tris, panel = tris[keep], panel[keep]
+    rim = np.unique(boundary_edges(mesh.triangles).ravel())  # as hero_shell lays its points: both faces, then a ring at each edge point
+    ring = (len(sh.points) - 2 * len(p)) // max(len(rim), 1)
+    return sh.points, tris, panel, np.concatenate([mesh.rest, mesh.rest, np.repeat(mesh.rest[rim], ring, axis=0)])
+
+
+def threads(curves, sides: int = THREAD_SIDES) -> tuple[np.ndarray, np.ndarray]:
+    """Round tubes along ``curves`` [(points (n, 3), diameter)], as one mesh."""
+    pts, tris, base = [], [], 0
+    th = 2.0 * np.pi * np.arange(sides) / sides
+    for c, d in curves:
+        c = np.asarray(c, float)
+        if len(c) < 2:
+            continue
+        step = np.linalg.norm(np.diff(c, axis=0), axis=1)
+        c = c[np.concatenate([[True], step > 1e-7])]
+        if len(c) < 2:
+            continue
+        t = np.gradient(c, axis=0)
+        t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
+        ref = np.eye(3)[np.argmin(np.abs(t), axis=1)]
+        u = np.cross(t, ref)
+        u /= np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
+        for i in range(1, len(u)):  # carried along the thread, so the tube does not twist
+            v = u[i - 1] - t[i] * float(u[i - 1] @ t[i])
+            ln = np.linalg.norm(v)
+            if ln > 1e-6:
+                u[i] = v / ln
+        w = np.cross(t, u)
+        ring = c[:, None] + 0.5 * d * (np.cos(th)[None, :, None] * u[:, None] + np.sin(th)[None, :, None] * w[:, None])
+        n = len(c)
+        pts += [ring.reshape(-1, 3), c[[0, -1]]]
+        i = np.arange(n - 1)[:, None] * sides + base
+        a, b = np.arange(sides)[None], (np.arange(sides)[None] + 1) % sides
+        q = np.stack([np.stack([i + a, i + b, i + sides + b], -1), np.stack([i + a, i + sides + b, i + sides + a], -1)])
+        tris.append(q.reshape(-1, 3))
+        k = np.arange(sides)
+        last = base + (n - 1) * sides
+        end = base + n * sides
+        tris.append(np.column_stack([np.full(sides, end), base + (k + 1) % sides, base + k]))
+        tris.append(np.column_stack([np.full(sides, end + 1), last + k, last + (k + 1) % sides]))
+        base = end + 2
+    if not pts:
+        return np.zeros((0, 3)), np.zeros((0, 3), np.int64)
+    return np.concatenate(pts), np.concatenate(tris)

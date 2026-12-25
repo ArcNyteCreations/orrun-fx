@@ -22,17 +22,17 @@ from ..core.validate import MAX_STEP_FRAMES
 from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
 
 
-REPORTS = ("bake", "flesh_setup", "flesh_test")  # commands whose progress the window shows (progress.report from the engine)
+REPORTS = ("bake", "flesh_setup", "flesh_test", "fit_outfit")  # commands whose progress the window shows (progress.report from the engine)
 
 
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
 PREVIEW_AFTER = {"new_scene", "load_scene", "create_object", "delete_object", "set_param", "undo", "redo",
-                 "translate_object", *PATTERN_COMMANDS}
+                 "translate_object", "dress", "fit_outfit", "take_off_outfit", *PATTERN_COMMANDS}
 # commands that change what the current frame shows without a rebuild: send that frame at once
 LIVE = {"set_character_sliders": lambda a: a.get("final") is False}
 # commands that read or write the engine's frame cache: with sims in their own process, the play process hands
 # a cache it carried on (after a bake or a recovery) back to the engine before one of these runs
-RECORDER_COMMANDS = {"bake", "export_cache", "export_baked_gas", "start_recording", "run"}
+RECORDER_COMMANDS = {"bake", "export_cache", "export_baked_gas", "start_recording", "run", "fit_outfit"}  # (a fitting needs ZOZO for itself)
 
 
 def sim_process_default() -> bool:

@@ -76,7 +76,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..anim import keys as _K
 from ..cloth import tools as CT
-from ..cloth.commands import PATTERN_COMMANDS
+from ..cloth.commands import KEEPS_FRAMES, PATTERN_COMMANDS
 from ..cloth.materials import library as fabric_library
 from ..core import animation as A
 from ..core import attach as AT
@@ -206,7 +206,7 @@ WORKSPACES = tuple(w.name for w in WS.WORKSPACES)  # table and docs: workspaces.
 # Panels each workspace shows until the user rearranges it (then their layout is kept).
 WORKSPACE_DOCKS = {w.name: w.docks for w in WS.enabled()}
 # character creation commands of the shared character core (docs/WORKSPACES.md "Creating characters")
-PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "list_fastener_styles", "arrangement_points")
+PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "list_fastener_styles", "arrangement_points", "list_body_guides")
 AUTO_SEW_MIN = 0.1  # the Auto sew button sews suggestions at least this sure (agents pick their own min_score)
 SCENE_FILES = " ".join(f"*{e}" for e in SCENE_READS)  # what the import dialogs show
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers", *SKIN_READS)
@@ -2308,7 +2308,7 @@ class MainWindow(QMainWindow):
         chars = {n: c["mesh"]["points"] for n, c in self.viewport.characters().items() if c.get("mesh")}
         try:
             pts, _, _ = A.body_points(self.engine.scene, None, chars)
-            return A.arrangement_points(A.regions(pts)) if len(pts) else []
+            return A.arrangement_points(A.regions(pts)) + A.guide_points(self.engine.scene) if len(pts) else []
         except Exception:  # noqa: BLE001 - a body that cannot be read offers no points
             return []
 
@@ -2317,7 +2317,25 @@ class MainWindow(QMainWindow):
         if on and not pts:
             self.notice("No body to place panels on: add a character, a mesh collider or animated boxes")
         self.viewport.arrange_points = pts
+        self.viewport.arrange_body = self._resting_bodies() if on else ()
         self.viewport.update()
+
+    def _resting_bodies(self) -> Any:
+        """Lines round each person who is posed: their patterns are placed around them as they stand at rest."""
+        import numpy as np
+
+        from ..cloth import arrange as A
+        from ..cloth.worn import first_pose
+
+        out = [np.zeros((0, 2, 3))]
+        for c in self.engine.scene.characters:
+            try:
+                body = A.rest_body(c) if first_pose(c) else None
+            except Exception:  # noqa: BLE001 - a body that cannot be read shows no lines
+                continue
+            if body is not None:
+                out += A.outline(*body)
+        return np.concatenate(out)
 
     def _place_panel(self, point: str) -> None:
         g, panel = self.pattern.garment, self.pattern.selected_panel
@@ -2329,8 +2347,11 @@ class MainWindow(QMainWindow):
     def _fill_place_menu(self) -> None:
         from ..cloth.arrange import REGION_LABELS
 
+        from .body_guides import add_guide_actions
+
         menu = self.pattern_place_menu
         menu.clear()
+        add_guide_actions(self, menu)
         pts = self._arrange_points()
         if not pts:
             menu.addAction("No Body in the Scene").setEnabled(False)
@@ -2403,7 +2424,7 @@ class MainWindow(QMainWindow):
         self._fill_pattern_size()
         self._on_pattern_panel(self.pattern.garment or "", self.pattern.selected_panel or "")
         if self.pattern_place.isChecked():  # the body may have moved or changed
-            self.viewport.arrange_points = self._arrange_points()
+            self._show_arrange_points(True)
 
     def _build_viewport_area(self) -> QWidget:
         area = Area("view3d", "Viewport")
@@ -3881,6 +3902,8 @@ class MainWindow(QMainWindow):
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
         if name in FLESH_COMMANDS and getattr(self, "flesh_panel", None) is not None:
             self.flesh_panel.progress(name, message)
+        if name == "fit_outfit":
+            self.person_panel.progress(done, message)
         if name != "bake" or getattr(self, "_baking", None) is None:
             return
         self._baking["done"] = done
@@ -5851,7 +5874,7 @@ class MainWindow(QMainWindow):
             self.notice("  ·  ".join([said, *result.get("warnings", [])]), 8000)
             if result.get("garment"):
                 self.pattern.set_garment(result["garment"])
-        if name in PATTERN_COMMANDS and name not in PATTERN_READS and not (
+        if name in PATTERN_COMMANDS and name not in PATTERN_READS and name not in KEEPS_FRAMES and not (
                 name == "auto_sew" and isinstance(result, dict) and not result.get("added")):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
@@ -7796,6 +7819,7 @@ class MainWindow(QMainWindow):
             self.params_layout.addWidget(look_panel.panel(self, name, look_panel.KINDS[kind]))
         if kind == "garment" and any(g.name == name and g.panels for g in self.engine.scene.garments):
             self.params_layout.addWidget(fabric_panel.panel(self, name))
+            self.params_layout.addWidget(fabric_panel.finish_panel(self, name))
 
     def _fill_scene_props(self) -> None:
         s = self.engine.scene.settings

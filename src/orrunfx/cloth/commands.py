@@ -21,11 +21,14 @@ import numpy as np
 from . import edit as E
 from . import pattern as PT
 
+# these change how cloth is drawn or what it is laid on, not what it does: simulated frames stay
+KEEPS_FRAMES = ("set_cloth_finish", "add_body_guide", "remove_body_guide")
 PATTERN_COMMANDS = (
-    "describe_pattern", "add_panel", "remove_panel", "set_panel", "set_fabric", "duplicate_panel", "transform_panel",
+    "describe_pattern", "add_panel", "remove_panel", "set_panel", "set_fabric", "set_cloth_finish", "duplicate_panel", "transform_panel",
     "move_pattern_points", "set_pattern_point", "insert_pattern_point", "delete_pattern_point",
     "set_edge_curve", "bend_edge", "add_dart", "add_hole", "add_fold", "add_notch", "remove_pattern_item",
-    "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "set_edge_length",
+    "add_seam", "remove_seam", "flip_seam", "arrangement_points", "arrange_panel", "add_body_guide", "remove_body_guide",
+    "list_body_guides", "set_edge_length",
     "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
     "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch", "add_size", "set_size", "remove_size", "place_hardware",
     "pattern_image", "auto_sew", "trace_pattern",
@@ -52,6 +55,11 @@ def _err(msg: str):
 
 
 class PatternCommands:
+    scene: Any  # what the engine that mixes this in gives it
+    sim: Any
+    _checkpoint: Any
+    _invalidate: Any
+
     # -- plumbing ------------------------------------------------------------------------
     def _garment(self, garment: str):
         from ..scene.scene import Garment
@@ -208,6 +216,30 @@ class PatternCommands:
 
         return self._panel_result(garment, None, self._pattern_edit(garment, f"fabric of {garment}", fn))
 
+    def set_cloth_finish(self, garment: str, solidify: bool | None = None, thickness: float | None = None, offset: float | None = None,
+                         rim: bool | None = None, subdivisions: int | None = None, stitches: bool | None = None) -> dict:
+        """How final renders draw a garment: ``solidify`` gives the sheet its ``thickness`` in metres (0 = the fabric's own),
+        grown to ``offset`` -1 (all inwards) to 1 (all outwards), with a rolled ``rim`` at its hems; ``subdivisions`` (0 to 4)
+        smooths it; ``stitches`` draws its topstitching as thread. The simulation stays as it is. One undo step."""
+        g = next((g for g in self.scene.garments if g.name == garment), None)
+        if g is None:
+            raise _err(f"no garment named {garment!r}; garments: {[g.name for g in self.scene.garments]}")
+        for word, v, lo, hi in (("thickness", thickness, 0.0, 0.05), ("offset", offset, -1.0, 1.0), ("subdivisions", subdivisions, 0, 4)):
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int if word == "subdivisions" else int | float) or not lo <= v <= hi):
+                raise _err(f"{word} is a {'whole ' if word == 'subdivisions' else ''}number from {lo} to {hi}, got {v!r}")
+        for word, v in (("solidify", solidify), ("rim", rim), ("stitches", stitches)):
+            if v is not None and not isinstance(v, bool):
+                raise _err(f"{word} is true or false, got {v!r}")
+        new = {"solidify": solidify, "solid_thickness": thickness, "solid_offset": offset, "solid_rim": rim,
+               "subdivisions": subdivisions, "render_stitches": stitches}  # fmt: skip
+        new = {k: v for k, v in new.items() if v is not None and v != getattr(g, k)}
+        if new:
+            self._checkpoint(f"finish of {garment}")
+            for k, v in new.items():
+                setattr(g, k, v)
+        return {"garment": garment, "solidify": g.solidify, "thickness": g.solid_thickness, "offset": g.solid_offset, "rim": g.solid_rim,
+                "subdivisions": g.subdivisions, "stitches": g.render_stitches}  # fmt: skip
+
     def duplicate_panel(self, garment: str, panel: str, name: str, mirror: str = "none") -> dict:
         """Copy a panel (seams are not copied). mirror "u" flips it left to right (a left sleeve from a right
         one) and links the copy as its mirror; "v" flips it top to bottom; "none" copies it as it is."""
@@ -270,7 +302,57 @@ class PatternCommands:
         pts, names, warns = A.body_points(self.scene, self.sim)
         if not len(pts):
             raise _err("there is no body to arrange on: add a character, a mesh collider or animated boxes first")
-        return A.arrangement_points(A.regions(pts), float(gap)), names, warns
+        return A.arrangement_points(A.regions(pts), float(gap)) + A.guide_points(self.scene, float(gap)), names, warns
+
+    def add_body_guide(self, name: str, character: str, start: str, end: str, radius: float, depth: float = 0.0,
+                       points: int = 4) -> dict:  # fmt: skip
+        """Add a guide of your own to a person's body: a cylinder between two of their joints (``start`` to ``end``, as
+        list_body_guides names them), ``radius`` wide and ``depth`` deep [m] (0: round), with ``points`` places around it near each
+        end that panels can be put on (arrange_panel). For a bag, a tail, a forearm guard. A guide of the same name is replaced."""
+        from . import arrange as A
+        from .worn import check_guides
+
+        c = next((c for c in self.scene.characters if c.name == character), None)
+        if c is None or A.rest_body(c) is None:
+            raise _err(f"{character!r} is not a person made in the app")
+        joints = A.rest_joints(c)
+        for j in (start, end):
+            if j not in joints:
+                raise _err(f"{character} has no joint {j!r}; it has: {', '.join(sorted(joints))}")
+        if float(np.linalg.norm(joints[start] - joints[end])) < 0.01:
+            raise _err("the two joints lie in the same place: a guide needs a length")
+        if not isinstance(name, str) or not name.strip() or len(name) > 60:
+            raise _err("a guide's name is a text of 1 to 60 letters")
+        new = {"name": name.strip(), "character": character, "start": start, "end": end, "radius": float(radius),
+               "depth": float(depth or radius), "points": points}
+        old = self.scene.body_guides
+        self.scene.body_guides = [x for x in old if x["name"] != new["name"]] + [new]
+        try:
+            check_guides(self.scene)
+        except ValueError as e:
+            self.scene.body_guides = old
+            raise _err(str(e)) from None
+        self._checkpoint(f"body guide {new['name']}")
+        return {**new, "places": [p["name"] for p in A.guide_points(self.scene) if p["region"] == new["name"]]}
+
+    def remove_body_guide(self, name: str) -> dict:
+        """Take a body guide away. Panels already put on it stay where they are."""
+        left = [x for x in self.scene.body_guides if x["name"] != name]
+        if len(left) == len(self.scene.body_guides):
+            raise _err(f"no body guide {name!r}")
+        self._checkpoint(f"remove body guide {name}")
+        self.scene.body_guides = left
+        return {"guides": [x["name"] for x in left]}
+
+    def list_body_guides(self, character: str = "") -> dict:
+        """The body guides you added, and with ``character`` that person's joints a guide can go between."""
+        from . import arrange as A
+
+        c = next((c for c in self.scene.characters if c.name == character), None)
+        if character and (c is None or A.rest_body(c) is None):
+            raise _err(f"{character!r} is not a person made in the app")
+        return {"guides": [dict(x) for x in self.scene.body_guides if not character or x["character"] == character],
+                "joints": sorted(A.rest_joints(c)) if c is not None else []}
 
     def arrangement_points(self, gap: float = 0.03) -> dict:
         """Where panels can be put on the body before sewing, as Marvelous Designer's arrangement points:
@@ -337,7 +419,15 @@ class PatternCommands:
                     warns.append(f"{panel} starts touching {other}: move one of them (another point, or offset)")
             return warns
 
-        return self._panel_result(garment, panel, self._pattern_edit(garment, f"arrange {panel} on {point}", fn))
+        own = next((g for g in self.scene.body_guides if g["name"] == pt["region"]), None)
+        people = [c.name for c in self.scene.characters if A.rest_body(c) is not None]
+        others = len(self.scene.animated_boxes) + len(self.scene.mesh_colliders) + len(self.scene.characters) - len(people)
+        warns = self._pattern_edit(garment, f"arrange {panel} on {point}", fn)
+        if own is not None or (len(people) == 1 and not others):  # put on a person: from now on it is part of what they wear
+            from .worn import join
+
+            join(self.scene, own["character"] if own is not None else people[0], garment)
+        return self._panel_result(garment, panel, warns)
 
     # -- points --------------------------------------------------------------------------
     def move_pattern_points(self, garment: str, panel: str, points: list[int], offset: list[float]) -> dict:

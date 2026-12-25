@@ -1119,6 +1119,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if not self.arrange_points:
             return
         r, g, b = _rgb("solver.cloth")
+        if len(self.arrange_body):  # the body at rest, which the points belong to
+            self._thick(self.arrange_body.reshape(-1, 3), (r, g, b, 0.35), 1.0)
         size = max(self.camera.distance * 0.008, 4e-3)
         pos = np.array([pt["position"] for pt in self.arrange_points], float)
         nrm = np.array([pt["normal"] for pt in self.arrange_points], float)

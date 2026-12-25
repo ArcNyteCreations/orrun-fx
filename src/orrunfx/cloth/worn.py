@@ -1,0 +1,445 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Sewn outfits worn by people made in the app (docs/CLOTH.md "Sewn clothes on your people").
+
+A person's patterns are cut and placed around their body at rest (arms out in an A), which is rarely how a shot
+starts. So an outfit is *fitted* once: it is sewn on the resting body, and the body then moves into the shot's first
+pose with the cloth on it. The two draped shapes are kept with the scene, and a shot starts from them, dressed.
+
+``scene.outfits`` holds one record per dressed person::
+
+    {"name": outfit, "character": person, "at": where they stood when dressed, "spec": the outfit spec,
+     "pieces": [object names],
+     "fit": {} or {"key": what was sewn, "rest": {piece: start}, "pose": {joint: degrees}, "start": {piece: start}}}
+
+A start is ``{"points": base64 of (N, 3) float32}`` for cloth and ``{"position", "rotation"}`` for a buckle, in metres
+from the person's own place (their ``position``, before the shot's travel), so moving a person keeps their fit.
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import hashlib
+import json
+import math
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+SETTLE = 0.6  # seconds the sewn outfit hangs on the resting body before it is kept
+MOVE = 1.2  # seconds the body takes from rest to the first pose
+MEET = 0.25  # the last part of the move, in which the body meets the shot's first frame exactly
+SETTLED = 0.03  # [m/s] cloth slower than this (its 95th percentile) hangs still
+MOST_SETTLE = 1.5  # seconds to wait for that at most
+SAME_POSE = 0.05  # degrees
+
+
+class NotFitted(ValueError):
+    """The outfit has not been fitted to the shot's first pose."""
+
+
+# -- records --------------------------------------------------------------------------------------------------------
+def record_of(scene, name: str) -> dict | None:
+    """The record of an outfit, or of the person who wears it."""
+    rs = getattr(scene, "outfits", None) or []
+    return next((r for r in rs if r["name"] == name), None) or next((r for r in rs if r["character"] == name), None)
+
+
+def wearer_of(scene, piece: str) -> dict | None:
+    return next((r for r in getattr(scene, "outfits", None) or [] if piece in r["pieces"]), None)
+
+
+def person(scene, r: dict):
+    return next((c for c in scene.characters if c.name == r["character"]), None)
+
+
+def check_outfits(scene) -> None:
+    """Raise ValueError when ``scene.outfits`` is not what this module writes (a hand-edited file, an agent)."""
+    seen = set()
+    if not isinstance(scene.outfits, list):
+        raise ValueError("outfits is a list")
+    for r in scene.outfits:
+        if not isinstance(r, dict) or not {"name", "character", "at", "spec", "pieces", "fit"} <= set(r):
+            raise ValueError("an outfit holds name, character, at, spec, pieces and fit")
+        if not isinstance(r["name"], str) or r["name"] in seen:
+            raise ValueError(f"outfit {r['name']!r} appears twice")
+        seen.add(r["name"])
+        if not isinstance(r["pieces"], list) or not isinstance(r["spec"], dict) or not isinstance(r["fit"], dict):
+            raise ValueError(f"outfit {r['name']!r}: pieces is a list, spec and fit are tables")
+        for part in ("rest", "start"):
+            for n, s in (r["fit"].get(part) or {}).items():
+                if "points" in s:
+                    x = _points(s)
+                    if not np.isfinite(x).all() or np.abs(x).max(initial=0.0) > 100.0:
+                        raise ValueError(f"outfit {r['name']!r}: the kept shape of {n!r} is damaged; fit it again")
+
+
+def check_guides(scene) -> None:
+    from .arrange import GUIDE_POINTS, GUIDE_RADIUS
+
+    seen = set()
+    for x in scene.body_guides:
+        if not isinstance(x, dict) or set(x) != {"name", "character", "start", "end", "radius", "depth", "points"}:
+            raise ValueError("a body guide holds name, character, start, end, radius, depth and points")
+        if x["name"] in seen:
+            raise ValueError(f"body guide {x['name']!r} appears twice")
+        seen.add(x["name"])
+        lo, hi = GUIDE_RADIUS
+        if not all(isinstance(x[k], (int, float)) and lo <= x[k] <= hi for k in ("radius", "depth")):
+            raise ValueError(f"body guide {x['name']!r}: radius and depth are {lo} to {hi} metres")
+        if x["points"] not in range(GUIDE_POINTS[0], GUIDE_POINTS[1] + 1):
+            raise ValueError(f"body guide {x['name']!r}: points around it are {GUIDE_POINTS[0]} to {GUIDE_POINTS[1]}")
+
+
+def join(scene, character: str, garment: str) -> dict:
+    """Make a garment part of what a person wears, so it is fitted with it. Returns the record."""
+    c = next(c for c in scene.characters if c.name == character)
+    r: Any = next((r for r in scene.outfits if r["character"] == character), None)
+    if r is None:
+        name, i = f"{character}_outfit", 2
+        while any(x["name"] == name for x in scene.outfits):
+            name, i = f"{character}_outfit{i}", i + 1
+        new: dict[str, Any] = {"name": name, "character": character, "at": [float(v) for v in c.position], "spec": {}, "pieces": [], "fit": {}}
+        scene.outfits.append(new)
+        r = new
+    follow(scene, r)
+    if garment not in r["pieces"]:
+        for other in scene.outfits:
+            if other is not r:
+                other["pieces"] = [p for p in other["pieces"] if p != garment]
+        r["pieces"].append(garment)
+        tidy(scene)
+    if not any(x["source"] == "character" and x["target"] == "cloth" for x in scene.coupling):
+        scene.coupling.append({"source": "character", "target": "cloth", "mode": "one_way"})
+    return r
+
+
+def follow(scene, r: dict) -> None:
+    """Bring an outfit's patterns to where its person stands now; what was fitted stays fitted."""
+    c = person(scene, r)
+    by = np.asarray(c.position, float) - np.asarray(r["at"], float)
+    if not np.any(np.abs(by) > 1e-9):
+        return
+    held = r["fit"].get("key") == key_of(scene, r) if r["fit"] else False
+    shift(scene.garments, scene.straps, scene.hardware, set(r["pieces"]), by)
+    r["at"] = [float(v) for v in c.position]
+    if held:
+        r["fit"]["key"] = key_of(scene, r)
+
+
+def shift(garments, straps, hardware, names: set, by) -> None:
+    by = np.asarray(by, float)
+    for g in garments:
+        if g.name in names:
+            for p in g.panels:
+                move_panel(p, by)
+    for s in straps:
+        if s.name in names:
+            s.start, s.end = (tuple(float(a) for a in np.asarray(v, float) + by) for v in (s.start, s.end))
+            s.path = tuple(tuple(float(a) for a in np.asarray(v, float) + by) for v in s.path)
+    for h in hardware:
+        if h.name in names:
+            h.position = tuple(float(a) for a in np.asarray(h.position, float) + by)
+
+
+def tidy(scene) -> None:
+    """Drop what a removed person or removed pieces leave behind."""
+    names = set(scene.object_names())
+    kept = []
+    for r in scene.outfits:
+        if r["character"] in names and any(p in names for p in r["pieces"]):
+            kept.append(r)
+    scene.outfits = kept
+
+
+def _pack(x: np.ndarray) -> dict:
+    return {"points": base64.b64encode(np.asarray(x, "<f4").tobytes()).decode("ascii")}
+
+
+def _points(s: dict) -> np.ndarray:
+    try:
+        return np.frombuffer(base64.b64decode(s["points"], validate=True), "<f4").reshape(-1, 3).astype(float)
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"a kept outfit shape is damaged ({e}); fit it again") from None
+
+
+def _objects(scene, r: dict) -> list:
+    want = set(r["pieces"])
+    return [o for o in (*scene.garments, *scene.straps, *scene.hardware) if o.name in want]
+
+
+def key_of(scene, r: dict) -> str:
+    """What was sewn: every pattern, seam and tie of the outfit, and the body it is on. Colours and drawing settings
+    do not count."""
+    def cut(o) -> dict:
+        d = asdict(o)
+        for k in ("pin", "group", "frays", "size", "sizes"):
+            d.pop(k, None)
+        for p in d.get("panels", ()):
+            for k in ("layout", "notches", "mirror", "grade"):  # the 2D pattern window's own
+                p.pop(k, None)
+        for s in d.get("seams", ()):
+            s.pop("stitch", None)
+        return d
+
+    c = person(scene, r)
+    pieces = set(r["pieces"])
+    what = {"body": c.package if c else "", "pieces": [cut(o) for o in _objects(scene, r)],
+            "ties": [asdict(a) for a in scene.attachments if a.object in pieces]}
+    return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+# -- poses ----------------------------------------------------------------------------------------------------------
+def first_pose(c) -> dict[str, list[float]]:
+    """The joints a shot starts turned, in degrees."""
+    from ..solvers.character import pose_at
+
+    out = {}
+    for j, v in pose_at(c, 0.0).items():
+        v = np.asarray(v, float)
+        if np.abs(v).max() > SAME_POSE:
+            out[j] = [round(float(a), 3) for a in v]
+    return out
+
+
+def _same_pose(a: dict, b: dict) -> bool:
+    z = [0.0, 0.0, 0.0]
+    return all(max(abs(x - y) for x, y in zip(a.get(j, z), b.get(j, z), strict=True)) <= SAME_POSE for j in set(a) | set(b))
+
+
+def state(scene, r: dict) -> str:
+    """"fitted", "pose" (sewn, but the shot now starts in another pose), or "new" (never fitted, or cut differently since)."""
+    fit = r["fit"]
+    if not fit or fit.get("key") != key_of(scene, r):
+        return "new"
+    c = person(scene, r)
+    return "fitted" if c is not None and _same_pose(fit["pose"], first_pose(c)) else "pose"
+
+
+def starts(scene) -> dict[str, dict]:
+    """How each piece worn by a person starts the shot: ``{piece: {"points"} or {"position", "rotation"}}`` in world
+    metres. A person at rest whose outfit was never fitted is sewn in the shot itself, so nothing is given for them."""
+    from ..cloth.pattern import euler_from_matrix, euler_matrix
+    from ..solvers.character import root_at, root_matrix
+
+    out: dict[str, dict] = {}
+    for r in getattr(scene, "outfits", None) or []:
+        c = person(scene, r)
+        if c is None:
+            continue
+        s = state(scene, r)
+        pose = first_pose(c)
+        if s == "fitted":
+            shapes = r["fit"]["start"]
+        elif s == "pose" and not pose:
+            shapes = r["fit"]["rest"]
+        elif not pose and np.allclose(c.position, r["at"], atol=1e-6) and root_at(c, 0.0) is None:
+            continue
+        else:
+            raise NotFitted(f"{r['name']!r} is not fitted to how {c.name!r} starts the shot yet: run Fit Outfit")
+        root = root_matrix(root_at(c, 0.0))
+        at = np.asarray(c.position, float)
+        for n, k in shapes.items():
+            if "points" in k:
+                out[n] = {"points": _points(k) @ root[:3, :3].T + root[:3, 3] + at}
+            else:
+                p = np.asarray(k["position"], float) @ root[:3, :3].T + root[:3, 3] + at
+                out[n] = {"position": tuple(p.tolist()), "rotation": euler_from_matrix(root[:3, :3] @ euler_matrix(k["rotation"]))}
+    return out
+
+
+# -- the body -------------------------------------------------------------------------------------------------------
+def body_mesh(c) -> tuple[np.ndarray, np.ndarray]:
+    """The person's skin at rest: points in metres from their own place, and triangles facing out."""
+    from ..character.wardrobe import _body
+
+    b = _body(str(c.package), Path(c.package).stat().st_mtime_ns)
+    return np.asarray(b.points, float), np.asarray(b.tris, int)
+
+
+def _alone(c, keys: list):
+    """The person with only these keys: no lines, layers, hair or travel."""
+    d = copy.deepcopy(c)
+    d.layers, d.live, d.contacts, d.speech = [], [], [], []
+    d.hairstyle, d.outfit = {}, {}
+    d.channels = {}
+    d.muscles = {}
+    d.keys = keys
+    if d.blend in ("euler", "curves"):
+        d.blend = "limits"
+    d.position = (0.0, 0.0, 0.0)
+    return d
+
+
+def _skin_now(c, fps: float, device: str) -> np.ndarray:
+    """The skin of a shot's first frame, from the person's own place and before their travel."""
+    from ..scene.scene import Scene
+    from ..solvers.character import CharacterSolver, root_at, root_matrix
+
+    one = copy.deepcopy(c)
+    one.position = (0.0, 0.0, 0.0)
+    s = Scene()
+    s.settings.fps = fps
+    s.characters = [one]
+    solver = CharacterSolver()
+    try:
+        solver.build(s, device)
+        x = np.asarray(solver.skin_mesh(one.name)[0], float)
+    finally:
+        solver.close()
+    m = root_matrix(root_at(one, 0.0))
+    return (x - m[:3, 3]) @ m[:3, :3]
+
+
+# -- fitting --------------------------------------------------------------------------------------------------------
+Tell = Callable[[float, str], Any]  # share done, words; returns True to stop
+
+
+class Stopped(Exception):
+    pass
+
+
+def _stage(scene, r: dict, body, starts_in: dict | None):
+    """A scene with only this outfit and its person, standing at the origin."""
+    from ..scene.scene import Scene
+
+    pieces = set(r["pieces"])
+    s: Any = Scene()
+    s.settings = copy.deepcopy(scene.settings)
+    s.settings.cloth_backend = "zozo"
+    c = _alone(person(scene, r), [])
+    s.characters = [c]
+    s.garments = [copy.deepcopy(g) for g in scene.garments if g.name in pieces]
+    s.straps = [copy.deepcopy(g) for g in scene.straps if g.name in pieces]
+    s.hardware = [copy.deepcopy(g) for g in scene.hardware if g.name in pieces]
+    off = np.asarray(r["at"], float)
+    if np.any(off):  # the patterns lie around the person where they stood
+        shift(s.garments, s.straps, s.hardware, pieces, -off)
+    s.attachments = [copy.deepcopy(a) for a in scene.attachments if a.object in pieces]
+    s.snaps = [copy.deepcopy(n) for n in scene.snaps if n.a in pieces or n.b in pieces]
+    s.coupling = [{"source": "character", "target": "cloth", "mode": "one_way"}]
+    rec = {**r, "at": [0.0, 0.0, 0.0], "fit": {}}
+    s.outfits = [rec]
+    if starts_in is not None:
+        rec["fit"] = {"key": key_of(s, rec), "rest": starts_in, "pose": {}, "start": starts_in}
+    s.body_frames = {c.name: body}
+    return s
+
+
+def move_panel(p, by) -> None:
+    """Move a pattern piece where it lies around the body, with the lines it is laid along."""
+    dx, dy, dz = (float(v) for v in by)
+    x, y, z = p.position
+    p.position = (x + dx, y + dy, z + dz)
+    if getattr(p, "spine", None):
+        p.spine = [(v, a + dx, b + dy, c + dz) for v, a, b, c in p.spine]
+    if getattr(p, "path", None):
+        p.path = [(a + dx, b + dy) for a, b in p.path]
+    if getattr(p, "rings", None):
+        p.rings = [(r[0], r[1] + dx, r[2] + dy, *r[3:]) for r in p.rings]
+
+
+def _take(sim, s) -> dict[str, dict]:
+    from ..cloth.pattern import euler_from_matrix
+
+    cloth = sim.solvers["cloth"]
+    out: dict[str, dict] = {}
+    for o in (*s.garments, *s.straps):
+        out[o.name] = _pack(cloth.positions(o.name))
+    for h in s.hardware:
+        m = np.asarray(cloth.hardware_transform(h.name), float)
+        out[h.name] = {"position": [round(float(v), 6) for v in m[:3, 3]],
+                       "rotation": [round(float(v), 4) for v in euler_from_matrix(m[:3, :3])]}  # fmt: skip
+    return out
+
+
+def _run(s, seconds: float, tell: Callable[[float], Any], still_after: float | None = None) -> tuple[dict, dict]:
+    from ..core.simulation import Simulation
+
+    sim = Simulation(s)
+    try:
+        cloth: Any = sim.solvers["cloth"]
+        n = max(1, int(math.ceil(seconds * s.settings.fps)))
+        for k in range(n):
+            if tell((k + 0.5) / n):
+                raise Stopped
+            sim.step(1)
+            if still_after is not None and (k + 1) / s.settings.fps >= still_after:
+                v = np.concatenate([_speed(cloth, g.name) for g in s.garments])
+                if np.percentile(v, 95) < SETTLED:
+                    break
+        gaps = {g.name: float(cloth.seam_gap(g.name)) for g in s.garments}
+        return _take(sim, s), gaps
+    finally:
+        sim.close()
+
+
+def _speed(cloth, name: str) -> np.ndarray:
+    o = cloth.objects[name]
+    return np.linalg.norm(cloth._v[o["start"]:o["start"] + o["count"]], axis=1)
+
+
+def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = False) -> dict:
+    """Sew the outfit on the resting person, take it to the shot's first pose, and return the new ``fit``. Raises
+    :class:`Stopped` when ``tell`` returns True. A shape sewn before is used again when only the pose changed."""
+    from ..core.simulation import default_device
+    from ..solvers.character import SKIN_FRICTION, character_frames
+    from ..scene.scene import PoseKey
+
+    c = person(scene, r)
+    if c is None:
+        raise ValueError(f"{r['character']!r}, who wears {r['name']!r}, is not in the scene")
+    if not _objects(scene, r):
+        raise ValueError(f"{r['name']!r} has no pieces left")
+    fps, device = float(scene.settings.fps), default_device(scene.settings.device)
+    key, pose = key_of(scene, r), first_pose(c)
+    old = r["fit"]
+    gaps: dict[str, float] = {}
+    sewn = not again and old and old.get("key") == key
+    half = 0.0 if sewn else (0.5 if pose else 1.0)
+    if tell(0.0, "measuring the body"):
+        raise Stopped
+    _, rest_frames, tris, _ = character_frames(_alone(c, []), fps, device)
+    if sewn:
+        rest = old["rest"]
+        gaps = dict(old.get("gaps", {}))
+    else:
+        still = (np.zeros(1), rest_frames[:1], tris, SKIN_FRICTION)
+        s = _stage(scene, r, still, None)
+        sew = max((g.sew_time for g in s.garments), default=0.0)
+        rest, gaps = _run(s, sew + SETTLE + MOST_SETTLE, lambda a: tell(a * half, "sewing it on"), sew + SETTLE)
+    start = rest
+    if pose:
+        times, frames, tris, mu = character_frames(
+            _alone(c, [PoseKey(0.0, {}), PoseKey(MOVE, {j: (v[0], v[1], v[2]) for j, v in pose.items()})]), fps, device, after=MEET)
+        goal = _skin_now(c, fps, device)
+        w = np.clip((times - MOVE) / max(times[-1] - MOVE, 1e-6), 0.0, 1.0)[:, None, None]
+        frames = frames * (1.0 - w) + goal[None] * w
+        s = _stage(scene, r, (times, frames, tris, mu), rest)
+        start, gaps = _run(s, times[-1] + SETTLE + MOST_SETTLE,
+                           lambda a: tell(half + a * (1.0 - half), "moving into the first pose"), times[-1] + SETTLE)
+    return {"key": key, "rest": rest, "pose": pose, "start": start, "gaps": {k: round(v, 5) for k, v in gaps.items()}}
+
+
+def worn(scene, character: str) -> tuple[np.ndarray, np.ndarray, list[str]] | None:
+    """The fitted outfit on a person at rest, for what is made to go over it (plates, straps): points in metres from the
+    person's own place, triangles, and the layers' names from the skin out. None before the outfit is fitted."""
+    from .pattern import build_garment
+
+    r = record_of(scene, character)
+    if r is None or state(scene, r) == "new":
+        return None
+    pts, tris, n = [], [], 0
+    garments = sorted((g for g in scene.garments if g.name in set(r["pieces"])), key=lambda g: g.layer)
+    for g in garments:
+        gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+        x = _points(r["fit"]["rest"][g.name])
+        pts.append(x)
+        tris.append(np.asarray(gm.triangles, int) + n)
+        n += len(x)
+    if not pts:
+        return None
+    return np.concatenate(pts), np.concatenate(tris), [g.name for g in garments]

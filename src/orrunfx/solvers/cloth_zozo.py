@@ -40,6 +40,7 @@ import os
 import sys
 import time
 import weakref
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -50,6 +51,7 @@ from ..cloth.pattern import check_path
 from ..cloth.stitching import seam_rest
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
 from ..cloth.pattern import build_garment, euler_matrix, folded_rest, lay_strap, place, strap_length, strip_mesh
+from ..cloth.worn import wearer_of
 from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, MeshCollider, Scene, Snap, Strap
 
 DRAG_PREFIX = "__drag_"  # drag handles: ghost hardware moved along an attachment's path
@@ -216,6 +218,18 @@ def frame_mesh(half_extents, bar: float, slots: int = 1, prong: float = 0.0) -> 
     return v, np.array(faces), t
 
 
+def _solid(frames: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """The triangles with some area in every frame. Scanned and sculpted bodies carry slivers: ZOZO refuses a zero-area
+    collider triangle, and it stops nothing."""
+    tris = np.asarray(tris)
+    ok = np.ones(len(tris), bool)
+    for x in frames:
+        x = np.asarray(x, np.float32)  # as ZOZO keeps them
+        area = np.linalg.norm(np.cross(x[tris[:, 1]] - x[tris[:, 0]], x[tris[:, 2]] - x[tris[:, 0]]), axis=-1) / 2
+        ok &= area > 1e-10
+    return tris[ok]
+
+
 def body_frames(m: MeshCollider) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """A mesh collider as (times, frames (K, N, 3), triangles, friction), read from USD or given inline."""
     if m.source:
@@ -236,11 +250,7 @@ def body_frames(m: MeshCollider) -> tuple[np.ndarray, np.ndarray, np.ndarray, fl
     if m.hold > 0 and len(times) > 1:  # the first pose, held, then the shot
         times = np.concatenate([[0.0], np.asarray(times, float) + m.hold])
         frames = np.concatenate([frames[:1], frames])
-    # scanned and sculpted bodies carry slivers: ZOZO refuses a zero-area collider triangle, and it stops nothing
-    e1 = frames[:, tris[:, 1]] - frames[:, tris[:, 0]]
-    e2 = frames[:, tris[:, 2]] - frames[:, tris[:, 0]]
-    area = np.linalg.norm(np.cross(e1, e2), axis=-1).min(axis=0) / 2
-    tris = tris[area > 1e-10]
+    tris = _solid(frames, tris)
     if not len(tris):
         raise ValueError(f"mesh collider {m.name!r} has no triangle with any area")
     return times, frames + np.asarray(m.position, float), tris, float(m.friction)
@@ -328,6 +338,9 @@ def _best_fit(rest: np.ndarray, cur: np.ndarray) -> tuple[np.ndarray, np.ndarray
 
 
 STITCH_REF = 5.0e3 / 0.15  # cotton's stretch stiffness per areal density, as ZOZO's young-mod
+
+
+WORN_STITCH = 20.0  # on a woman in wool a shoulder seam stood 37 mm open with the fabric's own stitch, 4 mm with this
 
 
 def stitch_stiffness(m: mats.SheetMaterial) -> float:
@@ -478,13 +491,19 @@ class ZozoClothSolver:
             drag_snaps.append(Snap(name, a.object, a.where, name, engage_time=float(path[0, 0]), release_time=a.release,
                                    stiffness=float(a.stiffness) if a.stiffness is not None else DRAG_HARD))  # fmt: skip
             self._drags[name] = a
+        from ..cloth.worn import starts
+
+        self.starts = starts(scene)  # outfits fitted to people: their pieces start as they were draped
+        self.hardware = [replace(h, **self.starts[h.name]) if h.name in self.starts else h for h in self.hardware]
         # mesh bodies (character proxies): read once, posed at every time code of their shot
         self.bodies = {m.name: body_frames(m) for m in scene.mesh_colliders if m.solver == self.name}
         if "character" in sources:  # characters' simulated skin, the whole shot ahead (rule character -> cloth)
             from .character import character_frames
 
+            given = getattr(scene, "body_frames", {})  # a fitting's own body (cloth/worn.py)
             for c in scene.characters:
-                self.bodies[c.name] = character_frames(c, self.fps, device)
+                times, frames, tris, mu = given[c.name] if c.name in given else character_frames(c, self.fps, device)
+                self.bodies[c.name] = (times, frames, _solid(frames, tris), mu)
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order
         self.attachment_records: list[tuple] = []
@@ -569,7 +588,7 @@ class ZozoClothSolver:
         self._shrinking: dict[str, tuple[float, float]] = {}
         self._rest: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # garment: (flat as cut, flat as worn)
         self._laid: set[str] = set()  # garments that start in a shape other than rolled flat cloth
-        garments = [g for g in scene.garments if g.solver == self.name]
+        garments = [replace(g, sew_time=0.0) if g.name in self.starts else g for g in scene.garments if g.solver == self.name]
         meshes = self._stacked_garments(garments)
         for g in garments:
             n_total += self._add_garment(app, zs, g, n_total, meshes[g.name])
@@ -807,15 +826,25 @@ class ZozoClothSolver:
         """Each garment meshed and placed, higher layers pushed out clear of the lower ones."""
         check_layers(garments)
         meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
+        for g in garments:
+            if g.name in self.starts:
+                meshes[g.name].positions = self._worn_start(g.name, len(meshes[g.name].positions))
         obstacles = [(frames[0], tris) for _, frames, tris, _ in self.bodies.values()]
         for box in self.colliders.values():
             m = self._pose_matrix(box, 0.0)
             obstacles.append(box_obstacle(m[:3, 3], box.half_extents, m[:3, :3]))
         sheets = [{"name": g.name, "positions": meshes[g.name].positions, "triangles": meshes[g.name].triangles,
                    "layers": vertex_layers(g, meshes[g.name].vertex_panel), "resolution": g.resolution,
-                   "offset": g.contact_offset} for g in garments]  # fmt: skip
+                   "offset": g.contact_offset} for g in garments if g.name not in self.starts]  # fmt: skip
         self.layer_push = stack_layers(sheets, obstacles)
         return meshes
+
+    def _worn_start(self, name: str, count: int) -> np.ndarray:
+        """A fitted piece as it was draped. (Its fitting ended on the very skin the shot starts with, so it lies clear of it.)"""
+        x = self.starts[name]["points"]
+        if len(x) != count:
+            raise ValueError(f"{name!r} was cut differently since it was fitted: run Fit Outfit again")
+        return x
 
     def _add_garment(self, app, zs, g: Garment, start: int, gm=None) -> int:
         gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
@@ -859,7 +888,10 @@ class ZozoClothSolver:
         # a fabric per panel: parameters that differ are mapped across the panels
         panels = [(f, gm.vertex_panel == i) for i, f in enumerate(fabrics)]
         self._sheet_params(o, fabrics[0], g.resolution, panels if len({f.name for f in fabrics}) > 1 else None)
-        o.param.set("stitch-stiffness", max(stitch_stiffness(f) for f in fabrics))
+        stitched = max(stitch_stiffness(f) for f in fabrics)
+        if wearer_of(self.scene, g.name) is not None:  # a real body's shoulders and armpits pull seams that a box's never load
+            stitched = max(stitched, WORN_STITCH)
+        o.param.set("stitch-stiffness", stitched)
         if g.contact_offset:
             o.param.set("contact-offset", float(g.contact_offset))
         if g.pressure:
@@ -876,7 +908,7 @@ class ZozoClothSolver:
         self._rest[g.name] = (cut, flat)
         if any(getattr(p, "rings", None) or getattr(p, "spine", None) or getattr(p, "path", None) for p in g.panels):
             self._laid.add(g.name)
-        if getattr(self, "layer_push", {}).get(g.name, 0.0) > 0:
+        if g.name in self.starts or getattr(self, "layer_push", {}).get(g.name, 0.0) > 0:
             self._laid.add(g.name)  # pushed out over a lower layer: it starts stretched, and rests as cut
         if len(gm.seam_pairs):
             rest = seam_rest(g, gm, min(1.0e-3, 0.25 * g.resolution))  # laced seams stay their gap apart
@@ -895,7 +927,7 @@ class ZozoClothSolver:
 
     def _add_strap(self, app, zs, s: Strap, start: int) -> int:
         m = strip_mesh(s.width, strap_length(s), s.resolution, s.holes)
-        pos = lay_strap(s, m.uv)
+        pos = self._worn_start(s.name, len(m.uv)) if s.name in self.starts else lay_strap(s, m.uv)
         mat = mats.sheet(s.material)
         if mat.bend_weft_scale != mat.bend_warp_scale:  # directional bending is read in the UV frame
             app.asset.add.tri(s.name, np.hstack([pos, m.uv]), m.triangles)
@@ -903,7 +935,7 @@ class ZozoClothSolver:
             app.asset.add.tri(s.name, pos, m.triangles)
         o = zs.add(s.name)
         self._sheet_params(o, mat, s.resolution)
-        if s.path:
+        if s.path or s.name in self.starts:
             # laid along a path it is bent but not stretched: it rests straight and flat
             o.set_bend_rest_vert(np.column_stack([m.uv, np.zeros(len(m.uv))]))
         edges = {"start": m.edges[0], "end": m.edges[2], "right": m.edges[1], "left": m.edges[3]}
@@ -944,6 +976,8 @@ class ZozoClothSolver:
             if a.stiffness is not None:
                 pin.pull(float(a.stiffness))
             self.attachment_records.append(("world", ids, x.copy(), a.object, local_ids))
+        elif a.target in self.bodies and wearer_of(self.scene, a.object) is not None:
+            self._ride_body(zo, ids, local_ids, x, a, sew_time)
         elif a.target in self.bodies:
             # ride the body: each held point follows its nearest body points (skinned per frame), at its offset
             from scipy.spatial import cKDTree
@@ -1003,6 +1037,49 @@ class ZozoClothSolver:
             raise ValueError(
                 f"attachment target {a.target!r} is not 'world', hardware or a mesh body of this solver, or a collider coupled into it"
             )
+
+    def _ride_body(self, zo, ids: list[int], local_ids: list[int], x: np.ndarray, a: Attachment, sew_time: float) -> None:
+        """Hold an outfit's points to the person who wears it. Each point keeps its place against the patch of skin
+        nearest to it, turning with it; with ``slide_to`` (metres from the person's own place) it is first drawn there
+        while the outfit is sewn."""
+        from scipy.spatial import cKDTree
+
+        times, frames, _, _ = self.bodies[a.target]
+        goal = x
+        slides = a.slide_to is not None and a.object not in self.starts and sew_time > 0
+        if slides:
+            if len(local_ids) != 1:
+                raise ValueError("slide_to moves one pinned point: attach it with 'panel:edge:k'")
+            c = next((c for c in self.scene.characters if c.name == a.target), None)
+            goal = np.asarray(a.slide_to, float).reshape(1, 3) + (np.asarray(c.position, float) if c is not None else 0.0)
+        near = cKDTree(frames[0]).query(goal, k=min(24, len(frames[0])))[1]
+        held = np.empty((len(frames), len(goal), 3))
+        for i, ind in enumerate(near):
+            p0 = frames[0][ind]
+            mid = p0.mean(axis=0)
+            q = frames[:, ind]
+            m = q.mean(axis=1)
+            h = np.einsum("nd,kne->kde", p0 - mid, q - m[:, None])
+            u, _, vt = np.linalg.svd(h)
+            fix = np.ones((len(q), 3))
+            fix[:, 2] = np.sign(np.linalg.det(np.swapaxes(vt, 1, 2) @ np.swapaxes(u, 1, 2)))
+            rot = np.swapaxes(vt, 1, 2) @ (fix[:, :, None] * np.swapaxes(u, 1, 2))
+            held[:, i] = np.einsum("kde,e->kd", rot, goal[i] - mid) + m
+        pin = self._last_pin = zo.pin(local_ids)
+        if a.stiffness is not None:
+            pin.pull(float(a.stiffness))
+        shift = np.asarray(zo.position, float) - x[0] if len(local_ids) == 1 else 0.0
+        at = np.asarray(times, float)
+        if slides:
+            at = np.union1d(at, np.linspace(0.0, sew_time, max(2, int(math.ceil(sew_time * KEY_RATE))) + 1))
+        if len(at) > 1:
+            where = np.stack([np.interp(at, times, held[:, i, k]) for i in range(len(goal)) for k in range(3)], axis=1)
+            where = where.reshape(len(at), len(goal), 3)
+            if slides:
+                where += (x - goal)[None] * (1.0 - np.clip(at / sew_time, 0.0, 1.0))[:, None, None]
+            for ta, tb, w in zip(at[:-1], at[1:], where[1:], strict=True):
+                pin.move_to(w + shift, float(ta), float(tb))
+        self.attachment_records.append(("worn", ids, (np.asarray(times, float), held), a.object, local_ids))
 
     # -- stepping --------------------------------------------------------------------------------
     def reset(self) -> None:
@@ -1323,6 +1400,9 @@ class ZozoClothSolver:
             elif kind == "collider":
                 name, local = data
                 goal = self._scripted(self.colliders[name], local, t)
+            elif kind == "worn":
+                times, held = data
+                goal = np.stack([[np.interp(t, times, held[:, i, k]) for k in range(3)] for i in range(held.shape[1])])
             elif kind == "body":
                 name, ind, w, offset = data
                 times, frames, _, _ = self.bodies[name]
