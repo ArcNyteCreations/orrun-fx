@@ -7,6 +7,7 @@ import pytest
 
 from orrunfx.audio.voice.lipsync import CONTACT, FaceTrack
 from orrunfx.audio.voice.mouth import lift, measure
+from orrunfx.character import face as F
 
 NAMES = ("jawOpen", "mouthClose", "mouthFunnel", "mouthLowerDownLeft", "mouthLowerDownRight", "mouthUpperUpLeft", "mouthUpperUpRight",
          "mouthFrownLeft", "browInnerUp")  # fmt: skip
@@ -88,3 +89,27 @@ def test_a_head_without_lip_shapes_only_gets_the_sizes():
     assert m.lifts is None
     track = spoken()
     assert track.worn(m).weights[0, 0] == pytest.approx(track.weights[0, 0] / 1.5, rel=0.05)
+
+
+@pytest.mark.parametrize("missing", [(), (1,), (0, 1)])
+@pytest.mark.parametrize("blinks", [True, False])
+def test_a_face_without_eyeballs_still_opens_its_mouth(tmp_path, missing, blinks):
+    """The import saves 0, 0, 0 as the centre of an eyeball it can't find: that is no place to measure from."""
+    rest, shapes, eyes = head()
+    lids = np.concatenate([eyes + (0, -0.01, 0.002), eyes + (0, -0.01, -0.002)])  # left, right, left, right
+    rest = np.concatenate([rest, lids, [[0, 0, 0.1], [0, 0, 0.1 - 1.7]]]) + (0, 0, 1.6)  # a whole person stands on the ground
+    n = len(shapes[0])
+    moves = np.zeros((len(NAMES) + 2, len(rest), 3), np.float32)
+    moves[: len(NAMES), :n] = shapes
+    if blinks:
+        moves[-2, [n, n + 2], 2] = moves[-1, [n + 1, n + 3], 2] = -0.004
+    none = np.zeros(0, np.int32)
+    saved = {f"eye{k}": none if k in missing else np.array([n + k]) for k in (0, 1)}
+    saved |= {f"centre{k}": np.zeros(3) if k in missing else eyes[k] + (0, 0, 1.6) for k in (0, 1)}
+    np.savez(tmp_path / F.FILE, version=F.VERSION, names=np.array([*NAMES, "eyeBlinkLeft", "eyeBlinkRight"]), ids=np.arange(len(rest)), moves=moves,
+             rest=rest, points=len(rest), lids0=none, lids1=none, radius0=0.0125, radius1=0.0125, **saved)  # fmt: skip
+    got = F.Face(tmp_path / F.FILE).mouth()
+    want = measure(NAMES, *head())
+    assert got.lifts is not None and np.allclose(got.sizes[: len(NAMES)], want.sizes, rtol=0.06)
+    track = spoken()
+    assert np.allclose(track.worn(got).weights[:, 0], track.worn(want).weights[:, 0], atol=0.05)

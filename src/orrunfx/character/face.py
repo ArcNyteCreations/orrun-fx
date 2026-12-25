@@ -18,6 +18,7 @@ from ..core.limits import index32
 FILE = "face.npz"
 VERSION = 1
 TURN = {"In": 32.0, "Out": 32.0, "Up": 25.0, "Down": 30.0}  # degrees of the eyeball at a full eyeLook weight
+EYES_APART = 0.063 / 1.7  # of a person's height, for a face with neither eyeballs nor blinks
 LID_GAP = 2e-4  # metres a lid stays off the eyeball
 LID_OVER = 1.02  # of the eyeball's radius: the lids ride over the cornea too
 
@@ -47,6 +48,7 @@ class Face:
         self.shapes = shapes.reshape(len(self.names), -1)
         self.rest = rest[self.ids]
         self.points = len(rest)
+        self.tall = float(np.ptp(rest[:, 2]))
         self.eyes = []
         for e, c, r, lids in eyes:
             at = np.searchsorted(self.ids, lids)
@@ -57,7 +59,23 @@ class Face:
         """The sizes of the shapes and what they do to the lips (audio/voice/mouth.py), for speech made on another head."""
         from ..audio.voice.mouth import measure
 
-        return measure(self.names, self.rest, self.shapes.reshape(len(self.names), -1, 3), np.stack([e[1] for e in self.eyes]))
+        return measure(self.names, self.rest, self.shapes.reshape(len(self.names), -1, 3), self.sockets())
+
+    def sockets(self) -> np.ndarray:
+        """(2, 3) where the left and the right eye are. An eyeball the import didn't find has no centre of its own (it is saved
+        as 0, 0, 0): then the middle of what that eye's blink moves, else a person's usual distance round the middle of the jaw."""
+        shapes = self.shapes.reshape(len(self.names), -1, 3)
+        pull = lambda n: (shapes[self.index[n]].astype(np.float64) ** 2).sum(1) if n in self.index else np.zeros(len(self.rest))  # noqa: E731
+        out: list = []
+        for (ball, c, *_), side in zip(self.eyes, ("Left", "Right"), strict=True):
+            w = pull("eyeBlink" + side)
+            out.append(c if len(ball) else w @ self.rest / w.sum() if w.sum() > 0 else None)
+        usual = EYES_APART * self.tall
+        if any(c is None for c in out) or np.linalg.norm(out[0] - out[1]) < 0.3 * usual:  # (one shape may shut both eyes)
+            jaw = pull("jawOpen")
+            middle = jaw @ self.rest / jaw.sum() if jaw.sum() > 0 else self.rest.mean(0)
+            return middle + 0.5 * usual * np.array([[1.0, 0, 0], [-1.0, 0, 0]])
+        return np.stack(out)
 
     def vector(self, weights: dict) -> np.ndarray:
         w = np.zeros(len(self.names))
