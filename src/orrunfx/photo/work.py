@@ -70,16 +70,18 @@ def rings_of(mask: np.ndarray, smallest: float) -> list:
 
 def trace(path: str, how: dict) -> tuple[list, float | None]:
     """The rings (pixels) of what ``how`` asks for, and how sure the network was (None for a colour). ``how``: clicks [[x, y, add]], box,
-    size; or like = True for everything of the clicked colours, within ``reach``; ``smallest`` in pixels; ``sky``: whether the sky may
-    be part of it; ``without``: rings to cut out."""
+    size; or like = True for everything of the clicked colours, within ``reach``; ``smallest`` in pixels, and without the
+    sky unless a click is in it; ``without``: rings to cut out."""
 
     def make():
         rgb = picture(path)
         clicks = [(float(x), float(y), bool(on)) for x, y, on in how.get("clicks", ())]
         if how.get("like"):
             m = outline.same_colour(rgb, [c[:2] for c in clicks if c[2]], [c[:2] for c in clicks if not c[2]], float(how["reach"]))
-            if not how.get("sky") and models.available():
-                m = m * (1.0 - sky(path))
+            if models.available():  # clouds look like snow; but one who clicks the sky wants it
+                up = sky(path)
+                if not any(on and up[min(int(y), up.shape[0] - 1), min(int(x), up.shape[1] - 1)] > 0.5 for x, y, on in clicks):
+                    m = m * (1.0 - up)
             sure = None
         else:
             m, sure = models.outline(rgb, str(stamp(path)), clicks, how.get("box"), how.get("size", "auto"))

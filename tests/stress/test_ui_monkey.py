@@ -2839,6 +2839,7 @@ def a_match_photo(r, w):
         r.choice([*pw.refine.values(), pw.skyline, pw.around, pw.may_move, pw.front]).click()
         pw.near.setValue(r.uniform(1, 100))
         pw.metres.setValue(r.uniform(0.1, 9))
+        pw.weight.setValue(r.uniform(0, 3))
         pw.soft.setValue(r.uniform(0, 4))
         pw.close_gaps.setValue(r.uniform(0, 4))
         pw.reach.setValue(r.uniform(0.02, 0.5))

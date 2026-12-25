@@ -100,7 +100,12 @@ def test_pairs_find_the_camera(app, win, shot):
     assert np.allclose(e.photo_info()["points"][0]["px"], [x + 40, y + 30], atol=1.5)
     click(app, win, pw.sheet, x + 40, y + 30, RIGHT)
     assert len(e.photo_info()["points"]) == 5
+    pw.known.setCurrentRow(1)
+    pw.weight.setValue(0.5)
+    settle(app, win)
+    assert [p["weight"] for p in e.photo_info()["points"]] == [1.0, 0.5, 1.0, 1.0, 1.0] and pw.weight.value() == 0.5
     pw.known.setCurrentRow(0)
+    assert pw.weight.value() == 1.0
     pw.findChild(type(pw.solve_btn), "photoForget").click()
     settle(app, win)
     assert len(e.photo_info()["points"]) == 4
@@ -118,6 +123,18 @@ def test_trace_by_colour_and_lay_on_the_land(app, win):
     click(app, win, pw.sheet, *q[0])
     assert [o["name"] for o in e.photo_info()["outlines"]] == ["Patch"] and pw.outlines.count() == 1
     assert pw.sheet.clicks and pw.sheet.rings
+    pw.findChild(type(pw.paint_btn), "photoClicksOver").click()
+    pw.ways["colour"].click()  # a redraw doesn't bring them back
+    assert not pw.sheet.clicks
+    click(app, win, pw.sheet, *q[0])
+    assert len(pw.sheet.clicks) == 1 == len(pw.data()["outlines"][0]["how"]["clicks"])
+    first = pw.photo  # a trace belongs to the photo it was begun on
+    pw.trace_again()
+    pw.photo = ""
+    pw.show_photo(first)
+    settle(app, win)
+    assert [o["name"] for o in e.photo_info()["outlines"]] == ["Patch"]
+    pw.pick_outline("Patch")
     pw.paint_btn.click()
     settle(app, win)
     assert "painted on the map Patch" in pw.said.text()
@@ -129,6 +146,19 @@ def test_trace_by_colour_and_lay_on_the_land(app, win):
     win.act_undo.trigger()
     settle(app, win)
     assert pw.outlines.count() == 1
+
+
+def test_a_photo_that_cannot_be_shown_comes_back(app, win):
+    pw, e = win.photo_window, win.engine
+    assert pw.land._image is not None
+    was = e._photo_view
+    e._photo_view = lambda *a: (_ for _ in ()).throw(ValueError("no"))
+    pw.reload()
+    assert pw.land._image is None and pw.land.message == "no"
+    e._photo_view = was
+    pw.reload()
+    settle(app, win)
+    assert pw.land._image is not None
 
 
 def test_lines_length_and_what_it_says(app, win):

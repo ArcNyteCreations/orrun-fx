@@ -13,7 +13,8 @@ or **Match photo…** in the Cameras panel. The plan and the list against Blende
 4. A lake or the sea in the photo pins the place down too: on **Trace**, name an outline, click the water, then on **Camera** pick it
    under **Shoreline** and solve again. The camera is looked for within about the distance you give, at its height over the ground.
 5. On **Trace**, outline what you want and press **Put on the Land**. It becomes a map of your own (My Map, [PLANTS.md](PLANTS.md)) that
-   snow, plants and materials can follow. Tracing again and pressing it again replaces what this outline painted before.
+   snow, plants and materials can follow. Tracing again and pressing it again replaces what this
+   outline painted on that map before.
 
 The left picture is the photo, the right one the land as the camera sees it now. **Land Over Photo** draws the land's folds on the photo,
 to judge the match by eye. The text at the bottom says how far off it is in pixels.
@@ -22,12 +23,13 @@ to judge the match by eye. The text at the bottom says how far off it is in pixe
 
 | What you know | How |
 |---|---|
-| Places you can find in both | **Points**: click the photo, then the same place on the right, or **Pick in Main View** for an object's corner. Four or more, spread over the photo and not all in one plane |
+| Places you can find in both | **Points**: click the photo, then the same place on the right, or **Pick in Main View** for an object's corner. Four or more, spread over the photo; at different heights is better |
 | A building or a room | **X / Y / Z Lines**: drag along edges that run along the scene's axes, two or more for two of the axes. **Origin** and **Known Length** set where and how large |
 | Mountains against the sky | **Match the Skyline** |
 | Level water | **Shoreline** |
 
-They work together: what is known counts, each point and line shows how far off it is, and the worst is usually a slip of the mouse.
+Points, lines, skyline and shoreline work together (**Origin** and **Known Length** only count for lines without them). Each point and line shows how far off it is, and the worst is usually a slip of the mouse.
+**Weight** makes the picked point count more or less.
 **Refine** says what of the lens is found: **Focal Length**; **Optical Center** for a cropped photo; **Radial Distortion** for a lens that
 bends straight lines. Leave the last two off unless many points or a long skyline hold them.
 
@@ -53,5 +55,5 @@ skyline from an outline named *Sky*, and painting on the land still work.
 ## Commands
 
 `photo_match`, `photo_info`, `photo_known`, `photo_solve`, `photo_outline`, `photo_remove_outline`, `photo_paint`, `photo_picture`; every
-change is one undo step. The photo's points and outlines are kept in a *Photo Match* node between the camera and what follows it, and save
+change is one undo step. The photo's points and outlines are kept in a *Photo Match* node wired to the camera, and save
 with the scene; the picture itself stays where it is on disk.

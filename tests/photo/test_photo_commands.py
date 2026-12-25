@@ -212,6 +212,9 @@ def test_the_networks_outline_a_thing_and_tell_near_from_far(shot):
     m, score = models.outline(rgb, "t", [(*p[0], True)])
     red = (rgb[..., 0] > 150) & (rgb[..., 1] < 80)
     assert score > 0.7 and ((m > 0.5) & red).sum() / ((m > 0.5) | red).sum() > 0.9
+    x0, y0, x1, y1 = np.nonzero(red.any(0))[0][0], np.nonzero(red.any(1))[0][0], np.nonzero(red.any(0))[0][-1], np.nonzero(red.any(1))[0][-1]
+    m, _score = models.outline(rgb, "t", [], [float(x0), float(y0), float(x1), float(y1)])
+    assert ((m > 0.5) & red).sum() / ((m > 0.5) | red).sum() > 0.9
     assert models.nearness(rgb).shape == rgb.shape[:2]
 
 
@@ -220,3 +223,55 @@ def test_level_water_has_one_shore():
     r = np.hypot(s[:, 0] + 90, s[:, 1] - 120)
     assert len(s) > 200 and np.abs(r - np.median(r)).max() < 3.0 and abs(np.median(r) - 61.5) < 3.0
     assert solve.Shore(np.zeros((10, 10))).far is None
+
+
+def test_without_move_lines_and_an_origin_leave_the_place_alone(engine, shot):
+    started(engine, shot[0])
+    lines = []
+    for axis, way in (("x", (40, 0, 0)), ("y", (0, 40, 0))):
+        for z in (-20.0, 25.0):
+            a = TRUE.eye + 150 * TRUE.turn[2] + [0, 0, z]
+            p, _z = TRUE.project([a, a + way])
+            lines.append({"axis": axis, "from": p[0].tolist(), "to": p[1].tolist()})
+    engine.photo_known(lines=lines, zero=[200, 150])
+    before = engine.photo_info()["at"]["eye"]
+    engine.photo_solve(move=False)
+    assert np.allclose(engine.photo_info()["at"]["eye"], before, atol=1e-6)
+
+
+def test_the_sky_can_be_clicked_where_the_networks_know_it(engine, shot, monkeypatch):
+    monkeypatch.setattr(models, "available", lambda: True)
+    monkeypatch.setattr(work, "sky", lambda path: (shot[2] == 0).astype(np.float32))
+    engine.photo_match(shot[0])
+    assert engine.photo_outline("Sky", [[240, 12]], same_colour=True)["share"] > 0.1
+
+
+def test_rings_of_a_ragged_mask_never_cross():
+    from scipy.ndimage import gaussian_filter
+
+    m = (gaussian_filter(np.random.default_rng(5).normal(size=(70, 90)), 2.0) > 0.02).astype(np.float32)
+    sides = np.array([[*a, *b] for r in work.rings_of(m, 0) for a, b in zip(r, r[1:] + r[:1], strict=True) if a != b])
+    p, d = sides[:, :2], sides[:, 2:] - sides[:, :2]
+
+    def side(q):  # which side of each edge (rows) each point (columns) is on
+        return np.sign(d[:, None, 0] * (q[None, :, 1] - p[:, None, 1]) - d[:, None, 1] * (q[None, :, 0] - p[:, None, 0]))
+
+    split = side(p) * side(sides[:, 2:]) < 0
+    assert len(sides) > 200 and not (split & split.T).any()
+
+
+def test_a_real_terrain_is_seen_and_painted(tmp_path, shot):
+    e = Engine()
+    e.create_node("terrain_macro", "land", {"size": 64, "cell": 16.0, "steps": 1})
+    land, key = e._photo_land(needed=True)
+    x, y = np.array([10.0, -120.0]), np.array([30.0, 200.0])
+    _n, t = e._terrain(None)
+    assert np.allclose(land.height(x, y), np.maximum(t._eval(x, y)[0], t._eval(x, y)[1]["water"])) and key == t.key()
+    near = L.round_eye(land, np.array([0.0, 0.0, 0.0]), -np.pi, np.pi, 1500, 1500)
+    assert np.abs(near.height(x, y) - land.height(x, y)).max() < 0.5
+    got = e.photo_match(shot[0])
+    z = float(land.height(np.array([0.0]), np.array([0.0]))[0])
+    e.aim_camera(got["camera"], [0.0, 0.0, z + 120.0], [150.0, 150.0, z], 50.0)
+    e.photo_outline("spot", rings=[[[200, 200], [260, 200], [260, 240], [200, 240]]])
+    done = e.photo_paint("spot")
+    assert done["on_land"] > 0.99 and done["square_metres"] > 1.0

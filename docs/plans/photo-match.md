@@ -52,7 +52,7 @@ Building the lake scene; moving footage; a node that runs any model; MoGe-2 (its
 - Pixel -> land -> pixel returns to the same pixel; an outline painted on made-up land has the right place and size; ground behind
   a hill stays unpainted.
 - Rings are closed, never cross and keep their holes.
-- The real models are tested where they are installed; elsewhere a stand-in is used.
+- The real models are tested where they are installed; elsewhere the tests go by colour, which needs none.
 - Cracker Lake photo (private, not in the repo) against USGS elevation: the camera's skyline error in pixels, the traced shoreline
   against the survey's flat water, and a picture with outlines on the photo and on the land. The numbers go in "As built".
 

@@ -311,7 +311,7 @@ def solve(known: Known, start: PhotoCamera, free=("focal",), place: bool = True,
     notes: list[str] = []
     free = tuple(f for f in FREE if f in free)
     axes = [a for a in "xyz" if sum(ln[0][-1] == a for ln in lines) >= 2]
-    place = place and n > 0
+    may_move, place = place, place and n > 0
     if n < 3 and len(axes) < 2 and not (trust_start and n + len(lines)):
         raise SolveError("not enough to go by: pair 4 points or more, or draw 2 lines along each of 2 axes")
     given, asked = 2 * n + len(lines), 3 + 3 * place
@@ -347,7 +347,7 @@ def solve(known: Known, start: PhotoCamera, free=("focal",), place: bool = True,
     if best is None:
         raise SolveError("no camera sees these points like that: look for a point paired with the wrong place")
     cam, _cost, jac, knobs = best
-    if not n:
+    if not n and may_move:
         cam = _placed(cam, known, notes)
     return report(cam, known, free, jac, knobs, notes)
 

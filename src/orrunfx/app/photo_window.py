@@ -271,6 +271,7 @@ class PhotoWindow(QWidget):
         self.photo = ""  # the Photo Match node shown
         self.tool = "look"
         self.outline = ""  # the outline being worked on
+        self.fresh: tuple[str, list] | None = None  # (outline, its clicks) while they differ from what the scene holds
         self.pending_px: tuple[float, float] | None = None
         self.pending_at: list[float] | None = None
         self.busy = 0
@@ -371,7 +372,12 @@ class PhotoWindow(QWidget):
         self.known.setObjectName("photoKnown")
         self.known.setAccessibleName("Points and lines")
         self.known.setMinimumHeight(120)
+        self.known.currentRowChanged.connect(lambda _i: self._show_weight())
         v.addWidget(self.known, 1)
+        self.weight = _spin("photoWeight", 0.0, 100.0, 1.0, "How much the picked point counts: 0 leaves it out, 1 as usual", "", 2, 0.1)
+        self.weight.setPrefix("Weight ")
+        self.weight.valueChanged.connect(self._weigh)
+        v.addWidget(self.weight)
         row = QHBoxLayout()
         row.addWidget(self._button("Remove", "photoForget", "Forget the picked point or line", self.forget))
         row.addWidget(self._button("Clear", "photoClear", "Forget all points and lines", lambda: self._send("photo_known", points=[], lines=[], zero=[], length={})))
@@ -549,6 +555,7 @@ class PhotoWindow(QWidget):
             self.known.addItem(it)
         if 0 <= now < self.known.count():
             self.known.setCurrentRow(now)
+        self._show_weight()
         self.outlines.clear()
         for i, o in enumerate(outs):
             it = QListWidgetItem(o["name"])
@@ -581,7 +588,10 @@ class PhotoWindow(QWidget):
         self._paths = paths
         self.sheet.rings = [(RINGS[i % len(RINGS)], paths[o["name"]][1], o["name"] == self.outline) for i, o in enumerate(outs)]
         now = next((o for o in outs if o["name"] == self.outline), None)
-        self.sheet.clicks = list(now.get("how", {}).get("clicks", [])) if trace and now else []
+        if self.fresh is not None and self.fresh[0] == self.outline:
+            self.sheet.clicks = list(self.fresh[1]) if trace else []
+        else:
+            self.sheet.clicks = list(now.get("how", {}).get("clicks", [])) if trace and now else []
         self.sheet.drags = "box" if trace and self.way == "box" else "line" if not trace and self.tool in ("x", "y", "z", "length") else ""
         self.sheet.pending = self.pending_px
         self.sheet.update()
@@ -589,11 +599,20 @@ class PhotoWindow(QWidget):
     def _pictures(self, node: dict, data: dict) -> None:
         """Both pictures, made beside the app when what they show has changed."""
         e, size = self.win.engine, tuple(data["size"])
-        path, what = node["params"].get("picture", ""), self.shows.currentData()
+        nid, path, what = self.photo, node["params"].get("picture", ""), self.shows.currentData()
+
+        def failed(kind: str, sheet: Sheet):
+            def say(why: str) -> None:
+                self._shown.pop(kind, None)
+                sheet.show_picture(None, size, why)
+
+            return say
+
         try:
             cam = e._photo_view(self.photo, data)
             land, key = e._photo_land()
         except Exception as err:  # noqa: BLE001 - said in the window
+            self._shown.pop("land", None)  # so that it is drawn again once this is put right
             self.land.show_picture(None, size, str(err))
             return
         pose = (cam.eye.tobytes(), cam.turn.tobytes(), cam.focal, tuple(cam.shift), tuple(cam.bend), key)
@@ -614,10 +633,10 @@ class PhotoWindow(QWidget):
                     from ..core.photo_commands import drawn
 
                     k = min(1.0, 2000 / max(size))
-                    return drawn(rgb, k, *e._photo_folds(self.photo, data, k))
+                    return drawn(rgb, k, *e._photo_folds(nid, data, k))
                 return rgb
 
-            self._beside("photo", photo, lambda rgb: self.sheet.show_picture(rgb, size), lambda why: self.sheet.show_picture(None, size, why))
+            self._beside("photo", photo, lambda rgb: self.sheet.show_picture(rgb, size), failed("photo", self.sheet))
         pts = data.get("points", ())
         if pts:
             px, z = cam.project([p["at"] for p in pts])
@@ -645,7 +664,7 @@ class PhotoWindow(QWidget):
                 self._land = (got[0], cam)
                 self.land.show_picture(got[1], size)
 
-            self._beside("land", picture, show, lambda why: self.land.show_picture(None, size, why))
+            self._beside("land", picture, show, failed("land", self.land))
 
     def _beside(self, kind: str, make, show, failed) -> None:
         """``make`` runs beside the app; ``show`` gets its answer, unless a newer one of its kind was asked for."""
@@ -783,6 +802,24 @@ class PhotoWindow(QWidget):
         elif self.tool == "length":
             self._send("photo_known", length={"axis": self.along.currentData(), "from": [x0, y0], "to": [x1, y1], "metres": self.metres.value()})
 
+    def _picked_point(self) -> int:
+        it = self.known.currentItem()
+        what, i = it.data(Qt.ItemDataRole.UserRole) if it is not None else ("", -1)
+        return i if what == "points" and i < len(self._points()) else -1
+
+    def _show_weight(self) -> None:
+        i = self._picked_point()
+        self.weight.setEnabled(i >= 0)
+        self.weight.blockSignals(True)
+        self.weight.setValue(self._points()[i].get("weight", 1.0) if i >= 0 else 1.0)
+        self.weight.blockSignals(False)
+
+    def _weigh(self, value: float) -> None:
+        i, pts = self._picked_point(), self._points()
+        if i >= 0:
+            pts[i]["weight"] = value
+            self._send("photo_known", points=pts)
+
     def forget(self) -> None:
         it = self.known.currentItem()
         if it is not None:
@@ -806,7 +843,13 @@ class PhotoWindow(QWidget):
             self.said.setText(str(e))
             return
         self.said.setText(text)
-        self._beside("command", run, lambda _got: self._send(command, **args), self.said.setText)
+        photo = self.photo  # another may be picked meanwhile
+
+        def send(_got) -> None:
+            if photo in (self.win.engine.scene.graph or {}).get("nodes", {}):
+                self.win.send(command, photo=photo, **args)
+
+        self._beside("command", run, send, self.on_trouble)
 
     # -- tracing ---------------------------------------------------------------------------------------------------------------
     def pick_way(self, key: str) -> None:
@@ -821,6 +864,7 @@ class PhotoWindow(QWidget):
         self.reach.setVisible(self.way == "colour")
 
     def pick_outline(self, name: str) -> None:
+        self.fresh = None
         self.outline = name
         self.outline_name.setText(name)
         how = next((o.get("how", {}) for o in self.data().get("outlines", ()) if o["name"] == name), {})
@@ -835,6 +879,7 @@ class PhotoWindow(QWidget):
         self.reload()
 
     def new_outline(self) -> None:
+        self.fresh = None
         self.outline = ""
         self.outline_name.clear()
         self.outline_name.setFocus()
@@ -847,6 +892,7 @@ class PhotoWindow(QWidget):
             self.new_outline()
 
     def clicks_over(self) -> None:
+        self.fresh = (self.outline, [])
         self.sheet.clicks = []
         self.sheet.update()
         self.said.setText("Click again where it is.")
@@ -861,6 +907,7 @@ class PhotoWindow(QWidget):
             return
         clicks = [*(self.sheet.clicks if name == self.outline else []), [x, y, on]]
         self.outline = name
+        self.fresh = (name, clicks)
         self.sheet.clicks = clicks
         self.sheet.update()
         self._trace(clicks=clicks)
@@ -903,6 +950,7 @@ class PhotoWindow(QWidget):
                 bits.insert(0, f"{result['error']:.1f} px off on points and lines")
             self.said.setText(f"Camera found: {', '.join(bits)}. It moved {result['moved']:.1f} m." + "".join(f" {n[0].upper()}{n[1:]}." for n in result["notes"]))
         elif name == "photo_outline":
+            self.fresh = None
             sure = "" if result["score"] is None else f", {100 * result['score']:.0f} % sure"
             self.said.setText(f"{result['name']}: {result['rings']} outline{'' if result['rings'] == 1 else 's'}, {100 * result['share']:.1f} % of the photo{sure}.")
         elif name == "photo_paint":
@@ -911,7 +959,13 @@ class PhotoWindow(QWidget):
             return
         self.reload()
 
+    def on_trouble(self, why: str) -> None:
+        self.fresh = None  # a click that found nothing isn't kept
+        self.said.setText(why)
+        self.reload()
+
     def on_failed(self, _name: str, why: str) -> None:
+        self.fresh = None
         self.said.setText(why)
         self.reload()
 
