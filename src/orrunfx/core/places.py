@@ -251,12 +251,12 @@ def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | 
     k.wire("land.terrain rills.terrain", "rills.terrain ravines.terrain", "ravines.terrain gullies.terrain", "high_ground.feature gullies.mask", "gullies.terrain ledges.terrain",
            "ledges.terrain broken_rock.terrain", "high_ground.feature broken_rock.mask", "broken_rock.terrain cliffs.terrain", "cliffs.terrain snow.terrain", "snow.terrain layers.terrain")
     k.put(e, "raise the mountains")
-    e.terrain_build(size=4096.0, cell=3.0, center=[-900.0, -950.0], node="layers", fine=0.03, follow_camera=True)
+    e.terrain_build(size=4096.0, cell=4.0, center=[-900.0, -950.0], node="layers", fine=0.03, follow_camera=True)
     e.set_node_flag("terrain_build", "display", True)
     e.create_node("rock_preset", "boulders", {"preset": "granite_boulder", "count": 6, "variants": 5, "detail": 1.0}, pos=[0.0, -240.0])
     e.connect("boulders", "field", "terrain_build", "rocks")
     e.plants_add("boreal forest", climate="alpine", density=0.55, size=400.0, center=[245.0, -540.0], seed=3, name="woods")  # on the valley floor, below the view
-    e.plants_add("meadow grass", climate="alpine", density=0.8, size=60.0, center=[500.0, -447.0], seed=5, name="grass")
+    e.plants_add("meadow grass", climate="alpine", density=4.0, size=60.0, center=[500.0, -447.0], seed=5, name="grass")
     return _done(e)
 
 
@@ -386,14 +386,24 @@ def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = N
     k.node("break_right", "field_sphere", radius=1.7, center=[x0 + 3.9, y0 + 14.0, z0 + 5.4])
     k.dress(k.mesh(k.worn(k.cut("end_wall", "wall_block", "arch_door", "arch_round", "break_left", "break_right"), 0.07, 0.4), 320), stone)
     slab = k.dress(k.box("slab", (1.3, 1.3, 0.22), (0.0, 0.0, 0.0), 0.03, resolution=144, worn=0.03), stone, show=False)
-    k.copies("paving", slab, at=(x0 - 1.4, y0 - 1.2, z0 - 0.07), layout="grid", columns=3, count=33, gap=[1.4, 1.4, 1.0], vary_move=[0.05, 0.05, 0.05], vary_turn=[1.6, 1.6, 5.0], seed=8)
+    k.copies("paving", slab, at=(x0 - 1.4, y0 - 1.2, z0 - 0.03), layout="grid", columns=3, count=33, gap=[1.4, 1.4, 1.0], vary_move=[0.05, 0.05, 0.05], vary_turn=[1.6, 1.6, 5.0], seed=8)
     k.put(e, "raise the ruin")
     _shot(e, (x0 + 0.6, y0 - 7.2, z0 + 1.9), (x0 - 0.1, y0 + 6.0, z0 + 2.2), 58.0, Look(
         exposure=-2.4, world=World(kind="sky", sun_elevation=14.0, sun_rotation=38.0, aerosol=1.6),
         atmosphere=Atmosphere(visibility=380.0, color=(0.95, 0.94, 0.9), anisotropy=0.65, height=7.0, base=z0, noise=0.3, noise_scale=6.0,
                               lo=(x0 - 60.0, y0 - 25.0, z0 - 3.0), hi=(x0 + 60.0, y0 + 110.0, z0 + 30.0))))
     _land(e, "river_plain", 512.0, 2.0, 0.03)
-    e.plants_add("lawn grass", density=0.7, size=34.0, center=[x0, y0 + 4.0], seed=2, name="short_grass")  # the hall stays open to see
+    # a closed turf with longer clumps in it; the hall stays open to see
+    e.plants_add("lawn grass", density=9.0, size=34.0, center=[x0, y0 + 4.0], seed=2, name="short_grass")
+    g = _Set()
+    g.node("long_grass", "plant", species="meadow grass")
+    g.node("long_grass_grown", "grow_plant", trunk=False)
+    g.wire("long_grass.plant long_grass_grown.plant")
+    for name, at, wide in (("clumps_left", (x0 - 9.6, y0 + 3.0), 13.0), ("clumps_right", (x0 + 10.4, y0 + 3.0), 13.0), ("clumps_front", (x0, y0 - 6.2), 7.0)):
+        g.node(name, "scatter_things", name=name, density=14.0, size=wide, center=[*at, z0], scale_low=0.3, scale_high=0.75, clump=0.75, clump_size=1.6, lean=8.0)
+        g.wire(f"long_grass_grown.geometry {name}.things", f"land.terrain {name}.terrain")
+        g.shown.append(name)
+    g.put(e, "let the grass grow long", "long_clumps")
     e.plants_add("meadow", density=0.7, size=60.0, center=[x0, y0 + 46.0], seed=2, name="meadow")
     e.plants_add("mixed forest", density=0.7, size=130.0, center=[x0, y0 + 95.0], seed=4, name="wood_behind")
     return _done(e)
