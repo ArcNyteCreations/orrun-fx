@@ -116,3 +116,17 @@ def test_turn_change_put_back_and_take_out(app, win):
     assert name not in m.places and len(m.places) == before - 1 and m.picked is None
     QTest.keyClick(vp, Qt.Key_Tab)
     assert win.edit_mode.mode == "object" and not m.panel.isVisible()
+
+
+def test_a_great_tree_is_picked_by_its_crown_and_has_no_walls_to_resize(app, win):
+    m = village(app, win)
+    win._graph_edit("set_node_param", name="folk", param="people", value="elf")
+    done(app, win)
+    name = next(k for k in m.places if k.startswith("great tree"))
+    win.viewport.camera.pitch = 0.5
+    p = m.places[name]
+    crown = m.project([[*m.corners(name).mean(0)[:2], p.z + 0.8 * p.design.tall()]])[0][0]
+    m.pick(m.under(QPointF(*crown)))
+    assert m.picked is not None and m.places[m.picked].design.tall() > 10.0
+    m.pick(name)
+    assert not any(m.panel.boxes[k].isEnabled() for k in ("wide", "deep", "storeys")) and m.panel.boxes["turn"].isEnabled()

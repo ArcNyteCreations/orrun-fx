@@ -1158,3 +1158,10 @@ FREE: dict[str, tuple[Callable, tuple[float, float, float, float], tuple[float, 
     "delved house": (delved_house, (-6.2, -5.8, 6.2, 4.6), (0.0, -5.6), "A dwarven home dug into a mound, with a round door in cut stone"),
     "mountain hall": (mountain_hall, (-12.6, -12.4, 12.6, 8.1), (0.0, -12.2), "A carved dwarven gate in a cliff, with braziers before it"),
 }  # fmt: skip
+
+# how high each stands, metres (measured on seeds 0 and 1; tests/village keeps it true)
+TALL = {
+    "tree house": 20.6, "great tree": 18.7, "bower": 9.2, "pavilion": 11.1, "elven hall": 16.2, "spring": 3.3, "hide tent": 6.5,
+    "great tent": 7.1, "trophies": 5.8, "war fire": 2.0, "orc forge": 4.2, "lookout": 10.8, "beast pen": 2.7, "mine": 7.3, "mine shaft": 4.8,
+    "spoil heap": 2.9, "ore wash": 2.7, "smelter": 4.8, "delved house": 5.0, "mountain hall": 12.3,
+}  # fmt: skip

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .folk import FREE
+from .folk import FREE, TALL
 from .kit import named_rng
 from .people import PEOPLES, People
 from .roofs import PITCH
@@ -149,6 +149,10 @@ class Design:
     extras: list[tuple] = field(default_factory=list)  # (what, numbers ...): sails, a bell, a well head, a fence ...
     door: tuple = (0.0, 0.0)  # where its front door is, for the path to it
     reach: tuple[float, float, float, float] | None = None  # what it covers, for one with no walls of its own (folk.py)
+
+    def tall(self) -> float:
+        """How high it stands: to its eaves, or to its top for one with no walls of its own."""
+        return TALL.get(self.kind) or max((p.eaves for p in self.parts), default=2.0)
 
     def box(self) -> tuple[float, float, float, float]:
         """What it covers with its eaves."""

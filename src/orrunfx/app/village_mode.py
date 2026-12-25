@@ -154,7 +154,7 @@ class VillageMode(DrawMode):
         best = (np.inf, None)
         for name, p in self.places.items():
             q = self.corners(name)
-            high = max((x.eaves for x in p.design.parts), default=1.0)
+            high = p.design.tall()
             xy, z = self.project(np.vstack([q, q + [0, 0, high]]))
             if (z <= 0).any() or not np.isfinite(xy).all() or z.min() >= best[0]:
                 continue
@@ -356,6 +356,8 @@ class VillageBox(_Box):
             for k, s in self.boxes.items():
                 with QSignalBlocker(s):
                     s.setValue(float(now[k]))
+            for w in (self.boxes["wide"], self.boxes["deep"], self.boxes["storeys"], self.cover):
+                w.setEnabled(main is not None)  # a tent, a tree or a mine has no walls to resize and no roof to cover
             with QSignalBlocker(self.cover):
                 self.cover.setCurrentText(str(mine.get("cover") or AS_IT_COMES))
         self.body.setVisible(p is not None)

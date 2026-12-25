@@ -779,3 +779,14 @@ def test_wells_stand_apart():
     w = np.array([(p.x, p.y) for p in o.places if p.need.kind == "well"])
     d = np.hypot(*(w[:, None] - w).transpose(2, 0, 1)) + 1e9 * np.eye(len(w))
     assert len(w) > 5 and np.median(d.min(1)) > 25.0
+
+
+def test_a_kind_without_walls_knows_how_high_it_stands():
+    """Village mode picks a building by the block it fills, so a tree house has to be as tall as it looks."""
+    from orrunfx.village.folk import FREE, TALL
+
+    assert set(TALL) == set(FREE)
+    for kind in FREE:
+        b = build(D.design(kind, P.whose(kind), "", 0.5, 1), "village")
+        top = max([b.boxes()[..., 2].max() if len(b.which) else 0.0] + [np.asarray(s.geo.attribs["point"]["P"])[:, 2].max() for s in b.sheets])
+        assert 0.8 * TALL[kind] < top < 1.2 * TALL[kind], (kind, top)
