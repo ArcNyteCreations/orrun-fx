@@ -84,7 +84,7 @@ def check(m) -> dict:
             continue
         if k not in fields:
             raise ModifierError(f"{m['type']}: no setting {k!r}; it has {', '.join(fields)}")
-        out[k] = _checked(f"{m['type']}: {k}", v, *fields[k])
+        out[k] = checked(f"{m['type']}: {k}", v, *fields[k])
     if out["type"] == "envelope" and of(out, "max") <= of(out, "min"):
         raise ModifierError("envelope: max must be above min")
     if out.get("start") is not None and out.get("end") is not None and out["end"] < out["start"]:
@@ -98,7 +98,7 @@ def _number(what: str, v) -> float:
     return v
 
 
-def _checked(what: str, v, kind, _default, lo, hi):
+def checked(what: str, v, kind, _default, lo, hi):
     if isinstance(kind, tuple):
         if v not in kind:
             raise ModifierError(f"{what} is one of {', '.join(kind)}; got {v!r}")

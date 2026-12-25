@@ -118,7 +118,7 @@ def places(scene, frame: float, frames: dict | None = None) -> list[tuple[str, d
     from ..core import attach as AT
 
     out = []
-    on = AT.attached(getattr(scene, "graph", None))
+    on = AT.carried_names(getattr(scene, "graph", None))
     where = AT.Places(scene.graph, scene, frame, motion.of(scene)) if on else None
     for f in getattr(scene, "forces", ()):
         p = at_frame(f, frame)

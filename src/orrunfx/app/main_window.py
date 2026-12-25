@@ -90,6 +90,7 @@ from ..core import scene_objects as SO
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..core.move_commands import MOVE_COMMANDS
 from ..core.attach_commands import ATTACH_COMMANDS
+from ..core.constraint_commands import CONSTRAINT_COMMANDS
 from ..core.object_commands import OBJECT_COMMANDS
 from ..core.plant_commands import PLANT_COMMANDS, PLANT_READS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
@@ -5800,7 +5801,7 @@ class MainWindow(QMainWindow):
         self._follow_pick()
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, "create_fissure",
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS, "create_fissure",
                     "set_joint", "join_nearest", "remove_joint",
                     "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
@@ -6070,7 +6071,7 @@ class MainWindow(QMainWindow):
             self.edit_mode.on_failed(message)
             if origin == "UI":
                 self.notice(message.split(":", 1)[1].strip(), 8000)
-        if message.split(":", 1)[0] in ATTACH_COMMANDS and origin == "UI":  # why it can't be done, and what to do instead
+        if message.split(":", 1)[0] in (*ATTACH_COMMANDS, *CONSTRAINT_COMMANDS) and origin == "UI":  # why it can't be done, and what to do instead
             self.ops.done_word = ""
             self.notice(message.split(":", 1)[1].strip(), 10000)
         if message.split(":", 1)[0] in SCULPT_COMMANDS:

@@ -51,11 +51,11 @@ MAX_EVALS = 400_000  # graph channel evaluations (frames x animated channels) be
 
 def sim_dict(scene) -> dict:
     """The parts of a scene (or its dict) a simulation reads."""
-    from . import attach
+    from . import attach, constraints
 
     graph = scene.get("graph") if isinstance(scene, dict) else getattr(scene, "graph", None)
     paths = {}
-    if attach.attached(graph):  # what hangs on something acts from where that carries it
+    if attach.carried_names(graph):  # what hangs on something, or follows a path, acts from where that carries it
         if isinstance(scene, dict):
             from ..scene.scene import Scene
 
@@ -71,7 +71,7 @@ def sim_dict(scene) -> dict:
     if d.get("anim"):  # the render camera's keys move no sim
         from .render_camera import without
 
-        d["anim"] = without(d["anim"])
+        d["anim"] = constraints.without(without(d["anim"]))  # (what follows from a constraint's keys is in the paths above)
     if d.get("graph"):  # nor do camera nodes
         from ..camera.nodes import without as no_cameras
 

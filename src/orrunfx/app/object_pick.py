@@ -359,8 +359,12 @@ class Picks:
             return np.zeros(3)
         at, end, node = float(self.win.slider.value()), self.end(got[0]), self.win.selected_node
         F = AT.moved_after(self.graph, node, end, at, e.scene.settings.fps) if end and node in self.graph["nodes"] else np.eye(4)
-        if got[0] not in e.own_space and AT.stages((self.graph.get("props") or {}).get(got[0])):
-            F = AT.Places(self.graph, e.scene, at, e.motion).carried(got[0]) @ F
+        if got[0] not in e.own_space and got[0] in AT.carried_names(self.graph):
+            where = AT.Places(self.graph, e.scene, at, e.motion)
+            F = where.hung(got[0]) @ F
+            own = where.own(got[0])
+            if own is not None and np.allclose(F[:3, :3], np.eye(3), atol=1e-6):  # its constraints turn it about its origin, or take that along
+                F[:3, 3] += (where.carried(got[0]) @ own - where.hung(got[0]) @ own)[:3, 3]
         return F[:3, 3].copy() if np.allclose(F[:3, :3], np.eye(3), atol=1e-6) else None
 
     def ties(self) -> np.ndarray:

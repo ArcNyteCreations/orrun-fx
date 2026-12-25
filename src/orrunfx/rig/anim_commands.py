@@ -19,7 +19,7 @@ from ..anim import curve as C
 from ..anim import keys as K
 from ..anim import modifiers as M
 from ..anim import store as AS
-from ..core import render_camera
+from ..core import attach, constraints, render_camera
 
 ANIM_COMMANDS = ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel")
 SKEL_COMMANDS = ("skel_info", "skel_export")
@@ -139,7 +139,8 @@ class AnimCommands:
             else:
                 st["channels"][path] = ch
             self.scene.anim = st
-            if path not in render_camera.PATHS:  # the render camera never changes a simulation
+            if path not in render_camera.PATHS and not (path.startswith(constraints.OWNER) and attach.for_sim(self.scene) is self.scene):
+                # (the render camera never changes a simulation, nor does a constraint of what is not in one)
                 self._invalidate()
             return
         keys = None if ch is None else C.channel_parts(ch)[0]

@@ -227,7 +227,7 @@ class MoveCommands:
 
     def _carried_at(self, key: str, frame: float) -> np.ndarray | None:
         """What carries ``key`` at a frame, or None when that is not known yet."""
-        return self._places(frame).carried(key) if all(self._cooked_to(p, frame) for p in AT.parents_of(self.scene.graph, key)) else None
+        return self._places(frame).hung(key) if all(self._cooked_to(p, frame) for p in AT.parents_of(self.scene.graph, key)) else None
 
     def _from_its_parent(self, key: str, to, by, given: dict, p: dict | None = None) -> tuple:
         """``to``, ``by`` and the settings with their points and directions told from what carries ``key``: where it goes as that is

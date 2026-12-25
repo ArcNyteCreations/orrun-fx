@@ -560,9 +560,12 @@ class LightingCommands:
                         p["parent"] = now
                     if p.get("parent_later"):
                         p["parent_later"] = [{**r, "parent": now} if r.get("parent") == was else r for r in p["parent_later"]]
+                    if p.get("constraints"):
+                        p["constraints"] = [{**c, "target": now} if c.get("target") == was else c for c in p["constraints"]]
                 out[now if k == was and now is not None else k] = p
             g.data["props"] = out
             if not out:
                 g.data.pop("props")
 
         self._edit("lamp", change)
+        self._constraint_keys(was, now)
