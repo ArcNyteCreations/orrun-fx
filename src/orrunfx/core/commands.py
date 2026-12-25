@@ -3906,7 +3906,6 @@ def _cooks(graph: dict | None) -> dict:
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
              "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene", "weathers", "forces", "outfits")  # fmt: skip
-_DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches")  # of a garment
 
 
 def _sim_part(d: dict) -> dict:
@@ -3920,7 +3919,9 @@ def _sim_part(d: dict) -> dict:
     if "graph" in keys:
         d = {**d, "graph": _cooks(d.get("graph"))}
     if d.get("garments"):
-        d = {**d, "garments": [{k: v for k, v in g.items() if k not in _DRAWN} for g in d["garments"]]}
+        from ..cloth.worn import DRAWN
+
+        d = {**d, "garments": [{k: v for k, v in g.items() if k not in DRAWN} for g in d["garments"]]}
     return {k: d.get(k) for k in keys}
 
 

@@ -119,9 +119,10 @@ class Shell:
 
 
 def hero_shell(g, gm, x: np.ndarray, hem_segments: int = HEM_SEGMENTS, ridge: float = RIDGE,
-               thickness: float | None = None, offset: float = 0.0) -> Shell:  # fmt: skip
+               thickness: float | None = None, offset: float = 0.0, puff: np.ndarray | None = None) -> Shell:  # fmt: skip
     """The thick shell of garment ``g`` (meshed as ``gm``) on cloth positions ``x`` (one frame). ``thickness`` [m] instead of
-    the fabric's own, as asked for, room or no room; ``offset`` moves it across the sheet: -1 all inside, 1 all outside."""
+    the fabric's own, as asked for, room or no room; ``offset`` moves it across the sheet: -1 all inside, 1 all outside.
+    ``puff`` [m] stands each point's outer face up further (quilting)."""
     x = np.asarray(x, float)
     tris = np.asarray(gm.triangles, np.int64)
     n_pts = len(x)
@@ -140,6 +141,8 @@ def hero_shell(g, gm, x: np.ndarray, hem_segments: int = HEM_SEGMENTS, ridge: fl
     lift = h.copy()
     if ridge > 0 and len(pairs):  # the seam allowance stands the cloth up a little along the seam
         lift[sewn] = np.minimum(h[sewn] * (1.0 + ridge), room[vp][sewn])
+    if puff is not None:
+        lift = lift + puff
     if offset:
         x = x + n * (float(offset) * h)[:, None]
     outer = x + n * lift[:, None]

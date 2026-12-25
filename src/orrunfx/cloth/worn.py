@@ -29,10 +29,13 @@ from typing import Any
 
 import numpy as np
 
+from .closures import as_shut, snap_names
+
 SETTLE = 0.6  # seconds the sewn outfit hangs on the resting body before it is kept
 MOVE = 1.2  # seconds the body takes from rest to the first pose
 MEET = 0.25  # the last part of the move, in which the body meets the shot's first frame exactly
 SETTLED = 0.03  # [m/s] cloth slower than this (its 95th percentile) hangs still
+DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches")  # of a garment: how renders draw it
 MOST_SETTLE = 1.5  # seconds to wait for that at most
 SAME_POSE = 0.05  # degrees
 
@@ -175,8 +178,8 @@ def key_of(scene, r: dict) -> str:
     """What was sewn: every pattern, seam and tie of the outfit, and the body it is on. Colours and drawing settings
     do not count."""
     def cut(o) -> dict:
-        d = asdict(o)
-        for k in ("pin", "group", "frays", "size", "sizes"):
+        d = asdict(as_shut(o) if hasattr(o, "closures") else o)  # when it opens is the shot's business, not the fitting's
+        for k in ("pin", "group", "frays", "size", "sizes", "quilt", "bindings", "closures", *DRAWN):
             d.pop(k, None)
         for p in d.get("panels", ()):
             for k in ("layout", "notches", "mirror", "grade"):  # the 2D pattern window's own
@@ -312,14 +315,15 @@ def _stage(scene, r: dict, body, starts_in: dict | None):
     s.settings.cloth_backend = "zozo"
     c = _alone(person(scene, r), [])
     s.characters = [c]
-    s.garments = [copy.deepcopy(g) for g in scene.garments if g.name in pieces]
+    s.garments = [as_shut(copy.deepcopy(g)) for g in scene.garments if g.name in pieces]
+    timed = {n for g in scene.garments if g.name in pieces for n in snap_names(g)}
     s.straps = [copy.deepcopy(g) for g in scene.straps if g.name in pieces]
     s.hardware = [copy.deepcopy(g) for g in scene.hardware if g.name in pieces]
     off = np.asarray(r["at"], float)
     if np.any(off):  # the patterns lie around the person where they stood
         shift(s.garments, s.straps, s.hardware, pieces, -off)
     s.attachments = [copy.deepcopy(a) for a in scene.attachments if a.object in pieces]
-    s.snaps = [copy.deepcopy(n) for n in scene.snaps if n.a in pieces or n.b in pieces]
+    s.snaps = [copy.deepcopy(n) for n in scene.snaps if (n.a in pieces or n.b in pieces) and n.name not in timed]
     s.coupling = [{"source": "character", "target": "cloth", "mode": "one_way"}]
     rec = {**r, "at": [0.0, 0.0, 0.0], "fit": {}}
     s.outfits = [rec]
@@ -387,6 +391,7 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
     :class:`Stopped` when ``tell`` returns True. A shape sewn before is used again when only the pose changed."""
     from ..core.simulation import default_device
     from ..solvers.character import SKIN_FRICTION, character_frames
+    from ..solvers.skin_folds import parted
     from ..scene.scene import PoseKey
 
     c = person(scene, r)
@@ -417,11 +422,18 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
             _alone(c, [PoseKey(0.0, {}), PoseKey(MOVE, {j: (v[0], v[1], v[2]) for j, v in pose.items()})]), fps, device, after=MEET)
         goal = _skin_now(c, fps, device)
         w = np.clip((times - MOVE) / max(times[-1] - MOVE, 1e-6), 0.0, 1.0)[:, None, None]
-        frames = frames * (1.0 - w) + goal[None] * w
+        frames = parted(frames * (1.0 - w) + goal[None] * w, tris, rest_frames[0])
         s = _stage(scene, r, (times, frames, tris, mu), rest)
         start, gaps = _run(s, times[-1] + SETTLE + MOST_SETTLE,
                            lambda a: tell(half + a * (1.0 - half), "moving into the first pose"), times[-1] + SETTLE)
     return {"key": key, "rest": rest, "pose": pose, "start": start, "gaps": {k: round(v, 5) for k, v in gaps.items()}}
+
+
+def resting(c, fps: float, device: str) -> np.ndarray:
+    """A person's skin at rest where they stand: what an outfit is first laid around."""
+    from ..solvers.character import character_frames
+
+    return character_frames(_alone(c, []), fps, device)[1][0]
 
 
 def worn(scene, character: str) -> tuple[np.ndarray, np.ndarray, list[str]] | None:

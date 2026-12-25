@@ -66,7 +66,7 @@ class FastenerStyle:
     shape: str  # dome | flat | pyramid | cone | ring
 
 
-FASTENER_KINDS = ("rivet", "grommet", "stud", "spike")
+FASTENER_KINDS = ("rivet", "grommet", "stud", "spike", "button")
 FASTENER_STYLES: dict[str, FastenerStyle] = {s.name: s for s in (
     FastenerStyle("brass_rivet", "Brass rivet", "rivet", 0.008, 0.002, (0.78, 0.60, 0.25), "brass", "dome"),
     FastenerStyle("copper_rivet", "Copper rivet", "rivet", 0.009, 0.0025, (0.72, 0.40, 0.25), "copper", "dome"),
@@ -76,8 +76,16 @@ FASTENER_STYLES: dict[str, FastenerStyle] = {s.name: s for s in (
     FastenerStyle("copper_stud", "Copper stud", "stud", 0.010, 0.004, (0.72, 0.40, 0.25), "copper", "dome"),
     FastenerStyle("pyramid_stud", "Pyramid stud", "stud", 0.010, 0.005, (0.62, 0.63, 0.65), "steel", "pyramid"),
     FastenerStyle("black_spike", "Black spike", "spike", 0.010, 0.018, (0.06, 0.06, 0.07), "black_steel", "cone"),
+    FastenerStyle("horn_button", "Horn button", "button", 0.018, 0.0035, (0.16, 0.09, 0.05), "horn", "button"),
+    FastenerStyle("wood_button", "Wooden button", "button", 0.020, 0.004, (0.33, 0.19, 0.09), "wood", "button"),
+    FastenerStyle("bone_button", "Bone button", "button", 0.016, 0.003, (0.78, 0.71, 0.58), "bone", "button"),
+    FastenerStyle("brass_button", "Brass button", "button", 0.016, 0.006, (0.78, 0.60, 0.25), "brass", "dome"),
+    FastenerStyle("pewter_button", "Pewter button", "button", 0.016, 0.006, (0.45, 0.45, 0.46), "steel", "dome"),
+    FastenerStyle("wood_toggle", "Wooden toggle", "button", 0.038, 0.010, (0.33, 0.19, 0.09), "wood", "toggle"),
+    FastenerStyle("brass_clasp", "Brass clasp", "stud", 0.034, 0.005, (0.78, 0.60, 0.25), "brass", "dome"),
+    FastenerStyle("steel_clasp", "Steel clasp", "stud", 0.034, 0.005, (0.62, 0.63, 0.65), "steel", "dome"),
 )}  # fmt: skip
-DEFAULT_FASTENER = {"rivet": "brass_rivet", "grommet": "steel_grommet", "stud": "copper_stud", "spike": "black_spike"}
+DEFAULT_FASTENER = {"rivet": "brass_rivet", "grommet": "steel_grommet", "stud": "copper_stud", "spike": "black_spike", "button": "horn_button"}
 
 
 def list_stitch_styles() -> list[dict]:
@@ -152,8 +160,8 @@ def check_fastener(f, panels) -> FastenerStyle:
     if f.panel not in names:
         raise ValueError(f"fastener {f.name!r}: no panel {f.panel!r}")
     if f.to is not None:
-        if f.kind != "rivet" or len(f.to) != 3 or f.to[0] not in names or f.to[0] == f.panel:
-            raise ValueError(f"fastener {f.name!r}: only a rivet joins a second layer, given as (panel, u, v) of another panel")
+        if f.kind not in ("rivet", "button") or len(f.to) != 3 or f.to[0] not in names or f.to[0] == f.panel:
+            raise ValueError(f"fastener {f.name!r}: only a rivet or a button joins a second layer, given as (panel, u, v) of another panel")
     return st
 
 
@@ -418,6 +426,22 @@ def _ring(n: int) -> np.ndarray:
     return np.column_stack([np.cos(a), np.sin(a)])
 
 
+def _lathe(profile: list[tuple[float, float]], seg: int) -> tuple[np.ndarray, np.ndarray]:
+    """A closed turned shape: (radius, z) from the top of its axis to the bottom."""
+    ring = _ring(seg)
+    rows = [np.column_stack([ring * r, np.full(seg, z)]) for r, z in profile[1:-1]]
+    v = np.concatenate([*rows, [[0.0, 0.0, profile[0][1]], [0.0, 0.0, profile[-1][1]]]])
+    n, top = len(rows), len(rows) * seg
+    i = np.arange(seg)
+    j = (i + 1) % seg
+    f = [np.column_stack([np.full(seg, top), i, j])]
+    for k in range(n - 1):
+        a, b, c, d = k * seg + i, k * seg + j, (k + 1) * seg + j, (k + 1) * seg + i
+        f += [np.column_stack([a, d, c]), np.column_stack([a, c, b])]
+    f.append(np.column_stack([np.full(seg, top + 1), (n - 1) * seg + j, (n - 1) * seg + i]))
+    return v, np.concatenate(f)
+
+
 def fastener_shape(st: FastenerStyle, kind: str) -> tuple[np.ndarray, np.ndarray]:
     """A fastener's mesh in its own frame: (x, y) on the cloth, z out of it (z = 0 the cloth face)."""
     r, h = 0.5 * st.diameter, st.height
@@ -441,6 +465,11 @@ def fastener_shape(st: FastenerStyle, kind: str) -> tuple[np.ndarray, np.ndarray
         v = np.concatenate([np.column_stack([base, np.zeros(m)]), [[0.0, 0.0, h]], [[0.0, 0.0, 0.0]]])
         f = [(i, (i + 1) % m, m) for i in range(m)] + [((i + 1) % m, i, m + 1) for i in range(m)]
         return v, np.array(f)
+    if st.shape == "button":  # turned: a raised rim round a dished middle with four holes (dark dimples hold the thread)
+        return _lathe([(0.0, 0.35 * h), (0.62 * r, 0.35 * h), (0.74 * r, 0.95 * h), (0.88 * r, h), (r, 0.7 * h), (r, 0.3 * h), (0.85 * r, 0.0), (0.0, 0.0)], 24)
+    if st.shape == "toggle":  # a peg lying on the cloth
+        v, f = _lathe([(0.0, r), (0.5 * h, 0.94 * r), (0.62 * h, 0.7 * r), (0.5 * h, 0.12 * r), (0.5 * h, -0.12 * r), (0.62 * h, -0.7 * r), (0.5 * h, -0.94 * r), (0.0, -r)], 16)
+        return v[:, [2, 0, 1]] + [0.0, 0.0, 0.62 * h], f
     # dome or flat cap: rings rising to a top point
     rows = 3 if st.shape == "dome" else 1
     v = [np.column_stack([ring * r, np.zeros(seg)])]

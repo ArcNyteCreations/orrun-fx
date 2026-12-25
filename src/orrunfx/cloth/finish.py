@@ -16,14 +16,15 @@ What does not change between frames is worked out once per garment (``Finish``).
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from types import SimpleNamespace
 
 import numpy as np
 from scipy import sparse
 
-from .hero import boundary_edges, hero_shell
+from . import trimmings
+from .hero import boundary_edges, half_thickness, hero_shell, vertex_normals
 
 MOST_SUBDIVISIONS = 4
 CLOSE = 0.012  # seam points further apart than this are left open (a seam still being sewn, a rip) [m]
@@ -202,11 +203,13 @@ class Drawn:
     uv: np.ndarray  # (P, 2) pattern coordinates [m]
     threads: list  # [(points, triangles, linear rgb)]
     fasteners: list  # [(points, triangles, linear rgb)]
+    trims: list = field(default_factory=list)  # bound edges and zippers: [(name, points, triangles, material)]
 
 
 def _look_free(g) -> dict:
     """What the finishing depends on: the pattern, not how thick it is drawn."""
-    return {**asdict(g), "name": "", "solid_thickness": 0.0, "solid_offset": 0.0, "solidify": True, "solid_rim": True, "render_stitches": True}
+    return {**asdict(g), "name": "", "solid_thickness": 0.0, "solid_offset": 0.0, "solidify": True, "solid_rim": True, "render_stitches": True,
+            "quilt": None, "bindings": [], "closures": []}  # fmt: skip
 
 
 def finished(g, x: np.ndarray) -> Drawn:
@@ -230,13 +233,53 @@ def finished(g, x: np.ndarray) -> Drawn:
                 by.setdefault(tuple(fr.style.color), []).extend((c, fr.style.diameter) for c in loose)
             thread = [(*threads(cs), rgb) for rgb, cs in by.items()]
         metal = [(v, t, fp.style.color) for (v, t), fp in zip(tr.meshes(p), tr.fasteners, strict=True)]
+    up, sewn, extra = _tailored(g, f.mesh, p, key, levels)
+    thread += sewn
     if not g.solidify:
-        return Drawn(p, f.mesh.triangles, f.mesh.tri_panel, f.mesh.rest, thread, metal)
-    return Drawn(*solid(g, f.mesh, p), thread, metal)
+        return Drawn(p, f.mesh.triangles, f.mesh.tri_panel, f.mesh.rest, thread, metal, extra)
+    return Drawn(*solid(g, f.mesh, p, up), thread, metal, extra)
 
 
-def solid(g, mesh, p: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    sh = hero_shell(g, mesh, p, hem_segments=4 if g.solid_rim else 1, thickness=g.solid_thickness or None, offset=g.solid_offset)
+@lru_cache(maxsize=8)
+def _quilting(key: str, levels: int, spacing: float):
+    from ..scene.scene import garment_from_dict
+
+    g = garment_from_dict(json.loads(key))
+    mesh = _cached(key, levels, True).mesh  # the same points either way: only the joining differs
+    plain = {i for i, p in enumerate(g.panels) if p.name.startswith(("collar", "pocket", "neckband", "cuff"))}
+    return trimmings.puff(mesh, spacing, plain), trimmings.quilt_threads(mesh, spacing, plain)
+
+
+def _tailored(g, mesh, p: np.ndarray, key: str, levels: int) -> tuple[np.ndarray | None, list, list]:
+    """Quilting, bound edges and zippers on this frame: how far the outer face puffs up, threads, and meshes."""
+    zips = [c for c in g.closures if c["kind"] == "zipper"]
+    if not (g.quilt or g.bindings or zips):
+        return None, [], []
+    n = vertex_normals(p, mesh.triangles)
+    half = np.full(len(g.panels), 0.5 * g.solid_thickness) if g.solid_thickness else half_thickness(g)
+    if not g.solidify:
+        half = np.zeros(len(g.panels))
+    index = {q.name: i for i, q in enumerate(g.panels)}
+    up, thread, extra = None, [], []
+    if g.quilt:
+        up, (ids, w) = _quilting(key, levels, float(g.quilt["spacing"]))
+        if g.render_stitches and len(ids):
+            lift = half[np.asarray(mesh.vertex_panel)[ids[:, 0, 0]]] + 0.3 * trimmings.THREAD
+            ends = np.einsum("sek,sekd->sed", w, p[ids]) + np.einsum("sek,sekd->sed", w, n[ids]) * lift[:, None, None]
+            thread.append((*threads([(e, trimmings.THREAD) for e in ends], 4), tuple(g.quilt.get("color", (0.55, 0.50, 0.40)))))
+    for k, b in enumerate(g.bindings):
+        i = index.get(b["panel"])
+        if i is not None:
+            v, t = trimmings.binding(mesh, p, n, i, int(b["edge"]), float(b["width"]), half[i])
+            extra.append((f"binding{k + 1}", v, t, b["material"]))
+    for c in zips:
+        a, b = (index[c["a"]], int(c["a_edge"])), (index[c["b"]], int(c["b_edge"]))
+        extra.append((f"{c['name']}_zipper", *trimmings.zipper(mesh, p, n, a, b, half[a[0]]), c.get("material", "brass")))
+    return up, thread, extra
+
+
+def solid(g, mesh, p: np.ndarray, puff: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    sh = hero_shell(g, mesh, p, hem_segments=4 if g.solid_rim else 1, thickness=g.solid_thickness or None, offset=g.solid_offset, puff=puff)
     tris, panel = np.asarray(sh.triangles, np.int64), sh.panel
     if not g.solid_rim:
         keep = sh.side != 0

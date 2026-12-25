@@ -427,6 +427,13 @@ class Garment:
     solid_rim: bool = True
     subdivisions: int = 2
     render_stitches: bool = True
+    # drawn on the finished cloth: quilting {"spacing" [m], "pattern": channels or diamonds}, and strips bound round edges
+    # [{"panel", "edge", "width" [m], "material"}]
+    quilt: dict | None = None
+    bindings: list[dict] = field(default_factory=list)
+    # what closes it (cloth/closures.py): [{"name", "kind": buttons or zipper, "a", "b" (panels), "rows": [[u, v on a, u, v on b]],
+    # "opens", "closes": [from, to] seconds or None, "from": top or bottom}]
+    closures: list[dict] = field(default_factory=list)
 
 
 @dataclass

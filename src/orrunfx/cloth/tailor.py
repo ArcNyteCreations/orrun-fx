@@ -1,0 +1,476 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tops, skirts and cloaks with real construction: open fronts, several layers, collars that fold over, cuffs, pockets, pleats,
+hoods on cloaks. ``cloth/outfit.py`` measures the body and drafts the plain blocks; this cuts them into what a tailor would sew.
+
+Everything starts laid out round the body without touching anything and is drawn together by its seams, all layers at once: a coat's
+sleeve starts as a tube round the shirt's, so what is under stays under.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ..scene.scene import Attachment, Fastener, Garment, Panel, Seam, Tack
+from . import outfit as O
+
+LAP = 0.02  # a buttoned front reaches this far past the middle [m]
+AJAR = 0.012  # an open front's edges start this far either side of it
+PLY = 0.007  # between two plies of one garment as they start (a lapped front, a pocket, a turned cuff)
+
+
+def tailored(o: O.Outfit) -> bool:
+    """Whether an outfit's tops need this module (one plain top is cut as it always was)."""
+    tops = [p for p in o.pieces if p.kind == "top"]
+    return len(tops) > 1 or any(
+        p.opening != "none" or p.sides == "open" or p.cuffs != "none" or p.pockets or p.collar == "shirt" for p in tops
+    )
+
+
+def _front(b: O.Block, p: O.Piece, u0: float, depth: float, v_split: float | None, sign: float) -> tuple[list, list[str]]:
+    """Half a front, from ``u0`` past (negative) or short of the middle out to the side, and its edges' names."""
+    neck = [(u, v) for u, v in O._neck(b.neck_half, b.h, depth, p.neckline) if u > max(u0, 0.0) + 0.004]
+    low = b.h - depth
+    if u0 > 0:  # the neckline where the open front cuts it
+        full = np.array([(b.neck_half, b.h), *O._neck(b.neck_half, b.h, depth, p.neckline)])
+        low = float(np.interp(u0, full[::-1, 0], full[::-1, 1]))
+        inner = [(u0, low)]
+    else:
+        inner = [(0.0, low), (u0, low)] if u0 < 0 else [(0.0, low)]
+    pts = [(u0, 0.0), (b.hw + b.fh, 0.0), (b.hw, b.va), b.tip, (b.neck_half, b.h), *neck, *inner]
+    names = ["hem", "side", "arm", "shoulder", *[f"neck{i}" for i in range(len(neck) + 1)]]
+    if u0 < 0:
+        names.append("lap")
+    if v_split is not None and 0.03 < v_split < low - 0.03:
+        pts.append((u0, v_split))
+        names += ["centre", "centre_low"]
+    else:
+        names.append("centre")
+    return [(sign * u, v) for u, v in pts], names
+
+
+def _lengths(outline, names: list[str]) -> list[tuple[int, float]]:
+    pts = np.asarray(outline, float)
+    return [(i, float(np.linalg.norm(pts[(i + 1) % len(pts)] - pts[i]))) for i, n in enumerate(names) if n.startswith("neck")]
+
+
+def _tabard(b: O.Block, p: O.Piece, f: O.Frame, depth: float) -> tuple[list, list[str]]:
+    """A front or back that hangs from the shoulders with open sides."""
+    w = max(b.neck_half + 0.09, f.torso[0] + 0.03)
+    neck = O._neck(b.neck_half, b.h, depth, p.neckline)
+    pts = [(-w - b.fh, 0.0), (w + b.fh, 0.0), (w, b.h - b.drop), (b.neck_half, b.h), *neck, (-b.neck_half, b.h), (-w, b.h - b.drop)]
+    return pts, ["hem", "side_p", "shoulder_p", *[f"neck{i}" for i in range(len(neck) + 1)], "shoulder_n", "side_n"]
+
+
+def belted(f: O.Frame, prof: O.Profile, out: O.Built) -> None:
+    """Note how far a belt and what hangs from it stand out, for the coat that goes over them."""
+    for h in out.hardware:
+        x, y, z = h.position
+        r = math.hypot(x - f.cx, y - f.cy) + math.hypot(*h.half_extents[:2])
+        half = max(h.half_extents)
+        prof.add(lambda vv, z=z, half=half: z - half + np.asarray(vv), lambda vv, r=r: np.full(np.shape(vv), r), np.linspace(0.0, 2 * half, 5))
+
+
+def tops(o: O.Outfit, pieces: list[O.Piece], f: O.Frame, prof: O.Profile, out: O.Built, under: float = 0.0) -> float:
+    """Tops, inner ones first. ``under``: the radius of the widest sleeve already there. Returns the widest now."""
+    for p in pieces:
+        b = O.block(o, p, f)
+        own = 0.0
+        if p.sleeves != "none":
+            reach = max(f.arm_reach(s, 0.05, 0.05 + b.sleeve + b.cap_h) for s in ("l", "r"))
+            own = max(reach + 0.02, b.wc / (2 * math.pi * 0.9), under + O.LAYER_GAP if under else 0.0)
+            if p.cuffs == "turned":
+                own += PLY
+        gap = 2 * max(own, under) + 0.02 if max(own, under) else 0.0
+        _one(o, p, f, b, prof, out, gap, under)
+        under = max(under, own)
+    return under
+
+
+def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
+    mat = p.material or O.DEFAULT_SHEET["top"]
+    name = f"{o.name}_{p.name or 'top'}"
+    if p.sides == "open":
+        gap = 0.0
+        b.fh *= 0.5
+    R, r_of, z_of = O.wrap_top(b, prof, gap)
+    z_hem = float(z_of(np.array([0.0]))[0])
+    if z_hem < 0.02:
+        raise O.OutfitError(f"{p.name or 'top'}: length {p.length!r} reaches the floor on this body")
+    v_at = lambda z: float(np.interp(z, z_of(np.linspace(0, b.h, 50)), np.linspace(0, b.h, 50)))  # noqa: E731
+    panels: list[Panel] = []
+    seams: list[Seam] = []
+    tacks: list[Tack] = []
+    fasteners: list[Fastener] = []
+    closures: list[dict] = []
+    nn = len(O._neck(b.neck_half, b.h, b.depth_f, p.neckline))
+    opened = p.opening == "front"
+    # -- the body: a back, and a front in one piece or two
+    if p.sides == "open":
+        back, bn = _tabard(b, p, f, b.depth_b)
+    else:
+        back = [(-b.hw - b.fh, 0.0), (b.hw + b.fh, 0.0), (b.hw, b.va), b.tip, (b.neck_half, b.h),
+                *O._neck(b.neck_half, b.h, b.depth_b, p.neckline), (-b.neck_half, b.h), (-b.tip[0], b.tip[1]), (-b.hw, b.va)]  # fmt: skip
+        bn = ["hem", "side_p", "arm_p", "shoulder_p", *[f"neck{i}" for i in range(nn + 1)], "shoulder_n", "arm_n", "side_n"]
+    B = O._edges(bn)
+    run: list[tuple[str, int, float, bool]] = []  # the neckline from the middle of the front over the wearer's left shoulder and round
+    sides: dict[str, tuple[str, dict]] = {}
+    if opened:
+        u0 = {"buttons": -LAP, "zipper": 0.004, "clasp": 0.002}.get(p.closure, AJAR)
+        v_low = v_at(f.z_waist - 0.06) if p.closed_to == "waist" else 0.05
+        left, fn = _front(b, p, u0, b.depth_f, v_low if p.closure in ("buttons", "zipper") else None, 1.0)
+        right, _ = _front(b, p, u0, b.depth_f, v_low if p.closure in ("buttons", "zipper") else None, -1.0)
+        F = O._edges(fn)
+        over = PLY if p.closure == "buttons" else 0.0
+        panels.append(O._wrap_panel("front_l", left, mat, f, True, R + over, b.apex, b.h, b.z_top))
+        panels.append(O._wrap_panel("front_r", right, mat, f, True, R, b.apex, b.h, b.z_top))
+        if p.closure == "buttons":  # a line of mesh points down the middle of both plies, for the buttons to go through
+            top_v = b.h - b.depth_f
+            for q, sg in zip(panels, (1.0, -1.0), strict=True):
+                q.folds = [(sg * 0.0, 0.0, sg * 0.0, top_v, 0.0)]
+        sides = {"l": ("front_l", {k: F[k] for k in ("side", "shoulder", "arm")}), "r": ("front_r", {k: F[k] for k in ("side", "shoulder", "arm")})}
+        ln = _lengths(left, fn)
+        run = [("front_l", e, d, False) for e, d in ln[::-1]]
+        after = [("front_r", e, d, True) for e, d in ln]
+    else:
+        if p.sides == "open":
+            front, fn = _tabard(b, p, f, b.depth_f)
+        else:
+            front = [*back[:5], *O._neck(b.neck_half, b.h, b.depth_f, p.neckline), *back[5 + nn:]]
+            fn = bn
+        F = O._edges(fn)
+        panels.append(O._wrap_panel("front", front, mat, f, True, R, b.apex, b.h, b.z_top))
+        sides = {s: ("front", {k: F[f"{k}_{x}"] for k in ("side", "shoulder", "arm") if f"{k}_{x}" in F}) for s, x in (("l", "p"), ("r", "n"))}
+        ln = _lengths(front, fn)
+        k = len(ln) // 2
+        run = [("front", e, d, False) for e, d in ln[:k][::-1]]
+        after = [("front", e, d, False) for e, d in ln[k:][::-1]]
+    run += [("back", e, d, False) for e, d in _lengths(back, bn)[::-1]] + after
+    panels.append(O._wrap_panel("back", back, mat, f, False, R, b.apex, b.h, b.z_top))
+    back_of = {"l": "n", "r": "p"}  # the back's +u is the wearer's right
+    for s, (pn, e) in sides.items():
+        if p.sides != "open":
+            seams.append(Seam(pn, e["side"], "back", B[f"side_{back_of[s]}"]))
+        seams.append(Seam(pn, e["shoulder"], "back", B[f"shoulder_{back_of[s]}"]))
+    # -- sleeves and cuffs
+    if p.sleeves != "none" and p.sides != "open":
+        room = max(0.0, under + O.LAYER_GAP - max(f.arm_reach(s, 0.05, 0.05 + b.sleeve + b.cap_h) for s in ("l", "r")) - 0.02) if under else 0.0
+        if p.cuffs == "band":
+            b.wrist = b.wc  # gathered into the band
+        holes = {s: ((pn, e["arm"]), ("back", B[f"arm_{back_of[s]}"])) for s, (pn, e) in sides.items()}
+        laid = O._sleeves(p, f, b, mat, holes, panels, seams, room=room)
+        if p.cuffs != "none":
+            _cuffs(p, f, b, mat, laid, panels, seams, o.body.height / 1.75)
+    O._orient(panels, seams)
+    # -- what closes the front
+    if opened and p.closure in ("buttons", "zipper"):
+        pts = np.asarray(panels[0].outline, float)
+        v_hi, v_lo = float(pts[F["centre"]][1]), float(pts[(F["centre"] + 1) % len(pts)][1])
+        if p.closure == "buttons":
+            n = p.buttons or max(2, round((v_hi - v_lo) / 0.085))
+            vs = np.linspace(v_hi - 0.018, v_lo + 0.018, n)
+            for i, v in enumerate(vs, 1):
+                fasteners.append(Fastener(f"button{i}", "button", "front_l", 0.0, round(float(v), 5), p.button_style or "", to=("front_r", 0.0, round(float(v), 5))))
+            closures.append({"name": "front", "kind": "buttons", "fasteners": [f.name for f in fasteners], "opens": None, "closes": None})
+        else:
+            seams.append(Seam("front_l", F["centre"], "front_r", F["centre"], reverse=False))
+            closures.append({"name": "front", "kind": "zipper", "a": "front_l", "a_edge": F["centre"], "b": "front_r", "b_edge": F["centre"],
+                             "opens": None, "closes": None})  # fmt: skip
+    elif opened and p.closure == "clasp":
+        v = float(np.asarray(panels[0].outline, float)[F["centre"]][1])
+        tacks.append(Tack(f"front_l:{F['centre']}:0", f"front_r:{F['centre']}:0"))
+        fasteners.append(Fastener("clasp", "stud", "front_l", 0.012, round(v - 0.006, 5), p.button_style or "brass_clasp"))
+    # -- neckline
+    r_neck = float(r_of(np.array([b.h]))[0])
+    if p.collar != "none":
+        _collar(o, p, f, mat, run, r_neck, b.z_top, panels, seams)
+    if p.hood:
+        _hood(o, f, mat, run, b.z_top, panels, seams, prof)
+    # -- pockets
+    if p.pockets:
+        _pockets(p, b, f, mat, panels, seams, tacks, R + 2 * PLY, v_at(f.z_waist), o)
+    g = Garment(name, panels, seams, resolution=o.resolution, sew_time=1.0 if (p.hood or under or p.collar == "shirt") else 0.7, tacks=tacks,
+                fasteners=fasteners, closures=closures)  # fmt: skip
+    trim(g, p)
+    out.garments.append(g)
+    prof.add(z_of, lambda vv: r_of(vv) + (2 * PLY if opened or p.pockets else 0.0), np.linspace(0.0, b.h, 60))
+
+
+def _collar(o, p, f, mat, run, r_neck: float, z_top: float, panels: list, seams: list) -> None:
+    """A band round the neck that meets at the middle of the front, and for a shirt collar the part that turns down over it."""
+    sc = o.body.height / 1.75
+    L = sum(d for _, _, d, _ in run)
+    hc = (0.045 if p.collar == "stand" else 0.032) * sc
+    Lt = 0.9 * L
+    cuts = np.concatenate([[0.0], np.cumsum([d for _, _, d, _ in run])]) - L / 2
+    outline = [(float(u), 0.0) for u in cuts] + [(Lt / 2, hc), (-Lt / 2, hc)]
+    r = max(r_neck, L / (2 * math.pi * 0.93))
+    z = z_top + 0.015 + hc
+    panels.append(O._wrap_panel("collar", outline, mat, f, False, r, None, hc, z))
+    for j, (pn, e, _, along) in enumerate(run):
+        seams.append(Seam("collar", j, pn, e, reverse=not along))
+    if p.collar == "shirt":
+        hf = 0.062 * sc
+        wide = 1.12 * L
+        fall = [(-wide / 2, 0.0), (wide / 2, 0.0), (Lt / 2, hf), (-Lt / 2, hf)]
+        panels.append(O._wrap_panel("collar_fall", fall, mat, f, False, max(r + PLY, wide / (2 * math.pi * 0.95)), None, hf, z + 0.002))
+        seams.append(Seam("collar_fall", 2, "collar", len(run) + 1, reverse=False))
+
+
+def _hood(o, f, mat, run, z_top: float, panels: list, seams: list, prof, gap: float = 0.02) -> None:
+    """Two halves, sewn to the neckline from the middle of the front to the middle of the back, and to each other over the head."""
+    sc = o.body.height / 1.75
+    head = next(pt for pt in f.parts if pt[0] == "head")
+    (_hx, hy, hz), (ha, hb, hh) = head[1], head[2]
+    half = len(run) // 2
+    halves = {"l": run[:half], "r": run[half:][::-1]}
+    Lh = sum(d for _, _, d, _ in halves["l"])
+    D = max(0.30 * sc, 2 * hb + 0.08, Lh + 0.05)
+    Hh = max(0.40 * sc, hz + hh - f.z_shoulder + 0.14)
+    back = [(Lh + 0.02, 0.08 * sc), (D, 0.20 * sc), (D, Hh - 0.12 * sc), (0.75 * D, Hh - 0.015), (0.40 * D, Hh), (0.03, Hh - 0.04)]
+    y_face, xh = hy - hb - 0.025, ha + 0.03
+    rot = O._frame_matrix(np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]))
+    for side, sx in (("l", 1.0), ("r", -1.0)):
+        cuts = np.concatenate([[0.0], np.cumsum([d for _, _, d, _ in halves[side]])])
+        panels.append(Panel(f"hood_{side}", [(float(u), 0.0) for u in cuts] + back,
+                            position=(float(f.cx + sx * xh), float(y_face), float(z_top + gap)), rotation=rot, material=mat))  # fmt: skip
+        for j, (pn, e, _, along) in enumerate(halves[side]):
+            seams.append(Seam(f"hood_{side}", j, pn, e, reverse=(not along) if side == "l" else along))
+    for e in range(half, half + len(back)):
+        seams.append(Seam("hood_l", e, "hood_r", e, reverse=False))
+    r_hood = float(np.hypot(xh, max(abs(y_face - f.cy), abs(y_face + D - f.cy)))) + 0.01
+    prof.add(lambda vv: z_top + gap + np.asarray(vv), lambda vv: np.full(np.shape(vv), r_hood), np.linspace(0.0, Hh, 20))
+
+
+def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float) -> None:
+    tall = 0.07 * sc
+    for side, (r, hem) in laid.items():
+        sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
+        path = f.arm_path(side)
+        if p.cuffs == "turned":  # a second tube outside the sleeve, sewn to its hem
+            w0, w1 = b.wrist + 0.012, b.wrist + (b.wc - b.wrist) * tall / b.sleeve + 0.025
+            q = [(-w0 / 2, 0.0), (w0 / 2, 0.0), (w1 / 2, tall), (-w1 / 2, tall)]
+            cuff = Panel(f"cuff_{side}", q, position=sleeve.position, rotation=sleeve.rotation, wrap_radius=r + PLY, material=mat, spine=sleeve.spine)
+            if sleeve.spine is None:
+                n = O.euler_matrix(sleeve.rotation)[:, 2]
+                cuff.position = _v3(np.asarray(sleeve.position, float) + n * PLY)
+            panels.append(cuff)
+            seams.append(Seam(cuff.name, 0, sleeve.name, 0, reverse=False))
+        else:  # a band the sleeve is gathered into
+            wrist = 2 * math.pi * float(path[np.argmin(np.abs(path[:, 0] - f.arm_len)), 4]) if path is not None else 8 * f.arm_r * 0.8
+            w = wrist + 0.035
+            q = [(-w / 2, 0.0), (w / 2, 0.0), (w / 2, tall), (-w / 2, tall)]
+            d = f.arm_dir[side]
+            cuff = Panel(f"cuff_{side}", q, position=_v3(np.asarray(sleeve.position, float) + d * (tall + 0.008)), rotation=sleeve.rotation,
+                         wrap_radius=r, material=mat, stiffness=4.0)  # fmt: skip
+            if path is not None:
+                cuff.spine = O.spine(path, hem + tall + 0.008, hem - 0.02)
+            panels.append(cuff)
+            seams.append(Seam(cuff.name, 2, sleeve.name, 0, reverse=True))
+        seams.append(Seam(cuff.name, 1, cuff.name, 3))
+
+
+def _v3(x) -> tuple[float, float, float]:
+    return float(x[0]), float(x[1]), float(x[2])
+
+
+def _pockets(p, b, f, mat, panels: list, seams: list, tacks: list, R: float, v_waist: float, o) -> None:
+    """Patch pockets on the front, held along their sides and bottom."""
+    sc = o.body.height / 1.75
+    w, tall = 0.13 * sc, 0.15 * sc
+    spots = [(1, v_waist - 0.06 * sc - tall), (-1, v_waist - 0.06 * sc - tall)][: min(p.pockets, 2)]
+    if p.pockets > 2:  # and on the chest
+        spots += [(1, b.va - 0.02 - 0.12 * sc), (-1, b.va - 0.02 - 0.12 * sc)][: p.pockets - 2]
+    for i, (side, v0) in enumerate(spots, 1):
+        if v0 < 0.03:
+            raise O.OutfitError(f"{p.name or 'top'}: too short for pockets there")
+        chest = i > 2
+        ww, hh = (0.10 * sc, 0.12 * sc) if chest else (w, tall)
+        u = 0.5 * b.hw
+        on = ("front_l" if side > 0 else "front_r") if p.opening == "front" else "front"
+        front = next(q for q in panels if q.name == on)
+        lo, hi = side * u - ww / 2, side * u + ww / 2
+        n_side, n_low = max(2, math.ceil(hh / o.resolution)), max(2, math.ceil(ww / o.resolution))
+        pocket = O._wrap_panel(f"pocket{i}", [(lo, v0), (hi, v0), (hi, v0 + hh), (lo, v0 + hh)], mat, f, True, R, b.apex, b.h, b.z_top)
+        panels.append(pocket)
+        front.folds = [*(front.folds or []), (lo, v0 + hh, lo, v0, 0.0), (lo, v0, hi, v0, 0.0), (hi, v0, hi, v0 + hh, 0.0)]
+        for e, n, at in ((0, n_low, lambda t: (lo + t * ww, v0)), (1, n_side, lambda t: (hi, v0 + t * hh)), (3, n_side, lambda t: (lo, v0 + (1 - t) * hh))):  # noqa: B023
+            for k in range(n + 1):
+                uu, vv = at(k / n)
+                ref = f"{pocket.name}@{uu:.9f},{vv:.9f}"
+                if not any(t.a == ref for t in tacks):
+                    tacks.append(Tack(ref, f"{on}@{uu:.9f},{vv:.9f}"))
+
+
+# -- skirts and cloaks ------------------------------------------------------------------------------------------------
+def pleated_skirt(o, p, f, prof, out, waist_box: str) -> None:
+    """A skirt pleated into its waistband: knife pleats (all one way) or box pleats (in pairs that face each other)."""
+    mat = p.material or O.DEFAULT_SHEET["skirt"]
+    z_top = f.z_hip + O.RISES[p.rise or "mid"]
+    h = z_top - f.hem_z(p.length if p.length != "waist" else "hip")
+    if h < 0.15:
+        raise O.OutfitError("skirt: too short")
+    # each half of the waist is n pleats; a pleat of width w takes 3 w of cloth
+    path = {s: np.vstack([f.waist_quarter(0.012, -1.0, s, z_top)[::-1], f.waist_quarter(0.012, 1.0, s, z_top)[1:]]) for s in (-1.0, 1.0)}
+    arc = {s: float(np.linalg.norm(np.diff(q, axis=0), axis=1).sum()) for s, q in path.items()}
+    n = int(p.pleat_count or max(4, 2 * round(max(arc.values()) / 0.09)))
+    n += n % 2
+    v = np.linspace(0.0, h, 60)
+    panels = []
+    r_in = float(np.max(np.interp(np.linspace(z_top - h, z_top, 60), prof.z, prof.r))) + O.LAYER_GAP
+    R = r_in
+    for side, front in (("front", True), ("back", False)):
+        w = arc[-1.0 if front else 1.0] / n
+        L = 3 * n * w
+        line, creases, ways = _folded(n, w, p.pleats, r_in, f, front)
+        R = max(R, float(np.hypot(line[:, 0] - f.cx, line[:, 1] - f.cy).max()))
+        panel = O._wrap_panel(side, [(-L / 2, 0.0), (L / 2, 0.0), (L / 2, h), (-L / 2, h)], mat, f, front, r_in, None, h, z_top)
+        panel.path = [(round(float(x), 6), round(float(y), 6)) for x, y in line]
+        panel.folds = [(round(c - L / 2, 5), h, round(c - L / 2, 5), 0.0, way * 165.0, way * 70.0) for c, way in zip(creases, ways, strict=True)]
+        panels.append(panel)
+    seams = [Seam("front", 1, "back", 3), Seam("front", 3, "back", 1)]
+    O._orient(panels, seams)
+    g = Garment(f"{o.name}_{p.name or 'skirt'}", panels, seams, resolution=min(o.resolution, 0.025), sew_time=1.0)
+    trim(g, p)
+    out.garments.append(g)
+    _pleat_waist(g, f, p.pleats, n, path, arc, waist_box, out)
+    prof.add(lambda vv: z_top - h + np.asarray(vv), lambda vv: np.full(np.shape(vv), R), v)
+
+
+def _folded(n: int, w: float, kind: str, r_in: float, f, front: bool) -> tuple[np.ndarray, list[float], list[float]]:
+    """The line half a skirt starts along, seen from above: already folded into its pleats, a little open, at no stretch.
+
+    It runs between two circles ``depth`` apart: forward along the outer one, back across to the inner one, forward again.
+    Returns the line, where along the cloth its creases are, and which way each folds (1 = outer crease).
+    """
+    ways: list[float] = []
+    for i in range(n):
+        ways += [-1.0, 1.0] if kind == "box" and i % 2 else [1.0, -1.0]
+    creases = [w * (3 * (i // 2) + 1 + i % 2) for i in range(2 * n)]
+    stops = [0.0, *creases, 3 * n * w]
+
+    def lay(r: float, depth: float) -> tuple[np.ndarray, np.ndarray]:
+        radius = [r + depth / 2, *[r + depth * (way > 0) for way in ways], r + depth / 2]
+        at, turn = [0.0], 0.0
+        for k in range(1, len(stops)):
+            a, b, length = radius[k - 1], radius[k], stops[k] - stops[k - 1]
+            step = math.acos(min(1.0, max(-1.0, (a * a + b * b - length**2) / (2 * a * b))))
+            turn += -step if k % 2 == 0 and k < len(stops) - 1 else step  # the ply between a pleat's two creases runs back
+            at.append(turn)
+        return np.array(at), np.array(radius)
+
+    depth, room = 0.5 * w, 0.485 * 2 * math.pi  # each half goes just under half way round, so the side seams start open
+    r = r_in
+    while lay(r, depth)[0][-1] > room:
+        r *= 1.01
+    turn, radius = lay(r, depth)
+    turn = turn - turn[-1] / 2
+    s = 1.0 if front else -1.0  # u runs to the wearer's left in front and to their right behind
+    line = np.column_stack([f.cx + s * radius * np.sin(turn), f.cy - s * radius * np.cos(turn)])
+    line[-1] += (line[-1] - line[-2]) / np.linalg.norm(line[-1] - line[-2]) * 1e-4  # so rounding never leaves it short
+    return line, creases, ways
+
+
+def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) -> None:
+    """Pin each waist point where the folded pleats put it: along the waist, and further out the more plies lie under it."""
+    from .pattern import build_garment
+
+    gm = build_garment(g.panels, g.seams, g.resolution)
+    z_box = 0.5 * (f.z_hip + O.GAP + f.z_chest)
+    for i, side in enumerate(("front", "back")):
+        s = -1.0 if side == "front" else 1.0
+        w = arc[s] / n
+        ids = np.asarray(gm.panel_edges[i][2])
+        cut = gm.rest[ids, 0]
+        t = cut - cut.min()
+        k = np.minimum((t / (3 * w)).astype(int), n - 1)
+        a = t - 3 * w * k  # into this pleat's cloth
+        ply = np.minimum((a / w).astype(int), 2)
+        along = np.where(ply == 0, a, np.where(ply == 1, 2 * w - a, a - 2 * w))
+        flip = (kind == "box") & (k % 2 == 1)
+        a2 = np.where(flip, 3 * w - a, a)
+        ply = np.where(flip, np.minimum((a2 / w).astype(int), 2), ply)
+        along = np.where(flip, w - np.where(ply == 0, a2, np.where(ply == 1, 2 * w - a2, a2 - 2 * w)), along)
+        lift = 0.010 - 0.004 * ply
+        q = path[s]
+        run = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))])
+        x0 = gm.positions[ids, 0] - f.cx
+        at = k * w + along
+        if (x0[-1] - x0[0]) * (q[-1, 0] - q[0, 0]) < 0:
+            at = arc[s] - at
+        px, py = np.interp(at, run, q[:, 0]), np.interp(at, run, q[:, 1])
+        nrm = np.stack([px, py], 1) / np.maximum(np.hypot(px, py), 1e-9)[:, None]
+        for j in range(1, len(ids) - 1):
+            goal = (float(px[j] + nrm[j, 0] * lift[j]), float(py[j] + nrm[j, 1] * lift[j]), float(gm.positions[ids[j], 2] - z_box))
+            out.attachments.append(Attachment(g.name, f"{side}:2:{j}", box, slide_to=(round(goal[0], 5), round(goal[1], 5), round(goal[2], 5))))
+
+
+def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
+    """A cloak all round the shoulders, open down the front, gathered into a neckband that a clasp holds shut, with or without a hood.
+    Nothing pins it: it hangs from the neck and rests on the shoulders."""
+    mat = p.material or O.DEFAULT_SHEET["cape"]
+    sc = o.body.height / 1.75
+    z_hem = max(f.hem_z(p.length if p.length != "waist" else "hip"), 0.03)
+    lean = math.radians(52.0)  # of the cone from upright: over arms held out, with its top still under the chin
+    k = math.sin(lean)
+    r_top = 0.15 * sc
+    # the lowest it can start and still clear everything under it: the body with its arms, and every layer so far
+    reach = [(prof.z, prof.r)]
+    if skin is not None:
+        reach.append((skin[:, 2], np.hypot(skin[:, 0] - f.cx, skin[:, 1] - f.cy)))
+    for g in out.garments:
+        from .pattern import build_garment
+
+        x = build_garment(g.panels, g.seams, g.resolution).positions
+        reach.append((x[:, 2], np.hypot(x[:, 0] - f.cx, x[:, 1] - f.cy)))
+    z_top = f.z_shoulder + 0.03
+    for z, r in reach:
+        near = (z < f.z_shoulder + 0.05 * sc) & (r > 0)
+        if near.any():
+            z_top = max(z_top, float(np.max(z[near] + (r[near] + 0.02 - r_top) / math.tan(lean))))
+    slant = (z_top - z_hem) / math.cos(lean)
+    slant = min(slant, (f.z_shoulder - z_hem) + 0.16 * sc)  # as long as it will hang, not as far as the cone reaches
+    rho_t, half = r_top / k, math.radians(140.0)
+    rho_b = rho_t + slant
+    phi = k * half
+    m = 16
+    hem = [(rho_b * math.sin(a), rho_b - rho_b * math.cos(a)) for a in np.linspace(-phi, phi, m + 1)]
+    top = [(rho_t * math.sin(a), rho_b - rho_t * math.cos(a)) for a in np.linspace(phi, -phi, m + 1)]
+    body = O._wrap_panel("cloak", hem + top, mat, f, False, k * rho_b, rho_b, slant, z_top)
+    panels, seams = [body], []
+    # the neckband: as long as the neck, the cloak's top gathered into it
+    neck = 2 * math.pi * (f.neck_base() or 0.06) * 0.95 + 0.05
+    tall, step = 0.03 * sc, neck / m
+    band = [(-neck / 2 + i * step, 0.0) for i in range(m + 1)] + [(neck / 2 - i * step, tall) for i in range(m + 1)]
+    r_band = max(r_top, neck / (2 * math.pi * 0.93))
+    panels.append(O._wrap_panel("neckband", band, mat, f, False, r_band, None, tall, z_top + 0.012 + tall))
+    panels[-1].stiffness = 3.0
+    for i in range(m):  # the cloak's top runs from +u to -u, the band's lower edge from -u to +u
+        seams.append(Seam("neckband", i, "cloak", m + 1 + (m - 1 - i), reverse=True))
+    tacks = [Tack(f"neckband:{m}:0", f"neckband:{2 * m + 1}:-1"), Tack(f"neckband:{m}:-1", f"neckband:{2 * m + 1}:0")]
+    if p.hood:
+        # the band's upper edge runs from the wearer's right to their left; the hood's run the other way
+        _hood(o, f, mat, [("neckband", 2 * m - i, step, False) for i in range(m)], z_top + 0.012 + tall, panels, seams, prof, 0.012)
+    g = Garment(f"{o.name}_{p.name or 'cape'}", panels, seams, resolution=max(o.resolution, 0.035), sew_time=1.0, tacks=tacks,
+                fasteners=[Fastener("clasp", "stud", "neckband", round(neck / 2 - 0.012, 5), round(tall / 2, 5), p.button_style or "brass_clasp")])  # fmt: skip
+    trim(g, p)
+    out.garments.append(g)
+
+
+# -- finishing touches ------------------------------------------------------------------------------------------------
+def trim(g: Garment, p) -> None:
+    """Quilting, bound edges and how the garment is drawn."""
+    if p.quilt:
+        g.quilt = {"spacing": float(p.quilt), "pattern": "channels"}
+        g.subdivisions = 3
+        g.contact_offset = max(g.contact_offset, 0.003)
+    if p.binding:
+        sewn = {(s.a, s.a_edge) for s in g.seams} | {(s.b, s.b_edge) for s in g.seams}
+        g.bindings = [{"panel": q.name, "edge": e, "width": 0.012, "material": p.binding}
+                      for q in g.panels if q.name != "neckband" for e in range(len(q.outline)) if (q.name, e) not in sewn and not _held(q, e)]  # fmt: skip
+
+
+def _held(q: Panel, e: int) -> bool:
+    """A patch pocket's sides and bottom are stitched down: only its mouth is bound."""
+    return q.name.startswith("pocket") and e != 2

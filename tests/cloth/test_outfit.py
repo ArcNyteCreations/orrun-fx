@@ -124,7 +124,7 @@ def test_spec_round_trips_and_rejects_unknowns():
         Outfit.from_dict({"pieces": [{"kind": "top", "material": "chainmail"}]})
     with pytest.raises(OutfitError, match="belt"):
         Outfit.from_dict({"pieces": [{"kind": "top", "items": [{"kind": "pouch"}]}]})
-    with pytest.raises(OutfitError, match="one top"):
+    with pytest.raises(OutfitError, match="same name"):
         Outfit.from_dict({"pieces": [{"kind": "top"}, {"kind": "top"}]})
 
 

@@ -503,6 +503,11 @@ class ZozoClothSolver:
             given = getattr(scene, "body_frames", {})  # a fitting's own body (cloth/worn.py)
             for c in scene.characters:
                 times, frames, tris, mu = given[c.name] if c.name in given else character_frames(c, self.fps, device)
+                if c.name not in given and any(r["character"] == c.name and r["fit"] for r in scene.outfits):
+                    from ..cloth.worn import resting  # the same room in the folds as the outfit was fitted with
+                    from .skin_folds import parted
+
+                    frames = parted(frames, tris, resting(c, self.fps, device))
                 self.bodies[c.name] = (times, frames, _solid(frames, tris), mu)
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order
@@ -696,7 +701,10 @@ class ZozoClothSolver:
         dyn = np.nonzero(~static)[0]
         tree = cKDTree(raw)
         k = min(8, len(raw))
-        _, cand = tree.query(mine[dyn], k=k)
+        far, cand = tree.query(mine[dyn], k=k)
+        while k < len(raw) and far.reshape(len(dyn), k)[:, -1].min() < 1e-6:  # more points at one place than were asked for
+            k = min(2 * k, len(raw))  # (a scanned body gathers dozens at the corner of an eye)
+            far, cand = tree.query(mine[dyn], k=k)
         cand = cand.reshape(len(dyn), k)
         perm[dyn] = _first_free(raw, mine[dyn], cand, dyn)
         self._perm = perm

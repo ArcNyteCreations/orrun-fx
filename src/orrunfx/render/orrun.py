@@ -628,6 +628,8 @@ def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
         b.mesh(f"{name}.thread{j}", pts, tris, b.material("cotton", colour=rgb))
     for j, (pts, tris, rgb) in enumerate(d.fasteners):
         b.mesh(f"{name}.fastener{j}", pts, tris, b.material("plastic", colour=rgb))
+    for nm, pts, tris, material in d.trims:
+        b.mesh(f"{name}.{nm}", pts, tris, b.material(material))
     return True
 
 
