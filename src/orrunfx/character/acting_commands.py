@@ -214,7 +214,7 @@ class ActingCommands:
     def _scene_frame(self, m: _Mover) -> float:
         return m.time * float(self.scene.settings.fps)
 
-    def _where(self, frame: float):
+    def _places_at(self, frame: float):
         from ..core import nodegraph as G
         from ..core.attach import Places
 
@@ -227,7 +227,7 @@ class ActingCommands:
         from ..scene.scene_map import oriented_box
 
         if hasattr(b, "keys"):
-            at = self._where(frame).place(b.name) if b.keys else None
+            at = self._places_at(frame).place(b.name) if b.keys else None
             return None if at is None else oriented_box(at[:3, 3], at[:3, :3], b.half_extents)
         start = b.start_pose()
         x, q = self.motion.at(b.name, frame), self.motion.turn_at(b.name, frame)
@@ -442,7 +442,7 @@ class ActingCommands:
             if key in skip or label in skip or max(hi - lo) > places.ENDLESS:
                 continue
             if last_frame(self.scene, self.scene.graph, key) > frames[0]:
-                at = [self._where(f).place(key) for f in frames]
+                at = [self._places_at(f).place(key) for f in frames]
                 made = places.shape(self, key, frames[0]) if all(x is not None for x in at) else None
                 if made and places.shape_meets(made[0], off, np.array(at) @ np.linalg.inv(at[0]), path, 0.12, m.body.height):
                     out.append(label)
