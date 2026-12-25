@@ -114,9 +114,10 @@ class Relax:
         usual = float(np.median(ln))
         self.steps = int(np.clip(2 * (reach / usual) ** 2, 4, 200))
         # each step spreads as far as a point's own edges are long. A head's fine mesh sets the number of steps, and the coarse
-        # elbow was smoothed twice as wide as meant, until its bone came through: points with longer edges go slower
+        # elbow was smoothed twice as wide as meant, until its bone came through: points with longer edges go slower. By the
+        # share and not its square, which would keep the reach the same but left sharp folds in coarse shoulders and knees
         own = np.bincount(np.r_[e[:, 0], e[:, 1]], np.r_[ln, ln], n) / np.maximum(np.bincount(e.ravel(), minlength=n), 1)
-        slow = np.minimum(1.0, (usual / np.maximum(own, 1e-6)) ** 2)
+        slow = np.minimum(1.0, usual / np.maximum(own, 1e-6))
         self.S = (sp.diags(1 - slow) + sp.diags(slow) @ self.S).tocsr()
         self.low, self.high = low * reach, high * reach
         self.nb = np.asarray(A.argmax(1)).ravel()  # the neighbour that turns the frame

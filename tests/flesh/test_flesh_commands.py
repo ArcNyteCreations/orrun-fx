@@ -75,10 +75,11 @@ def test_sliders_go_there_and_back(engine):
 
 
 def test_every_fix_changes_a_setting_that_exists():
-    from orrunfx.flesh.check import MARKS
+    from orrunfx.flesh.check import FOLDS, MARKS, MOVES
     from orrunfx.flesh.model import LIMITS
 
-    assert set(FIXES) == {*MARKS, "broke_down"}
+    assert set(FIXES) == {*MARKS, "folds_mm", "broke_down"}
+    assert set(FOLDS) == set(MOVES)
     assert all(k in LIMITS for _w, change, _t in FIXES.values() for k in change)
 
 

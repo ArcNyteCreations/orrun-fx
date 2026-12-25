@@ -28,12 +28,19 @@ def inside(mesh, pts) -> np.ndarray:
     return out
 
 
-def outside(mesh, pts) -> float:
-    """How far the farthest of the points outside ``mesh`` is from it, 0 if none is [m]."""
+def outsides(mesh, pts) -> np.ndarray:
+    """How far each point is outside ``mesh``, 0 if it is inside [m]."""
     from splatchar.bodyrig.mesh import Surface
 
-    bare = pts[~inside(mesh, pts)]
-    return float(Surface(*mesh).closest(bare, np.zeros_like(bare))[2].max()) if len(bare) else 0.0
+    out, bare = np.zeros(len(pts)), ~inside(mesh, pts)
+    if bare.any():
+        out[bare] = Surface(*mesh).closest(pts[bare], np.zeros_like(pts[bare]))[2]
+    return out
+
+
+def outside(mesh, pts) -> float:
+    """How far the farthest of the points outside ``mesh`` is from it, 0 if none is [m]."""
+    return float(outsides(mesh, pts).max(initial=0.0))
 
 
 def sample(mesh, n: int) -> np.ndarray:
