@@ -57,6 +57,11 @@ def _give(x: np.ndarray, n: np.ndarray, tris: np.ndarray, room: float) -> np.nda
     return _cast(_look, x, n, tris, room, DEEPEST)
 
 
+def room_for(garments) -> float:
+    """The room these garments need in a fold: cloth of coarse triangles can't bend into a tight gap."""
+    return max([ROOM, *(0.7 * float(g.resolution) for g in garments)])
+
+
 def parted(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float = ROOM) -> np.ndarray:
     """``frames`` (K, V, 3) with the skin drawn back wherever it closes on other skin that stood clear of it at ``rest``
     (V, 3), which the cloth was laid around. A frame where nothing closes comes back as it was."""

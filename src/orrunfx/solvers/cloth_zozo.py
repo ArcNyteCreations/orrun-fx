@@ -503,11 +503,11 @@ class ZozoClothSolver:
             given = getattr(scene, "body_frames", {})  # a fitting's own body (cloth/worn.py)
             for c in scene.characters:
                 times, frames, tris, mu = given[c.name] if c.name in given else character_frames(c, self.fps, device)
-                if c.name not in given and any(r["character"] == c.name and r["fit"] for r in scene.outfits):
+                if c.name not in given and (on := {n for r in scene.outfits if r["character"] == c.name and r["fit"] for n in r["pieces"]}):
                     from ..cloth.worn import resting  # the same room in the folds as the outfit was fitted with
-                    from .skin_folds import parted
+                    from .skin_folds import parted, room_for
 
-                    frames = parted(frames, tris, resting(c, self.fps, device))
+                    frames = parted(frames, tris, resting(c, self.fps, device), room_for([g for g in scene.garments if g.name in on]))
                 self.bodies[c.name] = (times, frames, _solid(frames, tris), mu)
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order
