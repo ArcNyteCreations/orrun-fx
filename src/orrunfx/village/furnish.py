@@ -195,11 +195,32 @@ def cask(s: Spot, many=1):
             s.add("caskhoop", (x, 0, z * q), None, (w * q, w * q, 1.0), (0.1, 0.1, 0.1))
 
 
+def sack(s: Spot, at, turn=0.0, long_=0.68, wide=0.42, thick=0.25) -> None:
+    """A full sack lying down: round in the middle, flat along the seams at its ends, slack and creased."""
+    from . import parts as S
+
+    r = s.k.rng
+    n, m = 25, 24
+    u = np.linspace(-1, 1, n)[:, None]
+    a = 2 * np.pi * np.arange(m)[None, :] / m
+    c, d = np.cos(a), np.sin(a)
+    fat = np.sqrt(np.clip(1 - u**4, 0, 1))
+    y = 0.5 * wide * (0.80 + 0.20 * fat + 0.06 * u**8) * np.sign(c) * np.abs(c) ** 0.75
+    z = 0.5 * thick * (0.012 + 0.988 * fat) * np.sign(d) * np.abs(d) ** 0.85
+    q = np.stack([0.5 * long_ * u + 0 * a, y, z], -1).reshape(-1, 3)
+    seed = int(r.integers(1000))
+    q[:, 2] *= 1 + 0.30 * S.noise(q, 3.2, 2, seed)
+    q[:, 2] += 0.5 * thick - 0.25 * thick * (q[:, 0] / (0.5 * long_)) ** 2 + 0.022 * S.noise(q * (1.0, 0.45, 1.0), 9.0, 3, seed + 1)
+    q[:, 2] = np.maximum(q[:, 2], 0.0)
+    q[:, 1] *= 1 + 0.16 * S.noise(q, 3.0, 2, seed + 2)
+    s.k.sheet("cloth", (s.R @ (q @ rot(2, turn).T + at).T).T + s.o, S.grid_tris(n, m, True)[:, ::-1], np.array([0.40, 0.33, 0.21]) * r.uniform(0.75, 1.15))
+
+
 def sacks(s: Spot, many=5):
     r = s.k.rng
-    for i in range(many):
+    for i in range(many):  # three on the ground and the others on top, where two of them meet
         lay = i >= 3
-        s.add(f"cloth{r.integers(3)}", ((i % 3 - 1) * 0.40 + r.normal(0, 0.03), r.normal(0, 0.04), 0.02 + 0.26 * lay), rot(2, r.normal(0, 0.25)), (0.38, 0.30, 4.6), np.array([0.40, 0.33, 0.21]) * r.uniform(0.8, 1.15))
+        sack(s, np.array([(i % 3 - (0.5 if lay else 1.0)) * 0.47 + r.normal(0, 0.02), r.normal(0, 0.05), 0.21 * lay]), 0.5 * np.pi + r.normal(0, 0.14), r.uniform(0.62, 0.72), r.uniform(0.40, 0.46), r.uniform(0.23, 0.27))
 
 
 def crate(s: Spot, many=2):

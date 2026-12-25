@@ -75,7 +75,7 @@ def finals(out: Path, rep: dict) -> dict:
         LP.earth(e, 0.6)
         e.building_add("cottage", seed=3, detail="hero")
         view(e, (0.35, -1.5, 1.6), (-2.9, 1.3, 0.9), 80.0)
-        PS.final(e, name, out, rep)
+        lit(e, name, out, rep, 5.0)  # (measured, it comes out as bright as day: 7.6)
 
     def ruin(name):
         e = Engine()
@@ -174,7 +174,7 @@ def main(argv: list[str]) -> int:
     out.mkdir(parents=True, exist_ok=True)
     LP.skies()
     rep: dict = {}
-    jobs = finals(out, rep) | {"app_village": window(out, rep)}
+    jobs = {"app_village": window(out, rep)} | finals(out, rep)
     bad = 0
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True, check=True).stdout.strip()
     keep = Path.home() / ".cache" / "orrunfx-village-shots" / head  # what earlier runs on this commit have shown already
