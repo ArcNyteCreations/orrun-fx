@@ -1,0 +1,88 @@
+# Sewn film costumes
+
+Arc, 2026-12-25: "There will be alot of fantasy armor and clothing in the movie I am making, we have the garmet creator, but is it
+truely fleshed out?" and "Lets build from a possition of knowledge". Built from the research of the same day (Marvelous Designer's manual,
+the AC9 add-on's docs, film practice). Steps 0, 5 and 3 of its plan, in that order. Commits only, handed to the joining thread after each step.
+
+## Goal
+Pick a person, say what they wear, press one button, and get real sewn clothes on them that hang, swing and are seen thick and
+stitched in the final picture. Most fantasy costumes can be made this way, mail included, and each can be saved and put on someone else.
+
+## Step 0: dress our people
+Tried first: `dress` with an app-made person fails with "no mesh body in the scene". The measuring code itself reads our people well
+(woman, man, child, elder: arms, legs, waist and shoulders found), so the missing part is the way in.
+1. `dress` takes a character of the scene. Patterns are cut to the body at rest (arms out), whatever the first frame's pose is.
+2. **Fitting run.** The clothes are sewn on the resting body, settle, and are then carried to the shot's first pose. What comes out is kept with
+   the garment (`Garment.worn`), so a shot starts dressed at its first frame. The run goes on in the background with progress and can be stopped.
+   If the pattern, the body or the first pose changes, the kept shape no longer counts and the app says so.
+3. Waistbands, belts and cloaks are held by the character itself, not by boxes, so a changed animation never leaves them behind.
+4. Guides on the body: the points a pattern piece can be clicked onto, read from the resting body, plus guides of your own (a tail, a bag).
+5. Clothes tab of the Person page: Describe Outfit.
+6. Final renders: cloth with its thickness, a closed rim, and stitches.
+
+## Step 5: clothing construction
+More than one piece of a kind (shirt, gambeson, coat). Open coats, gambesons (quilted), tabards, cuffs, shirt collars, patch pockets,
+pleats, buttons and zippers that open and close at a time, bound edges, a hooded cloak, outfit files.
+
+## Step 3: chainmail
+Mail as a fabric: a heavy sheet that gives easily one way and locks, measured from the link geometry, with real rings (4-in-1) placed by the
+pattern's own coordinates, drawn as copies. Shirt, coif, skirt.
+
+## Out of scope
+Plates and their joints ("Build plate armor for characters"), scales, fur trim, embroidery, tooled leather, pictures to patterns, tearing
+("Build painted snow and pourable materials").
+
+## Agreed with the armor thread
+`Character.armor` is theirs. Layers from the skin out: base layer, shirt and hose, gambeson, mail, plates, then tabard and cloak. `cloth/outfit.py worn()` gives the
+clothes at rest for cutting plates clear of them; `armory.colliders(character, times)` gives plates for cloth to rest on. An outfit file keeps their "armor" key untouched.
+
+## Checks
+| Check | Limit |
+| --- | --- |
+| Seams shut after fitting, on a woman, a man, a child of 9 and an elder of 75 | widest gap under 12 mm |
+| Cloth inside the body, at rest and through a walk and a sit | no point deeper than 5 mm |
+| Fabric stretch, 99th percentile | under 5 % (belt 10 %) |
+| A shot starts dressed: first frame against the kept shape | under 1 mm |
+| A scene saved before format 50 | opens and renders as it did |
+| Final render: stitches and thickness | pixels of the thread's colour appear; a cut edge is as wide as the fabric |
+| Each new piece of step 5 | sews shut, saves, loads, goes on a second body |
+| Mail rings at rest | each passes through its four neighbours, none cross |
+| Mail sheet | gives more across than along; compared with published measurements of 4-in-1 mail where there are any |
+
+Pictures come from the real app. Under 18 the base layer stays on, as everywhere.
+
+## Blender's settings for this area, and ours
+From Blender 5.3.1 (`bpy`). Have, part or lack; the lacks are listed at the end with what happens to them.
+
+| Blender (Cloth) | Here |
+| --- | --- |
+| Quality steps, Speed | have: quality settings; part: speed through the scene's time |
+| Vertex Mass, Air Damping | have: weight per area of the fabric; air drag |
+| Bending Model (Angular, Linear) | have the better one: true bending stiffness |
+| Tension, Compression, Shear, Bending stiffness | part: stretch and bending, the latter by grain; one membrane stiffness for tension, compression and shear |
+| Damping of each | part: one damping per fabric |
+| Stiffness by vertex group, with maximum | part: by panel, not painted |
+| Internal Springs | lack |
+| Pressure (Pressure, Scale, group) | part: pressure per garment |
+| Pressure: Custom Volume, Target Volume, Fluid Density | lack |
+| Pin Group, Pin Stiffness | have: pins on points, edges and lines, with stiffness, release and path |
+| Sew Cloth, Sewing Force Max | have: seams with stiffness; no upper force needed, seams close slowly |
+| Shrink Factor, group | have per garment, both ways of the grain |
+| Goal (Default, Min, Max, Stiffness, Damping) | part: springy pins |
+| Internal and Collider Friction | part: by fabric and body |
+| Object Collision: Enable, Quality, Distance, Friction, group | have; group through layers |
+| Restitution, Impulse Clamping | not needed: contact never passes through |
+| Self Collision: Distance, Friction, group | have: always on, contact offset |
+| Voxel Cell Size, Target Density and Strength | lack |
+| Gravity, Effector Weights | have gravity, forces with on and off per object |
+| Rest Shape Key, Dynamic Base Mesh | have: the pattern is the rest shape |
+
+| Blender (thickness, fitting) | Here |
+| --- | --- |
+| Solidify: Thickness, Offset, Fill Rim | this build: the same three on a garment |
+| Solidify: Even Thickness, Clamp | this build: always on |
+| Solidify: Material Offset, Crease, groups | lack for cloth |
+| Shrinkwrap, Surface Deform | not needed: the clothes are simulated on the body |
+
+## Results
+Filled in as steps finish.
