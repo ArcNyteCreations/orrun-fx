@@ -77,7 +77,8 @@ def test_light_verb_preset_lamps_and_undo(app, window):
     w._on_handle(g, "x", {"by": [0.5, 0.0, 0.0]}, True)
     wait(app, lambda: abs(next(x for x in w.engine.get_lighting()["lights"]
                                if x["name"] == new)["position"][0] - (pos0[0] + 0.5)) < 1e-6)
-    wait(app, lambda: abs(w.viewport.handles[0].desc["origin"][0] - (pos0[0] + 0.5)) < 1e-6)  # the handle follows
+    # the handle follows: a new one with the lamp's new place (the dragged one's drawing was there from the preview on)
+    wait(app, lambda: abs(w.viewport.handles[0].li["position"][0] - (pos0[0] + 0.5)) < 1e-6)
     g = w.viewport.handles[0]
     target = [0.0, 0.0, 0.0]
     w._on_handle(g, "aim", {"to": target}, True)
