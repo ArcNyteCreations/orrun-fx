@@ -390,3 +390,87 @@ def test_a_spread_out_part_stays_within_the_renderers_levels():
     r = st.tile_channels["colour"].r
     assert cell < BL._finest_cell(v[f]) and len(st.levels) <= MAX_LEVELS and r > 8
     assert st.cell * 8 / r <= cell * 1.01
+
+
+def sheets(folder, **more):
+    """An eye-named wall of 10 cm facing up, a lash card 1 cm over it (its left half a hole, its back a second card), and a
+    cornea over the far half of both."""
+    v, f, uv = quads([(-0.05, -0.05, 0), (-0.05, -0.05, 0.01), (-0.05, 0, 0.02)], 0.1)
+    v[8:, 1] = np.where(v[8:, 1] > 0.01, 0.05, 0)
+    uv[..., 1] = 1 - uv[..., 1]
+    f, uv, of = np.concatenate([f, f[2:4, ::-1]]), np.concatenate([uv, uv[2:4, ::-1]]), np.array([0, 0, 1, 1, 2, 2, 1, 1])
+    solid = np.full((4, 4), 255, np.uint8)
+    hole = np.repeat(np.repeat(np.uint8([[0, 255]]), 32, 0), 16, 1)
+    flat = lambda c: np.full((32, 32, 3), c, np.uint8)  # noqa: E731
+    look = LR.FileLook(of, uv, [LR.Material("Std_Eye_R", flat((200, 40, 40)), LR._orm(0.6, 0.0), solid, None, True),
+                                LR.Material("Std_Eyelash", flat((40, 200, 40)), LR._orm(0.6, 0.0), hole, None, True),
+                                LR.Material("Std_Cornea_R", flat((255, 255, 255)), LR._orm(0.1, 0.0), solid, None, True)], [], **more)
+    pkg = folder / "s_v001" / "s.usda"
+    pkg.parent.mkdir()
+    return pkg, v, f, look, BL.bake(pkg, v, f, look, BL.AUTO)
+
+
+def test_see_through_parts_are_kept_and_follow_the_body(tmp_path):
+    shell = pytest.importorskip("orrunrender.shell")
+    pkg, v, f, _look, _made = sheets(tmp_path)
+    got = BL.find(pkg, f)
+    doc = got.doc
+    assert [(p["name"], p["kind"]) for p in doc["parts"]] == [("Std_Eye_R", "part"), ("Std_Eyelash", "sheet"), ("Std_Cornea_R", "clear")]
+    assert doc["version"] == 3 and not doc["notes"] and len(got.shown) == 2  # the live view keeps to the solid parts
+    moved = v + np.array([0, 0, 0.3])
+    parts = {p[0]: p for p in got.posed_parts(moved, shell.ShellMap)}
+    pts, tris, normals, uv = parts["Std_Eyelash"][3]
+    assert len(tris) == 2 and np.allclose(pts[:, 2], 0.31) and np.allclose(normals, (0, 0, 1))
+    img = LR.read_rgba(parts["Std_Eyelash"][2]["picture"])
+    assert np.allclose(uv[:, 0], (pts[:, 0] + 0.05) / 0.1, atol=1e-6) and img[5, 3, 3] == 0 and (img[5, 28] == (40, 200, 40, 255)).all()
+    hidden = np.zeros(len(v), bool)
+    hidden[4:8] = True
+    assert "Std_Eyelash" not in {p[0] for p in got.posed_parts(moved, shell.ShellMap, hidden)}
+
+
+def test_a_card_shows_its_picture_and_what_is_behind_it(tmp_path):
+    from types import SimpleNamespace
+
+    pytest.importorskip("slangpy")
+    from orrunrender.scene import Camera, Lamp
+    from orrunrender.slang.aov import denoise_features
+    from orrunrender.slang.film import FilmRenderer
+
+    from orrunfx.render import look_scene
+    from orrunfx.render import orrun as O
+
+    pkg, v, f, _look, _doc = sheets(tmp_path)
+    snap = SimpleNamespace(characters={"her": {"mesh": {"points": v, "triangles": f}, "look": BL.find(pkg, f)}})
+    b = O._Builder(O.Shot(scene=None, snap=snap), 32, 32)
+    O._characters(b)
+    b.sc.camera = Camera(position=(0, 0, 0.5), target=(0, 0, 0), up=(0, 1, 0), fov_deg=10.0, width=32, height=32)
+    b.sc.lamps.append(Lamp("point", 5.0, (1, 1, 1), (0.4, -0.3, 1.0), radius=0.05))
+    look_scene.finish(b)
+    b.sc.max_bounces = 1
+    r = FilmRenderer(b.sc)
+    x = np.asarray(r.render(32), float)[..., :3]
+    albedo = np.asarray(denoise_features(r, 4)[0], float)
+    r.close()
+    left, right = x[4:28, 4:13].mean((0, 1)), x[4:28, 19:28].mean((0, 1))
+    assert left[0] > 4 * left[1] and right[1] > 4 * right[0]  # the wall through the hole, the lashes beside it
+    far, near = x[4:13, 4:13].mean((0, 1)), x[19:28, 4:13].mean((0, 1))
+    assert 0.8 < far[0] / near[0] < 1.05  # a cornea is clear
+    assert abs(albedo[24, 24] - albedo[24, 8]).max() < 0.02  # the denoiser is told of the wall, not of a card it can't read
+
+
+def test_cards_take_character_creators_colours(tmp_path):
+    grey = np.full((8, 8, 3), 188, np.uint8)
+    m = LR.Material("Std_Eyelash", grey, LR._orm(0.5, 0.0), np.full((8, 8), 255, np.uint8), None, True)
+    CC._card(m, CC._settings({"Diffuse Color": [149.94] * 3, "Opacity": 0.9}), lambda *_n: None)
+    assert abs(int(m.colour[0, 0, 0]) - 110) <= 1 and m.alpha[0, 0] == 230  # multiplied as light, not as screen numbers
+    says = CC._settings({"Custom Shader": {"Variable": {"ActiveChangeHairColor": 1, "UseRootTipColor": 1, "RootColor": [68, 34, 17],
+                                                        "TipColor": [51, 23, 11], "_1st Dye Color": [200, 100, 50], "_1st Dye Strength": 0.5,
+                                                        "_1st Dye Distribution from Grayscale": [100, 150, 200]}}})  # fmt: skip
+    root = np.zeros((8, 8, 4), np.uint8)
+    root[:, 4:] = 255
+    m = LR.Material("Female_Brow", grey, LR._orm(0.5, 0.0), np.full((8, 8), 255, np.uint8), None, True)
+    CC._card(m, says, lambda n: {"hairrootmap": root}.get(n))
+    assert np.abs(m.colour[0, 0].astype(int) - (68, 34, 17)).max() <= 1 and np.abs(m.colour[0, 7].astype(int) - (51, 23, 11)).max() <= 1
+    m.colour = grey
+    CC._card(m, says, lambda n: {"hairrootmap": root, "hairidmap": np.full((8, 8, 4), 150, np.uint8)}.get(n))
+    assert np.abs(m.colour[0, 0].astype(int) - (134, 67, 34)).max() <= 1  # half dyed where the strands' grey is the dye's

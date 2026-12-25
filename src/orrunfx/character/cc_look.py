@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .look_read import FileLook, Material, _Images, _orm
+from .look_read import FileLook, Material, _Images, _orm, _scaled, _to_linear, _to_srgb
 
 ROWS = 256  # picture rows worked on at a time
 SURE = 0.1  # how clearly a normal map's own shape must say which way its green points
@@ -27,6 +27,9 @@ STEEP = 0.1  # least blue a slope is read from
 MASKS = {"nmuil": ("nose", "mouth", "upperlid", "innerlid"), "cfulc": ("cheek", "forehead", "upperlip", "chin"),
          "en": ("ear", "neck"), "rgba": ("rchannel", "gchannel", "bchannel", "achannel")}
 MASK_NAMES = {"nmuil": "nosemouth", "cfulc": "cheekfore", "en": "earneck", "rgba": "rgbaarea"}  # fmt: skip
+
+
+CARDS = re.compile(r"lash|brow|hair|beard|mustache|moustache", re.I)
 
 
 def _key(s: str) -> str:
@@ -40,6 +43,9 @@ class Settings:
     images: dict[str, str] = field(default_factory=dict)  # basecolor, normal, roughness, normalmapblend, ... : file
     strength: dict[str, float] = field(default_factory=dict)  # of the images that have one, 1 = as painted
     values: dict[str, float] = field(default_factory=dict)  # the shader's numbers
+    colours: dict[str, np.ndarray] = field(default_factory=dict)  # ... and its colours, 0 to 1 as on a screen
+    tint: np.ndarray | None = None  # what the colour picture is multiplied by
+    opacity: float = 1.0
 
 
 def _number(v) -> float | None:
@@ -64,7 +70,17 @@ def _settings(m: dict) -> Settings:
         n = _number(v)
         if n is not None:
             out.values[_key(k)] = n
+        if (c := _colour(v)) is not None:
+            out.colours[_key(k)] = c
+    out.tint = _colour(m.get("Diffuse Color"))
+    n = _number(m.get("Opacity"))
+    out.opacity = 1.0 if n is None else min(max(n, 0.0), 1.0)
     return out
+
+
+def _colour(v) -> np.ndarray | None:
+    ok = isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) and np.isfinite(x) for x in v)
+    return np.clip(np.array(v, np.float32) / 255.0, 0.0, 1.0) if ok else None
 
 
 def read_json(path: Path) -> dict[str, Settings]:
@@ -151,6 +167,43 @@ def _at(img: np.ndarray, h: int, w: int, rows: np.ndarray) -> np.ndarray:
     return x[:, c0] + fc * (x[:, c1] - x[:, c0])
 
 
+def _card(m: Material, s: Settings, picture) -> list[str]:
+    """Lashes, brows and hair cards in place: the material's opacity and tint, and for the hair shader its own colour from
+    root to tip and its dyes. Character Creator doesn't publish that shader: the picture gives light and dark here, the
+    settings the colour."""
+    used = []
+    if s.opacity < 1.0 and m.alpha.max() == 255:  # (less: the file has said it already)
+        m.alpha = _scaled(m.alpha, s.opacity)
+    v, c = s.values, s.colours
+    if v.get("activechangehaircolor") and v.get("useroottipcolor") and "rootcolor" in c and "tipcolor" in c:
+        own = m.colour[..., :3].astype(np.float32) / 255.0
+        h, w = own.shape[:2]
+        rows, grey = np.arange(h), own.mean(-1, keepdims=True)
+        cover = _at(m.alpha.reshape(*m.alpha.shape[:2], -1)[..., :1], h, w, rows).astype(np.float32) + 1e-3
+        shade = np.clip(grey / max(float((grey * cover).sum() / cover.sum()), 1e-3), 0.5, 1.5)
+        root = picture("hairrootmap")
+        t = np.full((h, w, 1), 0.5, np.float32) if root is None else _at(root[..., :1], h, w, rows).astype(np.float32) / 255.0
+        if v.get("invertroottip"):
+            t = 1.0 - t
+        side = {k: min(max(v.get(f"{k}colorstrength", 1.0), 0.0), 1.0) for k in ("root", "tip")}
+        k = side["root"] + t * (side["tip"] - side["root"])
+        out = own + k * ((c["rootcolor"] + t * (c["tipcolor"] - c["rootcolor"])) * shade - own)
+        strands = picture("hairidmap")
+        for n in ("1st", "2nd") if strands is not None else ():
+            dye, span = c.get(f"{n}dyecolor"), c.get(f"{n}dyedistributionfromgrayscale")
+            if dye is not None and span is not None:
+                x = _at(strands[..., :1], h, w, rows).astype(np.float32) / 255.0
+                lo, mid, hi = (float(a) for a in span)
+                on = np.clip(np.minimum((x - lo) / max(mid - lo, 1e-3), (hi - x) / max(hi - mid, 1e-3)), 0.0, 1.0)
+                out += on * min(max(v.get(f"{n}dyestrength", 0.0), 0.0), 1.0) * (dye * shade - out)
+        m.colour = np.round(255.0 * np.clip(out, 0.0, 1.0)).astype(np.uint8)
+        used.append("hair colour")
+    elif s.tint is not None and s.tint.min() < 0.995:
+        m.colour = np.round(255.0 * _to_srgb(_to_linear(m.colour[..., :3] / 255.0) * _to_linear(s.tint))).astype(np.uint8)
+        used.append("tint")
+    return used
+
+
 def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: float,
             sure_up: bool, usual: bool) -> tuple[list[str], list[str]]:  # fmt: skip
     """One material in place: (what was used, notes)."""
@@ -163,6 +216,8 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
 
     if not m.mapped and (got := picture("basecolor")) is not None:
         m.colour, m.mapped = got[..., :3], True
+    if CARDS.search(m.name):
+        used += _card(m, s, picture)
     said = 1.0 if m.normal_scaled else s.strength.get("normal", 1.0)  # (an .mtl's own -bm is applied already)
     if m.normal is None and (got := picture("normal")) is not None:
         m.normal = got[..., :3]

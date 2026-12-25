@@ -25,14 +25,15 @@ import numpy as np
 
 FOLDER = "look"
 MARK = "has_look"  # a file beside the folder: a package that lost its look folder says so
-VERSION = 2  # 2: skin parts that share one shell (``shell``, ``own``); written only when a look has them
+VERSION = 3  # 2: skin parts that share one shell (``shell``, ``own``). 3: see-through sheets. Written only when a look has them
 SKIN_MM = 1.0  # skin cell and texel; a whole body at 1 mm is ~43,000 bricks and needs ~5 GB while it bakes
 AUTO = 0.0  # skin_mm: 1 mm cells with texels as fine as the file's own pictures (``skin_detail``)
 SKIN_MM_RANGE = (0.3, 4.0)
 MOST_LEVELS = 9  # of one store in the renderer (orrunrender.slang.renderer.MAX_LEVELS)
 MOST_R = 64  # texels across a brick's tile, at most
 PART_BRICKS = 20000  # a textured part's cell is its texture's own texel, but no finer than this many bricks allow
-SEE_THROUGH = 0.9  # a part whose mean opacity is under this is not solid
+SEE_THROUGH = 0.9  # a part whose mean opacity is under this is not solid: it is drawn as the sheet it is
+SHEET_PX = 2048  # a sheet's picture is kept up to this size
 SMOOTH_EDGE_M = 2.5e-3  # skin coarser than this gets one Loop step, as scans do (its shell gets the same)
 SKIN_FIT_DE = 9.0  # a part whose typical colour is further than this from any skin is a painted or dressed surface
 SKIN_LIGHT = 0.4  # lightness counts this much of that: the darkest and palest people lie outside the skin model's range
@@ -71,7 +72,7 @@ def _read(img: np.ndarray, uv: np.ndarray) -> np.ndarray:
 
 
 def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
-    """("skin", "part" or "left out" per material, notes)."""
+    """("skin", "part", "sheet" (see-through, with its picture), "clear" (cornea, tears) or "left out" per material, notes)."""
     from splatchar.bodyrig.mesh import components
 
     from . import scan_skin as SS
@@ -93,10 +94,15 @@ def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
         opacity = 1.0
         if (m.alpha < 255).any():
             opacity = float((_read(m.alpha, look.uv[sel])[..., 0].mean(1) * w).sum() / max(w.sum(), 1e-30) / 255.0)
-        shell = re.search("tear|occlu", m.name, re.I) or (solid_eye and re.search("cornea", m.name, re.I))
-        if opacity < SEE_THROUGH or shell:
+        if re.search("tear", m.name, re.I) or (solid_eye and re.search("cornea", m.name, re.I)):
+            kinds.append("clear")
+            continue
+        if opacity < 0.002 or opacity >= SEE_THROUGH and re.search("occlu", m.name, re.I):  # (a solid shade over the eye)
             kinds.append("left out")
             left.append(m.name or f"material {i}")
+            continue
+        if opacity < SEE_THROUGH:
+            kinds.append("sheet")
             continue
         if re.search("lash", m.name, re.I) and not SAYS_SKIN.search(m.name):  # cards: solid, they are dark strips
             kinds.append("left out")
@@ -124,7 +130,7 @@ def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
                              f"it renders a little {'darker' if off > 0 else 'lighter'} than the file")
         kinds.append("skin" if skin else "part")
     if left:
-        notes.append("see-through parts are not drawn: " + ", ".join(left))
+        notes.append("parts with nothing to see in them are not drawn: " + ", ".join(left))
     return kinds, notes
 
 
@@ -249,6 +255,63 @@ def plain_cloth(m) -> list | None:
     return [round(float(x), 5) for x in _to_linear(c[:1] / 255.0)[0]]
 
 
+def _sheet(points, tris, look, sel, picture: Path | None) -> tuple[dict, dict]:
+    """A see-through part as triangles of its own, (arrays, what look.json says of it): body points, so any pose carries it,
+    and with ``picture`` the coordinates in the picture written there (colour and opacity, v up)."""
+    rep, i = welded(points), int(look.material[sel[0]])
+    _u, first = np.unique(np.sort(rep[tris[sel]], axis=1), axis=0, return_index=True)
+    sel = sel[np.sort(first)]  # a card with a back of its own is one sheet
+    v = tris[sel].reshape(-1)  # its own points: a lash and the lid it stands on may move apart
+    if picture is None:
+        ids, inv = np.unique(v, return_inverse=True)
+        return {"ids": ids.astype(np.int32), "tris": inv.reshape(-1, 3).astype(np.int32)}, {}
+    m = look.materials[i]
+    uv = look.uv[sel].reshape(-1, 2).astype(np.float64)
+    uv -= np.floor(uv.min(0) + 1e-6)
+    h, w = (max(m.colour.shape[k], m.alpha.shape[k]) for k in (0, 1))
+    img = np.concatenate([_sized(m.colour[..., :3], w, h), _sized(m.alpha.reshape(*m.alpha.shape[:2], -1)[..., :1], w, h)], -1)
+    whole = uv.max() > 1.0 + 1e-6 or uv.min() < 0.0  # repeats
+    if not whole and min(h, w) > 16:  # only what is used
+        lo = np.maximum(np.floor(uv.min(0) * (w, h)).astype(int) - 2, 0)
+        hi = np.minimum(np.ceil(uv.max(0) * (w, h)).astype(int) + 2, (w, h))
+        img = img[lo[1]:hi[1], lo[0]:hi[0]]
+        uv = (uv * (w, h) - lo) / (hi - lo)
+    big = max(img.shape[:2])
+    if big > SHEET_PX:
+        img = _sized(img, *(max(1, round(n * SHEET_PX / big)) for n in (img.shape[1], img.shape[0])))
+    _write_png(picture, img)
+    uv[:, 1] = 1.0 - uv[:, 1]
+    key = np.c_[v, np.round(uv * 2**22).astype(np.int64)]
+    _u, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    arrays = {"ids": v[first].astype(np.int32), "tris": inv.reshape(-1, 3).astype(np.int32), "uv": uv[first].astype(np.float32)}
+    rough = float(_read(m.orm, look.uv[sel])[..., 1].mean() / 255.0)
+    return arrays, {"picture": picture.name, "roughness": round(rough, 4), "repeats": bool(whole)}
+
+
+def _sized(img: np.ndarray, w: int, h: int) -> np.ndarray:
+    """(h, w, 1, 3 or 4) uint8 at another size, smoothly."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+
+    H, W, n = img.shape
+    if (H, W) == (h, w):
+        return img
+    a = np.full((H, W, 4), 255, np.uint8)
+    a[..., :n] = img
+    kind = QImage.Format.Format_RGBA8888 if n == 4 else QImage.Format.Format_RGBX8888
+    q = QImage(a.tobytes(), W, H, 4 * W, kind).scaled(
+        w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation).convertToFormat(kind)  # fmt: skip
+    return np.frombuffer(q.constBits(), np.uint8, count=4 * w * h).reshape(h, w, 4)[..., :n].copy()
+
+
+def _write_png(path: Path, img: np.ndarray) -> None:
+    from PySide6.QtGui import QImage
+
+    h, w = img.shape[:2]
+    if not QImage(np.ascontiguousarray(img).tobytes(), w, h, 4 * w, QImage.Format.Format_RGBA8888).save(str(path), "PNG"):  # ty: ignore[no-matching-overload]
+        raise OSError(f"{path} can't be written")
+
+
 def _halves(points, tris, sel) -> tuple[np.ndarray, np.ndarray] | None:
     """The triangles ``sel`` cut in two at the widest gap between its loose pieces along any axis (None: no gap)."""
     from splatchar.bodyrig.mesh import components
@@ -327,7 +390,7 @@ def _live_colours(points, tris, look, kinds) -> np.ndarray:
     area = _areas(points, tris)
     for i, m in enumerate(look.materials):
         sel = np.nonzero(look.material == i)[0]
-        if not len(sel) or kinds[i] == "left out":
+        if not len(sel) or kinds[i] not in ("skin", "part"):
             continue
         c = _to_linear(_read(m.colour, look.uv[sel]) / 255.0)
         for k in range(3):  # each corner takes the sample nearest it, and a little of the middle
@@ -409,9 +472,18 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
                     add(look.materials[i].name or f"part {i}", "part", st, own, 0)
         if not parts:
             raise ValueError("every part of the file is see-through")
+        for i, k in enumerate(kinds):
+            sel = np.nonzero((look.material == i) & ok)[0]
+            if k not in ("sheet", "clear") or not len(sel):
+                continue
+            n = len(parts)
+            got, says = _sheet(points, tris, look, sel, tmp / f"sheet{n}.png" if k == "sheet" else None)
+            arrays.update({f"{a}{n}": x for a, x in got.items()})
+            parts.append({"name": look.materials[i].name or f"part {i}", "kind": k, **says, "steps": 0, "bricks": 0})
         np.savez(tmp / "mesh.npz", rest=points, rgb=_live_colours(points, tris, look, kinds),
-                 shown=np.nonzero(kind_of != "left out")[0].astype(np.int32), **arrays)  # fmt: skip
-        doc = {"version": VERSION if any("shell" in p for p in parts) else 1, "topology": topology(tris), "points": len(points), "parts": parts,
+                 shown=np.nonzero(np.isin(kind_of, ("skin", "part")))[0].astype(np.int32), **arrays)  # fmt: skip
+        version = VERSION if any(p["kind"] in ("sheet", "clear") for p in parts) else 2 if any("shell" in p for p in parts) else 1
+        doc = {"version": version, "topology": topology(tris), "points": len(points), "parts": parts,
                "notes": notes + look.notes, "skin_mm": skin_mm,
                "files": {p.relative_to(tmp).as_posix(): p.stat().st_size for p in sorted(tmp.rglob("*")) if p.is_file()}}
         (tmp / "look.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
@@ -442,7 +514,7 @@ class BodyLook:
         self.doc = json.loads((folder / "look.json").read_text(encoding="utf-8"))
         if not isinstance(self.doc, dict):
             raise ValueError(f"{folder}: damaged look")
-        if self.doc.get("version") not in (1, VERSION):
+        if self.doc.get("version") not in range(1, VERSION + 1):
             raise ValueError(f"{folder}: look version {self.doc.get('version')} (this reads up to {VERSION})")
         for name, size in self.doc["files"].items():
             if not (folder / name).is_file() or (folder / name).stat().st_size != size:
@@ -517,7 +589,8 @@ class BodyLook:
 
     def posed_parts(self, posed: np.ndarray, shell_map, hidden=None) -> list[tuple[str, str, Any, Any]]:
         """[(name, "skin" or "part", rest store, shell posed to ``posed``)], and for a plain garment (name, "cloth",
-        linear colour, (points, triangles)). ``shell_map``: ``orrunrender.shell.ShellMap`` (the caller's: character code
+        linear colour, (points, triangles)). See-through parts are (name, "sheet" or "clear", {"picture": Path, "roughness",
+        "repeats"}, (points, triangles, normals, picture coordinates or None)). ``shell_map``: ``orrunrender.shell.ShellMap`` (the caller's: character code
         doesn't import the renderer). ``hidden``: (P,) points under an outfit, whose part of all this is left out."""
         import copy
 
@@ -534,6 +607,15 @@ class BodyLook:
                     tris = tris[~hidden[ids][tris].all(1)]
                 if len(tris):
                     out.append((p["name"], "cloth", p["colour"], (np.asarray(posed, np.float64)[ids], tris)))
+                continue
+            if p["kind"] in ("sheet", "clear"):
+                ids, tris = self.arrays[f"ids{k}"], self.arrays[f"tris{k}"]
+                if hidden is not None:
+                    tris = tris[~hidden[ids][tris].all(1)]
+                if len(tris):
+                    pts = np.asarray(posed, np.float64)[ids]
+                    says = {"picture": self.folder / p["picture"], "roughness": p["roughness"], "repeats": p["repeats"]} if "picture" in p else {}
+                    out.append((p["name"], p["kind"], says, (pts, tris, _smooth(pts, tris, self.rest[ids]), self.arrays.get(f"uv{k}"))))
                 continue
             j = p.get("shell", k)
             if j not in whole:
@@ -554,6 +636,16 @@ class BodyLook:
             if sh is not None and len(sh.tets):
                 out.append((p["name"], p["kind"], st, sh))
         return out
+
+
+def _smooth(pts, tris, rest) -> np.ndarray:
+    """Normals smooth over the sheet, also where points stand on one place at rest (the seams of its picture)."""
+    n = np.cross(pts[tris[:, 1]] - pts[tris[:, 0]], pts[tris[:, 2]] - pts[tris[:, 0]])
+    _u, at = np.unique(np.round(rest * 1e7).astype(np.int64), axis=0, return_inverse=True)
+    at = at.reshape(-1)
+    out = np.stack([np.bincount(at[tris].ravel(), np.repeat(n[:, k], 3), len(_u)) for k in range(3)], 1)[at]
+    size = np.linalg.norm(out, axis=1, keepdims=True)
+    return np.where(size > 1e-30, out / np.maximum(size, 1e-30), (0.0, 0.0, 1.0))
 
 
 @lru_cache(maxsize=64)  # every textured body of a scene, each frame

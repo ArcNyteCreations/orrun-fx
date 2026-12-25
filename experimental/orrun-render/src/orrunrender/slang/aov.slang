@@ -149,7 +149,17 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             for (int j = 0; ; j++)
             {
                 h = scene_query(ro + rd * past, rd, skip >= 0 || j > 0 ? 0.0 : RAY_EPS, tmax - past, 0);
-                if (fr.has_vis == 0 || k != 0 || j >= 256 || h.kind == 0) break;
+                if (k != 0 || j >= 256 || h.kind == 0) break;
+                if (R.g_thin != 0 && h.kind == 1)  // a card whose holes only the picture knows (opacity 0 here): what is behind it
+                {
+                    int cp = R.g_mat_pidx[R.g_tris[h.prim].w];
+                    if (cp >= 0 && R.g_pmats[cp].opacity <= 0.0)
+                    {
+                        past += h.t + 1.0e-5;
+                        continue;
+                    }
+                }
+                if (fr.has_vis == 0) break;
                 int row = h.kind == 4 ? int(R.g_st_hair2[R.g_st_curve[h.prim]].w)
                                       : 1 + (h.kind == 3 ? R.g_inst[h.prim].mat : R.g_tris[h.prim].w);
                 if ((R.g_vis[row].x & 1) == 0) break;

@@ -376,6 +376,8 @@ def line_style(d: dict, owner: str, height: int, groups: dict, gain: float = 1.0
 
 def finish(b) -> None:
     """Gives every material that waits for one its graph (``b``: orrun._Builder), once the camera and the lamps are known."""
+    from orrunrender.principled import Principled
+
     rows, lamps = lamp_rows(b.sc)
     cam, film = b.shot.camera, b.sc.camera.film
     stops = float(getattr(b.shot.look, "exposure", 0.0) or 0.0) + float(((cam.lens if cam is not None else None) or {}).get("exposure", 0.0))
@@ -385,6 +387,9 @@ def finish(b) -> None:
         s, _more = L.load(text)
         mat, g = b.sc.materials[i], {**given, **own}
         plain_material(mat, s, g)
+        if i in b.cards:  # all or nothing where graphs aren't run: nothing, for a card is mostly holes
+            mat.albedo, mat.opacity = (1.0, 1.0, 1.0), 0.0
+            mat.bsdf = Principled(roughness=0.0, ior=1.0, transmission_weight=1.0, thin_walled=True)
         for name, pair in pass_graphs(s, sizes, rows, field, g).items():
             b.sc.look_passes.setdefault(name, {})[i] = pair
         glow = even(s.emit, g)
