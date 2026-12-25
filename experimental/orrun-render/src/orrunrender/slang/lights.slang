@@ -405,7 +405,7 @@ float3 lamp_filter(int m, float3 x, float3 w, float dist)
     {
         int n = int(hw.w);
         float th = acos(clamp(q.z, -1.0, 1.0)) / LIGHTS_PI * float(n - 1);
-        float ph = atan2(-q.y, -q.x) / (2.0 * LIGHTS_PI) * 72.0 + 72.0;
+        float ph = atan2(-q.y, -q.x) / (2.0 * LIGHTS_PI) * 72.0 + 90.0;  // (0 round is the lamp's -y, as Cycles has it)
         int i = min(int(th), n - 2);
         int j = int(ph);
         float fi = th - float(i), fj = ph - float(j);

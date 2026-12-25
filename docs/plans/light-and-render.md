@@ -33,7 +33,7 @@ of it renders bit for bit as before, in the same time.
 | Blender | Here |
 | --- | --- |
 | Light: color, temperature, exposure, normalize, power, radius, spot size and blend, area shape, size, spread, sun angle, volume factor | had them |
-| Light: Diffuse, Glossy, Transmission factors | new |
+| Light: Diffuse, Glossy, Transmission factors | new (in Blender only EEVEE reads them; Cycles ignores them, measured) |
 | Light: Portal | new |
 | Light: Cast Shadow, camera ray visibility | new where film did not draw them |
 | Light nodes: image, IES, blackbody | pattern (picture, IES), temperature; any other node tree on a lamp: not |

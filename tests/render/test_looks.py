@@ -371,3 +371,34 @@ def test_a_window_room_looks_the_same_in_the_renderer():
     want = V.evaluate([outs[0]], len(p), {"P": p, "N": n, "sh_ng": n, "sh_view": -d})[0].reshape(h, w, 3)
     off = np.abs(film - want).max(-1)
     assert np.median(off) < 0.01 * want.mean() and (off < 0.1 * want.mean()).mean() > 0.7, (np.median(off), want.mean(), film.mean())
+
+
+def test_a_window_rooms_edges_stand_where_a_built_rooms_would():
+    """From three places: the floor and ceiling of the flat room cover the pixels a real box's would, within one pixel."""
+    from PIL import Image, ImageDraw, ImageFilter
+
+    from orrunfx.core import room_nodes as R
+
+    W, H, D, n = 4.0, 2.8, 4.5, 200
+    s = {k: V.const(v) for k, v in dict(width=W, height=H, depth=D, seed=0.0, variety=0.0, daylight=1.0, lamps=0.0, lit=0.0, warmth=6500.0,
+                                        curtains=0.0).items()}
+    s |= {"at": None, "move": V.const((0.0, 0.0, 0.0), "vector"), "walls": V.const((0.02, 0.02, 0.7), "colour"), "floor": V.const((0.7, 0.02, 0.02), "colour")}
+    glow = R._room(s, {"furniture": False}, None)[0]
+    y, x = np.mgrid[0:n, 0:n]
+    p = np.stack([(x + 0.5) / n * W, 0 * x, (1 - (y + 0.5) / n) * H], -1).reshape(-1, 3)  # one window, its room behind it (+y)
+    for eye in ([2.0, -3.0, 1.4], [-1.0, -4.0, 2.6], [6.0, -2.5, 0.6]):
+        d = p - eye
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        out = V.evaluate([glow], len(p), {"P": p, "N": np.broadcast_to([0.0, -1.0, 0.0], p.shape), "sh_ng": np.broadcast_to([0.0, -1.0, 0.0], p.shape),
+                                          "sh_view": -d})[0].reshape(n, n, 3)
+        red, blue = out[..., 0], out[..., 2]
+        for z, got in ((0.0, red > 3 * blue), (H, (np.abs(red / np.maximum(blue, 1e-9) - 0.8 / 0.78) < 0.3) & (y < 0.45 * n))):  # (lower down: skirting)
+            corners = np.array([(0, 0, z), (W, 0, z), (W, D, z), (0, D, z)], float)
+            t = -eye[1] / (corners[:, 1] - eye[1])
+            q = np.array(eye) + t[:, None] * (corners - eye)  # where the pane shows each corner
+            im = Image.new("L", (n, n))
+            ImageDraw.Draw(im).polygon([(a / W * n - 0.5, (1 - b / H) * n - 0.5) for a, b in q[:, [0, 2]]], fill=255)
+            least, most = (np.asarray(im.filter(k(3))) > 0 for k in (ImageFilter.MinFilter, ImageFilter.MaxFilter))
+            edge = np.zeros((n, n), bool)
+            edge[2:-2 if z == 0.0 else int(0.45 * n), 2:-2] = True
+            assert least.sum() > 200 and not (least & ~got & edge).any() and not (got & ~most & edge).any(), (eye, z)

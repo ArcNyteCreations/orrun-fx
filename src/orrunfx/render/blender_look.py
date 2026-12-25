@@ -96,6 +96,8 @@ def _on_lamp(lamp, o, d: dict) -> None:
     for ours, theirs in (("diffuse", "diffuse_factor"), ("glossy", "specular_factor"), ("transmission", "transmission_factor")):
         if ours in d:
             setattr(lamp, theirs, d[ours])
+    if d.get("cast_shadow") is False:
+        lamp.use_shadow = False
     if d.get("roll"):
         o.rotation_euler = (o.rotation_euler.to_matrix() @ Matrix.Rotation(math.radians(d["roll"]), 3, "Z")).to_euler()
     if d.get("visible_camera"):
