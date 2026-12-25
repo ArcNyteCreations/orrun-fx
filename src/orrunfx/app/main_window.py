@@ -11,7 +11,7 @@ on the worker thread; the window only draws snapshots and sends commands.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import re
 import html
@@ -156,6 +156,9 @@ from .viewport import Viewport
 from .widgets import Area, AreaHeader, EditorFocus, LinesEdit, PlaceholderCombo, PropPanel, ReflowBar, icon_button, join
 from .geo_jobs import GeoJobs
 from .worker import SimWorker, Snapshot
+
+if TYPE_CHECKING:
+    from .render_view import RenderView
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many",
@@ -727,6 +730,7 @@ class MainWindow(QMainWindow):
         self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
         self.match_window = None  # File > Match Points, made when first opened
+        self.render_view: RenderView | None = None  # Render > View Render, made when first opened
         self.story_window = None  # Render > Story, made when first opened
         self._fitting = False
         self.character_show = "mesh"  # how characters show in the viewport: mesh, surfels or compare
@@ -1166,6 +1170,9 @@ class MainWindow(QMainWindow):
         self.act_render_settings = A("Render Settings…", self.render_settings, None, "options",
                                      tip="Size, samples, denoise, spectral, camera and output path of final renders "
                                          "(saved with the scene)")
+        self.act_view_render = A("View Render", lambda: self.show_render(), "F11", "render_still",
+                                 tip="Look closely at the finished renders: zoom, exposure, layers, pixel values, and two of "
+                                     "them side by side  (F11)")
         self.act_stop_render = A("Stop Render", self.stop_render, None, "cancel",
                                  tip="Stop the final render that is running (frames already written stay)  (Esc)")
         self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, None, "render_animation",
@@ -1175,7 +1182,7 @@ class MainWindow(QMainWindow):
         self.act_story = A("Story…", lambda: self.show_story(), None, "time",
                            tip="Put shots in order, trim them, add titles, subtitles and sound, and make one video of them")
         self.render_menu = menu("Render", [self.act_render_image, self.act_render_animation, self.act_render_settings,
-                                           self.act_stop_render, None, self.act_story, None, self.act_save_image, self.act_flipbook])
+                                           self.act_stop_render, None, self.act_view_render, self.act_story, None, self.act_save_image, self.act_flipbook])
         self.export_menu.addSeparator()  # pictures are exports too (File > Export lists every file written)
         self.export_menu.addActions([self.act_save_image, self.act_flipbook])
         self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
@@ -6184,9 +6191,9 @@ class MainWindow(QMainWindow):
         if scene.gas_domains and snap.gas_volume is None and snap.gas_points is None:
             keep += ["gas_points", "gas_density", "gas_heat", "gas_voxel", "gas_volume"]
         if scene.mpm_bodies and not snap.mpm:
-            keep += ["mpm", "mpm_radius", "mpm_surfaces", "mpm_grains"]
+            keep += ["mpm", "mpm_radius", "mpm_surfaces", "mpm_grains", "flows"]
         if getattr(scene, "liquid_bodies", None) and not snap.liquid_surfaces:
-            keep += ["liquid_surfaces"]
+            keep += ["liquid_surfaces", "flows"]
         return replace(snap, **{k: getattr(was, k) for k in keep})
 
     def _scrub(self, frame: int) -> None:
@@ -6845,8 +6852,6 @@ class MainWindow(QMainWindow):
         return fr is not None and fr.stop()
 
     def _render_finished(self, out: dict) -> None:
-        from .final_render import RenderResult
-
         res = out["results"]
         ok = [r for r in res if "error" not in r]
         bad = [r for r in res if "error" in r]
@@ -6871,8 +6876,22 @@ class MainWindow(QMainWindow):
         self.render_panel.box.done(f"Saved {last['png']}" if len(ok) == 1 else f"Saved {len(ok)} frames in {Path(last['png']).parent}", last["png"])
         if getattr(self, "_quiet_render", False):  # tests and MCP-driven runs skip the result window
             return
-        RenderResult(self, last["png"], last.get("exr"), out["notes"], sum(r.get("seconds", 0.0) for r in ok),
-                     bool(last.get("denoised")), last.get("video")).show()
+        files = f"Saved {last.get('video') or last['png']}" + (f" and {last['exr']}" if last.get("exr") else "")
+        info = f"{files}  ·  {sum(r.get('seconds', 0.0) for r in ok):.0f} s{'  ·  denoised' if last.get('denoised') else ''}"
+        self.show_render().add(last["png"], last.get("exr"), out["jobs"][res.index(last)].get("look"), info, out["notes"])
+
+    def show_render(self) -> RenderView:
+        """Render > View Render: the finished pictures, to look at closely and compare (app/render_view.py)."""
+        from .render_view import RenderView
+
+        def look() -> dict:
+            rs = self.engine.scene.render
+            return {"view": rs.view, "display": rs.display, "options": dict(getattr(rs, "options", None) or {})}
+
+        if self.render_view is None:
+            self.render_view = RenderView(self, look)
+        self.render_view.open_window()
+        return self.render_view
 
     def save_viewport_image(self, path: str | None = None) -> str | None:
         if not path:
@@ -10518,6 +10537,8 @@ class MainWindow(QMainWindow):
             self.story_window.shutdown()
         if self.match_window is not None:
             self.match_window.results.close()  # a body still being read must not land on a closed window
+        if self.render_view is not None:
+            self.render_view.release()
         self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()

@@ -245,17 +245,39 @@ def moves(vol: Volume) -> bool:
         and len(vol.velocity.tiles) > 0 and bool(np.any(vol.velocity.blocks))
 
 
+def _coarse(g: Grid, dens: Grid) -> dict[tuple, np.ndarray]:
+    """A velocity grid by the density's leaves, each (4, 4, 4, 3): a value every other voxel. It may come so (blocks of 4), on
+    the density's own lattice, or on any other."""
+    b = np.nan_to_num(np.asarray(g.blocks, np.float32))
+    tiles = [tuple(t) for t in np.asarray(g.tiles, np.int64).tolist()]
+    if b.shape[1] == 4:
+        return dict(zip(tiles, b, strict=True))
+    h, H = float(dens.voxel_size), float(g.voxel_size)
+    if abs(H / h - 1.0) < 1e-4 and np.allclose(g.translation, dens.translation, atol=1e-3 * h):
+        return dict(zip(tiles, b.reshape(len(b), 4, 2, 4, 2, 4, 2, 3).mean((2, 4, 6)), strict=True))
+    at = {t: i for i, t in enumerate(tiles)}
+    cells = np.stack(np.meshgrid(*[np.arange(4)] * 3, indexing="ij"), -1).reshape(-1, 3) * 2 + 0.5
+    out = {}
+    for t in np.asarray(dens.tiles, np.int64):
+        v = np.round(((t * 8 + cells) * h + np.asarray(dens.translation) - np.asarray(g.translation)) / H).astype(np.int64)
+        leaf, place = v // 8, v % 8
+        rows = np.array([at.get(tuple(q), -1) for q in leaf.tolist()])
+        if (rows >= 0).any():
+            out[tuple(t.tolist())] = np.where((rows >= 0)[:, None], b[rows, place[:, 0], place[:, 1], place[:, 2]], 0.0).reshape(4, 4, 4, 3)
+    return out
+
+
 def _motion(vol: Volume, keys: dict, longest: float) -> np.ndarray:
     """The leaves' velocities [voxels a frame], (rows, 4, 4, 4, 3). Adds the empty leaves that gas reaches within
     ``longest`` frames to ``keys``; what blows there goes on as fast as the gas next to it."""
     g = vol.velocity
     k = float(vol.velocity_scale) / float(vol.density.voxel_size)
-    b = np.asarray(g.blocks, np.float32).reshape(len(g.tiles), 4, 2, 4, 2, 4, 2, 3).mean((2, 4, 6)) * k
-    b = np.nan_to_num(b)
+    given = _coarse(g, vol.density)
     top = MAX_REACH / max(longest, 1e-9)
-    b *= np.minimum(1.0, top / np.maximum(np.linalg.norm(b, axis=-1, keepdims=True), 1e-30))
-    given = {tuple(t): i for i, t in enumerate(np.asarray(g.tiles, np.int64).tolist())}
-    vel = {t: b[given[t]] for t in keys if t in given}
+    for t, b in given.items():
+        b = b * k
+        given[t] = b * np.minimum(1.0, top / np.maximum(np.linalg.norm(b, axis=-1, keepdims=True), 1e-30))
+    vel = {t: given[t] for t in keys if t in given}
     # rings of leaves outwards, as far as each gas leaf's own speed carries
     near = [(i, j, m) for i in (-1, 0, 1) for j in (-1, 0, 1) for m in (-1, 0, 1) if i or j or m]
     front = {}
@@ -278,7 +300,7 @@ def _motion(vol: Volume, keys: dict, longest: float) -> np.ndarray:
         for q, (reach, total, n) in found.items():
             mean = total / n
             keys[q] = len(keys)
-            vel[q] = b[given[q]] if q in given else np.broadcast_to(mean.astype(np.float32), (4, 4, 4, 3))
+            vel[q] = given[q] if q in given else np.broadcast_to(mean.astype(np.float32), (4, 4, 4, 3))
             if reach > 0.0:
                 front[q] = (reach, mean)
     out = np.zeros((len(keys), 4, 4, 4, 3), np.float32)

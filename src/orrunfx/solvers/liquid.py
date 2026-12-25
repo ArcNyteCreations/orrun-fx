@@ -946,6 +946,20 @@ class LiquidSolver:
         t.surface_stores, t.surface_key = out, self.frame_calls
         return out
 
+    def surface_flows(self) -> dict:
+        """How fast each of ``surface_stores``' surfaces goes (core/flow_cells.py), by the same names: motion blur."""
+        from ..core.flow_cells import cells_of
+
+        if not self.c.n or not self.bodies:
+            return {}
+        x, v, f = self.c.read("x"), self.c.read("v"), self.c.read("flag")
+        name, cell = self.bodies[0].name, 2.0 * float(self.c.dx)
+        out = {name: cells_of(x[f == 0], v[f == 0], cell), name + SPRAY: cells_of(x[f == 1], v[f == 1], cell)}
+        if self.foam is not None and self.foam.n:
+            a = self.foam.read()
+            out[name + FOAM] = cells_of(a[:, :3], a[:, 3:6], cell)
+        return {k: c for k, c in out.items() if c is not None}
+
     def sea_meshes(self) -> dict:
         """The open sea drawn round an ocean tank: {the water's name + SEA: (points, triangles)}, a sheet with the tank
         left out. Its triangles stay the same from frame to frame."""

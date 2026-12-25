@@ -27,7 +27,6 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, Signal
-from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
@@ -397,8 +396,10 @@ class FinalRender(QObject):
                     more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps),
                                      "lines": lines_of(scene, [f for _, f in pairs])}
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
-                O.write_job(path, built, per_frame, exr, png, float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)), **more)
-                self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files})
+                exposure = float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0))
+                O.write_job(path, built, per_frame, exr, png, exposure, **more)
+                self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files, "look": {
+                    "view": settings.view, "display": settings.display, "exposure": exposure, "options": dict(settings.options or {})}})
         finally:
             if keep is not None:
                 win._scrub(keep)
@@ -805,39 +806,9 @@ class RenderSettingsDialog(QDialog):
         return True
 
 
-class RenderResult(QDialog):
-    """The finished picture (the display PNG), with where its files went."""
-
-    def __init__(self, parent, png: str, exr: str | None, notes: list[str], seconds: float, denoised: bool,
-                 video: str | None = None):
-        super().__init__(parent)
-        self.setObjectName("renderResult")
-        self.setWindowTitle(f"Render: {Path(png).name}")
-        lay = QVBoxLayout(self)
-        files = f"Saved {video or png}" + (f" and {exr}" if exr else "")
-        info = QLabel(f"{files}  ·  {seconds:.0f} s{'  ·  denoised' if denoised else ''}")
-        info.setObjectName("faint")
-        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        lay.addWidget(info)
-        for n in notes:
-            lab = QLabel(n)
-            lab.setObjectName("faint")
-            lab.setWordWrap(True)
-            lay.addWidget(lab)
-        pic = QLabel()
-        pic.setPixmap(QPixmap(png))
-        if pic.pixmap().isNull():  # a video, or a format the window can't show
-            pic.setText("Open the file to see it")
-        area = QScrollArea()
-        area.setWidget(pic)
-        lay.addWidget(area, 1)
-        px = pic.pixmap()
-        self.resize(min(1600, px.width() + 40), min(1000, px.height() + 100 + 20 * len(notes)))
-
-
 def render_main(argv: list[str]) -> int:
     """``python -m orrunfx.app --render <jobs>``: the render worker."""
     return O.worker_main(argv)
 
 
-__all__ = ["FinalRender", "RenderResult", "RenderSettingsDialog", "render_main", "shot_from_view"]
+__all__ = ["FinalRender", "RenderSettingsDialog", "render_main", "shot_from_view"]

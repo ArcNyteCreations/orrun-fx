@@ -896,24 +896,24 @@ class Scene:
                 sh = f.shell
                 if not hasattr(sh, "tris"):  # flow.FlowShell
                     arrays.update({f"shell{k}/flow_{n}": getattr(sh, n) for n in ("rest_shell", "tets", "prev", "next")})
-                    continue
-                arrays.update({f"shell{k}/rest": sh.rest, f"shell{k}/tris": sh.tris, f"shell{k}/h_in": sh.h_in,
-                               f"shell{k}/h_out": sh.h_out, f"shell{k}/rest_normals": sh.rest_normals,
-                               f"shell{k}/posed": sh.posed, f"shell{k}/posed_normals": sh.posed_normals})
-                if sh.tet_tri is not None:  # some of its tets are left out (a piece of a shell, a folded crease)
-                    arrays.update({f"shell{k}/tets": sh.tets, f"shell{k}/tet_tri": sh.tet_tri})
-                arrays[f"shell{k}/trims"] = np.asarray(sh.trims)
-                arrays[f"shell{k}/sheet"] = np.asarray(sh.sheet)
-                if sh.whole is not None:  # a piece: which shell of the scene's it was cut from, and that one's tets
-                    first = min(shells[id(x.shell)] for x in self.fields if x.shell is not None
-                                and x.shell.whole is sh.whole and id(x.shell) in shells)
-                    arrays[f"shell{k}/whole"] = np.asarray(first)
-                    if first == k:
-                        arrays[f"shell{k}/whole_tets"] = sh.whole.tets
-                if sh.subdiv is not None:  # the solver's sheet -> the shell's (Loop steps), as triplets
-                    S = sh.subdiv
-                    arrays.update({f"shell{k}/S_rows": S.rows, f"shell{k}/S_cols": S.cols,
-                                   f"shell{k}/S_vals": S.vals, f"shell{k}/S_shape": np.asarray(S.shape)})
+                else:
+                    arrays.update({f"shell{k}/rest": sh.rest, f"shell{k}/tris": sh.tris, f"shell{k}/h_in": sh.h_in,
+                                   f"shell{k}/h_out": sh.h_out, f"shell{k}/rest_normals": sh.rest_normals,
+                                   f"shell{k}/posed": sh.posed, f"shell{k}/posed_normals": sh.posed_normals})
+                    if sh.tet_tri is not None:  # some of its tets are left out (a piece of a shell, a folded crease)
+                        arrays.update({f"shell{k}/tets": sh.tets, f"shell{k}/tet_tri": sh.tet_tri})
+                    arrays[f"shell{k}/trims"] = np.asarray(sh.trims)
+                    arrays[f"shell{k}/sheet"] = np.asarray(sh.sheet)
+                    if sh.whole is not None:  # a piece: which shell of the scene's it was cut from, and that one's tets
+                        first = min(shells[id(x.shell)] for x in self.fields if x.shell is not None
+                                    and x.shell.whole is sh.whole and id(x.shell) in shells)
+                        arrays[f"shell{k}/whole"] = np.asarray(first)
+                        if first == k:
+                            arrays[f"shell{k}/whole_tets"] = sh.whole.tets
+                    if sh.subdiv is not None:  # the solver's sheet -> the shell's (Loop steps), as triplets
+                        S = sh.subdiv
+                        arrays.update({f"shell{k}/S_rows": S.rows, f"shell{k}/S_cols": S.cols,
+                                       f"shell{k}/S_vals": S.vals, f"shell{k}/S_shape": np.asarray(S.shape)})
             if id(f.bricks) not in stores:
                 stores[id(f.bricks)] = len(stores)
                 from .field import to_arrays

@@ -81,6 +81,7 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "Ctrl+`", "Show Handles", "Ctrl+` (Show Gizmos)", "Enter (Show Handles)", owner="Houdini core"),
     K("window", "]", "Next Handle", "", "", owner="Houdini core"),
     K("window", "[", "Previous Handle", "", "", owner="Houdini core"),
+    K("window", "F11", "View Render", "="),
     K("window", "F12", "Render Image", "=", "Ctrl+F12"),
     K("window", "Ctrl+F12", "Render Animation", "="),
     K("window", "Ctrl+1", "Layout Workspace"),

@@ -153,6 +153,8 @@ def hold(snap, scene, at):
             mine = {x: was[x] for x in now if x in was and owner(x.split(":", 1)[-1], known) == name}
             if mine:
                 new[k] = {**now, **mine}
+        if flows := new.get("flows", getattr(snap, "flows", None)):  # held still: no blur of its own
+            new["flows"] = {k: c for k, c in flows.items() if owner(k, known) != name}
         rows = _bodies(scene, name)
         now = new.get("bodies", snap.bodies)
         if rows and now is not None and old.bodies is not None and len(old.bodies) == len(now):

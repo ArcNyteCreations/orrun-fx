@@ -116,6 +116,7 @@ class Shot:
     # what is displayed or wired into an Effect Output: [(name, core.geometry.Geometry)]. Drawn from here are its points,
     # curves, energy surfaces, black hole, portals and gas (render/effects.py); its surfaces are in ``meshes``
     effects: list = field(default_factory=list)
+    flowing: bool = False  # what is made anew every frame carries its speed (motion blur)
     held: list = field(default_factory=list)  # geometries with copies as their nodes gave them, to know them again
     looks: dict = field(default_factory=dict)  # material name -> the look made of nodes that takes its place (Material Output)
     view: bool = False  # for the viewport's Rendered mode: what is hidden there is left out, not what renders hide
@@ -449,6 +450,8 @@ class _Builder:
         grids = volume_grids(vol) if grids is None else grids
         v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient), look=look or vol.get("look", "soot"),
                         fire=str(vol.get("fire", "flame")), drawn=vol)
+        if grids.get("velocity") is not None and self.shot.flowing:
+            v.velocity, v.velocity_scale = Grid.of(grids["velocity"]), 1.0 / float(self.shot.scene.settings.fps)
         g = vol.get("glow") or {}
         if float(g.get("strength", 0.0)) > 0.0:
             v.glow, v.glow_from = float(g["strength"]), str(g.get("source", "density"))
@@ -927,8 +930,41 @@ def _mpm(b: _Builder) -> None:
         one, two = ((0.7, 0.6, 0.45), (0.5, 0.4, 0.3)) if rec is None or len(rec) < 5 else (rec[2], rec[3])
         s = np.asarray(shade, np.float32).reshape(-1, 1)
         b.sc.add_points(pos, float(radius), colour=np.asarray(one, np.float32) * (1.0 - s) + np.asarray(two, np.float32) * s,
-                        name=f"{name}.grains")
+                        velocity=_grain_way(b, name, pos), name=f"{name}.grains")
         b._grow(pos)
+
+
+def _flow(c: dict):
+    from orrunrender.flow import Flow
+
+    return Flow(float(c["cell"]), np.asarray(c["cells"], np.int32), np.asarray(c["velocity"], np.float32))
+
+
+def _flowing(shot: Shot, name: str) -> bool:
+    """Whether a thing made anew every frame gets motion blur from its own speed."""
+    from .object_settings import owner, props, still
+
+    return shot.flowing and owner(name, props(shot.scene)) not in still(shot.scene)
+
+
+def add_flows(scene, shot: Shot) -> None:
+    """Motion blur of water, spray, foam, sand and snow: a lattice round each surface that goes with it (orrunrender.flow)."""
+    from orrunrender.flow import FlowShell
+    from orrunrender.motion import shutter_of
+
+    flows = getattr(shot.snap, "flows", None) or {}
+    for f in scene.fields:
+        if f.name in flows and f.shell is None and _flowing(shot, f.name):
+            f.shell = FlowShell.build(f.bricks, _flow(flows[f.name]), 1.0 / float(shot.scene.settings.fps), shutter_of(scene), f.name)
+
+
+def _grain_way(b: _Builder, name: str, pos) -> np.ndarray | tuple[float, float, float]:
+    """How far each grain goes in a frame, from its body's flow (nothing without motion blur)."""
+    flow = (getattr(b.shot.snap, "flows", None) or {}).get(name) if _flowing(b.shot, name) else None
+    if flow is None:
+        return (0.0, 0.0, 0.0)
+    v, known = _flow(flow).at(pos)
+    return np.where(known[:, None], v, 0.0) / float(b.shot.scene.settings.fps)
 
 
 def _liquid(b: _Builder) -> None:
@@ -978,6 +1014,9 @@ def volume_grids(vol: dict) -> dict:
             blocks = np.asarray(vol[name], np.float32).reshape(-1, 8, 8, 8)
             out[name] = Grid(np.asarray(vol["tiles"], np.int64), blocks, float(vol["voxel_size"]),
                              tuple(vol["translation"]), vol.get("copies"))
+    if vol.get("velocity") is not None:  # (a value every other voxel; orrunrender.volume)
+        out["velocity"] = Grid(np.asarray(vol["tiles"], np.int64), np.asarray(vol["velocity"], np.float32).reshape(-1, 4, 4, 4, 3),
+                               float(vol["voxel_size"]), tuple(vol["translation"]))
     return out
 
 
@@ -1008,12 +1047,14 @@ def _gas(b: _Builder) -> None:
     meta = grids["density"].get("metadata", {}) if isinstance(grids["density"], dict) else {}
     ambient = float(meta.get("orrunfx_ambient", vol.get("ambient", domains[0].ambient) if vol else domains[0].ambient))
     look = getattr(domains[0], "look", look) or look
-    g = {k: v for k, v in grids.items() if k in ("density", "temperature", "flame")}
+    g = {k: v for k, v in grids.items() if k in ("density", "temperature", "flame", "velocity")}
     glows = [d.glow for d in domains if float((getattr(d, "glow", None) or {}).get("strength", 0.0)) > 0.0]
     if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
         b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
     fire = str(meta.get("orrunfx_fire", vol.get("fire", domains[0].fire) if vol else domains[0].fire))
     nodes = next((b.shot.looks[n] for n in (*(d.name for d in domains), "gas") if n in b.shot.looks), "")
+    if not all(_flowing(b.shot, d.name) for d in domains):
+        g.pop("velocity", None)
     b.volume({**domains[0].drawn(), "glow": glows[0] if glows else None, "fire": fire}, g, look, ambient, nodes)
     for d in domains:
         b._grow([d.lo, d.hi])
@@ -1353,8 +1394,12 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
     """``build_scene`` with motion blur: the previous and next frame's snapshots (None: that side holds still) give
     each thing's motion over a shutter of ``shutter`` frames, centred on the frame (``position`` 1: it opens there, -1:
     it closes there). Returns (scene, notes)."""
+    shot = replace(shot, flowing=shutter > 0.0)
     scene, notes = build_scene(shot, width, height)
     scene.shutter_position = float(position)
+    if shutter > 0.0 and (getattr(shot.snap, "flows", None) or any(v.velocity is not None for v in scene.volumes)):
+        scene.shutter = float(shutter)
+        add_flows(scene, shot)
     if shutter > 0.0 and (scene.glows or any(m.vertices_prev is not None or m.copy_move is not None for m in scene.meshes)):
         # (particles, curves and geometry with a "velocity" carry their own speed)
         scene.shutter = float(shutter)
@@ -1375,7 +1420,7 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
             continue
         other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap) if snap is not None else None,
                                     fields=[replace(f, matrix=f.near[(df + 1) // 2]) if f.near is not None else f for f in shot.fields], frame=shot.frame + df, gas_vdb=None, gas_grids=None,
-                                    gas_volume=None, cloud_volume=None, falling=False, effects=[],
+                                    gas_volume=None, cloud_volume=None, falling=False, effects=[], flowing=False,
                                     camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
     from .object_settings import owner, props, still
