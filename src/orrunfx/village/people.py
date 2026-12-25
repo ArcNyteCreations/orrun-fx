@@ -128,10 +128,10 @@ class Rule:
 
 _SIZES = list(SIZES)
 RULES: tuple[Rule, ...] = (
-    Rule("mine", "The seam is here, and everyone lives from it", 300, 1, 6, "work:mining>0.3", (("edge", 0.7), ("high", 0.9), ("road", 0.3)), "mining", 1.2),
-    Rule("mine shaft", "Where the seam runs deep they go straight down after it", 45, 1, 14, "work:mining>0.3", (("mine", 0.8), ("edge", 0.6)), "mining"),
-    Rule("spoil heap", "Rock without ore has to lie somewhere", 45, 1, 14, "work:mining>0.3", (("mine", 0.9), ("mine shaft", 0.8), ("edge", 0.6)), "mining", 0.6),
-    Rule("ore wash", "Broken ore is washed downhill in running water", 160, 1, 8, "work:mining>0.3", (("water", 0.8), ("mine", 0.6)), "mining"),
+    Rule("mine", "The seam is here, and everyone lives from it", 300, 1, 6, "work:mining>0.3", (("centre", 0.7), ("high", 0.9), ("road", 0.7)), "mining", 1.2),
+    Rule("mine shaft", "Where the seam runs deep they go straight down after it", 35, 1, 14, "work:mining>0.3", (("mine", 1.2), ("road", 0.4)), "mining"),
+    Rule("spoil heap", "Rock without ore has to lie somewhere", 30, 1, 14, "work:mining>0.3", (("mine", 1.3), ("mine shaft", 0.8)), "mining", 0.6),
+    Rule("ore wash", "Broken ore is washed downhill in running water", 160, 1, 8, "work:mining>0.3", (("water", 0.8), ("mine", 0.9)), "mining"),
     Rule("smelter", "Charcoal and ore go in, metal and slag come out; it stinks, so it stands off", 140, 1, 8, "work:mining>0.3", (("ore wash", 0.5), ("road", 0.4), ("centre", -0.2)), "mining"),
     Rule("war fire", "They eat, boast and settle quarrels round the fire", 45, 1, 12, "people=orc & style=orcish", (("centre", 1.2),), room=0.7),
     Rule("trophies", "Whoever comes here is to see first what became of the others", 40, 2, 10, "people=orc & style=orcish & threat>0.15", (("road", 1.0), ("centre", 0.4)), room=0.6),

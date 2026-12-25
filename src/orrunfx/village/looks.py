@@ -430,13 +430,14 @@ _TURN = {"c0": 4, "c1": 4, "c2": 4, "nr": 3}
 _TONED = {**_TURN, "tone": 4}
 _CUT = {**_TONED, "at": 3, "dims": 4}
 USUAL = {
-    **dict.fromkeys(("bark", "beam", "board", "brick", "flag", "slate", "tile", "walling"), _CUT),
+    **dict.fromkeys(("bark", "beam", "board", "brick", "flag", "rod", "slate", "tile", "walling"), _CUT),
     **dict.fromkeys(("bed", "ground", "heap", "lime_out", "mortar", "pottery"), _TONED),
     **dict.fromkeys(("cloth", "straw"), {**_TONED, "at": 3}),
     "lime_in": {**_TONED, "soot": 1},
     "iron": _TURN,
     "glass": _TURN,
     "street": {**_TURN, "wet": 1, "worn": 1},
+    **dict.fromkeys(("cobbles", "slabs"), {**_TURN, "laid": 1, "wet": 1, "worn": 1}),
 }
 # And what else other peoples and miners build of (folk.py): brought in only where one of these is there, a fire aside, since any house has one
 FOLK = {

@@ -162,15 +162,16 @@ def lantern(k: Kit, at, size=0.16, hang=0.35) -> None:
 
 
 def rib_hall(k: Kit, m, at, r, high, n=8, wide=1.0, open_=0.5, floor=0.18, tall=1.65, solid=True, door=True, glow=True) -> None:
-    """A round hall of slender arching ribs under a swept roof of leaf-shaped shingles that runs up to a point; its eaves curl up like the
-    tip of a leaf over every rib. ``open_``: how many of its sides are open arches."""
+    """A round hall of slender arching ribs under a roof of leaf-shaped shingles like a bud that is about to open: it swells over the walls and
+    runs up to a long point, and its edge rises to a pointed gable over every side. ``open_``: how many of its sides are open arches."""
     rng = k.rng
     c = np.asarray(at, float)
     fine = m.skin
     a = 2 * np.pi * (np.arange(n) + 0.5) / n - np.pi / 2
     U = np.column_stack([wide * np.cos(a), np.sin(a), 0 * a])
     wood = PALE * rng.uniform(0.92, 1.05)
-    eave, top = high, high * tall + 0.55 * r
+    eave, top = high, high * tall + 1.15 * r
+    gable = 0.20 * r
     P = curve([(1.0, 0.0), (1.03, 0.45), (0.97, 0.80), (0.72, 1.0)], 14)
     for u in U:  # ribs lean out a little, then bow in under the roof
         q = c + np.outer(P[:, 0] * r, u) + np.outer(P[:, 1] * eave * 1.12, Z)
@@ -207,7 +208,8 @@ def rib_hall(k: Kit, m, at, r, high, n=8, wide=1.0, open_=0.5, floor=0.18, tall=
         xc, yc = 0.25 * (X[:-1, :-1] + X[1:, :-1] + X[1:, 1:] + X[:-1, 1:]), 0.25 * (Y[:-1, :-1] + Y[1:, :-1] + Y[1:, 1:] + Y[:-1, 1:])
         keep = np.abs(xc) > reach(yc)
         for s in (0.045, -0.045):
-            q = c + 0.5 * (A + B) + X[..., None] * way + (Y[..., None] + floor) * Z + nrm * (s + 0.05 * np.cos(np.pi * X / L))[..., None]
+            high_ = Y + gable * np.cos(np.pi * X / L) ** 2 * np.clip((Y - head) / max(eave * 1.02 - floor - head, 0.05), 0, 1)  # the wall fills the gable
+            q = c + 0.5 * (A + B) + X[..., None] * way + (high_[..., None] + floor) * Z + nrm * (s + 0.05 * np.cos(np.pi * X / L))[..., None]
             lattice(k, "lime_out" if s > 0 else "lime_in", q, np.array([0.70, 0.68, 0.60]), keep)
         _arch(k, c + 0.5 * (A + B) + Z * (floor + sill) - way * half + nrm * 0.05, way, 2 * half, head - sill, spring - sill, wood, 0.045 if fine else 0.07)
         if fine and j != entry:  # leading in the window like the veins of a leaf
@@ -221,11 +223,13 @@ def rib_hall(k: Kit, m, at, r, high, n=8, wide=1.0, open_=0.5, floor=0.18, tall=
     nu, nv = (26, 97) if fine else (9, 33)
     s, t = np.meshgrid(np.linspace(0, 1, nu), np.linspace(0, 2 * np.pi, nv), indexing="ij")
     lobes = np.cos(n * (t - a[0]))
+    swell = lambda s: 1.13 * (0.80 * np.clip(1 - np.asarray(s, float) ** 1.45, 0, 1) ** 1.35 + 0.20 * (1 - np.asarray(s, float)))  # noqa: E731
+
     def roof(s, t, lobes, lift=0.0):
-        rr = r * 1.24 * (0.62 * (0.5 + 0.5 * np.cos(np.pi * s)) + 0.38 * (1 - s) ** 1.6 + 0.13 * np.exp(-s * 14)) * (1 + 0.09 * lobes * (1 - s)) + 0.03
-        z = eave * 0.94 + (top - eave) * s + 0.09 * r * np.clip(lobes, 0, 1) * np.exp(-s * 12) + lift
+        rr = r * swell(s) * (1 + 0.035 * lobes * (1 - s)) + 0.03
+        z = eave * 0.90 + (top - eave * 0.90) * s + 1.15 * gable * np.clip(0.5 - 0.5 * lobes, 0, 1) ** 1.5 * np.exp(-s * 9) + lift
         return np.stack([wide * rr * np.cos(t), rr * np.sin(t), z], -1)
-    green = np.array([0.105, 0.135, 0.095]) * rng.uniform(0.85, 1.2) * rng.uniform(0.9, 1.1, 3)
+    green = np.array([(0.115, 0.125, 0.098), (0.150, 0.150, 0.128), (0.175, 0.135, 0.070), (0.090, 0.112, 0.072)][rng.integers(4)]) * rng.uniform(0.85, 1.15)  # moss, silver, bronze, deep green
     lattice(k, "bed", roof(s, t, lobes) + c, green * 0.7)
     lattice(k, "treebark", roof(s, t, lobes, -0.05) + c, PALE * 0.6)
     if fine:
@@ -233,7 +237,7 @@ def rib_hall(k: Kit, m, at, r, high, n=8, wide=1.0, open_=0.5, floor=0.18, tall=
         rows = int(1.35 * math.hypot(r, top - eave) / d)
         for i in range(rows):
             u = (i + 0.2) / rows
-            size = max(1.24 * r * (0.62 * (0.5 + 0.5 * math.cos(np.pi * u)) + 0.38 * (1 - u) ** 1.6) * 2 * np.pi * max(wide, 1.0), 0.3)
+            size = max(r * float(swell(u)) * 2 * np.pi * max(wide, 1.0), 0.3)
             for j in range(max(4, int(size / 0.21))):
                 th = 2 * np.pi * (j + 0.5 * (i % 2)) / max(4, int(size / 0.21)) + rng.normal(0, 0.01)
                 lo = np.cos(n * (th - a[0]))
@@ -243,12 +247,11 @@ def rib_hall(k: Kit, m, at, r, high, n=8, wide=1.0, open_=0.5, floor=0.18, tall=
                 if np.linalg.norm(up) < 1e-6 or np.linalg.norm(along) < 1e-6:
                     continue
                 k.add(f"scale{rng.integers(3)}", c + q0, _tilt(unit(-up), along), (1.0, 1.0, 1.0), green * rng.uniform(0.72, 1.32) * rng.uniform(0.94, 1.06, 3), 0.25 * rng.random(), (1, 1, 1))
-    for u, th in zip(U, a, strict=True):  # a rib runs up each fold of the roof and out past the eave in a curl
+    for u, th in zip(U, a, strict=True):  # a rib runs up each fold of the roof, from the foot of the gables
         q = c + roof(np.linspace(0.0, 0.985, 16), np.full(16, th), np.ones(16), 0.05)
-        tip = q[0] + u * np.array([1, 1, 0]) * 0.07 * r + Z * 0.05 * r
-        tube(k, "treebark", np.vstack([tip, q]), np.concatenate([[0.012], np.linspace(0.055, 0.03, 16)]), wood, 7)
+        tube(k, "treebark", np.vstack([q[0] + u * 0.02 * r - Z * 0.10 * r, q]), np.concatenate([[0.030], np.linspace(0.050, 0.026, 16)]), wood, 7)
     e = c + Z * (top - 0.05)
-    tube(k, "treebark", curve([e - Z * 0.25, e + Z * 0.45, e + (0.10 * r, 0, 0.30 * r + 0.75)], 10), np.linspace(0.085, 0.010, 10), wood, 8)
+    tube(k, "treebark", curve([e - Z * 0.25, e + Z * 0.45, e + (0.04 * r, 0, 0.30 * r + 1.0)], 10), np.linspace(0.085, 0.010, 10), wood, 8)
     if glow:
         lantern(k, c + Z * (eave * 0.80), 0.20, 0.5)
         if fine:
@@ -301,7 +304,7 @@ def tree_house(k: Kit, m, f, wealth) -> None:
     z = tree_level(m.d)
     trunk(k, rng, r, z + 0.3)
     base = Z * (z - 1.3)
-    ends = limbs(k, m, rng, base, r, rng.uniform(10.5, 12.5), 6.6 + wealth, 7)
+    ends = limbs(k, m, rng, base, r, rng.uniform(13.0, 15.0), 6.8 + wealth, 7)
     k.part("platform")
     R = platform(m.d)
     wood = PALE * 0.78
@@ -338,9 +341,9 @@ def tree_house(k: Kit, m, f, wealth) -> None:
             tube(k, "treebark", curve([b, 0.5 * (b + q) * (1.025, 1.025, 1), q], 5), 0.016, PALE, 4)
     stair(k, m, R - 0.75, z, rng, door + 0.36)
     k.part("hall in the tree")
-    rib_hall(k, m, Z * z, R * 0.60, 2.7 * f, 7, open_=0.45, floor=0.10, tall=1.7)
+    rib_hall(k, m, Z * z, R * 0.60, 2.9 * f, 7, open_=0.45, floor=0.10, tall=1.45)
     rng = k.part("leaves")
-    leaves(k, m, rng, ends, 2.5, 17, z + 5.2)
+    leaves(k, m, rng, ends, 2.5, 17, z + 7.6)
     for j in range(5 if m.skin else 0):
         t = rng.uniform(0, 6.28)
         lantern(k, (R * 0.98 * math.cos(t), R * 0.98 * math.sin(t), z - rng.uniform(0.7, 1.6)), 0.12, 0.6)
@@ -403,7 +406,7 @@ def bower(k: Kit, m, f, wealth) -> None:
     """A small round house of ribs and leaves on the ground."""
     k.part("bower")
     r = (2.5 + 0.7 * wealth) * (0.4 + 0.6 * f)
-    rib_hall(k, m, (0, 0, 0), r, 3.1 * f, 8, open_=0.2, floor=0.36, tall=1.75)
+    rib_hall(k, m, (0, 0, 0), r * 0.92, 3.5 * f, 8, open_=0.2, floor=0.36, tall=1.55)
     _steps(k, r, 0.36)
 
 
@@ -411,18 +414,18 @@ def pavilion(k: Kit, m, f, wealth) -> None:
     """An open hall to work, meet and sing in."""
     k.part("pavilion")
     r = 3.6 + 0.8 * wealth
-    rib_hall(k, m, (0, 0, 0), r, 4.0 * f, 9, open_=1.0, floor=0.54, tall=1.6)
+    rib_hall(k, m, (0, 0, 0), r * 0.92, 4.7 * f, 9, open_=1.0, floor=0.54, tall=1.5)
     _steps(k, r, 0.54)
 
 
 def elven_hall(k: Kit, m, f, wealth) -> None:
     """The house of their elders: a tall hall with a lower one on each side."""
     k.part("elven hall")
-    rib_hall(k, m, (0, 0, 0), 5.0, 5.4 * f, 12, open_=0.35, floor=0.72, tall=1.9)
+    rib_hall(k, m, (0, 0, 0), 4.7, 7.0 * f, 12, open_=0.35, floor=0.72, tall=1.75)
     _steps(k, 5.0, 0.72)
     for s in (-1, 1):
         k.part("side hall", s)
-        rib_hall(k, m, (s * 7.4, 1.4, 0), 3.3, 3.8 * f, 9, open_=0.5, floor=0.54, tall=1.75)
+        rib_hall(k, m, (s * 7.4, 1.4, 0), 2.9, 4.8 * f, 9, open_=0.5, floor=0.54, tall=1.6)
         k.part("gallery", s)  # and an arched way between them
         for x in np.linspace(4.6, 4.9, 2):
             for y in (-0.2, 1.8):
@@ -880,9 +883,9 @@ def heap(k: Kit, m, r, high, tone, at=(0, 0, 0), stones=60, long_=1.0) -> None:
 def mine(k: Kit, m, f, wealth) -> None:
     """The way into the hill: a timbered mouth in a face of rock, rails that come out of it, carts, lamps and the tip beside them."""
     k.part("hill")
-    w, h = 2.3 * (0.5 + 0.5 * f), 2.5 * (0.35 + 0.65 * f)
-    W0, D0 = 17.0, 14.0
-    crag(k, m, W0, D0, 7.8, (w, h, 3.2), seed=m.d.seed % 40)
+    w, h = 2.8 * (0.5 + 0.5 * f), 2.9 * (0.35 + 0.65 * f)
+    W0, D0 = 24.0, 19.0
+    crag(k, m, W0, D0, 11.5, (w, h, 3.2), seed=m.d.seed % 40)
     y0 = -0.5 * D0 + 0.1
     rng = k.part("timbers")
     _tunnel(k, w + 0.5, h + 0.35, y0 + 0.8, y0 + 5.4)
@@ -1150,7 +1153,7 @@ FREE: dict[str, tuple[Callable, tuple[float, float, float, float], tuple[float, 
     "orc forge": (orc_forge, (-3.8, -3.4, 3.8, 3.1), (0.0, -3.2), "Anvil, fire and spears under a roof of hides"),
     "lookout": (lookout, (-2.8, -2.8, 2.8, 2.8), (0.0, -2.8), "A tower of lashed trunks with a spiked platform"),
     "beast pen": (beast_pen, (-5.6, -5.9, 5.6, 5.6), (0.0, -5.8), "A ring of sharpened trunks for the beasts"),
-    "mine": (mine, (-8.6, -12.4, 8.6, 7.0), (0.0, -12.2), "A timbered way into the rock, with rails, ore carts and lamps"),
+    "mine": (mine, (-12.2, -14.9, 12.2, 9.6), (0.0, -14.7), "A timbered way into the rock, with rails, ore carts and lamps"),
     "mine shaft": (shaft, (-7.0, -3.0, 4.2, 3.0), (0.0, -2.9), "A shaft with a windlass under a peaked roof of boards"),
     "spoil heap": (spoil, (-6.4, -5.4, 7.6, 5.2), (0.0, -5.2), "The broken rock a mine throws away"),
     "ore wash": (ore_wash, (-5.6, -3.6, 8.4, 3.2), (0.0, -3.4), "A flight of troughs where ore is washed, and what it sorts"),
@@ -1161,8 +1164,8 @@ FREE: dict[str, tuple[Callable, tuple[float, float, float, float], tuple[float, 
 
 # how high each stands, metres (measured on seeds 0 and 1; tests/village keeps it true)
 TALL = {
-    "tree house": 20.6, "great tree": 18.7, "bower": 9.2, "pavilion": 11.1, "elven hall": 16.2, "spring": 3.3, "hide tent": 6.5,
-    "great tent": 7.1, "trophies": 5.8, "war fire": 2.0, "orc forge": 4.2, "lookout": 10.8, "beast pen": 2.7, "mine": 7.3, "mine shaft": 4.8,
+    "tree house": 23.4, "great tree": 18.7, "bower": 10.9, "pavilion": 14.0, "elven hall": 21.2, "spring": 3.3, "hide tent": 6.5,
+    "great tent": 7.1, "trophies": 5.8, "war fire": 2.0, "orc forge": 4.2, "lookout": 10.8, "beast pen": 2.7, "mine": 11.5, "mine shaft": 4.8,
     "spoil heap": 2.9, "ore wash": 2.7, "smelter": 4.8, "delved house": 5.0, "mountain hall": 12.3,
 }  # fmt: skip
 

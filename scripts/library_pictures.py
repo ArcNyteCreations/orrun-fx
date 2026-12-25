@@ -480,6 +480,11 @@ def ruin(e: Engine, key: str) -> None:
     whole(e, newest(e, "building"), -32.0, 14.0)
 
 
+# Where some places show best what they are: (what the camera looks at, how far off, yaw, degrees down)
+SHOWN = {"mining_camp": ((-14.0, 2.0, 1.0), 72.0, -30.0, 20.0), "orc_camp": ((15.0, 1.0, 1.0), 56.0, -12.0, 17.0), "dwarven_village": ((16.9, -34.1, 1.0), 72.0, -73.5, 18.0),
+         "elven_village": ((100.2, 28.8, 8.2), 40.0, 150.0, -9.0)}  # (from the ground, up at the tree houses)
+
+
 def place(e: Engine, key: str) -> None:
     """Over the roofs, from outside the last houses."""
     from orrunfx.village.sets import PLACES
@@ -488,7 +493,10 @@ def place(e: Engine, key: str) -> None:
     node = newest(e, "village_build")
     r = e.village_read(node)["radius"]
     e.set_node_param(node, "near", 160.0 if PLACES[key].count < 400 else 110.0)
-    look(e, (0.0, 0.0, 2.0), 1.05 * r + 18.0, -38.0, 21.0)
+    if key in SHOWN:
+        look(e, *SHOWN[key], 40.0)
+    else:
+        look(e, (0.0, 0.0, 2.0), 1.05 * r + 18.0, -38.0, 21.0)
     e.apply_light_preset("partly_cloudy")
 
 
@@ -564,6 +572,8 @@ def kept() -> Path | None:
 
 
 def main(want: list[str]) -> int:
+    from orrunfx.village.folk import FREE
+
     skies()
     surfaces()
     rows = [r["ref"] for p in MAKE for r in SRC.find() if r["ref"].startswith(f"{p}:")]
@@ -571,7 +581,11 @@ def main(want: list[str]) -> int:
         rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]
     else:
         rows = [r for r in rows if not SRC.lookup(r)["picture"]]
-        rows = [r for r in rows if r.startswith("place:")] + [r for r in rows[::-1] if not r.startswith("place:")]  # whole places first, then what was added last
+        def turn(r: str) -> int:  # the places and buildings of other peoples first: they share a program, which takes minutes to compile
+            kind, _, key = r.partition(":")
+            return 0 if key in SHOWN else 1 if kind == "house" and key.replace("_", " ") in FREE else 2 if kind == "place" else 3
+
+        rows.sort(key=turn)
     bad = 0
     keep = kept()
     started = time.monotonic()
