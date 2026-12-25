@@ -759,7 +759,7 @@ def last_frame(scene, data: dict, name: str) -> int:
                 continue
             more_after += CN.settles(c)
             if c["type"] == "follow_path" and not CN.of(c, "fixed_position"):
-                last = max(last, CN.of(c, "start_frame") + CN.of(c, "offset") + CN.of(c, "frames") if CN.of(c, "clamp") else 1000.0)
+                last = max(last, CN.of(c, "start_frame") + _offset_at_end(c, dict(chans).get(CN.channel(k, c["id"], "offset"))) + CN.of(c, "frames") if CN.of(c, "clamp") else 1000.0)
         for p, ch in chans:
             if p.startswith(f"{CN.OWNER}{k}/"):
                 last = max(last, *(_ends(ch)))
@@ -785,6 +785,15 @@ def last_frame(scene, data: dict, name: str) -> int:
             if f.name == k:
                 last = max([last, *(float(key[0]) for keys in (f.anim or {}).values() for key in keys)])
     return min(int(math.ceil(last + (more_after if last > 0.0 else 0.0))), MOST_FRAMES)
+
+
+def _offset_at_end(c: dict, ch) -> float:
+    """Follow Path's Offset once its keys are over (that they move it until then is counted by themselves)."""
+    from ..anim import curve as C
+    from ..anim import keys as K
+
+    keys = C.channel_parts(ch)[0] if ch is not None else []
+    return float(C.value_at(ch, max(K.frame(k) for k in keys))) if keys else float(CN.of(c, "offset"))
 
 
 def _ends(ch) -> tuple[float, ...]:

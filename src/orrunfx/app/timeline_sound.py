@@ -204,6 +204,8 @@ class TimelineSound(QObject):
         self.start = (float(frame), now)
         if self.audible:
             self.speaker.play(self.mixed, frame / self.fps, now)
+        else:  # its last sound was taken off or muted while it played
+            self.speaker.stop()
 
     def stop(self) -> None:
         if self.start is not None:

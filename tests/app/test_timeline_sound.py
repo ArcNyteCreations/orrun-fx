@@ -193,3 +193,31 @@ def test_overlapping_sounds_lie_under_each_other(app):
     assert {x["id"]: x["row"] for x in t.sounds} == {"a": 0, "b": 1, "c": 0}
     t.resize(600, t.minimumHeight())
     t.grab()
+
+
+def test_the_playhead_moved_while_it_plays_goes_on_from_there(app, loud):
+    w = loud
+    w.toggle_play()
+    until(app, lambda: w.slider.value() >= 3)
+    w.slider.setValue(48)
+    assert w.sound.frame_now() == pytest.approx(48, abs=2)
+    until(app, lambda: w.slider.value() > 48)
+    n = len(w.ears.got)
+    w.slider.setValue(5)
+    until(app, lambda: w.slider.value() > 5)
+    assert w.slider.value() < 40, "and back"
+    until(app, lambda: any(4.5 < x[0] * 8 * 24 < 40 for x in w.ears.got[n:]))  # heard from there too
+    w.stop()
+
+
+def test_a_sound_taken_off_while_it_plays_is_silent(app, loud):
+    w = loud
+    w.toggle_play()
+    until(app, lambda: w.slider.value() >= 2)
+    w._sound_edit("remove_sound", sound=w.engine.scene.sounds[0]["id"])
+    until(app, lambda: not len(w.sound.mixed))
+    time.sleep(0.1)
+    n = len(w.ears.got)
+    time.sleep(0.3)
+    assert len(w.ears.got) == n and w.play_timer.isActive()
+    w.stop()

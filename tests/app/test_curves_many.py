@@ -271,3 +271,52 @@ def test_an_objects_constraint_shows_in_curves(app, w):
 
     ks = channel_parts(w.engine.scene.anim["channels"][f"constraint:{b}/{c}.influence"])[0]
     assert [K.frame(k) for k in ks] == [0, 25]
+
+
+def test_a_setting_changed_there_and_back_is_sent_as_it_shows(app):
+    from PySide6.QtWidgets import QWidget
+
+    from orrunfx.app import clean_panel as CLEAN
+    from orrunfx.app.lens_trays import PropRow
+
+    sent, home = [], QWidget()
+    dlg = CLEAN.SettingsDialog(home, "Smooth", "", [(CLEAN.number("sigma", "Sigma", "", 2.0, 0.0, 9.0), 2.0)], sent.append)
+    box = dlg.findChild(PropRow).editor
+    for v in (5.0, 2.0):
+        box.setValue(v)
+        box.editingFinished.emit()
+    dlg.accept()
+    assert sent == [{"sigma": 2.0}]
+
+
+def test_a_muscles_modifiers_are_known_to_curves():
+    from types import SimpleNamespace
+
+    from orrunfx.app.main_window import MainWindow
+    from orrunfx.scene.scene import Character
+
+    mods = [{"type": "limits", "max": 0.5}]
+    c = Character("hero", "none", channels={"muscle:biceps.L": {"keys": [[0, 0.0, "linear"], [24, 1.0, "linear"]], "modifiers": mods}})
+    scene = SimpleNamespace(find=lambda _n: c, settings=SimpleNamespace(fps=24.0))
+    got, _ = MainWindow._muscle_channels(SimpleNamespace(engine=SimpleNamespace(scene=scene)), "hero", 0.0, 24.0)
+    ch = got["muscle:biceps.L"]
+    assert ch["how"]["modifiers"] == mods and ch["samples"][-1] == (24.0, 0.5)
+
+
+def test_find_hides_a_character_that_does_not_match(app, w):
+    from PySide6.QtWidgets import QTreeWidgetItem
+
+    head, hero = QTreeWidgetItem(["Characters", ""]), QTreeWidgetItem(["hero", ""])
+    hero.setData(0, Qt.ItemDataRole.UserRole, "hero")
+    for p in ("Render", "Simulation"):
+        out = QTreeWidgetItem([p, ""])
+        out.setData(0, Qt.ItemDataRole.UserRole + 1, p)
+        hero.addChild(out)
+    w.outliner.addTopLevelItem(head)
+    head.addChild(hero)
+    w.map_source.query[0] = "lantern"
+    w._apply_find_filter()
+    assert hero.isHidden() and head.isHidden()
+    w.map_source.query[0] = ""
+    w._apply_find_filter()
+    assert not hero.isHidden() and not head.isHidden()

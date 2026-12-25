@@ -401,3 +401,15 @@ def test_a_lamp_keeps_a_character_lit(hero):
     assert np.isfinite(matrix(e, "Key", 9.5)).all()
     with pytest.raises(CommandError, match="character"):
         e.add_constraint("hero", "lag")
+
+
+def test_the_path_ends_when_its_keyed_offset_lets_it():
+    e = Engine()
+    road = bend(e)
+    dot = e.add_empty("Dot")["id"]
+    e.add_constraint(dot, "follow_path", road, values={"frames": 100})
+    c = e.object_constraints(dot)["constraints"][0]["id"]
+    assert AT.last_frame(e.scene, e.scene.graph, dot) == 100
+    e.set_constraint(dot, c, {"offset": 50.0}, frame=0)
+    assert AT.last_frame(e.scene, e.scene.graph, dot) == 150
+    assert not np.allclose(matrix(e, dot, 149), matrix(e, dot, 150)) and np.allclose(matrix(e, dot, 150), matrix(e, dot, 200))

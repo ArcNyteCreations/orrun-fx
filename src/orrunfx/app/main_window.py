@@ -931,6 +931,7 @@ class MainWindow(QMainWindow):
         self.sync_mode = "audio"
         self.sync_group = QActionGroup(self)
         self.sync_actions = {}
+        self._ticking = False  # the playhead is being moved by Play
         for mode, (word, tip) in SYNC.items():
             a = self.sync_actions[mode] = A(word, lambda _=False, m=mode: self.set_sync(m), None, None, checkable=True, checked=mode == "audio", tip=tip)
             self.sync_group.addAction(a)
@@ -1952,6 +1953,9 @@ class MainWindow(QMainWindow):
                 on = words
             elif isinstance(name, str):
                 on = name in keep
+            elif it.data(0, Qt.UserRole + 1) is not None:  # an output of a character is shown with it, and is no match itself
+                it.setHidden(False)
+                return False
             else:  # a heading goes when all its rows do; a character's two outputs go with it
                 on = not below and it.parent() is not None
             it.setHidden(not (on or any(below)))
@@ -5555,7 +5559,10 @@ class MainWindow(QMainWindow):
         self._dope_resized()
 
     def _scrub_sound(self, frame: int) -> None:
-        if not self.play_timer.isActive() and not self.busy:
+        if self.play_timer.isActive():
+            if not self._ticking and self.sound.start is not None:  # moved by hand while it plays: go on from there
+                self.sound.play(frame)
+        elif not self.busy:
             self.sound.scrub(frame)
 
     def toggle_play(self) -> None:
@@ -5585,7 +5592,14 @@ class MainWindow(QMainWindow):
         """Only keyed shapes, a moving camera or a still scene: a frame needs no simulating, just showing."""
         return not self.engine.scene.object_names() and not self.engine.effect_outputs()
 
-    def _tick(self):
+    def _tick(self) -> None:
+        self._ticking = True
+        try:
+            self._next_frame()
+        finally:
+            self._ticking = False
+
+    def _next_frame(self) -> None:
         cur = self.slider.value()
         nxt = cur + 1
         def there(f: int) -> bool:
@@ -9400,6 +9414,8 @@ class MainWindow(QMainWindow):
             return {}, set()
         if c is None or not getattr(c, "muscles", None):
             return {}, set()
+        from ..solvers.character import _muscle_at
+
         fps = float(self.engine.scene.settings.fps)
         channels, frames = {}, set()
         for m, keys in c.muscles.items():
@@ -9407,8 +9423,10 @@ class MainWindow(QMainWindow):
             frames |= {round(k[0]) for k in fk}
             a, b = min([lo, *(k[0] for k in fk)]), max([hi, *(k[0] for k in fk)])
             step = max(0.25, (b - a) / 300.0)
-            samples = [(a + i * step, A.evaluate_keys(fk, a + i * step)) for i in range(int((b - a) / step) + 1)]
-            channels[MUSCLE_CHANNEL + m] = {"keys": fk, "expression": None, "samples": samples}
+            samples = [(a + i * step, _muscle_at(c, m, keys, (a + i * step) / fps, A.evaluate_keys)) for i in range(int((b - a) / step) + 1)]
+            ch = (c.channels or {}).get(MUSCLE_CHANNEL + m)
+            channels[MUSCLE_CHANNEL + m] = {"keys": fk, "expression": None, "samples": samples,
+                                            "how": {k: v for k, v in ch.items() if k != "keys"} if isinstance(ch, dict) else {}}
         return channels, frames
 
     def _time_changed(self, frame: int) -> None:
