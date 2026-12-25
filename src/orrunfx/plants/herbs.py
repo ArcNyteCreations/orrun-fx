@@ -12,7 +12,7 @@ import numpy as np
 
 from .bloom import _ball, flower_sheet, fruit_sheet
 from .foliage import Foliage, Organs
-from .leaf import Sheet, blade, joined, leaf_sheet, placed
+from .leaf import Sheet, blade, joined, leaf_sheet, placed, worn_blade
 from .skeleton import UP, Skeleton, across, carried, turned, unit
 from .species import Species
 
@@ -84,6 +84,33 @@ def palm(s: Species, age: float, rng, detail: int, vigour: float) -> tuple[Skele
     return sk, fol
 
 
+# (share, bend over the species' own, twist, where it is snapped, how far over, where it ends): what a meadow's blades look like once
+# wind, feet and mouths have been at them. The first five are whole.
+WORN = ((0.0, 0.35, 25.0, 0.0, 0.0, 1.0), (0.0, 0.7, -60.0, 0.0, 0.0, 1.0), (0.0, 1.1, 90.0, 0.0, 0.0, 1.0), (0.0, 1.6, -30.0, 0.0, 0.0, 1.0), (0.0, 2.2, 140.0, 0.0, 0.0, 1.0),
+        (0.10, 0.4, 20.0, 0.38, 125.0, 1.0), (0.09, 0.6, -45.0, 0.56, 95.0, 1.0), (0.07, 0.5, 60.0, 0.72, 150.0, 0.93),
+        (0.09, 0.5, 15.0, 0.0, 0.0, 0.42), (0.10, 0.8, -35.0, 0.0, 0.0, 0.62), (0.11, 1.2, 50.0, 0.0, 0.0, 0.8))  # fmt: skip
+
+
+def _worn(s: Species, P, X, Z, size, a, rng, detail: int) -> dict[str, Organs]:
+    """The blades of a tuft that has stood a while: no two bends alike, some snapped, bitten off, trodden flat or dry."""
+    H, L, n, w = s.herb, s.leaf, len(P), min(1.0, s.herb.worn)
+    share = np.array([k[0] for k in WORN]) * w
+    share[:5] = (1.0 - share.sum()) / 5
+    kind = rng.choice(len(WORN), n, p=share)
+    flat = rng.uniform(size=n) < 0.14 * w  # trodden or blown down
+    Xf, Zf = _fan(np.radians(rng.uniform(58, 84, n)), a + rng.normal(0, 0.9, n))
+    X, Z = np.where(flat[:, None], Xf, X), np.where(flat[:, None], Zf, Z)
+    dry = np.where(rng.uniform(size=n) < 0.2 * w * (1.0 + 1.5 * (kind >= 5)), rng.uniform(0.45, 1.0, n), 0.0)
+    size = size * np.exp(rng.normal(0, 0.22 * w, n))
+    out = {}
+    for k, (_, bend, twist, snap, over, cut) in enumerate(WORN):
+        o = kind == k
+        if o.any():
+            b = worn_blade(L.outline, L.wide, L.fold if detail else 0.0, H.arch * bend, twist, snap, over, cut, detail)
+            out["leaf" + (str(k) if k else "")] = replace(_organs(b, P[o], X[o], Z[o], size[o], rng, sun=np.full(int(o.sum()), 0.8)), dry=dry[o])
+    return out
+
+
 def grass(s: Species, age: float, rng, detail: int, vigour: float) -> tuple[Skeleton | None, Foliage]:
     """A tuft: blades that lean out and bend over, a few of them carrying an ear."""
     H, g = s.herb, _young(s, age) * vigour
@@ -97,11 +124,13 @@ def grass(s: Species, age: float, rng, detail: int, vigour: float) -> tuple[Skel
     fol, L = Foliage(), s.leaf
     # three bends, so no two blades by each other are alike
     kind = rng.integers(0, 3, n)
-    for k, f in enumerate((0.55, 1.0, 1.5)):
+    for k, f in enumerate((0.55, 1.0, 1.5) if H.worn <= 0 else ()):
         b = blade(L.outline, L.wide, 0, 0.0, 0.0, L.fold if detail else 0.0, H.arch * f, 0.0, detail)
         o = kind == k
         if o.any():
             fol.parts["leaf" + ("" if k == 0 else str(k))] = _organs(b, P[o], X[o], Z[o], size[o], rng, sun=np.full(int(o.sum()), 0.8))
+    if H.worn > 0:
+        fol.parts.update(_worn(s, P, X, Z, size, a, rng, detail))
     sk = None
     if H.head != "none" and H.leaves > 0 and g > 0.5:
         m = max(1, int(H.leaves))

@@ -36,7 +36,7 @@ def list_presets() -> list[str]:
 
 def describe_presets() -> list[dict]:
     """
-    Every preset with its display label and a one-line description.
+    Every preset with its display label, a one-line description and its group: Simulations, or Places (finished scenes).
 
     [group: scene; reads only]
     """
