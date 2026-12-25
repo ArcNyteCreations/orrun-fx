@@ -524,3 +524,54 @@ def test_closed_lips_keep_both_their_surfaces(tmp_path):
         out, inn = st.distance(back + 0.5e-3 * n), st.distance(back - 0.5e-3 * n)
         found |= (out > 0.2e-3) & (inn < -0.2e-3)
     assert len(on) > 100 and found.mean() > 0.99
+
+
+def test_skin_run_into_skin_is_told_from_a_thin_edge():
+    """Two balls 0.3 mm into each other are pulled apart; a disc 0.3 mm thick keeps its sides where they face, and gets thicker."""
+    from orrunfx.character.skin_apart import hold_apart
+
+    p, f = two_balls(-0.3e-3)
+    rep = BL.welded(p)
+    q = hold_apart(p, rep[f], 1e-3)[rep]
+    half = len(p) // 2
+    assert q[half:, 0].min() - q[:half, 0].max() > 2e-3
+    v, f = two_balls(0.0)
+    v = v[: len(v) // 2] - v[: len(v) // 2].mean(0)
+    f = f[: len(f) // 2]
+    v = v * [0.3e-3 / 0.05, 1.0, 1.0]  # a lens: x is its thin side
+    rep = BL.welded(v)
+    q = hold_apart(v, rep[f], 1e-3)[rep]
+    mid = np.linalg.norm(v[:, 1:], axis=1) < 0.01
+    x, x0 = q[mid, 0], v[mid, 0]
+    assert (np.sign(x) == np.sign(x0))[np.abs(x0) > 1e-5].all() and np.ptp(x) > 2e-3
+
+
+def test_a_body_too_fine_to_hold_apart_says_so(tmp_path, monkeypatch):
+    from orrunfx.character import skin_apart as SA
+
+    monkeypatch.setattr(SA, "MOST", 10)
+    p, f = two_balls(0.3e-3)
+    look = LR.FileLook(np.zeros(len(f), int), np.zeros((len(f), 3, 2)) + [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9]], [material(NAMES[0], 64)], [])
+    pkg = tmp_path / "b_v001" / "b.usda"
+    pkg.parent.mkdir()
+    assert any("touches skin" in n for n in BL.bake(pkg, p, f, look)["notes"])
+
+
+def test_opacity_from_the_settings(tmp_path):
+    """A card's cut-out comes from the picture's alpha when a colour picture is named, times what file and settings say."""
+    y, x = np.mgrid[0:16, 0:16]
+    cut = np.where(x % 4 < 2, 200, 0).astype(np.uint8)
+    D.write_png(tmp_path / "hair.png", np.dstack([np.full((16, 16), c, np.uint8) for c in (60, 40, 20)] + [cut]))
+    mat = {"Textures": {"Opacity": {"Texture Path": "hair.png"}}, "Opacity": 0.5}
+    (tmp_path / "a.json").write_text(json.dumps({"a": {"Materials": {"Brow": mat}}}))
+    flat = np.full((4, 4, 3), 90, np.uint8)
+    for own, want in ((255, 100), (242, 190)):  # the file's own factor stands for the settings' where it has one
+        m = LR.Material("Brow", flat, flat, np.full((4, 4), own, np.uint8), None, True)
+        CC.finish(LR.FileLook(np.zeros(0, int), np.zeros((0, 3, 2)), [m], []), tmp_path / "a.fbx")
+        assert m.alpha.shape == (16, 16) and m.alpha.min() == 0 and abs(int(m.alpha.max()) - want) <= 1
+
+
+def test_roughness_kept_as_the_maker_asks(tmp_path):
+    look = cc_file(tmp_path, **{"Keep Original Roughness": 1})
+    CC.finish(look, tmp_path / "girl.fbx", micro_bump=0.0)
+    assert np.abs(look.materials[0].orm[..., 1].astype(int) - 128).max() <= 1

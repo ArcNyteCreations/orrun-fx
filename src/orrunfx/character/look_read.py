@@ -114,6 +114,13 @@ def _flat(*v) -> np.ndarray:
     return a if len(v) > 1 else a[..., 0]
 
 
+def solid_of(img: np.ndarray) -> np.ndarray:
+    """(h, w) how solid an opacity picture (RGBA) says a card is: its alpha, or its grey where it has none. A colour picture
+    named as opacity means its own alpha; its red says nothing."""
+    grey = np.ptp(img[..., :3].astype(np.int16), axis=-1).max() <= 8
+    return img[..., 3] if (img[..., 3] < 255).any() or not grey else img[..., 0]
+
+
 def _scaled(img: np.ndarray, k: float) -> np.ndarray:
     if k == 1.0:
         return img
@@ -240,11 +247,8 @@ def _mtl_material(name: str, m: dict[str, str], images: _Images) -> Material:
     solid = num("d", 1.0 - num("tr", 0.0))
     am, _ = image("map_d")
     if am is not None:
-        # a colour map named again here means its own alpha; its red is not how solid it is
-        grey = np.ptp(am[..., :3].astype(np.int16), axis=-1).max() <= 8
-        a = am[..., 3] if (am[..., 3] < 255).any() or not grey else am[..., 0]
         # exporters often write d 0 beside a map that says everything
-        alpha = _scaled(a, solid if solid > 0 else 1.0)
+        alpha = _scaled(solid_of(am), solid if solid > 0 else 1.0)
     else:
         alpha = _flat(solid)
     ns = num("ns", -1.0)

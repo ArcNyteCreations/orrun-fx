@@ -20,6 +20,10 @@ NEAR = 6  # of the samples that face one, this many
 MOST = 6_000_000  # samples
 
 
+class TooFine(ValueError):
+    """More touching skin than there is room to work on."""
+
+
 def _samples(p, tris, step: float) -> tuple[np.ndarray, np.ndarray]:
     """(triangle, corner weights) of points at most about ``step`` apart on triangles ``tris``."""
     c = p[tris]
@@ -38,11 +42,59 @@ def _samples(p, tris, step: float) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate(of), np.concatenate(at)
 
 
+def _facing(p, tris, fn, vn, reach: float) -> np.ndarray:
+    """The triangles that may come within ``reach`` of one facing the other way: a coarse look by their middles."""
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
+
+    c = p[tris]
+    size = np.linalg.norm(c - np.roll(c, 1, 1), axis=2).max(1)
+    n = vn[tris].sum(1) + fn
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+    mid = c.mean(1)
+    out = np.zeros(len(tris), bool)
+    far = np.percentile(size, 99.0)
+    big = size > far  # few: kept, and measured on their own, so they don't widen the search for the rest
+    out[big] = True
+    room = reach + 1.2 * far
+    turn = room * n
+    d = cKDTree(np.c_[mid, turn]).query(np.c_[mid, -turn], k=1, distance_upper_bound=room * np.sqrt(1.0 + 2.0 * (1.0 + 0.5 * FACING)), workers=-1)[0]
+    return out | np.isfinite(d)
+
+
+def _solve(A, b, x, rounds: int = 400, tol: float = 1e-4) -> np.ndarray:
+    """Conjugate gradients from ``x`` with the diagonal as preconditioner (scipy's takes other names in each version)."""
+    m = 1.0 / A.diagonal()
+    r = b - A @ x
+    z = m * r
+    d, rz, stop = z, r @ z, tol * np.linalg.norm(b)
+    for _ in range(rounds):
+        if np.linalg.norm(r) <= stop:
+            break
+        q = A @ d
+        k = rz / (d @ q)
+        x, r = x + k * d, r - k * q
+        z = m * r
+        rz, old = r @ z, rz
+        d = z + (rz / old) * d
+    return x
+
+
+def _run_through(q: np.ndarray, p: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """Which points ``q``, just between two surfaces back to back, lie in the body twice: two parts have run into each
+    other there. Inside once is a thin part's own flesh."""
+    from ..destruction.fracture import winding_inside
+
+    lo, hi = p[np.unique(tris)].min(0) - 1.0, p[np.unique(tris)].max(0) + 1.0
+    box = np.stack(np.meshgrid(*zip(lo, hi, strict=True), indexing="ij"), -1).reshape(-1, 3)
+    six = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])  # outside in: it takes one off
+    walls = np.concatenate([six[:, [0, 2, 1]], six[:, [0, 3, 2]]]) + len(p)
+    return winding_inside(q, np.concatenate([p, box]), np.concatenate([tris, walls]))
+
+
 def hold_apart(points: np.ndarray, tris: np.ndarray, cell: float) -> np.ndarray | None:
     """``points`` (welded: a place has one number) with the surfaces of ``tris`` at least some cells of ``cell`` metres from
-    each other, or None where they are already."""
+    each other, or None where they are already. ``TooFine``: too much of it touches at this ``cell``."""
     import scipy.sparse as sp
-    from scipy.sparse.linalg import cg
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     p0 = np.asarray(points, np.float64)
@@ -52,12 +104,14 @@ def hold_apart(points: np.ndarray, tris: np.ndarray, cell: float) -> np.ndarray 
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
     vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-300)
     gap, thick = GAP * cell, THICK * cell
-    of, w = _samples(p0, tris, cell)
+    reach = 1.2 * max(gap, thick)
+    some = np.nonzero(_facing(p0, tris, fn, vn, reach))[0]
+    of, w = _samples(p0, tris[some], cell)
     if len(of) > MOST:
-        return None
+        raise TooFine(f"{len(of):,} samples")
+    of = some[of]
     n = np.einsum("nk,nkd->nd", w, vn[tris[of]])
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
-    reach = 1.2 * max(gap, thick)
 
     def pairs(p, among):
         """Facing samples nearer than they should be: (one, other, the way from one to the other, what is missing)."""
@@ -75,7 +129,13 @@ def hold_apart(points: np.ndarray, tris: np.ndarray, cell: float) -> np.ndarray 
         way = na - nb
         way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-300)
         # which side they face each other on is how they stood in the file: moving them never changes it
-        air = ((x0[b] - x0[a]) * way).sum(1) > -CROSSED * cell
+        was = ((x0[b] - x0[a]) * way).sum(1)
+        air = was > 0
+        close = np.nonzero(~air & (was > -CROSSED * cell))[0]
+        if len(close):  # a hair apart back to back: run into each other, or the two sides of an edge?
+            _u, one, all_ = np.unique(np.stack([of[among[a[close]]], of[among[b[close]]]], 1), axis=0, return_index=True, return_inverse=True)
+            mid = 0.5 * (x0[a[close[one]]] + x0[b[close[one]]])
+            air[close] = _run_through(mid, p0, tris)[all_.ravel()]
         way = np.where(air[:, None], way, -way)
         d = x[b] - x[a]
         along = (d * way).sum(1)
@@ -128,7 +188,7 @@ def hold_apart(points: np.ndarray, tris: np.ndarray, cell: float) -> np.ndarray 
         each = 1.0 / np.maximum(count[tris[of[have["a"]]]].max(1), count[tris[of[have["b"]]]].max(1))  # a vertex, not a sample, one vote
         W = sp.diags(each)
         A = L + C.T @ W @ C
-        u, _ = cg(A, C.T @ (each * have["want"]), x0=u, rtol=1e-4, maxiter=400, M=sp.diags(1.0 / A.diagonal()))
+        u = _solve(A, C.T @ (each * have["want"]), u)
         p = p0.copy()
         p[free] += u.reshape(-1, 3)
     return p

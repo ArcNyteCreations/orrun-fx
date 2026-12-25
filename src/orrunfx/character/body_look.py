@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from .skin_apart import hold_apart
+from .skin_apart import TooFine, hold_apart
 
 FOLDER = "look"
 MARK = "has_look"  # a file beside the folder: a package that lost its look folder says so
@@ -450,7 +450,11 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
     try:
         sel = np.nonzero((kind_of == "skin") & ok)[0]
         if len(sel):
-            held = hold_apart(points, rep[tris[sel]], min(skin_mm or SKIN_MM, SKIN_MM) * 1e-3)  # (coarser would bend the face)
+            try:
+                held = hold_apart(points, rep[tris[sel]], min(skin_mm or SKIN_MM, SKIN_MM) * 1e-3)  # (coarser would bend the face)
+            except TooFine:
+                held = None
+                notes.append("skin that touches skin is stored as it is: there is too much of it at this detail, so closed lips may look torn")
             if held is not None:
                 apart = arrays["apart"] = held[rep]
                 log("skin that touches skin held apart for the bake")

@@ -97,7 +97,8 @@ The look check against CC4 on the licensed body runs on the owner's PC only, onc
 - Kestrel's first pictures (2026-12-24, rendered on the owner's PC and measured against Cycles and CC4) showed three faults of the import:
   - **Lip line torn.** Surfaces less than about 2 mm apart run together in 1 mm cells. The skin is now stored from a copy of
     the rest shape with such places held apart (`skin_apart.py`), and the shell closes them again. Edges of lids can still
-    miss specks: on a free head 0.5 % of spots had no surface near them, 2.2 % before.
+    miss specks: on a free head 0.5 % of spots had no surface near them, 2.2 % before. It takes 50 s of the import on a free
+    body. A body with too much touching skin for it says so in the import's notes.
   - **Pale skin too dark, freckles weak.** The skin model can't make every colour a picture shows. Imported skin now takes
     only the spread of light from the model, and its colour from the picture (`SkinParams.exact`), on a test ball within 1.5 L*.
   - **Too glossy.** CC4 skin drawn at the roughness its settings add up to is shinier than in CC4. It is now raised to the

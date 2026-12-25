@@ -2581,7 +2581,7 @@ void film_body(uint3 tid)
                         {
                             float4 rd4 = float4(vdh_colour(a4.x), vdh_colour(a4.y), vdh_colour(a4.z), vdh_colour(a4.w));
                             float4 all4 = rc4 + tc4 * rd4 * etd4 / max(float4(1.0) - erd4 * rd4, float4(1.0e-3));
-                            beta = beta * col4(clamp(SKIN_ASKED(albedo) / max(all4, float4(1.0e-3)), float4(0.0), float4(8.0)));
+                            beta = beta * col4(clamp(SKIN_ASKED(albedo) / max(all4, float4(1.0e-4)), float4(0.0), float4(64.0)));
                         }
                         float mr = dot(rc4, float4(0.25));
                         float md = dot(tcd4, float4(0.25));
@@ -2615,6 +2615,11 @@ void film_body(uint3 tid)
                     {
                         float4 t_in = exp4(-epi4 / max(abs(dot(wo, n)), 0.2));
                         beta = beta * col4(t_in);
+                        if (skb.z > 0.0 && R.g_mat_skb[m].w < 0.0)  // exact, as above: in and out of a layer that only absorbs
+                        {
+                            float4 all4 = float4(vdh_colour(a4.x), vdh_colour(a4.y), vdh_colour(a4.z), vdh_colour(a4.w)) * exp4(-3.0 * epi4);
+                            beta = beta * col4(clamp(SKIN_ASKED(albedo) / max(all4, float4(1.0e-4)), float4(0.0), float4(64.0)));
+                        }
                     }
                     if (h.kind == 1) p_in = x - n * min(RAY_EPS, 0.01 / maxc4(sig));
                     if (SCENE_FIELDS && h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .look_read import FileLook, Material, _Images, _orm, _scaled, _to_linear, _to_srgb
+from .look_read import FileLook, Material, _Images, _orm, _scaled, _to_linear, _to_srgb, solid_of
 
 ROWS = 256  # picture rows worked on at a time
 SURE = 0.1  # how clearly a normal map's own shape must say which way its green points
@@ -175,8 +175,6 @@ def _card(m: Material, s: Settings, picture) -> list[str]:
     root to tip and its dyes. Character Creator doesn't publish that shader: the picture gives light and dark here, the
     settings the colour."""
     used = []
-    if s.opacity < 1.0 and m.alpha.max() == 255:  # (less: the file has said it already)
-        m.alpha = _scaled(m.alpha, s.opacity)
     v, c = s.values, s.colours
     if v.get("activechangehaircolor") and v.get("useroottipcolor") and "rootcolor" in c and "tipcolor" in c:
         own = m.colour[..., :3].astype(np.float32) / 255.0
@@ -219,10 +217,13 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
 
     if not m.mapped and (got := picture("basecolor")) is not None:
         m.colour, m.mapped = got[..., :3], True
-    if m.alpha.min() == 255 and (got := picture("opacity")) is not None:  # an FBX reaches us without its opacity picture
-        m.alpha = got[..., 0]
+    card, flat = bool(CARDS.search(m.name)), int(m.alpha.max())
+    if m.alpha.min() == flat and (got := picture("opacity")) is not None:  # an FBX reaches us without its opacity picture
+        m.alpha = _scaled(solid_of(got), (flat or 255) / 255.0)
         used.append("opacity")
-    if CARDS.search(m.name):
+    if card and s.opacity < 1.0 and flat == 255:  # (less: the file has said it already)
+        m.alpha = _scaled(m.alpha, s.opacity)
+    if card:
         used += _card(m, s, picture)
     said = 1.0 if m.normal_scaled else s.strength.get("normal", 1.0)  # (an .mtl's own -bm is applied already)
     if m.normal is None and (got := picture("normal")) is not None:
@@ -279,7 +280,8 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
                 if x != rest:
                     areas.append((got[..., c], x - rest))  # the masks don't overlap: outside them all is ``rest``
         add += rest
-    power = SKIN_ROUGHNESS_POWER if rough is not None and "microroughnessscale" in v else 1.0  # its skin shader
+    skin = rough is not None and "microroughnessscale" in v and not v.get("keeporiginalroughness", 0.0)  # its skin shader
+    power = SKIN_ROUGHNESS_POWER if skin else 1.0
     if micro is None and len(layers) < 2 and all(k == 1.0 and up for _i, k, up in layers):
         layers = []  # as it is
     if not layers and micro is None and "roughness" not in used and scale == 1.0 and power == 1.0 and not add and not areas:
