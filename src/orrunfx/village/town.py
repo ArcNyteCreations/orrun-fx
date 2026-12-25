@@ -398,7 +398,7 @@ def _tower(o: Layout, seed, small, H, age, stock):
 
 
 # -- the ground -------------------------------------------------------------------------------------------------------------------
-def soil(o: Layout, whole=False, cell: float = 0.0, lift: float = 0.035) -> Geometry | None:
+def soil(o: Layout, whole=False, cell: float = 0.0, lift: float = 0.07) -> Geometry | None:
     """The trodden ground as a sheet: over a terrain only where people walk (its rim dives under the land), or ``whole``."""
     from ..core.look_nodes import put
 
@@ -451,6 +451,7 @@ def soil(o: Layout, whole=False, cell: float = 0.0, lift: float = 0.035) -> Geom
         off = np.abs(e[:, 0] * -u[:, 1] + e[:, 1] * u[:, 0])
         Q[m, 2] -= 0.06 * np.exp(-(((off - 0.72) / 0.17) ** 2))
     if not whole:
+        Q[:, 2] = np.where(w > 0.12, np.maximum(Q[:, 2], z + 0.02), Q[:, 2])  # the land never shows through a rut
         T = T[(w[T] > 0.03).any(1)]
     used, T = np.unique(T, return_inverse=True)
     if not len(used):

@@ -261,7 +261,8 @@ float4 ground_fs(GridOut i) : SV_Target0 {
 // ---------------------------------------------------------------- lit surfaces, shadow depth, glass
 [shader("fragment")]
 float4 lit_fs(MeshOut i) : SV_Target0 {
-    float3 N = normalize(i.n), V = normalize(F.eye.xyz - i.wpos), L = normalize(G.key_dir.xyz);
+    // (no normal of its own, as where the sides of a thin slab became one: the face's)
+    float3 N = i.n / max(length(i.n), 1e-6), V = normalize(F.eye.xyz - i.wpos), L = normalize(G.key_dir.xyz);
     float3 Ng = normalize(cross(ddx(i.wpos), ddy(i.wpos)));
     if (dot(Ng, V) < 0.0) Ng = -Ng;
     N = normalize(N - 2.0 * min(dot(N, Ng), 0.0) * Ng + 1e-6 * Ng);
@@ -278,7 +279,7 @@ void depth_fs(MeshOut i) {}
 
 [shader("fragment")]
 float4 glass_fs(MeshOut i) : SV_Target0 {
-    float3 N = normalize(i.n), V = normalize(F.eye.xyz - i.wpos);
+    float3 N = i.n / max(length(i.n), 1e-6), V = normalize(F.eye.xyz - i.wpos);
     if (dot(N, V) < 0.0) N = -N;
     float strength = D.extra.x;
     float Fr = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 5.0);

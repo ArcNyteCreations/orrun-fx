@@ -198,7 +198,8 @@ Targets mesh_fs(MeshOut i) {
         float late = smoothstep(0.78 - aa, 0.78 + aa, x) * (1.0 - smoothstep(1.0 - aa, 1.0, x));
         col *= lerp(1.0, 0.55, late);
     }
-    float3 N = normalize(i.n), V = normalize(F.eye.xyz - i.wpos), L = normalize(F.light.xyz);
+    // (no normal of its own, as where the sides of a thin slab became one: the face's)
+    float3 N = i.n / max(length(i.n), 1e-6), V = normalize(F.eye.xyz - i.wpos), L = normalize(F.light.xyz);
     // thin sheets show both sides: mirror the normal onto the side of the face you see (continuous, no seams)
     float3 Ng = normalize(cross(ddx(i.wpos), ddy(i.wpos)));
     if (dot(Ng, V) < 0.0) Ng = -Ng;

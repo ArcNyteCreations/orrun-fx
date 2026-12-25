@@ -98,7 +98,7 @@ def finals(out: Path, rep: dict) -> dict:
         view(e, (0.75 * o.radius, -0.75 * o.radius, 0.35 * o.radius), (0, 0, 0), 50.0, "golden_hour")
         PS.final(e, name, out, rep)
 
-    return {"street": street, "house": house, "inside": inside, "ruin": ruin, "hills": hills, "town": town}
+    return {"hills": hills, "street": street, "house": house, "inside": inside, "ruin": ruin, "town": town}
 
 
 def window(out: Path, rep: dict):
