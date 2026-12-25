@@ -310,9 +310,11 @@ PANELS = {
                    ("Look", ("look", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_brightness", "flame_tint")),
                    ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "min_steps", "max_steps", "pad",
                                "max_tiles"))),
-    "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
-                   ("Emits", ("fire_power", "density", "temperature", "fuel", "velocity", "push_out",
-                              "ride_push", "mode")),
+    "gas_source": (("Emitter", ("shape", "model", "center", "size", "rotation", "attach_to", "start", "end")),
+                   ("Emits", ("fire_power", "density", "temperature", "fuel", "mode")),
+                   ("Initial Velocity", ("velocity", "speed", "spread", "push_out", "ride_push")),
+                   ("Flow Source", ("grow", "skin", "substeps")),
+                   ("Trails", ("trails", "trail_speed", "trail_spread", "trail_size", "trail_time", "trail_least")),
                    ("Breakup", ("noise", "noise_size"))),
     "force": (("Force", ("type", "on", "position", "rotation", "attach_to", "radius")),
               ("Air (wind, vortex, turbulence)", ("speed", "shape", "reach", "spread", "grip", "stir", "slip")),
@@ -586,7 +588,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_tap": "Adding {name}", "water_from_model": "Adding {name}", "pour_from_model": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_tap": "Adding {name}", "water_from_model": "Adding {name}", "pour_from_model": "Adding {name}", "smoke_from_model": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -1172,13 +1174,17 @@ class MainWindow(QMainWindow):
         if importlib.util.find_spec("slangpy") is None:
             self.field_mpm_menu.setEnabled(False)
             self.field_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+        self.field_smoke_menu = QMenu("Smoke or Fire from Field")
+        self.field_smoke_menu.setIcon(icon("force_force"))
+        for key, word, tip in self.SMOKES:
+            self.field_smoke_menu.addAction(word, lambda k=key: self.field_to_smoke(k)).setToolTip(tip)
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
                                                self.act_field_collider, self.act_field_water, self.act_field_pour,
-                                               self.act_field_drain, self.field_mpm_menu, None, self.act_fissure, self.act_join])
+                                               self.act_field_drain, self.field_mpm_menu, self.field_smoke_menu, None, self.act_fissure, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -5743,6 +5749,27 @@ class MainWindow(QMainWindow):
         self._select_after = name
         self._scene_changed(target)
 
+    SMOKES = (("smoke", "Smoke", "Smoke comes out of the selected field node's shape, or of what is painted on the selected My Map"),
+              ("mist", "Mist", "Low, slow mist off the shape, or off the painted parts of a My Map such as a lake"),
+              ("fire", "Fire", "The shape burns"),
+              ("explosion", "Explosion", "The shape blows up: a fireball with trails"))
+
+    def field_to_smoke(self, effect: str) -> None:
+        """Simulate > Smoke or Fire from Field."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        kind = g["nodes"][node]["type"] if node and node in g["nodes"] else ""
+        if not kind.startswith(("field_", "own_map")):
+            self.notice("Select a field node or a My Map first (its shape is where the smoke comes from)")
+            return
+        name = self._new_name(f"{node}_{effect}")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("smoke_from_model", node=node, effect=effect, name=name)
+        self._select_after = name
+        self._scene_changed(target)
+
     def field_to_mpm(self, material: str, use: str) -> None:
         """Simulate > Sand, Snow or Mud from Field."""
         node = self.selected_node or self.selected
@@ -5788,7 +5815,7 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model"):
+        if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
@@ -5831,7 +5858,7 @@ class MainWindow(QMainWindow):
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, "create_fissure",
                     "set_joint", "join_nearest", "remove_joint",
-                    "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if name in ("set_object_props", "undo", "redo") and (now := self.frame_at(self.slider.value())) is not None:
@@ -5868,7 +5895,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()

@@ -106,7 +106,7 @@ def test_a_sword_cuts_a_hanging_sheet_and_the_run_resumes_the_same(vulkan):
     x = c.positions("flag")
     assert np.isfinite(x).all() and x[:, 2].min() < 0.99 and x[:, 2].min() > 0.5  # the lower half falls
     b = Simulation(s)
-    K.restore(b, arrays, scalars)
+    K.resume(b, arrays, scalars)
     b.step(3)
     assert np.array_equal(b.solvers["cloth"].triangles("flag"), tri)
     assert np.array_equal(b.solvers["cloth"].positions("flag"), x)

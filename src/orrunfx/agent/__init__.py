@@ -100,7 +100,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "windows": ("list_windows", "create_window", "add_to_window", "move_in_window", "take_from_window"),  # game windows in the scene (docs/WINDOWS.md)
     "forces": ("list_force_presets", "create_force"),  # wind, vortex, magnet (docs/FORCES.md)
-    "taps": ("list_tap_presets", "create_tap", "water_from_model", "pour_from_model"),  # taps, hoses, drains, water or sand from a model (docs/LIQUID.md, docs/MPM.md)
+    "taps": ("list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model"),  # taps, hoses, drains, water or sand from a model (docs/LIQUID.md, docs/MPM.md)
     "history": ("undo", "redo", "get_history"),
     "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),

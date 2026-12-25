@@ -1934,17 +1934,20 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=True)
     def create_pyro(self, preset: str, name: str, position: list[float] | None = None, scale: float = 1.0,
-                    detail: float = 1.0, attach_to: str = "") -> dict:
+                    detail: float = 1.0, attach_to: str = "", aim: list[float] | None = None, blast: float = 0.0,
+                    blast_spread: float = 25.0, trails: int = 0) -> dict:
         """Add a ready-made smoke or fire effect (see list_pyro_presets): a Pyro Preset node making a gas domain
         named ``name`` and its sources (name.fire ...), wired into the gas solver. scale resizes it (speeds follow
         so it looks the same, just bigger), detail 2 halves the voxel size, attach_to names a rigid or animated
-        box its sources ride on (couple that solver to gas so the body is seen)."""
+        box its sources ride on (couple that solver to gas so the body is seen). blast [m/s] blows it along aim [x, y, z],
+        fanned out blast_spread degrees to each side; trails is how many burning lumps fly out and draw smoke."""
         from ..gas.presets import PYRO_PRESETS
 
         _check(V.check_choice, preset, tuple(PYRO_PRESETS), "pyro preset")
         _check(V.check_name, name)
         position = [0.0, 0.0, 0.0] if position is None else position
-        params = {"preset": preset, "position": position, "scale": scale, "detail": detail, "attach_to": attach_to}
+        params = {"preset": preset, "position": position, "scale": scale, "detail": detail, "attach_to": attach_to,
+                  "aim": [0.0, 0.0, 0.0] if aim is None else aim, "blast": blast, "blast_spread": blast_spread, "trails": trails}
         for k, v in params.items():
             if k != "preset":
                 _check(G.NODE_TYPES["pyro_preset"].params[k].check, k, v)
@@ -2190,6 +2193,60 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                 g.connect(new_domain, "objects", solver, "objects")
 
         self._edit(f"{material.replace('_', ' ')} from {node}", change)
+        return self.get_object(name)
+
+    @_guarded(mutates=True)
+    def smoke_from_model(self, node: str, effect: str = "smoke", name: str = "", skin: float = 0.0, height: float = 0.0) -> dict:
+        """Smoke, fire, mist or an explosion out of a field model (the graph node of a field shape, sculpt or imported mesh),
+        where it stands, or out of the painted parts of a My Map, as mist off a drawn shore. effect: smoke, fire,
+        mist or explosion. skin [m] keeps to a layer under the surface (of a map: to its rim), 0 uses all of it; height [m] is how high a map
+        lies. Makes a Gas Domain when the scene has none. Every setting stays on the Gas Source it makes."""
+        import numpy as np
+
+        from ..gas.shape import EFFECTS, painted_box
+        from ..solvers.liquid import model_field
+
+        _check(V.check_choice, effect, tuple(EFFECTS), "effect")
+        spec = G.NODE_TYPES["gas_source"].params
+        if node not in self.scene.graph["nodes"]:
+            raise CommandError(f"no node {node!r}")
+        name = name or self._library_name(f"{node}_{effect}")
+        _check(V.check_name, name)
+        if name in self.scene.object_names() or name in self.scene.graph["nodes"]:
+            raise CommandError(f"object {name!r} already exists")
+        src = GasSource(name, shape="map" if self.scene.graph["nodes"][node]["type"].startswith("own_map") else "model", model=node, skin=skin)
+        try:
+            if src.shape == "map":
+                lo, hi = painted_box(self.scene, src, float(height))
+            else:
+                f = model_field(self.scene, src, "gas source")
+                assert f is not None
+                lo, hi = (np.asarray(b, float) for b in f.bounds())
+        except (ValueError, G.GraphError) as e:
+            raise CommandError(str(e)) from None
+        src.center, src.size = (tuple(float(x) for x in v) for v in (0.5 * (lo + hi), 0.5 * (hi - lo)))
+        big = float((hi - lo).max())
+        for k, v in EFFECTS[effect](big, src).items():
+            setattr(src, k, v)
+        params = {k: getattr(src, k) for k in spec}
+        for k, v in params.items():
+            _check(spec[k].check, k, v)
+        mist = effect == "mist"
+        side = (0.15 if mist else 1.0) * big
+        dom = {"lo": [float(lo[0] - side), float(lo[1] - side), float(min(0.0, lo[2]))],
+               "hi": [float(hi[0] + side), float(hi[1] + side), float(hi[2] + (max(0.3 * big, 2.0) if mist else 3.0 * big))],
+               "voxel_size": float(np.clip(big / (160 if mist else 24), 0.005, 1.0))}
+        new_domain = "" if self.scene.gas_domains else self._library_name("gas_domain")
+
+        def change(g: G.Graph):
+            g.add_node("gas_source", name, params)
+            solver = self._ensure_solver(g, "gas")
+            g.connect(name, "objects", solver, "objects")
+            if new_domain:
+                g.add_node("gas_domain", new_domain, dom)
+                g.connect(new_domain, "objects", solver, "objects")
+
+        self._edit(f"{effect} from {node}", change)
         return self.get_object(name)
 
     def _add_water(self, name: str, own: dict, cell: float, fine: float, what: str) -> dict:
@@ -4150,7 +4207,7 @@ COMMANDS = [
     *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
-    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
+    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,

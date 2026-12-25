@@ -702,7 +702,7 @@ def a_window(r, w):
         if r.random() < 0.7:
             w.act_field_collider.trigger()
         else:  # its shape as water, as a tap or as a drain
-            r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain]).trigger()
+            r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain, *w.field_smoke_menu.actions()]).trigger()
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))

@@ -57,7 +57,8 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
                                                              "active_from", "spots", "fissure", *_MOTION), "sculpt_layer": ("gens",),
-                "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push"),
+                "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push", "model", "rotation", "grow", "skin", "speed",
+                               "spread", "substeps", "trails", "trail_speed", "trail_spread", "trail_size", "trail_time", "trail_least"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
                                 "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent", "ocean_reach", "whitecaps", "ocean_height",
@@ -68,6 +69,7 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                                 "push_out", "inherit", "spread", "grow", "skin", "least_steps"),
                 "gas_domain": ("pad", "max_tiles", "flame_brightness", "time_scale", "min_steps", "gravity_scale",
                                "flame_vorticity", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_tint"),
+                "pyro_preset": ("aim", "blast", "blast_spread", "trails"),
                 "mpm_domain": ("kill_below", "max_blocks"),
                 "mpm_body": P.MPM_POUR,
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
@@ -518,7 +520,8 @@ def _transform(ctx, inputs, p):
         domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), voxel_size=d.voxel_size * s,
                                  turbulence_size=d.turbulence_size * s),
         source=lambda g: replace(g, center=g.center if g.attach_to else pt(g.center), size=size(g.size),
-                                 noise_size=g.noise_size * s),
+                                 noise_size=g.noise_size * s, **({} if s == 1.0 else {"grow": g.grow * s, "skin": g.skin * s,
+                                                                                      "trail_size": g.trail_size * s})),
         mpm_domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), cell=d.cell * s),
         mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi), **({} if b.flow == "body" or s == 1.0 else {
             "velocity": size(b.velocity), "speed": b.speed * s, "push_out": b.push_out * s, "litres": b.litres * s**3})),
@@ -778,7 +781,8 @@ _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]
       params=P.SPECS["gas_source"], defaults=_SOURCE_DEFAULTS,
       summary="A {shape} of smoke at {center:pos}, {temperature}")
 def _gas_source(ctx, inputs, p):
-    """Emits smoke, heat, fuel and push into the gas domain from a sphere or box; can ride on a body."""
+    """Emits smoke, heat, fuel and push into the gas domain from a sphere, box, cylinder, any field model or the painted parts of a
+    My Map; can ride on a body or on the flying pieces of a breakable, blow one way and throw out trails."""
     g = GasSource(ctx.node_id, **p)
     return {"objects": Bundle(gas_sources=(g,), makers=((ctx.node_id, ctx.node_id),))}
 
@@ -871,18 +875,27 @@ _PYRO_TWEAKS = {"smoke": ParamSpec("Smoke", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
                                         help="How brightly the fire glows; it moves the same"),
                 "flame_tint": P.SPECS["gas_domain"]["flame_tint"],
                 "smoke_color": P.SPECS["gas_domain"]["smoke_color"]}
+_PYRO_AIM = {"aim": ParamSpec("Direction", "", -1000.0, 1000.0, -1.0, 1.0, 0.1, 2, vector=True,
+                              help="Which way Blast blows and trails fly: 1, 0, 0 along X. All 0 is straight up"),
+             "blast": ParamSpec("Blast", "m/s", 0.0, 500.0, 0.0, 60.0, 0.5, 1,
+                                help="Blows the effect in its direction this fast, as an explosion comes out of a doorway"),
+             "blast_spread": ParamSpec("Blast spread", "°", 0.0, 85.0, 0.0, 60.0, 1.0, 1, help="How far the blast fans out to each side"),
+             "trails": ParamSpec("Trails", "", 0, 500, 0, 60, 1, 0, integer=True,
+                                 help="How many burning lumps fly out and draw smoke behind them")}
+_PYRO_AIM_OFF = {"aim": (0.0, 0.0, 0.0), "blast": 0.0, "blast_spread": 25.0, "trails": 0}
 _PYRO_TWEAKS_OFF = {"smoke": 1.0, "strength": 1.0, "turbulence": 1.0, "speed": 1.0, "wind": (0.0, 0.0, 0.0),
                     "brightness": 1.0, "flame_tint": (1.0, 1.0, 1.0), "smoke_color": (1.0, 1.0, 1.0)}
 
 
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params={**_PYRO_PARAMS, **_PYRO_TWEAKS},
-      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF}, version=5, upgrade=lambda p: {**p, **_PYRO_TWEAKS_OFF})
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params={**_PYRO_PARAMS, **_PYRO_TWEAKS, **_PYRO_AIM},
+      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF, **_PYRO_AIM_OFF}, version=5,
+      upgrade=lambda p: {**p, **_PYRO_TWEAKS_OFF, **_PYRO_AIM_OFF})
 def _pyro_preset_v5(ctx, inputs, p):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; change its smoke, strength, turbulence, speed, wind, colours and brightness here, or
     replace it with Gas Domain and Gas Source nodes for the rest. Campfire, torch, candle and wreckage fire burn with
     the oxygen they meet and glow as hot soot does (version 4 burned fuel wherever it was hot)."""
-    from ..gas.presets import REAL_FIRES, adjust, build
+    from ..gas.presets import REAL_FIRES, adjust, aimed, build
 
     if p["preset"] not in REAL_FIRES:
         out = _pyro_preset_v4(ctx, inputs, p)["objects"]
@@ -890,6 +903,7 @@ def _pyro_preset_v5(ctx, inputs, p):
         out = _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
                            max_temperature=AIR_FLAME_RISE, look="smoke", build=partial(build, real=True))["objects"]
     dom, sources = adjust(out.gas_domains[0], out.gas_sources, **{k: p[k] for k in _PYRO_TWEAKS})
+    sources = aimed(sources, p["aim"], p["blast"], p["blast_spread"], p["trails"], p["scale"])
     return {"objects": replace(out, gas_domains=(dom,), gas_sources=sources)}
 
 

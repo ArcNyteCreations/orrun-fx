@@ -3885,21 +3885,38 @@
    "end": -1,
    "fire_power": 0.0,
    "fuel": 0.0,
+   "grow": 0.0,
    "heat_release": 0.0,
    "inflow_turbulence": 0.0,
    "mode": "max",
+   "model": "",
    "noise": 0.0,
    "noise_size": 0.25,
    "push_out": 0.0,
    "ride_push": 1.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "shape": "sphere",
    "size": [
     0.2,
     0.2,
     0.2
    ],
+   "skin": 0.0,
+   "speed": 0.0,
+   "spread": 0.0,
    "start": 0,
+   "substeps": 0,
    "temperature": 300.0,
+   "trail_least": 1.0,
+   "trail_size": 0.12,
+   "trail_speed": 12.0,
+   "trail_spread": 70.0,
+   "trail_time": 1.2,
+   "trails": 0,
    "velocity": [
     0.0,
     0.0,
@@ -7148,7 +7165,14 @@
    "objects"
   ],
   "params": {
+   "aim": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "attach_to": "",
+   "blast": 0.0,
+   "blast_spread": 25.0,
    "brightness": 1.0,
    "detail": 1.0,
    "flame_tint": [
@@ -7171,6 +7195,7 @@
    ],
    "speed": 1.0,
    "strength": 1.0,
+   "trails": 0,
    "turbulence": 1.0,
    "wind": [
     0.0,

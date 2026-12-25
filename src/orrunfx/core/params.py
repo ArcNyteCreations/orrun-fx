@@ -643,7 +643,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "center": ParamSpec("Centre", **_POS, help="Middle of the emitter (an offset in the body's frame when it rides on one)"),
         "size": ParamSpec("Size", "m", 0.0001, 1000.0, 0.01, 2.0, 0.01, vector=True,
                           help="Radius (sphere: first value) or half size (box)"),
-        "shape": ParamSpec("Shape", choices=("sphere", "box"), help="Emitter shape"),
+        "shape": ParamSpec("Shape", choices=("sphere", "box", "cylinder", "model", "map"),
+                           help="What it comes out of: a ball, a box, an upright cylinder, a field model, or the painted parts of a "
+                                "My Map (both named under Model)"),
         "density": ParamSpec("Smoke", "", 0.0, 1000.0, 0.0, 5.0, 0.05, 2, help="Smoke it emits"),
         "temperature": ParamSpec("Heat", "K", -1000.0, 20000.0, 0.0, 2000.0, 10.0, 0,
                                  help="Heat above the air it emits"),
@@ -660,7 +662,8 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "end": ParamSpec("End frame", "", -1, 10**7, -1, 240, 1, 0, integer=True,
                          help="Frame it stops (-1 = never)"),
         "attach_to": ParamSpec("Ride on", text=True,
-                               help="Name of a rigid or animated box it moves with (empty = stays put)"),
+                               help="Name of a rigid or animated box it moves with, or of a breakable whose flying pieces leave the "
+                                    "smoke behind them (empty = stays put)"),
         "heat_release": ParamSpec("Heat release", "kW", 0.0, 1.0e7, 0.0, 500.0, 1.0, 1,
                                   help="Heat it pours in, as a fire's heat release rate (a campfire is about 50 kW). The "
                                        "plume is resolved when the voxel is below a fifth of D* = 0.06 Q^0.4 m "
@@ -675,6 +678,27 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                               help="Speed straight out of the shape's surface (below 0 pulls in), on top of Push"),
         "ride_push": ParamSpec("Body's motion", "×", -10.0, 10.0, 0.0, 2.0, 0.05, 2,
                                help="Share of the motion of the body it rides on that it hands the gas"),
+        "model": ParamSpec("Model", text=True, help="Node of the field model or My Map it takes its shape from"),
+        "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
+                              help="Turns the shape, and with it the way Speed blows"),
+        "grow": ParamSpec("Surface emission", "m", 0.0, 100.0, 0.0, 1.0, 0.01, 3, help="How far outside the shape's surface it still emits"),
+        "skin": ParamSpec("Skin", "m", 0.0, 1000.0, 0.0, 2.0, 0.01, 3,
+                          help="Emits only from a layer this thick under the surface (0 = from all of it). Of a map: only along the rim of "
+                               "what is painted, as mist along a shore"),
+        "speed": ParamSpec("Speed", "m/s", -500.0, 500.0, -20.0, 40.0, 0.1, 2,
+                           help="Blows this fast along the shape's own Z; turn it with Rotation"),
+        "spread": ParamSpec("Spread", "°", 0.0, 85.0, 0.0, 60.0, 1.0, 1, help="How far Speed fans out to each side"),
+        "substeps": ParamSpec("Sampling substeps", "", 0, 64, 0, 10, 1, 0, integer=True,
+                              help="More places between two steps for a source that moves fast, so that it leaves no gaps"),
+        "trails": ParamSpec("Trails", "", 0, 500, 0, 60, 1, 0, integer=True,
+                            help="How many lumps fly out when it starts and draw smoke behind them"),
+        "trail_speed": ParamSpec("Trail speed", "m/s", 0.0, 500.0, 1.0, 40.0, 0.5, 1, help="How fast the fastest lump flies out"),
+        "trail_spread": ParamSpec("Trail spread", "°", 0.0, 180.0, 0.0, 180.0, 1.0, 1,
+                                  help="How far from the shape's own Z they fly: 90 a half ball, 180 every way"),
+        "trail_size": ParamSpec("Trail size", "m", 0.001, 100.0, 0.02, 1.0, 0.01, 3, help="Radius of a trail where it starts"),
+        "trail_time": ParamSpec("Trail time", "s", 0.02, 1000.0, 0.2, 5.0, 0.05, 2, help="How long a lump goes on smoking"),
+        "trail_least": ParamSpec("Slowest piece", "m/s", 0.0, 500.0, 0.0, 10.0, 0.1, 2,
+                                 help="Riding on a breakable: pieces slower than this leave no smoke"),
     },
     "breakable": {
         "position": ParamSpec("Position", **_POS, help="Centre of the solid at frame 0"),

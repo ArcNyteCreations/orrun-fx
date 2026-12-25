@@ -908,7 +908,15 @@ class GasSource:
     breaks the emission up with moving Perlin noise so it does not look like a stamped shape.
     ``start``/``end`` are frames (``end`` < 0: forever). ``velocity`` pushes the gas [m/s].
     ``attach_to`` names a rigid or animated box the source rides on (burning wreckage): ``center`` is then
-    an offset in the box's own frame, and the source moves, turns and pushes gas with it.
+    an offset in the box's own frame, and the source moves, turns and pushes gas with it. It can also name a breakable: then every
+    piece of it that flies faster than ``trail_least`` gives off the gas along its way, as far across as ``trail_size`` and the piece allow.
+
+    ``shape`` can also be a "cylinder" (along Z), the field model of the graph node ``model`` stretched to the box ``size``, or
+    "map": where the My Map node ``model`` is painted, inside that box. ``rotation`` (XYZ Euler, degrees) turns it, ``grow`` [m] makes it
+    bigger all round, and with a ``skin`` [m] only a layer that thick under its surface emits (of a map: along its rim).
+    ``speed`` blows along the shape's own Z, fanned out ``spread`` degrees to each side. ``substeps`` places more of a moving
+    source between two steps, so a fast one leaves no gaps. ``trails`` lumps are thrown out at ``start``, round that same Z within
+    ``trail_spread`` degrees, up to ``trail_speed`` fast, and draw smoke behind them for ``trail_time`` seconds.
     """
 
     name: str
@@ -933,6 +941,19 @@ class GasSource:
     inflow_turbulence: float = 0.0
     push_out: float = 0.0  # m/s straight out of the shape's surface, on top of ``velocity``
     ride_push: float = 1.0  # share of the body's own motion it hands the gas (``attach_to``)
+    model: str = ""
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    grow: float = 0.0
+    skin: float = 0.0
+    speed: float = 0.0
+    spread: float = 0.0
+    substeps: int = 0
+    trails: int = 0
+    trail_speed: float = 12.0
+    trail_spread: float = 70.0
+    trail_size: float = 0.12
+    trail_time: float = 1.2
+    trail_least: float = 1.0
     solver: str = "gas"
 
 

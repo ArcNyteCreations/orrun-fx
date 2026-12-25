@@ -367,7 +367,7 @@ def _gas_emit(ctx, inputs, p):
     import warp as wp
 
     from ..gas.solver import Source
-    from ..gas.sources import BOX, SPHERE, k_emit_scalar, k_emit_velocity
+    from ..gas.sources import BOX, SPHERE, field_on, k_emit_scalar, k_emit_velocity
 
     g = _in(inputs, ctx)
     vol = Volume.of(g, ctx.node_id)
@@ -398,7 +398,7 @@ def _gas_emit(ctx, inputs, p):
         wp.launch(
             k_emit_scalar,
             grid.threads,
-            [grid.view, grid[name], shape, xf, wsize, amount, mode, dt, float(p["noise"]), freq, int(p["seed"]), t],
+            [grid.view, grid[name], shape, xf, wsize, amount, mode, dt, float(p["noise"]), freq, int(p["seed"]), t, field_on(src, sol.device)],
             device=sol.device,
         )
     if any(p["velocity"]):
@@ -415,6 +415,9 @@ def _gas_emit(ctx, inputs, p):
                 wsize,
                 wp.vec3(*[float(x) for x in p["velocity"]]),
                 wp.vec3(0.0),
+                0.0,
+                0.0,
+                field_on(src, sol.device),
             ],
             device=sol.device,
         )

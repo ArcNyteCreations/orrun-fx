@@ -1758,12 +1758,13 @@ def list_pyro_presets() -> list[dict]:
     [group: gas; reads only]
     """
 
-def create_pyro(preset: str, name: str, position: list[float] | None = None, scale: float = 1.0, detail: float = 1.0, attach_to: str = '') -> dict:
+def create_pyro(preset: str, name: str, position: list[float] | None = None, scale: float = 1.0, detail: float = 1.0, attach_to: str = '', aim: list[float] | None = None, blast: float = 0.0, blast_spread: float = 25.0, trails: int = 0) -> dict:
     """
     Add a ready-made smoke or fire effect (see list_pyro_presets): a Pyro Preset node making a gas domain
     named ``name`` and its sources (name.fire ...), wired into the gas solver. scale resizes it (speeds follow
     so it looks the same, just bigger), detail 2 halves the voxel size, attach_to names a rigid or animated
-    box its sources ride on (couple that solver to gas so the body is seen).
+    box its sources ride on (couple that solver to gas so the body is seen). blast [m/s] blows it along aim [x, y, z],
+    fanned out blast_spread degrees to each side; trails is how many burning lumps fly out and draw smoke.
 
     [group: gas; changes the scene (undoable)]
     """
@@ -1894,6 +1895,16 @@ def pour_from_model(node: str, material: str = 'sand', use: str = 'inflow', name
     where it stands: use "inflow" pours it steadily out for lasts seconds, "body" fills the shape once. litres a second
     (0: a full stream); speed [m/s] along the model's Z (0: it falls out). Makes an MPM Domain when the scene has none. The model
     itself stays as it is: hide it, or a solid of the same shape holds the material in.
+
+    [group: taps; changes the scene (undoable)]
+    """
+
+def smoke_from_model(node: str, effect: str = 'smoke', name: str = '', skin: float = 0.0, height: float = 0.0) -> dict:
+    """
+    Smoke, fire, mist or an explosion out of a field model (the graph node of a field shape, sculpt or imported mesh),
+    where it stands, or out of the painted parts of a My Map, as mist off a drawn shore. effect: smoke, fire,
+    mist or explosion. skin [m] keeps to a layer under the surface (of a map: to its rim), 0 uses all of it; height [m] is how high a map
+    lies. Makes a Gas Domain when the scene has none. Every setting stays on the Gas Source it makes.
 
     [group: taps; changes the scene (undoable)]
     """

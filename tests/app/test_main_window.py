@@ -548,3 +548,8 @@ def test_a_field_as_water_from_the_window(app, window, monkeypatch):
     wait(app, lambda: not window.busy)
     b = window.engine.scene.mpm_bodies[-1]
     assert (b.flow, b.shape, b.model, b.material) == ("inflow", "model", "jug", "mud") and len(window.engine.scene.mpm_domains) == 1
+    window.selected_node = "jug"
+    next(a for a in window.field_smoke_menu.actions() if a.text() == "Explosion").trigger()
+    wait(app, lambda: not window.busy)
+    s = window.engine.scene.gas_sources[-1]
+    assert (s.shape, s.model, s.end) == ("model", "jug", 3) and s.trails and len(window.engine.scene.gas_domains) == 1
