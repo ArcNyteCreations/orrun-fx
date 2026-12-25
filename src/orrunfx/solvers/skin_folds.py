@@ -12,21 +12,26 @@ import warp as wp
 
 ROOM = 0.012  # [m] kept between two skins that close on each other: a sleeve and a side, two plies each, and their contact gaps
 DEEPEST = 0.05  # [m] skins further into each other than this are left: that is a pose to fix, not a fold
-THIN = 0.03  # [m] parts thinner than this keep their shape
+HANDS = 0.78  # at rest the arms stand out from the body: this far out along their reach and on is hand
+THIN = 0.035  # [m] parts thinner than this keep their shape
 ROUNDS = 2
-SPREAD = 12  # rounds of smoothing over neighbouring points, so the drawn-back skin has no edge
+EVEN = 12  # rounds of evening out the direction
+SLOPE = 0.35  # how steeply the drawn-back skin rises to the skin around it: a steep dent would catch cloth itself
 
 
 @wp.kernel
-def _look(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), room: float, deepest: float,
-          out: wp.array(dtype=wp.float32)):  # fmt: skip
+def _look(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), stiff: wp.array(dtype=wp.int32), room: float,
+          deepest: float, out: wp.array(dtype=wp.float32)):  # fmt: skip
     i = wp.tid()
+    share = float(0.5)
     q = wp.mesh_query_ray(mesh, x[i] + n[i] * 5.0e-4, n[i], deepest)
     if q.result:  # ty: ignore[missing-attribute]
+        if stiff[q.face] == 1:  # ty: ignore[missing-attribute]  # a finger keeps its shape: this side gives all of it
+            share = 1.0
         if wp.dot(q.normal, n[i]) < 0.0:  # ty: ignore[missing-attribute]  # another skin, facing this one
-            out[i] = wp.max(0.5 * (room - q.t), 0.0)  # ty: ignore[missing-attribute]
+            out[i] = wp.max(share * (room - q.t), 0.0)  # ty: ignore[missing-attribute]
         else:  # already inside another part: this ray leaves through its skin
-            out[i] = 0.5 * (room + q.t)  # ty: ignore[missing-attribute]
+            out[i] = share * (room + q.t)  # ty: ignore[missing-attribute]
 
 
 @wp.kernel
@@ -43,7 +48,7 @@ def _normals(x: np.ndarray, tris: np.ndarray) -> np.ndarray:
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
 
-def _cast(kernel, x: np.ndarray, n: np.ndarray, tris: np.ndarray, *how: float) -> np.ndarray:
+def _cast(kernel, x: np.ndarray, n: np.ndarray, tris: np.ndarray, *how) -> np.ndarray:
     at = wp.array(x.astype(np.float32), dtype=wp.vec3, device="cpu")
     mesh = wp.Mesh(points=at, indices=wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))
     out = wp.zeros(len(x), dtype=wp.float32, device="cpu")
@@ -52,9 +57,9 @@ def _cast(kernel, x: np.ndarray, n: np.ndarray, tris: np.ndarray, *how: float) -
     return out.numpy().astype(float)
 
 
-def _give(x: np.ndarray, n: np.ndarray, tris: np.ndarray, room: float) -> np.ndarray:
+def _give(x: np.ndarray, n: np.ndarray, tris: np.ndarray, room: float, thin: np.ndarray) -> np.ndarray:
     """How far each point's skin must give for ``room`` in front of it, both sides sharing it (0: enough room already)."""
-    return _cast(_look, x, n, tris, room, DEEPEST)
+    return _cast(_look, x, n, tris, wp.array(thin[tris].any(1).astype(np.int32), dtype=wp.int32, device="cpu"), room, DEEPEST)
 
 
 def room_for(garments) -> float:
@@ -62,31 +67,59 @@ def room_for(garments) -> float:
     return max([ROOM, *(0.7 * float(g.resolution) for g in garments)])
 
 
-def parted(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float = ROOM) -> np.ndarray:
+def parted(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float = ROOM) -> tuple[np.ndarray, np.ndarray]:
     """``frames`` (K, V, 3) with the skin drawn back wherever it closes on other skin that stood clear of it at ``rest``
-    (V, 3), which the cloth was laid around. A frame where nothing closes comes back as it was."""
-    from scipy.sparse import coo_matrix, diags
+    (V, 3), which the cloth was laid around. A frame where nothing closes comes back as it was.
+
+    Also returns the triangles to collide with: right in the crease the skins can't be parted without turning inside out, and
+    cloth between them would still be caught, so that little patch, always out of sight, is left open."""
+    from scipy.sparse import coo_matrix
 
     tris = np.asarray(tris, int)
-    base = _give(rest, _normals(rest, tris), tris, room)
-    base[base > 0.5 * room] = np.inf  # always inside: the lining of the mouth, the backs of the eyes
     thick = _cast(_through, rest, _normals(rest, tris), tris)
-    base[thick < THIN] = np.inf  # fingers closing on each other hold no cloth, and drawn in they would turn inside out
+    out_x = np.abs(rest[:, 0] - np.median(rest[:, 0]))
+    thin = (thick < THIN) | (out_x > HANDS * out_x.max())
+    base = _give(rest, _normals(rest, tris), tris, room, thin)
+    base[base > 0.5 * room] = np.inf  # always inside: the lining of the mouth, the backs of the eyes
+    base[thin] = np.inf  # hands closing hold no cloth, and drawn in they would turn inside out
     most = np.minimum(0.3 * thick, 0.5 * (room + DEEPEST))
     e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
     near = coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(len(rest),) * 2).tocsr()
     near.data[:] = 1.0
-    mean = diags(1.0 / np.maximum(np.asarray(near.sum(1)).ravel(), 1.0)) @ near
+    near.sum_duplicates()
+    near.data[:] = 1.0
+    at, to = np.repeat(np.arange(len(rest)), np.diff(near.indptr)), near.indices
+    fall = SLOPE * np.linalg.norm(rest[at] - rest[to], axis=1)
+    count = np.maximum(np.diff(near.indptr), 1)[:, None]
+    has = np.flatnonzero(np.diff(near.indptr))
+
+    def eased(d: np.ndarray) -> np.ndarray:
+        for _ in range(60):
+            new = d.copy()
+            new[has] = np.maximum(d[has], np.maximum.reduceat(d[to] - fall, near.indptr[has]))
+            if np.array_equal(new, d):
+                break
+            d = new
+        return d
+
     out = np.array(frames, float)
+    caught = np.zeros(len(rest))
     for x in out:
         n, given = _normals(x, tris), np.zeros(len(x))
+        way = n  # drawn back along the lie of the skin, not of each wrinkle in the crease
+        for _ in range(EVEN):
+            way = way + near @ way / count
+        way = way / np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-12)
         for _ in range(ROUNDS):
-            d = np.maximum(_give(x, n, tris, room) - base, 0.0)
+            d = np.maximum(_give(x, n, tris, room, thin) - base, 0.0)
             if d.max() < 5e-4:
                 break
-            for _ in range(SPREAD):
-                d = np.maximum(d, mean @ d)
-            d = np.minimum(d, np.maximum(most - given, 0.0))
-            x -= n * d[:, None]
+            d = np.minimum(eased(np.minimum(d, np.maximum(most - given, 0.0))), np.maximum(most - given, 0.0))
+            x -= way * d[:, None]
             given += d
-    return out.astype(np.asarray(frames).dtype)
+        if given.any():
+            caught = np.maximum(caught, _give(x, _normals(x, tris), tris, room, thin) - base)
+    shut = (caught > 0.3 * room).astype(float)
+    for _ in range(2):
+        shut = np.maximum(shut, near @ shut > 0)
+    return out.astype(np.asarray(frames).dtype), tris[shut[tris].max(1) == 0]

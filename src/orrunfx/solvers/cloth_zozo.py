@@ -507,7 +507,7 @@ class ZozoClothSolver:
                     from ..cloth.worn import resting  # the same room in the folds as the outfit was fitted with
                     from .skin_folds import parted, room_for
 
-                    frames = parted(frames, tris, resting(c, self.fps, device), room_for([g for g in scene.garments if g.name in on]))
+                    frames, tris = parted(frames, tris, resting(c, self.fps, device), room_for([g for g in scene.garments if g.name in on]))
                 self.bodies[c.name] = (times, frames, _solid(frames, tris), mu)
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order

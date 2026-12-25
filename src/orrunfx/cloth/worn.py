@@ -422,7 +422,7 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
             _alone(c, [PoseKey(0.0, {}), PoseKey(MOVE, {j: (v[0], v[1], v[2]) for j, v in pose.items()})]), fps, device, after=MEET)
         goal = _skin_now(c, fps, device)
         w = np.clip((times - MOVE) / max(times[-1] - MOVE, 1e-6), 0.0, 1.0)[:, None, None]
-        frames = parted(frames * (1.0 - w) + goal[None] * w, tris, rest_frames[0],
+        frames, tris = parted(frames * (1.0 - w) + goal[None] * w, tris, rest_frames[0],
                         room_for([g for g in scene.garments if g.name in r["pieces"]]))
         s = _stage(scene, r, (times, frames, tris, mu), rest)
         start, gaps = _run(s, times[-1] + SETTLE + MOST_SETTLE,
