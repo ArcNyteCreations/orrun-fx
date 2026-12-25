@@ -318,7 +318,7 @@ class AnimCommands:
 
     def _as_curves(self, c) -> None:
         """The character plays each channel as its curve is drawn; every joint is keyed on every pose it had, so nothing jumps."""
-        from ..core.commands import _per_joint, _rig_limits
+        from ..character.commands import _per_joint, _rig_limits
 
         if c.blend == "limits":
             lim = _rig_limits(c.package)
