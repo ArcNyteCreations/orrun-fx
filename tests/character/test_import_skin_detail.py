@@ -534,6 +534,24 @@ def test_the_eye_is_painted_as_its_shader_says(tmp_path):
     assert "Iris Depth Scale" in left and not any(x in left for x in ("Pupil Scale", "BlendMap2", "padding", "Sclera picture"))
 
 
+def test_teeth_gums_and_tongue_take_their_brightness(tmp_path):
+    mask = np.zeros((8, 8, 3), np.uint8)
+    mask[:, 4:] = 255
+    D.write_png(tmp_path / "gums.png", mask)
+    teeth = {"Custom Shader": {"Image": {"Gums Mask": {"Texture Path": "gums.png"}},
+                               "Variable": {"Teeth Brightness": 0.7, "Teeth Desaturation": 0.0, "Gums Brightness": 0.9, "Gums Desaturation": 1.0}}}  # fmt: skip
+    tongue = {"Custom Shader": {"Variable": {"_Brightness": 0.5, "_Desaturation": 0.0}}}
+    (tmp_path / "girl.json").write_text(json.dumps({"girl": {"Materials": {"Std_Upper_Teeth": teeth, "Std_Tongue": tongue}}}))
+    c = np.array([200, 120, 100])
+    mats = [LR.Material(n, np.full((8, 8, 3), c, np.uint8), LR._orm(0.5, 0.0), np.full((4, 4), 255, np.uint8), None, True)
+            for n in ("Std_Upper_Teeth", "Std_Tongue")]  # fmt: skip
+    CC.finish(LR.FileLook(np.zeros(1, int), np.zeros((1, 3, 2)), mats, []), tmp_path / "girl.fbx")
+    light = LR._to_linear(c / 255.0)
+    assert np.allclose(LR._to_linear(mats[0].colour[0, 0] / 255.0), 0.7 * light, atol=0.005)
+    assert np.allclose(LR._to_linear(mats[0].colour[0, 7] / 255.0), 0.9 * (light @ [0.2126, 0.7152, 0.0722]), atol=0.005)
+    assert np.allclose(LR._to_linear(mats[1].colour[0, 0] / 255.0), 0.5 * light, atol=0.005)
+
+
 def test_the_shade_round_the_eyes_comes_from_its_settings(tmp_path):
     says = {"Shadow Color": [85, 24, 14], "Shadow Strength": 0.1, "Shadow Top": 0.27, "Shadow Top Range": 1.0, "Shadow Bottom": 0.05,
             "Shadow Bottom Range": 0.3, "Shadow2 Color": [61, 21, 11], "Shadow2 Strength": 0.25, "Shadow2 Top": 0.15, "Shadow2 Top Range": 1.0}  # fmt: skip

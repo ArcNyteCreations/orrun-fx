@@ -256,6 +256,38 @@ def _tint(m: Material, s: Settings) -> list[str]:
     return ["tint"]
 
 
+def _mouth(m: Material, s: Settings, picture) -> list[str]:
+    """Teeth, gums and tongue in place: the brightness and paleness set for each. The gums' mask is white on the gums."""
+    v = s.values
+    if "teethbrightness" in v or "gumsbrightness" in v:
+        gums = picture("gumsmask")
+        if gums is None:
+            return []
+        parts = [("teeth", False), ("gums", True)]
+    elif {"brightness", "desaturation"} <= v.keys():
+        gums, parts = None, [("", True)]
+    else:
+        return []
+    set_to = {on: (max(v.get(f"{k}brightness", 1.0), 0.0), min(max(v.get(f"{k}desaturation", 0.0), 0.0), 1.0)) for k, on in parts}
+    if all(x == (1.0, 0.0) for x in set_to.values()):
+        return []
+    h, w = m.colour.shape[:2]
+    out = np.empty((h, w, 3), np.uint8)
+    for a in range(0, h, ROWS):
+        rows = np.arange(a, min(a + ROWS, h))
+        c = _to_linear(m.colour[rows][..., :3] / 255.0)
+        grey = (c @ np.array([0.2126, 0.7152, 0.0722]))[..., None]
+        made = {on: k * (c + pale * (grey - c)) for on, (k, pale) in set_to.items()}
+        if gums is None:
+            c = made[True]
+        else:
+            t = _at(gums[..., :1], h, w, rows).astype(np.float32) / 255.0
+            c = made[False] + t * (made[True] - made[False])
+        out[rows] = np.round(255.0 * _to_srgb(c)).astype(np.uint8)
+    m.colour = out
+    return ["brightness of teeth and gums" if gums is not None else "brightness"]
+
+
 def _smooth(x):
     x = np.clip(x, 0.0, 1.0)
     return x * x * (3.0 - 2.0 * x)
@@ -357,7 +389,7 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
     if "shadowstrength" in s.values and "shadowtop" in s.values:
         return used + _eye_shadow(m, s), notes
     if "hair colour" not in used:
-        used += _tint(m, s)
+        used += _tint(m, s) + _mouth(m, s, picture)
     said = 1.0 if m.normal_scaled else s.strength.get("normal", 1.0)  # (an .mtl's own -bm is applied already)
     if m.normal is None and (got := picture("normal")) is not None:
         m.normal = got[..., :3]
