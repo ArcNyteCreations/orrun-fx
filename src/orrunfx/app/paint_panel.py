@@ -278,10 +278,7 @@ class PaintPanel(GlassFrame):
             self.hide()
             return
         self.title.setText(m.win.ops.label(m.host or m.node or ""))
-        why = m.why_unseen()
-        self.unseen.setText(why)
-        self.unseen.setVisible(bool(why))
-        self.see_btn.setVisible(bool(why) and m.can_be_seen())
+        self.say_unseen()
         for k, b in self.tool_buttons.items():
             b.setChecked(k == m.tool)
         self.fill_btn.setVisible(m.tool == "fill")
@@ -316,6 +313,13 @@ class PaintPanel(GlassFrame):
         self.show()
         self._fit()
         QTimer.singleShot(0, self, self._fit)
+
+    def say_unseen(self) -> None:
+        """Whether the view on screen draws the paint, in words when it doesn't."""
+        why = self.mode.why_unseen()
+        self.unseen.setText(why)
+        self.unseen.setVisible(bool(why))
+        self.see_btn.setVisible(bool(why) and self.mode.can_be_seen())
 
     def _lay_fields(self, lays: bool) -> None:
         """Only the numbers this tool uses, three to a row."""
@@ -381,6 +385,7 @@ class PaintPanel(GlassFrame):
         w.setLayout(h)
         h.setSpacing(0)
         self.rows_lay.addWidget(w)
+        w.show()  # now, not on the next round of events: the list is measured (_fit) with it
 
     def _fit(self) -> None:
         if not self.isVisible():

@@ -133,8 +133,9 @@ class PaintMode(DrawMode):
         self.detail = 0
         self.stroke: dict | None = None  # {points, pressures, screen, radius}
         self.adjust: dict | None = None  # F: {press, start}
-        self._own = 0  # paint_stroke / paint_erase commands sent and not back yet
-        self._held: list[tuple[str, dict]] = []  # strokes waiting for the layer the one before them is making
+        self._sent: list[str | None] = []  # paint_stroke / erase / path sent and not back yet: the shape each one paints
+        self._held: list[tuple[str, str, dict]] = []  # (node, command, args) waiting for the layer the stroke before makes
+        self._made: dict[str | None, str] = {}  # the layer a stroke made on each shape, for the ones held
         self.waiting = False  # Rendered rests for paint on its way (``wait_for_paint``)
         self.drying: list[dict] = []  # strokes let go of that the view doesn't show yet: their wet paint stays on it
 
@@ -155,6 +156,7 @@ class PaintMode(DrawMode):
         self.stroke = self.adjust = None
         self.path, self.source, self.last = [], None, None
         super().leave()
+        self.stop_waiting()
 
     def can_be_seen(self) -> bool:
         """Whether this computer has a view that draws a field's paint."""
@@ -444,7 +446,7 @@ class PaintMode(DrawMode):
                           "flow": round(self.flow, 3), "tip": self.tip, "mirror": self.mirror}  # fmt: skip
             if self._radial():
                 args["radial"] = self._radial()
-            self._own += 1
+            self._sent.append(self.shape_node(self.node))
             self.send("paint_path", **args)
         self.refresh()
 
@@ -535,8 +537,10 @@ class PaintMode(DrawMode):
     def finish(self, s: dict) -> None:
         if self.tool == "erase" and self.paint_layer() is None:
             self.win.notice("The eraser works on a paint layer: pick one in the Paint box", 5000)
+            self.stop_waiting()
             return
         if self.tool == "paint" and not self._lit():
+            self.stop_waiting()
             return
         self.last = np.asarray(s["points"][-1], np.float64)
         args = self.stroke_args(s)
@@ -544,19 +548,33 @@ class PaintMode(DrawMode):
                             "colour": self._wet_colour()})
         self.wait_for_paint()
         command = "paint_erase" if self.tool == "erase" else "paint_stroke"
-        if "layer" not in args and self._own > 0:
-            self._held.append((command, args))  # quick strokes one after another share the new layer
+        if "layer" not in args and self._sent and self.node is not None:
+            self._held.append((self.node, command, args))  # quick strokes one after another share the new layer
             return
-        self._own += 1
+        self._sent.append(self.shape_node(self.node))
         self.send(command, **args)
 
     def _send_held(self) -> None:
+        """Send the strokes that waited, each to the object it was drawn on, whatever is shown by now."""
         held, self._held = self._held, []
-        for command, args in held:
-            if self.paint_layer() is not None:
-                args["layer"] = self.paint_layer()
-            self._own += 1
-            self.send(command, **args)
+        for node, command, args in held:
+            shape = self.shape_node(node)
+            layer = self._made.get(shape)
+            if layer is None and shape in self._sent:  # the first stroke on it is making the layer now
+                self._held.append((node, command, args))
+                continue
+            if layer is not None:
+                args["layer"] = layer
+            self._sent.append(shape)
+            self.win.send_args(command, {"node": node, **args})
+        if not self._held:
+            self._made = {}
+
+    def stop_waiting(self) -> None:
+        """Rendered goes on with its picture, unless paint is still on its way."""
+        if self.waiting and not self.drying and self.stroke is None:
+            self.waiting = False
+            self.view.rest_view(0.0)
 
     def wait_for_paint(self) -> bool:
         """Without a graphics card Rendered's frames take the processor the new paint needs: strokes took minutes to
@@ -581,19 +599,20 @@ class PaintMode(DrawMode):
             self.drying = [d for d in self.drying if d["over"] is None or d["over"][0] is now]
             if self.overlay is not None:
                 self.overlay.update()
-        if self.waiting and not self.drying:
-            self.waiting = False
-            self.view.rest_view(0.0)
+        self.stop_waiting()
 
     # -- commands back ------------------------------------------------------------------------------------------
     def on_done(self, name: str, result) -> None:
-        if name in ("paint_stroke", "paint_erase", "paint_path") and self._own > 0:
-            self._own -= 1
+        if name in ("paint_stroke", "paint_erase", "paint_path") and self._sent:
+            shape = self._sent.pop(0)
             if name != "paint_path":
                 self._dried()
             if isinstance(result, dict) and result.get("index") is not None:
-                self.layer = str(result["index"])
-                self._key = None
+                if self._held:
+                    self._made[shape] = str(result["index"])
+                if shape == self.shape_node(self.node):
+                    self.layer = str(result["index"])
+                    self._key = None
         if not self.active:
             self._send_held()
             return
@@ -604,13 +623,13 @@ class PaintMode(DrawMode):
                 self.win.edit_mode.set_mode("object")
                 return
             self.refresh()
-        if self._held and self._own == 0:
+        if self._held and not self._sent:
             self._send_held()
 
     def on_failed(self, message: str) -> None:
         head = message.split(":", 1)[0]
-        if head in ("paint_stroke", "paint_erase", "paint_path") and self._own > 0:
-            self._own -= 1
+        if head in ("paint_stroke", "paint_erase", "paint_path") and self._sent:
+            self._sent.pop(0)
             self.drying = [d for d in self.drying if d is not next((q for q in self.drying if q["over"] is None), None)]
             self.shown_now()
             self._send_held()
@@ -624,6 +643,7 @@ class PaintMode(DrawMode):
                 self.radius_px = self.adjust["start"]
                 self.adjust = None
             self.stroke = self.drag = None
+            self.stop_waiting()
             if self.path:  # the first Escape drops the points, the next the tool
                 self.path = []
             elif self.tool != "paint":

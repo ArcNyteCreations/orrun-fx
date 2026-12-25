@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QFrame,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -103,7 +104,17 @@ def from_text(text: str, like: Any) -> Any:
 def mark(label: QLabel, changed: bool) -> None:
     """The white bar in front of a changed setting's name (the same bar the object settings have)."""
     label.setProperty("changed", changed)
-    label.setStyleSheet(f"QLabel {{ border-left: 2px solid {TOKENS['text.hi'] if changed else 'transparent'}; padding-left: 4px; }}")
+    label.setIndent(6)  # room for the bar, there or not
+    bar = label.findChild(QFrame, "settingChanged")
+    if bar is None:
+        if not changed:
+            return
+        bar = QFrame(label)  # (a border in a style sheet is not drawn: the Stage's style draws the frames)
+        bar.setObjectName("settingChanged")
+        bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        bar.setStyleSheet(f"background: {TOKENS['text.hi']};")
+        bar.setGeometry(0, 4, 2, 16)
+    bar.setVisible(changed)
 
 
 class SettingFields(QObject):

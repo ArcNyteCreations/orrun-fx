@@ -75,6 +75,8 @@ def test_one_number_or_the_whole_setting_goes_back(app, win):
         settle(app, w)
     s, label = field(w, "size", "x")
     assert label.property("changed") and params(w)["size"] == pytest.approx([2.0, 3.0, 1.0])
+    at = QPoint(0, label.height() // 2)
+    assert label.grab().toImage().pixelColor(at).lightness() > 200, "the white bar is drawn, not only set"
     m = w.setting_fields.menu(s)
     assert words(m)[:4] == ["Reset All to Default Values", "Reset Single to Default Value", "Copy", "Paste"]
     pick(m, "Reset Single to Default Value")

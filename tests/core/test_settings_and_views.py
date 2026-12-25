@@ -66,6 +66,35 @@ def test_a_preset_carries_settings_to_another_scene_but_not_the_place(e):
     assert e.list_setting_presets()["presets"] == []
 
 
+def test_what_the_user_made_is_no_setting():
+    """Reset All and presets keep a cage, a net, plants set by hand: only their undo step could bring them back."""
+    from orrunfx.core import nodegraph as G
+
+    for node, key in (("field_cage", "cage"), ("field_retopo", "cage"), ("field_nurbs_surface", "net"), ("field_lattice_deform", "offsets"),
+                      ("scatter_things", "by_hand"), ("field_quad_remesh", "seams"), ("paint_strokes", "strokes"), ("rig", "rig"),
+                      ("camera_rig", "follow"), ("library_model", "item"), ("field_edit", "ops")):  # fmt: skip
+        assert S.stays(G.NODE_TYPES[node], key), f"{node}.{key}"
+    for node, key in (("field_box", "size"), ("plant", "settings"), ("text_shape", "font"), ("gas_volume", "channels")):
+        assert not S.stays(G.NODE_TYPES[node], key), f"{node}.{key}"
+
+
+def test_presets_of_an_asset_are_kept_and_listed(e):
+    assert S.SettingCommands._preset_file("A", "asset.lamp-post").parent.name == "asset.lamp-post"
+    f = S.SettingCommands._preset_file("A", "asset.my:lamp")
+    f.parent.mkdir(parents=True)
+    f.write_text("{}")
+    assert [p["name"] for p in e.list_setting_presets("asset.my:lamp")["presets"]] == ["A"]
+    with pytest.raises(CommandError, match="not a kind"):
+        S.SettingCommands._preset_file("A", "../x")
+
+
+def test_saving_a_view_keeps_the_cooked_frames():
+    from orrunfx.app.agent_panel import changes_scene
+
+    assert not any(changes_scene(c) for c in ("save_view", "rename_view", "remove_view", "save_setting_preset", "delete_setting_preset"))
+    assert changes_scene("apply_setting_preset") and changes_scene("reset_params")
+
+
 def test_my_evening_light(e):
     e.apply_light_preset("three_point") if any(p["name"] == "three_point" for p in e.list_light_presets()["presets"]) else None
     e.add_light("area", "window", position=[2.0, 0.0, 2.0], power=123.0)

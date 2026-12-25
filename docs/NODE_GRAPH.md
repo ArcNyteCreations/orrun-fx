@@ -96,6 +96,8 @@ device pixel ratio, so they stay visible on a 4K screen (core-profile OpenGL onl
 | Frame related nodes | Shift+O: a network box around the selection, name it at once; drag its name to move what it holds, ▸ folds it to a bar (its wires meet the bar), the corner resizes it; drag a node far out to take it out, into a box to put it in | `set_network_box`, `move_network_items` |
 | Leave a note | Shift+P: a sticky note at the mouse, open for writing (Esc or a click elsewhere keeps the text) | `set_sticky_note` |
 | Line nodes up | Tab menu > Align in a Row / Column | `set_node_layout` |
+| Find a node by its name or kind, also inside groups | Ctrl+F; Return goes to it (Ctrl+K searches nodes too) | none |
+| Tidy the graph: left to right, short wires, no overlaps; boxes and notes keep their nodes | L, for the selected nodes or all | `move_network_items` |
 
 Boxes, notes and dots are drawing aids saved in the graph (`graph.boxes`, `graph.notes`, `graph.links[].via`,
 scene format 7) that never cook, so they keep the simulation. Each carries an optional `net` key for the subnet it

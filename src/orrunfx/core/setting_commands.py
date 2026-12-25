@@ -23,7 +23,9 @@ PRESET_FORMAT = 1
 LIGHTING = "lighting"  # the kind of a preset that holds a shot's lights, world and exposure
 # where a thing is and what it is joined to: a preset keeps the ones of the thing it is put on
 PLACE = frozenset({"position", "center", "rotation", "translate", "lo", "hi", "attach_to", "target", "surface", "start", "end", "edits", "points",
-                   "keys", "strokes", "marks", "baked", "file", "path", "package", "source", "asset"})  # fmt: skip
+                   "keys", "strokes", "marks", "baked", "file", "path", "package", "source", "asset", "item", "object", "objects",
+                   "to_object", "follow", "bone", "driver", "character"})  # fmt: skip
+MADE_LEN = 16000  # a text that may be longer than this holds what the user made (a cage, a net, plants set by hand), not a setting
 NAME = re.compile(r"^[^\W_][\w .()+&'-]{0,63}$")
 
 
@@ -39,6 +41,12 @@ def plain(v: Any) -> Any:
     if isinstance(v, tuple | list):
         return [plain(x) for x in v]
     return {k: plain(x) for k, x in v.items()} if isinstance(v, dict) else v
+
+
+def stays(t: G.NodeType, key: str) -> bool:
+    """Whether Reset All and presets leave setting ``key`` of node type ``t`` alone: its place, its joins and the user's work."""
+    spec = t.params.get(key)
+    return key in PLACE or (key != "settings" and spec is not None and spec.text and spec.max_len >= MADE_LEN)
 
 
 def field_default(cls, key: str) -> Any:
@@ -107,7 +115,7 @@ class SettingCommands:
 
     def reset_params(self, name: str, params: list[str] | None = None) -> dict:
         """Put settings of node or object ``name`` back to their defaults in one undo step: those in ``params``, or
-        (none given) every one except where it is and what it is joined to. Keys and expressions on them go too."""
+        (none given) every one except where it is, what it is joined to and what was made in it by hand. Keys and expressions on them go too."""
         from .commands import CommandError
 
         node = self._node_named(name)
@@ -115,7 +123,7 @@ class SettingCommands:
         unknown = [k for k in params or () if k not in t.defaults]
         if unknown:
             raise CommandError(f"{t.label} has no setting {unknown[0]!r}; it has {sorted(t.defaults)}")
-        keys = list(params) if params is not None else [k for k in t.defaults if k not in PLACE]
+        keys = list(params) if params is not None else [k for k in t.defaults if not stays(t, k)]
 
         def change(g):
             n = g.edit_node(node)
@@ -140,7 +148,7 @@ class SettingCommands:
         """The user's saved presets: name and kind ("lighting", or a node type such as "field_box"). ``kind``: only those."""
         rows = []
         for d in sorted(presets_dir().glob("*")) if presets_dir().is_dir() else ():
-            if d.is_dir() and kind in ("", d.name):
+            if d.is_dir() and (not kind or d.name == kind.replace(":", "-")):
                 rows += [{"name": f.stem, "kind": d.name} for f in sorted(d.glob("*.json"), key=lambda f: f.stem.lower())]
         return {"presets": rows}
 
@@ -151,7 +159,7 @@ class SettingCommands:
         name = _slug(name)
         if not NAME.match(name) or name.endswith("."):
             raise CommandError("a preset's name is letters, digits, spaces and - . ( ) ' & +, 64 at most, starting with a letter or digit")
-        if not re.fullmatch(r"[A-Za-z][\w:-]{0,99}", kind):
+        if not re.fullmatch(r"[A-Za-z][\w.:-]{0,99}", kind):
             raise CommandError(f"{kind!r} is not a kind of preset")
         return presets_dir() / kind.replace(":", "-") / f"{name}.json"
 
@@ -167,7 +175,7 @@ class SettingCommands:
             node = self.scene.graph["nodes"][self._node_named(source)]
             t = G.type_for(node)
             kind = t.name
-            body = {k: plain(v) for k, v in node["params"].items() if k not in PLACE and k in t.defaults}
+            body = {k: plain(v) for k, v in node["params"].items() if k in t.defaults and not stays(t, k)}
             if not body:
                 raise CommandError(f"{t.label} has no settings a preset can hold")
         f = self._preset_file(name, kind)
@@ -214,7 +222,7 @@ class SettingCommands:
             return {"to": LIGHTING, "set": sorted(body)}
         node = self._node_named(to)
         t = G.type_for(self.scene.graph["nodes"][node])
-        body = {k: v for k, v in self._read_preset(name, t.name).items() if k in t.params and k not in PLACE}
+        body = {k: v for k, v in self._read_preset(name, t.name).items() if k in t.params and not stays(t, k)}
 
         def change(g):
             for k, v in body.items():

@@ -2454,7 +2454,11 @@ class NodeView(QGraphicsView):
             return i.pos().x(), i.pos().y(), max(L.W["near"], i.lay.w), max(near, i.lay.h)
 
         rects = {k: rect(i) for k, i in items.items()}
-        links = [(e.edge["from"], e.edge["to"]) for e in self.edges]
+        def port(e) -> float:  # how far down the inputs the wire ends, so wires into one node don't cross at its door
+            ins = list(items[e.edge["to"]].node["inputs"]) if e.edge["to"] in items else []
+            return ins.index(e.edge["in"]) / len(ins) if e.edge.get("in") in ins else 0.0
+
+        links = [(e.edge["from"], e.edge["to"], port(e)) for e in self.edges]
         unit = {k: k for k in ids}  # what a node moves with: itself, or its box
         shape = dict(rects)
         inside: dict[str, dict] = {}
@@ -2474,7 +2478,7 @@ class NodeView(QGraphicsView):
                 h = max(at[k][1] + mine[k][3] for k in mine) - min(p[1] for p in at.values())
                 shape[key] = (frame.x(), frame.y(), max(w + 2 * edge, b.tab_width()), h + 2 * edge + D.TAB_H)
             inside[key] = at
-        outer = T.tidy(shape, [(unit[a], unit[b]) for a, b in links if a in unit and b in unit])
+        outer = T.tidy(shape, [(unit[a], unit[b], at) for a, b, at in links if a in unit and b in unit])
         now = {k: outer[k] for k in ids if unit[k] == k}
         moved_boxes = {}
         for key, b in boxes.items():

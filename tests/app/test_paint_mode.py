@@ -201,23 +201,60 @@ def test_another_object_gets_none_of_the_last_ones_clicks():
     assert (pm.node, pm.path, pm.source, pm.last) == ("b", [], None, None)
 
 
-def test_two_quick_strokes_share_the_new_layer():
-    """The second stroke waits for the layer the first one makes (a bot got two layers, 2026-12-25)."""
+def _strokes():
+    """A Paint mode with no window: (mode, what it sent as (node, layer), a stroke)."""
+    from types import MethodType
     from types import SimpleNamespace as NS
 
     from orrunfx.app.paint_mode import PaintMode
 
-    sent, layer = [], [None]
-    m = NS(tool="paint", drying=[], _own=0, _held=[], win=NS(notice=lambda *a: None), send=lambda c, **a: sent.append(a.get("layer")))
+    sent, rests = [], []
+    m = NS(tool="paint", node="crate", layer=None, active=False, stroke=None, waiting=False, overlay=None, drying=[], _sent=[], _held=[],
+           _made={}, view=NS(overlay_field=None, rest_view=rests.append), rests=rests)
+    m.win = NS(notice=lambda *a: None, send_args=lambda c, a: sent.append((a["node"], a.get("layer"))))
     m._lit = lambda: True
-    m.paint_layer = lambda: layer[0]
-    m.wait_for_paint = lambda: False
     m._wet_colour = lambda: None
-    m.stroke_args = lambda s: {} if layer[0] is None else {"layer": layer[0]}
-    stroke = {"points": [[0.0, 0.0, 0.0]], "radius": 0.1}
-    PaintMode.finish(m, stroke)
-    PaintMode.finish(m, stroke)
-    assert sent == [None] and len(m.drying) == 2, "the second is drawn wet and waits"
-    layer[0], m._own = 0, 0
-    PaintMode._send_held(m)
-    assert sent == [None, 0] and not m._held
+    m.paint_layer = lambda: m.layer
+    m.shape_node = lambda n: n.removesuffix("_paint")  # (a first stroke puts a paint node on the shape and shows that)
+    m.wait_for_paint = lambda: False
+    m.stroke_args = lambda s: {} if m.layer is None else {"layer": m.layer}
+    for f in ("send", "finish", "_send_held", "stop_waiting", "shown_now", "_dried", "on_done", "on_failed"):
+        setattr(m, f, MethodType(getattr(PaintMode, f), m))
+    return m, sent, {"points": [[0.0, 0.0, 0.0]], "radius": 0.1}
+
+
+def test_two_quick_strokes_share_the_new_layer():
+    """The second stroke waits for the layer the first one makes (a bot got two layers, 2026-12-25)."""
+    m, sent, stroke = _strokes()
+    m.finish(stroke)
+    m.finish(stroke)
+    assert sent == [("crate", None)] and len(m.drying) == 2, "the second is drawn wet and waits"
+    m.on_done("paint_stroke", {"index": 0})
+    assert sent == [("crate", None), ("crate", "0")] and not m._held and not m._made
+
+
+def test_a_waiting_stroke_stays_on_the_object_it_was_drawn_on():
+    m, sent, stroke = _strokes()
+    m.finish(stroke)
+    m.finish(stroke)
+    m.node, m.layer = "ball", None  # another object is clicked before the first is back
+    m.finish(stroke)
+    m.finish(stroke)
+    m.on_done("paint_stroke", {"index": 3})
+    assert m.layer is None, "the crate's layer is not the ball's"
+    assert sent[1:] == [("crate", "3"), ("ball", None)] and len(m._held) == 1
+    m.on_done("paint_stroke", {"index": 3})
+    m.on_done("paint_stroke", {"index": 0})
+    assert sent[3:] == [("ball", "0")] and not m._held and m.layer == "0"
+    m.on_failed("paint_stroke: no")
+    assert not m._sent
+
+
+def test_rendered_goes_on_when_a_stroke_came_to_nothing():
+    m, _sent, stroke = _strokes()
+    m.waiting, m.tool = True, "erase"  # no layer to erase on
+    m.finish(stroke)
+    assert not m.waiting and m.rests == [0.0]
+    m.waiting, m.drying = True, [{"over": None}]
+    m.stop_waiting()
+    assert m.waiting, "paint is still on its way"

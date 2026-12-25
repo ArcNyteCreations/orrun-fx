@@ -104,6 +104,11 @@ The output's ending picks the format: `.png .exr .jpg .tif .webp .avif .dpx .cin
 `.exr` writes the layered EXR and a PNG to look at; every other ending writes that one file. For grading, use `.exr`. The scene, frame, camera and
 your note go inside EXR, PNG, JPEG and video files; the other formats don't carry them.
 
+## Saved views
+
+View > Saved Views keeps the view on screen under a name, in the scene (format 46). Alt+1 to Alt+9 go back to the first
+nine. Commands: `save_view`, `list_views`, `rename_view`, `remove_view`; each change is one undo step.
+
 ## The view
 
 These change what the viewport shows, never a render (`set_view_settings`). The Rendered view uses the camera's lens and exposure, and the light path

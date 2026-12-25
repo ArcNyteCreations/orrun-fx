@@ -4585,7 +4585,8 @@ class MainWindow(QMainWindow):
         self._show_heat_scale()
         self._show_light()
         if (paint := getattr(self, "paint_mode", None)) is not None and paint.active and paint.panel is not None:
-            paint.panel.sync()  # it says when this view doesn't draw paint
+            paint.panel.say_unseen()
+            paint.panel._fit()
 
     # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
     SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
@@ -5916,6 +5917,8 @@ class MainWindow(QMainWindow):
                     "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
+            self._update_undo_buttons()
+        elif name in ("save_view", "rename_view", "remove_view"):  # each is one undo step
             self._update_undo_buttons()
         elif (name in MATCH_COMMANDS and name not in MATCH_READS) or (name in FLESH_COMMANDS and name not in FLESH_READS):
             self._update_undo_buttons()
@@ -8146,6 +8149,7 @@ class MainWindow(QMainWindow):
             if live is not None and self.viewport.overlay_field is not None and self.viewport.overlay_field.node == node:
                 self.viewport.overlay_field = live
                 self.paint_mode.shown_now()
+            self.paint_mode.stop_waiting()
             self.viewport.update()
 
         if not (self.paint_mode.active and self.paint_mode.wait_for_paint()):

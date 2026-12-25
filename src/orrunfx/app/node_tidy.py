@@ -11,18 +11,23 @@ GAP_X, GAP_Y = 70.0, 28.0
 PASSES = 12
 
 
-def tidy(boxes: Mapping[str, Box], links: Iterable[tuple[str, str]], gap_x: float = GAP_X, gap_y: float = GAP_Y) -> dict[str, tuple[float, float]]:
-    """New top-left corners for ``boxes`` wired by ``links`` (from, to). What isn't wired together stays apart, in the order
+def tidy(boxes: Mapping[str, Box], links: Iterable[tuple], gap_x: float = GAP_X, gap_y: float = GAP_Y) -> dict[str, tuple[float, float]]:
+    """New top-left corners for ``boxes`` wired by ``links`` (from, to and, if known, how far down the inputs of "to" the wire
+    ends: 0 the first, under 1 the last). What isn't wired together stays apart, in the order
     it had from the top; loose nodes go in rows below. The whole stays where its top-left corner was."""
     if not boxes:
         return {}
-    wires = {(a, b) for a, b in links if a in boxes and b in boxes and a != b}
+    port: dict[tuple, float] = {}
+    for a, b, *at in links:
+        if a in boxes and b in boxes and a != b:
+            port[a, b] = min(port.get((a, b), 1.0), at[0] if at else 0.0)
+    wires = set(port)
     x0, y0 = min(b[0] for b in boxes.values()), min(b[1] for b in boxes.values())
     out: dict[str, tuple[float, float]] = {}
     groups = _parts(boxes, wires)
     y, wide = y0, 0.0
     for part in (g for g in groups if len(g) > 1):
-        at = _flow({k: boxes[k] for k in part}, {w for w in wires if w[0] in part}, gap_x, gap_y)
+        at = _flow({k: boxes[k] for k in part}, {w for w in wires if w[0] in part}, port, gap_x, gap_y)
         for k, (x, dy) in at.items():
             out[k] = (x0 + x, y + dy)
         wide = max(wide, max(at[k][0] + boxes[k][2] for k in part))
@@ -90,7 +95,8 @@ def _forward(nodes: Iterable[str], wires: set[tuple[str, str]]) -> tuple[list[st
     return order[::-1], (wires - back) | {(b, a) for a, b in back}
 
 
-def _flow(boxes: dict[str, Box], wires: set[tuple[str, str]], gap_x: float, gap_y: float) -> dict[str, tuple[float, float]]:
+def _flow(boxes: dict[str, Box], wires: set[tuple[str, str]], port: Mapping[tuple, float], gap_x: float,
+          gap_y: float) -> dict[str, tuple[float, float]]:
     order, wires = _forward(boxes, wires)
     ins: dict[Hashable, list] = {k: [] for k in boxes}
     outs: dict[Hashable, list] = {k: [] for k in boxes}
@@ -108,6 +114,7 @@ def _flow(boxes: dict[str, Box], wires: set[tuple[str, str]], gap_x: float, gap_
     # a wire past a column takes a place in it, so no node stands on it
     up: dict[Hashable, list] = {k: [] for k in boxes}
     down: dict[Hashable, list] = {k: [] for k in boxes}
+    port = dict(port)
     for a, b in sorted(wires):
         prev: Hashable = a
         for c in range(col[a] + 1, col[b]):
@@ -119,11 +126,12 @@ def _flow(boxes: dict[str, Box], wires: set[tuple[str, str]], gap_x: float, gap_
             prev = d
         down[prev].append(b)
         up[b].append(prev)
+        port[prev, b] = port.get((a, b), 0.0)
     low = min(col.values())
     cols: list[list[Hashable]] = [[] for _ in range(max(col.values()) - low + 1)]
     for k in sorted(col, key=lambda k: (was[k], str(k))):
         cols[col[k] - low].append(k)
-    cols = _uncross(cols, up, down)
+    cols = _uncross(cols, up, down, port)
     y = _heights(cols, up, down, height, gap_y)
     xs, x = [], 0.0
     for c in cols:
@@ -133,19 +141,19 @@ def _flow(boxes: dict[str, Box], wires: set[tuple[str, str]], gap_x: float, gap_
     return {k: (xs[col[k] - low], y[k] - height[k] / 2 - top) for k in boxes}
 
 
-def crossings(cols: list[list[Hashable]], down: Mapping[Hashable, list]) -> int:
+def crossings(cols: list[list[Hashable]], down: Mapping[Hashable, list], port: Mapping[tuple, float]) -> int:
     n = 0
     for a, b in zip(cols, cols[1:], strict=False):
         at = {k: i for i, k in enumerate(b)}
-        ends = [e for k in a for e in sorted(at[x] for x in down[k])]
+        ends = [e for k in a for e in sorted(at[x] + port.get((k, x), 0.0) for x in down[k])]
         n += sum(1 for i, e in enumerate(ends) for f in ends[i + 1:] if f < e) if len(ends) < 400 else _inversions(ends)
     return n
 
 
-def _inversions(v: list[int]) -> int:
+def _inversions(v: list[float]) -> int:
     import bisect
 
-    seen: list[int] = []
+    seen: list[float] = []
     n = 0
     for x in v:
         n += len(seen) - bisect.bisect_right(seen, x)
@@ -153,9 +161,9 @@ def _inversions(v: list[int]) -> int:
     return n
 
 
-def _uncross(cols, up, down):
+def _uncross(cols, up, down, port):
     """Sort each column by the middle of what it is wired to, forth and back, and keep the best order seen."""
-    best, least = [list(c) for c in cols], crossings(cols, down)
+    best, least = [list(c) for c in cols], crossings(cols, down, port)
     cols = [list(c) for c in cols]
     for i in range(PASSES):
         if not least:
@@ -165,8 +173,8 @@ def _uncross(cols, up, down):
             side, by = (cols[c - 1], up) if ahead else (cols[c + 1], down)
             at = {k: j for j, k in enumerate(side)}
             here = {k: j for j, k in enumerate(cols[c])}
-            cols[c].sort(key=lambda k: (sum(at[x] for x in by[k]) / len(by[k]) if by[k] else here[k], here[k]))
-        n = crossings(cols, down)
+            cols[c].sort(key=lambda k: (sum(at[x] + port.get((k, x), 0.0) for x in by[k]) / len(by[k]) if by[k] else here[k], here[k]))
+        n = crossings(cols, down, port)
         if n < least:
             best, least = [list(c) for c in cols], n
     return best

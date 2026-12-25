@@ -202,14 +202,19 @@ def test_edits_while_it_cooks_again_never_move_the_playhead(app, window):
     window.step(8)
     wait(app, lambda: not window.busy)
     assert window.slider.value() == 8
-    seen, show = set(), window._on_frame
+    from PySide6.QtCore import QObject, Slot
 
-    def look(snap):
-        show(snap)
-        seen.add((window.slider.value(), window.frame_label.text()))
+    seen = set()
 
+    class Look(QObject):  # (a plain function would run on the worker's thread, beside the window)
+        @Slot(object)
+        def look(self, snap):
+            window._on_frame(snap)
+            seen.add((window.slider.value(), window.frame_label.text()))
+
+    see = Look()
     window.worker.frameReady.disconnect(window._on_frame)
-    window.worker.frameReady.connect(look)
+    window.worker.frameReady.connect(see.look)
     try:
         for density in (310.0, 320.0, 330.0):
             window._edit("light", "density", None, density)
@@ -218,7 +223,7 @@ def test_edits_while_it_cooks_again_never_move_the_playhead(app, window):
         window._edit("light", "density", None, 345.0)
         wait(app, lambda: not window.busy and window.cooking is None)
     finally:
-        window.worker.frameReady.disconnect(look)
+        window.worker.frameReady.disconnect(see.look)
         window.worker.frameReady.connect(window._on_frame)
     assert seen == {(8, "F 008")}
     assert sorted(window.frames) == list(range(9)) and window.engine.sim.frame == 8

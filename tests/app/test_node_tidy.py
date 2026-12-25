@@ -40,6 +40,13 @@ def test_crossed_wires_are_uncrossed_and_a_chain_is_straight():
     assert len({round(at[k][1] + chain[k][3] / 2, 3) for k in at}) == 1
 
 
+def test_wires_into_one_node_come_in_the_order_of_its_inputs():
+    box = (0.0, 0.0, 100.0, 50.0)
+    boxes = {"dome": box, "wall": (0, 100, 100, 50), "house": (300, 0, 100, 90)}
+    at = T.tidy(boxes, [("dome", "house", 0.5), ("wall", "house", 0.0)])
+    assert at["wall"][1] < at["dome"][1]
+
+
 def test_loops_and_loose_nodes_are_no_trouble():
     boxes = {k: (0.0, 0.0, 100.0, 50.0) for k in "abcdefg"}
     at = T.tidy(boxes, [("a", "b"), ("b", "c"), ("c", "a")])
