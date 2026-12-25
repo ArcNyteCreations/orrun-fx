@@ -274,3 +274,18 @@ def test_a_click_shows_what_the_list_shows_and_a_double_click_goes_into_the_part
     w.viewport.follow_handles()
     assert w.selected_node != listed and w.ops.current() == (a, True), "the ball it is made from"
     assert np.allclose(w.viewport.handles[0].desc["origin"], middle(w, a), atol=0.05), "its arrows are where it is seen"
+
+
+def test_the_first_shape_is_brought_into_view_whole(app, w):
+    w.send("new_scene")
+    settle(app, w)
+    v = w.viewport
+    v.camera.distance = 1.0
+    w.add_shape("field_box")
+    settle(app, w)
+    xy, z = v.camera.project([[x, y, h] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for h in (0.0, 1.0)], v.width(), v.height())
+    assert (z > 0).all() and (xy > 0).all() and (xy[:, 0] < v.width()).all() and (xy[:, 1] < v.height()).all(), xy
+    v.camera.distance = d = 1.5
+    w.add_shape("field_sphere")
+    settle(app, w)
+    assert v.camera.distance == d, "a second one leaves the view alone"

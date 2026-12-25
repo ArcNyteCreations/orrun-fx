@@ -6679,9 +6679,21 @@ class MainWindow(QMainWindow):
         if name == "duplicate_object":
             self.ops.start("move")
         elif len(self.engine.list_objects()["objects"]) == 1:
-            QTimer.singleShot(200, self, self.frame_all)
+            self._frame_when_seen = result["node"]
+            self._frame_first()
         if self.stage is not None and self.stage.side_page() is None:
             self.toggle_drawer("Lens", True)
+
+    def _frame_first(self) -> None:
+        """Bring the first shape of a scene into view, once the view has it."""
+        node, v = getattr(self, "_frame_when_seen", None), self.viewport
+        if node is None:
+            return
+        if node not in self.engine.scene.graph["nodes"]:
+            self._frame_when_seen = None
+        elif node in (getattr(v.overlay_field, "node", None), getattr(v.overlay_display, "label", None)):
+            self._frame_when_seen = None
+            self.frame_all()
 
     def _added_several(self, keys: list[str]) -> None:
         self.ops.set_picked(keys)
@@ -7974,6 +7986,7 @@ class MainWindow(QMainWindow):
         self._bake_fine(live)
         for lv in others:
             self._bake_fine_other(lv)
+        self._frame_first()
         self._refresh_handles()
         self._sync_field_shelf()
         self.cut_mode.refreshed()

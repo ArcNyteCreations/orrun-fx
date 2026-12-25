@@ -246,7 +246,7 @@ class RigMode(QObject, BoneTools):
             return f"{S.WORDS.get(j['kind'], j['kind']) if j else ''} {self.joint}".strip()
         if self.parts:
             return f"{len(self.parts)} part{'s' if len(self.parts) != 1 else ''}: {', '.join(self.parts[:3])}"
-        return self.info.get("story", "Rig")
+        return self.info.get("story", "Rig") if self.joints() else "No joints yet"  # (the box says what to do about it)
 
     def joints(self) -> list[dict]:
         return list(self.info.get("joints") or [])
