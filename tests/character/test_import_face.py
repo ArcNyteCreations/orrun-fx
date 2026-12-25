@@ -210,6 +210,43 @@ def test_a_scaled_prop_does_not_pose_the_body(made):
     assert all(m.ndim == 2 for _, _, m in body_parts(s))
 
 
+@pytest.mark.parametrize("sized", [True, False])
+def test_brows_bound_apart_from_the_body_sit_on_its_face(made, tmp_path, monkeypatch, sized):
+    """Character Creator binds brows (and hair) in a pose of their own: the same head bone, 33 mm further forward."""
+    from orrunfx.interchange.props import body_parts, through
+
+    doc = body_scene(made["path"])
+    k = next(i for i, n in enumerate(doc.nodes) if isinstance(n.data, Skeleton))
+    sk = doc.nodes[k].data
+    if not sized:
+        sk.local[:2, :3, :3] = np.eye(3)
+    head = BONES.index("CC_Base_Head")
+    on_face = sk.bind[head][:3, 3] + np.array([[-0.05, -0.17, 0.15], [-0.02, -0.18, 0.15], [-0.02, -0.18, 0.16], [-0.05, -0.17, 0.16]])
+    skin = Skin(k, np.full((4, 1), head), np.ones((4, 1)))
+    doc.add(Node("Female_Brow", -1, np.eye(4), Mesh(on_face + [0.0, -0.0332, -0.0007], np.array([4]), np.arange(4), skin=skin)))
+    doc.add(Node("On_The_Body", -1, np.eye(4), Mesh(on_face, np.array([4]), np.arange(4), skin=skin)))
+    write = fbx_out._Writer._skin
+
+    def bound_apart(self, geo, model, name, s, home, stand):
+        bind = self.d.nodes[s.skeleton].skeleton().bind  # in the file's axes and units
+        own = bind.copy()
+        if name == "Female_Brow":
+            mesh = {n.name: n.data.points[0] for n in self.d.nodes if isinstance(n.data, Mesh)}
+            bind[head, :3, 3] += mesh["Female_Brow"] - mesh["On_The_Body"]
+        write(self, geo, model, name, s, home, stand)
+        bind[:] = own
+
+    monkeypatch.setattr(fbx_out._Writer, "_skin", bound_apart)
+    fbx_out.write(doc, tmp_path / "b.fbx")
+    back = body_scene(tmp_path / "b.fbx")
+    assert sum(isinstance(n.data, Skeleton) for n in back.nodes) == 2
+    at = {n.name: through(m, x.points) for n, x, m in body_parts(back)}
+    assert np.abs(at["Female_Brow"] - at["On_The_Body"]).max() < 1e-5
+    body = [through(m, x.points) for n, x, m in body_parts(body_scene(made["path"])) if n.name == "CC_Base_body"][0]
+    if sized:  # and the body stays where it was
+        assert np.abs(at["CC_Base_body"] - body).max() < 1e-5
+
+
 def test_an_fbx_gets_its_opacity_pictures_from_the_settings_beside_it(tmp_path):
     """Lashes and brows are cards: without the picture they would be solid strips."""
     import json

@@ -230,14 +230,14 @@ def _follows(x: Mesh, joints: set[int]) -> np.ndarray:
 def _jaw(scene: Doc, parts, turn: np.ndarray) -> tuple[np.ndarray, list[np.ndarray]] | None:
     """(the jaw joint in the body's space, how much each part's points follow it), or None without such a bone."""
     place, follow = None, []
-    for _, x, m in parts:
+    for _, x, _m in parts:
         w = np.zeros(len(x.points))
         if x.skin is not None:
             names, parents = _joints(scene, x)
             j = _jaw_joint(names, parents)
             if j >= 0:
                 w = _follows(x, _below(parents, {j}))
-                place = body_joints(scene, x, m)[j] @ turn[:, :3].T + turn[:, 3]
+                place = body_joints(scene, x)[j] @ turn[:, :3].T + turn[:, 3]
         follow.append(w)
     return None if place is None or not any(w.any() for w in follow) else (place, follow)
 

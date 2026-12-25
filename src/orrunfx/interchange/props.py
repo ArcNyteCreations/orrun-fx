@@ -117,44 +117,66 @@ def _uneven(m: np.ndarray, skins: list[Skin]) -> bool:
     return bool((np.abs(each / max(np.median(each), 1e-30) - 1.0) > SIZED).mean() > SIZED_SHARE)
 
 
+def _figures(s: Doc) -> dict[int, tuple[int, bool]]:
+    """For each skeleton that meshes follow: (the skeleton its figure rests on, whether the figure's bones carry sizes).
+    The reader holds one set of bones once for every pose meshes were bound in (Character Creator binds brows, lashes and
+    hair apart from the body), so those with the same bones in the same places are one figure. It rests as the mesh with
+    the most points was bound."""
+    skins: dict[int, list[Skin]] = {}
+    for n in s.nodes:
+        if isinstance(n.data, Mesh) and len(n.data.counts) and n.data.skin is not None:
+            skins.setdefault(n.data.skin.skeleton, []).append(n.data.skin)
+    stands = {k: s.world(k) @ s.nodes[k].skeleton().posed() for k in skins}
+    figures: list[list[int]] = []
+    for k in sorted(skins, key=lambda k: -max(len(q.joints) for q in skins[k])):
+        for f in figures:
+            if s.nodes[f[0]].skeleton().names == s.nodes[k].skeleton().names and np.allclose(stands[f[0]], stands[k], atol=1e-5):
+                f.append(k)
+                break
+        else:
+            figures.append([k])
+    out = {}
+    for f in figures:
+        # asked of the whole figure: an eyeball that follows one bone can't tell by itself
+        sized = _uneven(_sized(s.nodes[f[0]].skeleton()), [q for k in f for q in skins[k]])
+        out |= dict.fromkeys(f, (f[0], sized))
+    return out
+
+
+def _at_rest(s: Doc, main: int, sized: bool) -> np.ndarray:
+    """(J, 4, 4) where the bones of the figure that rests on skeleton ``main`` stand in the scene."""
+    sk = s.nodes[main].skeleton()
+    return s.world(main) @ (_sized(sk) @ sk.bind if sized else sk.bind)
+
+
 def body_parts(s: Doc) -> list[tuple[Node, Mesh, np.ndarray]]:
     """The visible meshes of a still scene, and the matrix (4, 4) that puts each in its rest shape in the scene. Where the
     bones carry sizes (Character Creator keeps part of a figure's proportions there) the rest shape alone is another
-    person, so the sizes are put on, with one matrix a point (N, 4, 4)."""
-    meshes = [(i, n, n.data) for i, n in enumerate(s.nodes) if isinstance(n.data, Mesh) and len(n.data.counts)]
-    # asked of the whole figure: an eyeball that follows one bone can't tell by itself. The reader may hold one set of
-    # bones twice, for meshes bound in different poses, so figures are told apart by their bones' names.
-    figures: dict[tuple, list[Skin]] = {}
-    bones: dict[int, np.ndarray] = {}
-    for _, _, x in meshes:
-        if x.skin is not None:
-            sk = s.nodes[x.skin.skeleton].skeleton()
-            figures.setdefault(tuple(sk.names), []).append(x.skin)
-            if x.skin.skeleton not in bones:
-                bones[x.skin.skeleton] = _sized(sk)
-    sized = {names: any(_uneven(bones[k], [q for q in skins if q.skeleton == k]) for k in {q.skeleton for q in skins})
-             for names, skins in figures.items()}  # fmt: skip
+    person, so the sizes are put on; and a mesh bound in another pose than the body goes where its bones are in the
+    body's. Both take one matrix a point (N, 4, 4)."""
+    figures = _figures(s)
     out = []
-    for i, n, x in meshes:
+    for i, n in enumerate(s.nodes):
+        x = n.data
+        if not isinstance(x, Mesh) or not len(x.counts):
+            continue
         if x.skin is None:
             out.append((n, x, s.world(i)))
             continue
         k = x.skin
-        home = s.world(k.skeleton)
-        if sized[tuple(s.nodes[k.skeleton].skeleton().names)]:
-            m = np.einsum("nk,nkab->nab", k.weights, bones[k.skeleton][k.joints])
-            out.append((n, x, home @ m @ k.bind))
-        else:
-            out.append((n, x, home @ k.bind))
+        main, sized = figures[k.skeleton]
+        if main == k.skeleton and not sized:
+            out.append((n, x, s.world(main) @ k.bind))
+            continue
+        bones = _at_rest(s, main, sized) @ np.linalg.inv(s.nodes[k.skeleton].skeleton().bind)
+        out.append((n, x, np.einsum("nk,nkab->nab", k.weights, bones[k.joints]) @ k.bind))
     return out
 
 
-def body_joints(s: Doc, x: Mesh, m: np.ndarray) -> np.ndarray:
-    """(J, 3) where the bones that ``x`` follows stand in the scene, for a part and its matrix from :func:`body_parts`."""
+def body_joints(s: Doc, x: Mesh) -> np.ndarray:
+    """(J, 3) where the bones that ``x`` follows stand in the scene when its figure is as :func:`body_parts` puts it."""
     assert x.skin is not None
-    sk = s.nodes[x.skin.skeleton].skeleton()
-    at = _sized(sk) @ sk.bind if m.ndim == 3 else sk.bind
-    return (s.world(x.skin.skeleton) @ at)[:, :3, 3]
+    return _at_rest(s, *_figures(s)[x.skin.skeleton])[:, :3, 3]
 
 
 def through(m: np.ndarray, p: np.ndarray, at=slice(None)) -> np.ndarray:
