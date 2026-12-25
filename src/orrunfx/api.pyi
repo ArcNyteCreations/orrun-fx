@@ -2818,6 +2818,14 @@ def rig_key(node: str, joints: list | None = None, frame: float = 0.0) -> dict:
     [group: rig; changes the scene (undoable)]
     """
 
+def rig_set_keys(node: str, keys: dict) -> dict:
+    """
+    Replace the keys of joints, as the Timeline does when they are moved, copied or deleted: ``{joint: [[frame, value,
+    interpolation], ...]}``. An empty list leaves the joint at the value it had at its first key.
+
+    [group: rig; changes the scene (undoable)]
+    """
+
 def rig_clear(node: str, what: str = 'all', joints: list | None = None) -> dict:
     """
     Put joints back at rest (their keys go too): ``rotation`` (hinges, balls, screws: Blender's Alt R),
@@ -2867,23 +2875,23 @@ def rig_medial(node: str, origin: list, direction: list) -> dict:
     [group: rig; reads only]
     """
 
-def rig_bone(node: str, name: str, head: list, tail: list, parent: str = 'world', kind: str = 'ball', limits: list | None = None, mirror: bool | None = None) -> dict:
+def rig_bone(node: str, name: str, head: list, tail: list, parent: str = 'world', kind: str = 'ball', limits: list | None = None, mirror: bool | None = None, bind: bool = False) -> dict:
     """
     Add bone ``name`` from ``head`` (where it turns) to ``tail``, hanging on bone ``parent`` (or the
     world); ``kind`` ball (default), hinge (axis across the bone) or fixed. A side in the name (``arm.L``)
     on a symmetric model also makes the other side's bone (``mirror`` false stops it). Parts bind with
-    rig_bind or rig_bind_auto.
+    rig_bind or rig_bind_auto, or with ``bind`` at once: those the bone runs through that nothing holds yet.
 
     [group: rig; changes the scene (undoable)]
     """
 
-def rig_chain(node: str, name: str, points: list | None = None, rays: list | None = None, count: int | None = None, parent: str = 'world', kind: str = 'ball', ik: bool = False, pole: list | None = None, mirror: bool | None = None) -> dict:
+def rig_chain(node: str, name: str, points: list | None = None, rays: list | None = None, count: int | None = None, parent: str = 'world', kind: str = 'ball', ik: bool = False, pole: list | None = None, mirror: bool | None = None, bind: bool = False) -> dict:
     """
     A chain of bones down a limb: ``name.1 .. name.n``. Give ``points`` (the joints, n + 1 of them) or
     ``rays`` (a stroke along the limb: [[origin, direction], ...] cast into the view; each lands in the middle
     of the volume and the run is cut into ``count`` even bones, default one per about three limb widths).
-    ``ik`` adds an IK chain on it (``pole``: the point its middle joint bends towards). Mirrors like
-    rig_bone.
+    ``ik`` adds an IK chain on it (``pole``: the point its middle joint bends towards). Mirrors and binds like
+    rig_bone; with ``bind`` a stroke through several free parts gives each its own bone, jointed where they meet.
 
     [group: rig; changes the scene (undoable)]
     """

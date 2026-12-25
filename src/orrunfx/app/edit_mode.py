@@ -366,6 +366,8 @@ class EditMode(QObject):
 
     # -- modes ----------------------------------------------------------------------------------------------
     def set_mode(self, mode: str) -> bool:
+        if self.win.ops.moving:  # a copy that still follows the mouse stays where it is: the next click is the new mode's
+            self.win.ops.finish()
         was, self.win.engine.own_space = self.win.engine.own_space, self._own_space(mode)
         ok = self._set_mode(mode)
         if not ok:

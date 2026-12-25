@@ -15,7 +15,6 @@ from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
-    QColorDialog,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -44,7 +43,7 @@ from ..character.dressing import DRESS_EDITS
 from ..character.perform import PERFORM_COMMANDS, PERFORM_READS
 from .stage.gamma_style import caps_font
 from .theme import TOKENS
-from .widgets import PropPanel
+from .widgets import PropPanel, colour_dialog
 
 PERSON_EDITS = tuple(dict.fromkeys((*(n for n in PERFORM_COMMANDS if n not in PERFORM_READS), *ACT_EDITS, *DRESS_EDITS)))
 NEW = "New person…"
@@ -762,8 +761,7 @@ class PersonPanel(QWidget):
         self.send("character_outfit", "Changing the clothes", colours={piece: colour})
 
     def _own_colour(self, piece: str) -> None:
-        d = QColorDialog(self)
-        d.setWindowTitle(f"{words(piece)} color")
+        d = colour_dialog(None, self, f"{words(piece)} color")
         d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         d.colorSelected.connect(lambda q: self._colour_piece(piece, [round(x, 4) for x in (q.redF(), q.greenF(), q.blueF())]))
         d.open()

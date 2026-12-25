@@ -162,6 +162,7 @@ class BoneTools:
         self.bone_head = None
         what = f"from {self.bone}'s tail" if self.bone else "head first, then tail"
         self.win.notice(f"Click a limb for a bone ({what}), or drag along it for a chain · Esc cancels", 5000)
+        self.refresh()  # the button stays lit, and the box says what to do now
 
     def rest_ray(self, pos: QPointF, part: str | None = None) -> tuple[list[float], list[float]]:
         """The view ray under ``pos`` in the rest model: bones are built at rest, so a click on a posed part is
@@ -188,7 +189,7 @@ class BoneTools:
         part = self._pick(pos, "part") if pos is not None else None
         base = "bone"
         if part:
-            base = part
+            base = self.win.ops.label(part)
             for a, b in BN.SIDES:
                 for x in (a, b):
                     if base.endswith(x) and len(base) > len(x):
@@ -215,7 +216,7 @@ class BoneTools:
         if self.bone:
             head = self.bones()[self.bone]["tail"]
             self.win.send_args("rig_bone", {"node": self.rig_node, "name": self._bone_name(head, pos), "head": head,
-                                            "tail": p, "parent": self.bone})  # fmt: skip
+                                            "tail": p, "parent": self.bone, "bind": True})  # fmt: skip
             self.bone_placing = False
             return
         if self.bone_head is None:
@@ -226,7 +227,7 @@ class BoneTools:
         head, self.bone_head = self.bone_head, None
         self.bone_placing = False
         self.win.send_args("rig_bone", {"node": self.rig_node, "name": self._bone_name(head, self.bone_head_pos),
-                                        "head": head, "tail": p})  # fmt: skip
+                                        "head": head, "tail": p, "bind": True})  # fmt: skip
 
     def finish_stroke(self) -> None:
         st, self.stroke = self.stroke, None
@@ -238,7 +239,7 @@ class BoneTools:
 
         s = BN.side_of(name)
         base = name[: -len(s[0])] if s else name
-        args = {"node": self.rig_node, "name": base, "rays": st["rays"]}
+        args = {"node": self.rig_node, "name": base, "rays": st["rays"], "bind": True}
         if self.bone:
             args["parent"] = self.bone
         self.win.send_args("rig_chain", args)

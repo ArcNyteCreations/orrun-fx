@@ -11,7 +11,6 @@ from PySide6.QtCore import QDate, Qt, QTime
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
-    QColorDialog,
     QComboBox,
     QDateEdit,
     QDoubleSpinBox,
@@ -30,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from ..core.lighting_commands import MOON_LIMITS, NIGHT_LIMITS
 from ..look import MOON_SURFACES, STAR_CATALOGS
-from .widgets import PropPanel
+from .widgets import PropPanel, pick_colour
 
 SURFACES = dict(zip(MOON_SURFACES, ("Our Moon (NASA)", "Cratered", "Smooth", "Banded", "Ice", "Lava"), strict=True))
 CATALOGS = dict(zip(STAR_CATALOGS, ("Invented", "Earth's real stars"), strict=True))
@@ -105,7 +104,7 @@ class Swatch(QToolButton):
                            "border-radius: 3px; }")
 
     def ask(self) -> None:
-        self.put(QColorDialog.getColor(self.colour, self.window(), self.title))
+        self.put(pick_colour(self.colour, self.window(), self.title))
 
     def put(self, c: QColor) -> None:
         if c.isValid() and c.name() != self.colour.name():

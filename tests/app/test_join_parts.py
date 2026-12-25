@@ -171,3 +171,60 @@ def test_paint_says_when_the_view_does_not_draw_it(app, w):
     if w.viewport.shading != "rendered":
         assert not w.paint_mode.panel.unseen.isHidden() and "Rendered" in w.paint_mode.panel.unseen.text() + w.paint_mode.why_unseen()
     w.edit_mode.set_mode("object")
+
+
+def test_three_copied_cubes_become_a_bending_arm_with_one_drag_and_its_keys_are_on_the_timeline(app, w):  # noqa: F811
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    said, notice = [], w.notice
+    w.notice = lambda *a, **k: (said.append(a[0]), notice(*a, **k))[1]
+    w.add_shape("field_box")
+    settle(app, w)
+    for _ in range(2):
+        w.send("duplicate_object", object=w.ops.current()[0], move=[0, 0, 1.05])
+        settle(app, w)
+    w.edit_mode.set_mode("rig")
+    settle(app, w)
+    m, box, v = w.rig_mode, w.rig_panel, w.viewport
+    w.ops.join([*m.can_join(), m.model()])
+    settle(app, w)
+    w.frame_all()
+    settle(app, w)
+
+    def at(p) -> QPoint:
+        return QPoint(*map(int, v.camera.project(np.array([p], float), v.width(), v.height())[0][0]))
+
+    QTest.mouseClick(v, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at([0.5, 0.0, 1.55]))
+    settle(app, w)
+    assert len(m.parts) == 1, "a cube that was copied and moved can be picked"
+    m.parts = []
+    box.bone_btn.click()
+    settle(app, w)
+    assert box.bone_btn.isChecked() and "Drag" in box.list_label.text()
+    a, b = at([0, 0, 0.02]), at([0, 0, 3.08])
+    QTest.mousePress(v, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, a)
+    for t in np.linspace(0, 1, 12):
+        c = QPointF(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t)
+        QApplication.sendEvent(v, QMouseEvent(QMouseEvent.Type.MouseMove, c, v.mapToGlobal(c), Qt.MouseButton.NoButton,
+                                              Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))  # fmt: skip
+    QTest.mouseRelease(v, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, b)
+    settle(app, w)
+    assert sorted(len(p) for b, p in m.info["bodies"].items() if p) == [1, 1, 1] and list(m.info["bones"]) == ["Cube.1", "Cube.2", "Cube.3"]
+    assert any(s.startswith("3 bones") for s in said) and not box.bone_btn.isChecked()
+    assert m.info["bones"]["Cube.2"]["head"][2] == pytest.approx(1.025, abs=0.03), "it bends where two cubes meet"
+
+    m.key()
+    settle(app, w)
+    assert any(s.startswith("Keyed Cube.1") for s in said)
+    sheet = w.scene_dope.sheet.model
+    chan = (m.pose_node, "joint:Cube.2")
+    assert sheet.channels[chan].keys == [[0.0, 0.0, "smooth"]]
+    w._scene_keys({chan: [[12.0, 0, "linear"], [24.0, 0, "smooth"]]})  # moved, and copied
+    settle(app, w)
+    assert [k[0] for k in w.scene_dope.sheet.model.channels[chan].keys] == [12.0, 24.0]
+    w._scene_keys({chan: []})
+    settle(app, w)
+    assert chan not in w.scene_dope.sheet.model.channels

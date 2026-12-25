@@ -124,7 +124,7 @@ class RigPanel(GlassFrame):
         acts.setSpacing(int(TOKENS["space.1"]))
         self.bind_btn = StageButton("Bind", "The picked parts move together as one body (B)")
         self.bind_btn.clicked.connect(self.mode.bind)
-        self.joint_btn = StageButton("Joint", "Then click a pin, a seam or a face: the joint snaps to it (J)")
+        self.joint_btn = StageButton("Joint", "Then click a pin, a seam or a face: the joint snaps to it (J)", checkable=True)
         self.joint_btn.clicked.connect(self.mode.start_place)
         self.rocks_btn = StageButton("Rocks", "Drop a dozen rocks on the picked body in Physical mode")
         self.rocks_btn.clicked.connect(self._rocks)
@@ -134,7 +134,7 @@ class RigPanel(GlassFrame):
         lay.addLayout(acts)
         bone_acts = QHBoxLayout()
         bone_acts.setSpacing(int(TOKENS["space.1"]))
-        self.bone_btn = StageButton("Bone", "Then click a limb (a bone to its middle) or drag along it (a chain) (E)")
+        self.bone_btn = StageButton("Bone", "Then click a limb (a bone to its middle) or drag along it (a chain) (E)", checkable=True)
         self.bone_btn.clicked.connect(self.mode.start_bone)
         self.ik_btn = StageButton(
             "IK", "An IK chain ending at the picked bone, up to where its line branches (Shift+I)"
@@ -190,6 +190,8 @@ class RigPanel(GlassFrame):
         for t, b in self.tool_buttons.items():
             b.setChecked(t == m.tool)
         self.bone_btn.setVisible(m.tool == "build")
+        self.bone_btn.setChecked(m.bone_placing)
+        self.joint_btn.setChecked(m.placing)
         self.ik_btn.setVisible(m.tool == "build" and bool(m.bone))
         self.mirror_btn.setVisible(m.tool == "build" and bool(m.bone))
         self.ikfk_btn.setVisible(m.tool == "pose" and m.chain_of(m.bone) is not None)
@@ -325,7 +327,7 @@ class RigPanel(GlassFrame):
         m = self.mode
         rows = {r["id"]: r for r in m.info.get("rows") or []}
         joints = m.joints()
-        self.list_label.setText(m.info.get("story", "") if joints else m.why_no_joints())
+        self.list_label.setText(m.info.get("story", "") if joints and not (m.placing or m.bone_placing) else m.why_no_joints())
         self.join_btn.setVisible(m.tool == "build" and bool(m.can_join()))
         self.list_label.setWordWrap(True)
         # bones draw themselves in the view (R2a): the list keeps the other joints, and any bone joint in trouble

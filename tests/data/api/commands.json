@@ -3128,6 +3128,7 @@
    "parts": "required"
   },
   "rig_bone": {
+   "bind": "optional",
    "head": "required",
    "kind": "optional",
    "limits": "optional",
@@ -3146,6 +3147,7 @@
    "node": "required"
   },
   "rig_chain": {
+   "bind": "optional",
    "count": "optional",
    "ik": "optional",
    "kind": "optional",
@@ -3237,6 +3239,10 @@
    "radius": "optional",
    "seed": "optional",
    "spread": "optional"
+  },
+  "rig_set_keys": {
+   "keys": "required",
+   "node": "required"
   },
   "rig_snap": {
    "feature": "required",

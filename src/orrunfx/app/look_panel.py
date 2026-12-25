@@ -8,10 +8,10 @@ from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QColorDialog, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton
+from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton
 
 from ..core import scene_objects as SO
-from .widgets import PropPanel
+from .widgets import PropPanel, pick_colour
 
 KINDS = {"rigid_box": "plastic", "garment": None, "metal_sheet": "sheet_steel"}  # simulated objects with a look, and their own material
 OWN = "Default"  # no library material chosen: the look it came with
@@ -68,14 +68,16 @@ def panel(win, key: str, default: str | None) -> PropPanel:
             win.ops.look(key, colour=[round(c.redF(), 4), round(c.greenF(), 4), round(c.blueF(), 4)])
 
     def typed() -> None:
-        c = QColor(text.text().strip())
+        said = text.text().strip()
+        code = said.lstrip("#")  # typed with or without its #, or after the one a double-click leaves standing
+        c = QColor("#" + code if len(code) in (3, 6) and all(x in "0123456789abcdefABCDEF" for x in code) else said)
         if c.isValid():
             put(c)
         else:
             text.setText(colour.name())
-            win.notice("A colour is #RRGGBB, or a name such as red", 4000)
+            win.notice(f"{said or 'Nothing'} is no colour: type #RRGGBB, or a name such as red", 4000)
 
-    swatch.clicked.connect(lambda: put(QColorDialog.getColor(colour, win, "Object colour")))
+    swatch.clicked.connect(lambda: put(pick_colour(colour, win, "Object colour")))
     text.editingFinished.connect(typed)
     text.returnPressed.connect(lambda: _to_the_view(text))
     row("Colour", "Its colour in the view and in the render: click the box to pick one, or type #RRGGBB or a name such as red", swatch, text)

@@ -194,6 +194,28 @@ class EditorFocus(QObject):
         return not isinstance(f, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit))
 
 
+def colour_dialog(colour, parent=None, title: str = ""):
+    """Qt's colour picker with its numbers in sight (the arrows ate them) and nothing chosen yet."""
+    from PySide6.QtWidgets import QAbstractSpinBox, QColorDialog
+
+    d = QColorDialog(colour, parent) if colour is not None else QColorDialog(parent)
+    if title:
+        d.setWindowTitle(title)
+    for b in d.findChildren(QAbstractSpinBox):
+        b.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+    return d
+
+
+def pick_colour(colour, parent=None, title: str = ""):
+    """Ask for a colour: an invalid one when it was given up."""
+    from PySide6.QtGui import QColor
+
+    d = colour_dialog(colour, parent, title)
+    got = d.selectedColor() if d.exec() else QColor()
+    d.deleteLater()
+    return got
+
+
 class PlaceholderCombo(QComboBox):
     """A combo box never narrower than its placeholder text (Qt sizes combos by their items only, so an empty
     one showing "No garment yet" was cut to "No garme" at 1366 wide)."""

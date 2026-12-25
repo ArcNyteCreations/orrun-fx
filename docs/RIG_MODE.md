@@ -42,7 +42,7 @@ a white needle at the value, amber only at a limit; cyan only on live values in 
 | Bind the picked parts into a body | B |
 | Add a joint: hover a pin, seam or face, click, pick the kind from the pie | J |
 | Pose | drag the needle (turning joints sweep, sliding joints follow the axis) |
-| Key the joint (or all joints) | I |
+| Key the joint (or all joints); the keys show in the Animation timeline, where they move, copy and delete like any other | I |
 | Clear rotation / location | Alt+R / Alt+G |
 | Kinematic / Physical | P |
 | Remove the joint | X, Del |
@@ -50,7 +50,7 @@ a white needle at the value, amber only at a limit; cyan only on live values in 
 | Back to Object mode | Tab |
 
 Joints go between the parts of **one** model. **Join Parts** in the Rig box makes one of separate shapes: those picked before Rig
-mode, else the ones you choose from its list. It is Object > Join (Ctrl+J), and one undo takes them apart again.
+mode, else the ones you choose from its list. Shapes that were moved, turned or scaled first joint like any other. It is Object > Join (Ctrl+J), and one undo takes them apart again.
 
 Click-a-pin snapping: a cylinder or cone gives a hinge on its axis (at the seam when you point at an edge), a
 straight seam gives a hinge along it, a flat face a slider along its normal, a sphere a ball. The axis sign is
@@ -74,7 +74,7 @@ each body's own field (pockets included), the floor and each other.
 ## Agent and export
 
 Agent group `rig` (AGENTS.md): `rig_add`, `rig_body`, `rig_snap`, `rig_joint`, `rig_joint_set`,
-`rig_joint_remove`, `rig_pose_set`, `rig_key`, `rig_clear`, `rig_mode`, `rig_rocks`, `rig_report` (the rig's
+`rig_joint_remove`, `rig_pose_set`, `rig_key`, `rig_set_keys`, `rig_clear`, `rig_mode`, `rig_rocks`, `rig_report` (the rig's
 story, "7 hinges, 3 pistons, 1 pin, 1 gear pair", and each joint's state) and `rig_export` (a skeleton as `.bvh`
 or `orrunfx.skeleton/1` `.json`, one bone per body, baked over a frame range).
 
@@ -94,7 +94,7 @@ sub-tools, **1 Build**, **2 Pose**, **3 Weights** (buttons in the Rig box):
 | Do | Keys |
 | --- | --- |
 | A bone: E, click a limb (from the picked bone's tail; with none picked, click head then tail) | E, click |
-| A chain down a limb: E, drag along it (cut into even bones, about three limb widths each) | E, drag |
+| A chain down a limb: E, drag along it (a bone for each part it runs through, jointed where they meet; along one part, even bones of about three limb widths) | E, drag |
 | IK chain on the picked bone, up to where its line branches | Shift+I |
 | Mirror the picked bone (and its chain, IK and parts) to the other side | M |
 | Remove the picked bone (its children hang on its parent) | X |

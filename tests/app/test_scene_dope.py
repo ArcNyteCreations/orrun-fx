@@ -151,6 +151,33 @@ def test_widget_paints_and_edits_through_the_mouse(app):
     assert [k[0] for k in got[-1][("box", "position.z")]] == [0.0, 10.0]
 
 
+def test_g_moves_the_selected_keys_and_never_the_object(app, monkeypatch):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QCursor, QKeyEvent
+
+    panel, _ruler, got = _panel(app, NODES, end=100)
+    sh = panel.sheet
+    sh.model.open.add("box")
+    g = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key_G, Qt.NoModifier)
+    g.ignore()
+    sh.event(g)
+    assert not g.isAccepted(), "with no key picked, G is the window's"
+    sh.model.selected = {("box", "position.z", 20.0)}
+    sh.event(g)
+    assert g.isAccepted()
+    y = 20 + 3 * 18 + 9
+    monkeypatch.setattr(QCursor, "pos", staticmethod(lambda: sh.mapToGlobal(QPoint(int(sh.x_of(20)), y))))
+    for end, frames in ((Qt.Key_Escape, None), (None, [0.0, 10.0, 26.0])):
+        QTest.keyClick(sh, Qt.Key_G)
+        QTest.mouseMove(sh, QPoint(int(sh.x_of(26)), y))
+        if end:
+            QTest.keyClick(sh, end)
+            assert not got, "Esc puts them back"
+        else:
+            QTest.mouseClick(sh, Qt.LeftButton, pos=QPoint(int(sh.x_of(26)), y))
+            assert [k[0] for k in got[-1][("box", "position.z")]] == frames
+
+
 def test_500_channels_by_2000_keys_scroll_at_60_fps(app):
     nodes = {f"n{i:03d}": {"anim": {"v": [[f, float(f % 7), "smooth"] for f in range(2000)]}} for i in range(500)}
     panel, _ruler, _ = _panel(app, nodes, w=1920)

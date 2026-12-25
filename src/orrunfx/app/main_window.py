@@ -1259,6 +1259,10 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_max)
         m.addAction(self.act_search)
         m.addAction(self.act_start_screen)
+        for menu in (m, sh, ov):  # a tick, not a picture that hides whether it is on
+            for a in menu.actions():
+                if a.isCheckable():
+                    a.setIconVisibleInMenu(False)
 
     def _build_topbar(self):
         bar = QFrame()
@@ -3599,6 +3603,7 @@ class MainWindow(QMainWindow):
         self.scene_dope = SceneDopePanel(self.slider, self._scene_keys, self.slider.setValue)
         self.scene_dope.sheet.resized = self._dope_resized
         self.scene_dope.sheet.on_mirror = self._mirror_key
+        EditorFocus.install(self.scene_dope.sheet)
         self.scene_dope.sheet.on_refused = lambda why: self.notice(why, 5000)
         self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
         self.scene_dope.hide()
@@ -7215,7 +7220,8 @@ class MainWindow(QMainWindow):
             return None
         line = f.lineEdit() if isinstance(f, QAbstractSpinBox) else f if isinstance(f, QLineEdit) else None
         typed = (line.text(), line.cursorPosition()) if line is not None and (line.isModified() or getattr(f, "half_typed", False)) else None
-        held = (fields.index(f), len(fields), type(f), f.accessibleName(), typed)
+        like = [w for w in fields if type(w) is type(f) and w.accessibleName() == f.accessibleName()]
+        held = (fields.index(f), len(fields), type(f), f.accessibleName(), typed, like.index(f), len(like))
         f.blockSignals(True)  # it goes away half typed: that is not a value to take
         if line is not None:
             line.blockSignals(True)
@@ -7225,10 +7231,10 @@ class MainWindow(QMainWindow):
     def _give_field_back(self, room: QWidget, held: tuple | None) -> None:
         if held is None:
             return
-        i, n, kind, name, typed = held
+        i, n, kind, name, typed, k, many = held
         fields = self._fields(room)
         same = [w for w in fields if type(w) is kind and w.accessibleName() == name]
-        f = fields[i] if len(fields) == n and fields[i] in same else same[0] if len(same) == 1 else None
+        f = fields[i] if len(fields) == n and fields[i] in same else same[k] if len(same) == many else None
         if f is None:
             return
         f.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -7376,8 +7382,21 @@ class MainWindow(QMainWindow):
             self._graph_edit("anim_edit_keys", edits={f"{o}/{chan}": keys for (o, chan), keys in edits.items()},
                              **({"blend": "curves"} if bent else {}))
             return
+        from ..anim import keys as KEYS
+        from .scene_dope import JOINT, rig_keys
+
+        rigs: dict[str, dict] = {}
+        for (node, chan), keys in edits.items():
+            if chan.startswith(JOINT):  # each key's value says which of the joint's keys it was
+                was = rig_keys(self.engine.scene.graph["nodes"][node])[chan[len(JOINT):]]
+                rigs.setdefault(node, {})[chan[len(JOINT):]] = [
+                    KEYS.make(k[0], KEYS.value(o), k[2], **KEYS.extras(o)) for k in keys for o in [was[int(k[1])]]]
+        for node, keys in rigs.items():
+            self._graph_edit("rig_set_keys", node=node, keys=keys)
         out = []
         for (node, chan), keys in edits.items():
+            if chan.startswith(JOINT):
+                continue
             param, comp = A.split_channel(chan)
             e = {"node": node, "param": param, "keys": keys}
             if comp is not None:
