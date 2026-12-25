@@ -83,6 +83,48 @@ def butterworth(at: Callable[[np.ndarray], np.ndarray], frames, span: tuple[floa
     return here + w[:, None] * (got - here)
 
 
+def _middle(b: float) -> float:
+    """The median of what squared singular values of pure noise come to, for a table ``b`` times as wide as long (Marchenko and
+    Pastur 1967)."""
+    lo, hi = (1.0 - math.sqrt(b)) ** 2, (1.0 + math.sqrt(b)) ** 2
+    x = np.linspace(lo, hi, 2002)[1:-1]
+    p = np.cumsum(np.sqrt((hi - x) * (x - lo)) / x)
+    return float(x[np.searchsorted(p, 0.5 * p[-1])])
+
+
+def together(Y, strength: float = 1.5, window: int = 144, near: int = 9) -> np.ndarray:
+    """Many channels without the shake each has by itself: a body moves as one, its shake does not. How strong the shake is comes
+    from the channels themselves, so a calm recording stays as it is. The channels are turned into the few ways they move
+    together, and in each the rates at which it moves no more than shake would are taken down (a Wiener filter).
+    ``Y`` (N, C) in one unit; windows that overlap by half."""
+    from scipy.fft import dct, idct
+    from scipy.ndimage import uniform_filter1d
+
+    Y = np.asarray(Y, float)
+    N = len(Y)
+    on = np.ptp(Y, axis=0) > 1e-9 if N else np.zeros(Y.shape[1], bool)
+    if N < 12 or on.sum() < 6:
+        return Y.copy()
+    size = min(N, window)
+    starts = sorted({*range(0, N - size, max(size // 2, 1)), N - size})
+    out, total = np.zeros((N, int(on.sum()))), np.zeros(N)
+    for a in starts:
+        X = Y[a : a + size, on]
+        mean = X.mean(0)
+        U, s, Vt = np.linalg.svd(X - mean, full_matrices=False)
+        n, c = max(X.shape), min(X.shape)
+        shake = float(np.median(s)) ** 2 / (_middle(c / n) * n)
+        Z = dct(U * s, axis=0, norm="ortho")
+        power = uniform_filter1d(Z**2, near, axis=0, mode="nearest")
+        Z *= np.clip(1.0 - strength * shake / np.maximum(power, 1e-300), 0.0, 1.0)
+        w = np.sin(np.pi * (np.arange(size) + 0.5) / size) ** 2 + 1e-3
+        out[a : a + size] += w[:, None] * (mean + idct(Z, axis=0, norm="ortho") @ Vt)
+        total[a : a + size] += w
+    got = Y.copy()
+    got[:, on] = out / total[:, None]
+    return got
+
+
 # -- fewer keys --------------------------------------------------------------------------------------------------------------
 @dataclass
 class Fit:

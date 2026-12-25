@@ -87,7 +87,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
             "rig_soft", "rig_weights", "rig_weight_paint", "rig_weight_transfer", "rig_weight_probe"),
     # the one animation core and skeleton schema (docs/plans/rig-foundation.md): channels in frames, keys with
     # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
-    "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "skel_info",
+    "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "anim_clean_up",
+             "anim_smooth", "anim_decimate", "anim_fix_flips", "anim_bake_channels", "skel_info",
              "skel_export", "pose_drag", "pose_key", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake",
              "anim_layer", "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
