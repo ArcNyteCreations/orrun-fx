@@ -2169,7 +2169,7 @@ def a_paint_mode(r, w):
             f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 2)))
         else:
             btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(), box.tip_btn,
-                    box.fill_btn, box.back_btn, box.nodes_btn,
+                    box.fill_btn, box.back_btn, box.nodes_btn, box.see_btn,
                     *box.rows.findChildren(QToolButton)]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             if shown:
@@ -2221,7 +2221,7 @@ def a_rig_mode(r, w):
     box = getattr(w, "rig_panel", None)
     if step == "button" and box is not None:
         btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
-                        box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn,
+                        box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn, box.join_btn,
                         *box.tool_buttons.values(), *box.soft_buttons])  # R2a: bone sub-tools; R2b: soft weights
         # R2b's soft weight buttons, by name (the coverage check reads names): lock, smooth, mirror, dual quaternion
         assert set(box.soft_buttons) == {box.lock_btn, box.smooth_btn, box.wmirror_btn, box.dq_btn}
