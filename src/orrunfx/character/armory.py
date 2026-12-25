@@ -35,7 +35,8 @@ UP = np.array([0.0, 0.0, 1.0])
 class Slide:
     """A plate between two parts of the body: it stays with ``a`` and takes a share of the turn ``b`` makes about
     ``pivot``. Of ``n`` plates from ``a`` to ``b`` this is number ``k``; no two neighbours turn more than ``play``
-    degrees against each other as long as the first one can still follow (0: no limit, the turn is shared evenly)."""
+    degrees against each other as long as the first one can still follow (0: no limit, the turn is shared evenly; below 0:
+    as long as the last one can, so they stay with ``a``)."""
 
     a: str
     b: str = ""
@@ -48,6 +49,8 @@ class Slide:
     def share(self, angle: float) -> float:
         if self.n < 2:
             return self.base
+        if self.play < 0.0:  # each hangs on the one before it
+            return min(self.k / (self.n - 1), self.k * np.radians(-self.play) / max(angle, 1e-6))
         left = self.n - 1 - self.k
         f = (1.0 - self.base) * left / (self.n - 1)
         if self.play > 0.0 and angle > 1e-6:
@@ -199,6 +202,7 @@ class Kit:
     name: str = ""
     p: dict = field(default_factory=dict)
     detail: float = 0.005
+    names: tuple = ()  # every piece of the armor
     plates: list = field(default_factory=list)
     memo: dict = field(default_factory=dict)
 
@@ -275,6 +279,16 @@ class Joint:
         """The inside radius at ``x`` along the axis."""
         q = np.clip(np.abs((np.asarray(x, float) - self.mid) / self.width), 0.0, 1.0)
         return self.r * (1.0 - q**self.square) ** (1 / self.square)
+
+    def out(self, x: np.ndarray, by: float) -> tuple[np.ndarray, np.ndarray]:
+        """The rim moved out ``by`` along its own normal: (places along the axis, radii). Lames one inside the other stay
+        as far apart at their upright ends as over the middle."""
+        h = 1e-4 * self.width
+        lo, hi = self.mid - self.width, self.mid + self.width
+        a, b = np.clip(x - h, lo, hi), np.clip(x + h, lo, hi)
+        dx, dr = b - a, self.rim(b) - self.rim(a)
+        long = np.hypot(dx, dr)
+        return x - by * dr / long, self.rim(x) + by * dx / long
 
     def place(self, x, a, r) -> np.ndarray:
         x, a, r = np.broadcast_arrays(x, a, r)
@@ -364,7 +378,8 @@ def lames(kit: Kit, jt: Joint, a: str, b: str, ends: tuple[float, float], n: int
         middle = abs(i - m) < 0.25
         own = wide if middle else w
         c = ends[0] + w / 2 + i * (now - w) / max(n - 1, 1)
-        nest = (m - abs(i - m)) * deep
+        # no two lie equally far out: when the joint is straight, those on both sides of the middle one overlap too
+        nest = (n - 1 if middle else 2 * i if i < m else 2 * (n - 1 - i) + 1) * deep
         rows, cols = kit.cells(np.radians(own) * jt.r, 6), kit.cells(2.6 * jt.width, 8)
         bb = np.linspace(-1, 1, cols)
         aa = np.linspace(-1, 1, rows)
@@ -374,7 +389,8 @@ def lames(kit: Kit, jt: Joint, a: str, b: str, ends: tuple[float, float], n: int
         over = 1.0 + (0.12 * points if middle else 0.0)
         ang = np.radians(c + 0.5 * own * A * over)
         same = keel * 0.006 * k * _keel(q * 1.6) + 0.0016 * k * _flutes(q * 1.1, flutes)  # alike in every lame, so they still slide
-        r = jt.rim(x) + nest + same
+        x, r = jt.out(x, nest)
+        r = r + same
         relief = None
         if middle and cop:
             relief = cop * k * (1.0 - A * A) * np.clip(1.0 - q * q, 0, 1) ** 1.2
@@ -406,7 +422,8 @@ def lames(kit: Kit, jt: Joint, a: str, b: str, ends: tuple[float, float], n: int
 
 # -- shells round a limb ----------------------------------------------------------------------------------------------
 def shell(kit: Kit, tube: Tube, s0, s1, *, wrap: float = 360.0, front: float = 0.0, extra=None, relief=None, edge: str | None = None,
-          band: float | None = None, make: Make | None = None, trim=None, grow: float = 0.0) -> Solid | None:  # fmt: skip
+          band: float | None = None, make: Make | None = None, trim=None, grow: float = 0.0,
+          rim=None) -> Solid | None:  # fmt: skip
     """A plate along a limb from ``s0`` to ``s1`` (numbers, or functions of the angle), ``wrap`` degrees round about ``front``."""
     f0, f1 = (g if callable(g) else (lambda a, g=g: np.full_like(a, g)) for g in (s0, s1))
     whole = wrap >= 359.0
@@ -427,7 +444,7 @@ def shell(kit: Kit, tube: Tube, s0, s1, *, wrap: float = 360.0, front: float = 0
     x = tube.place(s, A, r)
     keep = None if trim is None else trim(s, O, x)
     h = None if relief is None else relief(s, O)
-    return PL.plate(x, tube.place(s, A, r + 0.01) - x, keep, make or kit.make(), closed=whole, relief=h, edge=edge, band=band)
+    return PL.plate(x, tube.place(s, A, r + 0.01) - x, keep, make or kit.make(), closed=whole, relief=h, edge=edge, band=band, rim=rim)
 
 
 def _straps(kit: Kit, tube: Tube, at: list, wrap: float, front: float = 0.0, grow: float = 0.0, width: float = 0.016) -> list:
@@ -529,15 +546,17 @@ def rerebrace(kit: Kit):
     c = _crook(end, -1.0, 0.055 * kit.k, 0.75 * (end - top))
     out = np.arctan2(m["away"] @ tube.v, m["away"] @ tube.u)
     first = lambda a: top + 0.050 * kit.k * smooth((-np.cos(a - out) - 0.1) / 0.8)  # hollowed out for the armpit  # noqa: E731
-    sol = shell(kit, tube, first, c, relief=_limb_relief(kit, tube, top, end))
-    kit.add([sol, *kit.rivet(sol, 0.035, only=lambda q: (q - m["el"]) @ -tube.d < 0.07 * kit.k)], Slide(f"{s}_uparm"), group=f"{s} upper arm")
+    wrap, front = 235.0, float(np.degrees(out))  # open against the chest
+    sol = shell(kit, tube, first, c, wrap=wrap, front=front, relief=_limb_relief(kit, tube, top, end))
+    straps = _straps(kit, tube, [top + 0.62 * (end - top)], wrap, front)
+    kit.add([sol, *kit.rivet(sol, 0.035, only=lambda q: (q - m["el"]) @ -tube.d < 0.07 * kit.k), *straps], Slide(f"{s}_uparm"), group=f"{s} upper arm")
 
 
 def vambrace(kit: Kit):
     s, k, p = _side(kit.name), kit.k, kit.p
     m = _arm(kit, s)
     tube = m["lower"]
-    end = m["low_long"] - 0.028 * k
+    end = m["low_long"] - (0.085 if f"{s} gauntlet" in kit.names else 0.028) * k  # a gauntlet's cuff goes over it
     c = _crook(m["hl"], 1.0, 0.045 * k, 0.08 * k)
     flare = lambda q, _a: 0.012 * p["flare"] * k * smooth((q - end + 0.03 * k) / (0.03 * k)) * 0.5  # noqa: E731
     sol = shell(kit, tube, c, end, extra=flare, relief=_limb_relief(kit, tube, m["hl"], end))
@@ -550,10 +569,9 @@ def vambrace(kit: Kit):
 def _wing(kit: Kit, jt: Joint, x: float, sgn: float, big: float, centre: float):
     """The fan at the side of an elbow or knee: a shaped disc about the hinge."""
     k, p = kit.k, kit.p
-    n = 33
-    R = np.linspace(0.0, 1.0, max(kit.cells(big, 6), 6))
-    A = np.linspace(-np.pi, np.pi, max(kit.cells(6.0 * big, 24), n), endpoint=False)
-    r, a = np.meshgrid(R, A, indexing="ij")
+    g = np.linspace(-1.0, 1.0, max(kit.cells(2.2 * big, 12), 21))
+    U, V = np.meshgrid(g, g, indexing="ij")
+    r, a = np.maximum(np.abs(U), np.abs(V)), np.arctan2(V, U)  # a square drawn into a disc
     # three lobes towards the open side, small behind
     shape = 0.62 + 0.38 * np.cos(0.5 * a) ** 2 * (1.0 + 0.30 * p["points"] * np.abs(np.cos(1.5 * a)) ** 3 - 0.16 * (1 - np.cos(3 * a)) / 2)
     rr = big * r * shape
@@ -562,7 +580,7 @@ def _wing(kit: Kit, jt: Joint, x: float, sgn: float, big: float, centre: float):
     q = a + np.radians(centre)
     pts = pts + (rr * np.cos(q))[..., None] * jt.e1 + (rr * np.sin(q))[..., None] * jt.e2
     out = np.broadcast_to(sgn * jt.axis, pts.shape)
-    s = PL.plate(pts, out, None, kit.make(), closed=True)
+    s = PL.plate(pts, out, None, kit.make())
     c = jt.pivot + (x + sgn * 0.10 * big) * jt.axis
     return [s, PL.rivets(c[None] + 0.8 * kit.t * sgn * jt.axis, (sgn * jt.axis)[None], 0.0062 * k)] if s is not None else []
 
@@ -574,7 +592,7 @@ def _cop(kit: Kit, jt: Joint, outer: float, clear: float):
     def dress(s: Solid, jt: Joint, c: float, nest: float) -> list:
         out = []
         if p["wing"] > 0:
-            x = jt.mid + outer * max(jt.width * 0.985, clear)
+            x = jt.mid + outer * max(jt.width + nest + kit.t + 0.002 * k, clear)
             out += _wing(kit, jt, x, outer, (0.026 + 0.034 * p["wing"]) * p["size"] ** 0.5 * k, c)
         if p["spikes"]:
             for q in np.linspace(-0.45, 0.45, p["spikes"]) if p["spikes"] > 1 else [0.0]:
@@ -628,16 +646,17 @@ def gauntlet(kit: Kit):
     around = f.x[(np.linalg.norm(f.x - wr, axis=1) < 0.05 * k) & (f.side == (1.0 if s == "l" else -1.0))]
     _fit(jt, around, grow, (55.0, jt.whole - 40.0), 0.0, round_=wrist_r * 1.02 + kit.t)
     jt.r = jt.width = max(jt.r, jt.width)
+    jt.mid, jt.square = 0.0, 2.0  # part of a ball: it turns every way in it
     tube = Tube(f.x[f.limb(s, "arm") & (f.down_arm > 1.2)], wr, el - wr, back, 0.0, 0.6 * cone, 0.0, soft=2)
     top = np.sqrt(max(jt.r**2 - (wrist_r + kit.t) ** 2, 0.0)) if jt.r > wrist_r + kit.t else 0.0
 
     def cuff_r(q, a):
         t = np.clip((q - top) / long, 0, 1)
-        want = np.maximum(wrist_r + 0.001 * k + (inside - wrist_r) * smooth(t / 0.35), 0) + 0.03 * p["flare"] * k * t**1.7
+        want = np.maximum(wrist_r + 0.001 * k + (inside - wrist_r) * smooth((t - 0.05) / 0.32), 0) + 0.03 * p["flare"] * k * t**1.7
         return want - tube.at(q, a + 0.0)
 
     point = lambda a: long + top + 0.02 * p["points"] * k * np.maximum(1 - np.abs(np.degrees(a)) / 70.0, 0) - 0.012 * k * smooth((np.abs(np.degrees(a)) - 100) / 60)  # noqa: E731
-    cuff = shell(kit, tube, 0.85 * top, point, extra=cuff_r, relief=_limb_relief(kit, tube, top, top + long, 70.0, 0.004))
+    cuff = shell(kit, tube, 0.85 * top, point, extra=cuff_r, rim=lambda q: (q - wr) @ tube.d > top + 0.6 * long, relief=_limb_relief(kit, tube, top, top + long, 70.0, 0.004))
     kit.add([cuff, *kit.rivet(cuff, 0.024, only=lambda q: (q - wr) @ tube.d > top + 0.75 * long)], Slide(f"{s}_lowarm"), group=f"{s} cuff", order=1)
     # the back of the hand
     hand = pts[(f.share(*(f"{s}_{n}{i}" for n in FINGERS for i in "123"))[f.limb(s, "hand")] < 0.6)]
@@ -655,7 +674,8 @@ def gauntlet(kit: Kit):
             i = int(np.argmin(((sol.skin - (knuckles[n] - 1.2 * jr * ahead + jr * back)) ** 2).sum(1)))
             solids.append(_spike(sol.skin[i], sol.normal[i], 0.022 * k, 0.0065 * k))
     kit.add(solids, Slide(f"{s}_wrist"), group=f"{s} hand")
-    lames(kit, jt, f"{s}_lowarm", f"{s}_wrist", (48.0, 38.0), 5, make=replace(thin, band=0.0), group=f"{s} wrist", rivet=False, side=0.86)
+    under = [float(np.degrees(np.arcsin(min(r / jt.r, 0.95)))) + 3.0 for r in (wrist_r + kit.t + 0.001 * k, float(plate_t.at(np.full(21, first), np.linspace(-1.2, 1.2, 21)).max()) + thin.thickness)]
+    lames(kit, jt, f"{s}_lowarm", f"{s}_wrist", tuple(under), 5, make=replace(thin, band=0.0), group=f"{s} wrist", rivet=False, side=0.86)
     if p["fingers"]:
         for n in FINGERS:
             _finger(kit, s, n, back, grow, replace(thin, thickness=0.55 * kit.t, band=0.0))
@@ -685,11 +705,16 @@ def _finger(kit: Kit, s: str, n: str, back: np.ndarray, grow: float, mk: Make) -
             continue
         _fit(jt, near, grow, (60.0, jt.whole - 60.0), 0.0)
         joints[i] = jt
-    if n != "thumb" and 0 in joints:  # neighbours leave each other room
+    stack = 2 * (mk.thickness + GAP * k) + mk.thickness  # three lames
+    half = [1.0, 1.0, 1.0]  # to the middle between it and its neighbours
+    if n != "thumb":
         order = FINGERS[:4]
-        gaps = [np.linalg.norm(f.j_at(f"{s}_{o}1") - at[0]) for o in order if o != n and abs(order.index(o) - order.index(n)) == 1]
-        for i in joints:
-            joints[i].width = min(joints[i].width, 0.5 * min(gaps) - 0.0004 * k)
+        for i in range(3):
+            next_to = [f.j_at(f"{s}_{o}{i + 1}") for o in order if abs(order.index(o) - order.index(n)) == 1]
+            half[i] = 0.46 * min(np.linalg.norm(q - at[i] - (at[i + 1] - at[i]) * np.clip((q - at[i]) @ (at[i + 1] - at[i]) / ((at[i + 1] - at[i]) ** 2).sum(), 0, 1)) for q in next_to) - 0.0005 * k
+            if i in joints:
+                joints[i].width = max(min(joints[i].width, half[i] - stack), 0.003 * k)
+                joints[i].mid = 0.0 if half[i] - stack <= joints[i].width else joints[i].mid
     for i in range(3):
         if i == 0 and n == "thumb":
             up = joints[1].e2 if 1 in joints else back
@@ -705,6 +730,7 @@ def _finger(kit: Kit, s: str, n: str, back: np.ndarray, grow: float, mk: Make) -
         t = Tube(own, a, b - a, up, 0.1 * long, 0.95 * reach if tip else 0.92 * long, grow, step=0.002, slab=0.004 * k, soft=3)
         cap = joints[i].width / 1.12 if i in joints else t.r.max()
         t.r = np.minimum(t.r, max(cap, 0.006 * k))
+        t.r = np.minimum(t.r, (max(half[i], 0.004 * k) - mk.thickness) / np.maximum(np.abs(np.sin(2 * np.pi * np.arange(t.M) / t.M)), 0.2))
         for j, sign in ((i, 1.0), (i + 1, -1.0)):  # its ends tuck under the lames
             if j in joints:
                 q = t.at(np.full(3, 0.5 * long), np.radians([-60.0, 0.0, 60.0])).max() + mk.thickness
@@ -728,7 +754,7 @@ def _finger(kit: Kit, s: str, n: str, back: np.ndarray, grow: float, mk: Make) -
     for i, jt in joints.items():
         a = chain[i - 1] if i else f"{s}_wrist"
         ends = (57.0, 57.0)
-        lames(kit, jt, a, chain[i], ends, 3 if jt.hi - 114.0 < 170 else 5, make=mk, group=f"{s} {n}", rivet=False, side=0.9, lap=7.0, taper=0.3)
+        lames(kit, jt, a, chain[i], ends, 3, make=mk, group=f"{s} {n}", rivet=False, side=0.9, lap=7.0, taper=0.3, edge="plain")
 
 
 def _glove(kit: Kit, s: str, grow: float) -> Plate | None:
@@ -785,8 +811,8 @@ def cuisse(kit: Kit):
     tube = m["upper"]
     outer = 1.0 if tube.v @ m["away"] > 0 else -1.0
     end = m["up_long"] - m["hu"]
-    wrap = 130.0 + 170.0 * p["wrap"]
-    front = outer * 22.0  # open on the inside of the thigh, where a saddle goes
+    wrap = 130.0 + 125.0 * p["wrap"]
+    front = outer * 30.0  # open on the inside of the thigh, where a saddle goes
     base = 0.24 * m["up_long"]
     top = lambda a: base - 0.05 * k * np.sin(np.clip(a + np.radians(front), -1.9, 1.9)) * outer + 0.02 * k  # noqa: E731
     sol = shell(kit, tube, top, _crook(end, -1.0, 0.06 * k, 0.2 * k), wrap=wrap, front=front, relief=_limb_relief(kit, tube, base, end, 45.0, 0.010))
@@ -851,7 +877,7 @@ def sabaton(kit: Kit):
     near = mine[np.abs((mine - ball) @ ahead) < 0.035 * k]
     _fit(jb, near[near[:, 2] > ball[2] - 0.004 * k], grow, (50.0, 130.0), 0.0)
     b0 = at(ball)
-    sides = tube.place(np.full(2, b0), np.pi * np.array([0.5, 1.5]), tube.at(np.full(2, b0), np.pi * np.array([0.5, 1.5])) + kit.t + 0.0015 * k)
+    sides = tube.place(np.full(2, b0), np.pi * np.array([0.5, 1.5]), tube.at(np.full(2, b0), np.pi * np.array([0.5, 1.5])) + kit.t + 0.0035 * k)
     lo, hi = sorted((sides - jb.pivot) @ jb.axis)
     high = float(tube.at(np.array([b0]), np.zeros(1))[0]) + kit.t + h - ball[2]
     jb.r, jb.mid, jb.width = max(jb.r, 1.1 * high), 0.5 * (lo + hi), 0.5 * (hi - lo)
@@ -859,19 +885,21 @@ def sabaton(kit: Kit):
     psi = float(np.degrees(np.arcsin(min(high / jb.r, 0.97))))
     lames(kit, jb, foot, toes, (psi, psi), p["lames"], make=replace(mk, band=0.0), group=f"{s} toes", rivet=False, side=0.997, taper=0.0, edge="plain")
     ja = _joint(f, f"{s}_talocrural", "dorsiflexion", unit(f.j_at(f"{s}_lowleg") - ank), ahead, ahead + UP)
-    ja.square = 4.0
+    ja.square = 2.0  # part of a ball
     around = f.x[f.limb(s, "leg") & (np.linalg.norm(f.x - ank, axis=1) < 0.07 * k)]
     _fit(ja, around, grow, (30.0, ja.whole - 15.0), 0.0)
     shin = kit.memo.get(f"greave {s}") or (lambda a: m["lower"].at(m["low_long"] - 0.02 * k, a))
-    ja.r = max(ja.r, 1.05 * float(shin(np.radians(np.linspace(-50.0, 50.0, 21))).max()))
-    ja.width = max(ja.width, float(shin(np.pi * np.array([0.5, 1.5])).max()) + 0.002 * k)
+    shin_r = float(shin(np.linspace(0.0, 6.2, 60)).max()) + p["edge_size"] * k
+    ja.r = ja.width = max(ja.r, 1.22 * shin_r)
+    ja.mid = 0.0
+    up = float(np.degrees(np.arcsin(shin_r / ja.r))) + 3.0
     first = 0.80 * ja.r
     side_on = lambda a: smooth((np.abs(np.degrees(a)) - 40) / 35)  # its sides meet the toes', under the lames  # noqa: E731
     arch = lambda a: b0 - 0.9 * room * (1 - side_on(a)) - 0.0015 * k  # noqa: E731
     sol = shell(kit, tube, lambda a: first + 0.012 * k * smooth((np.abs(np.degrees(a)) - 40) / 50) * -1.0, arch, wrap=196.0, make=mk, edge="plain",
                 relief=_limb_relief(kit, tube, first, b0, 60.0, 0.005))  # fmt: skip
     kit.add([sol, *kit.rivet(sol, 0.03, 0.008, r=0.0026)], Slide(foot), group=f"{s} foot")
-    lames(kit, ja, f"{s}_lowleg", foot, (38.0, 12.0), 3, make=replace(mk, band=0.0), group=f"{s} ankle", rivet=False, side=0.99, taper=0.1)
+    lames(kit, ja, f"{s}_lowleg", f"{s}_talocrural", (up, 16.0), 3, make=replace(mk, band=0.0), group=f"{s} ankle", rivet=False, side=0.99, taper=0.1)
 
     def tip(x, a):  # the toe cap closes round, or runs to a point
         t = np.clip((x - 0.55 * toe - 0.45 * b0) / (long - 0.55 * toe - 0.45 * b0), 0, 1)
@@ -991,7 +1019,8 @@ def pauldron(kit: Kit):
         keep = np.minimum(np.radians(low - A) * np.maximum(rr, 0.4 * r), (1 - np.abs(t)) * 62.0 * np.pi / 180 * r)
         free = np.where(np.abs(t) < 0.85, 0.05, 0.0)
         sol = PL.plate(pts, pts - c, keep, kit.make(), edge="rolled" if i == n - 1 and p["edge"] != "plain" else "plain",
-                       band=kit.make().band if i == n - 1 else 0.0, free=free)  # fmt: skip
+                       band=kit.make().band if i == n - 1 else 0.0, free=free,
+                       rim=lambda q, a=hi - 0.75 * step: np.degrees(np.arctan2((q - c) @ e2, (q - c) @ e1)) % 360.0 > a)  # fmt: skip
         riv = []
         if sol is not None and p["rivets"]:
             for e in (-52.0, 0.0, 52.0):
@@ -1013,9 +1042,9 @@ def pauldron(kit: Kit):
     far = np.radians(np.hypot(A, B))
     turn = np.arctan2(B, A)
     way = np.cos(far)[..., None] * e0 + np.sin(far)[..., None] * (np.cos(turn)[..., None] * e_arm + np.sin(turn)[..., None] * axis)
-    under = [q.solid.skin for q in kit.plates if q.group in ("trunk", "neck")]
+    under = [q.solid.skin for q in kit.plates if q.group in ("trunk", "neck", "mantle")]
     body = f.x[(np.linalg.norm(f.x - c, axis=1) < 0.24 * k) & (f.head < 0.35) & (f.side == np.sign(away[0]))]
-    room = [np.full(len(q), 0.004 * k + p["edge_size"] * k) for q in under] + [np.full(len(body), kit.grow)]
+    room = [np.full(len(q), 0.004 * k + 2.4 * p["edge_size"] * k) for q in under] + [np.full(len(body), kit.grow)]
     ob = np.concatenate([*under, body]) - c
     rr = np.linalg.norm(ob, axis=1)
     near = (rr < 0.26 * k) & (rr > 0.8 * top_r)
@@ -1034,9 +1063,13 @@ def pauldron(kit: Kit):
         from scipy.ndimage import distance_transform_edt, gaussian_filter
 
         keep = np.minimum(keep, gaussian_filter(distance_transform_edt(~bad) - distance_transform_edt(bad), 2.0) * kit.detail * k - 0.008 * k)
+    head = [q.solid.skin for q in kit.plates if q.group == "head"]
+    pts = c + need[..., None] * way
+    if head:  # the helm has to turn beside it
+        keep = np.minimum(keep, cKDTree(np.concatenate(head)).query(pts.reshape(-1, 3), distance_upper_bound=0.2)[0].reshape(keep.shape) - (0.022 + 0.35 * p["edge_size"]) * k)
     dome = 0.55 * (size - 1.0) * top_r * np.clip(egg * 1.8, 0, 1) ** 0.8 + 0.010 * k * np.clip(egg, 0, 1) ** 0.7
     relief = dome + k * smooth(egg / 0.25) * (0.012 * p["keel"] * _keel(np.clip(u * 1.5, -1, 1)) + 0.003 * _flutes(np.clip(u * 1.15, -1, 1), p["flutes"]))
-    sol = PL.plate(c + need[..., None] * way, way, keep, kit.make(), relief=relief)
+    sol = PL.plate(pts, way, keep, kit.make(), relief=relief)
     if sol is None:
         return
     solids = [sol, *kit.rivet(sol, 0.034)]
@@ -1049,7 +1082,7 @@ def pauldron(kit: Kit):
             solids.append(_spike(sol.skin[j], unit(sol.normal[j] + 0.3 * UP), (0.075 - 0.02 * abs(e)) * size * k, 0.015 * k, 0.012 * k * away))
     if p["guard"]:
         solids += _guard(kit, sol, c, away, p["guard"])
-    kit.add(solids, Slide(a_u.a, a_c, tuple(c), 0, n, play=24.0), order=60, group=f"{s} shoulder", clear=("trunk", "neck", "head"), lift=0.06 * k)
+    kit.add(solids, Slide(a_u.a, a_c, tuple(c), 0, n, play=24.0), order=60, group=f"{s} shoulder", clear=("trunk", "neck", "mantle", "head"), lift=0.06 * k)
 
 
 def _guard(kit: Kit, sol: Solid, c: np.ndarray, away: np.ndarray, high: float) -> list:
@@ -1090,7 +1123,7 @@ def _trunk(kit: Kit) -> dict:
     return got
 
 
-CHEST = "c_spine2"
+CHEST, UPPER = "c_spine2", "c_spine3"
 
 
 def cuirass(kit: Kit):
@@ -1260,15 +1293,15 @@ def gorget(kit: Kit):
     f, k, p = kit.f, kit.k, kit.p
     j = f.j
     n0, h0 = f.j_at("c_neck"), f.j_at("c_head")
-    piv = n0 + 0.45 * (h0 - n0)
-    d = unit(h0 - n0)
-    neck = f.x[(f.head > 0.3) & (np.abs((f.x - piv) @ d) < 0.035 * k) & (np.linalg.norm(f.x - piv, axis=1) < 0.13 * k)]
+    piv, d = n0, unit(h0 - n0)  # where the neck turns: its lames are parts of balls round that
+    along = (f.x - piv) @ d
+    neck = f.x[(f.head > 0.3) & (along > 0.01 * k) & (along < 0.062 * k) & (np.linalg.norm(f.x - piv, axis=1) < 0.13 * k)]
     r_in = float(np.quantile(np.linalg.norm(neck - piv, axis=1), 0.97)) + 0.6 * kit.grow
     deep = kit.t + GAP * k
     n = p["lames"]
     # bands of nested spheres about the middle of the neck
-    top = 6.0 + 34.0 * p["height"]
-    low = -34.0
+    top = 24.0 + 24.0 * p["height"]
+    low = -12.0
     u = unit(FRONT - d * (FRONT @ d))
     v = np.cross(d, u)
     wide = (top - low + (n - 1) * 9.0) / n
@@ -1283,8 +1316,8 @@ def gorget(kit: Kit):
         x = piv + r * (np.sin(e)[..., None] * d + (np.cos(e) * np.cos(A))[..., None] * u + (np.cos(e) * np.sin(A))[..., None] * v)
         last = i == n - 1
         sol = PL.plate(x, x - piv, None, kit.make(band=0.6 * kit.make().band), closed=True, edge=p["edge"] if last else "plain", band=None if last else 0.0,
-                       free=np.full(A.shape, 0.05))  # fmt: skip
-        kit.add([sol], Slide(CHEST if i == 0 else CHEST, "c_head", tuple(piv), i, n + 1), group="neck", order=8 + i)
+                       free=np.full(A.shape, 0.05), rim=lambda q, r=r, e=0.5 * (hi + lo): (q - piv) @ d > r * np.sin(np.radians(e)))  # fmt: skip
+        kit.add([sol], Slide(UPPER, "c_neck", tuple(piv), i, n + 1, play=-max(wide - 12.0, 2.0)), group="neck", order=4)
     # the mantle: a round plate lying on the chest, the shoulders and the cuirass
     a = 2 * np.pi * np.arange(144) / 144
     under = np.concatenate([f.x[(f.head < 0.5) & (f.arm < 0.7)] + [0, 0, kit.grow], *(q.skin + [0, 0, 0.004 * k] for q in kit.memo.get("cuirass", []))])
@@ -1306,11 +1339,16 @@ def gorget(kit: Kit):
     for i in range(1, m):  # it never goes up on its way out, nor falls faster than sheet metal is drawn
         z[i] = np.clip(z[i], z[i - 1] - 1.35 * np.linalg.norm(xy[i] - xy[i - 1], axis=-1), None)
     z = _drape(z, 12, True)
+    # clear of the neck's lowest lame, whose ball it lies round
+    was = np.linalg.norm(xy - piv[:2], axis=-1)
+    need = np.sqrt(np.maximum((R0 + 0.001 * k) ** 2 - (z - piv[2]) ** 2, 0.0)) + 0.35 * q * long
+    need = need + 1.1 * p["edge_size"] * k
+    xy = piv[:2] + (xy - piv[:2]) * (np.maximum(was, need) / was)[..., None]
     x = np.concatenate([xy, z[..., None]], -1)
     keep = np.minimum(_ball_clear(kit, x, 0.004 * k + kit.t, True), ((1 - q) * long * shape + 1e-6))
     h = 0.0025 * k * _flutes(np.clip(np.angle(np.exp(1j * a)) / 1.6, -1, 1), p["flutes"])[None] * smooth(q / 0.3) * smooth((1 - q) / 0.3)
     mantle = PL.plate(x, np.broadcast_to(UP, x.shape), keep, kit.make(), closed=True, relief=np.broadcast_to(h, z.shape))
-    kit.add([mantle, *kit.rivet(mantle, 0.034)], Slide(CHEST), group="neck")
+    kit.add([mantle, *kit.rivet(mantle, 0.034)], Slide(UPPER), group="mantle", order=4, clear=("trunk",), lift=0.03 * k)
     del j
 
 
@@ -1623,8 +1661,9 @@ class Armor:
         self.solid = [Obstacle(p.group, p.solid.skin, p.solid.normal, i) for i, p in enumerate(self.plates) if len(p.solid.skin) and p.weights is None]
         for o in [*self.solid, *self.skins]:
             o.tree = cKDTree(o.x)
-            o.mid = o.x.mean(0)
+            o.mid, o.lo, o.hi = o.x.mean(0), o.x.min(0), o.x.max(0)
             o.r = float(np.linalg.norm(o.x - o.mid, axis=1).max())
+        self._near: dict = {}
         rng = np.random.default_rng(0)
         self.probe = []
         for p in self.plates:
@@ -1635,7 +1674,10 @@ class Armor:
     # -- moving ---------------------------------------------------------------------------------------------------
     def frames(self, world: np.ndarray) -> np.ndarray:
         """(plates, 4, 4): how each plate is moved from where it was made, with the joints at ``world`` (J, 4, 4)."""
-        world = np.asarray(world, float)
+        return self._settle(*self._slide(np.asarray(world, float)))
+
+    def _slide(self, world: np.ndarray) -> tuple:
+        """The plates' frames before anything is moved off what it lies on, and the frame of any joint by its name."""
         of = {n: i for i, n in enumerate(self.names)}
         M: dict[str, np.ndarray] = {}
 
@@ -1673,10 +1715,82 @@ class Armor:
             L[:3, :3] = _rot(f * v)
             L[:3, 3] = q + f * move - L[:3, :3] @ q
             out[i] = a @ L
-        return self._settle(out, of_joint)
+        return out, of_joint
 
-    def _settle(self, F: np.ndarray, of_joint) -> np.ndarray:
-        """What floats, moved off what it lies on."""
+    def room(self, world: np.ndarray) -> np.ndarray:
+        """The joints with each arm swung out from the shoulder as far as its plates need to clear the trunk's: someone in
+        armor can't press their arms to their sides. ``world`` itself when they are clear."""
+        world = np.asarray(world, float)
+        arms = {s: [i for i, p in enumerate(self.plates) if p.group in (f"{s} upper arm", f"{s} elbow", f"{s} forearm", f"{s} cuff")] for s in "lr"}
+        if not any(arms.values()) or not any(p.group in ("trunk", "fauld") for p in self.plates):
+            return world
+        F = self._settle(*self._slide(world), only=("trunk", "fauld"))
+        against = [(o, F[o.at], np.linalg.inv(F[o.at])) for o in self.solid if o.group in ("trunk", "fauld")]
+        out = world
+        for s, mine in arms.items():
+            if not mine:
+                continue
+            first = self.names.index(f"{s}_uparm")
+            sh = world[first, :3, 3]
+            x0 = np.concatenate([self.probe[i][0] @ F[i, :3, :3].T + F[i, :3, 3] for i in mine])
+            R = np.eye(3)
+            for _turn in range(10):
+                q = (x0 - sh) @ R.T
+                got = self._contacts(q + sh, against, 0.003 * self.scale)
+                if got is None:
+                    break
+                n, at, need, _w = got
+                J = np.cross(at - sh, n)
+                w = need / need.max()
+                H = J.T @ (J * w[:, None]) + 0.02 * np.trace(J.T @ (J * w[:, None])) / 3 * np.eye(3)
+                d = np.linalg.solve(H, J.T @ (w * need))
+                R = _rot(d * min(1.0, 0.25 / max(float(np.linalg.norm(d)), 1e-9))) @ R
+            v = _rotvec(R)
+            turn = float(np.linalg.norm(v))
+            if turn < 1e-5:
+                continue
+            R = _rot(v * min(1.0, np.radians(40.0) / turn))
+            if out is world:
+                out = world.copy()
+            of = [i for i, n in enumerate(self.names) if self._arm_of(n) == s]
+            out[of, :3, :3] = R @ world[of, :3, :3]
+            out[of, :3, 3] = (world[of, :3, 3] - sh) @ R.T + sh
+        return out
+
+    @staticmethod
+    def _arm_of(joint: str) -> str:
+        """The side a joint of the arm or hand is on, "" for others."""
+        return joint[0] if joint[1:].startswith(("_uparm", "_lowarm", "_wrist", *(f"_{n}" for n in FINGERS))) else ""
+
+    def _contacts(self, q: np.ndarray, against: list, want: float, rest: list | None = None):
+        """Where points at ``q`` are nearer than ``want`` to the outside of ``against``: (which way is out, the points,
+        how far they have to go, which), or None. ``rest``: how near each was made to be, a list like ``against``."""
+        A, B, need, who = [], [], [], []
+        k = self.scale
+        for m, (o, f, g) in enumerate(against):
+            loc = q @ g[:3, :3].T + g[:3, 3]
+            close = np.flatnonzero(((loc > o.lo - 0.01 * k) & (loc < o.hi + 0.01 * k)).all(1))
+            if not len(close):
+                continue
+            far, j = o.tree.query(loc[close], distance_upper_bound=0.05 * k)
+            ok = np.isfinite(far)
+            close, far, j = close[ok], far[ok], j[ok]
+            up = np.einsum("ij,ij->i", loc[close] - o.x[j], o.n[j])
+            beside = np.sqrt(np.maximum(far**2 - up**2, 0.0))
+            least = np.full(len(close), want) if rest is None else np.minimum(want, rest[m][close])
+            hit = (up < least) & (beside < 0.008 * k)
+            if hit.any():
+                A.append(o.n[j][hit] @ f[:3, :3].T)
+                B.append(q[close][hit])
+                need.append((least - up)[hit])
+                who.append(close[hit])
+        if not A:
+            return None
+        got = np.concatenate(need)
+        return None if got.max() < 0.0004 * k else (np.concatenate(A), np.concatenate(B), got, np.concatenate(who))
+
+    def _settle(self, F: np.ndarray, of_joint, only=None) -> np.ndarray:
+        """What floats, moved off what it lies on. ``only``: these groups' plates."""
         F = F.copy()
         done: list[Obstacle] = []
         order = sorted(range(len(self.plates)), key=lambda i: (self.plates[i].order, i))
@@ -1684,6 +1798,8 @@ class Armor:
         at_rest = self.plates
         for i in order:
             p = at_rest[i]
+            if only is not None and p.group not in only:
+                continue
             if p.lift > 0 and p.clear:
                 against = [(o, F[o.at]) for o in done if o.group in p.clear]
                 against += [(o, of_joint(o.joint)) for o in self.skins if o.group in p.clear]
@@ -1691,6 +1807,19 @@ class Armor:
             if i in by_plate:
                 done.append(by_plate[i])
         return F
+
+    def _made(self, i: int, o: Obstacle) -> np.ndarray:
+        """How far outside of ``o`` the points of plate ``i`` were made: it never has to be farther than that."""
+        key = (i, id(o))
+        if key not in self._near:
+            x = self.probe[i][0]
+            far, j = o.tree.query(x, distance_upper_bound=0.05 * self.scale)
+            ok = np.isfinite(far)
+            up = np.full(len(x), np.inf)
+            up[ok] = np.einsum("ij,ij->i", x[ok] - o.x[j[ok]], o.n[j[ok]])
+            up[ok & (np.sqrt(np.maximum(far**2 - np.where(ok, up, 0.0) ** 2, 0.0)) > 0.02 * self.scale)] = np.inf
+            self._near[key] = up
+        return self._near[key]
 
     def _off(self, i: int, m: np.ndarray, against: list) -> np.ndarray:
         x, _n = self.probe[i]
@@ -1703,6 +1832,7 @@ class Armor:
         near = [(o, f, np.linalg.inv(f)) for o, f in against if np.linalg.norm(f[:3, :3] @ o.mid + f[:3, 3] - me) < by + o.r + 0.01 * k]
         if not near:
             return m
+        rest = [self._made(i, o) for o, _f, _g in near]
         x0 = x @ m[:3, :3].T + m[:3, 3]
         c = x0.mean(0)
         if p.hinge is not None:
@@ -1711,26 +1841,10 @@ class Armor:
         total = np.eye(4)
         for _turn in range(7):
             q = x0 @ total[:3, :3].T + total[:3, 3]
-            A, b = [], []
-            for o, f, g in near:
-                loc = q @ g[:3, :3].T + g[:3, 3]
-                far, j = o.tree.query(loc, distance_upper_bound=0.05 * k)
-                ok = np.isfinite(far)
-                if not ok.any():
-                    continue
-                j = j[ok]
-                gone = loc[ok] - o.x[j]
-                up = np.einsum("ij,ij->i", gone, o.n[j])
-                beside = np.sqrt(np.maximum(far[ok] ** 2 - up**2, 0.0))
-                hit = (up < want) & (beside < 0.008 * k)
-                if hit.any():
-                    A.append((o.n[j][hit] @ f[:3, :3].T, q[ok][hit]))
-                    b.append(want - up[hit])
-            if not A:
+            got = self._contacts(q, near, want, rest)
+            if got is None:
                 break
-            n, at, need = np.concatenate([a[0] for a in A]), np.concatenate([a[1] for a in A]), np.concatenate(b)
-            if need.max() < 0.0004 * k:
-                break
+            n, at, need, _who = got
             step = np.eye(4)
             if p.hinge is not None:
                 rate = np.einsum("ij,ij->i", n, np.cross(hd, at - hp))
@@ -1858,7 +1972,7 @@ def _covered(plates: list, x: np.ndarray, scale: float) -> np.ndarray:
 
 def build(form: Form, settings: dict, only=None) -> list[Plate]:
     """The plates of an armor (``armor.settings_of``) on a body."""
-    kit = Kit(form, detail=settings["detail"])
+    kit = Kit(form, detail=settings["detail"], names=tuple(settings["pieces"]))
     by_kind: dict[str, list[str]] = {}
     for n in settings["pieces"]:
         by_kind.setdefault(AR.KIND[n], []).append(n)

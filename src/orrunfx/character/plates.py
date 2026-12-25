@@ -170,11 +170,13 @@ class Make:
 
 
 def plate(x: np.ndarray, out: np.ndarray, keep: np.ndarray | None, make: Make, closed: bool = False, relief: np.ndarray | None = None,
-          edge: str | None = None, band: float | None = None, free: np.ndarray | None = None) -> Solid | None:  # fmt: skip
+          edge: str | None = None, band: float | None = None, free: np.ndarray | None = None,
+          rim=None) -> Solid | None:  # fmt: skip
     """A plate over the grid ``x`` (rows, cols, 3), whose inside is that surface: its thickness goes outward. ``out``
     (rows, cols, 3): roughly which way is out. ``keep`` (rows, cols): 0 or more inside the outline, about metres from it.
     ``relief`` (rows, cols): metres it is raised by. ``free`` (rows, cols): how far each point is from an edge that shows
-    what is under it, when that isn't every edge. None when nothing of it is left."""
+    what is under it, when that isn't every edge. ``rim``: says of points on the edge which are finished (rolled, with a border), when not
+    all of it is: what slides under another plate has no room for that. None when nothing of it is left."""
     rows, cols = x.shape[:2]
     t = grid_tris(rows, cols, closed)
     p = x.reshape(-1, 3)
@@ -204,7 +206,10 @@ def plate(x: np.ndarray, out: np.ndarray, keep: np.ndarray | None, make: Make, c
             k = max(int(np.ceil(np.linalg.norm(b - a, axis=1).max(initial=0.0) / 0.0015)), 1)
             s = (np.arange(k) / k)[None, :, None]
             dense.append((a[:, None] * (1 - s) + b[:, None] * s).reshape(-1, 3))
-        return cKDTree(np.concatenate(dense)).query(q)[0] if dense else np.full(len(q), 1.0)
+        line = np.concatenate(dense) if dense else np.zeros((0, 3))
+        if rim is not None and len(line):
+            line = line[rim(line)]
+        return cKDTree(line).query(q)[0] if len(line) else np.full(len(q), 1.0)
 
     make_edge = make.edge if edge is None else edge
     w = make.band if band is None else band
@@ -217,10 +222,13 @@ def plate(x: np.ndarray, out: np.ndarray, keep: np.ndarray | None, make: Make, c
         vb, tb, _ = clip(width, t, d - w, 0.3)
         v2, t = np.concatenate([va, vb]), np.concatenate([ta, tb + len(va)])
         part = np.r_[np.full(len(ta), TRIM), np.full(len(tb), METAL)]
-        v, d = v2[:, :7], v2[:, 7]
-        up = np.where(np.arange(len(v)) < len(va), make.lift * smooth((w - d) / max(0.25 * w, 1e-6)), 0.0)
         # both halves share the line between them: one surface, two metals
-        rings = [r for r in loops(t, len(v)) if d[r].max() < 0.5 * w]
+        _, first, same = np.unique(np.round(v2[:, :3] * 1e8).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+        v, d, t = v2[first, :7], v2[first, 7], same.reshape(-1)[t]
+        whole = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])
+        t, part = t[whole], part[whole]
+        up = make.lift * smooth((w - d) / max(0.25 * w, 1e-6))
+        rings = loops(t, len(v))
     elif w > 0:
         part[:], up = TRIM, np.zeros(len(v))
     else:
@@ -248,8 +256,9 @@ def plate(x: np.ndarray, out: np.ndarray, keep: np.ndarray | None, make: Make, c
             u2, l2 = np.roll(u, -1), np.roll(l_, -1)
             tris += [np.stack([u, l_, l2], 1), np.stack([u, l2, u2], 1)]
             parts += [np.full(m, ring_part)] * 2
-        if make_edge != "plain" and m * np.linalg.norm(np.roll(a, -1, 0) - a, axis=1).mean() > 14.0 * make.edge_size:  # not a breath hole's
-            tube_p, tube_t = _roll(a, nr, side, th, make.edge_size, make_edge == "roped")
+        done = np.ones(m) if rim is None else rim(a).astype(float)
+        if make_edge != "plain" and done.any() and m * np.linalg.norm(np.roll(a, -1, 0) - a, axis=1).mean() > 14.0 * make.edge_size:  # not a breath hole's
+            tube_p, tube_t = _roll(a, nr, side, th, make.edge_size, make_edge == "roped", done)
             pts.append(tube_p)
             tris.append(tube_t + at)
             parts.append(np.full(len(tube_t), ring_part))
@@ -269,8 +278,9 @@ def _largest(t: np.ndarray, n: int) -> np.ndarray:
     return t[lab == int(np.argmax(np.bincount(lab)))]
 
 
-def _roll(a, n, side, th, r, roped) -> tuple[np.ndarray, np.ndarray]:
-    """The edge turned outward round a wire: a round bead whose inside lies flush with the plate's."""
+def _roll(a, n, side, th, r, roped, done) -> tuple[np.ndarray, np.ndarray]:
+    """The edge turned outward round a wire: a round bead whose inside lies flush with the plate's. Where the edge isn't
+    ``done`` (0..1 a point) it runs out inside the plate."""
     m, k = len(a), 8
     step = np.linalg.norm(np.roll(a, -1, 0) - a, axis=1)
     s = np.r_[0.0, np.cumsum(step)[:-1]]
@@ -280,7 +290,11 @@ def _roll(a, n, side, th, r, roped) -> tuple[np.ndarray, np.ndarray]:
     if roped:
         turns = max(round(long / (5.0 * r)), 1)
         rr = r * (1.0 + 0.22 * np.cos(2 * (2 * np.pi * turns * s[:, None] / long + q[None])))
-    mid = a + max(r, 0.5 * th) * n
+    for _ in range(2):
+        done = np.minimum(done, 0.5 * done + 0.25 * (np.roll(done, 1) + np.roll(done, -1)))
+    size = np.maximum(done, 0.2 * th / r)
+    rr = rr * size[:, None]
+    mid = a + np.maximum(r * size, 0.5 * th)[:, None] * n
     x = mid[:, None] + rr[..., None] * (np.cos(q)[None, :, None] * n[:, None] + np.sin(q)[None, :, None] * side[:, None])
     i, j = np.meshgrid(np.arange(m), np.arange(k), indexing="ij")
     A, B = (i * k + j).ravel(), (((i + 1) % m) * k + j).ravel()
