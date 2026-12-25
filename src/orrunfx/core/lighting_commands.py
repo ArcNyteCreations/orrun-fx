@@ -8,6 +8,7 @@ stay where they are like real lamps on a stage.
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import asdict, fields, replace
 from typing import TYPE_CHECKING, Any
@@ -53,6 +54,7 @@ def check_lighting(d: dict) -> None:
 
     if not isinstance(d, dict):
         raise ValueError("lighting is a Look as a dict (get_lighting shows one)")
+    _all_finite(d, "lighting")
     try:
         look = look_from_dict(d)
     except (TypeError, ValueError) as e:
@@ -127,6 +129,14 @@ def _changed(cur, values: dict, what: str):
     return replace(cur, **kw)
 
 
+def _all_finite(v, where: str) -> None:
+    """Every number is one a scene file can hold; the limits below name only some of them."""
+    if isinstance(v, float) and not math.isfinite(v):
+        raise ValueError(f"{where} is {v}, not a finite number")
+    for k, x in v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, (list, tuple)) else ():
+        _all_finite(x, f"{where} {k}")
+
+
 def _num(v, what: str, lo: float, hi: float) -> None:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= float(v) <= hi:
         raise ValueError(f"{what} is a number from {lo:g} to {hi:g}, not {v!r}")
@@ -159,6 +169,9 @@ class LightingCommands:
 
     if TYPE_CHECKING:
         scene: Any
+        _edit: Any
+        _as_one: Any
+        _drop_children: Any
 
         def _checkpoint(self, label: str) -> None: ...
         def _map_proxies(self) -> Any: ...
@@ -376,6 +389,8 @@ class LightingCommands:
 
         look, moons, i = self._moon(name)
         new = values.pop("rename", None)
+        if new and any(m.name == str(new) for j, m in enumerate(moons) if j != i):
+            raise CommandError(f"there is already a moon named {str(new)!r}")
         try:
             moons[i] = _changed(moons[i], {**values, **({"name": str(new)} if new else {})}, "moon")
         except (TypeError, ValueError) as e:
@@ -506,6 +521,10 @@ class LightingCommands:
             raise CommandError(str(e)) from None
         lights = list(look.lights)
         lights[idx] = li
+        if li.name != name:
+            with self._as_one(f"light {name}"):
+                self._rename_props("light:" + name, "light:" + li.name)
+                return self._set_look(replace(look, lights=lights), f"light {name}")
         return self._set_look(replace(look, lights=lights), f"light {name}")
 
     def remove_light(self, name: str) -> dict:
@@ -515,4 +534,35 @@ class LightingCommands:
         look = scene_look(self.scene)
         if not any(x.name == name for x in look.lights):
             raise CommandError(f"no light named {name!r}; get_lighting lists them")
-        return self._set_look(replace(look, lights=[x for x in look.lights if x.name != name]), f"remove light {name}")
+        from . import attach as AT
+
+        with self._as_one(f"remove light {name}"):
+            if AT.children(self.scene.graph, AT.LIGHT + name):
+                self._drop_children(AT.LIGHT + name)
+                look = scene_look(self.scene)  # lamps that hung on it are where it carried them
+            self._rename_props(AT.LIGHT + name, None)
+            return self._set_look(replace(look, lights=[x for x in look.lights if x.name != name]), f"remove light {name}")
+
+    def _rename_props(self, was: str, now: str | None) -> None:
+        """What a lamp hangs on and its groups go by its name: they get the new one, or go (None)."""
+        props = (self.scene.graph or {}).get("props") or {}
+        if was not in props and not any(was in json.dumps(p) for p in props.values()):
+            return
+
+        def change(g) -> None:
+            out = {}
+            for k, p in props.items():
+                if k == was and now is None:
+                    continue
+                p = dict(p)
+                if now is not None:
+                    if p.get("parent") == was:
+                        p["parent"] = now
+                    if p.get("parent_later"):
+                        p["parent_later"] = [{**r, "parent": now} if r.get("parent") == was else r for r in p["parent_later"]]
+                out[now if k == was and now is not None else k] = p
+            g.data["props"] = out
+            if not out:
+                g.data.pop("props")
+
+        self._edit("lamp", change)

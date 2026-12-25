@@ -47,7 +47,7 @@ def panel(win, name: str) -> PropPanel:
     was = s.value()
     s.editingFinished.connect(lambda: _send(win, name, stiffness=s.value()) if s.value() != was else None)
 
-    for row, (word, tip, w) in enumerate((("Material", FABRIC_TIP, pick), ("Stiffness", STIFF_TIP, s))):
+    for row, (word, tip, w) in enumerate((("Fabric", FABRIC_TIP, pick), ("Stiffness", STIFF_TIP, s))):
         lab = QLabel(word)
         lab.setObjectName("fieldLabel")
         lab.setToolTip(tip)

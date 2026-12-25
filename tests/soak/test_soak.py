@@ -15,6 +15,7 @@ import gc
 import os
 import random
 import time
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -47,6 +48,10 @@ def _cycle(e: Engine, rng: random.Random, tmp, device: str, preset: str) -> floa
     return step_s
 
 
+def _kinds() -> Counter:
+    return Counter(f"{type(o).__module__}.{type(o).__name__}" for o in gc.get_objects())
+
+
 def _soak(seconds: float, tmp, device: str = "cpu") -> dict:
     import psutil
 
@@ -66,6 +71,8 @@ def _soak(seconds: float, tmp, device: str = "cpu") -> dict:
         gc.collect()
         gpu_mb = (dev.total_memory - dev.free_memory) / 2**20 if gpu else 0.0
         samples.append((time.monotonic() - start, proc.memory_info().rss / 2**20, len(gc.get_objects()), gpu_mb, step_s))
+        if len(samples) == 2 * len(PRESETS):
+            kinds = _kinds()
         if samples[-1][0] > seconds and len(samples) >= 5 * len(PRESETS):
             break
     a = np.array(samples)
@@ -75,6 +82,7 @@ def _soak(seconds: float, tmp, device: str = "cpu") -> dict:
         "cycles": len(a),
         "rss_growth_mb": float(warm[-1, 1] - warm[0, 1]),
         "rss_slope_mb_per_h": float(np.polyfit(warm[:, 0] / 3600, warm[:, 1], 1)[0]) if len(warm) > 2 else 0.0,
+        "growing": (_kinds() - kinds).most_common(8),  # says what piles up when the check below fails
         "object_growth": int(warm[-1, 2] - warm[0, 2]),
         "gpu_growth_mb": float(warm[-1, 3] - warm[0, 3]),
         "slowdown": _slowdown(a[:, 4]),

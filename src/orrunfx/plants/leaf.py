@@ -12,6 +12,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from ..core.np_compat import trapezoid
 from .species import Leaf
 
 FAN = ("heart", "round", "hand", "fan")  # drawn round the end of the stalk; the others along the midrib
@@ -143,7 +144,7 @@ def blade(outline: str, wide: float, lobes: int, depth: float, teeth: float, fol
             turn = np.flatnonzero(np.diff(np.sign(np.diff(hw))) != 0) + 1
             t = np.unique(np.concatenate([[0.0], fine[turn], [1.0]]))
     w = np.interp(t, fine, hw)
-    w = w * (hw.mean() / max(np.trapezoid(w, t), 1e-9)) * 0.5 * wide / max(float(hw.max()), 1e-9)
+    w = w * (hw.mean() / max(trapezoid(w, t), 1e-9)) * 0.5 * wide / max(float(hw.max()), 1e-9)
     across = 2 if detail < 2 else 6
     s = np.linspace(-1.0, 1.0, across + 1)
     P = np.stack([np.repeat(t[:, None], across + 1, 1), w[:, None] * s[None], np.zeros((len(t), across + 1))], -1).reshape(-1, 3)

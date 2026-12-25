@@ -61,21 +61,20 @@ def pieces(br, fr, whole=None) -> list:
     return kept[key]
 
 
-def add(b, br, verts, tris, part) -> None:
-    """A breakable's meshes: the outside under its own name, broken faces as ``<name>.inside``, one per part."""
+def add(b, br, verts, tris, part, solid) -> None:
+    """A breakable's meshes: the outside under its own name, broken faces as ``<name>.inside``, one per part. ``solid``: the piece each
+    point belongs to."""
     outer = b.material(outer_look(b, br))
     mats = _parts(b, br)
     if mats is None:
-        b.mesh(br.name, verts, tris, outer)
+        b.mesh(br.name, verts, tris, outer, parts=solid)
         return
-    b.mesh(br.name, *_only(verts, tris[part < 0]), outer)
-    for k, mat in enumerate(mats):
-        b.mesh(f"{br.name}.inside" + (f".{k}" if k else ""), *_only(verts, tris[part == k]), mat)
-
-
-def _only(v, f):
-    used, back = np.unique(f, return_inverse=True)
-    return v[used], back.reshape(-1, 3)
+    for k, mat in enumerate([outer, *mats], -1):
+        mine = tris[part < 0 if k < 0 else part == k]
+        used = np.zeros(len(verts), bool)
+        used[mine] = True
+        back = (np.cumsum(used) - 1)[mine]
+        b.mesh(br.name + ("" if k < 0 else ".inside" + (f".{k}" if k else "")), verts[used], back, mat, parts=solid[used])
 
 
 def _turn(q: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -124,7 +123,7 @@ def chunks(b, brk: list) -> None:
         # the shape and colour a shard has stay with its number, so it keeps them through the clip
         pick = (c["id"][mine].astype(np.int64) * 2654435761 >> 7) % (len(shapes) * len(mats))
         for m, mat in enumerate(mats):
-            vs, fs, move, base = [], [], [], 0
+            vs, fs, move, own, base = [], [], [], [], 0
             for s, (v, f) in enumerate(shapes):
                 k = mine[pick == m * len(shapes) + s]
                 if not len(k):
@@ -132,13 +131,15 @@ def chunks(b, brk: list) -> None:
                 w = _turn(c["q"][k].astype(float), v[None] * c["r"][k, None, None]) + c["x"][k, None]
                 vs.append(w.reshape(-1, 3))
                 move.append(np.repeat(c["v"][k] * dt, len(v), 0))
+                own += [len(v)] * len(k)
                 fs.append((f[None] + (base + np.arange(len(k)) * len(v))[:, None, None]).reshape(-1, 3))
                 base += len(k) * len(v)
             if not vs:
                 continue
             v, d = np.concatenate(vs), np.concatenate(move)
+            solid = b.solids(len(own)) + np.repeat(np.arange(len(own)), own)
             b.sc.own_motion[len(b.sc.meshes)] = {"prev": v - d, "next": v + d}
-            b.mesh(f"{br.name}.shards" + (f".{m}" if m else ""), v, np.concatenate(fs), mat)
+            b.mesh(f"{br.name}.shards" + (f".{m}" if m else ""), v, np.concatenate(fs), mat, parts=solid)
 
 
 def dust(b, brk: list) -> tuple | None:

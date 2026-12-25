@@ -257,9 +257,9 @@ def test_the_picture_of_a_saved_object_frames_it_and_leaves_the_view_alone(app, 
     before = (vp.camera, vp.camera.distance)
     seen, take = [], V.view_image
 
-    def watched(viewport, *size):
+    def watched(viewport, *size, **options):
         seen.append((viewport.camera.distance, list(viewport.camera.target)))
-        return take(viewport, *size)
+        return take(viewport, *size, **options)
 
     monkeypatch.setattr(V, "view_image", watched)
     pics = [QImage(w.library_panel.view_picture(names)) for names in (["crate"], [])]

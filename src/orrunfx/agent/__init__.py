@@ -96,7 +96,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "files": ("describe_file", "import_scene", "export_scene"),
     "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
             "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
-    "move": ("animate_move",),  # from here to there, without keys (docs/MOVE.md)
+    "move": ("animate_move", "animate_objects", "stop_moving"),  # from here to there, without keys (docs/MOVE.md)
     "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "windows": ("list_windows", "create_window", "add_to_window", "move_in_window", "take_from_window"),  # game windows in the scene (docs/WINDOWS.md)
     "forces": ("list_force_presets", "create_force"),  # wind, vortex, magnet (docs/FORCES.md)
@@ -109,16 +109,22 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "plants": ("plants_list", "plants_add", "life_add", "plant_set", "plant_shape", "plants_wind", "scatter_edit", "own_map_add", "own_maps", "land_draw", "own_map_picture"),  # docs/PLANTS.md
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     # people by age, their hair, a face that acts, gaze, lines with lip sync (docs/PEOPLE.md)
-    "people": ("new_person", "list_hairstyles", "character_hair", "list_character_motions", "character_motion", "list_face_expressions",
+    "people": ("new_person", "list_hairstyles", "character_hair", "list_character_motions", "character_motion",
+               "list_character_poses", "character_pose", "character_walk_to", "character_turn_to", "character_sit_on",
+               "character_stand_up", "list_face_expressions",
                "face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",
-               "character_stop_saying"),
+               "character_stop_saying", "list_outfits", "character_outfit", "character_facial_hair", "list_ages", "change_person"),
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
-    "objects": ("list_objects", "add_shape", "rename_object", "show_object", "object_look", "object_collides", "activate_object", "transform_object",
-                "object_place", "place_object", "duplicate_object", "combine_objects", "remove_object", "key_object"),
     "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
                 "get_view_settings", "set_view_settings", "render_takes"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
                  "remove_light", "add_moon", "set_moon", "remove_moon", "set_sky_time"),  # ... moons, a real place's sky; presets, lamps, world, sweep (docs/plans/lighting.md)
+    # whole objects: add, name, place, copy, key; several at once; attach to another object or a hand; groups (docs/ATTACH.md)
+    "objects": ("list_objects", "add_shape", "add_empty", "rename_object", "show_object", "show_objects", "object_look", "object_collides",
+                "activate_object", "object_place", "place_object", "transform_object", "transform_objects", "duplicate_object",
+                "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "find_objects", "attach_object",
+                "detach_object", "object_attachment", "character_joints", "group_objects", "ungroup_objects", "set_group", "remove_group",
+                "list_groups", "combine_objects"),
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
     "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)

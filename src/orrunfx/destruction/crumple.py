@@ -26,6 +26,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from types import SimpleNamespace
+
 import numpy as np
 import warp as wp
 
@@ -739,17 +741,13 @@ class CrumpleSheets:
         self.weld_force.zero_()
         self.e_lam.zero_()
         self.b_lam.zero_()
+        round_ = self._round(dt)
+        for call, welds in round_:
+            if welds:
+                call.set_param_at_index(9, self.step_count)
         for _ in range(self.iterations):
-            for col in self.b_colours:
-                wp.launch(_bend, col.shape[0], [col, self.quad, self.rest_ang, self.b_comp, self.b_lam, self.x, self.inv_m, dt],
-                          device=d)
-            for col in self.e_colours:
-                wp.launch(_stretch, col.shape[0], [col, self.ea, self.eb, self.rest_len, self.e_comp, self.e_lam,
-                                                    self.x, self.inv_m, dt], device=d)
-            if self.weld_v.shape[0]:
-                wp.launch(_welds, self.weld_v.shape[0], [self.weld_v, self.weld_target, self.weld_limit,
-                                                         self.weld_broken, self.x, self.inv_m, dt, self.weld_force,
-                                                         self.weld_event, self.step_count], device=d)
+            for call, _welds_ in round_:
+                call.launch()
         if self._embed_pending and self.n_box:  # once the colliders are known: who starts inside what
             # a margin of a few millimetres more: points right beside a solid they are joined to (the blade just
             # above its guard) would otherwise push it away for good
@@ -782,6 +780,24 @@ class CrumpleSheets:
         self.step_count += 1
         self.acc_steps += 1
         self._sync_time = getattr(self, "_sync_time", 0.0) + dt
+
+    def _round(self, dt: float) -> list:
+        """One round of the solver as launches made ready once: [(launch, whether it is the welds')]. A step is some hundred
+        small launches, and packing their arguments took longer than running them. Kept while the arrays are the same ones."""
+        welds = [self.weld_v, self.weld_target, self.weld_limit, self.weld_broken, self.x, self.inv_m, dt, self.weld_force,
+                 self.weld_event, self.step_count]
+        todo = [(_bend, col, [col, self.quad, self.rest_ang, self.b_comp, self.b_lam, self.x, self.inv_m, dt]) for col in self.b_colours]
+        todo += [(_stretch, col, [col, self.ea, self.eb, self.rest_len, self.e_comp, self.e_lam, self.x, self.inv_m, dt])
+                 for col in self.e_colours]
+        todo += [(_welds, self.weld_v, welds)]
+        todo = [t for t in todo if t[1].shape[0]]
+        key = [dt, *(a for _, _, args in todo for a in args if isinstance(a, wp.array))]
+        got = self.__dict__.setdefault("_ready", SimpleNamespace(key=[], calls=[]))
+        if len(got.key) != len(key) or got.key[0] != dt or any(a is not b for a, b in zip(got.key[1:], key[1:], strict=True)):
+            got.calls = [(wp.launch(kernel, over.shape[0], args, device=self.device, record_cmd=True), kernel is _welds)
+                         for kernel, over, args in todo]
+            got.key = key  # (the arrays themselves: a ready launch holds only their addresses)
+        return got.calls
 
     # -- reading --------------------------------------------------------------------------------------------
     def positions(self, name: str | None = None) -> np.ndarray:

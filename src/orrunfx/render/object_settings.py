@@ -20,9 +20,11 @@ def props(scene) -> dict:
 
 
 def gone(scene, view: bool) -> frozenset:
-    """The objects left out of a render, or of the ``view``."""
+    """The objects left out of a render, or of the ``view``: by their own switch or by their groups."""
+    from ..core import groups
+
     key = "show_viewport" if view else "show_render"
-    return frozenset(n for n, p in props(scene).items() if p.get(key) is False)
+    return frozenset(n for n, p in props(scene).items() if p.get(key) is False) | groups.off(getattr(scene, "graph", None), "view" if view else "render")
 
 
 def owner(name: str, known) -> str:

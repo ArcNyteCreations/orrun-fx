@@ -143,6 +143,15 @@ def ray_triangle_hit(o, d, points, tris) -> tuple[float, int] | None:
     return float(dist[i]), i
 
 
+def shape_of(mesh, tri: int) -> str | None:
+    """The node that made triangle ``tri`` of a field's mesh (its ``shape`` per face), or None where none is named."""
+    names = getattr(mesh, "tri_shape", None)
+    if names is None or not len(names) or len(names) != len(mesh.tris):
+        return None
+    name = str(names[tri])
+    return name if name and name != "bounds" else None
+
+
 def pick_shape(mesh, o, d, scene_hit: float | None = None) -> str | None:
     """The node that made the displayed mesh where the ray first meets it (a field mesh's ``shape`` per
     face), or None when the ray misses it, or meets a scene object (``scene_hit``, its distance) first."""
@@ -152,5 +161,4 @@ def pick_shape(mesh, o, d, scene_hit: float | None = None) -> str | None:
     hit = ray_triangle_hit(o, d, mesh.points, mesh.tris)
     if hit is None or (scene_hit is not None and scene_hit < hit[0]):
         return None
-    name = str(names[hit[1]])
-    return name if name and name != "bounds" else None
+    return shape_of(mesh, hit[1])

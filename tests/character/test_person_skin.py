@@ -20,7 +20,7 @@ def baked(tmp_path_factory):
     wear = PS.wear
     with pytest.MonkeyPatch.context() as m:
         m.setattr(PS, "wear", lambda st, src, *a, **k: (kept.update(src=src), wear(st, src, *a, **k)))
-        package, _r = P.build("Ana", P.Spec(age=28, tone=0.3), tmp_path_factory.mktemp("people"), skin_mm=4.0)
+        package, _r = P.build("Ana", P.Spec(age=28, tone=0.3, skin_mm=4.0), tmp_path_factory.mktemp("people"))
     look = BodyLook(Path(package).parent / "look")
     return kept["src"], look.stores()[0]
 

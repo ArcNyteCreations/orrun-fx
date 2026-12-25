@@ -29,11 +29,12 @@ class MapCommands:
         def brick_gen(self, name: str) -> Any: ...
 
     def _map_shown(self) -> dict:
-        """Where the simulation has carried the rigid bodies, by name (their start pose is in the scene)."""
+        """Where the simulation has carried the rigid bodies, by name (their start pose is in the scene), and each character's
+        body: simulated, or as its package has it (the scene only has the point it stands on)."""
         from ..scene import scene_map as SM
 
-        out: dict = {}
         sim = getattr(self, "sim", None)
+        out: dict = self._map_people(sim)
         rigid = sim.solvers.get("rigid") if sim is not None else None
         if rigid is None:
             return out
@@ -45,7 +46,27 @@ class MapCommands:
                 if i < len(xf):
                     out[b.name] = SM.oriented_box(xf[i, :3], _quat(xf[i, 3:]), b.half_extents)
         except Exception:  # noqa: BLE001 - the start poses are a fine map when the solver cannot say
-            return {}
+            pass
+        return out
+
+    def _map_people(self, sim) -> dict:
+        from ..scene import scene_map as SM
+
+        out: dict = {}
+        solver = sim.solvers.get("character") if sim is not None else None
+        for c in getattr(self.scene, "characters", ()):
+            try:
+                p = solver.skin_mesh(c.name)[0] if solver is not None else None
+            except Exception:  # noqa: BLE001 - not simulated yet: as it stands in its package
+                p = None
+            if p is None or not len(p):
+                try:
+                    from ..solvers.character import load_character
+
+                    p = np.asarray(load_character(c).body.points, float) + np.asarray(c.position, float)
+                except Exception:  # noqa: BLE001 - no readable package: its point is all there is
+                    continue
+            out[c.name] = SM.box(np.min(p, axis=0), np.max(p, axis=0))
         return out
 
     def _map_proxies(self):
