@@ -150,7 +150,7 @@ def match(part: dict, shapes: dict[str, tuple], mirror: str = "") -> dict[str, l
             err = float(cost[np.arange(len(pick)), pick].sum()) + 0.01 * quarter
             if best is None or err < best[0] - 1e-9:
                 best = (err, {b: [names[k]] for b, k in zip(want, pick, strict=True)})
-    return best[1]
+    return best[1] if best is not None else {}
 
 
 def fit(part: dict, target: dict[str, tuple], onto: str = S.WORLD, mirror: str = "") -> dict:
@@ -296,14 +296,14 @@ def wheel_set(f, forward: str = "auto", steering: str = "front", travel: float =
     steer = VM._which(steering, shape.hub, [None] * len(wheels))
     tr = VP.Tree(f)
     F, mid = shape.frame, shape.hub @ shape.frame.T
-    out: dict = {"rig": {"bodies": {}, "joints": []}, "steering": [], "rolling": [], "springs": []}
+    rig: dict = {"bodies": {}, "joints": []}
+    out: dict = {"rig": rig, "steering": [], "rolling": [], "springs": []}
     leaf = {k: [x for x in tr.under(k) if not VP._children(tr.nodes[x])] for w in wheels for k in (w.part, *w.more)}
     for i, w in enumerate(wheels):
         r = float(shape.radius[i])
         reach = travel or 0.4 * r
         at, name = mid[i].tolist(), w.part.replace("|", "_")
         up = F[:, 2].tolist()
-        rig = out["rig"]
         rig["bodies"][f"{name}_hub"] = {"parts": []}
         rig["joints"].append({"id": f"{name}_spring", "kind": "spring", "parent": S.WORLD, "child": f"{name}_hub", "anchor": at,
                               "axis": up, "limits": [-reach, reach]})  # fmt: skip

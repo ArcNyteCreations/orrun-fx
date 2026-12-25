@@ -85,3 +85,40 @@ def test_clear_words_when_something_is_missing():
     e.connect("lonely", "field", "v2", "field")
     with pytest.raises(GraphError, match="no wheels"):
         field_at(e, 1, "v2")
+
+
+def test_a_squashed_tire_leaves_its_rim_alone_and_grows_wider():
+    e = scene(speed=5.0)
+    e.set_node_param("veh", "softness", 0.1)
+    v = N.train_of(field_at(e, 1, "veh"))[0].v
+    f = field_at(e, 40)
+    i = N.driven_of(f)["vehicles"][0]["press"].index(max(N.driven_of(f)["vehicles"][0]["press"]))
+    foot = type(f)(f.nodes, f"{v.wheels[i].tire}:tire:foot")  # upright, its middle at 0 and its axle along Y
+    a = np.linspace(0, 2 * np.pi, 72)
+    rim, edge = float(v.shape.rim[i]) * 0.98, v.width[i] / 2
+    ring = np.c_[rim * np.cos(a), np.full(72, edge), rim * np.sin(a)]
+    assert abs(foot.distance(ring)).max() < 1e-3  # the rim's side is where it was, all the way round
+    low = np.array([[0.0, edge + 0.002, -(0.5 * (0.3 + rim))]])
+    assert foot.distance(low)[0] < 0.0  # and the tire bulges out beside the foot
+
+
+def test_a_part_with_keys_goes_on_moving_while_it_drives():
+    e = scene(speed=5.0)
+    e.create_node("field_box", "arm", {"size": [0.2, 0.2, 0.2], "center": [0, 0, 2.0]})
+    e.connect("arm", "field", "veh_model", "b")
+    e.set_keyframe("arm", "center", 1, 2.0, component="z")
+    e.set_keyframe("arm", "center", 30, 3.0, component="z")
+    f = field_at(e, 30)
+    at = np.array(N.driven_of(f)["vehicles"][0]["place"])
+    assert f.distance((at + [0, 0, 3.0])[None])[0] < 0 < f.distance((at + [0, 0, 2.0])[None])[0]
+
+
+def test_other_simulations_meet_it_where_it_is():
+    from orrunfx.solvers.field_collider import collider_field
+
+    e = scene(speed=5.0)
+    e.field_collider("go", name="car")
+    e.scene.settings.fps = 24
+    f = collider_field(e.scene, e.scene.field_colliders[0], 40, {})
+    at = np.array(N.driven_of(f)["vehicles"][0]["place"])
+    assert at[0] > 5 and f.distance((at + [0, 0, 0.9])[None])[0] < -0.3

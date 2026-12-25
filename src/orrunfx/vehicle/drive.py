@@ -156,8 +156,8 @@ class Run:
             yaw = math.atan2(F[1, 0], F[0, 0])
             xy = (F @ v.com)[:2]
         elif self.pulled:
-            p = self.path.at(self.m).place
-            back = self.path.at(self.m - v.base).place
+            p = self.way.at(self.m).place
+            back = self.way.at(self.m - v.base).place
             yaw = math.atan2(p[1] - back[1], p[0] - back[0])
             xy = p[:2] - _flat(yaw, v.coupling)
         else:
@@ -171,7 +171,7 @@ class Run:
             behind -= abs(float(lead.v.hitch[0])) + (abs(float(lead.v.coupling[0])) if i else self.mid)
             y = lead.heading()
             if self.path is not None:
-                back = self.path.at(behind - float(np.linalg.norm(t.coupling[:2]))).place
+                back = self.way.at(behind - float(np.linalg.norm(t.coupling[:2]))).place
                 if np.linalg.norm(back[:2] - p[:2]) > 0.3 * t.base:
                     y = math.atan2(p[1] - back[1], p[0] - back[0])
             cars.append(_on_ground(t, p[:2] - _flat(y, t.coupling), y, ground, float(p[2])))
@@ -185,10 +185,10 @@ class Run:
         big = 3.0 * float(self.v.radius.max())
         if self.path is None:
             return float(self.v.shape.hub[:, 2].max()) + big
-        return float(self.path.at(self.m).place[2]) + big
+        return float(self.way.at(self.m).place[2]) + big
 
     def _tow_point(self, ground, m: float) -> np.ndarray:
-        s = self.path.at(m).place
+        s = self.way.at(m).place
         z = float(ground.height(np.array([[s[0], s[1], s[2] + 3.0 * float(self.v.radius.max())]]))[0])
         if z < -1e8:
             z = float(s[2])
@@ -213,14 +213,24 @@ class Run:
                 c.s.v = c.s.v + self.speed * (fwd if c is lead else c.R[:, 0])
                 c.s.spin = np.full(len(c.v.radius), self.speed) / c.v.radius
 
+    @property
+    def way(self) -> Path:
+        assert self.path is not None  # (only asked for by a drive that has one)
+        return self.path
+
+    @property
+    def most(self) -> Limits:
+        assert self.limits is not None
+        return self.limits
+
     # -- the path ----------------------------------------------------------------------------------------------
     def _offset(self, frame: float) -> float:
-        return float(self.st.start_at + self.value("offset", frame) * self.path.length)
+        return float(self.st.start_at + self.value("offset", frame) * self.way.length)
 
     def _stand(self, m: float) -> tuple[np.ndarray, float]:
         """(place seen from above, heading) of the middle between the axles at ``m``: both axles near the path."""
         b = 0.5 * self.v.base
-        s = self.path.at(np.array([m - b, m, m + b])).place
+        s = self.way.at(np.array([m - b, m, m + b])).place
         return s[1, :2], math.atan2(s[2, 1] - s[0, 1], s[2, 0] - s[0, 0])
 
     def _go(self, h: float) -> None:
@@ -235,7 +245,7 @@ class Run:
             self.m = m
         else:
             want = now["speed"]
-            top = self.limits.at(self.m, want < 0)
+            top = self.most.at(self.m, want < 0)
             want = math.copysign(min(abs(want), top), want)
             if st.limits:
                 pull = (self.v.pull if self.v.pull > 0 else 3.0) * h
@@ -245,10 +255,10 @@ class Run:
             else:
                 self.speed = want
             self.m += self.speed * h
-            if self.limits.stop:
-                if self.m >= self.path.length - 1e-4 * self.v.base:
+            if self.most.stop:
+                if self.m >= self.way.length - 1e-4 * self.v.base:
                     self.at_end = want >= 0
-                self.m = float(np.clip(self.m, 0.0, self.path.length))
+                self.m = float(np.clip(self.m, 0.0, self.way.length))
         a = (self.speed - was) / h
         self.accel += (float(np.clip(a, -2.0 * G, 2.0 * G)) - self.accel) * min(h / 0.08, 1.0)
 
@@ -257,7 +267,7 @@ class Run:
         self._go(h)
         now, v = self.now, self.v
         place, yaw = self._stand(self.m)
-        bend = float(self.path.curvature(self.m, v.base))
+        bend = float(self.way.curvature(self.m, v.base))
         sp = self.speed
         self.corner = sp * sp * abs(bend) / max(v.grip * now["grip"] * G, 1e-9)
         # sliding: the nose turns further in, the tail and then the whole goes wide; both build up and die away
@@ -269,7 +279,7 @@ class Run:
         self.wide += out
         way = np.array([math.cos(yaw), math.sin(yaw)])
         left = np.array([-way[1], way[0]])
-        tan = self.path.at(self.m).direction[:2]
+        tan = self.way.at(self.m).direction[:2]
         tan = tan / max(float(np.linalg.norm(tan)), 1e-9)
         nose = yaw + self.beta
         turning = sp * bend + rate / h
@@ -298,16 +308,16 @@ class Run:
         if self.path is not None:
             back = want < 0
             at = car.point(np.array([self.mid, 0.0, 0.0]))
-            self.m = self.path.nearest(at, self.m, max(2.0 * v.base, abs(sp) * h * 4))
-            s = self.path.at(self.m)
+            self.m = self.way.nearest(at, self.m, max(2.0 * v.base, abs(sp) * h * 4))
+            s = self.way.at(self.m)
             self.off = float(np.linalg.norm((s.place - at)[:2]))
-            want = math.copysign(min(abs(want), self.limits.at(self.m, back)), want)
-            if self.limits.stop and (self.m <= 0.2 * v.base if back else self.m >= self.path.length - 0.2 * v.base):
+            want = math.copysign(min(abs(want), self.most.at(self.m, back)), want)
+            if self.most.stop and (self.m <= 0.2 * v.base if back else self.m >= self.way.length - 0.2 * v.base):
                 self.at_end = True
             # aim at a spot ahead on the path: the circle through it from the axle that doesn't steer
             axle = v.fixed_axle()
             look = max(0.9 * v.base, abs(sp) * max(self.st.response, 0.02) * car.quick)
-            goal = self.path.at(self.m + ((axle - self.mid) + (-look if back else look))).place
+            goal = self.way.at(self.m + ((axle - self.mid) + (-look if back else look))).place
             d = car.R.T @ (goal - car.point(np.array([axle, 0.0, 0.0])))
             bend = 2.0 * float(d[1]) / max(float(d[0] ** 2 + d[1] ** 2), 1e-9)
             own = math.atan(bend * max(v.front - axle, 0.3 * v.base))
@@ -327,7 +337,7 @@ class Run:
     def _pull(self, h: float) -> Order:
         """The order for a vehicle whose hitch point is taken along the path."""
         self._go(h)
-        tow = self.train.tow
+        tow = self.train.towed
         p = self._tow_point(self.train.ground, self.m)
         v = (p - tow.p) / h
         tow.v = np.array([v[0], v[1], float(np.clip(v[2], -3 * max(abs(self.speed), 0.5), 3 * max(abs(self.speed), 0.5)))])
@@ -363,7 +373,7 @@ class Run:
             v, s = c.v, c.s
             bar = v.coupling - v.pivot
             if v.drawbar and (i or t.tow is not None):
-                a = t.cars[i - 1].point(t.cars[i - 1].v.hitch) if i else t.tow.p
+                a = t.cars[i - 1].point(t.cars[i - 1].v.hitch) if i else t.towed.p
                 bar = c.R.T @ (a - c.point(v.pivot))
             sp = float(s.v @ c.R[:, 0])
             out.append(Snap(s.x.copy(), s.q.copy(), s.u.copy(), s.turn.copy(), s.steer.copy(), s.press.copy(), s.normal.copy(),
@@ -399,7 +409,7 @@ class Run:
         first = cars[0]
         v = self.v
         if stick < 1.0 and self.led:
-            s = self.path.at(fr.metres)
+            s = self.way.at(fr.metres)
             R = frames(s)
             stands = np.array([self.mid, 0.0, float((v.hub[:, 2] - v.radius).min())])
             a = Snap(s.place - R @ stands, _quat(R), 0 * first.u, first.turn, first.steer, 0 * first.press, first.normal, 1.2 * v.radius, first.bar,

@@ -190,7 +190,7 @@ class VehicleCommands:
             raise _err("end must be at or after frame, and step above 0 (at most 20 000 rows)")
         rows = []
         for f in np.arange(float(frame), float(end) + 1e-9, float(step)):
-            i = N.driven_of(self._cooks(d, f))
+            i = N.driven_of(self._cooks(d, f)) or one
             rows.append({"frame": float(f), **{k: round(float(i[k]), 4) for k in ("metres", "speed", "wanted", "corner", "off")},
                          "body_on_ground": any(c["body_on_ground"] for c in i["vehicles"])})  # fmt: skip
         return {"drive": d, "length": one["length"], "rows": rows,

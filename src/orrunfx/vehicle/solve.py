@@ -201,7 +201,11 @@ class Car:
         s.press, s.load, s.normal = press, load, nrm
         under = 0.5 * (P[:, 6, 0] + P[:, 6, 1])
         under[:, 2] = H[:, 6].mean(1)
-        s.high = np.clip(((hub - under) * nrm).sum(1), 0.0, v.radius * 1.2)
+        # (in a crease the ground beside the lowest spot is nearer: a tire bridges the corner, it doesn't fill it)
+        mid = 0.5 * (P[:, :, 0] + P[:, :, 1])
+        mid[:, :, 2] = H.mean(2)
+        near = np.linalg.norm(mid - hub[:, None, :], axis=2).min(1)
+        s.high = np.clip(np.minimum(((hub - under) * nrm).sum(1), near), 0.0, v.radius * 1.2)
 
         tf = cross(ax, N_dir)
         tf /= np.maximum(np.linalg.norm(tf, axis=1, keepdims=True), 1e-9)
@@ -447,6 +451,11 @@ class Train:
     fps: float
     tow: Tow | None = None
 
+    @property
+    def towed(self) -> Tow:
+        assert self.tow is not None
+        return self.tow
+
     def steps(self, wanted: int = 0) -> int:
         if wanted > 0:
             return wanted
@@ -466,7 +475,7 @@ class Train:
     def _bars(self) -> None:
         for i, c in enumerate(self.cars):
             if c.v.drawbar and (i or self.tow is not None):
-                a = self.cars[i - 1].point(self.cars[i - 1].v.hitch) if i else self.tow.p
+                a = self.cars[i - 1].point(self.cars[i - 1].v.hitch) if i else self.towed.p
                 d = c.R.T @ (a - c.point(c.v.pivot))
                 c.s.bar = float(np.clip(math.atan2(d[1], max(d[0], 1e-9) if d[0] > 0 else d[0]), -1.4, 1.4))
 
@@ -483,11 +492,11 @@ class Train:
     def _joint(self, h: float, i: int, orders: list[Order]) -> _Joint:
         b = self.cars[i]
         a = self.cars[i - 1] if i else None
-        pa = a.point(a.v.hitch) if a is not None else self.tow.p
+        pa = a.point(a.v.hitch) if a is not None else self.towed.p
         lead = orders[i - 1].lead if a is not None else None
         given = None
         if a is None:
-            given = self.tow.v
+            given = self.towed.v
         elif lead is not None:  # led: its speeds are set after this
             w = np.array([a.s.w[0], a.s.w[1], lead.turning])
             given = np.array([lead.velocity[0], lead.velocity[1], a.s.v[2]]) + cross1(w, pa - a.s.x)
@@ -503,7 +512,7 @@ class _Joint:
         self.rb = pb - b.s.x
         self.gb = _turns(b, self.rb)
         M = np.eye(3) / b.v.total - _skew(self.rb) @ self.gb
-        if given is None:
+        if given is None and a is not None:
             self.ra = pa - a.s.x
             self.ga = _turns(a, self.ra)
             M = M + np.eye(3) / a.v.total - _skew(self.ra) @ self.ga
@@ -520,13 +529,14 @@ class _Joint:
 
     def close(self) -> float:
         """Pushes both so that the hitch closes; returns how much speed that took, m/s."""
-        b, a = self.b.s, self.a.s if self.given is None else None
+        b, lead = self.b.s, self.a if self.given is None else None
+        a = lead.s if lead is not None else None
         rel = (self.given if a is None else a.v + cross1(a.w, self.ra)) - b.v - cross1(b.w, self.rb)
         j = self.d * ((float(rel @ self.d) + self.err) * self.m) if self.d is not None else self.m @ (rel + self.err)
         b.v = b.v + j / self.b.v.total
         b.w = b.w + self.gb @ j
-        if a is not None:
-            a.v = a.v - j / self.a.v.total
+        if a is not None and lead is not None:
+            a.v = a.v - j / lead.v.total
             a.w = a.w - self.ga @ j
         return float(np.abs(j).max()) / self.b.v.total
 

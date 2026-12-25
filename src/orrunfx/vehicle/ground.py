@@ -40,13 +40,13 @@ class Along:
         n = int(np.clip(math.ceil(path.length / max(step, 1e-6)), 2, 200_000))
         m = np.linspace(0.0, path.length, n + 1)
         s = path.at(m)
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         from ..anim.curve_path import frames
 
         self.p, R = s.place, frames(s)
         self.n = R[:, :, 2] / np.maximum(R[:, 2, 2], 0.05)[:, None]  # z falls by n.xy per metre
-        self.tree = cKDTree(self.p[:, :2])
+        self.tree = KDTree(self.p[:, :2])
 
     def height(self, p: np.ndarray) -> np.ndarray:
         # (of the few nearest spots the one nearest in height: a path may cross over itself)
@@ -116,7 +116,7 @@ class Field:
         key = np.column_stack([i // TILE, np.floor(p[:, 2] / self.level).astype(np.int64)])
         j = i % TILE
         out = np.empty(len(p))
-        for q in {tuple(int(v) for v in r) for r in key}:
+        for q in {(int(r[0]), int(r[1]), int(r[2])) for r in key}:
             m = np.all(key == q, axis=1)
             h = self._tile(q)
             a, b, s, r = j[m, 0], j[m, 1], t[m, 0], t[m, 1]

@@ -156,13 +156,13 @@ def test_wheels_neither_sink_nor_float_on_bumpy_ground():
     line = Path.of([[0, 0, 0], [30, 0, 0]])
     for mode in D.MODES:
         run = drive([v], mode, line, GR.Field(land, 0.35 / 8), speed=4.0, end="go on")
-        for f in range(0, 140, 7):
+        for f in range(140):
             c = run.at(f).cars[0]
             R = qmat(c.q)
             hub = c.x + (v.hub + c.u[:, None] * [0, 0, 1]) @ R.T
-            gap = land.distance(hub) - (v.radius - c.press)
+            gap = land.distance(hub) - c.high  # (the tire is drawn cut off this far below its middle)
             on = c.load > 0
-            assert gap[on].min(initial=0) > -0.005 and gap[on].max(initial=0) < 0.012, (mode, f, gap)
+            assert np.abs(gap[on]).max(initial=0) < 0.0055, (mode, f, gap)  # (5.2 mm once, where the dome's rim cuts in)
 
 
 def test_a_cart_hangs_on_its_hitch_and_cuts_the_corner():

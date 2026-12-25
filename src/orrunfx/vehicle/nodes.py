@@ -381,7 +381,7 @@ def pose_unit(u: Unit, v: M.Vehicle, s: D.Snap, name: str, bulge: float) -> Fiel
         high = max(float(s.high[i]), rim + 0.05 * (r - rim))
         if s.press[i] > 0.0 and high < low - 1e-5 * r:
             tires[w.tire] = {"owner": _owner(u.field, w), "middle": mid, "axle": axle, "ground": up, "radius": r,
-                             "width": float(v.width[i]), "high": high, "press": low - high, "bulge": bulge}  # fmt: skip
+                             "width": float(v.width[i]), "high": high, "press": low - high, "bulge": bulge, "rim": rim}  # fmt: skip
     if v.bar:
         turn = min_rot(v.coupling - v.pivot, s.bar)
         Q = R @ turn @ F.T
