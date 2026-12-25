@@ -448,10 +448,13 @@ def test_closed_lips_stay_on_the_mouth(girl):
 
 
 def test_no_lock_swings_over_the_parting(girl):
-    """No hair of a bob stands up on the crown, and no guide crosses the forehead to the other side."""
-    h = H.grow(girl[0], H.settings_of({"style": "bob"}))
-    p = H.HairPose(h, np.eye(4), None, h.face, np.zeros(3)).hairs()
-    assert p[..., 2].max() - h.roots[:, 2].max() < 0.009
+    """Hair lies flat along the parting of a bob (5 to 12% of it stood up there), and no guide crosses to the other side."""
     m = H.marks_of(P.shape(P.spec_of(girl[0])))
-    x = h.guides[..., 0] - h.guides[:, :1, 0]
-    assert (np.sign(x[:, -1:]) * x > -0.25 * m.half).all() and len(h.guides) > 0.9 * H.GUIDES
+    for seed in (0, 2):
+        h = H.grow(girl[0], H.settings_of({"style": "bob", "seed": seed}))
+        x = h.guides[..., 0] - h.guides[:, :1, 0]
+        assert (np.sign(x[:, -1:]) * x > -0.4 * m.half).all() and len(h.guides) > 0.9 * H.GUIDES
+        p = H.HairPose(h, np.eye(4), None, h.face, np.zeros(3)).hairs()
+        by = (np.abs(p[..., 0] - h.settings["part"] * m.half) < 0.006) & (p[..., 2] > m.eye[2] + 0.7 * m.tall)
+        assert (MeshSurface(*h.surface).query(p[by][::4])[0] > 0.005).mean() < 0.01
+

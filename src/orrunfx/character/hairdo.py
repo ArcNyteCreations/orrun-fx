@@ -375,6 +375,21 @@ def _tidy(guides, m: Marks, s: dict) -> np.ndarray:
     return keep if keep.mean() > 0.5 else np.ones(len(guides), bool)
 
 
+def _flat_parting(guides, m: Marks, surface, s: dict) -> np.ndarray:
+    """Hair lies on the head along its parting and gets its full lift 2 to 3 cm away from it; with all of it at once, locks stand up there."""
+    if s["style"] in TIED or s["style"] in CUT:
+        return guides
+    out = guides.copy()
+    q = out[:, 1:].reshape(-1, 3)
+    away = np.abs(q[:, 0] - s["part"] * m.half) / m.half
+    on = np.flatnonzero((away < 1.0) & (q[:, 2] > m.eye[2] + 0.55 * m.tall))
+    d, n, _ = surface.query(q[on])
+    most = m.tall * (0.015 + 0.10 * _step(away[on], 0.0, 1.0)) + 1.0 * _step(away[on], 0.8, 1.0)
+    q[on] -= np.maximum(d - most, 0.0)[:, None] * n
+    out[:, 1:] = q.reshape(out[:, 1:].shape)
+    return out
+
+
 def _spaced(p: np.ndarray, count: int) -> np.ndarray:
     """Indices of ``count`` points far from each other."""
     out = [0]
@@ -596,7 +611,7 @@ def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
         roots = rooted(s["count"])
         if spec.growth > 1:
             tidy = _tidy(guides, m, s)
-            g_root, guides = g_root[tidy], guides[tidy]
+            g_root, guides = g_root[tidy], _flat_parting(guides[tidy], m, surface, s)
         # the guides near a hair's root that go its way, so none is torn over the parting
         dist, near = KDTree(g_root).query(roots, k=6)
         goes = _unit(guides[:, N // 2] - guides[:, 0])
