@@ -147,10 +147,8 @@ class PerformCommands(DressCommands):
             raise _err(f"{name} has no face that moves; people made with new_person have one")
         return c, face, float(c.fps) / float(self.scene.settings.fps)
 
-    def _face_layer(self, c, layer: str, channels: dict, label: str, mode: str = "add", look: dict | None = None, **fields) -> None:
+    def _face_layer(self, c, layer: str, channels: dict, label: str, mode: str = "add", **fields) -> None:
         layers = [dict(x) for x in c.layers if x["name"] != layer]
-        if look is not None:  # the eyes' part of the same change
-            layers = [look if x["name"] == LOOK else x for x in layers]
         was = next((x for x in c.layers if x["name"] == layer), {"weight": 1.0, "mute": False})
         if channels:
             layers.append({"name": layer, "mode": mode, "weight": was["weight"], "mute": was["mute"], "channels": channels})
@@ -234,8 +232,7 @@ class PerformCommands(DressCommands):
 
         c, _face, _s = self._face_of(name)
         if style == "none":
-            face = {"beard", "beard_length", "brows"} & set(c.hairstyle)  # a beard or shaped brows stay, in their colour
-            new: dict = {k: v for k, v in c.hairstyle.items() if k in FACE_KEYS} if face else {}
+            new: dict = {k: v for k, v in c.hairstyle.items() if k in FACE_KEYS}  # beard and brows stay, in their colour
         else:
             new = {**(c.hairstyle if c.hairstyle.get("style") == style else
                       {k: v for k, v in c.hairstyle.items() if k in ("count", *FACE_KEYS)}), "style": style}  # fmt: skip
@@ -271,7 +268,7 @@ class PerformCommands(DressCommands):
         before = len(self._undo)
         got = self.char_rig_import_motion(name, str(path), start=at)
         c = self._find(name)
-        if m.get("posture"):
+        if m.get("posture") and gaze.has_limbs(c):
             clip = motion_of(str(path))[0]
             p, n = clip.positions, list(clip.names)
             across = p[:, n.index("LeftHip")] - p[:, n.index("RightHip")]
@@ -284,7 +281,7 @@ class PerformCommands(DressCommands):
                     d = p[:, n.index(side + b)] - p[:, n.index(side + a)]
                     limbs[f"{s}_{limb}"] = np.stack([(d * x).sum(1), (d * y).sum(1), d[:, 2]], 1).mean(0)
             bare = copy.copy(c)  # as the motion alone leaves it
-            object.__setattr__(bare, "layers", [ly for ly in c.layers if ly["name"] != POSTURE])
+            object.__setattr__(bare, "layers", [ly for ly in c.layers if ly["name"] not in {POSTURE, LOOK, *(x["name"] for x in c.speech)}])
             channels = gaze.posture(bare, limbs, at * float(c.fps))
             layers = [ly for ly in c.layers if ly["name"] != POSTURE]
             self._tools_write(f"posture of {name}", c, layers=[
@@ -463,7 +460,6 @@ class PerformCommands(DressCommands):
                     for j, q in enumerate(track.names)
                     if q in face.index and not q.startswith(OURS) and w[:, j].max() > 0.01}  # fmt: skip
         nod = _number("head", head, 0.0, 3.0)
-        look = next((dict(x) for x in c.layers if x["name"] == LOOK), None)
         if nod:
             from . import gaze, talk
 
@@ -471,28 +467,20 @@ class PerformCommands(DressCommands):
             frames = np.arange(first, int(np.ceil(a)) + n + int(0.5 * float(c.fps)) + 1, dtype=float)
             turns = nod * talk.head_turns(x.mean(1) if x.ndim == 2 else x, rate, (frames - a) / float(c.fps), len(x) % 9973)
             turns[[0, -1]] = 0.0
-            channels |= gaze.nods(c, turns, frames)
-            if look:
-                look["channels"] = gaze.held(look["channels"], frames, turns)
+            channels |= gaze.nods(c, turns, frames) | gaze.held(turns, frames)
         taken = {x["name"] for x in c.speech} | {x["name"] for x in c.layers}
         line = next(f"line {i}" for i in range(1, 10**6) if f"line {i}" not in taken)
         said = {"name": line, "sound": str(path), "start": a, "volume": vol, "text": text}
-        self._face_layer(c, line, channels, f"{name} says a line", look=look, speech=[*c.speech, said])
+        self._face_layer(c, line, channels, f"{name} says a line", speech=[*c.speech, said])
         return {"name": name, "line": line, "sound": str(path), "seconds": round(len(x) / rate, 3),
-                "start": float(frame), "end": float(frame) + n / s, "shapes": sorted(p[len(CHANNEL):] for p in channels if p.startswith(CHANNEL))}  # fmt: skip
+                "start": float(frame), "end": float(frame) + n / s, "shapes": sorted(p[len(CHANNEL):] for p in channels if p.startswith(CHANNEL) and not p[len(CHANNEL):].startswith(OURS))}  # fmt: skip
 
     def character_stop_saying(self, name: str, line: str) -> dict[str, Any]:
         """Take a line (its name from ``character_say``) and its lip sync off character ``name``. One undo step."""
         c, _face, _s = self._face_of(name)
         if not any(x["name"] == line for x in c.speech):
             raise _err(f"{name} has no line {line!r}; there is {[x['name'] for x in c.speech]}")
-        from . import gaze
-
-        look = next((dict(x) for x in c.layers if x["name"] == LOOK), None)
-        turns, frames = gaze.nodded(c, next((x["channels"] for x in c.layers if x["name"] == line), {}))
-        if look and len(frames):  # the eyes made up for the head's part of the line
-            look["channels"] = gaze.held(look["channels"], frames, -turns)
-        self._face_layer(c, line, {}, f"{name}: {line} off", look=look, speech=[x for x in c.speech if x["name"] != line])
+        self._face_layer(c, line, {}, f"{name}: {line} off", speech=[x for x in c.speech if x["name"] != line])
         return {"name": name, "lines": [x["name"] for x in c.speech]}
 
 

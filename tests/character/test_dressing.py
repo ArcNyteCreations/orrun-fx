@@ -352,3 +352,9 @@ def test_hair_deep_in_a_bent_neck_comes_out():
     x = np.tile([0.05, 0.0, 0.05], (3, 6, 1))
     x[:, 2:, 0] -= np.array([0.01, 0.025, 0.035])[:, None]
     assert np.hypot(*_off_the_neck(x, skin, tris)[:, 2:, :2].reshape(-1, 2).T).min() > 0.049
+
+    back = skin.reshape(21, 40, 3)[:, :21].reshape(-1, 3)  # the patch: half the neck, hair hanging free in front of it
+    q = np.arange(20 * 21).reshape(20, 21)[:, :-1]
+    tris = np.concatenate([np.stack([q, q + 1, q + 22], 2), np.stack([q, q + 22, q + 21], 2)]).reshape(-1, 3)
+    free = np.tile([0.06, -0.035, 0.05], (1, 6, 1))
+    assert np.allclose(_off_the_neck(free, back, tris), free)

@@ -64,7 +64,10 @@ def head_place(c, t: float = 0.0) -> np.ndarray:
     """Between the eyes of a character at ``t`` seconds, world metres."""
     ch, w = _world(c, t)
     names = list(ch.skeleton.joints)
-    return w[[names.index("l_eye"), names.index("r_eye")], :3, 3].mean(0) + np.asarray(c.position, float)
+    eyes = [names.index(n) for n in ("l_eye", "r_eye", "c_head") if n in names]
+    if not eyes:  # a creature with other names: its highest joint
+        eyes = [int(w[:, 2, 3].argmax())]
+    return w[eyes[:2] if len(eyes) > 2 else eyes[-1:], :3, 3].mean(0) + np.asarray(c.position, float)
 
 
 def angles(d: np.ndarray) -> tuple[float, float]:
@@ -129,40 +132,18 @@ def nods(c, turns: np.ndarray, frames: np.ndarray) -> dict[str, list]:
             for j in HEAD for i, q in enumerate(("rx", "ry", "rz"))}  # fmt: skip
 
 
-def nodded(c, channels: dict) -> tuple[np.ndarray, np.ndarray]:
-    """(turns, frames) that ``nods`` made these channels from."""
+def held(turns: np.ndarray, frames: np.ndarray) -> dict[str, list]:
+    """Channels that turn the eyes back by ``turns`` at ``frames``: they stay on what they look at while the head moves by that
+    much. They go beside the head's own (``nods``), so both come and go together. An eye turns by the difference of its two
+    opposite shapes, so each only ever adds."""
     from ..anim import keys as K
 
-    names = [f"{j}.{q}" for j in HEAD for q in ("rx", "ry", "rz")]
-    if not all(n in channels for n in names):
-        return np.zeros((0, 2)), np.zeros(0)
-    frames = np.array([K.frame(k) for k in channels[names[0]]], float)
-    unit = nods(c, np.eye(2), frames[[0, 0]])
-    basis = np.array([[K.value(k) for k in unit[n]] for n in names], float)
-    value = np.array([[K.value(k) for k in channels[n]] for n in names], float)
-    return np.linalg.lstsq(basis, value, rcond=None)[0].T, frames
-
-
-def held(channels: dict, frames: np.ndarray, turns: np.ndarray) -> dict:
-    """The "look at" layer's ``channels`` with the eyes turned back by ``turns`` at ``frames``: they stay on what they look at
-    while the head moves by that much."""
-    from ..anim import keys as K
-    from ..anim.curve import value_at
-
-    out = dict(channels)
+    out = {}
     for side in ("Left", "Right"):
-        left = side == "Left"
-        for k, (plus, minus) in enumerate((("Out", "In") if left else ("In", "Out"), ("Up", "Down"))):
-            names = [f"{CHANNEL}eyeLook{d}{side}" for d in (plus, minus)]
-            if not any(n in channels for n in names):
-                continue
-            was = [np.array([float(value_at(channels[n], f)) if n in channels else 0.0 for f in frames]) for n in names]
-            now = was[0] * TURN[plus] - was[1] * TURN[minus] - turns[:, k]
-            for n, d, v in zip(names, (plus, minus), (now, -now), strict=True):
-                new = {float(f): K.make(float(f), round(float(x), 4), "linear")
-                       for f, x in zip(frames, np.clip(v / TURN[d], 0.0, 1.0), strict=True)}  # fmt: skip
-                old = [q for q in channels.get(n, []) if K.frame(q) not in new]
-                out[n] = sorted([*old, *new.values()], key=K.frame)
+        for k, (plus, minus) in enumerate((("Out", "In") if side == "Left" else ("In", "Out"), ("Up", "Down"))):
+            for d, v in ((plus, -turns[:, k]), (minus, turns[:, k])):
+                out[f"{CHANNEL}eyeLook{d}{side}"] = [K.make(float(f), round(float(x), 4), "linear")
+                                                     for f, x in zip(frames, np.maximum(v / TURN[d], 0.0), strict=True)]  # fmt: skip
     return out
 
 
@@ -180,7 +161,8 @@ def look(c, face, target: np.ndarray, start: float, turn: float, end: float, sha
 
     fps = float(c.fps)
     bare = copy.copy(c)
-    object.__setattr__(bare, "layers", [x for x in c.layers if x["name"] != LOOK])
+    lines = {x["name"] for x in c.speech}  # a line moves the head and turns the eyes back by itself
+    object.__setattr__(bare, "layers", [x for x in c.layers if x["name"] != LOOK and x["name"] not in lines])
     place = np.asarray(c.position, float)
     ch = load_character(c)
     mid = 0.5 * (face.eyes[0][1] + face.eyes[1][1])
@@ -240,6 +222,14 @@ def look(c, face, target: np.ndarray, start: float, turn: float, end: float, sha
             channels[n] = _put(old.get(n), blink_keys(start, fps, 0.65) if blink else [], _whole(old.get(n), start, start)[0], np.inf)
     return channels, {"head_turn": [round(hy, 2), round(hp, 2)], "gaze": [round(yaw, 2), round(pitch, 2)],
                       "short_by": round(worst, 2)}  # fmt: skip
+
+
+def has_limbs(c) -> bool:
+    """Whether ``posture`` knows this body's arms and legs."""
+    from ..solvers.character import load_character
+
+    need = {f"{s}_{j}" for s in "lr" for j in ("uparm", "lowarm", "wrist", "middle1", "upleg", "foot")}
+    return need <= set(load_character(c).skeleton.joints)
 
 
 def posture(c, limbs: dict, frame: float) -> dict[str, list]:

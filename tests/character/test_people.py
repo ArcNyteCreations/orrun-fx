@@ -189,8 +189,24 @@ def test_the_head_moves_with_the_voice_and_the_eyes_stay(scene, tmp_path, monkey
     scene.character_stop_saying("Girl", "line 1")
     gone = [_gaze(c, f) for f in frames]
     assert max(np.abs(np.subtract(a, b)).max() for a, b in zip(gone, before, strict=True)) < 0.1
+    # the other way round: the look comes after the line, and the line goes first
+    scene.character_say("Girl", sound=str(path), frame=round(fps), head=1.5)
+    scene.character_look_at("Girl", [0.5, -3.0, 2.0], frame=0, seconds=0.3)
+    line = c.speech[0]["name"]
+    assert max(np.abs(_gaze(c, f)[1] - b[1]).max() for f, b in zip(frames, before, strict=True)) < 1.0
+    scene.character_stop_saying("Girl", line)
+    assert max(np.abs(np.subtract(_gaze(c, f), b)).max() for f, b in zip(frames, before, strict=True)) < 0.1
     scene.character_say("Girl", sound=str(path), frame=round(fps), head=0)
-    assert not any(n.startswith("c_") for n in c.layers[-1]["channels"])
+    said = next(x["channels"] for x in c.layers if x["name"] == c.speech[0]["name"])
+    assert not any(n.startswith(("c_", "face:eyeLook")) for n in said)
+
+
+def test_brows_keep_their_colour_without_hair(scene):
+    scene.character_hair("Girl", "bob", "blonde")
+    was = dict(scene.scene.characters[0].hairstyle)
+    scene.character_hair("Girl", "none")
+    now = scene.scene.characters[0].hairstyle
+    assert "style" not in now and {k: now[k] for k in ("melanin", "redness")} == {k: was[k] for k in ("melanin", "redness")}
 
 
 def test_expression_and_blink_are_undo_steps(scene):
