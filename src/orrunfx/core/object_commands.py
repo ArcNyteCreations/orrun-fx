@@ -858,6 +858,9 @@ class ObjectCommands:
         def change(g: G.Graph) -> tuple[str, str]:
             clip = NE.copy_nodes(g.data, [k for k in nodes if g.type_of(k).category not in apart])
             made = NE.paste_nodes(g, clip)
+            for e in SO.looked_at(g.data, nodes):
+                if not any(k["from"] == e["from"] and k["to"] == made[e["to"]] and k["in"] == e["in"] for k in g.links):
+                    g.connect(e["from"], e["out"], made[e["to"]], e["in"])
             new = made[end]
             text = SO.fresh_label(g.data, label, names)
             if object in names:

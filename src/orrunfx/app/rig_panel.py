@@ -120,6 +120,11 @@ class RigPanel(GlassFrame):
         self.join_btn.setObjectName("rigJoinParts")
         self.join_btn.clicked.connect(self.mode.join_parts)
         lay.addWidget(self.join_btn)
+        self.parts_btn = StageButton("Rig Parts", "Fit ready joints to this model, a wheel set or parts you saved, at its own size; "
+                                     "or save this model's joints as a part")  # fmt: skip
+        self.parts_btn.setObjectName("rigParts")
+        self.parts_btn.clicked.connect(self.mode.rig_parts)
+        lay.addWidget(self.parts_btn)
         acts = QHBoxLayout()
         acts.setSpacing(int(TOKENS["space.1"]))
         self.bind_btn = StageButton("Bind", "The picked parts move together as one body (B)")

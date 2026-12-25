@@ -1,5 +1,5 @@
 {
- "api": "1.33",
+ "api": "1.40",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -3244,6 +3244,23 @@
    "mode": "required",
    "node": "required"
   },
+  "rig_part_add": {
+   "forward": "optional",
+   "mirror": "optional",
+   "node": "required",
+   "onto": "optional",
+   "part": "optional",
+   "shapes": "optional",
+   "steering": "optional"
+  },
+  "rig_part_list": {},
+  "rig_part_save": {
+   "about": "optional",
+   "bodies": "optional",
+   "name": "required",
+   "node": "required",
+   "tags": "optional"
+  },
   "rig_pose_set": {
    "frame": "optional",
    "joint": "required",
@@ -3891,6 +3908,30 @@
   },
   "uv_seams_clear": {
    "node": "required"
+  },
+  "vehicle_add": {
+   "curve": "optional",
+   "ground": "optional",
+   "mode": "optional",
+   "node": "required",
+   "settings": "optional",
+   "start": "optional"
+  },
+  "vehicle_hitch": {
+   "coupling": "optional",
+   "hitch": "optional",
+   "node": "required",
+   "trailer": "optional"
+  },
+  "vehicle_report": {
+   "end": "optional",
+   "frame": "optional",
+   "node": "required",
+   "step": "optional"
+  },
+  "vehicle_wheels": {
+   "node": "required",
+   "wheels": "optional"
   },
   "village_add": {
    "age": "optional",

@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QInputDialog, QWidget
 
 from ..core import scene_objects as SO
 from ..rig import solve as K
@@ -424,6 +424,33 @@ class RigMode(QObject, BoneTools):
                     m.addAction(ops.label(k), lambda k=k: ops.join([k, key]))
             ops.popup(fill)
 
+    def rig_parts(self) -> None:
+        """Rig Parts: fit the ready wheel set or a saved part to this model, or save this one's joints."""
+        if not self.rig_node:
+            return
+        try:
+            parts = self.engine.rig_part_list()["parts"]
+        except Exception as e:  # noqa: BLE001 - a library folder that can't be read
+            self.win.notice(str(e), 6000)
+            return
+
+        def fill(m) -> None:
+            for p in parts:
+                a = m.addAction(p["name"], lambda p=p: self.send("rig_part_add", part=p["part"]))
+                a.setToolTip(p.get("problem") or p.get("about") or "Fits its joints to this model")
+                a.setEnabled("problem" not in p)
+            m.addSeparator()
+            save = m.addAction("Save Joints to Library…", self.save_part)
+            save.setEnabled(bool(self.info.get("joints")))
+        self.win.ops.popup(fill)
+
+    def save_part(self) -> None:
+        """The whole rig, or only the bodies of the picked parts, under a name in the Library."""
+        name, ok = QInputDialog.getText(self.win, "Save Rig Part", "Name:")
+        if ok and name.strip():
+            bodies = list(dict.fromkeys(b for b in map(self.body_of_part, self.parts) if b))
+            self.send("rig_part_save", name=name.strip(), **({"bodies": bodies} if bodies else {}))
+
     def bind(self) -> None:
         """B: the picked parts become one body (named after the first part, or the body it is already in)."""
         if not self.parts or not self.rig_node:
@@ -546,7 +573,9 @@ class RigMode(QObject, BoneTools):
         if self.pose_node and self.pose_node not in g.get("nodes", {}):  # undone or deleted: back to Object mode
             self.win.edit_mode.set_mode("object")
             return
-        if name in RIG_COMMANDS and name not in RIG_READS or name in ("undo", "redo", "set_node_param", "join_objects", "load_scene",
+        if name == "rig_part_save" and isinstance(result, dict):
+            self.win.notice(f"Saved {result['name']} with {len(result['joints'])} joints: Rig Parts fits it to any model", 6000)
+        if name in RIG_COMMANDS and name not in RIG_READS or name in ("rig_part_add", "undo", "redo", "set_node_param", "join_objects", "load_scene",
                                                                       "new_scene", "frame"):  # fmt: skip
             self.refresh()
 

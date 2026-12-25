@@ -220,7 +220,7 @@ class LibraryCommands:
         paints the field node ``target`` (default: the shown one); a free one downloads its maps at ``resolution``,
         and so does a ready-made model (prop:...: furniture, tools, animals) the first time.
         Lighting and skies light the shot. A scene opens in place of the open one, or with ``position`` joins it as
-        a reference. ``ref`` may name a version (saved:<id>@2). A placed copy never changes when a newer version is
+        a reference. A rig part is fitted to ``target``. ``ref`` may name a version (saved:<id>@2). A placed copy never changes when a newer version is
         saved. Returns what was made."""
         pos = _point(position)
         prefix, _, key = str(ref).partition(":")
@@ -461,6 +461,12 @@ class LibraryCommands:
             look = look_from_dict({**data["lighting"], "preset": f"{LIGHT_PRESET}{aid}@{v}"})
             self._set_look(look, f"lighting {a['name']}", data.get("view"))
             return a["name"], {"lighting": a["name"]}
+        if kind == "rig":
+            node = target or self.scene.graph.get("display") or ""
+            if self.field(node) is None:
+                raise S.LibraryError("a rig part goes on a field model: select it first")
+            made = self.rig_part_add(node, f"saved:{aid}")
+            return a["name"], {"nodes": [made["rig"]], "joints": made["joints"]}
         if kind == "sky":
             self.set_lighting(world={"kind": "hdri", "hdri": data["file"]})
             return a["name"], {"sky": a["name"]}
@@ -529,6 +535,8 @@ class LibraryCommands:
                 data = {"kind": kind, "lighting": look, "view": self.scene.render.view}
             elif kind == "scene":
                 data = self._library_scene(to / "files")
+            elif kind == "rig":
+                raise S.LibraryError("save rig parts with rig_part_save (Rig mode)")
             else:
                 exts = MODELS if kind == "model" else SKIES
                 p = Path(file).expanduser()
