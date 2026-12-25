@@ -368,7 +368,7 @@ TYPE_ICON = {
                             "gas_project", "gas_dissipate")},
     **{k: "wave" for k in ("force_wind", "force_fan", "force_point", "force_vortex", "force_drag", "force_objects", "force")},
     **{k: "points" for k in ("particle_source", "particle_attract", "particle_collide", "particle_kill",
-                             "particle_follow_gas")},
+                             "particle_follow_gas", "flock", "flock_fight")},
 }
 FAMILY_ICON = {"emi": "box", "mod": "move", "geo": "mesh", "fld": "shape", "sim": "solver", "out": "out",
                "hair": "hair"}

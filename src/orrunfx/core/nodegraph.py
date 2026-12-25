@@ -74,7 +74,7 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                 "field_retopo": ("radial", "radial_axis"),
                 "text_shape": ("marks", "slant", "thicker", "edge", "edge_steps", "bold_font", "italic_font", "both_font", "small", "line_at", "line_thick"),
                 "energy_surface": ("tinted",),
-                "instance_on_points": ("random_turn", "random_size", "seed", "point_size"),
+                "instance_on_points": ("random_turn", "random_size", "seed", "point_size", "face"),
                 "field_paint": ("detail",), "terrain_strata": ("vary",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
@@ -2399,6 +2399,7 @@ from ..character import skin_nodes as _skin_nodes  # noqa: E402,F401  (registers
 from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
 from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
+from . import flock_nodes  # noqa: E402,F401  (registers Flock (Boids) and Boids Fight: docs/EFFECTS.md)
 from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)

@@ -430,6 +430,8 @@ fx = create_effect(kind="portal", position=[0, 0, 1], size=1.0)
 set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # any setting in fx["params"]
 ```
 
+`create_effect(kind="flock")` is a flock on a path: the node `flock` steers particles round each other, things to avoid, goals and leaders (`docs/EFFECTS.md`, Flocks). To put another shape on each boid, disconnect the dart from `fx["nodes"]["copies"]` and connect yours to its `things`; its setting `face` says which side of the shape is the front.
+
 ### Taps, hoses and drains
 
 `create_tap` brings water in or takes it out: tap, hose, shower, burst, spring (a box kept full), drain, pump. It is a Water node with `flow` set to `inflow` or `outflow`, and it joins the scene's full water (not a river). Water leaves along the shape's own Z.

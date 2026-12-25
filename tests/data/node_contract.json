@@ -2960,6 +2960,95 @@
    "width": 0.35
   }
  },
+ "flock@1": {
+  "inputs": [
+   "geometry",
+   "path",
+   "goal",
+   "avoid",
+   "collider",
+   "leader"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "air_acc_max": 2.0,
+   "air_ave_max": 1.0,
+   "air_personal_space": 0.5,
+   "air_speed_max": 5.0,
+   "air_speed_min": 0.3,
+   "average": 0.5,
+   "avoid": 2.0,
+   "avoid_boids": true,
+   "avoid_predict": false,
+   "avoid_things": true,
+   "bank": 1.0,
+   "collision": 2.0,
+   "evaluation": "average",
+   "fear": 0.0,
+   "fear_distance": 3.0,
+   "fight": 3.0,
+   "fuzziness": 0.5,
+   "goal": 1.0,
+   "goal_predict": false,
+   "ground": true,
+   "ground_height": 0.0,
+   "group": "",
+   "height": 1.0,
+   "land_acc_max": 2.0,
+   "land_ave_max": 1.0,
+   "land_jump_speed": 0.0,
+   "land_personal_space": 0.5,
+   "land_smooth": 3.0,
+   "land_speed_max": 2.0,
+   "land_stick_force": 0.0,
+   "leader": 0.0,
+   "leader_distance": 1.0,
+   "leader_line": false,
+   "leader_queue": 0,
+   "level": 0.2,
+   "look_ahead": 1.0,
+   "match": 1.0,
+   "neighbours": 7,
+   "only_air": "",
+   "only_land": "",
+   "order": "avoid collision separate fight leader path goal match together speed",
+   "path": 1.5,
+   "path_width": 1.0,
+   "pitch": 1.0,
+   "seed": 0,
+   "separate": 1.5,
+   "sight": 5.0,
+   "speed": 0.6,
+   "together": 0.5,
+   "use_climb": false,
+   "use_flight": true,
+   "use_land": false,
+   "view": 300.0,
+   "wander": 0.2
+  }
+ },
+ "flock_fight@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "accuracy": 1.0,
+   "aggression": 2.0,
+   "distance": 20.0,
+   "flee_distance": 20.0,
+   "group": "",
+   "health": 1.0,
+   "range": 1.0,
+   "remove": true,
+   "seed": 0,
+   "strength": 0.5
+  }
+ },
  "fluid_block@1": {
   "inputs": [],
   "outputs": [
@@ -4521,6 +4610,7 @@
    "geometry"
   ],
   "params": {
+   "face": "off",
    "pick": -1,
    "point_size": false,
    "random_size": 0.0,
