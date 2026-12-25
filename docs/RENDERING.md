@@ -85,7 +85,7 @@ The **Window Room** node draws a furnished room behind a flat window, another on
 ## Large stills and stopped renders
 
 While a picture renders, its progress is saved beside it (`.<picture>.part/`), about once a minute and never more than 2% of
-the time. After Stop, a crash or a power cut, **render again** and it goes on from the last save, to the very same
+the time; Stop saves first (asked twice, it stops at once). After Stop, a crash or a power cut, **render again** and it goes on from the last save, to the very same
 picture. A changed scene, frame or setting starts afresh. The folder goes once the picture is finished. *Go on after a stop* turns
 it off. A picture too large for the graphics card is drawn in tiles by itself; *Tile size* sets their size. Tiles are denoised
 together, so they leave no seams. Code: `render/tiles.py`.

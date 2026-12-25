@@ -1614,7 +1614,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
         from .. import __version__
 
         progress_kept = T.Progress(T.folder_for(first), lambda: T.content_key(
-            __version__, scene, layers_wanted, spectral, clamp, (tw, th), whole, settings.clamp_direct, settings.seed, settings.noise_threshold, settings.min_samples))
+            __version__, scene, T.files_of(scene), layers_wanted, spectral, clamp, (tw, th), whole, settings.clamp_direct, settings.seed, settings.noise_threshold, settings.min_samples))
     spp, times = int(settings.spp), []
 
     def sample(r, i: int) -> None:
@@ -1700,6 +1700,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                         layers.passes[k] = (T.put(layers.passes[k][0] if k in layers.passes else None, a_, x, y, width, height), how)
                     for k, (a_, names) in got.crypto.items():
                         layers.crypto[k] = (T.put(layers.crypto[k][0] if k in layers.crypto else None, a_, x, y, width, height), names)
+            assert raw is not None  # (there is always at least one tile)
             img = raw
             if settings.denoise:
                 try:
@@ -2338,6 +2339,9 @@ def write_job(path, scene, settings: Settings, exr=None, png=None, exposure: flo
     return path
 
 
+STOP_FILE = "stop"  # beside the job files: the worker keeps what it has of its picture and ends
+
+
 def worker_main(argv: list[str]) -> int:
     """Render the job files named in ``argv`` one after another, on this process's own GPU device (SlangPy holds
     Python's lock while it waits on the GPU, so the app renders in a child process). Prints ``RENDER_PROGRESS
@@ -2359,9 +2363,12 @@ def _work(argv: list[str], kept: Kept) -> int:
         print("usage: --render <job.pkl> [...]", file=sys.stderr)
         return 2
     failed = 0
+    stop = Path(argv[0]).parent / STOP_FILE
     for i, path in enumerate(argv):
+        made: list = []
+        if stop.exists():
+            return 3
         try:
-            made = []
             with open(path, "rb") as fh:
                 job = pickle.load(fh)  # noqa: S301 - our own job file, written by write_job in the parent
             files, options = job.get("files") or [], Settings.of(job["settings"]).options
@@ -2372,13 +2379,17 @@ def _work(argv: list[str], kept: Kept) -> int:
             res = render_scene(job["scene"], Settings.of(job["settings"]), job["exr"], job["png"], job["exposure"],
                                job["view"], progress=lambda d, n, i=i: print(f"RENDER_PROGRESS {i} {d} {n}",
                                                                               flush=True),
-                               display=job.get("display"), info=job.get("info"), whole=job.get("whole"), kept=kept)
+                               display=job.get("display"), info=job.get("info"), whole=job.get("whole"), kept=kept,
+                               cancelled=stop.exists)
             for k in ("image", "alpha", "eyes"):
                 res.pop(k, None)
             if job.get("video"):  # the last frame of a video: put it together
                 v = job["video"]
                 res["video"] = join_video(v["path"], v["frames"], v["fps"], Settings.of(job["settings"]).options, job.get("info"), v.get("lines", ()))
             print("RENDER_DONE " + json.dumps({"job": i, **res}), flush=True)
+        except Cancelled:
+            RO.unclaim(made)
+            return 3
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs
             failed += 1
             RO.unclaim(made)

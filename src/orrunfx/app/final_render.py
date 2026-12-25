@@ -26,7 +26,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
@@ -57,6 +57,9 @@ def view_camera(viewport, size: tuple[int, int] | None = None) -> O.ShotCamera:
     return out
 
 
+STOP_WAIT_MS = 15_000  # how long a stopped render may take to keep what it has; the first shader compile can't be asked to stop
+
+
 def render_shape(scene) -> tuple[int, int]:
     """(width, height) of a render without a camera node, wider for pixels that aren't square."""
     w, h = RO.picture_size(scene.render)
@@ -70,8 +73,9 @@ def neighbour_snaps(frame_at, frame: int, on: bool) -> tuple:
     return frame_at(frame - 1), frame_at(frame + 1)
 
 
-def render_look(viewport):
-    f = getattr(viewport, "render_look", None)
+def render_look(viewport, whole: bool = False):
+    """The light of what ``viewport`` shows; ``whole``: with every lamp, also while one is on Solo (as files are rendered)."""
+    f = (getattr(viewport, "_whole_look", None) if whole else None) or getattr(viewport, "render_look", None)
     if callable(f):
         return f()
     from ..look import studio_look
@@ -108,14 +112,14 @@ def display_colour(viewport) -> tuple:
 def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fine: bool = True, objects: bool = True) -> O.Shot:
     """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
     its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids). ``fine``: paint shown
-    as a quick picture is cooked in full first (not for the view's own frames). ``objects``: with the scene's other objects."""
+    as a quick picture is cooked in full first and every lamp shines (not for the view's own frames). ``objects``: with the scene's other objects."""
     snap = getattr(viewport, "snapshot", None)
     from ..core.effects import carried
     from ..core.move_nodes import unmoved
     from ..weather.cover import adapted
     from .field_store import VIEW_CELLS, bake
 
-    shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport), snap),
+    shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport, whole=fine), snap),
                   camera=camera if camera is not None else view_camera(viewport),
                   hidden=frozenset(getattr(viewport, "hidden", ()) or ()),
                   frame=int(getattr(snap, "frame", 0) or 0), tank=bool(getattr(viewport, "show_tank", True)))
@@ -304,6 +308,7 @@ class FinalRender(QObject):
         self.results: list[dict] = []
         self.tmp: tempfile.TemporaryDirectory | None = None
         self.output = ""
+        self._stopped = False
         self._line.connect(self._on_line)
 
     def busy(self) -> bool:
@@ -458,6 +463,15 @@ class FinalRender(QObject):
             return f"Preparing {what}. The first render after the app starts can take a few minutes"
         return f"Rendering {what}: {done} of {self.spp} samples"
 
+    def _goes_on(self) -> bool:
+        """Whether something is kept of the picture that was stopped: the next render starts from there."""
+        from ..render.tiles import folder_for
+
+        if len(self.results) >= len(self.jobs):
+            return False
+        job = self.jobs[len(self.results)]
+        return any(folder_for(job["exr"] or job["png"]).glob("tile_*.npz"))
+
     def _on_line(self, line: str) -> None:
         kind, _, rest = line.partition(" ")
         if kind == "RENDER_PROGRESS":
@@ -471,19 +485,29 @@ class FinalRender(QObject):
             if code != 0 and len(self.results) < len(self.jobs):  # stopped in the middle of a frame
                 RO.unclaim(self.jobs[len(self.results)]["files"])
             out = {"jobs": self.jobs, "results": self.results, "notes": self.notes, "code": code,
-                   "stopped": getattr(self, "_stopped", False)}
+                   "stopped": self._stopped, "goes_on": self._stopped and self._goes_on()}
             self._stopped = False
             if self.tmp is not None:
                 self.tmp.cleanup()
                 self.tmp = None
             self.finished.emit(out)
 
-    def stop(self) -> bool:
+    def stop(self, now: bool = False) -> bool:
+        """Stops the render: the worker keeps what it has of the picture first, within STOP_WAIT_MS. ``now``, or asked again: at once."""
         p = self.proc
         if p is None or p.poll() is not None:
             return False
+        if self._stopped or now or self.tmp is None:
+            self._stopped = True
+            p.kill()
+            return True
         self._stopped = True
-        p.kill()
+        self.progress.emit("Stopping")
+        try:
+            (Path(self.tmp.name) / O.STOP_FILE).touch()
+        except OSError:
+            p.kill()
+        QTimer.singleShot(STOP_WAIT_MS, self, lambda: p.kill() if p is self.proc and p.poll() is None else None)
         return True
 
 

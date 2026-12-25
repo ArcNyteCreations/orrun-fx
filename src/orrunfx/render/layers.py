@@ -27,7 +27,7 @@ class Rendered:
 
     def __init__(self, path, look: dict | None = None):
         self.path = Path(path)
-        self.look = {"view": "AgX", "display": "sRGB", "exposure": 0.0, "options": {}, **(look or {})}
+        self.look: dict = {"view": "AgX", "display": "sRGB", "exposure": 0.0, "options": {}, **(look or {})}
         self.names: OrderedDict[str, list[tuple[str, str]]] = OrderedDict()  # layer -> (its letter, the file's channel)
         self.objects: dict[str, dict[int, str]] = {}  # Cryptomatte layer -> the names by number
         self.texts: dict[str, str] = {}
@@ -76,22 +76,20 @@ class Rendered:
 
     def _open_picture(self) -> None:
         """A display picture: its light is worked back from the sRGB curve, and it is shown with that curve alone."""
-        from PIL import Image
+        from ..story.sources import read_picture
 
         try:
-            with Image.open(self.path) as im:
-                deep = im.mode.startswith("I;16")
-                a = np.asarray(im if deep else im.convert("RGBA"), np.float32) / (65535.0 if deep else 255.0)
-        except (OSError, ValueError) as e:
+            a = np.array(read_picture(self.path), np.float32)
+        except (OSError, ValueError, ImportError) as e:  # (StoryError is a ValueError)
             raise LayerError(f"can't show {self.path.name}: {e}") from e
-        if a.ndim == 2:
-            a = np.stack([a, a, a, np.ones_like(a)], -1)
+        if a.shape[2] == 3:
+            a = np.concatenate([a, np.ones((*a.shape[:2], 1), np.float32)], -1)
         rgb = a[..., :3]
         a[..., :3] = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
         self.height, self.width = a.shape[:2]
         self.names[COMBINED] = [(c, c) for c in "RGBA"]
         self._held[COMBINED] = a
-        self.look = {"view": "Standard", "display": "sRGB", "exposure": 0.0, "options": {}}
+        self.look: dict = {"view": "Standard", "display": "sRGB", "exposure": 0.0, "options": {}}
 
     def close(self) -> None:
         with self._lock:

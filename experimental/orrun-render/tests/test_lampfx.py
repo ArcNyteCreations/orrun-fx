@@ -158,6 +158,16 @@ def test_a_pattern_falls_where_it_should():
     assert got[16:32, 14:22].max() < 1e-6 and got[2:8].max() < 1e-6
 
 
+def test_a_pattern_on_a_spot_itself_still_works():
+    """At distance 0 the slide lies just outside the ball that shines: half the light goes, not none of it."""
+    half = np.zeros((8, 8, 3))
+    half[:, 4:] = 1.0
+    spot = {"kind": "spot", "power": 200.0, "position": (0, 0, 2), "spot_size": 1.2, "radius": 0.2, "name": "key"}
+    want = film(from_above([Lamp(**spot)]), 32).mean()
+    got = film(from_above([Lamp(**spot, fx=X.LampFx(pattern=X.Pattern(half, 0.0)))]), 32)
+    assert 0.3 * want < got.mean() < 0.7 * want and got[:, 30:].mean() > 1.5 * got[:, :18].mean()
+
+
 def test_a_light_profile_turns_as_in_cycles():
     """0 degrees round is the lamp's -y, 90 its +x (measured against Cycles 5.3: the same picture within 0.5 %)."""
     def lit(k):

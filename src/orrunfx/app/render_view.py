@@ -163,9 +163,9 @@ class Canvas(QWidget):
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), qcolor(TOKENS["bg.app"]))
+        p.fillRect(self.rect(), qcolor(str(TOKENS["bg.app"])))
         if self.a is None:
-            p.setPen(qcolor(TOKENS["text.faint"]))
+            p.setPen(qcolor(str(TOKENS["text.faint"])))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No render yet. Press F12 to make one")
             return
         at = self._place(self.a)
@@ -173,7 +173,7 @@ class Canvas(QWidget):
             x = at.x() + self.split * at.width()
             self._draw(p, "a", self.a, at, QRectF(at.x(), at.y(), x - at.x(), at.height()))
             self._draw(p, "b", self.b, at, QRectF(x, at.y(), at.right() - x, at.height()))
-            p.setPen(QPen(qcolor(TOKENS["text.hi"]), 1))
+            p.setPen(QPen(qcolor(str(TOKENS["text.hi"])), 1))
             p.drawLine(QPointF(x, max(at.y(), 0.0)), QPointF(x, min(at.bottom(), float(self.height()))))
         elif self.mode == "Side by Side" and self.b is not None:
             self._draw(p, "a", self.a, at, at)
@@ -297,7 +297,7 @@ class Histogram(QWidget):
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), qcolor(TOKENS["bg.input"]))
+        p.fillRect(self.rect(), qcolor(str(TOKENS["bg.input"])))
         if self.counts is None:
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -310,7 +310,7 @@ class Histogram(QWidget):
             for k, v in enumerate(np.minimum(np.sqrt(row) / top, 1.0)):
                 path.lineTo(QPointF(w * k / (n - 1), h - v * (h - 4)))
             path.lineTo(QPointF(w, h))
-            colour = qcolor(TOKENS[key])
+            colour = qcolor(str(TOKENS[key]))
             colour.setAlphaF(0.7)
             p.fillPath(path, colour)
 

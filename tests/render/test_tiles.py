@@ -38,6 +38,18 @@ def channels(path) -> dict[str, np.ndarray]:
         return {k: np.nan_to_num(c.pixels) for k, c in f.channels().items()}
 
 
+def test_an_edited_picture_on_a_lamp_starts_over(tmp_path):
+    from orrunrender.lampfx import LampFx, Pattern
+
+    f = tmp_path / "slide.png"
+    f.write_bytes(b"one")
+    sc = scene()
+    sc.lamps[0].fx = LampFx(pattern=Pattern(str(f)))
+    was = T.files_of(sc)
+    f.write_bytes(b"two")
+    assert len(was) == 1 and T.files_of(sc) != was and not T.files_of(scene())
+
+
 # -- without a graphics program ------------------------------------------------------------------------------------------
 
 
@@ -129,3 +141,18 @@ def test_tiles_show_the_same_picture(tmp_path):
     far = {k: np.mean(np.abs(a[k] - b[k]) > 1e-3 * (1.0 + np.abs(a[k]))) for k in a if ".AO." not in k}  # (AO takes other random numbers there)
     assert max(far.values()) < 0.03, far
     assert abs(a["ViewLayer.AO.R"].mean() - b["ViewLayer.AO.R"].mean()) < 0.005
+
+
+def test_a_stopped_worker_keeps_its_picture(tmp_path):
+    """What Stop does: a file beside the jobs; the worker ends by itself and the next one goes on."""
+    out = tmp_path / "out.png"
+    job = tmp_path / "jobs" / "job.pkl"
+    job.parent.mkdir()
+    O.write_job(job, scene(), settings(spp=4000), None, out)
+    p = subprocess.Popen([sys.executable, "-m", "orrunfx.app", "--render", str(job)], stdout=subprocess.PIPE, text=True, env=O.worker_env())
+    for line in p.stdout:
+        if line.startswith("RENDER_PROGRESS"):
+            (job.parent / O.STOP_FILE).touch()
+            break
+    p.communicate(timeout=120)
+    assert p.returncode == 3 and not out.exists() and list(T.folder_for(out).glob("tile_*.npz"))

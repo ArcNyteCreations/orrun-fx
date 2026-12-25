@@ -271,6 +271,21 @@ def _draw(name: str, n: int = 512) -> np.ndarray:
 _drawn: dict[str, np.ndarray] = {}
 
 
+def _read_picture(path) -> np.ndarray:
+    """A picture file's display values, (H, W, 3) in 0..1, at most MAX_SIDE a side."""
+    try:
+        import av
+    except ImportError as e:
+        raise ValueError(f"reading a picture needs PyAV: {e}") from None
+    with av.open(str(path)) as f:  # (its errors are OSError or ValueError)
+        frame = next(f.decode(video=0), None) if f.streams.video else None
+        if frame is None:
+            raise ValueError(f"{path} holds no picture")
+        k = min(1.0, MAX_SIDE / max(frame.width, frame.height))
+        size = {"width": max(1, round(frame.width * k)), "height": max(1, round(frame.height * k))} if k < 1.0 else {}
+        return frame.reformat(format="rgb24", **size, **({"interpolation": "AREA"} if size else {})).to_ndarray().astype(np.float64) / 255.0
+
+
 def picture(image) -> np.ndarray:
     """A pattern's picture as (H, W, 3) linear transmissions in 0..1, top row first."""
     if isinstance(image, str) and image in PATTERNS:
@@ -278,13 +293,7 @@ def picture(image) -> np.ndarray:
             _drawn[image] = _blur(_draw(image), 0.6, True).clip(0, 1)
         return _drawn[image]
     if isinstance(image, str | Path):
-        from PIL import Image
-
-        with Image.open(image) as im:
-            im = im.convert("RGB")
-            if max(im.size) > MAX_SIDE:
-                im.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
-            c = np.asarray(im, np.float64) / 255.0
+        c = _read_picture(image)
         return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
     a = np.asarray(image, np.float64)
     if a.ndim == 2:
@@ -402,7 +411,7 @@ def record(lamp, fx: LampFx, blockers: list[Blocker], first: int) -> np.ndarray:
         h, w = tex.shape[:2]
         globe = lamp.kind == "point"
         sx, sy = _pattern_size(lamp, p)
-        d = max(float(p.distance), 1.01 * lamp.radius) if globe else float(p.distance)
+        d = max(float(p.distance), 1.01 * lamp.radius) if lamp.kind in ("point", "spot") else float(p.distance)  # (a ball shines from its front)
         r[4] = (at, w, h, 2.0 if globe else 1.0)
         r[5] = (1.0 / sx, 1.0 / sy, d, float(bool(p.repeat) or globe))
         r[6] = (*map(float, p.offset), math.cos(p.rotation), math.sin(p.rotation))

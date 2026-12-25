@@ -97,6 +97,10 @@ def test_solo_is_the_views_own(app, window):
     assert [li.name for li in alone.lights] == ["spot"] and alone.world.color == (0.0, 0.0, 0.0)
     assert w.viewport.render_look() is alone, "the same Look while nothing changed (Rendered keys on it)"
     assert w.engine.scene.to_dict() == saved
+    from orrunfx.app import final_render as FR
+
+    assert {li.name for li in FR.shot_from_view(w.viewport, w.engine).look.lights} >= {"panel", "spot"}, "renders keep every lamp"
+    assert [li.name for li in FR.shot_from_view(w.viewport, w.engine, fine=False).look.lights] == ["spot"]
     pick(w, "panel")
     assert [li.name for li in w.viewport.render_look().lights] == ["panel"]
     p.solo.button.click()

@@ -6858,10 +6858,8 @@ class MainWindow(QMainWindow):
         if out["stopped"]:
             self._takes = []
             said = f"Render stopped: {len(ok)} of {len(out['jobs'])} frames written"
-            from ..core import render_options as RO
-
-            if len(ok) < len(out["jobs"]) and RO.full(self.engine.scene.render.options)["resume"]:
-                said += ". Render again to go on from there"
+            if out.get("goes_on"):
+                said += ". Render it again to go on from there"
             self.notice(said, 6000)
             self.render_panel.box.done(said, ok[-1]["png"] if ok else "")
             return

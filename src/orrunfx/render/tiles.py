@@ -72,6 +72,20 @@ def put(whole: np.ndarray | None, a: np.ndarray, x: int, y: int, width: int, hei
     return whole
 
 
+def files_of(scene) -> list:
+    """What the files hold that the scene's lamps name (their pictures and light profiles): the names stay when they are edited."""
+    out = []
+    for lamp in scene.lamps:
+        fx = getattr(lamp, "fx", None)
+        for name in () if fx is None else (fx.ies, getattr(fx.pattern, "image", "")):
+            try:
+                if isinstance(name, str | Path) and name and Path(name).is_file():
+                    out.append(hashlib.blake2b(Path(name).read_bytes(), digest_size=16).digest())
+            except (OSError, ValueError):
+                continue
+    return out
+
+
 # -- the same picture ------------------------------------------------------------------------------------------------------
 def content_key(*things) -> str:
     """A name for what ``things`` hold, the same in every process: numbers, arrays and the public fields of objects. Fields that
