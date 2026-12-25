@@ -134,3 +134,10 @@ def test_move_handle_respects_parameter_limits():
     with pytest.raises(CommandError):
         e.move_handle("s", "radius", "radius", to=[1e9, 0, 0])
     assert e.get_node("s")["params"]["radius"] == G.NODE_TYPES["sphere_mesh"].defaults["radius"]
+
+
+def test_a_first_version_mpm_body_has_a_box_and_no_turn():
+    p = {k: v for k, v in G.NODE_TYPES["mpm_body"].defaults.items() if k != "rotation"}
+    hs = H.specs("mpm_body", p)
+    assert [s.name for s in hs] == ["box"] and H.describe(hs[0], p)
+    assert [s.name for s in H.specs("mpm_body", dict(G.NODE_TYPES["mpm_body"].defaults))] == ["box", "rotation"]

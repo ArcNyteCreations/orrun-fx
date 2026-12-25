@@ -92,6 +92,16 @@ def test_dust_waits_for_its_hit():
             e.effect_at_hits(**{"kind": "dust", "seconds": 0.5, **bad})
 
 
+def test_a_box_that_hangs_on_another_hits_where_it_is_carried():
+    e = Engine()
+    e.create_object("animated_box", "arm", half_extents=[0.05, 0.05, 0.05], keys=[{"time": 0, "position": [0, -1, 1]}, {"time": 0.25, "position": [0, 1, 1]}])
+    e.create_object("animated_box", "sword", half_extents=[0.02, 0.005, 0.2], keys=[{"time": 0, "position": [0, -1, 1.5]}])
+    e.create_object("animated_box", "post", half_extents=[0.05, 0.05, 0.1], keys=[{"time": 0, "position": [0, 0, 1.6]}])
+    e.attach_object("sword", "arm")
+    r = e.effect_at_hits("sparks", of="sword", against="post", seconds=0.5)
+    assert len(r["hits"]) == 1 and r["hits"][0]["speed"] == pytest.approx(8.0, rel=0.02)
+
+
 def test_a_field_node_hits_too():
     e = Engine()
     ball = e.create_node("field_sphere")["id"]

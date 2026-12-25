@@ -618,6 +618,7 @@ class ClothSolver:
             if length > 0 and where in ("start", "end"):
                 v = o["rest_uv"][:, 1]
                 near = v <= v.min() + length + 1e-9 if where == "start" else v >= v.max() - length - 1e-9
+                near = near[: o["count"] - o.get("spare", 0)]  # (not the points kept for rips)
                 ids |= set(np.nonzero(near)[0].tolist())
             return [o["start"] + i for i in sorted(ids)]
         pt = parse_point(where)

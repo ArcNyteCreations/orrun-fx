@@ -271,13 +271,15 @@ class GasDomainSolver:
     def _on_pieces(self, s) -> bool:
         return bool(s.attach_to) and s.attach_to not in self._bodies
 
-    def _feed(self, dt: float) -> None:
-        """The sources of the step of ``dt`` gas seconds that comes now: moved with what they ride on, those that move fast also
+    def _feed(self, dt: float, behind: float = 0.0) -> None:
+        """The sources of the step of ``dt`` gas seconds that comes now (or came ``behind`` seconds ago): moved with what they ride on, those that move fast also
         at places between, and the trails of what flies."""
-        self.gas.sources = self._sources(self.frame)
+        at = self.frame + self._calls / max(1, self._total_calls) - behind * self.fps
+        frame = self.frame if behind <= 0.0 else max(int(at + 1e-6), 0)
+        self.gas.sources = self._sources(frame)
         self._ride()
         out: list[Source] = []
-        now = (self.frame + self._calls / max(1, self._total_calls)) / self.fps * self.domain.time_scale
+        now = at / self.fps * self.domain.time_scale
         floor = self.domain.lo[2] if "-z" in self.domain.closed else None
         for i, (s, src) in enumerate(zip(self.scene_sources, self.gas.sources, strict=True)):
             pose = np.asarray(src.transform, float)
@@ -285,20 +287,21 @@ class GasDomainSolver:
             self._last[i], self._was[i] = pose, True
             smoke = None
             if self._on_pieces(s):
-                if self.pieces is not None and self.frame >= s.start and (s.end < 0 or self.frame < s.end):
+                if self.pieces is not None and frame >= s.start and (s.end < 0 or frame < s.end):
                     x, v, r = self.pieces(s.attach_to, s.trail_least)
                     if len(x):
                         back = v * dt / self.domain.time_scale
                         smoke = capsules(x - back, x, np.minimum(r, s.trail_size)), 1.0
-            elif s.trails > 0 and self.frame >= s.start:
+            elif s.trails > 0 and frame >= s.start:
                 if not self._threw[i]:
                     self._thrown[i], self._threw[i] = pose, True
                 t = now - s.start / self.fps * self.domain.time_scale
                 smoke = trail(s, self._thrown[i], t, t - dt, 9.81 * self.domain.gravity_scale, floor, src.seed)
             if smoke is not None:
                 field, left = smoke
+                fuel = s.fuel if s.fire_power <= 0.0 else max(s.fuel, 1.0)  # a fire's kilowatts are for its whole shape: here, plain fuel
                 out.append(Source(shape=CAPSULES, field=field, mode=src.mode, noise=s.noise, noise_size=s.noise_size, seed=src.seed,
-                                  values={"density": s.density * left, "temperature": s.temperature * left, "fuel": s.fuel * left}))
+                                  values={"density": s.density * left, "temperature": s.temperature * left, "fuel": fuel * left}))
         self.gas.sources = out
 
     @staticmethod
@@ -453,7 +456,7 @@ class GasDomainSolver:
 
     def catch_up(self, budget: float) -> float:
         """Relevant again after catch_up: simulate up to ``budget`` seconds of the time it missed, in CFL steps
-        with the sources as they are now (between frames). Returns the time still missed."""
+        with what sources ride on as it is now (between frames). Returns the time still missed."""
         t = min(self.missed, budget)
         if t <= 0.0 or self.frozen:
             return self.missed
@@ -462,8 +465,8 @@ class GasDomainSolver:
         n = math.ceil(speed * t / max(self._reach(), 1e-9) - 1e-9)
         least = math.ceil(t * ts * FIRE_FPS - 1e-9) if self.oxygen else 1
         n = min(max(n, least, 1), max(1, self.domain.max_steps * math.ceil(t * self.fps - 1e-9)))
-        for _ in range(n):
-            self._feed(t * ts / n)
+        for k in range(n):
+            self._feed(t * ts / n, self.missed - t * (k + 1) / n)
             self.gas.step(t * ts / n)
             if self.mixture is not None:
                 self.mixture.finish()

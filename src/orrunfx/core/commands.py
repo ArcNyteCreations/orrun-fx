@@ -2263,7 +2263,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         lies. Makes a Gas Domain when the scene has none. Every setting stays on the Gas Source it makes."""
         import numpy as np
 
-        from ..gas.shape import EFFECTS, painted_box
+        from ..gas.shape import EFFECTS, of_source, painted_box
         from ..solvers.liquid import model_field
 
         _check(V.check_choice, effect, tuple(EFFECTS), "effect")
@@ -2278,6 +2278,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         try:
             if src.shape == "map":
                 lo, hi = painted_box(self.scene, src, float(height))
+                src.center, src.size = tuple(0.5 * (lo + hi)), tuple(0.5 * (hi - lo))
+                of_source(self.scene, src)  # (says so when nothing is painted strongly enough)
             else:
                 f = model_field(self.scene, src, "gas source")
                 assert f is not None

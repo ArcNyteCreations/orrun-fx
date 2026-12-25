@@ -5909,7 +5909,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, "create_fissure",
-                    "set_joint", "join_nearest", "remove_joint",
+                    "set_joint", "join_nearest", "remove_joint", "crack_along", "effect_at_hits", "find_hits",
                     "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
@@ -5988,6 +5988,8 @@ class MainWindow(QMainWindow):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name == "crack_along":
+            self._scene_changed(self.slider.value())
         if name in ("effect_at_hits", "find_hits") and isinstance(result, dict):
             n = len(result["hits"])
             self._scene_changed(self.slider.value())

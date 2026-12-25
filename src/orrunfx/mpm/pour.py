@@ -60,7 +60,6 @@ def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.n
     rng = np.random.default_rng(int(b.seed) + 7919)
     T0, T = float(b.start), float(b.lasts)
     p, _mid, R = place(T0)
-    along = R @ np.array([0.0, 0.0, 1.0]) * float(p["speed"]) + np.asarray(p["velocity"], float)
     push = float(p["push_out"])
     keyed = {c.split(".")[0] for c, keys in (b.anim or {}).items() if keys}
     litres = lambda q: float(q["litres"]) * 1e-3 if q.get("on", True) else 0.0  # noqa: E731
@@ -70,7 +69,10 @@ def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.n
     if not any(q[0].get("on", True) for q in seen):
         return np.zeros(0), np.zeros((0, 3)), np.zeros((0, 3))
     v3 = spacing**3
-    if np.linalg.norm(along) < 1e-6 and push > 0:  # off its whole surface
+    # how it comes out at each look, in the world: along the shape's own Z, and Velocity on top
+    out = np.array([q[2][:, 2] * float(q[0]["speed"]) + np.asarray(q[0]["velocity"], float) for q in seen])
+    fast = np.linalg.norm(out, axis=1)
+    if fast.max() < 1e-6 and push > 0:  # off its whole surface
         P, N, A = shape.surface()
         area = float(A.sum())
         rate = asked or area * push
@@ -80,34 +82,40 @@ def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.n
         i = np.searchsorted(np.cumsum(A) / area, rng.random(n)).clip(0, len(A) - 1)
         side = np.cross(N[i], rng.normal(size=(n, 3)))
         side *= (np.sqrt(A[i] * rng.random(n) / math.pi) / np.maximum(np.linalg.norm(side, axis=1), 1e-9))[:, None]
-        x, v, own = P[i] + side, N[i] * speed, True
+        x, v = P[i] + side, N[i] * speed
     else:
-        if np.linalg.norm(along) < 1e-6:
-            along = np.array([0.0, 0.0, -DOWN])
-        d = R.T @ along
+        if fast.max() < 1e-6:
+            out, fast = np.tile([0.0, 0.0, -DOWN], (len(seen), 1)), np.full(len(seen), DOWN)
+        first = int(np.argmax(fast >= 1e-6))  # the opening faces the way it first comes out
+        d = seen[first][2].T @ out[first]
+        ways, way = np.empty_like(out), d / np.linalg.norm(d)  # in the shape's own frame; while it stands still, the last one
+        for q in range(len(seen)):
+            way = seen[q][2].T @ out[q] / fast[q] if fast[q] >= 1e-6 else way
+            ways[q] = way
         uv, w = _mouth(shape, d, spacing)
         full = len(uv) * spacing**2
-        speed = float(np.linalg.norm(along))
-        rate = asked or full * speed
-        speed = max(speed, rate / full)
+        speeds = np.maximum(fast, asked / full)
         F = _frame_of(d)
-        layers = _count(speed * T / spacing * len(uv), 4 * most, b.name) // len(uv) + 1
+        # how far the stream has come at each look: a layer leaves for every spacing of it, so that it is as dense at any speed
+        gone = np.r_[0.0, np.cumsum(0.5 * (speeds[1:] + speeds[:-1]) * np.diff(looks))]
+        layers = _count(gone[-1] / spacing * len(uv), 4 * most, b.name) // len(uv) + 1
         k = np.repeat(np.arange(layers), len(uv))
         m = np.tile(np.arange(len(uv)), layers)
-        t = T0 + (k + rng.random(len(k))) * spacing / speed
-        keep = t < T0 + T
+        far = (k + rng.random(len(k))) * spacing
+        t = np.interp(far, gone, looks)
+        keep = far < gone[-1]
         t, m = t[keep], m[keep]
         order = np.argsort(t, kind="stable")
         t, m = t[order], m[order]
-        share = min(rate / (full * speed), 1.0)
-        if share < 1.0 - 1e-9:  # an even share of the full stream
-            i = np.arange(len(t), dtype=np.float64)
-            keep = np.floor((i + 1) * share) > np.floor(i * share)
+        if asked:  # an even share of the full stream
+            c = np.cumsum(np.minimum(asked / (full * np.interp(t, looks, speeds)), 1.0))
+            keep = np.floor(c + 1e-9) > np.floor(np.r_[0.0, c[:-1]] + 1e-9)
             t, m = t[keep], m[keep]
         _count(len(t), most, b.name)
         j = uv[m] + (rng.random((len(m), 2)) - 0.5) * spacing
         x = j @ F[:2] + w[m][:, None] * F[2]
-        v, own = np.broadcast_to(F[2] * speed, x.shape).copy(), False
+        i = np.clip(np.searchsorted(looks, t, side="right") - 1, 0, len(looks) - 1)
+        v = ways[i] * np.interp(t, looks, speeds)[:, None]
         if push > 0:
             v = v + push * _outward(shape, x)
     if b.spread > 0:
@@ -127,9 +135,6 @@ def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.n
     else:
         world, moved = x @ R.T, 0.0
     vel = np.einsum("nij,nj->ni", turns[i], v) + float(b.inherit) * moved
-    if keyed & {"velocity", "speed"} and not own:  # it comes out faster or slower than at the start: as wide, at the new speed
-        now = np.array([np.linalg.norm(q[2][:, 2] * float(q[0]["speed"]) + np.asarray(q[0]["velocity"], float)) for q in seen])
-        vel = vel * (now[i] / max(float(np.linalg.norm(along)), 1e-9))[:, None]
     if keyed & {"on", "litres"}:
         give = np.array([(litres(q[0]) / asked if asked else 1.0) if q[0].get("on", True) else 0.0 for q in seen])[i]
         c = np.cumsum(give)

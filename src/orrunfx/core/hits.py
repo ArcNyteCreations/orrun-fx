@@ -264,10 +264,10 @@ def play(scene, frames: int, nodes: tuple[str, ...] = ()) -> list[Thing]:
     from ..destruction.sound import bake
     from ..destruction.cuts import cuts_of
     from ..solvers.animated import sample
-    from .attach import Places, quat_matrix, rigid
+    from .attach import Places, for_sim, quat_matrix, rigid
     from .character_view import triangulate_faces
 
-    scene = type(scene).from_dict(scene.to_dict())
+    scene = for_sim(type(scene).from_dict(scene.to_dict()))  # what hangs on something gets its path
     fps = float(scene.settings.fps)
     r: Any = None
     person: Any = None

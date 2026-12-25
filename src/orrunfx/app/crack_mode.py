@@ -136,6 +136,7 @@ class CrackMode(DrawMode):
         assert c is not None  # (it has lines)
         left = replace(c, lines=c.lines[:-1])
         self.win.send_args("set_node_param", {"name": b.name, "param": "cracks", "value": CR.text(left) if left.lines else ""})
+        self.win._scene_changed(self.win.slider.value())
 
     def paint(self, p: QPainter, w: int, h: int) -> None:
         super().paint(p, w, h)

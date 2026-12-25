@@ -101,7 +101,7 @@ def _painted(scene, s) -> Field:
         raise ValueError(f"gas source {s.name!r}: {e}") from None
     on &= (np.abs(x) <= half[0]) & (np.abs(y) <= half[1])
     if not on.any():
-        raise ValueError(f"gas source {s.name!r}: nothing of {s.model!r} is painted inside its box")
+        raise ValueError(f"gas source {s.name!r}: nothing of {s.model!r} is painted inside its box, at half strength or more")
     far = 4.0 * float(half[:2].max())
     out = distance_transform_edt(~on, sampling=step)
     ins = distance_transform_edt(on, sampling=step) if not on.all() else np.full(on.shape, far)

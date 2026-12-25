@@ -121,3 +121,30 @@ def test_a_model_pours(vulkan):
     assert not e.sim.unstable_solvers()
     with pytest.raises(CommandError):
         e.pour_from_model("nothing")
+
+
+def test_a_keyed_pour_turns_and_keeps_its_density():
+    """Velocity keyed to another way turns the stream; Speed keyed up and down keeps it as dense, at Amount 0."""
+    t, x, v = _pour(MpmBody("p", flow="inflow", lasts=2.0, velocity=(2.0, 0.0, 0.0), litres=3.0, anim={
+        "velocity.x": [[0, 2.0], [24, 0.0]], "velocity.y": [[0, 0.0], [24, 2.0]]}, **BOX))
+    assert v[t < 0.05, 0].min() > 1.8 and np.abs(v[t > 1.1, 0]).max() < 1e-6 and v[t > 1.1, 1].min() > 1.99
+    assert abs(len(t) * 0.02**3 * 1e3 - 6.0) < 0.2
+    for keys in ([[0, 4.0], [48, 1.0]], [[0, 0.0], [48, 4.0]]):
+        side = {"rotation": (0.0, 90.0, 0.0)}  # out along +x, also where it starts from standing still
+        t, x, v = _pour(MpmBody("p", flow="inflow", lasts=2.0, speed=keys[0][1], anim={"speed": [[f, s] for f, s in keys]}, **side, **BOX))
+        assert (v[:, 0] >= 0).all() and np.abs(v[:, 2]).max() < 1e-6
+        mean = 0.5 * (keys[0][1] + keys[1][1])
+        area = len(t) * 0.02**3 / (mean * 2.0)  # what came, over how far the stream ran: its cross section, the same for both
+        assert area == pytest.approx(0.2 * 0.2, rel=0.1)
+
+
+def test_a_moving_pour_takes_its_motion_once():
+    move = {"lo.x": [[0, -0.1, "linear"], [48, 5.9, "linear"]], "hi.x": [[0, 0.1, "linear"], [48, 6.1, "linear"]], "speed": [[0, 1.0], [48, 4.0]]}  # 3 m/s
+    t, _, v = _pour(MpmBody("p", flow="inflow", lasts=2.0, speed=1.0, inherit=1.0, rotation=(180.0, 0.0, 0.0), anim=move, **BOX))
+    assert np.allclose(v[:, 0], 3.0, atol=0.05) and v[t > 1.9, 2].max() < -3.7
+
+
+def test_a_pour_off_its_whole_surface_goes_out_on_every_side():
+    t, x, v = _pour(MpmBody("p", flow="inflow", lasts=1.0, speed=0.0, push_out=1.0, shape="sphere", lo=(-0.1, -0.1, 0.4), hi=(0.1, 0.1, 0.6)))
+    out = (x - [0, 0, 0.5]) / np.linalg.norm(x - [0, 0, 0.5], axis=1)[:, None]
+    assert len(t) > 1000 and (np.einsum("ij,ij->i", v, out) > 0.8).all() and np.abs(out.mean(0)).max() < 0.05

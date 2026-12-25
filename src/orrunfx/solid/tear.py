@@ -86,6 +86,9 @@ class Tears:
         self._ring = None
         self.looked = False
 
+    def after_restore(self) -> None:
+        self._ring = None
+
     # -- the mesh ---------------------------------------------------------------------------------------------------
     def _hinge_corners(self) -> None:
         """Each hinge as corners of its two triangles, so it follows them when points split."""

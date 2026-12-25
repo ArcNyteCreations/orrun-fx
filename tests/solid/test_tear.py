@@ -77,6 +77,33 @@ def test_reset_puts_it_back():
     assert np.array_equal(m.tri, tri) and not t.used.any() and (m.mass[N * N:] == 0).all()
 
 
+def test_after_going_back_a_rip_starts_from_the_triangles_of_then():
+    m, t = _sheet()
+    x, v = m.x.copy(), np.zeros_like(m.x)
+    tri, state = m.tri.copy(), {k: (a.copy() if isinstance(a, np.ndarray) else a) for k, a in vars(t).items() if isinstance(a, (np.ndarray, int, bool))}
+    x[: N * N, 0] *= 1.3
+    assert t.look(x, v)
+    m.tri[...] = tri
+    vars(t).update(state)
+    t.after_restore()
+    assert all(k in m.tri[j] for k, ts in t.ring.items() for j in ts)
+
+
+def test_a_strap_pinned_over_a_length_leaves_the_spare_points_alone(vulkan):
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import Attachment, Scene, Strap
+
+    s = Scene()
+    s.straps.append(Strap("belt", (0.0, 0.0, 1.0), (0.5, 0.0, 1.0), tear=1.0))
+    s.attachments.append(Attachment("belt", "start", "world", length=0.05))
+    sim = Simulation(s)
+    c = sim.solvers["cloth"]
+    o = c.objects["belt"]
+    ids = c.select("belt", "start", 0.05)
+    assert o["spare"] and max(ids) < o["start"] + o["count"] - o["spare"]
+    sim.close()
+
+
 def _hanging(resolution=0.1, **k):
     from orrunfx.scene.scene import AnimatedBox, Attachment, Garment, Keyframe, Panel, Scene
 

@@ -126,6 +126,10 @@ def test_mist_keeps_to_the_shore():
         e.smoke_from_model("bare", "mist")
     with pytest.raises(CommandError, match="no node"):
         e.smoke_from_model("nothing")
+    e.create_node("own_map", "faint", {})
+    e.land_draw("faint", {"kind": "spot", "at": [5, 5], "size": 4.0, "strength": 0.4})
+    with pytest.raises(CommandError, match="half strength"):  # now, not when the shot is played
+        e.smoke_from_model("faint", "mist")
 
 
 def test_smoke_comes_out_of_a_model_and_a_stop_carries_on_the_same(vulkan):
@@ -160,14 +164,37 @@ def test_smoke_comes_out_of_a_model_and_a_stop_carries_on_the_same(vulkan):
 
 
 def test_flying_pieces_leave_smoke_and_still_ones_none(vulkan):
-    def run(speed):
+    def run(speed, channel="density", **more):
         e = Engine()
         e.create_object("breakable", "wall", position=[0, 0, 1.2], half_extents=[0.3, 0.1, 0.3], material="concrete", pieces=4, velocity=[speed, 0, 0])
         e.create_object("gas_domain", "air", lo=[-1, -1, 0], hi=[2, 1, 2], voxel_size=0.08)
-        e.create_object("gas_source", "smoke", attach_to="wall", trail_size=0.1, density=1.0, temperature=0.0, trail_least=2.0)
+        e.create_object("gas_source", "smoke", attach_to="wall", trail_size=0.1, trail_least=2.0, **({"density": 1.0, "temperature": 0.0} | more))
         e.step(2)
-        d = e.sim.solvers["gas"].gas.cg.dense("density") if e.sim.solvers["gas"].gas.cg.n_active else np.zeros(1)
+        d = e.sim.solvers["gas"].gas.cg.dense(channel) if e.sim.solvers["gas"].gas.cg.n_active else np.zeros(1)
         e.sim.close()
         return float(d.sum())
 
     assert run(5.0) > 1.0 and run(0.0) == 0.0
+    assert run(5.0, "temperature", density=0.0, temperature=900.0, fire_power=50.0) > 0.0
+
+
+def test_trails_go_on_where_they_were_when_time_is_caught_up(vulkan):
+    from orrunfx.gas.settings import CAPSULES
+
+    """Steps caught up on lie in the past, one after the other, not all at the present."""
+    e = Engine()
+    e.create_object("gas_domain", "air", lo=[-2, -2, 0], hi=[2, 2, 4], voxel_size=0.2)
+    e.create_object("gas_source", "bang", center=[0, 0, 0.5], size=[0.2, 0.2, 0.2], end=2, trails=4, trail_speed=6.0, trail_time=1.0)
+    e.step(1)
+    g, seen = e.sim.solvers["gas"], []
+    g.frame, g.missed, feed = 13, 12 / 24, g._feed
+
+    def noted(dt, behind=0.0):
+        feed(dt, behind)
+        seen.append(np.concatenate([np.ravel(s.field.data)[-24:] for s in g.gas.sources if s.shape == CAPSULES]))
+
+    g._feed = noted
+    for _ in range(3):
+        g.catch_up(0.1)
+    assert len(seen) >= 2 and not any(np.allclose(a, b) for a, b in zip(seen, seen[1:], strict=False))
+    e.sim.close()
