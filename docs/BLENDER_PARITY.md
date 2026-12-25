@@ -241,7 +241,8 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Particles: emitter | Partial | Particle Source node. |
 | Particles: hair | Have | Hair and groom. |
 | Particles: render as (object, collection, path, halo) | Partial | Copy to Points covers instances. |
-| Particles: children, physics types (newtonian, keyed, boids, fluid) | Missing | Boids Missing. |
+| Particles: boids | Have | Flock (Boids), Boids Fight ([EFFECTS.md](EFFECTS.md#flocks)). |
+| Particles: children, physics types (keyed, fluid) | Missing | |
 | Force fields: wind, vortex, drag, force (point) | Have | Wind, Vortex, Drag, Point Force, Fan nodes. |
 | Force fields: turbulence, magnetic, harmonic, charge, Lennard-Jones, texture, curve guide, boid, smoke flow, fluid flow | Missing | Home: Physics tray, "Add force" list. |
 | Force field falloff (shape, power, min/max distance) | Unverified | |
@@ -514,7 +515,7 @@ Rules for trays:
 | Groom | Brushes, Hair settings | Particle types, children, force fields on hair |
 | Rig | Bones, Weights, Constraints | Bone collections, constraint trays, pose library |
 | Animate | Dope Sheet, Curves, NLA strip view, Drivers | NLA, shape keys, keying sets, onion skin, motion paths |
-| Simulate | Graph (full view), Physics tray, Cache | Force field types, soft body, dynamic paint, boids |
+| Simulate | Graph (full view), Physics tray, Cache | Force field types, soft body, dynamic paint |
 | Paint | Layers, Brush, Masks | Material settings, texture painting tools |
 | Light | Lights list, World, Light tray | Light object data, sky, IES, light linking, gobos |
 | Render | Render settings, Passes, Output, Colour | Passes, AOV, Cryptomatte, view layers, film, DOF |

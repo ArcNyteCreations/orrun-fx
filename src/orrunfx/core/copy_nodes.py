@@ -9,7 +9,7 @@ from . import instances as I
 from . import value_nodes as VN
 from . import value_use as U
 from . import values as V
-from .geometry import Geometry
+from .geometry import Geometry, GeometryError
 from .nodegraph import Socket
 from .value_geo_nodes import GEO, _WHERE, geo_node, need
 from .value_nodes import turn, value_node, vec3, yes
@@ -23,6 +23,43 @@ def turns(q: np.ndarray) -> np.ndarray:
     w, x, y, z = (q / np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-30)).T
     return np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 2 * (x * y + w * z), 1 - 2 * (x * x + z * z),
                      2 * (y * z - w * x), 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], 1).reshape(-1, 3, 3)  # fmt: skip
+
+
+_FRONTS = ("x", "y", "z", "-x", "-y", "-z")
+
+
+def facing(pts: Geometry, front: str) -> np.ndarray:
+    """For each point the turn (n, 3, 3) that points ``front`` of a thing along the point's ``heading`` (or ``v``), its top toward ``up``
+    (or the sky). A point that has no direction turns nothing. A thing whose front is its z has its y on top."""
+    n = pts.count("point")
+
+    def read(name):
+        a = np.asarray(pts.read("point", name), float) if pts.has_attrib("point", name) else np.zeros((n, 3))
+        if a.shape != (n, 3):
+            raise GeometryError(f"{name} must be a 3-vector on each point; it is {a.shape}")
+        return a
+
+    way = read("heading")
+    way = np.where((np.linalg.norm(way, axis=1) > 1e-9)[:, None], way, read("v"))
+    long = np.linalg.norm(way, axis=1)
+    f = way / np.maximum(long, 1e-30)[:, None]
+    up = read("up")
+    up = np.where((np.linalg.norm(up, axis=1) > 1e-9)[:, None], up, (0.0, 0.0, 1.0))
+    # the top at a right angle to the way; straight up or down, x or y takes its place
+    for other in ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)):
+        t = up - (up * f).sum(1)[:, None] * f
+        weak = np.linalg.norm(t, axis=1) < 1e-3 * np.linalg.norm(up, axis=1)
+        up = np.where(weak[:, None], other, up)
+    t = up - (up * f).sum(1)[:, None] * f
+    t /= np.maximum(np.linalg.norm(t, axis=1), 1e-30)[:, None]
+    k = "xyz".index(front[-1])
+    top = 2 if k != 2 else 1
+    sign = -1.0 if front[0] == "-" else 1.0
+    own_f, own_t = sign * np.eye(3)[k], np.eye(3)[top]
+    own = np.stack([own_f, own_t, np.cross(own_f, own_t)], 1)  # columns, in the thing
+    M = np.stack([f, t, np.cross(f, t)], 2) @ own.T
+    M[long < 1e-9] = np.eye(3)
+    return M
 
 
 @geo_node("instance_make", "Make a Copy", options={"move": (vec3("Move", unit="m").spec, (0.0, 0.0, 0.0))}, geos=(_THINGS,), wanted=False,
@@ -43,7 +80,9 @@ def _make(G, S, p, ctx):
                                   "half size to one and a half").spec, 0.0),
            "seed": (VN.whole("Random seed", 0, 0, help="Another number, another arrangement of the random turns and sizes").spec, 0),
            "point_size": (yes("Size from the points", False, help="Also scale each copy by its point's pscale, as set by Attribute "
-                              "Randomize").spec, False)},
+                              "Randomize").spec, False),
+           "face": (VN.choice("Faces its motion", ("off", *_FRONTS), help="The side of the thing that points the way its point moves (a flock's "
+                              "copies also lean as their boids do). Turn comes on top"), "off")},
           geos=(Socket("points", "geometry"), _THINGS), summary="A light copy on each point[, all things together{?together}]")  # fmt: skip
 def _on_points(G, S, p, ctx):
     """Puts a copy of a thing on every point. The copies stay light: a million trees cost a million points until something needs
@@ -63,6 +102,8 @@ def _on_points(G, S, p, ctx):
         loose.attribs[c] = {k: np.asarray(pts.read(c, k)).copy() for k in pts.attribs[c]}
     loose.groups["point"] = {k: pts._read_group("point", k).copy() for k in pts.groups["point"]}
     M = turns(q.astype(float)) * scale[:, None, :].astype(float)
+    if p["face"] != "off":
+        M = facing(pts, p["face"]) @ M
     if p["random_turn"] > 0 or p["random_size"] > 0:
         u = np.random.default_rng(int(p["seed"])).random((here.n, 2))  # more points: the first ones keep theirs
         a = np.radians(p["random_turn"]) * u[:, 0]
