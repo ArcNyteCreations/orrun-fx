@@ -33,7 +33,7 @@ FLEX = {"side": ("acromial_part_of_deltoid", "supraspinatus"),
 THIN = 0.005  # [m] the least flesh left between a bone and the floor
 LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
-MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0}
+MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0, "arm_bend_deg": 5.0}
 
 
 def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
@@ -98,7 +98,7 @@ def judge(model, x) -> dict:
            "stretch_p99": round(float(np.quantile(model.skin_stretch(x), 0.99)), 2), "longest": round(float((long / np.maximum(was, 1e-6)).max()), 1), "volume_pct": round(100 * (float(np.average(J, weights=vol)) - 1), 2),
            "muscle_pct": change.get(worst, 0.0), "muscle": worst,
            "small_muscle_pct": change.get(thin, 0.0), "small_muscle": thin}
-    out["misses"] = [k for k, m in MARKS.items() if abs(out[k]) > m]
+    out["misses"] = [k for k, m in MARKS.items() if k in out and abs(out[k]) > m]
     return out
 
 
@@ -109,6 +109,27 @@ def shown(rest, faces, x) -> dict:
     was, now = (np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) for p in (np.asarray(rest, float), np.asarray(x, float)))
     torn = (now > 3 * was) & (was > 1e-6)
     return {"shown_torn": int(torn.sum()), "shown_torn_mm": round(1e3 * float((now - was)[torn].max(initial=0.0)), 1)}
+
+
+def arm_bend(skeleton, W, rest, rig, seen) -> float:
+    """How much more the skin's arm bends at the elbow than the rig's [degrees], the worse of the two sides: the skin of the
+    upper arm and of the forearm (``W`` its weights) as posed by the rig alone (``rig``) and as it is ``seen``."""
+    names, at, worst = list(skeleton.joints), np.asarray(skeleton.bind, float)[:, :3, 3], 0.0
+    for s in ("l_", "r_"):
+        way = []
+        for keys, a, b in ((("uparm",), "uparm", "lowarm"), (("lowarm", "wrist_twist"), "lowarm", "wrist")):
+            own = W[:, [n.startswith(tuple(s + k for k in keys)) for n in names]].sum(1) > 0.9
+            d = at[names.index(s + b)] - at[names.index(s + a)]
+            way.append([_turn(rest[own], p[own]) @ d / np.linalg.norm(d) for p in (rig, seen)])
+        told, got = (np.degrees(np.arccos(np.clip(way[0][k] @ way[1][k], -1, 1))) for k in (0, 1))
+        worst = max(worst, got - told, key=abs)
+    return round(float(worst), 1)
+
+
+def _turn(p, q) -> np.ndarray:
+    """The rotation that takes points p nearest to q."""
+    U, _, Vt = np.linalg.svd((q - q.mean(0)).T @ (p - p.mean(0)))
+    return U @ np.diag([1, 1, np.sign(np.linalg.det(U @ Vt))]) @ Vt
 
 
 def run(solver, move: str, frames: int = 24, progress=None) -> dict:
@@ -139,7 +160,12 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
             progress(k + 1, frames)
     own = np.unique(solver.model.tet)
     moved = (solver.nodes - solver.placed[0])[own] @ solver._root[2, :3]  # up and down, against where the bones carry it
-    return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **judge(solver.model, solver.nodes), **shown(solver.rest, solver.faces, solver.points())}
+    bent = arm_bend(sk, solver.W, solver.rest, solver.anchors(), solver.points())
+    out = judge(solver.model, solver.nodes)
+    out["arm_bend_deg"] = bent
+    if abs(bent) > MARKS["arm_bend_deg"]:
+        out["misses"].append("arm_bend_deg")
+    return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **out, **shown(solver.rest, solver.faces, solver.points())}
 
 
 def main(argv=None) -> None:

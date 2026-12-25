@@ -323,16 +323,65 @@ def test_fitted_arm_bones_stay_out_of_each_other(body, side, bent, size):
         assert _deepest((whole(shape[names[1]][0], goal[names[1]])[0], ulna[1]), arm) > 0.001
 
 
-def test_the_elbow_gives_until_the_forearm_ends_at_the_hand():
-    from orrunfx.flesh.pose import hinge_at
 
-    top, near = np.zeros(3), np.array([0.05, 0.0, -0.26])
-    for far in ([0.0, 0.1, -0.44], [0.2, -0.1, -0.1]):
-        e = hinge_at(top, np.array(far), near, 0.27, 0.24)
-        assert np.linalg.norm(e) == pytest.approx(0.27) and np.linalg.norm(e - far) == pytest.approx(0.24)
-        a = np.linspace(0, 2 * np.pi, 73)  # every other place these lengths allow is farther from the rig's elbow
-        u = np.array(far) / np.linalg.norm(far)
-        ring = (e @ u) * u + np.cos(a)[:, None] * (e - (e @ u) * u) + np.sin(a)[:, None] * np.cross(u, e)
-        assert np.linalg.norm(e - near) <= np.linalg.norm(ring - near, axis=1).min() + 1e-9
-    far = np.array([0.0, 0.0, -0.9])  # out of reach: a straight arm toward it
-    assert np.allclose(hinge_at(top, far, near, 0.27, 0.24), [0, 0, -0.27], atol=1e-3)
+@pytest.fixture(scope="module")
+def woman():
+    from pathlib import Path
+
+    from splatchar.bodyrig import rig_mesh
+
+    d = np.load(Path(__file__).resolve().parents[1] / "data" / "bodies" / "makehuman.npz")
+    return rig_mesh(d["woman_points"].astype(float), d["faces"]), d["woman_points"].astype(float), d["faces"]
+
+
+def test_an_imported_arm_bends_as_it_is_posed(woman):
+    """Its joints sit where its bones turn, so the bones follow the rig: no forearm in the hand, no elbow bent on its own."""
+    from types import SimpleNamespace
+
+    from orrunfx.character.import_body import on_the_bones
+    from orrunfx.flesh.check import pose
+    from orrunfx.flesh.fit import ARM_BONES, Warp, arm_joints, fit_arm, follows, whole
+    from orrunfx.flesh.pose import BonePose
+    from orrunfx.flesh.shapes import BONES
+
+    r = woman[0]
+    a, w = atlas(), Warp(atlas(), r.skin, r.bind, r.sizes)
+    shapes = {n: (whole(a.shapes[n][0], w(a.shapes[n][0], follows(n)))[0], a.shapes[n][1]) for n in BONES if any(k in n for k in ("clavicle", "scapula", "femur", "hip"))}
+    for side in ("left", "right"):
+        shapes |= {n: (p, a.shapes[n][1]) for n, (p, _s) in fit_arm(side, {n: w(a.shapes[n][0], follows(n)) for n in ARM_BONES if n.startswith(side.title())}).items()}
+    real = arm_joints(r)
+    balls = {f"{s} {k}": np.r_[c, 0.02] for s in ("left", "right") for k, c in (("humerus", real[f"{s[0]}_uparm"]), ("thigh", r.bind[r.joints.index(f"{s[0]}_upleg"), :3, 3]))}
+    moved = on_the_bones(r)
+    assert np.allclose(np.linalg.det(moved.bind[:, :3, :3]), 1) and np.array_equal(moved.joint_weights, r.joint_weights)
+    still = [j for j, n in enumerate(r.joints) if not any(k in n for k in ("clavicle", "uparm", "lowarm", "wrist_twist"))]
+    assert np.array_equal(moved.bind[still], r.bind[still])  # hands, legs and trunk stay
+    for rig, most in ((moved, 0.001), (r, None)):
+        sk = SimpleNamespace(joints=rig.joints, bind=rig.bind, parents=rig.parents)
+        B, far = BonePose(shapes, rig.joints, rig.bind, balls), 0.0
+        for move in ("side", "front", "down", "elbow", "lying"):
+            P = B(pose(sk, move, 1.0))
+            for s, k in B.side.items():
+                at = lambda part, p: P[f"{s} {part}"][0] @ p + P[f"{s} {part}"][1]  # noqa: B023, E731
+                far = max(far, np.linalg.norm(at("forearm", k["wrist"]) - at("hand", k["wrist"])))
+                assert np.linalg.norm(at("scapula", k["ball"]) - at("humerus", k["ball"])) < 1e-9
+                assert np.linalg.norm(at("scapula", k["outer"]) - at("clavicle", k["outer"])) < 0.001
+        assert far < most if most else far > 0.01  # the measured rig, as it was
+
+
+def test_the_check_sees_an_arm_that_bends_on_its_own(woman):
+    from types import SimpleNamespace
+
+    from orrunfx.flesh.check import arm_bend, turned
+
+    r, p, _f = woman
+    W = np.zeros((len(p), len(r.joints)))
+    for c in range(r.joint_indices.shape[1]):
+        np.add.at(W, (np.arange(len(p)), r.joint_indices[:, c]), r.joint_weights[:, c])
+    from orrunfx.flesh.model import skinned
+
+    sk = SimpleNamespace(joints=r.joints, bind=r.bind)
+    put = lambda deg: skinned(p, W, turned(r.bind, r.parents, r.joints.index("r_lowarm"), axis, np.radians(deg)) @ np.linalg.inv(r.bind))  # noqa: E731
+    up, low, end = (r.bind[r.joints.index(f"r_{k}"), :3, 3] for k in ("uparm", "lowarm", "wrist"))
+    axis = np.cross(low - up, end - low)
+    assert arm_bend(sk, W, p, put(0), put(0)) == 0
+    assert arm_bend(sk, W, p, put(10), put(30)) == pytest.approx(20, abs=1.5)

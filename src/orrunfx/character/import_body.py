@@ -76,6 +76,33 @@ def _facing(p: np.ndarray) -> int:
     return turn
 
 
+def on_the_bones(r):
+    """The measured rig with its shoulders and elbows moved to where the real bones inside this body turn. An arm that turns
+    about any other point leaves its socket, or pushes the forearm into the hand (docs/plans/flesh-sim.md). The skin, its
+    weights and the wrists stay; the bones' own directions follow."""
+    import dataclasses
+
+    from splatchar.bodyrig.register import shortest_arc
+
+    from ..flesh.fit import arm_joints
+
+    bind, sizes, at = r.bind.copy(), r.sizes.copy(), r.bind[:, :3, 3]
+    new = arm_joints(r)
+    for s in ("l_", "r_"):
+        chain = [r.joints.index(s + n) for n in ("clavicle", "uparm", "lowarm", "wrist")]
+        goal = [new.get(r.joints[j], at[j]) for j in chain]
+        for k, (a, b) in enumerate(zip(chain[:-1], chain[1:], strict=True)):
+            old, now = at[b] - at[a], goal[k + 1] - goal[k]
+            R, part = shortest_arc(old, now), r.joints[a]
+            for j, n in enumerate(r.joints):
+                if n == part or n.startswith(part + "_") or (part == s + "lowarm" and n == s + "wrist_twist"):  # and its twist joints
+                    t = np.clip((at[j] - at[a]) @ old / (old @ old), 0, 1)
+                    bind[j, :3, :3] = R @ r.bind[j, :3, :3]
+                    bind[j, :3, 3] = at[j] + (1 - t) * (goal[k] - at[a]) + t * (goal[k + 1] - at[b])
+                    sizes[j] *= np.linalg.norm(now) / np.linalg.norm(old)
+    return dataclasses.replace(r, bind=bind, sizes=sizes)
+
+
 def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None) -> tuple[AttachedBody, dict]:
     """Our skeleton (with every attachment) and weights on a body in metres, Z up, facing -Y; ``points`` is held, not
     copied. ``template``: a schema skeleton of our anatomical body (made when None)."""
@@ -85,7 +112,7 @@ def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None) -> 
         from splatchar.full_body import zanatomy_body
 
         template = from_character(zanatomy_body(ligaments=False))
-    r = rig_mesh(points, faces, log=log)
+    r = on_the_bones(rig_mesh(points, faces, log=log))
     body = BodyMesh(points, faces, r.joint_indices, r.joint_weights, list(r.joints))
     sizes = {n: float(k) for n, k in zip(r.joints, r.sizes, strict=True)}
     best: tuple | None = None
