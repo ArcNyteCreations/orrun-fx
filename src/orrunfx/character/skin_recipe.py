@@ -201,7 +201,7 @@ PIGMENT = {"colour": (0.36, 0.62, 0.27), "strength": 1.0, "patches": 0.0, "patch
 SHINE = {"roughness": 0.4}
 SETTINGS: dict[str, dict] = {"tone": TONE, "pigment": PIGMENT, "shine": SHINE, **MARK}
 # the surface settings of the whole skin, with Blender's names where it has them
-SURFACE: dict[str, Any] = {"pores": 1.0, "wrinkles": 1.0, "roughness": 0.5, "oiliness": 1.0, "ior": 1.44, "specular": 0.5, "specular_tint": (1.0, 1.0, 1.0),
+SURFACE: dict[str, Any] = {"pores": 1.0, "wrinkles": 1.0, "definition": 0.0, "roughness": 0.5, "oiliness": 1.0, "ior": 1.44, "specular": 0.5, "specular_tint": (1.0, 1.0, 1.0),
            "anisotropic": 0.0, "coat": 0.05, "coat_roughness": 0.5, "coat_ior": 1.44, "coat_tint": (1.0, 1.0, 1.0),
            "sheen": 0.0, "sheen_roughness": 0.5, "sheen_tint": (1.0, 1.0, 1.0), "film": 0.0, "film_ior": 1.33,
            "scatter": 1.0}  # fmt: skip
@@ -296,8 +296,21 @@ def place(layer: Layer, ref: Reference, mask: Callable[[np.ndarray, np.ndarray],
 # fitted to palm against ventral forearm L* of 15 people (docs/plans/skin-traits.md, Sources)
 PALM_PIGMENT = 0.0030
 # what a mark adds to the pigment (melanin fraction, share of the skin's own) at darkness 1, and how brown-black it is
+# At definition 1 a freckle on light skin loses this share of its brown-black pigment and has this much more blood: a rendered one
+# was darker than the skin but no redder, and looked gray-green beside it (judged).
+FRECKLE_RED = (0.7, 0.6)
 MARK_LOOK = {"freckles": (0.09, 0.8), "moles": (0.28, 0.5), "age spots": (0.06, 0.45)}
+# The face's unevenness 1 to 7 mm across at definition 1: how far ln melanin and ln blood swing, the median of forehead, cheek,
+# nose and chin on three scanned heads. The heads differ by 2 to 3 times.
+FACE_FINE = {"melanin_1200um": 0.276, "melanin_3mm": 0.201, "blood_1200um": 0.211, "blood_3mm": 0.22}
+# Lips are "strongly redder" than the skin round them (914 women of four groups, mdedge.com/content/lips-color-characteristics-appear-
+# vary-ethnicity-age; no figures given). At definition 1 their epidermis is this thin, a* 16 where the
+# face has 11 (15 without); at 0.02 mm, a* 18, a rendered mouth looked like lipstick.
+LIPS_MM = 0.028
 ROUGH_LOOK = {"sebum": -0.22, "sweat": -0.12, "dryness": 0.22}  # what the skin's film does to its roughness
+# Oil lies in patches, so a highlight breaks up instead of ending in one clean edge (the idea is Humanoit's "oil variation",
+# github.com/azakhary/humanoit, MIT; nothing is copied). How far roughness swings at definition 1, by patch size in m: judged.
+OIL_PATCHES = {0.0025: 0.07, 0.007: 0.05}
 _ROUGH_MEAN = -0.22 * 0.15 - 0.12 * 0.08 + 0.22 * 0.15  # at the film of plain skin
 
 
@@ -396,7 +409,14 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
     sk = SO.Skin(*own.T)  # values_at takes one number a point
     v = values_at(sk, w, at.p, seed, extra["old"], extra["sun"], at.vein, 0.0, 0.0, extra["uneven"], extra["veins"]).base  # ty: ignore[invalid-argument-type]
     v = v.astype(np.float64)
-    mel, eu, epi = v[:, 0], v[:, 1], v[:, 4]
+    mel, eu, blood, epi = v[:, 0], v[:, 1], v[:, 2], v[:, 4]
+    much = float({**SURFACE, **skin.surface}["definition"])
+    if much > 0 and np.any(w["face"] > 0):  # the unevenness the shipped maps leave out, a few millimetres across
+        f = much * w["face"] * (1 - w["lips"]) * extra["uneven"]
+        mel *= np.exp(f * (FACE_FINE["melanin_1200um"] * value_noise(at.p, 0.0012, seed, 8) + FACE_FINE["melanin_3mm"] * value_noise(at.p, 0.003, seed, 9)))
+        blood *= np.exp(f * (FACE_FINE["blood_1200um"] * value_noise(at.p, 0.0012, seed, 10) + FACE_FINE["blood_3mm"] * value_noise(at.p, 0.003, seed, 11)))
+    if much > 0:
+        epi += (LIPS_MM - epi) * min(much, 1.0) * w["lips"]
     pad = np.maximum(w["palm"], w["sole"])
     epi *= thick ** (1 - pad)
     mel *= thick**pad
@@ -412,7 +432,9 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
             hit = c > 0
             more = c[hit] * (add * (0.06 / np.maximum(epi[hit], 0.06)) + share * mel[hit])
             if kind == "freckles":  # redder than the skin where it is light
-                eu[hit] -= 0.25 * np.minimum(c[hit], 1) * (1 - smoothstep(0.1, 0.25, mel[hit]))
+                fair = np.minimum(c[hit], 1) * (1 - smoothstep(0.1, 0.25, mel[hit]))
+                eu[hit] -= (0.25 + (FRECKLE_RED[0] - 0.25) * min(much, 1.0)) * fair
+                blood[hit] *= 1 + FRECKLE_RED[1] * min(much, 1.0) * fair
             else:
                 eu[hit] += (0.92 - eu[hit]) * np.minimum(c[hit], 1) * (1.0 if kind == "moles" else 0.6)
             mel[hit] += more
@@ -427,6 +449,10 @@ def values(skin: Skin, at: Points, seed: int = 0) -> Values:
     np.clip(v[:, 5], *SO.RANGES["scatter"], out=v[:, 5])
     film = sum(a * v[:, NAMES.index(k)] for k, a in ROUGH_LOOK.items()) - _ROUGH_MEAN
     rough = float(s["roughness"]) + float(s["oiliness"]) * film
+    if much > 0:
+        dull = 1 - np.max(np.stack([w["nail_bed"], w["lips"]]), axis=0)
+        for k, (size, a) in enumerate(OIL_PATCHES.items()):
+            rough = rough + much * a * dull * (0.4 + 0.6 * w["face"]) * value_noise(at.p, size, seed, 12 + k)
     for y in lay["shine"]:
         rough = rough + (y.p["roughness"] - rough) * _weight(y, at)
     pig = np.zeros((m, 3))

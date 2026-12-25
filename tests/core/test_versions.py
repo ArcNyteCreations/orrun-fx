@@ -31,7 +31,8 @@ OUTDATED = {"format21-field-paint-v1.orrun": ["crate", "crate_paint"],
             # from before the particle nodes could run on the card
             "format25-before-effects-particles.orrun": ["particle_source", "force_vortex", "force_point", "force_drag",
                                                         "particle_step", "particle_kill"],
-            "format28-terrain-v1.orrun": ["shape", "noise", "field"]}  # before the scanned ground
+            "format28-terrain-v1.orrun": ["shape", "noise", "field"],  # before the scanned ground
+            "format38-skin-surface-v1.orrun": ["surface"]}  # before Definition
 
 
 # -- the scene file format ---------------------------------------------------------------------------

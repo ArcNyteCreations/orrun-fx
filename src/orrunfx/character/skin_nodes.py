@@ -55,7 +55,7 @@ PART = {"part": (_pick("Part", R.PARTS, "Where on the body; wire a value into Ma
         "amount": (_n("Amount", 0.0, 1.0, help="Fades the whole node in and out"), 1.0)}  # fmt: skip
 
 
-def skin_node(name: str, label: str, settings: dict, wired=(), layer: str = "", first=False, summary=""):
+def skin_node(name: str, label: str, settings: dict, wired=(), layer: str = "", first=False, summary="", version=1, upgrade=None):
     """Register a skin node. ``settings``: name -> (spec, default). ``wired``: numbers a value wire may give. ``layer``: the
     kind of layer it adds (it then has a part, an amount and a mask); otherwise the function gives back the changed skin."""
     settings = {**(PART if layer else {}), **settings}
@@ -78,7 +78,7 @@ def skin_node(name: str, label: str, settings: dict, wired=(), layer: str = "", 
 
         cook.__doc__ = fn.__doc__
         node(name, label, "skin", "geometry", inputs=sockets, outputs=[SKIN_OUT], params={k: s for k, (s, _d) in settings.items()},
-             defaults={k: d for k, (_s, d) in settings.items()}, summary=summary)(cook)  # fmt: skip
+             defaults={k: d for k, (_s, d) in settings.items()}, summary=summary, version=version, upgrade=upgrade)(cook)  # fmt: skip
         return fn
 
     return register
@@ -222,7 +222,7 @@ G.KEY_EXTRA["skin_people"] = G.KEY_EXTRA["skin_details"] = _files
 _S = R.SURFACE
 
 
-@skin_node("skin_surface", "Skin Surface", {
+_SURFACE = {
     "pores": (_n("Pores", 0.0, 2.0, help="How large they are: 0 none, 1 as measured"), _S["pores"]),
     "wrinkles": (_n("Fine wrinkles", 0.0, 3.0, (0.0, 2.0), help="The skin's fine lines and the creases of the hands: 0 none, 1 as measured. "
                     "Age deepens them"), _S["wrinkles"]),
@@ -239,7 +239,16 @@ _S = R.SURFACE
     "sheen_tint": (_colour("Sheen tint"), _S["sheen_tint"]),
     "film": (_n("Thin film", 0.0, 100000.0, (0.0, 1000.0), 1.0, 0, "nm", "Rainbow colors, as on oil or fish skin"), _S["film"]),
     "film_ior": (_n("Thin film IOR", 1.0, 3.0, (1.0, 2.0)), _S["film_ior"]),
-}, wired=("pores", "wrinkles", "roughness", "oiliness", "scatter", "coat", "sheen", "film"), summary="Roughness {roughness}")  # fmt: skip
+}  # fmt: skip
+_SURFACE_WIRED = ("pores", "wrinkles", "roughness", "oiliness", "scatter", "coat", "sheen", "film")
+_DEFINITION = _n("Definition", 0.0, 3.0, (0.0, 2.0), help="How much close-up detail shows: deeper fine lines everywhere and, on the face, wider pores and the small "
+                 "differences in color measured on scanned heads (1 is their middle). 0 leaves faint lines and an even face")
+
+
+@skin_node("skin_surface", "Skin Surface", {"definition": (_DEFINITION, 1.0), **_SURFACE}, wired=("definition", *_SURFACE_WIRED),
+           summary="Definition {definition}, roughness {roughness}", version=2,
+           upgrade=lambda p: {**p, "definition": 0.0})  # fmt: skip
+@skin_node("skin_surface", "Skin Surface", _SURFACE, wired=_SURFACE_WIRED, summary="Roughness {roughness}")
 def _surface(ctx, skin, p):
     """The surface of the whole skin, with the settings Blender's Principled BSDF has for it."""
     return replace(skin, surface={**skin.surface, **p})

@@ -290,8 +290,6 @@ def covered(p: np.ndarray, W: np.ndarray, names: list[str], joints: dict) -> tup
     shorts = (p[:, 2] < waist) & (leg < 0.5) & (hand + arm < 0.5)
     return shirt, shorts
 
-
-
 @dataclass
 class Dressed:
     """A person's final mesh, every point a blend of the coarse ones."""
@@ -490,50 +488,32 @@ def dress_up(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, 
 
 
 # -- colours --------------------------------------------------------------------------------------------------------
-TONES = np.array([[243, 212, 194], [226, 186, 160], [198, 150, 118], [142, 98, 72], [84, 56, 43]], float)  # sRGB
-
-
-def skin_colour(tone: float) -> np.ndarray:
-    """The plain skin colour (sRGB 0..255) of a tone; one place, so a fuller skin recipe can take over."""
-    x = np.clip(tone, 0, 1) * (len(TONES) - 1)
-    i = min(int(x), len(TONES) - 2)
-    return TONES[i] + (x - i) * (TONES[i + 1] - TONES[i])
-
-
-def _points_colour(coarse: np.ndarray, spec: Spec, joints: dict) -> np.ndarray:
-    """(n, 3) sRGB of the coarse points: lips, mouth, ears, cheeks, nose, nails and faint blotches."""
-    from .skin_maps import value_noise
-
+def face_masks(coarse: np.ndarray) -> dict[str, np.ndarray]:
+    """0..1 a coarse point: the artists' masks, and the parts of the face the skin tools ask for."""
     d = data()
-    m = d["mask"]
-    base = skin_colour(spec.tone)
-    c = np.tile(base, (len(coarse), 1))
-    head = np.linalg.norm(joints["c_head"] - joints["c_neck"]) * 2.2
     eyes = coarse[part_points("eye")]
-    mid, half = eyes.mean(0), np.abs(eyes[:, 0]).mean()
+    mid, half = eyes.mean(0), np.abs(eyes[:, 0]).mean()  # everything is measured in half eye distances
+    x, z = np.abs(coarse[:, 0] - mid[0]) / half, (coarse[:, 2] - mid[2]) / half
+    front = coarse[:, 1] < mid[1] + 1.2 * half
 
-    def blob(x, z, r):
-        q = (coarse - mid)[:, [0, 2]] / half
-        near = np.exp(-(((np.abs(q[:, 0]) - x) ** 2 + (q[:, 1] - z) ** 2) / r**2))
-        return near * (coarse[:, 1] < mid[1] + 1.2 * half)
+    def blob(at_x, at_z, wide, high):
+        return np.exp(-(((x - at_x) / wide) ** 2) - ((z - at_z) / high) ** 2) * front
 
-    def mix(amount, to):
-        nonlocal c
-        a = np.clip(amount, 0, 1)[:, None]
-        c = (1 - a) * c + a * np.asarray(to, float)
+    return {**d["mask"], "nose_tip": blob(0.0, -1.35, 0.5, 0.42), "nose_bridge": 0.7 * blob(0.0, -0.55, 0.28, 0.5),
+            "cheekbones": blob(1.35, -1.35, 0.75, 0.75), "brow": blob(0.6, 1.15, 1.0, 0.45),
+            "hairline": blob(0.0, 2.2, 1.5, 0.35)}  # fmt: skip
 
-    flush = base * [1.0, 0.80, 0.78]
-    mix(0.45 * blob(1.35, -1.35, 0.75), flush)  # cheeks
-    mix(0.40 * blob(0.0, -1.35, 0.45), flush)  # nose
-    mix(0.25 * blob(1.0, -0.45, 0.45), base * [0.93, 0.86, 0.86])  # under the eyes
-    mix(0.5 * m["ears"], flush)
-    n1 = value_noise(coarse, float(0.18 * head), 5) - 0.5
-    n2 = value_noise(coarse, float(0.05 * head), 9) - 0.5
-    c = c * (1.0 + 0.05 * n1[:, None]) * (1.0 + 0.06 * n2[:, None] * [0.2, 1.0, 1.0])
-    mix(0.85 * m["lips"], base * [0.90, 0.62, 0.62])
-    mix(0.6 * m["fingernails"] + 0.6 * m["toenails"], base * [1.03, 0.92, 0.92])
-    mix(m["inside-mouth"] * (1 - m["lips"]), [138, 62, 60])
-    return np.clip(c, 0, 255)
+
+def skin_source(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, spec: Spec, seed: int = 0):
+    """The whole fine body as ``person_skin`` takes it."""
+    from .person_skin import source
+
+    S, quads, _corner, part = _fine()
+    body = triangles(quads[part == list(data()["part_names"]).index("body")])
+    used, inv = np.unique(body, return_inverse=True)
+    to = S.tocsr()[used]
+    masks = {k: to @ m for k, m in face_masks(coarse).items()}
+    return source(to @ coarse, inv.reshape(-1, 3), names, [joints[n] for n in names], to @ W, masks, spec.age, 1.0 if spec.sex == "male" else -1.0, seed), used
 
 
 def _eye_image(colour: str, size: int = 1024) -> np.ndarray:
@@ -559,24 +539,20 @@ def _cloth_image(colour, size: int = 64) -> np.ndarray:
     return np.full((size, size, 3), np.round(255 * np.clip(np.asarray(colour, float), 0, 1)), np.uint8)
 
 
-def look_of(mesh: Dressed, coarse: np.ndarray, spec: Spec, joints: dict, size: int = 2048):
-    """The person's materials as a body file's would be read (``look_read.FileLook``), for ``body_look.bake``."""
+def look_of(mesh: Dressed, spec: Spec, colour: np.ndarray, size: int = 2048):
+    """The person's materials as a body file's would be read (``look_read.FileLook``), for ``body_look.bake``. ``colour``:
+    the fine body's own (n, 3) sRGB, which the live view shows; renders get their skin from ``person_skin.wear``."""
     from splatchar.paint.texels import rasterize_uv
 
     from .look_read import FileLook, Material
-    from .skin_maps import value_noise
 
-    S, quads, corner, part = _fine()
+    _S, quads, corner, part = _fine()
     d = data()
     body = part == list(d["part_names"]).index("body")
-    colour = S @ _points_colour(coarse, spec, joints)
     t, tuv = triangles(quads[body]), triangles(corner[body])
     tx = rasterize_uv(t, tuv, size)
-    at = np.einsum("nk,nkc->nc", tx.bary, (S @ coarse)[t[tx.tri]])
     c = np.einsum("nk,nkc->nc", tx.bary, colour[t[tx.tri]])
-    fine = value_noise(at, 0.0035, 21) - 0.5
-    c *= 1.0 + 0.05 * fine[:, None] * [0.4, 1.0, 1.0]
-    img = np.tile(skin_colour(spec.tone).astype(np.uint8), (size, size, 1))
+    img = np.tile(np.median(c, 0).astype(np.uint8), (size, size, 1))
     img[tx.row, tx.col] = np.clip(c, 0, 255)
     img = _spread(img, tx.row, tx.col)
 
@@ -584,7 +560,7 @@ def look_of(mesh: Dressed, coarse: np.ndarray, spec: Spec, joints: dict, size: i
         orm = np.full((4, 4, 3), (255, round(255 * rough), 0), np.uint8)
         return Material(name, colour, orm, np.full((4, 4), 255, np.uint8), None, True)
 
-    mats = [mat("skin", img, 0.45), mat("eyes", _eye_image(spec.eyes), 0.08), mat("teeth", _cloth_image((0.87, 0.83, 0.75)), 0.2),
+    mats = [mat("skin", img, 0.5), mat("eyes", _eye_image(spec.eyes), 0.08), mat("teeth", _cloth_image((0.87, 0.83, 0.75)), 0.2),
             mat("tongue", _cloth_image((0.70, 0.36, 0.35)), 0.35), mat("shirt", _cloth_image(spec.shirt), 0.9),
             mat("shorts", _cloth_image(spec.shorts), 0.9)]  # fmt: skip
     uv = mesh.uv.copy()
@@ -609,12 +585,13 @@ def _spread(img: np.ndarray, row, col, steps: int = 6) -> np.ndarray:
 def build(name: str, spec: Spec, out_root: Path, look: bool = True, log=None) -> tuple[str, dict]:
     """Make the person and publish the package: (root layer, report)."""
     import json
+    import zlib
     from dataclasses import asdict
 
     from splatchar.bodyrig.weights import strongest
     from splatchar.package import publish
 
-    from . import body_look, face
+    from . import body_look, face, person_skin
     from .import_body import build_character
 
     spec.__post_init__()  # (it may have been changed since it was made)
@@ -639,13 +616,19 @@ def build(name: str, spec: Spec, out_root: Path, look: bool = True, log=None) ->
                             joint_indices=ji, joint_weights=jw)  # fmt: skip
     for (_i, centre, _r), side in zip(mesh.eyes, "lr", strict=True):
         ch.skeleton.bind[names.index(f"{side}_eye")][:3, 3] = centre
+        joints[f"{side}_eye"] = np.array(centre, float)  # the eyelids' skin is placed by it
     ch.source = "Body and face shapes: MakeHuman team, CC0. " + ch.source.replace("Imported body mesh (its own licence applies); ", "")
     pub = publish(ch, out_root, note=f"person, {spec.age:g} years")
     face.save(pub.path, [str(n) for n in d["face_names"]], mesh)
     (Path(pub.path).parent / "person.json").write_text(json.dumps(asdict(spec), indent=1), encoding="utf-8")
     if look:
-        report["look"] = body_look.bake(pub.path, mesh.points, mesh.tris, look_of(mesh, coarse, spec, joints),
-                                        spec.skin_mm or body_look.SKIN_MM)  # fmt: skip
+        seed = zlib.crc32(name.encode())  # nobody shares moles or fingerprints with someone else
+        src, used = skin_source(coarse, W, names, joints, spec, seed)
+        skin = person_skin.recipe(spec.tone, spec.age, seed)
+        colour = np.zeros((_fine()[0].shape[0], 3))
+        colour[used] = person_skin.colours(src, skin)
+        report["look"] = body_look.bake(pub.path, mesh.points, mesh.tris, look_of(mesh, spec, colour), spec.skin_mm or body_look.SKIN_MM,
+                                        wear=lambda st: person_skin.wear(st, src, skin, spec.age, seed))  # fmt: skip
     report["points"] = len(mesh.points)
     return str(pub.path), report
 
