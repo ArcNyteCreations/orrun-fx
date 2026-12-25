@@ -168,17 +168,20 @@ def thinned(r: np.ndarray, slack: float) -> np.ndarray:
 
 
 def filled(rs, shape: tuple[int, int]) -> np.ndarray:
-    """The mask (h, w) of rings given in pixels of a picture that size: even-odd, sampled in the middle of every pixel."""
-    from ..usermaps import Area
+    """Rings given in pixels of a picture (h, w) as a soft mask: how much of each pixel is inside, 0..1 (even-odd)."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF
 
-    out = np.zeros(shape, bool)
-    if not len(rs):
-        return out
-    A = Area(rs)
-    x0, y0 = np.maximum(np.floor(A.lo).astype(int), 0)
-    x1, y1 = np.minimum(np.ceil(A.hi).astype(int) + 1, [shape[1], shape[0]])
-    if x1 <= x0 or y1 <= y0:
-        return out
-    X, Y = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
-    out[y0:y1, x0:x1] = A.inside(X.ravel(), Y.ravel()).reshape(X.shape)
-    return out
+    im = QImage(shape[1], shape[0], QImage.Format.Format_Grayscale8)
+    im.fill(0)
+    path = QPainterPath()
+    path.setFillRule(Qt.FillRule.OddEvenFill)
+    for r in rs:
+        if len(r) >= 3:
+            path.addPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in r]))
+            path.closeSubpath()
+    p = QPainter(im)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.fillPath(path, QColor(255, 255, 255))
+    p.end()
+    return np.frombuffer(im.constBits(), np.uint8, count=im.bytesPerLine() * shape[0]).reshape(shape[0], -1)[:, : shape[1]].astype(np.float32) / 255.0

@@ -118,6 +118,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
     "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
                 "get_view_settings", "set_view_settings", "render_takes"),
+    # match a camera to a photo, trace things in it, lay them on the land (docs/PHOTO.md)
+    "photo": ("photo_match", "photo_info", "photo_known", "photo_solve", "photo_outline", "photo_remove_outline", "photo_paint", "photo_picture"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
                  "remove_light", "add_moon", "set_moon", "remove_moon", "set_sky_time"),  # ... moons, a real place's sky; presets, lamps, world, sweep (docs/plans/lighting.md)
     # whole objects: add, name, place, copy, key; several at once; attach to another object or a hand; groups (docs/ATTACH.md)

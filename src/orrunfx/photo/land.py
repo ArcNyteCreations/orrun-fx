@@ -41,13 +41,19 @@ def of_terrain(t) -> Land:
 @dataclass(frozen=True)
 class Table:
     """Round ``eye``: headings ``a`` (radians from +x, going up), distances ``r``; ``steep`` is the slope of the look at each place
-    (n_a, n_r), -inf off the land; ``over`` the steepest up to and with it."""
+    (n_a, n_r), -inf off the land; ``over`` the steepest up to and with it. ``end`` is where the land stops that way: the first
+    distance past it stands for that."""
 
     eye: np.ndarray
     a: np.ndarray
     r: np.ndarray
     steep: np.ndarray
     over: np.ndarray
+    end: np.ndarray
+
+    def far(self, i, j) -> np.ndarray:
+        """The distance that row ``i``, column ``j`` stands for."""
+        return np.minimum(self.r[j], self.end[i])
 
 
 def headings(cam: PhotoCamera, margin: float = 0.05) -> tuple[float, float]:
@@ -78,16 +84,21 @@ def table(land: Land, eye, a0: float, a1: float, n: int, m: int) -> Table:
     a = np.linspace(a0, a1, n)
     r = np.geomspace(NEAR, max(far, 2 * NEAR), m)
     steep = np.full((n, m), -np.inf, np.float32)
+    c, s = np.cos(a), np.sin(a)
+    with np.errstate(divide="ignore", invalid="ignore"):  # where each heading leaves the box
+        leave = [np.where(d > 0, (hi - e) / d, np.where(d < 0, (lo - e) / d, np.inf)) for d, e, lo, hi in ((c, eye[0], x0, x1), (s, eye[1], y0, y1))]
+    end = np.maximum(np.minimum(*leave), 0.0) * (1.0 - 1e-9)
+    first = np.minimum(np.searchsorted(r, end), m - 1)  # the first distance past the end
     rows = max(1, 1_000_000 // m)
     for i in range(0, n, rows):  # in pieces, so that a fine table doesn't need gigabytes in between
-        x = eye[0] + np.cos(a[i : i + rows, None]) * r
-        y = eye[1] + np.sin(a[i : i + rows, None]) * r
-        on = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+        d = np.minimum(r, end[i : i + rows, None])
+        x, y = eye[0] + c[i : i + rows, None] * d, eye[1] + s[i : i + rows, None] * d
+        on = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1) & (np.arange(m) <= first[i : i + rows, None]) & (d > 0)
         if on.any():
             t = np.full(x.shape, -np.inf)
-            t[on] = (np.asarray(land.height(x[on], y[on]), float) - eye[2]) / np.broadcast_to(r, x.shape)[on]
+            t[on] = (np.asarray(land.height(x[on], y[on]), float) - eye[2]) / d[on]
             steep[i : i + rows] = t
-    return Table(eye, a, r, steep, np.maximum.accumulate(steep, axis=1))
+    return Table(eye, a, r, steep, np.maximum.accumulate(steep, axis=1), end)
 
 
 def for_camera(land: Land, cam: PhotoCamera, fine: float = 1.0, margin: float = 0.05) -> Table:
@@ -102,7 +113,7 @@ def ridge(t: Table) -> np.ndarray:
     j = np.argmax(t.steep, axis=1)
     top = t.steep[np.arange(len(t.a)), j]
     ok = np.isfinite(top) & (j > 0)
-    r = t.r[j]
+    r = t.far(np.arange(len(t.a)), j)
     return np.stack([t.eye[0] + np.cos(t.a) * r, t.eye[1] + np.sin(t.a) * r, t.eye[2] + top * r], 1)[ok]
 
 
@@ -187,7 +198,8 @@ def hit(t: Table, rays: np.ndarray) -> np.ndarray:
     s0, s1 = t.over[i, j - 1], t.over[i, j]
     with np.errstate(invalid="ignore", divide="ignore"):
         u = np.where(np.isfinite(s0), (look - s0) / np.maximum(s1 - s0, 1e-12), 1.0)
-    r = t.r[j - 1] + np.clip(u, 0, 1) * (t.r[j] - t.r[j - 1])
+    near, far = t.far(i, j - 1), t.far(i, j)
+    r = near + np.clip(u, 0, 1) * (far - near)
     out[ok] = (t.eye + rays / flat[:, None] * r[:, None])[ok]
     return out
 
