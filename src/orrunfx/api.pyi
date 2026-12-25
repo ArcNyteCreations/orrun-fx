@@ -1032,11 +1032,12 @@ def combine_objects(object: str, other: str, how: str = 'cut') -> dict:
     [group: objects; changes the scene (undoable)]
     """
 
-def join_objects(objects: list) -> dict:
+def join_objects(objects: list, frame: float = 0.0) -> dict:
     """
     Make several solid shapes one object, so that joints can go between them (Rig mode) and they move as one. The first
     keeps its name, place and look, which all of it takes; the others become its parts, listed under it. A rig that the first
-    has already gets them as parts too. One undo step.
+    has already gets them as parts too. All stay where they are at ``frame``: the parts are let go from what they were attached to,
+    and what hung on them hangs on the whole. One undo step.
 
     [group: objects; changes the scene (undoable)]
     """

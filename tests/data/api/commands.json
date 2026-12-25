@@ -2326,6 +2326,7 @@
    "name": "required"
   },
   "join_objects": {
+   "frame": "optional",
    "objects": "required"
   },
   "key_object": {

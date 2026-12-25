@@ -54,3 +54,20 @@ def test_a_view_drawn_by_the_graphics_card_knows_when_it_is_behind(app, monkeypa
     assert v.behind(), "asked of the card, not on screen yet"
     busy[0] = False
     assert not v.behind()
+
+
+def test_a_changed_mesh_or_other_object_is_a_changed_picture(app, w):
+    from orrunfx.app.vk.surface import _same
+
+    settle(app, w)
+    v = w.viewport
+    was = v.picture_of()
+    assert _same(v.picture_of(), was)
+    for name, new in (("overlay_display", object()), ("overlay_effects", (object(),)), ("overlay_object_fields", (object(),)), ("overlay_templates", [object()])):
+        old = getattr(v, name)
+        setattr(v, name, new)
+        try:
+            assert not _same(v.picture_of(), was), name
+        finally:
+            setattr(v, name, old)
+    assert _same(v.picture_of(), was)

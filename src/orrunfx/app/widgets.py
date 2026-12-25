@@ -151,6 +151,8 @@ class EditorFocus(QObject):
     def install(cls, widget: QWidget, keys=()) -> EditorFocus:
         f = cls(widget, keys)
         widget.installEventFilter(f)
+        if isinstance(widget, QAbstractScrollArea):  # the mouse moves over its page
+            widget.viewport().installEventFilter(f)
         widget.setAttribute(Qt.WA_Hover, True)
         return f
 
@@ -159,7 +161,7 @@ class EditorFocus(QObject):
         if t == QEvent.Enter and self._may_take_focus():
             self.widget.setFocus(Qt.MouseFocusReason)
         elif (t == QEvent.MouseMove and not e.buttons() and not self.widget.hasFocus()  # back from a panel over it: no Enter then
-              and self.widget.childAt(e.position().toPoint()) is None and self._may_take_focus()):
+              and (obj is not self.widget or self.widget.childAt(e.position().toPoint()) is None) and self._may_take_focus()):
             self.widget.setFocus(Qt.MouseFocusReason)
         elif (t == QEvent.ShortcutOverride and e.key() in self.keys
               and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)):
@@ -171,6 +173,8 @@ class EditorFocus(QObject):
     def under_mouse() -> QWidget | None:
         """The editor the mouse is right over, not over a panel or a button in it."""
         w = QApplication.widgetAt(QCursor.pos())
+        if w is not None and isinstance(p := w.parentWidget(), QAbstractScrollArea) and p.viewport() is w:
+            w = p  # the node graph is drawn on a page inside it
         return w if w is not None and any(isinstance(c, EditorFocus) for c in w.children()) else None
 
     def _may_take_focus(self) -> bool:

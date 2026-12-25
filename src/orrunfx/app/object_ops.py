@@ -106,9 +106,9 @@ class ObjectOps(QObject, Picks):
         elif got is not None:
             self.win._graph_edit("duplicate_object", object=got[0])
 
-    def others(self) -> list[tuple[str, str]]:
-        """(id, name) of every solid shape the picked one can be cut with or joined to."""
-        got = self.current()
+    def others(self, key: str | None = None) -> list[tuple[str, str]]:
+        """(id, name) of every solid shape the picked one (or ``key``) can be cut with or joined to."""
+        got = self.current() if key is None else (key, True)
         if got is None or not got[1]:
             return []
         rows = [o for o in self.win.engine.list_objects()["objects"] if o["node"] and o["kind"] == "field"]
@@ -128,7 +128,7 @@ class ObjectOps(QObject, Picks):
             self.win.notice("Join needs two shapes or more: Shift+click them, then Ctrl+J", 5000)
             return
         looks = [SO.look(self.graph, k) for k in keys]
-        self.win._graph_edit("join_objects", objects=keys[::-1])
+        self.win._graph_edit("join_objects", objects=keys[::-1], frame=float(self.win.slider.value()))
         if any(x != looks[-1] for x in looks):
             self.win.notice(f"One object has one material: all of it takes {self.label(keys[-1])}'s", 7000)
 

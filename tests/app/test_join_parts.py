@@ -48,6 +48,70 @@ def test_joined_shapes_are_one_object_with_a_joint_that_bends_and_one_undo_parts
         e.join_objects([a])
 
 
+def ball(e, name: str, x: float, size: float = 0.2) -> str:
+    return e.add_shape("field_box", name=name, params={"size": [size] * 3, "center": [x, 0.0, 0.5]})["id"]
+
+
+def spans(e, node: str) -> list[list[float]]:
+    return np.round(e.field(node).bounds(), 2).tolist()
+
+
+def test_what_goes_into_a_rig_that_was_moved_can_be_jointed_and_stays_where_it_is():
+    e = Engine()
+    e.new_scene()
+    a, b = ball(e, "A", 0.0), ball(e, "B", 1.0)
+    r = e.rig_add(a)
+    e.place_object(a, location=[0.0, 2.0, 0.5], rotation=[0, 0, 90.0], scale=2.0)
+    was, there = np.array(spans(e, e.list_objects()["objects"][0]["node"])), np.array(spans(e, b))
+    undo = len(e._undo)
+    got = e.join_objects([a, b])
+    assert {a, b} <= set(e.field(r["pose"]).shapes()), "the new part is one the rig can joint"
+    now = np.array(spans(e, got["node"]))
+    assert np.allclose(now, [np.minimum(was[0], there[0]), np.maximum(was[1], there[1])], atol=0.05), "nothing moved"
+    assert len(e._undo) == undo + 1
+    e.undo()
+    assert np.allclose(spans(e, e.list_objects()["objects"][1]["node"]), there, atol=0.02)
+
+
+@pytest.mark.parametrize("child", ["part", "whole"])
+def test_an_attached_shape_that_is_joined_moves_once(child):
+    e = Engine()
+    e.new_scene()
+    a, b = ball(e, "A", 0.0), ball(e, "B", 1.0)
+    e.attach_object([b], a) if child == "part" else e.attach_object([a], b)
+    hat = ball(e, "Hat", 1.0, 0.1)
+    e.attach_object([hat], b)
+    e.place_object(a if child == "part" else b, location=[0.5 if child == "part" else 1.5, 0.0, 0.5])
+    e.join_objects([a, b])
+    from orrunfx.core import attach as AT
+
+    def seen(k):
+        return AT.Places(e.scene.graph, e.scene, 0.0, e.motion).place(k)[:3, 3]
+
+    end = e.list_objects()["objects"][0]["node"]
+    assert np.allclose(np.array(spans(e, end))[:, 0], [0.4, 1.6], atol=0.03), "both stay where they were"
+    assert not AT.parents_of(e.scene.graph, b) and not AT.parents_of(e.scene.graph, a)
+    was = seen(hat)
+    e.place_object(a, location=[1.5, 0.0, 0.5])
+    end = e.list_objects()["objects"][0]["node"]
+    assert np.allclose(np.array(spans(e, end))[:, 0], [1.4, 2.6], atol=0.03), "one object, moved once"
+    assert np.allclose(seen(hat) - was, [1.0, 0.0, 0.0], atol=1e-6), "what hung on a part goes with the whole"
+
+
+def test_join_parts_is_there_when_nothing_is_picked_and_a_click_picks_the_whole(app, w):
+    a, b, c = arm(lambda _c, **k: getattr(w.engine, _c)(**k))
+    w.engine.join_objects([a, b])
+    w._refresh_scene()
+    settle(app, w)
+    w.click_node(b)
+    assert w.ops.current()[0] == a, "one click picks the joined object"
+    w.edit_mode.set_mode("rig")
+    settle(app, w)
+    w.ops.alone()
+    w.deselect()
+    assert w.rig_mode.can_join() == [c]
+
+
 def test_rig_mode_says_what_is_missing_until_join_parts_does_it(app, w):
     a, b, c = arm(lambda _c, **k: getattr(w.engine, _c)(**k))
     w._refresh_scene()

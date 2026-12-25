@@ -2742,7 +2742,9 @@ class MainWindow(QMainWindow):
     def click_node(self, node: str) -> None:
         """A click on a surface in the view picks the object it is part of, as a click on its row in the list does: the
         same settings, and the arrows where it is. A double click goes into the shape that made that surface."""
-        key = SO.of_node(self.engine.scene.graph, node)
+        key, inside = SO.of_node(self.engine.scene.graph, node), SO.parents(self.engine.scene.graph)
+        while key in inside:  # a part of a joined object, a cutter: the whole of it
+            key = inside[key]
         end = self.ops.end(key) if key is not None else None
         self.pick_node(node if end is None or self.viewport.into_part else end)
 

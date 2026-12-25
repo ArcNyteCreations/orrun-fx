@@ -55,3 +55,22 @@ def test_the_first_frame_does_not_take_the_pose_at_the_playhead(app, w):
         parked[playhead] = [middle_at(f) for f in (0, 40)]
     assert np.allclose(parked[0], parked[40], atol=0.1), f"{parked}: the same but for the size of a brick"
     assert abs(parked[40][1] - parked[40][0] - 2) < 0.2, parked
+
+
+def test_the_frame_at_the_playhead_is_blurred_by_its_own_motion(app, w):
+    pytest.importorskip("orrunrender")
+    from orrunfx.app.final_render import shot_at
+    from orrunfx.render import orrun as O
+
+    k = add(app, w, "field_box")
+    w.engine.animate_objects([k], [2.0, 0.0, 0.0], 0.0, 40 / w.engine.scene.settings.fps)
+    w.set_play_range(0, 54)
+    w._refresh_scene()
+    w.slider.setValue(20)
+    w._refresh_flags()
+    settle(app, w)
+    live = w.viewport.overlay_field
+    live.fine = True
+    f = shot_at(w.viewport, w.engine, None, 20).fields[0]
+    assert f.near is not None
+    assert np.allclose(f.near, O.field_near(w.engine, live.node, 20)) and not np.allclose(f.near, O.field_near(w.engine, live.node, 0))

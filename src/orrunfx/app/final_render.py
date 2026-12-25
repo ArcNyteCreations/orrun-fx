@@ -224,6 +224,10 @@ def _shown_at(viewport, engine, camera=None, frame: int | None = None) -> O.Shot
             shot.fields = O.field_items(engine, disp, shot.frame) or shot.fields
         elif shot.frame != seen and engine.node_key(disp, float(shot.frame), g) != engine.node_key(disp, float(seen), g):
             shot.fields = O.field_items(engine, disp, shot.frame) or []  # a field that moves
+        else:  # the view's own, with the blur of this frame
+            for f in shot.fields:
+                if f.near is not None and f.name == live.node:
+                    f.near = O.field_near(engine, live.node, shot.frame)
     if not was and not engine.effect_outputs() and (live is not None or not disp):
         return shot
     shot.meshes = [m for m in shot.meshes if m.name.split(".")[0] not in was]

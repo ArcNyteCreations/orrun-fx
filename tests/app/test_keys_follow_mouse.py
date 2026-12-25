@@ -108,3 +108,24 @@ def test_a_name_half_typed_survives_the_list_being_filled_again(app, ready):
         press(w, k)
     settle(app, w)
     assert rows(w)[a] == "Legn" and not w.ops.moving
+
+
+def test_keys_go_to_the_node_graph_when_the_mouse_is_over_it(app, ready):
+    from orrunfx.app.widgets import EditorFocus
+
+    w = ready
+    add(app, w, "field_sphere")
+    w.toggle_drawer("Graph", True)
+    settle(app, w)
+    page = w.node_view.viewport()
+    p = page.rect().center()
+    s = number(w)
+    s.setFocus(Qt.FocusReason.MouseFocusReason)
+    QCursor.setPos(page.mapToGlobal(p))
+    assert EditorFocus.under_mouse() is w.node_view
+    press(w, Qt.Key_Home)
+    assert w.node_view.hasFocus()
+    w.outliner.setFocus()
+    at = QPointF(p)
+    QApplication.sendEvent(page, QMouseEvent(QMouseEvent.Type.MouseMove, at, page.mapToGlobal(at), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+    assert w.node_view.hasFocus()

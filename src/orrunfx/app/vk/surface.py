@@ -37,6 +37,13 @@ PACE_MS = 4  # while the last frame's GPU work is unfinished, the next frame wai
 BEHIND_S = 0.3  # a picture out of date for less than this is on its way, not late
 
 
+def _same(a, b) -> bool:
+    """Whether two pictures are made from the very same things."""
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+    return a == b if isinstance(a, (int, float)) else a is b
+
+
 def render_device():
     """The process's render device (SlangPy, Vulkan): (api, device)."""
     from orrunrender.slang import shared_device
@@ -251,9 +258,7 @@ class VkSurfaceWidget(QWidget):
         if self._drawing is not None and not self.gpu_busy():
             self._on_screen, self._drawing = self._drawing, None
         now, seen = self.picture_of(), self._on_screen
-        same = seen is not None and len(now) == len(seen) and all(
-            a == b if isinstance(a, (int, float)) else a is b for a, b in zip(now, seen, strict=True))
-        if same or not self.isVisible():
+        if seen is not None and _same(now, seen) or not self.isVisible():
             self._behind_since = None
             return False
         t = time.monotonic()

@@ -26,6 +26,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from ..core import scene_objects as SO
 from ..rig import solve as K
 from ..rig import spec as S
 from ..rig.commands import RIG_COMMANDS, RIG_READS
@@ -383,27 +384,34 @@ class RigMode(QObject, BoneTools):
             return "No joints yet: click the part that moves"
         return f"Now press J, then click the edge or pin {self.win.ops.label(self.parts[0])} turns on"
 
+    def model(self) -> str | None:
+        """The object in Rig mode, whatever is picked now."""
+        key, inside = SO.of_node(self.engine.scene.graph, self.pose_node), SO.parents(self.engine.scene.graph)
+        while key in inside:
+            key = inside[key]
+        return key
+
     def can_join(self) -> list[str]:
         """The other solid shapes that can become parts of this model: those picked before Rig mode, else all there are."""
-        ops = self.win.ops
-        there = [k for k, _name in ops.others()]
+        key = self.model()
+        there = [] if key is None else [k for k, _name in self.win.ops.others(key)]
         return [k for k in there if k in self.came_with] or there
 
     def join_parts(self) -> None:
         """Join Parts: with several shapes picked before Rig mode, those; else a list to choose from."""
         ops = self.win.ops
-        got, more = ops.current(), self.can_join()
-        if got is None or not more:
+        key, more = self.model(), self.can_join()
+        if key is None or not more:
             self.win.notice("There is no other solid shape to join it with: Add > Shape makes one", 5000)
         elif set(more) <= set(self.came_with):
-            ops.join([*more, got[0]])
+            ops.join([*more, key])
         else:
             def fill(m) -> None:
                 if len(more) > 1:
-                    m.addAction("All of Them", lambda: ops.join([*more, got[0]]))
+                    m.addAction("All of Them", lambda: ops.join([*more, key]))
                     m.addSeparator()
                 for k in more:
-                    m.addAction(ops.label(k), lambda k=k: ops.join([k, got[0]]))
+                    m.addAction(ops.label(k), lambda k=k: ops.join([k, key]))
             ops.popup(fill)
 
     def bind(self) -> None:

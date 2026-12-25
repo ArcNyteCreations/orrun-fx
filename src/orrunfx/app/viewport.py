@@ -1253,7 +1253,8 @@ class ViewportControls:
 
     def picture_of(self) -> tuple:
         """What a picture of the view is made from, to tell whether the one on screen shows it."""
-        return (self.scene, self.snapshot, self.overlay_field, self.overlay_frame)
+        return (self.scene, self.snapshot, self.overlay_field, self.overlay_frame, self.overlay_display,
+                tuple(self.overlay_effects), tuple(self.overlay_object_fields), tuple(self.overlay_templates))
 
     def shown_fields(self) -> list:
         """The LiveFields drawn as solid things: the active one and the scene's other objects."""
