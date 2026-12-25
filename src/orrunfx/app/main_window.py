@@ -163,7 +163,7 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
                  "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
-                 "create_zone", "bake_node", "clear_node_bake", "create_effect", "create_window", "add_to_window", "move_in_window", "take_from_window")
+                 "create_zone", "bake_node", "clear_node_bake", "create_effect", "effect_at_hits", "find_hits", "create_window", "add_to_window", "move_in_window", "take_from_window")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 KEY_COLOURS = {"keyed": "#ffbe33", "animated": "#7bd88f"}  # a setting's key mark: a key on this frame, keys on others
 JOINT_OWNER = "__joint__:"  # ... when it edits a joint of the selected solid
@@ -294,7 +294,7 @@ PANELS = {
                   ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
                   ("Fracture", ("pieces", "style", "seed", "impact", "impact_focus", "grain", "detail")),
                   ("Breaks Again", ("breaks", "max_pieces")),
-                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots", "fissure")),
+                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots", "cracks", "fissure")),
                   ("Rebar", ("rebar", "rebar_size")), ("Debris", ("shards", "dust_cloud", "debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
@@ -598,7 +598,7 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "remove_object": "Deleting it", "rename_object": "Renaming it", "terrain_build": "Building the terrain", "set_fabric": "Changing the fabric", "object_look": "Changing its look", "object_collides": "Changing what it stops",
               "show_object": "Showing or hiding it", "activate_object": "Selecting it", "key_object": "Keying it", "build": "Updating the scene",
               "create_camera": "Adding a camera", "set_render_settings": "Changing the render settings",
-              "create_zone": "Adding a zone", "create_effect": "Adding an effect", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
+              "create_zone": "Adding a zone", "create_effect": "Adding an effect", "effect_at_hits": "Looking for hits", "find_hits": "Looking for hits", "crack_along": "Drawing a crack", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
               "library_place": "Adding from the library",
               "new_person": "Making {name}", "change_person": "Changing {name}", "character_outfit": "Dressing {name}", "character_hair": "Doing {name}'s hair",
               "character_facial_hair": "Doing {name}'s beard and brows", "character_motion": "Moving {name}", "character_pose": "Posing {name}",
@@ -840,6 +840,10 @@ class MainWindow(QMainWindow):
 
         self.village_mode = VillageMode(self)  # Village mode: single buildings picked, moved and changed in the shot
         self.village_mode.attach()
+        from .crack_mode import CrackMode
+
+        self.crack_mode = CrackMode(self)  # Crack mode: draw where a breakable breaks
+        self.crack_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
         from .paint_mode import PaintMode
@@ -1152,6 +1156,9 @@ class MainWindow(QMainWindow):
                              tip="A crack that runs through the ground along a curve, starting on the frame on screen "
                                  "(put it where the foot lands). Uses the selected Field Spline, or makes a curve across "
                                  "the ground to bend in Curve mode")
+        self.act_crack = A("Draw a Crack", self.draw_crack, None, "mod_physics",
+                           tip="Draw on the selected breakable where it should break: drag a line over its surface. It opens "
+                               "there first when something hits it. With a Field Spline selected as well, that is the line")
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
@@ -1178,13 +1185,20 @@ class MainWindow(QMainWindow):
         self.field_smoke_menu.setIcon(icon("force_force"))
         for key, word, tip in self.SMOKES:
             self.field_smoke_menu.addAction(word, lambda k=key: self.field_to_smoke(k)).setToolTip(tip)
+        self.hits_menu = QMenu("Effect Where Things Hit")
+        self.hits_menu.setIcon(icon("force_force"))
+        for key, word, tip in self.HIT_EFFECTS:
+            self.hits_menu.addAction(word, lambda k=key: self.effect_at_hits(k)).setToolTip(tip)
+        self.hits_menu.addSeparator()
+        self.act_find_hits = self.hits_menu.addAction("Find Hits Again", self.find_hits_again)
+        self.act_find_hits.setToolTip("Look again after the shot has changed: plays it and refreshes the selected Hits node, or the only one")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
                                                self.act_cancel,
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
                                                self.act_field_collider, self.act_field_water, self.act_field_pour,
-                                               self.act_field_drain, self.field_mpm_menu, self.field_smoke_menu, None, self.act_fissure, self.act_join])
+                                               self.act_field_drain, self.field_mpm_menu, self.field_smoke_menu, None, self.act_crack, self.act_fissure, self.hits_menu, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -5649,6 +5663,17 @@ class MainWindow(QMainWindow):
             return
         self.send("field_to_physical", node=node)
 
+    def draw_crack(self) -> None:
+        """Simulate > Draw a Crack: on the selected breakable, by hand in the shot or along a selected Field Spline."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        chosen = {*self.node_view.selected_nodes(), self.selected_node, self.selected}
+        lines = [k for k in chosen if k in nodes and nodes[k]["type"] == "field_spline"]
+        solids = [b.name for b in self.engine.scene.breakables if b.name in chosen]
+        if len(lines) == 1 and len(solids) == 1:
+            self.send_args("crack_along", {"name": solids[0], "curve": lines[0]})
+            return
+        self.edit_mode.set_mode("crack")
+
     def ground_fissure(self) -> None:
         """Simulate > Ground Fissure from This Frame: along the selected Field Spline, or a new curve over the ground."""
         nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
@@ -5769,6 +5794,33 @@ class MainWindow(QMainWindow):
         self.send("smoke_from_model", node=node, effect=effect, name=name)
         self._select_after = name
         self._scene_changed(target)
+
+    HIT_EFFECTS = (("sparks", "Sparks", "Sparks fly off wherever the selected object hits something, harder hits throwing more"),
+                   ("dust", "Dust", "A puff of dust at the hardest hits of the selected object"),
+                   ("explosion", "Explosion", "A burst of fire at the hardest hits of the selected object"))
+
+    def effect_at_hits(self, kind: str) -> None:
+        """Simulate > Effect Where Things Hit: of the selected object, on the second selected one if there is one."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        known = {o.name for o in (*self.engine.scene.rigid_boxes, *self.engine.scene.animated_boxes, *self.engine.scene.breakables, *self.engine.scene.characters)}
+        solid = lambda k: k in known or k in nodes and G.NODE_TYPES[nodes[k]["type"]].cls in ("geometry", "field")  # noqa: E731
+        chosen = list(dict.fromkeys(k for k in (self.selected_node or self.selected, *self.node_view.selected_nodes()) if k and solid(k)))
+        seconds = min(max(self.slider.maximum() / max(self.engine.scene.settings.fps, 1), 0.5), 20.0)
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send_args("effect_at_hits", {"kind": kind, "of": chosen[0] if chosen else "", "against": chosen[1] if len(chosen) > 1 else "", "seconds": round(seconds, 2)})
+        self._scene_changed(target)
+
+    def find_hits_again(self) -> None:
+        """Simulate > Effect Where Things Hit > Find Hits Again."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        all_ = [k for k, n in nodes.items() if n["type"] == "hits"]
+        chosen = [k for k in (self.selected_node, self.selected, *self.node_view.selected_nodes()) if k in all_] or (all_ if len(all_) == 1 else [])
+        if not chosen:
+            self.notice("Select a Hits node first (it is inside the Sparks subnet)" if all_ else "No Hits node yet: add Sparks where things hit first")
+            return
+        self.send_args("find_hits", {"node": chosen[0]})
 
     def field_to_mpm(self, material: str, use: str) -> None:
         """Simulate > Sand, Snow or Mud from Field."""
@@ -5895,7 +5947,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "crack_along", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -5936,6 +5988,11 @@ class MainWindow(QMainWindow):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {len(result['parts'])} physical parts and {len(result['joints'])} joints"
                         + (f"; {'; '.join(result['notes'])}" if result["notes"] else ""), 8000)
+        if name in ("effect_at_hits", "find_hits") and isinstance(result, dict):
+            n = len(result["hits"])
+            self._scene_changed(self.slider.value())
+            first = f", the first on frame {result['hits'][0]['frame']:.0f}" if n else ""
+            self.notice(f"Found {n} hit{'s' * (n != 1)}{first}", 8000)
         if name == "create_fissure" and isinstance(result, dict):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {result['node']}: bend its path ({result['curve']}) in Curve mode; its settings are on the "
@@ -6030,6 +6087,8 @@ class MainWindow(QMainWindow):
             self.plant_mode.on_done(name, result)
         if name in VILLAGE_COMMANDS or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.village_mode.on_done(name, result)
+        if name in ("crack_along", "undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
+            self.crack_mode.on_done(name, result)
         if name in PLANT_COMMANDS and name not in PLANT_READS or name in VILLAGE_COMMANDS and name not in VILLAGE_READS:  # plants, villages, own maps and what was drawn on the land
             self._refresh_scene()
             self._update_undo_buttons()
@@ -6142,6 +6201,8 @@ class MainWindow(QMainWindow):
             self.plant_mode.on_failed(message)
         if message.startswith("building_change:"):
             self.village_mode.on_failed(message)
+        if message.startswith("crack_along:"):
+            self.crack_mode.on_failed(message)
         if message.startswith("land_draw:"):
             self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:

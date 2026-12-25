@@ -849,6 +849,25 @@ def create_effect(kind: str, name: str | None = None, position: list | None = No
     [group: effects; changes the scene (undoable)]
     """
 
+def effect_at_hits(kind: str = 'sparks', of: str = '', against: str = '', seconds: float = 3.0, least_speed: float = 2.0, again: float = 0.15, name: str = '', most: int = 8) -> dict:
+    """
+    Sparks, dust or an explosion where and when things hit each other, as a sword on a shield or a stone on the ground. Plays the
+    shot (a private copy) for ``seconds`` and finds each hit between solid things: boxes, breakables, characters, the ground, and any
+    mesh or field node you name. of: only hits of this object, against: only hits on that one ("ground" too); empty is any.
+    least_speed [m/s] straight into the surface leaves softer touches out. sparks: a subnet with a Hits node; dust and explosion: a
+    Gas Source at each of the ``most`` hardest hits, from its frame on. After the shot changes: find_hits, or make them again.
+
+    [group: effects; changes the scene (undoable)]
+    """
+
+def find_hits(node: str) -> dict:
+    """
+    Look for the hits of a Hits node again, after the shot has changed: plays the shot (a private copy) with the node's own
+    settings and keeps every hit's frame, place, normal and speed on it. One undo step.
+
+    [group: effects; changes the scene (undoable)]
+    """
+
 
 # --- move ------------------------------------------------------------------------------------------------
 
@@ -1920,6 +1939,17 @@ def create_fissure(target: list | None = None, origin: list | None = None, curve
     ground: the breakable box it runs through (none: the one under the start, or a new concrete slab under the whole
     curve). settings: the Ground Fissure node's speed, ease, width, reach, depth, jag, branches, lift, burst; change
     them later with set_node_param. One undo step.
+
+    [group: destruction; changes the scene (undoable)]
+    """
+
+def crack_along(name: str, points: list | None = None, curve: str | None = None, strength: float | None = None, size: float | None = None, clear: bool = False) -> dict:
+    """
+    Draw a crack on a breakable: its pieces' borders follow the line, straight in from the surface, and it opens there
+    first. ``points`` ([x, y, z] each, in the world) lie on its surface; or give ``curve``, a Field Spline's name. Lines
+    add up; ``clear`` takes the old ones away first (alone: all of them). strength: the glue along all its lines, times
+    the usual (0.4 unless set). size: the pieces beside the lines [m], 0 for half the usual. The lines move and turn with
+    the breakable. One undo step.
 
     [group: destruction; changes the scene (undoable)]
     """

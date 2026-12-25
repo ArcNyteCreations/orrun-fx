@@ -430,6 +430,8 @@ fx = create_effect(kind="portal", position=[0, 0, 1], size=1.0)
 set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # any setting in fx["params"]
 ```
 
+Sparks, dust or an explosion where things hit each other: `effect_at_hits(kind="sparks", of="sword", against="shield")` plays the shot, finds each hit's frame and place, and sets the effect off there. After changing the shot, `find_hits(node=...)` refreshes its Hits node. `crack_along(name="wall", points=[[x, y, z], ...])` draws the line a breakable breaks along.
+
 ### Taps, hoses and drains
 
 `create_tap` brings water in or takes it out: tap, hose, shower, burst, spring (a box kept full), drain, pump. It is a Water node with `flow` set to `inflow` or `outflow`, and it joins the scene's full water (not a river). Water leaves along the shape's own Z.

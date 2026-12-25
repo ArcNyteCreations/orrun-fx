@@ -56,7 +56,7 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
-                                                             "active_from", "spots", "fissure", *_MOTION), "sculpt_layer": ("gens",),
+                                                             "active_from", "spots", "cracks", "fissure", *_MOTION), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push", "model", "rotation", "grow", "skin", "speed",
                                "spread", "substeps", "trails", "trail_speed", "trail_spread", "trail_size", "trail_time", "trail_least"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
@@ -405,10 +405,10 @@ _BREAKABLE_DEFAULTS = {
     "impact": (0.0, 0.0, 0.5), "impact_focus": 0.0, "grain": (0.0, 0.0, 0.0), "detail": 0.05, "strength": 1.0,
     "debris": 1.0, "dust": 1.0, "glue": "on", "anchored": "on", "sound_material": "auto", "inside": "",
     "shards": 0.0, "dust_cloud": 0.0, "breaks": 0, "max_pieces": 0, "bend": 0.0, "rebar": 0.0, "rebar_size": 0.012,
-    "active_from": 0, "spots": "", "fissure": "", "friction": -1.0, **_STILL,
+    "active_from": 0, "spots": "", "cracks": "", "fissure": "", "friction": -1.0, **_STILL,
 }  # fmt: skip
 _BREAKING = ("shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size", "active_from", "spots",
-             "fissure")
+             "cracks", "fissure")
 
 
 def breakable_from_params(name: str, p: dict) -> Breakable:
@@ -2424,6 +2424,7 @@ from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EF
 from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
+from . import hit_nodes  # noqa: E402,F401  (registers Hits and Burst from Hits: docs/DESTRUCTION.md)
 from . import move_nodes  # noqa: E402,F401  (registers Move, from here to there: docs/MOVE.md)
 from . import model_nodes  # noqa: E402,F401  (registers the Library's ready-made models: docs/LIBRARY.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)

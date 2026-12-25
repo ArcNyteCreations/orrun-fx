@@ -754,6 +754,10 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "spots": ParamSpec("Spots", text=True, max_len=16384,
                            help="Weak and strong places (JSON list; each: at, radius in metres, strength times the "
                                 "usual, pieces: how many more to cut there)"),
+        "cracks": ParamSpec("Cracks", text=True, max_len=262144,
+                            help="Cracks drawn on it (Simulate > Draw a Crack): it breaks along these lines first. JSON: "
+                                 "lines, each a list of points in the object's own coordinates; strength, the glue on them "
+                                 "times the usual; size, the pieces beside them in metres, 0 for half the usual"),
         "fissure": ParamSpec("Fissure", text=True, max_len=65536,
                              help="A crack that runs through this ground along a path (JSON: path, a list of points "
                                   "whose last is the target; start frame, speed, width, branches...). Pieces are then "

@@ -53,7 +53,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch", "add_size", "set_size", "remove_size", "place_hardware",
                 "pattern_image", "auto_sew", "trace_pattern"),
     "hair": ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats", "bake_hair_hull"),
-    "destruction": ("create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
+    "destruction": ("create_fissure", "crack_along", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
                     "destruction_sound"),
     "fields": ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list", "field_damage_remove",
                "field_damage_from_sim", "field_pull", "field_bevel", "field_slot", "field_loopcut",
@@ -97,7 +97,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
             "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
     "move": ("animate_move", "animate_objects", "stop_moving"),  # from here to there, without keys (docs/MOVE.md)
-    "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
+    "effects": ("list_effects", "create_effect", "effect_at_hits", "find_hits"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "windows": ("list_windows", "create_window", "add_to_window", "move_in_window", "take_from_window"),  # game windows in the scene (docs/WINDOWS.md)
     "forces": ("list_force_presets", "create_force"),  # wind, vortex, magnet (docs/FORCES.md)
     "taps": ("list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model"),  # taps, hoses, drains, water or sand from a model (docs/LIQUID.md, docs/MPM.md)

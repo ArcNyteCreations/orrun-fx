@@ -199,6 +199,7 @@
    "bend": 0.0,
    "bounce": 0.0,
    "breaks": 0,
+   "cracks": "",
    "debris": 1.0,
    "density": 0.0,
    "detail": 0.05,
@@ -271,6 +272,7 @@
    "bend": 0.0,
    "bounce": 0.0,
    "breaks": 1,
+   "cracks": "",
    "debris": 1.0,
    "density": 0.0,
    "detail": 0.05,
@@ -4483,6 +4485,20 @@
   ],
   "params": {}
  },
+ "hits@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "again": 0.15,
+   "against": "",
+   "found": "",
+   "least_speed": 2.0,
+   "of": "",
+   "seconds": 3.0
+  }
+ },
  "hold_frames@1": {
   "inputs": [
    "geometry"
@@ -6566,6 +6582,26 @@
    ],
    "radius": 0.0,
    "strength": 20.0
+  }
+ },
+ "particle_burst@1": {
+  "inputs": [
+   "geometry",
+   "hits"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": 0.5,
+   "bounce": 0.5,
+   "count": 150,
+   "full_speed": 6.0,
+   "life": 0.6,
+   "life_spread": 0.4,
+   "seed": 0,
+   "size": 0.003,
+   "spread": 4.0
   }
  },
  "particle_collide@1": {

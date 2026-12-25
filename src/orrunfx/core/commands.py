@@ -1619,6 +1619,66 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         return out
 
     @_guarded(mutates=True)
+    def crack_along(self, name: str, points: list | None = None, curve: str | None = None, strength: float | None = None,
+                    size: float | None = None, clear: bool = False) -> dict:
+        """Draw a crack on a breakable: its pieces' borders follow the line, straight in from the surface, and it opens there
+        first. ``points`` ([x, y, z] each, in the world) lie on its surface; or give ``curve``, a Field Spline's name. Lines
+        add up; ``clear`` takes the old ones away first (alone: all of them). strength: the glue along all its lines, times
+        the usual (0.4 unless set). size: the pieces beside the lines [m], 0 for half the usual. The lines move and turn with
+        the breakable. One undo step."""
+        import numpy as np
+
+        from ..destruction import cracks as CR
+        from ..destruction.build import _rotation, world_mesh
+        from ..fields import curves as CV
+        from .curve_nodes import curve_points
+
+        graph = self.scene.graph
+        br = next((b for b in self.scene.breakables if b.name == name), None)
+        if br is None:
+            raise CommandError(f"{name!r} is not a breakable")
+        if name not in graph["nodes"] or "cracks" not in graph["nodes"][name]["params"]:
+            raise CommandError(f"{name!r} is made by another node, which has no cracks of its own")
+        if br.fissure:
+            raise CommandError(f"{name!r} has a Ground Fissure, which decides its pieces")
+        if points is not None and curve is not None:
+            raise CommandError("give points or a curve, not both")
+        if points is None and curve is None and not clear and strength is None and size is None:
+            raise CommandError("give points or a curve")
+        old = CR.parse(br.cracks)
+        lines = [] if clear or old is None else list(old.lines)
+        line = None
+        if curve is not None:
+            n = graph["nodes"].get(curve)
+            if n is None or n["type"] != "field_spline":
+                raise CommandError(f"{curve!r} is not a Field Spline")
+            pts = curve_points(curve, n["params"].get("points", ""))
+            if len(pts) < 2:
+                raise CommandError(f"{curve!r} needs at least two points")
+            line = CV.sample(CV.recalc(pts), False, n["params"].get("type", "bezier"), 8)[0]
+        elif points is not None:
+            try:
+                line = np.asarray(points, float).reshape(-1, 3)
+            except (TypeError, ValueError):
+                raise CommandError("points is a list of [x, y, z]") from None
+        if line is not None:
+            if len(line) < 2 or not np.isfinite(line).all() or np.ptp(line, axis=0).max() < 1e-5:
+                raise CommandError("a crack needs two different places")
+            v, f = world_mesh(br)
+            if CR.sheet(line, v, f, max(float(np.linalg.norm(np.ptp(v, axis=0))) / 40, 1e-4)) is None:
+                raise CommandError(f"the line does not lie on {name!r}")
+            lines.append(tuple(map(tuple, ((line - np.asarray(br.position, float)) @ _rotation(br.rotation)).tolist())))
+        c = CR.Cracks(tuple(lines), float(strength if strength is not None else old.strength if old else 0.4),
+                      float(size if size is not None else old.size if old else 0.0))
+        value = CR.text(c) if lines else ""
+        try:
+            CR.parse(value)
+        except ValueError as e:
+            raise CommandError(str(e)) from None
+        self._edit(f"crack {name}", lambda g: g.set_param(name, "cracks", value))
+        return {"name": name, "lines": len(lines), "strength": c.strength, "size": c.size}
+
+    @_guarded(mutates=True)
     def add_joint(self, name: str, a: str, b: str = "world", kind: str = "weld", point: list[float] | None = None,
                   axis: list[float] | None = None, break_force: float = 0.0, break_torque: float = 0.0,
                   force_per_metre: float = 0.0, fasteners: int = 0, spacing: float = 0.0,
@@ -4208,7 +4268,7 @@ COMMANDS = [
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
-    "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
+    "create_fissure", "crack_along", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
