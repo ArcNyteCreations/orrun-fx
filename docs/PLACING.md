@@ -24,8 +24,8 @@ objects of their own in one group, so any of them can still be moved, or dropped
 A cluttered bench in three steps: put the tools roughly over it, pick them, Drop and Settle. For a fuller one, Drop Copies of small things
 onto the bench afterwards; they land on and between the tools.
 
-What a simulation moves, the land, lamps and cameras can't be dropped. Up to 400 things fall at once. Fourteen pieces of fruit
-into a crate take about half a minute on a plain processor.
+What a simulation moves, the land, lamps and cameras can't be dropped. Up to 400 things fall at once. A dozen pieces of
+fruit into a basket take about half a minute on a plain processor.
 
 ## Reference pictures
 

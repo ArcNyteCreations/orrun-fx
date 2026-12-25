@@ -13,6 +13,7 @@ import numpy as np
 
 from . import attach as AT
 from . import groups as GR
+from . import instances as I
 from . import nodegraph as G
 from . import scene_objects as SO
 from . import validate as V
@@ -661,7 +662,11 @@ class AttachCommands:
         if self._child(key)[1] == "shape":
             node = self._shape(key)[1]
             f = self.field(node, frame)
-            box = f.bounds() if f is not None else self.geometry(node, frame=frame).bounds()
+            if f is not None:
+                box = f.bounds()
+            else:
+                geo = self.geometry(node, frame=frame)
+                box = I.box_of(geo) if geo.count("point") else None  # (with the copies of a hung thing where they are)
             if box is not None and np.all(np.abs(np.asarray(box, float)) < 1e5):
                 return np.asarray(box[0], float), np.asarray(box[1], float)
         p = (self._places(frame).carried(key) @ self._own(key, frame))[:3, 3]

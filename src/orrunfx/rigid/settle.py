@@ -26,6 +26,8 @@ FULL = 0.9  # a thing that fills this much of its hull falls as its hull
 TILE_PARTS = 24  # and one tile of what it falls on
 TILE = 5.0  # a tile of a large thing is this many sizes of what falls on it
 MOST_TILES = 160
+TILES_EACH = 40  # and as many more for each thing that falls, up to
+ALL_TILES = 1200
 SKIN = 2500  # points of a surface that are looked at for gaps and overlaps
 SHELL = 0.002  # half the thickness of a sheet that shuts nothing in, of its size
 MOST_SHELL = 0.001  # [m]
@@ -288,9 +290,9 @@ def _coarse(h: Hull) -> Hull:
     return _hull(c.com + c.verts * (h.volume / c.volume) ** (1.0 / 3.0), CORNERS) or c
 
 
-def tiles(shape, lo, hi, size: float, room: int) -> list[Hull]:
+def tiles(shape, lo, hi, size: float, room: int, places: tuple[np.ndarray, np.ndarray] | None = None) -> list[Hull]:
     """The part of a large still shape in the box ``lo`` to ``hi``, cut into tiles of ``size`` so that each is as fine as what falls
-    on it needs."""
+    on it needs. ``places`` (low and high corners [x, y]): only the tiles that meet one of these."""
     deep = np.array([0.0, 0.0, size if shape.land else 0.0])
     a, b = np.maximum(lo, shape.lo - deep), np.minimum(hi, shape.hi)
     if np.any(b <= a):
@@ -304,6 +306,14 @@ def tiles(shape, lo, hi, size: float, room: int) -> list[Hull]:
     at = np.moveaxis(np.indices(n), 0, -1).reshape(-1, 3)
     step = (b - a) / n
     c = a + (at + 0.5) * step
+    if places is not None:
+        half = 0.5 * step[:2]
+        met = np.zeros(len(at), bool)
+        for p, q in zip(*places, strict=True):
+            met |= np.all((c[:, :2] + half >= p) & (c[:, :2] - half <= q), axis=1)
+        at, c = at[met], c[met]
+    if not len(at):
+        return []
     reach = 0.5 * float(np.linalg.norm(step))
     at = at[np.abs(shape.signed(c)) <= reach]  # those the surface passes through
     if len(at) > room:
@@ -417,7 +427,7 @@ def fall(things: list[Thing], statics: list, *, gravity: float = 9.81, density: 
          damping: tuple[float, float] = (0.04, 0.1), substeps: int = 8, iterations: int = 8, seconds: float = 10.0, keep_path: bool = False,
          inside: Callable[[np.ndarray, np.ndarray], bool] | None = None, tell: Callable[[int, int], None] | None = None):
     """Let ``things`` fall onto ``statics`` until they lie still, at most ``seconds``: (a matrix per thing, whether they lie still, the
-    seconds it took, the path). ``inside(lo, hi)`` false stops it: they left the place the statics were made for (None is returned)."""
+    seconds it took, the path). ``inside(lo, hi)``, the corners of each thing's box, false stops it: they left the place the statics were made for (None is returned)."""
     from scipy.spatial.transform import Rotation
 
     bodies, groups = [], []
@@ -442,7 +452,7 @@ def fall(things: list[Thing], statics: list, *, gravity: float = 9.81, density: 
             raise SettleError("the fall got out of hand: start them further apart")
         R = Rotation.from_quat(_rows(core, "q", 4)[:n].astype(float)).as_matrix()
         now = [np.concatenate([local[i] @ R[i].T + x[i] for i in ids]) for ids in groups]
-        return np.stack([_pose(a, b) for a, b in zip(at0, now, strict=True)]), np.min([p.min(0) for p in now], 0), np.max([p.max(0) for p in now], 0)
+        return np.stack([_pose(a, b) for a, b in zip(at0, now, strict=True)]), np.stack([p.min(0) for p in now]), np.stack([p.max(0) for p in now])
 
     path: list[np.ndarray] = [np.stack([t.M for t in things])] if keep_path else []
     frames, still = max(1, round(seconds / STEP)), False
@@ -565,7 +575,12 @@ def touch_up(things: list[Thing], still: list, floor) -> tuple[list[float], list
             t.M[2, 3] += down
         if np.linalg.norm(t.M[:3, 3] - was[:3, 3]) > 2.0 * far:  # an open mesh said nonsense: better a hair wrong
             t.M = was
-    left = [world.of(k, range(len(things)), 0.06 * things[k].shape.size)[0] for k in range(len(things))]
+    return _left(world)
+
+
+def _left(world: _World) -> tuple[list[float], list[float]]:
+    """(gap, overlap) of each thing; a gap of more than a few percent of its size counts as that much."""
+    left = [world.of(k, range(len(world.things)), 0.06 * t.shape.size)[0] for k, t in enumerate(world.things)]
     return [max(d, 0.0) for d in left], [max(-d, 0.0) for d in left]
 
 
@@ -597,8 +612,11 @@ def settle(things: list[Thing], still: list, *, plane: float | None = 0.0, shape
             t.parts = solids(t.shape, shape)
         if not len(t.skin):
             t.skin = t.shape.skin()
+        core = np.array([h.com for h in t.parts])  # points well inside it: surfaces alone don't tell that two are in the same place
+        t.skin = np.concatenate([t.skin, core[t.shape.signed(core) < 0.0]])
     at = [t.skin @ t.M[:3, :3].T + t.M[:3, 3] for t in things]
-    lo, hi = np.min([p.min(0) for p in at], 0), np.max([p.max(0) for p in at], 0)
+    los, his = np.stack([p.min(0) for p in at]), np.stack([p.max(0) for p in at])
+    lo, hi = los.min(0), his.max(0)
     sizes = np.array([t.shape.size for t in things])
     floor = None if plane is None else (lambda p: p[:, 2] - plane)
     small = float(np.median(sizes))
@@ -613,23 +631,24 @@ def settle(things: list[Thing], still: list, *, plane: float | None = 0.0, shape
         b = np.array([hi[0] + side, hi[1] + side, hi[2] + float(sizes.max())])
         under: list = [] if plane is None else [Plane((0.0, 0.0, plane), friction=how.get("friction", 0.5))]
         near = [(i, s) for i, s in enumerate(still) if np.all(s.lo <= b) and np.all(s.hi >= a)]
-        room = MOST_TILES
+        room = min(MOST_TILES + TILES_EACH * len(things), ALL_TILES)
+        round_each = los[:, :2] - side, his[:, :2] + side
         for m, (i, s) in enumerate(near):
             say("ground", m, len(near))
             if s.size <= TILE * small and not s.land:
                 hulls = whole[i] if i in whole else solids(s, most=4 * TILE_PARTS)
                 whole[i] = hulls
             else:
-                hulls = tiles(s, a, b, TILE * small, room)
+                hulls = tiles(s, a, b, TILE * small, room, round_each)
                 room = max(1, room - len(hulls) // 4)
             under += [Part(h, h.com, friction=how.get("friction", 0.5), bounce=how.get("bounce", 0.0)) for h in hulls]
         bottom = -math.inf if plane is not None else min([s.lo[2] for _i, s in near] or [lo[2]]) - 4.0 * float(sizes.max())
         last = grow == 8.0
 
-        def here(p, q, a=a, b=b, bottom=bottom, last=last):
-            if p[2] < bottom:
+        def here(p, q, where=round_each, bottom=bottom, last=last):
+            if p[:, 2].min() < bottom:
                 raise SettleError("there is nothing under them to land on")
-            return last or bool(np.all(p[:2] >= a[:2]) and np.all(q[:2] <= b[:2]))
+            return last or bool(np.all(p[:, :2] >= where[0]) and np.all(q[:, :2] <= where[1]))
 
         got = fall(things, under, keep_path=keep_path, inside=here, tell=lambda f, n: say("fall", f, n), **how)
         if got is not None:
@@ -639,7 +658,7 @@ def settle(things: list[Thing], still: list, *, plane: float | None = 0.0, shape
     for t, M in zip(things, moves, strict=True):
         t.M = M.copy()
     say("touch", 0, 1)
-    gap, overlap = touch_up(things, still, floor) if at_rest else ([0.0] * len(things), [0.0] * len(things))
+    gap, overlap = touch_up(things, still, floor) if at_rest else _left(_World(things, still, floor))
     moves = [t.M for t in things]
     if path:
         path[-1] = np.stack(moves)

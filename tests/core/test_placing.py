@@ -191,6 +191,68 @@ def test_a_falling_thing_is_not_pushed_by_its_own_rope():
     assert rests_at(e, a) == pytest.approx(0.0, abs=2e-3) and np.allclose(bounds(e, a)[0][:2], -0.1, atol=2e-3)
 
 
+@pytest.mark.parametrize("both", [True, False])
+def test_copies_in_the_very_same_place_come_to_rest_on_each_other(both):
+    e = Engine()
+    a = box(e, "Box", (0, 0, 0.1), (0.2, 0.2, 0.2))
+    b = e.duplicate_object(a)["id"]
+    got = e.settle_objects([a, b] if both else [b])
+    assert got["still"] and got["overlap"] < 1e-3
+    lows = sorted(bounds(e, k)[0][2] for k in (a, b))
+    assert lows == pytest.approx([0.0, 0.2], abs=3e-3)
+    assert np.abs(matrix(e, b)[:2, 3] - matrix(e, a)[:2, 3]).max() < 0.05  # nothing shot away
+
+
+def test_a_fall_that_runs_out_of_time_says_what_is_left():
+    e = Engine()
+    a = box(e, "Box", (0, 0, 5.0), (0.2, 0.2, 0.2))
+    got = e.settle_objects([a], seconds=0.5)
+    assert not got["still"] and got["gap"] > 0.005
+
+
+def test_small_things_far_apart_on_a_wide_floor():
+    e = Engine()
+    e.add_shape("grid", "Floor", {"center": [0.0, 0.0, 0.5], "size": [10.0, 10.0, 0.0], "rows": 2, "columns": 2})
+    keys = [box(e, f"Die {i}", (3.0 * x, 3.0 * y, 0.8), (0.05, 0.05, 0.05)) for i, (x, y) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1)))]
+    got = e.settle_objects(keys)
+    assert got["still"] and [bounds(e, k)[0][2] for k in keys] == pytest.approx([0.5] * 4, abs=2e-3)
+
+
+def test_things_rest_on_a_field_shape():
+    e = Engine()
+    e.add_shape("field_sphere", "Boulder", {"center": [0.0, 0.0, 0.0], "radius": 0.5})
+    a = box(e, "Brick", (0.0, 0.0, 0.6), (0.1, 0.1, 0.05))
+    assert rests_at(e, a) == pytest.approx(0.5, abs=2e-3)
+
+
+def test_the_land_stays_where_it_is():
+    e = Engine()
+    e.create_node("terrain_macro", "hills")
+    e.create_node("terrain_to_field", "land")
+    e.connect("hills", "terrain", "land", "terrain")
+    e.set_node_flag("land", "display")
+    with pytest.raises(CommandError, match="land stays"):
+        e.settle_objects(["land"])
+
+
+@pytest.mark.slow  # half a minute on a processor
+def test_a_cluttered_bench_in_three_steps():
+    """Long and flat things laid roughly over a bench, some over others, settled; then small ones dropped between them."""
+    e = Engine()
+    box(e, "Bench", (0, 0, 0.45), (1.4, 0.7, 0.1))
+    tools = []
+    for i in range(6):
+        k = box(e, f"Tool {i}", (0, 0, 0), (0.3 + 0.03 * i, 0.04, 0.02))
+        e.transform_object(k, move=[-0.4 + 0.16 * i, 0.03 * (i % 3), 0.52 + 0.04 * i], turn=[0.0, 0.0, 50.0 * i])
+        tools.append(k)
+    got = e.settle_objects(tools)
+    assert got["still"] and got["gap"] < 2e-3 and got["overlap"] < 2e-3
+    assert max(bounds(e, k)[0][2] for k in tools) < 0.55 and max(bounds(e, k)[1][2] for k in tools) > 0.535  # some lie across others
+    ball = e.add_shape("sphere_mesh", "Apple", {"radius": 0.04, "rows": 12, "columns": 18, "center": [2.0, 0.0, 0.04]})["id"]
+    got = e.drop_copies([ball], count=6, at=[0.0, 0.0, 0.7], spread=0.15, seed=1)
+    assert got["still"] and got["gap"] < 2e-3 and got["overlap"] < 2e-3
+
+
 def test_a_pile_of_something_with_a_long_name_with_commas():
     e = Engine()
     a = box(e, "Brick, red, " + "very " * 9 + "old", (3, 0, 0.05), (0.2, 0.1, 0.06))
@@ -292,6 +354,20 @@ def test_things_hang_on_a_cable_that_was_moved_first():
     assert 0.5 * (lo[1] + hi[1]) == pytest.approx(2.0, abs=0.02)
     e.transform_object(r, move=[0.0, 1.0, 0.0])
     assert 0.5 * sum(x[1] for x in bounds(e, h)) == pytest.approx(3.0, abs=0.02)
+
+
+def test_a_cable_follows_a_keyed_post_and_its_box_is_where_things_hang():
+    e = Engine()
+    _a, b, r = line(e)
+    lamp = e.add_shape("sphere_mesh", "Lamp", {"radius": 0.1, "center": [5.0, 5.0, 0.0]})["id"]
+    h = e.hang_on_cable(r, [lamp], count=5)["id"]
+    lo, hi = bounds(e, h)
+    assert lo[1] == pytest.approx(-0.1, abs=0.02) and hi[1] == pytest.approx(0.1, abs=0.02)
+    e.key_object(b, 0)
+    e.transform_object(b, move=[0.0, 2.0, 0.0], frame=24)
+    e.key_object(b, 24)
+    assert bounds(e, r, 0.0)[1][1] < 0.05 and bounds(e, r, 24.0)[1][1] == pytest.approx(2.0, abs=0.05)
+    assert bounds(e, h, 24.0)[1][1] > 1.0
 
 
 def test_what_holds_a_cable_cannot_hang_on_it():
