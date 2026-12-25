@@ -209,7 +209,8 @@ def _done(e: Engine) -> Scene:
     return e.scene
 
 
-def _land(e: Engine, preset: str, size: float, cell: float, fine: float, crags: float | None = None) -> None:
+def _land(e: Engine, preset: str, size: float, cell: float, fine: float, crags: float | None = None, center: tuple[float, float] = (0.0, 0.0),
+          snow: float = 1100.0) -> None:
     """A terrain preset, its ground built finely where the camera stands. ``crags``: above this height the slopes are cut by gullies
     and broken into rock faces, for a mountain that is seen from afar."""
     e.create_node("terrain_preset", "land", {"preset": preset}, pos=[0.0, -400.0])
@@ -220,30 +221,30 @@ def _land(e: Engine, preset: str, size: float, cell: float, fine: float, crags: 
         k.node("gullies", "terrain_amplify", wavelength=150.0, amplitude=20.0, octaves=4, roughness=1.1, sharpness=2.0)
         k.node("rock_bands", "terrain_strata", spacing=34.0, amount=0.55, sharpness=4.0, vary=1.0, warp=14.0, tilt=0.12, min_slope=0.35)
         k.node("broken_rock", "terrain_noise", type="ridged", amplitude=4.0, scale=70.0, octaves=5, dimension=1.0, distortion=0.6)
-        k.node("land_snow", "terrain_climate", snow_line=1100.0, wind=270.0)
+        k.node("land_snow", "terrain_climate", snow_line=snow, wind=270.0)
         k.node("land_layers", "terrain_material", rock_slope=30.0, grass_line=800.0)
         k.wire("land.terrain gullies.terrain", "high_ground.feature gullies.mask", "gullies.terrain rock_bands.terrain", "high_ground.feature rock_bands.mask", "rock_bands.terrain broken_rock.terrain", "high_ground.feature broken_rock.mask",
                "broken_rock.terrain land_snow.terrain", "land_snow.terrain land_layers.terrain")
         k.put(e, "break up the slopes")
         last = "land_layers"
-    e.terrain_build(size=size, cell=cell, node=last, fine=fine, follow_camera=True)
+    e.terrain_build(size=size, cell=cell, center=list(center), node=last, fine=fine, follow_camera=True)
     e.set_node_flag("terrain_build", "display", True)
 
 
 # -- the places ----------------------------------------------------------------------------------------------------------------
 def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | None = None) -> Scene:
-    """A lip above a high valley just after sunrise: peaks behind, mist lying in the valley, spruces and boulders close by."""
+    """A slope above a high valley just after sunrise: three peaks across it, mist and spruces on the valley floor, boulders close by."""
     e = _start(seed, device)
-    eye, target = (553.0, 100.0, 203.7), (400.0, 100.0, 199.5)
-    _shot(e, eye, target, 54.0, Look(
-        exposure=-2.1, world=World(kind="sky", sun_elevation=9.0, sun_rotation=205.0, altitude=1800.0, aerosol=1.4),
-        atmosphere=Atmosphere(visibility=2600.0, color=(0.93, 0.95, 1.0), anisotropy=0.55, height=22.0, base=184.0, noise=0.35, noise_scale=90.0,
-                              lo=(-900.0, -900.0, 150.0), hi=(620.0, 1100.0, 420.0))))
-    _land(e, "granite_peaks", 2048.0, 2.0, 0.03)
+    eye, target = (520.0, -440.0, 283.2), (379.0, -491.3, 287.2)
+    _shot(e, eye, target, 62.0, Look(
+        exposure=-2.1, world=World(kind="sky", sun_elevation=13.0, sun_rotation=122.0, altitude=1800.0, aerosol=1.4),
+        atmosphere=Atmosphere(visibility=5000.0, color=(0.93, 0.95, 1.0), anisotropy=0.55, height=24.0, base=215.0, noise=0.35, noise_scale=90.0,
+                              lo=(-2900.0, -2900.0, 150.0), hi=(620.0, 1000.0, 520.0))))
+    _land(e, "granite_peaks", 4096.0, 4.0, 0.03, crags=330.0, center=(-900.0, -950.0), snow=700.0)
     e.create_node("rock_preset", "boulders", {"preset": "granite_boulder", "count": 6, "variants": 5, "detail": 1.0}, pos=[0.0, -240.0])
     e.connect("boulders", "field", "terrain_build", "rocks")
-    e.plants_add("boreal forest", climate="alpine", density=0.55, size=460.0, center=[300.0, 100.0], seed=3, name="woods")  # they end before the lip
-    e.plants_add("meadow grass", climate="alpine", density=0.8, size=60.0, center=[540.0, 100.0], seed=5, name="grass")
+    e.plants_add("boreal forest", climate="alpine", density=0.55, size=400.0, center=[245.0, -540.0], seed=3, name="woods")  # on the valley floor, below the view
+    e.plants_add("meadow grass", climate="alpine", density=0.8, size=60.0, center=[500.0, -447.0], seed=5, name="grass")
     return _done(e)
 
 
