@@ -158,6 +158,89 @@ def test_groups_in_the_list(app, w):
     assert w.ops.several() == [], "a click passes a locked group by"
 
 
+def group_row(w, name):
+    from orrunfx.app.main_window import GROUP_ROW
+
+    return next(it for it in w._list_rows() if it.data(0, GROUP_ROW) == name)
+
+
+def inside(w, name):
+    row = group_row(w, name)
+    return [w._row_key(row.child(i)) for i in range(row.childCount()) if w._row_key(row.child(i))]
+
+
+def drag(app, w, what, onto, keep=False):
+    """Drag a list row onto another one (None: the empty part of the list), through the list's own drag events."""
+    from PySide6.QtCore import QMimeData, QPoint
+    from PySide6.QtGui import QDragMoveEvent, QDropEvent
+
+    from orrunfx.app.object_list import MIME
+
+    lst = w.outliner
+    lst.setCurrentItem(what)
+    lst.load = lst.picked_up()
+    mods = Qt.ControlModifier if keep else Qt.NoModifier
+    data = QMimeData()
+    data.setData(MIME, b"rows")
+    pos = lst.visualItemRect(onto).center() if onto is not None else QPoint(20, lst.viewport().height() - 2)
+    acts = Qt.MoveAction | Qt.CopyAction
+    over = QDragMoveEvent(pos, acts, data, Qt.LeftButton, mods)
+    lst.dragMoveEvent(over)
+    if over.isAccepted():
+        lst.dropEvent(QDropEvent(pos, acts, data, Qt.LeftButton, mods))
+    lst.load = None
+    settle(app, w)
+    return over.isAccepted()
+
+
+def row_of(w, key):
+    return next(it for it in w._list_rows() if w._row_key(it) == key)
+
+
+def test_objects_live_inside_their_group_and_are_dragged_in_and_out(app, w):
+    a, b = two(app, w)
+    w.send("group_objects", objects=[], name="Props")
+    w.send("group_objects", objects=[], name="Set")
+    settle(app, w)
+    w.resize(1500, 1400)
+    settle(app, w)
+    assert w.outliner.topLevelItem(0).text(0) == "Props", "groups come first"
+    assert drag(app, w, row_of(w, a), group_row(w, "Props"))
+    assert inside(w, "Props") == [a] and sum(w._row_key(it) == a for it in w._list_rows()) == 1, "one row, in its group"
+    assert drag(app, w, row_of(w, b), row_of(w, a)) and inside(w, "Props") == [a, b], "a drop on a member goes in its group"
+    assert not any(w.outliner.topLevelItem(i).text(0) == "Shapes" for i in range(w.outliner.topLevelItemCount())), "no empty heading"
+    assert drag(app, w, row_of(w, a), group_row(w, "Set"), keep=True)
+    assert inside(w, "Props") == [a, b] and inside(w, "Set") == [a], "Ctrl keeps it in both"
+    assert drag(app, w, group_row(w, "Set"), group_row(w, "Props"))
+    assert w.outliner.home(group_row(w, "Set").parent()) == "Props"
+    assert not drag(app, w, group_row(w, "Props"), group_row(w, "Set")), "a group never goes in itself"
+    group_row(w, "Props").setExpanded(False)
+    w._refresh_scene()
+    assert not group_row(w, "Props").isExpanded(), "a folded group stays folded"
+    group_row(w, "Props").setExpanded(True)
+    assert drag(app, w, row_of(w, b), None) and b not in inside(w, "Props")
+    w.undo()
+    settle(app, w)
+    assert b in inside(w, "Props"), "one undo step"
+
+
+def test_what_hangs_on_an_object_and_the_filter_work_inside_groups(app, w):
+    a, b = two(app, w)
+    w.send("attach_object", objects=[a], to=b)
+    w.send("group_objects", objects=[b], name="Set")
+    settle(app, w)
+    assert w._row_key(row_of(w, a).parent()) == b and inside(w, "Set") == [b], "its child comes along"
+    w.send("group_objects", objects=[a], name="Other")
+    settle(app, w)
+    assert inside(w, "Other") == [a], "a child in another group is shown there"
+    w.find_edit.setText(w.ops.label(a))
+    app.processEvents()
+    assert not row_of(w, a).isHidden() and not group_row(w, "Other").isHidden() and row_of(w, b).isHidden()
+    w.find_edit.clear()
+    app.processEvents()
+    assert not row_of(w, b).isHidden()
+
+
 def test_an_empty_is_drawn_picked_and_holds(app, w):
     a, b = two(app, w)
     w.ops.set_picked([a, b])
@@ -246,3 +329,59 @@ def test_several_go_from_here_to_there(app, w):
         assert np.allclose(w.engine.object_middle(k, 0), m, atol=1e-3), "nothing jumps"
         assert np.allclose(w.engine.object_middle(k, end), m + [0, 2, 0], atol=1e-3)
     assert len(w.engine.get_history()["undo"]) == n + 1
+
+
+def test_a_copy_follows_from_where_the_mouse_was_when_asked(app, w):
+    """The copy takes a moment: what the mouse did meanwhile counts, as in Blender (a slow machine said "Nothing changed")."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QCursor
+
+    add(app, w, "field_box")
+    QCursor.setPos(w.viewport.mapToGlobal(QPoint(300, 300)))
+    here = QCursor.pos()
+    QCursor.setPos(w.viewport.mapToGlobal(QPoint(420, 300)))
+    assert w.ops.start("move", at=here)
+    assert (w.ops.at - w.ops.press).x() == 120
+    w.ops.cancel()
+
+
+def test_a_light_is_in_the_add_menu_and_a_deleted_shape_is_named(app, w):
+    w.add_light_menu.actions()[0].trigger()
+    settle(app, w)
+    assert w.engine.get_lighting()["lights"][-1]["kind"] == "point"
+    add(app, w, "field_box")
+    said = []
+    w.notice = lambda text, *_a: said.append(text)
+    w.delete_selected()
+    assert said[-1] == "Deleted Cube"
+
+
+def test_a_copy_kept_in_place_says_so_and_a_pie_gives_the_keyboard_back(app, w):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+
+    from orrunfx.app.edit_mode import PieMenu
+
+    key = add(app, w, "field_box")
+    w.ops.duplicate()
+    settle(app, w)
+    said = []
+    w.notice = lambda text, *_a: said.append(text)
+    assert w.ops.moving and w.ops.copying
+    w.ops.now = (np.zeros(3), np.eye(3), np.ones(3))
+    w.ops.finish()
+    assert said[-1] == "Copied, in the same place" and not w.ops.copying
+    em = w.edit_mode
+    assert em.shown(f"{key}.+z") == "Cube.+z" and em.shown(f"{key}:1") == "Cube:1"
+    pie = PieMenu(w.viewport, "Joint", [("hinge", "Hinge")])
+    pie.popup(QPointF(300, 300))
+    QTest.keyClick(pie, Qt.Key.Key_1)
+    assert w.viewport.hasFocus() or w.focusWidget() is w.viewport
+
+
+def test_lighting_metal_paints_metal(app, w):
+    m = w.paint_mode
+    m.metal = 0.0
+    m.channels = {"color"}
+    m.toggle_channel("metal")
+    assert m.metal == 1.0

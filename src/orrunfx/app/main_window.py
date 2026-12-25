@@ -66,7 +66,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QToolButton,
-    QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -138,8 +137,9 @@ from .object_pick import joint_word
 from .rig_controls import RigControls
 from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
+from .object_list import Load, ObjectList
 from .stage.window import DRAWERS as STAGE_DRAWERS
-from .stage.window import drawer_slot
+from .stage.window import LOW_MOST, drawer_slot
 from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..render.object_settings import gone
@@ -1067,12 +1067,17 @@ class MainWindow(QMainWindow):
         self.add_shape_menu.setIcon(icon("mesh_cube"))
         for key, word, art, tip, _params, _up in self.SHAPES:
             self.add_shape_menu.addAction(icon(art), word, lambda k=key: self.add_shape(k)).setToolTip(tip)
+        self.add_light_menu = QMenu("Light")
+        self.add_light_menu.setIcon(icon("light_sun"))
+        for kind, word, tip in (("point", "Point", "A bulb: light in every direction"), ("sun", "Sun", "Parallel light from far away"),
+                                ("spot", "Spot", "A cone of light"), ("area", "Area", "A soft panel of light")):
+            self.add_light_menu.addAction(icon("light_sun"), word, lambda k=kind: self.add_lamp(k)).setToolTip(tip + ", aimed at the scene's middle")
         self.act_add_camera = A("Camera", lambda: self.camera_view.add(), None, "outliner_ob_camera",
                                 tip="A camera that sees what the view shows now. Its lens and rigs are on the sidebar's Cameras page")
         self.act_add_empty = A("Empty", lambda: self.add_empty(), None, "empty_axis", tip="A point no render shows, to attach things to and to key")
         self.act_add_person = A("Person", lambda: self.show_person(new=True), None, "person",
                                 tip="A dressed person of any age: say who they are on the sidebar's Person page")
-        self.add_menu = menu("Add", [self.add_shape_menu, self.act_add_person, self.act_add_empty, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
+        self.add_menu = menu("Add", [self.add_shape_menu, self.add_light_menu, self.act_add_person, self.act_add_empty, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
                                      self.act_add_fluid, self.act_add_cloth, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_window_menu, None, self.add_node_menu, None,
@@ -1480,7 +1485,11 @@ class MainWindow(QMainWindow):
     def _build_docks(self):
         self.window_menu.addSeparator()
         # outliner: objects by solver, with a visibility eye per object
-        self.outliner = QTreeWidget()
+        self.outliner = ObjectList(self._row_key, lambda it: it.data(0, GROUP_ROW))
+        self.outliner.on_drop, self.outliner.can_drop = self._rows_dropped, self._rows_can_drop
+        self._folded: set[str] = set()  # groups the user folded: filling the list again keeps them so
+        self.outliner.itemCollapsed.connect(lambda it: self._folded.add(it.data(0, GROUP_ROW)) if it.data(0, GROUP_ROW) else None)
+        self.outliner.itemExpanded.connect(lambda it: self._folded.discard(it.data(0, GROUP_ROW)))
         self.outliner.setColumnCount(3)  # name, seen in the view, seen in the render
         self.outliner.setHeaderHidden(True)
         self.outliner.setIndentation(14)
@@ -1894,19 +1903,24 @@ class MainWindow(QMainWindow):
 
         q = SM.parse_query(self.map_source.query[0])
         keep = None if q.empty else {p.name for p in SM.matches(self._map_proxies(), q)}
+
+        def left(it: Any) -> bool:
+            """Whether a row stays: it matches, or something under it does (what holds it is shown with it)."""
+            below = [left(it.child(k)) for k in range(it.childCount())]
+            name, words = it.data(0, Qt.UserRole), not (q.types or q.near) and all(t in it.text(0).lower() for t in q.words)
+            if keep is None:
+                on = True
+            elif it.data(0, SHAPE_ROW) or it.data(0, MEMBER_ROW) or it.data(0, GROUP_ROW):
+                on = words
+            elif isinstance(name, str):
+                on = name in keep
+            else:  # a heading goes when all its rows do; a character's two outputs go with it
+                on = not below and it.parent() is not None
+            it.setHidden(not (on or any(below)))
+            return on or any(below)
+
         for i in range(self.outliner.topLevelItemCount()):
-            g = self.outliner.topLevelItem(i)
-            shown = 0
-            for k in range(g.childCount()):
-                c: Any = g.child(k)
-                name = c.data(0, Qt.UserRole)
-                hide = keep is not None and isinstance(name, str) and name not in keep
-                if keep is not None and c.data(0, SHAPE_ROW):
-                    hide = bool(q.types or q.near) or not all(t in c.text(0).lower() for t in q.words)
-                c.setHidden(hide)
-                shown += not hide
-            if g.childCount():
-                g.setHidden(keep is not None and shown == 0)
+            left(self.outliner.topLevelItem(i))
 
     def _map_hook_from_engine(self, action: str, name: str) -> None:
         """map_select / map_fly_to from an agent or a script, on the engine's thread: queued to this window."""
@@ -3377,6 +3391,11 @@ class MainWindow(QMainWindow):
         elif self.node_view.selected_link() is None and not self.node_view.selected_nodes():
             self.deselect()
 
+    def add_lamp(self, kind: str) -> None:
+        """Add > Light: a lamp aimed at the scene's middle; its settings are on the sidebar's Lighting page."""
+        self.send("add_light", kind=kind)
+        self.notice(f"Added a {kind} light. Its settings are on the sidebar's Lighting page", 5000)
+
     def _in_nodes(self) -> bool:
         """Whether the keyboard is in the node editor: X there deletes the node, not the object it is a step of."""
         f = QApplication.focusWidget()
@@ -3405,8 +3424,9 @@ class MainWindow(QMainWindow):
             return
         if got is not None and got[1] and not self._in_nodes():  # over the shot or the list: the whole object
             self.selected_node = None
+            word = self.ops.label(got[0])  # before it is gone, and its name with it
             self._graph_edit("remove_object", object=got[0])
-            self.notice(f"Deleted {self.ops.label(got[0])}", 3000)
+            self.notice(f"Deleted {word}", 3000)
             return
         if self.selected_node and not self.selected:
             node, self.selected_node = self.selected_node, None
@@ -3465,7 +3485,8 @@ class MainWindow(QMainWindow):
     def _fold_rules(self):
         return {
             "viewport": ("show_text", self.display_row, self.shading_row, self.view_row),
-            "timeline": (self.rate_label, self.time_label, "autocook_text", self.timeline_menus, self.range_labels),
+            "timeline": (self.rate_label, self.time_label, "autocook_text", self.timeline_menus,
+                         *(() if self.transport_row.isHidden() else (self.range_labels,))),  # hidden: the bottom arm has them
         }
 
     def _set_folded(self, what, hide: bool) -> None:
@@ -3546,7 +3567,8 @@ class MainWindow(QMainWindow):
             icon_button("frame_next", "Next frame, cooking it if needed  (.)", lambda: self.step(1)),
             icon_button("ff", "Jump to end of range  (Shift+Right)", self.jump_end),
         ]
-        hd.add(join(transport))
+        self.transport_row = join(transport)
+        hd.add(self.transport_row)
         hd.stretch()
         self.frame_label = QLabel("F 000")
         self.frame_label.setObjectName("frame")
@@ -5124,19 +5146,14 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "outliner"):
             return
         lit = {"mesh": {"poly"}, "surfels": {"splat"}, "compare": {"poly", "splat"}}[self.character_show]
-        for i in range(self.outliner.topLevelItemCount()):
-            g = self.outliner.topLevelItem(i)
-            for k in range(g.childCount()):
-                ch = g.child(k)
-                for j in range(ch.childCount()):
-                    out = ch.child(j)
-                    p = out.data(0, Qt.UserRole + 1)
-                    if p:
-                        on = p in lit
-                        ready = out.data(0, Qt.UserRole + 2)
-                        colour = WS.PIPELINES[p]["token"] if on and ready else "text.faint" if ready else "text.disabled"
-                        out.setIcon(0, icon(WS.PIPELINES[p]["icon"], colour))
-                        out.setForeground(0, QColor(TOKENS["text" if on and ready else "text.faint"]))
+        for out in self._list_rows():
+            p = out.data(0, Qt.UserRole + 1)
+            if p:
+                on = p in lit
+                ready = out.data(0, Qt.UserRole + 2)
+                colour = WS.PIPELINES[p]["token"] if on and ready else "text.faint" if ready else "text.disabled"
+                out.setIcon(0, icon(WS.PIPELINES[p]["icon"], colour))
+                out.setForeground(0, QColor(TOKENS["text" if on and ready else "text.faint"]))
 
     def _build_viewport_hint(self, parent: QWidget) -> QFrame:
         """A card over the viewport in a character workspace with no character yet."""
@@ -6497,7 +6514,7 @@ class MainWindow(QMainWindow):
         return out
 
     def _hang_rows(self, scene) -> None:
-        """What is attached goes under what it hangs on; the groups come last, each with its objects."""
+        """What is attached goes under what it hangs on; the groups come first, each holding its objects."""
         g = scene.graph
         where = {self._row_key(it): it for it in self._list_rows() if self._row_key(it)}
         frame = float(self.slider.value())
@@ -6521,31 +6538,74 @@ class MainWindow(QMainWindow):
         names = GR.names(g)
         if not names:
             return
-        top = QTreeWidgetItem(["Groups", ""])
-        top.setForeground(0, QColor(TOKENS["text.dim"]))
-        top.setFlags(Qt.ItemIsEnabled)
-        self.outliner.addTopLevelItem(top)
         rec, rows = GR.records(g), {}
         for n in names:
             it = rows[n] = QTreeWidgetItem([n, "", ""])
             it.setData(0, GROUP_ROW, n)
             r = rec.get(n, {})
-            it.setIcon(0, icon("object_group", "text"))
-            if r.get("colour"):
-                it.setForeground(0, QColor.fromRgbF(*[min(1.0, max(0.0, float(c))) for c in r["colour"][:3]]))
-            it.setToolTip(0, "A group: click selects what is in it, a double click renames it" + ("" if r.get("pick", True) else ". Clicks in the view pass it by"))
+            c = r.get("colour")
+            it.setIcon(0, icon("object_group", QColor.fromRgbF(*[min(1.0, max(0.0, float(x))) for x in c[:3]]).name() if c else "text"))
+            bold = it.font(0)
+            bold.setBold(True)
+            it.setFont(0, bold)
+            it.setToolTip(0, "A group: drag objects onto it, or out of it. Click selects what is in it, a double click renames it" +
+                          ("" if r.get("pick", True) else ". Clicks in the view pass it by"))
             self._set_eye(it, r.get("view", True))
             self._set_in_render(it, r.get("render", True))
+        first = 0
         for n in names:
-            (rows.get(rec.get(n, {}).get("parent")) or top).addChild(rows[n])
+            if (up := rows.get(rec.get(n, {}).get("parent"))) is not None:
+                up.addChild(rows[n])
+            else:
+                self.outliner.insertTopLevelItem(first, rows[n])
+                first += 1
+        for n in names:
             for k in GR.members(g, n):
-                it = QTreeWidgetItem([self.ops._word(k), "", ""])
-                it.setData(0, MEMBER_ROW, k)
-                it.setForeground(0, QColor(TOKENS["text.dim"]))
-                it.setToolTip(0, f"In {n}")
-                rows[n].addChild(it)
-        for it in (top, *rows.values()):
-            it.setExpanded(True)
+                it = where.get(k)
+                if it is not None and GR.of(g, k)[0] == n:  # the row itself; what holds it in the same group brings it along
+                    if self.outliner.home(it) != n:
+                        it.parent().removeChild(it)
+                        rows[n].addChild(it)
+                        it.setExpanded(True)
+                    continue
+                more = QTreeWidgetItem([self.ops._word(k), "", ""])  # in another group too, or it has no row of its own
+                more.setData(0, MEMBER_ROW, k)
+                if it is not None:
+                    more.setIcon(0, it.icon(0))
+                    more.setForeground(0, QColor(TOKENS["text.dim"]))
+                    more.setToolTip(0, f"In {n}, and in {', '.join(x for x in GR.of(g, k) if x != n)}")
+                rows[n].addChild(more)
+        for i in reversed(range(self.outliner.topLevelItemCount())):  # headings whose rows are all in groups now
+            head: Any = self.outliner.topLevelItem(i)
+            if not head.childCount() and not head.data(0, GROUP_ROW) and head.flags() != Qt.NoItemFlags:
+                self.outliner.takeTopLevelItem(i)
+        for n, it in rows.items():
+            it.setExpanded(n not in self._folded)
+
+    def _rows_can_drop(self, load: Load, to: str) -> bool:
+        """Whether a drop changes anything, and is possible: a group never goes in itself."""
+        g = self.engine.scene.graph
+        if load.groups:
+            return any(to != n and to not in GR.inside(g, n) and GR.records(g).get(n, {}).get("parent", "") != to for n in load.groups)
+        return any(to not in GR.of(g, k) if to else bool(GR.of(g, k)) for k in load.objects)
+
+    def _rows_dropped(self, load: Load, to: str, keep: bool) -> None:
+        """Rows were dropped on the group ``to`` ("": outside every group); ``keep``: they stay in the one they came from too."""
+        g = self.engine.scene.graph
+        for n in load.groups:
+            if to != n and to not in GR.inside(g, n):
+                self.send("set_group", name=n, inside=to)
+        keys = list(load.objects)
+        if not keys:
+            return
+        others = any(set(GR.of(g, k)) - {load.source, to} for k in keys)  # in further groups, which they stay in
+        if not to:
+            self.send("ungroup_objects", objects=keys, **({"name": load.source} if load.source and others else {}))
+            return
+        self._folded.discard(to)
+        self.send("group_objects", objects=keys, name=to, move=not keep and not others)
+        if others and not keep and load.source and load.source != to:
+            self.send("ungroup_objects", objects=keys, name=load.source)
 
     def _combine_menu(self, title: str, how: str, tip: str) -> QMenu:
         """Object > Cut Hole With and its two sisters: the other shapes of the scene, listed as it opens."""
@@ -6586,7 +6646,10 @@ class MainWindow(QMainWindow):
         if it is not None and it.data(0, GROUP_ROW):
             self.ops.popup(lambda m: self._fill_group_row(m, it.data(0, GROUP_ROW)))
             return
-        if it is None or not self._row_key(it):
+        if it is None:  # the empty part of the list
+            self.ops.popup(self.ops.fill_group)
+            return
+        if not self._row_key(it):
             return
         if not it.isSelected():
             self.outliner.setCurrentItem(it)
@@ -6695,7 +6758,7 @@ class MainWindow(QMainWindow):
         if result["node"] in self.engine.scene.graph["nodes"] and key not in self.engine.scene.object_names():
             self.ops.select(key)
         if name == "duplicate_object":
-            self.ops.start("move")
+            self.ops.copying = self.ops.start("move", at=self.ops.copied_at)
         elif len(self.engine.list_objects()["objects"]) == 1:
             self._frame_when_seen = result["node"]
             self._frame_first()
@@ -6716,7 +6779,7 @@ class MainWindow(QMainWindow):
     def _added_several(self, keys: list[str]) -> None:
         self.ops.set_picked(keys)
         if len(self.ops.several()) > 1:
-            self.ops.start("move")
+            self.ops.copying = self.ops.start("move", at=self.ops.copied_at)
 
     def _refresh_empties(self) -> None:
         """The empties and the lines to what the picked objects hang on, at the frame on show."""
@@ -9544,9 +9607,9 @@ class MainWindow(QMainWindow):
         graph = scene.graph or {"nodes": {}}
         net = self.node_view.current_net
         if net is None or net not in NETS.nets(graph):
-            return _count(len(graph.get("nodes", {})), "graph", "node")
+            return _count(len(graph.get("nodes", {})), "scene", "node")
         label = NETS.nets(graph)[net].get("label", net).lower()
-        return _count(len(NETS.members(graph, net)), f"graph › {label}", "node")
+        return _count(len(NETS.members(graph, net)), f"scene › {label}", "node")
 
     def _on_graph_level(self, net) -> None:
         """The Graph now shows subnet ``net`` (None: the top): new nodes from the app land there."""
@@ -9631,6 +9694,7 @@ class MainWindow(QMainWindow):
             self.stage = StageChrome(self.viewport, self._stage_verb, self.toggle_drawer, self.open_palette,
                                      self.stage_menu)
             self.stage.on_place = self._stage_placed
+            self.stage.on_split = self.split_drawer
             self.stage.undo_btn.clicked.connect(self.undo)
             self.stage.redo_btn.clicked.connect(self.redo)
             self.stage.play_btn.clicked.connect(self.toggle_play)
@@ -9672,6 +9736,13 @@ class MainWindow(QMainWindow):
             self.stage.set_view_modes(shadings(), self.viewport.shading)
             self._show_light()  # a window that opens in Lit or Rendered (kept between sessions)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
+            self.graph_add_btn = StageButton("Add", "Add a node  (Shift+A or Tab over the graph)")
+            self.graph_add_btn.clicked.connect(lambda _=False: self.node_view.add_menu().popup(
+                self.graph_add_btn.mapToGlobal(self.graph_add_btn.rect().bottomLeft())))
+            self.graph_group_btn = StageButton("Group", "Make a group of the selected nodes, one node you can go into  (Ctrl+G)")
+            self.graph_group_btn.clicked.connect(lambda _=False: self.node_view.collapse_selected())
+            for b in (self.graph_add_btn, self.graph_group_btn):
+                self.stage.drawers["Graph"].add_header_button(b)
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
             self.graph_frame_btn.clicked.connect(lambda _=False: self._frame_graph(True))
@@ -9681,10 +9752,15 @@ class MainWindow(QMainWindow):
             self.graph_full_btn.clicked.connect(lambda _=False: self.toggle_graph_full())
             self.stage.drawers["Graph"].add_header_button(self.graph_full_btn)
             self.stage.on_tool = self._leg_tool
+            for part in (self.transport_row, self.frame_label, *self.range_labels, self.in_spin, self.out_spin):
+                part.hide()  # the bottom arm under the Timeline has these, always
             self.shelf.hide()  # its tools are the icons of the tool column (View > Shelf tears it off as a window)
             # the sidebar: the object list on top, always; the properties under it, their tabs beside them
             self.outliner_dock.setWidget(QWidget())
-            self.stage.sidebar.set_objects(self.find_edit, self.outliner)
+            self.group_btn = self.stage._icon_button("object_group", "New Group: of what is picked, or an empty one to drag "
+                                                     "objects into  (Ctrl+G)", "New Group")
+            self.group_btn.clicked.connect(lambda _=False: self.ops.new_group())
+            self.stage.sidebar.set_objects(self.find_edit, self.outliner, self.group_btn)
             self.stage.sidebar.on_page = self._side_page
             self._prop_tabs_frame.hide()
             self.params_layout.setContentsMargins(0, 0, 0, 0)  # the sidebar's own edge is the margin
@@ -9895,9 +9971,15 @@ class MainWindow(QMainWindow):
             self._stage_apply()
             return
         if on and not is_open:
-            for other in list(self.stage_open):  # one floating drawer per side (the pinned frame is not a side)
-                if drawer_slot(other) == drawer_slot(name) and other not in held:
-                    self.stage_open.remove(other)
+            if STAGE_DRAWERS[name][0] == "bottom" and self.stage._pinned_low():  # the arm holds the bench's panels: beside them
+                self.stage.split_low(name)
+                return
+            others = [o for o in self.stage_open if STAGE_DRAWERS[o][0] == STAGE_DRAWERS[name][0] and o not in held]
+            gone_ = [o for o in others if drawer_slot(o) == drawer_slot(name)]  # one panel of a kind at a time
+            if len(others) >= LOW_MOST and len(gone_) != 1:
+                gone_ = others[-1:]  # two are side by side: the newest gives its half up
+            for other in gone_:
+                self.stage_open.remove(other)
             self.stage_open.append(name)
             if STAGE_DRAWERS[name][0] == "side":
                 self._side_off = False
@@ -9912,6 +9994,24 @@ class MainWindow(QMainWindow):
                 if hasattr(self, "graph_full_btn"):
                     self.graph_full_btn.setText("Full view")
         self._stage_apply()
+
+    def split_drawer(self, name: str) -> None:
+        """Open a bottom panel beside the one that is open, whatever kinds they are (a panel's Split button, or Shift+click)."""
+        st = self.stage
+        if st is None or name not in st.drawers or name in self.stage_open:
+            return
+        held = st.pinned_names()
+        lows = [n for n in self.stage_open if STAGE_DRAWERS[n][0] == "bottom" and n not in held]
+        if st._pinned_low() or not lows:
+            self._set_drawer(name, True)
+            return
+        if self.graph_full:
+            self.toggle_graph_full(False)
+        for other in lows[LOW_MOST - 1:]:
+            self.stage_open.remove(other)
+        self.stage_open.append(name)
+        self._stage_apply()
+        QTimer.singleShot(0, self, self._frame_graph)  # half the width: the nodes are framed for it
 
     def close_last_drawer(self) -> bool:
         """Close the newest panel; the sidebar is a part of the frame and stays."""
@@ -10024,6 +10124,11 @@ class MainWindow(QMainWindow):
         st = self.stage
         if st is None or verb is None:
             return []
+        kept = self.__dict__.setdefault("_bench_low", {})  # each workspace keeps the bottom panels it was left with
+        low = [n for n, (side, _t) in STAGE_DRAWERS.items() if side == "bottom"]
+        left = getattr(self, "_bench_verb", None)
+        if left is not None and left != verb.name and st.bench.edge is None:
+            kept[left] = [n for n in low if n in self.stage_open]
         self._bench_verb = verb.name
         b = self._bench_for(verb.name)
         st.bench = b
@@ -10047,7 +10152,10 @@ class MainWindow(QMainWindow):
                     pinned.append(n)
         else:
             pinned = []
-        opened = pinned + (list(b.floating) if b.edge else list(verb.drawers))
+        own = list(b.floating) if b.edge else list(verb.drawers)
+        if not b.edge and verb.name in kept:
+            own = [n for n in own if n not in low] + kept[verb.name]
+        opened = pinned + own
         self._bench_prev = set(pinned)
         self._bench_pinning = st.pin_lay() is not None
         QTimer.singleShot(0, self, self._sync_map_card)  # Terrain: the map as an inset card (bible v3 section 7)

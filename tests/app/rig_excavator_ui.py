@@ -159,6 +159,15 @@ def hatch(w) -> dict:
     wait(w)
     rm.refresh()
     out["undone"] = rm.row(joints[0]["id"]).get("value")
+    # Pose: the label over a part picks its joint too (rigging bot, 2026-12-25)
+    rm.set_tool("pose")
+    rm.joint = None
+    rm.refresh()
+    rm.overlay.grab()  # the labels are where they were last drawn
+    box = next((r for r, jid in rm.tag_joints if jid == joints[0]["id"]), None)
+    if box is not None:
+        click(vp, box.center(), "click label")
+    out["by_label"] = rm.joint == joints[0]["id"]
     key(vp, Qt.Key_Tab, label="Tab")
     out["left"] = not rm.active and w.edit_mode.mode == "object"
     return out

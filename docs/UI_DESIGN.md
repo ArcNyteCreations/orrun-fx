@@ -62,15 +62,22 @@ round of bots and judges on the whole app, and replaces the sideways words, the 
 
 - **Top left L: what you do.** The workspaces run along the top (Layout, Modeling, Sculpting ... Rendering). The leg is the tools
   of the workspace and mode, **icons only**, with the word as tooltip and accessible name. T folds the leg away.
-- **Bottom right L: what you have.** Thin along the bottom (panel buttons, playback, ruler, Start and End), it thickens into the
+- **Bottom right L: what you have.** It starts almost in the bottom left corner. Thin along the bottom (panel buttons, playback,
+  ruler, Start and End), it thickens into the
   **sidebar**: the object list on top, the settings under it, page tabs down their left edge. N folds the sidebar away.
 - **Nothing pops up over the shot.** Picking an object fills the sidebar. A mode's brushes and settings are its Tool page
   (`Sidebar.adopt`), never a card.
 - **The view's own controls are bare**: menus, view modes, axis ball, zoom, pan and camera sit on the shot with a soft shadow and
   no panel (`stage/hud.py`), as in Blender.
-- **Panels rise from the bottom L** (Nodes, Timeline, Curves, Spreadsheet, Library, Map, Pattern) and stop at the sidebar, so a
-  node's settings can be changed with the graph open. Drag the top edge for height; Library, Map or Pattern can sit beside the
-  graph or the timeline.
+- **A panel raises the bottom L itself** (owner, 2026-12-25; mockups v5): for Nodes, Timeline, Curves, Spreadsheet, Library, Map and
+  Pattern the arm's own top edge goes up and the panel lies in that same glass, with no glass or outline of its own. Nothing sits
+  on top of the L. The strip of buttons under it never moves, and the panel stops at the sidebar, so a node's settings can be
+  changed with the graph open. Drag the top edge for height.
+- **Two panels share the arm** side by side, with one line between them to drag (double-click: even halves). Library, Map and
+  Pattern go beside the graph or the timeline by themselves; any other two through a panel's Split button or Shift+click on a
+  panel's button. The newest is on the right.
+- **The tool column ends above the raised arm**: it goes two icons wide when it must, as Blender's does. Only a column that is
+  still too long keeps the arm out of the corner.
 - **The list answers the view's keys** (Shift+D, G, R, S, I, X, F2), and a right click on a row opens the Object menu.
 - **The floor is off in a new scene** (overlays menu, Render page); the grid shows instead. Older scenes keep theirs.
 - **Standard words.** A label uses the word Blender uses for the same thing (Parent, Insert Keyframe, Material), or
@@ -97,8 +104,8 @@ UI on 2026-12-20; this section is its in-repo summary.
 - **One edge only.** The frame pins right or bottom, never both. It is one glass slab with one "..." menu (Float,
   Pin right, Pin bottom, Send to a window, Close), tab rows per group, hairlines between groups and grips on its
   inner edge and between groups.
-- **The shot keeps at least 60 %** of the window (`SHOT_FLOOR`); a bottom frame starts right of the rail, so the
-  rail is never cut. Both Ls stay whole inside the shot, anchored to the window, and the **camera re-frames** the
+- **The shot keeps at least 60 %** of the window (`SHOT_FLOOR`); a bottom frame lies in the raised bottom arm,
+  as every bottom panel does, and the tool column ends above it. Both Ls stay whole inside the shot, anchored to the window, and the **camera re-frames** the
   subject into the shot instead of cropping it.
 - **Nothing pins below 1600 px wide** (`PIN_MIN_W`): the bench's shown panels float as drawers, one per side, and
   pin again when the window grows back.
@@ -345,7 +352,7 @@ The view is frameless: the shot runs edge to edge and two pieces of dark glass s
 (menus, scene and saved state, Add, Undo, Redo, Search, the drawer toggles) and its leg the verbs, written
 sideways bottom to top. Its **mirror** sits bottom right: the arm shows the view (camera, the selection, cook
 state, cache, a mini scrub ruler, frame, Play) and the leg the view modes (Wire, Solid, X-ray, Heatmap, Color, Debug, Lit), also sideways.
-The bottom arm starts a fifth of the way in, so the two Ls never close into a frame. The tool shelf is
+The tool shelf is
 horizontal, in the view under the toolbar arm. Below 1400 px wide both legs and the tool shelf fold to icons;
 every icon keeps its word as its tooltip and accessible name and shows it on keyboard focus; on very narrow
 windows (200 % zoom on 1366 x 768) Undo, Redo and Search fold to icons too and the bottom arm sheds the camera

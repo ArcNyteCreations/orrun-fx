@@ -97,6 +97,7 @@ class RigMode(QObject, BoneTools):
         self.hover: str | None = None  # a joint under the mouse
         self.labels = True
         self.placing = False  # J: waiting for a click on a pin, seam or face
+        self.tag_joints: list[tuple[QRectF, str]] = []  # the tags drawn over the parts, and the joint each one names
         self.place_feature: str | None = None
         self.place_snap: dict | None = None
         self.drag: dict | None = None  # {joint, press, start, value, kind}
@@ -659,7 +660,7 @@ class RigMode(QObject, BoneTools):
                 p.drawEllipse(c[0], 12, 12)
             if picked or stop or state not in ("ok", "near limit"):
                 word = "" if state == "ok" else f" · {state}"
-                self._tag(p, f"{j['id']} {gz.get('value', '')}{word}", c[0], live=bool(gz.get("value")))
+                self._tag(p, f"{self.named(j['id'])} {gz.get('value', '')}{word}", c[0], live=bool(gz.get("value")))
 
     def _paint_snap(self, p: QPainter) -> None:
         s = self.place_snap
@@ -681,8 +682,11 @@ class RigMode(QObject, BoneTools):
     def _paint_tags(self, p: QPainter) -> None:
         bodies = self.info.get("bodies") or {}
         rides, rams = {}, set()
+        moved_by: dict[str, str] = {}  # a body: the joint that moves it, picked by clicking the body's tag
+        self.tag_joints = []
         for j in self.joints():
             if j["kind"] in S.TREE:
+                moved_by[j["child"]] = j["id"]
                 rides[j["child"]] = S.WORDS[j["kind"]] if j["id"] == j["child"] else f"{S.WORDS[j['kind']]} {self.named(j['id'])}"
             elif j["kind"] == "piston":
                 rams |= {j.get("barrel"), j.get("rod")}
@@ -703,11 +707,13 @@ class RigMode(QObject, BoneTools):
             if not pts:
                 continue
             sel = any(x in self.parts for x in parts)
-            self._tag(p, f"{self.named(b)} · {rides.get(b, 'free')}", pts[0], live=False, swatch=PART_TINTS[i % len(PART_TINTS)],
+            box = self._tag(p, f"{self.named(b)} · {rides.get(b, 'free')}", pts[0], live=False, swatch=PART_TINTS[i % len(PART_TINTS)],
                       strong=sel)  # fmt: skip
+            if b in moved_by:
+                self.tag_joints.append((box, moved_by[b]))
 
     def _tag(self, p: QPainter, text: str, at: QPointF, live: bool, swatch: str | None = None,
-             strong: bool = False) -> None:  # fmt: skip
+             strong: bool = False) -> QRectF:  # fmt: skip
         font = QFont(self.view.font())
         font.setPixelSize(max(12, int(TOKENS.get("size.xs", 12))))
         p.setFont(font)
@@ -727,6 +733,7 @@ class RigMode(QObject, BoneTools):
             tx += sw + 4
         p.setPen(col("signal") if live else col("text"))
         p.drawText(QRectF(tx, y, tw, th), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        return QRectF(x, y, tw, th)
 
     # -- events --------------------------------------------------------------------------------------------------
     def eventFilter(self, obj, e) -> bool:
@@ -844,6 +851,8 @@ class RigMode(QObject, BoneTools):
         if got is not None:
             return got
         jid = self.joint_at(pos)
+        if jid is None and self.tool == "pose":  # its tag names the joint: a click there picks it too
+            jid = next((i for r, i in reversed(self.tag_joints) if r.contains(pos)), None)
         if jid is not None:
             self.joint = jid
             self.parts = []

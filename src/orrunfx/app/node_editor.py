@@ -25,7 +25,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QFontMetricsF,
@@ -788,7 +788,7 @@ class NodeView(QGraphicsView):
         # node networks N1
         self.lod = "mid"  # far, mid or near: follows the zoom
         self.lod_lock: str | None = None  # hold every node at one level whatever the zoom (set_lod_lock)
-        self.drawer = False  # in a drawer: framed (Home, opening) it shows the far level; a zoom by hand decides
+        self.drawer = False  # in a drawer: framed by itself it keeps the nodes readable and whole (_frame_drawer)
         self.info_provider = None  # node id -> engine.node_info(...) dict, for the info card (hold I)
         self.preview_provider = None  # node id -> Geometry | None; called on a worker thread
         self._info: tuple[str, dict] | None = None  # (node, info) while I is held
@@ -1329,7 +1329,7 @@ class NodeView(QGraphicsView):
         if self.asset_look is not None:
             self.message.emit("Inside an asset nothing changes until E opens it to edit")
         elif not picked:
-            self.message.emit("Select nodes, then Shift+C puts them in a subnet of their own")
+            self.message.emit("Select nodes, then Ctrl+G groups them in a subnet of their own")
         else:
             self.collapseRequested.emit(picked)
 
@@ -1446,8 +1446,6 @@ class NodeView(QGraphicsView):
         """The zoom level for a view scale, with a little hysteresis around the current one."""
         if self.lod_lock:
             return self.lod_lock
-        if self.drawer and not self.user_view:
-            return "far"
         far = LOD_FAR + (LOD_SLACK if self.lod == "far" else 0.0)
         near = LOD_NEAR - (LOD_SLACK if self.lod == "near" else 0.0)
         return "far" if scale < far else "near" if scale >= near else "mid"
@@ -1725,6 +1723,9 @@ class NodeView(QGraphicsView):
     def frame_all(self, whole: bool = False) -> None:
         """Fit the nodes in the view. By itself it stays readable (never below MIN_FRAME); ``whole``, the Frame all
         button and its keys, shows every node however small, as asked."""
+        if self.drawer and not whole and not self.lod_lock and self.items_by_id:
+            self._frame_drawer()
+            return
         r = self.items_rect().adjusted(-40, -40, 40, 40)
         if r.isValid():
             self._update_lod()  # the level framing will show (a drawer: far), so the frame fits its sizes
@@ -1740,6 +1741,35 @@ class NodeView(QGraphicsView):
                 if not picked and k > s:  # it does not all fit: show where the shot comes from (the display node)
                     picked = [i for i in self.items_by_id.values() if i.flags.get("display")]
                 self.centerOn(picked[0].sceneBoundingRect().center() if picked and k > s else r.center())
+        self._update_lod()
+
+    DRAWER_FRAME, DRAWER_AIR = 0.82, 5.0  # the smallest scale that shows a node's details, and px left free at the edges
+
+    def _frame_drawer(self) -> None:
+        """A low, wide drawer: the nearest zoom that fits the whole graph. A graph too big for that at a scale that still shows
+        the nodes' details is framed around the selected (or display) node, with as many of its neighbours as fit whole."""
+        self.resetTransform()
+        self._update_lod()  # the nodes' sizes with their details, which stay down to DRAWER_FRAME
+        room = QSizeF(max(1.0, self.viewport().width() - 2 * self.DRAWER_AIR), max(1.0, self.viewport().height() - 2 * self.DRAWER_AIR))
+
+        def scale(r: QRectF) -> float:
+            return min(room.width() / max(1.0, r.width()), room.height() / max(1.0, r.height()))
+
+        r = self.items_rect()
+        if scale(r) < self.DRAWER_FRAME:
+            items = list(self.items_by_id.values())
+            first = next((self.items_by_id[n] for n in self.selected_nodes()), None) or next(
+                (i for i in items if i.flags.get("display")), items[0])
+            r = first.sceneBoundingRect()
+            mid = r.center()
+            for it in sorted(items, key=lambda i: (i.sceneBoundingRect().center() - mid).manhattanLength()):
+                more = r.united(it.sceneBoundingRect())
+                if scale(more) >= self.DRAWER_FRAME:
+                    r = more
+        k = min(max(scale(r), self.DRAWER_FRAME), 1.2)
+        self.resetTransform()
+        self.scale(k, k)
+        self.centerOn(r.center())
         self._update_lod()
 
     def frame_selected(self) -> None:
