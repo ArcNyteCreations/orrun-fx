@@ -5030,7 +5030,7 @@ class MainWindow(QMainWindow):
             name = stem
             while name in taken:
                 name, n = f"{stem}{n}", n + 1
-            self.notice(f"Importing {_P(path).name}: fitting our skeleton, then its textures (1 to 4 minutes)", 8000)
+            self.notice(f"Importing {_P(path).name}: fitting our skeleton, then its textures (2 to 5 minutes)", 8000)
             self.send("import_body", path=path, name=name)
 
     def edit_sliders(self, name: str, values: dict, final: bool) -> None:

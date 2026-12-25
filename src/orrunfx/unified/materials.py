@@ -492,6 +492,13 @@ def _vertex_tangents(part: C.Part) -> np.ndarray:
     return np.concatenate([T, w[:, None]], 1)
 
 
+def green_up_tangents(part: C.Part) -> np.ndarray:
+    """:func:`_vertex_tangents` for normal maps whose green leans towards the top of the picture (glTF, OpenGL, Blender).
+    Our coordinates run down the picture, so the bitangent there is against v; ``_vertex_tangents`` has it along v and
+    so reads such a map with its up and down swapped (kept: shipped nodes bake through it)."""
+    return _vertex_tangents(part) * np.array([1.0, 1.0, 1.0, -1.0])
+
+
 def shading_frames(part: C.Part, tri: np.ndarray, bary: np.ndarray):
     """Mesh normal, tangent and bitangent (each (m, 3), world) at points given by triangle and barycentrics:
     vertex normals and tangents interpolated (face normals and UV tangents where the file has none)."""

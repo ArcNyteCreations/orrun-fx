@@ -29,6 +29,8 @@ class Material:
     alpha: np.ndarray
     normal: np.ndarray | None = None
     mapped: bool = False  # the colour comes from an image
+    rough_mapped: bool = False  # ... and the roughness
+    normal_scaled: bool = False  # ``normal`` has a strength of the file's applied
 
 
 @dataclass
@@ -37,6 +39,7 @@ class FileLook:
     uv: np.ndarray  # (T, 3, 2) corner coordinates, v down (glTF's way)
     materials: list[Material]
     notes: list[str] = field(default_factory=list)
+    skin_roughness: float = 0.0  # added to the skin's own
 
 
 # -- images ---------------------------------------------------------------------------------------------------------
@@ -222,7 +225,7 @@ def _mtl_material(name: str, m: dict[str, str], images: _Images) -> Material:
     tint = kd if max(kd) - min(kd) > 0.02 else (1.0, 1.0, 1.0)
     return Material(name, _tinted(col[..., :3], tint) if col is not None else _flat(*_to_srgb(kd)),
                     _orm(rough if rm is None else rm[..., 0], num("pm", 0.0) if mm is None else mm[..., 0]),
-                    alpha, normal, col is not None)  # fmt: skip
+                    alpha, normal, col is not None, rm is not None, normal is not None and bm != 1.0)  # fmt: skip
 
 
 def _read_obj(path: Path) -> FileLook:
@@ -332,7 +335,7 @@ def _gltf_material(g: dict, buffers: list[bytes], i: int | None, images: _Images
     nm = image(nref)
     return Material(name, _tinted(col[..., :3], factor[:3]) if col is not None else _flat(*_to_srgb(factor[:3])),
                     _orm(rough, metal, None if occ is None else occ[..., 0]), alpha,
-                    None if nm is None else _normal_map(nm, float(nref.get("scale", 1.0))), col is not None)  # fmt: skip
+                    None if nm is None else _normal_map(nm, float(nref.get("scale", 1.0))), col is not None, isinstance(rough, np.ndarray))  # fmt: skip
 
 
 def _gltf_place(ref: dict) -> tuple:
@@ -481,8 +484,9 @@ def _usd_material(mat, images: _Images) -> tuple[Material, str]:
         a = np.where(a >= 255.0 * cut, 255, 0).astype(np.uint8)
     occ = grey("occlusion", 1.0)
     _v, nt = read("normal", None)
-    return Material(name, col, _orm(grey("roughness", 0.5), grey("metallic", 0.0), occ if isinstance(occ, np.ndarray) else None),
-                    a, None if nt is None else _normal_map(nt[0]), t is not None), (coords or ["st"])[0]  # fmt: skip
+    rough = grey("roughness", 0.5)
+    return Material(name, col, _orm(rough, grey("metallic", 0.0), occ if isinstance(occ, np.ndarray) else None),
+                    a, None if nt is None else _normal_map(nt[0]), t is not None, isinstance(rough, np.ndarray)), (coords or ["st"])[0]  # fmt: skip
 
 
 def _read_usd(path: Path) -> FileLook:

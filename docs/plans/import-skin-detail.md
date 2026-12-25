@@ -1,0 +1,77 @@
+# Characters: imported skin keeps its pictures' full detail
+
+Asked by Arc 2026-12-24 (Pacific): imported CC4 skin should hold up beside CC4 in a close-up, under the same lights.
+Arc ruled out adding our own pores to a body that brings its own bump. Follows `import-body-textures.md`.
+
+## Goal
+File > Import Body stores each part of the skin as finely as its own picture, uses the file's roughness, and combines
+Character Creator's main normal map, second normal map and tiled micro-normal the way Character Creator does.
+
+## Method
+1. **Shape and detail apart** (`character/skin_detail.py`). The skin's shape stays in 1 mm cells (a body mesh's own
+   triangles are 2 to 5 mm). Its surface tiles get as many texels a side as the part's finest picture needs: about
+   64 for a 4K face (0.12 mm), 32 to 44 for a 4K body, arm or leg (0.19 to 0.25 mm).
+2. **One skin, several stores.** Texels a tile are one number a store, so parts with different needs get a store
+   each. All are cut from the same bricks and share one posed shell; each part draws only inside its own triangles'
+   prisms. Neighbours meet on the same wall with the same surface, so there is no gap and no overlap.
+3. **Skin values** (melanin, blood ...) come from the 1 mm fit used today, which settles hair, lips and local blood.
+   Each fine texel then moves melanin and blood only as far as its own colour asks.
+4. **Character Creator's settings** (`character/cc_look.py`) are read from the .json beside the file, by material name:
+   normal strength, second normal map and strength, micro-normal, its mask, strength and tiling, and the roughness
+   scales by area. What is too fine for the texels is added to roughness instead of being lost.
+5. Nothing of ours is added where the file has bump. Bodies without a normal map keep our pores, as today.
+
+## Settings
+`import_body`: `skin_mm` 0 now means "the pictures' own detail" (a number still sets one size for the whole skin, as
+before), `bump` and `micro_bump` (times the file's own strength), `skin_roughness` (added to the file's).
+
+Blender's settings, read from Blender 5.3.1: its FBX, OBJ, glTF and USD importers have no skin setting at all; they
+link colour, roughness and normal pictures at full size to a Principled material and drop Character Creator's
+micro-normal. Its material then offers normal strength, roughness and subsurface. Ours against that:
+
+| Blender | Here |
+| --- | --- |
+| pictures at full size | normal and roughness: yes. Colour: full on the finest part, half elsewhere |
+| normal strength, roughness | at import (`bump`, `skin_roughness`), **gap: not changeable afterwards without importing again** |
+| subsurface weight, radius | comes from the skin values, not a slider; Skin Adjust is for scanned heads only |
+| specular level per texel (CC4's SpecMask) | **gap: one value for all skin** (1.44 matches CC4's 0.4) |
+| micro-normal | read here; Blender's importers ignore it |
+
+## Out of scope
+Displacement, brow and lash cards, CC4's edge-roughness trick, its colour sliders on the picture (unless its export
+bakes them in), changing the look after import.
+
+## Acceptance (automated, free body, made-up pictures)
+- **D1** the baked normal of a 0.12 mm pattern keeps at least 80 % of the picture's contrast; at 1 mm it is lost.
+- **D2** skin values turned back into colour are within 3 dE of the picture (mean), stripes included.
+- **D3** baked roughness is within 3 of 255 of the file's; a file without one keeps our own values.
+- **D4** at a border between two parts, the skin has no hole and no doubled surface, at rest and posed.
+- **D5** the micro-normal: right tiling, mask and strength, either green direction; its unresolved part goes to roughness.
+- **D6** a number for `skin_mm` still gives one store of that size, and older imports still open. Two things differ from
+  before on purpose: a roughness picture is used, and bump is no longer upside down (see Results).
+- **D7** memory, disk and time of a whole body with 4K pictures, reported below.
+- **D8** the CC4 test lights and cameras (`examples/cc4_compare/`) match the setup sheet's numbers.
+
+The look check against CC4 on the licensed body runs on the owner's PC only, once that is free.
+
+## Results (2026-12-24, 4 CPU cores, free body with made-up pictures)
+- D1 to D3, on a 10 cm ball: 0.125 mm and 0.22 mm stores keep 91 and 92 % of the bump's contrast; skin 0.5 dE off (mean),
+  roughness under 1 of 255. D4: every tested spot on the border lies in exactly one part, at rest and squashed. D5, D6: tests.
+  All in `tests/character/test_import_skin_detail.py`.
+- D7, whole body (27,420 triangles, four materials of 4K): 155 s for the textures (about 50 s of it the 1 mm fit),
+  4.0 GB of memory at the peak (the 1 mm fit's), 307 MB on disk. Its pictures covered 0.24 to 0.46 mm a texel; a CC4 body with
+  a 0.12 mm face has about 2.5 times the texels, so expect 4 to 5 minutes and 700 to 800 MB there (an estimate).
+- D8: `examples/cc4_compare/compare.py`, its lights and cameras tested against the sheet's numbers; no whole picture yet.
+- The parts of one skin scatter light across their borders in the live view too (`pt.slang`).
+- Found on the way: bump maps without tangents of their own (OBJ, FBX, USD) were read with up and down swapped. Fixed
+  for imported bodies; props and the Scan Skin Import node still read them the old way, since their results are shipped.
+- Character Creator's formulas are not published. Bump maps are added as slopes; roughness is the map times Original
+  Roughness Strength, plus Micro Roughness Scale, plus each area's scale. To be checked against CC4's own pictures.
+- The .json is read beside an FBX as well as an OBJ (tested through `import_package`). The FBX itself links only colour
+  and normal map, so everything else comes from the .json.
+
+## Next step, not done here
+A CC4 FBX comes in at the wrong height (Kestrel: 1.797 m, approved 1.703 m). CC4 keeps body proportions as bone scale and
+Import Body reads the rest shape under it. Applying the posed bones is not the small fix it looks like: Blender's posed
+version of the same file is 1.595 m, wrong the other way. The fix has to find which transforms CC4 means as proportions.
+Until then use the OBJ, its .mtl and .json.

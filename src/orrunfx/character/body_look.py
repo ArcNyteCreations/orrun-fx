@@ -16,7 +16,7 @@ import re
 import shutil
 import zipfile
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -25,8 +25,9 @@ import numpy as np
 
 FOLDER = "look"
 MARK = "has_look"  # a file beside the folder: a package that lost its look folder says so
-VERSION = 1
+VERSION = 2  # 2: skin parts that share one shell (``shell``, ``own``); written only when a look has them
 SKIN_MM = 1.0  # skin cell and texel; a whole body at 1 mm is ~43,000 bricks and needs ~5 GB while it bakes
+AUTO = 0.0  # skin_mm: 1 mm cells with texels as fine as the file's own pictures (``skin_detail``)
 SKIN_MM_RANGE = (0.3, 4.0)
 PART_BRICKS = 20000  # a textured part's cell is its texture's own texel, but no finer than this many bricks allow
 SEE_THROUGH = 0.9  # a part whose mean opacity is under this is not solid
@@ -185,7 +186,8 @@ def _palette(m: _Mesh, t, maps: dict) -> tuple:
     return t.ravel(), np.arange(3 * len(t)), uv, small
 
 
-def _bake_skin(points, tris, look, sel, cell_mm, log):
+def _skin_maps(points, tris, look, sel) -> tuple[dict, int]:
+    """The skin as ``import_scan`` takes it (Y up), and the Loop steps it got."""
     from . import scan_skin as SS
 
     m = _mesh(points, tris, look, sel)
@@ -197,11 +199,39 @@ def _bake_skin(points, tris, look, sel, cell_mm, log):
         m = _Mesh(p, t, uv, np.tile(m.of_tri, len(t) // n))
     up = np.asarray(SS.Y_UP_TO_Z_UP)
     normals = SS.vertex_normals(m.points, m.tris) @ up
-    maps = _split(_Mesh(m.points @ up, m.tris, m.uv, m.of_tri), normals, look)  # the importer turns it back Z up
-    relief = any(look.materials[i].normal is not None for i in np.unique(m.of_tri))
+    return _split(_Mesh(m.points @ up, m.tris, m.uv, m.of_tri), normals, look), steps  # the importer turns it back Z up
+
+
+def _bake_skin(points, tris, look, sel, cell_mm, log):
+    from . import scan_skin as SS
+
+    maps, steps = _skin_maps(points, tris, look, sel)
+    relief = any(look.materials[i].normal is not None for i in np.unique(look.material[sel]))
     st = SS.import_scan(maps, cell_mm=cell_mm, face=True, flip="off", subdiv=0, log=log, parts="all",
                         recipe=not relief, keep_normals=True)  # fmt: skip
     return st, steps
+
+
+def _bake_pieces(points, tris, look, sel, skin_mm, log) -> tuple[list, int, list[str]] | None:
+    """The skin as fine as its pictures: ([(store, its triangles as a mask of ``sel``, name)], Loop steps, notes). None when
+    one plain store says it all: a size was asked for or nothing is finer than it, and no roughness picture either."""
+    from . import scan_skin as SS
+    from . import skin_detail as SD
+
+    cell = skin_mm or SKIN_MM
+    pieces, notes = SD.plan(points, tris, look, sel, cell * 1e-3)
+    used = np.unique(look.material[sel])
+    if skin_mm:
+        pieces, notes = [SD.Piece([int(i) for i in used], SD.BASE_R, SD.BASE_R, 0.0)], []
+    if all(q.r == SD.BASE_R for q in pieces) and not look.skin_roughness and not any(look.materials[i].rough_mapped for i in used):
+        return None
+    st, steps = _bake_skin(points, tris, look, sel, cell, log)
+    maps, _steps = _skin_maps(points, tris, look, sel)
+    back = np.asarray(SS.Y_UP_TO_Z_UP).T
+    maps = {k: [replace(pt, points=pt.points @ back, normals=pt.normals @ back) for pt in v] for k, v in maps.items()}
+    stores = SD.refine(st, maps, used, pieces, [look.materials[i].rough_mapped for i in used], look.skin_roughness, log)
+    names = ["skin" if len(pieces) == 1 else f"skin {' '.join(look.materials[i].name for i in q.materials)}".strip() for q in pieces]
+    return [(s, np.isin(look.material[sel], q.materials), n) for s, q, n in zip(stores, pieces, names, strict=True)], steps, notes
 
 
 def plain_cloth(m) -> list | None:
@@ -224,6 +254,7 @@ def _bake_part(points, tris, look, sel, log):
 
     m = _mesh(points, tris, look, sel)
     maps = _split(m, SS.vertex_normals(m.points, m.tris), look)
+    maps["normal"] = [replace(pt, tangents=UM.green_up_tangents(pt)) for pt in maps["normal"]]
     t = C.texel_size(maps["colour"])
     fine = np.sqrt(C.surface_area(maps["colour"]) / (64 * PART_BRICKS))
     cell = float(np.clip(0.75 * t, max(fine, 5e-5), max(np.ptp(m.points, axis=0).max() / 40, fine, 5e-5)))
@@ -261,10 +292,11 @@ def topology(tris) -> str:
 def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=lambda _s: None) -> dict | None:
     """Bakes ``look`` on the rest body (``points`` metres, Z up, facing -Y; ``tris`` in the file's order) into the
     ``look`` folder beside the package's root layer. Returns what the command reports, or None when the file has no
-    colours of its own (what it names but can't be read is still reported). The folder appears only when it is complete."""
+    colours of its own (what it names but can't be read is still reported). The folder appears only when it is complete.
+    ``skin_mm``: one detail size for all skin, or ``AUTO``."""
     if len(look.material) != len(tris):
         raise ValueError(f"the file's materials cover {len(look.material):,} triangles, its shape has {len(tris):,}")
-    if not SKIN_MM_RANGE[0] <= skin_mm <= SKIN_MM_RANGE[1]:
+    if skin_mm != AUTO and not SKIN_MM_RANGE[0] <= skin_mm <= SKIN_MM_RANGE[1]:
         raise ValueError(f"skin_mm must be {SKIN_MM_RANGE[0]} to {SKIN_MM_RANGE[1]}")
     if not any(m.mapped for m in look.materials):
         return {"parts": [], "notes": look.notes} if look.notes else None
@@ -290,7 +322,19 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
 
     try:
         sel = np.nonzero((kind_of == "skin") & ok)[0]
-        if len(sel):
+        pieces = _bake_pieces(points, tris, look, sel, skin_mm, log) if len(sel) else None
+        if pieces:
+            found, steps, more = pieces
+            notes += more
+            for st, own, name in found:
+                add(name, "skin", st, sel, steps)
+                if len(found) > 1:
+                    k = len(parts) - 1
+                    arrays[f"own{k}"] = own
+                    parts[k]["shell"] = 0
+                    if k:
+                        del arrays[f"ids{k}"], arrays[f"tris{k}"]
+        elif len(sel):
             st, steps = _bake_skin(points, tris, look, sel, skin_mm, log)
             add("skin", "skin", st, sel, steps)
         for i, k in enumerate(kinds):
@@ -305,7 +349,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
             raise ValueError("every part of the file is see-through")
         np.savez(tmp / "mesh.npz", rest=points, rgb=_live_colours(points, tris, look, kinds),
                  shown=np.nonzero(kind_of != "left out")[0].astype(np.int32), **arrays)  # fmt: skip
-        doc = {"version": VERSION, "topology": topology(tris), "points": len(points), "parts": parts,
+        doc = {"version": VERSION if any("shell" in p for p in parts) else 1, "topology": topology(tris), "points": len(points), "parts": parts,
                "notes": notes + look.notes, "skin_mm": skin_mm,
                "files": {p.relative_to(tmp).as_posix(): p.stat().st_size for p in sorted(tmp.rglob("*")) if p.is_file()}}
         (tmp / "look.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
@@ -336,8 +380,8 @@ class BodyLook:
         self.doc = json.loads((folder / "look.json").read_text(encoding="utf-8"))
         if not isinstance(self.doc, dict):
             raise ValueError(f"{folder}: damaged look")
-        if self.doc.get("version") != VERSION:
-            raise ValueError(f"{folder}: look version {self.doc.get('version')} (this reads {VERSION})")
+        if self.doc.get("version") not in (1, VERSION):
+            raise ValueError(f"{folder}: look version {self.doc.get('version')} (this reads up to {VERSION})")
         for name, size in self.doc["files"].items():
             if not (folder / name).is_file() or (folder / name).stat().st_size != size:
                 raise ValueError(f"{folder}: {name} is missing or damaged")
@@ -359,7 +403,7 @@ class BodyLook:
     def live(self, tris) -> np.ndarray:
         """The triangles to draw (see-through parts left out); the same array as long as ``tris`` is. Fewer than the body's have
         been through here already, and lost what lies under clothes."""
-        if len(tris) != len(self.shown):
+        if len(tris) <= len(self.shown):  # (``shown`` numbers the triangles to draw, not all of the body's)
             return tris
         if self._tris is None or self._tris[0] is not tris:
             self._tris = (tris, np.asarray(tris)[self.shown])
@@ -417,9 +461,10 @@ class BodyLook:
 
         if len(posed) != len(self.rest):
             raise ValueError(f"the look has {len(self.rest):,} points, the body {len(posed):,}")
-        if self._shells is None:
-            self._shells = [self._shell(k, p, shell_map) if "store" in p else None for k, p in enumerate(self.doc["parts"])]
-        out = []
+        if self._shells is None:  # (parts of one skin share the shell of the first of them)
+            self._shells = [self._shell(k, p, shell_map) if "store" in p and p.get("shell", k) == k else None
+                            for k, p in enumerate(self.doc["parts"])]
+        out, whole = [], {}
         for k, (p, st) in enumerate(zip(self.doc["parts"], self.stores(), strict=True)):
             if p["kind"] == "cloth":
                 ids, tris = self.arrays[f"ids{k}"], self.arrays[f"tris{k}"]
@@ -428,16 +473,24 @@ class BodyLook:
                 if len(tris):
                     out.append((p["name"], "cloth", p["colour"], (np.asarray(posed, np.float64)[ids], tris)))
                 continue
-            sh = copy.copy(self._shells[k])  # the rest shell is shared; a pose replaces the posed arrays
-            bare = None if hidden is None else self._bare(k, sh, hidden)
-            if bare is not None and not bare.any():
-                continue
-            sh.pose(np.asarray(posed, np.float64)[self.arrays[f"ids{k}"]])
-            if bare is not None:
-                sh.tets = sh.tets[bare]
-            sh.drop_inverted()
-            sh.trims = True  # a body file is open at the eyes and mouth; what the bake closes over there isn't drawn
-            out.append((p["name"], p["kind"], st, sh))
+            j = p.get("shell", k)
+            if j not in whole:
+                sh = copy.copy(self._shells[j])  # the rest shell is shared; a pose replaces the posed arrays
+                bare = None if hidden is None else self._bare(j, sh, hidden)
+                if bare is not None and not bare.any():
+                    whole[j] = None
+                    continue
+                sh.pose(np.asarray(posed, np.float64)[self.arrays[f"ids{j}"]])
+                if bare is not None:
+                    sh.keep_tets(bare)
+                sh.drop_inverted()
+                sh.trims = True  # a body file is open at the eyes and mouth; what the bake closes over there isn't drawn
+                whole[j] = sh
+            sh = whole[j]
+            if sh is not None and "shell" in p:
+                sh = sh.carve(self.arrays[f"own{k}"], p["name"])
+            if sh is not None and len(sh.tets):
+                out.append((p["name"], p["kind"], st, sh))
         return out
 
 

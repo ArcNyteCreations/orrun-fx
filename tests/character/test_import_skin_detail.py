@@ -1,0 +1,334 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Imported skin keeps its pictures' full detail (docs/plans/import-skin-detail.md): a ball of 10 cm in two materials,
+"Head" with pictures twice as fine as "Arm", and Character Creator's settings from a made-up .json."""
+
+from __future__ import annotations
+
+import json
+
+import dressed_body as D
+import numpy as np
+import pytest
+from orrunfx_testing import fbx
+
+from orrunfx.character import body_look as BL
+from orrunfx.character import cc_look as CC
+from orrunfx.character import look_read as LR
+from orrunfx.character import scan_skin as SS
+from orrunfx.character import skin_detail as SD
+from orrunfx.unified.texture_export import decode_normals
+
+R = 0.05
+NAMES = ("Std_Skin_Head", "Std_Skin_Arm")
+FLAT = (128, 128, 255)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def coarse_grid():
+    old = SS._GRID
+    SS._GRID = SS.skin_grid(n_melanin=22, n_blood=30)
+    SD._table.cache_clear()
+    yield
+    SS._GRID = old
+    SD._table.cache_clear()
+
+
+def ball(n: int = 24):
+    """(points, triangles, corner coordinates, material): a cube blown up to a ball, three sides a material."""
+    g = np.tan(np.linspace(-1, 1, n + 1) * np.pi / 4)
+    a, b = np.meshgrid(g, g, indexing="ij")
+    at = np.stack(np.meshgrid(*[np.linspace(0, 1, n + 1)] * 2, indexing="ij"), -1).reshape(-1, 2)
+    i = np.arange((n + 1) ** 2).reshape(n + 1, n + 1)
+    c = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4)
+    t = np.concatenate([c[:, [0, 1, 2]], c[:, [0, 2, 3]]])
+    v, f, uv = [], [], []
+    for k in range(6):
+        e, s = np.eye(3), 1 - 2 * (k % 2)
+        p = s * e[k // 2] + a[..., None] * e[(k // 2 + 1) % 3] + b[..., None] * s * e[(k // 2 + 2) % 3]
+        v.append((R * p / np.linalg.norm(p, axis=-1, keepdims=True)).reshape(-1, 3))
+        f.append(t + k * (n + 1) ** 2)
+        uv.append(((at * 0.96 + 0.02 + np.array([k % 3 % 2, k % 3 // 2])) / 2)[t])
+    v = np.concatenate(v)
+    _u, first, inv = np.unique(np.round(v * 1e7).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    return v[first], inv.ravel()[np.concatenate(f)], np.concatenate(uv), np.repeat([0, 1], 3 * len(t))
+
+
+def normals_of(size: int, period: float, tilt: float, along: int = 0) -> np.ndarray:
+    """A normal map of ridges ``period`` texels apart, leaning at most ``tilt``."""
+    x = np.mgrid[0:size, 0:size][1 - along]
+    s = tilt * np.sin(2 * np.pi * (x + 0.5) / period)
+    n = np.zeros((size, size, 3))
+    n[..., along], n[..., 2] = s, np.sqrt(1 - s**2)
+    return np.round((n + 1) * 127.5).astype(np.uint8)
+
+
+def material(name: str, size: int, rough: bool = True, along: int = 0) -> LR.Material:
+    y, x = np.mgrid[0:size, 0:size]
+    k = 0.5 + 0.5 * np.sin(2 * np.pi * (x + 2 * y) / (size / 3))
+    pale, tan = np.array([214, 172, 150.0]), np.array([176, 124, 98.0])
+    r = np.round(255 * (0.4 + 0.2 * np.sin(2 * np.pi * y / (size / 8)))).astype(np.uint8)
+    orm = np.stack([np.full_like(r, 255), r if rough else np.full_like(r, 200), np.zeros_like(r)], -1)
+    return LR.Material(name, np.round(pale + k[..., None] * (tan - pale)).astype(np.uint8), orm,
+                       np.full((4, 4), 255, np.uint8), normals_of(size, 8, 0.35, along), True, rough)  # fmt: skip
+
+
+def bake(folder, skin_mm=BL.AUTO, rough=True, **more):
+    v, f, uv, m = ball()
+    look = LR.FileLook(m, uv, [material(n, s, rough, k) for k, (n, s) in enumerate(zip(NAMES, (1340, 670), strict=True))], [], **more)
+    pkg = folder / "b_v001" / "b.usda"
+    pkg.parent.mkdir()
+    return pkg, v, f, look, BL.bake(pkg, v, f, look, skin_mm)
+
+
+@pytest.fixture(scope="module")
+def baked(tmp_path_factory):
+    return bake(tmp_path_factory.mktemp("ball"))
+
+
+def spots(v, f, look, k: int, n: int = 6000):
+    """Points on the triangles of material ``k``: (point, facing normal, the picture's right or, for the second material, its up, uv)."""
+    rng = np.random.default_rng(k)
+    t = rng.choice(np.nonzero(look.material == k)[0], n)
+    w = 0.05 + 0.85 * rng.dirichlet([1, 1, 1], n)
+    c, uv = v[f[t]], look.uv[t]
+    g = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
+    g /= np.linalg.norm(g, axis=1, keepdims=True)
+    along = (np.linalg.inv(uv[:, 1:] - uv[:, :1]) @ (c[:, 1:] - c[:, :1]))[:, k] * (1 - 2 * k)  # v runs down, green points up
+    along /= np.linalg.norm(along, axis=1, keepdims=True)
+    return np.einsum("nk,nkd->nd", w, c), g, along, np.einsum("nk,nkd->nd", w, uv)
+
+
+def at(img, uv):
+    h, w = img.shape[:2]
+    return img[(uv[:, 1] * h).astype(int), (uv[:, 0] * w).astype(int)].astype(float)
+
+
+def lab_off(a, b):
+    return np.linalg.norm(SS.srgb_to_lab(a) - SS.srgb_to_lab(b), axis=1)
+
+
+def test_each_part_is_as_fine_as_its_pictures(baked):
+    """D1, D2, D3."""
+    pkg, v, f, look, report = baked
+    got = BL.find(pkg, f)
+    assert [p["name"] for p in got.doc["parts"]] == [f"skin {n}" for n in NAMES] and got.doc["version"] == 2
+    assert any("Head at 0.12 mm" in n for n in report["notes"])
+    for k, st in enumerate(got.stores()):
+        mat = look.materials[k]
+        p, g, along, uv = spots(v, f, look, k)
+        assert lab_off(st.sample("colour", p)[:, :3], at(mat.colour, uv)).mean() < 1.0
+        e, d = (st._own_sample(c, p, g, 0) for c in ("skin_epi", "skin_derm"))
+        skin = np.stack([e[:, 0], e[:, 1], d[:, 0], d[:, 1], e[:, 2], d[:, 2]], 1)[:800]
+        off = lab_off(SS.skin_colour(skin), at(mat.colour, uv)[:800]).mean()
+        rough = np.abs(st._own_sample("roughmetal", p, g, 0)[:, 0] - at(mat.orm, uv)[:, 1]).mean()
+        n = decode_normals(st, st._own_sample("normal", p, g, 0), g)
+        smooth = p / np.linalg.norm(p, axis=1, keepdims=True)
+        lean = ((n - smooth) * along).sum(1)
+        kept = np.polyfit(at(mat.normal, uv)[:, k] / 127.5 - 1, lean, 1)[0]
+        print(k, "skin dE", off, "roughness off", rough, "bump kept", kept)
+        assert off < 3.0 and rough < 3.0 and 0.8 < kept < 1.1
+
+
+def test_the_parts_meet_without_a_gap(baked):
+    """D4: at rest and squashed, every spot of the skin lies in exactly one part, which has its surface there."""
+    shell = pytest.importorskip("orrunrender.shell")
+    pkg, v, f, look, _r = baked
+    got = BL.find(pkg, f)
+    whole = got._shell(0, got.doc["parts"][0], shell.ShellMap)
+    for posed in (v, v * [1.3, 0.8, 1.0] + 0.3 * v[:, [2, 0, 1]]):
+        parts = got.posed_parts(posed, shell.ShellMap)
+        assert sum(len(sh.tets) for *_x, sh in parts) == len(whole.tets)
+        edge = f[np.isin(f, np.intersect1d(f[look.material == 0], f[look.material == 1])).any(1)]
+        w = np.random.default_rng(1).dirichlet([1, 1, 1], len(edge))
+        q = np.einsum("nk,nkd->nd", w, posed[edge])
+        inside, near = np.zeros(len(q), int), np.zeros(len(q), bool)
+        for _n, _k, st, sh in parts:
+            back = sh.to_rest(q)
+            ok = np.isfinite(back).all(1)
+            inside += ok
+            near[ok] |= np.abs(st.distance(back[ok])) < 5e-4
+            lean = np.linalg.norm(back[ok] - np.einsum("nk,nkd->nd", w, v[edge])[ok], axis=1)
+            assert lean.max() < 2e-4
+        assert (inside == 1).all() and near.all()
+
+
+def test_sizes_that_are_asked_for(tmp_path):
+    """D3, D6: a number is one store; without a roughness picture our own values stay, and more can be added."""
+    pkg, _v, f, _look, _r = bake(tmp_path, 1.0, rough=False)
+    got = BL.find(pkg, f)
+    assert got.doc["version"] == 1 and [p["name"] for p in got.doc["parts"]] == ["skin"]
+    st = got.stores()[0]
+    pts = R * np.array([[0.6, 0.0, 0.8], [0.0, 0.6, 0.8], [0.6, 0.8, 0.0], [-0.6, 0.0, 0.8]])
+    own = st.sample("roughmetal", pts)[:, 0]
+    (tmp_path / "more").mkdir()
+    pkg, _v, f, _look, _r = bake(tmp_path / "more", 1.0, rough=False, skin_roughness=0.1)
+    got = BL.find(pkg, f)
+    assert len(got.stores()) == 1
+    assert np.abs(got.stores()[0].sample("roughmetal", pts)[:, 0] - own - 25.5).max() < 3
+
+
+# -- Character Creator's settings -----------------------------------------------------------------------------------
+def cc_file(folder, **values):
+    size = 512
+    D.write_png(folder / "n.png", normals_of(size, 64, 0.2))
+    D.write_png(folder / "blend.png", normals_of(size, 32, 0.2, along=1))
+    D.write_png(folder / "micro.png", normals_of(128, 32, 0.3))
+    half = np.zeros((size, size, 3), np.uint8)
+    half[:, size // 2 :] = 255
+    D.write_png(folder / "mask.png", half)
+    D.write_png(folder / "rough.png", np.full((size, size, 3), 128, np.uint8))
+    D.write_png(folder / "Std_Skin_Head_NMUILMask.png", np.dstack([half[..., 0], *[np.zeros((size, size), np.uint8)] * 2]))
+    put = {"MicroNormal Strength": 0.5, "MicroNormal Tiling": 4, "NormalMap Blend Strength": 0.5,
+           "Original Roughness Strength": 0.8, "Micro Roughness Scale": 0.05, "Nose Roughness Scale": -0.1, **values}  # fmt: skip
+    mat = {"Textures": {"Normal": {"Texture Path": "C:/maker/n.png", "Strength": 100},
+                        "Roughness": {"Texture Path": "rough.png", "Strength": 100}},
+           "Custom Shader": {"Image": {"MicroNormal": {"Texture Path": "micro.png"}, "NormalMap Blend": {"Texture Path": "blend.png"},
+                                       "MicroNormalMask": {"Texture Path": "mask.png"}, "Nose Mouth UpperInnerLid Mask": {"Texture Path": "tex/Std_Skin_Head_NMUILMask.png"}},
+                             "Variable": {k: [x] for k, x in put.items()}}}  # fmt: skip
+    (folder / "girl.json").write_text(
+        json.dumps({"girl": {"Object": {"girl": {"Meshes": {"body": {"Materials": {"Std Skin.Head": mat}}}}}}}))
+    m = LR.Material("Std_Skin_Head", np.full((size, size, 3), 180, np.uint8), LR._orm(0.5, 0.0), np.full((4, 4), 255, np.uint8),
+                    None, True)  # fmt: skip
+    return LR.FileLook(np.zeros(1, int), np.zeros((1, 3, 2)), [m], [])
+
+
+def slopes(img):
+    n = img[256].astype(float) / 127.5 - 1
+    return n[:, :2] / n[:, 2:]
+
+
+def test_character_creators_maps_are_combined(tmp_path):
+    """D5: strengths, tiling and mask of the micro-normal, the second normal map, roughness by area."""
+    look = cc_file(tmp_path)
+    CC.finish(look, tmp_path / "girl.fbx")
+    m = look.materials[0]
+    assert m.rough_mapped and m.normal.shape == (512, 512, 3)
+    s = slopes(m.normal)
+    main = slopes(normals_of(512, 64, 0.2))
+    micro = s[:, 0] - main[:, 0]
+    assert np.abs(micro[:250]).max() < 0.02  # masked out
+    x = (np.arange(512) + 0.5) * 4 * 128 / 512  # four tiles across the picture
+    want = 0.3 * np.sin(2 * np.pi * x / 32)
+    assert np.abs(micro - 0.5 * want / np.sqrt(1 - want**2))[262:].max() < 0.03
+    b = m.normal[:, 100].astype(float) / 127.5 - 1
+    want = 0.2 * np.sin(2 * np.pi * (np.arange(512) + 0.5) / 32)
+    assert np.abs(b[:, 1] / b[:, 2] - 0.5 * want / np.sqrt(1 - want**2)).max() < 0.02
+    r = m.orm[256, :, 1] / 255
+    assert abs(r[100] - (0.5 * 0.8 + 0.05)) < 0.01 and abs(r[400] - (0.5 * 0.8 + 0.05 - 0.1)) < 0.01
+    assert any("micro-normal" in n and "girl.json" in n for n in look.notes)
+
+
+def test_micro_bump_too_fine_for_the_picture_becomes_roughness(tmp_path):
+    look, plain = (cc_file(tmp_path, **{"MicroNormal Tiling": 128}) for _ in range(2))
+    CC.finish(look, tmp_path / "girl.fbx")
+    CC.finish(plain, tmp_path / "girl.fbx", micro_bump=0.0)
+    a, b = look.materials[0], plain.materials[0]
+    assert np.abs(a.normal.astype(int) - b.normal).max() <= 2
+    r, r0 = a.orm[256, 400, 1] / 255, b.orm[256, 400, 1] / 255
+    s = 0.3 * np.sin(np.linspace(0, 2 * np.pi, 1000))
+    lost = 0.25 * (s**2 / (1 - s**2)).mean() / 2  # half along each axis
+    assert abs(r - (r0**4 + 2 * lost) ** 0.25) < 0.01 and a.orm[256, 100, 1] == b.orm[256, 100, 1]
+
+
+def test_which_way_green_points():
+    y, x = np.mgrid[0:256, 0:256]
+    h = 3 * np.sin(x / 9 + y / 13) + 2 * np.sin(x / 17 - y / 7)
+    down, right = np.gradient(h)
+    n = np.stack([-right, down, np.ones_like(h)], -1)  # green up: against the rows
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    img = np.round((n + 1) * 127.5).astype(np.uint8)
+    turned = img.copy()
+    turned[..., 1] = 255 - turned[..., 1]
+    assert CC.green_up(img) is True and CC.green_up(turned) is False
+    assert CC.green_up(np.full((64, 64, 3), FLAT, np.uint8)) is None
+    look = [LR.FileLook(np.zeros(1, int), np.zeros((1, 3, 2)), [LR.Material("a", img, img, img, i)]) for i in (img, turned)]
+    CC.finish(look[0], "a.obj")
+    CC.finish(look[1], "a.obj")
+    assert look[0].materials[0].normal is img and np.abs(look[1].materials[0].normal.astype(int) - img).max() <= 2
+
+
+def test_the_comparison_matches_cc4s_setup():
+    """D8: lights and cameras where CC4 had them, round the point between the eyes."""
+    import importlib.util
+    from pathlib import Path
+
+    from orrunfx.core.commands import Engine
+
+    spec = importlib.util.spec_from_file_location("cc4_compare", Path(__file__).parents[2] / "examples/cc4_compare/compare.py")
+    C = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(C)
+    e = Engine()
+    C.build(e, [0.0, -0.1, 1.6])
+    look = e.get_lighting()
+    key, fill = look["lights"]
+    assert np.allclose(key["position"], [1.0, -1.6, 2.05]) and np.allclose(fill["position"], [-1.5, -1.6, 1.5])
+    assert key["power"] == 4 * fill["power"] and key["size"] == fill["size"] == 1.0 and key["shape"] == "square"
+    d = np.array([-1.0, 1.5, -0.55])
+    assert np.allclose(key["direction"], d / np.linalg.norm(d)) and look["world"]["strength"] == 0.0
+    assert C.FOV == pytest.approx(17.1, abs=0.05)
+    assert C.VIEWS["cheek"] == ((-25.0, -48.0, -4.0), (-3.0, 0.0, -4.0), (1600, 1600))
+
+
+@pytest.mark.parametrize("ext", [fbx()])
+def test_the_json_beside_an_fbx_is_read(tmp_path, monkeypatch, ext):
+    """An FBX is turned into USD in a folder of its own on the way; its .json and pictures stay where the user has them,
+    and the file itself says only colour, normal map and one flat roughness."""
+    from orrunfx import interchange as X
+    from orrunfx.character import import_body as I
+    from orrunfx.interchange import images
+    from orrunfx.interchange import model as M
+
+    cc_file(tmp_path)
+    grey = np.full((512, 512, 4), 255, np.uint8)
+    grey[..., :3] = 180
+    n = np.dstack([normals_of(512, 64, 0.2), grey[..., 3]])
+    d = M.Doc(materials=[M.Material("Std_Skin_Head", images={"colour": images.png(grey, "c"), "normal": images.png(n, "n")})])
+    p = np.array([[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1.0]])
+    d.add(M.Node("body", -1, np.eye(4), M.Mesh(p, np.array([4]), np.arange(4), p[:, [0, 2]], None, np.array([0]))))
+    X.write(d, tmp_path / f"girl.{ext}")
+    got = {}
+    monkeypatch.setattr(I, "upright", lambda v, f, up, h: (v, {}))
+    monkeypatch.setattr("splatchar.bodyrig.inside_out", lambda p, f: False)
+    monkeypatch.setattr(I, "build_character", lambda *a, **k: (None, {}))
+    monkeypatch.setattr("splatchar.package.publish", lambda *a, **k: type("P", (), {"path": tmp_path / "p.usda"}))
+    monkeypatch.setattr(BL, "bake", lambda pkg, p, f, look, mm: got.update(look=look))
+    report = I.import_package(tmp_path / f"girl.{ext}", "girl", tmp_path)[1]
+    assert report["look"] is None, report
+    m = got["look"].materials[0]
+    assert m.name == "Std_Skin_Head" and m.mapped and m.rough_mapped
+    assert any("girl.json" in n and "micro-normal" in n and "roughness" in n for n in got["look"].notes)
+    r = m.orm[256, :, 1] / 255
+    assert abs(r[100] - 0.45) < 0.01 and abs(r[400] - 0.35) < 0.01
+    s, main = slopes(m.normal), slopes(normals_of(512, 64, 0.2))
+    assert np.abs((s - main)[:250, 0]).max() < 0.02 and np.abs((s - main)[262:, 0]).max() > 0.1
+
+
+def test_a_mask_without_a_fourth_channel_and_skin_outside_the_masks(tmp_path):
+    look = cc_file(tmp_path, **{"InnerLid Roughness Scale": -0.5, "Unmasked Roughness Scale": 0.1})
+    CC.finish(look, tmp_path / "girl.fbx", micro_bump=0.0)
+    r = look.materials[0].orm[256, :, 1] / 255
+    assert abs(r[100] - (0.45 + 0.1)) < 0.01 and abs(r[400] - (0.45 - 0.1)) < 0.01
+    assert any("innerlid" in n for n in look.notes)
+
+
+def test_pieces_of_one_shell_survive_a_saved_scene(baked, tmp_path):
+    pytest.importorskip("orrunrender.shell")
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Scene
+    from orrunrender.shell import ShellMap
+    from orrunrender.skin import SkinParams
+
+    from orrunfx.render.orrun import brickset_from_store
+
+    pkg, v, f, _look, _r = baked
+    sc = Scene()
+    m = sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(), name="skin", bsdf=Principled())
+    parts = BL.find(pkg, f).posed_parts(v * [1.2, 0.9, 1.0], ShellMap)
+    for name, _k, st, sh in parts:
+        sc.add_field(name, brickset_from_store(st, tiles=True), material=m, shell=sh)
+    sc.save(tmp_path / "s.npz")
+    got = [x.shell for x in Scene.load(tmp_path / "s.npz").fields]
+    assert got[0].whole is got[1].whole and got[0].whole is not None
+    for a, (*_x, b) in zip(got, parts, strict=True):
+        assert np.array_equal(a.tets, b.tets) and a.trims == b.trims
+        assert np.allclose(a.vertex_maps(), b.vertex_maps(), atol=1e-5)

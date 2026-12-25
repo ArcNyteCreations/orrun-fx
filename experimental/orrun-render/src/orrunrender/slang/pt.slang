@@ -346,6 +346,11 @@ SssExit sss_exit(float3 x, float3 n, float3 wo, Bssrdf b, int inst, int mat, flo
             FieldHit fh = field_trace(o, p.dir, 0.0, left);
             bool any = fh.inst >= 0 || fh.tri >= 0;
             bool same = (inst >= 0 && fh.inst == inst) || (mat >= 0 && fh.tri >= 0 && R.g_tris[fh.tri].w == mat);
+            if (!same && inst >= 0 && fh.inst >= 0 && R.g_inst_shell[inst] >= 0 && R.g_inst_shell[fh.inst] >= 0)
+            {
+                int om = R.g_inst[fh.inst].mat;  // the next piece of one posed skin (ShellMap.carve)
+                same = R.g_mat_skb[om].z > 0.0 && R.g_mat_skb[R.g_inst[inst].mat].z > 0.0;
+            }
             float3 yk = o + p.dir * fh.t;
             if (same)
             {

@@ -1284,39 +1284,47 @@ class SlangRenderer:
         ish = np.full(max(len(scene.fields), 1), -1, np.int32)
         tv, t0 = [], []
         self._sh_v0, self._sh_t0 = [], []
+        self._sh_now = []
         nv = nt = 0
+        shared: dict[int, tuple[int, np.ndarray]] = {}  # the pieces of one shell (``ShellMap.carve``) share its vertices
         for k, sh in enumerate(self.shells):
             ish[groups[id(sh)]] = k
-            tv.append(sh.tets + nv)
+            key = id(sh.whole if sh.whole is not None else sh)
+            if key not in shared:
+                shared[key] = nv, sh.posed_shell
+                nv += len(shared[key][1])  # every layer of the shell (C3: inner, sheet, outer)
+            v0, now = shared[key]
+            tv.append(sh.tets + v0)
             t0.append(nt)
-            self._sh_v0.append(nv)
+            self._sh_v0.append(v0)
             self._sh_t0.append(nt)
-            nv += len(sh.posed_shell)  # every layer of the shell (C3: inner, sheet, outer)
+            self._sh_now.append(now)
             nt += len(sh.tets)
         self._sh_last = [None] * len(self.shells)
-        self._sh_now = [sh.posed_shell for sh in self.shells]
         ntt, nvv = max(nt, 1), max(nv, 1)
         self._tet_m = np.zeros((ntt, 3, 4), np.float32)
         self._sv = {k: np.zeros((nvv, 4), np.float32) for k in ("x", "prev", "next")}
         self._sv_a = np.zeros((nvv, 3, 4), np.float32)
-        for k in range(len(self.shells)):
-            self._pose_rows(k, self._sh_now[k])
+        for k, v0 in enumerate(self._sh_v0):
+            self._pose_rows(k, self._sh_now[k], verts=v0 not in self._sh_v0[:k])
         return {"g_inst_shell": ish, "g_sh_tet0": np.asarray(t0 or [0], np.int32),
                 "g_tet_v": np.concatenate(tv).astype(np.int32) if tv else np.zeros((1, 4), np.int32),
                 "g_tet_m": self._tet_m, "g_sv_x": self._sv["x"], "g_sv_a": self._sv_a,
                 "g_sv_prev": self._sv["prev"], "g_sv_next": self._sv["next"],
                 "g_sv_mo": np.zeros((1, 4), np.float32), "g_sv_rest": np.zeros((1, 4), np.float32)}
 
-    def _pose_rows(self, k: int, ps: np.ndarray, prev=None, next=None) -> None:
+    def _pose_rows(self, k: int, ps: np.ndarray, prev=None, next=None, verts: bool = True) -> None:
         sh = self.shells[k]
         A, b, det = sh.maps(ps)
         if (det <= 0).any():
             raise ValueError(f"shell {sh.name}: {int((det <= 0).sum())} posed tets are folded or flat; a thinner "
                              "shell (ShellMap.build inner/outer) or a smoother pose")
-        VA = sh.vertex_maps(ps)
         t0, v0, n = self._sh_t0[k], self._sh_v0[k], len(ps)
         self._tet_m[t0:t0 + len(A), :, :3] = A
         self._tet_m[t0:t0 + len(A), :, 3] = b
+        if not verts:  # another piece of the same shell wrote them
+            return
+        VA = sh.vertex_maps(ps)
         self._sv_a[v0:v0 + n, :, :3] = VA
         self._sv["x"][v0:v0 + n, :3] = ps
         self._sv["prev"][v0:v0 + n, :3] = ps if prev is None else np.asarray(prev, np.float64).reshape(n, 3)
@@ -1342,6 +1350,8 @@ class SlangRenderer:
             raise IndexError(f"shell {k}: the scene has {len(self.shells)}")
         k = int(k)
         sh = self.shells[k]
+        if sh.whole is not None:
+            raise ValueError(f"shell {sh.name} is a piece of another: pose that one and carve it again")
         was = sh.posed, sh.posed_normals
         sh.pose(verts, normals)
         ps = sh.posed_shell

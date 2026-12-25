@@ -644,6 +644,8 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     log(f"scan UVs: {uvc['seams']} seam pairs, as given {uvc.get('diff_as_given', 0):.1f} vs mirrored "
         f"{uvc.get('diff_flipped', 0):.1f} grey levels apart (x{uvc['margin']:.1f}); V {'mirrored' if do_flip else 'kept'}")
     turned = flip_v(turned, do_flip)
+    if keep_normals:  # a body file: its bump's up is up (a scan's stays as the shipped node bakes it)
+        turned["normal"] = [replace(pt, tangents=UM.green_up_tangents(pt)) for pt in turned["normal"]]
     edge = float(np.mean([mean_edge(pt) for pt in turned["colour"]]))
     levels = subdiv if subdiv is not None else (1 if edge > 2.5e-3 else 0)
     if not keep_normals:
@@ -666,7 +668,8 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     log(f"scan store: cell {cell * 1e3:.3f} mm, {len(st.levels[0]):,} bricks")
     flat = np.full((4, 4, 3), (128, 128, 255), np.uint8)
     nmaps = turned["normal"] if len(turned["normal"]) == len(cps) else [turned["normal"][0]] * len(cps)
-    nrm_src = [_rp(pt, texture=(tex.texture if normal_map else flat)) for pt, tex in zip(cps, nmaps)]
+    nrm_src = [_rp(pt, texture=(tex.texture if normal_map else flat), tangents=tex.tangents if keep_normals else None)
+               for pt, tex in zip(cps, nmaps)]
     for name, codec, enc in (("normal", "bc5", "normal-axis"), ("colour", "bc7", "srgb")):
         Ps, Ds, Vs = [], [], []
         for src in (nrm_src if name == "normal" else cps):

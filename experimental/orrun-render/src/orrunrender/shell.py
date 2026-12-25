@@ -141,6 +141,10 @@ class ShellMap:
     # (``pose`` sets them; None = all kept)
     keep_in: np.ndarray | None = field(default=None, repr=False)
     keep_out: np.ndarray | None = field(default=None, repr=False)
+    # one sheet carrying several stores, each inside its own triangles only (``carve``): the whole posed shell this one is
+    # a piece of. The pieces share its vertices and normals, so they meet without a gap or a kink.
+    whole: ShellMap | None = field(default=None, repr=False)
+    tet_tri: np.ndarray | None = field(default=None, repr=False)  # each tet's triangle, once some tets are left out
 
     def __post_init__(self):
         self.rest = np.asarray(self.rest, np.float64).reshape(-1, 3)
@@ -262,8 +266,32 @@ class ShellMap:
         For a shell that is posed once (a copy: the tets stay gone)."""
         _A, _b, det = self.maps()
         good = det > 0
-        self.tets = self.tets[good]
+        self.keep_tets(good)
         return int((~good).sum())
+
+    def keep_tets(self, keep: np.ndarray) -> None:
+        """Leaves out the tets not in ``keep``, remembering which triangle each of the rest stands on."""
+        self.tet_tri = self.tets_triangles()[keep]
+        self.tets = self.tets[keep]
+
+    def tets_triangles(self) -> np.ndarray:
+        """The sheet triangle each tet stands on."""
+        if self.tet_tri is not None:
+            return self.tet_tri
+        return np.arange(len(self.tets)) // max(len(self.tets) // max(len(self.tris), 1), 1)
+
+    def carve(self, tris: np.ndarray, name: str = "") -> ShellMap:
+        """The piece of this shell over the triangles of the *unsubdivided* sheet in ``tris`` (a mask, one a triangle)."""
+        import copy
+
+        want = np.asarray(tris, bool)
+        steps, left = divmod(len(self.tris), max(len(want), 1))
+        if left:
+            raise ValueError(f"shell {self.name}: {len(want)} triangles don't match its {len(self.tris)}")
+        out = copy.copy(self)
+        out.whole, out.name = self, name or self.name
+        out.keep_tets(np.tile(want, steps)[self.tets_triangles()])
+        return out
 
     def _squeeze(self, rounds: int = 16) -> None:
         """C3: where the posed layers' tets would fold (a joint bent so far that the sheet turns faster than the
@@ -330,6 +358,8 @@ class ShellMap:
     def vertex_maps(self, posed_shell: np.ndarray | None = None) -> np.ndarray:
         """(3 v, 3, 3) per shell vertex: its tets' linear maps A averaged by posed volume (the blended inverse
         deformation gradient the shading normal uses)."""
+        if self.whole is not None:
+            return self.whole.vertex_maps(posed_shell)
         ps = self.posed_shell if posed_shell is None else posed_shell
         Y = ps[self.tets]
         A, _b, _det = tet_maps(Y, self.rest_shell[self.tets])
