@@ -24,8 +24,8 @@ For agents: `vehicle_add`, `vehicle_wheels`, `vehicle_hitch`, `vehicle_report`; 
 A cart without a motor (one axle, or Steering **drawbar**) is pulled along the curve by its hitch point in both modes.
 
 **Drift**, **Overshoot** and **Banking** shape a led drive; each builds up with how hard the corner is and dies away after it.
-**Move By** offset lets you key the place on the curve yourself. **Slow for Corners** keeps it to what its tires hold; turn it off
-and `vehicle_report` says where it is too fast (a corner share above 1). Any setting with keys is read on every frame.
+**Move By** offset lets you key the place on the curve yourself. **Slow for Corners** keeps it to what its tires hold and to what it
+takes without tipping over; turn it off and `vehicle_report` says where it is too fast (a corner share above 1). Any setting with keys is read on every frame.
 **Location Offset** and **Rotation Offset** come last, for a jolt by hand.
 
 ## The vehicle
@@ -52,5 +52,7 @@ offset), Follow Curve (always), Curve Radius (not used: a vehicle keeps its size
 ## Limits
 
 - Wheels must be parts of their own: a mirrored or repeated wheel says so, with what to do.
-- The ground is read as it is on the start frame; ground that moves later is not followed.
+- The ground is read as it is on the start frame; ground that moves later is not followed. A built terrain is read while the shot
+  plays the first time, which makes that first time slower.
+- A tire is drawn with at most two flats: over a sharp kerb it can go in by up to 1 cm for a frame.
 - Wheels leave no ruts, and nothing breaks off.

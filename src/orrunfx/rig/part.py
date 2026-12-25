@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import itertools
+import re
 
 import numpy as np
 
@@ -43,8 +44,12 @@ def _bodies(j: dict) -> set[str]:
     return {b for b in out if isinstance(b, str)} - {S.WORLD}
 
 
+READS = re.compile(r"""ch\(\s*(["'])(.*?)\1\s*\)""")  # a joint named in a driver's expression
+
+
 def _refs(j: dict) -> set[str]:
-    return {x for x in [*(j.get("solves") or []), *(j.get("chain") or []), j.get("driver"), j.get("driven")] if isinstance(x, str)}
+    read = {m[2] for m in READS.finditer(j["expr"])} if isinstance(j.get("expr"), str) else set()
+    return read | {x for x in [*(j.get("solves") or []), *(j.get("chain") or []), j.get("driver"), j.get("driven")] if isinstance(x, str)}
 
 
 def save(f, rig: dict, bodies: list[str] | None = None) -> dict:
@@ -202,7 +207,7 @@ def fit(part: dict, target: dict[str, tuple], onto: str = S.WORLD, mirror: str =
         n = by(body)
         return (_mid(target[n]) + scale[n] * (W @ (np.asarray(p, float) - _mid(old[n])))).tolist()
 
-    out = {"bodies": {}, "joints": []}
+    out = {"bodies": {}, "joints": [], "mounts": list(part.get("mounts", []))}
     for n, s in bodies.items():
         spec = {k: copy.deepcopy(v) for k, v in s.items() if k != "box"}
         if "bone" in spec:
@@ -253,11 +258,11 @@ def join(rig: dict, more: dict) -> dict[str, str]:
     for b, spec in more["bodies"].items():
         rig["bodies"][body[b]] = spec
     for j in more["joints"]:
-        j["id"] = jid[j["id"]]
+        old, j["id"] = j["id"], jid[j["id"]]
         for k in ("child", "body", "barrel", "rod"):
             if j.get(k) in body:
                 j[k] = body[j[k]]
-        if j.get("parent") in body and j["parent"] in more["bodies"]:
+        if j.get("parent") in body and old not in more.get("mounts", ()):
             j["parent"] = body[j["parent"]]
         for e in _points(j):
             if e.get("body") in body:
@@ -269,8 +274,7 @@ def join(rig: dict, more: dict) -> dict[str, str]:
             if j.get(k) in jid:
                 j[k] = jid[j[k]]
         if isinstance(j.get("expr"), str):
-            for a, z in jid.items():
-                j["expr"] = j["expr"].replace(f'ch("{a}")', f'ch("{z}")').replace(f"ch('{a}')", f"ch('{z}')")
+            j["expr"] = READS.sub(lambda m: f"ch({m[1]}{jid.get(m[2], m[2])}{m[1]})", j["expr"])
         rig["joints"].append(j)
     return {**body, **jid}
 

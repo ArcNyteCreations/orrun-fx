@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import numpy as np
 
@@ -174,6 +175,40 @@ class Vehicle:
         """Where along the vehicle the axle sits that it turns about: the middle of the wheels that don't steer."""
         still = np.abs(self.steer) < 1e-9
         return float(self.hub[still, 0].mean()) if still.any() else float(self.hub[:, 0].mean())
+
+    def reach(self) -> float:
+        """m from the axle that doesn't steer ahead to the furthest one that does (below 0: it steers behind). 0: nothing steers."""
+        turned = np.abs(self.steer) > 1e-9
+        if not turned.any():
+            return 0.0
+        d = self.hub[turned, 0] - self.fixed_axle()
+        return float(d[np.argmax(np.abs(d) + 1e-9 * d)])
+
+    def held(self, speed: float) -> float:
+        """A wanted speed within its Top Speed."""
+        return speed if self.top_speed <= 0 else min(max(speed, -self.top_speed), self.top_speed)
+
+    @cached_property
+    def tips(self) -> tuple[float, float]:
+        """How many times G it takes, ahead and to its side, to tip it over its wheels."""
+        if self.balance:
+            return math.inf, math.inf
+        high = max(-float((self.hub[:, 2] - self.radius).mean()), 1e-9)
+        out = []
+        for a, b in ((0, 1), (1, 0)):  # how far its stand reaches from under its balance point
+            at = []
+            for i in self.hub:
+                for j in self.hub:
+                    if i[b] >= 0 >= j[b]:
+                        t = i[b] / max(i[b] - j[b], 1e-9)
+                        at.append(i[a] * (1 - t) + j[a] * t)
+            out.append(max(min(max(at, default=0.0), -min(at, default=0.0)), 0.02 * high) / high)
+        return out[0], out[1]
+
+    def upright(self, ahead: float, side: float) -> np.ndarray:
+        """What it feels of a push (m/s2) when it is led: never so much that it falls over."""
+        need = abs(ahead) / (0.8 * self.tips[0] * G) + abs(side) / (0.8 * self.tips[1] * G)
+        return np.array([ahead, side]) / max(need, 1.0)
 
     def steer_angles(self, a: float) -> np.ndarray:
         """Each wheel's angle for a steering angle ``a`` (+ left) of the vehicle as a whole, after Ackermann: the wheels point

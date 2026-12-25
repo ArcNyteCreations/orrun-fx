@@ -122,3 +122,56 @@ def test_other_simulations_meet_it_where_it_is():
     f = collider_field(e.scene, e.scene.field_colliders[0], 40, {})
     at = np.array(N.driven_of(f)["vehicles"][0]["place"])
     assert at[0] > 5 and f.distance((at + [0, 0, 0.9])[None])[0] < -0.3
+
+
+def test_a_model_that_stands_at_an_angle():
+    f = shape()
+    for turn in (30.0, -20.0, 90.0):
+        nodes = {**f.nodes, "root": {**f.nodes["root"], "transform": {"rotate": [0, 0, turn]}}}
+        g = type(f)(nodes, "root")
+        s, _ = P.measure(g, [N.M.Wheel(k) for k in P.find_wheels(g)], "auto")
+        assert np.allclose(s.width, 0.22, atol=2e-3)
+        way = np.degrees(np.arctan2(s.frame[1, 0], s.frame[0, 0]))
+        assert way == pytest.approx(turn if turn != 90.0 else -90.0, abs=0.3)
+        assert P.measure(g, [N.M.Wheel(k) for k in P.find_wheels(g)], "-X")[0].frame[0, 0] <= 0.0
+
+
+def test_expressions_and_substeps_reach_the_drive():
+    e = scene(speed=3.0, substeps=31)
+    assert N.driven_of(field_at(e, 5))["steps"] == 31
+    e.set_expression("go", "speed", "2 + 0 * F")
+    field_at(e, 5)
+    run = next(reversed(N._RUNS.values()))[0]
+    field_at(e, 9)
+    assert next(reversed(N._RUNS.values()))[0] is run and len(run.frames) >= 9  # it went on, not from the start again
+    e.set_expression("go", "speed", "4 + 0 * F")
+    assert N.driven_of(field_at(e, 9))["metres"] == pytest.approx(4.0 * 8 / 24, rel=0.02)
+
+
+def test_wheels_inside_a_turning_axle():
+    from orrunfx.fields.model import FieldModel
+
+    f = shape(xs=(1.3, -1.3))
+    n = dict(f.nodes)
+    front = [k for k in n if k.startswith("wheel") and n[k]["transform"]["translate"][0] > 0]
+    n["bogie"] = {"kind": "union", "children": [*front, "beam"], "transform": {"translate": [0, 0, 0]}}
+    n["beam"] = {"kind": "box", "size": [0.1, 1.4, 0.1], "transform": {"translate": [1.3, 0, 0.35]}}
+    n["root"] = {"kind": "union", "children": [k for k in f.nodes["root"]["children"] if k not in front] + ["bogie"]}
+    g = FieldModel(n, "root")
+    ws = [N.M.Wheel(k) for k in n if k.startswith("wheel")]
+    s, ws = P.measure(g, ws, "+X", ("bogie",))
+    a = np.radians(30)
+    R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1.0]])
+    c = np.array([1.3, 0, 0.35])
+    moves = {"bogie": (R, c - R @ c), **{k: (R, c - R @ c) for k in front}}
+    out = P.posed(g, "v", (np.eye(3), np.zeros(3)), moves, {})
+    for k in front:
+        mid = R @ (np.array(n[k]["transform"]["translate"]) - c) + c
+        assert out.distance(mid[None])[0] < -0.1 and abs(out.distance((mid + R @ [0.35, 0, 0])[None])[0]) < 1e-3
+
+
+def test_a_train_stays_hitched_off_the_ground():
+    e = scene(trailer=True, points=((0, 0, 3), (40, 0, 3)), ground="floor", stick=0.0)
+    f = field_at(e, 20)
+    a, b = (np.array(u["place"]) for u in N.driven_of(f)["vehicles"])
+    assert a[2] > 2.8 and b[2] > 2.8

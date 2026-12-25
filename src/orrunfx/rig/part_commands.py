@@ -134,11 +134,11 @@ class RigPartCommands:
         from ..library import store as LS
 
         rows = [a for a in LS.index().refresh() if a["kind"] == "rig"]
-        key = part.removeprefix("saved:")
+        key, _, v = part.removeprefix("saved:").partition("@")
         a = next((a for a in rows if a["id"] == key), None) or next((a for a in rows if a["name"].lower() == part.lower()), None)
         if a is None:
             raise _err(f"no rig part {part!r} (rig_part_list names them)")
         try:
-            return PT.check(LS.payload(a).get("part"))
+            return PT.check(LS.payload(a, int(v) if v.isdigit() and a["id"] == key else None).get("part"))
         except (S.RigError, LS.LibraryError) as e:
             raise _err(f"{a['name']}: {e}") from None

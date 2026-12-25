@@ -10,6 +10,7 @@ from orrunfx.fields.model import FieldModel
 from orrunfx.rig.physical import qmat
 from orrunfx.vehicle import drive as D
 from orrunfx.vehicle import ground as GR
+from orrunfx.vehicle import model as M
 from orrunfx.vehicle import solve as S
 
 G = 9.81
@@ -146,23 +147,107 @@ def test_it_steers_itself_along_the_path_and_stops_at_its_end():
     assert max(back.at(f).off for f in range(0, 80, 5)) < 0.25 * v.base or back.frames[-1].metres == 0.0
 
 
-def test_wheels_neither_sink_nor_float_on_bumpy_ground():
+def tread(v, c, i):
+    """Points on wheel ``i``'s tire as it is drawn: round, but for its flats."""
+    R = qmat(c.q)
+    hub = c.x + R @ (v.hub[i] + [0, 0, c.u[i]])
+    ax = R @ np.array([-np.sin(c.steer[i]), np.cos(c.steer[i]), 0.0])
+    up = np.array([0, 0, 1.0]) - ax[2] * ax
+    up /= np.linalg.norm(up)
+    a, y = np.linspace(-1.5, 1.5, 72), np.linspace(-0.5, 0.5, 7) * v.width[i]
+    way = -np.cos(a)[:, None] * up + np.sin(a)[:, None] * np.cross(ax, up)
+    r = np.full((72, 7), v.radius[i])
+    for n, h in ((c.normal[i] / np.linalg.norm(c.normal[i]), c.high[i]), (c.edge[i, :3], c.edge[i, 3])):
+        k = -(way @ n)[:, None]
+        r = np.where((k > 1e-6) & (h > 0), np.minimum(r, (h + y * (ax @ n)) / np.maximum(k, 1e-6)), r)
+    return (hub + r[..., None] * way[:, None, :] + y[None, :, None] * ax).reshape(-1, 3)
+
+
+@pytest.mark.parametrize("mode", D.MODES)
+def test_tires_lie_on_bumpy_ground(mode):
     n = {"land": {"kind": "box", "size": [200, 200, 4], "transform": {"translate": [0, 0, -2]}},
-         "ramp": {"kind": "box", "size": [30, 60, 4], "transform": {"translate": [25, 0, 0], "rotate": [0, -12, 0]}},
-         "dome": {"kind": "sphere", "radius": 6.0, "transform": {"translate": [5, 0.5, -5.75]}}}  # fmt: skip
+         "ramp": {"kind": "box", "size": [30, 60, 4], "transform": {"translate": [28, 0, 0], "rotate": [0, -12, 0]}}}  # fmt: skip
+    for i, (x, y, r, h) in enumerate(((5, 0.5, 6.0, 0.25), (8, -1.2, 4.0, 0.2), (9.5, 0.9, 9.0, 0.3), (11, -0.4, 5.0, 0.12))):  # they overlap: creases
+        n[f"dome{i}"] = {"kind": "sphere", "radius": r, "transform": {"translate": [x, y, h - r]}}
     n["root"] = {"kind": "union", "children": list(n)}
     land = FieldModel(n, "root")
     v = vehicle()
-    line = Path.of([[0, 0, 0], [30, 0, 0]])
-    for mode in D.MODES:
-        run = drive([v], mode, line, GR.Field(land, 0.35 / 8), speed=4.0, end="go on")
-        for f in range(140):
-            c = run.at(f).cars[0]
-            R = qmat(c.q)
-            hub = c.x + (v.hub + c.u[:, None] * [0, 0, 1]) @ R.T
-            gap = land.distance(hub) - c.high  # (the tire is drawn cut off this far below its middle)
-            on = c.load > 0
-            assert np.abs(gap[on]).max(initial=0) < 0.0055, (mode, f, gap)  # (5.2 mm once, where the dome's rim cuts in)
+    run = drive([v], mode, Path.of([[0, 0, 0], [30, 0, 0]]), GR.Field(land, 0.35 / 8), speed=4.0, end="go on")
+    deep = []
+    for f in range(0, 140, 2):
+        c = run.at(f).cars[0]
+        for i in range(4):
+            gap = land.distance(tread(v, c, i)).min()
+            deep.append(-gap)
+            assert gap < 0.005 or c.load[i] < 0.05 * v.load[i], (f, i, gap)
+    # (two flats can't follow three slopes that meet under one tire: a frame there may be a little deeper)
+    assert np.percentile(deep, 99) < 0.005 and max(deep) < 0.01, sorted(deep)[-5:]
+
+
+def test_wheels_roll_the_way_up_a_hill_too():
+    v = vehicle()
+    path = Path.of([[0, 0, 0], [60, 0, 60 * np.tan(np.radians(25))]])
+    run = drive([v], "follow path", path, GR.Along(path, 0.1), speed=6.0)
+    a, b = run.at(24), run.at(72)
+    c = b.cars[0]
+    assert np.allclose((c.turn - a.cars[0].turn) * (v.radius - 0.4 * c.press), b.metres - a.metres, rtol=2e-3)
+
+
+@pytest.mark.parametrize("points,speed", [
+    ([(0, 0, 0), (15, 12, 0), (30, 0, 0), (45, -12, 0), (60, 0, 0)], 12.0),  # sharp corners
+    ([(0, 0, 0), (10, 0, 0), (14, 0, 4), (30, 0, 4)], 8.0),  # 45 degrees up
+])  # fmt: skip
+def test_a_led_vehicle_is_not_turned_over_or_thrown(points, speed):
+    path = Path.of(points)
+    run = drive([vehicle()], "follow path", path, GR.Along(path, 0.09), speed=speed)
+    run.at(120)
+    up = min(qmat(f.cars[0].q)[2, 2] for f in run.frames)
+    high = max(f.cars[0].x[2] - path.at(f.metres).place[2] for f in run.frames)
+    assert up > (0.97 if points[2][2] == 0 else 0.35) and high < 2.5
+
+
+@pytest.mark.parametrize("make", [
+    lambda: vehicle(steering="rear"), lambda: vehicle(shape(xs=(1, -1), ys=(0,))), lambda: vehicle(shape(0.05, xs=(1, -1), ys=(0,)))])  # fmt: skip
+def test_rear_steering_and_bicycles_keep_to_the_path(make):
+    v = make()
+    s = v.base / 2.5
+    x = np.linspace(0, 1, 200)
+    run = drive([v], "simulate", Path.of(np.c_[60 * x, 8 * np.sin(2 * np.pi * x), 0 * x] * s), speed=6.0 * np.sqrt(s))
+    run.at(150)
+    assert max(f.off for f in run.frames) < 0.25 * v.base and run.frames[-1].metres > 30 * s
+
+
+def test_ends_backing_up_and_top_speed():
+    line = Path.of([[0, 0, 0], [20, 0, 0]])
+    v = vehicle()
+    c = drive([v], "simulate", line, speed=8.0, end="go on").at(140).cars[0]
+    assert c.x[0] > 35 and abs(c.x[1]) < 0.05  # straight on past the end
+    back = drive([v], "simulate", line, speed=lambda f: 8.0 if f < 110 else -3.0)
+    assert back.at(108).cars[0].speed < 0.05 and back.at(108).wanted == 0.0 and back.at(160).cars[0].x[0] < back.at(108).cars[0].x[0] - 2
+    slow = drive([vehicle(top_speed=5.0)], "follow path", Path.of([[0, 0, 0], [90, 0, 0]]), speed=20.0)
+    assert slow.at(48).metres == pytest.approx(10.0, rel=1e-3)
+    assert drive([vehicle(braking=0.0)], "follow path", line, speed=4.0).at(24).metres > 3
+
+
+def test_a_bridge_over_its_own_road():
+    a = np.linspace(0, 2 * np.pi, 80)
+    path = Path.of(np.c_[30 * np.sin(a), 20 * np.sin(2 * a), 2.5 - 2.5 * np.cos(a)])  # an eight, 5 m up where it crosses
+    g = GR.Along(path, 0.09)
+    m = path.length / 2
+    s = path.at(m)
+    left = np.array([-s.direction[1], s.direction[0], 0]) / np.hypot(*s.direction[:2])
+    p = s.place + np.linspace(-1, 1, 9)[:, None] * left + [0, 0, 0.1]
+    assert np.allclose(g.height(p), 5.0, atol=0.02)
+
+
+def test_a_drive_that_breaks_says_so_every_time():
+    run = drive([vehicle()], "simulate", speed=5.0)
+    run.at(3)
+    run.train.cars[0].s.x[0] = np.nan
+    for _ in range(2):
+        with pytest.raises(M.VehicleError, match="ran away"):
+            run.at(9)
+    assert run.at(2).cars[0].x[0] > 0
 
 
 def test_a_cart_hangs_on_its_hitch_and_cuts_the_corner():

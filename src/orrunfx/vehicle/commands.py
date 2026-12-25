@@ -151,10 +151,12 @@ class VehicleCommands:
 
     def vehicle_hitch(self, node: str, trailer: str = "", hitch: list | None = None, coupling: list | None = None) -> dict:
         """Hitch vehicle ``trailer`` behind vehicle ``node`` (no trailer: unhitch). A trailer may pull another. A Drive node
-        the trailer had is left out. ``hitch``: where ``node`` pulls, ``coupling``: where the trailer is pulled, each [forward,
+        the trailer had is hidden, with its object. ``hitch``: where ``node`` pulls, ``coupling``: where the trailer is pulled, each [forward,
         left, up] in metres from its model's origin (left out: the back and the front of the body, at axle height)."""
-        v, _ = self._vehicle_nodes(node)
-        t = self._vehicle_nodes(trailer)[0] if trailer else None
+        from ..core import scene_objects as SO
+
+        v, own = self._vehicle_nodes(node)
+        t, alone = self._vehicle_nodes(trailer) if trailer else (None, None)
         if t == v:
             raise _err("a vehicle can't pull itself: copy it first (duplicate_object)")
         g0 = self.scene.graph
@@ -164,6 +166,12 @@ class VehicleCommands:
                 g.disconnect(k["from"], k["out"], v, "trailer")
             if t is not None:
                 g.connect(t, "field", v, "trailer")
+                if alone is not None and alone != own:  # it doesn't go its own way any more
+                    key = SO.of_node(g.data, alone)
+                    if key is not None:
+                        SO.put(g.data, key, view=False, render=False)
+                    if g.data.get("display") == alone:
+                        g.data["display"] = own or v
                 if coupling is not None:
                     g.set_param(t, "coupling", list(coupling))
             if hitch is not None:

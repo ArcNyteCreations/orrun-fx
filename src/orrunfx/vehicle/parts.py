@@ -7,6 +7,7 @@ above it bends, mirrors or repeats. The body is everything else, whatever it is 
 
 from __future__ import annotations
 
+import math
 import re
 
 import numpy as np
@@ -194,7 +195,8 @@ def forward_frame(tr: Tree, wheels: list[Wheel], forward: str) -> np.ndarray:
     """The vehicle's own axes in the field: columns are forward, left and up."""
     if forward not in FORWARD:
         raise VehicleError(f"Forward Axis must be one of {', '.join(FORWARD)}")
-    if forward == "auto":
+    said = forward != "auto"
+    if not said:
         x = y = 0.0
         for w in wheels:
             lo, hi = tr.box(w.part)
@@ -205,8 +207,36 @@ def forward_frame(tr: Tree, wheels: list[Wheel], forward: str) -> np.ndarray:
             forward = "+X" if np.ptp(mid[:, 0]) >= np.ptp(mid[:, 1]) else "-Y"
     s = 1.0 if forward[0] == "+" else -1.0
     f = np.array([s, 0.0, 0.0]) if forward[1] == "X" else np.array([0.0, s, 0.0])
+    a = _axle_way(tr, wheels)
+    if a is not None:  # the model stands at an angle: that way, the end of it nearest the axis chosen
+        g = np.array([math.sin(a), -math.cos(a), 0.0])
+        g = g if not said or g @ f >= 0 else -g
+        f = g if not said or g @ f > math.cos(math.radians(50.0)) else f
     up = np.array([0.0, 0.0, 1.0])
     return np.stack([f, np.cross(up, f), up], axis=1)
+
+
+def _axle_way(tr: Tree, wheels: list[Wheel]) -> float | None:
+    """The way the axles lie seen from above, radians from X, when they agree and that is neither along X nor along Y."""
+    a = np.arange(90) * (np.pi / 90)
+    way = np.stack([np.cos(a), np.sin(a), 0 * a], 1)
+    got = []
+    for w in wheels:
+        lo, hi = tr.box(w.part)
+        c = np.broadcast_to(0.5 * (lo + hi), way.shape)
+        big = 0.6 * float(np.linalg.norm(hi - lo))
+        across = np.sum([_outline(lambda p, k=w.part: tr.distance(k, p), c, s * way, big) for s in (1.0, -1.0)], axis=0)
+        thin = across < 1.05 * max(float(across.min()), 1e-9)
+        got.append(np.exp(2j * a[thin]).mean())
+    turn = np.array(got) / np.maximum(np.abs(got), 1e-9)
+    mean = turn.mean()
+    if abs(mean) < 1e-9 or np.abs(np.angle(turn / mean)).max() > math.radians(6.0):
+        return None
+    out = 0.5 * float(np.angle(mean))  # -90 to 90 degrees
+    off = (out + math.pi / 4) % (math.pi / 2) - math.pi / 4
+    if abs(off) < math.radians(1.5):
+        return None
+    return out if out > -math.pi / 4 else out + math.pi
 
 
 def _outline(dist, p: np.ndarray, way: np.ndarray, reach: float) -> np.ndarray:
@@ -374,9 +404,11 @@ def _between(tr: Tree, part: str, R: np.ndarray, t: np.ndarray) -> dict:
     return _put(A.T @ R @ A, A.T @ (R @ a + t - a) / s)
 
 
-def pressed(child: str, name: str, radius: float, width: float, high: float, press: float, bulge: float, up, rim: float = 0.0) -> dict[str, dict]:
+def pressed(child: str, name: str, radius: float, width: float, high: float, press: float, bulge: float, up, rim: float = 0.0,
+            edge: tuple | None = None) -> dict[str, dict]:
     """Parts that press a tire flat: ``child`` is upright round the origin with Z up and its axle along Y; its foot is cut off
-    ``high`` below its middle, square to ``up``, and what was there (``press`` of it) goes out to the sides."""
+    ``high`` below its middle, square to ``up``, and what was there (``press`` of it) goes out to the sides. ``edge``: (way, distance) of
+    a second cut."""
     r, w = radius, 0.5 * width
     out: dict[str, dict] = {}
     top = child
@@ -391,6 +423,9 @@ def pressed(child: str, name: str, radius: float, width: float, high: float, pre
     n = np.asarray(up, np.float64)
     out[f"{name}:ground"] = {"kind": "halfspace", "normal": [float(-v) for v in n], "offset": float(high)}
     out[f"{name}:foot"] = {"kind": "intersect", "children": [top, f"{name}:ground"]}
+    if edge is not None:
+        out[f"{name}:edge"] = {"kind": "halfspace", "normal": [float(-v) for v in edge[0]], "offset": float(edge[1])}
+        out[f"{name}:foot"]["children"].append(f"{name}:edge")
     return out
 
 
@@ -399,13 +434,18 @@ def posed(f: FieldModel, node_id: str, body: tuple[np.ndarray, np.ndarray], move
     """``f`` as the vehicle stands: the whole moved by ``body`` (R, t), and each part of ``moves`` by its own (R, t), both
     from where the field was modelled. ``tires``: part -> {"owner": the moved part it belongs to, "middle" and "axle" of the
     wheel as it stands, "ground": the ground's way up there, "radius", "width", "high": from its middle to the
-    ground, "press": how much of it that takes away, "bulge", "rim": the radius that keeps its shape}."""
+    ground, "press": how much of it that takes away, "bulge", "rim": the radius that keeps its shape, "edge": a second flat (its way up, how
+    far below the middle)}."""
     tr = Tree(f)
     nodes, tags = f.nodes, f.tags
     B, b = body
     new: dict[str, dict] = {}
     into: dict[str, str] = {}
+    held = {k: p for p in sorted(moves, key=lambda p: len(tr.under(p)), reverse=True) for k in tr.under(p) if k != p}  # by the innermost
     for part, (R, t) in moves.items():
+        if part in held:  # it sits in a part that moves itself (a wheel in its axle): only what is left over
+            Ro, to = moves[held[part]]
+            R, t = B @ Ro.T @ R, B @ Ro.T @ (t - to) + b
         name = f"{part}:moved"
         new[name] = {"kind": "union", "children": [part], "transform": _between(tr, part, B.T @ R, B.T @ (t - b))}
         into[part] = name
@@ -421,7 +461,8 @@ def posed(f: FieldModel, node_id: str, body: tuple[np.ndarray, np.ndarray], move
         name = f"{part}:tire"
         new[f"{name}:in"] = {"kind": "union", "children": [part],
                              "transform": {**_put(Q.T @ Ro @ A, Q.T @ (Ro @ a + to - mid)), "scale": float(k)}}  # fmt: skip
-        new |= pressed(f"{name}:in", name, q["radius"], q["width"], q["high"], q["press"], q["bulge"], Q.T @ up, q["rim"])
+        new |= pressed(f"{name}:in", name, q["radius"], q["width"], q["high"], q["press"], q["bulge"], Q.T @ up, q["rim"],
+                       (Q.T @ q["edge"][0], q["edge"][1]) if "edge" in q else None)
         # and back, so that what stands above the part puts it where it was
         new[name] = {"kind": "union", "children": [f"{name}:foot"],
                      "transform": {**_put(A.T @ Ro.T @ Q, A.T @ (Ro.T @ (mid - to) - a) / k), "scale": 1.0 / float(k)}}  # fmt: skip

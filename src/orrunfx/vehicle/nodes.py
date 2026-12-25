@@ -320,12 +320,13 @@ def _drive_cook(run, node_id: str, value_of):
 
 
 def _run_of(run, first, node_id: str, units: list[Unit], p0: dict):
-    key = hashlib.sha1(_drive_key(run, node_id).encode()).hexdigest()
+    key = hashlib.sha1(_drive_key(run, node_id, told_too=False).encode()).hexdigest()
     with _LOCK:
         got = _RUNS.get(key)
-        if got is not None:
+        if got is not None and got[2].still(run):
             _RUNS.move_to_end(key)
-            return got
+            return got[:2]
+        _RUNS.pop(key, None)
     path = path_of(_upstream(first, node_id, "curve"), _upstream(first, node_id, "path"))
     land = _upstream(first, node_id, "ground")
     r = min(float(u.v.radius.min()) for u in units)
@@ -337,21 +338,37 @@ def _run_of(run, first, node_id: str, units: list[Unit], p0: dict):
         ground = GR.Along(path, 0.25 * r)
     else:
         ground = GR.Flat(float(p0["floor"]))
-    st = D.Settings(p0["mode"], p0["along"], float(p0["start"]), float(p0["start_at"]), bool(p0["moving"]), bool(p0["limits"]),
-                    float(p0["response"]), p0["end"], int(p0["substeps"]))  # fmt: skip
-    seen: dict[float, dict] = {}
-
-    def value(name: str, frame: float):
-        if frame not in seen:
-            seen[frame] = run.g.params_at(node_id, frame, run.fps)
-        return seen[frame][name]
-
-    made = (D.Run([u.v for u in units], ground, path, st, value, run.fps), threading.Lock())
+    st = D.Settings(mode=p0["mode"], along=p0["along"], start=float(p0["start"]), start_at=float(p0["start_at"]), moving=bool(p0["moving"]),
+                    limits=bool(p0["limits"]), response=float(p0["response"]), end=p0["end"], steps=int(p0["substeps"]))  # fmt: skip
+    told = _Told(run, node_id)
+    made = (D.Run([u.v for u in units], ground, path, st, told, run.fps), threading.Lock(), told)
     with _LOCK:
         got = _RUNS.setdefault(key, made)
         while len(_RUNS) > _RUNS_MAX:
             _RUNS.popitem(last=False)
-    return got
+    return got[:2]
+
+
+class _Told:
+    """A Drive node's keyed settings frame by frame, remembering what it answered: an expression may read anything in the
+    scene, so a shot already worked out holds only while every answer would still be the same."""
+
+    def __init__(self, run, node_id: str):
+        self.run, self.node_id = run, node_id
+        self.seen: dict[float, dict] = {}
+
+    def _read(self, frame: float) -> dict:
+        p = self.run.g.params_at(self.node_id, frame, self.run.fps)
+        return {k: p[k] for k in D.KEYED}
+
+    def __call__(self, name: str, frame: float):
+        if frame not in self.seen:
+            self.seen[frame] = self._read(frame)
+        return self.seen[frame][name]
+
+    def still(self, run) -> bool:
+        self.run = run
+        return not run.g.nodes[self.node_id].get("expr") or all(self._read(f) == v for f, v in list(self.seen.items()))
 
 
 def pose_unit(u: Unit, v: M.Vehicle, s: D.Snap, name: str, bulge: float) -> FieldModel:
@@ -381,7 +398,9 @@ def pose_unit(u: Unit, v: M.Vehicle, s: D.Snap, name: str, bulge: float) -> Fiel
         high = max(float(s.high[i]), rim + 0.05 * (r - rim))
         if s.press[i] > 0.0 and high < low - 1e-5 * r:
             tires[w.tire] = {"owner": _owner(u.field, w), "middle": mid, "axle": axle, "ground": up, "radius": r,
-                             "width": float(v.width[i]), "high": high, "press": low - high, "bulge": bulge, "rim": rim}  # fmt: skip
+                             "width": float(v.width[i]), "high": high, "press": low - high, "bulge": bulge, "rim": rim}
+            if s.edge[i, 3] > 0.0:
+                tires[w.tire]["edge"] = (s.edge[i, :3] / np.linalg.norm(s.edge[i, :3]), max(float(s.edge[i, 3]), rim))  # fmt: skip
     if v.bar:
         turn = min_rot(v.coupling - v.pivot, s.bar)
         Q = R @ turn @ F.T
@@ -405,13 +424,13 @@ def _about(axis, a: float) -> np.ndarray:
     return rot(axis, math.degrees(a))
 
 
-def _drive_key(run, node_id: str) -> str:
+def _drive_key(run, node_id: str, told_too: bool = True) -> str:
     n = run.g.nodes[node_id]
     first = _start_run(run, node_id)
     ups = [[s, [[first.key(e["from"]), e["out"]] for e in first.incoming(node_id, s)]] for s in ("field", "curve", "path", "ground")]
     own = {k: v for k, v in n["params"].items() if k != "bulge"}
-    told: list = [n.get("anim") or {}]
-    if n.get("expr"):  # what it was told on every frame so far may read anything in the scene
+    told: list = [n.get("anim") or {}, n.get("expr") or {}]
+    if n.get("expr") and told_too:  # what it was told on every frame so far may read anything in the scene
         a, z = float(first.frame), float(run.frame)
         told.append([[f, run.g.params_at(node_id, f, run.fps)] for f in np.arange(a - 1.0, max(z, a) + 4.0)])
     return json.dumps([ups, own, told, run.fps], sort_keys=True)

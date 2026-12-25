@@ -7,15 +7,16 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from ..anim.curve_path import Path, frames
 from ..rig.physical import qmat, qmul
 from ..rig.solve import min_rot
+from .ground import TILE, Field
 from .model import G, Vehicle, VehicleError
-from .solve import UP, Car, Lead, Order, Tow, Train, quat_z
+from .solve import UP, Car, Lead, Order, Tow, Train, quat_z, turned
 
 MODES = ("follow path", "simulate")
 SETTLE = 1.0  # s it stands before the shot, so that it starts at rest on its springs
@@ -37,7 +38,6 @@ class Settings:
     limits: bool = True  # slow for corners it can't take
     response: float = 0.4  # s it looks ahead when it steers itself
     end: str = "stop"  # or "go on"
-    reach: float = 0.0  # unused by a closed path
     steps: int = 0
 
 
@@ -53,6 +53,7 @@ class Snap:
     press: np.ndarray
     normal: np.ndarray
     high: np.ndarray
+    edge: np.ndarray
     bar: np.ndarray  # the way its drawbar points, in its own frame
     speed: float = 0.0
     load: np.ndarray = field(default_factory=lambda: np.zeros(0))
@@ -68,7 +69,7 @@ class Snap:
             return a * (1 - t) + b * t
 
         return Snap(m(self.x, o.x), q, m(self.u, o.u), m(self.turn, o.turn), m(self.steer, o.steer), m(self.press, o.press),
-                    m(self.normal, o.normal), m(self.high, o.high), m(self.bar, o.bar), m(self.speed, o.speed), m(self.load, o.load),
+                    m(self.normal, o.normal), m(self.high, o.high), self.edge if t < 0.5 else o.edge, m(self.bar, o.bar), m(self.speed, o.speed), m(self.load, o.load),
                     m(self.slip, o.slip), m(self.touch, o.touch))  # fmt: skip
 
 
@@ -90,11 +91,11 @@ class Limits:
         self.m = np.linspace(0.0, path.length, n + 1)
         ds = path.length / n
         bend = np.abs(path.curvature(self.m, v.base))
-        self.corner = np.sqrt(share * grip * G / np.maximum(bend, 1e-9))
+        self.corner = np.sqrt(min(share * grip, 0.75 * v.tips[1]) * G / np.maximum(bend, 1e-9))
         fast = np.minimum(self.corner, 1e6) if corners else np.full(n + 1, 1e6)
         if stop and not path.closed:
             fast[-1] = 0.0
-        self.slowing = min(0.55 * v.braking, 0.55 * grip * G)
+        self.slowing = 0.55 * min(v.braking if v.braking > 0 else 3.0, grip * G)
         for _ in range(2 if path.closed else 1):
             for i in range(n - 1, -1, -1):
                 fast[i] = min(fast[i], math.sqrt(fast[i + 1] ** 2 + 2.0 * self.slowing * ds))
@@ -128,11 +129,14 @@ class Run:
         self.led = path is not None and not self.pulled and (st.mode == "follow path" or alone)
         self.mid = 0.5 * (v.front + v.rear)
         self.m = float(st.start_at)
+        self.broke = ""
+        self.want: float | None = None  # the speed it is told, where that is not simply its own
         self.beta = self.wide = self.accel = 0.0
         self.now: dict[str, float] = {}
         self.at_end = False
+        self.read = (self.m, self.m)  # m along the path between which the ground has been read
         f0 = st.start
-        self.speed = float(value("speed", f0)) if st.moving else 0.0
+        self.speed = v.held(float(value("speed", f0))) if st.moving else 0.0
         grip = v.grip * float(value("grip", f0))
         self.limits = None if path is None else Limits(path, v, max(grip, 1e-3), st.limits, st.end == "stop", 0.8 if self.led else 0.6)
         if path is not None and st.along == "offset" and (self.led or self.pulled):
@@ -244,7 +248,7 @@ class Run:
             self.speed = (m - self.m) / h
             self.m = m
         else:
-            want = now["speed"]
+            want = self.v.held(now["speed"])
             top = self.most.at(self.m, want < 0)
             want = math.copysign(min(abs(want), top), want)
             if st.limits:
@@ -256,8 +260,6 @@ class Run:
                 self.speed = want
             self.m += self.speed * h
             if self.most.stop:
-                if self.m >= self.way.length - 1e-4 * self.v.base:
-                    self.at_end = want >= 0
                 self.m = float(np.clip(self.m, 0.0, self.way.length))
         a = (self.speed - was) / h
         self.accel += (float(np.clip(a, -2.0 * G, 2.0 * G)) - self.accel) * min(h / 0.08, 1.0)
@@ -269,7 +271,10 @@ class Run:
         place, yaw = self._stand(self.m)
         bend = float(self.way.curvature(self.m, v.base))
         sp = self.speed
-        self.corner = sp * sp * abs(bend) / max(v.grip * now["grip"] * G, 1e-9)
+        tan = self.way.at(self.m).direction[:2]  # (shorter than 1 where the path climbs)
+        flat = float(np.linalg.norm(tan))
+        sp_flat = sp * flat
+        self.corner = self._corner(sp_flat * sp_flat * bend, now["grip"])
         # sliding: the nose turns further in, the tail and then the whole goes wide; both build up and die away
         slide = math.copysign(min(self.corner, 1.0) ** 1.5, bend)
         ease = min(h / 0.25, 1.0)
@@ -279,48 +284,60 @@ class Run:
         self.wide += out
         way = np.array([math.cos(yaw), math.sin(yaw)])
         left = np.array([-way[1], way[0]])
-        tan = self.way.at(self.m).direction[:2]
-        tan = tan / max(float(np.linalg.norm(tan)), 1e-9)
         nose = yaw + self.beta
         turning = sp * bend + rate / h
         vel = sp * tan - out / h * left
         r = -_flat(nose, np.array([self.mid, 0.0, 0.0]))
         place = place - self.wide * left + r
-        ahead = _flat(nose, np.array([v.front - v.fixed_axle(), 0.0, 0.0]))
         c, s = math.cos(self.beta), math.sin(self.beta)
         t2 = np.array([c, -s])  # the way it moves, seen from itself
-        reach = 0.5 * float(np.linalg.norm(ahead))
-        steer = math.atan2(t2[1] + bend * reach, t2[0]) if abs(self.beta) > 1e-6 else math.atan(bend * float(np.linalg.norm(ahead)))
+        reach = v.reach()
+        side = math.copysign(1.0, reach)  # (wheels behind the still axle turn the other way)
+        steer = side * math.atan2(t2[1] + 0.5 * bend * reach, t2[0]) if abs(self.beta) > 1e-6 else math.atan(bend * abs(reach))
         steer = float(np.clip(steer, -v.max_steer, v.max_steer))
         k = float(np.clip(now["steer_blend"], 0.0, 1.0))
         steer = steer * (1 - k) + float(np.clip(now["steer"], -1, 1)) * v.max_steer * k
-        push = self.accel * tan + now["banking"] * sp * sp * bend * np.array([-tan[1], tan[0]])
+        push = v.upright(self.accel, now["banking"] * sp_flat * sp_flat * bend)
+        push = push[0] * way + push[1] * left
         vel = vel + turning * np.array([-r[1], r[0]])
-        return Order(steer=steer, lead=Lead(place, nose, vel, turning, push), spin_scale=now["wheel_spin"], grip=now["grip"])
+        return Order(steer=steer, lead=Lead(place, nose, vel, turning, push, abs(sp)), spin_scale=now["wheel_spin"], grip=now["grip"])
 
     def _drive(self, h: float) -> Order:
         """The order for a vehicle that goes by its own wheels."""
         now, v, car = self.now, self.v, self.train.cars[0]
         fwd = car.R[:, 0]
         sp = float(car.s.v @ fwd)
-        want, steer = now["speed"], float(np.clip(now["steer"], -1, 1)) * v.max_steer
+        want, steer = v.held(now["speed"]), float(np.clip(now["steer"], -1, 1)) * v.max_steer
         brake = float(np.clip(now["brake"], 0, 1))
         if self.path is not None:
             back = want < 0
             at = car.point(np.array([self.mid, 0.0, 0.0]))
             self.m = self.way.nearest(at, self.m, max(2.0 * v.base, abs(sp) * h * 4))
             s = self.way.at(self.m)
+            if not self.way.closed and not 1e-9 < self.m < self.way.length - 1e-9:  # past an end the path goes straight on
+                past = float((at - s.place)[:2] @ s.direction[:2])
+                if past * (self.m - 0.5 * self.way.length) > 0:
+                    self.m += past
+                    s = self.way.at(self.m)
             self.off = float(np.linalg.norm((s.place - at)[:2]))
-            want = math.copysign(min(abs(want), self.most.at(self.m, back)), want)
-            if self.most.stop and (self.m <= 0.2 * v.base if back else self.m >= self.way.length - 0.2 * v.base):
-                self.at_end = True
+            soon = self.m + sp * 0.4 * car.quick  # its brakes take a moment to bring it to a speed
+            if not self.way.closed:
+                soon = min(max(soon, 0.0), max(self.way.length - 0.3 * v.base, self.m))
+            want = math.copysign(min(abs(want), self.most.at(self.m, back), self.most.at(soon, back)), want)
+            self.at_end = self.most.stop and (self.m <= 0.2 * v.base if back else self.m >= self.way.length - 0.2 * v.base)
             # aim at a spot ahead on the path: the circle through it from the axle that doesn't steer
             axle = v.fixed_axle()
             look = max(0.9 * v.base, abs(sp) * max(self.st.response, 0.02) * car.quick)
-            goal = self.way.at(self.m + ((axle - self.mid) + (-look if back else look))).place
-            d = car.R.T @ (goal - car.point(np.array([axle, 0.0, 0.0])))
+            # (from where it will be once its wheels and tires have answered, or it swings from side to side when it is quick)
+            late = car.quick / 12.0 + min(float(car.relax.max()) / max(abs(sp), 1e-6), 0.1 * car.quick)
+            goal = self.way.at(self.m + sp * late + ((axle - self.mid) + (-look if back else look))).place
+            r = goal - car.point(np.array([axle, 0.0, 0.0])) - car.s.v * late
+            d = car.R.T @ turned(UP, np.array([-float(car.s.w[2]) * late]), r[None])[0]
             bend = 2.0 * float(d[1]) / max(float(d[0] ** 2 + d[1] ** 2), 1e-9)
-            own = math.atan(bend * max(v.front - axle, 0.3 * v.base))
+            if self.st.limits:  # no sharper than it can take at this speed
+                most = min(0.85 * v.grip * now["grip"], 0.8 * v.tips[1]) * G / max(sp * sp, 1e-9)
+                bend = float(np.clip(bend, -most, most))
+            own = math.atan(bend * (abs(v.reach()) or v.base))
             k = float(np.clip(now["steer_blend"], 0.0, 1.0))
             steer = float(np.clip(own, -v.max_steer, v.max_steer)) * (1 - k) + steer * k
         over = (sp - want) if want >= 0 else (want - sp)
@@ -330,9 +347,13 @@ class Run:
         if self.at_end:
             want, brake = 0.0, 1.0 if abs(sp) < 1.0 else max(brake, 0.5)
         self.want = want
-        self.corner = abs(sp * float(car.s.w[2])) / max(v.grip * now["grip"] * G, 1e-9)
+        self.corner = self._corner(sp * float(car.s.w[2]), now["grip"])
         return Order(want, motor, steer, brake, float(np.clip(now["hand_brake"], 0, 1)),
                      rear_grip=1.0 - 0.5 * float(np.clip(now["drift"], 0, 1)), grip=now["grip"])  # fmt: skip
+
+    def _corner(self, side: float, grip: float) -> float:
+        """How much of what it can take a corner needs: of its tires' grip, or of its stand before it tips over."""
+        return abs(side) / G / max(min(self.v.grip * grip, self.v.tips[1]), 1e-9)
 
     def _pull(self, h: float) -> Order:
         """The order for a vehicle whose hitch point is taken along the path."""
@@ -344,17 +365,36 @@ class Run:
         self.corner = 0.0
         return Order(motor=False, brake=float(np.clip(self.now["brake"], 0, 1)), grip=self.now["grip"])
 
+    def _look_ahead(self) -> None:
+        """Has the ground on the next stretch of the path read in one go."""
+        ground = self.train.ground
+        if self.path is None or not isinstance(ground, Field):
+            return
+        v = self.v
+        far = 24.0 * float(v.radius.max())
+        back = self.speed < 0 if self.want is None else self.want < 0
+        if (self.m > self.read[1] - 0.4 * far) if not back else (self.m < self.read[0] + 0.4 * far):
+            a, b = (self.m - far, self.m) if back else (self.m, self.m + far)
+            a, b = (a - v.base, min(b, self.read[0])) if back else (max(a, self.read[1]), b + v.base)
+            s = self.way.at(np.arange(a, b, 0.5 * ground.cell * TILE))
+            left = np.stack([-s.direction[:, 1], s.direction[:, 0]], 1)
+            sides = np.unique(np.round(np.concatenate([v.hub[:, 1] + k * v.width for k in (-0.8, 0.0, 0.8)]), 6))
+            ground.fetch((s.place[:, None, :2] + sides[None, :, None] * left[:, None, :]).reshape(-1, 2), float(self.train.cars[0].s.x[2]) + 0.5 * far)
+            self.read = (min(a, self.read[0]), max(b, self.read[1]))
+
     # -- frames -------------------------------------------------------------------------------------------------
     def _next(self) -> None:
+        if self.broke:
+            raise VehicleError(self.broke)
         f = self.st.start + len(self.frames) - 1
         a = {k: self.value(k, f) for k in KEYED if k not in ("move", "turn", "offset")}
         b = {k: self.value(k, f + 1) for k in a}
         if self.path is not None and self.st.along == "offset":
             self.offs = [self._offset(max(f - 1, self.st.start)), *(self._offset(f + i) for i in range(3))]
+        self._look_ahead()
         make = self._lead if self.led else self._pull if self.pulled else self._drive
         cars = self.train.cars
         self.off = 0.0
-        self.want = 0.0
         for i in range(self.n):
             t = self.sub = (i + 1) / self.n
             self.now = {k: float(a[k]) * (1 - t) + float(b[k]) * t for k in a}
@@ -362,23 +402,26 @@ class Run:
             o = make(self.h)
             rest = [Order(motor=False, brake=o.brake, hand=0.0, grip=o.grip) for _ in cars[1:]]
             self.train.step(self.h, [o, *rest])
-        self.frames.append(self._snap(self.corner))
-        if not all(np.all(np.isfinite(c.x)) and np.all(np.abs(c.x) < 1e7) for c in self.frames[-1].cars):
-            raise VehicleError(f"its motion ran away at frame {f + 1:g}: use softer springs, or more Substeps")
+        fr = self._snap(self.corner)
+        if not all(np.all(np.isfinite(np.concatenate([c.x, c.q, c.u, c.turn]))) and np.all(np.abs(c.x) < 1e7) for c in fr.cars):
+            self.broke = f"its motion ran away at frame {f + 1:g}: use softer springs, or more Substeps"
+            raise VehicleError(self.broke)
+        self.frames.append(fr)
 
     def _snap(self, corner: float) -> Frame:
         out = []
         t = self.train
         for i, c in enumerate(t.cars):
             v, s = c.v, c.s
+            c.flats(t.ground)
             bar = v.coupling - v.pivot
             if v.drawbar and (i or t.tow is not None):
                 a = t.cars[i - 1].point(t.cars[i - 1].v.hitch) if i else t.towed.p
                 bar = c.R.T @ (a - c.point(v.pivot))
             sp = float(s.v @ c.R[:, 0])
             out.append(Snap(s.x.copy(), s.q.copy(), s.u.copy(), s.turn.copy(), s.steer.copy(), s.press.copy(), s.normal.copy(),
-                            s.high.copy(), bar, sp, s.load.copy(), s.slip.copy(), c.touch))  # fmt: skip
-        return Frame(out, self.m, getattr(self, "want", 0.0) or self.speed, corner, getattr(self, "off", 0.0))
+                            s.high.copy(), s.edge.copy(), bar, sp, s.load.copy(), s.slip.copy(), c.touch))  # fmt: skip
+        return Frame(out, self.m, self.speed if self.want is None else self.want, corner, getattr(self, "off", 0.0))
 
     def at(self, frame: float) -> Frame:
         """The shot at a frame (before the start: as it stands there)."""
@@ -412,9 +455,17 @@ class Run:
             s = self.way.at(fr.metres)
             R = frames(s)
             stands = np.array([self.mid, 0.0, float((v.hub[:, 2] - v.radius).min())])
-            a = Snap(s.place - R @ stands, _quat(R), 0 * first.u, first.turn, first.steer, 0 * first.press, first.normal, 1.2 * v.radius, first.bar,
+            was = first
+            a = Snap(s.place - R @ stands, _quat(R), 0 * first.u, first.turn, first.steer, 0 * first.press, first.normal, 1.2 * v.radius, 0 * first.edge, first.bar,
                      first.speed, first.load, first.slip, first.touch)  # fmt: skip
+            first = replace(first, edge=0 * first.edge)
             cars[0] = first = a.mixed(first, stick)
+            for i, c in enumerate(cars[1:]):  # what it pulls stays on its hitch
+                hook = self.vs[i].hitch
+                by = (cars[i].x + qmat(cars[i].q) @ hook) - (was.x + qmat(was.q) @ hook)
+                was = c
+                cars[i + 1] = replace(c, x=c.x + by, press=c.press * stick, edge=0 * c.edge,
+                                      high=c.high * stick + 1.2 * self.vs[i + 1].radius * (1 - stick))
         if np.any(move) or np.any(turn):
             from ..rig.solve import euler
 
@@ -425,6 +476,7 @@ class Run:
             t = first.x + R0 @ foot + R0 @ move - T @ (first.x + R0 @ foot)
             for s in cars:
                 s.x, s.q, s.normal = T @ s.x + t, _quat(T @ qmat(s.q)), s.normal @ T.T
+                s.edge = np.column_stack([s.edge[:, :3] @ T.T, s.edge[:, 3]])
         return Frame(cars, fr.metres, fr.wanted, fr.corner, fr.off)
 
 
@@ -446,6 +498,9 @@ def _on_ground(v: Vehicle, xy, yaw: float, ground, high: float) -> Car:
     z = ground.height(at)
     ok = z > -1e8
     if not ok.any():
+        top = ground.height(np.array([[*p[:2], 1e6] for p in at])) if isinstance(ground, Field) else z
+        if (top > -1e8).any():
+            raise VehicleError(f"its path starts {float(top.max()) - high:.3g} m below the ground there: lift the curve, or the vehicle, onto it")
         raise VehicleError("there is no ground under its wheels where it starts")
     z = np.where(ok, z, z[ok].mean())
     foot = v.hub[:, 2] - v.radius

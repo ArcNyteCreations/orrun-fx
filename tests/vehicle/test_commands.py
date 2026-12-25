@@ -5,8 +5,10 @@ import json
 import numpy as np
 import pytest
 from carts import field_at, scene
+from orrunfx.core import scene_objects as SO
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.rig import nodes as RN
+from orrunfx.rig import part as PT
 
 
 @pytest.fixture(autouse=True)
@@ -62,6 +64,7 @@ def test_wheels_by_hand_and_the_hitch():
     r = e.vehicle_hitch("veh", t["drive"], hitch=[-2.4, 0, 0.5])
     assert r["train"] == ["veh", t["vehicle"]]
     assert len(e.vehicle_report("go", 12)["vehicles"]) == 2
+    assert t["drive"] not in SO.shown(e.scene.graph) and t["drive"] not in SO.shown(e.scene.graph, "render")  # no second van
     assert e.vehicle_hitch("veh")["train"] == ["veh"]
 
 
@@ -115,3 +118,38 @@ def test_a_saved_part_fits_a_model_twice_the_size(mirror):
     a = field_at(e, 0, pa).distance(p)
     b = field_at(e, 0, pb).distance(p * flip * 2 + [20, 3, 0])
     assert np.allclose(2 * a, b, atol=1e-6) and rig
+
+
+def test_part_names_versions_and_drivers_hold_up():
+    e = Engine()
+    model(e)
+    r = e.rig_part_add("toy")["rig"]
+    rig = json.loads(e.scene.graph["nodes"][r]["params"]["rig"])
+    ref = e.rig_part_save(r, "Axles")["ref"]
+    for j in rig["joints"]:
+        if j["kind"] == "spring":
+            j["limits"] = [-0.01, 0.01]
+    e._set_rig(r, rig, "change")
+    assert e.rig_part_save(r, "Axles")["version"] == 2
+    model(e, "van", at=(20.0, 0.0))
+    got = {}
+    for v in (1, 2):
+        a = e.library_place(f"{ref}@{v}", target="van")
+        got[v] = [j["limits"][1] for j in json.loads(e.scene.graph["nodes"][a["nodes"][0]]["params"]["rig"])["joints"] if j["kind"] == "spring"][0]
+        e.undo()
+    assert got[2] == pytest.approx(0.01) and got[1] > 0.05
+
+
+def test_a_part_hangs_on_a_body_of_the_same_name_and_renames_in_one_go():
+    hinge = {"kind": "hinge", "anchor": [0, 0, 0], "axis": [0, 0, 1]}
+    part = {"version": PT.VERSION, "mounts": ["j"], "bodies": {"arm": {"box": [[0, 0, 0], [1, 1, 1]]}, "hand": {"box": [[1, 0, 0], [2, 1, 1]]}},
+            "joints": [{**hinge, "id": "j", "parent": "world", "child": "arm"}, {**hinge, "id": "j2", "parent": "arm", "child": "hand"},
+                       {"id": "d", "kind": "driver", "driven": "j2", "expr": 'ch("j") * 0.5'}]}  # fmt: skip
+    boxes = {b: tuple(np.array(x, float) for x in s["box"]) for b, s in part["bodies"].items()}
+    new = PT.fit(part, boxes, "arm")
+    rig = {"bodies": {"arm": {"parts": ["a"]}}, "joints": [{**hinge, "id": "j", "parent": "world", "child": "arm"}]}
+    names = PT.join(rig, new)
+    by = {j["id"]: j for j in rig["joints"]}
+    assert by[names["j"]]["parent"] == "arm" and by[names["j"]]["child"] == names["arm"] != "arm"
+    assert by[names["j2"]]["parent"] == names["arm"] and by["d"]["expr"] == f'ch("{names["j"]}") * 0.5'
+    assert PT._refs(by["d"]) == {names["j"], names["j2"]}

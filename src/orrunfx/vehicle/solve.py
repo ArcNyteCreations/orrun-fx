@@ -28,6 +28,7 @@ from .model import G, Vehicle
 
 UP = np.array([0.0, 0.0, 1.0])
 ANGLES = np.radians([-75.0, -58.0, -42.0, -28.0, -16.0, -7.0, 0.0, 7.0, 16.0, 28.0, 42.0, 58.0, 75.0])  # round the wheel's lower half
+MOST_LEAN = math.radians(20.0)  # that a led vehicle leans off the ground under it
 SIN, COS = np.sin(ANGLES), np.cos(ANGLES)
 MOST_STEP = 0.3  # of 1 / the stiffest part's frequency
 MOST_STEPS = 600
@@ -60,6 +61,7 @@ class Lead:
     velocity: np.ndarray  # (2,)
     turning: float  # rad/s
     push: np.ndarray  # (2,) m/s2 its springs feel: turning and braking
+    along: float = 0.0  # m/s along the path itself, up or down too
 
 
 @dataclass
@@ -96,6 +98,7 @@ class State:
     slip: np.ndarray  # share of the grip used
     normal: np.ndarray  # (n, 3) the ground's way up at each wheel
     high: np.ndarray  # m from each wheel's middle square to the ground (its radius, when it hangs clear)
+    edge: np.ndarray  # (n, 4) a second flat where the ground sticks up beside the first one: its way up, and as ``high`` (0: none)
     bar: float = 0.0  # a drawbar's angle, radians
     dip: float = 0.0  # m/s2 the motor adds after a while to hold its speed
 
@@ -111,7 +114,7 @@ class Car:
         self.v = v
         z = np.zeros(n)
         self.s = State(np.asarray(x, float), np.asarray(q, float), np.zeros(3), np.zeros(3), z.copy(), z.copy(), z.copy(), z.copy(),
-                       np.zeros((n, 2)), z.copy(), z.copy(), v.load.copy(), z.copy(), np.tile(UP, (n, 1)), v.radius.copy())  # fmt: skip
+                       np.zeros((n, 2)), z.copy(), z.copy(), v.load.copy(), z.copy(), np.tile(UP, (n, 1)), v.radius.copy(), np.zeros((n, 4)))  # fmt: skip
         self.Iinv = np.linalg.inv(v.inertia)
         self.relax = 0.8 * v.radius  # m a tire rolls before it answers a new slip angle
         self.stand = (v.load + v.wheel_mass * G)
@@ -124,7 +127,11 @@ class Car:
         self.hull_k = v.total * G / max(0.012 * max(tall, float(v.radius.max())), 1e-9)
         self.hull_c = 0.7 * math.sqrt(self.hull_k * v.total)
         self.hull_far = float(np.linalg.norm(v.hull, axis=1).max()) if len(v.hull) else 0.0
-        self.clear = 0.0  # m the body can still move before its corners have to be tested
+        self.free = np.zeros(len(v.hull))  # m each corner of the body can still move before it has to be tested
+        self.under = np.full(n, -1e9)  # the ground's height under each wheel
+        self.feet = np.zeros((n, 3))
+        self.stood: float | None = None  # how high it would stand there, and how fast that rises (for a led one)
+        self.climb = 0.0
         self.touch = 0.0  # N the body itself rests with
         self.R = qmat(self.s.q)
         self.sides = np.array([-0.4, 0.4])
@@ -172,7 +179,7 @@ class Car:
         way = COS[None, :, None] * down[:, None, :] + SIN[None, :, None] * f[:, None, :]  # (n, a, 3) from the middle out
         P = hub[:, None, None, :] + v.radius[:, None, None, None] * way[:, :, None, :] + (
             self.sides[None, None, :, None] * v.width[:, None, None, None] * ax[:, None, None, :])  # fmt: skip
-        H = ground.height(P.reshape(-1, 3)).reshape(n, len(ANGLES), 2)
+        H = ground.height(P.reshape(-1, 3), np.repeat(hub[:, 2], 2 * len(ANGLES))).reshape(n, len(ANGLES), 2)
         steep = np.maximum(-way[:, :, 2], 0.25)[:, :, None]
         deep = np.minimum((H - P[..., 2]) / steep, v.radius[:, None, None])
         press = deep.reshape(n, -1).max(1)
@@ -201,11 +208,8 @@ class Car:
         s.press, s.load, s.normal = press, load, nrm
         under = 0.5 * (P[:, 6, 0] + P[:, 6, 1])
         under[:, 2] = H[:, 6].mean(1)
-        # (in a crease the ground beside the lowest spot is nearer: a tire bridges the corner, it doesn't fill it)
-        mid = 0.5 * (P[:, :, 0] + P[:, :, 1])
-        mid[:, :, 2] = H.mean(2)
-        near = np.linalg.norm(mid - hub[:, None, :], axis=2).min(1)
-        s.high = np.clip(np.minimum(((hub - under) * nrm).sum(1), near), 0.0, v.radius * 1.2)
+        self.under, self.feet = under[:, 2], under
+        s.high = np.clip(((hub - under) * nrm).sum(1), 0.0, v.radius * 1.2)
 
         tf = cross(ax, N_dir)
         tf /= np.maximum(np.linalg.norm(tf, axis=1, keepdims=True), 1e-9)
@@ -219,7 +223,7 @@ class Car:
             if load.sum() > 0:
                 ground_f = ground_f + (load / load.sum())[:, None] * need
             s.slip = np.full(n, float(np.linalg.norm(o.lead.push)) / max(v.grip * o.grip * G, 1e-9)) * on
-            s.spin = np.where(on, along / np.maximum(v.radius - 0.4 * press, 1e-6), s.spin) * o.spin_scale
+            s.spin = np.where(on, along / np.maximum(v.radius - 0.4 * press, 1e-6) * o.spin_scale, s.spin)
         else:
             Fx, Fy, new_spin = self._tires(h, o, load, along, across, press, ground_f)
             ground_f = ground_f + Fx[:, None] * tf + Fy[:, None] * tl
@@ -333,7 +337,7 @@ class Car:
         s.dip = float(np.clip(s.dip, -0.3 * v.pull, 0.3 * v.pull))
         a = float(np.clip(a + s.dip, -1.5 * v.pull, 1.5 * v.pull))
         if o.brake > 0 or o.hand > 0.5:
-            a = min(a, 0.0) if want >= 0 else max(a, 0.0)
+            a = 0.0  # its brakes slow it, on every wheel: the motor alone would lock the ones it drives
         F = a * v.total / d.sum()
         T = F * d * v.radius
         # a wheel that spins away in the air or on ice is not wound up without end
@@ -364,7 +368,7 @@ class Car:
         want = math.atan2(float(s.v @ flat) * float(turn), G)
         now = math.asin(float(np.clip(-self.R[:, 2] @ left, -1, 1)))
         I = float(v.inertia[0, 0]) + v.mass * float(v.hub[:, 2].mean()) ** 2
-        k = (2 * math.pi * 1.5) ** 2
+        k = (2 * math.pi * 1.5 / self.quick) ** 2
         # the ground's push on the tires already turns it over: take that on as well
         T = I * (k * (-want - now) - 1.6 * math.sqrt(k) * float(s.w @ flat))
         out = T * flat
@@ -380,15 +384,16 @@ class Car:
         self.touch = 0.0
         if not len(v.hull):
             return None
-        if self.clear > 0:
+        if np.all(self.free > 0):
             return None
         P = s.x + v.hull @ self.R.T
-        d = ground.distance(P)
-        least = float(d.min())
-        if least > 0:
-            self.clear = 0.5 * least
-            return None
+        near = self.free <= 0.5 * float(v.radius.max())  # (the corners that may be down on it by now, and those soon to follow)
+        d = np.ones(len(P))
+        d[near] = ground.distance(P[near])
+        self.free[near] = 0.95 * d[near]
         on = d < 0
+        if not on.any():
+            return None
         p, deep = P[on], np.minimum(-d[on], 0.2 * float(np.max(v.shape.hi - v.shape.lo)))
         nrm = ground.normal(p)
         vel = s.v + cross(np.broadcast_to(s.w, p.shape), p - s.x)
@@ -415,15 +420,84 @@ class Car:
         s.u = s.u + h * s.ud
         s.turn = s.turn + h * s.spin
         self.R = qmat(s.q)
-        if self.clear > 0:
-            self.clear -= h * (float(np.linalg.norm(s.v)) + float(np.linalg.norm(s.w)) * self.hull_far)
+        if len(self.free):
+            self.free -= h * (float(np.linalg.norm(s.v)) + float(np.linalg.norm(s.w)) * self.hull_far)
+
+    def flats(self, ground) -> None:
+        """How each tire is pressed where it stands now: the one or two flats (``normal`` and ``high``, ``edge``) that lie closest
+        to the ground under it. Two, since in a crease or at a kerb it meets the ground on both sides."""
+        v, s = self.v, self.s
+        hub_b, ax_b = self.axles()
+        hub, ax = s.x + hub_b @ self.R.T, ax_b @ self.R.T
+        s.edge = np.zeros_like(s.edge)
+        for i in np.flatnonzero(s.press > 0.0):
+            a, r = ax[i], float(v.radius[i])
+            f = cross1(a, self.R[:, 2])
+            f /= np.linalg.norm(f)
+            down = cross1(a, f)
+            down = -down if down[2] > 0 else down
+            b = np.linspace(-1.4, 1.4, 57)
+            across = np.array([-0.45, 0.0, 0.45]) * v.width[i]
+            spots = (r * (np.sin(b)[:, None] * f + np.cos(b)[:, None] * down))[:, None, :] + across[None, :, None] * a
+            H = ground.height((hub[i] + spots).reshape(-1, 3), np.full(spots.size // 3, hub[i, 2])).reshape(-1, 3)
+            ok = H.min(1) > -1e8
+            if ok.sum() < 3:
+                continue
+            spots[..., 2] = H - hub[i, 2]
+            spots = spots[ok]
+            x, y, z = spots @ f, spots @ down, spots @ a  # the ground as the axle sees it: ahead, down and to the side
+            way, far = np.arctan2(x, y), np.hypot(x, y)
+            # flats that might do: along the ground at a spot, and square to the line from the axle to it
+            along = np.gradient(spots, axis=0)
+            side = np.stack([spots[:, 1] - spots[:, 0], 0.5 * (spots[:, 2] - spots[:, 0]), spots[:, 2] - spots[:, 1]], 1)
+            n1 = np.cross(along, side)
+            n2 = np.cross(np.cross(spots - z[..., None] * a, a), side)  # (tipped to the side as the ground is)
+            N = np.stack([n1, n2]).reshape(-1, 3)
+            N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+            at = np.tile(spots.reshape(-1, 3), (2, 1))
+            reach = -(N * at).sum(1)
+            N, reach = np.where(reach[:, None] < 0, -N, N), np.abs(reach)
+            pick = np.zeros((2, *x.shape), bool)
+            pick[:, ::4] = True
+            use = np.flatnonzero(pick.ravel() & (reach > 0.3 * r) & (reach < r) & (np.tile(far.ravel(), 2) < 1.05 * r))
+            if not len(use):
+                continue
+            N, reach = N[use], reach[use]
+            # how far out the tire goes under each flat, in the direction of every spot, against where the ground is
+            w, zz, want = way.ravel(), z.ravel(), np.minimum(far.ravel(), r)
+            cos = -((N @ f)[:, None] * np.sin(w) + (N @ down)[:, None] * np.cos(w))
+            room = reach[:, None] + (N @ a)[:, None] * zz
+            cut = np.minimum(np.where(cos > 1e-3, room / np.maximum(cos, 1e-3), r), r)
+
+            def off(c):  # m it goes into the ground at worst, or stays off it
+                return np.max(c - want, axis=-1) + 0.6 * np.max(want - c, axis=-1)
+
+            one = off(cut)
+            k = int(np.argmin(one))
+            best = [k]
+            if one[k] > 0.004 * r and len(use) > 1:
+                two = off(np.minimum(cut[:, None, :], cut[None, :, :]))
+                m = np.unravel_index(int(np.argmin(two)), two.shape)
+                if two[m] < 0.8 * one[k]:
+                    best = sorted((int(m[0]), int(m[1])), key=lambda q: float(reach[q]))
+            s.normal[i], s.high[i] = N[best[0]], reach[best[0]]
+            if len(best) > 1:
+                s.edge[i] = [*N[best[1]], reach[best[1]]]
 
     def heading(self) -> float:
         return math.atan2(self.R[1, 0], self.R[0, 0])
 
     def _led(self, h: float, lead: Lead) -> None:
         s = self.s
-        s.v = np.array([lead.velocity[0], lead.velocity[1], s.v[2]])
+        # taken up a wall or a kerb by force, its springs would throw it: it rises no faster than the ground does under it
+        z = float((self.under - self.v.hub[:, 2] + self.v.radius).mean()) if np.all(self.under > -1e8) else self.stood
+        rise = (z - self.stood) / h if self.stood is not None and z is not None else 0.0
+        self.stood = z
+        flat = float(np.hypot(*lead.velocity))
+        self.climb = max(min(rise, max(lead.along, flat)), self.climb * math.exp(-h / 0.1), 0.0)
+        hop = 0.5 * math.sqrt(G * float(self.v.radius.max()))
+        s.v = np.array([lead.velocity[0], lead.velocity[1], min(s.v[2], self.climb + hop)])
+        s.w = s.w * min(1.0, 2.0 * max(flat, hop) / self.v.base / max(float(np.linalg.norm(s.w)), 1e-9))
         s.w = np.array([s.w[0], s.w[1], lead.turning])
 
     def _place(self, lead: Lead) -> None:
@@ -432,6 +506,18 @@ class Car:
         a = lead.heading - math.atan2(*reversed(qmat(s.q)[:2, 0]))
         s.q = qmul(quat_z(a), s.q)
         s.x = np.array([lead.place[0], lead.place[1], s.x[2]])
+        if not self.v.balance and np.all(self.under > -1e8):  # it may lean and leap, but it is not led on its roof
+            p = self.feet - self.feet.mean(0)
+            fall = np.linalg.pinv(p[:, :2], rcond=1e-3) @ p[:, 2]
+            way = np.array([-fall[0], -fall[1], 1.0]) / math.sqrt(1.0 + float(fall @ fall))
+            up = qmat(s.q)[:, 2]
+            a = math.acos(float(np.clip(up @ way, -1.0, 1.0)))
+            axis = cross1(up, way)
+            size = float(np.linalg.norm(axis))
+            if a > MOST_LEAN and size > 1e-9:
+                axis = axis / size
+                s.q = qmul(np.array([math.cos(0.5 * (a - MOST_LEAN)), *(math.sin(0.5 * (a - MOST_LEAN)) * axis)]), s.q)
+                s.w = s.w - min(float(s.w @ axis), 0.0) * axis
 
 
 @dataclass

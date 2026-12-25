@@ -465,7 +465,7 @@ class LibraryCommands:
             node = target or self.scene.graph.get("display") or ""
             if self.field(node) is None:
                 raise S.LibraryError("a rig part goes on a field model: select it first")
-            made = self.rig_part_add(node, f"saved:{aid}")
+            made = self.rig_part_add(node, f"saved:{aid}@{v}")
             return a["name"], {"nodes": [made["rig"]], "joints": made["joints"]}
         if kind == "sky":
             self.set_lighting(world={"kind": "hdri", "hdri": data["file"]})

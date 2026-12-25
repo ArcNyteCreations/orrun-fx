@@ -61,7 +61,7 @@ vehicles hitting each other or pushing loose solids, ruts pressed into the terra
 | 6 | Load moves to the outer wheels in a turn as m a h / track | 5 % |
 | 7 | Follow path: the body's middle stays on the curve with no drift; each wheel turns by the distance it covers | 1 mm; 1 % |
 | 8 | Simulate along a curvy path at a speed it can take: distance from the path | under a quarter of the wheelbase |
-| 9 | Terrain with bumps: no wheel sinks deeper than its tire's squash; no wheel floats while loaded | 5 mm; 5 mm |
+| 9 | Terrain with bumps: no tire as drawn goes into the ground; no wheel floats while loaded | 5 mm on 99 % of frames (10 mm where three slopes or a kerb meet under one tire); 5 mm |
 | 10 | Cart on a hitch: the joint holds; it follows inside the leader's line as a pulled axle does (exact tractrix on a circle) | 2 mm; 3 % |
 | 11 | Twice the steps | places within 1 % of the distance driven |
 | 12 | Toy (5 cm) and giant (20 m) of the same shape stand and drive; 1, 2 (upright), 3, 4, 6, 8 wheels | stable |
@@ -70,3 +70,15 @@ vehicles hitting each other or pushing loose solids, ruts pressed into the terra
 | 15 | Speed of a four-wheeler on terrain, processor | under 40 ms a frame |
 | 16 | Commands, undo, save and open, monkey presses the new entries, pictures from the real app | no error |
 | 17 | Rig part saved from one model, fitted to another twice its size: joints land on the parts, moves the same angles | 1e-6 |
+
+## Fresh check, 2026-12-25
+
+A second reader measured every gate with other shapes, sizes and paths, and a code review went over the change. What they found and
+what came of it: a led car could turn over in a corner (corners now count its stand as well as its grip, and it can't be led on
+its roof), was thrown up by steep paths and ledges, and its wheels turned too fast on slopes; rear steering, bicycles and quick
+drives left the path; tires went up to 46 mm into creases and kerbs (each now has two flats, fitted to the ground); models standing
+at an angle were measured wrongly; Substeps, Top Speed and Wheel Spin had gaps; saved rig parts mixed up names and versions.
+All have tests now.
+
+Gate 15 is met on simple ground (13 to 20 ms a frame in a shared 4-core container) and **not met on a built terrain the first time
+it plays**: 54 ms there (it was 190), since reading a brick terrain takes most of it. Once played, a frame takes about 1 ms.
