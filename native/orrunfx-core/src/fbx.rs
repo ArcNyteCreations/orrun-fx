@@ -226,6 +226,36 @@ fn mesh_dict<'py>(
         s.set_item("weight", array(py, weight))?;
         d.set_item("skin", s)?;
     }
+    let shapes = PyList::empty(py);
+    for ch in mesh.blend_deformers.iter().flat_map(|d| d.channels.iter()) {
+        // the shape at full weight; the keyframes on the way to it are for the animation
+        let Some(k) = ch
+            .keyframes
+            .iter()
+            .max_by(|a, b| a.target_weight.total_cmp(&b.target_weight))
+        else {
+            continue;
+        };
+        let (mut at, mut by) = (Vec::new(), Vec::new());
+        for (&v, o) in k
+            .shape
+            .offset_vertices
+            .iter()
+            .zip(k.shape.position_offsets.iter())
+        {
+            if (v as usize) < mesh.num_vertices {
+                at.push(v as i64);
+                by.extend([o.x, o.y, o.z]);
+            }
+        }
+        let s = PyDict::new(py);
+        s.set_item("name", ch.element.name.to_string())?;
+        let n = at.len();
+        s.set_item("vertex", array(py, at))?;
+        s.set_item("offset", shaped(py, by, &[n, 3])?)?;
+        shapes.append(s)?;
+    }
+    d.set_item("shapes", shapes)?;
     d.set_item("caches", mesh.cache_deformers.len())?;
     d.set_item("skins", mesh.skin_deformers.len())?;
     Ok(d)

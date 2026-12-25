@@ -465,6 +465,8 @@ class _Writer:
         r.inside.append(whole)
         if self.moving and pts.ndim == 3 and not still(pts):
             self._shapes(geo, n.name, pts)
+        elif m.shapes:
+            self._named_shapes(geo, n.name, m.shapes)
         if m.skin is not None:
             self._skin(geo, model, n.name, m.skin, home, stand)
 
@@ -483,26 +485,39 @@ class _Writer:
             self.plain = self._material(Material("no_material"))
         return self.plain
 
-    def _shapes(self, geo: int, name: str, pts: np.ndarray) -> None:
+    def _blend(self, geo: int, name: str) -> int:
         blend, r = self.object("Deformer", name, "BlendShape")
         r.add("Version", _I32(100))
         self.link(blend, geo)
+        return blend
+
+    def _shape(self, blend: int, label: str, at: np.ndarray, delta: np.ndarray) -> int:
+        """One blend shape, at weight 0: its channel's id."""
+        shape, r = self.object("Geometry", label, "Shape")
+        r.add("Version", _I32(100))
+        r.add("Indexes", at.astype(np.int32))
+        r.add("Vertices", delta.ravel())
+        channel, r = self.object("Deformer", label, "BlendShapeChannel", "SubDeformer")
+        r.add("Version", _I32(100))
+        r.add("DeformPercent", 0.0)
+        r.add("FullWeights", np.array([100.0]))
+        self.link(shape, channel)
+        self.link(channel, blend)
+        return channel
+
+    def _named_shapes(self, geo: int, name: str, shapes: dict) -> None:
+        blend = self._blend(geo, name)
+        for label, (at, delta) in shapes.items():
+            self._shape(blend, label, np.asarray(at), np.asarray(delta, float))
+
+    def _shapes(self, geo: int, name: str, pts: np.ndarray) -> None:
+        blend = self._blend(geo, name)
         for f in range(1, len(pts)):
             delta = pts[f] - pts[0]
             at = np.flatnonzero(np.abs(delta).max(1) > 0)
             if not len(at):
                 continue
-            label = f"{name}_{self.d.frames[f]:g}"
-            shape, r = self.object("Geometry", label, "Shape")
-            r.add("Version", _I32(100))
-            r.add("Indexes", at.astype(np.int32))
-            r.add("Vertices", delta[at].ravel())
-            channel, r = self.object("Deformer", label, "BlendShapeChannel", "SubDeformer")
-            r.add("Version", _I32(100))
-            r.add("DeformPercent", 0.0)
-            r.add("FullWeights", np.array([100.0]))
-            self.link(shape, channel)
-            self.link(channel, blend)
+            channel = self._shape(blend, f"{name}_{self.d.frames[f]:g}", at, delta[at])
             near = slice(max(f - 1, 0), f + 2)
             t = self.times[near]
             v = np.where(np.arange(len(pts))[near] == f, 100.0, 0.0)

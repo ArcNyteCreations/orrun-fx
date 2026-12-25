@@ -144,7 +144,8 @@ class PerformCommands(DressCommands):
         except (OSError, ValueError, KeyError) as e:
             raise _err(f"{name}: its face can't be read: {e}") from None
         if face is None:
-            raise _err(f"{name} has no face that moves; people made with new_person have one")
+            raise _err(f"{name} has no face that moves; people made with new_person have one, and so do bodies "
+                       "imported from an FBX that holds face shapes")
         return c, face, float(c.fps) / float(self.scene.settings.fps)
 
     def _face_layer(self, c, layer: str, channels: dict, label: str, mode: str = "add", **fields) -> None:

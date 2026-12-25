@@ -63,6 +63,11 @@ its skin gets weights, fingers included. How it works and what was measured:
   tiled micro-normal, mask and roughness by area are read from there (`micro_bump` adjusts the micro-normal).
   `examples/cc4_compare/compare.py` renders it under CC4's own test lights. Plan:
   [imported skin detail](../plans/import-skin-detail.md).
+- An FBX's face shapes come along too, so the body can blink, look at things, make expressions and talk with the commands in
+  [People](../PEOPLE.md). Export from Character Creator with any of its facial profiles; files that use the ARKit names work
+  as well. The result's `face` says how many of our 52 shapes were found and names the missing ones. OBJ files can't hold
+  shapes, and those of glTF and USD files are not read yet. Character Creator keeps some proportions as sizes on the
+  bones: those are read from the FBX's first frame. Plan: [imported faces](../plans/import-face.md).
 - The look is kept in the package's `look` folder and follows every pose. Renders and the Rendered view draw it in
   full; the other views show one colour per mesh point. How it was checked:
   [the plan](../plans/import-body-textures.md).

@@ -4453,7 +4453,9 @@ def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'aut
     skin_mm: 0 stores each part of the skin as finely as its own pictures (down to 0.125 mm, about a 4K face); 0.3 to 4 sets
     one size for all of it. bump: times the strength of the file's bump. micro_bump: the same for the small bump
     Character Creator tiles over the skin, read from the .json it writes beside an FBX. skin_roughness: added to
-    the skin's roughness, -1 to 1. About 20 s, and some minutes more for the textures. One undo step.
+    the skin's roughness, -1 to 1. An FBX's face shapes (Character Creator's, or any with the ARKit names) come along, so the
+    body can blink, look and talk; "face" says how many of our 52 were found and what is missing. About 20 s, and
+    some minutes more for the textures. One undo step.
 
     [group: char_body; changes the scene (undoable)]
     """

@@ -17,7 +17,7 @@ import numpy as np
 
 from . import READS, gltf_io, images, read, usd_io
 from .files import parts
-from .model import Doc, Image, InterchangeError, Material, Mesh, Node, facing, moved, triangles
+from .model import Doc, Image, InterchangeError, Material, Mesh, Node, Skeleton, Skin, facing, moved, triangles
 
 VERSION = 2
 NATIVE = (".gltf", ".glb")  # Field Import reads these itself
@@ -95,17 +95,88 @@ def prop(d: Doc) -> Doc:
     return out
 
 
-def body_usd(path: str | Path, folder: str | Path) -> Path:
-    """A body in an FBX or Alembic file as a USD of its meshes in their rest shape (Import Body reads USD: it keeps
-    points shared across texture seams, which glTF splits)."""
+SIZED = 0.005  # a bone stretched by this much more or less than the figure's others carries a size
+SIZED_SHARE = 0.05  # and this share of a figure's points must follow such bones: a scaled prop or hair bone is no proportion
+
+
+def _sized(sk: Skeleton) -> np.ndarray:
+    """(J, 4, 4) what takes each bone's points from the bind pose to the same pose with the bones' sizes: a joint keeps
+    the turn it was bound with and takes its length and stretch from the frame."""
+    local = np.array(sk.local, float)
+    for j, p in enumerate(sk.parents):
+        rest = sk.bind[j] if p < 0 else np.linalg.inv(sk.bind[p]) @ sk.bind[j]
+        u, _, vt = np.linalg.svd(rest[:3, :3])
+        local[j, :3, :3] = u @ vt * np.linalg.norm(local[j, :3, :3], axis=0)
+    return replace(sk, local=local).posed() @ np.linalg.inv(sk.bind)
+
+
+def _uneven(m: np.ndarray, skins: list[Skin]) -> bool:
+    """Whether a good part of the points that follow bones ``m`` are stretched unlike the rest."""
+    size = np.abs(np.linalg.det(m[:, :3, :3])) ** (1 / 3)
+    each = np.concatenate([(k.weights * size[k.joints]).sum(1) for k in skins])
+    return bool((np.abs(each / max(np.median(each), 1e-30) - 1.0) > SIZED).mean() > SIZED_SHARE)
+
+
+def body_parts(s: Doc) -> list[tuple[Node, Mesh, np.ndarray]]:
+    """The visible meshes of a still scene, and the matrix (4, 4) that puts each in its rest shape in the scene. Where the
+    bones carry sizes (Character Creator keeps part of a figure's proportions there) the rest shape alone is another
+    person, so the sizes are put on, with one matrix a point (N, 4, 4)."""
+    meshes = [(i, n, n.data) for i, n in enumerate(s.nodes) if isinstance(n.data, Mesh) and len(n.data.counts)]
+    # asked of the whole figure: an eyeball that follows one bone can't tell by itself. The reader may hold one set of
+    # bones twice, for meshes bound in different poses, so figures are told apart by their bones' names.
+    figures: dict[tuple, list[Skin]] = {}
+    bones: dict[int, np.ndarray] = {}
+    for _, _, x in meshes:
+        if x.skin is not None:
+            sk = s.nodes[x.skin.skeleton].skeleton()
+            figures.setdefault(tuple(sk.names), []).append(x.skin)
+            if x.skin.skeleton not in bones:
+                bones[x.skin.skeleton] = _sized(sk)
+    sized = {names: any(_uneven(bones[k], [q for q in skins if q.skeleton == k]) for k in {q.skeleton for q in skins})
+             for names, skins in figures.items()}  # fmt: skip
+    out = []
+    for i, n, x in meshes:
+        if x.skin is None:
+            out.append((n, x, s.world(i)))
+            continue
+        k = x.skin
+        home = s.world(k.skeleton)
+        if sized[tuple(s.nodes[k.skeleton].skeleton().names)]:
+            m = np.einsum("nk,nkab->nab", k.weights, bones[k.skeleton][k.joints])
+            out.append((n, x, home @ m @ k.bind))
+        else:
+            out.append((n, x, home @ k.bind))
+    return out
+
+
+def body_joints(s: Doc, x: Mesh, m: np.ndarray) -> np.ndarray:
+    """(J, 3) where the bones that ``x`` follows stand in the scene, for a part and its matrix from :func:`body_parts`."""
+    assert x.skin is not None
+    sk = s.nodes[x.skin.skeleton].skeleton()
+    at = _sized(sk) @ sk.bind if m.ndim == 3 else sk.bind
+    return (s.world(x.skin.skeleton) @ at)[:, :3, 3]
+
+
+def through(m: np.ndarray, p: np.ndarray, at=slice(None)) -> np.ndarray:
+    """Points ``p`` (those numbered ``at``) through a part's matrix from :func:`body_parts`."""
+    return moved(m, p) if m.ndim == 2 else np.einsum("nab,nb->na", m[at, :3, :3], p) + m[at, :3, 3]
+
+
+def body_scene(path: str | Path) -> Doc:
+    """A body file standing still at its first frame."""
     d = read(path)
-    s = d.at(float(d.frames[0]))
-    out = Doc(fps=d.fps, materials=s.materials)
-    for i, n in enumerate(s.nodes):
-        x = n.data
-        if isinstance(x, Mesh) and len(x.counts):
-            place = s.world(i) if x.skin is None else s.world(x.skin.skeleton) @ x.skin.bind
-            out.add(Node(n.name, -1, np.eye(4), replace(facing(x, place), points=moved(place, x.points), skin=None, normals=None)))
+    return d.at(float(d.frames[0]))
+
+
+def body_usd(path: str | Path, folder: str | Path, scene: Doc | None = None) -> Path:
+    """A body in an FBX or Alembic file as a USD of its meshes in their rest shape (Import Body reads USD: it keeps
+    points shared across texture seams, which glTF splits). ``scene``: the file, where it is read already."""
+    s = body_scene(path) if scene is None else scene
+    out = Doc(fps=s.fps, materials=s.materials)
+    for n, x, m in body_parts(s):
+        one = m if m.ndim == 2 else m[0]
+        out.add(Node(n.name, -1, np.eye(4), replace(facing(x, one), points=through(m, x.points), skin=None, normals=None,
+                                                    shapes={})))  # fmt: skip
     if not out.nodes:
         raise InterchangeError("the file holds no visible mesh")
     to = Path(folder) / f"{Path(path).stem}.usdc"
@@ -141,4 +212,4 @@ def _flat(m: Material, c: np.ndarray) -> tuple[Material, np.ndarray]:
     return flat, uv
 
 
-__all__ = ["EXTS", "NATIVE", "as_glb", "body_usd", "prop"]
+__all__ = ["EXTS", "NATIVE", "as_glb", "body_joints", "body_parts", "body_scene", "body_usd", "prop", "through"]

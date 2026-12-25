@@ -234,10 +234,17 @@ def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto"
         return _import_package(path, path, *rest)
     import tempfile
 
-    from ..interchange.props import body_usd
+    from ..interchange.props import body_scene, body_usd
+    from . import import_face
 
+    scene = body_scene(path)
     with tempfile.TemporaryDirectory(prefix="orrunfx-body-") as tmp:
-        return _import_package(body_usd(path, tmp), path, *rest)
+        package, report = _import_package(body_usd(path, tmp, scene), path, *rest)
+    try:
+        report["face"] = import_face.bring(scene, package)
+    except Exception as e:  # noqa: BLE001 - the body itself is in; an odd face shape must not lose it
+        report["face"] = {"shapes": 0, "notes": [f"its face shapes were not brought in: {e or type(e).__name__}"]}
+    return package, report
 
 
 def _import_package(path: str | Path, source: str | Path, name: str, out_root: Path, up: str, height_m: float, look: bool,
