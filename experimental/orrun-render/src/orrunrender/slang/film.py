@@ -19,7 +19,9 @@ import numpy as np
 import slangpy as spy
 
 from .. import matgraph, night
+from ..motion import shutter_of
 from ..scene import used_points
+from ..volume import moves as volume_moves
 from .backend import is_cpu_adapter
 from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas, kept_pipeline, kept_program
 
@@ -79,7 +81,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_en_tri": np.zeros((1, 4), np.int32), "g_en_v": f4, "g_en_n": f4, "g_en_p": f4,
         "g_en_s": np.zeros((7, 4), np.float32), "g_en_hit": np.zeros((2, 4), np.float32),
         "g_vol_fx": np.zeros((4, 4), np.float32), "g_vol_glow": np.zeros(1, np.float32),
-        "g_vol_rgb": np.zeros((2, 4), np.float32), "g_vol_lp": np.zeros(1, np.float32), "g_vol_lc": np.zeros(1, np.float32),
+        "g_vol_rgb": np.zeros((2, 4), np.float32), "g_vol_lp": np.zeros(1, np.float32), "g_vol_vel": np.zeros((1, 2), np.uint32), "g_vol_lc": np.zeros(1, np.float32),
         "g_vol_li": np.zeros((1, 2), np.int32),
         "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
         "g_night": np.zeros((9, 4), np.float32), "g_night_star": f4, "g_night_cell": np.zeros(1, np.int32),
@@ -259,6 +261,12 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     r.has_skin = bool((skb[:, 2] > 0).any())  # biophysical (layered) skin: its code costs ~90 registers
 
 
+def _half3(v: np.ndarray) -> np.ndarray:
+    """Three numbers as halves in two words."""
+    h = np.concatenate([v.reshape(-1, 3), np.zeros((v.size // 3, 1), np.float32)], 1).astype(np.float16)
+    return np.ascontiguousarray(h).view(np.uint32).reshape(-1, 2)
+
+
 class RenderAborted(RuntimeError):
     """FilmRenderer.abort said stop during a sliced render."""
 
@@ -284,6 +292,8 @@ def _moves(scene) -> bool:
            for st in getattr(scene, "strands", [])):
         return True
     if any(np.any(g.va) or np.any(g.vb) for g in getattr(scene, "glows", [])):
+        return True
+    if any(volume_moves(v) for v in getattr(scene, "volumes", [])):
         return True
     return any(getattr(m, "vertices_prev", None) is not None or getattr(m, "vertices_next", None) is not None or getattr(m, "copy_move", None) is not None
                for m in scene.meshes)
@@ -881,7 +891,10 @@ class FilmRenderer(SlangRenderer):
         self.vol_white = any(getattr(v, "look", "") in volume_mod.WHITE_LOOKS for v in vols)  # (absorbs nothing)
         if not vols:
             return
-        ts = [t for t in (volume_mod.upload(x, us) for x in vols) if t.n]
+        t_open, _, t_close = shutter_of(scene).moments()
+        longest = max(abs(t_open), abs(t_close)) if self.has_motion else 0.0
+        ts = [t for t in (volume_mod.upload(x, us, longest) for x in vols) if t.n]
+        self.vol_moves = any(t.vel is not None for t in ts)
         self.vol_count, self.vol_glow = max(len(ts), 1), any(t.glow is not None for t in ts)
         v = np.zeros(max(len(ts), 1), VOL_DT)
         fx = np.zeros((4 * len(v), 4), np.float32)
@@ -895,7 +908,7 @@ class FilmRenderer(SlangRenderer):
                 parts[k].append(getattr(t, k).astype(np.float32))
             for k, on in (("temp", t.has_t), ("flame", t.has_f), ("glow", t.glow is not None)):
                 parts[k].append(getattr(t, k).astype(np.float32) if on else np.zeros(n, np.float32))
-            fx[4 * i:4 * i + 4] = ((*t.glow_colour, t.glow_strength), (*t.glow_colour2, 0.0), (cells, 0.0, 0.0, 0.0), (float(t.rgb is not None), t.deep, 0.0, 0.0))
+            fx[4 * i:4 * i + 4] = ((*t.glow_colour, t.glow_strength), (*t.glow_colour2, 0.0), (cells, t_open, t_close - t_open, float(t.vel is not None)), (float(t.rgb is not None), t.deep, 0.0, 0.0))
             cells += len(t.leaf)
             rows += n // 512
             if cells > 1 << 24:
@@ -918,6 +931,9 @@ class FilmRenderer(SlangRenderer):
             a["g_bb_tab"] = np.asarray(ts[0].bb_tab, np.float32).reshape(-1, 4)
             if self.vol_tint:
                 a["g_vol_rgb"] = np.concatenate([t.rgb if t.rgb is not None else np.zeros((2 * len(t.dens), 4), np.float32) for t in ts])
+            if self.vol_moves:
+                a["g_vol_vel"] = np.concatenate([_half3(t.vel) if t.vel is not None else np.zeros((len(t.dens) // 8, 2), np.uint32)
+                                                 for t in ts])
             self._volume_lights(ts, a)
         a["g_vol"], a["g_vol_fx"] = v, fx
 
@@ -1241,19 +1257,21 @@ class FilmRenderer(SlangRenderer):
         blur = bool(getattr(self, "_mo_copies", None))  # (mesh copies that move over the shutter)
         solid = getattr(self, "_solids", None) is not None
         fx, ways = bool(getattr(self, "has_lamp_fx", False)), int(getattr(self, "n_light_portals", 0))
-        if not (fx or ways or hair or shells or sph or vols > 1 or glow or tint or gas or blur or solid) and fields:
+        flows = bool(getattr(self, "vol_moves", False))
+        if not (fx or ways or flows or hair or shells or sph or vols > 1 or glow or tint or gas or blur or solid) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
             f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}{int(blur)}{int(solid)}"
-            + (f"_x{int(fx)}{ways}" if fx or ways else ""),
+            + (f"_x{int(fx)}{ways}{int(flows)}" if fx or ways or flows else ""),
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
             f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n"
             f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n"
             f"export static const bool VOL_TINT = {b[tint]};\nexport static const bool VOL_LIGHT = {b[gas]};\n"
             f"export static const bool COPY_BLUR = {b[blur]};\nexport static const bool SOLID_BLUR = {b[solid]};\n"
-            + (f"export static const bool LAMP_FX = {b[fx]};\nexport static const int LIGHT_PORTALS = {ways};\n" if fx or ways else ""))
+            + (f"export static const bool LAMP_FX = {b[fx]};\nexport static const int LIGHT_PORTALS = {ways};\n"
+               f"export static const bool VOL_MOVES = {b[flows]};\n" if fx or ways or flows else ""))
 
     # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
     # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.

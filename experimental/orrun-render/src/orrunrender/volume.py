@@ -100,6 +100,10 @@ class Volume:
     # ``glow`` and its colours: what light it scatters (0 to 1), and what it gives [radiance per metre]
     color_grid: Grid | None = None
     glow_rgb: Grid | None = None
+    # motion blur: how fast the gas goes (blocks (n, 8, 8, 8, 3) on the density's lattice), times ``velocity_scale`` in scene
+    # units a frame (Blender's Velocity Scale and unit in one)
+    velocity: Grid | None = None
+    velocity_scale: float = 1.0
 
     def __post_init__(self):
         self.density = Grid.of(self.density)
@@ -109,12 +113,12 @@ class Volume:
             self.flame = Grid.of(self.flame)
         if self.glow_grid is not None:
             self.glow_grid = Grid.of(self.glow_grid)
-        for k in ("color_grid", "glow_rgb"):
+        for k in ("color_grid", "glow_rgb", "velocity"):
             if getattr(self, k) is not None:
                 setattr(self, k, Grid.of(getattr(self, k)))
         if self.glow_from not in GLOW_FROM:
             raise ValueError(f"glow_from must be one of {GLOW_FROM}")
-        for g in (self.temperature_grid, self.flame, self.glow_grid, self.color_grid, self.glow_rgb):
+        for g in (self.temperature_grid, self.flame, self.glow_grid, self.color_grid, self.glow_rgb, self.velocity):
             if g is not None and (abs(g.voxel_size - self.density.voxel_size) > 1e-9 * self.density.voxel_size
                                   or np.abs(np.subtract(g.translation, self.density.translation)).max()
                                   > 1e-6 * self.density.voxel_size):
@@ -212,13 +216,85 @@ def _power(vol: Volume, dens, temp, flame, glow, rgb) -> np.ndarray:
     return p * float(vol.density.voxel_size) ** 3
 
 
+MAX_REACH = 48  # voxels the gas may go between the frame and the shutter's end; faster gas blurs over this much
+
+
+def _spread(a: np.ndarray, times: int = 1) -> np.ndarray:
+    """The largest value of each cell and its 26 neighbours, ``times`` over."""
+    for _ in range(times):
+        for ax in range(3):
+            lead = np.moveaxis(a, ax, 0)
+            out = lead.copy()
+            np.maximum(out[1:], lead[:-1], out=out[1:])
+            np.maximum(out[:-1], lead[1:], out=out[:-1])
+            a = np.moveaxis(out, 0, ax)
+    return a
+
+
+def _farthest(a: np.ndarray, step: np.ndarray) -> np.ndarray:
+    """For each cell the largest value of ``a`` within ``step`` cells of it (and always in its neighbours)."""
+    out = grown = _spread(a)
+    for k in range(2, int(step.max(initial=0)) + 1):
+        grown = _spread(grown)
+        out = np.where(step >= k, grown, out)
+    return out
+
+
+def moves(vol: Volume) -> bool:
+    return vol.velocity is not None and vol.velocity_scale != 0.0 and vol.density.copies is None \
+        and len(vol.velocity.tiles) > 0 and bool(np.any(vol.velocity.blocks))
+
+
+def _motion(vol: Volume, keys: dict, longest: float) -> np.ndarray:
+    """The leaves' velocities [voxels a frame], (rows, 4, 4, 4, 3). Adds the empty leaves that gas reaches within
+    ``longest`` frames to ``keys``; what blows there goes on as fast as the gas next to it."""
+    g = vol.velocity
+    k = float(vol.velocity_scale) / float(vol.density.voxel_size)
+    b = np.asarray(g.blocks, np.float32).reshape(len(g.tiles), 4, 2, 4, 2, 4, 2, 3).mean((2, 4, 6)) * k
+    b = np.nan_to_num(b)
+    top = MAX_REACH / max(longest, 1e-9)
+    b *= np.minimum(1.0, top / np.maximum(np.linalg.norm(b, axis=-1, keepdims=True), 1e-30))
+    given = {tuple(t): i for i, t in enumerate(np.asarray(g.tiles, np.int64).tolist())}
+    vel = {t: b[given[t]] for t in keys if t in given}
+    # rings of leaves outwards, as far as each gas leaf's own speed carries
+    near = [(i, j, m) for i in (-1, 0, 1) for j in (-1, 0, 1) for m in (-1, 0, 1) if i or j or m]
+    front = {}
+    for t in list(keys):
+        v = vel.get(t)
+        if v is not None:
+            reach = float(np.abs(v).max()) * longest
+            if reach > 0.01:
+                front[t] = (reach, v.reshape(-1, 3).mean(0))
+    while front:
+        found: dict = {}
+        for t, (reach, mean) in front.items():
+            for d in near:
+                q = (t[0] + d[0], t[1] + d[1], t[2] + d[2])
+                if q in keys:
+                    continue
+                f = found.setdefault(q, [0.0, np.zeros(3), 0])
+                f[0], f[1], f[2] = max(f[0], reach - 8.0), f[1] + mean, f[2] + 1
+        front = {}
+        for q, (reach, total, n) in found.items():
+            mean = total / n
+            keys[q] = len(keys)
+            vel[q] = b[given[q]] if q in given else np.broadcast_to(mean.astype(np.float32), (4, 4, 4, 3))
+            if reach > 0.0:
+                front[q] = (reach, mean)
+    out = np.zeros((len(keys), 4, 4, 4, 3), np.float32)
+    for t, v in vel.items():
+        out[keys[t]] = v
+    return out
+
+
 def empty_tree():
     return SimpleNamespace(n=0)
 
 
-def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
+def upload(vol: Volume | None, unit_scale: float, longest: float = 0.0) -> SimpleNamespace:
     """The volume as the renderer's arrays and constants (``n`` = 0 when there is none): the leaf grid, majorants,
-    density / temperature / flame voxel rows (512 a leaf), colours and their spectra, the blackbody table."""
+    density / temperature / flame voxel rows (512 a leaf), colours and their spectra, the blackbody table. ``longest``: how far from the frame the shutter
+    reaches [frames]; over 0, a volume with a velocity grid moves meanwhile."""
     if vol is None:
         return empty_tree()
     grids = [vol.density] + [g for g in (vol.temperature_grid, vol.flame, vol.glow_grid, vol.color_grid, vol.glow_rgb) if g is not None]
@@ -228,6 +304,7 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
             keys.setdefault(tuple(t), len(keys))
     if not keys:
         return empty_tree()
+    vel = _motion(vol, keys, longest) if longest > 0.0 and moves(vol) else None
     rows = len(keys)
     dens = _leaf_rows(vol.density, keys, rows)
     temp = _leaf_rows(vol.temperature_grid, keys, rows) if vol.temperature_grid is not None else np.zeros((1, 512), np.float32)
@@ -288,6 +365,14 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
             for dx in range(3):
                 dil = np.maximum(dil, pad[dz:dz + nz, dy:dy + ny, dx:dx + nx])
                 edil |= epad[dz:dz + nz, dy:dy + ny, dx:dx + nx]
+    if vel is not None:  # each leaf's bound holds for all the gas that may be in it while the shutter is open
+        fast = np.zeros_like(lmax)
+        fast[idx[:, 2], idx[:, 1], idx[:, 0]] = (np.abs(vel).reshape(rows, -1).max(1) * longest)[rows_of]
+        step = np.zeros(lmax.shape, np.int32)
+        for _ in range(2):  # (the velocity it goes by is itself looked up that far away)
+            fast = _farthest(fast, step)
+            step = np.where(fast > 0, np.ceil((fast + 1.0) / 8.0), 0).astype(np.int32)
+        dil, edil = np.maximum(dil, _farthest(lmax, step)), edil | (_farthest(emits.astype(np.float32), step) > 0)
     maj = dil * 1.0001
     floor = 2.0 / float(vol.density.voxel_size)  # two tentative collisions per voxel where it only emits
     maj = np.where(edil, np.maximum(maj, floor), maj).astype(np.float32)
@@ -302,6 +387,7 @@ def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
     t.temp = temp.reshape(-1)
     t.flame = flame.reshape(-1)
     t.glow = None if glow is None else glow.reshape(-1)
+    t.vel = vel
     t.rgb = None if rgb is None else np.concatenate([rgb[..., :3], np.zeros_like(rgb[..., :1]), rgb[..., 3:], np.zeros_like(rgb[..., :1])], -1).reshape(-1, 4)
     power = np.zeros(tuple(dim[::-1]))
     power[idx[:, 2], idx[:, 1], idx[:, 0]] = _power(vol, dens, temp, flame, glow, rgb)[rows_of]

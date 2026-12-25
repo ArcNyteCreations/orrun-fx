@@ -533,6 +533,7 @@ class WetMap:
     rain: float = 0.0
 
 
+VOLUME_GRIDS = ("density", "temperature_grid", "flame", "glow_grid", "color_grid", "glow_rgb", "velocity")
 MAX_VOLUMES = 6  # a path walks through all of them at once (volume.slang vol_run_many)
 
 
@@ -920,7 +921,7 @@ class Scene:
         meta["volumes"] = []
         for i, v in enumerate(self.volumes):
             grids = {}
-            for gname in ("density", "temperature_grid", "flame", "glow_grid"):
+            for gname in VOLUME_GRIDS:
                 g = getattr(v, gname)
                 if g is not None:
                     arrays[f"vol{i}_{gname}_tiles"] = g.tiles
@@ -928,7 +929,7 @@ class Scene:
                     grids[gname] = {"voxel_size": g.voxel_size, "translation": list(g.translation)}
             meta["volumes"].append({"grids": grids, **{k: (list(x) if isinstance(x, tuple) else x)
                                     for k, x in v.__dict__.items()
-                                    if k not in ("density", "temperature_grid", "flame", "glow_grid")}})
+                                    if k not in VOLUME_GRIDS}})
         for key in ("glows", "energy"):
             meta[key] = []
             for i, g in enumerate(getattr(self, key)):
@@ -1082,8 +1083,7 @@ class Scene:
             gr = {k: Grid(arrays[f"vol{i}_{k}_tiles"], arrays[f"vol{i}_{k}_blocks"], float(g["voxel_size"]),
                           tuple(g["translation"])) for k, g in vm["grids"].items()}
             kw = {k: (tuple(x) if isinstance(x, list) else x) for k, x in vm.items() if k != "grids"}
-            scene.add_volume(Volume(gr["density"], gr.get("temperature_grid"), gr.get("flame"),
-                                    glow_grid=gr.get("glow_grid"), **kw))
+            scene.add_volume(Volume(**gr, **kw))
         if meta["gaussians"]:
             ior, rough = meta.get("gaussian_sss", [1.4, 1.0])
             arrays = {k: arrays[k] for k in arrays.files}

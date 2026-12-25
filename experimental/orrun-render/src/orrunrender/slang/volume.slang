@@ -39,6 +39,9 @@ struct VolEvent
     float4 le;    // emission picked up (already times the path weight)
 };
 
+// Motion blur: one moves while the shutter is open (Volume.velocity). Per leaf 4^3 velocities [voxels a frame], as halves
+extern static const bool VOL_MOVES = false;
+
 int floor8(int i) { return i >= 0 ? i / 8 : -((7 - i) / 8); }
 
 int vox(VolInfo v, int i, int j, int k)
@@ -61,9 +64,41 @@ struct Corners
     float w[8];
 };
 
+// The gas's velocity at g [voxels a frame], trilinear over cells of 2^3 voxels; still where there is no leaf
+float3 vol_vel(VolInfo v, float3 g)
+{
+    float3 f = 0.5 * g - float3(0.5);
+    float3 fl = floor(f);
+    float3 a = f - fl;
+    float3 s = float3(0.0);
+    for (int n = 0; n < 8; n++)
+    {
+        int3 di = int3(n & 1, (n >> 1) & 1, (n >> 2) & 1);
+        int3 c = 2 * (int3(fl) + di);  // the cell's first voxel
+        int q = vox(v, c.x, c.y, c.z);
+        if (q < 0) continue;
+        int leaf = q / 512, r = q & 511;
+        uint2 h = R.g_vol_vel[leaf * 64 + ((r >> 7) & 3) * 16 + ((r >> 4) & 3) * 4 + ((r >> 1) & 3)];
+        float3 w = lerp(float3(1.0) - a, a, float3(di));
+        s += float3(f16tof32(h.x & 0xffffu), f16tof32(h.x >> 16), f16tof32(h.y & 0xffffu)) * (w.x * w.y * w.z);
+    }
+    return s;
+}
+
+// Where what is at g now, at the path's moment, was on the frame: back along its way, by the velocity it had there
+// (one fixed-point step, as Cycles takes for a velocity grid)
+float3 vol_was(VolInfo v, float3 g)
+{
+    float4 m = R.g_vol_fx[4 * g_vol_i + 2];
+    if (m.w == 0.0) return g;
+    float dt = m.y + m.z * clamp(g_time, 0.0, 1.0);
+    return g - dt * vol_vel(v, g - dt * vol_vel(v, g));
+}
+
 // Trilinear corners around g (voxel units, voxel i spans [i, i + 1))
 Corners corners(VolInfo v, float3 g)
 {
+    if (VOL_MOVES) g = vol_was(v, g);
     float3 f = g - float3(0.5);
     float3 fl = floor(f);
     int i0 = int(fl.x);
