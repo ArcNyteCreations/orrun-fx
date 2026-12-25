@@ -37,8 +37,25 @@ micro-normal. Its material then offers normal strength, roughness and subsurface
 | specular level per texel (CC4's SpecMask) | **gap: one value for all skin** (1.44 matches CC4's 0.4) |
 | micro-normal | read here; Blender's importers ignore it |
 
+## See-through parts (added 2026-12-24: Blender draws them, so we do)
+Lashes, brows and hair cards are kept as the triangles they are, with their picture of colour and opacity (up to 2048
+pixels a side of what they use), and the film renderer reads it at every hit, shadows too. Cornea and tear line are thin
+clear films with a real reflection; the eye then loses the wet coat that stood in for them. Character Creator's tint,
+opacity and hair colours (root, tip, dyes) are read from the .json; its hair shader isn't published, so the picture gives
+light and dark and the settings the colour. All of it is body points, so poses and face shapes carry it.
+
+| Blender | Here |
+| --- | --- |
+| colour and opacity pictures on cards | yes |
+| roughness and normal pictures on cards | **gap: one roughness a card, its own smooth normal** |
+| cards in the moving view | **gap: left out there, drawn in Rendered stills and renders** |
+| holes in parts that are mostly solid (lace) | **gap: a part more than 90 % solid is drawn solid** |
+
+Character Creator's eye shadow shell has an empty opacity picture, so Blender shows nothing there and neither do we: the
+lids shade the eye themselves.
+
 ## Out of scope
-Displacement, brow and lash cards, CC4's edge-roughness trick, its colour sliders on the picture (unless its export
+Displacement, CC4's edge-roughness trick, its colour sliders on the picture (unless its export
 bakes them in), changing the look after import.
 
 ## Acceptance (automated, free body, made-up pictures)
@@ -50,6 +67,8 @@ bakes them in), changing the look after import.
 - **D6** a number for `skin_mm` still gives one store of that size, and older imports still open. Two things differ from
   before on purpose: a roughness picture is used, and bump is no longer upside down (see Results).
 - **D7** memory, disk and time of a whole body with 4K pictures, reported below.
+- **D9** a card shows its picture where it is solid and the thing behind it where it isn't; a cornea is clear; both move
+  with the body; the denoiser's guides see past cards.
 - **D8** the CC4 test lights and cameras (`examples/cc4_compare/`) match the setup sheet's numbers.
 
 The look check against CC4 on the licensed body runs on the owner's PC only, once that is free.

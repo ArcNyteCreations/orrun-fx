@@ -428,6 +428,7 @@ def test_see_through_parts_are_kept_and_follow_the_body(tmp_path):
     assert "Std_Eyelash" not in {p[0] for p in got.posed_parts(moved, shell.ShellMap, hidden)}
 
 
+@pytest.mark.slow  # compiles the film renderer with a look: 4 min without a graphics card
 def test_a_card_shows_its_picture_and_what_is_behind_it(tmp_path):
     from types import SimpleNamespace
 

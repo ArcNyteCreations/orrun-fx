@@ -58,7 +58,9 @@ its skin gets weights, fingers included. How it works and what was measured:
   becomes our own skin (melanin, blood and so on), each part stored as finely as its own pictures (about 0.125 mm for a
   4K face); `skin_mm` sets one size for all of it instead. The file's roughness and bump are used, and `bump` and
   `skin_roughness` adjust them. Our own pores are added only to a file without bump. Eyes, teeth, nails and clothes keep their colour, roughness and normal maps.
-  See-through parts (cornea, tear line, lashes, hair cards) are left out and named in the result.
+  See-through parts are drawn with their own pictures of colour and opacity (lashes, brows, hair cards) or as a clear
+  film (cornea, tear line), and follow the body in any pose. The live view leaves them out. Lashes without a picture of
+  opacity, and parts whose opacity is 0 everywhere, are left out and named in the result.
 - A Character Creator body keeps its .json beside the model file (OBJ or FBX, same name): its second normal map,
   tiled micro-normal, mask and roughness by area are read from there (`micro_bump` adjusts the micro-normal).
   `examples/cc4_compare/compare.py` renders it under CC4's own test lights. Plan:
