@@ -74,7 +74,8 @@ N = 18  # points on a guide and on a film hair
 BEARD_VIEW = 4_000
 VIEW = 5_000  # hairs the viewport draws
 OFF_BODY = 6e-3  # metres from the shoulders' skin or cloth to the guides on them
-DEEP, CLEAR = 0.02, 0.001  # [m] how deep in the neck a guide is still found, how far off the skin it is put
+DEEP, CLEAR = 0.045, 0.001  # [m] how deep in the neck a guide is still found, how far off the skin it is put
+RIM = 0.02  # [m] the same at the edge of the patch, which only covers the back: beside it lies hair in front of the neck
 CARRIERS = 10  # skin points that carry a brow hair or a lash
 LASH = 0.6  # melanin a lash has at least
 GREY_AGE = 68  # brows nobody chose a colour for
@@ -750,6 +751,10 @@ def _off_the_neck(x: np.ndarray, skin: np.ndarray, tris: np.ndarray) -> np.ndarr
     p = x[:, 2:].reshape(-1, 3)  # (the roots stay where they grow)
     far, i = KDTree(skin).query(p, distance_upper_bound=DEEP)
     on = np.isfinite(far)
+    edges, times = np.unique(np.sort(tris[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), 1), axis=0, return_counts=True)
+    rim = np.zeros(len(skin) + 1, bool)  # (one more: the tree's answer for "nothing near")
+    rim[edges[times == 1].ravel()] = True
+    on &= ~rim[i] | (far < RIM)
     up = np.einsum("ij,ij->i", p[on] - skin[i[on]], n[i[on]])
     out = p.copy()
     out[on] += np.maximum(CLEAR - up, 0.0)[:, None] * n[i[on]]

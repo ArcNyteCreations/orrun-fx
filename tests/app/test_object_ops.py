@@ -115,10 +115,12 @@ def test_the_mouse_moves_it_live_and_escape_puts_it_back(app, w):
     p = at(w, was)
     QTest.mouseMove(w.viewport, p)
     key(w, Qt.Key_G)
-    QTest.mouseMove(w.viewport, p + QPoint(150, 0))
+    # from where the app says the move began: that is the system's cursor, which a Windows run had elsewhere (PR 702)
+    QTest.mouseMove(w.viewport, w.ops.press.toPoint() + QPoint(150, 0))
     for _ in range(60):
         app.processEvents()
         QTest.qWait(5)
+    assert w.ops.at.x() - w.ops.press.x() == pytest.approx(150, abs=2), "the mouse moved 150 pixels"
     assert np.linalg.norm(np.array(w.viewport.overlay_field.lo) - lo) > 0.1, "the shape itself follows the mouse"
     QTest.keyClick(w.viewport, Qt.Key_Escape)
     settle(app, w)

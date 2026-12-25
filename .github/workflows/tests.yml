@@ -260,6 +260,9 @@ jobs:
       # GitHub's Linux machines have 4 logical cores on 2 real ones. `-n auto` counts the real ones: 2 test processes with 4
       # lavapipe threads each. 3 with 2 each took 955 s for the heaviest tests against 1,173 (measured there, 2026-12-23).
       LP_NUM_THREADS: "2"
+      ORRUNFX_SIMKIT_CACHE: ${{ github.workspace }}/.shader-cache/simkit
+      ORRUN_SHADER_CACHE: ${{ github.workspace }}/.shader-cache/render
+      MESA_SHADER_CACHE_DIR: ${{ github.workspace }}/.shader-cache/mesa
       # test impact selection on PRs: the affected test files, or empty for the whole suite
       SELECTED: ${{ needs.where.outputs.tests != 'all' && needs.where.outputs.tests != 'none' && needs.where.outputs.tests || '' }}
       RUN_TESTS: ${{ needs.where.outputs.code == 'true' && needs.where.outputs.tests != 'none' }}
@@ -307,6 +310,21 @@ jobs:
           path: ${{ runner.temp }}/warp-cache
           key: warp-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
           restore-keys: warp-${{ runner.os }}-py${{ matrix.python }}-
+      - name: Which processor this machine has (Mesa's compiled code only fits the type it was made on)
+        id: machine
+        if: env.RUN_TESTS == 'true'
+        shell: bash
+        run: |
+          echo "cpu=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9\n' '-')" | tee -a "$GITHUB_OUTPUT"
+      - name: Compiled shaders (saved each night by ui-stress.yml, which runs this whole suite; only read here)
+        # cold, one scene's sims take minutes to compile on the CPU driver: test_monkey[1] hit its 10 minute limit that way
+        # in every full run, and the worker that ended it took the coverage data along (nightly, 2026-12-24)
+        if: env.RUN_TESTS == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .shader-cache
+          key: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-read
+          restore-keys: shaders-v2-${{ runner.os }}-${{ steps.machine.outputs.cpu }}-
       - name: More swap
         # Each xdist worker holds whole apps (4-9 GB measured); two peaks at once filled the 16 GB runner, which then
         # shut down mid-run (PR 512's queue runs, parts 2 and 3). Swap rides out the peaks instead of losing the job.

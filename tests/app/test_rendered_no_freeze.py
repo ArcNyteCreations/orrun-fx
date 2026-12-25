@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -108,7 +109,9 @@ def test_film_preview_never_blocks_its_caller(monkeypatch):
 def test_the_preview_worker_loads_libraries_while_it_waits_for_jobs():
     """Glare loads scipy in the film preview's worker, whose other thread is reading the job pipe. On Windows that load
     waited for the read, so a scene with glare never got its finished picture (MoonHome, 2026-12-24)."""
-    pytest.importorskip("orrunrender")
+    renderer = pytest.importorskip("orrunrender")
+    # the renderer may be here only because another test put it on this process's path (test_blender_night)
+    path = [str(Path(renderer.__file__).parents[1]), *filter(None, [os.environ.get("PYTHONPATH")])]
     code = """if 1:
         import sys, threading
         from orrunrender.slang.film_preview import private_stdin
@@ -125,7 +128,8 @@ def test_the_preview_worker_loads_libraries_while_it_waits_for_jobs():
         t.join(30)
         print(got, flush=True)
     """
-    p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                         env={**os.environ, "PYTHONPATH": os.pathsep.join(path)})
     lines: list[str] = []
     reader = threading.Thread(target=lambda: lines.extend(iter(p.stdout.readline, "")), daemon=True)
     reader.start()

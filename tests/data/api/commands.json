@@ -1,5 +1,5 @@
 {
- "api": "1.30",
+ "api": "1.31",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -300,6 +300,12 @@
    "start_frame": "optional",
    "to": "optional",
    "turn": "optional"
+  },
+  "animate_objects": {
+   "by": "required",
+   "frame": "optional",
+   "objects": "required",
+   "seconds": "optional"
   },
   "api_docs": {
    "names": "required"
@@ -1298,6 +1304,7 @@
   "character_say": {
    "feeling": "optional",
    "frame": "optional",
+   "head": "optional",
    "language": "optional",
    "name": "required",
    "sound": "optional",

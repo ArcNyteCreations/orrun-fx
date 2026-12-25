@@ -355,3 +355,64 @@ def test_the_list_s_own_shapes_can_be_walked_to_sat_on_and_looked_at(scene, type
     assert through["in_the_way"] == ["Bench"]
     with pytest.raises(CommandError):
         scene.character_walk_to("Ann", "Nothing")
+
+
+def rolling(e, name="Cart", start=(4.0, -1.5), end=(-2.0, -1.5), seconds=2.0):
+    keys = [{"time": t, "position": [*p, 0.225], "rotation": [0, 0, r]} for t, p, r in ((0.0, start, 0.0), (seconds, end, 90.0))]
+    e.create_object("animated_box", name, half_extents=[0.4, 0.3, 0.225], keys=keys)
+
+
+def test_a_moving_box_is_where_it_is_at_that_frame(scene):
+    rolling(scene)
+    for frame, x in ((0, 4.0), (24, 1.0), (48, -2.0), (90, -2.0)):
+        got = scene.character_walk_to("Ann", "Cart", frame=frame)
+        assert 0.3 < np.linalg.norm(np.array(got["at"][:2]) - [x, -1.5]) < 1.2, frame
+        assert scene.character_look_at("Ann", "Cart", frame)["target"] == pytest.approx([x, -1.5, 0.225], abs=1e-3)
+    got = scene.character_sit_on("Ann", "Cart", frame=60, seconds=0.2)
+    assert np.abs(np.array(got["seat"]) - [-2.0, -1.5, 0.45]).max() < 0.4
+
+
+def test_a_simulated_box_is_where_the_simulation_carried_it(scene):
+    scene.create_object("rigid_box", "Crate", half_extents=[0.3, 0.3, 0.3], position=[1.0, -1.5, 0.3])
+    where = [np.array([1.0 - 0.1 * f, -1.5, 0.3]) for f in range(60)]
+
+    def ran():  # (an edit drops what was simulated)
+        scene.motion.names = tuple(scene.scene.object_names())
+        scene.motion.frames.update({f: {"Crate": p} for f, p in enumerate(where)})
+
+    ran()
+    got = scene.character_walk_to("Ann", "Crate", frame=40)
+    assert np.linalg.norm(np.array(got["at"][:2]) - [-3.0, -1.5]) < 1.0
+    ran()
+    assert scene.character_walk_to("Ann", [1.0, -4.0], frame=40)["in_the_way"] == []  # it left long ago
+    scene.motion.clear()
+    assert scene.character_walk_to("Ann", [1.0, -4.0], frame=40)["in_the_way"] == ["Crate"]
+
+
+def test_moving_things_are_in_the_way_only_when_they_meet(scene):
+    walk = scene.character_walk_to("Ann", [1.0, -4.0], frame=0)
+    _Q, a, _b = played(scene)
+    meets = int(np.argmax(a.pel[:, 1] < -1.5)) / scene.scene.settings.fps  # when she is where it crosses
+    assert walk["in_the_way"] == []
+    rolling(scene, "Early", (1.0, -1.5), (9.0, -1.5), 0.8 * meets)  # stands in her way when she starts, gone when she comes
+    rolling(scene, "Hits", (1.0 + 3 * meets, -1.5), (1.0 - 3 * meets, -1.5), 2 * meets)  # never there at either end
+    assert scene.character_walk_to("Ann", [1.0, -4.0], frame=0)["in_the_way"] == ["Hits"]
+
+
+@pytest.mark.parametrize("type_", ["field_box", "box_mesh"])
+def test_moving_shapes_too(scene, type_):
+    scene.character_walk_to("Ann", [1.0, -4.0], frame=0)
+    _Q, a, _b = played(scene)
+    f = int(np.argmax(a.pel[:, 1] < -1.5))
+    made = scene.add_shape(type_, "Bench")
+    lo, hi = (np.array(x) for x in scene.shape_boxes()[made["id"]])
+    scene.transform_object(made["id"], scale=(np.array([0.8, 0.8, 0.45]) / (hi - lo)).tolist())
+    lo, hi = (np.array(x) for x in scene.shape_boxes()[made["id"]])
+    scene.transform_object(made["id"], move=(np.array([4.0, -1.5, 0.225]) - (lo + hi) / 2).tolist())
+    scene.key_object(made["id"], 0)
+    scene.transform_object(made["id"], move=[-6.0, 0.0, 0.0], frame=2 * f)
+    scene.key_object(made["id"], 2 * f)
+    lo, hi = scene.shape_boxes(f)[made["id"]]
+    assert abs(0.5 * (lo + hi)[0] - 1.0) < 0.3
+    assert scene.character_walk_to("Ann", [1.0, -4.0], frame=0)["in_the_way"] == ["Bench"]
+    assert scene.character_walk_to("Ann", [1.0, -4.0], frame=3 * f)["in_the_way"] == []

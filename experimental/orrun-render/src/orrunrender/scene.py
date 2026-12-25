@@ -42,6 +42,23 @@ from .strands import Strands
 CUTOFF_SIGMA = 3.0
 
 
+def used_points(tris) -> tuple[np.ndarray, np.ndarray]:
+    """The points ``tris`` names, in order, and ``tris`` (flat) counted in those: ``np.unique(..., return_inverse=True)``
+    of whole numbers from 0 up, without the sort where they lie close enough together."""
+    ids = np.asarray(tris).ravel()
+    if not len(ids) or not np.issubdtype(ids.dtype, np.integer):
+        used, local = np.unique(ids, return_inverse=True)
+        return used, local.reshape(-1)
+    first = int(ids.min())
+    room = int(ids.max()) - first + 1
+    if room > 8 * len(ids) + 1024:
+        used, local = np.unique(ids, return_inverse=True)
+        return used, local.reshape(-1)
+    seen = np.zeros(room, bool)
+    seen[ids - first] = True
+    return (np.flatnonzero(seen) + first).astype(ids.dtype), (np.cumsum(seen) - 1)[ids - first]
+
+
 @dataclass
 class Material:
     albedo: tuple[float, float, float] = (0.8, 0.8, 0.8)
@@ -96,6 +113,9 @@ class Mesh:
     copy_move: np.ndarray | None = None  # (k, 3): how far each copy moves in a frame, for motion blur
     # the colour this mesh has on the whole where its material's graph isn't run (the moving view); None = the material's
     seen: tuple | None = None
+    # motion blur: (n,) which solid piece each vertex belongs to, a number of its own in the whole scene (-1: none). A piece keeps
+    # its shape from vertices_prev to vertices_next, so rays meet it as one thing instead of triangle by triangle
+    parts: np.ndarray | None = None
 
     def real(self) -> Mesh:
         """The mesh with every copy as triangles of its own."""

@@ -92,7 +92,7 @@ These work on people from `new_person` and on bodies imported from an FBX with f
 
 - `character_motion(name, "stand")`: motion capture of a real person at ease, and some seventy more: waves, walks, fights. Poses,
   "walk to here", "sit on this" and the rest of what people can be told to do: [MOTIONS.md](MOTIONS.md).
-- `character_look_at(name, target, frame)`: the eyes go first, the head follows and takes `head` of the turn, a small blink
+- `character_look_at(name, target, frame)`: the eyes go first, the head follows and takes `head` of the turn, on a wide turn the upper back helps, a small blink
   goes with it, and the eyes hold the target while the body moves. `short_by` says how many degrees were out of reach.
 - `face_blink(name, start, end)`: uneven blinks, or exactly at the frames in `at`.
 - `face_expression(name, "wonder", frame, amount)` and `face_shapes(name, {"jawOpen": 0.4}, frame)`: the 52 ARKit shapes. They are
@@ -101,7 +101,8 @@ These work on people from `new_person` and on bodies imported from an FBX with f
 ## Talking
 
 `character_say(name, text, voice)` makes up a voice from your description (Qwen3-TTS; it copies nobody) and moves the face to it
-(NVIDIA Audio2Face-3D). `sound="line.wav"` uses a recording. Both models are optional downloads in Help > Components: `audio2face`
+(NVIDIA Audio2Face-3D). The head dips on the stressed syllables and wanders a little between them while the eyes stay on what
+they look at; `head` says how much (0 keeps it still). `sound="line.wav"` uses a recording. Both models are optional downloads in Help > Components: `audio2face`
 (741 MB, runs on the processor in seconds) and, for typed lines, `qwen3-tts` (12 GB, wants a graphics card).
 
 A line's face is a layer named after it (`line 1`): fade it for a mumble, mute it to silence the line too. Its sound goes into

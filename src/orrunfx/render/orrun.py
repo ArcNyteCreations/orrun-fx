@@ -286,6 +286,7 @@ class _Builder:
         self.mats: dict[tuple, int] = {}
         self.shared: dict[tuple, int] = {}  # what a look needs to know -> the material that has it already
         self.asked = 0
+        self.pieces = 0
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
         self.cards: set[int] = set()  # materials of see-through cards, which only a look can draw
         self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
@@ -362,6 +363,11 @@ class _Builder:
         self.shared[key] = i
         return i
 
+    def solids(self, n: int) -> int:
+        """The first of ``n`` numbers for solid pieces that nothing else in the scene has (Mesh.parts)."""
+        self.pieces += int(n)
+        return self.pieces - int(n)
+
     def named(self, mat: int) -> str:
         """The look made of nodes that goes by this material's name, or ""."""
         return self.shot.looks.get(self.sc.materials[mat].name, "") if self.shot.looks else ""
@@ -373,8 +379,9 @@ class _Builder:
             self.hi = np.maximum(self.hi, p.max(0))
 
     def mesh(self, name: str, pts, tris, mat: int, look: str = "", attrs: dict | None = None, normals=None, copies=None, copy_attrs: dict | None = None,
-             speed=None, copy_speed=None) -> None:
-        """``copies``: (k, 3, 4) matrices, the mesh drawn once for each while its triangles are kept once."""
+             speed=None, copy_speed=None, parts=None) -> None:
+        """``copies``: (k, 3, 4) matrices, the mesh drawn once for each while its triangles are kept once. ``parts``: which solid piece
+        each point belongs to (:meth:`solids`)."""
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
         if not len(tris) or copies is not None and not len(copies):
             return
@@ -386,8 +393,10 @@ class _Builder:
         if copies is not None:
             copies = np.asarray(copies, np.float64)
             lo, hi = used.min(0), used.max(0)
-            box = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
-            used = (np.einsum("kij,nj->kni", copies[:, :, :3], box) + copies[:, None, :, 3]).reshape(-1, 3)
+            # the box round each copy's box: where its middle goes, and its half sides through the matrix without its signs
+            turn, mid = copies[:, :, :3], copies[:, :, :3] @ (0.5 * (lo + hi)) + copies[:, :, 3]
+            half = np.abs(turn) @ (0.5 * (hi - lo))
+            used = np.stack([(mid - half).min(0), (mid + half).max(0)])
         text = look or (self.named(mat) if mat not in self.looks else "")
         if text:
             attrs = attrs or {}
@@ -397,7 +406,7 @@ class _Builder:
             sizes = {k: 1 if np.ndim(v) == 1 else np.shape(v)[1] for k, v in {**attrs, **(copy_attrs or {})}.items()}
             mat = self.look(text, name, local.min(0), local.max(0), sizes, like=mat)
         me = self.sc.add_mesh(name[:NAME_LIMIT], pts, tris, mat, normals, copies, copy_attrs)
-        me.attrs = attrs or None
+        me.attrs, me.parts = attrs or None, parts
         step = 0.0 if speed is None and copy_speed is None else 1.0 / max(float(self.shot.scene.settings.fps), 1e-6)
         if speed is not None:
             d = np.asarray(speed, np.float64).reshape(-1, 3) * step
@@ -542,7 +551,8 @@ def _pieces(b: _Builder) -> None:
     now = cuts.from_array(snap.cuts) if getattr(snap, "cuts", None) is not None else []
     for br, (_, whole, *_), mine in zip(brk, tree.solids, tree.alive(now), strict=True):  # (the tree may be from before an edit)
         if br.name not in b.shot.hidden:
-            verts, tris, parts, base = [], [], [], 0
+            verts, tris, parts, own, base = [], [], [], [], 0
+            solid = b.solids(len(mine))
             for k, (fr, p) in mine.items():
                 r = broken.pieces(br, fr, whole)[p.index]
                 xf = bodies[k] if bodies is not None and k < len(bodies) else np.array([*p.centre, 0, 0, 0, 1.0])
@@ -550,9 +560,10 @@ def _pieces(b: _Builder) -> None:
                 verts.append(v)
                 tris.append(r.faces + base)
                 parts.append(r.part)
+                own.append(np.full(len(v), solid + len(own)))
                 base += len(v)
             if verts:
-                broken.add(b, br, np.concatenate(verts), np.concatenate(tris), np.concatenate(parts))
+                broken.add(b, br, np.concatenate(verts), np.concatenate(tris), np.concatenate(parts), np.concatenate(own))
     broken.bars(b)
     broken.chunks(b, brk)
     cloud = broken.dust(b, brk)
@@ -1336,6 +1347,11 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
         elif snap is None:
             sides.append(None)
             continue
+        if not carried and snap is shot.snap and (cam := shot.cameras.get(shot.frame + df, shot.camera)) is not None:
+            # nothing is simulated and Move carries nothing: all that can move is the camera, so nothing is built again for this side
+            options = getattr(getattr(shot.scene, "render", None), "options", None)
+            sides.append(type(scene)(camera=render_camera(cam, width, height, options)))
+            continue
         other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap) if snap is not None else None,
                                     fields=[replace(f, matrix=f.near[(df + 1) // 2]) if f.near is not None else f for f in shot.fields], frame=shot.frame + df, gas_vdb=None, gas_grids=None,
                                     gas_volume=None, cloud_volume=None, falling=False, effects=[],
@@ -1404,6 +1420,36 @@ def glare_of(settings):
                  angle=float(settings.glare_angle))
 
 
+class Kept:
+    """The renderer of one picture, kept for the next: where only the camera moved in between, everything on the graphics
+    card (shapes, copies, the trees rays walk, the program) is used again. Once a picture needed a renderer of its own, none
+    are kept any more, so a simulation's frames don't hold memory the simulation wants."""
+
+    def __init__(self):
+        self.r, self._how, self.used, self._alike = None, None, 0, True
+
+    def renderer(self, scene, passes: bool, spectral: bool, make):
+        how = (bool(passes), bool(spectral))
+        if self.r is not None and self._how == how and self.r.look_from(scene):
+            self.used += 1
+            return self.r
+        self._alike = self.r is None and self._alike
+        self.close()
+        self.r, self._how = make(), how
+        return self.r
+
+    def done(self) -> None:
+        """This picture is finished: keep its renderer only while pictures are alike."""
+        if not self._alike:
+            self.close()
+
+    def close(self) -> None:
+        r, self.r = self.r, None
+        if r is not None:
+            r.close()
+            r.__dict__.clear()  # on a shared device: what it had on the card goes now, not when Python gets to it
+
+
 _CARD: list | None = None  # inside one_card(): [the graphics device], or [] before the first picture
 
 
@@ -1440,14 +1486,14 @@ def _card():
 
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
                  exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
-                 display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None) -> dict:
+                 display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None, kept: Kept | None = None) -> dict:
     """Render ``scene`` in film mode, once: the multilayer EXR (Blender pass names: Combined, light passes and light
     groups, Depth, Normal, Albedo, Cryptomatte; with glare a Glare pass, what it changed) to ``exr`` and the display picture (the Look's OCIO view, display and
     exposure: orrunrender.ocio) to ``png``. With ``settings.denoise`` and Open Image Denoise installed, Combined and the picture are denoised (as
     Blender's) and the EXR keeps the raw one as "Noisy Image". ``progress(done, spp)`` is called between chunks;
     ``cancelled()`` True stops the render (raises ``Cancelled``). ``info``: what the files and burned-in text say (scene,
     frame, time, camera, lens ...). ``whole``: the whole picture's size when ``scene`` renders a region of it that isn't
-    cropped. A scene with a 3D pair renders both eyes. Returns {exr, png, seconds, spp, denoised, notes}."""
+    cropped. ``kept``: the renderer of the picture before, used again where only the camera moved. A scene with a 3D pair renders both eyes. Returns {exr, png, seconds, spp, denoised, notes}."""
     import time
 
     from ..core import render_options as RO
@@ -1457,7 +1503,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     g = RO.full(settings.options)
     lens3d = getattr(scene, "stereo", None)
     if lens3d and lens3d.get("stereo", "off") != "off" and not getattr(scene, "_one_eye", False):
-        return _render_pair(scene, settings, lens3d, exr, png, exposure, view, device, progress, cancelled, display, info, whole)
+        return _render_pair(scene, settings, lens3d, exr, png, exposure, view, device, progress, cancelled, display, info, whole, kept)
     notes: list[str] = []
     t0 = time.perf_counter()
     apply_options(scene, g)
@@ -1472,8 +1518,9 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     layers_wanted = exr is not None and not spectral
     if exr is not None and spectral:
         notes.append("spectral: the EXR holds the Combined image only (passes are RGB)")
-    r = FilmRenderer(scene, "vulkan", device=device or _card(), passes=layers_wanted,
-                     spectral=spectral)
+    one = kept is None
+    kept = Kept() if kept is None else kept
+    r = kept.renderer(scene, layers_wanted, spectral, lambda: FilmRenderer(scene, "vulkan", device=device or _card(), passes=layers_wanted, spectral=spectral))
     r.adaptive_threshold = max(float(settings.noise_threshold), 0.0)
     r.adaptive_min_samples = max(int(settings.min_samples), 0)
     r.clamp_direct = max(float(settings.clamp_direct), 0.0)
@@ -1583,9 +1630,11 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             out["png"] = str(png)
         out["image"] = shown
         out["alpha"] = cover
+    except BaseException:
+        kept.close()
+        raise
     finally:
-        r.close()
-        r.__dict__.clear()  # on a shared device: what this picture had on the card goes now, not when Python gets to it
+        kept.close() if one else kept.done()
     out.update(seconds=round(time.perf_counter() - t0, 2), denoised=denoised, notes=notes)
     return out
 
@@ -1634,7 +1683,7 @@ def burned_cover(alpha, picture, g: dict):
     return np.maximum(alpha, (picture.max(-1) > 0.9) * (np.arange(n)[:, None] > n * (1.0 - 0.03 * g["burn_size"])))
 
 
-def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, progress, cancelled, display, info, whole) -> dict:
+def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, progress, cancelled, display, info, whole, kept=None) -> dict:
     """Both eyes of a 3D pair: separate files with _L and _R before the ending, or one display picture made of both."""
     from ..camera import optics
     from ..core import render_options as RO
@@ -1646,6 +1695,8 @@ def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, 
     beside = {s: eye_cameras(c, lens) if (c := getattr(scene, f"camera_{s}", None)) is not None else None for s in ("prev", "next")}
     got: dict[str, dict] = {}
     spp = int(settings.spp)
+    mine = kept is None
+    kept = Kept() if kept is None else kept
     for k, side in enumerate(("left", "right")):
         sc = copy.copy(scene)
         sc.camera, sc._one_eye = eyes[side], True
@@ -1655,7 +1706,9 @@ def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, 
         tag = "_L" if side == "left" else "_R"
         step = None if progress is None else (lambda d, n, k=k: progress((k * n + d) // 2, n))
         got[side] = render_scene(sc, settings, _tagged(exr, tag), _tagged(png, tag) if how == "separate files" else None, exposure, view, device, step,
-                                 cancelled, display, {**(info or {}), "eye": side}, whole)
+                                 cancelled, display, {**(info or {}), "eye": side}, whole, kept)
+    if mine:
+        kept.close()
     one, two = got["left"], got["right"]
     out = {**one, "spp": spp, "seconds": round(one["seconds"] + two["seconds"], 2), "notes": list(dict.fromkeys([*one["notes"], *two["notes"]])),
            "right": {k: two[k] for k in ("exr", "png") if k in two}, "eyes": (one["image"], two["image"])}
@@ -2125,11 +2178,13 @@ def worker_main(argv: list[str]) -> int:
     """Render the job files named in ``argv`` one after another, on this process's own GPU device (SlangPy holds
     Python's lock while it waits on the GPU, so the app renders in a child process). Prints ``RENDER_PROGRESS
     <job> <done> <spp>`` and ``RENDER_DONE <json>`` (or ``RENDER_FAILED <json>``) per job."""
-    with one_card():
-        return _work(argv)
+    from contextlib import closing
+
+    with one_card(), closing(Kept()) as kept:
+        return _work(argv, kept)
 
 
-def _work(argv: list[str]) -> int:
+def _work(argv: list[str], kept: Kept) -> int:
     import json
     import pickle
     import sys
@@ -2153,7 +2208,7 @@ def _work(argv: list[str]) -> int:
             res = render_scene(job["scene"], Settings.of(job["settings"]), job["exr"], job["png"], job["exposure"],
                                job["view"], progress=lambda d, n, i=i: print(f"RENDER_PROGRESS {i} {d} {n}",
                                                                               flush=True),
-                               display=job.get("display"), info=job.get("info"), whole=job.get("whole"))
+                               display=job.get("display"), info=job.get("info"), whole=job.get("whole"), kept=kept)
             for k in ("image", "alpha", "eyes"):
                 res.pop(k, None)
             if job.get("video"):  # the last frame of a video: put it together
@@ -2163,6 +2218,7 @@ def _work(argv: list[str]) -> int:
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs
             failed += 1
             RO.unclaim(made)
+            kept.close()  # (before the device it is on)
             drop_card()
             print("RENDER_FAILED " + json.dumps({"job": i, "error": f"{type(e).__name__}: {e}"}), flush=True)
     return 1 if failed else 0

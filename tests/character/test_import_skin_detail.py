@@ -301,7 +301,7 @@ def test_the_json_beside_an_fbx_is_read(tmp_path, monkeypatch, ext):
     assert m.name == "Std_Skin_Head" and m.mapped and m.rough_mapped
     assert any("girl.json" in n and "micro-normal" in n and "roughness" in n for n in got["look"].notes)
     r = m.orm[256, :, 1] / 255
-    assert abs(r[100] - 0.45) < 0.01 and abs(r[400] - 0.35) < 0.01
+    assert abs(r[100] - 0.45**CC.SKIN_ROUGHNESS_POWER) < 0.01 and abs(r[400] - 0.35**CC.SKIN_ROUGHNESS_POWER) < 0.01
     s, main = slopes(m.normal), slopes(normals_of(512, 64, 0.2))
     assert np.abs((s - main)[:250, 0]).max() < 0.02 and np.abs((s - main)[262:, 0]).max() > 0.1
 
@@ -310,7 +310,7 @@ def test_a_mask_without_a_fourth_channel_and_skin_outside_the_masks(tmp_path):
     look = cc_file(tmp_path, **{"InnerLid Roughness Scale": -0.5, "Unmasked Roughness Scale": 0.1})
     CC.finish(look, tmp_path / "girl.fbx", micro_bump=0.0)
     r = look.materials[0].orm[256, :, 1] / 255
-    assert abs(r[100] - (0.45 + 0.1)) < 0.01 and abs(r[400] - (0.45 - 0.1)) < 0.01
+    assert abs(r[100] - (0.45 + 0.1) ** CC.SKIN_ROUGHNESS_POWER) < 0.01 and abs(r[400] - (0.45 - 0.1) ** CC.SKIN_ROUGHNESS_POWER) < 0.01
     assert any("innerlid" in n for n in look.notes)
 
 
