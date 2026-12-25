@@ -15,7 +15,7 @@ import threading
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout,
                                QWidget)
 
 from ..render.node_look import NODE_TOKENS
@@ -24,11 +24,13 @@ from .draw_modes import DrawMode, _Box, _fit
 from .sculpt_mode import col
 
 TOOLS = (("move", "Move", "Move points and spots; pick one to change its own width and strength"), ("brush", "Brush", "Paint by hand"),
-         ("line", "Line", "Click point after point; double-click or Enter ends the line"), ("spot", "Spot", "Press in the middle and drag out its size"))  # fmt: skip
+         ("line", "Line", "Click point after point; double-click or Enter ends the line"), ("spot", "Spot", "Press in the middle and drag out its size"),
+         ("area", "Lasso", "Drag round an area to fill it; with Erase on, to cut it out"))  # fmt: skip
 THINGS = {"move": ("Move", "Drag a scattered thing; pick one to scale it with Size, turn it with , and . , pin it with P or take it away with X"),
           "brush": ("Paint", "Paint more of these things; with Erase on, take them away"), "spot": ("Put one", "Stand one thing where you click")}  # fmt: skip
-LAND_NOTE = "Land · B brush · L line · O spot · V move · E erase · [ ] size · X delete · Enter ends a line · Tab: Object"
+LAND_NOTE = "Land · B brush · L line · O spot · A lasso · V move · E erase · [ ] size · X delete · Enter ends a line · Tab: Object"
 PICTURE = 193  # samples across the map's picture
+OUTLINE = 6000  # points drawn of all the outlines on a map
 HEIGHTS = 129  # and across the ground's heights in the shot
 
 
@@ -60,6 +62,11 @@ def spline_points(text: str) -> list[list[float]]:
     return out
 
 
+def middle(m: dict) -> np.ndarray:
+    """Where an area's handle stands: the middle of its longest ring."""
+    return np.asarray(max(m["rings"], key=len), float).mean(0)
+
+
 class Pen(QObject):
     """``graph_of()`` gives the scene's graph, ``send(command, **args)`` queues a command."""
 
@@ -72,6 +79,8 @@ class Pen(QObject):
         self.tool = "brush"
         self.erase = False
         self.size, self.strength, self.soft = 10.0, 1.0, 0.5
+        self.fade = 0.0  # metres over which a lasso's edge fades inwards
+        self.step = 0.1  # metres between a lasso's points
         self.stroke: list | None = None  # places of a brush stroke or a spot being drawn
         self.line: list | None = None  # a line being drawn, point by point
         self.picked: tuple[int, int] | None = None  # (mark, point)
@@ -96,7 +105,7 @@ class Pen(QObject):
         self.changed.emit()
 
     def tools(self) -> tuple[str, ...]:
-        return {"mask": ("brush", "spot"), "spline": ("line", "move"), "things": ("move", "brush", "spot")}.get(self.kind(), ("brush", "line", "spot", "move"))
+        return {"mask": ("brush", "spot"), "spline": ("line", "move"), "things": ("move", "brush", "spot")}.get(self.kind(), ("brush", "line", "spot", "area", "move"))
 
     def set_tool(self, tool: str) -> None:
         if tool in self.tools():
@@ -132,19 +141,24 @@ class Pen(QObject):
                 out += [(i, j, float(p[0]), float(p[1])) for j, p in enumerate(m.get("points") or [])]
             elif m.get("kind") == "spot":
                 out.append((i, 0, float(m["at"][0]), float(m["at"][1])))
+            elif m.get("kind") == "area" and m.get("rings"):
+                out.append((i, 0, *middle(m).tolist()))
         return out
 
     # -- numbers ------------------------------------------------------------------------------------------------------
     def numbers(self) -> tuple[float, float, float]:
-        """Size, strength and soft edge: of the picked point, else of what will be drawn next. A line's size is its width."""
+        """Size, strength and soft edge: of the picked point, else of what will be drawn next. A line's size is its width; a
+        lasso has none, and its soft edge is in metres."""
         if self.thing is not None:
             return self.thing["scale"], self.strength, self.soft
         m = self._picked_mark()
         if m is None:
-            return self.size, self.strength, self.soft
+            return self.size, self.strength, self.fade if self.tool == "area" else self.soft
         f = lambda k, d: d if isinstance(m.get(k, d), dict) else float(m.get(k, d))  # noqa: E731 - animated numbers stay
         if m["kind"] == "spot":
             return f("size", 10.0), f("strength", 1.0), f("soft", 0.5)
+        if m["kind"] == "area":
+            return self.size, f("strength", 1.0), f("soft", 0.0)
         p = m["points"][self.picked[1] if self.picked else 0]
         own = [v if not isinstance(v, dict) else d for v, d in zip(p[2:], (0.0, 0.0, 0.0), strict=False)]
         rest = [f("width", 8.0), f("strength", 1.0), f("soft", 0.5)]
@@ -156,7 +170,7 @@ class Pen(QObject):
             return None
         M = self.marks()
         i, j = self.picked
-        if i >= len(M) or (M[i].get("kind") == "line" and j >= len(M[i]["points"])) or M[i].get("kind") not in ("line", "spot"):
+        if i >= len(M) or (M[i].get("kind") == "line" and j >= len(M[i]["points"])) or M[i].get("kind") not in ("line", "spot", "area"):
             self.picked = None
             return None
         return M[i]
@@ -170,12 +184,18 @@ class Pen(QObject):
             return
         m = self._picked_mark()
         if m is None or self.picked is None:
-            self.size, self.strength, self.soft = float(size), float(strength), float(soft)
+            self.size, self.strength = float(size), float(strength)
+            if self.tool == "area":
+                self.fade = float(soft)
+            else:
+                self.soft = min(float(soft), 1.0)
             self.changed.emit()
             return
         m = copy.deepcopy(m)
         if self.kind() == "spline":
             m["width"] = float(size)
+        elif m["kind"] == "area":
+            m |= {"strength": float(strength), "soft": float(soft)}
         elif m["kind"] == "spot":
             m |= {"size": float(size), "strength": float(strength), "soft": float(soft)}
         else:
@@ -196,6 +216,11 @@ class Pen(QObject):
         if self.target is not None and not self.on():
             self.target, self.line, self.picked, self.thing = None, None, None, None
         self.changed.emit()
+
+    def metres(self) -> bool:
+        """The soft edge is a width in metres, not a share: a lasso is held or an area picked."""
+        m = self._picked_mark()
+        return self.tool == "area" if m is None else m["kind"] == "area"
 
     # -- scattered things ---------------------------------------------------------------------------------------------
     def nearest(self, x: float, y: float, near: float) -> dict | None:
@@ -252,7 +277,7 @@ class Pen(QObject):
         elif self.tool == "line":
             self.line = [*(self.line or []), [round(x, 3), round(y, 3)]]
         else:
-            self.stroke = [[round(x, 3), round(y, 3)]]
+            self.stroke, self.step = [[round(x, 3), round(y, 3)]], max(near * 0.3, 0.005)
         self.changed.emit()
         return True
 
@@ -266,13 +291,16 @@ class Pen(QObject):
             m = self.moving["to"]
             if m["kind"] == "spot":
                 m["at"] = [round(x, 3), round(y, 3)]
+            elif m["kind"] == "area":
+                d = np.array([x, y]) - middle(m)
+                m["rings"] = [(np.asarray(q, float) + d).round(3).tolist() for q in m["rings"]]
             else:
                 m["points"][j] = [round(x, 3), round(y, 3), *m["points"][j][2:]]
             self.moving["went"] = True
         elif self.stroke is not None:
             if self.tool == "spot":
                 self.stroke = [self.stroke[0], [x, y]]
-            elif np.hypot(x - self.stroke[-1][0], y - self.stroke[-1][1]) > self.size * 0.12:
+            elif np.hypot(x - self.stroke[-1][0], y - self.stroke[-1][1]) > (self.step if self.tool == "area" else self.size * 0.12):
                 self.stroke.append([round(x, 3), round(y, 3)])
         self.changed.emit()
 
@@ -307,6 +335,10 @@ class Pen(QObject):
                 a, b = np.asarray(self.stroke[0]), np.asarray(self.stroke[-1])
                 r = float(np.linalg.norm(b - a))
                 return {"kind": "spot", "at": list(self.stroke[0]), "size": round(r, 3) if r > 0.02 * self.size else self.size, **more, "erase": self.erase}
+            if self.tool == "area":
+                if len(self.stroke) < 3:
+                    return None
+                return {"kind": "area", "rings": [list(self.stroke)], "strength": self.strength, "soft": self.fade, "erase": self.erase}
             return {"kind": "brush", "points": list(self.stroke), "size": self.size, **more, "erase": self.erase}
         if self.line:
             return {"kind": "line", "points": [list(p) for p in self.line], "width": self.size, **more}
@@ -564,6 +596,11 @@ def paint_marks(p: QPainter, pen: Pen, to_screen, hover=None) -> int:
                     p.drawLine(QPointF(*xy[a]), QPointF(*xy[b]))
             if m["kind"] == "brush":
                 continue
+        elif m.get("kind") == "area":
+            _outlines(p, to_screen, m["rings"], (QPen(key, 3.5), QPen(line_c, 1.8)))
+            if m is live:
+                continue
+            P = middle(m)[None]
         elif m.get("kind") == "spot":
             P = np.array([[float(m["at"][0]), float(m["at"][1])]])
             r = m.get("size", 10.0)
@@ -592,6 +629,23 @@ def paint_marks(p: QPainter, pen: Pen, to_screen, hover=None) -> int:
     elif hover is not None and pen.tool in ("brush", "spot", "line"):
         _ring(p, to_screen, hover, pen.size * (0.5 if pen.tool == "line" else 1.0), col("edit.select" if pen.erase else "text.hi", 0.8))
     return n
+
+
+def _outlines(p: QPainter, to_screen, rings, pens) -> None:
+    """Closed rings; of a traced picture's thousands of points only as many as can be seen."""
+    k = max(1, -(-sum(map(len, rings)) // OUTLINE))
+    parts = [np.asarray(q, float)[::k] for q in rings]
+    parts = [np.concatenate([q, q[:1]]) for q in parts if len(q) > 2]
+    if not parts:
+        return
+    xy, ok = to_screen(np.concatenate(parts))
+    ends = np.cumsum([len(q) for q in parts])
+    for pen in pens:
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for a, b in zip(ends - [len(q) for q in parts], ends, strict=True):
+            if ok[a:b].all():
+                p.drawPolyline(QPolygonF([QPointF(*q) for q in xy[a:b]]))
 
 
 def _ring(p: QPainter, to_screen, at, r: float, colour) -> None:
@@ -639,7 +693,7 @@ class LandBar(QWidget):
         for b in self.tool_buttons.values():
             row.addWidget(b)
         self.erase_box = QCheckBox("Erase")
-        self.erase_box.setToolTip("The brush and spots take away in place of adding")
+        self.erase_box.setToolTip("The brush, spots and the lasso take away in place of adding")
         self.erase_box.toggled.connect(self._erase)
         row.addWidget(self.erase_box)
         row.addStretch(1)
@@ -664,6 +718,7 @@ class LandBar(QWidget):
             s.valueChanged.connect(self._numbers)
             nums.addWidget(s, 1)
             self.boxes[key] = s
+        self.soft_tip = self.boxes["soft"].toolTip()
         lay.addLayout(nums)
         ends = QHBoxLayout()
         ends.setSpacing(4)
@@ -710,7 +765,7 @@ class LandBar(QWidget):
             b.setEnabled(k in can)
             b.setChecked(on and self.pen.tool == k)
         self.erase_box.setVisible(on)
-        self.erase_box.setEnabled(self.pen.tool in ("brush", "spot"))
+        self.erase_box.setEnabled(self.pen.tool in ("brush", "spot", "area"))
         with QSignalBlocker(self.erase_box):
             self.erase_box.setChecked(self.pen.erase)
         for b in self.buttons.values():
@@ -722,11 +777,21 @@ class LandBar(QWidget):
         self.buttons["end"].setEnabled(bool(self.pen.line) and len(self.pen.line) > 1)
         self.buttons["delete"].setEnabled(bool(self.pen.line) or self.pen.picked is not None or self.pen.thing is not None)
         self.buttons["clear"].setEnabled(self.pen.kind() in ("map", "mask", "things"))
+        metres = on and self.pen.metres()
+        self.boxes["size"].setEnabled(not metres)
+        self.boxes["soft"].setToolTip("Soft: metres over which the edge fades inwards" if metres else self.soft_tip)
+        with QSignalBlocker(self.boxes["soft"]):
+            self.boxes["soft"].setMaximum(1e4 if metres else 1.0)
+            self.boxes["soft"].setSuffix(" m" if metres else "")
         for s, v in zip(self.boxes.values(), self.pen.numbers(), strict=True):
             s.setVisible(on)
             if not s.hasFocus() or not s.lineEdit().isModified():
                 with QSignalBlocker(s):
                     s.setValue(v)
+
+
+LAY = (("Old snow", "snow", {"type": "old"}), ("Wind-packed snow", "snow", {"type": "wind-packed", "depth": 0.6}), ("Fresh snow", "snow", {"type": "fresh", "depth": 0.3, "edge": 1.0}),
+       ("Grass", "grass", {}), ("Dirt", "dirt", {}), ("Sand", "sand", {}), ("Scree", "scree", {}), ("Rock", "rock", {}))  # fmt: skip
 
 
 class YourMaps(QWidget):
@@ -744,8 +809,16 @@ class YourMaps(QWidget):
         self.add_btn = QPushButton("Add map…")
         self.add_btn.setToolTip("A map you name and use for what you need: paint it or draw lines on it, then let plants, looks and rules read it")
         self.add_btn.clicked.connect(self.ask)
+        self.lay_btn = QPushButton("Lay on land")
+        self.lay_btn.setToolTip("Snow with real depth, or grass, dirt, sand, scree or rock, that lies where you then draw")
+        menu = QMenu(self.lay_btn)
+        for word, what, says in LAY:
+            menu.addAction(word, lambda what=what, says=says: self.lay_down(what, says))
+        self.lay_btn.setMenu(menu)
+        head.addWidget(self.lay_btn)
         head.addWidget(self.add_btn)
         lay.addLayout(head)
+        self._before: set | None = None  # the maps there were when something was laid down: the new one is drawn on
         self.none = QLabel("None yet. A map holds how strong something of yours is at every place.")
         self.none.setObjectName("faint")
         self.none.setWordWrap(True)
@@ -762,12 +835,22 @@ class YourMaps(QWidget):
         if ok and name.strip():
             self.add(name)
 
+    def lay_down(self, what: str, says: dict) -> None:
+        """Snow or a ground material on the land, and the lasso in hand to say where."""
+        self._before = {n for n, _name, k in targets(self.pen.graph_of()) if k == "map"}
+        self.send("terrain_lay", what=what, settings=dict(says))
+
     def add(self, name: str) -> None:
+        self._before = None
         self.send("own_map_add", name=name.strip())
 
     def sync(self) -> None:
         g = self.pen.graph_of() or {}
         have = [(k, n["params"].get("name", "My map"), n["params"].get("join", "add")) for k, n in g.get("nodes", {}).items() if n["type"] == "own_map"]
+        if self._before is not None and (new := [k for k, *_ in have if k not in self._before]):
+            self._before = None
+            self.pen.set_target(new[0])
+            self.pen.set_tool("area")
         self.none.setVisible(not have)
         if have == self._have:
             return
@@ -861,7 +944,7 @@ class LandMode(DrawMode):
 
     KIND = "land"
     NOTE = LAND_NOTE
-    KEYS = frozenset({Qt.Key.Key_B, Qt.Key.Key_L, Qt.Key.Key_O, Qt.Key.Key_V, Qt.Key.Key_E, Qt.Key.Key_X, Qt.Key.Key_Delete, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape, Qt.Key.Key_P, Qt.Key.Key_Comma, Qt.Key.Key_Period,
+    KEYS = frozenset({Qt.Key.Key_A, Qt.Key.Key_B, Qt.Key.Key_L, Qt.Key.Key_O, Qt.Key.Key_V, Qt.Key.Key_E, Qt.Key.Key_X, Qt.Key.Key_Delete, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape, Qt.Key.Key_P, Qt.Key.Key_Comma, Qt.Key.Key_Period,
                       Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight})  # fmt: skip
 
     def __init__(self, win, pen: Pen, look: MapLook):
@@ -932,7 +1015,7 @@ class LandMode(DrawMode):
 
     def key(self, k, shift: bool) -> None:  # noqa: ARG002
         K, pen = Qt.Key, self.pen
-        tool = {K.Key_B: "brush", K.Key_L: "line", K.Key_O: "spot", K.Key_V: "move"}.get(k)
+        tool = {K.Key_B: "brush", K.Key_L: "line", K.Key_O: "spot", K.Key_A: "area", K.Key_V: "move"}.get(k)
         if tool:
             pen.set_tool(tool)
         elif k == K.Key_E:

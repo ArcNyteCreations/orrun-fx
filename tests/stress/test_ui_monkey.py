@@ -1999,8 +1999,10 @@ def a_land_draw(r, w):
     if not maps:
         w.terrain_panel.maps.add(r.choice(["Old roads", "Magic", "été"]))
         return
-    step = r.choice(["on", "tool", "card", "card", "shot", "shot", "key", "numbers", "button", "settings", "undo", "plant"])
-    if step == "on":
+    step = r.choice(["on", "tool", "card", "card", "shot", "shot", "key", "numbers", "button", "settings", "undo", "plant", "lay"])
+    if step == "lay" and len(maps) < 6:
+        r.choice(w.terrain_panel.maps.lay_btn.menu().actions()).trigger()
+    elif step == "on":
         pen.set_target(r.choice([*maps, *maps, None]))
         if pen.on() and r.random() < 0.5 and w.edit_mode.mode != "land":
             w.edit_mode.set_mode("land")
@@ -2020,7 +2022,7 @@ def a_land_draw(r, w):
             QTest.mouseDClick(t, Qt.LeftButton, Qt.NoModifier, q1)
     elif step == "key" and w.edit_mode.mode == "land":
         w.viewport.setFocus()
-        QTest.keyClick(w.viewport, r.choice([Qt.Key_B, Qt.Key_L, Qt.Key_O, Qt.Key_V, Qt.Key_E, Qt.Key_X, Qt.Key_P, Qt.Key_Comma, Qt.Key_Period, Qt.Key_Return, Qt.Key_Escape, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Tab]))
+        QTest.keyClick(w.viewport, r.choice([Qt.Key_A, Qt.Key_B, Qt.Key_L, Qt.Key_O, Qt.Key_V, Qt.Key_E, Qt.Key_X, Qt.Key_P, Qt.Key_Comma, Qt.Key_Period, Qt.Key_Return, Qt.Key_Escape, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Tab]))
     elif step == "numbers" and w.land_mode.panel is not None:
         r.choice(list(w.land_mode.panel.bar.boxes.values())).setValue(r.choice([0.0, 0.3, 1.0, 40.0, 1e9]))
     elif step == "button" and w.land_mode.panel is not None:

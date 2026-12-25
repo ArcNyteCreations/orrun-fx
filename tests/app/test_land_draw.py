@@ -279,3 +279,34 @@ def test_two_scatters_of_one_name_each_show_their_own(app, win):
     for k, x in (("a", 0.0), ("b", 100.0)):
         P, _ids, _layers = win._things_of(k)
         assert len(P) == e.geometry(k).count("point") and np.abs(P[:, 0] - x).max() <= 10.0
+
+
+def test_snow_is_laid_down_and_drawn_round_with_the_lasso(app, win):
+    n = len(win.engine.own_maps()["maps"])
+    win.terrain_panel.maps.lay_down("snow", {"type": "old"})
+    done(app, win)
+    maps = win.engine.own_maps()["maps"]
+    assert len(maps) == n + 1 and maps[-1]["name"].startswith("Snow")
+    pen, c, m = win.land_pen, win.map_card.canvas, win.map_card.canvas.rect().center()
+    assert pen.target == maps[-1]["node"] and pen.tool == "area"  # ready to draw
+    drag(app, c, [m, m + QPoint(40, 0), m + QPoint(60, 25), m + QPoint(40, 50), m + QPoint(0, 50), m + QPoint(-10, 20)])
+    done(app, win)
+    got = marks(win, -1)
+    assert [k["kind"] for k in got] == ["area"] and len(got[0]["rings"][0]) >= 5 and got[0]["soft"] == 0.0
+    pen.set_tool("move")
+    from orrunfx.app.land_draw import middle
+
+    at = middle(got[0])
+    assert pen.press(*at, 1.0)
+    assert not win.map_card.land_bar.boxes["size"].isEnabled()
+    pen.drag(at[0] + 5.0, at[1])
+    pen.release(at[0] + 5.0, at[1])
+    done(app, win)
+    np.testing.assert_allclose(middle(marks(win, -1)[0]) - at, [5.0, 0.0], atol=2e-3)
+    win.map_card.land_bar.boxes["soft"].setValue(3.0)  # metres, for an area
+    done(app, win)
+    assert marks(win, -1)[0]["soft"] == 3.0
+    c.repaint()
+    pen.delete()
+    done(app, win)
+    assert marks(win, -1) == []
