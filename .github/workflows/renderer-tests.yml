@@ -88,7 +88,7 @@ jobs:
           ORRUNFX_REQUIRE_OIDN: "1"  # the step above installed it: film mode's denoiser test must not skip
         run: |
           sudo prlimit --pid $$ --stack=1073741824:unlimited  # LLVM recurses deeply in an unoptimised program
-          python -m pytest -q -p no:cacheprovider -n ${{ matrix.workers }} --dist loadgroup --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.select }}
+          python -m pytest -v -p no:cacheprovider -n ${{ matrix.workers }} --dist loadgroup --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.select }}
       - name: Keep them for the next run (a failed run's too, so what it finished isn't done again)
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

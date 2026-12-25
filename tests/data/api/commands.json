@@ -1304,6 +1304,7 @@
   "character_say": {
    "feeling": "optional",
    "frame": "optional",
+   "head": "optional",
    "language": "optional",
    "name": "required",
    "sound": "optional",

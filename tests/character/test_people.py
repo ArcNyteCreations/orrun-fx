@@ -213,7 +213,8 @@ def test_hair_settings_are_checked(scene):
     with pytest.raises(CommandError):
         scene.character_hair("Girl", "mohawk")
     scene.character_hair("Girl", "none")
-    assert scene.scene.characters[0].hairstyle == {}
+    black = dict(zip(("melanin", "redness"), H.COLOURS["black"], strict=True))
+    assert scene.scene.characters[0].hairstyle == black  # no hair; the brows keep their colour
 
 
 def test_hair_brows_and_lashes_follow_the_head_and_lids(girl):
