@@ -385,6 +385,8 @@ def test_the_check_sees_an_arm_that_bends_on_its_own(woman):
     axis = np.cross(low - up, end - low)
     assert arm_bend(sk, W, p, put(0), put(0)) == 0
     assert arm_bend(sk, W, p, put(10), put(30)) == pytest.approx(20, abs=1.5)
+    posed = turned(r.bind, r.parents, r.joints.index("r_lowarm"), axis, np.radians(10))
+    assert arm_bend(sk, W, p, None, put(30), world=posed) == pytest.approx(20, abs=1.5)
 
 
 def test_a_bad_bone_fit_leaves_the_measured_joints(woman, monkeypatch):
