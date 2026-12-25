@@ -482,8 +482,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self.plain:
             return
         for d in depths:
-            for _k, corners, show in self.pictures(self.camera, d):
-                self.raster.picture(show.image, corners, show.opacity, d)
+            for k, corners, show in self.pictures(self.camera, d):
+                self.raster.picture(k, show.image, corners, show.opacity, d)
 
     def _pictures_in_rendered(self, enc, width: int, height: int) -> None:
         """Rendered leaves no depth: the scene is drawn once more, unseen, for the pictures it hides."""

@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from . import groups
 
 KEY = "objects"
+HANG = "hang_along"
 SHOWN = ("field", "geometry", "objects")
 FIELDS = {"node", "label", "view", "render", "look", "collides"}
 COLLIDER = "/collides"  # ends the name of the Field Collider that an object's Collides switch keeps in the scene
@@ -153,7 +154,14 @@ def sync_colliders(scene) -> None:
 
 def _feeds(data: dict) -> dict[str, list[str]]:
     into: dict[str, list[str]] = {}
+    nodes = data.get("nodes", {})
+    hung = {k for k, n in nodes.items() if n.get("type") == HANG}  # what hangs on a cable is no part made of the cable, nor of the lamp it repeats
+    ends = {r.get("node") for r in records(data).values()} if hung else set()
+    if hung:
+        hung |= {e["from"] for e in data.get("links", ()) if e["to"] in hung and e["from"] not in ends and nodes.get(e["from"], {}).get("type") == "field_to_mesh"}
     for e in data.get("links", ()):
+        if e["to"] in hung and (e["from"] in ends or e["in"] == "curve"):
+            continue
         into.setdefault(e["to"], []).append(e["from"])
     return into
 

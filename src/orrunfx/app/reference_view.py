@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Reference pictures in the 3D view (node ``reference_picture``): which picture shows at a frame, where its corners stand and from
+"""Reference pictures in the 3D view (node ``reference_image``): which picture shows at a frame, where its corners stand and from
 where it is seen. The viewport keeps them in its list of empties, with a :class:`Shown` as how they are drawn."""
 
 from __future__ import annotations

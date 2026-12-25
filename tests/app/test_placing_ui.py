@@ -170,6 +170,13 @@ def test_which_side_a_file_is_goes_by_its_name():
     assert P.sides_of(["/a/Kestrel_side.png", "/a/Kestrel_front.png"]) == {"right": "/a/Kestrel_side.png", "front": "/a/Kestrel_front.png"}
     assert P.sides_of(["/a/IMG_1.png", "/a/IMG_2.png"]) == {"front": "/a/IMG_1.png", "right": "/a/IMG_2.png"}
     assert P.sides_of(["/front/backdrop.png"]) == {"front": "/front/backdrop.png"}  # "back" inside a word is not a side
+    assert P.sides_of(["/a/left_side.png", "/a/right_side.png"]) == {"left": "/a/left_side.png", "right": "/a/right_side.png"}
+
+
+def test_a_new_picture_of_a_sequence_takes_the_place_of_the_last(view):
+    for i in range(4):
+        pixels(view, (at(), shown((0, 40 * i, 0))))
+    assert sum(1 for k in view.raster._kept if str(k).startswith("picture_")) == 1
 
 
 # -- the window ---------------------------------------------------------------------------------------

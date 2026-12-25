@@ -100,7 +100,7 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
               _length("radius", 0, "Drag to set the radius", origin=("position",))),
     "transform": (_move("translate", "Drag to move every object"),),
     "hanging_cable": (_move("start", "Drag to where it is held"), _move("end", "Drag to where its other end is held")),  # docs/PLACING.md
-    "reference_picture": (_move("center", "Drag to move the picture"),),
+    "reference_image": (_move("center", "Drag to move the picture"),),
     "grid": (_move("center"), _box_centre("center", "size")),
     "box_mesh": (_move("center"), _box_centre("center", "size")),
     "sphere_mesh": (_move("center"), HandleSpec("radius", "radius", ("radius",), "Drag a dot to set the radius",

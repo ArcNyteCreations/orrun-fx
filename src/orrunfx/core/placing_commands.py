@@ -11,6 +11,7 @@ import numpy as np
 from . import attach as AT
 from . import placing_nodes as PN
 from . import nodegraph as G
+from . import groups as GR
 from . import progress
 from . import scene_objects as SO
 from . import validate as V
@@ -60,6 +61,7 @@ class PlacingCommands:
     add_empty: Any
     attach_object: Any
     object_look: Any
+    _tops: Any
     show_object: Any
 
     # -- settling -------------------------------------------------------------------------------------
@@ -81,7 +83,7 @@ class PlacingCommands:
             raise _err(f"at most {MOST} things can fall at once")
         for k in keys:
             self._can_fall(k, frame, bake_to_keyframes)
-        keys = [k for k in keys if not set(AT.parents_of(self.scene.graph, k)) & set(keys)]  # what hangs on another one goes with it
+        keys = self._tops(keys)  # what hangs on another one goes with it
         things = [S.Thing(self._name(k), self._solid(k, frame)) for k in keys]
         got = self._settled(things, keys, frame, how, bake_to_keyframes)
         starts = [t.shape.lo * 0.5 + t.shape.hi * 0.5 for t in things]
@@ -162,7 +164,7 @@ class PlacingCommands:
                 new = self.duplicate_object(keys[i % len(keys)])["id"]
                 self._edit(*self.transform_change(new, t.M[:3, 3], t.M[:3, :3], np.full(3, k), np.zeros(3), frame))
                 made.append(SO.of_node(self.scene.graph, self._shape(new)[1]) or new)
-            group = self.group_objects(made, f"{self._name(keys[0])} pile")["name"] if count > 1 else None
+            group = self.group_objects(made, _group_name(self._name(keys[0])))["name"] if count > 1 else None
         return {"objects": made, "group": group, **_told(got)}
 
     # -- reference pictures -----------------------------------------------------------------------------
@@ -323,7 +325,7 @@ class PlacingCommands:
                 return new
 
             new = self._edit("hang things", change)
-            self.attach_object([new], key)
+            self.attach_object([new], key, keep=False)  # it takes on the whole place of the cable, whose curve it reads
             if hide:
                 for k, _n in things:
                     self.show_object(k, view=False, render=False)
@@ -331,6 +333,57 @@ class PlacingCommands:
 
     def _faces(self, key: str, frame: float) -> bool:
         return self._body(self._shape(key)[1], frame) is not None
+
+    # -- cables whose ends are let go -----------------------------------------------------------------
+    def _cable_holders(self) -> set[str]:
+        data = self.scene.graph or G.empty()
+        return {data["nodes"][k]["params"][on] for k in PN.tied(data) for _e, on in PN.ENDS if data["nodes"][k]["params"].get(on)}
+
+    def _holds_with(self, keys: list[str]) -> list[str]:
+        """The empties that tie the cables among ``keys`` to other objects among them."""
+        data = self.scene.graph or G.empty()
+        on = dict.fromkeys(h for k in keys for h in AT._ends(data, k))
+        return [h for h in on if set(AT.parents_of(data, h)) & set(keys)]
+
+    def _holds_cables(self, keys: set[str]) -> bool:
+        return bool(keys & self._cable_holders())
+
+    def _freed_cables(self, holders: set[str] | None) -> dict[str, dict]:
+        """What to set on the cables so that their ends stay where they are without ``holders``."""
+        return PN.let_go(self.scene.graph or G.empty(), self.scene, holders, 0.0, self.motion)
+
+    def _let_cables_go(self, keys: set[str]) -> None:
+        free = self._freed_cables(keys)
+
+        def change(g: G.Graph) -> None:
+            for k, v in free.items():
+                for p, x in v.items():
+                    g.set_param(k, p, x)
+
+        if free:
+            self._edit("let the cable go", change)
+
+    def _cables_among(self, made: dict[str, str]):
+        """Copied together ({original: copy}): the copied cables hang on the copied holders, and what hangs on a cable on its copy.
+        A change for the graph; asked with None, whether there is anything to do."""
+        data = self.scene.graph
+        base = {k: AT.base_of(data, end) for k in (*made, *made.values()) if (end := SO.end_of(data, k)) is not None}
+        ends = [(base[made[k]], on, made[data["nodes"][base[k]]["params"][on]]) for k in made if k in base and made[k] in base
+                for _e, on in PN.ENDS if data["nodes"][base[k]]["type"] == PN.CABLE and data["nodes"][base[k]]["params"].get(on) in made]  # fmt: skip
+        copy_of = {base[k]: base[new] for k, new in made.items() if k in base and new in base}
+        wires = [(e, copy_of[e["from"]]) for e in data["links"] if e["to"] in copy_of.values() and e["in"] == "curve" and e["from"] in copy_of
+                 and data["nodes"][e["to"]]["type"] == SO.HANG]  # fmt: skip
+
+        def change(g: G.Graph | None) -> bool:
+            if g is not None:
+                for node, on, holder in ends:
+                    g.set_param(node, on, holder)
+                for e, new in wires:
+                    g.disconnect(e["from"], e["out"], e["to"], e["in"])
+                    g.connect(new, e["out"], e["to"], e["in"])
+            return bool(ends or wires)
+
+        return change
 
     # -- the fall -------------------------------------------------------------------------------------
     def _fall_settings(self, shape, density, friction, bounciness, move, turn, substeps, iterations, seconds, frame) -> dict:
@@ -359,8 +412,8 @@ class PlacingCommands:
             raise _err("The land stays where it is; let the other things fall on it")
         carrier, own = self._carried(node)
         g = G.Graph(data)
-        if carrier or any(data["nodes"][k].get("anim") for k in AT.placing(data, own)):
-            raise _err(f"{name} is animated: remove its keys first, or let it fall without it")
+        if carrier or any(data["nodes"][k].get("anim") or data["nodes"][k].get("expr") for k in AT.placing(data, own)):
+            raise _err(f"{name} is animated: remove its keys or expressions first, or let it fall without it")
         for p in AT.parents_of(data, key):
             if not self._cooked_to(p, frame):
                 raise _err(f"where {self._name(p)} is at frame {frame:g} is not known yet: play or bake up to it first")
@@ -392,16 +445,18 @@ class PlacingCommands:
 
     def _still(self, keys: list[str], frame: float, lo, hi) -> list:
         """Everything else that shows and is near enough to be met, as shapes."""
-        from scipy.spatial.transform import Rotation
-
         from ..rigid import settle as S
         from . import instances as I
         from .commands import CommandError
 
         data = self.scene.graph or G.empty()
         apart = {*keys, *(c for k in keys for c in AT.children(data, k, deep=True))}
+        apart |= {c for c in SO.records(data) if set(AT._ends(data, c)) & apart}  # a rope tied to it comes along
+        apart |= {c for k in list(apart) for c in AT.children(data, k, deep=True)}
         mine = {self._shape(k)[1] for k in keys}
-        nodes = [o["node"] for o in self.list_objects()["objects"] if o["node"] and o["view"] and o["id"] not in apart and o["inside"] not in apart]
+        rows = self.list_objects()["objects"]
+        hid = GR.off(data, "view")
+        nodes = [o["node"] for o in rows if o["node"] and o["view"] and o["id"] not in apart | hid and o["inside"] is None]
         for out in self.effect_outputs():  # a ready-made model shown beside the object on display
             nodes += [e["from"] for e in data["links"] if e["to"] == out]
         shapes: list = []
@@ -419,9 +474,15 @@ class PlacingCommands:
                 continue
             if s is not None:
                 shapes.append(s)
-        for b in self.scene.rigid_boxes:
-            p = b.start_pose()
-            shapes.append(S.BoxShape(p[:3], Rotation.from_quat(p[3:]).as_matrix(), b.half_extents))
+        away = {o["id"] for o in rows if not o["node"] and not o["view"]}
+        where = AT.Places(data, self.scene, frame, self.motion)
+        for b in (*self.scene.rigid_boxes, *self.scene.animated_boxes):
+            M = None if b.name in away else where.place(b.name)
+            if M is not None:
+                shapes.append(S.BoxShape(M[:3, 3], M[:3, :3], b.half_extents))
+        for m in self.scene.mesh_colliders:
+            if m.name not in away and len(m.points):
+                shapes.append(S.MeshShape(np.asarray(m.points, float) + np.asarray(m.position, float), np.asarray(m.triangles, int)))
         return shapes
 
     def _settled(self, things: list, keys: list[str], frame: float, how: dict, path: bool):
@@ -433,8 +494,9 @@ class PlacingCommands:
         reach = 16.0 * max(t.shape.size for t in things) + 5.0
         still = self._still(keys, frame, np.min(at, 0) - reach, np.max(at, 0) + reach)
         ground: float | None = self.scene.ground_height()
-        if any(s.land for s in still):
-            ground = None  # the land is the ground
+        a, b = np.min(at, 0), np.max(at, 0)
+        if any(s.land and s.lo[2] < ground and (s.lo[:2] <= a[:2]).all() and (s.hi[:2] >= b[:2]).all() for s in still):
+            ground = None  # land with valleys below the floor is the ground there; a rug or a sheet is not
         if self.scene.tank is not None:
             ground = float(self.scene.tank.lo[2])
         return _asked(S.settle, things, still, plane=ground, keep_path=path,
@@ -500,6 +562,11 @@ def _picture_size(path: str) -> tuple[int, int]:
     if w < 1 or h < 1:
         raise _err(f"{os.path.basename(path)} is not a picture or video this app can read")
     return w, h
+
+
+def _group_name(first: str) -> str:
+    """A name a group can have, from an object's."""
+    return f"{first.replace(',', ' ')[: GR.MAX_NAME - 5].strip() or 'Dropped'} pile"
 
 
 def _asked(do, *args, **kw):

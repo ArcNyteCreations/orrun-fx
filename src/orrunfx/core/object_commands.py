@@ -67,6 +67,9 @@ class ObjectCommands:
     _cooked_to: Any
     _bake: Any
     attach_object: Any
+    _holds_cables: Any
+    _let_cables_go: Any
+    _freed_cables: Any
     _undo: Any
     _redo: Any
     field: Any
@@ -274,8 +277,9 @@ class ObjectCommands:
                 SO.drop(self.scene.graph, [object])
             return out
         key, node = self._shape(object)
-        if AT.children(self.scene.graph, key):
+        if AT.children(self.scene.graph, key) or self._holds_cables({key}):
             with self._as_one(f"delete {SO.label(self.scene.graph, key)}"):
+                self._let_cables_go({key})
                 self._drop_children(key)
                 return self.remove_object(key)
         gone = self._own_nodes(node)
@@ -857,11 +861,19 @@ class ObjectCommands:
             nodes = sorted(SO.upstream(self.scene.graph, end) | {end})
         label = SO.label(self.scene.graph, self._any(object))
         apart = {"solver", "output"}
+        free = self._freed_cables(None)
 
         def change(g: G.Graph) -> tuple[str, str]:
             clip = NE.copy_nodes(g.data, [k for k in nodes if g.type_of(k).category not in apart])
             made = NE.paste_nodes(g, clip)
             new = made[end]
+            for e in list(g.links):  # what hangs on a cable: the copy hangs there too
+                if e["to"] in made and e["from"] not in made and g.nodes[e["to"]]["type"] in (SO.HANG, "field_to_mesh"):
+                    g.connect(e["from"], e["out"], made[e["to"]], e["in"])
+            for k, v in free.items():  # a copied cable is held by nothing, so that it can be moved away
+                if k in made:
+                    for p, x in v.items():
+                        g.set_param(made[k], p, x)
             text = SO.fresh_label(g.data, label, names)
             if object in names:
                 for e in list(g.links):  # it is simulated by the same solver

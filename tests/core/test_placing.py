@@ -4,7 +4,9 @@
 import numpy as np
 import pytest
 
+from orrunfx.core import attach as AT
 from orrunfx.core import instances as I
+from orrunfx.core import nodegraph as G
 from orrunfx.core import placing_nodes as PN
 from orrunfx.core import scene_objects as SO
 from orrunfx.core.commands import CommandError, Engine
@@ -127,6 +129,75 @@ def test_what_cannot_fall_says_why():
         e.settle_objects([a])
 
 
+# -- falling among other things -----------------------------------------------------------------------
+def rests_at(e, key):
+    e.settle_objects([key])
+    return bounds(e, key)[0][2]
+
+
+def test_a_sheet_facing_up_does_not_take_the_ground_away():
+    e = Engine()
+    e.add_shape("grid", "Rug", {"center": [0.0, 0.0, 0.3], "size": [1.0, 1.0, 0.0]})
+    assert rests_at(e, box(e, "On", (0, 0, 0.6), (0.1, 0.1, 0.1))) == pytest.approx(0.3, abs=2e-3)
+    assert rests_at(e, box(e, "Beside", (3, 0, 0.6), (0.1, 0.1, 0.1))) == pytest.approx(0.0, abs=2e-3)
+
+
+def test_nothing_lands_on_what_does_not_show():
+    e = Engine()
+    a, b = box(e, "Shelf", (0, 0, 0.5), (1, 1, 0.1)), box(e, "Cup", (0, 0, 0.8), (0.1, 0.1, 0.1))
+    e.group_objects([a], "Away")
+    e.set_group("Away", view=False)
+    assert rests_at(e, b) == pytest.approx(0.0, abs=2e-3)
+    e = Engine()
+    e.create_object("rigid_box", "Block")
+    top = e.object_box("Block", 0.0)[1][2]
+    mid = [0.5 * (x + y) for x, y in zip(*e.object_box("Block", 0.0), strict=True)]
+    c = box(e, "Cup", (mid[0], mid[1], top + 0.3), (0.05, 0.05, 0.05))
+    e.show_object("Block", view=False)
+    assert rests_at(e, c) == pytest.approx(0.0, abs=2e-3)
+    e.show_object("Block", view=True)
+    e.transform_object(c, move=[0.0, 0.0, top + 0.3])
+    assert rests_at(e, c) == pytest.approx(top, abs=3e-3)
+
+
+def test_an_animated_box_holds_things_up_and_a_thing_with_an_expression_does_not_fall():
+    from orrunfx.scene.scene import AnimatedBox, Keyframe
+
+    e = Engine()
+    e.scene.animated_boxes.append(AnimatedBox("Lift", (0.5, 0.5, 0.1), [Keyframe(0.0, (0.0, 0.0, 0.5))]))
+    c = box(e, "Cup", (0, 0, 0.8), (0.1, 0.1, 0.1))
+    assert rests_at(e, c) == pytest.approx(0.6, abs=3e-3)
+    d = box(e, "Fan", (3, 0, 0.8), (0.1, 0.1, 0.1))
+    e.set_expression(AT.base_of(e.scene.graph, SO.end_of(e.scene.graph, d)), "center", "F", "z")
+    with pytest.raises(CommandError, match="animated"):
+        e.settle_objects([d])
+
+
+def test_what_hangs_two_steps_down_goes_with_the_first():
+    e = Engine()
+    a, b, c = (box(e, n, (0.0, 0.0, z), (0.2, 0.2, 0.1)) for n, z in (("Tray", 0.5), ("Plate", 0.65), ("Cup", 0.8)))
+    e.attach_object([b], a)
+    e.attach_object([c], b)
+    got = e.settle_objects([a, c])
+    assert list(got["objects"]) == [a]
+    assert bounds(e, c)[0][2] - bounds(e, a)[0][2] == pytest.approx(0.3, abs=1e-6)
+
+
+def test_a_falling_thing_is_not_pushed_by_its_own_rope():
+    e = Engine()
+    a = box(e, "Bucket", (0, 0, 1.0), (0.2, 0.2, 0.2))
+    r = e.hang_cable(start_on=a, end=[0.0, 0.0, 3.0], kind="rope", sag=0.05)
+    e.hang_on_cable(r["id"], hang="bulbs", count=3)
+    assert rests_at(e, a) == pytest.approx(0.0, abs=2e-3) and np.allclose(bounds(e, a)[0][:2], -0.1, atol=2e-3)
+
+
+def test_a_pile_of_something_with_a_long_name_with_commas():
+    e = Engine()
+    a = box(e, "Brick, red, " + "very " * 9 + "old", (3, 0, 0.05), (0.2, 0.1, 0.06))
+    got = e.drop_copies([a], count=2, at=[0, 0, 0.0])
+    assert got["group"].endswith("pile") and len(got["group"]) <= 64 and "," not in got["group"]
+
+
 # -- cables -------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("h, v, sag", [(4, 0, 0.4), (3, 2, 0.7), (0.01, 1, 0.5), (10, -3, 0.05), (5, 1, 8)])
 def test_the_curve_is_the_catenary_with_the_sag_asked_for(h, v, sag):
@@ -190,6 +261,81 @@ def test_hung_things_are_even_and_straight_down():
     assert len(x) == 5 and np.allclose(x + x[::-1], 4.0, atol=1e-3) and lo[1] == pytest.approx(-0.1, abs=0.01)
     assert lo[2] == pytest.approx(3.0 - 0.4 - 0.2 - 0.2, abs=0.02) and hi[1] == pytest.approx(0.1, abs=0.01)
     assert not next(o for o in e.list_objects()["objects"] if o["id"] == lamp)["view"]
+
+
+def line(e, kind="rope"):
+    """Two posts and a cable between them."""
+    a, b = box(e, "Post", (-2, 0, 1), (0.1, 0.1, 2)), box(e, "Pole", (2, 0, 1), (0.1, 0.1, 2))
+    return a, b, e.hang_cable(start_on=a, end_on=b, kind=kind, sag=0.3)["id"]
+
+
+def params(e, key):
+    return e.scene.graph["nodes"][AT.base_of(e.scene.graph, SO.end_of(e.scene.graph, key))]["params"]
+
+
+def test_the_cable_and_the_thing_still_show_as_objects_of_their_own():
+    e = Engine()
+    _a, _b, r = line(e)
+    lamp = e.add_shape("sphere_mesh", "Lamp", {"radius": 0.1})["id"]
+    h = e.hang_on_cable(r, [lamp], count=3, hide=False)["id"]
+    rows = {o["id"]: o for o in e.list_objects()["objects"]}
+    assert all(rows[k]["view"] and rows[k]["inside"] is None for k in (r, lamp, h))
+    assert not {r, lamp, h} & set(SO.parents(e.scene.graph))
+
+
+def test_things_hang_on_a_cable_that_was_moved_first():
+    e = Engine()
+    r = e.hang_cable([0, 0, 3], [4, 0, 3], kind="cable", sag=0.4)["id"]
+    e.transform_object(r, move=[0.0, 2.0, 0.0])
+    h = e.hang_on_cable(r, hang="bulbs", count=5)["id"]
+    lo, hi = bounds(e, h)
+    assert 0.5 * (lo[1] + hi[1]) == pytest.approx(2.0, abs=0.02)
+    e.transform_object(r, move=[0.0, 1.0, 0.0])
+    assert 0.5 * sum(x[1] for x in bounds(e, h)) == pytest.approx(3.0, abs=0.02)
+
+
+def test_what_holds_a_cable_cannot_hang_on_it():
+    e = Engine()
+    a, _b, r = line(e)
+    with pytest.raises(CommandError):
+        e.attach_object([a], r)
+    g = e.scene.graph
+    g.setdefault("props", {}).setdefault(a, {})["parent"] = r  # a file made by hand
+    assert PN.holder_moves(G.Graph(g), AT.base_of(g, SO.end_of(g, r))) in (True, False)
+
+
+def test_a_copied_rope_hangs_on_the_copied_posts():
+    e = Engine()
+    a, b, r = line(e)
+    h = e.hang_on_cable(r, hang="bulbs", count=3)["id"]
+    was = params(e, r)
+    made = e.duplicate_objects([a, b, r, h], move=[0.0, 5.0, 0.0])["copies"]
+    p = params(e, made[r])
+    assert [AT.parents_of(e.scene.graph, p[on]) for on in ("start_on", "end_on")] == [[made[a]], [made[b]]] and params(e, r) == was
+    for k in (r, h):
+        for new, old in zip(bounds(e, made[k]), bounds(e, k), strict=True):
+            np.testing.assert_allclose(new, np.add(old, [0, 5, 0]), atol=1e-3)
+    alone = e.duplicate_objects([r], move=[0.0, 1.0, 0.0])["copies"][r]
+    p = params(e, alone)
+    assert not p["start_on"] and not p["end_on"]
+    np.testing.assert_allclose(bounds(e, alone)[0], np.add(bounds(e, r)[0], [0, 1, 0]), atol=1e-3)
+
+
+@pytest.mark.parametrize("what", ["post", "empty"])
+@pytest.mark.parametrize("how", ["remove_object", "remove_objects", "delete_node"])
+def test_a_rope_stays_when_what_holds_it_is_deleted(how, what):
+    e = Engine()
+    _a, b, r = line(e)
+    if how != "delete_node":  # (deleting the last step of a moved post takes back the move)
+        e.transform_object(b, move=[0.0, 1.0, 0.0])
+    if what == "empty":
+        b = params(e, r)["end_on"]
+    before, undo = bounds(e, r), len(e._undo)
+    node = SO.end_of(e.scene.graph, b)
+    getattr(e, how)({"remove_object": b, "remove_objects": [b], "delete_node": node}[how])
+    assert len(e._undo) == undo + 1
+    assert bool(params(e, r)["end_on"]) == (what == "post")
+    np.testing.assert_allclose(bounds(e, r), before, atol=1e-6)
 
 
 def test_wind_leans_a_cable_and_leaves_its_ends():

@@ -355,8 +355,8 @@ class Raster:
     def fullscreen(self, prog: str, state: State, blocks: dict | None = None, d: dict | None = None) -> None:
         self._draw(prog, state, 3, d or {}, blocks)
 
-    def picture(self, image: np.ndarray, corners, opacity: float, depth: str) -> None:
-        """A reference picture ((h, w, 4) uint8, kept while it is the same array) between four corners in the world. ``depth``: default
+    def picture(self, name: str, image: np.ndarray, corners, opacity: float, depth: str) -> None:
+        """A reference picture ((h, w, 4) uint8, kept under ``name`` while it is the same array) between four corners in the world. ``depth``: default
         (hidden by what is in front), front (over everything) or back (behind everything)."""
         spy = self.spy
 
@@ -375,7 +375,7 @@ class Raster:
                 t.copy_from_numpy(b, 0, i)
             return (t,)
 
-        tex = self.kept(f"picture_{id(image)}", (image,), make)[0]
+        tex = self.kept(f"picture_{name}", (image,), make)[0]
         if self._smooth is None:
             linear, edge = spy.TextureFilteringMode.linear, spy.TextureAddressingMode.clamp_to_edge
             self._smooth = self.dev.create_sampler(min_filter=linear, mag_filter=linear, mip_filter=linear, max_anisotropy=8,

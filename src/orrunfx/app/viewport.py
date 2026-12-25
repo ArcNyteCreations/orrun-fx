@@ -1356,8 +1356,9 @@ class ViewportControls:
             e.acceptProposedAction()
             return
         if (files := _picture_files(e.mimeData())) and self.on_picture_drop is not None:
+            at = self.floor_point(e.position())
             for f in files:
-                self.on_picture_drop(f, self.floor_point(e.position()))
+                self.on_picture_drop(f, None if at is None else [at[0], at[1], max(0.0, self.ground_height())])
             e.acceptProposedAction()
             return
         if not e.mimeData().hasFormat(MIME) or self.on_drop is None:
@@ -1854,7 +1855,7 @@ class ViewportControls:
         x0, _y, w, h, _what, cam = self.pane_at(pos)
         at = np.array([pos.x() - x0, pos.y() - _y])
         for k, M, size, show in self.empties:
-            if k in MK.locked(self.scene):
+            if k in MK.locked(self.scene) or not isinstance(show, str) and show.image is not None and not show.seen(M, cam):
                 continue
             pts = MK.empty_lines(M, size, show)
             xy, z = cam.project(pts, max(1, w), max(1, h))

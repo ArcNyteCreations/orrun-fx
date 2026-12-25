@@ -722,6 +722,7 @@ class AttachCommands:
         from ..scene import object_props as OP
 
         keys = self._several(objects)
+        keys += [k for k in self._holds_with(keys) if k not in keys]  # a rope copied with its posts brings the empties that tie it to them
         made: dict[str, str] = {}
         with self._as_one(f"duplicate {len(keys)} objects"):
             for k in keys:
@@ -735,11 +736,14 @@ class AttachCommands:
                 if values:
                     fix[new] = values
 
+            wires = self._cables_among(made)
+
             def change(g: G.Graph) -> None:
                 for k, v in fix.items():
                     OP.apply(g.data, k, "shape", v)
+                wires(g)
 
-            if fix:
+            if fix or wires(None):
                 self._edit("duplicate", change)
             if move is not None:
                 self.transform_objects(list(made.values()), move=move)
@@ -757,12 +761,14 @@ class AttachCommands:
             _drop_props(g.data, [k for k in g.data.get("props") or {} if k in had and k not in g.nodes and k not in SO.records(g.data)])
 
         ups = {p for k in AT.attached(data) for p in AT.parents_of(data, k) if SO.end_of(data, p) or p in data["nodes"]}
+        ups |= self._cable_holders()
         if ups:
             g = G.Graph(copy.deepcopy(data))
             change(g)
             gone = [p for p in ups if not SO.end_of(g.data, p) and p not in g.data["nodes"]]
             if gone:
                 with self._as_one(label):
+                    self._let_cables_go(set(gone))
                     for p in gone:
                         self._drop_children(p)
                     self._edit(label, change)

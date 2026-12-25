@@ -23,7 +23,7 @@ from .option_form import OptionForm
 
 FILES = "Pictures and videos (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.mp4 *.mov *.mkv *.webm);;All files (*)"
 SIDES = {"front": "Front", "right": "Side (right)", "left": "Left", "back": "Back", "top": "Top"}
-WORDS = {"front": "front|face", "right": "right|side|profile", "left": "left", "back": "back|rear", "top": "top|plan"}
+WORDS = (("left", "left"), ("right", "right"), ("back", "back|rear"), ("top", "top"), ("front", "front"), ("right", "side|profile"), ("front", "face"), ("top", "plan"))
 BODY = {  # Blender's Rigid Body words
     "shape": Option("Physics", pick("Shape", SHAPES, "compound: their own shape, hollows too. convex hull: as if wrapped tight, which is faster"), SHAPES[0], "Collisions: Shape"),
     "friction": Option("Physics", n("Friction", "", *HOW["friction"][1:], (0.0, 1.0), 0.01, 2, "Higher piles steeper"), 0.5, "Friction"),
@@ -146,7 +146,7 @@ def sides_of(paths: list[str]) -> dict[str, str]:
     rest = []
     for p in paths:
         name = os.path.splitext(os.path.basename(p))[0].lower()
-        k = next((k for k, w in WORDS.items() if k not in out and re.search(rf"(?<![a-z])(?:{w})(?![a-z])", name)), None)
+        k = next((k for k, w in WORDS if k not in out and re.search(rf"(?<![a-z])(?:{w})(?![a-z])", name)), None)
         if k is None:
             rest.append(p)
         else:

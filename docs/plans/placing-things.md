@@ -13,7 +13,7 @@ format does not change (new nodes only).
    (`rigid/core.py`) until they lie still, and are left there as ordinary objects with an ordinary transform. An object that bulges inward
    is several convex solids held together. Everything else that shows, the ground included, stays put and is fallen on. `drop_copies` first
    makes copies of an object above a place, each turned at random (Count, Spread, Random Size, Seed), then settles them. One undo step.
-2. **Reference pictures** (node `reference_picture`, command `add_reference_pictures`): an object like an Empty, drawn in the view as a
+2. **Reference pictures** (node `reference_image`, command `add_reference_pictures`): an object like an Empty, drawn in the view as a
    picture and never in a render. Picked, moved, hidden, attached and grouped as every object is.
 3. **Cables** (nodes `hanging_cable` and `hang_along`, commands `hang_cable`, `hang_on_cable`): the exact catenary of the wanted sag or
    length, as rope, cable or chain. An end can be on any object, and follows it through the parenting we have. Wind leans and swings it.

@@ -5,6 +5,7 @@ between two points, and things hung along one."""
 from __future__ import annotations
 
 import math
+from contextvars import ContextVar
 
 import numpy as np
 
@@ -18,7 +19,7 @@ from .params import ParamSpec
 from .path_nodes import MAX_POINTS, _polylines, _tube
 
 CABLE = "hanging_cable"
-PICTURE = "reference_picture"
+PICTURE = "reference_image"
 GEO_OUT = Socket("geometry", "geometry")
 ENDS = (("start", "start_on"), ("end", "end_on"))
 WEIGHT = {"rope": 900.0, "cable": 3000.0, "chain": 7850.0}  # [kg/m3]
@@ -42,7 +43,7 @@ def _whole(label, lo, hi, soft, help="") -> ParamSpec:
     return ParamSpec(label, "", lo, hi, soft[0], soft[1], 1, 0, integer=True, help=help)
 
 
-@node(PICTURE, "Reference Picture", "geometry", "geometry", outputs=[GEO_OUT],
+@node(PICTURE, "Reference Image", "geometry", "geometry", outputs=[GEO_OUT],
       params={"picture": ParamSpec("Image", text=True, max_len=4096, help="A picture, a numbered sequence (name_####.png) or a video"),
               "center": ParamSpec("Center", unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True, help="Where it is"),
               "size": _num("Size", "m", 0.001, 10_000.0, (0.1, 10.0), help="Of the picture's longer side"),
@@ -440,6 +441,9 @@ for _k in (PICTURE, CABLE, "hang_along"):
     parallel_safe(_k)
 
 
+_asking: ContextVar[frozenset] = ContextVar("cables_asked", default=frozenset())
+
+
 # -- ends on objects ---------------------------------------------------------------------------------------------------------
 def tied(data: dict | None) -> list[str]:
     """The cables with an end on an object."""
@@ -477,12 +481,32 @@ def _object_of(data: dict, node: str) -> str | None:
 
 def holder_moves(g, node: str) -> bool:
     """Whether an object that holds an end of the cable moves in the shot (``g``: a Graph)."""
-    p = g.nodes[node]["params"]
-    for _end, on in ENDS:
-        name = p.get(on)
-        if not name:
-            continue
-        end = SO.end_of(g.data, name) or (name if name in g.nodes else None)
-        if end is None or any(g.time_dependent(k) for k in AT.placing(g.data, end)) or AT._moves(g, name, set()):
-            return True
-    return False
+    asked = _asking.get()
+    if node in asked:  # (what holds it hangs on it, by hand in the file: that is no reason to move)
+        return False
+    was = _asking.set(asked | {node})
+    try:
+        p = g.nodes[node]["params"]
+        for _end, on in ENDS:
+            name = p.get(on)
+            if not name:
+                continue
+            end = SO.end_of(g.data, name) or (name if name in g.nodes else None)
+            if end is None or any(g.time_dependent(k) for k in AT.placing(g.data, end)) or AT._moves(g, name, set()):
+                return True
+        return False
+    finally:
+        _asking.reset(was)
+
+
+def let_go(data: dict, scene, holders: set[str] | None, frame: float = 0.0, motion=None, only: str | None = None) -> dict[str, dict]:
+    """{cable node: settings} with which its ends stay where they are without the objects ``holders`` (none: any) that hold them now.
+    ``only``: this cable alone."""
+    out = {}
+    for k in tied(data):
+        p = data["nodes"][k]["params"]
+        free = [(end, on) for end, on in ENDS if p.get(on) and (holders is None or p[on] in holders)]
+        if free and only in (None, k):
+            now = held(data, scene, frame, motion)["nodes"][k]["params"]
+            out[k] = {x: v for end, on in free for x, v in ((end, now[end]), (on, ""))}
+    return out
