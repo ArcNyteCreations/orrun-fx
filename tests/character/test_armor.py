@@ -156,7 +156,7 @@ def test_thickness_is_what_was_asked(man):
 
         inner = np.setdiff1d(np.unique(s.tris[s.parts == 0]), np.flatnonzero((np.abs(s.points[:, None] - s.skin[None, ::97]) < 1e-9).all(2).any(1)))
         far = cKDTree(s.points[inner]).query(s.skin[:: max(len(s.skin) // 300, 1)] - s.normal[:: max(len(s.skin) // 300, 1)] * t * armor.scale)[0]
-        assert np.median(far) < 0.0025, t
+        assert np.median(far) < 0.0006, t
 
 
 def test_standing_nothing_cuts(knight):
@@ -228,6 +228,35 @@ def test_command_changes_and_undo(scene):
         scene.character_armor("Man", settings={"metal": "cheese"})
     assert _man(scene).armor == now
     assert set(scene.list_armors()["armors"]) == set(AR.ARMORS)
+
+
+def test_a_skirt_hangs_over_plated_legs(man):
+    from orrunfx.character import wardrobe as WD
+
+    fit = {"outfit": "villager"}
+    a, worn = AY.make(man, {"armor": "knight"}, fit), WD.make(man, fit)
+    i = next(n for n, p in enumerate(worn.pieces) if p.name == "tunic skirt")
+    posed = worn.pose(a.bind, np.zeros(3))
+    plated = AY.dressed("Man", posed, a.pose(a.bind))[0]["Man.tunic skirt"]
+    ids = np.unique(plated["triangles"][np.concatenate([q for _w, _f, q in plated["panels"]])])
+    low = ids[ids < worn.pieces[i].outer]
+    low = low[worn.pieces[i].loose[low] > 0.9]
+
+    def inside(x):
+        """How far the skirt goes into the thighs' capsules."""
+        deep = np.full(len(x), -1.0)
+        for p, q, ra, rb in a.pose(a.bind).legs():
+            u = q - p
+            t = np.clip((x - p) @ u / (u @ u), 0, 1)
+            deep = np.maximum(deep, ra + t * (rb - ra) - np.linalg.norm(x - p - t[:, None] * u, axis=1))
+        return deep.max()
+
+    assert inside(posed.points[i][low]) > 0.004 and inside(plated["points"][low]) < 0.001
+
+
+def test_rivets_say_how_many(man):
+    some = [AY.make(man, {"armor": "knight", "all": {"rivets": r}, "without": [n for n in AR.PIECES if n != "greaves"]}).triangles for r in (0, 0.5, 1, 2)]
+    assert some == sorted(set(some))
 
 
 def character_view_of(scene):

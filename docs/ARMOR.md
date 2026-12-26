@@ -30,9 +30,17 @@ shaped from the body, over the ready outfit when one is worn. `over` is the room
 | `metal`, `trim` | a named metal, or a colour as three numbers from 0 to 1; `trim` is the raised border ("none": no border) |
 | `finish` | polished, satin, hammered, worn: smoothness, hammer marks, scratches and pits |
 | `edge`, `edge_size`, `trim_width`, `thickness`, `clearance` | plain, rolled or roped edges; sizes in metres |
-| `keel`, `flutes`, `points`, `rivets` | a ridge down the middle, grooves, pointed outlines, how many rivets |
+| `leather` | the straps and gloves |
+| `keel`, `flutes`, `points`, `rivets` | a ridge down the middle, grooves, pointed outlines, how close the rivets stand (0: none) |
 | `lames` | how many sliding plates a joint has |
-| `size`, `wing`, `guard`, `spikes` | pauldrons, couters and poleyns |
+| `size`, `wing`, `spikes` | pauldrons, couters and poleyns; `spikes` also on the helm and gauntlets |
+| `guard` | the raised edge of a pauldron that guards the neck |
+| `height`, `mantle` | the gorget: how high the collar goes, how far it spreads over the shoulders |
+| `waist`, `belly` | the cuirass: how drawn in, how rounded in front |
+| `length`, `flare` | fauld and tassets; `flare` also on vambraces, gauntlets and greaves |
+| `cuff`, `fingers` | gauntlets: the cuff's length, plates on the fingers or not |
+| `wrap` | cuisses and greaves: how far round the leg they go |
+| `toe` | sabatons: how pointed |
 | `style`, `visor`, `beak`, `tail`, `crest`, `horns`, `wings` | the helm: great helm, close helm, barbute, sallet, open, circlet |
 
 ## How it moves
@@ -42,12 +50,13 @@ mantle float: each frame they are moved off what lies under them, by the least t
 
 ## Rendering, exports, cloth
 - Pieces are named `Character.piece` (`Mara.left pauldron`), so object settings and looks of your own can be put on one.
-- Exports write the plates frame by frame, like the outfits. Skin and cloth well under plates are left out.
-- `character.armory.colliders(character, times)` gives closed plates with the same points at every time, for cloth to lie on.
+- Exports write the plates frame by frame, like the outfits. Skin and cloth well under plates are left out; skirts hang over plated legs.
+- `character.armory.colliders(character, times)` gives the outside of the plates, as open sheets with the same points at every time, for cloth to lie on.
 - Hair on the head isn't drawn under a helm; brows, lashes and beard are.
 
 ## Limits
-- An elbow or knee folded all the way brings the plates either side of it into each other, where real ones would stop the limb.
+- An elbow bent past about 75 degrees or a knee past about 102 brings the plates either side of it into each other, where real ones would stop
+  the limb. Little finger and thumb lames can touch on some hands.
 - Arms crossed or hugging can bring plates of both arms together.
 - For our own skeleton only. No mail, scale, engraving or dents yet.
 - `detail` (5 mm) sets how fine the mesh is: a full harness is about 800,000 triangles, half that at 10 mm.

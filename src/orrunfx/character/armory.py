@@ -255,8 +255,8 @@ class Kit:
         if inset is None:
             inset = 0.5 * self.p["trim_width"] if self.p["trim"] != "none" else 0.009
             inset = max(inset, 0.0035 + (0.0 if self.p["edge"] == "plain" else self.p["edge_size"]))
-        at, n = PL.along_edge(s, gap * k, inset * k, only)
-        return [PL.rivets(at + 0.0005 * k * n, n, r * k * min(self.p["rivets"], 1.6) ** 0.5)] if len(at) else []
+        at, n = PL.along_edge(s, gap * k / self.p["rivets"], inset * k, only)
+        return [PL.rivets(at + 0.0005 * k * n, n, r * k)] if len(at) else []
 
 
 def _flutes(a: np.ndarray, count: int) -> np.ndarray:
@@ -1763,12 +1763,24 @@ class Armor:
             o.mid, o.lo, o.hi = o.x.mean(0), o.x.min(0), o.x.max(0)
             o.r = float(np.linalg.norm(o.x - o.mid, axis=1).max())
         self._near: dict = {}
+        self.leg_plates = [(i, self._capsule(p)) for i, p in enumerate(self.plates) if p.group.endswith((" thigh", " shin")) and len(p.solid.skin)]
         rng = np.random.default_rng(0)
         self.probe = []
         for p in self.plates:
             n = len(p.solid.skin)
             pick = np.arange(n) if n <= 420 else np.sort(rng.choice(n, 420, replace=False))
             self.probe.append((p.solid.skin[pick] - p.solid.normal[pick] * self.settings["pieces"][p.piece]["thickness"] * self.scale, p.solid.normal[pick]))
+
+    def _capsule(self, p: Plate) -> tuple:
+        """The tapered capsule along the bone that holds a leg's plate: (end, end, radius, radius)."""
+        s, what = p.group.split()
+        a, b = (self.bind[self.names.index(f"{s}_{j}"), :3, 3] for j in (("upleg", "lowleg") if what == "thigh" else ("lowleg", "foot")))
+        u, x = b - a, p.solid.skin
+        t = np.clip((x - a) @ u / (u @ u), 0.0, 1.0)
+        far = np.linalg.norm(x - a - t[:, None] * u, axis=1)
+        slope, start = np.polyfit(t, far, 1)
+        start += float(np.quantile(far - start - slope * t, 0.97))
+        return a, b, start, start + slope
 
     @property
     def triangles(self) -> int:
@@ -2006,7 +2018,7 @@ class Armor:
                 x[at] = np.einsum("nab,nb->na", ms[:, :, :3], self._x[name][at]) + ms[:, :, 3]
                 n[at] = unit(np.einsum("nab,nb->na", ms[:, :, :3], self._n[name][at]))
             pts[name], nrm[name] = (x + off).astype(np.float32), n.astype(np.float32)
-        return ArmorPose(self, pts, nrm, F)
+        return ArmorPose(self, pts, nrm, F, off)
 
     def outer(self, F: np.ndarray, offset=(0.0, 0.0, 0.0)) -> tuple[np.ndarray, np.ndarray]:
         """The plates' outside at frames ``F``: (points, triangles)."""
@@ -2030,6 +2042,12 @@ class ArmorPose:
     points: dict
     normals: dict
     frames: np.ndarray
+    offset: np.ndarray
+
+    def legs(self) -> list:
+        """The plated thighs and shins now, as tapered capsules (end, end, radius, radius) cloth hangs over."""
+        at = [(self.frames[i][:3, :3], self.frames[i][:3, 3] + self.offset, c) for i, c in self.armor.leg_plates]
+        return [(r @ p + t, r @ q + t, ra, rb) for r, t, (p, q, ra, rb) in at]
 
     def cloth(self, name: str) -> dict[str, dict]:
         """The pieces as the views and the renderer draw what a character wears (``core.cloth_view``)."""
@@ -2056,7 +2074,9 @@ class ArmorPose:
 def dressed(name: str, outfit, armor) -> tuple[dict, np.ndarray | None]:
     """All a character wears ready made: (the outfit's pieces and the armor's as ``core.cloth_view`` entries, the skin points
     hidden under them or None). ``outfit`` (``wardrobe.OutfitPose``) and ``armor`` (``ArmorPose``) or None each. What of the
-    clothes lies well under a plate is left out: it can't come through then."""
+    clothes lies well under a plate is left out: it can't come through then; skirts hang over plated legs."""
+    if outfit is not None and armor is not None:
+        outfit = outfit.over(armor.legs(), 0.006 * armor.armor.scale)
     worn = {} if outfit is None else outfit.cloth(name)
     hidden = None if outfit is None else outfit.outfit.hidden
     if armor is None:
@@ -2194,7 +2214,8 @@ def _make(package: str, stamp: int, settings: str, outfit: str) -> Armor:
     ch = read_character(package)
     k = f.k
     hidden = _covered(plates, np.asarray(ch.body.points, float), k)
-    worn_hidden = [_covered(plates, p.points, k) for p in worn.pieces] if worn is not None else []
+    bare = [p for p in plates if not p.group.endswith((" thigh", " knee", " shin"))]  # a skirt hangs over these (``dressed``)
+    worn_hidden = [_covered(plates if p.loose is None else bare, p.points, k) for p in worn.pieces] if worn is not None else []
     axes = {}
     for side in "lr":
         d = unit(f.j_at(f"{side}_wrist") - f.j_at(f"{side}_lowarm"))

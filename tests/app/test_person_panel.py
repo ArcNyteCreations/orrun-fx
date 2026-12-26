@@ -175,14 +175,28 @@ def test_every_armor_control_is_one_command(page):
     go(w)
     assert man(w).armor["arms_out"] is False
     change("left pauldron")
-    sent = []
+    sent, seen = [], set()
     real, w.send = w.send, lambda c, **a: sent.append((c, a))
     try:
         p.armor_copy.click()
+        copied, sent = sent, []
+        p.on_failed("armor_to_objects: stopped")
+        for part in ("helm", "left pauldron", "gorget", "cuirass", "tassets", "gauntlets", "cuisses", "sabatons", "all"):
+            change(part)
+            for k, row in {**p.armor_pick, **p.armor_num}.items():
+                if not row.isVisibleTo(p) or not row.isEnabled():
+                    continue
+                if k in p.armor_pick:
+                    row.activated.emit(row.currentIndex())
+                else:
+                    row.setValue(row.value() + (-1 if row.value() > 500 else 1) * (row.singleStep() if k in A.WHOLE else 200))
+                seen.add(k)
+                assert len(sent) == 1 and sent.pop()[0] == "character_armor", (part, k)
+                p.on_failed("character_armor: stopped")
     finally:
         w.send = real
-    assert sent == [("armor_to_objects", {"name": "Man", "pieces": ["left pauldron"]})]
-    p.on_failed("armor_to_objects: stopped")
+    assert seen >= set(p.armor_pick) - {"style"} | set(A.ALL) & set(p.armor_num)
+    assert copied == [("armor_to_objects", {"name": "Man", "pieces": ["left pauldron"]})]
     while undo_steps(w) > n:
         w.undo()
         go(w)

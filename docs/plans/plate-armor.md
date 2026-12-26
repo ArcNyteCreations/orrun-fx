@@ -39,7 +39,8 @@ Read from Blender 5.3.1 (`bpy`). Blender has no armor tool; these are the parts 
 | --- | --- |
 | Solidify: Thickness | `thickness` |
 | Solidify: Offset | outward always: the inside keeps its clearance |
-| Solidify: Even Thickness, Fill Rim, High Quality Normals | always on |
+| Solidify: Fill Rim, High Quality Normals | always on |
+| Solidify: Even Thickness | not made up for at sharp creases; the plates' ridges are rounded |
 | Solidify: Clamp, Angle Clamp, creases, Flat Faces, Boundary Shape, Merge Threshold | not needed: the plates are made without the folds these repair |
 | Solidify: Material Offset, Rim Material Offset | `trim` metal and `trim_width` of the border |
 | Solidify: vertex groups | not on armor; make a piece editable (`armor_to_objects`) and use the mesh tools |
@@ -66,9 +67,13 @@ Read from Blender 5.3.1 (`bpy`). Blender has no armor tool; these are the parts 
 - **P8** a fresh check against this file; pictures from the real app for Arc.
 
 ## Results (2026-12-25, before joining)
-- **P2** plate edges that cut another plate at rest: knight 0.01 %, the other ready armors 0.01 to 0.17 %. Heaviest: helm against gorget on a heavy
+- **P1** all ten build on a man, a woman, a child of 10, a heavy and a thin adult.
+- **P2** plate edges that cut another plate at rest, on those bodies: knight 0.01 to 0.03 %, the other ready armors 0.01 to 0.17 %. Heaviest: helm against gorget on a heavy
   body in the wide armors (dwarven, crusader).
-- **P3** elbow, knee and index finger lames never cut each other over the joint's whole range.
+  Cloth and skin against plates (points at the end of an edge that goes through a plate's outside, over 1 mm and open to view): a tunic's skirt 0 after
+  a fix (47 before); 36 to 44 points of a tunic and up to 32 of skin where they meet the rims of armholes and neck, up to 6 mm; so not zero.
+- **P3** elbow, knee, index and middle finger lames never cut each other over the joint's whole range. On some hands the little finger's (15 to 18
+  edges on the woman) and the thumb's touch at rest. Gaps between neighbours were looked at in pictures, not measured.
 - **P4** knight, 58 poses taken from the 74 motions: 0.12 % of edges in the middle pose, 0.40 % at the 95th percentile, 0.505 % in the worst (a punch),
   so the worst is a hair over the limit of 0.5 %. Past about 75 degrees of elbow bend (102 at the knee) the limb's own plates meet (docs/ARMOR.md).
 - **P5** closed, outward, no zero-area triangles; only the leather gloves are open, at the wrist, on purpose.
