@@ -1784,7 +1784,7 @@ class ViewportControls:
         """Force objects (app/force_view.py), taps and drains (app/tap_view.py) as (line pairs, (colour token, strength));
         one that is off is faint."""
         scene = self.scene
-        if scene is None or not (getattr(scene, "forces", None) or getattr(scene, "liquid_bodies", None)):
+        if scene is None or not (getattr(scene, "forces", None) or getattr(scene, "liquid_bodies", None) or getattr(scene, "mpm_bodies", None)):
             return []
         from . import force_view as FV
         from . import tap_view as TV

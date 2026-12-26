@@ -285,6 +285,12 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
   (ignition, burn rate, heat, max temperature, soot, flame lifetime, flame brightness, expansion) and turbulence (strength, size).
   Time and forces: `time_scale` (slow motion), `min_steps`, `gravity_scale`, `flame_vorticity` (extra swirl where it burns).
   Look only, the sim is the same: `smoke_color`, `smoke_opacity`, `smoke_scatter` (which way smoke throws light), `flame_tint`.
+- `GasSource` shapes: ball, box, cylinder, any field model (`shape` "model", `model` its node) and the painted parts of a My Map
+  (`shape` "map": a slab as high as `size` says, inside the box). `skin` keeps to a layer under the surface (of a map: to its rim, as
+  mist along a shore), `grow` emits from further out. `speed` blows along the shape's own Z, fanned out by `spread`; `rotation`
+  turns both. `substeps` fills the gaps a fast source leaves between steps. `trails` lumps fly out as it starts, fall, and draw smoke
+  behind them; the trail thins as it burns out. `attach_to` a breakable: every piece faster than `trail_least` smokes along its way.
+  A sampled shape is 72 distances long (a map 384), so detail finer than that is rounded (`gas/shape.py`).
 - `GasSource`: shape, centre, size, density, temperature (kelvin above ambient), fuel, velocity, mode,
   noise, start and end frames, and `attach_to` (a rigid or animated box it rides on). Mode `remove` takes gas away;
   `push_out` blows outward from the shape and `ride_push` is the share of a moving source's speed the gas picks up.
@@ -301,12 +307,12 @@ counterpart there. What Blender has and we do not yet:
 | Blender | Here |
 | --- | --- |
 | Guides: another domain or an effector steers the flow | No guiding |
-| Emit from any mesh, a vertex group, a texture or particles | Spheres, boxes and burning solids, broken up by noise |
+| Emit from a texture or particles | Any model, painted areas and flying pieces, broken up by noise; no texture on the amount |
 | Force field weights per type, effector collections | Wind and turbulence on the domain, no weights |
 | Smoke color per source, mixing in the air | One color per domain |
 | Linear dissolve | Exponential only (Blender's "Slow") |
 | Lowest flame temperature as a setting | Set by the burning itself |
-| Sampling substeps for emitters and colliders, planar meshes, surface thickness | One sample per step |
+| Sampling substeps for colliders, planar meshes | One sample a step for colliders; an open sheet needs a Shell first |
 | Cache compression, precision and frame offset | One fixed cache format |
 | Several gas domains in a scene | One |
 
@@ -324,6 +330,8 @@ Force objects blow at their speed in the gas's own time too, as the domain's win
 - A Pyro Preset (version 5) has its own controls: smoke, fire strength, turbulence, speed, wind, flame brightness, flame
   tint and smoke colour. The first four and the brightness are factors, 1 is the preset as made. A candle is clean at
   1 and smokes above it. Everything else is on the Gas Domain and Gas Source nodes it can be replaced with.
+- **Simulate > Smoke or Fire from Field** (`smoke_from_model`): smoke, mist, fire or an explosion out of the selected field node or My Map.
+- A Pyro Preset can be aimed: `aim`, `blast` [m/s], `blast_spread` and `trails` (an explosion out of a doorway). All 0 leaves the preset as made.
 - MCP group `gas`: `list_pyro_presets`, `create_pyro`, `export_gas_vdb`. `create_object` also takes
   `gas_domain` and `gas_source`, and `set_coupling` takes mode `field` (cloth in the gas).
 - In the app: the command palette lists "Add <preset> (smoke and fire)"; the outliner has a Smoke and Fire

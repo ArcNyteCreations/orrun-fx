@@ -437,6 +437,8 @@ set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # an
 
 `create_effect(kind="flock")` is a flock on a path: the node `flock` steers particles round each other, things to avoid, goals and leaders (`docs/EFFECTS.md`, Flocks). To put another shape on each boid, disconnect the dart from `fx["nodes"]["copies"]` and connect yours to its `things`; its setting `face` says which side of the shape is the front.
 
+Sparks, dust or an explosion where things hit each other: `effect_at_hits(kind="sparks", of="sword", against="shield")` plays the shot, finds each hit's frame and place, and sets the effect off there. After changing the shot, `find_hits(node=...)` refreshes its Hits node. `crack_along(name="wall", points=[[x, y, z], ...])` draws the line a breakable breaks along.
+
 ### Taps, hoses and drains
 
 `create_tap` brings water in or takes it out: tap, hose, shower, burst, spring (a box kept full), drain, pump. It is a Water node with `flow` set to `inflow` or `outflow`, and it joins the scene's full water (not a river). Water leaves along the shape's own Z.
@@ -448,6 +450,8 @@ create_tap(preset="hose", name="hose", attach_to="arm", position=[0, 0, 0.1], ro
 set_keyframe(node="tap", param="on", frame=48, value=0)   # shut it; litres, speed, lo, hi, rotation play too
 create_tap(preset="drain", name="plughole", position=[0, 0, 0.03])
 water_from_model(node="jug", use="inflow", litres=2)   # any field model: use="body" fills it, "outflow" drains through it
+smoke_from_model(node="statue", effect="fire")   # smoke, fire, mist or explosion out of a model; a My Map node: mist off a drawn shore (skin=3 keeps to its rim)
+pour_from_model(node="jug", material="sand", litres=2, lasts=4)   # sand, powder_snow, packed_snow, mud or jelly; use="body" fills it
 ```
 
 ### Game windows in the scene: status, level up, quests, warnings

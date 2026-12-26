@@ -588,6 +588,7 @@ MODE_ROW = (
     ("land", "Land Mode", "Land mode: paint and draw on your own maps, terrain masks and splines, right on the ground"),
     ("plant", "Plant Mode", "Plant mode: draw branches onto a tree, or trim them off"),
     ("village", "Village Mode", "Village mode: pick a building of a village, move it, turn it, change it or take it out"),
+    ("crack", "Crack Mode", "Crack mode: drag a line over a breakable solid, and it breaks along it"),
 )
 
 # the bottom arm's panel buttons: drawer -> (icon, the name people look for)

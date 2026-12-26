@@ -29,10 +29,10 @@ from .. import lengths
 from ..core import scene_objects as SO
 from .theme import TOKENS
 
-MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land", "plant", "village")
+MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land", "plant", "village", "crack")
 MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "paint": "Paint", "rig": "Rig", "curve": "Curve",
-              "retopo": "Retopo", "land": "Land", "plant": "Plant", "village": "Village"}
-DRAW_MODES = ("curve", "retopo", "paint", "land", "plant", "village")  # win.curve_mode, win.retopo_mode (draw_modes.py), win.paint_mode, win.land_mode, win.plant_mode, win.village_mode
+              "retopo": "Retopo", "land": "Land", "plant": "Plant", "village": "Village", "crack": "Crack"}
+DRAW_MODES = ("curve", "retopo", "paint", "land", "plant", "village", "crack")  # win.curve_mode, win.retopo_mode (draw_modes.py), win.paint_mode, win.land_mode, win.plant_mode, win.village_mode, win.crack_mode
 NOT_READY: dict[str, str] = {}  # modes still being built (none now: Sculpt M3 and Rig R1 are live)
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")

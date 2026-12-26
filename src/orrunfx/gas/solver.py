@@ -24,7 +24,7 @@ from . import ops
 from .grid import TileGrid
 from .pressure import PressureSolver
 from .settings import ADVECTION, SIDES, Channel, GasSettings, Source  # noqa: F401  (re-exported)
-from .sources import k_emit_scalar, k_emit_velocity
+from .sources import field_on, k_emit_scalar, k_emit_velocity
 from .tiles import dropped_slots, grow_tiles, limit_tiles
 
 log = logging.getLogger(__name__)
@@ -92,8 +92,7 @@ class GasSolver:
             parts.append(tiles[keep])
         for src in self.sources:
             if src.active:
-                lo, hi = src.bounds()
-                parts.append(g.tiles_in_box(lo, hi))
+                parts += [g.tiles_in_box(lo, hi) for lo, hi in src.boxes()]
         for f in self.forces:  # forces that act where something is (cloth pushing the air: gas/coupling.py)
             for lo, hi in getattr(f, "boxes", lambda pad: [])(2.0 * g.dx):
                 parts.append(g.tiles_in_box(lo, hi))
@@ -165,14 +164,15 @@ class GasSolver:
             xf = wp.transform(wp.vec3(*src.transform[:3]), wp.quat(*src.transform[3:]))
             size = wp.vec3(*src.size)
             freq = 1.0 / max(src.noise_size, 1e-4)
+            field = field_on(src, d)
             values = dict.fromkeys(self.channels, 1.0) if src.mode == 2 else src.values  # 2 takes all it carries away
             for name, amount in values.items():
                 if name in self.channels and amount != 0.0:
                     wp.launch(k_emit_scalar, g.threads, [g.view, g[name], src.shape, xf, size, float(amount), src.mode,
-                                                         dt, src.noise, freq, src.seed, self.time], device=d)
-            if any(src.velocity) or any(src.spin):
+                                                         dt, src.noise, freq, src.seed, self.time, field], device=d)
+            if any(src.velocity) or any(src.spin) or src.speed:
                 wp.launch(k_emit_velocity, g.threads, [g.view, g["u"], g["v"], g["w"], src.shape, xf, size,
-                                                       wp.vec3(*src.velocity), wp.vec3(*src.spin)], device=d)
+                                                       wp.vec3(*src.velocity), wp.vec3(*src.spin), src.speed, src.fan, field], device=d)
 
     def _advect_field(self, name: str, axis: int, u, v, w, dt: float, nonneg: bool, out) -> None:
         g, d, n = self.grid, self.device, self.grid.threads

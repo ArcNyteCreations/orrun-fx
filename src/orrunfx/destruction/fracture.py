@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core import native
+from . import cracks
 
 STYLES = ("auto", "voronoi", "concrete", "glass", "wood", "stone")
 
@@ -62,9 +63,11 @@ class FractureSettings:
     rings: tuple[float, ...] | None = None
     seeds: tuple | None = None  # centres of the pieces (world), in place of ``pieces`` of the style's own
     more: tuple | None = None  # centres of further pieces (world)
+    lines: tuple | None = None  # drawn cracks (world points on the surface): borders between pieces follow them
+    line_size: float | None = None  # m, the pieces beside them; None: half the usual piece
 
     def key(self) -> str:
-        d = {k: v for k, v in self.__dict__.items() if not (k in ("rings", "seeds", "more") and v is None)}  # older keys stay
+        d = {k: v for k, v in self.__dict__.items() if not (k in ("rings", "seeds", "more", "lines", "line_size") and v is None)}  # older keys stay
         return json.dumps(d, sort_keys=True, default=list)
 
 
@@ -566,6 +569,8 @@ def fracture(vertices, faces, material_style: str, s: FractureSettings) -> Fract
         seeds = np.concatenate([seeds, extra[winding_inside(extra, v, f)]])
     vm = v @ m.T
     seeds_m = seeds @ m.T
+    if s.lines:
+        seeds_m = cracks.seeds_along(seeds_m, s.lines, s.line_size or 0.5 * cracks.usual_size(v, f, total_vol, s.pieces), v, f, m)
     solid = _manifold(vm, f)
     cells = voronoi_cells(solid, seeds_m)
 
@@ -721,7 +726,7 @@ def fracture(vertices, faces, material_style: str, s: FractureSettings) -> Fract
         seen[key] = len(facets)
         facets.append(Facet(key[0], key[1], cen, n, area))
 
-    stats = {"seeds": int(len(seeds)), "pieces": len(pieces), "facets": len(facets),
+    stats = {"seeds": int(len(seeds_m)), "pieces": len(pieces), "facets": len(facets),
              "volume_error": float(abs(sum(p.volume for p in pieces) - total_vol) / total_vol)}
     return Fracture(pieces, facets, total_vol, style, stats)
 

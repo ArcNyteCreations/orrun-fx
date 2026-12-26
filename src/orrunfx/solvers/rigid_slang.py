@@ -279,6 +279,21 @@ class SlangRigidSolver:
         self.state_0 = SimpleNamespace(body_q=_View(self.body_transforms, self._set_q),
                                        body_qd=_View(lambda: core.read("v")[: 6 * core.nb].reshape(-1, 6), self._set_qd))
 
+    def flying(self, name: str, least: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(places, velocities, half the smallest width) of a breakable's pieces that move at ``least`` [m/s] or faster."""
+        bb = next(b for b in self.breakables if b.name == name)
+        ids, r = [bb.first_body + p.index for p in bb.fracture.pieces], [p.hull_vertices for p in bb.fracture.pieces]
+        if self.breaker is not None:
+            for b in range(self.core.made, len(self.core.bodies)):
+                if self.breakables[self.breaker.owner[b]].name == name:
+                    ids.append(b)
+                    r.append(self.breaker.pieces[b].hull_vertices)
+        dead = self.breaker.dead if self.breaker is not None else ()
+        x, v = self.core.read("x").reshape(-1, 3).astype(float), self.core.read("v").reshape(-1, 6)[:, :3].astype(float)
+        on = [k for k, b in enumerate(ids) if b not in dead and np.linalg.norm(v[b]) >= max(least, 1e-6)]
+        at = np.array([ids[k] for k in on], int)
+        return x[at], v[at], np.array([0.5 * float(np.ptp(r[k], axis=0).min()) for k in on])
+
     def _burn_table(self, n: int):
         """Per body: how its material burns (BoxColliders.burn), or None when nothing here can burn."""
         rows = np.zeros((n, 4), np.float32)

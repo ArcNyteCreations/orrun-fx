@@ -414,6 +414,13 @@ def _v40_to_v41(d: dict) -> dict:
     return d
 
 
+def _v41_to_v42(d: dict) -> dict:
+    """Format 42: painted areas (My Map's ``area`` marks), Terrain Snow and Terrain Cover nodes, and sand, snow and mud of any shape
+    or poured from it (``mpm_bodies[].flow`` and its settings); cloth that tears (``tear`` and ``cut_by`` of garments and straps);
+    gas sources of any shape, aimed and with trails; ``breakables[].cracks``, Hits and Burst from Hits nodes. Older files have none."""
+    return d
+
+
 def _views(d: dict) -> dict:
     """Format 46: ``views``, saved places to look from (core/view_commands.py). Older files have none."""
     d.setdefault("views", [])
@@ -487,7 +494,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     38: ("nothing is attached or grouped: older files only noted it", _v38_to_v39),
     39: ("characters' ready outfits (none in older files)", _v39_to_v40),
     40: ("modifiers on every channel, look at and follow path, sounds on the timeline (none in older files)", _v40_to_v41),
-    **{v: ("nothing: the number is held for a build of the same day", lambda d: d) for v in range(41, 44)},
+    41: ("painted snow and ground, and sand that pours (none in older files)", _v41_to_v42),
+    **{v: ("nothing: the number is held for a build of the same day", lambda d: d) for v in range(42, 44)},
     44: ("patterns, gels, flaps and portals on lamps, and blockers (none in older files)", _v44_to_v45),
     45: ("saved views (none in older files)", _views),
     46: ("rigid bodies and breakables all run on the one rigid solver (the old Newton engine is gone)", _v46_to_v47),

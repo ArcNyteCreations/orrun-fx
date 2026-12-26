@@ -28,6 +28,7 @@ import numpy as np
 
 from ..fields import ground as FG
 from ..rocks.types import TYPES
+from . import snow as SN
 from .banks import Banks, Outline
 from .bricks import HeightTile, region_indices
 from .cliffs import Cliffs
@@ -65,6 +66,9 @@ def surfaces(t: Terrain, chosen=()) -> tuple[str, ...]:
     for s in t.stages:
         if s["kind"] == "material":
             own.update(s.get("surfaces") or {})
+    snow = SN.surface_of(t.stages)
+    if snow:
+        own["snow"] = snow
     for s in t.stages:
         if s["kind"] == "cliffs":
             own.setdefault("rock", TYPES[s.get("rock", "sandstone")].main)
@@ -113,6 +117,8 @@ class Sheet:
     """The ground's height, lean, weights and texture height on the lattices of cells ``cell / 2^n``."""
 
     def __init__(self, t: Terrain, spec: GroundSpec, cells: list[float]):
+        self.snow, self.whole = SN.layers(t), t  # what lies on it; everything else is worked out on the ground without
+        t = SN.bare(t) if self.snow else t
         self.t, self.spec, self.cells = t, spec, cells  # rings then the far cell
         cut = [s for s in t.stages if s["kind"] == "cliffs"]
         self.cliffs: Any = Cliffs(t, cut[-1]) if cut else None
@@ -157,7 +163,7 @@ class Sheet:
         """What every tile depends on besides its place and its distance to the way."""
         if self._content is None:
             sp = {k: v for k, v in vars(self.spec).items() if k not in ("path", "max_bricks")}
-            self._content = repr((VERSION, self.t.key(), sorted(sp.items()), self.cells, FG.textures())).encode()
+            self._content = repr((VERSION, self.whole.key(), sorted(sp.items()), self.cells, FG.textures())).encode()
         return self._content
 
     def away(self, x, y) -> np.ndarray:
@@ -264,6 +270,15 @@ class Sheet:
         if dirt is not None:
             h = h + dirt[0]
             W = self._loose(W, dirt[1][1:-1, 1:-1], X[1:-1, 1:-1], Y[1:-1, 1:-1], c)
+        white = dust = None
+        for sn in self.snow:
+            got = sn.lay(X, Y, h, c)
+            if got is not None:
+                h = h + got[0]
+                on, dust_ = got[1][1:-1, 1:-1], got[2][1:-1, 1:-1]
+                W = SN.weights(W, on, dust_, SN.waves(X[1:-1, 1:-1], Y[1:-1, 1:-1], sn.seed, c))
+                white = on if white is None else np.maximum(white, on)
+                dust = dust_ if dust is None else np.maximum(dust, dust_)
         gx = (h[1:-1, 2:] - h[1:-1, :-2]) / (2 * c)
         gy = (h[2:, 1:-1] - h[:-2, 1:-1]) / (2 * c)
         nz = 1 / np.sqrt(1 + gx * gx + gy * gy)
@@ -271,6 +286,8 @@ class Sheet:
         up = FG.up_of(nz)
         out = {"h": h, "nz": nz, "up": up, "W": W, "D": np.zeros_like(h)}
         out["tint"] = 0.5 + 0.5 * sp.tint * fbm(X, Y, self.t.seed, 14.0, 3, salt=811) if sp.tint > 0 else np.full_like(h, 0.5)
+        if white is not None and dust is not None:  # snow has one white, darker where dust gathers
+            out["tint"] = out["tint"] * (1 - 0.85 * white) + 0.85 * white * (0.5 - 0.22 * dust)
         cf = self.cliffs
         fade = cf.fade(c) if cf is not None else 0.0
         out["cliff"] = np.full_like(h, fade)
@@ -783,10 +800,14 @@ def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool, ends: 
 
 
 def reader(t: Terrain, cell: float):
-    """``height(x, y)`` of the terrain at any points."""
+    """``height(x, y)`` of the terrain at any points, on top of its snow."""
     from .scatter import point_layers
 
-    return lambda x, y: point_layers(t, x, y, cell)["height"]
+    def height(x, y):
+        got = point_layers(t, x, y, cell)
+        return got["height"] + got.get("snow_depth", 0.0)
+
+    return height
 
 
 def _foot(st) -> float:

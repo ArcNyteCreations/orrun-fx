@@ -719,7 +719,9 @@ def a_window(r, w):
         if r.random() < 0.7:
             w.act_field_collider.trigger()
         else:  # its shape as water, as a tap or as a drain
-            r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain]).trigger()
+            r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain, *w.field_smoke_menu.actions()]).trigger()
+            if r.random() < 0.15:  # (plays the whole shot)
+                w.effect_at_hits(r.choice(["sparks", "dust"]))
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
@@ -1373,7 +1375,10 @@ def a_mpm(r, w):
 
     if importlib.util.find_spec("slangpy") is None:
         return
-    w.add_mpm(r.choice(["sand", "powder_snow", "packed_snow", "mud", "jelly"]))
+    if r.random() < 0.3:
+        w.add_mpm(r.choice([k for k, _word in w.POURS]), pour=True)
+    else:
+        w.add_mpm(r.choice(["sand", "powder_snow", "packed_snow", "mud", "jelly"]))
 
 
 def a_water(r, w):
@@ -2054,8 +2059,10 @@ def a_land_draw(r, w):
     if not maps:
         w.terrain_panel.maps.add(r.choice(["Old roads", "Magic", "été"]))
         return
-    step = r.choice(["on", "tool", "card", "card", "shot", "shot", "key", "numbers", "button", "settings", "undo", "plant"])
-    if step == "on":
+    step = r.choice(["on", "tool", "card", "card", "shot", "shot", "key", "numbers", "button", "settings", "undo", "plant", "lay"])
+    if step == "lay" and len(maps) < 6:
+        r.choice(w.terrain_panel.maps.lay_btn.menu().actions()).trigger()
+    elif step == "on":
         pen.set_target(r.choice([*maps, *maps, None]))
         if pen.on() and r.random() < 0.5 and w.edit_mode.mode != "land":
             w.edit_mode.set_mode("land")
@@ -2075,7 +2082,7 @@ def a_land_draw(r, w):
             QTest.mouseDClick(t, Qt.LeftButton, Qt.NoModifier, q1)
     elif step == "key" and w.edit_mode.mode == "land":
         w.viewport.setFocus()
-        QTest.keyClick(w.viewport, r.choice([Qt.Key_B, Qt.Key_L, Qt.Key_O, Qt.Key_V, Qt.Key_E, Qt.Key_X, Qt.Key_P, Qt.Key_Comma, Qt.Key_Period, Qt.Key_Return, Qt.Key_Escape, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Tab]))
+        QTest.keyClick(w.viewport, r.choice([Qt.Key_A, Qt.Key_B, Qt.Key_L, Qt.Key_O, Qt.Key_V, Qt.Key_E, Qt.Key_X, Qt.Key_P, Qt.Key_Comma, Qt.Key_Period, Qt.Key_Return, Qt.Key_Escape, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Tab]))
     elif step == "numbers" and w.land_mode.panel is not None:
         r.choice(list(w.land_mode.panel.bar.boxes.values())).setValue(r.choice([0.0, 0.3, 1.0, 40.0, 1e9]))
     elif step == "button" and w.land_mode.panel is not None:
@@ -2356,7 +2363,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_vehicle", "act_suspension", "act_join", "act_join_shapes",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_crack", "act_find_hits", "act_vehicle", "act_suspension", "act_join", "act_join_shapes",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_view_render", "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )

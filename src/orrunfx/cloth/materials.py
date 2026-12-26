@@ -16,6 +16,7 @@ resolution:
 * ``damping``        dimensionless stiffness-proportional damping
 * ``friction``       Coulomb coefficient
 * ``thickness``      m, collision thickness (half on each side)
+* ``tear_strain``    dimensionless, the stretch it rips at
 
 Values are starting points from published textile and leather data
 (Kawabata-style bending rigidity per unit width, E*t for stretch), rounded to
@@ -48,6 +49,9 @@ class SheetMaterial:
     # wrinkles. 1.0 is off. ZOZO only (Orrun FX's ZOZO build).
     buckle_ratio: float = 1.0
     buckle_curvature: float = 0.0
+    # how much longer a pull makes it before it rips (0.12 = 12 %), for garments and straps with Tear on: typical elongation at
+    # break of a strip test, warp and weft alike
+    tear_strain: float = 0.15
     # how thick the cloth looks in a hero render [m] (cloth.hero's shell); 0 = ``thickness``. Render only:
     # the shell stays within thickness / 2 + the garment's contact_offset, and collision keeps ``thickness``
     render_thickness: float = 0.0
@@ -64,17 +68,17 @@ class RigidMaterial:
 SHEETS: dict[str, SheetMaterial] = {
     m.name: m
     for m in [
-        SheetMaterial("silk", 0.06, 2.0e3, 2.0e-6, friction=0.3, thickness=0.001, look="silk"),
-        SheetMaterial("cotton", 0.15, 5.0e3, 1.0e-5, look="cotton"),
-        SheetMaterial("linen", 0.18, 1.0e4, 2.0e-5, friction=0.5, look="linen"),
-        SheetMaterial("wool", 0.30, 6.0e3, 4.0e-5, friction=0.6, thickness=0.003, look="wool"),
-        SheetMaterial("canvas", 0.35, 3.0e4, 8.0e-5, friction=0.6, thickness=0.003, look="canvas"),
-        SheetMaterial("denim", 0.40, 2.0e4, 5.0e-5, friction=0.6, thickness=0.003, look="denim"),
-        SheetMaterial("spandex", 0.20, 5.0e2, 5.0e-6, friction=0.6, look="spandex"),
-        SheetMaterial("cryosuit_shell", 0.35, 3.0e4, 5.0e-5, friction=0.4, thickness=0.003, look="coated_nylon"),
-        SheetMaterial("nylon_webbing", 0.60, 2.0e5, 2.0e-4, friction=0.4, thickness=0.003, look="nylon_webbing"),
-        SheetMaterial("leather", 1.20, 1.0e5, 5.0e-4, damping=2.0e-2, friction=0.6, thickness=0.003, look="leather"),
-        SheetMaterial("rubber", 1.50, 2.0e4, 1.0e-5, damping=5.0e-2, friction=0.9, thickness=0.003, look="rubber"),
+        SheetMaterial("silk", 0.06, 2.0e3, 2.0e-6, friction=0.3, thickness=0.001, tear_strain=0.2, look="silk"),
+        SheetMaterial("cotton", 0.15, 5.0e3, 1.0e-5, tear_strain=0.12, look="cotton"),
+        SheetMaterial("linen", 0.18, 1.0e4, 2.0e-5, friction=0.5, tear_strain=0.08, look="linen"),
+        SheetMaterial("wool", 0.30, 6.0e3, 4.0e-5, friction=0.6, thickness=0.003, tear_strain=0.3, look="wool"),
+        SheetMaterial("canvas", 0.35, 3.0e4, 8.0e-5, friction=0.6, thickness=0.003, tear_strain=0.15, look="canvas"),
+        SheetMaterial("denim", 0.40, 2.0e4, 5.0e-5, friction=0.6, thickness=0.003, tear_strain=0.2, look="denim"),
+        SheetMaterial("spandex", 0.20, 5.0e2, 5.0e-6, friction=0.6, tear_strain=1.5, look="spandex"),
+        SheetMaterial("cryosuit_shell", 0.35, 3.0e4, 5.0e-5, friction=0.4, thickness=0.003, tear_strain=0.25, look="coated_nylon"),
+        SheetMaterial("nylon_webbing", 0.60, 2.0e5, 2.0e-4, friction=0.4, thickness=0.003, tear_strain=0.2, look="nylon_webbing"),
+        SheetMaterial("leather", 1.20, 1.0e5, 5.0e-4, damping=2.0e-2, friction=0.6, thickness=0.003, tear_strain=0.4, look="leather"),
+        SheetMaterial("rubber", 1.50, 2.0e4, 1.0e-5, damping=5.0e-2, friction=0.9, thickness=0.003, tear_strain=3.0, look="rubber"),
     ]
 }
 

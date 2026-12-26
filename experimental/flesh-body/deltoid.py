@@ -20,7 +20,9 @@ def one(who: str) -> None:
     from orrunfx.flesh.model import TissueSettings
     from orrunfx.flesh.setup import prepare
     from orrunfx.flesh.solver import TissueSolver
+    from splatchar.rig import collar
 
+    collar.ON = False  # raised by hand here, not by the rig
     check.MOVES["raised"] = ("Arms and collarbones raised", (("l_clavicle", (0, -1, 0), COLLAR), ("r_clavicle", (0, 1, 0), COLLAR),
                                                              ("l_uparm", (0, -1, 0), 106 - COLLAR), ("r_uparm", (0, 1, 0), 106 - COLLAR)))
     d = np.load(arm_check.BODIES)

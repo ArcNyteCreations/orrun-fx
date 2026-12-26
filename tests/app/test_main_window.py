@@ -372,7 +372,7 @@ def test_pyro_preset_from_the_window(app, window):
     app.processEvents()
     fields = [w for w in window.params.findChildren(QLineEdit)
               if w.isVisibleTo(window.params) and w.objectName() not in ("qt_spinbox_lineedit", "lensFilter")]
-    assert [f.text() for f in fields] == ["", ""]  # the preset's own, and what the source got from it
+    assert [f.text() for f in fields] == [""] * 3  # what it rides on (the preset's own, and what the source got from it), and the model it could fill
     window._edit(source, "attach_to", None, "ghost")  # names nothing: refused, not raised
     wait(app, lambda: not window.busy)
     assert window.engine.get_param(source, "attach_to") == ""
@@ -508,6 +508,28 @@ def test_closing_a_window_mid_command_waits_for_it_before_winding_down(app):
     assert calls == [False]  # wound down once, after the thread stopped
 
 
+def test_a_sand_pour_from_the_window(app, window, monkeypatch):
+    """Add > Sand, Snow and Mud > Sand Pour: the shape it falls from is drawn and picked in the viewport."""
+    if importlib.util.find_spec("slangpy") is None:
+        pytest.skip("sand needs SlangPy")
+    monkeypatch.setattr(window, "_scene_changed", lambda target: None)  # the sand itself is tests/mpm's
+    window.new_scene()
+    wait(app, lambda: not window.busy)
+    window.add_mpm("sand")
+    window.add_mpm("sand", pour=True)
+    wait(app, lambda: not window.busy)
+    heap, pour = window.engine.scene.mpm_bodies
+    assert heap.flow == "body" and pour.flow == "inflow" and pour.shape == "cylinder"
+    window.select(pour.name)
+    app.processEvents()
+    window.viewport.scene = window.engine.scene
+    assert len(window.viewport.force_lines()) == 1  # the heap has no outline
+    from orrunfx.app.picking import pick
+
+    mid = np.add(pour.lo, pour.hi) / 2
+    assert pick(window.engine.scene, None, mid + (0.0, -2.0, 0.0), np.array([0.0, 1.0, 0.0])) == pour.name
+
+
 def test_taps_from_the_window(app, window, monkeypatch):
     """A tap and a drain are drawn in the viewport, are picked there, and refuse a river's scene."""
     if importlib.util.find_spec("slangpy") is None:
@@ -557,3 +579,14 @@ def test_a_field_as_water_from_the_window(app, window, monkeypatch):
         wait(app, lambda: not window.busy)
         b = window.engine.scene.liquid_bodies[-1]
         assert (b.flow, b.shape, b.model) == (flow, "model", "jug")
+    pour = next(a for a in window.field_mpm_menu.actions() if a.text() == "Pour Mud")
+    window.selected_node = "jug"
+    pour.trigger()
+    wait(app, lambda: not window.busy)
+    b = window.engine.scene.mpm_bodies[-1]
+    assert (b.flow, b.shape, b.model, b.material) == ("inflow", "model", "jug", "mud") and len(window.engine.scene.mpm_domains) == 1
+    window.selected_node = "jug"
+    next(a for a in window.field_smoke_menu.actions() if a.text() == "Explosion").trigger()
+    wait(app, lambda: not window.busy)
+    s = window.engine.scene.gas_sources[-1]
+    assert (s.shape, s.model, s.end) == ("model", "jug", 3) and s.trails and len(window.engine.scene.gas_domains) == 1

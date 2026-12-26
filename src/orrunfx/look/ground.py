@@ -38,6 +38,7 @@ SHARP = 7.0  # how firmly the nearest lattice corner wins
 DEPTH = 0.15  # height blend: how far below the highest layer another still shows
 CUT = 0.02  # projections and layers under this weight are skipped
 GEO_CELLS = 1.5  # bricks hold the texture's height down to this many cells; finer is the shader's normal
+CRYSTAL, GLINT_FAR, GLINT_ROUGH = 0.0005, 0.02, 0.15  # snow's glinting crystals (ground.slang gd_crystals)
 TINT = 1.6  # stops of brightness over the tint channel's range
 ENV = "ORRUNFX_GROUND_DIR"
 
@@ -53,6 +54,9 @@ class Material:
     rgb: tuple
     gain: tuple = (1.0, 1.0, 1.0)
     grain: float = 6.0  # the procedural stand-in's features a tile
+    snow: tuple = ()  # made here, not scanned: how strong its lumps, crumbs, grains and pits are
+    glint: float = 0.0  # share of its crystals that can mirror the sun
+    free: float = 0.0  # metres light goes on in it before its way is all changed (snow: blurs the shading of fine relief)
 
 
 MATERIALS = {
@@ -71,6 +75,11 @@ MATERIALS = {
     "tuff": Material("rock_3", 1.5, 0.038, (0.44, 0.38, 0.30)),
     "moss": Material("mossy_rock", 3.0, 0.110, (0.42, 0.42, 0.34), (0.8, 1.0, 0.55), grain=24.0),
     "lichen": Material("lichen_rock", 2.0, 0.076, (0.27, 0.22, 0.18), (1.7, 1.9, 1.7), grain=24.0),
+    # Snow is made, not scanned (docs/plans/painted-areas.md): the free scans hold footprints. Colour: a thick layer's own white
+    # for its grain size and dust. One tile is a metre and 0.5 mm a texel.
+    "fresh snow": Material("", 1.0, 0.016, (0.955, 0.965, 0.975), snow=(1.0, 0.45, 0.10, 0.0), free=0.0055, glint=0.03),
+    "packed snow": Material("", 1.0, 0.011, (0.915, 0.925, 0.94), snow=(0.8, 0.35, 0.16, 0.25), free=0.007, glint=0.03),
+    "old snow": Material("", 1.0, 0.016, (0.83, 0.828, 0.825), snow=(0.8, 0.45, 0.13, 0.35), free=0.009, glint=0.035),
 }
 # Whole cliff faces, metres wide, laid over a rock layer: their cracks and broken blocks are height, their light and dark (no
 # hue of their own) shades the rock's colour.
@@ -170,7 +179,7 @@ def folder() -> Path | None:
 def files(material: str) -> dict[str, Path] | None:
     """The material's four maps on disk, None when any is missing."""
     d = folder()
-    if d is None:
+    if d is None or _made_of(material).snow:
         return None
     out = {k: d / f"{_made_of(material).stem}_{k}_2k.jpg" for k in MAPS}
     return out if all(p.is_file() for p in out.values()) else None
@@ -245,6 +254,45 @@ def _stand_in(material: str, res: int) -> tuple[np.ndarray, np.ndarray, np.ndarr
     return col.astype(np.float32), np.stack([sx, sy], -1).astype(np.float32), np.full((res, res), 0.85, np.float32), h
 
 
+def _bands(res: int, seed: int, waves: tuple) -> np.ndarray:
+    """Tiling noise from bands of waves: (shortest, longest [shares of the tile], strength) each."""
+    rng = np.random.default_rng(seed)
+    f = np.hypot(np.fft.fftfreq(res)[:, None], np.fft.rfftfreq(res)[None]) * res  # waves a tile
+    out = np.zeros((res, res), np.float32)
+    for a, b, much in waves:
+        lo, hi = 1 / b, 1 / a
+        keep = np.exp(-0.5 * (np.log(np.maximum(f, 1e-6) / math.sqrt(lo * hi)) / (0.5 * math.log(hi / lo) + 1e-6)) ** 2) / np.maximum(f, 1e-6)
+        keep[0, 0] = 0
+        n = np.fft.irfft2(np.fft.rfft2(rng.standard_normal((res, res), np.float32)) * keep, s=(res, res))
+        out += (much * n / max(float(n.std()), 1e-12)).astype(np.float32)
+    return out
+
+
+def _made_snow(material: str, res: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A snow surface: lumps of a hand's width, crumbs of a centimetre or two, grains of a millimetre or two, and pits."""
+    m = MATERIALS[material]
+    lumps, crumbs, grains, pits = m.snow
+    seed = 77 + sum(ord(c) * (k + 1) for k, c in enumerate(material))
+    broad = _bands(res, seed, ((0.12, 0.4, lumps),))
+    small = _bands(res, seed + 1, ((0.005, 0.05, 1.0), (0.01, 0.025, 0.5)))
+    fine = _bands(res, seed + 2, ((0.0016, 0.004, 1.0),))
+    h = broad + crumbs * 0.35 * np.tanh(0.8 * small) + grains * fine * 0.35  # crumbs have flat tops: they are lumps, not waves
+    if pits:
+        h -= pits * np.maximum(_bands(res, seed + 3, ((0.03, 0.08, 1.0),)) - 0.6, 0.0)
+    lo, hi = np.quantile(h, 0.0005), np.quantile(h, 0.9995)
+    h = np.clip((h - lo) / (hi - lo), 0.0, 1.0)
+    k = m.height * res / m.metres / 2
+    # Light comes out of snow centimetres from where it went in, so what is finer than that is not shaded by its own slope: the light's
+    # spread between two depths, one and 7/3 free paths (the dipole of Jensen et al. 2001 without absorption); the last sixth is light
+    # that turned back at the first grains.
+    f = 2 * math.pi * np.hypot(np.fft.fftfreq(res, m.metres / res)[:, None], np.fft.rfftfreq(res, m.metres / res)[None])
+    soft = np.fft.irfft2(np.fft.rfft2(h) * (1 / 6 + 5 / 12 * (np.exp(-f * m.free) + np.exp(-f * m.free * 7 / 3))), s=h.shape)
+    sx, sy = (np.roll(soft, -1, 1) - np.roll(soft, 1, 1)) * k, (np.roll(soft, -1, 0) - np.roll(soft, 1, 0)) * k
+    shade = 1.0 - 0.10 * np.clip(-fine * grains * 3, 0, 1) - 0.06 * np.clip(-small * crumbs * 1.5, 0, 1)  # light is lost between grains
+    col = srgb_decode(np.array(m.rgb)) * shade[..., None]
+    return col.astype(np.float32), np.stack([sx, sy], -1).astype(np.float32), np.full((res, res), 0.75, np.float32), h.astype(np.float32)
+
+
 @dataclass(frozen=True)
 class Maps:
     """A material's mip chains: ``ca`` uint8 sRGB colour (cavities darkened) + height, ``nr`` uint8 the unit normal's
@@ -269,7 +317,9 @@ def maps(material: str, res: int = 1024) -> Maps:
 @functools.lru_cache(maxsize=24)
 def _maps(material: str, res: int, where: str | None) -> Maps:
     m = _made_of(material)
-    if where is None:
+    if m.snow:
+        col, slope, rough, h = _made_snow(material, res)
+    elif where is None:
         col, slope, rough, h = _stand_in(material, min(res, 512))
     else:
         f = {k: _read(Path(where) / f"{m.stem}_{k}_2k.jpg") for k in MAPS}
@@ -489,8 +539,10 @@ def shade(layers, w, up, tint, p, n, foot: float, res: int = 2048) -> dict:
     amp = np.array([x.amp for x in layers[:K]])
     mean = np.array([maps(x.material, res).mean for x in layers[:K]])
     lift = 2.0 ** ((np.asarray(tint) - 0.5) * TINT)
-    return {"colour": np.clip((c * b[..., None]).sum(1) * lift[:, None], 0, 1), "rough": (r * b).sum(1),
-            "height": (((h - mean) * amp + over) * b).sum(1), "grad": (g * b[..., None]).sum(1)}
+    at, glint = snow_layer(layers[:K])
+    rough, grad = crystals(glint, b[:, at], p, foot, (r * b).sum(1), (g * b[..., None]).sum(1))
+    return {"colour": np.clip((c * b[..., None]).sum(1) * lift[:, None], 0, 1), "rough": rough,
+            "height": (((h - mean) * amp + over) * b).sum(1), "grad": grad}
 
 
 def slopes(nr) -> np.ndarray:
@@ -541,7 +593,26 @@ def corner_weights(values: np.ndarray, coord: np.ndarray, find) -> np.ndarray:
 LAYER_DT = np.dtype([("tex", "<i4"), ("inv_m", "<f4"), ("amp", "<f4"), ("mean", "<f4"), ("tint", "<f4", 3),
                      ("texel", "<f4"), ("height", "<f4"), ("tex2", "<i4"), ("inv2", "<f4"), ("amp2", "<f4"), ("mean2", "<f4"),
                      ("texel2", "<f4"), ("height2", "<f4"), ("light2", "<f4")])  # the crag over it (inv2 0: none)
-STORE_DT = np.dtype([("pal", "<i4"), ("n", "<i4"), ("first", "<i4"), ("base", "<i4"), ("cell", "<f4"), ("pad", "<f4", 3)])
+STORE_DT = np.dtype([("pal", "<i4"), ("n", "<i4"), ("first", "<i4"), ("base", "<i4"), ("cell", "<f4"),
+                     ("glint", "<f4"), ("gl_k", "<i4"), ("pad", "<f4")])
+
+
+def snow_layer(layers) -> tuple[int, float]:
+    """The first layer with crystals that mirror the sun, and their share; (0, 0): none has."""
+    return next(((k, _made_of(x.material).glint) for k, x in enumerate(layers) if _made_of(x.material).glint > 0), (0, 0.0))
+
+
+def crystals(glint: float, share, p, foot: float, rough, grad) -> tuple[np.ndarray, np.ndarray]:
+    """``rough`` and ``grad`` with snow's glinting crystals (ground.slang gd_crystals)."""
+    if glint <= 0 or not 0 < foot < GLINT_FAR:
+        return rough, grad
+    lv = max(math.ceil(math.log2(foot / CRYSTAL)), 0)
+    c = np.floor(np.asarray(p, np.float64) / (CRYSTAL * 2.0**lv)).astype(np.int64)
+    k = c[:, 2] * 64 + lv
+    u, v = np.stack(hash2(c[:, 0], c[:, 1], k * 4 + 1), -1), np.stack(hash2(c[:, 0], c[:, 1], k * 4 + 2), -1)
+    on = u[:, 0] < glint * np.asarray(share)
+    tilt = (np.column_stack([u[:, 1], v]) * 2 - 1) * 0.3
+    return np.where(on, GLINT_ROUGH + (rough - GLINT_ROUGH) * foot / GLINT_FAR, rough), np.where(on[:, None], grad + tilt, grad)
 
 
 def pack(grounds: list, bases: list) -> dict:
@@ -557,6 +628,7 @@ def pack(grounds: list, bases: list) -> dict:
     for g, (gd, base) in enumerate(zip(grounds, bases)):
         st[g]["pal"], st[g]["n"], st[g]["first"], st[g]["base"] = g * LAYERS, len(gd.layers), first, base
         st[g]["cell"] = gd.cell
+        st[g]["gl_k"], st[g]["glint"] = snow_layer(gd.layers)
         first += len(gd.weights)
         for k, x in enumerate(gd.layers):
             r = lay[g * LAYERS + k]

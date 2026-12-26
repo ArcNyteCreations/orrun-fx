@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .settings import ADVECTION, BOX, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source  # noqa: F401  (re-exported)
+from .settings import ADVECTION, BOX, CAPSULES, GRID, SIDES, VELOCITY_ADVECTION, SPHERE, Channel, GasSettings, Source  # noqa: F401  (re-exported)
 from .tiles import (TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, level_span, limit_tiles, sealed_pockets,
                     tile_keys, unique_tiles)
 
@@ -90,11 +90,12 @@ def source_volume(src, origin, dx: float, shape=None, closed: int = 63, patchy: 
     die away towards its rim (gas_bed's bed_taper)."""
     return _covered(int(src.shape), tuple(map(float, src.transform)), tuple(map(float, src.size)),
                     tuple(map(float, origin)), float(dx), None if shape is None else tuple(map(int, shape)), int(closed),
-                    float(patchy) if src.shape == BOX else 0.0)
+                    float(patchy) if src.shape == BOX else 0.0, src.field)
 
 
 @functools.lru_cache(maxsize=256)  # a source that stands still is asked about every step
-def _covered(kind: int, transform: tuple, size: tuple, origin: tuple, dx: float, shape, closed: int, patchy: float) -> float:
+def _covered(kind: int, transform: tuple, size: tuple, origin: tuple, dx: float, shape, closed: int, patchy: float,
+             field=None) -> float:
     c = np.array(transform[:3])
     q = np.array(transform[3:7])
     h = np.array(size)
@@ -117,6 +118,8 @@ def _covered(kind: int, transform: tuple, size: tuple, origin: tuple, dx: float,
     p = p + w * t + np.cross(u, t)
     if kind == 0:
         d = np.linalg.norm(p, axis=-1) - h[0]
+    elif kind == GRID and field is not None:
+        d = field.sample(p)
     else:
         e = np.abs(p) - h
         d = np.linalg.norm(np.maximum(e, 0.0), axis=-1) + np.minimum(e.max(-1), 0.0)
@@ -135,7 +138,7 @@ def plume_diameter(q_kw: float, ambient: float) -> float:
 def inflow_speed(src, settings) -> float:
     """The speed the inflow turbulence intensity is a fraction of: the source's push, else a heat source's
     sqrt(g D*), else the free-fall speed over the source's size."""
-    v = float(np.linalg.norm(src.velocity))
+    v = float(np.linalg.norm(src.velocity)) + abs(src.speed)
     if v > 0.0:
         return v
     if src.heat_release > 0.0:
@@ -898,8 +901,7 @@ class VkGasSolver:
             parts.append(tiles[keep.any(0)])
         for src in self.sources:
             if src.active:
-                lo, hi = src.bounds()
-                parts.append(g.tiles_in_box(lo, hi))
+                parts += [g.tiles_in_box(lo, hi) for lo, hi in src.boxes()]
         for f in self.forces:  # forces that act where something is (cloth pushing the air: gas/coupling.py)
             for lo, hi in getattr(f, "boxes", lambda pad: [])(2.0 * g.dx):
                 parts.append(g.tiles_in_box(lo, hi))
@@ -920,7 +922,8 @@ class VkGasSolver:
         chosen (``_moved``: voxels the fastest gas travelled, kept by flux_substeps) and the sources stay put."""
         if self.cg is self.grid or not self.cg.n_active:
             return False
-        now = np.array([x for src in self.sources if src.active for x in (*src.transform, *src.size, src.shape)], np.float64)
+        now = np.array([x for src in self.sources if src.active for x in (*src.transform, *src.size, src.shape,
+                        *(src.field.data if src.shape == CAPSULES else ()))], np.float64)
         same = np.array_equal(now, self._fed)
         self._fed = now
         acts = any(hasattr(f, "boxes") for f in self.forces) or any(hasattr(r, "watch") for r in self.reactions)
@@ -1255,21 +1258,23 @@ class VkGasSolver:
                 continue
             pose = [float(x) for x in src.transform] + [float(x) for x in src.size]
             freq = 1.0 / max(src.noise_size, 1e-4)
+            field = [] if src.field is None else [src.field.on(self.r, lambda data: self.r.buffer(0, data))]
+            at4 = lambda *p, f=field: (*p, *[self.r.dummy] * (4 - len(p)), *f)  # noqa: E731  (the shape's field is p4)
             if src.mode == 2:  # takes away what the gas carries and leaves still-moving air
                 for name in (*self.channels, *(("mass",) if self.by_mass else ())):
-                    pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg[name],),
+                    pl.add("gas_emit_scalar", cg.threads, cg.addr, p=at4(cg[name]),
                            s=(*pose, 0.0, dt, src.noise, freq, self.time), i=(src.shape, 2, src.seed))
                 continue
             for name, amount in src.values.items():
                 if name == "temperature" and src.fire_power > 0.0 and self.by_mass:
                     continue  # that of the gas it gives off (gas_bed)
                 if name in self.channels and amount != 0.0:
-                    pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg[name],),
+                    pl.add("gas_emit_scalar", cg.threads, cg.addr, p=at4(cg[name]),
                            s=(*pose, float(amount), dt, src.noise, freq, self.time), i=(src.shape, src.mode, src.seed))
-            if any(src.velocity) or any(src.spin) or src.push_out:
-                out = struct.unpack("<i", struct.pack("<f", src.push_out))[0]
-                pl.add("gas_emit_velocity", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
-                       s=(*pose, *src.velocity, *src.spin), i=(src.shape, out))
+            if any(src.velocity) or any(src.spin) or src.push_out or src.speed:
+                out = struct.unpack("<3i", struct.pack("<3f", src.push_out, src.speed, src.fan))
+                pl.add("gas_emit_velocity", g.threads, g.addr, p=at4(g["u"], g["v"], g["w"]),
+                       s=(*pose, *src.velocity, *src.spin), i=(src.shape, *out))
             vol = (source_volume(src, cg.origin, cg.dx, cg.shape, cg.closed)
                    if src.heat_release > 0.0 and "temperature" in self.channels else 0.0)
             if vol > 0.0:  # (a source smaller than a voxel between voxel centres, or outside the domain, pours nothing)
@@ -1277,7 +1282,7 @@ class VkGasSolver:
                 # rho_ambient cp dT per unit volume (the flux a plane sees is rho_a cp int dT w dA)
                 rate = src.heat_release * 1000.0 / (air_density(self.s.ambient) * CP_AIR * vol)
                 mass = (cg["mass"],) if self.by_mass else ()  # thin hot gas warms more from the same heat
-                pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg["temperature"], *mass),
+                pl.add("gas_emit_scalar", cg.threads, cg.addr, p=at4(cg["temperature"], *mass),
                        s=(*pose, rate, dt, 0.0, 1.0, self.time), i=(src.shape, 1, src.seed, len(mass)))
             if src.fire_power > 0.0 and "burnt" in self.channels:
                 # a bed or wick gives off hot gas of a fixed mixture (BED_FUEL, the rest cannot burn, no air)
@@ -1286,24 +1291,24 @@ class VkGasSolver:
                     bed = max(src.values.get("temperature", 0.0), 0.0)
                     held = air_density(self.s.ambient) * CP_AIR * (self.fuel_heat * BED_FUEL + bed)
                     bits = struct.unpack("<2i", struct.pack("<2f", self.fuel_heat, self.flame_rise))
-                    pl.add("gas_bed", cg.threads, cg.addr, p=(cg["mass"], cg["temperature"], cg["fuel"], cg["burnt"]),
+                    pl.add("gas_bed", cg.threads, cg.addr, p=at4(cg["mass"], cg["temperature"], cg["fuel"], cg["burnt"]),
                            s=(*pose, src.fire_power * 1000.0 / (held * v), dt, src.noise, freq, self.time, bed),
                            i=(src.shape, src.seed, *bits))
                 elif v > 0.0:  # just fast enough to carry fire_power out of its top
                     for name, amount, noise in (("fuel", BED_FUEL, src.noise), ("burnt", 1.0 - BED_FUEL / FUEL_PURE, 0.0)):
-                        pl.add("gas_emit_scalar", cg.threads, cg.addr, p=(cg[name],),
+                        pl.add("gas_emit_scalar", cg.threads, cg.addr, p=at4(cg[name]),
                                s=(*pose, amount, dt, noise, freq, self.time), i=(src.shape, 0, src.seed))
-                    if not any(src.velocity):
+                    if not any(src.velocity) and not src.speed:
                         hot = self.s.ambient + max(src.values.get("temperature", 0.0), 0.0)
-                        area = v / (2.0 * src.size[2] if src.shape == BOX else 4.0 / 3.0 * src.size[0])
+                        area = v / (2.0 * src.size[2] if src.shape != SPHERE else 4.0 / 3.0 * src.size[0])
                         held = air_density(self.s.ambient) * CP_AIR * self.fuel_heat * BED_FUEL * self.s.ambient / hot
                         rise = src.fire_power * 1000.0 / (area * held * (1.0 - 0.25 * src.noise))
-                        pl.add("gas_emit_velocity", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
+                        pl.add("gas_emit_velocity", g.threads, g.addr, p=at4(g["u"], g["v"], g["w"]),
                                s=(*pose, 0.0, 0.0, rise, *src.spin), i=(src.shape,))
             if src.inflow_turbulence > 0.0:
                 speed = inflow_speed(src, self.s)
                 length = 2.0 * float(max(src.size))
-                pl.add("gas_inflow_turbulence", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
+                pl.add("gas_inflow_turbulence", g.threads, g.addr, p=at4(g["u"], g["v"], g["w"]),
                        s=(*pose, src.inflow_turbulence * speed, 1.0 / length, self.time * speed / length,
                           0.5 * float(max(src.size))), i=(src.shape, src.seed))
 

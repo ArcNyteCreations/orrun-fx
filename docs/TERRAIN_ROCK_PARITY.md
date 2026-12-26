@@ -84,7 +84,20 @@ listed, no code was copied.
 | Random seed, user seed | *Seed* | Have |
 | | rock types, joints, cracks, missing blocks, beds with dip and strike, pits, dirt, moss, lichen, snow, ten forms from pebble to cliff | Better |
 
+## Real Snow, and materials painted on land
+
+| Blender | Ours | |
+|---|---|---|
+| Real Snow: Coverage (share of the area) | the drawn area itself and its strength; *Holds to* bares steep ground | Better |
+| Real Snow: Height | *Depth* in metres, *Edge width*, *Uneven depth* | Better |
+| Real Snow: Selected Faces | *Lay on land*: outline, brush, line, spot, erase, or any mask | Better |
+| Its snow material (micro-displacement, experimental Cycles) | fresh, wind-packed and old snow with their own relief, dirt, soft grain and glints | Better |
+| Works on any object | land only; an MPM pour or Weather puts snow on other things | Other way |
+| Subsurface scattering in the snow's shader | its blur of the shading, no light through a thin rim | Not yet: true scattering in ground surfaces |
+| Texture paint as a mix factor between materials | *Terrain Cover*: rock, scree, dirt, grass or sand where a map says, at its strength | Have |
+
 ## Gaps, together
 
-Vector displacement maps; displacing along an axis other than the surface's own; whole planets; rivers that lay
+Light scattered through snow;
+vector displacement maps; displacing along an axis other than the surface's own; whole planets; rivers that lay
 down sediment; a scour map as an output; Midlevel on *Field Texture Displace*; skewing the spread of random rock sizes.

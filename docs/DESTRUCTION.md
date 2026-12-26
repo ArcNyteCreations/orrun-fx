@@ -218,6 +218,7 @@ What a shot needs on top of the first break. Every setting below is off in older
 | `breaks`, `max_pieces` | how often a piece may break again where it is hit, and the room kept for the parts |
 | `bend` | how far glue gives, as a share of a piece's size, before it lets go |
 | `rebar`, `rebar_size` | a grid of steel bars inside. They yield, bend and hold chunks to the wall |
+| `cracks` | drawn lines, in its own coordinates: `{"lines": [[[x, y, z], ...]], "strength": 0.4, "size": 0}` |
 | `spots` | weak and strong places: `[{"at": [x, y, z], "radius": 0.2, "strength": 0.3, "pieces": 10}]` |
 | `active_from` | held still until this frame |
 | `fissure` | a crack that runs along a path (below) |
@@ -239,6 +240,25 @@ needs to make the same parts.
 foot lands on) and runs along a curve you can edit to its last point. The front frees glue and pieces as it passes and
 gives each one push; from then on it is only physics. Ground further from the path than `reach` stays held.
 To have something fall in, make the crack wider than it: a solid wider than the crack rests on both edges.
+
+**Cracks where you draw them** (`destruction/cracks.py`). Simulate > Draw a Crack, then drag a line over the solid (X takes
+the last line away); with a Field Spline and a breakable selected it follows the spline. From a script:
+`crack_along("wall", points=[...])`. A line goes straight in from the surface, or round a corner with it. Pairs of piece
+centres mirrored across it put the pieces' borders on it, within about half a small piece, and the glue there holds 0.4 of
+the usual (`strength`), so the line opens first: a steel block at 6 m/s opened all of a line across a concrete wall and 2 %
+of the rest. `size` sets the pieces beside it. Lines are kept in the solid's own coordinates, so they move, turn and scale
+with it. A line has no width and no time: it is a weak place, not a cut. Not together with a fissure.
+
+**Effects where things hit** (`core/hits.py`, `core/hit_nodes.py`). Simulate > Effect Where Things Hit, or
+`effect_at_hits("sparks", of="sword", against="shield")`. The shot is played on a private copy, and points on every thing's
+surface are followed along their way against the other's surface, in four smaller steps a frame, so a blade that crosses a
+post within one frame is caught at its place and moment. It works for things moved by keys, by the simulation, by a
+character and, when named, for any mesh or field node with what it hangs on. *Sparks* is a subnet: a Hits node (a point per
+hit with `frame`, `speed`, `N`, `v`), Burst from Hits inside a simulation, then air, gravity, streaks and glow. *Dust* and
+*Explosion* put a Gas Source at each of the hardest hits. A Hits node also feeds an Energy Surface's Hits, so a force field
+ripples where it is struck. The hits are kept on the node, so every replay and render is the same; after changing the shot
+use Find Hits Again (dust and explosions are made anew instead). Cloth, water and soft bodies are not looked at. The speed of
+a simulated thing is that of the frame before, about 0.2 m/s low for something falling.
 
 **Tearing metal** (`destruction/tear.py`, after Pfaff et al. 2014, written from the paper). Where a sheet is stretched
 near what the metal bears and still pulled, its triangles are split; past it the sheet opens along the edge nearest to
@@ -301,7 +321,7 @@ Known gaps:
 - No generic joint (its own limits and springs on each of six axes); hinges have no spring of their own, only a motor or brake.
 - No collision groups, and no speed for the solid simulation alone.
 - `active_from` holds a solid still until its frame; it cannot take over from keyframes with their speed.
-- Cracks cannot be seeded from painted strokes, particles or child points: `spots` and `impact` place the finer pieces.
+- Cracks follow drawn lines, but cannot be seeded from particles or child points: `spots` and `impact` place the finer pieces.
 - Joints from USD come without their limits.
 
 ## Phases

@@ -57,8 +57,9 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
-                                                             "active_from", "spots", "fissure", *_MOTION), "sculpt_layer": ("gens",),
-                "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push"),
+                                                             "active_from", "spots", "cracks", "fissure", *_MOTION), "sculpt_layer": ("gens",),
+                "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push", "model", "rotation", "grow", "skin", "speed",
+                               "spread", "substeps", "trails", "trail_speed", "trail_spread", "trail_size", "trail_time", "trail_least"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
                                 "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent", "ocean_reach", "whitecaps", "ocean_height",
@@ -69,7 +70,9 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                                 "push_out", "inherit", "spread", "grow", "skin", "least_steps"),
                 "gas_domain": ("pad", "max_tiles", "flame_brightness", "time_scale", "min_steps", "gravity_scale",
                                "flame_vorticity", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_tint"),
+                "pyro_preset": ("aim", "blast", "blast_spread", "trails"),
                 "mpm_domain": ("kill_below", "max_blocks"),
+                "mpm_body": P.MPM_POUR,
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
                 "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
                 "field_retopo": ("radial", "radial_axis"),
@@ -79,7 +82,7 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                 "field_paint": ("detail",), "terrain_strata": ("vary",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
-SWITCHES = (("liquid_body", "on"), ("force", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
+SWITCHES = (("liquid_body", "on"), ("force", "on"), ("mpm_body", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
 
@@ -404,10 +407,10 @@ _BREAKABLE_DEFAULTS = {
     "impact": (0.0, 0.0, 0.5), "impact_focus": 0.0, "grain": (0.0, 0.0, 0.0), "detail": 0.05, "strength": 1.0,
     "debris": 1.0, "dust": 1.0, "glue": "on", "anchored": "on", "sound_material": "auto", "inside": "",
     "shards": 0.0, "dust_cloud": 0.0, "breaks": 0, "max_pieces": 0, "bend": 0.0, "rebar": 0.0, "rebar_size": 0.012,
-    "active_from": 0, "spots": "", "fissure": "", "friction": -1.0, **_STILL,
+    "active_from": 0, "spots": "", "cracks": "", "fissure": "", "friction": -1.0, **_STILL,
 }  # fmt: skip
 _BREAKING = ("shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size", "active_from", "spots",
-             "fissure")
+             "cracks", "fissure")
 
 
 def breakable_from_params(name: str, p: dict) -> Breakable:
@@ -519,9 +522,11 @@ def _transform(ctx, inputs, p):
         domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), voxel_size=d.voxel_size * s,
                                  turbulence_size=d.turbulence_size * s),
         source=lambda g: replace(g, center=g.center if g.attach_to else pt(g.center), size=size(g.size),
-                                 noise_size=g.noise_size * s),
+                                 noise_size=g.noise_size * s, **({} if s == 1.0 else {"grow": g.grow * s, "skin": g.skin * s,
+                                                                                      "trail_size": g.trail_size * s})),
         mpm_domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), cell=d.cell * s),
-        mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
+        mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi), **({} if b.flow == "body" or s == 1.0 else {
+            "velocity": size(b.velocity), "speed": b.speed * s, "push_out": b.push_out * s, "litres": b.litres * s**3})),
         liquid=lambda b: replace(b, **_turned_box(b, pt, s), cell=b.cell * s, velocity=size(b.velocity),
                                  **({} if s == 1.0 else {"speed": b.speed * s, "push_out": b.push_out * s, "grow": b.grow * s,
                                                          "litres": b.litres * s**3})),
@@ -778,7 +783,8 @@ _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]
       params=P.SPECS["gas_source"], defaults=_SOURCE_DEFAULTS,
       summary="A {shape} of smoke at {center:pos}, {temperature}")
 def _gas_source(ctx, inputs, p):
-    """Emits smoke, heat, fuel and push into the gas domain from a sphere or box; can ride on a body."""
+    """Emits smoke, heat, fuel and push into the gas domain from a sphere, box, cylinder, any field model or the painted parts of a
+    My Map; can ride on a body or on the flying pieces of a breakable, blow one way and throw out trails."""
     g = GasSource(ctx.node_id, **p)
     return {"objects": Bundle(gas_sources=(g,), makers=((ctx.node_id, ctx.node_id),))}
 
@@ -871,18 +877,27 @@ _PYRO_TWEAKS = {"smoke": ParamSpec("Smoke", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
                                         help="How brightly the fire glows; it moves the same"),
                 "flame_tint": P.SPECS["gas_domain"]["flame_tint"],
                 "smoke_color": P.SPECS["gas_domain"]["smoke_color"]}
+_PYRO_AIM = {"aim": ParamSpec("Direction", "", -1000.0, 1000.0, -1.0, 1.0, 0.1, 2, vector=True,
+                              help="Which way Blast blows and trails fly: 1, 0, 0 along X. All 0 is straight up"),
+             "blast": ParamSpec("Blast", "m/s", 0.0, 500.0, 0.0, 60.0, 0.5, 1,
+                                help="Blows the effect in its direction this fast, as an explosion comes out of a doorway"),
+             "blast_spread": ParamSpec("Blast spread", "°", 0.0, 85.0, 0.0, 60.0, 1.0, 1, help="How far the blast fans out to each side"),
+             "trails": ParamSpec("Trails", "", 0, 500, 0, 60, 1, 0, integer=True,
+                                 help="How many burning lumps fly out and draw smoke behind them")}
+_PYRO_AIM_OFF = {"aim": (0.0, 0.0, 0.0), "blast": 0.0, "blast_spread": 25.0, "trails": 0}
 _PYRO_TWEAKS_OFF = {"smoke": 1.0, "strength": 1.0, "turbulence": 1.0, "speed": 1.0, "wind": (0.0, 0.0, 0.0),
                     "brightness": 1.0, "flame_tint": (1.0, 1.0, 1.0), "smoke_color": (1.0, 1.0, 1.0)}
 
 
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params={**_PYRO_PARAMS, **_PYRO_TWEAKS},
-      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF}, version=5, upgrade=lambda p: {**p, **_PYRO_TWEAKS_OFF})
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params={**_PYRO_PARAMS, **_PYRO_TWEAKS, **_PYRO_AIM},
+      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF, **_PYRO_AIM_OFF}, version=5,
+      upgrade=lambda p: {**p, **_PYRO_TWEAKS_OFF, **_PYRO_AIM_OFF})
 def _pyro_preset_v5(ctx, inputs, p):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; change its smoke, strength, turbulence, speed, wind, colours and brightness here, or
     replace it with Gas Domain and Gas Source nodes for the rest. Campfire, torch, candle and wreckage fire burn with
     the oxygen they meet and glow as hot soot does (version 4 burned fuel wherever it was hot)."""
-    from ..gas.presets import REAL_FIRES, adjust, build
+    from ..gas.presets import REAL_FIRES, adjust, aimed, build
 
     if p["preset"] not in REAL_FIRES:
         out = _pyro_preset_v4(ctx, inputs, p)["objects"]
@@ -890,6 +905,7 @@ def _pyro_preset_v5(ctx, inputs, p):
         out = _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
                            max_temperature=AIR_FLAME_RISE, look="smoke", build=partial(build, real=True))["objects"]
     dom, sources = adjust(out.gas_domains[0], out.gas_sources, **{k: p[k] for k in _PYRO_TWEAKS})
+    sources = aimed(sources, p["aim"], p["blast"], p["blast_spread"], p["trails"], p["scale"])
     return {"objects": replace(out, gas_domains=(dom,), gas_sources=sources)}
 
 
@@ -909,7 +925,7 @@ def _mpm_domain(ctx, inputs, p):
 
 
 @node("mpm_body", "MPM Body", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_body",
-      params=P.MPM_BODY_V1, defaults=_MPM_BODY_DEFAULTS,
+      params=P.MPM_BODY_V1, defaults={k: _MPM_BODY_DEFAULTS[k] for k in P.MPM_BODY_V1},
       summary="A {shape} of {material}")
 def _mpm_body(ctx, inputs, p):
     """A body of sand, snow, mud or jelly filling a box (or the ball inside it), named after the node. Every
@@ -921,16 +937,18 @@ def _mpm_body(ctx, inputs, p):
 
 def _mpm_body_v1_to_v2(p: dict) -> dict:
     """Version 1's snow (Stomakhin 2013) becomes packed snow (Cam-Clay); its hardening meant something else."""
+    new = {k: _MPM_BODY_DEFAULTS[k] for k in P.MPM_POUR}
     if p.get("material") != "snow":
-        return dict(p)
-    return {**p, "material": "packed_snow", "hardening": 0.0}
+        return {**new, **p}
+    return {**new, **p, "material": "packed_snow", "hardening": 0.0}
 
 
 @node("mpm_body", "MPM Body", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_body", version=2,
-      upgrade=_mpm_body_v1_to_v2, params=P.SPECS["mpm_body"], defaults=_MPM_BODY_DEFAULTS)
+      upgrade=_mpm_body_v1_to_v2, params=P.SPECS["mpm_body"], defaults=_MPM_BODY_DEFAULTS,
+      summary="[A {shape} of {material}{?flow==body}][{material} pours out of a {shape}{?flow==inflow}]")
 def _mpm_body_v2(ctx, inputs, p):
-    """A body of sand, powder snow, packed snow, mud or jelly filling a box (or the ball inside it), named after
-    the node. Every value left at 0 comes from the material. Snow is cohesive Cam-Clay (docs/MPM.md "Snow"):
+    """A body of sand, powder snow, packed snow, mud or jelly filling a box, a ball, a cylinder or any field model, or
+    (Flow inflow) pouring steadily out of it; named after the node. Every value left at 0 comes from the material. Snow is cohesive Cam-Clay (docs/MPM.md "Snow"):
     powder that boots sink into and that puffs apart, packed snow that holds prints and breaks in clumps
     (version 1's snow was Stomakhin et al. 2013's)."""
     return _mpm_body(ctx, inputs, p)
@@ -1970,7 +1988,7 @@ class Graph:
                 elif isinstance(o, MpmDomain):
                     res.mpm_domains.append(o)
                 elif isinstance(o, MpmBody):
-                    res.mpm_bodies.append(o)
+                    res.mpm_bodies.append(self._play_keys(o, res) if o.flow == "inflow" else o)
                 elif isinstance(o, LiquidBody):
                     res.liquid_bodies.append(self._play_keys(o, res) if o.flow in TAP_FLOWS else o)
                 elif isinstance(o, Weather):
@@ -2003,7 +2021,8 @@ class Graph:
     def _play_keys(self, f, res: Cooked):
         """A force, tap or drain with its node's keyframes on it, which it plays while the simulation runs."""
         kind, what, places, sizes = ("force", "a force", ("position",), lengths(f)) if isinstance(f, ForceObject) else (
-            "liquid_body", "a tap or drain", ("lo", "hi", "velocity", "rotation"), ("speed", "push_out", "grow", "litres"))
+            "liquid_body", "a tap or drain", ("lo", "hi", "velocity", "rotation"), ("speed", "push_out", "grow", "litres")) if isinstance(f, LiquidBody) else (
+            "mpm_body", "a pour", ("lo", "hi", "velocity", "rotation"), ("speed", "litres"))
         maker = res.makers[f.name]
         n = self.nodes.get(maker, {})
         root = f.name
@@ -2022,7 +2041,10 @@ class Graph:
             name = A.split_channel(chan)[0]
             if chan in n.get("expr", {}):
                 continue
-            if kind == "liquid_body" and name not in TAP_KEYS:
+            if kind == "mpm_body" and name in ("push_out", "spread", "inherit"):
+                res.warnings.append(f"{maker}: the {name} of a pour can't change during the shot; its first value is used")
+                continue
+            if kind != "force" and name not in TAP_KEYS:
                 continue
             if name in places and tuple(getattr(f, name)) != tuple(self._start(n, name)):
                 res.warnings.append(f"{maker}: its {name} is keyframed and moved by a later node; the keyframes are left out")
@@ -2517,6 +2539,7 @@ from . import flock_nodes  # noqa: E402,F401  (registers Flock (Boids) and Boids
 from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
+from . import hit_nodes  # noqa: E402,F401  (registers Hits and Burst from Hits: docs/DESTRUCTION.md)
 from . import move_nodes  # noqa: E402,F401  (registers Move, from here to there: docs/MOVE.md)
 from . import model_nodes  # noqa: E402,F401  (registers the Library's ready-made models: docs/LIBRARY.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)

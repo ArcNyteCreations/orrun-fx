@@ -163,6 +163,10 @@ class Simulation:
         from ..solvers.sph_fluid import SPHFluidSolver
 
         self.scene = scene
+        if scene.garments or scene.straps:
+            from ..cloth.groups import with_blades
+
+            scene = with_blades(scene)
         self.device = default_device(scene.settings.device)
         solvers = {}
         auto_nedo = auto_unified = False
@@ -287,6 +291,13 @@ class Simulation:
             if not any(r.source == "rigid" and r.target == "gas" for r in rules) and (
                     gas_named or not getattr(solvers["gas"], "together", False)):  # falling pieces stir their dust
                 rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
+        trailing = {b.name for b in scene.breakables} & {s.attach_to for s in scene.gas_sources}
+        if "gas" in solvers and trailing:
+            smoky: Any = solvers["gas"]
+            solid: Any = solvers.get("rigid")
+            if not hasattr(solid, "flying"):
+                raise ValueError(f"smoke behind the pieces of {min(trailing)!r} needs the Slang rigid engine and a Vulkan device")
+            smoky.pieces = solid.flying
         if "field" in solvers and not any(r.source == "field" for r in rules):
             # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
             for dst in ("fluid", "gas", "cloth"):

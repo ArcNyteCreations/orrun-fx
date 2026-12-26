@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from ..scene.scene import Breakable
-from . import fissure
+from . import cracks, fissure
 from . import fracture as F
 from .bonds import Bond, KIND_GLUE
 from .materials import StructuralMaterial, structural
@@ -92,7 +92,7 @@ def _spot_seeds(br: Breakable) -> tuple | None:
 
 
 def places_moved(br: Breakable, move, scale: float = 1.0) -> Breakable:
-    """``br`` with its spots and its crack's path, which are places in the world, scaled about the origin and moved. (What
+    """``br`` with its spots, its drawn cracks and its fissure's path, which are places in the world, scaled about the origin and moved. (What
     can't be read stays: whoever builds it says what is wrong.)"""
     def pt(p):
         return [round(float(c) * scale + float(m), 6) for c, m in zip(p, move, strict=True)]
@@ -105,9 +105,22 @@ def places_moved(br: Breakable, move, scale: float = 1.0) -> Breakable:
         if f is not None:
             sizes = {k: getattr(f, k) * scale for k in ("speed", "width", "reach", "depth", "lift", "burst")}
             new["fissure"] = fissure.text(replace(f, path=tuple(tuple(pt(p)) for p in f.path), **sizes))
+        c = cracks.parse(br.cracks)
+        if c is not None and scale != 1.0:  # these are in its own coordinates: they only grow with it
+            own = tuple(tuple(tuple(x * scale for x in p) for p in q) for q in c.lines)
+            new["cracks"] = cracks.text(replace(c, lines=own, size=c.size * scale))
     except (KeyError, TypeError, ValueError):
         return br
     return replace(br, **new) if new else br
+
+
+def cracks_of(br: Breakable) -> cracks.Cracks | None:
+    """The cracks drawn on the breakable, in the world."""
+    c = cracks.parse(br.cracks)
+    if c is None:
+        return None
+    r, at = _rotation(br.rotation), np.asarray(br.position, float)
+    return replace(c, lines=tuple(tuple(map(tuple, (np.array(q) @ r.T + at).tolist())) for q in c.lines))
 
 
 def spot_strength(spots: list, p) -> float:
@@ -133,7 +146,8 @@ def settings_of(br: Breakable) -> F.FractureSettings:
     m = material_of(br)
     spec = inside_of(br)
     rings = tuple([*spec["origin"], *spec["axis"], spec["spacing"]]) if spec and spec["kind"] == "rings" else None
-    return F.FractureSettings(rings=rings, seeds=_path_seeds(br), more=_spot_seeds(br), pieces=int(br.pieces), style=br.style, seed=int(br.seed),
+    drawn = cracks_of(br)
+    return F.FractureSettings(rings=rings, lines=None if drawn is None else drawn.lines, line_size=None if drawn is None else drawn.size or None, seeds=_path_seeds(br), more=_spot_seeds(br), pieces=int(br.pieces), style=br.style, seed=int(br.seed),
                               anisotropy=m.fibre, fibre=m.fibre,
                               impact=None if br.impact is None else tuple(float(x) for x in br.impact),
                               impact_focus=float(br.impact_focus),
@@ -161,6 +175,7 @@ def check(br: Breakable) -> None:
     try:
         spots_of(br)
         fissure.parse(br.fissure)
+        cracks.parse(br.cracks)
     except ValueError as e:
         raise ValueError(f"breakable {br.name!r}: {e}") from None
     if br.inside:
@@ -229,10 +244,17 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
     spec = inside_of(br)
     rings = spec if spec is not None and spec["kind"] == "rings" and m.cross_grain < 1.0 else None
     spots = spots_of(br)
+    drawn = cracks_of(br)
+    weak = None
+    if drawn is not None:
+        v, f = world_mesh(br)
+        weak = cracks.Weak(drawn, v, f, drawn.size or 0.5 * cracks.usual_size(v, f, fr.volume, int(br.pieces)))
     whole = k
     for fc in fr.facets:
         a = fc.area
         k = whole * spot_strength(spots, fc.centre) if spots else whole
+        if weak is not None:
+            k *= weak.at(fc.centre, fc.normal)
         pull, slide = 1.0, 1.0
         if rings is not None:
             pull = _ring_weakness(rings, fc)
