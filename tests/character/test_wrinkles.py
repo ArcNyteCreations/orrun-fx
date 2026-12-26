@@ -98,6 +98,16 @@ def test_flow_says_where_a_crease_starts():
     np.testing.assert_allclose(late, v**2)
 
 
+def test_only_the_users_strength_goes_past_the_whole_skin():
+    rules = rules_of(FILE)[:1]
+    m, f = np.array([[1.0], [0.5], [0.0]]), np.ones((3, 3))
+    region = W._REGION_OF[rules[0].name]
+    k = rules[0].skin
+    assert W.gains(rules, np.array([3.0]), m, f)[:, k].tolist() == [1.0, 1.0, 0.0]  # shapes that add up
+    got = W.gains(rules, np.array([2.0]), m, f, {"regions": {region: 2.0}})
+    assert got[:, k].tolist() == [2.0, 1.0, 0.0]
+
+
 # -- places ---------------------------------------------------------------------------------------------------------
 def test_our_own_regions_mirror_and_share_the_middle():
     u, v = np.meshgrid(np.linspace(0, 1, 401), np.linspace(0, 1, 401))

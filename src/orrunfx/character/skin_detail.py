@@ -24,6 +24,7 @@ from . import skin_optics as SO
 BASE_R = 8  # texels a tile side of the 1 mm store
 MOST_R = 64  # 0.125 mm, the most the tile fit takes: finer pictures are averaged down to it
 FULL_COLOUR_MM = 0.15  # pictures this fine keep every texel of their colour; coarser ones every other
+CREASED = 3.8  # what a texel with moving wrinkles takes, beside one without
 MOST_TEXELS = 160e6  # surface texels of a whole skin: about 1.3 GB of normals and roughness on the graphics card
 FILL = 1.6  # stored texels for each one on the skin: tiles overhang the surface and turn corners twice
 CHUNK = 2_000_000  # samples a thread works on at a time
@@ -79,13 +80,14 @@ def plan(points, tris, look, sel, cell: float) -> tuple[list[Piece], list[str]]:
     def texels(mm: float, slack: float) -> int:
         return int(np.clip(4 * np.ceil(side / (mm * slack) / 4 - 0.05), BASE_R, MOST_R)) if mm > 0 else BASE_R
 
+    creased = {i: look.materials[i].creases is not None for _mm, i, _a in found}  # (they get a piece of their own)
     slack = 1.0
-    while sum(a * 1e6 * FILL * (texels(mm, slack) / side) ** 2 for mm, _i, a in found) > MOST_TEXELS:
+    while sum(a * (CREASED if creased[i] else 1.0) * 1e6 * FILL * (texels(mm, slack) / side) ** 2 for mm, i, a in found) > MOST_TEXELS:
         slack *= 1.05
     out: list[Piece] = []
     for mm, i, _a in sorted(found, key=lambda x: (x[0] <= 0, x[0])):
         r = texels(mm, slack)
-        near = next((q for q in out if q.r <= PIECE * r), None)
+        near = next((q for q in out if q.r <= PIECE * r and creased[q.materials[0]] == creased[i]), None)
         if near is not None:
             near.materials.append(i)
             continue

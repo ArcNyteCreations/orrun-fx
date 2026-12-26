@@ -671,7 +671,7 @@ class BodyLook:
         if not a.any():
             return None
         out = np.zeros((points, W.SETS))
-        out[self.arrays["crease_at"]] = W.gains(rules, a, self.arrays["crease_masks"], self.arrays["crease_flow"])
+        out[self.arrays["crease_at"]] = W.gains(rules, a, self.arrays["crease_masks"], self.arrays["crease_flow"], settings)
         return out
 
     def posed_parts(self, posed: np.ndarray, shell_map, hidden=None, face=None, wrinkles=None) -> list[tuple[str, str, Any, Any]]:

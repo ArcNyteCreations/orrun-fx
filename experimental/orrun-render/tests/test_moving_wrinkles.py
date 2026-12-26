@@ -104,10 +104,10 @@ def test_sets_that_say_the_same_do_not_pile_up(film):
     np.testing.assert_allclose(both, film(_scene(ball, (1, 0, 0))), atol=2e-3)
 
 
-def test_gains_follow_the_subdivided_sheet_and_stay_between_0_and_1():
+def test_gains_follow_the_subdivided_sheet_and_never_fall_below_0():
     v, t = uv_sphere((0, 0, 0), 0.7, rings=8, segments=12)
     sh = ShellMap.build(v, t, inner=0.05, outer=0.05, subdivide=1)
-    sh.crease(np.full((len(v), 3), 1.7))
-    assert sh.wrinkle.shape == (len(sh.rest), 3) and sh.wrinkle.max() == 1.0
+    sh.crease(np.tile([1.7, 0.5, -0.2], (len(v), 1)))
+    assert sh.wrinkle.shape == (len(sh.rest), 3) and np.allclose(sh.wrinkle, [1.7, 0.5, 0.0])
     with pytest.raises(ValueError, match="wrinkles for"):
         sh.crease(np.zeros((5, 3)))

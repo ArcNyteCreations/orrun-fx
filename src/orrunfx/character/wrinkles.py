@@ -268,9 +268,19 @@ def amounts(rules: list[Rule], weights: np.ndarray, shapes: dict[str, float], se
     return out
 
 
-def gains(rules: list[Rule], amount: np.ndarray, masks: np.ndarray, flow: np.ndarray) -> np.ndarray:
+def gains(rules: list[Rule], amount: np.ndarray, masks: np.ndarray, flow: np.ndarray, settings: dict | None = None) -> np.ndarray:
     """(v, 3) how far each skin is in at each point: ``masks`` (v, n) of the rules there, ``flow`` (v, 3) how early each
-    skin's creases come there, 0 to 1. Where it is 0 a crease holds back until the shape is nearly full."""
+    skin's creases come there, 0 to 1. Where it is 0 a crease holds back until the shape is nearly full.
+    1 is the whole skin; the user's ``settings`` can ask for up to four times what it changes."""
+    says = settings_of(settings)
+    strength = np.array([says["strength"] * says["regions"][_REGION_OF[r.name]] for r in rules])
     of = np.array([r.skin for r in rules], np.int64)
-    v = np.stack([np.clip(masks[:, of == k] @ amount[of == k], 0.0, 1.0) for k in range(SETS)], 1)
-    return v * np.clip(flow + v, 0.0, 1.0)
+    out = np.zeros((len(flow), SETS))
+    for k in range(SETS):
+        m, a = masks[:, of == k], amount[of == k]
+        v = m @ a
+        # rules that overlap stop at the whole skin; only the user's own strength goes past it
+        most = np.divide(m @ (a * strength[of == k]), v, out=np.ones(len(v)), where=v > 1.0)
+        v = np.minimum(v, np.maximum(most, 1.0))
+        out[:, k] = v * np.clip(flow[:, k] + v, 0.0, 1.0)
+    return out

@@ -33,7 +33,7 @@ Blender itself has no wrinkle maps: its FBX importer drops them. cc_blender_tool
 
 | cc_blender_tools | Here |
 | --- | --- |
-| overall strength, 0 to 2 | `character_wrinkles(strength)`, changeable after import |
+| overall strength, 0 to 2 (above 1 the creases get deeper; theirs stops at the whole skin) | `character_wrinkles(strength)`, changeable after import |
 | strength of 13 regions, 0 to 2 | `regions` |
 | curve of 13 regions, 0.25 to 2 | `curves` |
 | Character Creator's own rate of appearance, crease line, redness and normal strength by region | **gap: set them in Character Creator before the export; it bakes them into the pictures** |

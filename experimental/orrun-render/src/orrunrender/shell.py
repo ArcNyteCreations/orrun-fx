@@ -250,7 +250,7 @@ class ShellMap:
 
     def crease(self, gains) -> None:
         """How far each wrinkle set is in, one row a vertex of the solver's sheet (it is subdivided as a pose is), or of
-        this one. None: the resting skin."""
+        this one: 1 is all of it, more goes past it. None: the resting skin."""
         if gains is None:
             self.wrinkle = None
             return
@@ -259,7 +259,7 @@ class ShellMap:
             g = self.subdiv @ g
         if len(g) != len(self.rest):
             raise ValueError(f"shell {self.name}: wrinkles for {len(g)} vertices; it has {len(self.rest)}")
-        self.wrinkle = np.clip(g, 0.0, 1.0)
+        self.wrinkle = np.maximum(g, 0.0)
 
     # -- posing --------------------------------------------------------------------------------------------------
     def pose(self, verts, normals=None) -> None:

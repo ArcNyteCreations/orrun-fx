@@ -43,6 +43,12 @@ def test_same_scene_and_render_only_edits_change_nothing():
     assert S.first_changed_frame(a, d, FPS) is None
 
 
+def test_wrinkles_are_no_part_of_a_simulation():
+    d = {"characters": [{"name": "Ann", "wrinkles": {"strength": 0.5}}]}
+    assert S.sim_dict(d) == S.sim_dict({"characters": [{"name": "Ann", "wrinkles": {}}]}) == {"characters": [{"name": "Ann"}]}
+    assert d["characters"][0]["wrinkles"]  # the scene keeps its own
+
+
 def test_a_moved_key_keeps_the_frames_before_the_key_two_back():
     a, b = _pusher_scene(0.6), _pusher_scene(0.9)  # the key at 1.6 s moved: smooth reach goes back to 0.8 s
     assert S.first_changed_frame(a, b, FPS) == int(0.8 * FPS)

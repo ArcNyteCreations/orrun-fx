@@ -764,11 +764,11 @@ class FilmRenderer(SlangRenderer):
                     t0s.append(n3)
                     pad = np.zeros((len(vals), 3))
                     pad[:, :min(vals.shape[1], 3)] = vals[:, :3]
-                    f3.append(pad)
+                    f3.append(pad.astype(np.float16))  # as it is uploaded: these are most of the memory
                     n3 += len(vals)
                     if self.room and ch.r > QUICK_R and name not in G.RECIPE_CH and name not in ("skin_epi", "skin_derm"):
                         self._room_at.setdefault(si, {})[name] = n3
-                        f3.append(np.zeros((lv.ntiles * QUICK_R**2, 3)))
+                        f3.append(np.zeros((lv.ntiles * QUICK_R**2, 3), np.float16))
                         n3 += len(f3[-1])
             st_r[si] = rs + [0] * (NF - len(rs))
             st_t0[si] = t0s + [0] * (NF - len(t0s))
