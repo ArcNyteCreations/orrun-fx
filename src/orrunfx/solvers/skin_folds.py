@@ -15,6 +15,8 @@ import warp as wp
 ROOM = 0.012  # [m] kept between two skins that close on each other: a sleeve and a side, two plies each, and their contact gaps
 DEEPEST = 0.05  # [m] skins further into each other than this are left: that is a pose to fix, not a fold
 NEXT = 0.03  # [m] surfaces this close at rest are layers of one skin
+LAYER = 0.015  # [m] separate pieces of skin this close at rest, facing the same way, move together
+FLAKE = 24  # fewer triangles than this on their own are no skin
 HANDS = 0.78  # at rest the arms stand out from the body: this far out along their reach and on is hand
 THIN = 0.035  # [m] parts thinner than this keep their shape
 CUFF = 0.03  # the arm reaches this much further into its mitten, so nothing slips in between
@@ -231,11 +233,50 @@ def mittens(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray) -> tuple[np.
     )
 
 
+@wp.kernel
+def _near(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), reach: float, out: wp.array(dtype=wp.float32)):  # fmt: skip
+    i = wp.tid()
+    out[i] = reach
+    q = wp.mesh_query_point_sign_normal(mesh, x[i], reach)
+    if q.result:  # ty: ignore[missing-attribute]
+        out[i] = q.sign * wp.length(x[i] - wp.mesh_eval_position(mesh, q.face, q.u, q.v))  # ty: ignore[missing-attribute]
+
+
+def layers(rest: np.ndarray, tris: np.ndarray, reach: float) -> np.ndarray:
+    """Pairs (P, 2) of points within ``reach`` that lie on separate pieces of skin facing the same way: a hem on the skin under it."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import KDTree
+
+    a, b = np.r_[tris[:, 0], tris[:, 1]], np.r_[tris[:, 1], tris[:, 2]]
+    piece = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(len(rest),) * 2), directed=False)[1]
+    used, n = np.unique(tris), _normals(rest, tris)
+    e = used[KDTree(rest[used]).query_pairs(reach, output_type="ndarray")]
+    return e[(piece[e[:, 0]] != piece[e[:, 1]]) & ((n[e[:, 0]] * n[e[:, 1]]).sum(1) > 0.5)]
+
+
 def outermost(rest: np.ndarray, tris: np.ndarray) -> np.ndarray:
     """The triangles cloth can meet: without skin that lies just beneath another surface (under base clothes, the lining of the
     mouth). Left in, it would stay put where the surface over it gives way."""
     under = _cast(_beneath, rest, _normals(rest, tris), tris) > 0
     return tris[~under[tris].all(1)]
+
+
+def _whole(tris: np.ndarray, n: int) -> np.ndarray:
+    """Without the loose flakes that leaving triangles out has cut off: a flake covers nothing and catches cloth."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    a, b = np.r_[tris[:, 0], tris[:, 1]], np.r_[tris[:, 1], tris[:, 2]]
+    piece = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)[1]
+    of = piece[tris[:, 0]] if len(tris) else np.zeros(0, int)
+    return tris[np.bincount(of, minlength=1)[of] >= FLAKE]
+
+
+def _hands(tris: np.ndarray, skin: int) -> list[np.ndarray]:
+    """The triangles of each mitten (:func:`mittens` adds them after the ``skin``'s points, one hand after the other)."""
+    n, t = len(_globe()[0]), tris[(tris >= skin).all(1)]
+    return [t[(t[:, 0] - skin) // n == k] for k in range(2)]
 
 
 def room_for(garments) -> float:
@@ -259,13 +300,16 @@ def parted(
     frames, tris, rest = mittens(frames, tris, rest)
     tris = outermost(rest, tris)
     thick = _cast(_through, rest, _normals(rest, tris), tris)
+    over = layers(rest, tris, LAYER)  # what lies on a thing is as thick as the thing, and goes where it goes
+    for a, b in (over.T, over[:, ::-1].T):
+        np.maximum.at(thick, a, thick[b].copy())
     out_x = np.abs(rest[:, 0] - np.median(rest[:, 0]))
     thin = (thick < THIN) | (out_x > HANDS * out_x.max()) | (np.arange(len(rest)) >= skin)
     base = _give(rest, _normals(rest, tris), tris, room, thin, rest)
     base[base > 0.5 * room] = np.inf  # always inside: the lining of the mouth, the backs of the eyes
     base[thin] = np.inf  # hands closing hold no cloth, and drawn in they would turn inside out
     most = np.minimum(0.3 * thick, 0.5 * (room + DEEPEST))
-    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]], over])
     near = coo_matrix(
         (np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(len(rest),) * 2
     ).tocsr()
@@ -286,6 +330,15 @@ def parted(
             d = new
         return d
 
+    hands = [t for t in _hands(tris, skin) if len(t)]
+    body = (np.arange(len(rest)) < skin) & (out_x < (HANDS - 2 * CUFF) * out_x.max())
+
+    def wanted(x: np.ndarray, n: np.ndarray) -> np.ndarray:
+        d = np.maximum(_give(x, n, tris, room, thin, rest) - base, 0.0)
+        for t in hands:  # a hand comes from any side, and it won't give
+            d = np.where(body & ~thin, np.maximum(d, room - _cast(_near, x, n, t, room)), d)
+        return d
+
     out = np.array(frames, float)
     caught, moved = np.zeros(len(rest)), np.zeros(len(rest))
     for x in out:
@@ -295,7 +348,7 @@ def parted(
             way = way + near @ way / count
         way = way / np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-12)
         for _ in range(ROUNDS):
-            d = np.maximum(_give(x, n, tris, room, thin, rest) - base, 0.0)
+            d = wanted(x, n)
             if d.max() < 5e-4:
                 break
             d = np.minimum(eased(np.minimum(d, np.maximum(most - given, 0.0))), np.maximum(most - given, 0.0))
@@ -303,11 +356,11 @@ def parted(
             given += d
         moved = np.maximum(moved, given)
         if given.any():
-            caught = np.maximum(caught, _give(x, _normals(x, tris), tris, room, thin, rest) - base)
+            caught = np.maximum(caught, wanted(x, _normals(x, tris)))
     shut = (caught > 0.3 * room).astype(float)
     for _ in range(2):
         shut = np.maximum(shut, near @ shut > 0)
-    kept = tris[shut[tris].max(1) == 0]
+    kept = _whole(tris[shut[tris].max(1) == 0], len(rest))
     soft = moved > 0.1 * room
     soft &= out_x < (HANDS - 2 * CUFF) * out_x.max()  # the wrist lies in its mitten: let go, it would cut through it
     # Skin that cuts through skin somewhere on the way can't be let go: the solver lets held skins cross, but not one that gives.

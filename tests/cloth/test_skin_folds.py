@@ -120,3 +120,21 @@ def test_points_without_a_triangle_are_not_met():
     out, tris, used = _met(frames, np.array([[5, 1, 2], [2, 1, 4]]))
     np.testing.assert_array_equal(used, [1, 2, 4, 5])
     np.testing.assert_array_equal(out[:, tris], frames[:, [[5, 1, 2], [2, 1, 4]]])
+
+
+def test_loose_flakes_are_no_skin():
+    _, t = slab(0.0, 5)
+    flake = np.array([[100, 101, 102]])
+    np.testing.assert_array_equal(F._whole(np.concatenate([t, flake]), 103), t)
+
+
+def test_a_hem_moves_with_the_skin_under_it():
+    a = np.linspace(-0.2, 0.2, 9)
+    top, tt = slab(0.0)
+    hem = np.stack([*np.meshgrid(a, a, indexing="ij"), np.full((9, 9), 0.006)], -1).reshape(-1, 3)
+    i = np.arange(81).reshape(9, 9)
+    q = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4)
+    rest = np.concatenate([top, hem])
+    e = F.layers(rest, np.concatenate([tt, np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]) + len(top)]), F.LAYER)
+    lo, hi = e.min(1), e.max(1)
+    assert len(set(hi)) == 81 and (hi >= len(top)).all() and (np.abs(rest[lo, 2]) < 1e-9).all()  # the face under it, not the far side
