@@ -181,12 +181,12 @@ def timing() -> None:
             make(e)
             ts.append(time.perf_counter() - t)
             if e.sim is not None:
-                for _ in range(3):  # what the view gets of every frame while it plays
+                for _ in range(3 if make is water else 15):  # what the view gets of every frame while it plays
                     e.step()
                     t = time.perf_counter()
                     snapshot(e)
                     vs.append(time.perf_counter() - t)
-        t, view = sorted(ts[1:])[1], sorted(vs[3:])[len(vs[3:]) // 2] if vs else 0.0
+        t, view = sorted(ts[1:])[1], sorted(vs[len(vs) // 4:])[len(vs) * 3 // 8] if vs else 0.0
         b = time.perf_counter()
         sc, _ = O.build_scene(O.shot_from_engine(e, camera=O.ShotCamera((1.5, -4.0, 1.6), (0, 0, 0.7))), 1280, 720)
         b = time.perf_counter() - b
@@ -225,6 +225,12 @@ def main(argv: list[str]) -> int:
             bad += 1
     if small or argv:
         return bad
+    return bad or compare()
+
+
+def compare() -> int:
+    """The timing with BASE's code and with this branch's, in turns."""
+    bad = 0
     if git("status", "--porcelain", "--untracked-files=no"):
         print("this checkout has uncommitted changes: no timing")
         return 2

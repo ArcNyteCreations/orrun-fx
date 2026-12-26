@@ -426,6 +426,17 @@ class VkGrid(HostTiles):
         pl.run()
         return self.tile_values(scratch)
 
+    def centre_velocity(self, rows: np.ndarray) -> list[np.ndarray]:
+        """``centre_component`` of u, v and w for some of the active tiles, with one wait for the GPU: three (n, 8, 8, 8) blocks."""
+        names = ("tmp_a", "tmp_b", "tmp_c")
+        if not self.n_active or any(t not in self.fields for t in names):
+            return [self.centre_component(c, a)[rows] for a, c in enumerate("uvw")]
+        pl = self.r.plan()
+        for a, (c, t) in enumerate(zip("uvw", names, strict=True)):
+            pl.add("gas_centre_component", self.threads, self.addr, p=(self.fields[c], self.fields[t]), i=(a,), out=[self.fields[t]])
+            pl.read(self.fields[t], self.capacity * TILE_VOXELS * 4)
+        return [b.view(np.float32).reshape(-1, 8, 8, 8)[self._active[rows]] for b in pl.run()]
+
     # -- host access ---------------------------------------------------------
     def field_numpy(self, name: str) -> np.ndarray:
         from ..simkit.readback import fetch
