@@ -300,10 +300,10 @@ def _pockets(p, b, f, mat, panels: list, seams: list, tacks: list, R: float, v_w
         on = ("front_l" if side > 0 else "front_r") if p.opening == "front" else "front"
         front = next(q for q in panels if q.name == on)
         lo, hi = side * u - ww / 2, side * u + ww / 2
-        n_side, n_low = max(2, math.ceil(hh / o.resolution)), max(2, math.ceil(ww / o.resolution))
+        n_side, n_low = max(1, round(hh / o.resolution)), max(1, round(ww / o.resolution))  # as the pocket's own edges are meshed
         pocket = O._wrap_panel(f"pocket{i}", [(lo, v0), (hi, v0), (hi, v0 + hh), (lo, v0 + hh)], mat, f, True, R, b.apex, b.h, b.z_top)
         panels.append(pocket)
-        front.folds = [*(front.folds or []), (lo, v0 + hh, lo, v0, 0.0), (lo, v0, hi, v0, 0.0), (hi, v0, hi, v0 + hh, 0.0)]
+        front.folds = [*(front.folds or []), (lo, v0 + hh, lo, v0, 0.0, 0.0), (lo, v0, hi, v0, 0.0, 0.0), (hi, v0, hi, v0 + hh, 0.0, 0.0)]
         for e, n, at in ((0, n_low, lambda t: (lo + t * ww, v0)), (1, n_side, lambda t: (hi, v0 + t * hh)), (3, n_side, lambda t: (lo, v0 + (1 - t) * hh))):  # noqa: B023
             for k in range(n + 1):
                 uu, vv = at(k / n)

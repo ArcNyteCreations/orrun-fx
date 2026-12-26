@@ -196,6 +196,11 @@ def fold_sides(uv: np.ndarray, folds) -> list[np.ndarray]:
     return out
 
 
+def stitched(line) -> bool:
+    """Whether an internal line is where another piece's edge is stitched on (both its angles 0): it is meshed as that edge is, ends too."""
+    return len(line) == 6 and line[4] == line[5] == 0.0
+
+
 def folded_rest(uv: np.ndarray, folds) -> np.ndarray:
     """The panel's local 3D rest shape (u, v, 0) folded along its fold lines, for bending's rest angles.
 
@@ -405,16 +410,20 @@ def _mesh_outline(outline, h: float, edge_counts: list[int] | None = None, holes
             raise ValueError("a fold line is (u0, v0, u1, v1, degrees) or (u0, v0, u1, v1, degrees at start, degrees at end)")
         snapped.append((float(a[0]), float(a[1]), float(b[0]), float(b[1]), *(float(d) for d in line[4:])))
         L = float(np.linalg.norm(b - a))
-        n = max(2, int(math.ceil(L / (0.5 * h))))
-        t = np.linspace(0.0, 1.0, n + 1)[1:-1]
-        on = a + t[:, None] * (b - a)
+        if stitched(line):  # a point under every point of the edge sewn on along it, corners included
+            on = a + np.linspace(0.0, 1.0, default_edge_counts([a, b], h)[0] + 1)[:, None] * (b - a)
+            taken = np.concatenate([bpts, *fold_pts])
+            on = on[np.linalg.norm(on[:, None] - taken[None], axis=2).min(1) > 1e-9]
+        else:
+            n = max(2, int(math.ceil(L / (0.5 * h))))
+            on = a + np.linspace(0.0, 1.0, n + 1)[1:-1, None] * (b - a)
         if not _inside(on, shape).all():
             raise ValueError(f"fold line {tuple(line[:4])} leaves the panel")
-        if not len(on):
+        if not len(on) and not stitched(line):
             raise ValueError(f"fold line {tuple(line[:4])} is too short for the resolution")
         fold_pts.append(on)
         if len(inner):
-            inner = inner[_dist_to_segment(inner, a, b) > 0.4 * h]
+            inner = inner[_dist_to_segment(inner, a, b) > (0.55 if stitched(line) else 0.4) * h]
     holes = [(float(u), float(v), float(d)) for u, v, d in holes]
     hole_edge, hole_ring = _hole_points(holes)
     for (u, v, d), ring in zip(holes, hole_ring, strict=True):
@@ -475,6 +484,8 @@ def _mesh_outline(outline, h: float, edge_counts: list[int] | None = None, holes
         for line, on in zip(snapped, fold_pts, strict=True):
             ids = list(range(start, start + len(on)))
             start += len(on)
+            if stitched(line):  # its points hold the stitches; nothing bends along it, so an edge may cross it
+                continue
             # an end on the outline is an outline point now; an end inside the panel is left open
             ends = []
             for k in (0, 2):

@@ -305,6 +305,21 @@ def test_buttons_and_pockets_mesh_at_every_resolution(people):
             assert len(build(e.scene.garments[0]).positions) > 100
 
 
+def test_a_pocket_is_stitched_down_right_at_its_edge(people):
+    """Every stitch joins two points that lie on each other: one a centimetre off pulls the corner into a spike."""
+    e = engine_with(people, "Ann")
+    for res in (0.02, 0.03, 0.05):
+        e.dress(outfit={"pieces": [{**COAT, "pockets": 2}], "resolution": res}, character="Ann")
+        g = e.scene.garments[0]
+        gm = build(g)
+        pocket = next(i for i, p in enumerate(g.panels) if p.name == "pocket1")
+        joins = np.asarray(gm.seam_pairs)
+        of = np.asarray(gm.vertex_panel)[joins[:, :2]]
+        joins = joins[(of == pocket).any(1)]
+        off = np.linalg.norm(np.diff(gm.rest[joins[:, :2]], axis=1)[:, 0], axis=1)
+        assert len(joins) >= 6 and off.max() < 1e-6, (res, off)
+
+
 def test_how_cloth_is_drawn_keeps_the_frames(people):
     from orrunfx.core.simcache import first_changed_frame
 
