@@ -14,6 +14,8 @@ any of the three. A solver that looks for angles starts with ``lim, q = lim.stee
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 
 from .limits import JointLimits
@@ -85,6 +87,17 @@ class Steered(_View):
 
     def steer(self, pose):
         return super().steer(pose)
+
+
+def locked(lim: JointLimits, pose, ks) -> JointLimits:
+    """``lim`` for a solver that may not turn the degrees of freedom ``ks``: they stay as they are in ``pose``."""
+    if not len(ks):
+        return lim
+    out = copy.copy(lim)
+    ks, q = np.asarray(ks, np.int64), np.asarray(pose, float).reshape(-1)
+    out.range_lo, out.range_hi = np.array(lim.range_lo, float), np.array(lim.range_hi, float)
+    out.range_lo[ks] = out.range_hi[ks] = q[ks]
+    return out
 
 
 def reader(lim: JointLimits, mode: str = "warn") -> JointLimits:

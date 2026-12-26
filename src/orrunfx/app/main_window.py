@@ -102,6 +102,7 @@ from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS
 from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
 from ..character.acting_commands import ACT_EDITS
 from ..character.anim_tools import REST, TOOL_COMMANDS, TOOL_READS
+from ..character.control_commands import CONTROL_COMMANDS, CONTROL_READS
 from ..character.skin_commands import SKIN_EDITS, SKIN_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..rig.part_commands import RIG_PART_COMMANDS
@@ -134,7 +135,7 @@ from .curve_editor import CurveEditor
 RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose",
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
              "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
-             *(c for c in TOOL_COMMANDS if c not in TOOL_READS))
+             *(c for c in TOOL_COMMANDS if c not in TOOL_READS), *(c for c in CONTROL_COMMANDS if c not in CONTROL_READS))
 CURVE_BRUSH = {"part": "pinch", "length": "grow", "clump": "pinch"}  # the Groom tab's brushes, as a Curve Brush node names them
 SYNC = {"every_frame": ("Play Every Frame", "Shows every frame, however long each takes; sound runs on by itself"),
         "drop": ("Frame Dropping", "Leaves frames out when drawing is slower than the frame rate"),

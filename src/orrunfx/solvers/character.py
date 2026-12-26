@@ -193,7 +193,7 @@ def character_pose(c: Character, t: float, lim=None, skel=None, velocity: bool =
 
     fps = float(getattr(c, "fps", 24.0))
     post = None
-    if getattr(c, "blend", "euler") != "curves" or getattr(c, "live", None) or getattr(c, "layers", None):
+    if getattr(c, "blend", "euler") != "curves" or getattr(c, "live", None) or getattr(c, "layers", None) or getattr(c, "rig", None):
         def post(p):
             p.rotations = {j: np.asarray(v, float) for j, v in pose_at(c, p.t / fps, lim).items()}
             r = root_at(c, p.t / fps)
@@ -214,7 +214,7 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
     Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
     when the caller has them. Live in-betweens and layers (format 28) are included."""
-    if not (getattr(c, "live", None) or getattr(c, "layers", None)):
+    if not (getattr(c, "live", None) or getattr(c, "layers", None) or getattr(c, "rig", None)):
         return base_pose_at(c, t, lim)
     from ..character.motion import played_pose
 
@@ -347,6 +347,7 @@ def pose_dofs(lim, pose: dict) -> np.ndarray:
     q = memo.get(sig)
     if q is None:
         q = memo[sig] = control.dofs_of(lim, {j: list(v) for j, v in pose.items()})
+        q.setflags(write=False)  # shared: whoever changes a pose takes a copy
         while len(memo) > KEY_DOFS_MEMO:
             memo.popitem(last=False)
     else:
@@ -437,7 +438,7 @@ def motion_signature(c: Character, fps: float) -> tuple:
             tuple((k.time, tuple(sorted((j, tuple(v)) for j, v in k.pose.items()))) for k in c.keys),
             repr(sorted((c.muscles or {}).items())), float(fps), c.limits, getattr(c, "blend", "euler"),
             repr(sorted((getattr(c, "channels", None) or {}).items())),
-            repr([getattr(c, n, None) or [] for n in ("layers", "contacts", "live")]))  # fmt: skip
+            repr([getattr(c, n, None) or [] for n in ("layers", "contacts", "live", "rig")]))  # fmt: skip
 
 
 def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list[str], np.ndarray] | None:

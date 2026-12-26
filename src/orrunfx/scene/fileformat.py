@@ -16,7 +16,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 55
+FORMAT_VERSION = 56
 
 
 class FormatError(ValueError):
@@ -655,6 +655,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     51: ("the old particle fluid becomes Water", _v51_to_v52),
     **{v: ("nothing: the number was never used", lambda d: d) for v in range(52, 54)},
     54: ("a body's limits warn and no longer change a pose", lambda d: d),
+    55: ("nothing: a rig is as it comes until something is set up on it", lambda d: d),
 }
 
 

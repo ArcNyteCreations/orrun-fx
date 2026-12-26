@@ -46,6 +46,7 @@ from ..unified.commands import BRICK_COMMANDS, BRICK_READS, BrickCommands
 from ..paint.commands import PAINT_COMMANDS, PAINT_READS, PaintCommands
 from ..scene.compose_commands import COMPOSE_COMMANDS, COMPOSE_READS, ComposeCommands
 from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS, AnimTools
+from ..character.control_commands import CONTROL_COMMANDS, CONTROL_READS, ControlCommands
 from ..rig.anim_commands import ANIM_COMMANDS, ANIM_READS, SKEL_COMMANDS, AnimCommands
 from ..rig.clean_commands import CLEAN_COMMANDS, CleanCommands
 from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
@@ -536,7 +537,7 @@ def hardware_piece(hw, name: str, position=None):
 
 
 class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, ConstraintCommands, StripCommands,PlacingCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, VehicleCommands, AnimCommands, CleanCommands, AnimTools,
+             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, VehicleCommands, AnimCommands, CleanCommands, AnimTools, ControlCommands,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, PhotoCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands, SettingCommands, ViewCommands):
     """Holds one scene and, once built, its running simulation.
@@ -1295,7 +1296,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             elif isinstance(obj, Character) and param == "blend":
                 if value not in POSE_BLENDS:
                     raise CommandError(f"blend must be one of {POSE_BLENDS}, got {value!r}")
-            elif isinstance(obj, Character) and param in ("muscles", "activation", "layers", "contacts", "live", "limits"):
+            elif isinstance(obj, Character) and param in ("muscles", "activation", "layers", "contacts", "live", "limits", "rig"):
                 try:
                     value = getattr(character_from_dict({"name": name, "package": obj.package, param: value}), param)
                 except (TypeError, KeyError, ValueError, AttributeError) as e:
@@ -4271,6 +4272,8 @@ for _name in RIG_PART_COMMANDS:  # rig parts: fitting one is one undo step; savi
     setattr(Engine, _name, _guarded(mutates=_name not in RIG_PART_READS)(getattr(Engine, _name)))
 for _name in VEHICLE_COMMANDS:  # vehicles (docs/VEHICLES.md)
     setattr(Engine, _name, _guarded(mutates=_name not in VEHICLE_READS)(getattr(Engine, _name)))
+for _name in CONTROL_COMMANDS:  # joints, hands and feet by plain controls, and the rig's own setup
+    setattr(Engine, _name, _guarded(mutates=_name not in CONTROL_READS)(getattr(Engine, _name)))
 for _name in TOOL_COMMANDS:  # drag to pose, live in-betweens, layers, the physics ghost, motion scores
     setattr(Engine, _name, _guarded(mutates=_name not in TOOL_READS)(getattr(Engine, _name)))
 for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS):  # the animation core: each key/channel edit is one undo step
@@ -4297,7 +4300,7 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *FEATHER_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "create_fissure", "crack_along", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *RIG_PART_COMMANDS, *VEHICLE_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *RIG_PART_COMMANDS, *VEHICLE_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS, *TOOL_COMMANDS, *CONTROL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *STRIP_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *VILLAGE_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *PHOTO_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SETTING_COMMANDS, *VIEW_COMMANDS, *SCRIPT_COMMANDS,

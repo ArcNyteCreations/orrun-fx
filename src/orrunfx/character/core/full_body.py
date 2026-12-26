@@ -76,6 +76,10 @@ def _mirror_axis(a: np.ndarray) -> np.ndarray:
     return np.array([a[0], -a[1], -a[2]])
 
 
+# which way each finger spreads (1: to the thumb's side), and how far in and out, degrees
+SPREAD = {"index": (1.0, (-10, 20)), "middle": (1.0, (-10, 10)), "ring": (-1.0, (-10, 15)), "pinky": (-1.0, (-10, 35))}
+
+
 def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[str, np.ndarray, float, float, float]]]]:
     """{left joint: (role, [(dof, world axis, min, max, rest)])} at MHR's rest pose.
 
@@ -134,7 +138,11 @@ def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[st
         for k, (lo, hi) in zip("123", ((-25, 85), (0, 100), (0, 75)), strict=True):
             nxt = {"1": "2", "2": "3", "3": "_null"}[k]
             seg = _unit(p[f"{f}{nxt}"] - p[f"{f}{k}"])
-            out[f"{f}{k}"] = ("finger", [("flexion", np.cross(seg, palm), lo, hi, 0)])
+            dofs = [("flexion", np.cross(seg, palm), lo, hi, 0)]
+            if k == "1":  # apart from the middle finger, which leans to the index
+                way, (near, far) = SPREAD[f]
+                dofs.append(("spread", np.cross(seg, way * across), near, far, 0))
+            out[f"{f}{k}"] = ("finger", dofs)
     for k, (lo, hi) in zip("123", ((-15, 45), (-5, 55), (-10, 75)), strict=True):
         nxt = {"1": "2", "2": "3", "3": "_null"}[k]
         seg = _unit(p[f"thumb{nxt}"] - p[f"thumb{k}"])

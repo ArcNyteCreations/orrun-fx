@@ -91,7 +91,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
     "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "anim_clean_up",
              "anim_smooth", "anim_decimate", "anim_fix_flips", "anim_bake_channels", "skel_info",
-             "skel_export", "pose_drag", "pose_key", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake",
+             "skel_export", "pose_drag", "pose_key", "pose_pin", "list_controls", "pose_joint", "pose_hand", "pose_foot",
+             "limb_travel", "rig_setup", "anim_tween", "anim_inbetween", "anim_bake",
              "anim_layer", "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),

@@ -698,6 +698,9 @@ class Character:
     # format 55 (docs/plans/control-rig.md): what the body's limits do to a pose (character.core.rig.freedom): "warn" shows
     # them and changes nothing, "stop" keeps every pose inside, "off"
     limits: str = "warn"
+    # format 56 (docs/RIG_MODE.md): what the animator set up on the rig: locks, how limbs travel, groups, how controls look
+    # (character.rig_settings); {}: as it comes
+    rig: dict[str, Any] = field(default_factory=dict)
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -727,6 +730,10 @@ class Character:
                 f = float(value) / old
                 object.__setattr__(self, "layers", AL.rescale(self.layers, f))
                 object.__setattr__(self, "speech", [dict(x, start=x["start"] * f) for x in self.speech])
+                if self.rig:
+                    from ..character.rig_settings import rescaled
+
+                    object.__setattr__(self, "rig", rescaled(self.rig, f))
                 for n in ("contacts", "live"):
                     object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
                                                  for x in getattr(self, n)])  # fmt: skip
@@ -1815,6 +1822,10 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         raise ValueError(f"character activation must be one of {ACTIVATION_SOURCES}, got {d['activation']!r}")
     if d.get("limits", "warn") not in BODY_LIMITS:
         raise ValueError(f"character limits must be one of {BODY_LIMITS}, got {d['limits']!r}")
+    if d.get("rig"):
+        from ..character.rig_settings import checked
+
+        d["rig"] = checked(d["rig"])
     if "muscles" in d:
         from ..core.animation import check_keys
 
