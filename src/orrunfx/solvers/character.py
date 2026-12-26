@@ -527,7 +527,7 @@ def check_character(c: Character) -> dict:
             from ..flesh.setup import refusal
 
             TissueSettings.of(c.flesh)
-            why = refusal(ch)
+            why = refusal(ch, c.package)
             if why:
                 raise ValueError(f"character {c.name!r} can't have simulated muscle and skin: {why}")
         else:

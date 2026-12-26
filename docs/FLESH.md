@@ -13,6 +13,10 @@ Gives a character real bones and muscles, fat that moves, and skin that folds an
 **Draft** uses 12 mm pieces for quick looks, **Final** 8 mm. Final takes 1.6 to 2.1 s a frame on an RTX 4090 for a
 body of average detail.
 
+People made by age (`new_person`) work too: the package keeps no skin under their clothes, so the flesh is made in the body they
+were made from and carries the clothes. The bones and muscles are an adult's, so people under 18 are refused, and making a person
+younger than that switches their flesh off.
+
 It works on human bodies only. Head, hands and feet have no simulated flesh; they follow the skeleton.
 
 ## Layers

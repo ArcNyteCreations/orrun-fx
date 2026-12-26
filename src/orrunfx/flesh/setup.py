@@ -24,8 +24,16 @@ def folder(package: str) -> Path:
     return Path(os.path.abspath(package)).parent / "flesh"
 
 
-def refusal(ch) -> str | None:
-    """Why this character can't have simulated flesh (None = it can)."""
+def refusal(ch, package: str = "") -> str | None:
+    """Why this character can't have simulated flesh (None = it can). ``package``: where it is kept, if it is."""
+    from ..character.person import ADULT, spec_of
+
+    try:
+        who = spec_of(package) if package else None
+    except ValueError as e:
+        return str(e)
+    if who is not None and who.age < ADULT:
+        return "the bones and muscles are an adult's, and this person is a child"
     if getattr(ch, "sheet", None) is not None:
         return "its skin is a sheet of points, not a mesh"
     if ch.body is None or ch.body.joint_indices is None:
@@ -63,15 +71,35 @@ def _load(path: Path) -> dict | None:
         return None
 
 
-def fitted(ch, package: str, log=None) -> dict:
-    """name -> (vertices, faces) of the character's bones and muscles; key "" holds how well each lies inside."""
+def surface(ch, package: str, log=None) -> tuple:
+    """(points, triangles, joint indices, joint weights, the import rig's result or None) of the closed skin the flesh is made
+    in. That is the character's own, but a person made with clothes on has no skin under them: theirs is worked out again."""
+    from ..character.person import spec_of, whole_body
+
+    who = spec_of(package) if package else None
+    if who is None or not who.base_layer:
+        return np.asarray(ch.body.points, float), triangles(ch), np.asarray(ch.body.joint_indices), np.asarray(ch.body.joint_weights, float), None
+    from splatchar.bodyrig import rig_mesh
+
+    if log:
+        log("Measuring the body")
+    points, faces = whole_body(who)
+    r = rig_mesh(points, faces)
+    at = {n: i for i, n in enumerate(ch.skeleton.joints)}
+    return points, faces, np.array([at[n] for n in r.joints])[r.joint_indices], np.asarray(r.joint_weights, float), r
+
+
+def fitted(ch, package: str, log=None, skin: tuple | None = None) -> dict:
+    """name -> (vertices, faces) of the character's bones and muscles; key "" holds how well each lies inside. ``skin``: what
+    ``surface`` gave, when the caller has it."""
     from .fit import fit
     from .shapes import BONES, MUSCLES
 
     path = folder(package) / f"fit-{_key(ch)}.npz"
     d = _load(path)
     if d is None:
-        got = fit(ch.body.points, triangles(ch), log=log)
+        points, faces, _ji, _jw, rigged = skin or surface(ch, package, log)
+        got = fit(points, faces, rigged, log=log)
         d = {"inside": np.array([got.report[n][0] for n in [*BONES, *MUSCLES]]), "gap_mm": np.float32(got.gap_mm)}
         for n, (v, f) in got.shapes.items():
             d[n + "|v"], d[n + "|f"] = v.astype(np.float32), f
@@ -91,21 +119,23 @@ def prepare(ch, package: str, settings: TissueSettings, log=None) -> TissueModel
     """The character's tissue model, set up now if it was not yet. Raises ValueError for one that can't have it."""
     from . import tissue
 
-    why = refusal(ch)
+    why = refusal(ch, package)
     if why:
         raise ValueError(f"no muscle and skin simulation for this character: {why}")
-    d = fitted(ch, package, log)
-    shapes = shapes_of(d)
     path = tissue_path(ch, package, settings.cell, settings.region)
     t = _load(path)
-    if t is None:
-        b, joints = ch.body, list(ch.skeleton.joints)
-        ji, jw = np.asarray(b.joint_indices), np.asarray(b.joint_weights, float)
+    if t is not None:
+        shapes = shapes_of(fitted(ch, package, log))
+    else:
+        skin = surface(ch, package, log)
+        shapes = shapes_of(fitted(ch, package, log, skin))
+        points, faces, ji, jw, _rigged = skin
+        joints = list(ch.skeleton.joints)
         bind = np.asarray(ch.skeleton.bind, float)
-        t = tissue.build(shapes, b.points, triangles(ch), joints, bind, ji, jw, settings.cell, settings.region, log)
-        t["rim_w"] = joint_weights(np.asarray(b.points, float), ji, jw, len(joints), t["x"][t["rim"]])
-        t |= Chest(shapes, b.points, triangles(ch)).tissue(t)
-        t |= Groin(shapes, b.points, triangles(ch)).tissue(t)
+        t = tissue.build(shapes, points, faces, joints, bind, ji, jw, settings.cell, settings.region, log)
+        t["rim_w"] = joint_weights(points, ji, jw, len(joints), t["x"][t["rim"]])
+        t |= Chest(shapes, points, faces).tissue(t)
+        t |= Groin(shapes, points, faces).tissue(t)
         _save(path, **t)
         t = _load(path)
         if t is None:

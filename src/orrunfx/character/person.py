@@ -646,3 +646,12 @@ def spec_of(package: str | Path) -> Spec | None:
         return Spec(**fields)
     except (TypeError, KeyError, ValueError) as e:
         raise ValueError(f"{f}: damaged ({e})") from None
+
+
+def whole_body(spec: Spec) -> tuple[np.ndarray, np.ndarray]:
+    """(points, triangles) of the closed body a clothed person was made from, for the flesh simulation's set-up. The package
+    itself keeps only what shows; this is not saved as a mesh."""
+    d = data()
+    skin = d["quads"][d["part"] == list(d["part_names"]).index("body")]
+    used, lut = np.unique(skin, return_inverse=True)
+    return shape(spec)[used], triangles(lut.reshape(skin.shape))

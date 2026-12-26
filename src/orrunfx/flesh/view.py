@@ -184,7 +184,7 @@ def anatomy_at(engine_scene, name: str, t: float, held: dict, skin=None, want=("
     key = setup._key(ch)
     a = held.get(key)
     if a is None:
-        if setup.refusal(ch) or not (setup.folder(c.package) / f"fit-{key}.npz").exists():
+        if setup.refusal(ch, c.package) or not (setup.folder(c.package) / f"fit-{key}.npz").exists():
             return None
         held.clear()
         a = held[key] = Anatomy(ch, c.package)
