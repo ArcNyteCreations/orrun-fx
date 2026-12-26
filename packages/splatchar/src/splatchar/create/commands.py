@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""create_* commands (CLI, MCP and the Orrun FX Character tab): sliders, presets, tiers, batches.
+"""create_* commands (CLI, MCP and the Orrastra Character tab): sliders, presets, tiers, batches.
 
 Identity coefficients travel as JSON lists. ``assets``/``lod`` pick MHR's identity shapes (or set
 MHR_ASSETS); without them the bundled body with synthetic modes is used, so every command works

@@ -18,7 +18,7 @@ API_VERSION = "1.45"  # major.minor; 1.4 adds the animation core and skeleton sc
 
 # command -> {"since": app version it was deprecated in, "use": what replaces it, "removed_in": app version}
 DEPRECATED: dict[str, dict[str, str]] = {
-    # FR8: Orrun Render renders hair as strands; .usda/.usdc paths forward to export_hair, .npz is refused
+    # FR8: Orrastra Render renders hair as strands; .usda/.usdc paths forward to export_hair, .npz is refused
     "export_hair_splats": {"since": "0.1.0-rc.1", "use": "export_hair", "removed_in": "0.3.0"},
 }
 
@@ -28,4 +28,4 @@ def deprecation_note(name: str) -> str:
     d = DEPRECATED.get(name)
     if not d:
         return ""
-    return (f"DEPRECATED since orrun-fx {d['since']}, removed in {d['removed_in']}: use {d['use']} instead. ")
+    return (f"DEPRECATED since Orrastra {d['since']}, removed in {d['removed_in']}: use {d['use']} instead. ")

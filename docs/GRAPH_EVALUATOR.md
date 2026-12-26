@@ -78,8 +78,8 @@ command-line run gets them back instead of cooking again.
   of the same node at the same frame replaces it, so dragging a slider writes only where it stops. At exit,
   waiting values get up to 5 s.
 
-Where: `ORRUNFX_NODE_CACHE_DIR`, else `%LOCALAPPDATA%\orrun-fx\nodes` (Windows), `~/Library/Caches/orrun-fx/nodes`
-(macOS), `$XDG_CACHE_HOME/orrun-fx/nodes` or `~/.cache/orrun-fx/nodes` (Linux). `ORRUNFX_NODE_CACHE=0` turns it
+Where: `ORRUNFX_NODE_CACHE_DIR`, else `%LOCALAPPDATA%\Orrastra\nodes` (Windows), `~/Library/Caches/orrastra/nodes`
+(macOS), `$XDG_CACHE_HOME/orrastra/nodes` or `~/.cache/orrastra/nodes` (Linux). `ORRUNFX_NODE_CACHE=0` turns it
 off. MCP / commands: `node_cache_info`, `clear_node_cache`. Command line: `--node-cache DIR`, `--no-node-cache`.
 Tests run with it off (conftest) unless `ORRUNFX_NODE_CACHE=1`; `tests/core/test_nodecache.py` covers it.
 
@@ -152,7 +152,7 @@ downstream (numpy, the Rust core, the disk node cache, pickling) sees a plain `n
   every output span by span into spill: Scatter v2 goes to 2^31 - 1 points (Warp's per-array cap). Too much for
   RAM and disk fails cleanly in spill.
 - **Containers.** Free RAM is capped by the cgroup limit, and big RAM arrays handed out but not yet written count
-  as used. The default spill folder is the user's cache folder (`.../orrun-fx/spill`), never `/tmp`, which is
+  as used. The default spill folder is the user's cache folder (`.../orrastra/spill`), never `/tmp`, which is
   RAM-backed tmpfs on many Linux systems. Without `posix_fallocate` (macOS) zeros are written up front.
 
 Also on row spans now (same bits as before, `tests/core/test_rows.py` with and without the Rust core, and with

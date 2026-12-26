@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Where the light core ends and the extras begin.
 
-Orrun FX (the frozen app, its MCP server and its solvers) imports only the modules in
+Orrastra (the frozen app, its MCP server and its solvers) imports only the modules in
 ``CORE_MODULES``. They need numpy, Warp and USD and nothing else: no torch, gsplat, scipy, mcp
 or Pillow at import time, and none of the extras packages below. The extras keep their heavy
 imports inside the functions that use them, so every module still imports when those are missing

@@ -97,7 +97,7 @@ def render(tag: str, previous: str | None, prs: list[tuple[int | None, str]], si
     version = tag.removeprefix("v")
     preview = "-" in version
     channel = "preview" if preview else "stable"
-    lines = [f"# Orrun FX {version}", ""]
+    lines = [f"# Orrastra {version}", ""]
     lines += [f"{'Pre-release on the **preview** channel' if preview else 'Release on the **stable** channel'}. "
               "Windows 10/11, 64-bit. Help > Check for Updates looks at the "
               f"{channel} channel unless you change it in Preferences.", ""]
@@ -109,7 +109,7 @@ def render(tag: str, previous: str | None, prs: list[tuple[int | None, str]], si
         lines += ["## Known limitations", ""]
         lines += [f"- {text} ([#{i}](https://github.com/{repo}/issues/{i}))" if i else f"- {text}" for i, text in still]
         lines += [""]
-    exe = f"orrunfx-{version}-setup.exe"
+    exe = f"orrastra-{version}-setup.exe"
     lines += ["## Download and check", "",
               f"- `{exe}`: the installer (per-user, no admin needed).",
               "- `SHA256SUMS.txt`: in PowerShell, `Get-FileHash " + exe + "` must match its line.",

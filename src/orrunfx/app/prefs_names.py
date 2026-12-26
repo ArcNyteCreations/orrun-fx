@@ -151,7 +151,7 @@ NAMES: dict[str, str] = {
 }
 
 TIPS: dict[str, str] = {
-    "setting.keymap.overrides": "Your own keys over the Orrun keymap (Blender's keys, Houdini's in the network)",
+    "setting.keymap.overrides": "Your own keys over the Orrastra keymap (Blender's keys, Houdini's in the network)",
     "setting.interface.scale": "Scale text, spacing and controls (for high-DPI screens and reading distance)",
     "setting.interface.tooltips": "Show help when the mouse rests over a control",
     "setting.interface.mouse_hints": "Show what each mouse button does in the area under the mouse",

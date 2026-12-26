@@ -247,7 +247,7 @@ class Link:
 
     def _textures(self, _v=None) -> None:
         set_t = getattr(self.w.viewport, "set_textures", None)
-        if set_t is not None:  # the Vulkan view's Rendered mode (Orrun Render's surface tiles)
+        if set_t is not None:  # the Vulkan view's Rendered mode (Orrastra Render's surface tiles)
             set_t(self.prefs.get("viewport.textures"), int(self.prefs.get("viewport.texture_budget")) << 20)
 
     def _film_preview(self, on: bool) -> None:

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """C2: the detail recipe (fingerprints, minutiae, pores, Langer's lines, microrelief, creases) generated from a
-family member, baked into its skin stores and read by Orrun Render (the tests that read through Orrun Render skip
+family member, baked into its skin stores and read by Orrastra Render (the tests that read through Orrastra Render skip
 where experimental/orrun-render is not installed)."""
 
 import dataclasses
@@ -108,7 +108,7 @@ def test_hand_stores_carry_the_recipe(src, tmp_path):
     assert meta["tile_channels"]["pores"]["scale"] == pytest.approx(list(RM.RECIPE["pores"][1]))
     back = B.open_store(tmp_path / "h")
     np.testing.assert_allclose(back.recipe["singular"], sing)
-    # Orrun Render reads it: physical values, singular points and creases
+    # Orrastra Render reads it: physical values, singular points and creases
     pytest.importorskip("orrunrender")  # the renderer's reader (experimental/orrun-render; not in the main CI env)
     from orrunrender import field_store
     from orrunrender import recipe as R

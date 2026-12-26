@@ -368,7 +368,7 @@ jobs:
           gh release upload look-tests -R "$REPO" --clobber stills/*
           args=$(cd stills && for f in *.png; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done; true)
           python -m orrunfx.cloud.look_judge post --repo "$REPO" --name fr7 --sha "${{ github.sha }}" --run "$RUN" \
-            --note "Orrun Render (orrun) beside its reference of the same shot (cycles / mitsuba): skin, vellus hair, props. The numbers are in the run's report; the owner's blind A/B page is the release asset fr7-$RUN-blind-ab.html" $args
+            --note "Orrastra Render (orrun) beside its reference of the same shot (cycles / mitsuba): skin, vellus hair, props. The numbers are in the run's report; the owner's blind A/B page is the release asset fr7-$RUN-blind-ab.html" $args
 
   cleanup:
     needs: [start, measure]

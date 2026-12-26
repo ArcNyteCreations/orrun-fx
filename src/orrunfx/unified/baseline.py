@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """U0: the baseline the unified material field has to beat (docs/UNIFIED_FIELD.md).
 
-One reference object, a field model, is turned into every element kind Orrun FX uses today, with today's own
+One reference object, a field model, is turned into every element kind Orrastra uses today, with today's own
 code: quads and triangles (the narrow-band mesher), splats (splatchar's bound ``SplatSet`` and the compact
 ``SplatStore``), particles (a ``Geometry`` wire), strands (``hair.Strands`` and their hair Gaussians), gas
 voxels (the sparse ``TileGrid``) and the streamed folders on disk (``orrunfx.stream/1``, meshstream, VDB).

@@ -115,9 +115,9 @@ def available() -> tuple[bool, str]:
 
 
 def has_buckling() -> bool:
-    """Whether the loaded ZOZO is Orrun FX's build, which adds buckling to shell bending.
+    """Whether the loaded ZOZO is Orrastra's build, which adds buckling to shell bending.
 
-    Upstream ZOZO has no buckling; Orrun FX builds ZOZO with a small patch (packaging/zozo/buckling.patch)
+    Upstream ZOZO has no buckling; Orrastra builds ZOZO with a small patch (packaging/zozo/buckling.patch)
     that adds the ``bend-buckle-ratio`` and ``bend-buckle-curvature`` shell parameters.
     """
     _frontend()
@@ -134,7 +134,7 @@ def drop_write_guard(root: str) -> bool:
 
     A release carries ``.ppf-selfcontained`` at its root. With it, ``import frontend`` adds an audit
     hook to the whole Python process that refuses every write outside the ZOZO folder (caches, renders,
-    project files), and the solver confines its own output the same way. Orrun FX runs ZOZO inside its
+    project files), and the solver confines its own output the same way. Orrastra runs ZOZO inside its
     own process and writes its caches elsewhere, so it removes the marker when it installs or loads ZOZO
     (Tora's decision, 2026-12-12). Returns whether a marker was removed.
     """
@@ -785,7 +785,7 @@ class ZozoClothSolver:
         vals = [self._sheet_values(f) for f in fabrics]
         if any(v["bend-buckle-ratio"] < 1 for v in vals) and not has_buckling():
             name = next(f.name for f, v in zip(fabrics, vals, strict=True) if v["bend-buckle-ratio"] < 1)
-            raise ValueError(f"material {name!r} buckles, which needs Orrun FX's own ZOZO build; reinstall ZOZO")
+            raise ValueError(f"material {name!r} buckles, which needs Orrastra's own ZOZO build; reinstall ZOZO")
         o.param.set("model", "stvk")
         for key in vals[0]:
             col = np.array([v[key] for v in vals], float)
@@ -1373,7 +1373,7 @@ class ZozoClothSolver:
 
 
 # -- installing a ZOZO release ----------------------------------------------------------------------
-# Orrun FX ships its own ZOZO build (upstream plus packaging/zozo/*.patch: buckling), released in the
+# Orrastra ships its own ZOZO build (upstream plus packaging/zozo/*.patch: buckling), released in the
 # orrun-fx repository under tags "zozo-..." by .github/workflows/zozo-release.yml. Until one exists for
 # this machine, the upstream release is used (it lacks buckling).
 RELEASES = "https://api.github.com/repos/ArcNyteCreations/orrun-fx/releases"
@@ -1498,7 +1498,7 @@ def install(dest: str, tag: str = "", token: str | None = None) -> str:
 def main(argv=None) -> int:
     import argparse
 
-    ap = argparse.ArgumentParser(description="ZOZO contact solver for Orrun FX cloth")
+    ap = argparse.ArgumentParser(description="ZOZO contact solver for Orrastra cloth")
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("install", help="download the release for this machine; prints the folder for ORRUNFX_ZOZO_ROOT")
     i.add_argument("--dest", required=True)

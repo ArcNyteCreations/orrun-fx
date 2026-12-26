@@ -29,9 +29,9 @@ of particle mass, substep count and frame rate, and easy for an agent to tune.
 The field is phase 2's :class:`splatchar.muscles.MuscleField`, evaluated in the kernel
 row by row exactly as its numpy ``sdf`` does (see :mod:`.field`).
 
-The class follows the solver adapter shape of Orrun FX (``name``, ``substeps``,
+The class follows the solver adapter shape of Orrastra (``name``, ``substeps``,
 ``build``, ``step(dt)``, ``reset``, ``stats``) so it can later be registered there as
-a solver, but it imports nothing from Orrun FX.
+a solver, but it imports nothing from Orrastra.
 """
 
 from __future__ import annotations
@@ -877,7 +877,7 @@ class FleshSolver:
 
     def set_targets(self, anchors: np.ndarray, prims: F.Primitives) -> None:
         """Lower level than :meth:`set_pose`: give anchors and field primitives directly
-        (for example from phase 2's muscle field, or from Orrun FX's coupler)."""
+        (for example from phase 2's muscle field, or from Orrastra's coupler)."""
         self._begin_frame(prims)
         self.anchor1.assign(np.asarray(np.asarray(anchors, np.float64) - self.origin, np.float32))
         self._anchors_np = np.asarray(anchors, np.float64)

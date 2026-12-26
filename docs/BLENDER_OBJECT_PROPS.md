@@ -1,13 +1,13 @@
 # Blender object settings: inventory diff
 
-Every user-facing setting of Blender's `Object` (rna_object.cc) and where it lives in Orrun FX, so gaps stay
+Every user-facing setting of Blender's `Object` (rna_object.cc) and where it lives in Orrastra, so gaps stay
 visible (bible v3 section 6, plan B6). "Have" settings are in the object settings schema
 (`src/orrunfx/scene/object_props.py`) and reachable in the Lens trays; the home column says what acts on them
 today (renders, the viewport, or "stored": kept in the file and undoable, nothing reads it yet). `tests/app/test_lens_trays.py`
 fails when a schema setting has no row in the Lens, and `tests/app/test_object_props_inventory.py` when the schema
 names a Blender property this table does not list.
 
-| Blender area | Object property | Status | Orrun FX home |
+| Blender area | Object property | Status | Orrastra home |
 |---|---|---|---|
 | Transform | `location` | Have | Data tray (the type's position) |
 | Transform | `rotation_euler` | Have | Data tray (rotation where the type has one) |

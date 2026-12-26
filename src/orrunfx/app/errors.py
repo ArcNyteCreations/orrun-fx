@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..folders import app_dir
 from .theme import TOKENS
 
 LOG_NAME = "orrunfx.log"
@@ -56,14 +57,14 @@ TOAST_MS = 12000
 
 
 def log_dir() -> Path:
-    """Where the log goes: ORRUNFX_LOG_DIR, else %LOCALAPPDATA%\\orrun-fx\\logs on Windows, else
-    $XDG_STATE_HOME (or ~/.local/state)/orrun-fx/logs."""
+    """Where the log goes: ORRUNFX_LOG_DIR, else %LOCALAPPDATA%\\Orrastra\\logs on Windows, else
+    $XDG_STATE_HOME (or ~/.local/state)/orrastra/logs."""
     if os.environ.get("ORRUNFX_LOG_DIR"):
         return Path(os.environ["ORRUNFX_LOG_DIR"])
     if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
-        return Path(os.environ["LOCALAPPDATA"]) / "orrun-fx" / "logs"
+        return app_dir(os.environ["LOCALAPPDATA"]) / "logs"
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(base) / "orrun-fx" / "logs"
+    return app_dir(base) / "logs"
 
 
 def summary(exc_type, exc, tb) -> tuple[str, str]:

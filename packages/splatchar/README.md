@@ -2,13 +2,13 @@
 
 A character pipeline built on Gaussian splats instead of polygons, and built from the inside out.
 
-> **Part of Orrun FX.** This package moved here on 12 December 2026 from the private repo
+> **Part of Orrastra.** This package moved here on 12 December 2026 from the private repo
 > `ToraEch/Anatomical-splat-character`, with its history (`git log -- packages/splatchar`). PR numbers
 > in the imported commit messages are written as `ToraEch/Anatomical-splat-character#N` and refer to
-> that repo, not to orrun-fx. Its docs are in [docs/characters](../../docs/characters/), its CI is the
+> that repo, not to Orrastra. Its docs are in [docs/characters](../../docs/characters/), its CI is the
 > `char-*` workflows in `.github/workflows/` (they run only when files here change), and GPU jobs
-> start RunPod pods through Orrun FX's own launcher (`src/orrunfx/cloud/runpod.py`). The plan for
-> what comes next (core split, Orrun FX adapter, colliders, polygon and splat tracks) is
+> start RunPod pods through Orrastra's own launcher (`src/orrunfx/cloud/runpod.py`). The plan for
+> what comes next (core split, Orrastra adapter, colliders, polygon and splat tracks) is
 > [docs/characters/orrun-fx-merge-plan.md](../../docs/characters/orrun-fx-merge-plan.md).
 
 ## The idea
@@ -48,14 +48,14 @@ pytest
 
 ## Core and extras
 
-Orrun FX imports only the light core (`splatchar.core.CORE_MODULES`: anatomy field, skeleton and MHR
+Orrastra imports only the light core (`splatchar.core.CORE_MODULES`: anatomy field, skeleton and MHR
 loader, skin sheet, flesh solver, implants, validator, package reader and writer, GPU posing), which
 needs numpy, Warp and OpenUSD and nothing else. Everything else is an extra with its heavy imports
 inside the functions that use them:
 
 | Extra | Installs | For |
 | --- | --- | --- |
-| (none) | numpy, `warp-lang>=1.20`, `usd-core>=26.3` | the core, inside the Orrun FX app |
+| (none) | numpy, `warp-lang>=1.20`, `usd-core>=26.3` | the core, inside the Orrastra app |
 | `look` | Pillow | captures, condition maps, the Splat Painter |
 | `splat` | Pillow, torch, gsplat | appearance fitting and our splat renderer (RunPod image, or a `python-tool` component) |
 | `spike` | scipy | coverage metrics, some fits |

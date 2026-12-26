@@ -12,7 +12,7 @@ Both viewports (vk.viewport.VulkanViewport and viewport.Viewport) ask this modul
 Colours here never use the chrome's signal cyan or latch amber (``FORBIDDEN``): a solver colour too close to
 either is turned away from it (``away_from_signals``).
 
-Rendered (Orrun Render's real-time path tracing) is a hook only: ``register_renderer`` hands the view to the
+Rendered (Orrastra Render's real-time path tracing) is a hook only: ``register_renderer`` hands the view to the
 renderer, and the leg button shows only once a renderer has registered (docs/handoff/TRACKS.md, gate R8). The
 app never imports the renderer.
 """
@@ -262,9 +262,9 @@ def heat_rgb(values, rng: tuple[float, float]) -> np.ndarray:
     return ramp((np.asarray(values, float) - lo) / max(hi - lo, 1e-12))
 
 
-# -- Rendered: the hook to Orrun Render (gate R8) ------------------------------------------------------------
+# -- Rendered: the hook to Orrastra Render (gate R8) ------------------------------------------------------------
 class Renderer(Protocol):
-    """What Orrun Render registers once the owner promotes it into the app."""
+    """What Orrastra Render registers once the owner promotes it into the app."""
 
     def start(self, viewport) -> None:
         """Take over drawing ``viewport`` (real-time path tracing)."""
@@ -278,7 +278,7 @@ _listeners: list = []  # weak references to callbacks told when the renderer com
 
 
 def register_renderer(r: Renderer | None) -> None:
-    """Called by Orrun Render when it is promoted; None takes it away. Open windows rebuild their view-mode
+    """Called by Orrastra Render when it is promoted; None takes it away. Open windows rebuild their view-mode
     buttons (``on_renderer_change``), so the Rendered button follows."""
     global _renderer
     _renderer = r

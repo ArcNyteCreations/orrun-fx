@@ -164,7 +164,7 @@ def _write_geo(ch: Character, path: Path):
             "st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.faceVarying
         )
         pv.Set(Vt.Vec2fArray.FromNumpy(np.asarray(b.uvs, np.float32)))
-    # collision proxy for Orrun FX cloth, InsideOut's convention: inherits the body
+    # collision proxy for Orrastra cloth, InsideOut's convention: inherits the body
     proxy = st.DefinePrim(f"/{ch.root}/{C.GEO}/{C.BODY}{C.PROXY_SUFFIX}", "Mesh")
     proxy.GetInherits().AddInherit(Sdf.Path(f"/{ch.root}/{C.GEO}/{C.BODY}"))
     UsdGeom.Imageable(proxy).CreatePurposeAttr(UsdGeom.Tokens.proxy)

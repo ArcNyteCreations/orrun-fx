@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The light core imports with torch, gsplat, scipy, mcp and Pillow missing, and never loads an extra.
 
-Orrun FX freezes the core into its app, where none of the heavy packages exist. Each check runs in
+Orrastra freezes the core into its app, where none of the heavy packages exist. Each check runs in
 a fresh interpreter with those packages blocked, so a module-level ``import torch`` anywhere fails here.
 """
 

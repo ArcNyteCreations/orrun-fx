@@ -4,7 +4,7 @@
 The real app window (Stage layout) with the viewport at 1920 x 1080 device pixels, on a real swapchain:
 
 - present: the native surface presents (``present_mode == "swapchain"``);
-- 1080p30: Rendered (Orrun Render's Slang real-time path tracing of a field) under 33.3 ms of GPU per frame;
+- 1080p30: Rendered (Orrastra Render's Slang real-time path tracing of a field) under 33.3 ms of GPU per frame;
   Solid and Lit are reported;
 - glass: the Stage's GPU glass (blur, probe, shapes, widget pictures) within ``glass_tokens.BUDGET_MS`` at working
   clocks, composed back to back in every view (the in-frame cost under Rendered is reported, not gated: issue 514);

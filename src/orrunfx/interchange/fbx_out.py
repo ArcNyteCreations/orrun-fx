@@ -185,20 +185,20 @@ class _Writer:
         head = Rec("FBXHeaderExtension")
         for k, v in (("FBXHeaderVersion", 1003), ("FBXVersion", 7400), ("EncryptionType", 0)):
             head.add(k, _I32(v))
-        head.add("Creator", "Orrun FX")
+        head.add("Creator", "Orrastra")
         info = head.add("SceneInfo", _named("GlobalInfo", "SceneInfo"), "UserData")
         info.add("Type", "UserData")
         info.add("Version", _I32(100))
         p = info.add("Properties70")
         for who in ("Original", "LastSaved"):
             p.add("P", who, "Compound", "", "")
-            p.prop(f"{who}|ApplicationName", "string", "Orrun FX")
+            p.prop(f"{who}|ApplicationName", "string", "Orrastra")
         documents = Rec("Documents")
         documents.add("Count", _I32(1))
         one = documents.add("Document", self.id(), "Scene", "Scene")
         one.add("Properties70").prop("ActiveAnimStackName", "string", "shot" if self.moving else "")
         one.add("RootNode", 0)
-        return [head, Rec("FileId", _FILE_ID), Rec("CreationTime", _TIME), Rec("Creator", "Orrun FX"), self._settings(),
+        return [head, Rec("FileId", _FILE_ID), Rec("CreationTime", _TIME), Rec("Creator", "Orrastra"), self._settings(),
                 documents, Rec("References"), self._definitions(), self.objects, self.links, self._takes()]
 
     def id(self) -> int:

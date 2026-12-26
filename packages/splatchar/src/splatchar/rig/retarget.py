@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Retarget motion to any skeleton on the control rig (anatomical rig A8, orrun-fx docs/characters/anatomical-rig.md).
+"""Retarget motion to any skeleton on the control rig (anatomical rig A8, Orrastra docs/characters/anatomical-rig.md).
 
 A source ``Motion`` (world joint positions per frame: a BVH file through ``rig.bvh``, or another of our rigs) drives
 a target character through its control rig, not by copying joint angles:

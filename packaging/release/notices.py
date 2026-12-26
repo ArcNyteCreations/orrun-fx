@@ -348,9 +348,9 @@ def audit(items: list[Item], pol: dict) -> list[str]:
 def render(items: list[Item], app_version: str) -> str:
     rule = "=" * 100
     head = [
-        f"Orrun FX {app_version}: third-party notices",
+        f"Orrastra {app_version}: third-party notices",
         "",
-        "Orrun FX is free software under the GNU General Public License, version 3 or later (LICENSE.txt in this",
+        "Orrastra is free software under the GNU General Public License, version 3 or later (LICENSE.txt in this",
         "folder), with an additional permission to combine it with NVIDIA's CUDA libraries",
         "(LICENSE-CUDA-EXCEPTION.txt). Its source code, and how to get the source of the GPL and LGPL parts below, is described in",
         "docs/LICENSING.md at https://github.com/ArcNyteCreations/orrun-fx (the release's tag holds the exact source).",

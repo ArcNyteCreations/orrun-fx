@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Phase M2 gate: an agent builds, poses and caches a character through Orrun FX's MCP server alone."""
+"""Phase M2 gate: an agent builds, poses and caches a character through Orrastra's MCP server alone."""
 
 from __future__ import annotations
 

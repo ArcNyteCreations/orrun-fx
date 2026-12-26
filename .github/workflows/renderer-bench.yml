@@ -1,4 +1,4 @@
-# Orrun Render vs Cycles on the RTX 4090 (experimental/orrun-render). Same scenes, same camera, same
+# Orrastra Render vs Cycles on the RTX 4090 (experimental/orrun-render). Same scenes, same camera, same
 # bounces: converged agreement (FLIP), equal-time noise (relMSE) and samples per second, plus the furnace
 # tests. Writes the table to the job log and summary and uploads the images.
 #

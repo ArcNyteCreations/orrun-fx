@@ -353,7 +353,7 @@ def test_outlines_are_clean(vk_app):
 
 
 def test_rendered_path_traces_the_displayed_field(vk_app):
-    """Rendered: Orrun Render's Slang path tracer draws the displayed field (its brick store read as the
+    """Rendered: Orrastra Render's Slang path tracer draws the displayed field (its brick store read as the
     renderer's BrickSet); a still view keeps asking for frames while it converges."""
     from types import SimpleNamespace
 

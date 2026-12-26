@@ -60,7 +60,7 @@ class MuscleSimSettings:
     cull_refresh: int = 1  # frames between candidate refreshes
     gravity: tuple[float, float, float] = (0.0, 0.0, 0.0)  # the modelled rest shape already holds gravity sag
     # a held pose sleeps: once the pose and activation stay the same and every knot is slower than sleep_speed
-    # for quiet_time, frames cost nothing until the pose or activation changes (orrun-fx docs/SPARSE_SOLVERS.md)
+    # for quiet_time, frames cost nothing until the pose or activation changes (Orrastra docs/SPARSE_SOLVERS.md)
     sleep: bool = True
     sleep_speed: float = 5.0e-3  # m/s (a full body at rest keeps ~2-3 mm/s of contact jitter; 0.1 mm a frame)
     quiet_time: float = 0.25  # s

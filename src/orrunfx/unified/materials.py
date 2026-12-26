@@ -511,7 +511,7 @@ def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.n
     as ``(N . T_f, N . B_f, N . n)`` mapped by ``(v + 1) * 127.5`` (BC5 keeps the first two; z is rebuilt).
     ``frame="normal-axis"``: ``N`` in the facing's own axes instead, ``(N . e_au, N . e_av, N . e_f)`` with ``e_f``
     the facing direction: the read needs no surface normal, so it can't inherit the field normal's difference from
-    the mesh's vertex normal (SciFi Helmet: 7.8 deg median) or its rounding ripple (Orrun Render FR3)."""
+    the mesh's vertex normal (SciFi Helmet: 7.8 deg median) or its rounding ripple (Orrastra Render FR3)."""
     n, t, b = shading_frames(part, tri, bary)
     x = np.asarray(values, np.float64) / 255 * 2 - 1
     N = x[:, :1] * t + x[:, 1:2] * b + x[:, 2:3] * n

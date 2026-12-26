@@ -1,6 +1,6 @@
 # Moving shots between tools
 
-Orrun FX reads and writes USD, Alembic, glTF and FBX, so a shot can start or finish in Blender, Maya, Houdini, Unreal
+Orrastra reads and writes USD, Alembic, glTF and FBX, so a shot can start or finish in Blender, Maya, Houdini, Unreal
 or any other tool that knows one of them. The same files go in and out with no window open, for scripts and farms.
 
 ## What goes where

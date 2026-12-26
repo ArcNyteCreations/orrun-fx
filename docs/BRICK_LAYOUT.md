@@ -1,7 +1,7 @@
 # Brick layout: one index for every reader
 
 The unified field's brick stores (U1, `orrunfx.unified.bricks`, saved as `orrunfx.stream/1` folders of kind
-"bricks") are read by four codes: numpy (`bricks.py`), Rust (`native/orrunfx-core/src/bricks.rs`), Slang (Orrun
+"bricks") are read by four codes: numpy (`bricks.py`), Rust (`native/orrunfx-core/src/bricks.rs`), Slang (Orrastra
 Render, `slang/field.slang`) and GLSL (the viewport). Until now each looked bricks up its own way: binary search over
 the sorted Morton keys, once per level, and a dense per-level index texture in the viewport. This page is the
 one runtime layout they all use instead. The file format doesn't change: the index is built from a store's

@@ -701,7 +701,7 @@ def _bake(ctx, inputs, p):
 
 
 def bake_dir(folder: str = "") -> Path:
-    """The folder bakes go to: the node's own, else ``ORRUNFX_BAKE_DIR``, else ``<user cache>/orrun-fx/bakes``."""
+    """The folder bakes go to: the node's own, else ``ORRUNFX_BAKE_DIR``, else ``<user cache>/orrastra/bakes``."""
     if folder:
         return Path(folder)
     env = os.environ.get("ORRUNFX_BAKE_DIR")

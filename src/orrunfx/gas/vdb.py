@@ -198,7 +198,7 @@ def _bounds(roots) -> tuple[tuple, tuple, int]:
     return tuple(int(v) for v in np.min(mins, 0)), tuple(int(v) for v in np.max(maxs, 0)), count
 
 
-def vdb_bytes(grids: list[VdbGrid], creator: str = "Orrun FX") -> bytes:
+def vdb_bytes(grids: list[VdbGrid], creator: str = "Orrastra") -> bytes:
     """The bytes of a .vdb file holding ``grids``."""
     names = [g.name for g in grids]
     if len(set(names)) != len(names):
@@ -238,7 +238,7 @@ def vdb_bytes(grids: list[VdbGrid], creator: str = "Orrun FX") -> bytes:
     return bytes(data)
 
 
-def write_vdb(path: str | Path, grids: list[VdbGrid], creator: str = "Orrun FX") -> Path:
+def write_vdb(path: str | Path, grids: list[VdbGrid], creator: str = "Orrastra") -> Path:
     """Write ``grids`` to ``path`` (atomically: a reader never sees half a file)."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)

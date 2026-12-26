@@ -1,4 +1,4 @@
-# Known vulnerabilities in what Orrun FX depends on (backlog B40): pip-audit on every package in uv.lock and
+# Known vulnerabilities in what Orrastra depends on (backlog B40): pip-audit on every package in uv.lock and
 # cargo-deny's RustSec advisories for the compiled core. Weekly, by hand, and on PRs that change a lockfile.
 # New advisories appear without any change here, so the weekly run is the one that matters; fix a finding by
 # upgrading the package in the lock (`uv lock --upgrade-package <name>`, `cargo update -p <crate>`).

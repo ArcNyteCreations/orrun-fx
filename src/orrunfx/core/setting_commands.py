@@ -195,7 +195,7 @@ class SettingCommands:
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
             if d["format"] > PRESET_FORMAT:
-                raise CommandError(f"preset {name!r} was saved by a newer Orrun FX: update to use it")
+                raise CommandError(f"preset {name!r} was saved by a newer Orrastra: update to use it")
             if not isinstance(d["settings"], dict):
                 raise TypeError("settings")
             return d["settings"]

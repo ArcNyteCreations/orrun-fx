@@ -109,7 +109,7 @@ def build_character(spec: dict, assets: str = "", settings: OutputSettings | Non
         [],
         body_model="mhr",
         measurements={"height_cm": round(height * 100, 2)},
-        source=f"made in Orrun FX: {basis.source}; tier {spec['tier']}",
+        source=f"made in Orrastra: {basis.source}; tier {spec['tier']}",
     )
     if settings.surfels > 0:
         ch.splats = seed_surfels(pts, basis.faces, settings.surfels, seed=int(spec.get("seed", 0)))
@@ -139,7 +139,7 @@ def publish_spec(spec: dict, out_dir: str | Path, assets: str = "", note: str = 
 
     settings = resolve(spec["tier"], spec.get("outputs"))
     ch = build_character(spec, assets, settings)
-    pub = publish(ch, out_dir, note=note or f"made in Orrun FX ({spec['tier']})")
+    pub = publish(ch, out_dir, note=note or f"made in Orrastra ({spec['tier']})")
     return {
         "path": str(pub.path),
         "version": pub.version,

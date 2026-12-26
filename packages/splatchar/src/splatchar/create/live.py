@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Reshape a loaded character to new identity coefficients, in memory, without republishing.
 
-Orrun FX keeps a character's identity on its scene object; the character solver calls
+Orrastra keeps a character's identity on its scene object; the character solver calls
 ``reshape`` on the package it read and simulates the result. The body points become the basis'
 body for those coefficients, the skeleton is refitted to them, the skin sheet (when there is one)
 is carried along by its nearest body points, and surfels follow by themselves: triangle-bound ones

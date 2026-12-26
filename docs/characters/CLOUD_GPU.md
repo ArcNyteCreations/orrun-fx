@@ -1,6 +1,6 @@
 # Cloud GPU (RunPod)
 
-Character GPU jobs launch from GitHub Actions onto RunPod pods through Orrun FX's own launcher (`src/orrunfx/cloud/runpod.py`, see [../CLOUD_GPU.md](../CLOUD_GPU.md)); the workflows are `.github/workflows/char-gpu-*.yml`. Each run starts its own one-job pod. **Character workflows never run on the self-hosted runner on Tora's PC**: the pod job's `runs-on` names that run's own pod label, and fork pull requests never start a pod.
+Character GPU jobs launch from GitHub Actions onto RunPod pods through Orrastra's own launcher (`src/orrunfx/cloud/runpod.py`, see [../CLOUD_GPU.md](../CLOUD_GPU.md)); the workflows are `.github/workflows/char-gpu-*.yml`. Each run starts its own one-job pod. **Character workflows never run on the self-hosted runner on Tora's PC**: the pod job's `runs-on` names that run's own pod label, and fork pull requests never start a pod.
 
 ## Tiers
 
@@ -16,14 +16,14 @@ A light job estimated at over an hour on a 4090 moves to a faster card (`FAST_GP
 
 | Secret | Status | What |
 | --- | --- | --- |
-| `RUNPOD_API_KEY` | orrun-fx's own (shared with Orrun FX GPU CI) | RunPod API key with pods: write |
-| `GH_RUNNER_PAT` | orrun-fx's own (shared with Orrun FX GPU CI) | Fine-grained GitHub token for orrun-fx only, permission "Administration: Read and write". It registers each pod as a one-job runner |
+| `RUNPOD_API_KEY` | Orrastra's own (shared with Orrastra GPU CI) | RunPod API key with pods: write |
+| `GH_RUNNER_PAT` | Orrastra's own (shared with Orrastra GPU CI) | Fine-grained GitHub token for Orrastra only, permission "Administration: Read and write". It registers each pod as a one-job runner |
 
 Without `GH_RUNNER_PAT` the workflow skips GPU jobs with a notice instead of failing.
 
 ## Running
 
-- Pushes to `main` that change `packages/splatchar/`, and pull requests from orrun-fx branches labelled `char-gpu`.
+- Pushes to `main` that change `packages/splatchar/`, and pull requests from Orrastra branches labelled `char-gpu`.
 - By hand: Actions, char-gpu-tests, Run workflow, pick the tier.
 
 ## Spike job
@@ -41,13 +41,13 @@ Without `GH_RUNNER_PAT` the workflow skips GPU jobs with a notice instead of fai
 
 A plain CUDA pod spends many paid minutes installing system packages, the GitHub runner, PyTorch,
 gsplat and the rest before a job starts. The prebuilt image
-`ghcr.io/arcnytecreations/splatchar-gpu-runner:latest` (target `splatchar` of Orrun FX's shared recipe
+`ghcr.io/arcnytecreations/splatchar-gpu-runner:latest` (target `splatchar` of Orrastra's shared recipe
 `docker/gpu-runner/Dockerfile`, see [../CLOUD_GPU.md](../CLOUD_GPU.md#prebuilt-pod-image-fast-boot))
-is the Orrun FX pod image plus:
+is the Orrastra pod image plus:
 
 - PyTorch for CUDA 12.8 and gsplat with its CUDA kernels compiled ahead of time for 8.0 to 12.0 cards
   (compiled in a separate devel stage, so the image has no nvcc), plus every extra in
-  `packages/splatchar/pyproject.toml`, all in `/opt/venv` beside Warp, OpenUSD and Orrun FX's own
+  `packages/splatchar/pyproject.toml`, all in `/opt/venv` beside Warp, OpenUSD and Orrastra's own
   dependencies;
 - Meta's MHR package and its LOD 1 assets in `/opt/mhr-assets/assets` (`MHR_ASSETS=/opt/mhr-assets`);
 - from the shared base: the GitHub Actions runner and Blender 5.3.
@@ -64,9 +64,9 @@ A job then only checks out the code and installs splatchar itself, which takes s
 - **Use:** pods use it automatically when it can be pulled without a login
   (`python -m orrunfx.cloud.runpod pick-image --image ghcr.io/arcnytecreations/splatchar-gpu-runner:latest`); otherwise they fall back to the plain CUDA image
   and install at boot, so nothing breaks. Workflows detect it by `/opt/venv/bin/python`.
-- **Pushing from orrun-fx:** the package was first published from the old repo, so orrun-fx's
-  workflow token can push to it only after the package grants orrun-fx write access (Package
-  settings, Manage Actions access, add orrun-fx with Write). Until then the push step fails and pods
+- **Pushing from Orrastra:** the package was first published from the old repo, so Orrastra's
+  workflow token can push to it only after the package grants Orrastra write access (Package
+  settings, Manage Actions access, add Orrastra with Write). Until then the push step fails and pods
   keep using the last image.
 - **One-time step (done if pods already use it):** the package started private and RunPod can't pull it.
   Make it public once: GitHub, your profile, Packages, `splatchar-gpu-runner`, Package settings,
@@ -83,7 +83,7 @@ A job then only checks out the code and installs splatchar itself, which takes s
 12 December 2026, on the condition that it never blocks things for long). It installs gsplat from its
 prebuilt Windows wheel in a Python environment kept on the PC and rasterizes 200k splats at 1080p.
 **Finding (12 December 2026):** gsplat's Windows wheels exist only for CPython 3.10 with PyTorch 2.4 and
-CUDA 12.4 (gsplat 1.5.3), while splatchar needs Python 3.11+ and the other Orrun FX tools use PyTorch
+CUDA 12.4 (gsplat 1.5.3), while splatchar needs Python 3.11+ and the other Orrastra tools use PyTorch
 for CUDA 12.8. So the check tests gsplat on its own, and phase S3 decides between building our own
 Windows wheel in CI, an older-Python fitting environment, or keeping fitting on RunPod (the plan's fallback). It runs only when the renderer or appearance code changes (or by
 hand), only for same-repo pull requests, only when the PC's GPU runner is idle with nothing queued

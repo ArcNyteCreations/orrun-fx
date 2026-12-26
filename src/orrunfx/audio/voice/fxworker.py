@@ -2,7 +2,7 @@
 """The voice FX process: runs a voice effects chain (fx.py) away from Warp.
 
 pedalboard (Spotify, with JUCE) and Praat are licensed GPL-3 only. Warp's native library links NVIDIA parts
-under NVIDIA's own licence, which Orrun FX's GPL exception covers for our code but cannot cover for theirs. So
+under NVIDIA's own licence, which Orrastra's GPL exception covers for our code but cannot cover for theirs. So
 the two never load in the same process (docs/LICENSING.md): a process that has Warp or Newton loaded calls
 ``run_isolated``, which starts this module (``orrunfx.exe --voicefx DIR`` in the installed app,
 ``python -m orrunfx.audio.voice.fxworker DIR`` from source), hands it the take and the chain through files in

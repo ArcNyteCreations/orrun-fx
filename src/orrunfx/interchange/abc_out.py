@@ -178,7 +178,7 @@ class _Writer:
             even = np.allclose(np.diff(d.frames), 1.0)
             times += (struct.pack("<IdId", self.many, 1 / d.fps, 1, t[0]) if even
                       else struct.pack(f"<IdI{len(t)}d", self.many, ACYCLIC, len(t), *t))
-        about = f"FramesPerTimeUnit={d.fps:f};_ai_AlembicVersion=Alembic 1.8.3;_ai_Application=Orrun FX"
+        about = f"FramesPerTimeUnit={d.fps:f};_ai_AlembicVersion=Alembic 1.8.3;_ai_Application=Orrastra"
         kinds = b"".join(bytes([len(m)]) + m.encode() for m in f.meta[1:])
         self.root = f.group([f.data(struct.pack("<I", 0)), f.data(struct.pack("<I", VERSION)), root,
                              f.data(about.encode()), f.data(times), f.data(kinds)])

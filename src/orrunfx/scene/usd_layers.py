@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A composed scene as a USD layer stack (docs/COMPOSITION.md "USD mapping").
 
-Every Orrun layer file becomes one ``.usda`` with the same arcs, so the composition opens in any USD tool and
+Every Orrastra layer file becomes one ``.usda`` with the same arcs, so the composition opens in any USD tool and
 composes there the same way: sublayers -> ``subLayers`` (same order, strongest first), a reference ->
 ``references`` on ``/World/<name>``, a payload -> ``payloads``, the reference's move and scale ->
 ``xformOp:translate`` / ``xformOp:scale`` (time samples kept), a node -> a prim under ``/World`` (``def`` where the

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The compiled core is its own small wheel, built with maturin; Orrun FX imports it when it is installed
+# The compiled core is its own small wheel, built with maturin; Orrastra imports it when it is installed
 # and uses the numpy version of every kernel when it is not (src/orrunfx/core/native.py).
 [build-system]
 requires = ["maturin>=1.9,<2"]
@@ -8,7 +8,7 @@ build-backend = "maturin"
 [project]
 name = "orrunfx-core"
 version = "0.1.0"
-description = "Orrun FX compiled core (Rust): CPU geometry kernels"
+description = "Orrastra compiled core (Rust): CPU geometry kernels"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
 dependencies = ["numpy"]

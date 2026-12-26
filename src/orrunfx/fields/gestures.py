@@ -29,7 +29,7 @@ def _gesture():
         from splatchar.model import gesture
 
         return gesture
-    except ImportError as e:  # pragma: no cover - splatchar ships with orrun-fx
+    except ImportError as e:  # pragma: no cover - splatchar ships with Orrastra
         raise FieldError("field gestures need the splatchar package") from e
 
 

@@ -4,7 +4,7 @@ engine.
 
 - **BVH** (Blender: File > Import > Motion Capture): one joint per body, at the pivot of the joint it hangs on,
   in metres, with six channels each (``Xposition Yposition Zposition Zrotation Xrotation Yrotation``) so sliders
-  and pistons export as well as hinges. Z is up, as in Orrun FX.
+  and pistons export as well as hinges. Z is up, as in Orrastra.
 - **JSON**: the same hierarchy plus the rig itself (kinds, axes, limits) and each body's world transform per
   frame (a quaternion and a translation), for tools that rebuild the joints.
 """

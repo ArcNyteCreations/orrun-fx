@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..folders import app_dir
 from .skin_commands import SKIN_EDITS, SKIN_READS, SkinCommands
 
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers", *SKIN_READS)
@@ -40,8 +41,8 @@ def characters_dir() -> Path:
     if env:
         return Path(env)
     if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "orrun-fx" / "characters"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "orrun-fx" / "characters"
+        return app_dir(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "characters"
+    return app_dir(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "characters"
 
 
 def _err(msg: str):

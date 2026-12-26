@@ -416,7 +416,7 @@ class Recipe:
 
             cur = list(self._eval(child, p, ids, track))
             st = B.get(n["band"])
-            # a store that measured its own surface needs the distance under it (Orrun FX's sculpt layers)
+            # a store that measured its own surface needs the distance under it (Orrastra's sculpt layers)
             if n.get("op", "add") != "add":
                 cur[0] = B.join(n["op"], cur[0], st, p)
             else:

@@ -1,13 +1,13 @@
 # Hair, fur and creature appendages
 
-Orrun FX grows, simulates and renders hair, fur and every other thing that grows out of a skin:
+Orrastra grows, simulates and renders hair, fur and every other thing that grows out of a skin:
 manes, whiskers, feathers, quills, spines, scales and tendrils. One system covers humans,
 animals and monsters. This page is the design and the gate for each phase. Code lives in
 `src/orrunfx/hair/`. Feathers with real barbs, wings and layering have a page of their own: [FEATHERS.md](FEATHERS.md).
 
 North star: a creature walks through wind and rain in a coat, its fur flattens under the
 coat and dries back up, its quills rise when it is scared, and the shot renders as soft,
-film-quality splats in Orrun Render or as curves in Cycles. The human UI does all of it
+film-quality splats in Orrastra Render or as curves in Cycles. The human UI does all of it
 without AI; an agent can drive the same commands.
 
 ## The big choices
@@ -19,7 +19,7 @@ without AI; an agent can drive the same commands.
 | Roots are follicles on the skin sheet | Each root stores the skin triangle, barycentric coordinates and offset, like skin splats (`splatchar.splats.bind`) | When skin slides over muscle (anatomical rig), the hair moves with it. Piloerection (hair and quills rising) is a follicle angle, driven by the rig |
 | Simulate strands, not cards | Guide fibres run in our own solver (Slang on Vulkan): an implicit rod with a ghost rest shape (Augmented Mass-Spring, ICCV 2025) so a groom holds its style, plus a hair-hair grid for volume and friction, plus collisions against fields | Cards cannot clump, part or tangle. The ghost rest shape stops the "hair sags into spaghetti" problem every simple solver has |
 | Collide with fields | Body: the anatomical rig's body field (one lookup per point). Cloth: distance to the cloth surface. Gas and wind: sample the gas solver's velocity grid | Field lookups are cheap and exact enough to rest hair on skin without jitter |
-| Render as strand-aligned splats | Each segment becomes a thin, long 3D Gaussian along the fibre, with a fibre shading model (R, TT, TRT lobes) and pigment from melanin, as in the renderer's biophysical skin | Soft, film-like hair that sits in the same splat world as the skin, rendered by Orrun Render. Pigment, not paint: a family's hair colour is genetic, like their skin |
+| Render as strand-aligned splats | Each segment becomes a thin, long 3D Gaussian along the fibre, with a fibre shading model (R, TT, TRT lobes) and pigment from melanin, as in the renderer's biophysical skin | Soft, film-like hair that sits in the same splat world as the skin, rendered by Orrastra Render. Pigment, not paint: a family's hair colour is genetic, like their skin |
 | Cycles fallback | Curves out as USD BasisCurves, shaded by Blender's Principled Hair BSDF (Chiang model) with the same melanin values | Final frames today come from Cycles; the fallback is also the reference the splat render must match |
 | Render strands are made, not stored | Only guides (thousands) are stored and simulated. Render strands (up to millions for fur) are made each frame from roots, guides and the groom fields, on the GPU, from a hash of the root id | Fur at film density would otherwise need gigabytes per frame |
 
@@ -208,19 +208,19 @@ Sizes, from a 3,000-hair groom (17 points each): 2.4 MB as `.usda`, 0.65 MB as `
 
 ### H5: splat hair
 
-**Direction (Tora, 12 December 2026):** final frames come from Orrun Render, so H4's Cycles path is a test
+**Direction (Tora, 12 December 2026):** final frames come from Orrastra Render, so H4's Cycles path is a test
 yardstick, not the product. H5 is the product path, built in two parts with the renderer thread.
 
 **H5a, the fibre splat contract (retired by renderer FR8, 14 December 2026).** The File > Export > Hair as Splats
 item is gone and `export_hair_splats` is deprecated (API 1.0 keeps it until 0.3.0: a .usda/.usdc path writes
-the USD curves `export_hair` writes, .npz is refused): Orrun Render now hits hair as strands (round-cone pieces of
+the USD curves `export_hair` writes, .npz is refused): Orrastra Render now hits hair as strands (round-cone pieces of
 the groom's Catmull-Rom curves, the Huang hair BSDF, vellus on skin fields; experimental/orrun-render README
 "What FR8 adds"), and splats are import and export only. It reads the same USD `export_hair` writes. A scene
 saved with the old hair splats migrates on load (each capsule becomes a straight two-point strand).
 `hair/splats.py` keeps `fibre_gaussians` (one Gaussian per segment, 82 bytes each) only as the size measure in
 the unified-field baseline (U0).
 
-**H5b, the hair BSDF in Orrun Render (renderer thread, next renderer phase after N2).** Agreed with the renderer
+**H5b, the hair BSDF in Orrastra Render (renderer thread, next renderer phase after N2).** Agreed with the renderer
 thread: hair rows stay in the same Gaussian BVH, but the hit test for a hair row is an analytic ray-capsule
 intersection (exact `h`, hard edge); Gaussian falloff stays for far level-of-detail fur only. The BSDF starts
 from the near-field microfacet hair model of Huang et al. (EGSR 2022), energy conserving, IOR 1.55. Chiang 2016
@@ -493,7 +493,7 @@ frame and never stored.
   on, posed or not. Its settings are Fibres, Shown fibres, Clump, Frizz, Length jitter, Density map and Seed.
   The wire carries only the shown fibres: an even pick that widens to cover the same skin. The binding is cached
   per node (the last four Fur nodes) and made again only when the skin topology, the guides' follicles or the spread settings change.
-  `export_hair` on a Fur node writes every fibre, not just the shown ones (Cycles and Orrun Render). The
+  `export_hair` on a Fur node writes every fibre, not just the shown ones (Cycles and Orrastra Render). The
   **Hair Object** has **Fur fibres** (`fur`, an added parameter). With it set, the hair solver makes the coat
   from the simulated guides every frame. The viewport shows up to 60,000 of those fibres, coloured, wetted and
   singed by their nearest guide. `HairSolver.fur(name, shown=None)` gives all of them.
@@ -517,7 +517,7 @@ marker) on the GPU runner. The device memory budget is about 76 B binding + n x 
 400 MB for 2M seven-point fur fibres.
 
 Known limits: the skin keep-out uses each fibre's tangent plane, not the body field, so deep creases can catch
-tips. Points per fibre are not reduced with distance yet. Shading the made fur in Orrun Render uses H5's
+tips. Points per fibre are not reduced with distance yet. Shading the made fur in Orrastra Render uses H5's
 splats (`fibre_gaussians`); a GPU path straight into the renderer's buffers, which skips the host, is next.
 
 ## Coordination
@@ -527,7 +527,7 @@ splats (`fibre_gaussians`); a GPU path straight into the renderer's buffers, whi
   sheet triangles (to move roots); a per-region piloerection value (quills, fur). Hair gives
   back: nothing it needs to read; fibres are an optional load on the skin later.
 - **Cloth threads**: cloth gives a surface hair collides with; H7 makes it two-way.
-- **Orrun Render**: hair adds a fibre shading model and strand-aligned splats (its R4).
+- **Orrastra Render**: hair adds a fibre shading model and strand-aligned splats (its R4).
 - **Field modeling**: groom fields reuse the field ideas; no second SDF engine.
 
 ## Licences and outside tools

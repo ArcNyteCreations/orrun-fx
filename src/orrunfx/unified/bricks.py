@@ -4,8 +4,8 @@
 One ``BrickStore`` is one object: a sparse tree of 8x8x8-cell bricks holding its shape (a narrow-band signed
 distance) and its matter (surface tiles and custom channels), with levels of detail, non-destructive edit layers
 and instance references to other stores. ``save`` writes it as an ``orrunfx.stream/1`` folder (meta ``kind``
-"bricks") of raw little-endian files that numpy alone can map, so Orrun Render reads it without importing
-Orrun FX; ``open_store`` maps one back.
+"bricks") of raw little-endian files that numpy alone can map, so Orrastra Render reads it without importing
+Orrastra; ``open_store`` maps one back.
 
 **Grid.** Level ``l`` has cells of ``cell * 2**l``; brick ``b`` (int coords, >= 0) covers cells ``8b .. 8b+7``
 from ``origin``. Level ``l+1`` brick ``b`` is the parent of level ``l`` bricks ``2b .. 2b+1``. The top level is

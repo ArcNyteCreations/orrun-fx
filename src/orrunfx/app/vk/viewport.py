@@ -102,7 +102,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._sheet_fine = None  # windows' own finer picture (_draw_light_sheets)
         self._gas_vol_pass = None
         self.weather_view = WeatherView(self)
-        self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
+        self._rendered = None  # rendered.RenderedView while Rendered shows (Orrastra Render's path tracing)
         self._look = None
         self._film = None  # (program, roughness, metallic, linear base) while the Lit pass draws the scene
         self.field_pass = True  # the field view traces bricks on this GPU (field_store's packing on the CPU)

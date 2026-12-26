@@ -129,7 +129,7 @@ def test_full_body_gate_on_cuda():
 
 
 def test_a_held_pose_sleeps_and_any_change_wakes_it(arm):
-    """orrun-fx docs/SPARSE_SOLVERS.md: once pose and activation hold and the knots are still, frames cost
+    """Orrastra docs/SPARSE_SOLVERS.md: once pose and activation hold and the knots are still, frames cost
     nothing; a new pose or activation wakes the muscles. Until then a run is the same as without sleep."""
     ch, field = arm
     a = MuscleSim(field, device="cpu")

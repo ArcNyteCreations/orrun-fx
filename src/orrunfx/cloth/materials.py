@@ -46,7 +46,7 @@ class SheetMaterial:
     bend_warp_scale: float = 1.0
     # buckling (Marvelous Designer's buckling ratio): once the cloth bends past ``buckle_curvature`` [1/m]
     # it bends on at ``buckle_ratio`` of its stiffness, so a fold that has started gives way into fine
-    # wrinkles. 1.0 is off. ZOZO only (Orrun FX's ZOZO build).
+    # wrinkles. 1.0 is off. ZOZO only (Orrastra's ZOZO build).
     buckle_ratio: float = 1.0
     buckle_curvature: float = 0.0
     # how much longer a pull makes it before it rips (0.12 = 12 %), for garments and straps with Tear on: typical elongation at

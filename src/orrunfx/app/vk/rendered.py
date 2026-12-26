@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Rendered: Orrun Render's real-time path tracing in the Vulkan viewport (``orrunrender.slang.SlangViewport``:
+"""Rendered: Orrastra Render's real-time path tracing in the Vulkan viewport (``orrunrender.slang.SlangViewport``:
 FR4 light caches on brick facings, a cached 1-spp frame and the denoiser while the view moves, converging when it
 is still; FR5 brick levels of detail by footprint and a frame-time budget).
 
@@ -75,7 +75,7 @@ def shot_camera(shot, width: int, height: int):
 
 
 def gas_looks() -> dict:
-    """orrunrender.volume.GAS_LOOKS (the viewport's gas pass reads Orrun Render through this promoted module)."""
+    """orrunrender.volume.GAS_LOOKS (the viewport's gas pass reads Orrastra Render through this promoted module)."""
     from orrunrender.volume import GAS_LOOKS
 
     return GAS_LOOKS
@@ -89,7 +89,7 @@ def gas_media() -> dict:
 
 
 def blackbody_table() -> np.ndarray:
-    """Orrun Render's blackbody table (rgb of luminance 1, norm per 20 K), built once."""
+    """Orrastra Render's blackbody table (rgb of luminance 1, norm per 20 K), built once."""
     from orrunrender import volume as RV
 
     if RV._BB is None:
@@ -952,7 +952,7 @@ def copy_camera(camera):
 
 
 class SlangRendered:
-    """What registers as Orrun Render's Rendered mode: the Vulkan viewport draws it itself."""
+    """What registers as Orrastra Render's Rendered mode: the Vulkan viewport draws it itself."""
 
     def start(self, viewport) -> None:
         viewport.update()

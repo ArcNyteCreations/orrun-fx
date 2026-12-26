@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A glowing beam and a burst of sparks over a floor, by Orrun Render and by Cycles (docs/plans/energy-effects.md, acceptance 5).
+"""A glowing beam and a burst of sparks over a floor, by Orrastra Render and by Cycles (docs/plans/energy-effects.md, acceptance 5).
 
 Ours draws them as round points and curves whose light comes from stand-in lamps; Cycles gets the same shapes as glowing
 meshes. The mean light of the floor and of the whole picture must agree within ``--limit``.

@@ -1,6 +1,6 @@
-# Connect an AI to Orrun FX
+# Connect an AI to Orrastra
 
-Any AI app that speaks MCP can drive Orrun FX: Claude Desktop, Claude Code, or a local model through Hermes. It
+Any AI app that speaks MCP can drive Orrastra: Claude Desktop, Claude Code, or a local model through Hermes. It
 works on the scene you have open in the app, so you watch every change land, and you can undo it.
 
 ## Two ways to connect
@@ -18,8 +18,8 @@ Or use these paths:
 
 | You have | Command |
 | --- | --- |
-| The installed app (Windows, default "just me" install) | `%LOCALAPPDATA%\Programs\orrun-fx\orrunfx-mcp.exe` (beside `orrunfx.exe`) |
-| The installed app, "all users" install | `C:\Program Files\orrun-fx\orrunfx-mcp.exe` |
+| The installed app (Windows, default "just me" install) | `%LOCALAPPDATA%\Programs\Orrastra\orrunfx-mcp.exe` (beside `orrunfx.exe`) |
+| The installed app, "all users" install | `C:\Program Files\Orrastra\orrunfx-mcp.exe` |
 | A Python install (`pip install`) | `orrunfx-mcp` |
 
 `orrunfx-skill mcp-config --code-mode` prints the Claude Desktop block for your machine, `--claude-code` the
@@ -34,8 +34,8 @@ Claude Code line, `--hermes` the Hermes block.
 ```json
 {
   "mcpServers": {
-    "orrun-fx": {
-      "command": "C:\\Users\\YOU\\AppData\\Local\\Programs\\orrun-fx\\orrunfx-mcp.exe",
+    "orrastra": {
+      "command": "C:\\Users\\YOU\\AppData\\Local\\Programs\\Orrastra\\orrunfx-mcp.exe",
       "args": ["--code-mode"]
     }
   }
@@ -45,29 +45,29 @@ Claude Code line, `--hermes` the Hermes block.
 **Claude Code.** In a terminal:
 
 ```
-claude mcp add orrun-fx -- "%LOCALAPPDATA%\Programs\orrun-fx\orrunfx-mcp.exe" --code-mode
+claude mcp add orrastra -- "%LOCALAPPDATA%\Programs\Orrastra\orrunfx-mcp.exe" --code-mode
 ```
 
 **Hermes (local models).** Open `%LOCALAPPDATA%\hermes\config.yaml` (or `$HERMES_HOME\config.yaml`), back it
-up, and add this under `mcp_servers:` (merge it if you already have an `orrun-fx` entry; replace `YOU`):
+up, and add this under `mcp_servers:` (merge it if you already have an `orrastra` entry; replace `YOU`):
 
 ```yaml
 mcp_servers:
-  orrun-fx:
-    command: "C:\\Users\\YOU\\AppData\\Local\\Programs\\orrun-fx\\orrunfx-mcp.exe"
+  orrastra:
+    command: "C:\\Users\\YOU\\AppData\\Local\\Programs\\Orrastra\\orrunfx-mcp.exe"
     args: ["--code-mode"]
     timeout: 600
     connect_timeout: 120
 ```
 
 Then `hermes gateway restart` (chat gateways such as Discord pick it up; `hermes -z` sees it at once). Ask Hermes
-"what Orrun tools do you have?": it should list `search_api`, `api_docs`, `run_script` and `undo`. From a source
+"what Orrastra tools do you have?": it should list `search_api`, `api_docs`, `run_script` and `undo`. From a source
 checkout instead of the installer, `orrunfx-skill mcp-config --hermes --code-mode` prints the same block with your
 venv's `orrunfx-mcp`. See "A local model" below for the model side.
 
 ## A local model (no API key, no cost per call)
 
-A model on your own GPU can drive Orrun FX the same way. Tested setup: Qwen 4 35B-A3B in llama.cpp on a 4090,
+A model on your own GPU can drive Orrastra the same way. Tested setup: Qwen 4 35B-A3B in llama.cpp on a 4090,
 with Hermes Agent as the chat app.
 
 1. **Serve the model** with llama.cpp's `llama-server` (any OpenAI-compatible server works: LM Studio, Ollama,
@@ -77,15 +77,15 @@ with Hermes Agent as the chat app.
    llama-server -m D:\models\Qwen-35B-A3B-Q4_K_M.gguf --mmproj D:\models\mmproj-F16.gguf -c 65536 -ngl 99 --jinja --port 8080
    ```
 
-   - `--jinja` turns on tool calls. Without it the model cannot call Orrun's tools.
+   - `--jinja` turns on tool calls. Without it the model cannot call Orrastra's tools.
    - `--mmproj` (the model's vision file, from the same download page as the model) lets it see the pictures
      `scene_image` returns. Without it the AI still works but is blind, so it cannot check its own work.
    - `-c 65536` is the context. Code mode fits easily in 16k. Classic mode's full tool list alone is about 98k tokens,
      so use code mode with local models.
 2. **Point Hermes at it** (its model settings: base URL `http://127.0.0.1:8080/v1`, any API key text) and add the
-   Orrun block from `orrunfx-skill mcp-config --hermes --code-mode`. If the model's chat template rejects
+   Orrastra block from `orrunfx-skill mcp-config --hermes --code-mode`. If the model's chat template rejects
    `reasoning_effort: medium`, set Hermes' reasoning effort to `low` or `high`.
-3. Start Orrun FX and ask, as above.
+3. Start Orrastra and ask, as above.
 
 **The benchmark** (code mode against classic, graded by pictures) also runs on this server, with no API key:
 `python tests/agent/vision_eval.py --backend local --base-url http://127.0.0.1:8080/v1 --mode both --tasks all`.
@@ -94,7 +94,7 @@ from its `server_cmd` input, and waits for the GPU lock behind other GPU jobs.
 
 ## 3. Open the app, then ask
 
-1. Start Orrun FX. The **Agent** panel says "Live: agents share this scene" once an AI connects.
+1. Start Orrastra. The **Agent** panel says "Live: agents share this scene" once an AI connects.
 2. Ask in plain words, for example:
    - "Model a 1.2 m block with rounded corners and a 24 cm port through the long side, with a filleted rim.
      Show me."
@@ -113,7 +113,7 @@ from its `server_cmd` input, and waits for the GPU lock behind other GPU jobs.
 
 ## If something goes wrong
 
-- **The AI says the orrun-fx tools are missing:** restart the AI app after editing its config; check the path.
+- **The AI says the Orrastra tools are missing:** restart the AI app after editing its config; check the path.
 - **"code mode needs the Monty sandbox":** the install is missing `monty.exe` beside `orrunfx.exe` (or, for a
   Python install, `pip install pydantic-monty`). Classic mode (without `--code-mode`) still works.
 - **Calls are refused with "paused":** tick **Let agents work on this scene** in the Agent panel.

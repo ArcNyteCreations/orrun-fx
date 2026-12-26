@@ -36,7 +36,7 @@ def _csv(s: str | None):
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="orrunfx-audio", description="Orrun FX film audio tools")
+    p = argparse.ArgumentParser(prog="orrunfx-audio", description="Orrastra film audio tools")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("fetch-steam-audio", help="download Steam Audio (needed for bake)")
     e = sub.add_parser("export-blend", help="export a .blend's acoustic scene with Blender")

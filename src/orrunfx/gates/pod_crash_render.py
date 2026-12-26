@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render the pod crash gate shot in Blender Cycles. Runs inside Blender, not in orrun-fx.
+"""Render the pod crash gate shot in Blender Cycles. Runs inside Blender, not in Orrastra.
 
     blender --background --factory-startup --python pod_crash_render.py -- \
         --shot SHOT_DIR [--out SHOT_DIR/renders] [--frames all] [--samples 128] [--res 1920x1080] [--movie]
@@ -421,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     scn = bpy.context.scene
     scn.render.engine = "CYCLES"
-    print("orrun-fx: Cycles device", use_gpu(a.device))
+    print("Orrastra: Cycles device", use_gpu(a.device))
     scn.cycles.samples = a.samples
     scn.cycles.use_denoising = True
     scn.view_settings.view_transform = "AgX" if "AgX" in [v.identifier for v in type(scn.view_settings).bl_rna.properties["view_transform"].enum_items] else "Filmic"
@@ -439,9 +439,9 @@ def main(argv: list[str] | None = None) -> int:
             bpy.ops.wm.save_as_mainfile(filepath=str(Path(a.blend).resolve()))
         scn.render.filepath = str(out / f"f{k:04d}.png")
         bpy.ops.render.render(write_still=True)
-        print(f"orrun-fx: frame {k} -> {scn.render.filepath}", flush=True)
+        print(f"Orrastra: frame {k} -> {scn.render.filepath}", flush=True)
     if a.movie and len(frames) > 1:
-        print("orrun-fx: movie", movie(out, frames, float(m["fps"])))
+        print("Orrastra: movie", movie(out, frames, float(m["fps"])))
     return 0
 
 

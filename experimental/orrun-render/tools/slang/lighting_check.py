@@ -1,4 +1,4 @@
-"""Lighting check (orrun-fx docs/plans/lighting.md, acceptance 5): the lighting presets rendered by the film
+"""Lighting check (Orrastra docs/plans/lighting.md, acceptance 5): the lighting presets rendered by the film
 renderer and by Blender Cycles from the same scene, the same lamps, sky, HDRI, sweep and fog, so a bad look can be
 traced to the material (skin) rather than to the lights.
 

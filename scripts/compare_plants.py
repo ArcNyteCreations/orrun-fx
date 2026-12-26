@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The same plants drawn by Orrun's film mode and by Blender's Cycles: same mesh, copies, sky, camera and samples (docs/PLANTS.md).
+"""The same plants drawn by Orrastra's film mode and by Blender's Cycles: same mesh, copies, sky, camera and samples (docs/PLANTS.md).
 
     python scripts/compare_plants.py [branch tree wood] [--size 640] [--spp 256] [--device GPU]
 

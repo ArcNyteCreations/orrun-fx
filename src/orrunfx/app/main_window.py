@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The orrun-fx main window.
+"""The Orrastra main window.
 
 The layout follows Blender's default Layout workspace: a top bar with menus
 and workspace tabs; the viewport with the timeline under it; the outliner
@@ -86,6 +86,7 @@ from ..core.commands import PRESETS, CommandError, Engine
 from ..core.effect_presets import EFFECTS
 from ..core.window_presets import WINDOWS
 from ..core.windows import LOOKS
+from ..folders import home_dir
 from ..core import scene_objects as SO
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..core.move_commands import MOVE_COMMANDS
@@ -178,7 +179,7 @@ from .worker import SimWorker, Snapshot
 if TYPE_CHECKING:
     from .render_view import RenderView
 
-SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
+SCENE_FILTER = "Orrastra scenes (*.orrun *.json)"
 ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many",
                  "set_object_props", "set_expression", "clear_animation",
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
@@ -212,7 +213,7 @@ def make_viewport():
 
             vp = VulkanViewport()
             vp.render_to_image(16, 16)  # its programs build on this device, or the next viewport down is used
-            register()  # Rendered (Orrun Render's Slang path tracing) is drawn by this view
+            register()  # Rendered (Orrastra Render's Slang path tracing) is drawn by this view
             return vp
         except ImportError as e:
             why = f"{e.name or 'a part of it'} is not installed"
@@ -262,13 +263,13 @@ SHADINGS = (("wire", "shading_wire", "Wire", "Edges only: mesh edges, particles 
             ("debug", "particles", "Debug", "Solver view: a hot liquid and sand as particles"),
             ("lit", "shading_rendered", "Lit",
              "Film look: soft shadows, liquid surfaces, glass and AgX colour, as a shot would be lit"))  # fmt: skip
-# Orrun Render's real-time path tracing: shown only once the renderer registers (view_modes.register_renderer,
+# Orrastra Render's real-time path tracing: shown only once the renderer registers (view_modes.register_renderer,
 # docs/handoff/TRACKS.md gate R8)
-RENDERED = ("rendered", "render_still", "Rendered", "Orrun Render: real-time path tracing of the shot")
+RENDERED = ("rendered", "render_still", "Rendered", "Orrastra Render: real-time path tracing of the shot")
 
 
 def shadings() -> tuple:
-    """The view modes on offer now: SHADINGS, plus Rendered once Orrun Render is in the app."""
+    """The view modes on offer now: SHADINGS, plus Rendered once Orrastra Render is in the app."""
     from . import view_modes as VM
 
     return SHADINGS + ((RENDERED,) if VM.renderer() is not None else ())
@@ -737,7 +738,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setting_fields = SettingFields(self)  # (panels built below give it their fields)
         self.stage: Any = None  # a StageChrome, built last (_enter_stage); restoring the settings already asks for it
-        self.setWindowTitle("orrun-fx")
+        self.setWindowTitle("Orrastra")
         self.resize(1600, 960)
         self.layout_mode = "stage"  # the only layout; `layout` is accepted for old callers and ignored
         if prefs is not None:  # build in the right Appearance, so icons and menus made now match it
@@ -1007,7 +1008,7 @@ class MainWindow(QMainWindow):
         self.act_frame = A("Frame All", self.frame_all, "Home", "zoom_all")
         self.act_max = A("Toggle Maximize Area", lambda: self.toggle_maximize(self.area_under_cursor() or "viewport"),
                          "Ctrl+Space", "fullscreen_enter")  # fmt: skip
-        self.act_about = A("About orrun-fx", self.about)
+        self.act_about = A("About Orrastra", self.about)
         # the scene map (owner priority 4): the Map drawer and the small map in the shot's corner
         self.act_scene_map = A("Scene Map", lambda: self.toggle_scene_map(), "Ctrl+M", "view_ortho",
                                tip="Every object around you from above, the side or in 3D; click selects, F flies")
@@ -1024,9 +1025,9 @@ class MainWindow(QMainWindow):
         self.act_start_screen = A("Start Screen", lambda: self.show_start_screen(), None, "file_new",
                            tip="New scene, templates, recent scenes and checks of this PC")
         self.act_components = A("Components…", self.show_components, None, "file_refresh",
-                                tip="Download and check the outside tools and models orrun-fx uses")
+                                tip="Download and check the outside tools and models Orrastra uses")
         self.act_check_updates = A("Check for Updates…", lambda: self.check_updates(), None, None,
-                                   tip="Ask GitHub whether a newer orrun-fx is out on your release channel")
+                                   tip="Ask GitHub whether a newer Orrastra is out on your release channel")
         self.updateChecked.connect(self._update_checked)
         self.act_shading = A("Viewport Shading…", lambda: self.shading_menu().popup(QCursor.pos()), "Z",
                              "shading_rendered", tip="Wire, Solid, X-ray, Heatmap, Color, Debug or Lit")
@@ -1297,7 +1298,7 @@ class MainWindow(QMainWindow):
                                                self.act_field_drain, self.field_mpm_menu, self.field_smoke_menu, None, self.act_vehicle, self.act_suspension, self.suspension_menu,
                                                self.act_crack, self.act_fissure, self.hits_menu, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
-                                  tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
+                                  tip="Final render of the frame on screen with Orrastra Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
         self.act_render_animation = A("Render Animation", self.render_animation, "Ctrl+F12", "render_animation",
                                       tip="Final render of every cooked frame of the play range  (Ctrl+F12)")
@@ -3843,7 +3844,7 @@ class MainWindow(QMainWindow):
             sb.addPermanentWidget(w)
         sb.addPermanentWidget(self.notice_label)
         sb.addPermanentWidget(self.status_right)
-        ver = QLabel(f"orrun-fx {__version__}  ")
+        ver = QLabel(f"Orrastra {__version__}  ")
         sb.addPermanentWidget(ver)
 
     _refused: tuple[str, Callable[[], bool]] | None = None
@@ -4437,10 +4438,10 @@ class MainWindow(QMainWindow):
 
     def about(self) -> None:
         QMessageBox.about(
-            self, "About orrun-fx",
-            f"<b>orrun-fx {__version__}</b><br>Node-based simulation for film. GPL-3.0-or-later.<br><br>"
+            self, "About Orrastra",
+            f"<b>Orrastra {__version__}</b><br>Node-based simulation for film. GPL-3.0-or-later.<br><br>"
             "The look follows Blender's default theme, and the icons are Blender's icon set "
-            "(GPL-2.0-or-later, Blender Authors). orrun-fx is not affiliated with the Blender Foundation.",
+            "(GPL-2.0-or-later, Blender Authors). Orrastra is not affiliated with the Blender Foundation.",
         )
 
     def undo_history(self) -> QMenu | None:
@@ -4709,7 +4710,7 @@ class MainWindow(QMainWindow):
         sessions)."""
         self.viewport.set_shading(mode)
         mode = self.viewport.shading  # Lit falls back to Solid on GPUs without float targets
-        if mode in self.shading_buttons:  # Rendered has a button only if Orrun Render was in at start
+        if mode in self.shading_buttons:  # Rendered has a button only if Orrastra Render was in at start
             self.shading_buttons[mode].setChecked(True)
         stage = getattr(self, "stage", None)
         if stage is not None:
@@ -4881,7 +4882,7 @@ class MainWindow(QMainWindow):
         self.notice(f"Color: {VM.COLOR_BY[by][0].lower()}", 2000)
 
     def _renderer_changed(self) -> None:
-        """Orrun Render registered or left: the leg offers Rendered or not (menus read shadings() when opened)."""
+        """Orrastra Render registered or left: the leg offers Rendered or not (menus read shadings() when opened)."""
         from . import view_modes as VM
 
         if self.viewport.shading == "rendered" and VM.renderer() is None:
@@ -7259,7 +7260,7 @@ class MainWindow(QMainWindow):
         self.select(names[(i + step) % len(names)])
 
     # -- render menu: what the viewport shows, saved as pictures --------------------------------------
-    # -- final renders (Orrun Render film mode, app/final_render.py) ------------------------------------------
+    # -- final renders (Orrastra Render film mode, app/final_render.py) ------------------------------------------
     def _final(self):
         fr = getattr(self, "_final_render", None)
         if fr is None:
@@ -9575,7 +9576,7 @@ class MainWindow(QMainWindow):
                    else self.engine.get_object(owner)[key])
             original = cur["xyz".index(axis)] if axis else cur
         plan = WG.WedgePlan(owner, key, axis, self._wedge_label(owner, key, axis), float(original), list(values),
-                            int(frame), Path(folder) if folder else Path.home() / "orrun-fx" / "wedges")
+                            int(frame), Path(folder) if folder else home_dir("wedges", "orrun-fx/wedges"))
         run = self.wedge_run = WG.WedgeRun(self, plan)
         run.progress.connect(lambda i, n: self.notice(f"Wedging {plan.label}: {i} of {n} done (Esc stops)", 0))
 
@@ -10274,7 +10275,7 @@ class MainWindow(QMainWindow):
             self.stage.on_light = lambda: self.light_menu().popup(QCursor.pos())  # Lit, Rendered: a lighting preset
             from . import view_modes as VM
 
-            VM.on_renderer_change(self._renderer_changed)  # Orrun Render coming in later still gets its button
+            VM.on_renderer_change(self._renderer_changed)  # Orrastra Render coming in later still gets its button
             self.stage.set_view_modes(shadings(), self.viewport.shading)
             self._show_light()  # a window that opens in Lit or Rendered (kept between sessions)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
@@ -10831,7 +10832,7 @@ class MainWindow(QMainWindow):
         if not bodies:
             st.bench.window = []
             return
-        bw = self.bench_window = BenchWindow(self, f"Orrun FX · {verb or 'Stage'}", bodies, st.backdrop,
+        bw = self.bench_window = BenchWindow(self, f"Orrastra · {verb or 'Stage'}", bodies, st.backdrop,
                                              lambda geom: self._bench_window_closed(bw, geom))
         bw.verb, bw.quiet = verb, False
         g = st.bench.window_geom
@@ -11238,7 +11239,7 @@ class MainWindow(QMainWindow):
         if not found:
             return "none"
         left = found[0]
-        text = (f"Orrun FX closed unexpectedly last time. An autosave of the scene was kept ({left.describe()}).\n\n"
+        text = (f"Orrastra closed unexpectedly last time. An autosave of the scene was kept ({left.describe()}).\n\n"
                 "Recover it? It opens as an unsaved scene; the copy stays in the autosave folder.")
         choice = ask(text) if ask is not None else self._ask_recovery(text)
         if choice == "recover":
@@ -11279,7 +11280,7 @@ class MainWindow(QMainWindow):
 
         found = R.leftovers(Path(folder) if folder else None)
         if found:
-            self.notice(f"Orrun FX closed unexpectedly last time. Its scene is kept ({found[0].describe()}): start "
+            self.notice(f"Orrastra closed unexpectedly last time. Its scene is kept ({found[0].describe()}): start "
                         "the app without a file to recover it.", 12000)
         return "kept" if found else "none"
 

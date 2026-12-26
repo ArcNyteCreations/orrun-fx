@@ -2,7 +2,7 @@
 
 *December 2026. Design for the two character workflows in the app, and the phases that build it.*
 
-Orrun FX characters have two first-class pipelines on one shared core
+Orrastra characters have two first-class pipelines on one shared core
 ([merge plan](characters/orrun-fx-merge-plan.md)): the same body (anatomy field, shape, pose, skin and fat
 sim, implants) gives a **posed mesh** (Cycles finals, Paint on UDIM maps, cloth colliders) and **posed surfels** (the
 splat renderer, Paint, field modeling). Some artists will live in one, some in both. The app
@@ -72,7 +72,7 @@ workspace with its hint.
 
 ## Creating characters in the app
 
-*Added 12 December 2026 (Tora asked). Characters are created in Orrun FX, not in a Blender add-on. Blender keeps
+*Added 12 December 2026 (Tora asked). Characters are created in Orrastra, not in a Blender add-on. Blender keeps
 only the bridge (P4: animate there, simulate here).*
 
 **Built (2026-12-19, grown bodies P2):** the Create area's commands now run on the real engine. A new character
@@ -103,7 +103,7 @@ over the viewport, every step with a live preview:
    - *A family*: a child of two characters already in a family file (blend and variation, below).
    - *A sculpt or scan*: an OBJ (from Blender or anything else) that the body is fitted to (`fit_body_shape`,
      P3), so polygon modelers keep their tools.
-   - *An existing package*: an Orrun or InsideOut package, as today's Import.
+   - *An existing package*: an Orrastra or InsideOut package, as today's Import.
 2. **Outputs and tier**: Poly, Splat or both (default both), and **Hero** or **Background**. Background asks
    "one, or a batch of N?" (below).
 3. **Name and place**: the package folder in the project. Publishing makes the package (`create_mhr_character`)

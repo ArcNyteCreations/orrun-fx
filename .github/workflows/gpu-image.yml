@@ -1,8 +1,8 @@
 # Builds both prebuilt RunPod images from one recipe (docker/gpu-runner/Dockerfile, shared base)
 # and pushes them to GitHub's registry:
-#   ghcr.io/<owner>/orrun-fx-gpu-runner   (--target orrunfx)    Orrun FX GPU jobs
+#   ghcr.io/<owner>/orrun-fx-gpu-runner   (--target orrunfx)    Orrastra GPU jobs
 #   ghcr.io/<owner>/splatchar-gpu-runner  (--target splatchar)  character GPU jobs (char-gpu-*)
-# The character image is built FROM the Orrun FX one, so they share every base layer.
+# The character image is built FROM the Orrastra one, so they share every base layer.
 # Pods use an image automatically once it can be pulled without a login (package visibility:
 # public); until then they fall back to the plain CUDA image and install everything at boot.
 # Only main publishes :latest. A pull request from this repo pushes :pr-<number> tags, so a
@@ -31,7 +31,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120  # Orrun FX image 8-13 minutes; the character image adds gsplat's CUDA build (30-60)
+    timeout-minutes: 120  # Orrastra image 8-13 minutes; the character image adds gsplat's CUDA build (30-60)
     env:
       # same-repo PRs push :pr-<n> tags for a pod test; fork PRs only check that the images build
       PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -56,7 +56,7 @@ jobs:
           owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')
           echo "orrunfx=ghcr.io/$owner/orrun-fx-gpu-runner" >> "$GITHUB_OUTPUT"
           echo "splatchar=ghcr.io/$owner/splatchar-gpu-runner" >> "$GITHUB_OUTPUT"
-      - name: Orrun FX image
+      - name: Orrastra image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
@@ -80,7 +80,7 @@ jobs:
             ${{ steps.name.outputs.splatchar }}:${{ env.TAG }}
             ${{ steps.name.outputs.splatchar }}:${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          # the base and Orrun FX layers come from the step above (same builder); the gsplat build
+          # the base and Orrastra layers come from the step above (same builder); the gsplat build
           # and torch layers are too big for the Actions cache, so they cache in the registry
           cache-from: |
             type=gha,scope=orrunfx

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Keeps components.toml honest as Orrun FX grows.
+"""Keeps components.toml honest as Orrastra grows.
 
 * Any module that downloads (urlopen, urlretrieve, requests, httpx, Hugging Face hub...) must be listed
   under a component's ``modules`` or in ``[network]`` with a reason. Add a new tool, forget the list,
@@ -20,7 +20,7 @@ from orrunfx.components import manifest
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "orrunfx"
-# workspace packages count too: once the app imports them, what they download is Orrun FX's download
+# workspace packages count too: once the app imports them, what they download is Orrastra's download
 PACKAGES = [ROOT / "packages" / "splatchar" / "src" / "splatchar"]
 NETWORK = re.compile(r"\burlopen\(|\burlretrieve\(|\brequests\.(get|post|Session)\b|\bhttpx\.|"
                      r"\bhf_hub_download\(|\bsnapshot_download\(|\bfrom_pretrained\(|\bhttp\.client\b|\bwget\b|\bcurl\s+-|"  # curl the command (curl -fsSL ...), not hair curl

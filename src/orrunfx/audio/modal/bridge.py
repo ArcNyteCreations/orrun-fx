@@ -3,7 +3,7 @@
 
 Blender (or any tool) bakes its rigid-body simulation into a *sound bake*: each object's mesh, how
 it moves frame by frame, its mass and its material. This module turns that into sound with the
-same engine Orrun FX uses for its own simulations:
+same engine Orrastra uses for its own simulations:
 
 1. **Events from motion.** An object's centre moves smoothly in free fall. When it hits something its
    velocity jumps. The jump, less what gravity did in that frame, is the contact impulse; the
@@ -24,7 +24,7 @@ The bake file is a plain ``.npz`` so the Blender add-on can write it with only n
 A bake can also hold one liquid as particles per frame (Mantaflow FLIP particles, or any particle
 system): ``liquid_name``, ``lq_n`` (frames,) particle counts, ``lq_x`` and ``lq_v`` (sum, 3) world
 positions and velocities, ``lq_spacing`` (0: measured). Splashing particles trap air bubbles
-(:mod:`.bubbles`, the same scoring as Orrun FX's own fluids) and objects plunging in make a plop.
+(:mod:`.bubbles`, the same scoring as Orrastra's own fluids) and objects plunging in make a plop.
 
 ``python -m orrunfx.audio.modal.bridge BAKE.npz --out DIR`` renders a bake.
 """
@@ -193,7 +193,7 @@ class BakedScene:
     def load(cls, path: str | Path) -> BakedScene:
         with np.load(path, allow_pickle=False) as d:
             if "format" in d.files and str(d["format"]) != FORMAT:
-                raise ValueError(f"{path} is a {d['format']} file; this Orrun FX reads {FORMAT}")
+                raise ValueError(f"{path} is a {d['format']} file; this Orrastra reads {FORMAT}")
             missing = {"fps", "meta"} - set(d.files)
             if missing:
                 raise ValueError(f"{path} is not a sound bake: it lacks {sorted(missing)}")

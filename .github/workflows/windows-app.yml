@@ -94,7 +94,7 @@ jobs:
       - name: Install
         # .[zozo]: the Python packages the ZOZO cloth solver imports, frozen in so a downloaded ZOZO loads
         # packages/splatchar: the character core (numpy, Warp, USD), frozen in and self-tested
-        # experimental/orrun-render: Orrun Render with the Slang renderer (slangpy), frozen in
+        # experimental/orrun-render: Orrastra Render with the Slang renderer (slangpy), frozen in
         run: python -m pip install ./packages/splatchar ./experimental/orrun-render ".[zozo]" pyinstaller
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
         with:
@@ -231,30 +231,30 @@ jobs:
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
-          subject-path: dist/orrunfx-*-setup.exe
+          subject-path: dist/orrastra-*-setup.exe
       - name: Attest the installer (SBOM)
         id: sbom
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
-          subject-path: dist/orrunfx-*-setup.exe
+          subject-path: dist/orrastra-*-setup.exe
           sbom-path: dist/orrunfx-sbom.cdx.json
       - name: Release files (attestation bundles and checksums)
         if: github.ref_type == 'tag'
         shell: bash
         run: |
           mkdir release
-          cp dist/orrunfx-*-setup.exe dist/orrunfx-sbom.cdx.json release/
-          exe=$(cd release && ls orrunfx-*-setup.exe)
+          cp dist/orrastra-*-setup.exe dist/orrunfx-sbom.cdx.json release/
+          exe=$(cd release && ls orrastra-*-setup.exe)
           cp "$(cygpath -u '${{ steps.provenance.outputs.bundle-path }}')" "release/$exe.provenance.sigstore.json"
           cp "$(cygpath -u '${{ steps.sbom.outputs.bundle-path }}')" "release/$exe.sbom.sigstore.json"
           (cd release && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Upload the installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: orrunfx-${{ steps.v.outputs.version }}-setup
+          name: orrastra-${{ steps.v.outputs.version }}-setup
           path: |
-            dist/orrunfx-*-setup.exe
+            dist/orrastra-*-setup.exe
             dist/orrunfx-sbom.cdx.json
           retention-days: 30
       - name: Upload the release files
@@ -295,7 +295,7 @@ jobs:
           sparse-checkout: packaging/cleanmachine
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          pattern: orrunfx-*-setup
+          pattern: orrastra-*-setup
           path: dist
           merge-multiple: true
       - name: Hide every Python, CUDA and Blender the runner image has
@@ -315,12 +315,12 @@ jobs:
         run: |
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$env:SystemRoot\System32\Wbem"
           foreach ($v in "PYTHONHOME", "PYTHONPATH", "CUDA_PATH", "pythonLocation", "Python_ROOT_DIR", "Python3_ROOT_DIR") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
-          $setup = Get-ChildItem dist\orrunfx-*-setup.exe | Select-Object -First 1
+          $setup = Get-ChildItem dist\orrastra-*-setup.exe | Select-Object -First 1
           & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ExecutionPolicy Bypass -File packaging\cleanmachine\clean-machine-test.ps1 -Installer $setup.FullName -Out "$env:RUNNER_TEMP\clean" -Frames 60
           $code = $LASTEXITCODE
           Get-Content "$env:RUNNER_TEMP\clean\RESULT.md" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           if ($code -ne 0) {
-            Get-Content "$env:LOCALAPPDATA\orrun-fx\orrunfx.log" -Tail 200 -ErrorAction SilentlyContinue
+            Get-Content "$env:LOCALAPPDATA\Orrastra\orrunfx.log" -Tail 200 -ErrorAction SilentlyContinue
             exit 1
           }
       - name: Upload RESULT.md and the self-test reports
@@ -373,7 +373,7 @@ jobs:
             *-*) channel=(--prerelease --latest=false) ;;  # -rc.N, -beta.N: the preview channel
             *)   channel=(--latest) ;;                     # stable
           esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Orrun FX $version" --notes-file notes.md \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Orrastra $version" --notes-file notes.md \
             "${channel[@]}" release/*
 
   test-build:
@@ -389,7 +389,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          pattern: orrunfx-*-setup
+          pattern: orrastra-*-setup
           merge-multiple: true
           path: files
       - name: Publish
@@ -403,5 +403,5 @@ jobs:
             echo "Try-it guide: https://github.com/$GITHUB_REPOSITORY/blob/${GITHUB_SHA}/docs/TRY_IT.md"
             echo "Check the download against SHA256SUMS.txt. Report problems as issues labelled \`test-build\`."
           } > notes.md
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Orrun FX test build $tag" \
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Orrastra test build $tag" \
             --notes-file notes.md files/*

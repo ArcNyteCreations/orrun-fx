@@ -21,7 +21,7 @@ param(
 $ErrorActionPreference = "Continue"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $script:failed = 0
-$script:lines = @("# Orrun FX clean-machine test", "",
+$script:lines = @("# Orrastra clean-machine test", "",
     "Machine: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)",
     "Installer: $(Split-Path $Installer -Leaf)", "")
 function Row([string]$name, [bool]$ok, [string]$detail = "") {
@@ -50,16 +50,16 @@ foreach ($v in "PYTHONHOME", "PYTHONPATH", "CUDA_PATH") { Row "no $v" (-not [Env
 # 2. Install like a user (silent, per user, default folder, shortcuts and file association)
 $t = Get-Date
 Start-Process -Wait -FilePath $Installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/TASKS=desktopicon,assoc"
-$app = Join-Path $env:LOCALAPPDATA "Programs\orrun-fx\orrunfx.exe"
+$app = Join-Path $env:LOCALAPPDATA "Programs\Orrastra\orrunfx.exe"
 Row "installed to the default per-user folder" (Test-Path $app) "$app in $([int]((Get-Date) - $t).TotalSeconds) s"
 if (-not (Test-Path $app)) { Finish }
 $dir = Split-Path $app
 $assoc = (Get-ItemProperty "HKCU:\Software\Classes\.orrun" -ErrorAction SilentlyContinue)."(default)"
-Row ".orrun scenes open with Orrun FX" ($assoc -eq "orrunfx.scene") "$assoc"
+Row ".orrun scenes open with Orrastra" ($assoc -eq "orrunfx.scene") "$assoc"
 foreach ($f in "THIRD_PARTY_NOTICES.txt", "LICENSE.txt", "LICENSE-CUDA-EXCEPTION.txt") { Row "$f installed" (Test-Path "$dir\$f") }
 
 # 3. The Start menu shortcut to the notices exists and opens them
-$lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\orrun-fx\Third-party notices.lnk"
+$lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Orrastra\Third-party notices.lnk"
 Row "Start menu has 'Third-party notices'" (Test-Path $lnk) $lnk
 if (Test-Path $lnk) {
     $target = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
@@ -118,6 +118,6 @@ Row "still self-contained with ZOZO loaded" ([bool]$r2.checks.self_contained.ok)
 # 6. Uninstall leaves nothing behind
 Start-Process -Wait -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES"
 Row "uninstall removed the app" (-not (Test-Path $app)) ""
-Row "uninstall removed downloaded components" (-not (Test-Path "$env:LOCALAPPDATA\orrun-fx\components\zozo")) ""
+Row "uninstall removed downloaded components" (-not (Test-Path "$env:LOCALAPPDATA\Orrastra\components\zozo")) ""
 Row "uninstall removed the Start menu shortcuts" (-not (Test-Path $lnk)) ""
 Finish

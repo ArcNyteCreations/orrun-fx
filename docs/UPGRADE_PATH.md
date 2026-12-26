@@ -1,6 +1,6 @@
 # Upgrade path after 1.0
 
-How Orrun FX keeps up as the technology under it changes, without breaking artists' scenes. It is written before 1.0 on purpose: several of these rules need hooks in the code now, and they cost far more to add later.
+How Orrastra keeps up as the technology under it changes, without breaking artists' scenes. It is written before 1.0 on purpose: several of these rules need hooks in the code now, and they cost far more to add later.
 
 ## What will change under us
 

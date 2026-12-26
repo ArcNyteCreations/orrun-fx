@@ -43,7 +43,7 @@ def test_since_the_last_tag(repo):
                    (None, "a direct commit")]
     text = notes.render("v0.1.0-rc.2", "v0.1.0-rc.1", prs)
     assert "preview" in text and "not code-signed" in text and "SmartScreen" in text
-    assert "orrunfx-0.1.0-rc.2-setup.exe" in text and "gh attestation verify" in text
+    assert "orrastra-0.1.0-rc.2-setup.exe" in text and "gh attestation verify" in text
     gas = text.index("### Gas sim")
     assert text.index("Stop smoke losing mass (fixes #9) ([#3]") > gas and text.index("Faster ([#5]") > gas
     assert "- Export: USD caches ([#4]" in text.split("### Other", 1)[1]  # a one-off area reads whole

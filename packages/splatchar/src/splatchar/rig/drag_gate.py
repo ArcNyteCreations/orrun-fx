@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Gate A7 "drag a control": one Pose tool update, timed part by part (orrun-fx docs/characters/anatomical-rig.md).
+"""Gate A7 "drag a control": one Pose tool update, timed part by part (Orrastra docs/characters/anatomical-rig.md).
 
 A drag update is what the app does each mouse move: a few warm-started IK steps toward the control's target
 (``control.solve``, ``DRAG_ITERS``), the reach colours (``control.reach``) and the live flesh at the crowd tier
@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-DRAG_ITERS = 6  # orrun-fx app/rig_controls.py: IK steps per mouse move
+DRAG_ITERS = 6  # Orrastra app/rig_controls.py: IK steps per mouse move
 GATE_MS = 16.0
 
 

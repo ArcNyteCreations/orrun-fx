@@ -144,7 +144,7 @@ def test_bundled_copy_counts_and_survives_a_move(server, home, tmp_path, monkeyp
     c = archive_component(server)
     build = tmp_path / "build" / "components"
     store.install(c, home=build)
-    shipped = tmp_path / "Program Files" / "orrun-fx" / "components"
+    shipped = tmp_path / "Program Files" / "Orrastra" / "components"
     shipped.parent.mkdir(parents=True)
     build.rename(shipped)
     monkeypatch.setenv("ORRUNFX_BUNDLED_COMPONENTS", str(shipped))

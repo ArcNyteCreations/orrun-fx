@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Start the orrun-fx app:  python -m orrunfx.app [scene.orrun]
+"""Start the Orrastra app:  python -m orrunfx.app [scene.orrun]
 
 The packaged Windows app (orrunfx.exe) runs this too. Options:
 
@@ -29,7 +29,7 @@ from .. import __version__
 
 
 def parse(argv: list[str] | None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="orrunfx", description="orrun-fx simulation and VFX app")
+    p = argparse.ArgumentParser(prog="orrunfx", description="Orrastra simulation and VFX app")
     p.add_argument("scene", nargs="?", help="scene file to open")
     p.add_argument("--self-test", metavar="PATH", help="run a quick check, write a JSON report and exit")
     p.add_argument("--version", action="store_true", help="print the version and exit")
@@ -315,8 +315,10 @@ def self_test(report_path: str) -> int:
 
 
 def log_dir() -> Path:
+    from ..folders import app_dir
+
     base = os.environ.get("LOCALAPPDATA") or os.path.join(Path.home(), ".local", "state")
-    return Path(base) / "orrun-fx"
+    return app_dir(base)
 
 
 def ensure_streams() -> None:
@@ -475,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
         return fxworker.main(raw[1:])
     args = parse(argv)
     if args.version:
-        print(f"orrun-fx {__version__}")
+        print(f"Orrastra {__version__}")
         return 0
     prefs = load_prefs()
     from ..components import activate
@@ -494,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
     from .main_window import MainWindow
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    app.setApplicationName("orrun-fx")
+    app.setApplicationName("Orrastra")
     if not compiled_core_works():
         return 1
     preload_native_libraries()
@@ -507,11 +509,9 @@ def main(argv: list[str] | None = None) -> int:
 
             ComponentsDialog(first_run=True).exec()
             return 0
-    from PySide6.QtCore import QSettings
+    from ..folders import qt_settings
 
-    # layouts, shading, recent scenes and the start screen choice are kept between sessions
-
-    qs = QSettings("orrun-fx", "orrun-fx")
+    qs = qt_settings()  # layouts, shading, recent scenes and the start screen choice are kept between sessions
     if not prefs.path.exists():
         prefs.import_qsettings(qs)  # shading, Solid options and the start screen choice from before Preferences
     w = MainWindow(settings=qs, prefs=prefs)  # Stage: the only layout

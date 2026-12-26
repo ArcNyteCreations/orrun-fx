@@ -50,7 +50,7 @@ datas += d
 binaries += b
 hidden += h
 # Characters (packages/splatchar, the light core only: numpy, Warp, USD). Its kernels compile from
-# source like Orrun FX's, so it ships as .py; its data JSON files, the body that measures
+# source like Orrastra's, so it ships as .py; its data JSON files, the body that measures
 # imported ones (character/import_body.py) and their licence notice go too.
 # The extras (torch, gsplat) never go into the app: they run in a python-tool component.
 if importlib.util.find_spec("splatchar") is not None:
@@ -58,7 +58,7 @@ if importlib.util.find_spec("splatchar") is not None:
     hidden += collect_submodules("splatchar", filter=lambda n: not n.startswith("splatchar.mcp_server"))
 # Simulated muscle, fat and skin (flesh/): the bones and muscles it fits into a character, with their licence notice
 datas += collect_data_files("orrunfx", includes=["flesh/data/*.npz", "flesh/data/NOTICE.md"])
-# Orrun Render (experimental/orrun-render) and SlangPy: the Slang renderer and viewport. orrunrender ships as
+# Orrastra Render (experimental/orrun-render) and SlangPy: the Slang renderer and viewport. orrunrender ships as
 # .py (its Warp kernels compile from source) with its data tables and the .slang shaders next to
 # orrunrender/slang/renderer.py; slangpy brings the Slang compiler and its own Slang modules. Slang looks for
 # its glslang helper next to the app's libraries, not inside slangpy/, so that one is copied up as well.

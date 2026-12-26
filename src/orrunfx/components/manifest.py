@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Read and check ``components.toml``: the list of outside tools and models Orrun FX and InsideOut fetch."""
+"""Read and check ``components.toml``: the list of outside tools and models Orrastra and InsideOut fetch."""
 
 from __future__ import annotations
 

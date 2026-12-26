@@ -1,6 +1,6 @@
 # Performance
 
-How orrun-fx stays fast, and the numbers behind each choice.
+How Orrastra stays fast, and the numbers behind each choice.
 
 ## Fast or repeatable runs
 

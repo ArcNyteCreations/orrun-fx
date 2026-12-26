@@ -24,7 +24,7 @@ KINDS: dict[str, tuple[str, str | None]] = {
     "terrain": ("Terrains", None), "plant": ("Plants", None), "building": ("Buildings", None), "scene": ("Scenes", "scene"), "rig": ("Rig parts", "rig"), "node": ("Node assets", None),
 }
 PICTURES = Path(__file__).with_name("pictures")
-BUILT_IN = "Orrun FX"
+BUILT_IN = "Orrastra"
 INCLUDED = "Free to use in anything you make"  # the presets the app ships
 POLY = "Poly Haven"
 SITES = {"polyhaven": POLY, "ambientcg": "ambientCG"}

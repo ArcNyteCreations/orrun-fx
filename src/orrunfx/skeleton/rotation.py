@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Rotation math shared by every skeleton (numpy only; no splatchar import).
 
-Convention everywhere in Orrun FX: joint-local XYZ Euler degrees, ``R = Rz @ Ry @ Rx`` (x applied first), column
+Convention everywhere in Orrastra: joint-local XYZ Euler degrees, ``R = Rz @ Ry @ Rx`` (x applied first), column
 vectors (``M @ p``). A joint's degrees of freedom turn about their own axes (in the joint's bind frame) in list
 order: ``R = R(axis_0, q_0) @ R(axis_1, q_1) @ ...`` (splatchar's ``JointLimits`` rule).
 """

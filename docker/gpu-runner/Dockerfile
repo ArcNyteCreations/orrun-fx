@@ -1,18 +1,18 @@
 # syntax=docker/dockerfile:1
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Prebuilt RunPod images for Orrun FX GPU jobs: one recipe, a shared base, two images.
+# Prebuilt RunPod images for Orrastra GPU jobs: one recipe, a shared base, two images.
 #
 #   --target orrunfx    ghcr.io/toraech/orrun-fx-gpu-runner   sims, renders, the app's GPU tests
 #   --target splatchar  ghcr.io/toraech/splatchar-gpu-runner  the same, plus torch, gsplat and the
 #                                                             MHR body assets for character jobs
 #
-# Two images, not one (Tora, 12 December 2026): Orrun FX jobs never pull the character extras
-# (about 5 GB). The character image is built FROM the Orrun FX one, so every layer below
+# Two images, not one (Tora, 12 December 2026): Orrastra jobs never pull the character extras
+# (about 5 GB). The character image is built FROM the Orrastra one, so every layer below
 # "splatchar" is byte-identical in both: a pod host that has one image pulls only the difference.
 #
 # A pod goes from "started" to "running the job" in a minute or two instead of installing
 # everything at boot. The images hold only third-party, open-source software (and MHR's
-# Apache-2.0 assets); Orrun FX itself is checked out by each job.
+# Apache-2.0 assets); Orrastra itself is checked out by each job.
 # Built and pushed by .github/workflows/gpu-image.yml (both targets, one workflow).
 
 ARG CUDA_VERSION=12.8.1
@@ -54,7 +54,7 @@ RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -q -U pip setuptools 
 
 WORKDIR /
 
-# ---- orrunfx: Orrun FX's runtime and dev dependencies, plus the character core's (numpy, Warp, USD)
+# ---- orrunfx: Orrastra's runtime and dev dependencies, plus the character core's (numpy, Warp, USD)
 FROM base AS orrunfx
 COPY pyproject.toml /tmp/req/orrunfx.toml
 COPY packages/splatchar/pyproject.toml /tmp/req/splatchar.toml
@@ -93,7 +93,7 @@ RUN TORCH_CUDA_ARCH_LIST="$TORCH_CUDA_ARCH_LIST" MAX_JOBS=4 \
 RUN /opt/build/bin/pip install -q /wheels/gsplat-*.whl \
     && /opt/build/bin/python -c "from gsplat import csrc; print('gsplat kernels', csrc.__file__)"
 
-# ---- splatchar: the Orrun FX image plus everything the character jobs need
+# ---- splatchar: the Orrastra image plus everything the character jobs need
 FROM orrunfx AS splatchar
 ARG TORCH_INDEX
 COPY --from=gsplat-build /wheels /tmp/wheels
