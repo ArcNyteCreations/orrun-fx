@@ -20,6 +20,7 @@ import numpy as np
 TERRAIN_COMMANDS = ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view", "terrain_lay", "terrain_start", "terrain_draw", "terrain_add", "terrain_remove")
 TERRAIN_READS = ("terrain_info", "terrain_preview", "terrain_export")  # change nothing in the scene
 FOLLOW_NODE = "terrain_follow_camera"
+ACROSS = 1024  # cells across a whole land when it is first laid
 BUILD_NODE = "terrain_build"  # the node terrain_build makes (and then updates)
 TILE_SIZES = (128.0, 256.0, 512.0, 1024.0, 2048.0)  # Build panel choices, metres
 NEAR_DETAIL = (0.5, 1.0, 2.0, 4.0, 8.0)  # Build panel choices: the brick cell near the camera, metres
@@ -408,7 +409,7 @@ class TerrainCommands:
             out.update(first=first, terrain=last, size=size)
             made = next((ln["to"] for ln in g.links if ln["from"] == last and g.nodes[ln["to"]]["type"] == "terrain_to_field"), None)
             if build:
-                p = {"size": math.ceil(size), "cell": max(round(size / 1024.0, 2), 0.05), "center": [0.0, 0.0, 0.0]}
+                p = {"size": math.ceil(size), "cell": max(round(size / ACROSS, 2), 0.05), "center": [0.0, 0.0, 0.0]}
                 if made is None:
                     made = g.add_node("terrain_to_field", BUILD_NODE if BUILD_NODE not in g.nodes else g.unique_id(BUILD_NODE), {**p, "hero": False}, pos=_beside(g, last, 220.0, 0.0))
                     g.connect(last, "terrain", made, "terrain")

@@ -113,6 +113,18 @@ def _no_sites(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _small_lands(monkeypatch):
+    """A landform is worked out and built coarsely: software drawing is slow."""
+    from orrunfx.core import terrain_commands as TC
+    from orrunfx.terrain import presets as TP
+
+    monkeypatch.setattr(TC, "ACROSS", 128)
+    for k, p in list(TP.PRESETS.items()):
+        world = p["world"]
+        monkeypatch.setitem(TP.PRESETS, k, {**p, "world": {**world, "size": 97, "cell": world["cell"] * world["size"] / 97}})
+
+
+@pytest.fixture(autouse=True)
 def _coarse_water(monkeypatch):
     """The sim process gets water of 2 cm cells at the finest. A small tap brings its own 7.5 mm cells to a whole tank:
     2.3 million particles, and without a graphics card one frame of them takes five minutes and more, so a run that met

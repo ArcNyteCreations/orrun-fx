@@ -38,7 +38,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Spreadsheet (geometry inspector) | Table of every attribute value | **Covered**: Spreadsheet panel, `get_geometry` for agents | 2 |
 | Display, bypass and template flags; node error and time badges | See any node, A/B a node, show a reference wireframe; spot the broken node | **Covered**: flag strips and Q/W/R hotkeys in the node editor, red error and clock badges, `set_node_flag` and `get_node_status` for agents ([NODE_GRAPH.md](NODE_GRAPH.md#flags-and-badges)) | 2 |
 | Modeling SOPs (PolyExtrude, Boolean, Quad Remesh, Subdivide) | General modeling | **Better** through field modeling: booleans, fillets and bevels on fields that never fail, clean quad output (F6), sculpting (F8). **Add** the mesh tools sims need: remesh, tetrahedralize, VDB from mesh, scatter, smooth | 2 to 4 |
-| Heightfield terrain tools | Terrain generation and erosion | **Skip** for now (Blender or World Creator); revisit for Orrun landscapes | later |
+| Heightfield terrain tools | Terrain generation and erosion | **Covered**: the Terrain page ([TERRAIN.md](TERRAIN.md)) | |
 | CHOPs (motion channels) | Signal processing on animation | **Skip**; a few filters (smooth, lag, noise) on parameters cover it | later |
 | Python scripting and shelf tools | Script everything; one-click presets | **Covered**: command API, MCP, preset library | 1, 5 |
 | Help card per node | Docs and examples on every node | **Add**: each node ships with help and an example scene, shared with the agent skill | 2 |

@@ -519,7 +519,7 @@ Rules for trays:
 | Paint | Layers, Brush, Masks | Material settings, texture painting tools |
 | Light | Lights list, World, Light tray | Light object data, sky, IES, light linking, gobos |
 | Render | Render settings, Passes, Output, Colour | Passes, AOV, Cryptomatte, view layers, film, DOF |
-| Terrain | Terrain tools, Ocean | Ocean (as water, Add > Ocean), landscape (Missing today) |
+| Terrain | Terrain tools, Ocean | Ocean (as water, Add > Ocean), landscape (the Terrain page; setting by setting: `TERRAIN_ROCK_PARITY.md`) |
 | Layout | Collections, Camera, Scene map | Collections, camera objects, annotate, quad view (Undecided) |
 
 Two verbs are in the list of twelve but not yet in the verb bar: Terrain and Layout (the bar has ten verbs, with Model
