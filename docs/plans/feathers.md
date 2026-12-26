@@ -38,10 +38,10 @@ Its barbs are never stored: they are made from the feather types at the end, as 
    roll at each station along its shaft, not slide. First all share the correction (6 rounds), then up to 4 passes from the bottom up
    lift what still touches, with a rise that starts at the root and never makes a kink. Where a coat runs together (the foot of a
    ball) feathers pile up without room: those get `crowded` and nothing is laid on them, so one heap never lifts the coat. A triangle test that shares no code with it checks.
-5. **Feather Strands** makes the barbs: ribbons for the view and renders, curves for other tools, or plain sheets. Splits,
-   ruffling, down at the base. Each barb is drawn by its look as what it is: a thin stem with a comb of barbules, closed where they
-   hook together and with air between them where they let go (rim, down, worn places), with a brightness of its own. (Arc 2026-12-25:
-   shape and arrangement are good, the texture was too plain and had no gaps.) The view shows fewer, wider barbs; the final makes all.
+5. **Feather Strands** makes what is seen. First choice: each feather a bent sheet with a picture of its type, colours and a soft alpha
+   channel (`hair/feather_card.py`), three pictures a type; a traced feather wears its own photo, cut out and laid straight. Also: every
+   barb as a ribbon, curves for other tools, or plain sheets. (Arc 2026-12-25: shape and arrangement are good; the plain ribbons
+   lacked alpha between fibres; ribbons with gaps cut by a formula looked worse, and Arc asked for an alpha texture.)
 
 ## Scope
 
@@ -71,8 +71,12 @@ collision of feathers in the solver itself (Feather Layering runs after it), fie
 ## Measured (2026-12-25, 4 processor cores, no graphics card)
 
 - Feather Layering: 1,300 feathers on a ball 9 s; a wing of 71 feathers 0.7 to 1 s for each fold.
-- Feather Types: 2,000 feathers 0.26 s. Feather Strands for 2,000 feathers: view 0.8 s (0.4 million faces, 115 MB), final 7 s (3.3
+- Feather Types: 2,000 feathers 0.26 s. Feather Strands as ribbons for 2,000 feathers: view 0.8 s (0.4 million faces, 115 MB), final 7 s (3.3
   million faces, about 900 MB).
+- With pictures: 2,000 feathers 1 s and 126 MB in the final, 52 MB in the view. Drawing a type's three pictures the first time, or after
+  a change to it: 2 s (flight), 4 s (contour), 7 s (down); then they are read from the cache. Film render of the coat, 1280 x 800, 48
+  samples: 183 s (ribbons 176 s, ribbons with cut gaps 316 s); the open wing 73 s (75 and 100 s).
+- One real photo tried (a white feather on black): its fine barbs and down come through; some of the dark backdrop stays between them.
 - Tracing a 960 by 1280 photo: about 1.5 s. Tried on a real, ruffled body feather (public domain, Wikimedia Commons "A single white
   feather closeup"): the outline, its split and the shaft are found. More photos have not been tried.
 - Known limits: around 30 feathers at the foot of a densely covered ball stay `crowded`; the quick views (Solid, Lit) show a feather as one

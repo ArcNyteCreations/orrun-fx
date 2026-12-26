@@ -188,7 +188,7 @@ def test_strands_make_fewer_in_the_view_and_all_in_the_final():
     g, _, _ = coat(6)
     t = cook("feather_types", _in={"feathers": g, "types": [shape("a")]})
     io = {"feathers": t["feathers"], "types": [t["types"]]}
-    view, full = (cook("feather_strands", final=f, _in=io)["geometry"] for f in (False, True))
+    view, full = (cook("feather_strands", final=f, _in=io, make="ribbons")["geometry"] for f in (False, True))
     assert full.count("prim") > 4 * view.count("prim")
     lo, hi = np.asarray(full.P).min(0), np.asarray(full.P).max(0)
     assert np.abs(np.asarray(view.P).min(0) - lo).max() < 0.004 and np.abs(np.asarray(view.P).max(0) - hi).max() < 0.004
@@ -197,6 +197,33 @@ def test_strands_make_fewer_in_the_view_and_all_in_the_final():
     lines = cook("feather_strands", _in=io, make="curves")["geometry"]
     B = F.from_geometry(t["types"])[0].count
     assert lines.count("prim") == 6 * (2 * B + 1) and not np.asarray(lines.prim_closed).any()
+
+
+@pytest.fixture
+def own_cache(tmp_path, monkeypatch):
+    """Feather pictures go to the test's own folder."""
+    monkeypatch.setenv("ORRUNFX_IMPORT_CACHE_DIR", str(tmp_path / "imports"))
+    return tmp_path / "feathers"
+
+
+def test_a_textured_coat_is_bent_sheets_that_wear_their_types_pictures(own_cache):
+    g, _, _ = coat(30)
+    t = cook("feather_types", _in={"feathers": g, "types": [shape("a"), shape("b", kind="down")]}, amounts="1, 1")
+    io = {"feathers": t["feathers"], "types": [t["types"]]}
+    out = cook("feather_strands", _in=io, texture_size=256)["geometry"]
+    kept = sorted(own_cache.glob("drawn-*.png"))
+    assert len(kept) == 2  # one file for each type
+    assert out.count("prim") < 30 * 400  # sheets, not thousands of barbs
+    uv = np.asarray(out.read("point", "uv"))
+    assert uv.min() >= 0 and uv.max() <= 1
+    assert np.allclose(np.linalg.norm(np.asarray(out.read("point", "N")), axis=1), 1, atol=1e-3)
+    # a sheet covers what the barbs cover
+    bars = cook("feather_strands", _in=io, make="ribbons", final=True)["geometry"]
+    for f in (np.min, np.max):
+        assert np.abs(f(np.asarray(out.P), 0) - f(np.asarray(bars.P), 0)).max() < 0.01
+    when = [k.stat().st_mtime_ns for k in kept]
+    cook("feather_strands", _in=io, texture_size=256)
+    assert [k.stat().st_mtime_ns for k in kept] == when and len(list(own_cache.iterdir())) == 2  # used again, not drawn again
 
 
 def test_drawn_splines_become_a_feather_and_the_whole_chain_cooks_in_a_graph():

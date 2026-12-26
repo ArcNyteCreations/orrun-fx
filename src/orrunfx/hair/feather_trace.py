@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .feather import EPS, STATIONS, Barbs, FeatherType, even_line, make_type, unit
+from . import feather_card
+from .feather import EPS, STATIONS, Barbs, FeatherType, even_line, make_type, on_shaft, unit
 
 LONG = 0.5  # a drawn line at least this long (as a share of the longest) is the shaft or an edge; shorter ones show how barbs run
 ROWS = 600  # a traced feather is read at this many places along its length
@@ -177,37 +178,49 @@ class Traced:
     mask: np.ndarray
 
 
+def _apart(rgba: np.ndarray, shadow: bool) -> tuple[np.ndarray, np.ndarray, float, float]:
+    """(how far each pixel is from the backdrop, the backdrop's colours, the backdrop's noise, the value that best parts the two)."""
+    from scipy import ndimage as ND
+
+    rgb = ND.gaussian_filter(rgba[..., :3], (1.0, 1.0, 0.0))
+    h, w = rgba.shape[:2]
+    b = max(2, min(h, w) // 50)
+    rim = np.zeros((h, w), bool)
+    rim[:b], rim[-b:], rim[:, :b], rim[:, -b:] = True, True, True, True
+    y, x = np.mgrid[0:h, 0:w]
+    A = np.column_stack([np.ones(h * w), x.ravel() / w, y.ravel() / h])  # the backdrop may be brighter on one side
+    r = rim.ravel()
+    px = rgb.reshape(-1, 3)
+    keep = r.copy()
+    fit = np.zeros((3, 3))
+    for _ in range(4):
+        fit = np.linalg.lstsq(A[keep], px[keep], rcond=None)[0]
+        err = np.linalg.norm(px - A @ fit, axis=1)
+        keep = r & (err <= 2.5 * np.median(err[r]) + 0.01)
+    err = np.linalg.norm(px - A @ fit, axis=1)
+    back = A @ fit
+    if shadow:
+        lit = np.maximum(back, 1e-3)
+        dim = np.clip((px * lit).sum(1) / (lit * lit).sum(1), 0.55, 1.0)
+        err = np.minimum(err, np.linalg.norm(px - dim[:, None] * lit, axis=1))
+    d = err.reshape(h, w)
+    return d, back.reshape(h, w, 3), 5.0 * float(np.median(d[rim])), _otsu(d)
+
+
+def _cut_out(rgba: np.ndarray) -> bool:
+    return bool((rgba[..., 3] < 0.5).mean() > 0.02)
+
+
 def find_mask(rgba: np.ndarray, threshold: float = 0.0, shadow: bool = True) -> np.ndarray:
     """Where the feather is in a (h, w, 4) picture (screen values): by its see-through part when it has one, else by how far a
     pixel is from the colours round the picture's rim. ``threshold`` 0: found by itself. ``shadow``: a mere darkening of the backdrop
     is the feather's shadow (turn it off for a grey feather on white)."""
     from scipy import ndimage as ND
 
-    a = rgba[..., 3]
-    if (a < 0.5).mean() > 0.02:
-        m = a > (threshold or 0.5)
+    if _cut_out(rgba):
+        m = rgba[..., 3] > (threshold or 0.5)
     else:
-        rgb = ND.gaussian_filter(rgba[..., :3], (1.0, 1.0, 0.0))
-        h, w = a.shape
-        b = max(2, min(h, w) // 50)
-        rim = np.zeros((h, w), bool)
-        rim[:b], rim[-b:], rim[:, :b], rim[:, -b:] = True, True, True, True
-        y, x = np.mgrid[0:h, 0:w]
-        A = np.column_stack([np.ones(h * w), x.ravel() / w, y.ravel() / h])  # the backdrop may be brighter on one side
-        r = rim.ravel()
-        px = rgb.reshape(-1, 3)
-        keep = r.copy()
-        for _ in range(4):
-            fit = np.linalg.lstsq(A[keep], px[keep], rcond=None)[0]
-            err = np.linalg.norm(px - A @ fit, axis=1)
-            keep = r & (err <= 2.5 * np.median(err[r]) + 0.01)
-        if shadow:
-            back = np.maximum(A @ fit, 1e-3)
-            dim = np.clip((px * back).sum(1) / (back * back).sum(1), 0.55, 1.0)
-            err = np.minimum(err, np.linalg.norm(px - dim[:, None] * back, axis=1))
-        d = err.reshape(h, w)
-        noise = 5.0 * float(np.median(d[rim]))
-        cut = _otsu(d)
+        d, _back, noise, cut = _apart(rgba, shadow)
         m = d > (threshold or min(max(noise, 0.05), 0.35 * cut))
         if not threshold:  # a pale quill or tip counts where it hangs on to what clearly stands out, the soft rim doesn't
             sure = d > max(cut, noise)
@@ -226,6 +239,28 @@ def find_mask(rgba: np.ndarray, threshold: float = 0.0, shadow: bool = True) -> 
     if m.mean() > 0.95:
         raise TraceError("the whole picture stands out; it needs a plain backdrop round the feather")
     return m
+
+
+def cut_out(rgba: np.ndarray, mask: np.ndarray, shadow: bool = True) -> np.ndarray:
+    """The feather alone, (h, w, 4): thin barbs and gaps get an alpha between 0 and 1 and lose the backdrop that shines through."""
+    from scipy import ndimage as ND
+
+    near = ND.binary_dilation(mask, iterations=max(2, mask.shape[0] // 60))
+    if _cut_out(rgba):
+        return np.concatenate([rgba[..., :3], np.where(near, rgba[..., 3], 0.0)[..., None]], -1)
+    d, back, noise, cut = _apart(rgba, shadow)
+    low, full = min(max(noise, 0.02), 0.3 * cut), 0.8 * cut
+    a = np.clip((d - low) / max(full - low, 1e-6), 0.0, 1.0)
+    # well inside, a dark stripe is a colour and no gap: only what is wholly backdrop is a hole there
+    deep = np.clip(ND.distance_transform_edt(mask) / (0.09 * np.sqrt(mask.sum())) - 0.5, 0.0, 1.0)
+    # a thread thinner than a pixel is as far from the backdrop as its share of the pixel says, set against how far the feather is around it
+    size = 0.03 * np.sqrt(mask.sum())
+    w = np.where(near, d * d, 0.0)
+    own = ND.gaussian_filter(w * d, size) / np.maximum(ND.gaussian_filter(w, size), 1e-9)
+    a = np.minimum(a, np.clip((d - low) / np.maximum(0.7 * own - low, 0.25 * cut), 0.0, 1.0))
+    a = np.where(near, np.maximum(a, deep * np.clip((d - low) / max(0.3 * full, 1e-6), 0.0, 1.0)), 0.0)
+    rgb = (rgba[..., :3] - (1.0 - a[..., None]) * back) / np.maximum(a[..., None], 0.15)
+    return np.concatenate([np.clip(rgb, 0.0, 1.0), a[..., None]], -1)
 
 
 def _otsu(d: np.ndarray) -> float:
@@ -431,8 +466,9 @@ def _barbs_part(lum: np.ndarray, M: np.ndarray) -> np.ndarray:
 
 
 def type_from_picture(name: str, rgba: np.ndarray, spec: Barbs, length: float, threshold: float = 0.0, turn_round: bool = False,
-                      middle: bool = False, shadow: bool = True, radius=(1.2e-3, 0.15e-3), cup: float = 0.0) -> FeatherType:
-    """From a (h, w, 4) picture of one feather (screen values, row 0 at the bottom), with its colours."""
+                      middle: bool = False, shadow: bool = True, radius=(1.2e-3, 0.15e-3), cup: float = 0.0, keep: bool = False) -> FeatherType:
+    """From a (h, w, 4) picture of one feather (screen values, row 0 at the bottom), with its colours. ``keep``: with the photo itself,
+    cut out, as its picture."""
     from scipy import ndimage as ND
 
     t = trace(rgba, threshold, turn_round, middle, shadow)
@@ -453,4 +489,23 @@ def type_from_picture(name: str, rgba: np.ndarray, spec: Barbs, length: float, t
         return np.column_stack([ND.map_coordinates(solid[..., k], [at[:, 1], at[:, 0]], order=1, mode="nearest") for k in range(3)])
 
     line = _stand(np.column_stack([t.shaft - t.shaft[0], np.zeros(STATIONS)]))
-    return make_type(name, length, t.edges, spec, paint, even_line(line, STATIONS), radius, cup)
+    ft = make_type(name, length, t.edges, spec, paint, even_line(line, STATIONS), radius, cup)
+    return replace(ft, picture=feather_card.keep(_straightened(ft, t, cut_out(rgba, t.mask, shadow)))) if keep else ft
+
+
+def _straightened(ft: FeatherType, t: Traced, own: np.ndarray) -> np.ndarray:
+    """The photo's feather laid out along a straight shaft, as :mod:`feather_card` lays its pictures out."""
+    from scipy import ndimage as ND
+
+    low, high, half = feather_card.frame(ft)
+    H = int(np.clip(t.length * (high - low), 256, 3072))
+    W = max(32, 2 * round(H * half / (high - low)))
+    u, x = low + (np.arange(H) + 0.5) / H * (high - low), ((np.arange(W) + 0.5) / W * 2.0 - 1.0) * half
+    U, X = (v.ravel() for v in np.meshgrid(u, x, indexing="ij"))
+    P3, up = np.column_stack([t.shaft, np.zeros(STATIONS)])[None], np.tile([0.0, 0.0, 1.0], (1, STATIONS, 1))
+    at = on_shaft(P3, up, np.column_stack([U, X])[None], np.zeros(1))[0]
+    solid = own[..., 3] > 0.3
+    i = ND.distance_transform_edt(~solid, return_distances=False, return_indices=True)
+    rgb = np.where(solid[..., None], own[..., :3], own[..., :3][i[0], i[1]])
+    got = [ND.map_coordinates(v, [at[:, 1], at[:, 0]], order=1, mode="constant").reshape(H, W) for v in (*np.moveaxis(rgb, -1, 0), own[..., 3])]
+    return np.stack(got, -1)
