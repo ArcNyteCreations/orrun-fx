@@ -1115,6 +1115,15 @@ def a_benches(r, w):
             p.new_name.setText(r.choice(["", "Bo", "Person 1", "é" * 40]))
         elif k < 0.4 and p.outfits.count():
             p.outfits.itemClicked.emit(p.outfits.item(r.randrange(p.outfits.count())))
+        elif k < 0.48 and p.armors.count():
+            if r.random() < 0.5:
+                p.armors.itemClicked.emit(p.armors.item(r.randrange(p.armors.count())))
+            elif p.person() is not None and p.person().armor:
+                p.armor_part.setCurrentIndex(r.randrange(p.armor_part.count()))
+                p.armor_part.activated.emit(p.armor_part.currentIndex())
+                box = r.choice([b for b in p.armor_pick.values() if b.isVisibleTo(p)])
+                box.setCurrentIndex(r.randrange(box.count()))
+                box.activated.emit(box.currentIndex())
         elif k < 0.55:
             r.choice(list(p.hair.values())).setValue(r.randint(0, 1000))
         elif k < 0.7:

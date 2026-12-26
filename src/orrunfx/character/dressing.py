@@ -11,10 +11,11 @@ from __future__ import annotations
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
+from .armor_commands import ARMOR_EDITS, ARMOR_READS, ArmorCommands
 from .creator_commands import characters_dir
 
-DRESS_READS = ("list_outfits", "list_ages")
-DRESS_EDITS = ("character_outfit", "character_facial_hair", "change_person")
+DRESS_READS = ("list_outfits", "list_ages", *ARMOR_READS)
+DRESS_EDITS = ("character_outfit", "character_facial_hair", "change_person", *ARMOR_EDITS)
 
 
 def _err(msg: str):
@@ -55,7 +56,7 @@ def _rescaled(channels: dict, k: float) -> dict:
     return out
 
 
-class DressCommands:
+class DressCommands(ArmorCommands):
     """Mixed into the Engine (through ``PerformCommands``)."""
 
     if TYPE_CHECKING:

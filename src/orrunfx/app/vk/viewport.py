@@ -798,7 +798,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             st = State(bias=-4.0, cull=st.cull, depth_test=st.depth_test, depth_write=st.depth_write)
         for name, c in cloth.items():
             pts = np.ascontiguousarray(c["points"], np.float32)
-            nrm = self._vertex_normals("cloth:" + name, c["points"], c["triangles"])
+            nrm = c["normals"] if c.get("normals") is not None else self._vertex_normals("cloth:" + name, c["points"], c["triangles"])
             for panel, fabric, ids in c["panels"]:
                 tris = np.ascontiguousarray(c["triangles"][ids], np.uint32)
                 if not tris.size:
@@ -809,8 +809,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     rgb = self._colour(base, "cloth", name, selected=True)
                 else:
                     rgb = self._colour(base, "cloth", name)
-                self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts),
-                           **(self._film_look(name) or self._film_material(fabric, "cotton")))
+                film = self._film_look(name) or self._film_material(fabric, "cotton")
+                if film and not self._film_look(name) and panel in (c.get("rough") or {}):  # an armor's metal says how smooth it is
+                    film = {**film, "rough": c["rough"][panel]}
+                self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts), **film)
             for fpts, ftris, frgb in c.get("fasteners", ()):
                 if not len(ftris):
                     continue
@@ -1215,8 +1217,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.shading, self._film, self._mesh_state = "solid", None, State()
         bare: frozenset = frozenset()  # what draws nothing
         try:
+            worn = {n: c["of"] for n, c in self.cloth().items() if c.get("of")}
             for alone in self.outlined_each:
-                self._alone = alone
+                self._alone = alone | {n for n, of in worn.items() if of in alone}  # the line goes round clothes and armor too
                 before = R.draws
                 if self.show_bodies:
                     self._draw_boxes()
@@ -1233,7 +1236,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     if m is not None and m.label in self._alone and len(m.tris):
                         self._mesh(m.points, O.shading_normals(m), m.tris, base=(1.0, 1.0, 1.0), keep=(f"outlined_{i}", (m.points, m.tris)))
                 if R.draws == before:
-                    bare |= self._alone
+                    bare |= alone
         finally:
             self._alone, self.shading, self._film, self._mpm_lives, self._mesh_state = None, mode, film, lives, state
             R.end()

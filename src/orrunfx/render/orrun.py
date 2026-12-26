@@ -603,9 +603,17 @@ def _cloth(b: _Builder) -> None:
             if len(ids):
                 own = (c.get("colours") or {}).get(panel)  # a ready outfit's, as picked (sRGB)
                 own = None if own is None else _linear(own)
-                mat = b.object_material(name, fabric or "cotton", colour=own)
-                b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids],
-                       b.material(fabric or "cotton", colour=own) if mat is None else mat)
+                rough = (c.get("rough") or {}).get(panel)
+                mat = b.object_material(name, fabric or "cotton", colour=own, roughness=rough)
+                label = f"{name}.{panel}" if panel else name
+                if mat is None and c.get("finish") and str(fabric).startswith("armor_"):  # plate: its marks are a look's
+                    from ..character import armor_look
+
+                    b.mesh(label, c["points"], tris[ids], b.sc.add_material(name=label), look=armor_look.text(c["finish"]),
+                           attrs=armor_look.attrs(c["rest"], c["normals"], own, float(rough or 0.0)), normals=c["normals"])
+                    continue
+                b.mesh(label, c["points"], tris[ids], b.material(fabric or "cotton", colour=own, roughness=rough) if mat is None else mat,
+                       attrs=None if c.get("normals") is None else {"N": np.asarray(c["normals"], np.float32)}, normals=c.get("normals"))
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
 
@@ -627,6 +635,8 @@ def _characters(b: _Builder) -> None:
             b.sc.add_strands(Strands(*c["hair"].curves(), basis="linear", name=name))
         if c.get("outfit_error"):
             b.notes.append(f"{name}: drawn without the outfit ({c['outfit_error']})")
+        if c.get("armor_error"):
+            b.notes.append(f"{name}: drawn without the armor ({c['armor_error']})")
         m = c.get("mesh")
         if m and len(m["triangles"]):
             if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden")):

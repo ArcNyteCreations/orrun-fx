@@ -467,11 +467,13 @@ def check_character(c) -> None:
         raise ValueError(f"character {c.name!r}: flesh holds solver settings by name")
     from ..character.hairdo import settings_of
 
+    from ..character.armor import settings_of as armor_of
     from ..character.wardrobe import settings_of as outfit_of
 
     try:
         settings_of(c.hairstyle)
         outfit_of(c.outfit)
+        armor_of(c.armor)
     except (TypeError, ValueError) as e:
         raise ValueError(f"character {c.name!r}: {e}") from None
     for x in c.speech:

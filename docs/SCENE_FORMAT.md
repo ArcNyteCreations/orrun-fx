@@ -67,6 +67,7 @@ Every `.orrun` file starts with its format:
 | 45 | What a lamp has on it ([RENDERING.md](RENDERING.md)): in `lighting.lights[]` `gel`, `pattern` and its numbers, `flap_*`, `ies`, `roll`, `diffuse`, `glossy`, `transmission`, `visible_camera` and `portal`, each written only when changed, and `lighting.blockers`. `cast_shadow`, stored before but read by nothing, now works in renders, so it is turned back on in older files: they are lit as they were |
 | 46 | Saved views: `views[]`, each `name`, `target` [m], `distance` [m], `yaw`, `pitch` and `fov` (radians). Older files have none (41 to 45 are held for builds of the same day) |
 | 47 | `settings.rigid_engine`, `settings.hair_engine` and `gas_domains[].engine` are gone, with the old Newton rigid engine and the Warp hair and smoke engines: rigid bodies, breakables, hair and smoke of every file run on the one solver each has ([DESTRUCTION.md](DESTRUCTION.md), [HAIR.md](HAIR.md), [PYRO.md](PYRO.md)). A shot made with an old engine can move differently when it is simulated again. Flame vorticity and `push_out`, which the Warp smoke engine ignored, are set to 0 on the domains it ran |
+| 51 | Plate armor ([ARMOR.md](ARMOR.md)): `characters[].armor` (a ready armor's name and the choices made: metals, finishes, shapes, pieces changed or left out). Older files have none. 41 to 50 are held for other builds of the same days |
 
 ## Node versions
 
