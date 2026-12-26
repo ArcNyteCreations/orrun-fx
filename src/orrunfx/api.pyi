@@ -90,8 +90,9 @@ def create_object(kind: str, name: str, **params) -> dict:
     inner_darts: [[u, v, width, length], ...] diamonds sewn shut, layer}],
     seams: [{a, a_edge, b, b_edge, reverse, stiffness}] (edges of different lengths gather),
     tacks: [{a: "panel:edge:k", b: "panel:edge:k"}], resolution, sew_time, pressure in Pa to inflate a
-    closed garment (zozo), layer (0 next to the body, higher outside), contact_offset in m (cloth thickness));
-    strap (start, end, width, material, across, resolution);
+    closed garment (zozo), layer (0 next to the body, higher outside), contact_offset in m (cloth thickness),
+    tear (0 never, 1 rips where the real fabric does), cut_by ("sword": boxes whose long edge cuts it));
+    strap (start, end, width, material, across, resolution, tear, cut_by);
     hardware (position, half_extents, rotation, material, density, velocity; shape box|frame|mesh, bar, slots,
     prong, fixed, keys: [{time, position, rotation}] to move a fixed piece; a mesh piece: source (OBJ, USD or glTF
     file), prim, scale, or points and triangles, a closed surface);
@@ -116,8 +117,9 @@ def create_object(kind: str, name: str, **params) -> dict:
     gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
     push_out, mode max|add|remove, noise, start, end, attach_to: a rigid or animated box it rides on).
     mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
-    mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
-    density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
+    mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere|cylinder|model, lo, hi, rotation, velocity;
+    0 = its own: density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed; flow inflow pours it
+    steadily out of the shape: litres a second, speed, push_out, spread, uneven, start and lasts in s, on);
     liquid_body (water: shape box|sphere|cylinder|model, lo, hi, cell, flow body|inflow|outflow and, for a river,
     spring|drain|rain|lake; for a tap or drain see create_tap, for water shaped as a model water_from_model);
     force (type wind|vortex|turbulence|magnet|push|drag|spring|bend, position, rotation: it points along its own Z, speed, radius, reach...; see
@@ -843,6 +845,25 @@ def create_effect(kind: str, name: str | None = None, position: list | None = No
     Add a ready effect (see list_effects): a subnet of ordinary nodes with its main settings on it, drawn in the
     viewport and in renders. ``position`` [m] is where it stands, ``size`` scales it (1: a metre or two). Change its
     settings with set_node_param on the nodes ``params`` names. One undo step.
+
+    [group: effects; changes the scene (undoable)]
+    """
+
+def effect_at_hits(kind: str = 'sparks', of: str = '', against: str = '', seconds: float = 3.0, least_speed: float = 2.0, again: float = 0.15, name: str = '', most: int = 8) -> dict:
+    """
+    Sparks, dust or an explosion where and when things hit each other, as a sword on a shield or a stone on the ground. Plays the
+    shot (a private copy) for ``seconds`` and finds each hit between solid things: boxes, breakables, characters, the ground, and any
+    mesh or field node you name. of: only hits of this object, against: only hits on that one ("ground" too); empty is any.
+    least_speed [m/s] straight into the surface leaves softer touches out. sparks: a subnet with a Hits node; dust and explosion: a
+    Gas Source at each of the ``most`` hardest hits, from its frame on. After the shot changes: find_hits, or make them again.
+
+    [group: effects; changes the scene (undoable)]
+    """
+
+def find_hits(node: str) -> dict:
+    """
+    Look for the hits of a Hits node again, after the shot has changed: plays the shot (a private copy) with the node's own
+    settings and keeps every hit's frame, place, normal and speed on it. One undo step.
 
     [group: effects; changes the scene (undoable)]
     """
@@ -1815,12 +1836,13 @@ def list_pyro_presets() -> list[dict]:
     [group: gas; reads only]
     """
 
-def create_pyro(preset: str, name: str, position: list[float] | None = None, scale: float = 1.0, detail: float = 1.0, attach_to: str = '') -> dict:
+def create_pyro(preset: str, name: str, position: list[float] | None = None, scale: float = 1.0, detail: float = 1.0, attach_to: str = '', aim: list[float] | None = None, blast: float = 0.0, blast_spread: float = 25.0, trails: int = 0) -> dict:
     """
     Add a ready-made smoke or fire effect (see list_pyro_presets): a Pyro Preset node making a gas domain
     named ``name`` and its sources (name.fire ...), wired into the gas solver. scale resizes it (speeds follow
     so it looks the same, just bigger), detail 2 halves the voxel size, attach_to names a rigid or animated
-    box its sources ride on (couple that solver to gas so the body is seen).
+    box its sources ride on (couple that solver to gas so the body is seen). blast [m/s] blows it along aim [x, y, z],
+    fanned out blast_spread degrees to each side; trails is how many burning lumps fly out and draw smoke.
 
     [group: gas; changes the scene (undoable)]
     """
@@ -1945,6 +1967,26 @@ def water_from_model(node: str, use: str = 'body', name: str = '', litres: float
     [group: taps; changes the scene (undoable)]
     """
 
+def pour_from_model(node: str, material: str = 'sand', use: str = 'inflow', name: str = '', litres: float = 0.0, speed: float = 0.0, lasts: float = 5.0) -> dict:
+    """
+    Sand, snow, mud or jelly in the shape of a field model (the graph node of a field shape, sculpt or imported mesh),
+    where it stands: use "inflow" pours it steadily out for lasts seconds, "body" fills the shape once. litres a second
+    (0: a full stream); speed [m/s] along the model's Z (0: it falls out). Makes an MPM Domain when the scene has none. The model
+    itself stays as it is: hide it, or a solid of the same shape holds the material in.
+
+    [group: taps; changes the scene (undoable)]
+    """
+
+def smoke_from_model(node: str, effect: str = 'smoke', name: str = '', skin: float = 0.0, height: float = 0.0) -> dict:
+    """
+    Smoke, fire, mist or an explosion out of a field model (the graph node of a field shape, sculpt or imported mesh),
+    where it stands, or out of the painted parts of a My Map, as mist off a drawn shore. effect: smoke, fire,
+    mist or explosion. skin [m] keeps to a layer under the surface (of a map: to its rim), 0 uses all of it; height [m] is how high a map
+    lies. Makes a Gas Domain when the scene has none. Every setting stays on the Gas Source it makes.
+
+    [group: taps; changes the scene (undoable)]
+    """
+
 
 # --- destruction -----------------------------------------------------------------------------------------
 
@@ -1956,6 +1998,17 @@ def create_fissure(target: list | None = None, origin: list | None = None, curve
     ground: the breakable box it runs through (none: the one under the start, or a new concrete slab under the whole
     curve). settings: the Ground Fissure node's speed, ease, width, reach, depth, jag, branches, lift, burst; change
     them later with set_node_param. One undo step.
+
+    [group: destruction; changes the scene (undoable)]
+    """
+
+def crack_along(name: str, points: list | None = None, curve: str | None = None, strength: float | None = None, size: float | None = None, clear: bool = False) -> dict:
+    """
+    Draw a crack on a breakable: its pieces' borders follow the line, straight in from the surface, and it opens there
+    first. ``points`` ([x, y, z] each, in the world) lie on its surface; or give ``curve``, a Field Spline's name. Lines
+    add up; ``clear`` takes the old ones away first (alone: all of them). strength: the glue along all its lines, times
+    the usual (0.4 unless set). size: the pieces beside the lines [m], 0 for half the usual. The lines move and turn with
+    the breakable. One undo step.
 
     [group: destruction; changes the scene (undoable)]
     """
@@ -5735,6 +5788,16 @@ def terrain_follow_view(eye: list, target: list, fov: float = 40.0) -> dict:
     """
     Build the fine ground where a view looks from too: for Follow Camera nodes with Also where you fly on (the app
     calls this when its view stops). No undo step. Returns the nodes it changed.
+
+    [group: terrain; changes the scene (undoable)]
+    """
+
+def terrain_lay(what: str = 'snow', name: str = '', node: str | None = None, settings: dict | None = None) -> dict:
+    """
+    Lay snow, or make the ground rock, scree, dirt, grass or sand, where you then draw: adds a map of your own called
+    ``name`` (land_draw draws on it: a lasso's area, lines, spots, brush strokes) and a Terrain Snow or Terrain Cover node that reads it, after
+    the shown terrain (or after ``node``) and before everything made from that terrain. ``settings``: of the new node, such as {"type": "fresh",
+    "depth": 0.4}. Nothing lies there until something is drawn. One undo step.
 
     [group: terrain; changes the scene (undoable)]
     """

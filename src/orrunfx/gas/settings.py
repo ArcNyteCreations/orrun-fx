@@ -4,7 +4,9 @@ sources and domain settings. No GPU code."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -12,6 +14,8 @@ from .tiles import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
 
 SPHERE = 0
 BOX = 1
+GRID = 2  # distances sampled over the shape's box (gas/shape.py)
+CAPSULES = 3  # balls drawn out along paths, in the world's axes
 ADVECTION = ("conservative", "maccormack")  # how scalars are carried (GasSettings.scalar_advection)
 VELOCITY_ADVECTION = ("maccormack", "flow_map")  # how velocity is carried (GasSettings.velocity_advection)
 SIDES = {"-x": LO_X, "+x": HI_X, "-y": LO_Y, "+y": HI_Y, "-z": LO_Z, "+z": HI_Z}
@@ -49,11 +53,30 @@ class Source:
     heat_release: float = 0.0  # kW of heat poured in evenly over the shape (simkit engine), on top of ``values``
     fire_power: float = 0.0  # kW: fuel poured in evenly over the shape by the heat it gives once burned (simkit engine)
     inflow_turbulence: float = 0.0  # intensity: horizontal velocity noise as a fraction of the source's own speed
+    field: Any = None  # gas.shape.Field of a GRID or CAPSULES source
+    speed: float = 0.0  # m/s along the shape's own Z, fanned out over a cone ``spread`` degrees from it
+    spread: float = 0.0
 
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         p = np.array(self.transform[:3], dtype=np.float64)
         r = float(self.size[0]) if self.shape == SPHERE else float(np.linalg.norm(self.size))
+        if self.shape == GRID:  # its turned box: a wide flat one is far from a ball
+            u, w = np.array(self.transform[3:6]), float(self.transform[6])
+            E = np.eye(3)
+            t = 2.0 * np.cross(u, E)
+            r = np.abs(E + w * t + np.cross(u, t)).T @ np.array(self.size, float)
+        elif self.shape == CAPSULES:
+            lo, hi = (np.array(x) for x in zip(*self.field.boxes, strict=True))
+            return lo.min(0), hi.max(0)
         return p - r, p + r
+
+    def boxes(self) -> list:
+        """The parts of space it feeds: its bounds, or those of each of its paths."""
+        return self.field.boxes if self.shape == CAPSULES else [self.bounds()]
+
+    @property
+    def fan(self) -> float:
+        return math.tan(math.radians(min(max(self.spread, 0.0), 89.0)))
 
 
 @dataclass

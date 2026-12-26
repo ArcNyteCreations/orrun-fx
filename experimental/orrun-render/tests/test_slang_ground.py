@@ -80,6 +80,37 @@ def test_the_shader_and_the_builder_read_the_same_ground(view_dev, crag):
         assert np.abs(h - ref["height"]).max() < 2 / 255 * 0.1
 
 
+def test_snows_crystals_are_the_same_in_the_shader_and_the_builder(view_dev):
+    from orrunrender.slang.renderer import SlangRenderer
+
+    sc = _scene()
+    bs = sc.fields[0].bricks
+    first, *rest = bs.ground.layers
+    bs.ground.layers = [replace(first, material="old snow"), *rest]
+    lv = bs.levels[0]
+    m, foot = 4000, 0.004
+    rng = np.random.default_rng(3)
+    b, pc = rng.integers(0, len(lv), m), rng.random((m, 3)) * 8
+    n = np.tile([0.0, 0.0, 1.0], (m, 1))
+    with SlangRenderer(sc, device=view_dev) as r:
+        k = r.dev.create_compute_kernel(r.load_program("ground_check.slang", ["ground_check"]))
+
+        def buf(a):
+            return r.dev.create_buffer(usage=spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access,
+                                       data=np.ascontiguousarray(a, np.float32).reshape(-1).view(np.uint8))
+
+        out = buf(np.zeros((2 * m, 4)))
+        k.dispatch([m, 1, 1], vars={"R": r.res, "q_p": buf(np.c_[pc, b]), "q_n": buf(np.c_[n, np.full(m, foot)]), "q_out": out,
+                                    "q_count": m})
+        got = out.to_numpy().view(np.float32).reshape(m, 8)
+    w = GD.weights_at(bs.ground.weights, b, pc)
+    ref = GD.shade(bs.ground.layers, w[:, :6], w[:, 7], w[:, 6], bs.origin + (lv.coord[b] * 8 + pc) * bs.cell, n, foot, GD.pick_res(6))
+    same = (np.abs(got[:, 3] - ref["rough"]) < 0.01) & (np.abs(got[:, 4:7] - ref["grad"]).max(1) < 0.04)
+    lit = ref["rough"] < 0.4
+    assert same.mean() > 0.99 and same[lit].mean() > 0.95
+    assert 0.002 < lit.mean() < 0.09  # a few in a hundred, only where the snow is
+
+
 def test_ground_shows_its_colour_in_the_view(view_dev):
     from orrunrender.slang.renderer import GROUND, SlangRenderer
 

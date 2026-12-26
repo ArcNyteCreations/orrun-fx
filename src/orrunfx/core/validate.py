@@ -405,7 +405,15 @@ def _check_gas(scene, seen: set) -> None:
             raise ValueError(f"object {g.name!r} appears twice")
         seen.add(g.name)
         _check_finite(g, f"gas source {g.name!r}")
-        check_choice(g.shape, ("sphere", "box"), "source shape")
+        check_choice(g.shape, ("sphere", "box", "cylinder", "model", "map"), "source shape")
+        if g.shape in ("model", "map") and not g.model:
+            raise ValueError(f"gas source {g.name!r}: set Model to the node it takes its shape from")
+        check_vec(g.rotation, f"gas source {g.name!r} rotation")
+        for f in ("grow", "skin", "spread", "substeps", "trails", "trail_speed", "trail_spread", "trail_least"):
+            if getattr(g, f) < 0:
+                raise ValueError(f"gas source {g.name!r}: {f} cannot be negative")
+        if g.trail_time <= 0 or g.trail_size <= 0:
+            raise ValueError(f"gas source {g.name!r}: trail time and size must be above 0")
         check_choice(g.mode, ("max", "add", "remove"), "source mode")
         check_vec(g.center, f"gas source {g.name!r} centre")
         size = check_vec(g.size, f"gas source {g.name!r} size")
@@ -417,9 +425,9 @@ def _check_gas(scene, seen: set) -> None:
             raise ValueError(f"gas source {g.name!r}: fuel and density cannot be negative")
         if g.noise_size <= 0:
             raise ValueError(f"gas source {g.name!r}: noise size must be above 0")
-        bodies = {b.name for b in scene.rigid_boxes} | {b.name for b in getattr(scene, "animated_boxes", [])}
+        bodies = {b.name for b in (*scene.rigid_boxes, *getattr(scene, "animated_boxes", ()), *getattr(scene, "breakables", ()))}
         if g.attach_to and g.attach_to not in bodies:
-            raise ValueError(f"gas source {g.name!r} rides on {g.attach_to!r}, which is not a rigid or animated box")
+            raise ValueError(f"gas source {g.name!r} rides on {g.attach_to!r}, which is not a rigid or animated box or a breakable")
         check_choice(g.solver, SOLVERS, "solver")
 
 

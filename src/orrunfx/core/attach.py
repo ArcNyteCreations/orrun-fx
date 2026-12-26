@@ -893,7 +893,10 @@ def _riding(scene, data: dict, st: Stage, o, kind: str):
 
         return replace(o, attach_to=st.parent, position=tuple(float(v) for v in x + R @ np.asarray(o.position, float)),
                        rotation=tuple(_euler(R @ _rotate(o.rotation))))
-    return replace(o, attach_to=st.parent, center=tuple(float(v) for v in x + R @ np.asarray(o.center, float)))
+    from ..coupling.forces import _rotate
+
+    return replace(o, attach_to=st.parent, center=tuple(float(v) for v in x + R @ np.asarray(o.center, float)),
+                   rotation=tuple(_euler(R @ _rotate(o.rotation))))
 
 
 __all__ = ["KEYS", "LIGHT", "MOVER", "Places", "Stage", "attached", "base_of", "carried_names", "carry_by", "carry_camera", "carry_look", "chain", "check", "children", "for_sim", "camera_frame", "gas_paths", "is_camera", "joint_number", "known_before",

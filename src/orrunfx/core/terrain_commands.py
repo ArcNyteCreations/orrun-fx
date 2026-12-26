@@ -13,7 +13,7 @@ import math
 
 from typing import TYPE_CHECKING, Any
 
-TERRAIN_COMMANDS = ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view")
+TERRAIN_COMMANDS = ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view", "terrain_lay")
 TERRAIN_READS = ("terrain_info", "terrain_preview", "terrain_export")  # change nothing in the scene
 FOLLOW_NODE = "terrain_follow_camera"
 BUILD_NODE = "terrain_build"  # the node terrain_build makes (and then updates)
@@ -29,6 +29,7 @@ class TerrainCommands:
         scene: Any
 
         def _edit(self, label: str, change, verify=None) -> Any: ...
+        def own_maps(self) -> dict: ...
         def _follow_set(self, param: str, todo: dict[str, str]) -> None: ...
 
     def _terrain(self, node: str | None):
@@ -159,6 +160,49 @@ class TerrainCommands:
 
         self._edit(f"build terrain {size:g} m at {cell:g} m", change)
         return {"node": BUILD_NODE, "terrain": nid, **params}
+
+    def terrain_lay(self, what: str = "snow", name: str = "", node: str | None = None, settings: dict | None = None) -> dict:
+        """Lay snow, or make the ground rock, scree, dirt, grass or sand, where you then draw: adds a map of your own called
+        ``name`` (land_draw draws on it: a lasso's area, lines, spots, brush strokes) and a Terrain Snow or Terrain Cover node that reads it, after
+        the shown terrain (or after ``node``) and before everything made from that terrain. ``settings``: of the new node, such as {"type": "fresh",
+        "depth": 0.4}. Nothing lies there until something is drawn. One undo step."""
+        from .. import usermaps as M
+        from ..terrain.core import MATERIALS
+        from .commands import CommandError
+        from .plant_commands import _free
+
+        if what not in MATERIALS:
+            raise CommandError(f"what is one of {', '.join(MATERIALS)}, not {what!r}")
+        nid, _t = self._terrain(node)
+        taken = {str(k["name"]).lower() for k in self.own_maps()["maps"]}
+        label = str(name).strip() or what.capitalize()
+        if name and label.lower() in taken:
+            raise CommandError(f"there is already a map called {label!r}")
+        base, i = label, 2
+        while label.lower() in taken:
+            label, i = f"{base} {i}", i + 1
+        try:
+            M.new(label, "strongest")
+        except M.MapError as e:
+            raise CommandError(str(e)) from None
+        made = {}
+
+        def change(g):
+            x, y = g.nodes[nid].get("pos", [0.0, 0.0])
+            made["map"], made["node"] = _free(g, label), _free(g, f"{label} on land")
+            g.add_node("own_map", made["map"], {"name": label, "join": "strongest"}, pos=[x, y + 160.0])
+            own = {} if what == "snow" else {"material": what}
+            g.add_node("terrain_snow" if what == "snow" else "terrain_cover", made["node"], {**own, **(settings or {})}, pos=[x + 110.0, y + 80.0])
+            for ln in [ln for ln in g.links if ln["from"] == nid and ln["out"] == "terrain" and g.nodes[ln["to"]]["type"] != "own_map"]:
+                g.disconnect(nid, "terrain", ln["to"], ln["in"])
+                g.connect(made["node"], "terrain", ln["to"], ln["in"])
+            g.connect(nid, "terrain", made["node"], "terrain")
+            g.connect(made["map"], "map", made["node"], "map")
+            if g.data.get("display") == nid:
+                g.set_flag(made["node"], "display", True)
+
+        self._edit(f"lay {what} on the land", change)
+        return {**made, "name": label}
 
     def terrain_export(self, out_dir: str, size: float = 512.0, step: float = 1.0, tile: int = 512,
                        formats: list | None = None, center: list | None = None, overlap: int = 0,

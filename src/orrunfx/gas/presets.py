@@ -8,7 +8,10 @@ work). They are starting points: every value stays editable on the objects they 
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
+
+import numpy as np
 
 from ..scene.scene import GasDomain, GasSource
 
@@ -200,6 +203,33 @@ def adjust(dom: GasDomain, sources, *, smoke: float = 1.0, strength: float = 1.0
                   flame_brightness=dom.flame_brightness * brightness, flame_tint=tuple(flame_tint),
                   smoke_color=tuple(smoke_color), **thin)
     return dom, tuple(replace(s, fire_power=s.fire_power * strength, fuel=s.fuel * strength) for s in sources)
+
+
+def turned_to(way) -> tuple[float, float, float]:
+    """The rotation (XYZ Euler, degrees) that turns a shape's Z to ``way``; none for no way at all."""
+    x, y, z = (float(c) for c in way)
+    if not any((x, y, z)):
+        return (0.0, 0.0, 0.0)
+    return (0.0, math.degrees(math.atan2(math.hypot(x, y), z)), math.degrees(math.atan2(y, x)))
+
+
+def aimed(sources, way, blast: float, spread: float, trails: int, scale: float) -> tuple[GasSource, ...]:
+    """A preset's sources blowing ``way``: balls turn to it and fan out; a flat bed of a fire stays as it lies and is only
+    blown. The first source throws the trails."""
+    if not blast and not trails:
+        return tuple(sources)
+    turn, out = turned_to(way), []
+    up = np.asarray(way, float) / np.linalg.norm(way) if any(way) else np.array([0.0, 0.0, 1.0])
+    for k, s in enumerate(sources):
+        if s.shape == "sphere":
+            s = replace(s, rotation=turn, speed=blast, spread=spread)
+        else:
+            s = replace(s, velocity=tuple(float(v) for v in np.asarray(s.velocity) + blast * up))
+        if k == 0 and trails:
+            s = replace(s, trails=trails, trail_speed=max(blast, 14.0 * scale**0.5), trail_size=0.3 * max(s.size[:1]),
+                        trail_time=1.2 * scale**0.5, **({} if not blast else {"trail_spread": min(spread + 15.0, 180.0)}))
+        out.append(s)
+    return tuple(out)
 
 
 def describe() -> list[dict]:

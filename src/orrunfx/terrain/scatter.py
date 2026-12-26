@@ -39,6 +39,10 @@ def point_layers(t: Terrain, x, y, step: float) -> dict:
     out["normal"] = np.stack([-dzdx * nz, -dzdy * nz, nz], -1)
     out["x"], out["y"] = x, y
     _surface(t, out)
+    if any(s["kind"] == "snow" for s in t.stages):  # the height stays the ground's own: what grows is rooted under the snow
+        from . import snow
+
+        snow.add(t, out, out["height"], step)
     return out
 
 

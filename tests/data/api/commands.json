@@ -1510,6 +1510,14 @@
   "copy_nodes": {
    "nodes": "required"
   },
+  "crack_along": {
+   "clear": "optional",
+   "curve": "optional",
+   "name": "required",
+   "points": "optional",
+   "size": "optional",
+   "strength": "optional"
+  },
   "create_asset": {
    "help": "optional",
    "label": "optional",
@@ -1571,12 +1579,16 @@
    "name": "required"
   },
   "create_pyro": {
+   "aim": "optional",
    "attach_to": "optional",
+   "blast": "optional",
+   "blast_spread": "optional",
    "detail": "optional",
    "name": "required",
    "position": "optional",
    "preset": "required",
-   "scale": "optional"
+   "scale": "optional",
+   "trails": "optional"
   },
   "create_subnet": {
    "label": "optional",
@@ -1793,6 +1805,16 @@
   },
   "edit_asset": {
    "node": "required"
+  },
+  "effect_at_hits": {
+   "again": "optional",
+   "against": "optional",
+   "kind": "optional",
+   "least_speed": "optional",
+   "most": "optional",
+   "name": "optional",
+   "of": "optional",
+   "seconds": "optional"
   },
   "evaluate_param": {
    "frame": "optional",
@@ -2251,6 +2273,9 @@
    "power": "optional",
    "radius": "optional",
    "start": "optional"
+  },
+  "find_hits": {
+   "node": "required"
   },
   "find_objects": {
    "of": "optional",
@@ -3154,6 +3179,15 @@
    "start": "required",
    "state": "optional"
   },
+  "pour_from_model": {
+   "lasts": "optional",
+   "litres": "optional",
+   "material": "optional",
+   "name": "optional",
+   "node": "required",
+   "speed": "optional",
+   "use": "optional"
+  },
   "profile_graph": {
    "frame": "optional",
    "node": "optional",
@@ -3910,6 +3944,13 @@
   "skel_info": {
    "name": "required"
   },
+  "smoke_from_model": {
+   "effect": "optional",
+   "height": "optional",
+   "name": "optional",
+   "node": "required",
+   "skin": "optional"
+  },
   "start_recording": {
    "path": "optional"
   },
@@ -4053,6 +4094,12 @@
   "terrain_info": {
    "node": "optional",
    "stats": "optional"
+  },
+  "terrain_lay": {
+   "name": "optional",
+   "node": "optional",
+   "settings": "optional",
+   "what": "optional"
   },
   "terrain_preview": {
    "layer": "optional",

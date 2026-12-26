@@ -345,6 +345,11 @@ def test_forces_and_boxes_ride():
     e.attach_object(fan, "crate")
     f = next(o for o in AT.for_sim(e.scene).forces if o.name == fan)
     assert f.attach_to == "crate" and np.allclose(f.position, x0 - [0, 0, 3])
+    e.create_object("rigid_box", "tilted", position=[0, 0, 3], rotation=[90, 0, 0])
+    e.create_object("gas_source", "jet", center=[0, 0, 3], speed=10.0)
+    e.attach_object("jet", "tilted")
+    s = next(o for o in AT.for_sim(e.scene).gas_sources if o.name == "jet")
+    assert np.allclose(s.rotation, [-90, 0, 0], atol=1e-4)  # in the tilted box's frame, so that it still blows up
 
 
 def test_on_a_falling_box():

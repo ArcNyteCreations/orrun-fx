@@ -220,6 +220,7 @@ class Breakable:
     rebar_size: float = 0.012  # m, their diameter
     active_from: int = 0  # frame from which it moves; held still before
     spots: str = ""  # weak and strong places (JSON): [{"at": [x, y, z], "radius", "strength", "pieces"}], world, metres
+    cracks: str = ""  # drawn cracks (JSON, destruction/cracks.py): lines in its own coordinates that the pieces' borders follow
     fissure: str = ""  # a crack that runs along a path (JSON, destruction/fissure.py); it then decides the pieces
     # how it moves and meets others (Slang rigid solver; docs/DESTRUCTION.md, "Next to Blender")
     friction: float = -1.0  # below 0: the material's own
@@ -418,6 +419,10 @@ class Garment:
     # grading: the garment's sizes, base first ([] = ungraded), and the one its panels are cut in now
     sizes: list[str] = field(default_factory=list)
     size: str = ""
+    # rips and cuts (docs/CLOTH.md "Tearing and cutting", the Unified solver): times the stretch its fabric breaks at (1: as the
+    # real cloth, lower rips sooner, 0: never), and the names of boxes whose long edge cuts it, comma separated
+    tear: float = 0.0
+    cut_by: str = ""
 
 
 @dataclass
@@ -441,6 +446,8 @@ class Strap:
     group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     path: tuple[Vec3, ...] = ()
     holes: tuple[tuple[float, float], ...] = ()  # (distance from start, size): square holes on the centre line
+    tear: float = 0.0  # as a garment's
+    cut_by: str = ""
 
 
 @dataclass
@@ -902,7 +909,15 @@ class GasSource:
     breaks the emission up with moving Perlin noise so it does not look like a stamped shape.
     ``start``/``end`` are frames (``end`` < 0: forever). ``velocity`` pushes the gas [m/s].
     ``attach_to`` names a rigid or animated box the source rides on (burning wreckage): ``center`` is then
-    an offset in the box's own frame, and the source moves, turns and pushes gas with it.
+    an offset in the box's own frame, and the source moves, turns and pushes gas with it. It can also name a breakable: then every
+    piece of it that flies faster than ``trail_least`` gives off the gas along its way, as far across as ``trail_size`` and the piece allow.
+
+    ``shape`` can also be a "cylinder" (along Z), the field model of the graph node ``model`` stretched to the box ``size``, or
+    "map": where the My Map node ``model`` is painted, inside that box. ``rotation`` (XYZ Euler, degrees) turns it, ``grow`` [m] makes it
+    bigger all round, and with a ``skin`` [m] only a layer that thick under its surface emits (of a map: along its rim).
+    ``speed`` blows along the shape's own Z, fanned out ``spread`` degrees to each side. ``substeps`` places more of a moving
+    source between two steps, so a fast one leaves no gaps. ``trails`` lumps are thrown out at ``start``, round that same Z within
+    ``trail_spread`` degrees, up to ``trail_speed`` fast, and draw smoke behind them for ``trail_time`` seconds.
     """
 
     name: str
@@ -927,6 +942,19 @@ class GasSource:
     inflow_turbulence: float = 0.0
     push_out: float = 0.0  # m/s straight out of the shape's surface, on top of ``velocity``
     ride_push: float = 1.0  # share of the body's own motion it hands the gas (``attach_to``)
+    model: str = ""
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    grow: float = 0.0
+    skin: float = 0.0
+    speed: float = 0.0
+    spread: float = 0.0
+    substeps: int = 0
+    trails: int = 0
+    trail_speed: float = 12.0
+    trail_spread: float = 70.0
+    trail_size: float = 0.12
+    trail_time: float = 1.2
+    trail_least: float = 1.0
     solver: str = "gas"
 
 
@@ -957,12 +985,19 @@ class MpmDomain:
 @dataclass
 class MpmBody:
     """A body of sand, snow (powder_snow, packed_snow; "snow" is the first, Stomakhin 2013), mud or jelly (MPM
-    Lite, docs/MPM.md) filling a box or the ball inside it. The
+    Lite, docs/MPM.md) filling a box, the ball or the cylinder (along Z) inside it, or the field model of the graph node
+    ``model``, stretched to the box; ``rotation`` (XYZ Euler, degrees) turns it about the box's middle. The
     material's preset gives every value; one set here (not 0) overrides it: ``density`` [kg/m^3],
     ``stiffness`` (Young's modulus) [Pa], ``poisson``, ``friction_angle`` (sand) [degrees], ``yield_stress``
     (mud: shear yield stress) [Pa], ``viscosity`` (mud past yield) [Pa s^n], ``flow_index`` (mud: 1 Bingham,
     < 1 thins as it flows), ``hardening`` (snow: how fast it hardens as it packs). ``seed`` jitters the
-    particles' places so the grains do not line up."""
+    particles' places so the grains do not line up.
+
+    ``flow`` "inflow" pours it out of the shape in place of filling it (mpm/pour.py), from ``start`` [s] for ``lasts`` seconds:
+    ``litres`` a second (0: as much as the shape's opening carries at its speed), at ``velocity`` (the world's axes) plus ``speed``
+    along the shape's own Z plus ``push_out`` away from its surface plus ``inherit`` times the shape's own motion, spread over a
+    cone of ``spread`` degrees, each particle up to ``uneven`` of its speed faster or slower. With no speed at all it falls out.
+    ``anim`` holds the pour's keyframes."""
 
     name: str
     material: str = "sand"
@@ -980,6 +1015,19 @@ class MpmBody:
     hardening: float = 0.0
     seed: int = 0
     solver: str = "mpm"
+    model: str = ""
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    flow: str = "body"
+    on: bool = True
+    start: float = 0.0
+    lasts: float = 5.0
+    litres: float = 0.0
+    speed: float = 0.0
+    push_out: float = 0.0
+    inherit: float = 1.0
+    spread: float = 0.0
+    uneven: float = 0.0
+    anim: dict = field(default_factory=dict)
 
 
 LIQUID_SHAPES = ("box", "sphere", "cylinder", "model")

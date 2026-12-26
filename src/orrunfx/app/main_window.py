@@ -182,7 +182,7 @@ ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyfra
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
                  "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
-                 "create_zone", "bake_node", "clear_node_bake", "create_effect", "create_window", "add_to_window", "move_in_window", "take_from_window")
+                 "create_zone", "bake_node", "clear_node_bake", "create_effect", "effect_at_hits", "find_hits", "create_window", "add_to_window", "move_in_window", "take_from_window")
 TOOL_OWNER = "__tool__:"  # prefix of a property field's owner when it is the active tool's setting
 KEY_COLOURS = {"keyed": "#ffbe33", "animated": "#7bd88f"}  # a setting's key mark: a key on this frame, keys on others
 JOINT_OWNER = "__joint__:"  # ... when it edits a joint of the selected solid
@@ -285,13 +285,16 @@ TOOLS = (("select", "select_set", "Select  (W): click an object"),
                                  "with the brush of the selected Groom Strokes node"))
 # Labels for parameters that have no ParamSpec yet (an imported character's body)
 FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose", "layer": "Layer",
-                   "contact_offset": "Thickness"}  # fmt: skip
+                   "contact_offset": "Thickness", "tear": "Tear", "cut_by": "Cut by"}  # fmt: skip
 FALLBACK_HELP = {"hold": "Seconds the body keeps its first pose before the shot plays (dressing sews in that time)",
                  "friction": "How much cloth grips the body (0 slides, 1 sticks)",
                  "layer": "0 lies next to the body, higher layers outside: at the start each layer is pushed clear "
                           "of the ones under it; while simulating every garment simply rests on what it touches",
                  "contact_offset": "How thick the cloth is to other cloth and the body [m]: 0.0005 to 0.001 lets "
-                                   "silk lie flush on what is under it"}  # fmt: skip
+                                   "silk lie flush on what is under it",
+                 "tear": "How far it stretches before it rips, times its fabric's own (1: as the real cloth; lower rips sooner); 0 never rips",
+                 "cut_by": "Boxes that cut it with their long edge as they sweep through, such as a sword's hidden box: names, comma "
+                           "separated"}  # fmt: skip
 GROUP_ROW = Qt.ItemDataRole.UserRole + 8  # a list row's group (core/groups.py)
 MEMBER_ROW = Qt.ItemDataRole.UserRole + 9  # an object's row inside a group; its own row is further up
 GROUP_COLOURS = (("Red", [0.93, 0.36, 0.36]), ("Orange", [0.95, 0.58, 0.27]), ("Yellow", [0.92, 0.8, 0.33]), ("Green", [0.45, 0.8, 0.45]),
@@ -310,7 +313,7 @@ PANELS = {
                   ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
                   ("Fracture", ("pieces", "style", "seed", "impact", "impact_focus", "grain", "detail")),
                   ("Breaks Again", ("breaks", "max_pieces")),
-                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots", "fissure")),
+                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots", "cracks", "fissure")),
                   ("Rebar", ("rebar", "rebar_size")), ("Debris", ("shards", "dust_cloud", "debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
@@ -326,9 +329,11 @@ PANELS = {
                    ("Look", ("look", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_brightness", "flame_tint")),
                    ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "min_steps", "max_steps", "pad",
                                "max_tiles"))),
-    "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
-                   ("Emits", ("fire_power", "density", "temperature", "fuel", "velocity", "push_out",
-                              "ride_push", "mode")),
+    "gas_source": (("Emitter", ("shape", "model", "center", "size", "rotation", "attach_to", "start", "end")),
+                   ("Emits", ("fire_power", "density", "temperature", "fuel", "mode")),
+                   ("Initial Velocity", ("velocity", "speed", "spread", "push_out", "ride_push")),
+                   ("Flow Source", ("grow", "skin", "substeps")),
+                   ("Trails", ("trails", "trail_speed", "trail_spread", "trail_size", "trail_time", "trail_least")),
                    ("Breakup", ("noise", "noise_size"))),
     "force": (("Force", ("type", "on", "position", "rotation", "attach_to", "radius")),
               ("Air (wind, vortex, turbulence)", ("speed", "shape", "reach", "spread", "grip", "stir", "slip")),
@@ -338,6 +343,10 @@ PANELS = {
               ("Falloff", ("zone", "side", "falloff", "near", "far", "across_falloff", "across_near", "across_far")),
               ("Gusts", ("gusts", "gust_size", "churn", "world_gusts", "seed")),
               ("Felt by", ("solids", "cloth", "hair", "sand", "water", "smoke", "particles", "weights", "moves", "turns"))),
+    "mpm_body": (("Shape", ("material", "shape", "model", "lo", "hi", "rotation")),
+                 ("Flow", ("flow", "on", "start", "lasts", "litres", "speed", "push_out", "velocity", "inherit", "spread", "uneven")),
+                 ("Material", ("density", "stiffness", "poisson", "friction_angle", "yield_stress", "viscosity", "flow_index", "hardening",
+                               "seed"))),
     "liquid_body": (("Shape", ("shape", "model", "lo", "hi", "rotation", "attach_to", "grow", "skin")),
                     ("Flow", ("flow", "on", "litres", "speed", "push_out", "velocity", "inherit", "spread")),
                     ("Water", ("cell", "density", "viscosity", "tension", "contact_angle", "flip", "ground", "kill_height", "seed")),
@@ -358,7 +367,7 @@ PANELS = {
                          "patch_size", "patchiness", "lift")),
                 ("Storm", ("trigger_warm", "trigger_radius", "trigger_height", "trigger_count")),
                 ("Detail", ("seed", "max_tiles", "cfl", "max_steps"))),
-    "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")),
+    "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")), ("Tearing", ("tear", "cut_by")),
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
 OBJECT_NODES = ("rigid_box", "fluid_block", "breakable")  # node types that make an object
@@ -628,7 +637,7 @@ def _light_first(menu: QMenu) -> None:
 
 # What the status says while a command runs: the job by name, never a bare "Working".
 WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodies", "match_check": "Matching the bodies",
-              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_tap": "Adding {name}", "water_from_model": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
+              "match_transfer": "Moving the shape", "match_set_point": "Placing a point", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_force": "Adding {name}", "create_tap": "Adding {name}", "water_from_model": "Adding {name}", "pour_from_model": "Adding {name}", "smoke_from_model": "Adding {name}", "create_weather": "Adding {name}", "set_sky_cover": "Changing the sky", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -638,7 +647,7 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "remove_object": "Deleting it", "rename_object": "Renaming it", "terrain_build": "Building the terrain", "set_fabric": "Changing the fabric", "object_look": "Changing its look", "object_collides": "Changing what it stops",
               "show_object": "Showing or hiding it", "activate_object": "Selecting it", "key_object": "Keying it", "build": "Updating the scene",
               "create_camera": "Adding a camera", "set_render_settings": "Changing the render settings",
-              "create_zone": "Adding a zone", "create_effect": "Adding an effect", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
+              "create_zone": "Adding a zone", "create_effect": "Adding an effect", "effect_at_hits": "Looking for hits", "find_hits": "Looking for hits", "crack_along": "Drawing a crack", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
               "library_place": "Adding from the library",
               "new_person": "Making {name}", "change_person": "Changing {name}", "character_outfit": "Dressing {name}", "character_hair": "Doing {name}'s hair",
               "character_facial_hair": "Doing {name}'s beard and brows", "character_motion": "Moving {name}", "character_pose": "Posing {name}",
@@ -885,6 +894,10 @@ class MainWindow(QMainWindow):
 
         self.village_mode = VillageMode(self)  # Village mode: single buildings picked, moved and changed in the shot
         self.village_mode.attach()
+        from .crack_mode import CrackMode
+
+        self.crack_mode = CrackMode(self)  # Crack mode: draw where a breakable breaks
+        self.crack_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
         from .paint_mode import PaintMode
@@ -1094,6 +1107,10 @@ class MainWindow(QMainWindow):
                          ("jelly", "A soft elastic body that springs back")):
             a = self.add_mpm_menu.addAction(key.replace("_", " ").capitalize(), lambda k=key: self.add_mpm(k))
             a.setToolTip(tip)
+        self.add_mpm_menu.addSeparator()
+        for key, word in self.POURS:
+            a = self.add_mpm_menu.addAction(word, lambda k=key: self.add_mpm(k, pour=True))
+            a.setToolTip("A steady stream that falls out of a shape. Flow sets the amount, the speed and for how long")
         self.add_weather_menu = QMenu("Weather")
         self.add_weather_menu.setIcon(icon("matfluid"))
         for key, pre in WEATHER_PRESETS.items():
@@ -1232,6 +1249,9 @@ class MainWindow(QMainWindow):
         for kind in SUSPENSION_SAMPLES:
             a = self.suspension_menu.addAction(kind.title(), lambda _=False, k=kind: self.send_args("vehicle_sample", {"kind": k}))
             a.setToolTip("A plain frame of boxes, rods and coils that drives over humps, to see how it works")
+        self.act_crack = A("Draw a Crack", self.draw_crack, None, "mod_physics",
+                           tip="Draw on the selected breakable where it should break: drag a line over its surface. It opens "
+                               "there first when something hits it. With a Field Spline selected as well, that is the line")
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
@@ -1244,6 +1264,27 @@ class MainWindow(QMainWindow):
                                 tip="Water comes in through the selected field node's shape; set its litres and speed")
         self.act_field_drain = A("Drain Water Through Field", lambda: self.field_to_water("outflow"), None, "mod_fluidsim",
                                  tip="Water that enters the selected field node's shape is taken out")
+        self.field_mpm_menu = QMenu("Sand, Snow or Mud from Field")
+        self.field_mpm_menu.setIcon(icon("particles"))
+        for use, verb, tip in (("inflow", "Pour", "comes steadily out of the selected field node's shape; set its amount and speed"),
+                               ("body", "Fill with", "in the shape of the selected field node, where it stands")):
+            for key, word in self.POURS:
+                word = word.removesuffix(" Pour")
+                self.field_mpm_menu.addAction(f"{verb} {word}", lambda k=key, u=use: self.field_to_mpm(k, u)).setToolTip(f"{word} {tip}")
+        if importlib.util.find_spec("slangpy") is None:
+            self.field_mpm_menu.setEnabled(False)
+            self.field_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+        self.field_smoke_menu = QMenu("Smoke or Fire from Field")
+        self.field_smoke_menu.setIcon(icon("force_force"))
+        for key, word, tip in self.SMOKES:
+            self.field_smoke_menu.addAction(word, lambda k=key: self.field_to_smoke(k)).setToolTip(tip)
+        self.hits_menu = QMenu("Effect Where Things Hit")
+        self.hits_menu.setIcon(icon("force_force"))
+        for key, word, tip in self.HIT_EFFECTS:
+            self.hits_menu.addAction(word, lambda k=key: self.effect_at_hits(k)).setToolTip(tip)
+        self.hits_menu.addSeparator()
+        self.act_find_hits = self.hits_menu.addAction("Find Hits Again", self.find_hits_again)
+        self.act_find_hits.setToolTip("Look again after the shot has changed: plays it and refreshes the selected Hits node, or the only one")
         self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
                                                self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
                                                self.act_cancel,
@@ -1251,8 +1292,8 @@ class MainWindow(QMainWindow):
                                                *self.sync_actions.values(), self.act_play_audio, self.act_audio_scrub, self.act_add_sound, None,
                                                self.act_field_physical, self.act_field_hardware,
                                                self.act_field_collider, self.act_field_water, self.act_field_pour,
-                                               self.act_field_drain, None, self.act_vehicle, self.act_suspension, self.suspension_menu,
-                                               self.act_fissure, self.act_join])
+                                               self.act_field_drain, self.field_mpm_menu, self.field_smoke_menu, None, self.act_vehicle, self.act_suspension, self.suspension_menu,
+                                               self.act_crack, self.act_fissure, self.hits_menu, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -3486,8 +3527,10 @@ class MainWindow(QMainWindow):
         self._select_after = name
         self._scene_changed(target)
 
-    def add_mpm(self, material: str) -> None:
-        """A body of sand, snow, mud or jelly (MPM), with an MPM Domain round the tank or the ground the first
+    POURS = (("sand", "Sand Pour"), ("powder_snow", "Snow Pour"), ("mud", "Mud Pour"))  # Add > Sand, Snow and Mud: the ones that pour
+
+    def add_mpm(self, material: str, pour: bool = False) -> None:
+        """A body of sand, snow, mud or jelly (MPM), or a steady pour of it, with an MPM Domain round the tank or the ground the first
         time."""
         sc = self.engine.scene
         tank = sc.tank
@@ -3500,7 +3543,7 @@ class MainWindow(QMainWindow):
         if not sc.mpm_domains:
             self.send("create_object", kind="mpm_domain", name=self._new_name("mpm_domain"), lo=lo, hi=hi,
                       cell=0.04)  # a quick preview; a finer cell for the shot
-        name = self._new_name(material)
+        name = self._new_name(f"{material}_pour" if pour else material)
         dom = sc.mpm_domains[0] if sc.mpm_domains else None
         dlo, dhi = (list(dom.lo), list(dom.hi)) if dom is not None else (lo, hi)
         cx, cy = (dlo[0] + dhi[0]) / 2, (dlo[1] + dhi[1]) / 2
@@ -3508,8 +3551,14 @@ class MainWindow(QMainWindow):
         n = len(sc.mpm_bodies)
         x = cx + (0, 1, -1)[n % 3] * 2.25 * half  # centre, right, left, then a row above
         z0 = max(dlo[2], min(floor + 0.3 + (n // 3) * 2.5 * half, dhi[2] - 2 * half))
-        self.send("create_object", kind="mpm_body", name=name, material=material,
-                  lo=[x - half, cy - half, z0], hi=[x + half, cy + half, z0 + 2 * half])
+        if pour:  # a round mouth, a few cells wide, high enough to see it fall
+            r = min(max(0.35 * half, 2.0 * (float(dom.cell) if dom is not None else 0.04)), half)
+            z1 = min(z0 + 4 * half, dhi[2] - r)
+            self.send("create_object", kind="mpm_body", name=name, material=material, flow="inflow", shape="cylinder",
+                      lo=[x - r, cy - r, z1 - r], hi=[x + r, cy + r, z1])
+        else:
+            self.send("create_object", kind="mpm_body", name=name, material=material,
+                      lo=[x - half, cy - half, z0], hi=[x + half, cy + half, z0 + 2 * half])
         self._select_after = name
         self._scene_changed(target)
 
@@ -5494,6 +5543,8 @@ class MainWindow(QMainWindow):
               for k, p in WEATHER_PRESETS.items()],
             *[Entry(f"Add {p.label.lower()} (force)", "Add", lambda k=k: self.add_force(k), hint=p.help)
               for k, p in FORCE_PRESETS.items()],
+            *[Entry(f"Add {word.lower()}", "Add", lambda k=k: self.add_mpm(k, pour=True), hint="A steady stream that falls out of a shape")
+              for k, word in self.POURS],
             *[Entry(f"Add {p.label.lower()} (water)", "Add", lambda k=k: self.add_tap(k), hint=p.help)
               for k, p in TAP_PRESETS.items()],
             *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
@@ -5859,6 +5910,17 @@ class MainWindow(QMainWindow):
             return
         self.send("field_to_physical", node=node)
 
+    def draw_crack(self) -> None:
+        """Simulate > Draw a Crack: on the selected breakable, by hand in the shot or along a selected Field Spline."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        chosen = {*self.node_view.selected_nodes(), self.selected_node, self.selected}
+        lines = [k for k in chosen if k in nodes and nodes[k]["type"] == "field_spline"]
+        solids = [b.name for b in self.engine.scene.breakables if b.name in chosen]
+        if len(lines) == 1 and len(solids) == 1:
+            self.send_args("crack_along", {"name": solids[0], "curve": lines[0]})
+            return
+        self.edit_mode.set_mode("crack")
+
     def ground_fissure(self) -> None:
         """Simulate > Ground Fissure from This Frame: along the selected Field Spline, or a new curve over the ground."""
         nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
@@ -5979,6 +6041,69 @@ class MainWindow(QMainWindow):
         self._select_after = name
         self._scene_changed(target)
 
+    SMOKES = (("smoke", "Smoke", "Smoke comes out of the selected field node's shape, or of what is painted on the selected My Map"),
+              ("mist", "Mist", "Low, slow mist off the shape, or off the painted parts of a My Map such as a lake"),
+              ("fire", "Fire", "The shape burns"),
+              ("explosion", "Explosion", "The shape blows up: a fireball with trails"))
+
+    def field_to_smoke(self, effect: str) -> None:
+        """Simulate > Smoke or Fire from Field."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        kind = g["nodes"][node]["type"] if node and node in g["nodes"] else ""
+        if not kind.startswith(("field_", "own_map")):
+            self.notice("Select a field node or a My Map first (its shape is where the smoke comes from)")
+            return
+        name = self._new_name(f"{node}_{effect}")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("smoke_from_model", node=node, effect=effect, name=name)
+        self._select_after = name
+        self._scene_changed(target)
+
+    HIT_EFFECTS = (("sparks", "Sparks", "Sparks fly off wherever the selected object hits something, harder hits throwing more"),
+                   ("dust", "Dust", "A puff of dust at the hardest hits of the selected object"),
+                   ("explosion", "Explosion", "A burst of fire at the hardest hits of the selected object"))
+
+    def effect_at_hits(self, kind: str) -> None:
+        """Simulate > Effect Where Things Hit: of the selected object, on the second selected one if there is one."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        known = {o.name for o in (*self.engine.scene.rigid_boxes, *self.engine.scene.animated_boxes, *self.engine.scene.breakables, *self.engine.scene.characters)}
+        solid = lambda k: k in known or k in nodes and G.NODE_TYPES[nodes[k]["type"]].cls in ("geometry", "field")  # noqa: E731
+        chosen = list(dict.fromkeys(k for k in (self.selected_node or self.selected, *self.node_view.selected_nodes()) if k and solid(k)))
+        seconds = min(max(self.slider.maximum() / max(self.engine.scene.settings.fps, 1), 0.5), 20.0)
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send_args("effect_at_hits", {"kind": kind, "of": chosen[0] if chosen else "", "against": chosen[1] if len(chosen) > 1 else "", "seconds": round(seconds, 2)})
+        self._scene_changed(target)
+
+    def find_hits_again(self) -> None:
+        """Simulate > Effect Where Things Hit > Find Hits Again."""
+        nodes = (self.engine.scene.graph or {"nodes": {}})["nodes"]
+        all_ = [k for k, n in nodes.items() if n["type"] == "hits"]
+        chosen = [k for k in (self.selected_node, self.selected, *self.node_view.selected_nodes()) if k in all_] or (all_ if len(all_) == 1 else [])
+        if not chosen:
+            self.notice("Select a Hits node first (it is inside the Sparks subnet)" if all_ else "No Hits node yet: add Sparks where things hit first")
+            return
+        self.send_args("find_hits", {"node": chosen[0]})
+
+    def field_to_mpm(self, material: str, use: str) -> None:
+        """Simulate > Sand, Snow or Mud from Field."""
+        node = self.selected_node or self.selected
+        g = self.engine.scene.graph or {"nodes": {}}
+        if not node or node not in g["nodes"] or not g["nodes"][node]["type"].startswith("field_"):
+            self.notice("Select a field node first (its shape is where the sand, snow or mud is)")
+            return
+        name = self._new_name(f"{node}_{material}")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("pour_from_model", node=node, material=material, use=use, name=name)
+        self._select_after = name
+        self._scene_changed(target)
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
         if self._resim is not None:
@@ -6011,7 +6136,7 @@ class MainWindow(QMainWindow):
             self._clear_cache()  # the play process runs it again from the start, back to the frame it was at
             self.send("build")
             self.cook_to(int(result["frame"]))
-        if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model"):
+        if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
             self._saved_top = self._undo_top()  # the file matches the scene as of this step
@@ -6053,8 +6178,8 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
                     "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS, "create_fissure",
-                    "set_joint", "join_nearest", "remove_joint",
-                    "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
+                    "set_joint", "join_nearest", "remove_joint", "crack_along", "effect_at_hits", "find_hits",
+                    "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
         if name in ("set_object_props", "undo", "redo") and (now := self.frame_at(self.slider.value())) is not None:
@@ -6102,7 +6227,7 @@ class MainWindow(QMainWindow):
         if name in ("new_scene", "load_scene", "add_marker", "remove_marker", "undo", "redo", "set_param",
                     "set_settings", "create_object", "delete_object", "set_coupling", "set_tank", "translate_object",
                     "remove_coupling", "set_node_layout", "create_node", "delete_node", "connect", "disconnect",
-                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "set_sky_cover", "field_to_physical",
+                    "set_node_param", *ANIM_COMMANDS, "create_pyro", "create_fissure", "crack_along", "set_joint", "join_nearest", "remove_joint", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "set_sky_cover", "field_to_physical",
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
@@ -6158,6 +6283,13 @@ class MainWindow(QMainWindow):
             self.node_view.select_node(result.get("drive", result["vehicle"]))
             self._on_graph_node(result.get("drive", result["vehicle"]))
             self.notice("Press play: it drives over humps. Its Suspension settings are at the side" if "drive" in result else "Its Suspension settings are at the side", 8000)
+        if name == "crack_along":
+            self._scene_changed(self.slider.value())
+        if name in ("effect_at_hits", "find_hits") and isinstance(result, dict):
+            n = len(result["hits"])
+            self._scene_changed(self.slider.value())
+            first = f", the first on frame {result['hits'][0]['frame']:.0f}" if n else ""
+            self.notice(f"Found {n} hit{'s' * (n != 1)}{first}", 8000)
         if name == "create_fissure" and isinstance(result, dict):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {result['node']}: bend its path ({result['curve']}) in Curve mode; its settings are on the "
@@ -6257,6 +6389,8 @@ class MainWindow(QMainWindow):
             self.plant_mode.on_done(name, result)
         if name in VILLAGE_COMMANDS or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.village_mode.on_done(name, result)
+        if name in ("crack_along", "undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
+            self.crack_mode.on_done(name, result)
         if name in PLANT_COMMANDS and name not in PLANT_READS or name in VILLAGE_COMMANDS and name not in VILLAGE_READS:  # plants, villages, own maps and what was drawn on the land
             self._refresh_scene()
             self._update_undo_buttons()
@@ -6373,6 +6507,8 @@ class MainWindow(QMainWindow):
             self.plant_mode.on_failed(message)
         if message.startswith("building_change:"):
             self.village_mode.on_failed(message)
+        if message.startswith("crack_along:"):
+            self.crack_mode.on_failed(message)
         if message.startswith("land_draw:"):
             self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:

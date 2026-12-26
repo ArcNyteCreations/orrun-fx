@@ -32,7 +32,7 @@ about its middle, and a face drag leaves the opposite face where it is.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -96,6 +96,7 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "fluid_block": (_box_corners(),),
     "tank": (_box_corners(),),
     "liquid_body": (_box_corners(frame="rotation"), _turn("rotation", ("lo", "hi"), mean=True)),
+    "mpm_body": (_box_corners(frame="rotation"), _turn("rotation", ("lo", "hi"), mean=True)),
     "force": (_move("position"), _turn("rotation", ("position",)),
               _length("radius", 0, "Drag to set the radius", origin=("position",))),
     "transform": (_move("translate", "Drag to move every object"),),
@@ -158,7 +159,10 @@ def specs(node_type: str, params: dict | None = None) -> tuple[HandleSpec, ...]:
             return ()
         if node_type == "liquid_body" and (params["flow"] not in ("body", "inflow", "outflow") or params["ocean_wind"] > 0):
             return HANDLES[node_type][:1]  # a river's box and the sea's are never turned
-    return HANDLES.get(node_type, ())
+    all_ = HANDLES.get(node_type, ())
+    if params is not None and node_type == "mpm_body" and "rotation" not in params:  # its first version can't be turned
+        return tuple(replace(s, extra={k: v for k, v in s.extra.items() if k != "frame"}) for s in all_ if s.name != "rotation")
+    return all_
 
 
 def spec(node_type: str, name: str) -> HandleSpec:

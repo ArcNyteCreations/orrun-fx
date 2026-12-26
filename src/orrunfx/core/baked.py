@@ -44,7 +44,8 @@ class _Cloth:
         return self.f["cloth"][name]
 
     def triangles(self, name: str):
-        return self.faces[name]
+        torn = self.f.get("cloth_tris", {}).get(name)
+        return self.faces[name] if torn is None else torn
 
 
 class BakedFrames:
@@ -91,7 +92,7 @@ class BakedFrames:
         if "debris" in f:
             x, rad = f["debris"]
             s.debris, s.debris_size, s.dust = x, float(rad.mean()) if len(rad) else 0.0, f.get("dust")
-        s.sheets = {n: (p, sheet_faces[n]) for n, p in f.get("sheets", {}).items() if n in sheet_faces}
+        s.sheets = {n: (p, f.get("sheet_tris", {}).get(n, sheet_faces[n])) for n, p in f.get("sheets", {}).items() if n in sheet_faces}
         solvers: dict = {}
         if "skins" in f:
             solvers["character"] = _Skins(self.path, f, skin_faces)
