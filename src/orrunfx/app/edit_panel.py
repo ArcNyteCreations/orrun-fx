@@ -105,6 +105,7 @@ class EditPanel(GlassFrame):
         self.list_label = QLabel("")
         self.list_label.setObjectName("editBoxLabel")
         self.list_label.setFont(ui_font("size.xs"))
+        self.list_label.setWordWrap(True)
         lay.addWidget(self.list_label)
         self.why = QLabel("")  # the first op that needs a fix, and why (the row's word says the state)
         self.why.setObjectName("editModeWhy")
@@ -290,11 +291,11 @@ class EditPanel(GlassFrame):
             return
         c = data["counts"]
         bad = c.get("red", 0) + c.get("blocked", 0)
-        self.list_label.setText(f"{self.mode.edit_node()} · {len(data['ops'])} ops"
-                                + (f" · {bad} need a fix" if bad else ""))
+        self.list_label.setText(f"{len(data['ops'])} edit{'' if len(data['ops']) == 1 else 's'}"
+                                + (f" · {bad} need{'s' if bad == 1 else ''} a fix" if bad else ""))
         rep = {r["index"]: r for r in data["report"]}
         bad_row = next((r for r in data["report"] if r["status"] in ("red", "blocked")), None)
-        self.why.setText(f"Op {bad_row['index'] + 1} {bad_row['status']}: {bad_row['reason']}. Right-click it to "
+        self.why.setText(f"Edit {bad_row['index'] + 1} {bad_row['status']}: {bad_row['reason']}. Right-click it to "
                          "repair" if bad_row else "")
         self.why.setVisible(bad_row is not None)
         start = max(0, len(data["ops"]) - MAX_ROWS)

@@ -175,7 +175,7 @@ def test_undo_redo_from_the_window(app, window, monkeypatch):
     assert not window.redo_btn.isEnabled()
     window._edit("heavy", "density", None, 2200.0)
     wait(app, lambda: not window.busy)
-    assert window.undo_btn.isEnabled() and "heavy.density" in window.undo_btn.toolTip()
+    assert window.undo_btn.isEnabled() and "heavy: density" in window.undo_btn.toolTip()
     said, notice = [], window.notice  # what was said, not what still shows: it goes after 5 s, and a slow machine can miss it
     monkeypatch.setattr(window, "notice", lambda text, *a, **k: (said.append(text), notice(text, *a, **k))[1])
     window.undo()
