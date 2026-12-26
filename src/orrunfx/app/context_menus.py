@@ -39,7 +39,7 @@ class ContextMenus:
         m.setToolTipsVisible(True)
         head = QWidget()
         row = QHBoxLayout(head)
-        row.setContentsMargins(10, 4, 14, 5)
+        row.setContentsMargins(12, 4, 12, 4)
         row.setSpacing(8)
         pic, word = QLabel(), QLabel()
         pic.setPixmap(icon(art).pixmap(16, 16))
