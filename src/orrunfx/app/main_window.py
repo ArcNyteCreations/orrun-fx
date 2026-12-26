@@ -1791,7 +1791,7 @@ class MainWindow(QMainWindow):
         from .flesh_panel import FleshPanel
 
         self.flesh_panel = FleshPanel(self)
-        self.flesh_dock = self._dock("Flesh", "mod_simpledeform", self.flesh_panel, Qt.RightDockWidgetArea)
+        self.flesh_dock = self._dock("Muscles", "mod_simpledeform", self.flesh_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.flesh_dock)
         self.flesh_dock.hide()
         # people: make someone, dress them, and tell them what to do (docs/plans/person-page.md)
@@ -6410,6 +6410,14 @@ class MainWindow(QMainWindow):
         if new:
             self.person_panel.pick(None)
 
+    def pose_character(self, name: str, joint: str | None = None) -> None:
+        """Over to posing ``name`` with the rig's controls on the body; ``joint``: that one picked."""
+        self.select(name)
+        self.rig.set_on(True)
+        if joint is not None:
+            self.rig.pick(joint)
+        self._set_drawer("Lens", True)
+
     def show_person_tab(self, tab: int) -> None:
         """The Person page at one of its tabs, for whoever is there (nobody yet: who to make)."""
         self._set_drawer("Person", True)
@@ -10217,7 +10225,7 @@ class MainWindow(QMainWindow):
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
                 "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
                 "Cameras": getattr(self, "cameras_dock", None),
-                "Flesh": getattr(self, "flesh_dock", None),
+                "Muscles": getattr(self, "flesh_dock", None),
                 "Person": getattr(self, "person_dock", None),
                 "Library": getattr(self, "library_dock", None)}.get(name)
 

@@ -137,6 +137,32 @@ def folds(rest, faces, x) -> float:
     return round(1e3 * float(np.linalg.norm(rest[e[k, 0]] - rest[e[k, 1]], axis=1)[new].sum()))
 
 
+def faults(rest, faces, x) -> np.ndarray:
+    """(T,) which triangles of the skin as it is seen are wrong: folded sharply where they were flat, pulled to more than
+    three times their length, or passing through others."""
+    from ..solid.checks import crossings
+
+    rest, x, faces = np.asarray(rest, float), np.asarray(x, float), np.asarray(faces)
+    side = lambda p: np.linalg.norm(p[faces] - p[np.roll(faces, 1, 1)], axis=2)  # noqa: E731
+    bad = (side(x) > 3 * np.maximum(side(rest), 1e-6)).any(1)
+    was = crossings(rest, faces, which=True)
+    now = crossings(x, faces, which=True)
+    bad[np.setdiff1d(now, was)] = True
+
+    def normals(p):
+        n = np.cross(p[faces[:, 1]] - p[faces[:, 0]], p[faces[:, 2]] - p[faces[:, 0]])
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+
+    e = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1)
+    o = np.lexsort((e[:, 1], e[:, 0]))
+    t, k = np.tile(np.arange(len(faces)), 3)[o], np.flatnonzero((e[o][1:] == e[o][:-1]).all(1))
+    a, b = t[k], t[k + 1]
+    n0, n1 = normals(rest), normals(x)
+    fold = ((n1[a] * n1[b]).sum(1) < 0) & ((n0[a] * n0[b]).sum(1) > 0.5)
+    bad[a[fold]] = bad[b[fold]] = True
+    return bad
+
+
 def shown(rest, faces, x) -> dict:
     """The skin as it is seen (``x``), against ``rest``: how many edges are pulled past three times their length, and how far
     the worst of them grew."""

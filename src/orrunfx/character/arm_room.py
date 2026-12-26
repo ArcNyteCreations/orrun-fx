@@ -10,10 +10,10 @@ from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.spatial import KDTree
 
 TRUNK, ARM = 4000, 500  # points on the skin of trunk and thighs, and of one arm
-GAP = 0.002  # metres a forearm or hand keeps from the trunk where it would be inside
-PRESS = 0.008  # metres an upper arm may lie inside it: there the flesh of both gives way
+GIVE = 0.006  # metres a forearm or hand may lie inside the trunk
+PRESS = 0.025  # metres an upper arm may: a hanging arm lies against the side, and the flesh of both gives way
 DEEP = 0.10  # metres inside, at most: further away it is another side of the body
-MOST = 40.0  # degrees an arm turns out at most
+MOST = 12.0  # degrees an arm turns out at most: past that it no longer looks like the motion
 HINGE = 22.0  # degrees: skin this close to the armpit can't be turned out, it folds
 DAMP = 0.05  # how much a small turn counts beside getting out at once
 SIDES = ("l", "r")
@@ -156,7 +156,7 @@ class ArmRoom:
             for k in arms:
                 sh, el, wr = t[f, self.shoulder[k]], t[f, self.elbow[k]], t[f, self.wrist[k]]
                 q, low = self.arms[k].at(D, s)[0], self.low[k]
-                gap = np.where(low, GAP, -PRESS)
+                gap = np.where(low, -GIVE, -PRESS)
                 if whole:
                     v[f, k, 2], deep[f, k] = self._out(q, sh, tree, n, gap)
                     continue

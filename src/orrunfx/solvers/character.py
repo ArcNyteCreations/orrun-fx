@@ -296,7 +296,7 @@ def _channels_at(c: Character, t: float, lim) -> dict[str, np.ndarray]:
     for d in range(lim.D):
         span = spans.get(names[int(lim._dof_joint[d])])
         wd[d] = span[2] if span else 0.0
-    q = (1.0 - wd) * q + wd * qb
+    q = (1.0 - wd) * q + wd * control.nearer(lim, qb, q)
     if not lim.allowed(q):
         q = lim.project(q)
     e = control.euler_of(lim, q)
@@ -316,7 +316,7 @@ def _limited_blend(lim, a, b, w: float) -> dict[str, np.ndarray]:
     from ..character.core.rig import control
 
     qa = _key_dofs(lim, a)
-    q = qa if w <= 0.0 else (1.0 - w) * qa + w * _key_dofs(lim, b)
+    q = qa if w <= 0.0 else (1.0 - w) * qa + w * control.nearer(lim, _key_dofs(lim, b), qa)
     if not lim.allowed(q):
         q = lim.project(q)
     e = control.euler_of(lim, q)

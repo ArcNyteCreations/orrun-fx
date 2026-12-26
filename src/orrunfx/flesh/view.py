@@ -115,12 +115,12 @@ class Anatomy:
         self.rest["muscles"] = self.usual + (self.thick[self.of["muscles"]] - 1)[:, None] * self.across
 
     def part_at(self, layer: str, tri: int) -> str | None:
-        """The muscle or soft part a layer's triangle is of; None for bone and body fat."""
-        return self.names[layer][self.of[layer][self.tris[layer][tri][0]]] if layer in ("muscles", "breasts") else None
+        """The muscle, bone or soft part a layer's triangle is of; None for body fat."""
+        return self.names[layer][self.of[layer][self.tris[layer][tri][0]]] if layer in ("muscles", "bones", "breasts") else None
 
     def part_tris(self, name: str) -> tuple[str, np.ndarray, np.ndarray] | None:
         """(its layer, its triangles, the layer's others)."""
-        for k in ("muscles", "breasts"):
+        for k in ("muscles", "bones", "breasts"):
             if name in self.names[k]:
                 own = self.of[k][self.tris[k][:, 0]] == self.names[k].index(name)
                 return (k, self.tris[k][own], self.tris[k][~own]) if own.any() else None

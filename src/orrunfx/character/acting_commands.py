@@ -116,7 +116,6 @@ class ActingCommands:
             q = np.zeros(lim.D)
         else:
             q = np.asarray(pose_dofs(lim, pose_at(bare, t, lim)), float).reshape(-1)
-            q = np.clip(q, lim.range_lo, lim.range_hi)
             was = M.now(b, q, root)
         return _Mover(c, lim, b, fps, t, fresh, q, was, start)
 

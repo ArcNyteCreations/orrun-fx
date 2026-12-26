@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass, field
 from PySide6.QtCore import QRect
 
 EDGES = ("right", "bottom")
-SIDE = ("Find", "Lens", "Render", "Agent", "Build", "Lighting", "Flesh", "Cameras", "Person")  # in the sidebar, never in a frame
+SIDE = ("Find", "Lens", "Render", "Agent", "Build", "Lighting", "Muscles", "Cameras", "Person")  # in the sidebar, never in a frame
 PIN_MIN_W = 1600  # below this window width nothing pins (bible: at 1366 x 768 the graph is the floating drawer)
 SHOT_FLOOR = 0.60  # the shot's least share of the window with a frame pinned
 PIN_DEFAULT = {"right": 0.38, "bottom": 0.36}  # the frame's share of the window width (right) or height (bottom)
@@ -176,7 +176,7 @@ DEFAULT_BENCHES: dict[str, Bench] = {
     "Animate": Bench("bottom", PIN_DEFAULT["bottom"], [["Timeline"], ["Curves"]], ["Timeline", "Curves"], [0.58]),
     "Render": Bench(floating=["Timeline"], page="Render"),
     "Light": Bench(page="Lighting"),
-    "Flesh": Bench(page="Flesh"),
+    "Muscles": Bench(page="Muscles"),
 }
 
 

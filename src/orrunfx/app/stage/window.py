@@ -69,8 +69,8 @@ VERBS: tuple[Verb, ...] = (
          group="Simulation"),
     Verb("Rig", "Layout", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical",
          group="Rigging", mode="rig"),
-    Verb("Flesh", "Layout", "Give a character real muscle, fat and skin: set up, look under the skin, test the hard "
-                            "poses, bake", ("Flesh",), "Rigging"),
+    Verb("Muscles", "Layout", "Give a character real muscle, fat and skin: set up, look under the skin, test the hard "
+                            "poses, bake", ("Muscles",), "Rigging"),
     Verb("Animate", "Animate", "Pose characters on the body and edit their keys in the Dope Sheet (Timeline)",
          ("Timeline",), "Animation"),
     Verb("Simulate", "FX", "Solvers and the node network (Graph); a selected node's settings show in the sidebar",
@@ -106,7 +106,7 @@ DRAWERS = {
     "Lighting": ("side", "The shot's light: presets, lamps, sky or HDRI, sweep and exposure"),
     "Cameras": ("side", "The shot's cameras: ready shots, lenses, rigs, shake, cuts, takes, guides and the views beside this one"),
     "Person": ("side", "People: their body, age, clothes, hair, moves, poses, face and lines"),
-    "Flesh": ("side", "Simulated muscle, fat and skin of the selected character: set-up, layers, feel and test poses"),
+    "Muscles": ("side", "Simulated muscle, fat and skin of the selected character: set-up, layers, feel and test poses"),
 }
 
 # the bottom arm holds at most two panels, side by side: one that shows things (left) and one that edits (right) go together
@@ -152,7 +152,7 @@ PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little 
 VERB_ICONS = {"Model": "mesh_cube", "Sculpt": "sculptmode_hlt", "Dress": "mod_cloth", "Groom": "outliner_data_curve",
               "Rig": "armature_data", "Animate": "keyframe_hlt", "Simulate": "physics", "Paint": "tpaint_hlt",
               "Light": "radiobut_on", "Render": "render_animation", "Terrain": "mesh_grid", "Layout": "outliner",
-              "Flesh": "mod_simpledeform"}
+              "Muscles": "mod_simpledeform"}
 
 
 def _divider() -> QWidget:

@@ -289,3 +289,33 @@ def fit_two_joint_for(ch, lim=None) -> list[str]:
         m.fibre_fraction = max(min(1.0 - stiff, 1.0 - m.tendon_fraction), 0.01)
         out.append(m.name)
     return out
+
+
+def free_fists(ch) -> list[str]:
+    """Lets the hand close with the wrist straight, as real hands do: the long finger muscles run over the wrist and
+    all three finger joints, and ``fit_two_joint_for`` gives them just enough reach for the first two. Each gets the
+    fibre share that is at full stretch in a fist, so bending the wrist as well still opens the fingers. Changes
+    ``ch.muscles``; returns the names."""
+    from .limits import FIBRE_MAX, JointLimits
+
+    lim = JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
+    paths = lim._paths_from([
+        (m.name, [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)])
+        for m in ch.muscles
+    ])  # fmt: skip
+    rest = np.zeros((1, lim.D))
+    out = []
+    for sd in "lr":
+        fist = {f"{sd}_{f}{i}": {"flexion": 0.95 * ch.joint_spec(f"{sd}_{f}{i}").dofs[0].max_deg}
+                for f in ("index", "middle", "ring", "pinky") for i in (1, 2, 3)}  # fmt: skip
+        hand = {lim.sk.index(j) for j in fist}
+        L0, L1 = lim._lengths(paths, rest)[0], lim._lengths(paths, lim.vector(fist)[None])[0]
+        for i, m in enumerate(ch.muscles):
+            if len(hand & set(paths.span[i])) < 2:
+                continue
+            need = (L1[i] - L0[i]) / ((FIBRE_MAX - 1.0) * L0[i]) + 1e-6
+            now = 1.0 - m.tendon_fraction if m.fibre_fraction is None else m.fibre_fraction
+            if now < need:
+                m.fibre_fraction = float(min(need, 1.0))
+                out.append(m.name)
+    return out

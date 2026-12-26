@@ -58,6 +58,7 @@ BODY_PLANS = ("human", "creature")
 # Functional joint roles. A human body plan checks limits and proportions against
 # population data for these; a creature only gets the structural rules.
 ROLES = (
+    "pelvis",  # the hips, which carry the whole body
     "girdle",  # clavicle/scapula or pelvis-like mount of a limb
     "shoulder",
     "elbow",

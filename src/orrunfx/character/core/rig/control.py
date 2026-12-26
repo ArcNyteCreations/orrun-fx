@@ -633,6 +633,88 @@ def euler_of_many(lim, Q) -> list[dict[str, list[float]]]:
     return out
 
 
+def _about(a: np.ndarray, b: np.ndarray, axis: np.ndarray) -> np.ndarray:
+    """(N,) radians about ``axis`` from the directions ``a`` to ``b`` (N, 3), seen along it."""
+    return np.arctan2((np.cross(a, b) * axis).sum(-1), (a * b).sum(-1) - (a @ axis) * (b @ axis))
+
+
+def reach_angles(a1, a2, v, way: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The two pairs of angles (radians, (N,) each) about the unit axes ``a1`` and then ``a2`` that turn the direction
+    ``v`` to ``way`` (N, 3), or as near to it as they can."""
+    along = a2 * (a2 @ v)
+    c0, c1, c2 = a1 @ along, a1 @ (v - along), a1 @ np.cross(a2, v)  # a1 . way = c0 + c1 cos + c2 sin
+    mid, size = np.arctan2(c2, c1), max(float(np.hypot(c1, c2)), 1e-12)
+    half = np.arccos(np.clip((way @ a1 - c0) / size, -1.0, 1.0))
+    return [(_about(_axis_turns(a2, q2) @ v, way, a1), q2) for q2 in (mid + half, mid - half)]
+
+
+def three_angles(axes, R: np.ndarray, first=0.0) -> list[np.ndarray]:
+    """The two sets (N, 3) of angles in degrees about three unit axes, one after the other, that make the rotations
+    ``R`` (N, 3, 3). Where the first and the last axis have become one, the first angle is ``first``."""
+    a1, a2, a3 = axes
+    R = np.asarray(R, np.float64)
+    w = R @ a3
+    square = np.cross(a3, np.eye(3)[int(np.argmin(np.abs(a3)))])
+    square /= np.linalg.norm(square)
+    flat = np.linalg.norm(np.cross(w, a1), axis=1) < 1e-7
+    out = []
+    for q1, q2 in reach_angles(a1, a2, a3, w):
+        q1 = np.where(flat, np.radians(first), q1)
+        left = R @ square
+        back = np.einsum("nba,nb->na", _axis_turns(a1, q1) @ _axis_turns(a2, q2), left)
+        out.append(np.degrees(np.stack([q1, q2, _about(np.broadcast_to(square, back.shape), back, a3)], 1)))
+    return out
+
+
+def ball_angles(lim, ks, R: np.ndarray, near: np.ndarray | None = None) -> np.ndarray:
+    """(N, 3): the angles in degrees of a joint's three degrees of freedom ``ks`` that make the rotations ``R`` (N, 3, 3),
+    in closed form. Two sets of angles make every rotation: the one nearest to ``near`` (N, 3) is given (whole turns
+    added where that is nearer), or without it the one inside the joint's ranges, the smaller of two."""
+    axes = [lim._dof_axis[k] / np.linalg.norm(lim._dof_axis[k]) for k in ks]
+    if near is None:
+        both = three_angles(axes, R)
+        return inner(both, lim.range_lo[ks], lim.range_hi[ks])
+    near = np.asarray(near, np.float64)
+    both = [near + (q - near + 180.0) % 360.0 - 180.0 for q in three_angles(axes, R, near[:, 0])]
+    cost = [((q - near) ** 2).sum(1) for q in both]
+    return np.where((cost[1] < cost[0] - 1e-9)[:, None], both[1], both[0])
+
+
+def inner(both: list[np.ndarray], lo, hi) -> np.ndarray:
+    """Of two sets of angles in degrees (N, K) each row's one that is inside the ranges, or least outside; of two such
+    the smaller."""
+    both = [(q + 180.0) % 360.0 - 180.0 for q in both]
+    cost = [1e3 * (np.maximum(lo - q, 0) + np.maximum(q - hi, 0)).max(1) + np.abs(q).sum(1) for q in both]
+    return np.where((cost[1] < cost[0] - 1e-9)[:, None], both[1], both[0])
+
+
+def _axis_turns(axis: np.ndarray, rad: np.ndarray) -> np.ndarray:
+    from .limits import _rodrigues
+
+    return _rodrigues(axis, np.asarray(rad, np.float64))
+
+
+def balls(lim) -> list[np.ndarray]:
+    """The degrees of freedom of every joint that has three."""
+    out = lim.__dict__.get("_balls")
+    if out is None:
+        ks = [np.flatnonzero(lim._dof_joint == j) for j in sorted({int(x) for x in lim._dof_joint})]
+        out = lim.__dict__["_balls"] = [k for k in ks if len(k) == 3]
+    return out
+
+
+def nearer(lim, q: np.ndarray, to: np.ndarray) -> np.ndarray:
+    """Pose ``q`` (D,) with the angles of each ball joint written the way nearest to those of ``to``, the same rotations:
+    going from ``to`` to it then takes the short way."""
+    q, to = np.asarray(q, np.float64), np.asarray(to, np.float64)
+    out = q
+    for ks in balls(lim):
+        if np.abs(q[ks] - to[ks]).max() > 60.0:
+            out = out.copy() if out is q else out
+            out[ks] = ball_angles(lim, ks, _dof_rotations(lim, ks, q[None, ks]), to[None, ks])[0]
+    return out
+
+
 def dofs_of(lim, euler: dict) -> np.ndarray:
     """The degree-of-freedom pose closest to scene-key Euler rotations ({joint: [x, y, z] degrees}); a
     rotation a joint's degrees of freedom cannot make is matched as closely as they allow."""
@@ -654,6 +736,9 @@ def dofs_of_many(lim, eulers: list[dict]) -> np.ndarray:
             continue
         rows = np.array([i for i, e in enumerate(eulers) if name in e], np.int64)
         want = _euler_rotations(np.array([np.asarray(eulers[i][name], np.float64)[:3] for i in rows]))
+        if len(ks) == 3:
+            Q[rows[:, None], ks[None, :]] = ball_angles(lim, ks, want)
+            continue
         a = np.zeros((len(rows), len(ks)))
         live = np.ones(len(rows), bool)
         n = len(ks)

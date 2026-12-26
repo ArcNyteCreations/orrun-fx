@@ -623,7 +623,7 @@ def _calm(g: Ghost, lim) -> None:
             pad = np.pad(d[i], ((len(CALM) // 2,) * 2, (0, 0)), mode="edge")
             d[i] = sum(w * pad[k : k + len(i)] for k, w in enumerate(CALM))
         for n in i:
-            q, root = np.clip(g.track.q[n] + dq[n], lim.range_lo, lim.range_hi), g.track.root[n]
+            q, root = g.track.q[n] + dq[n], g.track.root[n]
             pins = [FB.pin_here(lim, g.track.q[n], j) for j, m in g.contacts.items() if m[n]]
             shift = turn(-root[3]) @ dr[n]
             if pins:  # as seen from the moved body, so putting the feet back does not undo the move
@@ -658,7 +658,7 @@ def ghost_pose(g: Ghost, n: int, lim, after: bool = False) -> tuple[np.ndarray, 
     com = turn(-root[3]) @ (g.track.com[n] + by - root[:3])
     q0, start = q, None
     if after:
-        q0 = np.clip(q + g.q[n - 1] - g.track.q[n - 1], lim.range_lo, lim.range_hi)
+        q0 = q + g.q[n - 1] - g.track.q[n - 1]
         start = turn(-root[3]) @ (g.root[n - 1, :3] - g.track.root[n - 1, :3])
     r = FB.drag(lim, q0, None, pins=pins, com=com, home=q, start=start, tol=TOUCH, settle=SETTLE, iters=GHOST_ITERS)
     root[:3] += turn(root[3]) @ r.shift

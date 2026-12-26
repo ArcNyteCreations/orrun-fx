@@ -105,7 +105,8 @@ def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[st
             [
                 ("flexion", -LEFT, -50, 160, 0),
                 ("abduction", FRONT, -abd_rest, 170 - abd_rest, abd_rest),
-                ("internal_rotation", arm, -80, 65, 0),
+                # the rest elbow points some 25 degrees out from straight ahead, and a forearm lies flat across the belly
+                ("internal_rotation", arm, -80, 115, 0),
             ],
         ),
         "lowarm": (
@@ -150,6 +151,7 @@ def _named_dof(name, axis, lo, hi, rest, bind) -> Dof:
 
 
 CENTRAL = {
+    "root": ("pelvis", [("tilt", LEFT, -180, 180), ("side_tilt", -FRONT, -180, 180), ("turn", UP, -180, 180)]),
     "c_spine0": ("spine", [("flexion", LEFT, -10, 20), ("lateral_flexion", -FRONT, -8, 8), ("rotation", UP, -5, 5)]),
     "c_spine1": ("spine", [("flexion", LEFT, -10, 25), ("lateral_flexion", -FRONT, -10, 10), ("rotation", UP, -8, 8)]),
     "c_spine2": ("spine", [("flexion", LEFT, -8, 20), ("lateral_flexion", -FRONT, -10, 10), ("rotation", UP, -15, 15)]),
@@ -325,10 +327,11 @@ def zanatomy_body(
     )
     if ligaments:
         from .rig.autoligament import grow_ligaments_for
-        from .rig.biarticular import fit_two_joint_for
+        from .rig.biarticular import fit_two_joint_for, free_fists
 
         ch.ligaments = grow_ligaments_for(ch)
         fit_two_joint_for(ch)
+        free_fists(ch)
     return reduce_detail(ch) if detail == "background" else ch
 
 

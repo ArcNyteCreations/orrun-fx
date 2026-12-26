@@ -765,11 +765,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         """What lies under the skin of the characters the Flesh panel looks into, and the part being edited lit up."""
         for name, layers in self.flesh_layers.items():
             lit = layers.get("part", (None, None, None))
-            for k in ("bones", "muscles", "breasts", "fat"):
+            for k in ("bones", "muscles", "breasts", "fat", "tested"):
                 if name in self.undrawn or k not in layers:
                     continue
                 pts, tris = layers[k]
-                nrm, base = self._vertex_normals(f"flesh:{k}:{name}", pts, tris), _rgb(f"flesh.{k}")
+                nrm, base = self._vertex_normals(f"flesh:{k}:{name}", pts, tris), _rgb("char.clay" if k == "tested" else f"flesh.{k}")
                 if k == lit[0]:
                     self._mesh(pts, nrm, lit[1], base=tuple(0.35 * b + 0.65 * a for b, a in zip(base, _rgb("active"), strict=True)),
                                **self._film_material("clay"))

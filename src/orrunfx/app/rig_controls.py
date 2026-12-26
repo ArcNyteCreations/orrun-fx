@@ -463,6 +463,15 @@ class RigControls:
         self.w._fill_props()
         self.w.viewport.update()
 
+    def pick(self, joint: str) -> None:
+        """Have this joint's control in hand, without turning or pinning anything."""
+        if self.lim is None or joint not in self.lim.sk.joints:
+            return
+        self.part, self.joint = joint, self.turns.get(joint, joint)
+        self.w._fill_props()
+        self.w._refresh_handles()
+        self.w.viewport.update()
+
     def clear_pins(self) -> None:
         self.pins = {}
         self.w.viewport.update()

@@ -1100,7 +1100,7 @@ def a_benches(r, w):
             elif p.remove_btn.isEnabled():
                 p.remove_btn.click()
     elif op == "flesh":  # the Flesh verb's card: layers, sliders, Draft/Final, and Switch off (set-up takes minutes)
-        w._stage_verb("Flesh")
+        w._stage_verb("Muscles")
         p = w.flesh_panel
         if p.isVisible():
             k = r.random()

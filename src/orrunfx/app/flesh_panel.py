@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Flesh verb's panel (docs/plans/flesh-sim.md, step 5): simulated muscle, fat and skin for the selected character.
+"""The Muscles page (docs/plans/control-rig.md, step 7): real bones, muscle and fat for the selected character, for someone
+who has never rigged anything.
 
-Four steps from top to bottom: Set up (one button, nothing to place), Layers (look under the skin), Feel (whole-body
-sliders) and Test poses, which play the hard poses, say in words what to look at, and offer the fix. Bake is the same bake as
-everywhere. Every action is one flesh command (flesh/commands.py), so it is one undo step and an agent can do the same."""
+From top to bottom: who it is about and one button with the next thing to do; Look inside (skin, fat, muscles, bones, each click peels
+the body down to that layer); the muscle or bone clicked in the view, what it does in plain words, its own sliders and a way straight to
+posing the joint it moves; the whole body's sliders; and Test poses, which say what is wrong, show it on the body and offer the fix.
+Every action is one flesh command (flesh/commands.py), so it is one undo step and an agent can do the same."""
 
 from __future__ import annotations
 
@@ -14,10 +16,12 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QGridLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -27,6 +31,8 @@ from ..flesh.bust import SOFT
 from ..flesh.check import MOVES
 from ..flesh.commands import FLESH_COMMANDS, SLIDERS
 from ..flesh.parts import OWN, limits, other_side, usual
+from ..flesh.words import about, joint_of, plain
+from .theme import TOKENS
 
 STEPS = 100  # of a slider
 
@@ -35,6 +41,46 @@ def _head(text: str) -> QLabel:
     h = QLabel(text)
     h.setObjectName("sectionHead")
     return h
+
+
+def _faint(text: str = "") -> QLabel:
+    f = QLabel(text)
+    f.setObjectName("faint")
+    f.setWordWrap(True)
+    return f
+
+
+def _line() -> QFrame:
+    f = QFrame()
+    f.setFrameShape(QFrame.Shape.HLine)
+    f.setFixedHeight(1)
+    f.setStyleSheet(f"background: {TOKENS['border']}; border: none;")
+    return f
+
+
+def _button(text: str, tip: str, run, primary: bool = False) -> QPushButton:
+    b = QPushButton(text)
+    if primary:
+        b.setObjectName("primary")
+    b.setAccessibleName(text)
+    b.setToolTip(tip)
+    b.clicked.connect(lambda _=False: run())
+    return b
+
+
+class _Dot(QLabel):
+    """A small light: grey not looked at, green good, amber look here."""
+
+    COLOURS = {"none": "text.faint", "good": "state.cached", "look": "state.warning"}
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(8, 8)
+        self.say("none")
+
+    def say(self, state: str) -> None:
+        self.state = state
+        self.setStyleSheet(f"background: {TOKENS[self.COLOURS[state]]}; border-radius: 4px;")
 
 
 UNDER_SKIN = ("fat", "breasts", "muscles", "bones")  # the layers, from the outside in
@@ -56,143 +102,169 @@ class FleshPanel(QWidget):
         self._loading = False
         self._held: dict = {}
         self._framed: str | None = None
-        self.part: str | None = None  # the muscle or breast being edited
+        self.part: str | None = None  # the muscle, soft part or bone looked at
+        self.step = "setup"  # what the button at the top does
+        self._seen = None
         window.viewport.on_flesh = self.clicked
+        self.shown: str | None = None  # the test pose on show
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(8, 4, 8, 4)
+        outer.setSpacing(8)
+        self.who = QLabel()
+        self.who.setObjectName("title")
+        self.title = _faint()
+        self.title.setObjectName("fleshTitle")
+        outer.addWidget(self.who)
+        outer.addWidget(self.title)
+        self._setup_rows(outer)
+        outer.addWidget(_line())
         page = QWidget()
+        page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # never wider than the sidebar
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(page)
-        outer.addWidget(scroll)
+        self.rest = scroll  # what there is to do once the muscles are in
+        outer.addWidget(scroll, 1)
+        self.promise = _faint("Bones and muscles from real anatomy are fitted inside the body for you. Nothing is placed by hand, the outside "
+                              "stays as it is, and everything can be switched off again.")
+        outer.addWidget(self.promise)
+        self.room = QWidget()
+        outer.addWidget(self.room, 1)
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setContentsMargins(0, 4, 4, 8)
         lay.setSpacing(8)
-        self.title = QLabel()
-        self.title.setObjectName("fleshTitle")
-        self.title.setWordWrap(True)
-        lay.addWidget(self.title)
-        self._setup_rows(lay)
-        self._layer_rows(lay)
-        self._feel_rows(lay)
-        self._part_rows(lay)
-        self._test_rows(lay)
+        for make in (self._layer_rows, self._part_rows, self._feel_rows, self._test_rows):
+            if make != self._layer_rows:
+                lay.addWidget(_line())
+            make(lay)
         lay.addStretch(1)
         self.reload()
 
     # -- building -------------------------------------------------------------------------------------------------
     def _setup_rows(self, lay) -> None:
-        lay.addWidget(_head("Set up"))
+        self.setup_btn = _button("Put in muscles", "Fit real bones and muscles inside this body and fill it with tissue. The first time takes a few minutes",
+                                 self.next_step, primary=True)
+        self.setup_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        lay.addWidget(self.setup_btn)
         row = QHBoxLayout()
-        self.setup_btn = QPushButton("Set up flesh")
-        self.setup_btn.setObjectName("primary")
-        self.setup_btn.setToolTip("Fit real bones and muscles inside this body and fill it with tissue. Nothing to place by "
-                                  "hand; the first time takes a few minutes")
-        self.setup_btn.clicked.connect(lambda: self.setup(self.quality()))
-        self.draft_btn, self.final_btn = QPushButton("Draft"), QPushButton("Final")
-        for b, q, tip in ((self.draft_btn, "draft", "Coarser tissue: quick looks and test poses"),
-                          (self.final_btn, "final", "Finer tissue for the shot, about four times the work")):
+        row.setSpacing(4)
+        self.draft_btn, self.final_btn = QPushButton("Quick"), QPushButton("Best")
+        for b, q, tip in ((self.final_btn, "final", "For the shot, and to judge how a body bends"),
+                          (self.draft_btn, "draft", "About four times quicker and coarser: joints fold less cleanly")):
             b.setCheckable(True)
             b.setAutoExclusive(True)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, q=q: self._pick_quality(q))
-        self.draft_btn.setChecked(True)
-        self.remove_btn = QPushButton("Switch off")
-        self.remove_btn.setToolTip("Back to the normal skin; the fitted anatomy is kept for next time")
-        self.remove_btn.clicked.connect(lambda: self._send("flesh_remove"))
-        row.addWidget(self.setup_btn, 1)
-        for b in (self.draft_btn, self.final_btn, self.remove_btn):
             row.addWidget(b)
+        self.final_btn.setChecked(True)
+        row.addStretch(1)
+        self.pose_btn = _button("Pose", "Go to posing: drag hands, feet and joints; the muscles follow when the shot is baked", self.pose)
+        self.remove_btn = _button("Switch off", "Back to the plain skin; the fitted bones and muscles are kept for next time", lambda: self._send("flesh_remove"))
+        row.addWidget(self.pose_btn)
+        row.addWidget(self.remove_btn)
         lay.addLayout(row)
 
     def _layer_rows(self, lay) -> None:
-        self.layers_head = _head("Layers")
+        self.layers_head = _head("Look inside")
         lay.addWidget(self.layers_head)
-        row = QGridLayout()
-        row.setColumnStretch(3, 1)
-        self.layers: dict[str, QCheckBox] = {}
-        for i, (k, label, tip) in enumerate((("skin", "Skin", "The character's own skin, the final surface"),
-                              ("fat", "Fat", "The fat under the skin"),
-                              ("breasts", "Soft parts", "The breasts, and male genitals when the mesh has them"),
-                              ("muscles", "Muscles", "The fitted muscles, as the bones carry them"),
-                              ("bones", "Bones", "The fitted bones, where the rig puts them"))):
-            b = self.layers[k] = QCheckBox(label)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.layers: dict[str, QPushButton] = {}
+        for k, label, tip in (("skin", "Skin", "The body as it is seen"), ("fat", "Fat", "The fat under the skin"), ("breasts", "Soft", "Soft parts: breasts, and male genitals when the mesh has them"),
+                              ("muscles", "Muscles", "Every muscle; click one to see what it does"), ("bones", "Bones", "The skeleton; click a bone to pose with it")):
+            b = self.layers[k] = QPushButton(label)
+            b.setCheckable(True)
             b.setChecked(k == "skin")
-            b.setToolTip(tip)
+            b.setAccessibleName(f"Show {label.lower()}")
+            b.setToolTip(f"{tip}. Ctrl and click: show or hide only this")
+            b.clicked.connect(lambda _=False, k=k: self._peel(k))
             b.toggled.connect(self.show_layers)
-            row.addWidget(b, i // 3, i % 3)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            b.setStyleSheet("padding-left: 4px; padding-right: 4px;")
+            row.addWidget(b)
         lay.addLayout(row)
 
+    def _slider_row(self, grid: QGridLayout, i: int, name: str, tip: str) -> tuple[QLabel, QSlider, QLabel]:
+        s = QSlider(Qt.Orientation.Horizontal)
+        s.setObjectName("shape")
+        s.setRange(0, STEPS)
+        s.setToolTip(tip)
+        v = QLabel()
+        v.setObjectName("mono")
+        v.setMinimumWidth(40)
+        v.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lab = QLabel(name)
+        lab.setObjectName("fieldLabel")
+        lab.setToolTip(tip)
+        for c, w in enumerate((lab, s, v)):
+            grid.addWidget(w, i, c)
+        return lab, s, v
+
+    @staticmethod
+    def _grid() -> QGridLayout:
+        g = QGridLayout()
+        g.setHorizontalSpacing(8)
+        g.setVerticalSpacing(6)
+        g.setColumnStretch(1, 1)
+        g.setColumnMinimumWidth(0, 104)
+        return g
+
     def _feel_rows(self, lay) -> None:
-        lay.addWidget(_head("Feel"))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(4)
-        grid.setColumnStretch(1, 1)
+        lay.addWidget(_head("Whole body"))
+        grid = self._grid()
         self.sliders: dict[str, QSlider] = {}
         self.values: dict[str, QLabel] = {}
         for i, (k, (label, *_rest, tip)) in enumerate(SLIDERS.items()):
-            s = self.sliders[k] = QSlider(Qt.Orientation.Horizontal)
-            s.setRange(0, STEPS)
-            s.setToolTip(tip)
+            _lab, s, v = self._slider_row(grid, i, label, tip)
+            self.sliders[k], self.values[k] = s, v
             s.setAccessibleName(label)
-            v = self.values[k] = QLabel()
-            v.setMinimumWidth(36)
-            v.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             s.valueChanged.connect(lambda x, k=k: self._slid(k, x))
             s.sliderReleased.connect(lambda k=k: self._set_slider(k))
-            grid.addWidget(QLabel(label), i, 0)
-            grid.addWidget(s, i, 1)
-            grid.addWidget(v, i, 2)
         lay.addLayout(grid)
-        self.floor_box = QCheckBox("Floor presses")
-        self.floor_box.setToolTip("The ground flattens the flesh that lies on it")
+        self.floor_box = QCheckBox("The floor flattens what lies on it")
         self.floor_box.toggled.connect(lambda x: None if self._loading else self._send("flesh_set", settings={"floor": bool(x)}))
         lay.addWidget(self.floor_box)
 
     def _part_rows(self, lay) -> None:
-        lay.addWidget(_head("One part"))
+        lay.addWidget(_head("One muscle or bone"))
         self.part_box = QComboBox()
-        self.part_box.addItems(["Click a muscle or soft part, or pick one", *SOFT, *sorted(OWN)])
+        self.part_box.addItem("Click one in the view, or pick here", None)
+        for n in [*SOFT, *sorted(OWN, key=plain)]:
+            self.part_box.addItem(plain(n), n)
         self.part_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.part_box.setMinimumContentsLength(16)
-        self.part_box.setToolTip("Settings for one muscle or soft part only. With the skin off, click it in the view")
-        self.part_box.activated.connect(lambda i: self.pick(self.part_box.itemText(i) if i else None))
+        self.part_box.setAccessibleName("One muscle")
+        self.part_box.activated.connect(lambda i: self.pick(self.part_box.itemData(i)))
         lay.addWidget(self.part_box)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(4)
-        grid.setColumnStretch(1, 1)
+        self.part_about = _faint()
+        lay.addWidget(self.part_about)
+        grid = self._grid()
         self.part_rows: dict[str, tuple[QLabel, QSlider, QLabel]] = {}
         for i, (k, (label, tip)) in enumerate(PART_WORDS.items()):
-            s = QSlider(Qt.Orientation.Horizontal)
-            s.setRange(0, STEPS)
-            s.setToolTip(tip)
+            self.part_rows[k] = self._slider_row(grid, i, label, tip)
+            s = self.part_rows[k][1]
             s.setAccessibleName(f"Part {label.lower()}")
-            v = QLabel()
-            v.setMinimumWidth(36)
-            v.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             s.valueChanged.connect(lambda _x, k=k: self._part_slid(k))
             s.sliderReleased.connect(lambda k=k: self._set_part(k))
-            self.part_rows[k] = (QLabel(label), s, v)
-            for c, w in enumerate(self.part_rows[k]):
-                grid.addWidget(w, i, c)
         lay.addLayout(grid)
-        row = QHBoxLayout()
         self.both = QCheckBox("Left and right together")
         self.both.setChecked(True)
-        self.usual_btn = QPushButton("Back to usual")
-        self.usual_btn.setToolTip("This part follows the whole-body settings again")
-        self.usual_btn.clicked.connect(lambda: self._send("flesh_part", part=self.part, values=None, both=self.both.isChecked()))
-        row.addWidget(self.both, 1)
+        lay.addWidget(self.both)
+        row = QHBoxLayout()
+        self.part_pose = _button("Pose this joint", "Go to posing with the joint this muscle moves picked", self.pose_part)
+        self.usual_btn = _button("Back to usual", "This part follows the whole-body sliders again",
+                                 lambda: self._send("flesh_part", part=self.part, values=None, both=self.both.isChecked()))
+        row.addWidget(self.part_pose)
         row.addWidget(self.usual_btn)
+        row.addStretch(1)
         lay.addLayout(row)
 
     def _show_part(self, idle: bool, on: bool) -> None:
         self.part_box.setEnabled(on)
-        self.part_box.setCurrentText(self.part) if self.part else self.part_box.setCurrentIndex(0)
-        lim = limits(self.part) if self.part else {}
+        i = self.part_box.findData(self.part) if self.part else 0
+        self.part_box.setCurrentIndex(max(i, 0))
+        lim = self._limits()
         own = self.info.get("settings", {}).get("parts", {}).get(self.part, {}) if self.part else {}
         for k, row in self.part_rows.items():
             for w in row:
@@ -203,40 +275,51 @@ class FleshPanel(QWidget):
                 row[1].setEnabled(idle and on)
                 row[1].setValue(round(STEPS * (x - lo) / (hi - lo)))
                 row[2].setText(f"{x:.2f}")
+        bone = bool(self.part) and not lim
+        self.part_about.setText((f"{plain(self.part or '')}. " if bone else "") + about(self.part) if self.part else "")
+        self.part_about.setVisible(bool(self.part))
         self.both.setVisible(bool(lim) and other_side(self.part or "") != self.part)
-        self.usual_btn.setVisible(bool(lim))
-        self.usual_btn.setEnabled(idle and on and bool(own))
+        self.part_pose.setVisible(bool(self.part) and joint_of(self.part or "") is not None)
+        self.usual_btn.setVisible(bool(lim) and bool(own))
+        self.usual_btn.setEnabled(idle and on)
+
+    def _limits(self) -> dict:
+        """The settings of the picked part; a bone has none."""
+        try:
+            return limits(self.part) if self.part else {}
+        except KeyError:
+            return {}
 
     def _test_rows(self, lay) -> None:
-        lay.addWidget(_head("Test poses"))
-        self.tests: dict[str, tuple[QLabel, QPushButton, QPushButton]] = {}
-        grid = QGridLayout()
-        grid.setColumnStretch(0, 1)
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(4)
-        for i, (m, (label, _turns)) in enumerate(MOVES.items()):
-            said = QLabel()
-            said.setWordWrap(True)
-            fix = QPushButton("Fix")
-            fix.clicked.connect(lambda _=False, m=m: self.fix(m))
-            run = QPushButton("Run")
-            run.setToolTip(f"Play this pose on the flesh and measure it: {label.lower()}")
-            run.clicked.connect(lambda _=False, m=m: self.test([m]))
-            self.tests[m] = (said, fix, run)
-            grid.addWidget(said, i, 0)
-            grid.addWidget(fix, i, 1)
-            grid.addWidget(run, i, 2)
-        lay.addLayout(grid)
-        row = QHBoxLayout()
-        self.test_btn = QPushButton("Run all poses")
-        self.test_btn.setToolTip("Play every hard pose and measure it; nothing in the scene changes")
-        self.test_btn.clicked.connect(lambda: self.test(None))
-        self.bake_btn = QPushButton("Bake")
-        self.bake_btn.setToolTip("Bake the shot with the flesh, like any other simulation")
-        self.bake_btn.clicked.connect(lambda: self.win.bake())
-        row.addWidget(self.test_btn, 1)
-        row.addWidget(self.bake_btn)
-        lay.addLayout(row)
+        top = QHBoxLayout()
+        top.addWidget(_head("Test poses"))
+        top.addStretch(1)
+        self.test_btn = _button("Try all", "Play every hard pose and look for folds, holes and spikes; nothing in the scene changes", lambda: self.test(None))
+        top.addWidget(self.test_btn)
+        lay.addLayout(top)
+        self.tests: dict[str, tuple] = {}
+        for m, (label, _turns) in MOVES.items():
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            dot, said = _Dot(), QLabel(label)
+            see = _button("Show", f"See the body in this pose, with what is wrong lit up: {label.lower()}", lambda m=m: self.see(m))
+            see.setCheckable(True)
+            run = _button("Try", f"Play this pose and look for faults: {label.lower()}", lambda m=m: self.test([m]))
+            row.addWidget(dot)
+            row.addWidget(said, 1)
+            row.addWidget(see)
+            row.addWidget(run)
+            lay.addLayout(row)
+            what = _faint()
+            fix = _button("Fix", "", lambda m=m: self.fix(m))
+            under = QHBoxLayout()
+            under.setContentsMargins(16, 0, 0, 0)
+            under.addWidget(what, 1)
+            under.addWidget(fix)
+            lay.addLayout(under)
+            self.tests[m] = (dot, what, see, fix, run)
+        self.bake_btn = _button("Bake the shot", "Work the whole shot out with muscles, fat and skin, like any other simulation", lambda: self.win.bake())
+        lay.addWidget(self.bake_btn)
 
     # -- state ----------------------------------------------------------------------------------------------------
     def _character(self) -> str | None:
@@ -260,32 +343,47 @@ class FleshPanel(QWidget):
     def _show(self) -> None:
         d, on = self.info, bool(self.info.get("on"))
         idle = not self.busy
+        found = {m: r.get("findings", []) for m, r in d.get("tests", {}).items()}
+        wrong = [m for m, f in found.items() if f]
+        self.who.setText(self.name or "Nobody picked")
         if self.busy:
             text = self.busy
         elif self.name is None:
-            text = "Select a character to give it real muscle, fat and skin."
+            text = "Click a character to give it real bones, muscles and fat."
         elif not d:
-            text = f"{self.name} can't be read."
+            text = "This character can't be read."
         elif d["refusal"]:
-            text = f"{self.name} can't have simulated flesh: {d['refusal']}."
-        elif on:
-            text = f"{self.name}: flesh is on, {d['quality']} quality. Bake or play to see it move."
-        elif d["fitted"]:
-            text = f"{self.name}: bones and muscles are fitted. Set up to switch the flesh on."
+            text = f"No muscles for this one: {d['refusal']}."
+        elif not on:
+            text = "Bones and muscles are ready, but switched off." if d["fitted"] else "No bones or muscles inside yet."
+        elif not d["built"]:
+            text = "The body changed, so its muscles have to be put in again."
+        elif wrong:
+            text = f"Muscles are in. {len(wrong)} of {len(found)} poses tried need a look, below."
+        elif found:
+            text = f"Muscles are in, and {'every pose' if len(found) == len(MOVES) else f'{len(found)} of {len(MOVES)} poses'} tried bends cleanly."
         else:
-            text = f"{self.name}: not set up yet."
+            text = "Muscles are in. Try the test poses to see how the body bends."
         self.title.setText(text)
         self._loading = True
         try:
             can = idle and bool(d) and not d.get("refusal")
-            self.setup_btn.setEnabled(can and not (on and d["quality"] == self.quality() and d["built"]))
-            self.setup_btn.setText("Set up flesh" if not on else "Set up again" if not d["built"] else "Ready" if d["quality"] == self.quality() else f"Change to {self.quality()}")
             if on and d["quality"] in ("draft", "final") and self.sender() not in (self.draft_btn, self.final_btn):
                 (self.final_btn if d["quality"] == "final" else self.draft_btn).setChecked(True)
-                self.setup_btn.setText("Ready" if d["built"] else "Set up again")
-                self.setup_btn.setEnabled(can and not d["built"])
+            self.step = "setup" if not on or not d["built"] or d["quality"] != self.quality() else "test" if len(found) < len(MOVES) else "bake"
+            if on and d["quality"] == "custom" and d["built"] and self.sender() not in (self.draft_btn, self.final_btn):
+                self.step = "test" if len(found) < len(MOVES) else "bake"
+            self.setup_btn.setText({"setup": "Put in muscles" if not on else "Put them in again" if not d["built"] else f"Change to {'best' if self.quality() == 'final' else 'quick'}",
+                                    "test": "Try the test poses", "bake": "Bake the shot"}[self.step])
+            self.setup_btn.setEnabled(can)
             for b in (self.draft_btn, self.final_btn):
                 b.setEnabled(can)
+            fresh = not on and not d.get("fitted")
+            self.rest.setVisible(not fresh)
+            self.promise.setVisible(fresh and bool(d) and not d.get("refusal"))
+            self.room.setVisible(fresh)
+            self.pose_btn.setVisible(bool(d))
+            self.remove_btn.setVisible(on)
             self.remove_btn.setEnabled(idle and on)
             fitted = bool(d.get("fitted"))
             for k in UNDER_SKIN:
@@ -298,14 +396,19 @@ class FleshPanel(QWidget):
                 self.values[k].setText(f"{s.value() / STEPS:.2f}")
             self.floor_box.setEnabled(idle and on)
             self.floor_box.setChecked(bool(d.get("settings", {}).get("floor", True)))
-            for m, (said, fix, run) in self.tests.items():
-                label, r = MOVES[m][0], d.get("tests", {}).get(m)
+            for m, (dot, what, see, fix, run) in self.tests.items():
+                bad = found.get(m, [])
                 run.setEnabled(idle and on)
-                found = (r or {}).get("findings", [])
-                said.setText(f"{label}: " + ("not run" if r is None else "good" if not found else ". ".join(f["what"] for f in found)))
-                fix.setVisible(any(f["settings"] for f in found))
+                dot.say("none" if m not in found else "look" if bad else "good")
+                what.setText(". ".join(f["what"] for f in bad))
+                what.setVisible(bool(bad))
+                see.setVisible(m in found)
+                see.setChecked(self.shown == m and m in found)
+                fix.setVisible(any(f["settings"] for f in bad))
                 fix.setEnabled(idle and on)
-                fix.setToolTip(". ".join(f["fix"] for f in found))
+                fix.setToolTip(". ".join(f["fix"] for f in bad if f["settings"]))
+            if self.shown is not None and self.shown not in found:
+                self.shown = None
             self._show_part(idle, on)
             self.test_btn.setEnabled(idle and on)
             self.bake_btn.setEnabled(idle and on)
@@ -344,7 +447,7 @@ class FleshPanel(QWidget):
             self._show()
 
     def setup(self, quality: str) -> None:
-        self._send("flesh_setup", "Setting up the flesh…", quality=quality)
+        self._send("flesh_setup", "Getting ready…", quality=quality)
 
     def _pick_quality(self, _q: str) -> None:
         self._show()
@@ -382,10 +485,11 @@ class FleshPanel(QWidget):
                 return
 
     def pick(self, part: str | None) -> None:
-        """Edit this muscle or breast, and light it up."""
+        """Look at this muscle, soft part or bone, and light it up."""
         self.part = part
         if part is not None and self.info.get("fitted"):
-            layer = "breasts" if part in SOFT else "muscles"
+            self.shown = None
+            layer = "breasts" if part in SOFT else "muscles" if part in OWN else "bones"
             for k, want in ((layer, True), ("skin", False), ("fat", False)):
                 if self.layers[k].isChecked() != want:
                     self.layers[k].setChecked(want)
@@ -416,8 +520,53 @@ class FleshPanel(QWidget):
         far += [t for n, c, R, half in object_boxes(scene, view.snapshot, view.hidden) if n in solid and (t := ray_obb(o, d, c, R, half)) is not None]
         return min(far, default=float("inf"))
 
+    def next_step(self) -> None:
+        """The one button at the top: what comes next for this body."""
+        if self.step == "setup":
+            self.setup(self.quality())
+        elif self.step == "test":
+            self.test(None)
+        else:
+            self.win.bake()
+
+    def _peel(self, layer: str) -> None:
+        """Take off everything above ``layer``; what lies under it stays. With Ctrl only that one changes."""
+        from PySide6.QtWidgets import QApplication
+
+        if QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier:
+            return  # the click has turned it over already
+        order = ["skin", *UNDER_SKIN]
+        self.shown = None
+        for i, k in enumerate(order):
+            want = k == layer if layer == "skin" else i >= order.index(layer)
+            if k == "fat" and layer == "breasts":
+                want = False
+            b = self.layers[k]
+            b.blockSignals(True)
+            b.setChecked(want and b.isEnabled())
+            b.blockSignals(False)
+        self._show()
+
+    def pose(self, joint: str | None = None) -> None:
+        """Over to posing, with the skin back on; ``joint``: that one picked."""
+        self._peel("skin")
+        self.win.pose_character(self.name, joint)
+
+    def pose_part(self) -> None:
+        self.pose(joint_of(self.part or ""))
+
+    def see(self, move: str) -> None:
+        """The body as a test pose left it, in the view, with what is wrong lit up; again: back to the shot."""
+        self.shown = None if self.shown == move else move
+        self._show()
+        if self.shown is not None:
+            box = self._seen[2] if self._seen is not None else None
+            if box is not None:
+                self.win.viewport.camera.frame(*box)
+                self.win.viewport.update()
+
     def test(self, moves: list | None) -> None:
-        self._send("flesh_test", "Playing the test poses…", moves=moves)
+        self._send("flesh_test", "Trying the poses…", moves=moves)
 
     def fix(self, move: str) -> None:
         """Take the settings this pose's findings ask for (one undo step); run it again to see."""
@@ -439,7 +588,16 @@ class FleshPanel(QWidget):
         view = self.win.viewport
         on = {k for k, b in self.layers.items() if b.isChecked()}
         view.flesh_layers = {}
-        if self.name is not None and self.isVisible() and on != {"skin"}:
+        self._seen = None
+        if self.name is not None and self.isVisible() and self.shown is not None:
+            self._seen = self.win.engine.flesh_seen(self.name, self.shown)
+        if self._seen is not None:
+            (points, faces), bad, _box = self._seen
+            here: dict[str, Any] = {"skin": False, "tested": (points, faces)}
+            if bad.any():
+                here["part"] = "tested", faces[bad], faces[~bad]
+            view.flesh_layers = {self.name: here}
+        elif self.name is not None and self.isVisible() and on != {"skin"}:
             from ..flesh.view import anatomy_at
 
             snap = view.snapshot  # the frame the skin is drawn at

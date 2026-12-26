@@ -124,6 +124,7 @@ def wrap(a: float) -> float:
 class Acting:
     pel: np.ndarray  # (F, 3) between the hip joints
     yaw: np.ndarray  # (F,) radians the hips are turned from facing -Y
+    tilt: np.ndarray  # (F, 2) radians the pelvis leans forward and to its left
     up: np.ndarray  # (F, 3) from the hips to the base of the neck
     wide: np.ndarray  # (F, 3) from the right shoulder to the left
     head_up: np.ndarray  # (F, 3)
@@ -175,6 +176,7 @@ class Acting:
         for n in ("lift", "fist", "down", "low"):
             setattr(out, n, getattr(self, n)[:, ::-1])
         out.yaw = -self.yaw
+        out.tilt = self.tilt * [1.0, -1.0]
         return out
 
     def reversed(self) -> Acting:
@@ -182,7 +184,7 @@ class Acting:
 
 
 VECTORS = ("pel", "up", "wide", "head_up", "head_on", "upper", "fore", "hand", "thumb", "ball", "foot", "knee")
-PLACES = ("pel", "ball", "yaw", "lift", "fist", "low", "seat")
+PLACES = ("pel", "ball", "yaw", "tilt", "lift", "fist", "low", "seat")
 
 
 def cat(parts: list[Acting]) -> Acting:
@@ -207,6 +209,21 @@ def mix(a: Acting, b: Acting, w, skip: tuple = ()) -> Acting:
 
 
 # -- a body -----------------------------------------------------------------------------------------------------------
+def pelvis_turn(tilt: np.ndarray) -> np.ndarray:
+    """(F, 3, 3) the pelvis's own turn for ``Acting.tilt``, before the body is turned by its yaw."""
+    from .core.rig.limits import _rodrigues
+
+    return _rodrigues(np.array([0.0, 1.0, 0.0]), tilt[:, 1]) @ _rodrigues(np.array([1.0, 0.0, 0.0]), tilt[:, 0])
+
+
+def pelvis_lean(lean: np.ndarray) -> np.ndarray:
+    """How much of a trunk leaning forward by ``lean`` radians the pelvis does. The back does most of a small bow, and
+    past some 45 degrees nearly all the rest comes from the hips (lumbar and pelvic rhythm, Esola and others 1996)."""
+    most = np.radians(45.0)
+    a = np.abs(lean)
+    return np.sign(lean) * (a - most * (1.0 - np.exp(-a / (1.5 * most))))
+
+
 class Body:
     """The measures of a character's rig that the fitting needs. Raises ``CantMove`` for a rig that isn't a person's."""
 
@@ -236,6 +253,7 @@ class Body:
         R, t = lim.world(np.zeros((1, lim.D)))
         self.R0, self.t0 = R[0], t[0]
         self.hips = self.pair("upleg")
+        self.root = self.t0[self.ix["root"]]
         self.pelvis = self.hips.mean(0)
         self.half = float(self.hips[0, 0] - self.hips[1, 0]) / 2
         self.thigh = float(np.linalg.norm(self.hips - self.pair("lowleg"), axis=1).mean())
@@ -289,6 +307,68 @@ class Body:
         except ValueError:
             return None
 
+    def set_ball(self, Q: np.ndarray, joint: str, R: np.ndarray) -> None:
+        """Turn a ball joint by ``R`` (F, 3, 3) from its rest, as it sees itself; the angles go on from frame to frame."""
+        from .core.rig.control import ball_angles, three_angles
+
+        ks = np.flatnonzero(self.lim._dof_joint == self.ix[joint])
+        q = ball_angles(self.lim, ks, R)
+        both = np.stack(three_angles([self.lim._dof_axis[k] for k in ks], R), 1)
+        for f in range(1, len(q)):
+            c = q[f - 1] + (both[f] - q[f - 1] + 180.0) % 360.0 - 180.0
+            q[f] = c[int(np.argmin(((c - q[f - 1]) ** 2).sum(1)))]
+        Q[:, ks] = q
+
+    def set_arm(self, Q: np.ndarray, k: int, upper, fore, hand, thumb) -> None:
+        """Turn the arm ``k`` so that its bones point along (F, 3) each: the shoulder and the elbow take the upper arm and
+        the forearm, the forearm's roll and the wrist take the hand. A recorded arm did all that, so the shoulder has no
+        limits here. An elbow and a wrist keep theirs, with the hand pointing where it should as far as they go."""
+        from .core.rig.control import inner, reach_angles, three_angles
+
+        lim, s = self.lim, SIDES[k]
+        n = lambda i, j: _unit(self.t0[self.ix[f"{s}_{j}"]] - self.t0[self.ix[f"{s}_{i}"]])  # noqa: E731
+        axis = lambda j, d: _unit(self.R0[self.ix[f"{s}_{j}"]] @ lim._dof_axis[self.dof[f"{s}_{j}", d]])  # noqa: E731
+        u0, f0, h0 = n("uparm", "lowarm"), n("lowarm", "wrist"), n("wrist", "middle1")
+        t0 = _across(n("middle1", "index1"), h0)
+        bend, roll, flex, side = (axis(*x) for x in (("lowarm", "flexion"), ("lowarm", "pronation"), ("wrist", "flexion"), ("wrist", "radial_deviation")))
+        at = [self.dof[f"{s}_{j}", d] for j, d in (("lowarm", "flexion"), ("lowarm", "pronation"), ("wrist", "flexion"), ("wrist", "radial_deviation"))]
+        lo, hi = lim.range_lo[at], lim.range_hi[at]
+        # the elbow: how far it bends
+        along = bend * (bend @ f0)
+        c1, c2 = u0 @ (f0 - along), u0 @ np.cross(bend, f0)
+        want = np.clip(((upper * fore).sum(1) - u0 @ along) / np.hypot(c1, c2), -1, 1)
+        q0 = np.clip(np.degrees(np.arctan2(c2, c1) + np.arccos(want)), lo[0], hi[0])
+        E = self._about(bend, q0)
+        # the shoulder: a bent elbow says how the upper arm is rolled, a straight one leaves that to the hand
+        f1 = E @ f0
+        bent = np.linalg.norm(np.cross(upper, fore), axis=1, keepdims=True)
+        w = smooth((bent - 0.02) / 0.06)
+        U0 = np.stack([np.broadcast_to(u0, upper.shape), _across(f1, u0), np.cross(u0, _across(f1, u0))], -1)
+        by_hand = _across(E @ t0, u0)
+        by_hand = np.stack([U0[..., 0], by_hand, np.cross(u0, by_hand)], -1)
+        to = _across(thumb, upper)
+        to = np.stack([upper, to, np.cross(upper, to)], -1) @ by_hand.transpose(0, 2, 1)
+        y = _across(w * _across(fore, upper) + (1 - w) * np.einsum("fab,fb->fa", to, U0[..., 1]), upper)
+        S = np.stack([upper, y, np.cross(upper, y)], -1) @ U0.transpose(0, 2, 1)
+        j = self.ix[f"{s}_uparm"]
+        p = int(lim.parents[j])
+        above = lim._world(Q, [p])[0][:, p] @ lim.rest_local[j, :3, :3]
+        self.set_ball(Q, f"{s}_uparm", above.transpose(0, 2, 1) @ S @ self.R0[j])
+        # the forearm's roll and the wrist
+        H = np.stack([hand, thumb, np.cross(hand, thumb)], -1) @ np.stack([h0, t0, np.cross(h0, t0)], -1).T
+        H = (S @ E).transpose(0, 2, 1) @ H
+        q = inner(three_angles((roll, flex, side), H), lo[1:], hi[1:])
+        q[:, 0] = np.clip(q[:, 0], lo[1], hi[1])
+        way = np.einsum("fba,fb->fa", self._about(roll, q[:, 0]), H @ h0)
+        q[:, 1:] = np.clip(inner([np.degrees(np.stack(x, 1)) for x in reach_angles(flex, side, h0, way)], lo[2:], hi[2:]), lo[2:], hi[2:])
+        Q[:, at] = np.c_[q0, q]
+
+    @staticmethod
+    def _about(axis: np.ndarray, deg: np.ndarray) -> np.ndarray:
+        from .core.rig.limits import _rodrigues
+
+        return _rodrigues(axis, np.radians(deg))
+
     def pair(self, joint: str) -> np.ndarray:
         return self.t0[[self.ix[f"l_{joint}"], self.ix[f"r_{joint}"]]]
 
@@ -338,7 +418,12 @@ def now(b: Body, q: np.ndarray, root) -> Acting:
     fist = [
         float(np.mean([np.asarray(q).reshape(-1)[k] for k in ks if k is not None] or [0.0])) / FIST[1] for ks in fingers
     ]
-    one = {"pel": pel, "yaw": yaw, "up": _unit(t[b.ix["c_neck"]] - pel), "wide": _unit(bare[0] - bare[1]), "head_up": H @ Z,
+    T = rz(-yaw) @ Rw[b.ix["root"]] @ b.R0[b.ix["root"]].T
+    turned = float(np.arctan2(T[1, 0], T[0, 0]))  # hips turned on their own count as facing that way
+    T = rz(-turned) @ T
+    yaw += turned
+    tilt = [np.arctan2(T[2, 1], T[2, 2]), -np.arcsin(np.clip(T[2, 0], -1, 1))]
+    one = {"pel": pel, "yaw": yaw, "tilt": tilt, "up": _unit(t[b.ix["c_neck"]] - pel), "wide": _unit(bare[0] - bare[1]), "head_up": H @ Z,
            "head_on": H @ [0.0, -1.0, 0.0], "lift": (sh - bare) @ (C @ Z), "upper": _unit(el - sh), "fore": _unit(wr - el),
            "hand": hand, "thumb": _across(idx - mid, hand), "ball": ball, "foot": _unit(ball - ankle),
            "knee": _points(knee, hip, ankle, -M[:, 1]), "fist": np.clip(fist, 0.0, 1.0),
@@ -393,12 +478,14 @@ def carry(b: Body, name: str) -> tuple[Acting, float]:
     hips = s * pel
     hips[:, 2] = b.ankle_z + s * (pel[:, 2] - about["ankle"])
     up = _unit(P("chest") - pel)
+    lean = np.arctan2((up * ahead).sum(1), up[:, 2])
+    tilt = np.stack([pelvis_lean(lean), np.arcsin(np.clip(-_unit(side)[:, 2], -1, 1))], 1)
     hand = _unit(kn - wr)
     # a leg that is nearly straight says little about where its knee points: ahead, between hips and foot
     front = _unit(ahead[:, None] + np.concatenate([level, np.zeros((*level.shape[:2], 1))], -1))
     bend = _points(knee, hip, ankle, front)
     return Acting(
-        pel=hips, yaw=yaw, up=up, wide=_unit(sh[:, 0] - sh[:, 1]), head_up=_unit(P("crown") - P("head")),
+        pel=hips, yaw=yaw, tilt=tilt, up=up, wide=_unit(sh[:, 0] - sh[:, 1]), head_up=_unit(P("crown") - P("head")),
         head_on=_unit(P("nose") - P("head")),
         lift=s * (((sh - P("chest")[:, None]) * up[:, None]).sum(-1) - about["shoulder"]),
         upper=_unit(el - sh), fore=_unit(wr - el), hand=hand, thumb=_across(th - wr, hand), ball=out, foot=foot,
@@ -927,8 +1014,9 @@ def fit(
     )  # noqa: E731
     R = rz(a.yaw)
     pel = a.pel.copy()
-    side = np.array([[b.half, 0, 0], [-b.half, 0, 0]])
-    hips = pel[:, None] + np.einsum("fab,kb->fka", R, side)
+    T = pelvis_turn(a.tilt)
+    side = np.einsum("fab,kb->fka", R @ T, b.hips - b.pelvis)
+    hips = pel[:, None] + side
     soles = _heels_up(b, hips, a.ball, a.foot, a.knee, a.down)
     ankle = a.ball - b.sole * soles
     held = a.down | (a.ball[..., 2] < b.ball_z + 0.04)
@@ -936,11 +1024,14 @@ def fit(
         held[..., None], ankle, hips - [0.0, 0.0, 0.5 * b.leg]
     )  # a foot in the air doesn't pull the body down
     pel[:, 2] -= pelvis_drop(hips, far, np.full(2, 0.997 * b.leg))
-    pel[:, 2] += (1.0 - a.seat) * _room(b, pel[:, None] + np.einsum("fab,kb->fka", R, side), ankle, a.down)
-    root = pel - np.einsum("fab,b->fa", R, b.pelvis)
+    pel[:, 2] += (1.0 - a.seat) * _room(b, pel[:, None] + side, ankle, a.down)
+    mid = b.root + T @ (b.pelvis - b.root)  # between the hip joints, in the body's space
+    root = pel - np.einsum("fab,fb->fa", R, mid)
     loc = lambda x: np.einsum("fba,f...b->f...a", R, x - root.reshape(F, *([1] * (x.ndim - 2)), 3))  # noqa: E731  world to body
     turn = lambda v: np.einsum("fba,f...b->f...a", R, v)  # noqa: E731
     Q = np.zeros((F, lim.D))
+    at_root = b.R0[ix["root"]]
+    b.set_ball(Q, "root", at_root.T @ T @ at_root)
 
     def go(goals, targets, iters=16, at=None, cost=None):
         """Solve all frames, or the frames ``at`` (``cost``: what the last call returned for the others)."""
@@ -988,11 +1079,12 @@ def fit(
         ok = np.asarray(lim.allowed(new)).reshape(-1)
         Q = np.where(ok[:, None], new, Q)
 
-    # the trunk
+    # the trunk, from the pelvis up
     up, wide = turn(a.up), turn(a.wide)
-    lean = np.arccos(np.clip(up[:, 2], -1, 1))
-    most = np.radians(MOST_LEAN)  # the hips stay level, so the back alone can't go all the way down
-    back = np.where((lean > most)[:, None], np.sin(most) * _across(up, Z) + np.cos(most) * Z, up)
+    over = T[:, :, 2]
+    lean = np.arccos(np.clip((up * over).sum(1), -1, 1))
+    most = np.radians(MOST_LEAN)
+    back = np.where((lean > most)[:, None], np.sin(most) * _across(up, over) + np.cos(most) * over, up)
     short = _least_turn(up, back)  # head and shoulder line go along with the lean the back can't do
     up, wide = back, np.einsum("fab,fb->fa", short, wide)
     x = _across(wide, up)
@@ -1005,10 +1097,10 @@ def fit(
         goals.append(G(f"{s}_clavicle", 4, 0.4, b.R0[j].T @ (b.shoulders[k] - b.t0[j])))
         outs.append(b.shoulders[k] - b.neck)
     for _ in range(2):
-        neck = b.pelvis + long[:, None] * up
+        neck = mid + long[:, None] * up
         go(goals, [neck, *[neck + frame @ o for o in outs]], 12)
         got = lim.world(Q, joints=[ix["c_neck"]])[1][:, ix["c_neck"]]
-        long = np.linalg.norm(got - b.pelvis, axis=1)  # a bent back is shorter from end to end
+        long = np.linalg.norm(got - mid, axis=1)  # a bent back is shorter from end to end
     even({f"c_spine{i}" for i in range(4)}, 0.8)
     # the head
     h = ix["c_head"]
@@ -1026,41 +1118,25 @@ def fit(
     even({"c_neck", "c_head"}, 0.8)
     # shoulders, arms and hands
     out_by = np.zeros((F, 2, 3, 3))  # how far each upper arm, forearm and whole arm is turned out of the trunk
-    costs_of: list = [None, None]
-    starts: list = [None, None]
 
-    def arm(k, at=None, cost=None):
-        """Solve an arm (of the frames ``at``)."""
-        nonlocal Q
-        s = SIDES[k]
-        t = lim.world(Q, joints=[ix[f"{s}_uparm"]])[1]
+    def arm(k):
+        """Turn an arm's bones the way the recording has them."""
         upper, fore, hand, thumb = (turn(v[:, k]) for v in (a.upper, a.fore, a.hand, a.thumb))
-        elbow = t[:, ix[f"{s}_uparm"]] + b.arm * upper
-        wrist = elbow + b.forearm * fore
         if out_by[:, k].any():  # the elbow goes out, the hand stays where it was as far as the trunk lets it
-            elbow += b.arm * (np.einsum("fab,fb->fa", _turned(out_by[:, k, 0]), upper) - upper)
+            elbow, wrist = b.arm * upper, b.arm * upper + b.forearm * fore
+            elbow = b.arm * np.einsum("fab,fb->fa", _turned(out_by[:, k, 0]), upper)
             to = _turned(out_by[:, k, 1]) @ aimed(fore, wrist - elbow)
-            fore, hand, thumb = (np.einsum("fab,fb->fa", to, x) for x in (fore, hand, thumb))
             whole = _turned(out_by[:, k, 2])
-            sh = t[:, ix[f"{s}_uparm"]]
-            elbow = sh + np.einsum("fab,fb->fa", whole, elbow - sh)
-            fore, hand, thumb = (np.einsum("fab,fb->fa", whole, x) for x in (fore, hand, thumb))
-            wrist = elbow + b.forearm * fore
-        w0, m0, i0 = (b.t0[ix[f"{s}_{n}"]] for n in ("wrist", "middle1", "index1"))
-        hx = _unit(m0 - w0)
-        hy = _across(i0 - m0, hx)
-        thumb = _across(thumb, hand)
-        ind = (i0 - w0) @ hx, (i0 - w0) @ hy
-        return go([G(f"{s}_lowarm", 1, 0.6), G(f"{s}_wrist", 2), G(f"{s}_middle1", 3, 0.3), G(f"{s}_index1", 3, 0.6)],
-                  [elbow, wrist, wrist + b.palm * hand, wrist + ind[0] * hand + ind[1] * thumb], 24, at, cost)  # fmt: skip
+            fore, hand, thumb = (np.einsum("fab,fb->fa", whole @ to, x) for x in (fore, hand, thumb))
+            upper = np.einsum("fab,fb->fa", whole, _unit(elbow))
+        b.set_arm(Q, k, upper, fore, hand, _across(thumb, hand))
 
     for k, s in enumerate(SIDES):
         s3, sh = ix["c_spine3"], ix[f"{s}_uparm"]
         rw, t = lim.world(Q, joints=[sh])
         axis = rw[:, s3] @ (b.R0[s3].T @ Z)
         go([G(f"{s}_uparm", 1)], [t[:, sh] + np.clip(a.lift[:, k], -0.02, 0.07)[:, None] * axis], 6)
-        starts[k] = Q.copy()
-        costs_of[k] = arm(k)
+        arm(k)
         if a.fist[:, k].any():
             bend = {}
             for f in ("index", "middle", "ring", "pinky"):
@@ -1070,42 +1146,26 @@ def fit(
             Q = _set(lim, Q, bend)
     even({f"{s}_{n}" for s in SIDES for n in ARMS}, 0.8)
 
-    def jumps(k):
-        """The most the elbow or the wrist changes its speed from one frame to the next, in metres a frame."""
-        j = [ix[f"{SIDES[k]}_lowarm"], ix[f"{SIDES[k]}_wrist"]]
-        t = lim.world(Q, joints=j)[1][:, j]
-        return float(np.linalg.norm(np.diff(t, 2, axis=0), axis=-1).max()) if F > 2 else 0.0
-
-    solved = Q.copy()
-    even_to = [0.0, 0.0]
     best: list = [None, None]  # per arm (how far it is in, its angles)
     hit = [0, 1]
     for turn_ in range(ROOM_TRIES + 1 if b.room is not None and ROOM_TRIES else 0):
         more, inside = b.room.turns(Q, turn_ > 0, tuple(hit))  # what an elbow can't do, the whole arm does
         for k in tuple(hit):
             mine = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{SIDES[k]}_" and j[2:] in ARMS]
-            bad, jump = float((inside[:, k] ** 2).sum()), jumps(k)
-            even_to[k] = even_to[k] or max(1.5 * jump, 0.015)
-            if best[k] is None or (bad < best[k][0] and jump < even_to[k]):  # an arm that jumps is worse than one that touches
+            bad = float((inside[:, k] ** 2).sum())
+            if best[k] is None or bad < best[k][0]:
                 best[k] = bad, mine, Q[:, mine].copy()
             if inside[:, k].max() < 0.002:
                 hit.remove(k)
         if not hit or turn_ == ROOM_TRIES:
             break
         for k in hit:
-            was = out_by[:, k].copy()
             for i in range(3):
                 out_by[:, k, i] = limited(_joined(steady(more[:, k, i], fps), out_by[:, k, i]))
-            # from halfway to the pose the first solve found: at that pose itself frames stay stuck at a limit, and the
-            # arm jumps between them and the others
-            new = np.flatnonzero(np.abs(out_by[:, k] - was).max((1, 2)) > 1e-5)
-            mine = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{SIDES[k]}_" and j[2:] in ARMS]
-            Q[np.ix_(new, mine)] = 0.5 * (starts[k] + solved)[np.ix_(new, mine)]
-            costs_of[k] = arm(k, new, costs_of[k])
+            arm(k)
         even({f"{SIDES[k]}_{n}" for k in hit for n in ARMS}, 0.8)
-    for _bad, mine, q in filter(None, best):  # (each joint keeps its own limits, so the arms can come from different rounds)
-        solved[:, mine] = q
-    Q = solved
+    for _bad, mine, q in filter(None, best):
+        Q[:, mine] = q
     # hands meant for something near the floor: knees bend until they get there
     t = lim.world(Q, joints=[ix["l_wrist"], ix["r_wrist"]])[1][:, [ix["l_wrist"], ix["r_wrist"]], 2] + root[:, 2:3]
     sink = (np.clip((0.55 * b.leg - a.low) / (0.2 * b.leg), 0.0, 1.0) * np.maximum(t - a.low, 0.0)).max(1)
@@ -1133,7 +1193,7 @@ def fit(
         Q = Q.copy()
         Q[new] = bare[new]
         for k, s in enumerate(SIDES):
-            hip = b.hips[k]
+            hip = mid + T @ (b.hips[k] - b.pelvis)
             d = ankles[:, k] - hip
             n = np.linalg.norm(d, axis=1)
             along = (b.thigh**2 - b.shin**2 + n**2) / (2 * np.maximum(n, 1e-6))
@@ -1144,6 +1204,7 @@ def fit(
                 np.arccos(np.clip((b.thigh**2 + b.shin**2 - n**2) / (2 * b.thigh * b.shin), -1, 1))
             )
             th = _unit(knee - hip)
+            th = np.einsum("fba,fb->fa", T, th)  # as the pelvis sees it
             lifted = np.degrees(np.arctan2(-th[:, 1], -th[:, 2])) - b.front
             Q[new] = _set(lim, Q[new], {b.dof[f"{s}_lowleg", "flexion"]: (bent - b.bent)[new],
                                         b.dof[f"{s}_upleg", "flexion"]: lifted[new]})  # fmt: skip
@@ -1202,7 +1263,7 @@ def fit(
         q0, n = first
         rest = np.asarray(q0, float).reshape(-1) - Q[0]
         w = 1.0 - smooth(np.arange(F) / max(n, 1))
-        legs = np.array([j[2:] in LEGS for j, _d in lim.dofs])
+        legs = np.array([j == "root" or j[2:] in LEGS for j, _d in lim.dofs])
         was = Q.copy()
         Q = _inside(lim, Q + w[:, None] * np.where(legs, 0.0, rest), was)
         Q[0] = (
@@ -1289,7 +1350,6 @@ LEGS = ("upleg", "lowleg", "talocrural", "subtalar", "ball")
 
 def _inside(lim, Q: np.ndarray, safe: np.ndarray) -> np.ndarray:
     """``Q`` where the limits allow it, else as far from the allowed ``safe`` towards it as they do."""
-    Q = np.clip(Q, lim.range_lo, lim.range_hi)
     out, left = safe.copy(), np.arange(len(Q))
     for part in (1.0, 0.75, 0.5, 0.25):
         if not len(left):
@@ -1304,5 +1364,5 @@ def _inside(lim, Q: np.ndarray, safe: np.ndarray) -> np.ndarray:
 def _set(lim, Q: np.ndarray, values: dict[int, np.ndarray]) -> np.ndarray:
     new = Q.copy()
     for k, v in values.items():
-        new[:, k] = v
+        new[:, k] = np.clip(v, lim.range_lo[k], lim.range_hi[k])
     return _inside(lim, new, Q)

@@ -16,8 +16,8 @@ from orrunfx.app.stage.jobs import Job, chip_text, jobs_now
 
 # -- pure -----------------------------------------------------------------------------------------------------------
 def test_verbs_open_their_page_of_the_sidebar():
-    assert {n: DEFAULT_BENCHES[n].page for n in ("Render", "Light", "Terrain", "Flesh")} == {
-        "Render": "Render", "Light": "Lighting", "Terrain": "Build", "Flesh": "Flesh"}
+    assert {n: DEFAULT_BENCHES[n].page for n in ("Render", "Light", "Terrain", "Muscles")} == {
+        "Render": "Render", "Light": "Lighting", "Terrain": "Build", "Muscles": "Muscles"}
     for b in DEFAULT_BENCHES.values():  # the settings pages live in the sidebar, never in a frame over the shot
         assert not set(b.pinned() + b.floating) & set(SIDE)
 
