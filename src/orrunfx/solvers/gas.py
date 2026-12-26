@@ -99,7 +99,7 @@ class GasDomainSolver:
             self.burns = True
             self.burner = vk.VkBurning(heat=dom.heat, ambient=dom.ambient)
         self.oxygen = self.burns and dom.combustion == "oxygen"
-        self.split = (dom.air == "fast" and dom.advection == "conservative" and dom.velocity_advection == "maccormack")
+        self.split = dom.air == "fast" and dom.velocity_advection == "maccormack"
         if self.split:
             st = replace(st, dx=2.0 * dom.voxel_size, split=True)
         if self.oxygen:

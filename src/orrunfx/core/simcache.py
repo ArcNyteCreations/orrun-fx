@@ -393,19 +393,6 @@ def truncate_after(path, frame: int) -> int | None:
     return cut
 
 
-def made_on_old_rigid(scene_file) -> bool:
-    """Whether the bake beside ``scene_file`` (its scene as it was baked) was set to the old Newton engine, which
-    scene format 47 took away. A run must not carry on from those frames on today's solver. (A shot without rigid
-    bodies starts over too: nodes can make bodies in too many ways to tell from the file.)"""
-    try:
-        d = json.loads(Path(scene_file).read_text(encoding="utf-8"))
-        if (d.get("format") or {}).get("version", 0) >= 47:
-            return False
-        return (d.get("settings") or {}).get("rigid_engine", "newton") == "newton"  # (before the setting: Newton)
-    except (OSError, ValueError, AttributeError, TypeError):
-        return False
-
-
 def prepare_resume(cache, old_scene, new_scene, fps: float) -> int | None:
     """Get the frame cache ``cache``, made from ``old_scene`` (a Scene, its dict, or None when unknown), ready for a
     run of ``new_scene``: cut after the newest checkpoint before the first frame the edit changes and return that

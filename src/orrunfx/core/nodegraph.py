@@ -302,7 +302,7 @@ _STILL = {"bounce": 0.0, "spin": (0.0, 0.0, 0.0), "move_damping": 0.0, "turn_dam
 
 
 def _motion(p: dict, friction: float) -> dict:
-    """How a solid moves and meets others, from a node's parameters (files from before they existed have none)."""
+    """How a solid moves and meets others, from a node's parameters (a node without them has none)."""
     got = {k: p.get(k, d) for k, d in {"friction": friction, **_STILL}.items()}
     return {**got, "spin": tuple(got["spin"]), "asleep": got["asleep"] == "on"}
 

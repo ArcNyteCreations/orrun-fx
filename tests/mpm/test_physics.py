@@ -131,9 +131,9 @@ def test_mud_slump_follows_pashias(dev):
     core.close()
 
 
-@pytest.mark.parametrize("kind, keeps", [("packed_snow", True), ("sand", True), ("jelly", False)])
+@pytest.mark.parametrize("kind, keeps", [("sand", True), ("jelly", False)])
 def test_footprint(dev, kind, keeps):
-    """A box pressed 2 cm into a layer and lifted out: snow and sand keep the print, jelly springs back."""
+    """A box pressed 2 cm into a layer and lifted out: sand keeps the print, jelly springs back (snow: test_snow.py)."""
     dx = 0.01
     x = lattice((0, 0, 0), (0.12, 0.12, 0.04), dx / 2)
     core = make(dev, kind, x, dx, (0.12, 0.12, 0.1), wall_mu=0.3)

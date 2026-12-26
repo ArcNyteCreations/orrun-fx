@@ -67,7 +67,6 @@
    "turbulence": 0.0,
    "turbulence_size": 0.25,
    "drag": 1.0,
-   "advection": "conservative",
    "glow": {},
    "subgrid": "deardorff",
    "look": "smoke",
@@ -229,7 +228,6 @@
  "markers": [],
  "sounds": [],
  "views": [],
- "node_layout": {},
  "bricks": [],
  "render": {
   "width": 1920,
@@ -304,7 +302,6 @@
      "turbulence_size": 0.25,
      "drag": 1.0,
      "sides": "ground",
-     "advection": "conservative",
      "subgrid": "deardorff",
      "look": "smoke",
      "flame_brightness": 1.0,

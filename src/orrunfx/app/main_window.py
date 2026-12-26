@@ -10000,22 +10000,9 @@ class MainWindow(QMainWindow):
         self._fit_headers()
 
     # -- Stage layout (design system "Orrun FX design system: Stage", phase S0) -----------------------------
-    def set_layout(self, mode: str) -> None:
-        """Stage is the only layout: (re)enter it if needed; any other name is ignored."""
-        if mode != "stage" or self.stage is not None:
-            return
-        self._enter_stage()
-
     def _undo_top(self):
         top = getattr(self.engine, "undo_top", None)
         return top() if top else None
-
-    def _stage_panel(self, name: str) -> QWidget:
-        """The panel a drawer holds: a dock's body, or the timeline."""
-        if name == "Timeline":
-            return self.timeline
-        dock = self._stage_dock(name)
-        return getattr(dock, "stage_body", None) or dock.widget()
 
     STAGE_OLD_NAMES = {"Find": "Search Objects", "Lens": "Properties", "Graph": "Node Editor", "Pattern": "2D Pattern",
                        "Timeline": "Timeline"}

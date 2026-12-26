@@ -141,7 +141,7 @@ def test_the_floor_can_be_switched_off_for_the_view_and_the_render(win):
     assert win.viewport.shows_floor()
 
 
-def test_a_scene_from_before_the_switch_keeps_its_floor(tmp_path):
+def test_a_new_scene_has_no_floor_and_a_ready_made_one_does(tmp_path):
     from orrunfx.core import render_options as RO
     from orrunfx.core.commands import Engine
 
@@ -153,7 +153,7 @@ def test_a_scene_from_before_the_switch_keeps_its_floor(tmp_path):
     assert RO.of(e.scene.render)["floor"] is False  # saved with the scene
     e.load_preset("dam_break") if hasattr(e, "load_preset") else e.new_scene(preset="dam_break")
     assert RO.of(e.scene.render)["floor"] is True
-    assert "floor" not in e.scene.render.options  # as every file from before: nothing said, floor on
+    assert "floor" not in e.scene.render.options  # nothing said, floor on
 
 
 def test_a_render_with_the_page_open_uses_what_is_typed_there(win):

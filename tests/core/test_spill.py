@@ -105,7 +105,7 @@ def test_a_node_bigger_than_its_ram_share(tmp_path):
                     return int(line.split()[1]) * 1024
         rng = np.random.default_rng(0)
         g = Geometry.from_polys(rng.random((400, 3)), rng.integers(0, 400, (300, 4)))
-        sc, tr = G.node_type("scatter", 2), G.NODE_TYPES["transform_geometry"]
+        sc, tr = G.NODE_TYPES["scatter"], G.NODE_TYPES["transform_geometry"]
         def cook():
             out = sc.cook(G.Ctx("s"), {"geometry": g}, dict(sc.defaults, count=6_000_000, seed=2))["geometry"]
             return tr.cook(G.Ctx("t"), {"geometry": out}, dict(tr.defaults, rotate=(10, 0, 0)))["geometry"]

@@ -110,7 +110,6 @@ def test_layer_menu_filters_and_the_node_behind_a_layer(tools):
     assert tools["duplicated"] == 1
     assert tools["mask_shown"] == ["mask", True] and tools["all_shown"] == ["picture", False]
     assert tools["kinds"] == ["fill", "filter", "paint"]
-    assert not tools["data_layers"], "new paint is nodes"
     node, picked, graph_open = tools["node"]
     assert node and picked == [node] and graph_open
     assert tools["node_menu"], "the paint nodes are in the node editor's Add menu"
@@ -159,8 +158,8 @@ def test_the_active_layer_stays_the_same_layer_when_paths_shift():
 
     from orrunfx.app.paint_mode import PaintMode, flat_rows
 
-    a = {"kind": "paint", "name": "Paint", "strokes": [{"d64": "aa", "channels": {"roughness": 0.1}}]}
-    b = {"kind": "paint", "name": "Paint", "strokes": [{"d64": "bb", "channels": {"roughness": 0.1}}]}
+    a = {"kind": "paint", "name": "Paint", "node": "p1", "strokes": [{"d64": "aa", "channels": {"roughness": 0.1}}]}
+    b = {"kind": "paint", "name": "Paint", "node": "p2", "strokes": [{"d64": "bb", "channels": {"roughness": 0.1}}]}
 
     def see(m, items):
         m.items, m.rows = items, flat_rows(items)
@@ -170,7 +169,7 @@ def test_the_active_layer_stays_the_same_layer_when_paths_shift():
     m = SimpleNamespace(layer="1", _key=None)
     assert see(m, [a, b]) == "1"
     assert see(m, [b, a]) == "0"
-    assert see(m, [a, {"kind": "folder", "name": "F", "layers": [{**b, "opacity": 0.5}]}]) == "1.0"
+    assert see(m, [a, {"kind": "folder", "name": "F", "node": "f1", "layers": [{**b, "opacity": 0.5}]}]) == "1.0"
     assert see(m, [a]) is None
 
 

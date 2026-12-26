@@ -4,7 +4,6 @@ the ground, and detail along the camera's way (docs/plans/rocks-and-ground.md, a
 
 from __future__ import annotations
 
-import copy
 import pickle
 import time
 from dataclasses import replace
@@ -239,18 +238,6 @@ def test_bare_rock_between_the_cliffs_is_cracked_too_and_grass_is_not(hills):
     assert (rock == 0).any() and (rock > 0.5).any()
     np.testing.assert_allclose(a[rock == 0], b[rock == 0], atol=1e-6)
     assert np.abs(a - b)[rock > 0.5].max() > 0.1
-
-
-def test_a_file_from_before_cliff_detail_keeps_its_look():
-    g = G.Graph()
-    g.add_node("terrain_to_field", "ground")
-    assert g.nodes["ground"]["params"]["crags"] == g.nodes["ground"]["params"]["stones"] == 1.0
-    d = copy.deepcopy(g.data)
-    for k in ("crags", "crags_size", "stones"):
-        del d["nodes"]["ground"]["params"][k]
-    old = G.Graph(d)
-    old.validate()
-    assert old.nodes["ground"]["params"]["crags"] == old.nodes["ground"]["params"]["stones"] == 0.0
 
 
 def test_stones_gather_at_the_foot_of_cliffs(mesas):

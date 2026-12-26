@@ -7,9 +7,9 @@ field is deterministic, so a layer keeps only its strokes and re-applies them on
 
 Each dab reads a dense box of the field around it (the field under the layer plus the layer so far), changes the
 distance inside the brush's reach by the brush's rule and writes it back. Distances are negative inside: building
-material up lowers them. A rule moves the surface but leaves the numbers around it stretched, so a stroke with
-``remeasure`` ends by measuring the vertices it changed again (``SculptStroke.remeasure``). The rules run in the compiled core (native/orrunfx-core src/sculpt.rs) on the layer's brick
-generations; this module holds the stroke data, falloffs and symmetry. The old numpy kernel is the tests' reference
+material up lowers them. A rule moves the surface but leaves the numbers around it stretched, so every
+stroke ends by measuring the vertices it changed again (``SculptStroke.remeasure`` of the compiled core). The rules run in
+the compiled core (native/orrunfx-core src/sculpt.rs) on the layer's brick generations; this module holds the stroke data, falloffs and symmetry. The old numpy kernel is the tests' reference
 (tests/sculpt/reference_brushes.py).
 
 =================  ===================================================================================================

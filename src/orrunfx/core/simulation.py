@@ -273,15 +273,14 @@ class Simulation:
                 if src in solvers:
                     rules.append(CouplingRule.from_dict({"source": src, "target": "metal", "mode": mode}))
         if getattr(solvers.get("gas"), "burner", None) is not None and "rigid" in solvers and not any(
-                r.source == "rigid" and r.target == "gas" for r in rules) and (gas_named or not getattr(solvers["gas"], "together", False)):
+                r.source == "rigid" and r.target == "gas" for r in rules) and gas_named:
             # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
             # (where sims act on each other the gas's default rules below give it both ways)
             rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         if "gas" in solvers and "rigid" in solvers and crack_dust.wanted(scene):
             air: Any = solvers["gas"]
             air.set_dust(solvers["rigid"])
-            if not any(r.source == "rigid" and r.target == "gas" for r in rules) and (
-                    gas_named or not getattr(solvers["gas"], "together", False)):  # falling pieces stir their dust
+            if gas_named and not any(r.source == "rigid" and r.target == "gas" for r in rules):  # falling pieces stir their dust
                 rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         trailing = {b.name for b in scene.breakables} & {s.attach_to for s in scene.gas_sources}
         if "gas" in solvers and trailing:

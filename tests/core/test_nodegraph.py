@@ -372,11 +372,11 @@ def test_graph_is_saved_and_loaded(engine, tmp_path):
         Engine().load_scene(str(path))
 
 
-def test_scene_files_from_before_the_graph_still_load(tmp_path):
+def test_a_scene_written_by_hand_without_a_graph_gets_one(tmp_path):
     scene = PRESETS["heavy_splash"].build(spacing=0.1)
     data = scene.to_dict()
     del data["graph"]
-    path = tmp_path / "old.json"
+    path = tmp_path / "by_hand.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     e = Engine()
     e.load_scene(str(path))

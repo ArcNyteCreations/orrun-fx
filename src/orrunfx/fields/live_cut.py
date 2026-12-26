@@ -77,7 +77,7 @@ class LiveCut:
     @classmethod
     def opened(cls, graph: dict, cutter: str, extent: float = 0.0) -> LiveCut:
         """An existing cutter (a Field Outline node), live again. ``extent``: the longest side of the part it was drawn
-        on, which tells how far a cutter from before version 2 stands past the face."""
+        on, which tells whether its top was raised."""
         from .core import sdf
 
         n = graph["nodes"].get(cutter)
@@ -90,8 +90,6 @@ class LiveCut:
         t, proud = float(p["size"][2]), float(p["proud"])
         if mode == "inset":  # its wall goes twice as deep as the line
             proud = max(t - 2.0 * float(graph["nodes"][user]["params"]["depth"]), 0.0)
-        elif not proud and mode != "make":
-            proud = min(0.01 * extent, 0.5 * t)
         if proud >= t:  # made thinner by hand than it stands out
             proud = 0.5 * t
         R = sdf.rotation_matrix(p["rotation"])

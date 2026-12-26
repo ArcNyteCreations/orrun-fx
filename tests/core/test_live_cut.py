@@ -124,15 +124,6 @@ def test_editing_a_cutter_in_place():
     assert e.field_cut_open()["cutter"] == name
 
 
-def test_a_cutter_from_before_opens_and_keeps_its_face():
-    e = engine()
-    g = Graph(e.scene.graph)
-    lift = 0.00408  # one hundredth of the part and its margin
-    LC.insert(g, "plate", {"shape": "box", "size": [0.05, 0.04, 0.01 + lift], "center": [0, 0, TOP - 0.005 + lift / 2]}, "cut", 0.01)
-    cut = e._live_cut()
-    assert cut.depth == pytest.approx(0.01) and cut.at[2] == pytest.approx(TOP)
-
-
 def test_a_cutters_outline_stretches_into_a_new_box():
     e = engine()
     cut, f = drawn(e, shape="ngon", pts=((0.0, 0.0), (0.0, 0.03)))

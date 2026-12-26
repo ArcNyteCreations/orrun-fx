@@ -423,7 +423,6 @@ def test_character_shows_its_files_colours(vk_app):
     look = SimpleNamespace(rgb=rgb, live=lambda t: t[:4])
     vp = _view(size=(400, 300))
     vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
-    vp.character_show = "mesh"
     vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": pts, "triangles": tris},
                                                         "source": "core", "look": look}}))
     vp.camera.yaw, vp.camera.pitch = -np.pi / 2, 0.0

@@ -923,7 +923,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             scene = Scene() if preset is None else PRESETS[preset].build(**options)
         except TypeError as e:
             raise CommandError(f"preset {preset!r} does not take those options: {e}") from None
-        if preset is None:  # (a scene that says nothing has the floor, so files from before the switch look as they did)
+        if preset is None:  # (a scene that says nothing has the floor)
             scene.render = replace(scene.render, options={"floor": False})
         _check(V.validate_scene, scene)
         if self.before_open is not None:
@@ -3606,7 +3606,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             # an edit keeps the frames before the first one it changes (core/simcache.py): the bake carries on from
             # the newest checkpoint before it; another scene's frames, or an edit at frame 0, start over
             try:
-                old = Scene.load(scene_file) if scene_file.exists() and not simcache.made_on_old_rigid(scene_file) else None
+                old = Scene.load(scene_file) if scene_file.exists() else None
             except (OSError, ValueError, KeyError, TypeError):
                 old = None
             kept = simcache.prepare_resume(p, old, self.scene, self.scene.settings.fps)

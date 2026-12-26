@@ -1439,7 +1439,6 @@ class ViewportControls:
         self.extend = choosing and bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self._box_press = QPointF(e.position()) if self.tool == "select" and self.on_box is not None else None
         if choosing and self.on_pick_node is not None and (empty := self.empty_at(e.position())) is not None:
-            self._keep_anchor(None, o, d)
             self.on_pick_node(self.shape_node(empty) or empty)
             if self.tool != "select" and not self.extend and self.on_drag_object is not None:
                 self.on_drag_object(self.tool)
@@ -1448,7 +1447,6 @@ class ViewportControls:
         if self.tool == "select" and self.on_pick and self.characters() and (who := self.person_at(e.position())) is not None and who not in skip:
             self.on_pick(who)
             return
-        self._keep_anchor(name, o, d)
         if choosing and self.on_pick_node is not None:
             from .picking import object_boxes, ray_obb
 
@@ -1878,42 +1876,6 @@ class ViewportControls:
             return None
         x0, w = self.view_span()
         return screen_rect(self.camera, pts, w, self.view_height(), x0)
-
-    def _keep_anchor(self, name, o, d) -> None:
-        """Remember where the click met the object, as an
-        offset from the middle of its box so it rides along when the object moves."""
-        self._anchor = None
-        if name is None:
-            return
-        pts = self.object_corners(name)
-        if pts is None:
-            return
-        from .picking import object_boxes, ray_obb
-
-        t = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot, self.unseen)
-                  if n == name), None)
-        if t is None or not np.isfinite(t):
-            return
-        hit = np.asarray(o, float) + float(t) * np.asarray(d, float)
-        self._anchor = (name, hit - pts.mean(0))
-
-    def object_anchor(self, name: str):
-        """The anchor ring's spot on screen (QPointF): the clicked surface point, else the middle of the object's
-        box (its pivot stand-in); None when it is not in view."""
-        from PySide6.QtCore import QPointF
-
-        pts = self.object_corners(name)
-        if pts is None:
-            return None
-        at = pts.mean(0)
-        held = getattr(self, "_anchor", None)
-        if held is not None and held[0] == name:
-            at = at + held[1]
-        x0, w = self.view_span()
-        xy, z = self.camera.project(np.asarray([at], float), max(1, w), self.view_height())
-        if len(z) == 0 or z[0] <= 0.01 or not np.isfinite(xy).all():
-            return None
-        return QPointF(x0 + float(xy[0][0]), float(xy[0][1]))
 
     def frame_object(self, name: str) -> bool:
         """Frame one object (Frame Selected); False when it has no shape in this frame."""

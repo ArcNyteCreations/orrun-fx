@@ -355,23 +355,6 @@ def test_a_bake_after_an_edit_says_where_it_carried_on_from(tmp_path, monkeypatc
     assert out["status"] == "done" and out["resim_from"] == 0 and "frame 0" in out["resim_reason"]
 
 
-@pytest.mark.usefixtures("vulkan")
-def test_a_bake_from_the_old_rigid_engine_starts_over(tmp_path, monkeypatch):
-    """Its boxes moved on Newton: carrying on would join two engines' frames in one shot."""
-    monkeypatch.setenv("ORRUNFX_CHECKPOINT_FRAMES", "6")
-    e = Engine()
-    e.scene = _pusher_scene(0.6)
-    p, saved = str(tmp_path / "b.orc"), tmp_path / "b.scene.json"
-    assert e.bake(14, p)["status"] == "done"
-    d = json.loads(saved.read_text())
-    d["format"]["version"] = 46
-    for engine, start in (("slang", False), ("newton", True)):
-        d["settings"]["rigid_engine"] = engine
-        saved.write_text(json.dumps(d))
-        assert S.made_on_old_rigid(saved) is start
-    assert e.bake(14, p)["resim_from"] == 0
-
-
 @pytest.mark.parametrize("material", ["packed_snow", "mud"])
 def test_snow_and_mud_resume_bit_identical(material, vulkan):
     """Gate M0 for the other MPM materials (snow hardens, mud is viscous): carried on equals straight."""
