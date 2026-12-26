@@ -25,17 +25,17 @@ def test_one_point_pin_on_a_still_collider_stays_put():
     s = _zozo_scene()
     s.animated_boxes.append(AnimatedBox("post", (0.05, 0.05, 0.5), [Keyframe(0.0, (0.0, 0.0, 0.5))]))
     s.garments.append(Garment("flag", [Panel("p", [(0, 0), (0.3, 0), (0.3, 0.2), (0, 0.2)], position=(0.06, 0.0, 0.8),
-                                             rotation=(90, 0, 0))], resolution=0.05, sew_time=0.0))  # fmt: skip
+                                             rotation=(90, 0, 0))], resolution=0.03, sew_time=0.0))  # fmt: skip
     s.attachments += [Attachment("flag", "p:3:0", "post"), Attachment("flag", "p:3:1", "post")]
     s.coupling.append({"source": "anim", "target": "cloth", "mode": "one_way"})
     sim = Simulation(s)
     start = sim.solvers["cloth"].positions("flag").copy()
-    sim.step(12)
+    sim.step(24)
     x = sim.solvers["cloth"].positions("flag")
     ids = sim.solvers["cloth"].select("flag", "p:3:0") + sim.solvers["cloth"].select("flag", "p:3:1")
     pinned = [i - sim.solvers["cloth"].objects["flag"]["start"] for i in ids]
     assert np.abs(x[pinned] - start[pinned]).max() < 1e-3
-    assert x[:, 2].min() < start[:, 2].min() - 0.02  # the rest of the flag falls
+    assert np.ptp(x[:, 1]) > 0.02  # the rest of the flag folds over: it was laid out flat, but does not stand like a board
     sim.close()
 
 

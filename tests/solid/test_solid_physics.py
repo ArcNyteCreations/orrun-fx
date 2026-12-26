@@ -183,7 +183,8 @@ def test_each_cloth_rests_at_its_own_thickness(core_cls):
         x, t = grid_cloth(6, 6, 0.1, 0.1, origin=(at, 0.0, 0.006))
         m.add_cloth(x, t, 0.3, 500.0, 0.0, 1e-5)
     thin = np.arange(m.n) < m.n // 2
-    m.radii = np.where(thin, 0.0005, 0.004).astype(np.float32)
+    own = np.where(thin, 0.0005, 0.004)
+    m.radii = np.stack([own, own, ~thin], 1).astype(np.float32)
     m.radius = 0.004
     m.shapes = np.stack([shape_record(S_PLANE)])
     c = core_cls(m)
@@ -193,3 +194,26 @@ def test_each_cloth_rests_at_its_own_thickness(core_cls):
     c.close()
     assert 0.0 < z[thin].min() and z[thin].max() < 0.0005
     assert 0.002 < z[~thin].min() and z[~thin].max() < 0.004
+
+
+def test_contact_lists_grow_when_they_are_too_short(core_cls):
+    """Two fine sheets pressed onto the floor, with room for one contact a vertex to start with: what a full list leaves out has no
+    push, so it can creep through."""
+    m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+    m.radius = 0.004
+    tris = []
+    for z in (0.006, 0.016):
+        x, t = grid_cloth(9, 9, 0.08, 0.08, origin=(z, 0.3 * z, z))
+        tris.append(t + m.add_cloth(x, t, 0.3, 500.0, 0.0, 1e-5))
+    m.shapes = np.stack([shape_record(S_PLANE)])
+    c = core_cls(m, lists=1)
+    c.mode, c.slide = "newton", True
+    f = np.zeros((m.n, 3), np.float32)
+    f[m.n // 2:, 2] = -0.05
+    c.set_external_forces(f)
+    for _ in range(12):
+        c.step(1 / 24, 8)
+    p, lists = c.positions(), c.lists
+    c.close()
+    assert lists > 1
+    assert crossings(p, np.concatenate(tris)) == 0

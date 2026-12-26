@@ -108,6 +108,7 @@ class SceneModel:
         self.particle_mass = host(b.particle_mass)
         self.particle_inv_mass = host(np.where(self.particle_mass > 0, 1.0 / np.maximum(self.particle_mass, 1e-30), 0.0))
         self.particle_radius = host(b.particle_radius)
+        self.particle_radii = host(b.particle_radii, shape=(-1, 3))
         self.particle_flags = host(b.particle_flags, np.int32)
         self.tri_indices = host(b.tri, np.int32, (-1, 3))
         self.tri_poses = host(b.tri_pose, shape=(-1, 2, 2))
@@ -137,6 +138,7 @@ class SceneBuilder:
         self.particle_q: list = []
         self.particle_mass: list[float] = []
         self.particle_radius: list[float] = []
+        self.particle_radii: list = []
         self.particle_flags: list[int] = []
         self.tri: list = []
         self.tri_pose: list = []
@@ -156,10 +158,13 @@ class SceneBuilder:
         self.holds: list[tuple] = []  # (particle, body, point in the body's frame, stiffness [N/m], inf for a hard hold)
 
     # -- cloth ------------------------------------------------------------------------------------------------------
-    def particles(self, x, mass, radius, flags: int = ACTIVE) -> None:
+    def particles(self, x, mass, radius, flags: int = ACTIVE, own=None, sheet: int = 0) -> None:
+        """``radius``: the distance they keep from everything else, ``own`` (None: the same) from the rest of their ``sheet``."""
         self.particle_q += np.asarray(x, float).reshape(-1, 3).tolist()
         self.particle_mass += np.asarray(mass, float).tolist()
-        self.particle_radius += np.asarray(radius, float).tolist()
+        radius = np.asarray(radius, float)
+        self.particle_radius += radius.tolist()
+        self.particle_radii += np.stack(np.broadcast_arrays(radius, radius if own is None else own, float(sheet)), 1).tolist()
         self.particle_flags += [flags] * len(mass)
 
     def triangles(self, tris: np.ndarray, law) -> None:

@@ -20,7 +20,9 @@ from ..simkit.prims import Kernels, Mesh, buffer
 from ..simkit.readback import fetch
 from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 
-LIST = 16
+LIST = 16  # contacts a vertex, triangle or edge can list to start with; they grow (_longer_lists)
+MOST_LISTED = 128
+LOOK_EVERY = 0.02  # [s] of the shot between looks at whether they are long enough
 REBUILT = ("vt", "tv", "ee")  # filled again before every use, so no checkpoint keeps them
 ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
@@ -227,16 +229,14 @@ class SolidCore:
         self._buf("vedge_ptr", vptr, np.int32)
         self._buf("vedge", vedge, np.int32)
         nt, ne = len(m.tri), len(self.edges)
-        self._buf("vt_n", np.zeros(n), np.int32)
-        self._buf("vt", np.zeros(n * self.lists), np.int32)
-        self._buf("tv_n", np.zeros(nt), np.int32)
-        self._buf("tv", np.zeros(nt * self.lists), np.int32)
-        self._buf("ee_n", np.zeros(ne), np.int32)
-        self._buf("ee", np.zeros(ne * self.lists), np.int32)
+        for k, count in (("vt", n), ("tv", nt), ("ee", ne)):
+            self._buf(f"{k}_n", np.zeros(count), np.int32)
+            self._buf(k, np.zeros(count * self.lists), np.int32)
+        self._listed = 0.0  # time since the lists were last looked at [s]
         self._buf("bound_key", np.zeros(n), np.uint32)
         self._buf("bound", np.full(n, 1e30), np.float32)
         self._buf("react_fx", np.zeros(6 * len(self.shapes)), np.int64)
-        self._buf("stat", np.zeros(8), np.float32)
+        self._buf("stat", np.zeros(8), np.uint32)
         for k in ("nr", "nz", "np", "nap", "ndx"):
             self._buf(k, np.zeros((n, 3)), np.float32)
         self._buf("minv", np.zeros(9 * n), np.float32)
@@ -245,7 +245,7 @@ class SolidCore:
         self._buf("nx0", np.zeros((n, 3)), np.float32)
         self._buf("tri_h", np.zeros(21 * max(len(m.tri), 1)), np.float32)
         self._buf("react_v", np.zeros(4 * max(n, 1)), np.float32)
-        self._buf("rad", np.full(n, m.radius) if m.radii is None else m.radii, np.float32)
+        self._buf("rad", np.tile([m.radius, m.radius, 0.0], (n, 1)) if m.radii is None else m.radii, np.float32)
         self._buf("drag", m.drag if m.drag is not None else np.zeros(n), np.float32)
         self._buf("air", np.zeros((n, 8)), np.float32)
         self._buf("sub", np.zeros(4 * 64), np.float32)
@@ -509,6 +509,12 @@ class SolidCore:
             self.m.spring_p[:, 2] = np.asarray(damping, np.float32).reshape(-1)
         if len(self.m.spring):
             self.b["spring_p"].copy_from_numpy(np.ascontiguousarray(self.m.spring_p, np.float32).ravel())
+
+    def set_triangle_rest(self, inv: np.ndarray) -> None:
+        """New rest shapes (inverse edges in the triangle's plane, (T, 2, 2)): cloth eased from its start into its cut. Weights
+        and stiffness stay those of the shape it was built with."""
+        self.m.tri_p[:, :4] = np.asarray(inv, np.float32).reshape(-1, 4)
+        self.b["tri_p"].copy_from_numpy(np.ascontiguousarray(self.m.tri_p, np.float32).ravel())
 
     def set_external_forces(self, f: np.ndarray | None) -> None:
         f = np.zeros((self.m.n, 3), np.float32) if f is None else np.ascontiguousarray(f, np.float32).reshape(-1, 3)
@@ -777,11 +783,27 @@ class SolidCore:
             ride("nt_ride_energy", 64 * nb, nb)
             rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 4))
 
+    def _longer_lists(self) -> None:
+        """What a full list leaves out is only held back by its bounds, with no push: pressed on, it creeps closer until rounding
+        lets it through. So once a list was too short, all get longer."""
+        want = int(fetch(self.dev, self.b["stat"]).view(np.uint32)[0])
+        if want <= self.lists or self.lists >= MOST_LISTED:
+            return
+        self.lists = min(8 * -(-5 * want // 32), MOST_LISTED)  # a quarter more, in eights
+        for k, count in (("vt", self.m.n), ("tv", len(self.m.tri)), ("ee", len(self.edges))):
+            self._buf(k, np.zeros(count * self.lists), np.int32)
+        self._drop_recordings()
+        self._dirty = True
+
     def step(self, dt: float, substeps: int = 1) -> None:
         """Advance ``dt`` in ``substeps`` equal substeps (kinematic vertices move kin_a -> kin_b over the call)."""
         if substeps > 64:
             raise ValueError("at most 64 substeps per call")
         h = dt / substeps
+        self._listed += dt
+        if self._listed >= LOOK_EVERY and self.smesh is not None:
+            self._longer_lists()
+            self._listed = 0.0
         if self._fresh:
             self._fresh = False
             v = self.read("v")

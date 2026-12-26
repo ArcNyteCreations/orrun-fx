@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 SUBSTEPS = 24
 FLESH = 2.0e5  # [Pa/m] how hard soft flesh pushes back on clothes: about 8 kPa stiff and 4 cm deep
+EASED = (0.3, 3.0)  # start sizes a garment is eased from (against its cut)
 TEAR_SUBSTEPS = 4  # cloth steps between two looks at what has torn
 ASIDE = np.array([0.0, 0.0, -1.0e5])  # where the points no rip has used yet wait [m]
 SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving skin (press_on, a walker), a closing snap or a garment's air
@@ -137,6 +138,7 @@ class UnifiedClothSolver(ClothScene):
         self._setup_pieces(m, cols)
         self._setup_snaps(scene, m)
         self._setup_tears(scene, m)
+        self._cut, self._eased = None, 1.0  # _ease_rest
         self.core = SolidCore(m)
         if self.tears is not None:
             self.core.tears = True
@@ -208,6 +210,31 @@ class UnifiedClothSolver(ClothScene):
                 self._apart[o["start"] + lo:o["start"] + hi, 0] = 50.0 * at
         m.contact_rest = self._contact_rest()
         self._blade_q = np.zeros((len(self._blades), 7))  # where the blades were at the last look
+
+    def _ease_rest(self) -> None:
+        """While it is sewn a garment eases from the size its panels start at into the size it is cut (or shrinks) to, in step with
+        its seams. All at once, a belt a fifth too wide snaps through the waist it goes round."""
+        if self.sew_time <= 0.0:
+            return
+        done = min(1.0, self.time / (0.7 * self.sew_time))
+        if done == self._eased:
+            return
+        m = self.core.m
+        if self._cut is None:
+            t, x = m.tri, self.model.particle_q.astype(float)
+            inv = m.tri_p[:, :4].reshape(-1, 2, 2).astype(float)
+            f = np.stack([x[t[:, 1]] - x[t[:, 0]], x[t[:, 2]] - x[t[:, 0]]], 2) @ inv
+            size, along = np.linalg.eigh(np.swapaxes(f, 1, 2) @ f)
+            size = np.sqrt(np.clip(size, *np.square(EASED)))
+            for name in self.starts:  # sewn already: it starts as it was fitted
+                o = self.objects.get(name)
+                if o is not None:
+                    size[(t[:, 0] >= o["start"]) & (t[:, 0] < o["start"] + o["count"])] = 1.0
+            self._cut = inv, size, along
+        inv, size, along = self._cut
+        at = 1.0 / ((1.0 - done) * size + done)
+        self.core.set_triangle_rest(inv if done >= 1.0 else inv @ (along * at[:, None, :]) @ np.swapaxes(along, 1, 2))
+        self._eased = done
 
     def _contact_rest(self) -> np.ndarray:
         return (self.tears.rest + self._apart[self.tears.host]).astype(np.float32)
@@ -443,7 +470,7 @@ class UnifiedClothSolver(ClothScene):
             self._snap_damping[len(self._snap_ends)] = 2.0 * float(np.sqrt(sn.stiffness * light))  # critical
             self._snap_ends.append((a, m.add_spring(a, b, 0.0)))
             if m.radii is not None:  # cloth this thick holds the halves that far apart
-                self.snaps.touch = max(self.snaps.touch, float(m.radii[a] + m.radii[b]))
+                self.snaps.touch = max(self.snaps.touch, float(m.radii[a, 0] + m.radii[b, 0]))
 
     @property
     def _piece_index_of(self) -> dict[str, int]:
@@ -829,6 +856,7 @@ class UnifiedClothSolver(ClothScene):
             self.core.friction_scale = 0.0 if self._sewing else 1.0
             self.core.gravity_on = 0.0 if self._sewing else 1.0
         self._sew()
+        self._ease_rest()
         self._aim_springs()
         self._sync_field_parts()
         f = self._forces()  # so far what presses on the surface, and the drag's pull towards a gas's moving air

@@ -23,6 +23,7 @@ import numpy as np
 
 from ..cloth import materials as mats
 from ..cloth.hardware import hardware_boxes, mesh_surface
+from ..cloth.hero import vertex_normals
 from ..cloth.closures import interfaced
 from ..cloth.layers import box_obstacle, check_layers, lay_over, vertex_layers
 from ..cloth.pattern import build_garment, check_path, euler_matrix, folded_rest, lay_strap, nearest_in_panel, parse_point, path_at, place, strap_length, strip_mesh
@@ -39,6 +40,7 @@ SEW_DAMPING = 20.0  # 1/s, velocity damping while sewing, so closing seams do no
 DART_STIFFNESS = 2.0e3  # N/m per dart point while sewing (as a seam's default)
 INTERFACED = 25.0  # how many times stiffer against bending cloth is with a tailor's interfacing behind it (suiting on hair canvas)
 AT_HAND = 0.05  # m: hardware nearer than this to cloth that is being put on goes where that cloth goes
+UNEVEN = 2.0e-5  # m: no cloth is laid out flatter than this. Perfectly flat, a flag held at one side would stand out like a board
 BOW = 2.0e-3  # how far a flat darted panel starts out of flat, as a share of its half size
 
 
@@ -236,13 +238,14 @@ class ClothScene:
         p0 = flat[tris[:, 0]]
         area = 0.5 * np.linalg.norm(np.cross(flat[tris[:, 1]] - p0, flat[tris[:, 2]] - p0), axis=1)
         mass = np.zeros(n)
-        radius = np.zeros(n)
+        half = np.zeros(n)
         for t, (tri, m) in enumerate(zip(tris, tri_mat, strict=True)):
             mass[tri] += m.areal_density * area[t] / 3.0
-            radius[tri] = np.maximum(radius[tri], 0.5 * m.thickness + offset)  # contact offset: kept this much further out
-        b.particles(flat, mass, radius)
+            half[tri] = np.maximum(half[tri], 0.5 * m.thickness)
+        radius = half + offset  # contact offset: kept this much further from the rest, not from itself (seams close)
+        b.particles(flat, mass, radius, own=half, sheet=start)
         if tears:  # points for its rips to split into, out of play until then
-            b.particles(np.repeat(flat[:1], n, 0), np.zeros(n), np.full(n, radius.max()), flags=0)
+            b.particles(np.repeat(flat[:1], n, 0), np.zeros(n), np.full(n, radius.max()), flags=0, own=half.max(), sheet=start)
         for m in set(tri_mat):
             mats.check_bending(m)
         g = tris + start
@@ -276,7 +279,10 @@ class ClothScene:
                 rest[inner] = _angles(np.asarray(bent, float), e[inner] - start)
             b.edges(e, np.stack([ke, kd], 1), rest)
         # start pose (may be curved); the rest shape stays flat
-        b.particle_q[start : start + n] = np.asarray(placed, float).tolist()
+        placed = np.array(placed, float)
+        if name not in self.starts:
+            placed += UNEVEN * vertex_normals(placed, tris) * np.random.default_rng(0).uniform(-1.0, 1.0, (n, 1))
+        b.particle_q[start : start + n] = placed.tolist()
         thick = max(m.thickness for m in tri_mat)
         stretch = float(np.mean([m.stretch for m in tri_mat]))
         self.objects[name] = {
