@@ -15,8 +15,8 @@ import pytest
 import warp as wp
 
 from orrunfx.core.commands import Engine
-from orrunfx.gas.grid import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
-from orrunfx.gas.solver import GasSettings, GasSolver
+from orrunfx.gas.settings import GasSettings
+from orrunfx.gas.tiles import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
 from orrunfx.scene.scene import Attachment, FluidBlock, Scene, Settings, Strap, Tank
 from orrunfx.solvers.cloth_vbd import ClothSolver
 from orrunfx.solvers.sph_fluid import SPHFluidSolver
@@ -79,9 +79,11 @@ def test_sph_dam_break_keeps_mass_and_never_gains_energy():
 _ALL = LO_X | HI_X | LO_Y | HI_Y | LO_Z | HI_Z
 
 
-def _gas_box(dx, buoyancy, advection="maccormack"):
-    s = GasSolver(GasSettings(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=dx, vorticity=0.0, closed=_ALL,
-                              buoyancy=buoyancy, scalar_advection=advection), device="cpu")
+def _gas_box(runner, dx, buoyancy, advection="maccormack"):
+    from orrunfx.gas.vk import VkGasSolver
+
+    s = VkGasSolver(GasSettings(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=dx, vorticity=0.0, closed=_ALL,
+                                buoyancy=buoyancy, scalar_advection=advection), runner=runner)
     s.grid.set_tiles(np.ones(s.grid.tiles_shape, bool))
     x = (np.indices(s.grid.shape).transpose(1, 2, 3, 0) + 0.5) * dx
     blob = np.exp(-((x - [0.4, 0.4, 0.2]) ** 2).sum(-1) / 0.01).astype(np.float32)
@@ -91,20 +93,20 @@ def _gas_box(dx, buoyancy, advection="maccormack"):
 
 
 @pytest.mark.parametrize("advection", ["maccormack", "conservative"])
-def test_gas_mass_is_exact_in_a_still_closed_box(advection):
+def test_gas_mass_is_exact_in_a_still_closed_box(advection, gas_runner):
     """No forces, no sources, no decay: 240 full steps (advect, walls, projection) keep the smoke's mass."""
-    s, m0 = _gas_box(0.05, buoyancy=0.0, advection=advection)
+    s, m0 = _gas_box(gas_runner, 0.05, buoyancy=0.0, advection=advection)
     for _ in range(240):
         s.step(1 / 48)
     assert s.grid.dense("density").sum() / m0 == pytest.approx(1.0, abs=2e-3)
 
 
-def test_gas_mass_drift_stays_bounded_while_hot_smoke_rises():
+def test_gas_mass_drift_stays_bounded_while_hot_smoke_rises(gas_runner):
     """Hot smoke rising in a closed box, 120 steps. MacCormack with its limiter is not conservative: at 5 cm
     voxels the total dips to about 64% while the plume hits the lid and recovers to ~77% (at 2.5 cm, 89%
     and ~98%; it converges with resolution). The bound catches a regression; a conservative advection or a
     mass correction would tighten it."""
-    s, m0 = _gas_box(0.05, buoyancy=1.0)
+    s, m0 = _gas_box(gas_runner, 0.05, buoyancy=1.0)
     ratios = []
     for _ in range(120):
         s.step(1 / 48)
@@ -113,11 +115,11 @@ def test_gas_mass_drift_stays_bounded_while_hot_smoke_rises():
     assert max(ratios) < 1.02, f"smoke mass grew to {max(ratios):.0%} of the start"
 
 
-def test_gas_mass_is_kept_while_hot_smoke_rises_with_conservative_advection():
+def test_gas_mass_is_kept_while_hot_smoke_rises_with_conservative_advection(gas_runner):
     """The same rising plume with flux-form advection (gas_domain version 2): what leaves one voxel enters the
     next and the box is closed, so the total only moves by float rounding (measured: under 1e-6 at 5 cm and
     2.5 cm, 2026-12-13), while the plume still rises as far as with MacCormack."""
-    s, m0 = _gas_box(0.05, buoyancy=1.0, advection="conservative")
+    s, m0 = _gas_box(gas_runner, 0.05, buoyancy=1.0, advection="conservative")
     ratios = []
     for _ in range(120):
         s.step(1 / 48)

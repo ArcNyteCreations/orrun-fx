@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """simkit rand.slang / noise.slang against Warp's own wp.rand_init / randf / noise / curlnoise (the forms the
-sims use: gas/sources, gas/combustion, destruction/debris)."""
+sims use: gas.slang, destruction/debris)."""
 
 import struct
 

@@ -151,7 +151,7 @@ instead of being rebuilt. The index buffers stay on the device and a tile change
 changed (one scatter dispatch), so a change costs the change, not the index. Slots are unchanged (persistent,
 lowest free first, new tiles in domain order), so every field is bit-identical to the box map
 (`python -m orrunfx.gas.index_gate`: field hashes of 8 scenes, every field and coarse level). The
-Warp twin probes the hash for every lookup (it is the CPU reference). Index memory: ~190 B per active tile
+Warp grid that cloth reads probes the hash for every lookup. Index memory: ~190 B per active tile
 (hash 32, neighbours 108, coordinates 12), whatever the distance between fires (test: two campfires 1 km apart
 on a diagonal, < 100 kB; the box map was ~100 MB). Lavapipe, smoke column dx 0.04: 0.164-0.171 s a step before,
 0.155-0.159 s after; building the kernels takes ~0.8 s longer (the hash probe in the advection kernels).
@@ -175,7 +175,7 @@ group that is itself long and thin still gets a big box.
 
 The device map upload and the coarse-level rebuild that P0 left are gone with B2a (above). B2b (Dec 21) removed
 the rest: the host's block map is a dict of the blocks that hold tiles, tile coordinates are signed and unbounded
-(keys of 21 bits a side), and only closed sides are walls (gas.slang `beyond`, its Warp twin the same). The
+(keys of 21 bits a side), and only closed sides are walls (gas.slang `beyond`, the Warp grid the same). The
 multigrid level count follows the larger of the nominal box and the tiles' own extent, so a box-sized scene keeps
 the levels it had. Gates in tests/gas/test_open_domain.py; an open domain whose smoke stays inside the old box
 gives the old boxed result bit for bit on both engines (index_gate scenes run on main and the branch).

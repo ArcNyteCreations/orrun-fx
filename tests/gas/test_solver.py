@@ -3,19 +3,27 @@
 
 import numpy as np
 import pytest
-import warp as wp
 
-from orrunfx.gas.grid import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
-from orrunfx.gas.solver import Channel, GasSettings, GasSolver, Source
+from orrunfx.gas.settings import Channel, GasSettings, Source
+from orrunfx.gas.tiles import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
 
-wp.config.quiet = True
 ALL = LO_X | HI_X | LO_Y | HI_Y | LO_Z | HI_Z
 
 
-def solver(**kw):
-    st = dict(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=0.05, vorticity=0.0)
-    st.update(kw)
-    return GasSolver(GasSettings(**st), device="cpu")
+@pytest.fixture
+def solver(gas_runner):
+    from orrunfx.gas.vk import VkGasSolver
+
+    def make(**kw):
+        return VkGasSolver(GasSettings(**{"lo": (0, 0, 0), "hi": (0.8, 0.8, 0.8), "dx": 0.05, "vorticity": 0.0, **kw}), runner=gas_runner)
+
+    return make
+
+
+def walls(s):
+    pl = s.r.plan()
+    s._walls(pl)
+    pl.run()
 
 
 def all_tiles(s):
@@ -30,21 +38,18 @@ def interior(s, margin=2):
 
 
 @pytest.mark.parametrize("multigrid", [True, False])
-def test_projection_makes_velocity_divergence_free(multigrid):
+def test_projection_makes_velocity_divergence_free(multigrid, solver):
     # walls on five sides, open top (a fully closed box only has a solution for zero net inflow)
     s = solver(closed=ALL & ~HI_Z, multigrid=multigrid, pressure_tolerance=1e-6, pressure_iterations=600)
     all_tiles(s)
     rng = np.random.default_rng(3)
     for c in "uvw":
         s.grid.set_dense(c, rng.normal(size=s.grid.shape).astype(np.float32))
-    g = s.grid
-    s._walls()
+    walls(s)
     before = np.abs(s.divergence()).max()
-    from orrunfx.gas import ops
-
-    wp.launch(ops.k_divergence, g.threads, [g.view, g["kind"], g["u"], g["v"], g["w"], g["expansion"], 0, g["rhs"]], device=g.device)
-    info = s.pressure.solve(g["kind"], g["rhs"], g["pressure"])
-    wp.launch(ops.k_subtract_gradient, g.threads, [g.view, g["kind"], g["pressure"], g["u"], g["v"], g["w"]], device=g.device)
+    pl = s.r.plan()
+    info = s._project(pl)
+    pl.run()
     after = np.abs(s.divergence()).max()
     assert after < 1e-4 * before
     if multigrid:
@@ -53,20 +58,20 @@ def test_projection_makes_velocity_divergence_free(multigrid):
         assert info["iterations"] > 25
 
 
-def test_multigrid_and_plain_cg_agree():
+def test_multigrid_and_plain_cg_agree(solver):
     out = []
     for mg in (True, False):
         s = solver(closed=LO_Z, multigrid=mg, pressure_tolerance=1e-7, pressure_iterations=800)
         all_tiles(s)
         rng = np.random.default_rng(7)
         s.grid.set_dense("rhs", rng.normal(size=s.grid.shape).astype(np.float32) * 1e-3)
-        s._walls()
+        walls(s)
         s.pressure.solve(s.grid["kind"], s.grid["rhs"], s.grid["pressure"])
         out.append(s.grid.dense("pressure"))
     np.testing.assert_allclose(out[0], out[1], atol=2e-6 * np.abs(out[1]).max())
 
 
-def test_advection_moves_a_blob_with_the_wind():
+def test_advection_moves_a_blob_with_the_wind(solver):
     s = solver(closed=0, buoyancy=0.0)
     s.channels = {"density": Channel("density")}
     all_tiles(s)
@@ -76,7 +81,9 @@ def test_advection_moves_a_blob_with_the_wind():
     s.grid.set_dense("u", np.full(s.grid.shape, 1.0, np.float32))
     mass0 = s.grid.dense("density").sum()
     for _ in range(5):
-        s._advect(0.04)  # 0.2 m to the right in total
+        pl = s.r.plan()
+        s._advect(pl, 0.04, 0)  # 0.2 m to the right in total
+        pl.run()
     d = s.grid.dense("density")
     cx = (d * x[..., 0]).sum() / d.sum()
     assert cx == pytest.approx(0.5, abs=0.01)
@@ -84,7 +91,7 @@ def test_advection_moves_a_blob_with_the_wind():
     assert d.max() > 0.85 * blob.max()  # MacCormack keeps the peak (first-order advection smears it)
 
 
-def test_hot_smoke_rises_and_stays_above_the_floor():
+def test_hot_smoke_rises_and_stays_above_the_floor(solver):
     s = solver(hi=(1.6, 1.6, 1.6), vorticity=0.3)
     s.sources.append(Source(transform=(0.6, 0.6, 0.2, 0, 0, 0, 1), size=(0.1,) * 3,
                             values={"density": 1.0, "temperature": 300.0}))
@@ -101,7 +108,7 @@ def test_hot_smoke_rises_and_stays_above_the_floor():
     assert s.grid.n_active <= 0.6 * np.prod(s.grid.tiles_shape)
 
 
-def test_tiles_follow_the_smoke():
+def test_tiles_follow_the_smoke(solver):
     s = solver(hi=(3.2, 0.8, 0.8), buoyancy=0.0)
     s.sources.append(Source(transform=(0.2, 0.4, 0.4, 0, 0, 0, 1), size=(0.1,) * 3, values={"density": 1.0},
                             velocity=(4.0, 0.0, 0.0)))
@@ -117,7 +124,7 @@ def test_tiles_follow_the_smoke():
     assert tiles[:, 0].max() < 7  # ...and not across the whole domain
 
 
-def test_tiles_sleep_when_the_smoke_fades():
+def test_tiles_sleep_when_the_smoke_fades(solver):
     s = solver(buoyancy=0.0)
     s.channels["density"].decay = 40.0
     s.sources.append(Source(transform=(0.4, 0.4, 0.4, 0, 0, 0, 1), size=(0.1,) * 3, values={"density": 1.0}))
@@ -130,7 +137,7 @@ def test_tiles_sleep_when_the_smoke_fades():
     assert s.step(1 / 48)["active_tiles"] == 0  # an empty domain steps for free
 
 
-def test_repeatable():
+def test_repeatable(solver):
     def run():
         s = solver(hi=(0.8, 0.8, 1.2))
         s.sources.append(Source(transform=(0.4, 0.4, 0.2, 0, 0, 0, 1), size=(0.12,) * 3, noise=0.6,
@@ -142,7 +149,7 @@ def test_repeatable():
     np.testing.assert_array_equal(run(), run())
 
 
-def test_add_mode_and_box_source():
+def test_add_mode_and_box_source(solver):
     s = solver()
     s.sources.append(Source(shape=1, transform=(0.4, 0.4, 0.4, 0, 0, 0, 1), size=(0.1, 0.1, 0.1),
                             values={"density": 2.0}, mode=1))
@@ -157,20 +164,20 @@ def _kind_and_rhs(s, kind_of, seed=5):
     """Set the kind of every active voxel from kind_of(ijk) and give FLUID voxels a random rhs (net inflow)."""
     g = s.grid
     ijk = g.voxel_coords()
-    k = np.zeros(g.fields["kind"].shape[0], np.int32)
-    rhs = np.zeros(g.fields["rhs"].shape[0], np.float32)
+    k = np.zeros(g.capacity * 512, np.int32)
+    rhs = np.zeros(g.capacity * 512, np.float32)
     idx = (g._active[:, None] * 512 + np.arange(512)[None]).reshape(-1)
     kinds = kind_of(ijk).astype(np.int32)
     k[idx] = kinds
     rhs[idx] = np.where(kinds == 1, np.random.default_rng(seed).uniform(0.5, 1.0, len(idx)), 0.0)
-    g["kind"].assign(k)
-    g["rhs"].assign(rhs)
-    g["pressure"].zero_()
+    g.set_field("kind", k)
+    g.set_field("rhs", rhs)
+    g.clear("pressure")
     return g
 
 
 @pytest.mark.parametrize("multigrid", [True, False])
-def test_a_sealed_pocket_of_expanding_gas_stays_finite(multigrid):
+def test_a_sealed_pocket_of_expanding_gas_stays_finite(multigrid, solver):
     # gas trapped between wreck pieces while a fire expands it: no outflow, so no exact answer; the solve
     # must pin the pocket and stay finite (it ran to NaN in the pod crash gate)
     s = solver(closed=LO_Z, multigrid=multigrid)
@@ -186,16 +193,16 @@ def test_a_sealed_pocket_of_expanding_gas_stays_finite(multigrid):
     g = _kind_and_rhs(s, kind_of)
     s.pressure.solve(g["kind"], g["rhs"], g["pressure"])
     assert s.pressure.pinned == 1
-    assert np.isfinite(g["pressure"].numpy()).all()
+    assert np.isfinite(g.field_numpy("pressure")).all()
     assert np.isfinite(s.pressure.last_residual) and s.pressure.last_residual < 1e-3
 
 
-def test_a_fully_closed_box_is_pinned_and_open_gas_is_not():
+def test_a_fully_closed_box_is_pinned_and_open_gas_is_not(solver):
     s = solver(closed=ALL)
     all_tiles(s)
     g = _kind_and_rhs(s, lambda ijk: np.ones(len(ijk), int))
     s.pressure.solve(g["kind"], g["rhs"], g["pressure"])
-    assert s.pressure.pinned == 1 and np.isfinite(g["pressure"].numpy()).all()
+    assert s.pressure.pinned == 1 and np.isfinite(g.field_numpy("pressure")).all()
     s = solver(closed=ALL & ~HI_Z)
     all_tiles(s)
     g = _kind_and_rhs(s, lambda ijk: np.ones(len(ijk), int))
@@ -204,14 +211,12 @@ def test_a_fully_closed_box_is_pinned_and_open_gas_is_not():
 
 
 @pytest.mark.serial
-def test_a_small_plume_in_a_town_sized_domain_stays_small():
+def test_a_small_plume_in_a_town_sized_domain_stays_small(solver):
     """Tile bookkeeping works on active tiles only: a campfire in a 1 km domain costs what it costs in a 4 m
     one (docs/SPARSE_SOLVERS.md). Before the sparse index this domain needed a 7.8 GB tile map."""
     import time
 
-    from orrunfx.gas.solver import GasSettings, GasSolver, Source
-
-    s = GasSolver(GasSettings(lo=(-500.0, -500.0, 0.0), hi=(500.0, 500.0, 250.0), dx=0.1), device="cpu")
+    s = solver(lo=(-500.0, -500.0, 0.0), hi=(500.0, 500.0, 250.0), dx=0.1, vorticity=0.3)
     s.sources.append(Source(transform=(0, 0, 0.3, 0, 0, 0, 1), size=(0.3, 0.3, 0.3),
                             values={"density": 1.0, "temperature": 300.0}))
     s.step(1 / 48)

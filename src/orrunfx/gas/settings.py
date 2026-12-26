@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Gas solver settings, shared by the gas engine (``gas.vk``) and the microsolver nodes' Warp solver (``gas.solver``): channels,
-sources and domain settings. No GPU code."""
+"""Settings of the gas engine (``gas.vk``): channels, sources and domain settings. No GPU code."""
 
 from __future__ import annotations
 

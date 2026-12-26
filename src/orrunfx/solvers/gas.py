@@ -22,7 +22,7 @@ from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch
 from ..gas.coupling import GasField
 from ..gas.settings import ADVECTION, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source, burning_channels
 from ..gas.shape import capsules, extent, of_source, trail
-from ..gas.sources import BOX, CAPSULES, GRID, SPHERE
+from ..gas.settings import BOX, CAPSULES, GRID, SPHERE
 from ..coupling.forces import _rotate as _euler
 from ..scene.scene import GasDomain, GasSource, Scene
 

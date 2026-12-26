@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Sparse tiled grid: the storage every gas solver works on.
+"""Sparse tiled grid in Warp arrays: a gas's air as the Warp cloth reads it (solvers/gas.py ``velocity_field``).
 
 Space is cut into tiles of 8 x 8 x 8 voxels. Only tiles where something happens (smoke, heat, fuel, a
 source) hold memory. The tile index follows the smoke too (docs/SPARSE_SOLVERS.md): kernels look tiles up in
@@ -7,7 +7,7 @@ a hash of the active tiles' coordinates, so its size follows the tiles, not the 
 domain at 10 cm with a campfire in it needs kilobytes, not 7.8 GB, and two fires far apart cost two fires).
 On the host the tiles' slots sit in two levels like OpenVDB's (blocks of 16 x 16 x 16 tiles, and one int per
 block). The gas engine (gas.slang) also keeps each slot's 26 neighbours, so a stencil lookup is one read;
-this Warp grid, for the microsolver nodes, probes the hash every time. A tile is exactly an
+this Warp grid probes the hash every time. A tile is exactly an
 OpenVDB / NanoVDB leaf node (same size, same voxel order inside it), so writing a VDB is a copy, not a
 conversion.
 
@@ -50,18 +50,6 @@ class GridView:
     nz: int
     closed: int  # closed domain sides (LO_X | HI_Z ...): solid walls instead of open air
     wind: wp.vec3  # uniform background air velocity; stored velocities are relative to it
-
-
-@wp.func
-def voxel_of(g: GridView, tid: int):
-    """Linear index and voxel coordinate of thread ``tid`` of a launch over ``n_active * 512`` threads."""
-    slot = g.active[tid // 512]
-    local = tid % 512
-    tc = g.slot_coord[slot]
-    i = tc[0] * 8 + (local >> 6)
-    j = tc[1] * 8 + ((local >> 3) & 7)
-    k = tc[2] * 8 + (local & 7)
-    return slot * 512 + local, i, j, k
 
 
 @wp.func
@@ -118,24 +106,6 @@ def index(g: GridView, i: int, j: int, k: int) -> int:
 
 
 @wp.func
-def outside_kind(g: GridView, i: int, j: int, k: int) -> int:
-    """SOLID (2) behind a closed side, else AIR (0)."""
-    if beyond(g, i, j, k):
-        return 2
-    return 0
-
-
-@wp.func
-def kind_at(g: GridView, kind: wp.array(dtype=wp.int32), i: int, j: int, k: int) -> int:
-    if beyond(g, i, j, k):
-        return 2
-    n = index(g, i, j, k)
-    if n < 0:
-        return 0
-    return kind[n]
-
-
-@wp.func
 def value(g: GridView, f: wp.array(dtype=float), i: int, j: int, k: int) -> float:
     n = index(g, i, j, k)
     if n < 0:
@@ -172,25 +142,6 @@ def sample(g: GridView, f: wp.array(dtype=float), p: wp.vec3, offset: wp.vec3) -
     return wp.lerp(wp.lerp(c00, c10, ty), wp.lerp(c01, c11, ty), tz)
 
 
-@wp.func
-def sample_range(g: GridView, f: wp.array(dtype=float), p: wp.vec3, offset: wp.vec3) -> wp.vec2:
-    """Smallest and largest of the 8 values a trilinear sample at ``p`` blends (for limiters)."""
-    q = (p - g.origin) * g.inv_dx - offset
-    i = int(wp.floor(q[0]))
-    j = int(wp.floor(q[1]))
-    k = int(wp.floor(q[2]))
-    lo = float(1.0e30)
-    hi = float(-1.0e30)
-    for a in range(2):
-        for b in range(2):
-            for c in range(2):
-                v = value(g, f, i + a, j + b, k + c)
-                lo = wp.min(lo, v)
-                hi = wp.max(hi, v)
-    return wp.vec2(lo, hi)
-
-
-CELL = wp.constant(wp.vec3(0.5, 0.5, 0.5))
 FACE_X = wp.constant(wp.vec3(0.0, 0.5, 0.5))
 FACE_Y = wp.constant(wp.vec3(0.5, 0.0, 0.5))
 FACE_Z = wp.constant(wp.vec3(0.5, 0.5, 0.0))
@@ -201,23 +152,6 @@ def velocity(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w:
     """Air velocity at a world point: the staggered (face) components plus the domain's wind (stored
     velocities are what the gas does on top of the wind, so still air far from any smoke blows with it)."""
     return wp.vec3(sample(g, u, p, FACE_X), sample(g, v, p, FACE_Y), sample(g, w, p, FACE_Z)) + g.wind
-
-
-@wp.func
-def cell_centre(g: GridView, i: int, j: int, k: int) -> wp.vec3:
-    return g.origin + wp.vec3(float(i) + 0.5, float(j) + 0.5, float(k) + 0.5) * g.dx
-
-
-@wp.func
-def face_centre(g: GridView, axis: int, i: int, j: int, k: int) -> wp.vec3:
-    c = cell_centre(g, i, j, k)
-    if axis == 0:
-        c = c - wp.vec3(0.5 * g.dx, 0.0, 0.0)
-    elif axis == 1:
-        c = c - wp.vec3(0.0, 0.5 * g.dx, 0.0)
-    else:
-        c = c - wp.vec3(0.0, 0.0, 0.5 * g.dx)
-    return c
 
 
 @wp.kernel

@@ -176,7 +176,7 @@ active 8³ tiles is a point in the group `gas`, with `voxel` (grid place), `vel`
 faces: the solver's staggered velocity), `pressure` and one float per channel (`density`, `temperature` above the
 air, any name). Detail attributes `gas_origin`, `gas_dx`, `gas_size`, `gas_closed`, `gas_channels` say the grid.
 So zones, Bake, Merge, the spreadsheet and the viewport carry gas with no new wire type, and particles can share
-the geometry. The microsolvers run the gas solver's own Warp kernels, one step each:
+the geometry. The microsolvers run the gas solver's own kernels, one step each (they need a Vulkan graphics driver):
 
 | Node | Does | Solver step |
 | --- | --- | --- |
@@ -185,7 +185,7 @@ the geometry. The microsolvers run the gas solver's own Warp kernels, one step e
 | Gas Buoyancy | hot gas rises (exact ideal-gas lift), heavy smoke sinks | forces |
 | Gas Vorticity | vorticity confinement, masked to smoke and heat unless *In clear air too* | forces |
 | Gas Project | multigrid-preconditioned pressure solve; walls from *Walls* | project |
-| Gas Diffuse | spreads channels, or `vel` (viscosity); explicit, substepped to stay stable | (new: `ops.k_diffuse`) |
+| Gas Diffuse | spreads channels, or `vel` (viscosity); explicit, substepped to stay stable | (new: `gas_diffuse`) |
 | Gas Dissipate | exponential fade | decay |
 
 Emit, Advect, Buoyancy, Vorticity, Project in a zone gives the gas solver's step (checked to 1e-3 of the peak
