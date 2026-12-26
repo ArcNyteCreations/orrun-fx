@@ -29,8 +29,10 @@ def locked(scene) -> frozenset:
     return frozenset(n for n, p in props(scene).items() if p.get("selectable") is False) | groups.off(getattr(scene, "graph", None), "pick")
 
 
-def empty_lines(place: np.ndarray, size: float, show: str) -> np.ndarray:
-    """An empty's mark as line pairs in the world."""
+def empty_lines(place: np.ndarray, size: float, show) -> np.ndarray:
+    """An empty's mark, or a reference picture's edge, as line pairs in the world."""
+    if not isinstance(show, str):
+        return show.outline(place)
     t = np.linspace(0, 2 * np.pi, 33)
     ring = np.stack([np.cos(t), np.sin(t), 0 * t], 1)
     ring = np.repeat(ring, 2, 0)[1:-1]

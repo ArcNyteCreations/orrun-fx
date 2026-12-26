@@ -91,6 +91,7 @@ from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..core.move_commands import MOVE_COMMANDS
 from ..core.attach_commands import ATTACH_COMMANDS
 from ..core.constraint_commands import CONSTRAINT_COMMANDS
+from ..core.placing_commands import PLACING_COMMANDS
 from ..core.object_commands import OBJECT_COMMANDS
 from ..core.plant_commands import PLANT_COMMANDS, PLANT_READS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
@@ -119,6 +120,7 @@ from . import start_screen as SS
 from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
 from .person_panel import PERSON_EDITS
+from .placing_ui import PlacingUI
 from .character_panel import CharacterPanel
 from .skin_page import wear_now
 from .create_panel import CreatePanel, NewCharacterDialog
@@ -1170,7 +1172,10 @@ class MainWindow(QMainWindow):
         self.act_add_empty = A("Empty", lambda: self.add_empty(), None, "empty_axis", tip="A point no render shows, to attach things to and to key")
         self.act_add_person = A("Person", lambda: self.show_person(new=True), None, "person",
                                 tip="A dressed person of any age: say who they are on the sidebar's Person page")
-        self.add_menu = menu("Add", [self.add_shape_menu, self.add_light_menu, self.act_add_person, self.act_add_empty, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
+        self.placing = PlacingUI(self)
+        self.add_image_menu, self.add_cable_menu = self.placing.add_menus(A)
+        self.act_settle, self.act_drop_copies, self.act_hang = self.placing.object_actions(A)
+        self.add_menu = menu("Add", [self.add_shape_menu, self.add_light_menu, self.act_add_person, self.act_add_empty, self.add_image_menu, self.add_cable_menu, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
                                      self.act_add_fluid, self.act_add_cloth, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_feather_menu, self.add_window_menu, None, self.add_node_menu, None,
@@ -1209,7 +1214,7 @@ class MainWindow(QMainWindow):
                                              ("Keep Overlap With", "overlap", "Only what is in both shapes stays")))
         self.act_join_shapes = A("Join", lambda: self.ops.join(), None, None, tip="The picked shapes become one object  (Ctrl+J)")
         self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, self.pivot_menu, None, self.act_duplicate, self.act_rename, self.act_key, self.act_travel,
-                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.constraint_menu, self.group_menu, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
+                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.constraint_menu, self.group_menu, None, self.act_settle, self.act_drop_copies, self.act_hang, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
         self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
                                  tip="Select tool  (W)")
         self.act_select_none = A("Select None", self.deselect, "Alt+A", "x")
@@ -6172,12 +6177,14 @@ class MainWindow(QMainWindow):
         if name in ("attach_object", "detach_object") and origin == "UI" and self.ops.done_word:
             self.notice(self.ops.done_word, 5000)
             self.ops.done_word = ""
+        if name in PLACING_COMMANDS and origin == "UI":
+            self.placing.done(name, result)
         if name == "add_empty" and origin == "UI" and isinstance(result, dict):
             QTimer.singleShot(0, self, lambda: self.ops.set_picked([result["id"]]))
         self._follow_pick()
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS, "create_fissure",
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS, *PLACING_COMMANDS, "create_fissure",
                     "set_joint", "join_nearest", "remove_joint", "crack_along", "effect_at_hits", "find_hits",
                     "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
@@ -6489,7 +6496,7 @@ class MainWindow(QMainWindow):
             self.edit_mode.on_failed(message)
             if origin == "UI":
                 self.notice(message.split(":", 1)[1].strip(), 8000)
-        if message.split(":", 1)[0] in (*ATTACH_COMMANDS, *CONSTRAINT_COMMANDS) and origin == "UI":  # why it can't be done, and what to do instead
+        if message.split(":", 1)[0] in (*ATTACH_COMMANDS, *CONSTRAINT_COMMANDS, *PLACING_COMMANDS) and origin == "UI":  # why it can't be done, and what to do instead
             self.ops.done_word = ""
             self.notice(message.split(":", 1)[1].strip(), 10000)
         if message.split(":", 1)[0] in SCULPT_COMMANDS:
@@ -6902,7 +6909,7 @@ class MainWindow(QMainWindow):
         for o in rows:
             it = items[o["id"]] = QTreeWidgetItem([o["name"], "", ""])
             it.setData(0, SHAPE_ROW, o["id"])
-            art = "empty_axis" if self.ops.is_empty(o["id"]) else "mesh_cube" if o["kind"] == "field" else "outliner_ob_mesh"
+            art = "empty_axis" if self.ops.is_empty(o["id"]) else "shading_texture" if self.ops.is_picture(o["id"]) else "mesh_cube" if o["kind"] == "field" else "outliner_ob_mesh"
             it.setIcon(0, icon("mod_mask" if o["inside"] else art, "tint.cut" if o["inside"] else "tint.shape"))
             it.setToolTip(0, "Click selects it, a double click renames it" + (f". Used by {SO.label(scene.graph, o['inside'])}" if o["inside"] else ""))
             self._set_eye(it, o["view"])
@@ -7489,6 +7496,7 @@ class MainWindow(QMainWindow):
         self.shelf.move(10, 10)
         self.shelf.adjustSize()
         self.viewport.on_drop = self._on_tool_drop
+        self.viewport.on_picture_drop = lambda path, at: self.placing.add_picture(path, at=at)
         self.viewport.on_library_drop = self._on_library_drop
         self.viewport.on_groom = self._on_groom
         self.viewport.on_cloth = self._on_cloth

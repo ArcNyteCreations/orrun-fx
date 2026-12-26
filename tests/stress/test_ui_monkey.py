@@ -2952,6 +2952,49 @@ def _test_sound():
     return str(p)
 
 
+def a_placing(r, w):
+    """Ropes, cables and chains, things hung on them, small piles, and reference pictures, by the menus and their questions."""
+    from PySide6.QtCore import QTimer
+
+    from orrunfx.app import placing_ui as P
+
+    o, ui = w.ops, w.placing
+    keys = o.seen()
+    if len(keys) > 14:
+        return
+
+    def answer(tries=40):
+        d = ui.dialog
+        if d is None:
+            return QTimer.singleShot(5, lambda: answer(tries - 1)) if tries else None
+        if "count" in d.form.options:
+            d.form._set("count", r.randint(1, 3))
+        if "seconds" in d.form.options:
+            d.form._set("seconds", 0.3)
+        d.accept() if r.random() < 0.8 else d.reject()
+
+    op = r.choice(["cable", "hang", "settle", "drop", "picture", "background", "sides", "undo"])
+    if op == "cable":
+        r.choice([w.act_add_rope, w.act_add_cable, w.act_add_chain]).trigger()
+    elif op == "undo":
+        w.act_undo.trigger()
+    elif op in ("hang", "settle", "drop"):
+        if keys and r.random() < 0.7:
+            o.set_picked(r.sample(keys, min(len(keys), r.randint(1, 3))))
+        QTimer.singleShot(0, answer)
+        {"hang": w.act_hang, "settle": w.act_settle, "drop": w.act_drop_copies}[op].trigger()
+    else:
+        path = _trace_picture(r)
+        was = P.QFileDialog
+        P.QFileDialog = type("Files", (), {"getOpenFileName": staticmethod(lambda *_a, **_k: (path if r.random() < 0.8 else "", "")),
+                                           "getOpenFileNames": staticmethod(lambda *_a, **_k: ([path] * r.randint(0, 2), ""))})  # fmt: skip
+        try:
+            QTimer.singleShot(0, answer)
+            {"picture": w.act_add_reference, "background": w.act_add_background, "sides": w.act_add_sides}[op].trigger()
+        finally:
+            P.QFileDialog = was
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -2973,6 +3016,7 @@ ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
 ACTIONS.append((a_village, 2))  # Village mode (docs/VILLAGES.md)
 ACTIONS.append((a_several_objects, 4))  # Attach, group, select several (docs/ATTACH.md)
 ACTIONS.append((a_motion, 4))  # docs/plans/motion-cleanup.md
+ACTIONS.append((a_placing, 3))  # Piles, reference pictures, cables (docs/PLACING.md)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 

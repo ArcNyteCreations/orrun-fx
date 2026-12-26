@@ -19,7 +19,9 @@ from ..core import attach as AT
 from ..core import constraints as CN
 from ..core import groups as GR
 from ..core import scene_objects as SO
+from ..core import nodegraph as G
 from ..core.commands import CommandError
+from ..core.placing_nodes import PICTURE
 
 CONSTRAINT_TIPS = {
     "track_to": "Always points at it, and stays upright",
@@ -64,6 +66,7 @@ class Picks:
         current: Any
         picked: Any
         label: Any
+        pictures: Any
 
         @property
         def graph(self) -> dict: ...
@@ -374,13 +377,13 @@ class Picks:
 
     # -- empties --------------------------------------------------------------------------------------
     def empties(self, data: dict | None = None, frame: float | None = None) -> list[tuple]:
-        """[(object, 4x4 place, size, how it is drawn)] of every empty shown at the frame in the view."""
+        """[(object, 4x4 place, size, how it is drawn)] of every empty and reference picture shown at the frame in the view."""
         e = self.win.engine
         g = data if data is not None else self.graph
         at = float(self.win.slider.value()) if frame is None else frame
         rec = SO.records(g)
         rows = [(k, n) for k in {**dict.fromkeys(rec), **({g["display"]: None} if g.get("display") in g["nodes"] and SO.of_node(g, g["display"]) is None else {})}
-                if (n := SO.end_of(g, k) or (k if k in g["nodes"] else None)) and g["nodes"][AT.base_of(g, n)]["type"] == "empty"]
+                if (n := SO.end_of(g, k) or (k if k in g["nodes"] else None)) and g["nodes"][AT.base_of(g, n)]["type"] in ("empty", PICTURE)]
         if not rows:
             return []
         off = self.win.viewport.unseen
@@ -389,11 +392,22 @@ class Picks:
         for k, n in rows:
             if k in off or not rec.get(k, {}).get("view", True):
                 continue
-            p = {"size": 0.25, "show": "axes", **g["nodes"][AT.base_of(g, n)]["params"]}
+            base = AT.base_of(g, n)
             M = where.place(k)
-            if M is not None:
-                out.append((k, M, float(p["size"]), str(p["show"])))
+            if M is None:
+                continue
+            if g["nodes"][base]["type"] == PICTURE:
+                p = G.Graph(g).params_at(base, at)
+                out.append((k, M, float(p["size"]), self.pictures.shown(k, p, at, e.scene.settings.fps)))
+                continue
+            p = {"size": 0.25, "show": "axes", **g["nodes"][base]["params"]}
+            out.append((k, M, float(p["size"]), str(p["show"])))
+        self.pictures.keep_only([k for k, _n in rows])
         return out
+
+    def is_picture(self, key: str) -> bool:
+        node, g = self.end(key), self.graph
+        return node is not None and g["nodes"][AT.base_of(g, node)]["type"] == PICTURE
 
     def is_empty(self, key: str) -> bool:
         node, g = self.end(key), self.graph
