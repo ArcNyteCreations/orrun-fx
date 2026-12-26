@@ -1,4 +1,3 @@
 --who woman --only knight,coat --minutes 45
---who woman --only tunic,coat --motion walk --minutes 25
---who woman --only tunic --motion sit_down --minutes 20
---who woman --only mail,shirt_trousers --minutes 30
+--who woman --only cloak,layers --minutes 35
+--who woman --only robe_cape,jacket --minutes 35
