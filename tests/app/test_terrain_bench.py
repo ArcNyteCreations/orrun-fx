@@ -84,15 +84,107 @@ def test_map_card_goes_with_the_bench(app, win):
     assert win.map_card.isVisible() and win.stage.shot_rect().contains(win.map_card.geometry())
 
 
+def _small(win, app):
+    """A landform small enough for a test, picked by its picture as a person does."""
+    from orrunfx.terrain import presets as TP
+
+    kept = TP.PRESETS["hills"]
+    TP.PRESETS["hills"] = {**kept, "world": {**kept["world"], "size": 97, "cell": 60.0}}
+    try:
+        g = win.terrain_panel.gallery
+        at = next(g.item(i) for i in range(g.count()) if g.item(i).text() == kept["label"])
+        g.itemClicked.emit(at)
+        wait_until(lambda: not win.busy and win.terrain_watch.terrain is not None, 60, pump=app.processEvents)
+        win._graph_edit("set_node_param", name="terrain_build", param="cell", value=60.0)  # and built coarsely: software drawing is slow
+    finally:
+        TP.PRESETS["hills"] = kept
+
+
+def _rest(win, app):
+    wait_until(lambda: not win.busy and not win.pending and win.geo_jobs.idle and not win.terrain_watch.busy(), 120, pump=app.processEvents)
+    _settle(app)
+
+
+def test_the_land_is_shaped_with_the_mouse_and_every_stroke_undoes(app, win):
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtTest import QTest
+
+    win.set_shading("solid")
+    win._stage_verb("Terrain")
+    _settle(app)
+    _small(win, app)
+    _rest(win, app)
+    panel, v = win.terrain_panel, win.viewport
+    kinds = lambda: [n["type"] for n in win.engine.scene.graph["nodes"].values()]  # noqa: E731
+    mid = v.mapFrom(win.stage.host, win.stage.shot_rect().center())
+    way = [mid + QPoint(-90, -30), mid + QPoint(0, -10), mid + QPoint(90, -30)]
+    assert all(win.land_mode.ground(q) is not None for q in way)
+    for hand, made in (("raise", "terrain_sculpt"), ("river", "terrain_river"), ("snow", "terrain_cover")):
+        had, key = kinds(), win.terrain_watch.terrain.key()
+        panel.hand_btns[hand].click()
+        _settle(app)
+        assert panel.hand_btns[hand].isChecked() and panel.brush_box.isVisible(), hand
+        if hand == "river":  # a line: point after point, Enter ends it
+            for q in way:
+                QTest.mouseClick(v, Qt.LeftButton, Qt.NoModifier, q)
+            QTest.keyClick(v, Qt.Key_Return)
+        else:
+            QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, way[0])
+            for q in way[1:]:
+                QApplication.sendEvent(v, QMouseEvent(QEvent.MouseMove, QPointF(q), QPointF(v.mapToGlobal(q)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+            QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, way[-1])
+        wait_until(lambda key=key: not win.busy and win.terrain_watch.terrain.key() != key, 20, pump=app.processEvents, what=hand)
+        assert any(k == made or k == "terrain_snow" for k in kinds()[len(had):]), (hand, kinds())
+        win.act_undo.trigger()
+        wait_until(lambda key=key: not win.busy and win.terrain_watch.terrain.key() == key, 60, pump=app.processEvents)
+        assert sorted(kinds()) == sorted(had), hand
+    panel.edit("terrain_draw", tool="river", points=[[1e5, 0.0], [1e5, 90.0]], size=30.0)  # refused, and says why
+    wait_until(lambda: "beside the land" in win.notice_label.text(), 20, pump=app.processEvents)
+
+
+def test_settings_show_the_land_and_change_it(app, win):
+    win._stage_verb("Terrain")
+    _settle(app)
+    _small(win, app)
+    _rest(win, app)
+    panel = win.terrain_panel
+    panel.refresh()
+    (node, _), row = next((k, w) for k, w in panel.rows.items() if k[1] == "uplift")
+    was = win.engine.scene.graph["nodes"][node]["params"].get("uplift")
+    row.slider.setValue(row.slider.maximum())
+    wait_until(lambda: not win.busy and win.engine.scene.graph["nodes"][node]["params"]["uplift"] != was, 30, pump=app.processEvents)
+    assert win.engine.scene.graph["nodes"][node]["params"]["uplift"] == pytest.approx(row.hi)
+    next(a for a in panel.add_menu.actions() if a.text().startswith("Sea")).trigger()
+    wait_until(lambda: any(n["type"] == "terrain_sea" for n in win.engine.scene.graph["nodes"].values()), 30, pump=app.processEvents)
+    panel.refresh()
+    assert any(k[1] == "level" for k in panel.rows)
+
+
+def test_cancel_stops_the_work_and_the_next_change_starts_it_again(app, win):
+    win._stage_verb("Terrain")
+    _settle(app)
+    panel = win.terrain_panel
+    g = panel.gallery
+    g.itemClicked.emit(g.item(0))  # at full size
+    wait_until(lambda: panel.cancel_btn.isVisible() and win.terrain_watch.terrain is not None, 60, pump=app.processEvents)
+    panel.cancel_btn.click()
+    wait_until(lambda: win.geo_jobs.idle and not panel.cancel_btn.isVisible(), 60, pump=app.processEvents)
+    node = panel._chain()[0][0]
+    panel.set_param(node, "seed", 5)
+    wait_until(lambda: panel.cancel_btn.isVisible(), 60, pump=app.processEvents)
+    panel.cancel_btn.click()
+    wait_until(lambda: win.geo_jobs.idle, 60, pump=app.processEvents)
+
+
 def test_with_a_terrain_the_card_draws_it_and_build_bakes_a_tile(app, win):
     from orrunfx.core.terrain_commands import BUILD_NODE
 
     win._stage_verb("Terrain")
     _settle(app)
     card, panel = win.map_card, win.terrain_panel
-    assert not panel.build_btn.isEnabled() and "no terrain" in panel.status.text().lower()
-    panel.preset_box.setCurrentIndex(panel.preset_box.findData("hills"))
-    panel.preset_btn.click()
+    assert not panel.build_btn.isEnabled() and "no land yet" in panel.status.text().lower() and panel.start_box.isVisible()
+    _small(win, app)
     wait_until(lambda: not win.busy and win.terrain_watch.terrain is not None, 30, pump=app.processEvents)
     wait_until(lambda: win.terrain_watch.current() is not None, 60, pump=app.processEvents)  # made off the UI thread
     _settle(app)
@@ -105,7 +197,7 @@ def test_with_a_terrain_the_card_draws_it_and_build_bakes_a_tile(app, win):
         app.processEvents()
         assert card.canvas.last_stats.get("terrain") == drawn, mode
     panel.refresh()
-    assert panel.build_btn.isEnabled() and "height" in panel.status.text()
+    assert panel.build_btn.isEnabled() and "m high" in panel.status.text() and not panel.start_box.isVisible()
     panel.tile_box.setCurrentIndex(panel.tile_box.findData(128.0))
     panel.detail_box.setCurrentIndex(panel.detail_box.findData(8.0))
     panel.fine_box.setCurrentIndex(panel.fine_box.findData(0.1))

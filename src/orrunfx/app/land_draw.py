@@ -626,7 +626,8 @@ class MapLook:
             m = 0.5 * (a + b)
             q = o + m * d
             a, b = (a, m) if q[2] <= float(self.height(q[0], q[1])) else (m, b)
-        return o + b * d
+        q = o + b * d
+        return q if x0 <= q[0] <= x1 and y0 <= q[1] <= y1 else None  # not the cut side of the land's block
 
 
 def tint(v: np.ndarray) -> QImage:
@@ -1044,7 +1045,7 @@ class LandMode(DrawMode):
     def __init__(self, win, pen: Pen, look: MapLook):
         super().__init__(win)
         self.pen, self.look = pen, look
-        self._last_click = 0.0
+        self._last_click, self._last_pos = 0.0, QPointF()
         pen.changed.connect(self._pen_changed)
 
     def _pen_changed(self) -> None:
@@ -1088,7 +1089,8 @@ class LandMode(DrawMode):
         if at is None or not self.pen.on():
             return False
         now = time.monotonic()
-        twice, self._last_click = now - self._last_click < 0.3, now
+        twice = now - self._last_click < 0.3 and (QPointF(pos) - self._last_pos).manhattanLength() < 8  # quick clicks at other places are points
+        self._last_click, self._last_pos = now, QPointF(pos)
         if twice and self.pen.tool == "line" and self.pen.line:
             self.pen.end_line()
             return True

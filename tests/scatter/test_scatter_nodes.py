@@ -58,7 +58,7 @@ def test_a_second_layer_keeps_away_from_the_first(e):
 
 
 def test_a_trail_on_a_terrain_presses_growth_down(e):
-    e.create_node("terrain_macro", "macro", {"size": 64, "steps": 10})
+    e.create_node("terrain_macro", "macro", {"size": 64, "cell": 30.0, "steps": 10})
     e.create_node("trail", "path", {"places": "-300 0; 300 100", "width": 20.0, "wander": 0.0, "use": 1.0})
     e.connect("macro", "terrain", "path", "terrain")
     r = G.Graph(e.scene.graph).evaluate("path")
@@ -75,7 +75,7 @@ def test_a_trail_on_a_terrain_presses_growth_down(e):
 
 
 def test_filled_from_hollows_is_strong_low_down(e):
-    e.create_node("terrain_macro", "macro", {"size": 64, "steps": 10})
+    e.create_node("terrain_macro", "macro", {"size": 64, "cell": 30.0, "steps": 10})
     e.create_node("own_map", "m", {"name": "pool"})
     e.create_node("own_map_fill", "f", {"of": "height", "low": 200.0, "high": 0.0})
     e.connect("macro", "terrain", "m", "terrain")
