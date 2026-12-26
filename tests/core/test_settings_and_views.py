@@ -145,3 +145,21 @@ def test_saved_views_stay_with_the_scene(e, tmp_path):
             e.save_view("Bad", **{"target": [0, 0, 0], "distance": 1.0, "yaw": 0.0, "pitch": 0.0, **bad})
     with pytest.raises(CommandError, match="two saved views"):
         e.rename_view("Door", "Roof")
+
+
+def test_reset_takes_a_modifier_with_its_keys_and_the_scene_opens_again(e, tmp_path):
+    e.set_keyframe("crate", "corner_radius", 4.0, 0.01)
+    e._edit("curve", lambda g: g.set_curve("crate", "corner_radius", "linear", [{"type": "noise"}]))
+    assert e.scene.graph["nodes"]["crate"]["curves"]
+    e.reset_params("crate", ["corner_radius"])
+    assert not e.scene.graph["nodes"]["crate"].get("curves")
+    e.save_scene(str(tmp_path / "a.orrun"))
+    e.load_scene(str(tmp_path / "a.orrun"))
+
+
+def test_a_saved_view_is_no_part_of_a_bake(e):
+    from orrunfx.core import simcache
+
+    was = simcache.sim_key(e.scene)
+    e.save_view("Front", [0.0, 0.0, 0.0], 3.0, 0.0, 0.0)
+    assert e.scene.views and simcache.sim_key(e.scene) == was

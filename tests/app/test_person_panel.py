@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QSlider
 
 from orrunfx.app.main_window import MainWindow
 from orrunfx.character import person as P
@@ -123,6 +123,87 @@ def test_clothes_are_one_click_and_follow_undo(page):
         w.undo()
         go(w)
     assert not man(w).outfit and p.outfits.currentItem().data(Qt.ItemDataRole.UserRole) == "none" and not p._pieces
+
+
+def test_every_armor_control_is_one_command(page):
+    from orrunfx.character import armor as A
+
+    w, p = page, page.person_panel
+    p.tabs.setCurrentIndex(5)
+    assert p.armors.currentItem().data(Qt.ItemDataRole.UserRole) == "none" and not p.armor_box.isVisible()
+    n = undo_steps(w)
+    p.armors.itemClicked.emit(item(p.armors, "shoulder guard"))
+    assert p.busy == "character_armor" and p.note.text()
+    go(w)
+    assert man(w).armor["armor"] == "shoulder guard" and undo_steps(w) == n + 1 and p.armor_box.isVisible()
+
+    def change(part):
+        p.armor_part.setCurrentIndex(p.armor_part.findData(part))
+        p.armor_part.activated.emit(p.armor_part.currentIndex())
+
+    def now():
+        return A.settings_of(man(w).armor)["pieces"]
+
+    assert not p.armor_num["size"].isVisibleTo(p) and p.armor_num["thickness"].isVisibleTo(p)  # all pieces: only what all have
+    p.armor_pick["metal"].setCurrentIndex(p.armor_pick["metal"].findData("bronze"))
+    p.armor_pick["metal"].activated.emit(p.armor_pick["metal"].currentIndex())
+    go(w)
+    assert {q["metal"] for q in now().values()} == {"bronze"}
+    change("left pauldron")
+    assert p.armor_on.isChecked() and p.armor_num["size"].isVisibleTo(p) and not p.armor_pick["style"].isVisibleTo(p)
+    p.armor_num["size"].setValue(100)
+    go(w)
+    assert now()["left pauldron"]["size"] == pytest.approx(p._value(p.armor_num["size"]))
+    p._put(p.armor_num["lames"], 5)
+    go(w)
+    assert now()["left pauldron"]["lames"] == 5 and p.armor_val["lames"].text() == "5"
+    p.armor_num["lames"].triggerAction(QSlider.SliderAction.SliderSingleStepAdd)
+    go(w)
+    assert now()["left pauldron"]["lames"] == 6 and p.armor_val["lames"].text() == "6"
+    steps = undo_steps(w)
+    p.armor_num["lames"].setValue(p.armor_num["lames"].value() - 40)  # not as far as the next number
+    assert not p.busy and undo_steps(w) == steps and p.armor_val["lames"].text() == "6"
+    change("helm")
+    assert not p.armor_on.isChecked() and not p.armor_pick["style"].isEnabled()
+    p.armor_on.click()
+    go(w)
+    assert "helm" in now() and p.armor_pick["style"].isEnabled()
+    p.armor_on.click()
+    go(w)
+    assert "helm" not in now()
+    p.arms_out.click()
+    go(w)
+    assert man(w).armor["arms_out"] is False
+    change("cuirass")
+    p.armor_on.click()  # it has an emblem to pick
+    go(w)
+    change("left pauldron")
+    sent, seen = [], set()
+    real, w.send = w.send, lambda c, **a: sent.append((c, a))
+    try:
+        p.armor_copy.click()
+        copied, sent = sent, []
+        p.on_failed("armor_to_objects: stopped")
+        for part in ("helm", "left pauldron", "gorget", "cuirass", "tassets", "gauntlets", "cuisses", "sabatons", "all"):
+            change(part)
+            for k, row in {**p.armor_pick, **p.armor_num}.items():
+                if not row.isVisibleTo(p) or not row.isEnabled():
+                    continue
+                if k in p.armor_pick:
+                    row.activated.emit(row.currentIndex())
+                else:
+                    row.setValue(row.value() + (-1 if row.value() > 500 else 1) * (row.singleStep() if k in A.WHOLE else 200))
+                seen.add(k)
+                assert len(sent) == 1 and sent.pop()[0] == "character_armor", (part, k)
+                p.on_failed("character_armor: stopped")
+    finally:
+        w.send = real
+    assert seen >= set(p.armor_pick) - {"style"} | set(A.ALL) & set(p.armor_num)
+    assert copied == [("armor_to_objects", {"name": "Man", "pieces": ["left pauldron"]})]
+    while undo_steps(w) > n:
+        w.undo()
+        go(w)
+    assert not man(w).armor and p.armors.currentItem().data(Qt.ItemDataRole.UserRole) == "none"
 
 
 def test_hair_and_beard(page):
@@ -243,7 +324,7 @@ def test_a_line_is_said_from_the_playhead(page, monkeypatch):
 
 def test_every_tab_lies_inside_the_sidebar(empty):
     bar = empty.person_panel.tabs.tabBar()
-    assert bar.count() == 5 and bar.tabRect(4).right() <= empty.person_panel.tabs.width()
+    assert bar.count() == 6 and bar.tabRect(5).right() <= empty.person_panel.tabs.width()
 
 
 def test_a_wide_font_squeezes_the_tabs_instead_of_pushing_one_out(empty, app, monkeypatch):

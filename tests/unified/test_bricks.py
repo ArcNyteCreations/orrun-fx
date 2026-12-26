@@ -460,10 +460,15 @@ def test_golden_store_for_other_readers(tmp_path):
     assert len(obj.levels[0].edge_cell) > 0 and obj.layers[0].op == "subtract"
     for name in ("colour", "roughmetal", "occlusion", "normal"):
         np.testing.assert_allclose(obj.sample(name, q, want["normal_field"]), want[f"tile_{name}"], atol=1e-4)
-    fresh = np.load(budget.write_golden(tmp_path / "g") / "expected.npz")
+    fresh = np.load(budget.write_golden(tmp_path / "g", points=q) / "expected.npz")
     for k in want.files:
-        tol = 1.5 if k.startswith("tile_") else 1e-5
-        np.testing.assert_allclose(fresh[k], want[k], atol=tol, err_msg=k)
+        if not k.startswith("tile_"):
+            np.testing.assert_allclose(fresh[k], want[k], atol=1e-5, err_msg=k)
+            continue
+        # Another processor's last digits move a few surface samples, and the texels those land in average differently:
+        # leaving 10 of the 23,308 samples out changes up to 17 of 12,000 values, by up to 6 of 255 (2026-12-26).
+        off = np.abs(fresh[k] - want[k])
+        assert (off > 1.5).mean() < 0.01 and off.max() < 10, (k, float((off > 1.5).mean()), float(off.max()))
 
 
 def test_uv_tangents_follow_mirrored_uvs():

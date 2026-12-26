@@ -112,6 +112,31 @@ def _no_sites(monkeypatch):
     monkeypatch.setattr(sources, "web", lambda words, limit: ([], {}))
 
 
+@pytest.fixture(autouse=True)
+def _coarse_water(monkeypatch):
+    """The sim process gets water of 2 cm cells at the finest. A small tap brings its own 7.5 mm cells to a whole tank:
+    2.3 million particles, and without a graphics card one frame of them takes five minutes and more, so a run that met
+    both got nothing done in ``settle``'s time (2026-12-25). What the window shows and edits stays as it is."""
+    from orrunfx.core.livesim import SimProcess
+
+    send = SimProcess._request
+
+    def coarse(b: dict) -> dict:
+        return {**b, "cell": max(b.get("cell") or 0.02, 0.02)}
+
+    def request(self, msg):
+        if msg[0] == "load" and msg[1]:
+            d = dict(msg[1])
+            d["liquid_bodies"] = [coarse(b) for b in d.get("liquid_bodies") or []]
+            if graph := d.get("graph"):
+                d["graph"] = {**graph, "nodes": {n: {**v, "params": coarse(v["params"])} if v["type"] == "liquid_body" else v
+                                                 for n, v in graph["nodes"].items()}}
+            msg = (msg[0], d, *msg[2:])
+        return send(self, msg)
+
+    monkeypatch.setattr(SimProcess, "_request", request)
+
+
 @pytest.fixture
 def window(app):
     w = MainWindow(end_frame=24)
@@ -1115,6 +1140,15 @@ def a_benches(r, w):
             p.new_name.setText(r.choice(["", "Bo", "Person 1", "é" * 40]))
         elif k < 0.4 and p.outfits.count():
             p.outfits.itemClicked.emit(p.outfits.item(r.randrange(p.outfits.count())))
+        elif k < 0.48 and p.armors.count():
+            if r.random() < 0.5:
+                p.armors.itemClicked.emit(p.armors.item(r.randrange(p.armors.count())))
+            elif p.person() is not None and p.person().armor:
+                p.armor_part.setCurrentIndex(r.randrange(p.armor_part.count()))
+                p.armor_part.activated.emit(p.armor_part.currentIndex())
+                box = r.choice([b for b in p.armor_pick.values() if b.isVisibleTo(p)])
+                box.setCurrentIndex(r.randrange(box.count()))
+                box.activated.emit(box.currentIndex())
         elif k < 0.55:
             r.choice(list(p.hair.values())).setValue(r.randint(0, 1000))
         elif k < 0.7:
@@ -2363,7 +2397,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_crack", "act_find_hits", "act_vehicle", "act_suspension", "act_join", "act_join_shapes",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_sheet", "act_add_wall", "act_fissure", "act_crack", "act_find_hits", "act_vehicle", "act_suspension", "act_join", "act_join_shapes",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_view_render", "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )

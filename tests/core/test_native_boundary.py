@@ -86,8 +86,8 @@ calls = {
     "voxel_fill flat cells": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]], np.int64), [0.0] * 3, [1.0, 0.0, 1.0],
                                                   [1, 1, 1]),
     "quad_positions neighbour out of range": lambda: c.quad_positions(
-        *(np.zeros((1, 3)) for _ in range(4)), np.ones(1), np.zeros(1, np.uint8), np.array([0, 1]), np.array([5]),
-        np.ones(1), np.array([0]), np.array([0, 1]), 1),
+        *(np.zeros((1, 3)) for _ in range(4)), np.ones(1), np.zeros(1, np.uint8), np.array([0, 1], np.int64), np.array([5], np.int64),
+        np.ones(1), np.array([0], np.int64), np.array([0, 1], np.int64), 1),
     "rock_waves columns": lambda: c.rock_waves(np.zeros((2, 2), np.float32), *(np.ones(1, np.float32) for _ in range(4)),
                                                np.zeros((1, 2), np.uint32)),
     "rock_waves short wave list": lambda: c.rock_waves(
@@ -98,16 +98,16 @@ calls = {
     "phasor_sums lengths": lambda: c.phasor_sums(np.zeros(2), np.zeros(1), np.zeros(2), np.zeros(2), 1.0, 1.0, 0),
     "phasor_sums radius": lambda: c.phasor_sums(*(np.zeros(2) for _ in range(4)), 1.0, 0.0, 0),
     "feather_beside shapes": lambda: c.feather_beside(*[np.zeros((2, 4, 3))] * 3, np.zeros((2, 5, 3)), np.zeros((2, 2, 4)),
-                                                      np.ones(2), np.ones(2), np.array([0]), np.zeros((1, 3))),
+                                                      np.ones(2), np.ones(2), np.array([0], np.int64), np.zeros((1, 3))),
     "feather_beside sheet number": lambda: c.feather_beside(*[np.zeros((2, 4, 3))] * 4, np.zeros((2, 2, 4)), np.ones(2),
-                                                            np.ones(2), np.array([2]), np.zeros((1, 3))),
+                                                            np.ones(2), np.array([2], np.int64), np.zeros((1, 3))),
     "feather_beside points": lambda: c.feather_beside(*[np.zeros((2, 4, 3))] * 4, np.zeros((2, 2, 4)), np.ones(2),
-                                                      np.ones(2), np.array([0, 1]), np.zeros((3, 3))),
+                                                      np.ones(2), np.array([0, 1], np.int64), np.zeros((3, 3))),
     "triplanar_read weights": lambda: c.triplanar_read(np.zeros((2, 2, 4)), np.zeros((3, 3)), np.zeros((2, 3))),
     "triplanar_read no image": lambda: c.triplanar_read(np.zeros((0, 2, 4)), np.zeros((3, 3)), np.zeros((3, 3))),
     "quad_positions falling offsets": lambda: c.quad_positions(
-        *(np.zeros((2, 3)) for _ in range(4)), np.ones(2), np.zeros(2, np.uint8), np.array([0, 2, 1]), np.array([1]),
-        np.ones(1), np.array([0, 1]), np.array([0, 2]), 1),
+        *(np.zeros((2, 3)) for _ in range(4)), np.ones(2), np.zeros(2, np.uint8), np.array([0, 2, 1], np.int64), np.array([1], np.int64),
+        np.ones(1), np.array([0, 1], np.int64), np.array([0, 2], np.int64), 1),
 }
 for name, call in calls.items():
     try:

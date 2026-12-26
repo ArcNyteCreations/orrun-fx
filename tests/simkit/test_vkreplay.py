@@ -101,3 +101,27 @@ def test_read_back_gives_the_same_bytes_as_slangpy(dev):
         assert np.array_equal(back.read(buf, len(data)), buf.to_numpy().view(np.uint8)[:len(data)])
     finally:
         back.close()
+
+
+def test_solvers_built_again_share_the_sim_devices_pipelines():
+    """Each edit builds the scene's solvers again. They compiled their kernels again too: up to a minute a scene without
+    a graphics card, and the UI monkey took over 40 minutes on GitHub's Windows machines (2026-12-26)."""
+    from orrunfx.simkit import vkreplay
+    from orrunfx.simkit.device import SHADERS, sim_device
+
+    dev = sim_device()
+
+    def build():
+        rp = vkreplay.Replay(dev)
+        mod = dev.load_module(str(SHADERS / "scan.slang"))
+        k = {e: rp.kernel(mod, e) for e in ("scan_tiles", "scan_add")}
+        return rp, k
+
+    rp, first = build()
+    rp.close()
+    n = len(vkreplay._PIPELINES)
+    rp, again = build()
+    assert len(vkreplay._PIPELINES) == n
+    assert all(again[e].pipeline is first[e].pipeline for e in first)
+    assert again["scan_tiles"].handle != again["scan_add"].handle
+    rp.close()

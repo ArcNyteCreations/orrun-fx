@@ -439,6 +439,11 @@ def _v44_to_v45(d: dict) -> dict:
     return d
 
 
+def _v50_to_v51(d: dict) -> dict:
+    """Format 51: ``characters[].armor``, the choices of the plate armor a character wears. Older files have none."""
+    return d
+
+
 # settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
 
@@ -641,11 +646,12 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     39: ("characters' ready outfits (none in older files)", _v39_to_v40),
     40: ("modifiers on every channel, look at and follow path, sounds on the timeline (none in older files)", _v40_to_v41),
     41: ("painted snow and ground, and sand that pours (none in older files)", _v41_to_v42),
-    **{v: ("nothing: the number is held for a build of the same day", lambda d: d) for v in range(42, 44)},
+    **{v: ("nothing: the number was never used", lambda d: d) for v in range(42, 44)},
     44: ("patterns, gels, flaps and portals on lamps, and blockers (none in older files)", _v44_to_v45),
     45: ("saved views (none in older files)", _views),
     46: ("rigid bodies, breakables, hair and smoke each run on their one solver (the old engines are gone)", _v46_to_v47),
-    **{v: ("nothing: the number is held for a build of the same day", lambda d: d) for v in range(47, 51)},
+    **{v: ("nothing: the number was never used", lambda d: d) for v in range(47, 50)},
+    50: ("characters' plate armor (none in older files)", _v50_to_v51),
     51: ("the old particle fluid becomes Water", _v51_to_v52),
 }
 

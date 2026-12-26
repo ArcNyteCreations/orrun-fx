@@ -99,7 +99,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
         with:
           toolchain: "1.100.1"  # = native/orrunfx-core/rust-toolchain.toml (tests/cloud/test_rust_toolchain.py)
-      - name: Compiled core (native/orrunfx-core; the app falls back to numpy without it)
+      - name: Compiled core (native/orrunfx-core; the app does not run without it)
         run: python -m pip install "maturin>=1.9,<2" && maturin build --release --locked -m native/orrunfx-core/Cargo.toml -o dist-native && python -m pip install --no-index --find-links dist-native orrunfx-core
       - name: Icon and version
         id: v
@@ -153,8 +153,8 @@ jobs:
           $r = Get-Content selftest-built.json | ConvertFrom-Json
           $r | ConvertTo-Json -Depth 5
           if (-not $r.ok) { throw "built app failed its self-test" }
-          # the frozen app must carry the compiled Rust core (sculpt and the brick stores are far too slow on the numpy twins)
-          if (-not $r.checks.native_core.result.compiled) { throw "the built app has no compiled core (orrunfx_core), it would run on numpy" }
+          # the frozen app must carry the compiled Rust core (nothing replaces it)
+          if (-not $r.checks.native_core.result.compiled) { throw "the built app has no compiled core (orrunfx_core)" }
           if ($r.version -ne "${{ steps.v.outputs.app }}") { throw "the built app says version $($r.version), not ${{ steps.v.outputs.app }}" }
       - name: Self-test again with the bundled lavapipe registered (sims' GPU kit, pictures and viewport on the CPU)
         # The runner is elevated with UAC off (runas /trustlevel can't drop it), and the Vulkan loader ignores the

@@ -3,7 +3,7 @@
 # atomics there), and the deterministic scatter bit-equal run to run (gate 4).
 # Apart from the main suite (tests/simkit skips without slangpy there) so it runs only when the kit changes.
 # The unified solid solver (src/orrunfx/solid, tests/solid: leather vs elastica, momentum, determinism) too.
-# MPM Lite (src/orrunfx/mpm, tests/mpm: the numpy twin and the physics gates, ~5 min on lavapipe) runs here too,
+# MPM Lite (src/orrunfx/mpm, tests/mpm: the physics gates, ~5 min on lavapipe) runs here too,
 # and the water (src/orrunfx/flip, tests/flip: FLIP's CI gates, ~9 min). So does the gate that every energy effect
 # shows in a final render (tests/render/test_effects.py), and the cameras, render settings and drawn look: the main suite has no renderer.
 name: simkit-tests

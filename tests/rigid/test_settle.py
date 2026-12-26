@@ -161,3 +161,23 @@ def test_tiles_are_kept_for_the_next_fall(monkeypatch):
     assert max((h.verts + h.com)[:, 2].max() for h in hulls) == pytest.approx(0.05, abs=1e-3)
     monkeypatch.setattr(S, "convex_parts", None)
     assert S.tiles(s, lo, hi, 0.4, 500) == hulls
+
+
+def test_every_place_in_a_thin_board_is_inside():
+    s = S.MeshShape(*boxes(((0, 0, 0.01), (0.27, 0.27, 0.01))))
+    p = np.random.default_rng(0).uniform(s.lo - 0.004, s.hi + 0.004, (20000, 3))
+    out = np.maximum(s.lo - p, p - s.hi).max(1)
+    d = s.signed(p)
+    assert (d[out < -1e-6] < 0).all() and (d[out > 1e-6] > 0).all()
+
+
+def test_what_is_wedged_between_two_others_makes_them_give_way():
+    cube = boxes(((0, 0, 0), (0.05, 0.05, 0.05)))
+    walls = [S.MeshShape(*boxes(((x, 0, 0.1), (0.02, 0.3, 0.1)))) for x in (-0.175, 0.175)]  # 0.31 m for three of 0.1 m
+    things = [S.Thing(n, S.MeshShape(*cube)) for n in "abc"]
+    for t, x, z in zip(things, (-0.098, 0.098, 0.0), (0.05, 0.05, 0.0501), strict=True):
+        t.skin = t.shape.skin()
+        t.M[:3, 3] = x, 0.0, z
+    gap, overlap = S.touch_up(things, walls, lambda p: p[:, 2])
+    assert max(overlap) <= 2e-4 and max(gap) < 1e-3
+    assert max(abs(t.M[2, 3] - 0.05) for t in things) < 1e-3  # none climbed out
