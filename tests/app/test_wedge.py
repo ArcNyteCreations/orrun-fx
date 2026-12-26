@@ -37,6 +37,7 @@ def test_contact_sheet_labels_each_value(app):
     assert sheet.height() > WG.TILE_W // 2
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_wedge_cooks_each_value_and_restores_the_original(app, tmp_path):
     w = MainWindow(end_frame=12)
     w.resize(1200, 800)
@@ -58,6 +59,7 @@ def test_wedge_cooks_each_value_and_restores_the_original(app, tmp_path):
         w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_escape_stops_a_wedge_and_restores(app, tmp_path):
     w = MainWindow(end_frame=12)
     w.show()

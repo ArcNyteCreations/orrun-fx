@@ -73,6 +73,7 @@ def test_kill_mid_edit_autosave_recovers_every_finished_edit(tmp_path):
     assert len(names) - len(done) <= 1  # at most the edit in flight when killed
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_kill_mid_simulation_autosave_recovers_scene_and_frame(tmp_path):
     rng = random.Random(3)
     path = tmp_path / "autosave.json"
@@ -86,6 +87,7 @@ def test_kill_mid_simulation_autosave_recovers_scene_and_frame(tmp_path):
         e.step(1)  # the recovered scene simulates
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_kill_mid_recording_keeps_every_recorded_frame(tmp_path):
     rng = random.Random(4)
     path = tmp_path / "autosave.json"

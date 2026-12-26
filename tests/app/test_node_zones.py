@@ -34,6 +34,7 @@ def zone_scene() -> Engine:
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_zone_is_a_region_with_its_runs(app):
     e = zone_scene()
     v = NodeView()

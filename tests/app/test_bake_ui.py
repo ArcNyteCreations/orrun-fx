@@ -24,6 +24,7 @@ def wait(app, cond, timeout=300):
     wait_until(cond, timeout, pump=app.processEvents, step=0.02)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_bake_button_bakes_and_says_so(app, tmp_path, monkeypatch):
     e = Engine()
     e.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
@@ -96,6 +97,7 @@ def test_undo_words_never_show_code_keys():
     assert plain_step("load shot.orrun") == "load shot.orrun"  # file names are not params
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_the_log_says_how_each_bake_ended(app, tmp_path, monkeypatch):
     """A bake's message is on screen for seconds: the log file keeps it."""
     from orrunfx.app import errors

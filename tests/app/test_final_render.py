@@ -116,6 +116,7 @@ def test_render_image_writes_exr_and_png(app, tmp_path):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_rendered_film_preview_gets_the_whole_shot(app):
     """Rendered: the whole shot (boxes here) is the scene its renderer is made from (the still view's film preview
     draws all of it, the real-time core what it can), made again only when what the view shows changes."""
@@ -142,6 +143,7 @@ def test_rendered_film_preview_gets_the_whole_shot(app):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_rendered_draws_the_meshes_of_a_scene_without_a_simulation(app):
     """No simulation, so no snapshot: Rendered still draws the meshes, alone and beside a field (it drew the field only)."""
     pytest.importorskip("orrunrender")
@@ -165,6 +167,7 @@ def test_rendered_draws_the_meshes_of_a_scene_without_a_simulation(app):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_render_settings_keep_the_sim(app):
     """Render settings never change the simulation: the play process and the cooked frames stay."""
     w = _tank(app)

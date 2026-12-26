@@ -39,7 +39,7 @@ def make(app, settings=None):
 
 
 @pytest.fixture
-def window(app):
+def window(app, vulkan):
     w = make(app)
     yield w
     w.close()
@@ -176,6 +176,7 @@ def test_imported_character_shows_in_outliner_and_panel(window, app):
     assert window.characters() == [] and window.character_panel.empty.isVisible()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_old_layouts_are_ignored(app, tmp_path):
     settings = QSettings(str(tmp_path / "old.ini"), QSettings.IniFormat)
     settings.setValue("layout_version", 1)

@@ -61,6 +61,7 @@ def test_faces_triangulate_and_normals_face_out():
     assert CV.bounds({}) is None
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_gather_reads_a_package_and_poses_it_through_the_shot():
     pytest.importorskip("pxr")
     e = Engine()
@@ -177,6 +178,7 @@ def test_final_output_picks_between_the_two_outputs(app):
     assert not p.final_buttons["surfels"].isEnabled() and p.final_note.isVisible()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_imported_character_draws_in_the_window(app):
     pytest.importorskip("pxr")
     from orrunfx.app.main_window import MainWindow

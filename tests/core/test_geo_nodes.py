@@ -32,6 +32,7 @@ def test_grid_box_sphere_line_shapes():
     assert e.describe_geometry("l")["counts"] == {"point": 5, "vertex": 5, "prim": 1, "detail": 1}
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_scatter_attributes_groups_into_rigid_boxes():
     e = Engine()
     e.set_tank([-2, -2, 0], [2, 2, 2])

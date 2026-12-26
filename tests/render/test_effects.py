@@ -104,6 +104,7 @@ def test_moving_effects_follow_the_frame_without_a_simulation(engine):
     assert np.allclose(np.asarray(b) - np.asarray(a), (0, 0, -1.0), atol=1e-6)  # 10 frames at 24 a second
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_effects_draw_beside_simulated_things_and_the_displayed_node(engine):
     engine.create_object("rigid_box", "crate", position=[0.0, 0.0, 0.4], half_extents=[0.1, 0.2, 0.1])
     wire(engine, ("line", "wire", {}), ("glow_look", "beam", {"radius": 0.02}))
@@ -112,6 +113,7 @@ def test_effects_draw_beside_simulated_things_and_the_displayed_node(engine):
     assert any(m.name == "crate" for m in sc.meshes) and len(sc.glows) == 1
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_smoke_node_gas_hair_and_grains_reach_the_same_picture(engine, monkeypatch):
     """The rest of the gate: simulated smoke beside gas built with nodes, simulated hair, and loose grains of sand."""
     from orrunfx.core import snapshot as S
@@ -181,6 +183,7 @@ def test_a_broken_effect_is_reported(engine):
     assert any("bad_out" in n and "missing from the picture" in n for n in notes), notes
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_simulated_smoke_glows_in_the_colour_asked_for(engine):
     engine.create_pyro(preset="smoke_column", name="smoke", scale=0.1, detail=0.5)
     engine.step(2)

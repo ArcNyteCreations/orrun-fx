@@ -36,6 +36,7 @@ def test_the_default_is_a_sim_process(monkeypatch):
         assert not sim_process_default()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_crash_shows_a_toast_with_the_frame_and_log_and_play_carries_on(app, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))  # the log folder (errors.log_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "state"))
@@ -68,6 +69,7 @@ def test_a_crash_shows_a_toast_with_the_frame_and_log_and_play_carries_on(app, t
         w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_bake_then_reset_is_logged_and_closing_deletes_the_frames(app, tmp_path, monkeypatch, caplog):
     """As the app ships: the play process holds the baked frames, so Reset empties them there, and closing the
     window must get the file back before deleting it."""

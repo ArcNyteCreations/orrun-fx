@@ -165,6 +165,7 @@ def hair_far_away(x: float):
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_hair_out_of_view_freezes_and_catches_up():
     e, ref = hair_far_away(100.0), hair_far_away(100.0)
     e.step(1)

@@ -14,6 +14,7 @@ def _gate(seconds, device):
     assert not failed, failed
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_destruction_gate_on_cpu():
     _gate(0.75, "cpu")

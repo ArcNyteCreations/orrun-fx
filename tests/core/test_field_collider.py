@@ -217,6 +217,7 @@ def test_hot_liquid_cools_faster_in_a_cold_field_mould():
 
 
 # -- smoke and cloth ----------------------------------------------------------------------------------------
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_smoke_stays_out_of_a_field_part_and_is_held_under_it():
     """Rising smoke never fills a field slab's cells, and less of it gets above the slab than with none."""

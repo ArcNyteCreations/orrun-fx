@@ -28,6 +28,7 @@ def _by_name(sc):
     return {m.name: m for m in sc.meshes}
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_boxes_sheets_floor_and_sky(engine):
     engine.build()
     sc, notes = O.build_scene(O.shot_from_engine(engine), 64, 48)
@@ -51,6 +52,7 @@ def test_boxes_sheets_floor_and_sky(engine):
     assert isinstance(notes, list)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_camera_follows_the_shot(engine):
     engine.build()
     shot = O.shot_from_engine(engine, camera=O.ShotCamera((3.0, -2.0, 1.5), (0.0, 0.0, 0.4), fov=np.radians(30)))
@@ -113,6 +115,7 @@ def test_motion_blur_and_colour_settings(engine):
             engine.set_render_settings(**bad)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_falling_crate_gets_motion_keys(engine):
     engine.build()
     engine.step(3)
@@ -132,6 +135,7 @@ def test_falling_crate_gets_motion_keys(engine):
     assert still.shutter == 0.0 and _by_name(still)["crate"].vertices_prev is None
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_render_final_blur_keys_and_sim_frame(engine, tmp_path, monkeypatch):
     """Every frame of a blurred animation gets the frame before and after (the first too), and the sim ends
     on the last frame rendered, so that frame can be rendered again."""
@@ -164,6 +168,7 @@ def test_render_final_with_motion_blur(engine, tmp_path):
     assert out["frames"] == [3] and (tmp_path / "m_03.png").exists()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_still_scene_builds_once_for_motion_blur(engine, monkeypatch):
     """Where nothing is simulated only the camera can move, so the sides of the shutter are not built."""
     engine.build()

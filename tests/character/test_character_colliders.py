@@ -50,6 +50,7 @@ def test_the_arm_pose_is_level(package):
     assert pts[:, 0].max() > 0.7 and abs(np.median(pts[pts[:, 0] > 0.3, 2]) - 1.42) < 0.02
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_box_lands_and_rests_on_the_arm(package):
     e = Engine()
     e.new_scene()
@@ -67,6 +68,7 @@ def test_a_box_lands_and_rests_on_the_arm(package):
     assert np.linalg.norm(v) < 0.05
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_box_falls_past_without_the_coupling(package):
     e = Engine()
     e.new_scene()

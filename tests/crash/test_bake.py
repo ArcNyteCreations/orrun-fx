@@ -76,6 +76,7 @@ def test_the_memory_guard_stops_the_bake_with_a_checkpoint(tmp_path, reference):
     _same(_points(e), reference)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_changed_scene_bakes_from_the_start(tmp_path):
     e = _engine()
     p = str(tmp_path / "b.orc")
@@ -135,6 +136,7 @@ def test_cancel_stops_the_bake_and_baking_again_carries_on(tmp_path, monkeypatch
     _same(_points(e)[: END + 1], reference)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_bake_writes_smoke_and_export_copies_it_without_stepping_the_app(tmp_path):
     """The frame cache holds no gas: the bake writes each frame's VDB beside it, and export_baked_gas copies the
     picked frames with pyro.json. The app's own sim is not built or stepped for it (it was: export_gas_sequence)."""
