@@ -52,10 +52,12 @@ def test_a_right_click_on_a_force_is_about_the_force(app, w):
     a, _b = two(app, w)
     w.send("create_object", kind="force", name="wind1", type="wind", position=[0.0, 0.0, 6.0])
     settle(app, w)
-    w.frame_all()
+    assert w.viewport.frame_object("wind1")
     settle(app, w)
     w.ops.set_picked([a])
-    right_click(app, w, at(w, w.viewport.object_corners("wind1").mean(0)))
+    there = at(w, w.viewport.object_corners("wind1").mean(0))
+    assert w.viewport.rect().contains(there)
+    right_click(app, w, there)
     assert w.ops.several() == ["wind1"] and w.object_menu.isVisible()
 
 
