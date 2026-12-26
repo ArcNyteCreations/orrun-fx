@@ -434,3 +434,22 @@ def test_body_guide_dialog_and_menu(page):
     remove[0].trigger()
     go(w)
     assert not w.engine.scene.body_guides
+
+
+def test_mail_shows_its_rings_instead_of_a_sheet(page):
+    from PySide6.QtWidgets import QCheckBox
+
+    from orrunfx.app.fabric_panel import finish_panel
+    from orrunfx.app.main_window import ScrubSpinBox
+
+    w = page
+    w.engine.dress("a mail shirt", name="kit")
+    g = w.engine.scene.garments[0]
+    box = finish_panel(w, g.name)
+    hole = next(s for s in box.findChildren(ScrubSpinBox) if s.accessibleName() == "Ring size")
+    assert hole.value() == pytest.approx(8.0)
+    assert not next(t for t in box.findChildren(QCheckBox) if t.text() == "Solidify").isEnabled()
+    hole.setValue(10.0)
+    hole.editingFinished.emit()
+    go(w)
+    assert w.engine.scene.garments[0].rings["inner"] == pytest.approx(0.010)

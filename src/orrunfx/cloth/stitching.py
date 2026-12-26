@@ -81,7 +81,7 @@ FASTENER_STYLES: dict[str, FastenerStyle] = {s.name: s for s in (
     FastenerStyle("bone_button", "Bone button", "button", 0.016, 0.003, (0.78, 0.71, 0.58), "bone", "button"),
     FastenerStyle("brass_button", "Brass button", "button", 0.016, 0.006, (0.78, 0.60, 0.25), "brass", "dome"),
     FastenerStyle("pewter_button", "Pewter button", "button", 0.016, 0.006, (0.45, 0.45, 0.46), "steel", "dome"),
-    FastenerStyle("wood_toggle", "Wooden toggle", "button", 0.038, 0.010, (0.33, 0.19, 0.09), "wood", "toggle"),
+    FastenerStyle("wood_toggle", "Wooden toggle", "button", 0.038, 0.0124, (0.33, 0.19, 0.09), "wood", "toggle"),
     FastenerStyle("brass_clasp", "Brass clasp", "stud", 0.034, 0.005, (0.78, 0.60, 0.25), "brass", "dome"),
     FastenerStyle("steel_clasp", "Steel clasp", "stud", 0.034, 0.005, (0.62, 0.63, 0.65), "steel", "dome"),
 )}  # fmt: skip
@@ -468,8 +468,8 @@ def fastener_shape(st: FastenerStyle, kind: str) -> tuple[np.ndarray, np.ndarray
     if st.shape == "button":  # turned: a raised rim round a dished middle with four holes (dark dimples hold the thread)
         return _lathe([(0.0, 0.35 * h), (0.62 * r, 0.35 * h), (0.74 * r, 0.95 * h), (0.88 * r, h), (r, 0.7 * h), (r, 0.3 * h), (0.85 * r, 0.0), (0.0, 0.0)], 24)
     if st.shape == "toggle":  # a peg lying on the cloth
-        v, f = _lathe([(0.0, r), (0.5 * h, 0.94 * r), (0.62 * h, 0.7 * r), (0.5 * h, 0.12 * r), (0.5 * h, -0.12 * r), (0.62 * h, -0.7 * r), (0.5 * h, -0.94 * r), (0.0, -r)], 16)
-        return v[:, [2, 0, 1]] + [0.0, 0.0, 0.62 * h], f
+        v, f = _lathe([(0.0, r), (0.4 * h, 0.94 * r), (0.5 * h, 0.7 * r), (0.4 * h, 0.12 * r), (0.4 * h, -0.12 * r), (0.5 * h, -0.7 * r), (0.4 * h, -0.94 * r), (0.0, -r)], 16)
+        return v[:, [2, 0, 1]] + [0.0, 0.0, 0.5 * h], f
     # dome or flat cap: rings rising to a top point
     rows = 3 if st.shape == "dome" else 1
     v = [np.column_stack([ring * r, np.zeros(seg)])]

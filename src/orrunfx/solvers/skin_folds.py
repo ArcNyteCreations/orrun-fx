@@ -7,6 +7,8 @@ steps and never arrives. :func:`parted` draws both skins back, only where they m
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import warp as wp
 
@@ -51,7 +53,7 @@ def _normals(x: np.ndarray, tris: np.ndarray) -> np.ndarray:
 
 
 def _cast(kernel, x: np.ndarray, n: np.ndarray, tris: np.ndarray, *how) -> np.ndarray:
-    at = wp.array(x.astype(np.float32), dtype=wp.vec3, device="cpu")
+    at: Any = wp.array(x.astype(np.float32), dtype=wp.vec3, device="cpu")
     mesh = wp.Mesh(points=at, indices=wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))
     out = wp.zeros(len(x), dtype=wp.float32, device="cpu")
     wp.launch(kernel, dim=len(x), device="cpu", outputs=[out],
@@ -66,7 +68,7 @@ def _give(x: np.ndarray, n: np.ndarray, tris: np.ndarray, room: float, thin: np.
 
 def _crossed(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
     """The points of triangles that cut through another triangle, one of the two touching ``near`` (V,)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     x = np.asarray(x, np.float32).astype(float)
     mid = x[tris].mean(1)
@@ -75,7 +77,7 @@ def _crossed(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
     hit = np.zeros(len(x), bool)
     if not len(some):
         return hit
-    lists = cKDTree(mid).query_ball_point(mid[some], size[some] + np.percentile(size, 99.9))
+    lists = KDTree(mid).query_ball_point(mid[some], size[some] + np.percentile(size, 99.9))
     i, j = np.repeat(some, [len(q) for q in lists]), np.concatenate([np.asarray(q, int) for q in lists])
     ok = ~(tris[i][:, :, None] == tris[j][:, None, :]).any((1, 2))
     i, j = i[ok], j[ok]

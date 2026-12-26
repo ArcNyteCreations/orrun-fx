@@ -3540,7 +3540,9 @@
    "binding": "optional",
    "binding_width": "optional",
    "garment": "required",
-   "quilting": "optional"
+   "quilting": "optional",
+   "ring_inner": "optional",
+   "ring_wire": "optional"
   },
   "set_group": {
    "colour": "optional",

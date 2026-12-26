@@ -23,7 +23,7 @@ def quilt_lines(spacing: float, u: np.ndarray) -> np.ndarray:
 
 def puff(mesh, spacing: float, skip: Collection[int] = ()) -> np.ndarray:
     """How far each point's outer face stands up between the quilting: round channels, flat at stitch lines and edges."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     uv, vp = np.asarray(mesh.rest, float), np.asarray(mesh.vertex_panel)
     out = np.zeros(len(uv))
@@ -33,7 +33,7 @@ def puff(mesh, spacing: float, skip: Collection[int] = ()) -> np.ndarray:
         if i in skip or not len(sel):
             continue
         rim = np.unique(np.concatenate([np.asarray(e, int) for e in edges]))
-        away = cKDTree(uv[rim]).query(uv[sel])[0]
+        away = KDTree(uv[rim]).query(uv[sel])[0]
         across = np.abs(np.sin(np.pi * (uv[sel, 0] / spacing - 0.5)))
         out[sel] = high * np.sqrt(across) * np.clip(away / 0.012, 0.0, 1.0)
     return out
@@ -65,10 +65,10 @@ def quilt_threads(mesh, spacing: float, skip: Collection[int] = ()) -> tuple[np.
 
 def _find(p: np.ndarray, uv: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The triangle each pattern point is in, its weights there, and whether it is on the cloth at all."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     a, b, c = (uv[t[:, k]] for k in range(3))
-    near = cKDTree((a + b + c) / 3).query(p, k=min(16, len(t)))[1].reshape(len(p), -1)
+    near = KDTree((a + b + c) / 3).query(p, k=min(16, len(t)))[1].reshape(len(p), -1)
     v0, v1, d = b[near] - a[near], c[near] - a[near], p[:, None] - a[near]
     den = v0[..., 0] * v1[..., 1] - v0[..., 1] * v1[..., 0]
     den = np.where(np.abs(den) < 1e-18, 1e-18, den)

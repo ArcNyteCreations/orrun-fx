@@ -1342,11 +1342,12 @@ def set_cloth_finish(garment: str, solidify: bool | None = None, thickness: floa
     [group: pattern; changes the scene (undoable)]
     """
 
-def set_garment_trim(garment: str, quilting: float | None = None, binding: str | None = None, binding_width: float | None = None) -> dict:
+def set_garment_trim(garment: str, quilting: float | None = None, binding: str | None = None, binding_width: float | None = None, ring_inner: float | None = None, ring_wire: float | None = None) -> dict:
     """
     What a tailor adds to a garment, drawn in final renders: ``quilting`` = the width of its stitched channels in metres
     (0.015 to 0.1; 0 takes it out), ``binding`` = the material of a tape folded over every open edge ("none" takes it off)
-    and ``binding_width`` in metres (0.004 to 0.04). One undo step.
+    and ``binding_width`` in metres (0.004 to 0.04). On chainmail, ``ring_inner`` = the hole of a ring and ``ring_wire`` = how
+    thick its wire is, in metres (the hole 4 to 12 times the wire). One undo step.
 
     [group: pattern; changes the scene (undoable)]
     """

@@ -46,9 +46,9 @@ def depth(points: np.ndarray, body: np.ndarray, tris: np.ndarray) -> np.ndarray:
     from ..character.posing import _warp_mesh, inside_other_skin
 
     out = np.zeros(len(points))
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
-    d = cKDTree(np.concatenate([body, body[tris].mean(1)])).query(points)[0]
+    d = KDTree(np.concatenate([body, body[tris].mean(1)])).query(points)[0]
     inside = np.asarray(inside_other_skin(body, tris, at=points, normals=np.zeros_like(points), mesh=_warp_mesh(body, tris)), bool)
     out[:] = np.where(inside, d, -d)
     return out
@@ -57,7 +57,7 @@ def depth(points: np.ndarray, body: np.ndarray, tris: np.ndarray) -> np.ndarray:
 def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarray, gives: np.ndarray | None = None) -> dict:
     """``gives``: the skin that was let go where the pose closes on itself (skin_folds.parted). Cloth held there lies between
     two skins, out of sight, and is counted apart (``fold_mm``)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     from . import materials
     from .pattern import build_garment
@@ -68,7 +68,7 @@ def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarr
     fold[np.unique(tris)] = False
     if gives is not None:
         fold |= gives
-    near = cKDTree(body)
+    near = KDTree(body)
     for g in garments:
         gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
         x, t, rest = _points(shapes[g.name]), np.asarray(gm.triangles), np.asarray(gm.rest)
@@ -118,7 +118,7 @@ def one(costume: str, who: str, out: Path, resolution: float) -> dict:
         print(costume, who, "at rest" if len(stages) == 1 else "posed", json.dumps(stages[-1]), flush=True)
         return shapes, gaps
 
-    worn._run = kept
+    setattr(worn, "_run", kept)  # noqa: B010
     try:
         e.fit_outfit(who)
     finally:

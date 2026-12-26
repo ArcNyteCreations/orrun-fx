@@ -37,7 +37,7 @@ def _shut(g: Garment, c: dict) -> None:
         return
     for f in g.fasteners:
         if f.name in held.get("fasteners", {}):
-            f.to = tuple(held["fasteners"][f.name])  # ty: ignore[invalid-assignment]
+            f.to = tuple(held["fasteners"][f.name])
     if "seam" in held:
         from ..scene.scene import Seam
 

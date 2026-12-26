@@ -188,9 +188,9 @@ The spec:
 {"name": "kestrel", "resolution": 0.035, "motion": "still | sway",
  "body": {"height": 1.75, "chest": 0.96, "waist": 0.80, "hips": 0.98, "arm_angle": 45, "position": [0, 0]},
  "pieces": [
-   {"kind": "top", "material": "linen", "length": "waist | hip | thigh | knee | calf | ankle",
+   {"kind": "top", "name": null, "material": "linen", "length": "waist | hip | thigh | knee | calf | ankle",
     "sleeves": "none | short | elbow | long", "neckline": "round | v | boat", "fit": "fitted | regular | loose",
-    "sleeve_fit": "fitted | regular | loose | null", "collar": "none | stand", "hood": false, "flare": null},
+    "sleeve_fit": "fitted | regular | loose | null", "collar": "none | stand | shirt", "hood": false, "flare": null},
    {"kind": "skirt", "length": "knee", "fit": "regular", "rise": "low | mid | high", "flare": null},
    {"kind": "pants", "length": "thigh | knee | calf | ankle", "fit": "regular", "rise": "mid", "flare": null},
    {"kind": "cape", "length": "knee", "flare": 0.3},
@@ -199,7 +199,7 @@ The spec:
 ```
 
 Defaults: trousers are ankle length in cotton with a mid rise; a skirt sits low; everything else is hip length.
-One of each kind per outfit, and trousers and a skirt not together yet.
+Up to four tops with a name each (see [Tailoring](#tailoring)), a coif under a cloak, else one of each kind; trousers and a skirt not together yet.
 
 The mannequin is boxes (chest, waist, hips, neck, head, arms in an A-pose, legs) sized from the measurements, named
 `<name>_torso`, `<name>_waist` and so on, so the outfit can be posed or swapped for an animated character later. The
@@ -322,6 +322,43 @@ Z up, metres, a `SkelRoot` with a UsdSkel skeleton, and a collision proxy at `/<
 **In final renders** (`cloth/finish.py`) a garment's seams are closed, the sheet is smoothed (`subdivisions`, Loop's scheme, corrected so
 that it does not shrink), and it gets its thickness (`solidify`, with Blender's Thickness, Offset and Rim) and its topstitching as thread.
 `set_cloth_finish`, or "In final renders" in the sidebar, changes these; the simulated frames stay.
+
+**Where a pose closes on itself** (`solvers/skin_folds.py`). Lower the arms and the skin of the armpit shuts on the sleeve. A body that
+only does as it is told catches the cloth there and the solver never arrives, so the skins are drawn back just as far as the cloth needs, the
+flesh there is held by springs instead of fixed (`FLESH`), and the few triangles right in the crease are left out. Cloth in such a fold lies
+between two skins, out of sight.
+
+### Tailoring
+
+Each of these is a setting of a piece in an outfit's spec, and most are words Describe Outfit knows (`cloth/tailor.py` cuts them):
+
+| Setting | What it makes |
+| --- | --- |
+| several `top` pieces with a `name` each | Layers, up to four: shirt, gambeson, coat. They sew at once, each sleeve starting round the one under it. `layer` changes the order |
+| `opening: front`, `closure`: buttons, zipper, clasp, none | Coats, doublets, jackets. `closed_to` says how far down; `buttons` how many; `button_style` which |
+| `sides: open` | A tabard: front and back joined at the shoulders |
+| `collar: stand` or `shirt`, `cuffs: band` or `turned`, `pockets` | Collars, cuffs, patch pockets |
+| `pleats: knife` or `box` on a skirt | A kilt, a box-pleated skirt. The pleats start already folded |
+| `quilt` (channel width), `binding` (a fabric) | Padded channels with their stitches; a tape round every open edge |
+| a cape with `around` and `hood` | A cloak round the shoulders, gathered into a neckband |
+
+`set_garment_trim` changes quilting, binding and mail rings later without fitting again, `list_closures` and `set_closure` open or close buttons and
+zippers during the shot, and `save_outfit` / `load_outfit` keep an outfit in an `.outfit.json` file that any person can put on: the pieces are
+cut again to whoever wears them. Keys of the file this version does not know (such as `armor`) are kept as they are.
+
+### Chainmail
+
+The fabrics **mail** (steel) and **mail_light** (aluminium). By words: chainmail, hauberk, haubergeon, byrnie, coif, chausses, "a mail skirt".
+
+- `cloth/mail.py` works out from the rings alone how European 4-in-1 mail can lie: rows of rings leaning one way and the next row the other,
+  each ring through four others. For the ordinary ring (8 mm hole, 1.5 mm wire) a row opens to 1.56 times its cut size and closes to a third of
+  it, while the rows themselves pull straight within 8 %. Nothing is fitted by hand.
+- The solver moves a sheet of the mail's weight (9.9 kg per square metre) that closes almost freely and locks where the rings do. Rows run round the
+  body, as on a real shirt. ZOZO only. Hung for a second, a 30 cm piece got 3.7 % longer across its rows and 49 % longer along them.
+- Final renders and USD draw every ring, as copies of one: each leans as far as the mail is open where it hangs. `set_garment_trim(ring_inner=,
+  ring_wire=)`, or Ring size and Ring wire in the sidebar, changes them; the hole must be 4 to 12 times the wire.
+- Limits: along and across lock apart from each other (real mail opened all the way is a little shorter), the weight stays the ordinary ring's when
+  the drawn size changes, rings of neighbouring panels meet at the seam without being linked, and the viewport shows the sheet, not the rings.
 
 ### Dressing an outfit on a character
 

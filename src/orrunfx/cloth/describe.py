@@ -14,6 +14,7 @@ picture writes the spec itself; the schema is in docs/CLOTH.md.
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from .outfit import MOST_TOPS, Item, Outfit, Piece, validate
 
@@ -218,7 +219,8 @@ def parse_outfit(text: str, name: str = "character") -> tuple[Outfit, dict]:
         buckle_clause = "buckle" in words
         piece: Piece | None = None
         if head:
-            kind, defaults = GARMENTS[head]
+            kind, words_for = GARMENTS[head]
+            defaults: dict[str, Any] = dict(words_for)
             alike = [p for p in pieces if p.kind == kind]
             if kind == "top" and 0 < len(alike) < MOST_TOPS and head not in [first_top, *(p.name for p in alike)]:  # worn in layers
                 defaults = {**defaults, "name": head}

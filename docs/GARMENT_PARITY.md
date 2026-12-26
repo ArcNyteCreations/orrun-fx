@@ -69,10 +69,10 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 | MD feature | What it does | Orrun FX | Phase |
 | --- | --- | --- | --- |
-| Buttons, buttonholes | Rigid trims on cloth | **Built**: rigid hardware attached to cloth with real mass, and snaps (`Snap`: two points that join at a set time or when they meet, hold, and let go on cue, which MD's buttons cannot do mid-shot). **Add**: buttons that pass through buttonholes (hole edge as a loop constraint) | 2 |
-| Zippers, two-way zippers, custom zipper teeth (2025.0, 2026.0) | Closing garments | **Add**: zipper as a row of tacks that close in order (animatable), with optional teeth geometry | 2 to 3 |
+| Buttons, buttonholes | Rigid trims on cloth | **Built**: rigid hardware attached to cloth with real mass, and snaps (`Snap`: two points that join at a set time or when they meet, hold, and let go on cue, which MD's buttons cannot do mid-shot); a front's buttons open one after the other during the shot (`set_closure`). **Add**: buttons that pass through buttonholes (hole edge as a loop constraint) | 2 |
+| Zippers, two-way zippers, custom zipper teeth (2025.0, 2026.0) | Closing garments | **Built**: a zipped front opens and closes tooth by tooth during the shot (`set_closure`), drawn with its teeth and slider. Two sliders on one zipper: not yet | 2 to 3 |
 | Topstitch, piping, elastic, shirring / smocking | Decorative and functional stitches | **Built**: visible stitches on any seam (thread, twine, leather cord, sinew, wire, chain, glowing thread; 8 stitch patterns; colour, size, spacing per seam), riding on the cloth and written to USD as curves, plus rivets, grommets (punch their hole), studs and spikes (`Seam.stitch`, `Garment.fasteners`). **Add**: topstitch (stiffens internal lines, plus render geometry), elastic (shrinkage on a line), piping (a rod along an edge) | 3 |
-| Pleats tool (2025.2) | Knife, box and accordion pleats | **Add**: pleat node (internal lines with fold angles and tacks) | 3 |
+| Pleats tool (2025.2) | Knife, box and accordion pleats | **Built** for skirts and kilts: knife and box pleats (`pleats`, `pleat_count`). **Add**: pleats on any panel, accordion pleats | 3 |
 | Lacing tool (2026.0) | Laces through eyelets | **Covered**: rods through eyelets use the sliding attachments in the roadmap (straps through buckles, stage 2) | 2 |
 | Pattern to trim, register accessories (2025.2, 2026.0) | Turn a piece into a rigid accessory | **Built**: `Hardware`, and modeled pieces from OBJ, USD and glTF/GLB (`shape="mesh"`, checked closed, filled with tetrahedra on ZOZO so a strap can pass through a ring's hole). **Add**: FBX import (export FBX to glTF or USD from Blender meanwhile) | 2 |
 | GPU trim simulation (2026.0) | Fast rigid trims | **Better**: hardware is solved together with the cloth on GPU and couples to every other solver | 2 |
@@ -108,7 +108,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 | Retopology, quad mesh (2025.0, 2026.0) | Clean topology for animation and games | **Add**: quad remesh of the pattern (structured quads per panel, since patterns are flat) | 3 |
 | UV editor, pattern-based UVs | Texture layout from the flat patterns | **Better**: UVs come free from the flat pattern (`rest_uv`), with grain direction kept | 2 |
 | Textures, graphics, PBR maps, colour switch | Look development | **Covered**: each material names an OpenPBR / MaterialX look. Final look dev is in **Blender** | – |
-| Thickness for render | Fabric thickness in rendered geometry | **Add**: thickness extrusion on export | 2 |
+| Thickness for render | Fabric thickness in rendered geometry | **Built** for final renders (`set_cloth_finish`: thickness, offset, rim). USD carries the thickness and the pattern UVs with the sheet, and a solid mesh with "hero" on | 2 |
 | Rendering, schematic render, toon shader | Images | **Blender** | – |
 
 ---

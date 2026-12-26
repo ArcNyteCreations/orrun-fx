@@ -100,3 +100,85 @@ def test_ring_sizes_can_be_set_and_nonsense_is_refused():
     e.dress("a linen shirt", replace=True)
     with pytest.raises(CommandError, match="not chainmail"):
         e.set_garment_trim(e.scene.garments[0].name, ring_inner=0.01)
+
+
+def test_usd_takes_the_rings_and_the_pattern_along(tmp_path):
+    from orrunfx.core.cache import CacheRecorder
+    from orrunfx.scene.scene import Scene
+
+    pytest.importorskip("pxr")
+    from pxr import Usd, UsdGeom
+
+    g, x = patch()
+    gm = build_garment(g.panels, g.seams, g.resolution)
+    scene = Scene()
+    scene.garments.append(g)
+
+    class Cloth:
+        objects = {"m": {}}
+        frame = 0
+
+        def positions(self, n):
+            return x + [0.0, 0.0, 0.01 * self.frame]
+
+        def triangles(self, n):
+            return gm.triangles
+
+    cloth = Cloth()
+    sim = type("Sim", (), {"scene": scene, "frame": 0, "solvers": {"cloth": cloth}})()
+    rec = CacheRecorder()
+    for f in range(2):
+        sim.frame = cloth.frame = f
+        rec.record(sim)
+    rec.write_usda(tmp_path / "m.usda", scene)
+    stage = Usd.Stage.Open(str(tmp_path / "m.usda"))
+    st = UsdGeom.PrimvarsAPI(stage.GetPrimAtPath("/World/m/geo")).GetPrimvar("st")
+    assert np.allclose(np.array(st.Get()), gm.rest, atol=1e-6)
+    rings = UsdGeom.PointInstancer(stage.GetPrimAtPath("/World/m/rings0"))
+    ((_, points, _, _, at),) = finished(g, x + [0.0, 0.0, 0.01]).rings
+    where = np.array(rings.ComputeInstanceTransformsAtTime(1, 1)).transpose(0, 2, 1)  # USD writes them for row vectors
+    got = np.einsum("rij,pj->rpi", where[:, :3, :3], points) + where[:, None, :3, 3]
+    want = np.einsum("rij,pj->rpi", at[:, :, :3], points) + at[:, None, :, 3]
+    assert np.abs(got - want).max() < 1e-4
+
+
+@pytest.mark.zozo
+@pytest.mark.slow
+@pytest.mark.parametrize("turned", [False, True])
+def test_hung_mail_locks_across_its_rows_and_opens_along_them(turned):
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import Attachment, Scene
+    from orrunfx.solvers import cloth_zozo as Z
+
+    if not Z.available()[0]:
+        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
+    s = Scene()
+    s.settings.cloth_backend = "zozo"
+    side = [(0, 0), (0.2, 0), (0.2, 0.2), (0, 0.2)]
+    turn = (90.0, 0.0, 0.0) if not turned else (90.0, 90.0, 0.0)
+    s.garments.append(Garment("m", [Panel("p", side, position=(0.0, 0.0, 1.0), rotation=turn, material="mail")], [], resolution=0.02, sew_time=0.0, solver="zozo"))
+    gm = build_garment(s.garments[0].panels, [], 0.02)
+    e = max(range(4), key=lambda k: gm.positions[gm.panel_edges[0][k], 2].mean())
+    s.attachments.append(Attachment("m", f"p:{e}", None))
+    sim = Simulation(s)
+    for _ in range(int(s.settings.fps)):
+        sim.step()
+    x = sim.solvers["cloth"].positions("m")
+    tall = np.ptp(x[:, 2]) / 0.2
+    assert (1.3 < tall < 1.0 * M.states().opens[0] * 1.03) if turned else (0.98 < tall < 1.12)
+
+
+def test_a_final_render_gets_every_ring_and_a_tunics_thread():
+    pytest.importorskip("orrunrender")
+    from orrunfx.render.orrun import ShotCamera, build_scene, shot_from_engine
+
+    e = Engine()
+    e.dress(outfit={"name": "k", "resolution": 0.05, "pieces": [{"kind": "top", "name": "shirt", "material": "wool", "quilt": 0.04, "length": "waist"},
+                                                               {"kind": "top", "name": "mail", "material": "mail", "length": "hip", "sleeves": "short"}]})
+    shot = shot_from_engine(e, ShotCamera(eye=(0.0, -3.0, 1.2), target=(0.0, 0.0, 1.1)))
+    scene = build_scene(shot, 64, 64)
+    scene = scene[0] if isinstance(scene, tuple) else scene
+    rings = [m for m in scene.meshes if ".rings" in m.name]
+    assert rings and sum(len(m.copies) for m in rings) > 5000  # a ring for about every 50 mm2 of mail
+    assert not any(m.name.startswith("k_mail") and m.copies is None for m in scene.meshes)  # the sheet under them isn't drawn
+    assert any(m.name.startswith("k_shirt.thread") for m in scene.meshes)

@@ -48,6 +48,7 @@ _TYPES = {  # .usda type name -> (Sdf type, value converter)
     "half3[]": (Sdf.ValueTypeNames.Half3Array, _vec(Vt.Vec3hArray, np.float16, 3)),
     "texCoord2f[]": (Sdf.ValueTypeNames.TexCoord2fArray, _vec(Vt.Vec2fArray, np.float32, 2)),
     "quatf[]": (Sdf.ValueTypeNames.QuatfArray, _vec(Vt.QuatfArray, np.float32, 4)),  # rows (x, y, z, w)
+    "quath[]": (Sdf.ValueTypeNames.QuathArray, _vec(Vt.QuathArray, np.float16, 4)),  # rows (x, y, z, w)
     "int[]": (Sdf.ValueTypeNames.IntArray, _flat(Vt.IntArray, np.int32)),
     "float[]": (Sdf.ValueTypeNames.FloatArray, _flat(Vt.FloatArray, np.float32)),
     "matrix4d[]": (Sdf.ValueTypeNames.Matrix4dArray, _matrices),
