@@ -731,7 +731,7 @@ def test_no_dirt_where_the_ground_is_too_coarse_for_it():
 
 
 def test_plants_stand_on_the_built_ground_and_not_above_or_in_it():
-    from splatchar.model.recipe import EXTERNALS
+    from orrunfx.fields.core.recipe import EXTERNALS
 
 
     e = Engine()

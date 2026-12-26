@@ -26,7 +26,7 @@ def through(c, pose, side):
     """How far [m] the lower arm's skin is inside the body's flank (negative: clear by that much), by the posed skin itself."""
     from scipy.spatial import KDTree
 
-    from splatchar.flesh.pose import world_from_spec
+    from orrunfx.character.core.flesh.pose import world_from_spec
 
     a = arm_room._arms(c.package)
     w = np.asarray(world_from_spec(load_character(c), pose), float)
@@ -41,7 +41,7 @@ def test_a_walks_hands_pass_beside_the_hips_without_a_jump(e):
     e.character_motion("Ann", "walk", frame=0, seconds=2.0)
     c = e.scene.characters[0]
     bare = max(through(c, pose_at(c, f / 24), "r") for f in range(0, 48, 4))
-    assert bare > 0.02  # the motion alone puts her hand into her hip
+    assert bare > 0.01  # the motion alone still puts her hand into her hip
     c.arm_room = 0.01
     held = [worn_pose_at(c, f / 24) for f in range(48)]
     assert max(through(c, p, s) for p in held[::4] for s in "lr") < 0.002

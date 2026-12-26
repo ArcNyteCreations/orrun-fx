@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from .names import RIG as NAMES
 from .widgets import PropPanel
 
-FOLLOW = "follow"  # splatchar.rig.follow.FOLLOW: a limb that swings after the body
+FOLLOW = "follow"  # orrunfx.character.core.rig.follow.FOLLOW: a limb that swings after the body
 
 
 def fill(window, name: str, obj: dict) -> None:

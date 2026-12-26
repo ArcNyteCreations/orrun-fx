@@ -5,7 +5,7 @@ their closed forms (docs/plans/live-cutter.md, gates 1 to 4)."""
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar.model.recipe")
+pytest.importorskip("orrunfx.fields.core.recipe")
 
 from orrunfx.core.commands import CommandError, Engine
 
@@ -133,7 +133,7 @@ def test_a_pockets_corners_are_mitred():
 def test_a_wide_bevel_costs_no_more_than_a_narrow_one():
     _, f = make("field_box", {"size": [0.4, 0.3, 0.25]}, "chamfer", 0.1)
     recipe = f.recipe()
-    from splatchar.model import band
+    from orrunfx.fields.core import band
 
     tiles = sum(len(band.get(n["band"]).tiles) for n in recipe.nodes.values() if n["kind"] == "band")
     u = np.linspace(0, 0.1, 50)
@@ -153,7 +153,7 @@ def test_an_offset_or_shell_after_the_bevel_follows_it():
 
 @pytest.mark.parametrize("node", [{"kind": "box", "size": [1, 1, 1]}, {"kind": "cylinder", "radius": 1, "height": 1}])
 def test_a_flat_bevel_is_not_turned_round_by_a_cage(node):
-    from splatchar.model import cage_edit as CE
+    from orrunfx.fields.core import cage_edit as CE
 
     with pytest.raises(CE.CageError, match="flat bevels"):
         CE.primitive({**node, "round": 0.1, "flat": True})

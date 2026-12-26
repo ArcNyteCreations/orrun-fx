@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The character creator's engine commands (the Create area, MCP group ``char_body``) on grown skeletons (P2).
 
-A character made here is grown from its genome (``splatchar.grown.creator``: sex, stature and heritable skeleton
-traits): its whole skeleton is grown from the traits (``splatchar.grown.skeleton``) and the full anatomical body
+A character made here is grown from its genome (``orrunfx.character.core.grown.creator``: sex, stature and heritable skeleton
+traits): its whole skeleton is grown from the traits (``orrunfx.character.core.grown.skeleton``) and the full anatomical body
 (bones, muscles, organs, fat, joint limits) is built on it (``full_body.zanatomy_body(grown=...)``). Each final
 edit writes a new version of the character's package (older versions are never touched) and points the scene's
 character at it: one undo step, and undo goes back to the previous version. The genome travels in the package, so
@@ -53,9 +53,9 @@ def _err(msg: str):
 def build_package(name: str, genome, out_root: Path | None = None, note: str = "") -> str:
     """Grow the character from its genome, build its anatomical body and publish a new package version.
     Returns the version's root layer."""
-    from splatchar.full_body import zanatomy_body
-    from splatchar.grown.creator import genome_measurements
-    from splatchar.package import publish
+    from .core.full_body import zanatomy_body
+    from .core.grown.creator import genome_measurements
+    from .core.package import publish
 
     ch = zanatomy_body(name=name, grown=genome.skeleton())
     ch.measurements.update(genome_measurements(genome))
@@ -65,7 +65,7 @@ def build_package(name: str, genome, out_root: Path | None = None, note: str = "
 
 def preview_mesh(genome, position=(0.0, 0.0, 0.0)) -> dict:
     """The live preview: the reference rest skin carried onto the genome's grown skeleton (no body build)."""
-    from splatchar.full_body import grown_skin, mhr_neutral
+    from .core.full_body import grown_skin, mhr_neutral
 
     from ..core.character_view import triangulate_faces
 
@@ -94,7 +94,7 @@ class CreatorCommands(SkinCommands):
 
     def _genome(self, name: str):
         """The character's genome: a live edit's while one is in progress, else its package's."""
-        from splatchar.grown.creator import genome_from
+        from .core.grown.creator import genome_from
 
         from ..solvers.character import load_character
 
@@ -124,7 +124,7 @@ class CreatorCommands(SkinCommands):
             self._undo[-1] = (f"{self.actor}: {label}" if self.actor else label, self._undo[-1][1])
 
     def _creator_state(self, name: str, genome=None) -> dict:
-        from splatchar.grown.creator import describe
+        from .core.grown.creator import describe
 
         g = genome if genome is not None else self._genome(name)
         c = self._creator_obj(name)
@@ -162,13 +162,13 @@ class CreatorCommands(SkinCommands):
 
     def character_presets(self) -> dict[str, Any]:
         """Body and face presets (id, label, panel, slider values in SDs)."""
-        from splatchar.grown.creator import presets
+        from .core.grown.creator import presets
 
         return {"presets": presets()}
 
     def character_tiers(self, name: str = "") -> dict[str, Any]:
         """What each tier makes (mesh detail, surfels, skin binding, flesh sim) and the character's tier."""
-        from splatchar.create.tiers import describe_tiers
+        from .core.create.tiers import describe_tiers
 
         out: dict[str, Any] = {"tiers": describe_tiers()}
         if name:
@@ -185,7 +185,7 @@ class CreatorCommands(SkinCommands):
         (about 2 s). people (an id of list_peoples, or up to three with weights: {"elf": 1, "human": 2}) gives it skin,
         marks, eyes and hair as nodes, drawn with the same seed (else the people's average), and its body's shape where
         a people has one; "" adds no skin. One undo step."""
-        from splatchar.grown.creator import Genome, apply_preset, random_genome, solve
+        from .core.grown.creator import Genome, apply_preset, random_genome, solve
 
         if tier not in TIERS:
             raise _err(f"tier must be one of {TIERS}")
@@ -229,7 +229,7 @@ class CreatorCommands(SkinCommands):
         the skin's roughness, -1 to 1. An FBX's face shapes (Character Creator's, or any with the ARKit names) come along, so the
         body can blink, look and talk; "face" says how many of our 52 were found and what is missing. About 20 s, and
         some minutes more for the textures. One undo step."""
-        from splatchar.bodyrig import NotABody
+        from .core.bodyrig import NotABody
 
         from .body_look import SKIN_MM_RANGE
         from .import_body import import_package
@@ -260,7 +260,7 @@ class CreatorCommands(SkinCommands):
         """Move sliders ({id: SDs}); the rest hold (height scales the body as the population does; torso and leg
         length change height). final=False is a live move while dragging: the viewport shows the grown skeleton's
         preview at once and nothing is written; final=True builds and publishes the body (one undo step)."""
-        from splatchar.grown.creator import solve
+        from .core.grown.creator import solve
 
         try:
             r = solve(self._genome(name), {str(k): float(v) for k, v in dict(values).items()})
@@ -276,7 +276,7 @@ class CreatorCommands(SkinCommands):
 
     def apply_character_preset(self, name: str, preset: str, amount: float = 1.0) -> dict[str, Any]:
         """Apply a body or face preset (amount 0..1 blends from the current shape). One undo step."""
-        from splatchar.grown.creator import apply_preset
+        from .core.grown.creator import apply_preset
 
         try:
             r = apply_preset(self._genome(name), preset, amount)
@@ -306,7 +306,7 @@ class CreatorCommands(SkinCommands):
 
     def reroll_character(self, name: str, seed: int = -1) -> dict[str, Any]:
         """Draw a new person of the same sex from the population (seed < 0: the next seed). One undo step."""
-        from splatchar.grown.creator import random_genome
+        from .core.grown.creator import random_genome
 
         g0 = self._genome(name)
         if seed < 0:
@@ -345,7 +345,7 @@ class CreatorCommands(SkinCommands):
         row ``spacing`` m apart. ``ranges`` ({slider: [low, high]} in SDs) keeps each drawn person inside them (a
         slider outside its range is moved to the nearest end, the rest held). ``people`` (see new_character) dresses them all
         from one set of skin nodes, each as another person; "" adds no skin. One undo step."""
-        from splatchar.grown.creator import SLIDERS, random_genome, read, solve
+        from .core.grown.creator import SLIDERS, random_genome, read, solve
 
         from . import peoples as PE
         from .skin_commands import mix_of

@@ -38,7 +38,7 @@ def place(p, zero) -> list[float]:
 
 def eyes(package: str) -> list[float]:
     """The point midway between the eyes: the middle of the look's eye parts, else CC4's height at the face's front."""
-    from splatchar.package import read_character
+    from orrunfx.character.core.package import read_character
 
     points = np.asarray(read_character(package).body.points)
     look = Path(package).parent / "look"

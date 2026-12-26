@@ -13,10 +13,10 @@ from orrunfx_testing import check_speed
 from orrunfx.core import native
 from orrunfx.fields import curves as CV
 from orrunfx.unified import sdf_native as SN
-from splatchar.model import deform as DF
-from splatchar.model import nurbs as NB
-from splatchar.model.band import BandStore
-from splatchar.model.recipe import Recipe
+from orrunfx.fields.core import deform as DF
+from orrunfx.fields.core import nurbs as NB
+from orrunfx.fields.core.band import BandStore
+from orrunfx.fields.core.recipe import Recipe
 
 pytestmark = pytest.mark.skipif(not native.has("SdfProgram"), reason="needs the compiled core")
 

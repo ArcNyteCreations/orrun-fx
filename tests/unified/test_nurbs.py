@@ -11,7 +11,7 @@ from scipy.spatial import cKDTree
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.fields import curves as CV
-from splatchar.model import nurbs as NB
+from orrunfx.fields.core import nurbs as NB
 
 P = np.random.default_rng(1).uniform(-0.3, 0.3, (4000, 3))
 

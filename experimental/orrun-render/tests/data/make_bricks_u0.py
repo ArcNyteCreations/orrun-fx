@@ -1,6 +1,6 @@
 """Writes bricks_u0.npz for test_field.py: the U0 reference objects (``orrunfx.unified.baseline.reference_field``,
 ``hard`` and ``smooth``) as brick sets at 64 cells along the longest side, plus probe rays with their true hits on
-the exact field. Run from the main repo (needs orrunfx and its character core, ``pip install ./packages/splatchar``):
+the exact field. Run from the main repo (needs orrunfx and its character core, ``pip install -e .``):
 
     PYTHONPATH=src:experimental/orrun-render/src python experimental/orrun-render/tests/data/make_bricks_u0.py \
         experimental/orrun-render/tests/data

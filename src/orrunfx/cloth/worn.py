@@ -399,7 +399,7 @@ def over_armor(scene, r: dict) -> bool:
 
 def plates(c, d, times) -> tuple[np.ndarray, np.ndarray]:
     """The outside of ``c``'s armor as the body ``d`` moves (the same person, posed alone): points (K, N, 3) and triangles."""
-    from splatchar.flesh.pose import world_from_spec
+    from ..character.core.flesh.pose import world_from_spec
 
     from ..character import armory
     from ..solvers.character import load_character, pose_at

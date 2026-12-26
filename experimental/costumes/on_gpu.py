@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 out = ROOT / "slang-out"
 out.mkdir(exist_ok=True)
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", str(ROOT / "packages" / "splatchar"), "-e", f"{ROOT}[zozo]"], check=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", f"{ROOT}[zozo]"], check=True)
 for left in (2, 1, 0):  # the download fails now and then
     got = subprocess.run([sys.executable, "-m", "orrunfx.solvers.cloth_zozo", "install", "--dest", str(Path(os.environ.get("RUNNER_TEMP", str(ROOT))) / "zozo")],
                          check=False, capture_output=True, text=True)  # fmt: skip

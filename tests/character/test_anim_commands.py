@@ -9,7 +9,6 @@ import json
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
@@ -17,8 +16,8 @@ from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return str(publish(build_plan("biped").character, str(tmp_path_factory.mktemp("biped")), note="biped").path)
 
@@ -90,9 +89,9 @@ def test_skel_info_and_export_of_a_character(engine, tmp_path):
 
 
 def test_g6_clip_to_bvh_and_back_gives_the_same_pose():
-    """G6 second method: a clip written as BVH (splatchar's writer) and read back through the schema adapter poses
+    """G6 second method: a clip written as BVH (the character core's writer) and read back through the schema adapter poses
     the same world matrices."""
-    from splatchar.rig.bvh import read_bvh, write_bvh
+    from orrunfx.character.core.rig.bvh import read_bvh, write_bvh
 
     from orrunfx import skeleton as S
 

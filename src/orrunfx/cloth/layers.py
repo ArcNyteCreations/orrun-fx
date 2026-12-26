@@ -19,7 +19,7 @@ from collections.abc import Sequence
 
 import numpy as np
 from scipy import sparse
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
 LAYER_CLEARANCE = 4.0e-3  # clearance between a layer and the one under it at the start [m]
 SAME_SIDE = 0.7  # cosine: a lower layer counts where its direction from the body is this close to ours
@@ -309,7 +309,7 @@ def _between(p: np.ndarray, q: np.ndarray, r: np.ndarray, s: np.ndarray) -> np.n
 def _near_itself(x: np.ndarray, tris: np.ndarray, need: float) -> tuple[np.ndarray, np.ndarray]:
     """Where a sheet comes within ``need`` of itself, points over triangles and edges over edges: the four points of
     each pair (K, 4) and their weights, the first side's adding up to 1 and the other's to -1."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     size = float(np.linalg.norm(x[tris] - x[tris].mean(1, keepdims=True), axis=2).max(initial=0.0))
     e = np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0)

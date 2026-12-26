@@ -540,7 +540,7 @@ def box_part():
 
 def _more_edges():
     """Sharp-edge records: small batches, a field only Python can read, a mesh, creases next to cell faces."""
-    from splatchar.model.recipe import Recipe
+    from orrunfx.fields.core.recipe import Recipe
 
     from orrunfx.unified import bricks as B
     from orrunfx.unified import materials as M

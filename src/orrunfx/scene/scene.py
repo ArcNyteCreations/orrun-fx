@@ -662,14 +662,13 @@ class HairObject:
 
 @dataclass
 class Character:
-    """An anatomical character (packages/splatchar): bones, muscles, fat and sliding skin, simulated by the
+    """An anatomical character (``orrunfx.character.core``): bones, muscles, fat and sliding skin, simulated by the
     character solver as it moves through ``keys``.
 
-    ``package`` is the character package's root USD layer (made by the char_* commands, e.g.
-    char_create_mhr_character). ``keys`` animate the skeleton (none: it stands in its rest pose); the
+    ``package`` is the character package's root USD layer (made by new_person, new_character
+    or import_body). ``keys`` animate the skeleton (none: it stands in its rest pose); the
     skin and fat follow with slide, sag and jiggle. ``tier`` "hero" runs the full field and skin sim,
-    "background" fewer substeps, "crowd" the skinned field without dynamics, "far" plain skinning. ``flesh`` overrides single solver settings (see
-    char_flesh_settings). ``position`` moves the whole character. ``output`` picks the final look,
+    "background" fewer substeps, "crowd" the skinned field without dynamics, "far" plain skinning. ``flesh`` overrides single solver settings. ``position`` moves the whole character. ``output`` picks the final look,
     the posed mesh or the posed surfels; both stay available. One way: other objects do not push it.
     ``blend`` is how poses go between keys: "limits" (format 3 on: every key is a whole pose, a joint a key
     leaves out is at rest; in the joints' degrees of freedom, kept inside the body's limits), "channels"

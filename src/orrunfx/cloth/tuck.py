@@ -75,7 +75,7 @@ def _beneath(rest: np.ndarray, x: np.ndarray, n: np.ndarray, d: np.ndarray) -> n
     deep = np.flatnonzero(d > GRAZES)
     if not len(deep):
         return d
-    from scipy.spatial import cKDTree
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     at = x[deep] - n[deep] * (d[deep] - UNDER)[:, None]
     far, i = cKDTree(x).query(at, k=12)

@@ -6,7 +6,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
@@ -14,8 +13,8 @@ from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return str(publish(build_plan("biped").character, str(tmp_path_factory.mktemp("biped")), note="biped").path)
 
@@ -150,7 +149,7 @@ def test_a_damaged_pose_library_is_never_wiped(engine, package):
 
 def _twisty(e):
     """Two allowed keys whose plain Euler in-betweens leave the body's limits (found by a seeded search)."""
-    from splatchar.rig import control
+    from orrunfx.character.core.rig import control
 
     from orrunfx.solvers.character import rig_limits
 
@@ -182,7 +181,7 @@ def test_in_betweens_stay_inside_the_limits(engine):
     assert np.allclose(lim.vector(e.char_rig_pose("hero", 1.0)["pose"]), qb, atol=1e-4)
     # the same keys blended the old way leave the limits somewhere along the way
     e.set_param("hero", "blend", "euler")
-    from splatchar.rig import control
+    from orrunfx.character.core.rig import control
 
     c = e.scene.find("hero")
     assert any(not lim.allowed(control.dofs_of(lim, {j: list(v) for j, v in pose_at(c, float(t)).items()}))

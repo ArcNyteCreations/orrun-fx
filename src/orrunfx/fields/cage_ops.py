@@ -2,7 +2,7 @@
 """Field Edit ops on poly cages (Edit mode M2): promotion and Blender's box-modelling verbs on named features.
 
 ``fields.edit`` hands an op here when its feature sits on a cage (or the op is the promotion itself). The cage is
-read from the recipe node, changed by ``splatchar.model.cage_edit`` in the shape's own frame, and written back
+read from the recipe node, changed by ``orrunfx.fields.core.cage_edit`` in the shape's own frame, and written back
 under the same node id, so the part keeps its name, its transform and its place in the tree (a rig's bind on the
 part survives). Values are world metres and degrees, as everywhere in Edit mode; they are turned into the shape's
 frame here. New faces are named after the op (``<op id>#k``), dissolved faces hand their name on through the op
@@ -21,7 +21,7 @@ CAGE_LEVELS = 3
 
 
 def _ce():
-    from splatchar.model import cage_edit
+    from .core import cage_edit
 
     return cage_edit
 
@@ -99,7 +99,7 @@ def _pivot(cv, verts: list[int], op: dict) -> np.ndarray:
 
 def run(w, op: dict, feat: F.Feature, more: list[F.Feature], v) -> None:
     """Apply one op on cage ``feat.owner`` (``more``: the op's other features, from ``with``)."""
-    from splatchar.model.sdf import rotation_matrix
+    from .core.sdf import rotation_matrix
 
     kind = op["op"]
     shape = feat.owner

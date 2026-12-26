@@ -48,7 +48,7 @@ def test_self_test_reports_components(home, tmp_path):
     assert M.main(["--self-test", str(report)]) == 0
     comps = json.loads(report.read_text())["checks"]["components"]["result"]
     assert "zozo" in comps and comps["zozo"]["installed"] is False
-    # the character core steps the stub arm on the CPU when packages/splatchar is installed
+    # the character core steps the stub arm on the CPU
     char = json.loads(report.read_text())["checks"]["character"]
     assert char["ok"], char
     assert char["result"].get("frames") == 2 or "skipped" in char["result"]

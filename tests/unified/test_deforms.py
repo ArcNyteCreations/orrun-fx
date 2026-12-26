@@ -8,7 +8,7 @@ import json
 import numpy as np
 import pytest
 
-from splatchar.model.recipe import Recipe
+from orrunfx.fields.core.recipe import Recipe
 
 BAR = {"kind": "box", "size": [1.0, 0.1, 0.1]}  # long along x
 

@@ -75,7 +75,7 @@ def _read(img: np.ndarray, uv: np.ndarray) -> np.ndarray:
 
 def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
     """("skin", "part", "sheet" (see-through, with its picture), "clear" (cornea, tears) or "left out" per material, notes)."""
-    from splatchar.bodyrig.mesh import components
+    from .core.bodyrig.mesh import components
 
     from . import scan_skin as SS
 
@@ -321,7 +321,7 @@ def _write_png(path: Path, img: np.ndarray) -> None:
 
 def _halves(points, tris, sel) -> tuple[np.ndarray, np.ndarray] | None:
     """The triangles ``sel`` cut in two at the widest gap between its loose pieces along any axis (None: no gap)."""
-    from splatchar.bodyrig.mesh import components
+    from .core.bodyrig.mesh import components
 
     t = welded(points)[tris[sel]]
     pieces, of = np.unique(components(t, len(points))[t[:, 0]], return_inverse=True)

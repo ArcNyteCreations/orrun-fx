@@ -518,7 +518,7 @@ def grow(package: str, settings: dict) -> Hairdo | None:
 @lru_cache(maxsize=6)
 def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
     from scipy.spatial import KDTree
-    from splatchar.package import read_character
+    from .core.package import read_character
 
     from ..hair.field import MeshSurface
     from . import person as P

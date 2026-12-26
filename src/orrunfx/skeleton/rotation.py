@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Rotation math shared by every skeleton (numpy only; no splatchar import).
+"""Rotation math shared by every skeleton (numpy only; no character core import).
 
 Convention everywhere in Orrun FX: joint-local XYZ Euler degrees, ``R = Rz @ Ry @ Rx`` (x applied first), column
 vectors (``M @ p``). A joint's degrees of freedom turn about their own axes (in the joint's bind frame) in list
-order: ``R = R(axis_0, q_0) @ R(axis_1, q_1) @ ...`` (splatchar's ``JointLimits`` rule).
+order: ``R = R(axis_0, q_0) @ R(axis_1, q_1) @ ...`` (the character core's ``JointLimits`` rule).
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ def dof_matrix(axes, deg) -> np.ndarray:
 
 def dofs_of_euler(axes, euler_deg, iters: int = 30) -> np.ndarray:
     """DOF angles (degrees) whose rotation is closest to the XYZ Euler rotation(s), by Gauss-Newton on the
-    matrix entries from zero (splatchar ``control.dofs_of`` rule, so both give the same answer)."""
+    matrix entries from zero (the character core's ``control.dofs_of`` rule, so both give the same answer)."""
     axes = np.asarray(axes, np.float64).reshape(-1, 3)
     E = np.asarray(euler_deg, np.float64)
     single = E.ndim == 1
@@ -86,7 +86,7 @@ def dofs_of_euler(axes, euler_deg, iters: int = 30) -> np.ndarray:
 
 
 def euler_of_dofs(axes, deg) -> np.ndarray:
-    """XYZ Euler degrees of a DOF pose (splatchar ``control.euler_of`` rule)."""
+    """XYZ Euler degrees of a DOF pose (the character core's ``control.euler_of`` rule)."""
     return euler_of_matrix(dof_matrix(axes, deg))
 
 

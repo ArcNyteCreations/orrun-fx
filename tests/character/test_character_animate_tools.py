@@ -7,14 +7,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 
 from orrunfx.core.commands import CommandError, Engine
 
 
 def _package(tmp_path_factory, plan, **kw):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return str(publish(build_plan(plan, **kw).character, str(tmp_path_factory.mktemp(plan)), note=plan).path)
 
@@ -105,7 +104,7 @@ def test_blend_a_library_pose(engine):
 def test_a_pose_crosses_to_a_body_of_other_proportions(tmp_path_factory):
     """Gate A7: a pose made on one quadruped, put on a smaller, longer one: 0 limit violations, and the
     joints both bodies share take its angles as far as the second body allows."""
-    from splatchar.rig import control
+    from orrunfx.character.core.rig import control
 
     from orrunfx.solvers.character import rig_limits
 

@@ -9,7 +9,7 @@ area, viewport, outliner). A second sheet draws the grown bones themselves (fron
 grid): the four bodies, and two parents with two children grown through the family inheritance rule.
 
 Prints ``P2_SHOTS {json}`` (heights, times) and the two sheets as ``VK_SHOT`` lines. Taken once for the owner's
-look; nothing here is a gate (the gates are CPU tests: packages/splatchar/tests/test_grown_skeleton.py).
+look; nothing here is a gate (the gates are CPU tests: tests/anatomy/test_grown_skeleton.py).
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def _fit(img: np.ndarray, w: int, h: int) -> np.ndarray:
 
 def bone_points(gs) -> list[np.ndarray]:
     """Every grown bone chain as world points (rest pose), for drawing."""
-    from splatchar.grown.skeleton import _chain_points_world, _reference
+    from orrunfx.character.core.grown.skeleton import _chain_points_world, _reference
 
     ref_sk, _b, _h, chains = _reference()
     return [gs.world(j, p) for j, p in _chain_points_world(ref_sk, chains, tuple(chains))]
@@ -121,9 +121,9 @@ def bones_sheet(people: list[tuple[str, object]], path: Path) -> None:
 def family(seed: int = 5):
     """Two parents drawn from the population and two children through the family inheritance rule (resemblance
     0.5, the app's default), every skeleton trait inherited with its own heritability."""
-    from splatchar.family.inherit import inherit_value, trait_rng
-    from splatchar.grown import skeleton as G
-    from splatchar.grown.creator import random_genome
+    from orrunfx.character.core.family.inherit import inherit_value, trait_rng
+    from orrunfx.character.core.grown import skeleton as G
+    from orrunfx.character.core.grown.creator import random_genome
 
     mum, dad = random_genome(seed, 0.0), random_genome(seed + 1, 1.0)
     own = dict(zip(G.measure_names(), G.stats()["own_heritability"], strict=True))
@@ -211,7 +211,7 @@ def main(out: Path) -> int:
     rep["app_sheet"] = [n for n, _g in grabs]
 
     step("bone sheets")
-    from splatchar.grown.creator import Genome, solve
+    from orrunfx.character.core.grown.creator import Genome, solve
 
     people = []
     for name, opts, sliders in BODIES:

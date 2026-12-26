@@ -150,7 +150,7 @@ def _crystal_run(t=20.0, cell=0.001):
 
 
 def test_a_crystal_cluster_grows_from_seeds_with_memory_only_in_the_band():
-    from splatchar.model.band import SPAN, get
+    from orrunfx.fields.core.band import SPAN, get
 
     rock, gr, r = _crystal_run()
     cs = G.crystals(rock, gr[0], 20.0, 0.001)

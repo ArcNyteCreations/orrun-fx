@@ -1033,9 +1033,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         animated_box (half_extents, keys: [{time, position, rotation}]);
         mesh_collider (source: a USD file, prim, start, position, friction; or points and triangles) - see
         import_character for InsideOut characters;
-        character (package: the root USD layer of a character package from the char_* commands; keys:
+        character (package: the root USD layer of a character package from new_character or import_body; keys:
         [{time, pose: {joint: [x, y, z] degrees}}] to animate the skeleton, none = rest pose; tier hero |
-        background | crowd | far; flesh: solver settings to override, see char_flesh_settings; position;
+        background | crowd | far; flesh: solver settings to override; position;
         output mesh | surfels, the final look) -
         bones, muscles, fat and sliding skin, read back with char_skin and cached by export_cache;
         snap (a, a_where, b, b_where: two points that join, e.g. a garment's "panel:edge:k" or a strap's
@@ -4296,10 +4296,6 @@ def _check_materials(obj) -> None:
 
         body_frames(obj)  # reads the USD now, so a bad file or prim is reported here, not at build
     elif isinstance(obj, Character):
-        from ..character import available
-
-        if not available():
-            raise ValueError("characters need the character core: pip install ./packages/splatchar")
         V.check_character(obj)
         from ..solvers.character import check_character
 

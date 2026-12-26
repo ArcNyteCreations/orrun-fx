@@ -10,7 +10,7 @@ with q the heat flux on the surface [W/m^2], rho, c and L the part's density, sp
 (destruction/materials.py) and T_start its temperature before heating. This is the energy balance of a
 melting front with the heat going into the metal that melts (no conduction into the rest of the part), which is
 how a cutting torch or a thermal lance behaves once the front is moving. The change is stored in a
-``splatchar.model.band.BandStore`` (8 x 8 x 8 vertex tiles near the surface only) and the field reads it
+``orrunfx.fields.core.band.BandStore`` (8 x 8 x 8 vertex tiles near the surface only) and the field reads it
 through a ``band`` recipe node, so the exact formula underneath stays as it was.
 
 Every bit of volume the band takes away is counted (each band vertex owns one cell, the solid share of a
@@ -76,7 +76,7 @@ class Torch:
 
 @dataclass
 class MeltResult:
-    band: str  # the store's id in splatchar.model.band.STORES
+    band: str  # the store's id in orrunfx.fields.core.band.STORES
     store: object
     drops: np.ndarray  # (N, 3) where each drop left the part
     masses: np.ndarray  # (N,) kg
@@ -112,7 +112,7 @@ def recede(f: FieldModel, source, rate, density: float, duration: float, cell: f
     source (each face gets its projected share). The material taken away (``density`` kg/m^3) leaves as drops
     or grains of the same mass. With ``pending`` (tile -> [mass, mass moment], carried from the last call)
     material short of a whole drop waits there for the next call instead of leaving as a small drop."""
-    from splatchar.model.band import SPAN, BandStore
+    from .core.band import SPAN, BandStore
 
     torch = source
     if duration < 0 or cell <= 0:
@@ -321,7 +321,7 @@ def melt_at(f: FieldModel, heat: list, material, frame: float, fps: float, cell:
     want = int(np.floor(frame + 1e-9))
     s = _SEQ.get(key)
     if s is None or s[0] > want:
-        from splatchar.model.band import BandStore
+        from .core.band import BandStore
 
         s = [0, BandStore(cell), [], [], [], {}]
     fr, store, drops, masses, times, pending = s
@@ -609,7 +609,7 @@ def erode_at(f: FieldModel, jets: list, material, frame: float, fps: float, cell
     want = int(np.floor(frame + 1e-9))
     s = _SEQ.get(key)
     if s is None or s[0] > want:
-        from splatchar.model.band import BandStore
+        from .core.band import BandStore
 
         s = [0, BandStore(cell), [], [], [], {}]
     fr, store, drops, masses, times, pending = s

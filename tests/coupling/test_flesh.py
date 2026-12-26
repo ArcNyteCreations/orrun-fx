@@ -8,10 +8,11 @@ import copy
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("slangpy")
 pytest.importorskip("newton")
 pytest.importorskip("pxr")
+
+from orrunfx_stub_arm import stub_arm_package  # noqa: E402
 
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 from orrunfx.core.simulation import Simulation  # noqa: E402
@@ -34,7 +35,7 @@ def device():
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory):
-    return Engine().char_create_stub_character(out_dir=str(tmp_path_factory.mktemp("arm")), name="Arm")["path"]
+    return stub_arm_package(tmp_path_factory.mktemp("arm"))
 
 
 def arm_scene(package, mode="lagged", keys=None, density=None, z=1.48, backend="unified"):
@@ -64,8 +65,8 @@ def test_flesh_run_by_substeps_is_the_flesh_run_by_frames(package, sheet, monkey
         load = C.load_character
 
         def with_sheet(c):
-            from splatchar.muscles import triangles
-            from splatchar.sheet import seed_sheet
+            from orrunfx.character.core.muscles import triangles
+            from orrunfx.character.core.sheet import seed_sheet
 
             ch = copy.copy(load(c))  # the loader keeps its own for later scenes
             ch.sheet = seed_sheet(ch.body.points, triangles(ch.body), 0.01, ch.body.joint_indices, ch.body.joint_weights)

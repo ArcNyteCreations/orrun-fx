@@ -7,9 +7,9 @@ import json
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar.model.band")
+pytest.importorskip("orrunfx.fields.core.band")
 
-from splatchar.model.band import SPAN, BandStore
+from orrunfx.fields.core.band import SPAN, BandStore
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.destruction.materials import structural

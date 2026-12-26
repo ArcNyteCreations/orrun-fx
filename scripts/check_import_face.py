@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import warp as wp
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parents[1] / "packages/splatchar/src")]
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]
 
 from PIL import Image  # noqa: E402
 

@@ -1,7 +1,7 @@
 # Welding: weld beads, spot welds and heat tint on fields
 
 Built in the modeling build (docs/plans/modeling-build.md, part E; owner wish 2026-12-16: welds are everywhere in
-real mechanisms but rare in 3D tools). Code: `splatchar/model/weld.py` (the bead's distance field),
+real mechanisms but rare in 3D tools). Code: `fields/core/weld.py` (the bead's distance field),
 `src/orrunfx/fields/weld.py` (seam finding, presets, spatter, tint), `core/weld_nodes.py`,
 `fields/weld_commands.py`. Tests: `tests/unified/test_welds.py`.
 

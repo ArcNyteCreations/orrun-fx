@@ -123,7 +123,7 @@ def _stands(c, lim, m: Clean, at: np.ndarray) -> list[tuple[int, int, int, np.nd
 def planted(c, lim, m: Clean) -> tuple[Clean, list]:
     """The motion with every foot that stands kept on its spot, and those stands."""
     from scipy.ndimage import gaussian_filter1d
-    from splatchar.rig import fullbody as FB
+    from .core.rig import fullbody as FB
 
     tr = track(c, lim, m)
     stands = _stands(c, lim, m, tr.joints)
@@ -196,7 +196,7 @@ def _inside(lim, Q: np.ndarray) -> np.ndarray:
 
 def _joints_at(lim, names: list[str], table: np.ndarray, want: list[int]) -> np.ndarray:
     """(N, len(want), 3) where joints are in the world, straight from a table of angles."""
-    from splatchar.rig.control import _euler_rotations
+    from .core.rig.control import _euler_rotations
 
     order, _ = lim._chain(want)
     N, col = len(table), {j: i for i, j in enumerate(names)}
@@ -253,7 +253,7 @@ def _dofs_near(lim, m: Clean):
     """(angles (n, 3 joints), which rows) -> degrees of freedom, for angles near the motion's own: worked out along the slope there,
     a hundred times quicker than from nothing."""
     from scipy.spatial.transform import Rotation as Rot
-    from splatchar.rig.control import _dof_rotations
+    from .core.rig.control import _dof_rotations
 
     Q, h = dofs(lim, m), 0.01
     E = m.E.reshape(len(m.E), -1)

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """P1 of "grow bodies from anatomy": a member's hand grown from its traits, as a C1 source and a C3 pose.
 
-``splatchar.grown.GrownHand`` grows the bones, tissue and skin envelope from the member's traits. Here that hand
+``orrunfx.character.core.grown.GrownHand`` grows the bones, tissue and skin envelope from the member's traits. Here that hand
 becomes what the C1 stores and C3 shell already take:
 
 - ``GrownHandSource``: a ``CharacterSource`` whose skin is the grown hand's own closed mesh (a fixed-topology
@@ -28,7 +28,7 @@ from . import posing as P
 from .skin_surface import CharacterSource, SkinSurface
 
 if TYPE_CHECKING:
-    from splatchar.grown import GrownHand
+    from .core.grown import GrownHand
 
 SKIN_LEVELS = 2  # Loop levels over the ~1.2 mm template: ~0.3 mm triangles, as fine as the hero store's cell
 CUT = -0.045  # the grown skin's mesh ends 4.5 cm up the forearm (past the hero store's 3 cm reach)
@@ -61,8 +61,8 @@ def bone_joint(b: str, side: str) -> str:
 def member_params(member: CharacterSource):
     """Grown-hand parameters from a member: its sex modifier (0 female .. 1 male; 0.5 when unset), stature and
     heritable hand traits."""
-    from splatchar.family.species import height_of
-    from splatchar.grown import hand_params
+    from .core.family.species import height_of
+    from .core.grown import hand_params
 
     sex = float(member.modifiers.get("sex", 0.5)) if member.modifiers else 0.5
     t = {
@@ -96,12 +96,12 @@ class GrownHandModel:
 
 
 def grow_member_hand(member: CharacterSource, side: str = "l", params=None, iters: int = 6) -> GrownHandModel:
-    """Grow a member's hand: its bones from its traits, the skin template (``splatchar.grown.skin``) registered
+    """Grow a member's hand: its bones from its traits, the skin template (``orrunfx.character.core.grown.skin``) registered
     onto them with every bone kept inside, eased onto the member's own forearm skin."""
-    from splatchar.grown import GrownHand
-    from splatchar.grown.hand import SKIN, _edges
-    from splatchar.grown.skin import clear_bones, register, relax
-    from splatchar.grown.skin_field import SkinField
+    from .core.grown import GrownHand
+    from .core.grown.hand import SKIN, _edges
+    from .core.grown.skin import clear_bones, register, relax
+    from .core.grown.skin_field import SkinField
 
     if side != "l":
         raise NotImplementedError("P1 grows the left hand (the right is its mirror, P2)")
@@ -111,7 +111,7 @@ def grow_member_hand(member: CharacterSource, side: str = "l", params=None, iter
     # swollen smoothly where a bone comes nearer than the thinnest real cover
     v, f, cap = register(dict(zip(hand.joints, hand.joint_pos)), breadth=params.hand_breadth)
     v = clear_bones(hand, relax(v, f, fixed=cap), f, fixed=cap)
-    # the sheet is only the posing cage: its shape is the measured skin field's (splatchar.grown.skin_field),
+    # the sheet is only the posing cage: its shape is the measured skin field's (orrunfx.character.core.grown.skin_field),
     # read through this member's bones; the skin bricks bake from that field itself (grown_source)
     skin_field = SkinField.load()
     for _ in range(8):  # onto the field a little at a time, evening the cage out in between (no bunching, no folds)
@@ -147,7 +147,7 @@ def grow_member_hand(member: CharacterSource, side: str = "l", params=None, iter
 @functools.lru_cache(maxsize=1)
 def _skin_field():
     """The measured skin field (read once)."""
-    from splatchar.grown.skin_field import SkinField
+    from .core.grown.skin_field import SkinField
 
     return SkinField.load()
 
@@ -202,12 +202,12 @@ def grown_source(member: CharacterSource, model: GrownHandModel, levels: int = S
 
 class FieldDistance:
     """The grown hand's skin distance (world points): the measured skin field read through the member's bones
-    (``splatchar.grown.skin_field``), so the skin bricks bake from the field and not from the posing cage. The
+    (``orrunfx.character.core.grown.skin_field``), so the skin bricks bake from the field and not from the posing cage. The
     cage's mesh answers closest-point questions, and its distance takes over up the forearm, where the field ends
     and the member's own skin carries on."""
 
     def __init__(self, mesh, model: GrownHandModel):
-        from splatchar.grown.skin_field import SkinField
+        from .core.grown.skin_field import SkinField
 
         self.mesh, self.model, self.field = mesh, model, SkinField.load()
         self.closest = mesh.closest
@@ -262,7 +262,7 @@ class HandSkeleton:
 
 
 def _owner(m: GrownHandModel) -> np.ndarray:
-    from splatchar.grown.hand import skin_owner
+    from .core.grown.hand import skin_owner
 
     return skin_owner(m.hand, m.bind[0])
 
@@ -387,7 +387,7 @@ class GrownHandPose(P.CharacterPose):
     ) -> tuple:
         if solver != "anatomy":
             raise ValueError(f"a grown hand is posed by its anatomy, not {solver!r}")
-        from splatchar.grown.skin import clear_bones
+        from .core.grown.skin import clear_bones
 
         m = self.model
         hw = self.hand_world(world)
@@ -414,7 +414,7 @@ class GrownHandPose(P.CharacterPose):
                 x, _p2, res, it2 = P.resolve_contact(x, m.faces, skip=self.ctrl_inside, reach=CREASE_REACH, only=moved)
                 it += it2
         # skin is never thinner than itself over bone, whatever the passes above did to a vertex or two
-        from splatchar.grown.hand import SKIN
+        from .core.grown.hand import SKIN
 
         x = np.where((m.seam > 0)[:, None], x, m.hand.keep_off_bones(x, hw, least=SKIN + 0.00005))
         self.last_ctrl = x
@@ -430,7 +430,7 @@ class GrownHandPose(P.CharacterPose):
         each joint's turn (knuckles standing out of a fist, the pads bunching in the creases), read from the skin
         field at each sheet vertex's rest place and applied along the posed normal. On the sheet, not the cage:
         the cage's ~1.2 mm triangles are too coarse for the valleys between knuckles."""
-        from splatchar.grown.skin_field import joint_turns, turn_features
+        from .core.grown.skin_field import joint_turns, turn_features
 
         full = super().sheet_points(member_points)
         field = _skin_field()
@@ -448,14 +448,14 @@ class GrownHandPose(P.CharacterPose):
         if POSE_CARRY:
             # the change was measured against the scans' skin carried by the smooth bone weights (pull_back.py):
             # the sheet starts from that same carry, so the change lands on what it was learned on
-            from splatchar.grown.skin_field import carry
+            from .core.grown.skin_field import carry
 
             maps = np.stack([turns[b][:3, :] for b in m.hand.bones])
             moved = m.to_world(carry(m.hand, rest, maps))
             full = full + (moved - full) * fade[:, None]
         full = full + _vertex_normals(full, faces) * out[:, None]
         # the sheet between cage vertices, and the change, may cut into a bone: never thinner than the skin
-        from splatchar.grown.hand import SKIN
+        from .core.grown.hand import SKIN
 
         on = fade > 0
         x = m.to_hand(full[on])
@@ -487,7 +487,7 @@ class GrownHandPose(P.CharacterPose):
         """Contact moves skin without knowing the bones under it (a thumb tip pressed on a finger is pushed into
         that finger's bone): skin is moved back out to its own thickness over bone, and contact runs again on
         just what moved, a few rounds."""
-        from splatchar.grown.hand import SKIN
+        from .core.grown.hand import SKIN
 
         m = self.model
         faces = np.asarray(self.surface.faces, np.int64)
@@ -589,7 +589,7 @@ def shape_gate(model: GrownHandModel, sex: float) -> dict:
     """Each measure against ANSUR II for the member's sex: its z score, and pass when within the survey's 1st-99th
     percentile (|z| < 2.33). The palm's share of the hand length is checked too (it catches a hand of the right
     length with the wrong finger/palm split)."""
-    from splatchar.grown.hand import reference
+    from .core.grown.hand import reference
 
     m = measure(model)
     out = {}
@@ -725,9 +725,9 @@ def _posed_bone_points(h, world, bones, every: int = 3) -> np.ndarray:
 def _clearance(h, maps, bones, against) -> float:
     """How far ``against``'s skin stays from ``bones`` in the pose ``maps`` (the least signed distance at the
     posed bone points; m, negative where that skin reaches into the bones). The skin is the measured field
-    (``splatchar.grown.skin_field``): the palm does not move in a fist, so its skin is the rest field itself; a
+    (``orrunfx.character.core.grown.skin_field``): the palm does not move in a fist, so its skin is the rest field itself; a
     finger's is the rest field carried by each of its segments, read where that segment is the nearest bone."""
-    from splatchar.grown.skin_field import bone_weights
+    from .core.grown.skin_field import bone_weights
 
     field = _skin_field()
     world = maps @ h.rest_world()  # rest -> posed maps to posed joint frames

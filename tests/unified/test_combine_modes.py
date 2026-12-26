@@ -16,7 +16,7 @@ R = 0.03
 
 
 def _recipe(kind: str, blend: str, steps: int = 4):
-    from splatchar.model.recipe import Recipe
+    from orrunfx.fields.core.recipe import Recipe
 
     nodes = {"a": {"kind": "box", "size": [0.3, 0.3, 0.1]},
              "b": {"kind": "cylinder", "radius": 0.06, "height": 0.3, "transform": {"translate": [0.03, 0.0, 0.05]}},
@@ -42,7 +42,7 @@ def test_numpy_core_and_warp_agree(kind, blend):
         np.testing.assert_allclose(got, want, rtol=0, atol=1e-9)
     wp = pytest.importorskip("warp")
     wp.config.quiet = True
-    from splatchar.model.gpu import GpuField
+    from orrunfx.fields.core.gpu import GpuField
 
     gpu = GpuField(r, "cpu").distance(p)
     np.testing.assert_allclose(gpu, want, rtol=0, atol=1e-5)  # float32 on the device

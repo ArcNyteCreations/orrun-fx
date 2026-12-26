@@ -224,7 +224,7 @@ near-photoreal mesh with our rig, and bones, fat and muscle add only subtle deta
 (owner, Dec 19). The table below is the Dec 14 plan.
 
 Plan (Claude doc): https://claude.ai/artifact/2HPx6Gji7bPRBf5MeNPWx4 (judge round taken; "Decisions after the judge
-round" section wins). Current code: `packages/splatchar` (MHR skeleton, anatomy SDF body, XPBD skin/fat, family
+round" section wins). Current code: `src/orrunfx/character/core` (MHR skeleton, anatomy SDF body, XPBD skin/fat, family
 traits, creation backend) and the anatomical rig (`docs/characters/`).
 
 - A character = brick stores (body plus separate hero stores for hands and face at about 0.25 mm, as instances).

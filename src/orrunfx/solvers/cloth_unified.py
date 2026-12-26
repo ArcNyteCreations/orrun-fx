@@ -379,7 +379,7 @@ class UnifiedClothSolver(ClothSolver):
 
     def _meets_live(self, character, two_way: bool) -> bool:
         # no flesh to press on a crowd or far character, but its skin still moves only with its keys
-        from splatchar.flesh.solver import FleshSettings
+        from ..character.core.flesh.solver import FleshSettings
 
         sim = FleshSettings.preset(character.tier, **character.flesh).mode == "sim"
         from .character import moves_until

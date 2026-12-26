@@ -25,10 +25,10 @@ def _parents(nodes: dict) -> dict[str, str]:
 
 
 def _affine(t: dict | None) -> tuple[np.ndarray, np.ndarray]:
-    """A recipe ``transform`` (translate, rotate, scale: splatchar.model.recipe._to_world) as (A, b)."""
+    """A recipe ``transform`` (translate, rotate, scale: orrunfx.fields.core.recipe._to_world) as (A, b)."""
     if not t:
         return np.eye(3), np.zeros(3)
-    from splatchar.model import sdf
+    from ..fields.core import sdf
 
     A = np.eye(3) * float(t.get("scale", 1.0))
     if "rotate" in t:
@@ -38,7 +38,7 @@ def _affine(t: dict | None) -> tuple[np.ndarray, np.ndarray]:
 
 def _half(n: dict) -> np.ndarray:
     try:
-        from splatchar.model.recipe import _local_corners
+        from ..fields.core.recipe import _local_corners
 
         c = np.asarray(_local_corners(n), np.float64).reshape(-1, 3)
         h = 0.5 * (c.max(0) - c.min(0))

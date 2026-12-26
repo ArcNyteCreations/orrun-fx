@@ -1893,7 +1893,7 @@ class EditMode(QObject):
                     elif m.kind == "scale":
                         pts = piv + (pts - piv) * np.asarray(v, float)
                     elif m.kind == "rotate":
-                        from splatchar.model import sdf
+                        from ..fields.core import sdf
 
                         R = sdf.rotation_matrix(v)
                         pts = piv + (pts - piv) @ R.T

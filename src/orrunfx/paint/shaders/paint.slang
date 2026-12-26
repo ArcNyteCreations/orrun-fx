@@ -2,7 +2,7 @@
 // Paint on bricks (P1, orrunfx.paint): every level-0 tile texel of a brick store is a paint sample. Kernels:
 //   ps_surface  texel -> its point on the zero set (along the facing axis) and the field normal there
 //   ps_bakes    curvature, cavity, ambient occlusion and thickness from the SDF (the paint stack's masks)
-//   ps_stack    the layer stack (splatchar.paint.layers.evaluate's maths, compiled by orrunfx.paint.stack)
+//   ps_stack    the layer stack (orrunfx.paint.core.layers.evaluate's maths, compiled by orrunfx.paint.stack)
 //   ps_dabs     a brush stroke's coverage per sample;  ps_project  a camera image projected on the samples
 // Distances come from simkit's brick reader (bricks.slang over the renderer's brick_read.slang).
 import bricks;
@@ -108,7 +108,7 @@ void ps_surface(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 tiles 
 // ---- bakes ---------------------------------------------------------------------------------------------------------
 // samples: 8 floats a sample (p, ok, n, 0) in store-local units; params: edge width, cavity width, ao distance,
 // thickness distance, cell, ao rays, thickness rays, curvature scale (local units per metre).
-// out (nb a sample): curvature in -1..1, ao 1 = open, cavity 0..1, thickness 1 = thick  (splatchar's bakes' ranges)
+// out (nb a sample): curvature in -1..1, ao 1 = open, cavity 0..1, thickness 1 = thick  (the paint core's bakes' ranges)
 float3 surface_normal(BrickArrays* b, int s, inout float3 q)
 {
     float4 dg = brick_query(*b, s, q);
@@ -124,7 +124,7 @@ float3 surface_normal(BrickArrays* b, int s, inout float3 q)
 }
 
 // mean curvature x 2 (the divergence of the unit normal along the surface: 2 / r on a sphere of radius r), over
-// a step of half the edge width, mapped as splatchar's bake: tanh(div n * w / 2), convex positive
+// a step of half the edge width, mapped as the paint core's bake: tanh(div n * w / 2), convex positive
 float curvature(BrickArrays* b, int s, float3 p, float3 n, float w)
 {
     float h = 0.5 * w;
@@ -194,7 +194,7 @@ void ps_bakes(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
     if ((want & 8) != 0) o[3] = 1.0 - hits(pc.bricks, store, p, -n, pc.b1, int(q[6]), q[3] * u, cell, i);
 }
 
-// ---- noise (splatchar.paint.noise, the same hash bit for bit) -----------------------------------------------------
+// ---- noise (orrunfx.paint.core.noise, the same hash bit for bit) -----------------------------------------------------
 float hash3(int3 c, uint seed)
 {
     uint h = (uint(c.x) * 0x8DA6B343u) ^ (uint(c.y) * 0xD8163841u) ^ (uint(c.z) * 0xCB1AB31Fu) ^ (seed * 0x9E3779B1u);
@@ -236,7 +236,7 @@ float fbm_q(float3 q, int oct, float rough, int seed)
     return clamp(0.5 + (v - 0.5) * (1.6 + 0.4 * float(min(oct, 4))), 0.0, 1.0);
 }
 
-// ---- grooves (splatchar.paint.noise.groove_*) ----------------------------------------------------------------------
+// ---- grooves (orrunfx.paint.core.noise.groove_*) ----------------------------------------------------------------------
 struct Groove { int pattern; int profile; float3 a; float3 f; float3 c; float radius; float pitch; float streak;
                 float jitter; int seed; float band; };
 
@@ -296,7 +296,7 @@ float groove_height(Groove s, float3 q)
     return 0.5 + 0.5 * cos(2.0 * PI * (q.x + s.jitter * wob));
 }
 
-float groove_band(Groove s, float3 q)  // coarse streak bands (splatchar noise.groove_band)
+float groove_band(Groove s, float3 q)  // coarse streak bands (paint.core.noise.groove_band)
 {
     float b = 1.0 / s.band;
     return value_noise(q * float3(b, b, 1.0) + 3.3, uint(s.seed + 2));

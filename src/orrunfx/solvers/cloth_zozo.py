@@ -1705,6 +1705,7 @@ def install(dest: str, tag: str = "", token: str | None = None) -> str:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
             return json.load(r)
 
+    releases: list[dict[str, Any]]
     if tag == "latest":
         # ours first ("zozo-..." tags among the app's own releases), then upstream's newest solver release
         # (it also publishes Blender add-on releases, tagged "addon-...")

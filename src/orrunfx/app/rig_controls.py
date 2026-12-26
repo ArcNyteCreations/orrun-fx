@@ -4,7 +4,7 @@
 With the Pose tool on and a character selected, every joint that turns gets a control in the viewport,
 drawn through the handle layer (the same path as the node handles, both viewports): a ring on a joint,
 a box on a limb end (hand, foot, paw, tail tip), and the bones between them. Dragging a control moves
-that point by IK (``splatchar.rig.control``): the joints above it turn, never past what ligaments,
+that point by IK (``orrunfx.character.core.rig.control``): the joints above it turn, never past what ligaments,
 muscles, bone and flesh allow. Releasing keys the pose at the current frame, one undo step.
 
 Each control is tinted by how much room its joint has left: steel (``rig.room``), amber
@@ -31,7 +31,7 @@ from .names import (
 
 RING_PX = 7.0  # ring radius on screen, logical pixels
 BOX_PX = 12.0
-NEAR = 0.35  # margin below which a control turns amber (splatchar.rig.control.WARN)
+NEAR = 0.35  # margin below which a control turns amber (orrunfx.character.core.rig.control.WARN)
 LIMIT = 0.05  # and red
 
 ONION_ALPHA = 0.55
@@ -50,7 +50,7 @@ def token_for(margin: float) -> str:
 
 
 def nice(joint: str) -> str:
-    from splatchar.rig.control import _nice
+    from ..character.core.rig.control import _nice
 
     return _nice(joint)
 
@@ -174,7 +174,7 @@ class RigControls:
         self.hips: str | None = None  # the joint that carries the whole body
         self.pins: dict[str, bool] = {}  # clicked: True holds, False lets go of a foot that would hold
         self._standing: list[str] = []  # what holds without a click (planted feet, pose_pin)
-        self._pull = None  # the whole-body drag under way (splatchar.rig.fullbody.Drag)
+        self._pull = None  # the whole-body drag under way (orrunfx.character.core.rig.fullbody.Drag)
         self.root4 = np.zeros(4)  # the body's x, y, z, yaw at the current frame (what ``root`` is made of)
         self.tween_mode = "tween"
         self.tweening = False  # the In-between slider is held: the controls show its pose, nothing is keyed yet
@@ -266,7 +266,7 @@ class RigControls:
         return [RigGizmo(self)] if self.positions else []
 
     def load(self, name: str, obj: dict | None = None) -> None:
-        from splatchar.rig import control
+        from ..character.core.rig import control
 
         from ..character.commands import _rig_limits
 
@@ -334,7 +334,7 @@ class RigControls:
 
     def _ghosts(self, obj: dict) -> list[tuple[str, dict[str, np.ndarray]]]:
         """The poses of the nearest keys before and after the playhead (none on that side: nothing)."""
-        from splatchar.rig import control
+        from ..character.core.rig import control
 
         from ..solvers.character import pose_at
 
@@ -357,7 +357,7 @@ class RigControls:
         return out
 
     def _update(self) -> None:
-        from splatchar.rig import control
+        from ..character.core.rig import control
 
         lim = self.lim
         _, t = lim.world(np.asarray(self.q, float)[None])
@@ -468,7 +468,7 @@ class RigControls:
         self.w.viewport.update()
 
     def on_drag(self, gizmo, part: str, args: dict, final: bool) -> None:
-        from splatchar.rig import control
+        from ..character.core.rig import control
 
         if part not in self.positions or self.lim is None:
             return
@@ -504,7 +504,7 @@ class RigControls:
         self.w.viewport.update()
 
     def _begin_pull(self, part: str):
-        from splatchar.rig import fullbody as FB
+        from ..character.core.rig import fullbody as FB
 
         assert self.lim is not None
         pins = [FB.pin_here(self.lim, self.q, j) for j in sorted(self.held() - {part}, key=self.lim.sk.index)]
@@ -546,7 +546,7 @@ class RigControls:
         self._mirrored("flip")
 
     def _mirrored(self, side: str) -> None:
-        from splatchar.rig import control
+        from ..character.core.rig import control
 
         if not self.name or self.lim is None:
             return
@@ -951,7 +951,7 @@ def _ups(lim, j: int) -> list[int]:
 
 
 def control_euler(lim, q) -> dict:
-    from splatchar.rig import control
+    from ..character.core.rig import control
 
     return control.euler_of(lim, np.asarray(q, float))
 

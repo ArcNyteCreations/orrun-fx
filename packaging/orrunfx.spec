@@ -49,13 +49,6 @@ d, b, h = collect_all("pxr")
 datas += d
 binaries += b
 hidden += h
-# Characters (packages/splatchar, the light core only: numpy, Warp, USD). Its kernels compile from
-# source like Orrun FX's, so it ships as .py; its data JSON files, the body that measures
-# imported ones (character/import_body.py) and their licence notice go too.
-# The extras (torch, gsplat) never go into the app: they run in a python-tool component.
-if importlib.util.find_spec("splatchar") is not None:
-    datas += collect_data_files("splatchar", includes=["data/*.json", "data/mhr_lod1.npz", "data/NOTICE.md"])
-    hidden += collect_submodules("splatchar", filter=lambda n: not n.startswith("splatchar.mcp_server"))
 # Simulated muscle, fat and skin (flesh/): the bones and muscles it fits into a character, with their licence notice
 datas += collect_data_files("orrunfx", includes=["flesh/data/*.npz", "flesh/data/NOTICE.md"])
 # Orrun Render (experimental/orrun-render) and SlangPy: the Slang renderer and viewport. orrunrender ships as
@@ -107,7 +100,7 @@ a = Analysis(  # noqa: F821
     hiddenimports=hidden,
     excludes=["tkinter", "matplotlib", "pytest"],
     # Warp compiles kernels from their Python source, so packages that define kernels ship as .py files
-    module_collection_mode={"warp": "py", "newton": "py", "orrunfx": "py", "splatchar": "py", "orrunrender": "py"},
+    module_collection_mode={"warp": "py", "newton": "py", "orrunfx": "py", "orrunrender": "py"},
 )
 pyz = PYZ(a.pure)  # noqa: F821
 exe = EXE(  # noqa: F821

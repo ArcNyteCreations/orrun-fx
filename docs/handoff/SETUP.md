@@ -45,7 +45,7 @@ The trimmer pipes pytest, cargo, maturin, pip/uv, npm, make and `gh run view --l
 
 ```bash
 python -m venv /home/user/venv-fx && . /home/user/venv-fx/bin/activate
-pip install -e 'orrun-fx[dev]' -e orrun-fx/packages/splatchar
+pip install -e 'orrun-fx[dev]'
 pytest -q    # see docs/TESTING.md; run only the tests you touched before pushing
 ```
 

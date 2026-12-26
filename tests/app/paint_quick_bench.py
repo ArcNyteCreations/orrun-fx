@@ -17,7 +17,7 @@ from orrunfx.paint.gpu import gpu
 
 
 def main() -> dict:
-    from splatchar.model.recipe import EXTERNALS
+    from orrunfx.fields.core.recipe import EXTERNALS
 
     gpu()  # raises where there is no Vulkan device (the app only logs it, and no paint would ever come)
     quick.WORTH, PN.BATCH = 1, 1 << 13  # a small box cooks as a big object does

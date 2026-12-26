@@ -49,7 +49,7 @@ import numpy as np
 LAMBDA = np.arange(360.0, 831.0, 1.0)
 SKIN_MODELS = ("layered", "absorbing")
 EPIDERMIS_MUSP = 110.0  # epidermis reduced scattering, cm^-1, wavelength-flat (NIST fit; published 50-100+)
-DERMIS_SCATTER = 0.9  # the layered model's dermis reduced scattering, times Jacques's (NIST fit; splatchar skin_optics)
+DERMIS_SCATTER = 0.9  # the layered model's dermis reduced scattering, times Jacques's (NIST fit; orrunfx.character.skin_optics)
 # only this much of the epidermis scatters (the living epidermis and an ordinary stratum corneum, as on the NIST
 # forearms): a palm's or sole's thick horny layer is compact keratin that absorbs and passes light. Scattering
 # through all of it (0.45 mm) made palms 16 L* lighter than the forearm and near white; measured palms are a few L*

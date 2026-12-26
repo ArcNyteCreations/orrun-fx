@@ -47,8 +47,7 @@ def test_tables_match_coefficients():
 
 def test_epidermis_buffer_matches_the_colour_model():
     """The kernels' slab table (sss.slang epi_slab reads it) gives the colour model's slab answers."""
-    pytest.importorskip("splatchar")
-    from splatchar.family import skin_optics as so
+    from orrunfx.character import skin_optics as so
 
     buf = skin.epidermis_buffer()
     na, ns = int(buf[0, 2]), int(buf[0, 3])

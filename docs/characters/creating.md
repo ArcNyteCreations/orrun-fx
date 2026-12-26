@@ -1,6 +1,6 @@
 # Creating characters
 
-`splatchar.create` is the backend behind the Orrun FX Character tab: it makes new hero and
+`orrunfx.character.core.create` is the backend behind the Orrun FX Character tab: it makes new hero and
 background characters without Blender. It is pure numpy, and it works on a fresh install, because
 the bundled body has synthetic identity modes. With the MHR assets (`MHR_ASSETS`) it uses MHR's own
 45 identity shapes.
