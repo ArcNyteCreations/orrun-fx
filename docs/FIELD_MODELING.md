@@ -632,10 +632,10 @@ The Warp evaluator still falls back to numpy for them.
 **Field Filter** (`fields/filters.py`): fillet (rounds inside corners only), round, chamfer and chamfer_inside (flat
 bevels with sharp rims, `fields/bevels.py`), smooth (MBO steps: gaussian and
 redistance), laplacian, gaussian, median and redistance, over a band of the field on a grid of `cell` (0 picks one),
-written back as a band store. Version 2 (new nodes; Upgrade an old one) stores fillet, round and the blurs as the new
+written back as a band store. It stores fillet, round and the blurs as the new
 surface's own distances, joined with the field by min, max or set (`band` with `op`): a correction to a field with a
 crease carries the crease's kink through the fillet. A fillet round a post is within 0.07 mm of the exact arc at 4 mm
-cells (version 1: 1.1 mm), and every corner it does not round stays exactly the field's. **`field_health(node, cell, frame)`** reports volume, area, |grad| statistics and the
+cells, and every corner it does not round stays exactly the field's. **`field_health(node, cell, frame)`** reports volume, area, |grad| statistics and the
 Lipschitz excess, the field health check that replaces Blender's mesh-repair tools (BLENDER_PARITY section 7).
 
 ## Parity

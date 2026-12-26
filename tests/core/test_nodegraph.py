@@ -129,7 +129,7 @@ def test_one_output_and_generated_ids():
 def test_validate_catches_bad_files():
     for bad, msg in [
         ({"nodes": {"a": {"type": "teapot", "params": {}, "pos": [0, 0]}}, "links": []}, "unknown type"),
-        ({"nodes": {"a": {"type": "array", "params": {"count": 3}, "pos": [0, 0]}}, "links": []}, "do not match"),
+        ({"nodes": {"a": {"type": "array", "params": {"counts": 3}, "pos": [0, 0]}}, "links": []}, "do not match"),
         ({"nodes": {"a": {"type": "transform", "params": {"translate": [0, 0, 0], "scale": 1.0}, "pos": [0, 0]},
                     "b": {"type": "transform", "params": {"translate": [0, 0, 0], "scale": 1.0}, "pos": [0, 0]}},
           "links": [{"from": "a", "out": "objects", "to": "b", "in": "objects"},

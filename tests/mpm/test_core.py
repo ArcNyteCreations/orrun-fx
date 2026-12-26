@@ -27,7 +27,7 @@ def _device():
 
 
 def _scene(rng):
-    kinds = ["jelly", "snow", "sand", "mud", "powder_snow", "packed_snow"]
+    kinds = ["jelly", "sand", "mud", "powder_snow", "packed_snow"]
     mats = [M.resolve(k) for k in kinds]
     recs = np.stack([M.record(m, SP ** 3) for m in mats])
     xs, ms = [], []

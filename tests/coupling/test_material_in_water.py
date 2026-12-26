@@ -33,7 +33,7 @@ def water(x, dx, hi=None, **kw):
 def material(kind, x, dx, v=(0, 0, 0), hi=None, gravity=(0, 0, -G), **over):
     m = M.resolve(kind, **over)
     c = MpmCore((-3.0 * dx,) * 3, dx, M.record(m, (dx / 2) ** 3)[None], x, np.broadcast_to(v, x.shape),
-                np.zeros(len(x), np.uint32), M.plastic_starts(m, x), [M.wave_speed(m)], [m.kind in M.SNOW_KINDS],
+                np.zeros(len(x), np.uint32), M.plastic_starts(m, x), [M.wave_speed(m)], [m.kind == "cam_clay"],
                 gravity=gravity)
     if hi is not None:
         # as the app builds it: the grid's nodes lie on the walls. (Halfway between nodes, sand crept into the floor and

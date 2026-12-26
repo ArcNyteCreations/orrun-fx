@@ -6,9 +6,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import platform
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -23,7 +20,6 @@ from orrunfx.sculpt import layer as LY
 from orrunfx.sculpt.brushes import BRUSHES
 
 C = T.CELL
-GOLDEN = Path(__file__).parents[1] / "data" / "sculpt_strokes_golden.json"
 ON_BUMPS = ("relax", "edge", "fillet", "rotate", "twist")
 
 
@@ -80,15 +76,6 @@ def test_remeasuring_keeps_the_stroke_where_it_was(brush):
     p = _surface(old, (-0.04, -0.04, 0.06), (0.04, 0.04, 0.13), 60_000)
     p = p[np.abs(old(p) - T._ball(p)) > 0.02 * C]
     assert np.percentile(np.abs(f(p)), 99) <= 0.1 * C
-
-
-@pytest.mark.skipif(sys.platform != "linux" or platform.machine() != "x86_64", reason="hashes of one libm")
-def test_saved_strokes_replay_as_they_did():
-    for brush, (work, base) in json.loads(GOLDEN.read_text()).items():
-        d = {"brush": brush, "radius": 0.03, "strength": 0.8, "dabs": T._arc(), "symmetry": "y", "radial": 3,
-             "radial_axis": "z"}
-        lg = T._run(T._bumpy, [d, d])
-        assert (lg.works[None].hash(), lg.base.hash()) == (work, base), brush
 
 
 def test_a_snake_hook_does_not_grow_rounding():

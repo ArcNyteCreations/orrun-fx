@@ -230,8 +230,7 @@ H4 Cycles render (FLIP and colour difference), with Gaussian count and memory re
 
 ### H6: creatures
 
-**H6a, fibres that move on their own (built).** Fibre Solver **version 2** (`hair_sim`; old scenes keep
-version 1 until upgraded) adds three animatable parameters.
+**H6a, fibres that move on their own (built).** The Fibre Solver (`hair_sim`) has three animatable parameters for it.
 Each one changes the fibres' **rest shape** (`hair/actuate.py`, `FibreSolver.set_rest`), so the fibres get
 there by physics and are never placed: a raised quill still swings when the body jolts, and a soft tendril
 still sags in air.
@@ -300,7 +299,7 @@ within 2°; vanes are within 5° of flat at rest.
 
 **H7a, hair touching hair (built).** The Fibre Solver has three new parameters: **Hair friction**, **Hair
 volume** and **Hair squash**. At their defaults (0, 0, 0.25) they are off, and old files behave as before
-(`ADDED_PARAMS`). They run a grid pass after every substep (`hair/contact.py`, `SlangHairGrid`). Hair-on-hair contact
+They run a grid pass after every substep (`hair/contact.py`, `SlangHairGrid`). Hair-on-hair contact
 is a crowd effect, so it is done on a grid, not pair by pair. Petrovic et al. 2005 and McAdams et al. 2009 are
 background for the approach only.
 
@@ -401,8 +400,8 @@ for ZOZO's second pass: an icosphere whose every vertex sits 2 mm outside the fa
 degrees of it, never inside the scalp) with its velocities, and the cloth keeps a static mesh shape whose points,
 bounds and BVH are moved to it (`ClothVBDSolver.set_volume_collider`). Limits: to the cloth the hair is a firm
 shell (it does not squash under a heavy hood), and the shell is star-shaped about the body's centre (heads, manes,
-bodies of fur; a strand curling back behind itself is wrapped by its outer turn). Hair Object version 2 does this
-(`cloth_rests_on_hair`); version 1 nodes in old scenes keep the momentum-only behaviour.
+bodies of fur; a strand curling back behind itself is wrapped by its outer turn). The Hair Object node does this
+(`cloth_rests_on_hair`).
 Gates: fibres lying on a still sheet press on it with the weight of their free points, within 10%
 (tests/hair/test_hair_cloth_two_way.py); the hood over 150 guides x 600 hairs leaves under 1% of the fibre
 points beside it through it on every seed (0 measured on the CPU; 0.9-2.1% before the volume; slow), and no cloth

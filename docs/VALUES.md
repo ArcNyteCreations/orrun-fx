@@ -89,7 +89,7 @@ curl, divergence) and Volume Info read them; Clip, Combine, Move and Volume Outs
 
 Points to Curve, Edges to Curve, Four-Sided Curve, Round Corners, Reverse Curve, Curve Sides, Value on Curve, Place on Curve, Point
 of Curve; Shortest Ways and its two readers; Box Round It, Shrink Wrap Hull, Repeat Elements, Join Points, Sort; Has Material and
-Change Material. Curve Tube 2 takes an outline and follows Curve Sides; tubes in older scenes stay as they were.
+Change Material. Curve Tube takes an outline and follows Curve Sides.
 
 ## Camera, bones, sound
 

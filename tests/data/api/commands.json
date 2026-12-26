@@ -1,5 +1,5 @@
 {
- "api": "1.48",
+ "api": "1.49",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2420,9 +2420,6 @@
    "v": "required",
    "value": "optional"
   },
-  "paint_to_nodes": {
-   "node": "required"
-  },
   "panel_modes": {
    "edges": "optional",
    "height": "required",
@@ -3064,9 +3061,6 @@
    "new_layer": "optional",
    "node": "required",
    "op": "required"
-  },
-  "sculpt_remeasure": {
-   "layer": "required"
   },
   "sculpt_stroke": {
    "driver": "optional",

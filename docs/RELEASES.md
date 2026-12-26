@@ -21,7 +21,7 @@ refuses a tag that is not `v` + this version, and the build fails if the frozen 
 Builds that are not releases (every PR and merge to main) are named `0.1.0-rc.1+ci.<run>`: SemVer build metadata,
 so they are the same version and never look newer than the release.
 
-Versions follow SemVer: major = scene format or API break (with migrations), minor = features, patch = fixes.
+Versions follow SemVer: major = scene format or API break, minor = features, patch = fixes.
 A pre-release ends in `-rc.N` (or `-beta.N`, `-alpha.N`).
 
 ## Channels

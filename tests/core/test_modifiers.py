@@ -3,10 +3,7 @@
 
 from __future__ import annotations
 
-import json
 import math
-import random
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -25,29 +22,6 @@ WAVY = {"keys": [[0, 0.0, "smooth"], [7, 3.0, "smooth"], [11, -2.0, "smooth"], [
 
 def at(ch, mods, t):
     return float(C.value_at({**ch, "modifiers": mods}, t))
-
-
-# -- A1: what existed keeps its numbers --------------------------------------------------------------------------------------
-def _sums():
-    r = random.Random(4)
-    kinds = ["constant", "linear", "smooth", "ease", "bezier", "sine", "back", "elastic", "bounce"]
-    out = []
-    for _ in range(120):
-        f, keys = r.uniform(-10, 10), []
-        for _ in range(r.randint(1, 7)):
-            keys.append([f, r.uniform(-5, 5), r.choice(kinds)])
-            f += r.uniform(0.5, 12)
-        some = [{"type": "noise", "strength": r.random(), "scale": r.uniform(0.5, 9), "seed": 3}, {"type": "stepped", "step": r.uniform(0.5, 4), "offset": 0.3},
-                {"type": "limits", "min": -2, "max": 3.0}, {"type": "cycles"}]
-        ch = {"keys": keys, "extrapolation": r.choice(["hold", "linear", "cycle", "cycle_offset", "bounce"]), "modifiers": [r.choice(some) for _ in range(r.randint(0, 3))]}
-        out.append(sum(sum(C.sample(C.check_channel(ch), r.uniform(-40, 90))) * (i + 1) for i in range(12)))
-    return out
-
-
-def test_channels_from_before_keep_their_exact_numbers():
-    """120 random channels with the old modifiers; the file was written by the code before the new ones came (4cbc09d2)."""
-    was = json.loads((Path(__file__).parents[1] / "data" / "anim" / "modifiers-before-41.json").read_text())
-    assert _sums() == pytest.approx(was, rel=1e-10, abs=1e-10)  # Windows' own sin and exp differ in the 12th digit
 
 
 # -- A2: lag and spring ------------------------------------------------------------------------------------------------------

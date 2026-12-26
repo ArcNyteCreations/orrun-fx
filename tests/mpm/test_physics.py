@@ -48,7 +48,7 @@ def make(dev, kind, x, dx, size, ground_mu=0.6, wall_mu=0.0, gravity=(0, 0, -G),
     core = MpmCore(np.full(3, -3 * dx), dx, M.record(m, (dx / 2) ** 3)[None], x,
                    np.zeros_like(x) if v is None else v, np.zeros(len(x), np.uint32),
                    np.tile(np.asarray(M.plastic_start(m), np.float32), (len(x), 1)), [M.wave_speed(m)],
-                   [m.kind in M.SNOW_KINDS], gravity=gravity, ground=0.0, ground_mu=ground_mu, wall_mu=wall_mu, dev=dev)
+                   [m.kind == "cam_clay"], gravity=gravity, ground=0.0, ground_mu=ground_mu, wall_mu=wall_mu, dev=dev)
     # where the grid's own walls stood before it had none: 3 nodes in from the end of its padded block box
     nb = np.ceil((np.asarray(size) + 6 * dx) / (4 * dx))
     core.walls = wall_boxes((0, 0, 0), (4 * nb - 6.5) * dx, wall_mu, thick=max(0.1, 4 * dx))
@@ -131,7 +131,7 @@ def test_mud_slump_follows_pashias(dev):
     core.close()
 
 
-@pytest.mark.parametrize("kind, keeps", [("snow", True), ("sand", True), ("jelly", False)])
+@pytest.mark.parametrize("kind, keeps", [("packed_snow", True), ("sand", True), ("jelly", False)])
 def test_footprint(dev, kind, keeps):
     """A box pressed 2 cm into a layer and lifted out: snow and sand keep the print, jelly springs back."""
     dx = 0.01

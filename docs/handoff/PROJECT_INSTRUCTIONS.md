@@ -23,7 +23,7 @@ Key rules:
   Stack the next phase on the open PR's branch while CI runs; open it after the base merges. No catch-up merges
   of main. Push once per finished step.
 - One owner per shared CI failure: check ci-broken and flaky issues first. Never skip or disable a test to get
-  green. Never change a shipped node or the scene format in place (new node version or migration).
+  green. Hold nothing for old saves until the release candidate (no migrations or node versions).
 - Every outside tool/model goes into src/orrunfx/components/components.toml and docs/COMPONENTS.md. Only free
   tools; check licences from the raw LICENSE file. Research sources from 2024-2026.
 - Orrun Render stays isolated in experimental/orrun-render until the owner promotes it.

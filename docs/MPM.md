@@ -54,7 +54,6 @@ Against Blender's particle emitter (it has no solver for sand, snow or mud):
 | sand | Hencky strain, Drucker-Prager cone (Klar et al. 2016) with Tampubolon et al. 2017's volume correction | 1600 kg/m3, E 350 kPa, friction angle 32 deg |
 | powder_snow | cohesive Cam-Clay (below, "Snow") | 100 kg/m3, E 0.83 MPa, friction 33 deg, p0 1.5 kPa, beta 0.3, 7 cm strength patches |
 | packed_snow | cohesive Cam-Clay | 350 kg/m3, E 5 MPa, friction 35 deg, p0 150 kPa, beta 0.15 |
-| snow (MPM Body 1 only) | fixed corotated with plastic hardening (Stomakhin et al. 2013) | 400 kg/m3, E 140 kPa, theta_c 2.5e-2, theta_s 7.5e-3, xi 10 |
 | mud | Herschel-Bulkley viscoplastic (Yue et al. 2015), yield stress tau_y in shear (von Mises) | 1700 kg/m3, tau_y 1 kPa (thick mud), eta 50 Pa s, n 1 |
 | jelly | fixed corotated elastic | 1000 kg/m3, E 50 kPa |
 

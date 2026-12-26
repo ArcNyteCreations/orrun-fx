@@ -53,8 +53,7 @@ Each node tells its story on its face (node networks phase N1, `render/node_look
   (no text under 12 px), it centres on the display node.
 - **The sentence** comes from the node type's `summary` template (`@node(..., summary="Breaks each block into ~{pieces} pieces")`,
   see `core/node_story.py`): `{name}` writes a setting with its unit, `{name:pos}` a place, `[...]` drops out when
-  a setting inside is empty and `{?name}` keeps it only when a switch is on. A new node version inherits the
-  previous version's template. `describe_graph` and `get_node_status` return the same sentence for agents.
+  a setting inside is empty and `{?name}` keeps it only when a switch is on. `describe_graph` and `get_node_status` return the same sentence for agents.
 - **The footer** shows the counts the node made (points, faces, objects, pieces), its own cook time and a lamp:
   filled = kept in memory, ring = kept on disk, amber = cooking, red = broken.
 - **Sockets** are shaped by type: circle geometry, square objects, diamond field, hexagon solver, ring coupling.

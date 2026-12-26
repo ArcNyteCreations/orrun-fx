@@ -218,7 +218,7 @@ class MpmSolver:
             slot = len(recs)
             recs.append(M.record(m, spacing ** 3, closes=v is not None))
             waves.append(M.wave_speed(m))
-            hard.append(m.kind in M.SNOW_KINDS)
+            hard.append(m.kind == "cam_clay")
             mats.append(m)
             xs.append(x)
             vs.append(v if v is not None else np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape))

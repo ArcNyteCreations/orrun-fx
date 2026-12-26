@@ -208,8 +208,8 @@ curtain pushed back 60 cm, a 19 cm dent, no energy gained, about 3 s a frame.
 
 ### 7. The film layer (`docs/plans/destruction-film.md`)
 
-What a shot needs on top of the first break. Every setting below is off in older files and on version 1 nodes; a
-**Breakable v2** node (what the app adds now) starts with `shards` 400 and `breaks` 1.
+What a shot needs on top of the first break. Every setting below is off by default on the scene object; a
+**Breakable** node starts with `shards` 400 and `breaks` 1.
 
 | Setting | What it does |
 | --- | --- |

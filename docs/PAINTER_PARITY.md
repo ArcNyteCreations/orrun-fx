@@ -37,7 +37,7 @@ export, where the field is remeshed and baked.
 | Fill layers | **Built**: per-channel sources: constant, noise, grooves (machined marks), projection, triplanar / planar / cylindrical images, text |
 | Folders with their own masks | **Built**: `kind: "folder"`, up to 4 deep; the children composite, then the folder blends by its opacity x its masks (shader ops 6/7) |
 | Blend modes per channel, opacity | **Built**: normal, multiply, add, subtract, screen, overlay, detail per channel; layer and folder opacity |
-| Everything as nodes | **Better**: every layer, folder, mask, generator, texture and filter is a node wired into Field Paint; the Paint box and the `paint_*` commands edit those nodes (`paint/graph.py`). `paint_to_nodes` turns an older scene's layers into nodes with the same look |
+| Everything as nodes | **Better**: every layer, folder, mask, generator, texture and filter is a node wired into Field Paint; the Paint box and the `paint_*` commands edit those nodes (`paint/graph.py`). |
 | Duplicate layer | **Built**: `paint_duplicate_layer` |
 | Filter layers | **Built**: blur, sharpen, warp, levels, hue on everything below, kept editable (`paint/filters.py`) |
 | Instance layers, anchor points | In part: one mask or texture node can feed several layers. **Later**: a layer read by layers above it |

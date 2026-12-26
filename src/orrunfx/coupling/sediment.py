@@ -22,7 +22,7 @@ PUSH_CAP = 2.0
 # share follows from its density. Mud and jelly have no pores the water flows through.
 ICE = 917.0
 QUARTZ = 2650.0
-GRAIN = {"sand": 5.0e-4, "snow": 1.0e-3, "cam_clay": 1.0e-3}
+GRAIN = {"sand": 5.0e-4, "cam_clay": 1.0e-3}
 
 
 def solid_record(m: Material, spacing: float) -> tuple[float, float, float, float]:

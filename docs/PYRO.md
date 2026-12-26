@@ -228,7 +228,7 @@ its speed (0.996 of the target). Leapfrogging rings still merge: flow maps stay 
 | Part | What it does | File |
 | --- | --- | --- |
 | Sparse tile grid | Space is cut into 8 x 8 x 8 voxel tiles; only tiles with smoke, heat, fuel or a source hold memory. A tile is exactly an OpenVDB leaf node, so export is a copy. Tiles wake ahead of the gas and sleep behind it every step. | `gas/grid.py` |
-| Advection | Velocity: second-order Runge-Kutta back-trace plus a MacCormack correction with a limiter, or flow maps (scripts and gates only, see above). Smoke, heat, fuel and flame (Gas Domain and Pyro Preset version 2, `advection: conservative`): finite volume, each face's flux upwind plus a limited Lax-Wendroff correction (Sweby, MC limiter), substepped to a total Courant number under 0.9. What leaves one voxel enters the next, so a plume keeps its mass to float rounding, with no overshoots or negative smoke. Version 1 nodes and scenes before format 6 keep the MacCormack back-trace for scalars too (sharper, but a rising plume lost up to a third of its smoke at 5 cm voxels). | `gas/vk.py` |
+| Advection | Velocity: second-order Runge-Kutta back-trace plus a MacCormack correction with a limiter, or flow maps (scripts and gates only, see above). Smoke, heat, fuel and flame: finite volume, each face's flux upwind plus a limited Lax-Wendroff correction (Sweby, MC limiter), substepped to a total Courant number under 0.9. What leaves one voxel enters the next, so a plume keeps its mass to float rounding, with no overshoots or negative smoke. Version 1 nodes and scenes before format 6 keep the MacCormack back-trace for scalars too (sharper, but a rising plume lost up to a third of its smoke at 5 cm voxels). | `gas/vk.py` |
 | Forces | Ideal-gas buoyancy from the exact density deficit dT / (T_ambient + dT), in real kelvin (the usual Boussinesq dT / T_ambient makes a 2000 K flame rise at 7 g; this stays under 1 g), smoke weight, vorticity confinement masked to where smoke or heat is, and moving curl-noise turbulence where it is hot. | `gas/vk.py`, `gas/combustion.py` |
 | Combustion | Fuel burns above an ignition temperature as a first-order reaction (exact per step, never burns more than there is), releasing heat, soot, visible flame with its own lifetime, and expansion that the pressure solve turns into billowing and blast. | `gas/combustion.py` |
 | Pressure | Conjugate gradients with a multigrid V-cycle preconditioner (MGPCG) on the sparse tiles: about 7 to 10 iterations whatever the grid size. Coarse levels are sparse tile grids too. A pocket of gas walled in on every side (between wreck pieces, or a fully closed box) gets one open-air voxel, so expanding fire in it can never make the solve run to NaN. | `gas/vk.py` |
@@ -292,7 +292,6 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
 - `GasSource`: shape, centre, size, density, temperature (kelvin above ambient), fuel, velocity, mode,
   noise, start and end frames, and `attach_to` (a rigid or animated box it rides on). Mode `remove` takes gas away;
   `push_out` blows outward from the shape and `ride_push` is the share of a moving source's speed the gas picks up.
-- The defaults of all of these leave older scenes as they were.
 
 ### Next to Blender's settings
 

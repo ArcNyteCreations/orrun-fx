@@ -161,7 +161,7 @@ def make(dev, bodies, dx, size, ground_mu=0.6, wall_mu=0.0, plast=None):
     if plast is None:
         plast = np.concatenate([M.plastic_starts(b[0], b[1]) for b in bodies])  # (the presets' strength scatter)
     core = MpmCore(np.full(3, -3 * dx), dx, np.stack([M.record(b[0], (dx / 2) ** 3) for b in bodies]), x, v,
-                   mat, plast, [M.wave_speed(b[0]) for b in bodies], [b[0].kind in M.SNOW_KINDS for b in bodies],
+                   mat, plast, [M.wave_speed(b[0]) for b in bodies], [b[0].kind == "cam_clay" for b in bodies],
                    ground=0.0, ground_mu=ground_mu, wall_mu=wall_mu, dev=dev)
     core.walls = wall_boxes((0, 0, 0), np.asarray(size) + 0.5 * dx, wall_mu, thick=max(0.1, 4 * dx))  # (where the
     # grid's own walls stood before it had none: from the first node past size on)  # the grid has none of its own

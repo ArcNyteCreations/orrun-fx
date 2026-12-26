@@ -899,7 +899,7 @@ class GasSource:
     solver: str = "gas"
 
 
-MPM_MATERIALS = ("sand", "powder_snow", "packed_snow", "mud", "jelly", "snow")  # snow: the first (2013) snow
+MPM_MATERIALS = ("sand", "powder_snow", "packed_snow", "mud", "jelly")
 MPM_SHAPES = ("box", "sphere")
 
 
@@ -925,7 +925,7 @@ class MpmDomain:
 
 @dataclass
 class MpmBody:
-    """A body of sand, snow (powder_snow, packed_snow; "snow" is the first, Stomakhin 2013), mud or jelly (MPM
+    """A body of sand, snow (powder_snow, packed_snow), mud or jelly (MPM
     Lite, docs/MPM.md) filling a box, the ball or the cylinder (along Z) inside it, or the field model of the graph node
     ``model``, stretched to the box; ``rotation`` (XYZ Euler, degrees) turns it about the box's middle. The
     material's preset gives every value; one set here (not 0) overrides it: ``density`` [kg/m^3],

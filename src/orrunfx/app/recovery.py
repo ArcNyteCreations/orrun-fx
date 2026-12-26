@@ -114,6 +114,8 @@ def _shapes(graph) -> tuple[int, int]:
 
 def leftovers(folder: Path | None = None) -> list[Leftover]:
     """Autosaves whose app is no longer running (a crash), newest first. Unreadable files are skipped."""
+    from ..scene import fileformat
+
     folder = folder or autosave_dir()
     out = []
     for p in folder.glob("session-*.json") if folder.is_dir() else ():
@@ -134,6 +136,10 @@ def leftovers(folder: Path | None = None) -> list[Leftover]:
         ):
             continue
         scene = data["scene"]
+        try:
+            fileformat.check(scene)
+        except fileformat.FormatError:
+            continue  # another build's autosave: this one can't open it, so it is left where it is
         objects = sum(
             len(v)
             for k, v in scene.items()

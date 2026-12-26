@@ -62,8 +62,8 @@ say so plainly instead of quietly working around it.
   (flaky quarantine is automatic through `flaky` issues).
 - Speed limits in tests use `check_speed`/`assert_fast`, never raw time asserts. Every job needs
   `timeout-minutes`.
-- **Never change a shipped node's behaviour or the scene format in place**: add a node version or a format
-  migration, plus an old file in `tests/data/scenes/`.
+- **Nothing is held for old saves until the release candidate** (Arc 2026-12-26): nodes and the scene format change in
+  place, no migrations or node versions; replaced code and its tests go at once.
 - Tests must never read real credentials (point HOME, HF_HOME etc. at tmp_path); never print secrets in logs.
   The repo is public.
 

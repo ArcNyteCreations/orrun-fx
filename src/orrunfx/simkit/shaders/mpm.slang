@@ -16,7 +16,7 @@
 //   mpm_p2g     stress (from F) and momentum to the grid
 //   mpm_grid    node velocities, gravity, colliders (ground, tank, boxes, field bricks, skin), reaction impulses
 //   mpm_g2p     velocities and affine C back, move, F update, plasticity (return mapping per material)
-// Materials (kind): 0 jelly (fixed corotated), 1 snow (Stomakhin et al. 2013), 2 sand (Drucker-Prager on Hencky
+// Materials (kind): 0 jelly (fixed corotated), 2 sand (Drucker-Prager on Hencky
 // strain, Klar et al. 2016, with the volume correction of Tampubolon et al. 2017), 3 mud (Herschel-Bulkley
 // viscoplastic, Yue et al. 2015), 4 snow (cohesive non-associative Cam-Clay on Hencky strain: Gaume et al. 2018
 // eq. 3-4, Wolper et al. 2019, with its own hardening modulus, stiffening with density, cohesion lost to dilation
@@ -161,12 +161,6 @@ float3x3 kirchhoff(MpmSim s, uint m, float3x3 F, float2 pl)
         float3 e = log(max(abs(d.s), float3(1.0e-4)));
         float3 t = 2.0 * mu * e + lam * (e.x + e.y + e.z);
         return mul(d.U, mul(diag3(t), transpose(d.U)));
-    }
-    if (kind == 1)  // snow hardens as it is packed (J_p < 1)
-    {
-        float h = clamp(exp(mat_f(s, m, 10) * (1.0 - pl.x)), mat_f(s, m, 12), mat_f(s, m, 11));
-        mu *= h;
-        lam *= h;
     }
     float J = d.s.x * d.s.y * d.s.z;
     float3x3 R = mul(d.U, transpose(d.V));
@@ -328,13 +322,6 @@ void plasticity(MpmSim s, uint m, inout float3x3 F, inout float2 pl, float dt)
     int kind = int(mat_f(s, m, 0));
     if (kind == 0) return;
     Svd3 d = svd3(F);
-    if (kind == 1)  // snow: singular values kept in [1 - theta_c, 1 + theta_s], the rest goes to J_p
-    {
-        float3 c = clamp(d.s, float3(1.0 - mat_f(s, m, 8)), float3(1.0 + mat_f(s, m, 9)));
-        pl.x *= (d.s.x * d.s.y * d.s.z) / (c.x * c.y * c.z);
-        F = usv(d.U, c, d.V);
-        return;
-    }
     if (kind == 4)
     {
         float3 e = cc_return(s, m, log(max(abs(d.s), float3(1.0e-4))), pl, dt);
@@ -716,10 +703,7 @@ void mpm_g2p(uint3 t: SV_DispatchThreadID)
     s.plast[2 * i + 1] = pl.y;
     atomic_max_f((Atomic<uint>*)(s.counts + C_SPEED), length(v));
     int kind = int(mat_f(s, m, 0));
-    if (kind == 1)
-        atomic_max_f((Atomic<uint>*)(s.counts + C_STIFF),
-                     clamp(exp(mat_f(s, m, 10) * (1.0 - pl.x)), mat_f(s, m, 12), mat_f(s, m, 11)));
-    else if (kind == 4)
+    if (kind == 4)
         atomic_max_f((Atomic<uint>*)(s.counts + C_STIFF), cc_stiff(s, m, pl.x));
 }
 
