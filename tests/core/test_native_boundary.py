@@ -14,12 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
-from orrunfx.core import native
-
 SRC = Path(__file__).resolve().parents[2] / "native" / "orrunfx-core" / "src"
-needs_native = pytest.mark.skipif(not native.available(), reason="orrunfx_core (compiled core) not installed")
 
 
 def test_every_pyfunction_body_runs_through_guard():
@@ -124,7 +119,6 @@ for name, call in calls.items():
 """
 
 
-@needs_native
 def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"

@@ -3,7 +3,6 @@ import numpy as np
 import pytest
 
 from orrunfx.audio.modal import tetmesh
-from orrunfx.core import native
 
 
 def _closed(surface):
@@ -108,19 +107,8 @@ def _ball(n=14):
     return np.concatenate([v, [[0, 0, 1], [0, 0, -1]]]), np.array(f)
 
 
-@pytest.mark.skipif(not native.has("voxel_fill"), reason="orrunfx_core (compiled core) not installed")
-def test_compiled_fill_gives_the_same_cells():
+def test_a_ball_fills_to_its_volume():
     v, f = _ball()
-    box = tetmesh.box((0.5, 0.3, 0.2), cells=(5, 4, 3))  # walls along the grid
-    turned = v @ np.linalg.qr(np.random.default_rng(0).normal(size=(3, 3)))[0]
-    two = np.concatenate([v, v * 0.5]), np.concatenate([f, f[:, ::-1] + len(v)])  # a hollow ball
-    for V, F in ((v, f), (turned * [1.0, 0.2, 3.0], f), two, (box.vertices, box.surface.astype(np.int64))):
-        lo, hi = V.min(0), V.max(0)
-        for n in ([1, 1, 1], [9, 12, 7], [40, 31, 38]):
-            h = (hi - lo) / n
-            a = tetmesh.inside_cells(V, F, lo, h, np.array(n), use_native=False)
-            b = tetmesh.inside_cells(V, F, lo, h, np.array(n), use_native=True)
-            assert a.dtype == b.dtype and np.array_equal(a, b)
     m = tetmesh.voxelize(v, f, 0.08)
     assert m.volume == pytest.approx(4 / 3 * np.pi, rel=0.03)
     assert _closed(m.surface)

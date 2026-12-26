@@ -158,35 +158,6 @@ def voxelize(vertices, faces, resolution: float) -> TetMesh:
     return _from_cells(inside_cells(V, F, lo, h, n), lo, h)
 
 
-def inside_cells(V: np.ndarray, F: np.ndarray, lo: np.ndarray, h: np.ndarray, n: np.ndarray,
-                 use_native: bool | None = None) -> np.ndarray:
+def inside_cells(V: np.ndarray, F: np.ndarray, lo: np.ndarray, h: np.ndarray, n: np.ndarray) -> np.ndarray:
     """Cells (i, j, k) of the grid at ``lo`` (cell size ``h``, ``n`` cells) whose centre is inside the closed mesh."""
-    if native.wants("voxel_fill", use_native):
-        core = native._core
-        assert core is not None
-        return core.voxel_fill(np.ascontiguousarray(V), np.ascontiguousarray(F), lo.tolist(), h.tolist(), n.tolist())
-    tri = V[F]  # (m, 3, 3)
-    a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
-    occupied = []
-    ys = lo[1] + (np.arange(n[1]) + 0.5) * h[1]
-    zs = lo[2] + (np.arange(n[2]) + 0.5) * h[2]
-    xs = lo[0] + (np.arange(n[0]) + 0.5) * h[0]
-    # barycentric test of each (y, z) ray against triangles projected on the yz plane
-    det = (b[:, 1] - a[:, 1]) * (c[:, 2] - a[:, 2]) - (c[:, 1] - a[:, 1]) * (b[:, 2] - a[:, 2])
-    ok = np.abs(det) > 1e-300
-    a, b, c, det = a[ok], b[ok], c[ok], det[ok]
-    for j, y in enumerate(ys):
-        for k, z in enumerate(zs):
-            # tiny offset keeps rays off shared edges of the grid-aligned meshes we often get
-            py, pz = y + 1.234e-7 * h[1], z + 2.345e-7 * h[2]
-            u = ((py - a[:, 1]) * (c[:, 2] - a[:, 2]) - (c[:, 1] - a[:, 1]) * (pz - a[:, 2])) / det
-            v = ((b[:, 1] - a[:, 1]) * (pz - a[:, 2]) - (py - a[:, 1]) * (b[:, 2] - a[:, 2])) / det
-            hit = (u >= 0) & (v >= 0) & (u + v <= 1)
-            if not hit.any():
-                continue
-            xh = np.sort(a[hit, 0] + u[hit] * (b[hit, 0] - a[hit, 0]) + v[hit] * (c[hit, 0] - a[hit, 0]))
-            inside = (np.searchsorted(xh, xs) % 2) == 1
-            ii = np.nonzero(inside)[0]
-            occupied.append(np.stack([ii, np.full_like(ii, j), np.full_like(ii, k)], 1))
-    cells = np.concatenate(occupied) if occupied else np.zeros((0, 3), np.int64)
-    return cells
+    return native.core("voxel_fill").voxel_fill(np.ascontiguousarray(V), np.ascontiguousarray(F), lo.tolist(), h.tolist(), n.tolist())

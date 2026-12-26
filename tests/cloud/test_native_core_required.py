@@ -57,56 +57,14 @@ def test_windows_wheel_is_published_under_the_tag_the_action_downloads():
     assert "win_amd64" in action
 
 
-def _import_native(env_extra: dict[str, str], hide_core: bool = True) -> subprocess.CompletedProcess:
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ORRUNFX_", "PYTEST_ADDOPTS"))}
-    env.update(env_extra)
-    # a finder that refuses orrunfx_core stands in for a job where the wheel was never built
-    code = (
-        f"import sys\nsys.path.insert(0, {str(ROOT / 'src')!r})\n"
-        + ("sys.modules['orrunfx_core'] = None\n" if hide_core else "")
-        + "from orrunfx.core import native\nprint('available', native.available())\n"
-    )
-    return subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=120, cwd=ROOT)
-
-
-def test_require_flag_turns_a_missing_core_into_an_error():
-    r = _import_native({"ORRUNFX_REQUIRE_NATIVE": "1"})
-    assert r.returncode != 0
-    assert "ORRUNFX_REQUIRE_NATIVE=1" in r.stderr and "orrunfx_core" in r.stderr
-
-
-def test_explicit_opt_out_still_gets_the_twins():
-    r = _import_native({"ORRUNFX_REQUIRE_NATIVE": "1", "ORRUNFX_NATIVE": "0"})
-    assert r.returncode == 0, r.stderr
-    assert "available False" in r.stdout
-
-
-def test_without_the_flag_a_missing_core_falls_back_as_before():
-    r = _import_native({})
-    assert r.returncode == 0, r.stderr
-    assert "available False" in r.stdout
-
-
-def _run_kernel(env_extra: dict[str, str]) -> subprocess.CompletedProcess:
-    """A process that is not a test (no pytest) runs one wrapper with the compiled core hidden."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ORRUNFX_", "PYTEST_ADDOPTS"))}
-    env.update(env_extra)
+def test_a_missing_core_is_an_error_at_its_first_use():
+    """Tools that need no kernel still import; the first kernel says how to install the core. No way round it."""
     code = (
         f"import sys\nsys.path.insert(0, {str(ROOT / 'src')!r})\nsys.modules['orrunfx_core'] = None\n"
-        "import numpy as np\nfrom orrunfx.core import native\n"
-        "print('rows', native.unit_rows(np.array([[3.0, 0.0, 4.0]]))[0].tolist())\n"
+        "import numpy as np\nfrom orrunfx.core import native\nprint('imported')\n"
+        "native.unit_rows(np.array([[3.0, 0.0, 4.0]]))\n"
     )
-    return subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=120, cwd=ROOT)
-
-
-def test_outside_tests_a_missing_core_refuses_the_slow_twins():
-    r = _run_kernel({})
-    assert r.returncode != 0
+    env = {**os.environ, "ORRUNFX_NATIVE": "0", "ORRUNFX_ALLOW_TWINS": "1"}  # the switches older versions had
+    r = subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True, timeout=120, cwd=ROOT)
+    assert r.returncode != 0 and "imported" in r.stdout
     assert "NativeCoreMissing" in r.stderr and "unit_rows" in r.stderr and "prebuilt wheel" in r.stderr
-
-
-def test_twins_run_when_asked_by_name_or_under_tests():
-    for env in ({"ORRUNFX_NATIVE": "0"}, {"ORRUNFX_ALLOW_TWINS": "1"}):
-        r = _run_kernel(env)
-        assert r.returncode == 0, r.stderr
-        assert "rows [0.6, 0.0, 0.8]" in r.stdout

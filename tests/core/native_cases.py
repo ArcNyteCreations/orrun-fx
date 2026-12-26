@@ -1,67 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Every compiled kernel has a twin, and code reaches kernels only through wrappers that fall back to it.
+"""One call per kernel of the compiled core, and harder cases for some, with the answers they must give.
 
-``native.TWINS`` lists each kernel of the compiled core with the wrapper that runs it. These tests check that
-every ``_core.<name>`` in the source is listed, that the wheel has nothing unlisted, and that each wrapper still
-works, with the twin's answer, under a core that lacks that one kernel (an older wheel or a partial build gave
-an AttributeError before). Backlog B48.
+``tests/data/native/reference.npz`` holds the answers of the numpy copies the kernels were written against, saved
+before those copies were removed (docs/plans/remove-numpy-fallback.md). ``test_native_reference.py`` compares.
+A new kernel adds a call to CALLS; ``python tests/core/native_cases.py NAME...`` then stores the compiled core's
+answers for those names only, so check them against a formula first. Never rewrite an answer to make a test pass.
 """
 
 from __future__ import annotations
 
-import re
-import types
+import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from orrunfx.core import framecache, lod, meshstream, native
 
-ROOT = Path(__file__).resolve().parents[2]
-needs_native = pytest.mark.skipif(not native.available(), reason="orrunfx_core (compiled core) not installed")
-
-
-def test_every_kernel_used_in_the_source_has_a_twin():
-    used: dict[str, str] = {}
-    for base in (ROOT / "src", ROOT / "packages"):
-        for f in base.rglob("*.py"):
-            for name in re.findall(r"\b_core\.([A-Za-z_]\w*)", f.read_text(encoding="utf-8")):
-                if not name.startswith("__"):
-                    used.setdefault(name, str(f.relative_to(ROOT)))
-    missing = {n: f for n, f in used.items() if n not in native.TWINS and n not in native.COMPILED_ONLY}
-    assert not missing, f"kernels used without an entry in native.TWINS (or COMPILED_ONLY): {missing}"
-
-
-def test_every_twin_entry_names_a_real_wrapper():
-    import importlib
-
-    for kernel, (where, tier) in native.TWINS.items():
-        mod, _, attr = where.rpartition(".")
-        assert callable(getattr(importlib.import_module(mod), attr)), (kernel, where)
-        assert tier in (native.BIT_EXACT, native.CLOSE), (kernel, tier)
-
-
-@needs_native
-def test_the_wheel_has_nothing_unlisted():
-    public = {n for n in dir(native._core) if not n.startswith("_") and callable(getattr(native._core, n))}
-    listed = set(native.TWINS) | set(native.COMPILED_ONLY)
-    assert public == listed, (public ^ listed)
-    assert not set(native.TWINS) & set(native.COMPILED_ONLY)
-
-
-def test_compiled_only_kernels_are_refused_readably_without_the_core(monkeypatch):
-    """A feature on a compiled-only kernel (Sculpt) says it needs the core instead of failing deep inside."""
-    import importlib
-
-    from orrunfx.interchange import InterchangeError
-    from orrunfx.sculpt.brushes import StrokeError
-
-    monkeypatch.setattr(native, "_core", None)
-    for where in set(native.COMPILED_ONLY.values()):
-        with pytest.raises((StrokeError, InterchangeError), match="compiled core"):
-            importlib.import_module(where)._core()
-
+REFERENCE = Path(__file__).resolve().parents[1] / "data" / "native" / "reference.npz"
 
 # One call per kernel, through its public wrapper. Each returns something comparable.
 G = np.random.default_rng(7)
@@ -90,7 +46,7 @@ def _splat_levels():
     at = {"scale": SCALE, "rot": ROT, "color": ALB, "opacity": OPA,
           "material": OWNER.astype(np.int32) % 3, "shell": np.zeros(300, np.uint8)}
     pl = lod.PointLOD.build(P32, lod.splat_radius(SCALE), 64)
-    # rot and scale agree as Gaussians, not as numbers (axes up to sign): test_native_splatlod.py compares those
+    # rot and scale agree as Gaussians, not as numbers (axes up to sign): the "splat levels" cases below compare those
     keys = ("center", "color", "opacity", "material", "shell")
     return [lv[k] for lv in lod.splat_levels(pl, P32, at) for k in keys]
 
@@ -148,7 +104,7 @@ def _sdf_program():
 def _store():
     from orrunfx.unified import bricks
 
-    return bricks.BrickStore.from_field(_field(), 0.04, use_native=False)
+    return bricks.BrickStore.from_field(_field(), 0.04)
 
 
 def _layout_index():
@@ -181,7 +137,7 @@ def _brick_gen():
     g = GN.new_gen(bricks.BrickStore.from_field(_field(), 0.04))
     g2, d = g.edit({"kind": "sphere", "centre": (0.1, 0.1, 0.1), "radius": 0.15}, "subtract", 0.02)
     g3, d3 = g2.edit({"kind": "capsule", "a": (-0.2, 0, 0), "b": (0.2, 0, 0), "radius": 0.1}, "offset", 0, 0.01)
-    out = [*g3.level(0), *g3.edges(), np.array([g3.hash(), g.hash()]), np.array([g3.bytes_alone([g2]), g3.nbytes()])]
+    out = [*g3.level(0), *g3.edges(), np.array([g3.bytes_alone([g2]), g3.nbytes()])]
     for x in (*d["levels"], *d3["levels"]):
         out += [x["changed"], x["added"], x["removed"]]
     return out
@@ -316,7 +272,7 @@ def _quad_positions():
     from orrunfx.unified import quadmesh as QM
 
     model = QM.gate_parts()["knob"]
-    q = QM.remesh(bricks.BrickStore.from_field(model, 0.02, use_native=False), model, faces=300, iters=4, uv=False)
+    q = QM.remesh(bricks.BrickStore.from_field(model, 0.02), model, faces=300, iters=4, uv=False)
     return [q.V, q.F]
 
 
@@ -438,8 +394,269 @@ CALLS = {
 }
 
 
-def test_every_kernel_has_a_call_here():
-    assert set(CALLS) == set(native.TWINS)
+# -- harder cases ---------------------------------------------------------------------------------------------------
+def _cube_points(n, seed):
+    return np.random.default_rng(seed).normal(size=(n, 3)).astype(np.float32)
+
+
+def _more_chunks():
+    p = _cube_points(5000, 0)
+    p[7, 1] = np.nan  # a NaN makes that chunk's bounds NaN on that axis
+    box = ([-1, -1, -1], [1, 1, 1])  # points outside the box clamp to its faces
+    order = native.morton_order(p)
+    first = np.arange(0, 5000, 9)
+    return [*native.chunk_bounds(p, 512), order, native.morton_order(p, *box), native.morton_codes(p),
+            *native.lod_cluster(p[order], np.random.default_rng(2).random(5000).astype(np.float32), first)]
+
+
+def select_table(k, levels=22, seed=0):
+    """Chunk tables shaped like a real LOD: errors grow with the level, nodes shrink, boxes in a grid."""
+    g = np.random.default_rng(seed)
+    side = int(np.ceil(k ** (1 / 3)))
+    lo = np.stack(np.unravel_index(np.arange(k), (side, side, side)), 1).astype(np.float64) * 10.0
+    err = np.cumsum(g.random((levels, k)) * 0.05, axis=0)
+    err[0] = 0.0
+    nodes = np.maximum(65536 >> np.minimum(np.arange(levels), 16), 1)[:, None].repeat(k, 1).astype(np.int64)
+    return err, nodes, lo, lo + 10.0
+
+
+def _more_select():
+    out = []
+    for k in (1, 5, 33, 2000):
+        table = select_table(k, seed=k)
+        g = np.random.default_rng(k)
+        for _ in range(4):
+            eye = g.random(3) * 10.0 * k ** (1 / 3)
+            for budget in (None, 1, 50_000, 10_000_000):
+                vis = g.random(k) < 0.7 if g.random() < 0.5 else None
+                out += native.lod_select(*table, eye, 1158.0, float(g.choice([0.5, 1.0, 4.0])), budget, vis)
+    return out
+
+
+def _more_mesh_levels():
+    r, c = 60, 70
+    u, v = np.meshgrid(np.linspace(0, 100, c), np.linspace(0, 100, r))
+    P = np.stack([u.ravel(), v.ravel(), 3 * np.sin(u.ravel() * 0.3) * np.cos(v.ravel() * 0.2)], 1).astype(np.float32)
+    i = (np.arange(r - 1)[:, None] * c + np.arange(c - 1)[None, :]).ravel()
+    C = np.concatenate([np.stack([i, i + 1, i + c + 1], 1), np.stack([i, i + c + 1, i + c], 1)]).astype(np.int64)
+    a = meshstream.bucket_levels(C, P, (P.min(0).astype(np.float64), P.max(0).astype(np.float64)), 512)
+    return [a[0], a[2], *(x for lv in a[1] for x in lv)]
+
+
+def splats(n, seed=0, mat_range=5, flat=False):
+    g = np.random.default_rng(seed)
+    p = (g.random((n, 3)) * 10).astype(np.float32)
+    s = (g.random((n, 3)) * 0.02 + 1e-4).astype(np.float32)
+    if flat:
+        s[:, 2] = 1e-6
+    return p, {
+        "scale": s,
+        "rot": g.normal(size=(n, 4)).astype(np.float32),
+        "color": g.random((n, 3)).astype(np.float16),
+        "opacity": g.random(n).astype(np.float32),
+        "material": g.integers(0, mat_range, n).astype(np.int32),
+        "shell": g.integers(0, 3, n).astype(np.uint8),
+    }
+
+
+def _gaussians(levels):
+    """The coarse levels as Gaussians relative to their size: axes are only defined up to order and sign."""
+    out = []
+    for d in levels[1:]:
+        s = d["scale"].astype(np.float64)
+        big = np.maximum(s.max(axis=1), 1e-12)
+        R = lod._matrix_from_quat(d["rot"].astype(np.float64))
+        out += [d[k] for k in ("center", "color", "opacity", "material", "shell")]
+        out += [np.sort(s, 1) / big[:, None], np.einsum("nij,nj,nkj->nik", R, s * s, R) / big[:, None, None] ** 2, big]
+    return out
+
+
+class _Lv:
+    def __init__(self, first, m, n):
+        self.first, self.R = first, np.zeros(m, np.float32)
+        self.count = None if first is None else np.diff(np.append(first, n))
+
+    def __len__(self):
+        return len(self.R)
+
+
+class _Lod:
+    def __init__(self, order, firsts, n):
+        self.order = order
+        self.levels = [_Lv(None, n, n)] + [_Lv(np.asarray(f, np.int64), len(f), n) for f in firsts]
+
+
+def _more_splat_levels():
+    out = []
+    for n, chunk, flat in ((1, 4096, False), (40, 4096, False), (3000, 1024, True)):
+        p, at = splats(n, seed=n, flat=flat)
+        out += _gaussians(lod.splat_levels(lod.PointLOD.build(p, lod.splat_radius(at["scale"]), chunk), p, at))
+    p, at = splats(3000, seed=3, mat_range=2)
+    p[:700] = p[0]  # many splats on one spot
+    at["scale"][700:1300] = 0.01  # round splats: repeated eigenvalues, any axes
+    at["opacity"][1300:1800] = 0.0  # transparent ones still get a shape
+    at["scale"][1800:2100] = 0.0  # zero-sized
+    at["material"][2100:] = np.arange(900) * 1_000_003 - 10**9  # a range too wide for a table: sorted path
+    out += _gaussians(lod.splat_levels(lod.PointLOD.build(p, lod.splat_radius(at["scale"]), 1024), p, at))
+    p, at = splats(1000, seed=9)
+    firsts = [np.arange(0, 1000, 10), np.arange(0, 1000, 15), [0, 333, 500], [0]]  # 15 cuts through 10s: leaves
+    return out + _gaussians(lod.splat_levels(_Lod(np.random.default_rng(1).permutation(1000), firsts, 1000), p, at))
+
+
+def _more_pack():
+    g = np.random.default_rng(3)
+    n = 3000
+    s = (g.random((n, 3)) * 0.05 + 1e-6).astype(np.float32)
+    s[::3, 2] = 0.0  # surfels
+    s[1:6:2, 0] = [1.2e-7, 2900.0, 1e-3]  # the ends of the documented range
+    c = g.uniform(-0.02, 3.0, (n, 3)).astype(np.float32)
+    o = g.uniform(-0.2, 1.2, n).astype(np.float32)  # clamped
+    a = native.pack_splats(s, g.normal(size=(n, 4)).astype(np.float32), c, o, g.integers(0, 65536, n), g.integers(0, 256, n))
+    return [a, *native.unpack_splats(a).values()]
+
+
+def _cache_bytes():
+    """The raw file itself: caches written by earlier versions must stay readable."""
+    with tempfile.TemporaryDirectory() as tmp:
+        with framecache.open_writer(Path(tmp) / "c.orc", codec="raw", chunk_rows=40) as w:
+            w.write_array(0, "fluid/P", P32[:100])
+            w.write_array(0, "ids", OWNER[:7])
+            w.commit(0)
+        return np.frombuffer((Path(tmp) / "c.orc").read_bytes(), np.uint8)
+
+
+def box_part():
+    from orrunfx.unified import colour as C
+
+    V = np.array([(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)], float) * 0.5 - 0.25
+    T = np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7],
+                  [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
+    return C.Part(V, T, np.zeros((8, 2)), np.zeros((4, 4, 3), np.uint8))
+
+
+def _more_edges():
+    """Sharp-edge records: small batches, a field only Python can read, a mesh, creases next to cell faces."""
+    from splatchar.model.recipe import Recipe
+
+    from orrunfx.unified import bricks as B
+    from orrunfx.unified import materials as M
+    from orrunfx.unified import sdf_native as S
+
+    m = _field()
+    lo, hi = m.bounds()
+    cell = float((hi - lo).max()) / 64
+    dist = S.distance(m)
+    python = B.BrickStore.from_distance(dist, m.bounds(), cell, lipschitz=m.lipschitz())
+    knife = Recipe(name="kn", root="kn", nodes={
+        "bx": {"kind": "box", "size": [0.3, 0.24, 0.2], "transform": {"translate": [0.0013, 0.001, 0.0011]}},
+        "cut": {"kind": "box", "size": [0.12, 0.1, 0.2], "transform": {"rotate": [0, 0, 2], "translate": [0.0207, 0.0103, 0.0802]}},
+        "kn": {"kind": "subtract", "children": ["bx", "cut"]},
+    })
+    stores = (B.BrickStore.from_field(m, cell, batch=3000), python, M.part_store(box_part(), 0.04, edges=30.0),
+              B.BrickStore.from_field(knife, 0.01))
+    return [x for st in stores for x in (st.levels[0].edge_cell, st.levels[0].edge_planes)]
+
+
+def _mesh_distance():
+    from orrunfx.unified import meshsdf
+
+    th, ph = np.meshgrid(np.linspace(0, np.pi, 20), np.linspace(0, 2 * np.pi, 40), indexing="ij")
+    P = np.stack([np.sin(th) * np.cos(ph), np.sin(th) * np.sin(ph), np.cos(th)], -1).reshape(-1, 3)
+    i = (np.arange(19)[:, None] * 40 + np.arange(39)[None]).ravel()
+    T = np.concatenate([np.stack([i, i + 40, i + 1], 1), np.stack([i + 1, i + 40, i + 41], 1)])
+    return meshsdf.distance(P, T)[0](np.random.default_rng(4).normal(size=(500, 3)))
+
+
+SPHERE = {"kind": "sphere", "centre": (0.45, 0.0, 0.0), "radius": 0.2}
+EDITS = [
+    (SPHERE, "union", 0.0, 0.0),
+    (SPHERE, "union", 0.05, 0.0),
+    ({"kind": "box", "centre": (0, 0.35, 0), "half": (0.2, 0.2, 0.2), "round": 0.03}, "subtract", 0.0, 0.0),
+    ({"kind": "box", "centre": (0, 0, 0), "half": (0.3, 0.3, 0.3), "round": 0.02}, "intersect", 0.02, 0.0),
+    ({"kind": "capsule", "a": (-0.4, 0, 0), "b": (0, 0, 0.4), "radius": 0.08}, "offset", 0.0, 0.01),
+    ({"kind": "sphere", "centre": (0, 0, 0.45), "radius": 0.1}, "offset", 0.0, -0.02),
+    ({"kind": "sphere", "centre": (1.2, 0, 0), "radius": 0.2}, "union", 0.0, 0.0),  # grows the dense top grid
+]
+
+
+def _brick_edits():
+    """Each step's content hash (every brick, page and edge record is in it), sizes and dirty lists."""
+    from orrunfx.unified import bricks as B
+    from orrunfx.unified import gen as GN
+
+    out = []
+    for dist, half, cell, edges in ((lambda p: np.linalg.norm(p, axis=1) - 0.4, 0.4, 0.02, None),
+                                    (lambda p: np.maximum(np.abs(p).max(1) - 0.3, np.linalg.norm(p, axis=1) - 0.45), 0.3, 0.02, 30.0)):
+        g = GN.new_gen(B.BrickStore.from_distance(dist, (np.full(3, -half), np.full(3, half)), cell, edges=edges))
+        out += [np.array(g.hash()), np.array(g.nbytes())]
+        for brush, op, k, s in EDITS:
+            g2, d = g.edit(brush, op, k, s)
+            out += [np.array(g2.hash()), np.array([g2.nbytes(), g2.bytes_alone([g]), g.bytes_alone([g2]), *d["top"], *d["top0"]])]
+            out += [lv[key] for lv in d["levels"] for key in ("changed", "added", "removed")]
+            g = g2
+    return out
+
+
+def _more_quad_positions():
+    from orrunfx.unified import bricks
+    from orrunfx.unified import quadmesh as QM
+
+    model = QM.gate_parts()["bracket"]
+    lv = QM.hierarchy(QM.dense(bricks.BrickStore.from_field(model, 0.02), model), 0.06)[0]
+    g = np.random.default_rng(0)
+    Q = QM._unit(QM._tangent(g.normal(size=lv.V.shape), lv.N))
+    O = lv.V + QM._tangent(g.normal(size=lv.V.shape), lv.N) * 0.01
+    QM._pos_sweeps(lv, QM._Graph(lv), Q, O, g.uniform(0.02, 0.04, len(lv.V)), 3)
+    return O
+
+
+def ball_mesh(n=14):
+    th, ph = np.meshgrid(np.linspace(0, np.pi, n + 1)[1:-1], np.arange(2 * n) * np.pi / n, indexing="ij")
+    v = np.stack([np.sin(th) * np.cos(ph), np.sin(th) * np.sin(ph), np.cos(th)], -1).reshape(-1, 3)
+    m, k = 2 * n, len(v)
+    f = [[i * m + j, (i + 1) * m + j, i * m + (j + 1) % m] for i in range(n - 2) for j in range(m)]
+    f += [[i * m + (j + 1) % m, (i + 1) * m + j, (i + 1) * m + (j + 1) % m] for i in range(n - 2) for j in range(m)]
+    f += [[k, j, (j + 1) % m] for j in range(m)] + [[k + 1, k - m + (j + 1) % m, k - m + j] for j in range(m)]
+    return np.concatenate([v, [[0, 0, 1], [0, 0, -1]]]), np.array(f)
+
+
+def _more_voxel_fill():
+    from orrunfx.audio.modal import tetmesh
+
+    v, f = ball_mesh()
+    turned = v @ np.linalg.qr(np.random.default_rng(0).normal(size=(3, 3)))[0]
+    two = np.concatenate([v, v * 0.5]), np.concatenate([f, f[:, ::-1] + len(v)])  # a hollow ball
+    box = tetmesh.box((0.5, 0.3, 0.2), cells=(5, 4, 3))  # walls along the grid
+    out = []
+    for V, F in ((v, f), (turned * [1.0, 0.2, 3.0], f), two, (box.vertices, box.surface.astype(np.int64))):
+        for n in ([1, 1, 1], [9, 12, 7], [20, 16, 19]):
+            full = np.zeros(n, bool)
+            full[tuple(tetmesh.inside_cells(V, F, V.min(0), np.ptp(V, 0) / n, np.array(n)).T)] = True
+            out.append(full)
+    return out
+
+
+MORE = {
+    "chunks with NaN and a box": _more_chunks,
+    "lod_select tables": _more_select,
+    "mesh_levels wavy": _more_mesh_levels,
+    "splat_levels shapes": _more_splat_levels,
+    "pack_splats limits": _more_pack,
+    "cache file bytes": _cache_bytes,
+    "brick_edges cases": _more_edges,
+    "mesh distance": _mesh_distance,
+    "brick edits": _brick_edits,
+    "quad_positions creases": _more_quad_positions,
+    "voxel_fill shapes": _more_voxel_fill,
+}
+
+
+def answers(name: str) -> list[np.ndarray]:
+    """The compiled core's answer to one call or case, as a flat list of arrays."""
+    if name in MORE:
+        return _flat(MORE[name]())
+    with tempfile.TemporaryDirectory() as tmp:
+        return _flat(CALLS[name](Path(tmp)))
 
 
 def _flat(x):
@@ -448,29 +665,10 @@ def _flat(x):
     return [np.asarray(x)]
 
 
-@needs_native
-@pytest.mark.parametrize("kernel", sorted(native.TWINS))
-def test_wrapper_falls_back_when_the_wheel_lacks_one_kernel(kernel, monkeypatch, tmp_path):
-    monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 0)  # the compiled concat at any size
-    (tmp_path / "a").mkdir()
-    (tmp_path / "b").mkdir()
-    want = _flat(CALLS[kernel](tmp_path / "a"))
-    real = native._core
-    partial = types.SimpleNamespace(**{n: getattr(real, n) for n in dir(real) if n != kernel and not n.startswith("__")})
-    monkeypatch.setattr(native, "_core", partial)
-    assert not native.has(kernel)
-    got = _flat(CALLS[kernel](tmp_path / "b"))
-    assert len(got) == len(want)
-    for a, b in zip(want, got, strict=True):
-        assert a.shape == b.shape and a.dtype == b.dtype
-        if native.TWINS[kernel][1] == native.BIT_EXACT:
-            assert np.array_equal(a, b, equal_nan=a.dtype.kind == "f"), kernel
-        else:
-            assert np.allclose(a.astype(np.float64), b.astype(np.float64), rtol=1e-3, atol=1e-5), kernel
-
-
-def test_the_type_stub_names_every_kernel():
-    stub = (ROOT / "native" / "orrunfx-core" / "orrunfx_core.pyi").read_text(encoding="utf-8")
-    named = set(re.findall(r"^(?:def|class) (\w+)", stub, re.MULTILINE))
-    listed = set(native.TWINS) | set(native.COMPILED_ONLY)
-    assert named == listed, named ^ listed
+if __name__ == "__main__":
+    native.CONCAT_MIN_BYTES = 0
+    with np.load(REFERENCE) as z:
+        kept = {k: z[k] for k in z.files if k.rpartition(".")[0] not in sys.argv[1:]}
+    for name in sys.argv[1:]:
+        kept |= {f"{name}.{i}": a for i, a in enumerate(answers(name))}
+    np.savez_compressed(REFERENCE, **kept)

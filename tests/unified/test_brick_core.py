@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Rust brick core (native/orrunfx-core: bricks.rs, sdf.rs, mesh.rs) against its numpy twins.
+"""The Rust brick core (native/orrunfx-core: bricks.rs, sdf.rs, mesh.rs).
 
 * ``brick_build`` gives the same bits as ``BrickStore.from_distance`` sampling the same field program in the same
   batches, and (on the reference objects) the same bricks as sampling the recipe itself.
 * ``sdf_eval`` agrees with the recipe to float rounding for every node kind it compiles, culling included.
-* the mesh distance gives the same bits as its brute-force numpy twin, and the right sign on open meshes.
+* the mesh distance is exact, with the right sign on open meshes.
+
+Sharp edges and the mesh distance also have saved answers (tests/core/test_native_reference.py).
 """
 
 from __future__ import annotations
@@ -17,9 +19,6 @@ from orrunfx.unified import bricks as B
 from orrunfx.unified import meshsdf as MS
 from orrunfx.unified import sdf_native as S
 from orrunfx.unified.baseline import reference_field
-
-needs_native = pytest.mark.skipif(not native.has("brick_build"), reason="orrunfx_core (compiled core) not installed")
-
 
 def _same(a: B.BrickStore, b: B.BrickStore) -> bool:
     return len(a.levels) == len(b.levels) and all(
@@ -68,7 +67,6 @@ def every_kind():
     return _recipe(n, "all")
 
 
-@needs_native
 @pytest.mark.parametrize("n", [100, 255, 256, 5000, 40_000])
 def test_field_program_agrees_with_the_recipe(n):
     """Every node kind, batches below and above the recipe's culling size (256 points)."""
@@ -84,69 +82,48 @@ def test_field_program_agrees_with_the_recipe(n):
 def test_unsupported_nodes_fall_back_to_the_recipe():
     r = _recipe({"c": {"kind": "cage", "cage": {"verts": [[0, 0, 0]], "faces": []}}}, "c")
     assert S.compile_model(r) is None
-    m = reference_field("hard")
-    assert S.distance(m, use_native=False) == m.distance
+    assert S.distance(r) == r.distance
 
 
-@needs_native
 @pytest.mark.parametrize("obj,res", [("hard", 64), ("hard", 160), ("smooth", 96)])
-def test_native_build_has_the_twins_bits(obj, res):
+def test_native_build_has_the_bits_of_sampling_from_python(obj, res):
     m = reference_field(obj)
     lo, hi = m.bounds()
     cell = float((hi - lo).max()) / res
     prog = S.compile_model(m)
     rust = B.BrickStore.from_field(m, cell, edges=None)
-    twin = B.BrickStore.from_distance(S.distance(m, prog), m.bounds(), cell, lipschitz=m.lipschitz(), edges=None,
-                                      use_native=False)
-    assert _same(rust, twin)
+    sampled = B.BrickStore.from_distance(S.distance(m, prog), m.bounds(), cell, lipschitz=m.lipschitz(), edges=None)
+    assert _same(rust, sampled)
     # and on these objects the very bricks the recipe gives (its matmul rounding never flips a u8)
-    assert _same(rust, B.BrickStore.from_field(m, cell, edges=None, use_native=False))
+    assert _same(rust, B.BrickStore.from_distance(m.distance, m.bounds(), cell, lipschitz=m.lipschitz(), edges=None))
     # small batches change where the recipe culls: both follow
     small = B.BrickStore.from_field(m, cell, edges=None, batch=3000)
     assert _same(small, B.BrickStore.from_distance(S.distance(m, prog), m.bounds(), cell, lipschitz=m.lipschitz(),
-                                                   edges=None, batch=3000, use_native=False))
+                                                   edges=None, batch=3000))
 
 
-@needs_native
 @pytest.mark.parametrize("res,batch", [(96, 2_000_000), (160, 2_000_000), (96, 3000)])
-def test_native_build_keeps_the_sharp_edges(res, batch):
-    """``brick_edges`` (Rust) has the bits of ``find_edges`` sampling the same program in the same batches."""
+def test_edges_are_the_same_sampled_from_rust_or_python(res, batch):
+    """A sculpted layer has no program: ``brick_edges`` then asks its Python distance, with the same outcome."""
     m = reference_field("hard")
     lo, hi = m.bounds()
     cell = float((hi - lo).max()) / res
     a = B.BrickStore.from_field(m, cell, batch=batch)
-    twin = B.BrickStore.from_distance(S.distance(m), m.bounds(), cell, lipschitz=m.lipschitz(), batch=batch,
-                                      use_native=False)
+    b = B.BrickStore.from_distance(S.distance(m), m.bounds(), cell, lipschitz=m.lipschitz(), batch=batch)
     assert len(a.levels[0].edge_cell) > 0
-    assert np.array_equal(a.levels[0].edge_cell, twin.levels[0].edge_cell)
-    assert np.array_equal(a.levels[0].edge_planes, twin.levels[0].edge_planes)
-    # against the recipe: the planes come from finite-difference gradients, which turn the recipe's last-bit
-    # rounding into rare flips of a plane grouping
-    if res != 96 or batch != 2_000_000:
-        return
-    b = B.BrickStore.from_field(m, cell, use_native=False)
-    assert np.array_equal(a.levels[0].edge_cell, b.levels[0].edge_cell)
-    assert (a.levels[0].edge_planes != b.levels[0].edge_planes).any(1).mean() < 0.02
-
-
-@needs_native
-def test_edges_of_a_field_only_python_can_read():
-    """A sculpted layer has no program: the core asks its Python distance, with the bits of the all-Python search."""
-    m = reference_field("hard")
-    lo, hi = m.bounds()
-    cell = float((hi - lo).max()) / 64
-    dist = S.distance(m)
-    a, b = (B.BrickStore.from_distance(dist, m.bounds(), cell, lipschitz=m.lipschitz(), edges=None, use_native=False)
-            for _ in range(2))
-    assert B.find_edges(a, dist) == B.find_edges(b, dist, use_native=False) > 0
     assert np.array_equal(a.levels[0].edge_cell, b.levels[0].edge_cell)
     assert np.array_equal(a.levels[0].edge_planes, b.levels[0].edge_planes)
+
+
+def test_an_error_in_a_python_field_comes_through():
+    m = reference_field("smooth")
+    store = B.BrickStore.from_field(m, 0.05, edges=None)
 
     def broken(p):
         raise ZeroDivisionError("no field")
 
     with pytest.raises(ZeroDivisionError, match="no field"):
-        B.find_edges(a, broken)
+        B.find_edges(store, broken)
 
 
 def _uv_sphere(n=24):
@@ -167,12 +144,9 @@ def test_weld_joins_uv_seams_and_drops_slivers():
     assert (cnt == 2).all()
 
 
-@pytest.mark.parametrize("use", [None, False])
-def test_mesh_distance_is_exact_and_signed(use):
-    if use is None and not native.has("sdf_eval"):
-        pytest.skip("orrunfx_core (compiled core) not installed")
+def test_mesh_distance_is_exact_and_signed():
     P, T = _uv_sphere()
-    dist, V, Tw = MS.distance(P, T, use_native=use)
+    dist, V, Tw = MS.distance(P, T)
     q = np.random.default_rng(3).normal(size=(2000, 3)) * 0.8
     d = dist(q)
     np.testing.assert_allclose(d, np.linalg.norm(q, axis=1) - 1, atol=0.02)  # a 24 x 48 sphere is within 1.2%
@@ -180,42 +154,19 @@ def test_mesh_distance_is_exact_and_signed(use):
         np.abs(np.linalg.norm(q, axis=1) - 1)[np.sign(d) != np.sign(np.linalg.norm(q, axis=1) - 1)].max() < 0.02
 
 
-@needs_native
-def test_mesh_distance_has_the_twins_bits():
-    P, T = _uv_sphere(30)
-    dist, V, Tw = MS.distance(P, T)
-    q = np.random.default_rng(4).normal(size=(3000, 3))
-    assert np.array_equal(dist(q), MS.distance_np(V, Tw, q))
-
-
-@pytest.mark.parametrize("use", [None, False])
-def test_open_mesh_takes_the_sign_of_the_side(use):
-    if use is None and not native.has("sdf_eval"):
-        pytest.skip("orrunfx_core (compiled core) not installed")
+def test_open_mesh_takes_the_sign_of_the_side():
     V = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
-    dist, _, _ = MS.distance(V, np.array([[0, 1, 2], [0, 2, 3]]), use_native=use)
+    dist, _, _ = MS.distance(V, np.array([[0, 1, 2], [0, 2, 3]]))
     d = dist(np.array([[0.5, 0.5, 0.3], [0.5, 0.5, -0.3], [2.0, 0.5, 0.1], [-1.0, -1.0, -0.1]]))
     np.testing.assert_allclose(d, [0.3, -0.3, np.hypot(1.0, 0.1), -np.sqrt(2.01)], atol=1e-12)
 
 
-@needs_native
-def test_mesh_store_matches_the_twin_build():
-    """A part store from a mesh: the core's build has the bits of the numpy loop sampling the mesh twin."""
+def test_a_mesh_store_has_the_bits_of_sampling_the_mesh():
     from orrunfx.unified import colour as C
     from orrunfx.unified import materials as M
 
     P, T = _uv_sphere(16)
     part = C.Part(P * 0.3, T, np.zeros((len(P), 2)), np.zeros((4, 4, 3), np.uint8))
-    cell = 0.04
-    rust = M.part_store(part, cell)
-    twin = M.part_store(part, cell, use_native=False)
-    assert _same(rust, twin)
-    # a box with sharp edges: the core's edge pass has the twin's bits too
-    V = np.array([(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)], float) * 0.5 - 0.25
-    T = np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7],
-                  [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
-    box = C.Part(V, T, np.zeros((8, 2)), np.zeros((4, 4, 3), np.uint8))
-    rust = M.part_store(box, cell, edges=30.0)
-    twin = M.part_store(box, cell, use_native=False, edges=30.0)
-    assert _same(rust, twin) and len(rust.levels[0].edge_cell) > 0
-    assert np.array_equal(rust.levels[0].edge_planes, twin.levels[0].edge_planes)
+    bounds = part.points.min(0), part.points.max(0)
+    sampled = B.BrickStore.from_distance(MS.distance(part.points, T)[0], bounds, 0.04, edges=None)
+    assert _same(M.part_store(part, 0.04), sampled)
