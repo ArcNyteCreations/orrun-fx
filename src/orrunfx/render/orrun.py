@@ -610,10 +610,10 @@ def _cloth(b: _Builder) -> None:
                     from ..character import armor_look
 
                     b.mesh(label, c["points"], tris[ids], b.sc.add_material(name=label), look=armor_look.text(c["finish"]),
-                           attrs=armor_look.attrs(c["rest"], own, float(rough or 0.0)), normals=c["normals"])
+                           attrs=armor_look.attrs(c["rest"], c["normals"], own, float(rough or 0.0)), normals=c["normals"])
                     continue
                 b.mesh(label, c["points"], tris[ids], b.material(fabric or "cotton", colour=own, roughness=rough) if mat is None else mat,
-                       normals=c.get("normals"))
+                       attrs=None if c.get("normals") is None else {"N": np.asarray(c["normals"], np.float32)}, normals=c.get("normals"))
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
 
