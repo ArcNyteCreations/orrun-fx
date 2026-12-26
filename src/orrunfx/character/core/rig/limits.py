@@ -504,6 +504,7 @@ class JointLimits:
         state = dict(self.__dict__)  # a lock cannot be copied; kept values are rebuilt on demand
         state.pop("_memo_lock", None)
         state.pop("_vmemo", None)
+        state.pop("_readers", None)
         state.pop("_forward_one", None)  # fullbody's kinematics: a closure
         return state
 
@@ -627,6 +628,13 @@ class JointLimits:
         if len(rows):
             shrink(rows, np.arange(self.D), None)
         return self.as_pose(Q[0]) if single and isinstance(pose, dict) else (Q[0] if single else Q)
+
+    def steer(self, pose):
+        """(limits, pose) for a solver that looks for angles from ``pose`` (an array, one pose or many): the pose inside the
+        limits. ``rig.freedom`` gives a character whose limits only warn another answer."""
+        if np.all(self.allowed(pose)):
+            return self, pose
+        return self, np.asarray(self.project(pose), np.float64).reshape(np.shape(pose))
 
     def _project_plan(self):
         """Per moving joint, root out: its dofs, the columns it settles, the joints those span,

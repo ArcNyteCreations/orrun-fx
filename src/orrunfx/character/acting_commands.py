@@ -78,7 +78,7 @@ class ActingCommands:
 
         c = next((x for x in self.scene.characters if x.name == name), None)
         try:
-            return c is not None and M.body(_rig_limits(c.package)) is None
+            return c is not None and M.body(_rig_limits(c.package, c.limits)) is None
         except M.CantMove:
             return True
 
@@ -100,7 +100,7 @@ class ActingCommands:
         if c.blend not in ("limits", "channels"):
             if any(x < t - 1e-6 for x in times):
                 raise _err(f"{name} blends poses by {c.blend!r}: set blend to 'limits' first")
-        lim = _rig_limits(c.package)
+        lim = _rig_limits(c.package, c.limits)
         try:
             b = M.body(lim)
         except M.CantMove as e:

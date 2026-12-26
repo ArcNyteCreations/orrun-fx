@@ -322,7 +322,7 @@ class AnimCommands:
         from ..character.commands import _per_joint, _rig_limits
 
         if c.blend == "limits":
-            lim = _rig_limits(c.package)
+            lim = _rig_limits(c.package, c.limits)
             if lim is not None:
                 keys = [{"time": k.time, "pose": {j: list(v) for j, v in k.pose.items()}, **({} if k.root is None else {"root": list(k.root)})} for k in c.keys]
                 c.keys = [type(c.keys[0])(k["time"], {j: tuple(v) for j, v in k["pose"].items()}, tuple(k["root"]) if "root" in k else None)

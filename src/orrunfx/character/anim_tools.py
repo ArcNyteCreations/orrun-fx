@@ -80,7 +80,6 @@ def tween_pose(c, lim, f: float, amount: float, mode: str = "tween", joints: lis
     if joints is not None:
         keep = ~np.isin(lim._dof_joint, [lim.sk.index(j) for j in joints])
         q1[keep], r1 = q[keep], r
-    q1 = np.clip(q1, lim.range_lo, lim.range_hi)
     if not lim.allowed(q1):
         q1 = np.asarray(lim.project(q1), float).reshape(-1)
     if joints is None:  # bending joints part of the way sinks or lifts feet that stand at both keys
@@ -191,8 +190,9 @@ class AnimTools:
         """(character, limits, character frames per scene frame)."""
         from .commands import _rig_limits
 
-        lim = _rig_limits(self._rig_character(name)["package"])
+        self._rig_character(name)
         c = self._find(name)
+        lim = _rig_limits(c.package, c.limits)
         return c, lim, float(c.fps) / float(self.scene.settings.fps)
 
     def _tools_span(self, c, start, end, s: float) -> tuple[float | None, float | None]:
@@ -213,7 +213,7 @@ class AnimTools:
         except (KeyError, TypeError, ValueError) as e:
             raise _err(f"{c.name}: {e}") from None
         self._checkpoint(label)
-        for n in ("keys", "channels", "layers", "contacts", "live", "speech", "hairstyle", "outfit", "armor", "package", "tier", "flesh", "activation"):
+        for n in ("keys", "channels", "layers", "contacts", "live", "speech", "hairstyle", "outfit", "armor", "package", "tier", "flesh", "activation", "limits"):
             if n in fields:
                 setattr(c, n, getattr(fresh, n))
         self._tools_done(c)
@@ -528,7 +528,7 @@ class AnimTools:
                 full.live = []
                 full.keys = [type(c.keys[0])(k["time"], {j: tuple(v) for j, v in k["pose"].items()},
                                              tuple(k["root"]) if "root" in k else None)
-                             for k in _per_joint(_rig_limits(c.package), keys)]  # fmt: skip
+                             for k in _per_joint(_rig_limits(c.package, c.limits), keys)]  # fmt: skip
                 chans, how = dict(full.channels), blend or "channels"
                 new = {t: _one_kind(_merged(c.channels.get(t), chans.get(t), ks), ks) for t, ks in new.items()}
                 rest = []

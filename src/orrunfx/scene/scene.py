@@ -695,6 +695,9 @@ class Character:
     outfit: dict[str, Any] = field(default_factory=dict)
     # format 51 (docs/plans/plate-armor.md): the plate armor worn over it, as choices (character.armor.settings_of); {}: none
     armor: dict[str, Any] = field(default_factory=dict)
+    # format 55 (docs/plans/control-rig.md): what the body's limits do to a pose (character.core.rig.freedom): "warn" shows
+    # them and changes nothing, "stop" keeps every pose inside, "off"
+    limits: str = "warn"
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -763,6 +766,7 @@ class Character:
 
 POSE_BLENDS = ("channels", "limits", "euler", "curves")  # curves (format 21): each channel on its own curve
 ACTIVATION_SOURCES = ("keys", "motion")
+BODY_LIMITS = ("warn", "stop", "off")
 
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
 
@@ -1809,6 +1813,8 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         raise ValueError(f"character blend must be one of {POSE_BLENDS}, got {d['blend']!r}")
     if d.get("activation", "keys") not in ACTIVATION_SOURCES:
         raise ValueError(f"character activation must be one of {ACTIVATION_SOURCES}, got {d['activation']!r}")
+    if d.get("limits", "warn") not in BODY_LIMITS:
+        raise ValueError(f"character limits must be one of {BODY_LIMITS}, got {d['limits']!r}")
     if "muscles" in d:
         from ..core.animation import check_keys
 

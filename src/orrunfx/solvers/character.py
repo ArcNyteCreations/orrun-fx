@@ -249,7 +249,7 @@ def _blend(c: Character, a, b, w: float, lim) -> dict[str, np.ndarray]:
     if getattr(c, "blend", "euler") != "limits":
         return out
     if lim is None:
-        lim = rig_limits(c.package)
+        lim = rig_limits(c.package, c.limits)
         if lim is None:  # no package to read limits from: Euler blend
             return out
     limited = _limited_blend(lim, a, b, w)
@@ -283,7 +283,7 @@ def _channels_at(c: Character, t: float, lim) -> dict[str, np.ndarray]:
     spans = _joint_spans(c.keys, t)
     out = {j: (1.0 - w) * np.asarray(a, float) + w * np.asarray(b, float) for j, (a, b, w) in spans.items()}
     if lim is None:
-        lim = rig_limits(c.package)
+        lim = rig_limits(c.package, c.limits)
         if lim is None:
             return out
     from ..character.core.rig import control
@@ -435,7 +435,7 @@ def motion_signature(c: Character, fps: float) -> tuple:
     path = os.path.abspath(c.package)
     return ((path, os.path.getmtime(path)),
             tuple((k.time, tuple(sorted((j, tuple(v)) for j, v in k.pose.items()))) for k in c.keys),
-            repr(sorted((c.muscles or {}).items())), float(fps), getattr(c, "blend", "euler"),
+            repr(sorted((c.muscles or {}).items())), float(fps), c.limits, getattr(c, "blend", "euler"),
             repr(sorted((getattr(c, "channels", None) or {}).items())),
             repr([getattr(c, n, None) or [] for n in ("layers", "contacts", "live")]))  # fmt: skip
 
@@ -464,7 +464,7 @@ def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list
             act = _ACTIVATION[pkg] = Activation(load_character(c))
         last = max([c.keys[-1].time, *(k[-1][0] for k in (c.muscles or {}).values() if k)])
         n = math.ceil(last * fps) + MOTION_TAIL
-        lim = rig_limits(c.package)
+        lim = rig_limits(c.package, c.limits)
         poses = control.dofs_of_many(act.lim, [{j: list(v) for j, v in pose_at(c, f / fps, lim).items()}
                                                for f in range(n + 1)])  # fmt: skip
         keyed = {m: np.array([_muscle_at(c, m, k, f / fps, evaluate_keys) for f in range(n + 1)]).clip(0.0, 1.0)
@@ -476,10 +476,13 @@ def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list
         return out
 
 
-def rig_limits(package: str):
+def rig_limits(package: str, mode: str = "warn"):
     """The joint limits of a character package (built once per package file version and kept: a full human
-    takes seconds). None when the package cannot be read."""
+    takes seconds), as a character whose ``limits`` are ``mode`` reads them: "warn" and "off" leave every pose as it is
+    set (``core.rig.freedom``). None when the package cannot be read."""
     import os
+
+    from ..character.core.rig.freedom import reader
 
     path = os.path.abspath(package)
     try:
@@ -496,7 +499,7 @@ def rig_limits(package: str):
         _LIMITS[key] = lim  # most recently used last
         while len(_LIMITS) > LIMITS_KEPT:
             _LIMITS.pop(next(iter(_LIMITS)))
-    return lim
+        return reader(lim, mode)
 
 
 LIMITS_KEPT = 32  # packages whose limits stay built (a crowd of different bodies)

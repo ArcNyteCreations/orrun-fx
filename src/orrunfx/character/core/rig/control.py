@@ -153,8 +153,7 @@ def solve(lim, goals: list[Goal], q0=None, iters: int = ITERS, tol: float = TOL,
 
 
 def _descend(lim, goals: list[Goal], q: np.ndarray, iters: int, tol: float) -> Result:
-    if not lim.allowed(q):
-        q = np.asarray(lim.project(q), np.float64).reshape(-1)
+    lim, q = lim.steer(q)
     free = _moving(lim, goals)
     cols = _free_columns(lim, free)  # q is allowed: a step that turns only free dofs can break only these
     wg = np.array([g.weight for g in goals])
@@ -228,6 +227,8 @@ def solve_frames(lim, goals: list[Goal], targets: np.ndarray, Q0=None, iters: in
     targets = np.asarray(targets, np.float64)
     N = len(targets)
     Q = np.zeros((N, lim.D)) if Q0 is None else np.array(Q0, np.float64).reshape(N, lim.D)
+    lim, Q = lim.steer(Q)
+    Q = np.array(Q, np.float64)
     free = _moving(lim, goals)
     errs = np.zeros((N, len(goals)))
     for a in range(0, N, chunk):

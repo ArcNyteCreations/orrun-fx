@@ -1295,7 +1295,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             elif isinstance(obj, Character) and param == "blend":
                 if value not in POSE_BLENDS:
                     raise CommandError(f"blend must be one of {POSE_BLENDS}, got {value!r}")
-            elif isinstance(obj, Character) and param in ("muscles", "activation", "layers", "contacts", "live"):
+            elif isinstance(obj, Character) and param in ("muscles", "activation", "layers", "contacts", "live", "limits"):
                 try:
                     value = getattr(character_from_dict({"name": name, "package": obj.package, param: value}), param)
                 except (TypeError, KeyError, ValueError, AttributeError) as e:

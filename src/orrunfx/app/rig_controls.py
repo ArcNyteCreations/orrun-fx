@@ -276,7 +276,7 @@ class RigControls:
         self.name, self.package = name, obj["package"]
         self.offset = np.asarray(obj.get("position", (0.0, 0.0, 0.0)), float)
         self._set_root(self._root4_at(self.time()))
-        self.lim = lim = _rig_limits(self.package)
+        self.lim = lim = _rig_limits(self.package, obj["limits"])
         pose = self.w.engine.char_rig_pose(name, self.time())
         self.q = control.dofs_of(lim, pose["euler"])
         has = {int(j) for j in lim._dof_joint}

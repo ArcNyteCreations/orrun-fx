@@ -285,8 +285,7 @@ def drag(lim, q0, joint: str | None, target=None, pins: list[Pin] | None = None,
     Without a pin the root stays, or the whole body would just slide along."""
     q = np.array(lim.vector(q0) if isinstance(q0, dict) else q0, float)
     shift = np.zeros(3) if start is None else np.array(start, float)
-    if not lim.allowed(q):
-        q = np.asarray(lim.project(q), float).reshape(-1)
+    lim, q = lim.steer(q)
     if pins is None:
         pins = [pin_here(lim, q, f) for f in planted(lim, q)]
         pins = [Pin(p.joint, tuple(np.asarray(p.point) + shift), p.facing) for p in pins]
@@ -473,10 +472,11 @@ class Drag:
     onto the balls of the feet, as a person's does). ``firm``: pinned joints that stay flat whatever is asked."""
 
     def __init__(self, lim, q0, joint: str, pins: list[Pin] | None = None, offset=(0.0, 0.0, 0.0), firm=(), **kw):
-        self.lim, self.joint, self.offset, self.kw = lim, joint, tuple(offset), kw
+        self.joint, self.offset, self.kw = joint, tuple(offset), kw
         self.firm = frozenset(firm)
         q = np.array(lim.vector(q0) if isinstance(q0, dict) else q0, float)
-        self.home = q if lim.allowed(q) else np.asarray(lim.project(q), float).reshape(-1)
+        lim, self.home = lim.steer(q)
+        self.lim = lim
         self.q, self.shift = self.home.copy(), np.zeros(3)
         self.pins = [pin_here(lim, self.home, f) for f in planted(lim, self.home)] if pins is None else list(pins)
         self.toes = False

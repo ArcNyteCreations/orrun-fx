@@ -58,7 +58,7 @@ EULER = ("rx", "ry", "rz")
 def _limits(c):
     from ..solvers.character import rig_limits
 
-    lim = rig_limits(c.package)
+    lim = rig_limits(c.package, c.limits)
     if lim is None:
         raise ValueError(f"{c.name!r}: its package cannot be read ({c.package})")
     return lim
@@ -68,7 +68,7 @@ def _readable(c):
     """The body's limits, or None when its package is not there: the keys then play without live in-betweens."""
     from ..solvers.character import rig_limits
 
-    return rig_limits(c.package)
+    return rig_limits(c.package, c.limits)
 
 
 def _dofs(lim, euler: dict) -> np.ndarray:
