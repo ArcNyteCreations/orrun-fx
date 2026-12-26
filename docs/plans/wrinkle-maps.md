@@ -1,0 +1,54 @@
+# Characters: skin that creases as the face moves
+
+Asked by Arc 2026-12-26 (Pacific): bring Character Creator 4's moving wrinkle maps into Import Body, driven by our 52 face
+shapes. Part of making people hold up in close-ups. Follows `import-face.md` and `import-skin-detail.md`.
+
+## Goal
+File > Import Body reads a head's Expression Wrinkles, and its skin creases in a frown, a smile or a shut eye, in Rendered view
+and in final renders.
+
+## What Character Creator has
+Three more skins for the head beside the resting one, each with colour, normal, roughness and a grey "flow" picture. They
+are whole skins, not differences. 43 to 47 rules say which soft region of which skin a face shape brings in, and how far. The
+export lists the pictures and rules in the .json. It does not hold the regions or the shape table: those stay in the program.
+
+## Method
+1. **Reading** (`character/cc_look.py`). Each wrinkle skin is finished exactly as the resting skin is (second normal map,
+   micro-normal, roughness by area), so only the creases differ.
+2. **Storing** (`character/skin_detail.py`). The head's tiles get what each skin changes: bump and roughness at the head's own
+   detail, colour at half of it, as half floats. The body's tiles get nothing.
+3. **How far** (`character/wrinkles.py`). Face shapes give each rule an amount; shapes that share a rule add up. Amount times
+   region, summed over a skin's rules, gives `v` at each point of the mesh; the flow holds late creases back: `v * min(flow + v, 1)`.
+4. **Drawing** (`field.slang`). At a hit the three amounts are read between the triangle's points. Of the three skins' changes the
+   strongest rise and the strongest fall are added, so skins that overlap don't pile up.
+5. **Regions.** Read from Character Creator where it is installed on the importing computer; its files are never copied or shipped.
+   Without it, soft ovals of our own at the measured places. The import says which it used.
+
+The table of shapes and the way the three skins are joined were read from Character Creator's settings and from the behaviour of
+cc_blender_tools (GPL: facts only, no code). Two mistakes there are not repeated: Character Creator's file gives the upper left lip
+the smile's region, and the add-on swaps two lip corners.
+
+## Settings
+Blender itself has no wrinkle maps: its FBX importer drops them. cc_blender_tools, the add-on that has them, against ours:
+
+| cc_blender_tools | Here |
+| --- | --- |
+| overall strength, 0 to 2 | `character_wrinkles(strength)`, changeable after import |
+| strength of 13 regions, 0 to 2 | `regions` |
+| curve of 13 regions, 0.25 to 2 | `curves` |
+| Character Creator's own rate of appearance, crease line, redness and normal strength by region | **gap: set them in Character Creator before the export; it bakes them into the pictures** |
+| neck creases when the head turns or tilts | **gap: only the jaw's sideways moves crease the neck** |
+| speech shapes | our lip sync drives the 52, and those drive the creases |
+| creases in the moving view (Eevee) | **gap: Rendered view and renders only; the moving view has one colour a point** |
+
+## Out of scope
+Wrinkles for people made in the app and for bodies without the maps; displacement (the maps have none); keying the strength.
+
+## Acceptance
+- W1 Every rule in a real export (Sella 47, Kestrel 43) is known. Each shape brings in its own side only.
+- W2 On the tiles, each wrinkle skin's colour change is within 10 % of its picture's, its roughness within 0.02.
+- W3 Drawn with one skin all the way in, a ball differs from the same ball baked with that skin's pictures by less than 5 % of
+  what the skin changes; with none in it is the same picture as before, bit for bit.
+- W4 On Sella and Kestrel (Obelisk only): a frown, a raised brow, a smile and a shut eye each show their creases, no edge of a
+  region shows, and the resting face is unchanged. Our own regions against Character Creator's: correlation at least 0.8 for most rules.
+- W5 Cost on the 4090: at most 10 % more time a frame and 700 MB more memory for a 4K head.

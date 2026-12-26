@@ -117,7 +117,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                            "list_views", "save_view", "rename_view", "remove_view"),
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     # people by age, their hair, a face that acts, gaze, lines with lip sync (docs/PEOPLE.md)
-    "people": ("new_person", "list_hairstyles", "character_hair", "list_character_motions", "character_motion",
+    "people": ("new_person", "list_hairstyles", "character_hair", "character_wrinkles", "list_character_motions", "character_motion",
                "list_character_poses", "character_pose", "character_walk_to", "character_turn_to", "character_sit_on",
                "character_stand_up", "list_face_expressions",
                "face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",

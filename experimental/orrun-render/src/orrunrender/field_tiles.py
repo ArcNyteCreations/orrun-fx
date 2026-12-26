@@ -72,6 +72,11 @@ PHYSICAL = {"emission": ("emission_r", "emission_g", "emission_b"),
             # specular_roughness_anisotropy, in the facing's in-tile axes (signed: f16, not bc6h)
             "aniso": ("cos2a_anisotropy", "sin2a_anisotropy", "unused")}
 SHADED.update(dict.fromkeys(PHYSICAL, "physical"))
+# Moving wrinkles of an imported face: three sets, each what its pictures change against the resting skin, added by how far
+# the face shapes bring it in (``shell.ShellMap.wrinkle``). First the bump and roughness (the normal in the facing's
+# axes, x and y in -1..1, and the roughness), then the linear colour.
+WRINKLES = ("wrinkle1", "wrinkle2", "wrinkle3", "wrinkle1_colour", "wrinkle2_colour", "wrinkle3_colour")
+SHADED.update(dict.fromkeys(WRINKLES, "physical"))
 NORMALS = ("normal", "normal-axis")  # normal tile encodings: the facing frame (FR2), or the facing's axes (FR3)
 _POP = np.array([bin(i).count("1") for i in range(64)], np.int64)
 

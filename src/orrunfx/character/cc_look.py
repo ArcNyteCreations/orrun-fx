@@ -17,8 +17,9 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -84,6 +85,7 @@ class Settings:
     labels: dict[str, str] = field(default_factory=dict)  # each setting and picture as the file writes it
     inside: bool = False  # it names a scattering of its own
     glow: float = 0.0
+    wrinkle: dict = field(default_factory=dict)  # its "Wrinkle" block, as it is
 
     def unused(self) -> list[str]:
         """What it says that nothing asked for, but for what is switched off."""
@@ -118,6 +120,7 @@ def _settings(m: dict) -> Settings:
             out.colours[_key(k)] = c
         elif (n := _number(v)) is not None:
             out.values[_key(k)] = n
+    out.wrinkle = w if isinstance(w := m.get("Wrinkle"), dict) else {}
     out.tint = _colour(m.get("Diffuse Color"))
     n = _number(m.get("Opacity"))
     out.inside = isinstance(m.get("Subsurface Scatter"), dict)
@@ -518,6 +521,52 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
     return used, notes
 
 
+def _creases(m: Material, s: Settings, folder: Path, finish_one) -> tuple[Any, list[str]]:
+    """The moving wrinkles of ``m`` (not finished yet), and notes: each skin is ``m`` with that skin's own pictures, finished the
+    same way (``finish_one(material, settings, images)``), so that only the creases differ. None when the file has none."""
+    from . import wrinkles as W
+
+    def numbers(name: str, n: int) -> list[float]:
+        got = s.wrinkle.get(name)
+        got = got if isinstance(got, list) else []
+        return [1.0 if i >= len(got) or (x := _number(got[i])) is None else x for i in range(n)]
+
+    pictures = s.wrinkle.get("Textures")
+    said = [str(x) for x in s.wrinkle.get("WrinkleRules") or []] if isinstance(s.wrinkle.get("WrinkleRules"), list) else []
+    if not isinstance(pictures, dict) or not said:
+        return None, []
+    rules, unknown = {}, []
+    for text, k in zip(said, numbers("WrinkleRuleWeights", len(said)), strict=True):
+        if (r := W.parse_rule(text)) is None:
+            unknown.append(text)
+        else:
+            rules[r] = k
+    notes = [f"{m.name}: wrinkles we don't know, left out: {', '.join(unknown)}"] if unknown else []
+    skins: list = []
+    flows: list = []
+    for k in range(1, W.SETS + 1):
+        images = _Images(folder)  # its own: these are big, and nothing else asks for them
+
+        def picture(what: str, k=k, images=images) -> tuple[str, np.ndarray | None]:
+            v = pictures.get(f"{what}_{k}")
+            path = v.get("Texture Path") if isinstance(v, dict) else None
+            return (path, images.file(path)) if isinstance(path, str) and path else ("", None)
+
+        got = {name: picture(what) for name, what in (("basecolor", "Diffuse"), ("normal", "Normal"), ("roughness", "Roughness"))}
+        flows.append(None if (flow := picture("Flow")[1]) is None else flow[..., 0].copy())
+        if any(im is None for _path, im in got.values()):
+            notes += [*images.notes, f"{m.name}: wrinkle set {k} left out, it needs its colour, normal and roughness pictures"]
+            skins.append(None)
+            continue
+        skin = replace(m, colour=got["basecolor"][1][..., :3], normal=got["normal"][1][..., :3], mapped=True, rough_mapped=True,
+                       normal_scaled=False, tinted=False)  # fmt: skip
+        finish_one(skin, replace(s, images=_Seen({**s.images, **{a: path for a, (path, _im) in got.items()}})), images)
+        skins.append(skin)
+    rules = {r: k for r, k in rules.items() if skins[r.skin] is not None}
+    whole = _number(s.wrinkle.get("WrinkleOverallWeight"))
+    return (W.Creases(skins, flows, rules, 1.0 if whole is None else whole) if rules else None), notes
+
+
 def finish(look: FileLook, source: str | Path, bump: float = 1.0, micro_bump: float = 1.0) -> None:
     """Combines each material's maps in place, with the settings in the .json beside ``source`` (the file the user picked)
     where there is one. ``bump`` and ``micro_bump`` multiply the file's strengths."""
@@ -531,7 +580,12 @@ def finish(look: FileLook, source: str | Path, bump: float = 1.0, micro_bump: fl
     got: dict[str, list[str]] = {}
     for m in look.materials:
         s = said.get(_key(m.name)) or said.get(_key(re.sub(r"[._]\d{3}$", "", m.name))) or Settings()
+        creases, more = _creases(m, s, source.parent, lambda m, s, images: _finish(m, s, images, bump, micro_bump, sure_up, usual)) if s.wrinkle else (None, [])
         used, notes = _finish(m, s, images, bump, micro_bump, sure_up, usual)
+        notes += more
+        if creases is not None and m.normal is not None and m.rough_mapped and m.mapped:
+            m.creases = creases
+            used.append("moving wrinkles")
         for part, lens in said.items():
             if "irisuvradius" in lens.values and part.replace("cornea", "eye") == _key(m.name) != part:
                 used += _eye(m, lens, images)

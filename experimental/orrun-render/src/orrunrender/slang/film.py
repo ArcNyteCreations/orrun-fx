@@ -25,7 +25,7 @@ from ..volume import moves as volume_moves
 from .backend import is_cpu_adapter
 from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas, kept_pipeline, kept_program
 
-NF = 10  # float channel slots per instance (field_layout.NF)
+NF = 16  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
 MOTRI_MASK = 0x10  # motion blur: moving mesh triangles (field.slang)
 SOLID_MASK = 0x20  # motion blur: moving solid pieces, each in its cell (scene.slang solid_hit)

@@ -695,6 +695,9 @@ class Character:
     outfit: dict[str, Any] = field(default_factory=dict)
     # format 51 (docs/plans/plate-armor.md): the plate armor worn over it, as choices (character.armor.settings_of); {}: none
     armor: dict[str, Any] = field(default_factory=dict)
+    # format 57 (docs/plans/wrinkle-maps.md): how strongly an imported face's moving wrinkles show (character.wrinkles.settings_of);
+    # {}: as its file has them
+    wrinkles: dict[str, Any] = field(default_factory=dict)
     fps: float = 24.0
 
     def __post_init__(self) -> None:

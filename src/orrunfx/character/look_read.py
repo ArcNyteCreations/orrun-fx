@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -34,6 +35,7 @@ class Material:
     tinted: bool = False  # ``colour`` has a tint of the file's applied
     shade: bool = False  # only takes light away: ``colour`` is what passes each time light crosses it, ``alpha`` where it is
     shine: np.ndarray | None = None  # (h, w) uint8, skin and hair cards: how much of its specular reflection is left
+    creases: Any = None  # ``wrinkles.Creases``: more skins that come in as the face moves
 
 
 @dataclass

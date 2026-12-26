@@ -1994,7 +1994,7 @@ void film_body(uint3 tid)
                     albedo = refl4(R.g_mat_refl[m].xyz, lam);
                     if (SCENE_FIELDS && h.kind == 3)  // FR2: the field's tiles, a spectrum per texel blended like the RGB read
                     {
-                        fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
+                        fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm, h.tet)
                                         : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
                         if (FIELD_GROUND && fs.gd == 1) albedo = rgb_refl4(fs.gc, lam);
                         else if (fs.ok == 1 && R.g_inst[h.prim].r.x > 0) albedo = field_refl4(fs, lam);
@@ -2003,7 +2003,7 @@ void film_body(uint3 tid)
                     albedo = R.g_mat_albedo[m].xyz;
                     if (SCENE_FIELDS && h.kind == 3)  // FR2: the field's tiles
                     {
-                        fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
+                        fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm, h.tet)
                                         : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
                         albedo = shade_colour(fs, albedo);
                     }

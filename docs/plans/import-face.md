@@ -27,7 +27,7 @@ this adds them for bodies. Shape keys as sliders on any imported mesh: not here 
 
 ## Out
 Shapes from glTF and USD files; shapes on objects that are not characters; CC4's extra shapes with no ARKit twin (nostrils, ears,
-speech shapes: our lip sync drives the 52); HD wrinkle maps.
+speech shapes: our lip sync drives the 52). Moving wrinkle maps came later: `wrinkle-maps.md`.
 
 ## Acceptance (free body with shapes, exported to FBX by the test itself)
 - F1 All 52 found for each of CC4's four profiles, by name; a missing one is named in the import's report.

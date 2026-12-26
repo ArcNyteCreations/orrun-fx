@@ -117,7 +117,7 @@ class FlowShell:
     """The lattice over one store, as the renderer's shells are (``shell.ShellMap``): ``prev`` and ``next`` are where its
     corners are a frame before and after."""
 
-    trims, sheet, whole, tet_tri, subdiv = True, False, None, None, None
+    trims, sheet, whole, tet_tri, subdiv, wrinkle = True, False, None, None, None, None
 
     def __init__(self, points, tets, prev, next, name: str = "flow"):
         self.rest_shell = np.asarray(points, np.float64)

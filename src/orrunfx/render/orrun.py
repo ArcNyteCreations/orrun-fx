@@ -639,7 +639,7 @@ def _characters(b: _Builder) -> None:
             b.notes.append(f"{name}: drawn without the armor ({c['armor_error']})")
         m = c.get("mesh")
         if m and len(m["triangles"]):
-            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden")):
+            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden"), c.get("face"), c.get("wrinkles")):
                 continue
             if c.get("look_error"):
                 b.notes.append(f"{name}: drawn without its own look ({c['look_error']})")
@@ -711,9 +711,9 @@ def _worn_skin(b: _Builder, name: str, look, points, hidden=None) -> bool:
     return True
 
 
-def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
+def _character_look(b: _Builder, name: str, look, points, hidden=None, face=None, wrinkles=None) -> bool:
     """An imported body in its file's own look (``character.body_look.BodyLook``): each part's rest store posed by a
-    shell over the posed skin. False (and a note) when the look can't be read: the plain body is drawn."""
+    shell over the posed skin, creased by the ``face`` shapes and its ``wrinkles`` settings. False (and a note) when the look can't be read: the plain body is drawn."""
     from orrunrender.principled import Principled
     from orrunrender.shell import ShellMap
     from orrunrender.skin import SkinParams
@@ -723,7 +723,7 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
     if isinstance(look, SkinLook):
         return _worn_skin(b, name, look, points, hidden)
     try:
-        parts = look.posed_parts(points, ShellMap, hidden)
+        parts = look.posed_parts(points, ShellMap, hidden, face, wrinkles)
     except (OSError, ValueError, KeyError) as e:
         b.notes.append(f"{name}: drawn without its textures ({e})")
         return False
