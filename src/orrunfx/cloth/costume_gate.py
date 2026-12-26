@@ -82,6 +82,11 @@ def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarr
         out[g.name] = {"points": len(x), "gap_mm": round(1e3 * gaps.get(g.name, 0.0), 2), "deep_mm": round(1e3 * float(deep[~held].max(initial=-1.0)), 2),
                        "fold_mm": round(1e3 * float(deep[held].max(initial=0.0)), 2),
                        "stretch": [round(100 * float(q), 2) for q in np.percentile(stretch, [50, 99, 100])]}  # fmt: skip
+        names = np.array([p.name for p in g.panels])[np.asarray(gm.vertex_panel)]
+        for word, bad, at in (("deep_at", 1e3 * np.where(held, -1.0, deep), x), ("stretch_at", 100 * stretch, x[e].mean(1))):
+            worst = np.argsort(-bad)[:400:50]  # the worst place and seven of the next 400: one bad point or a whole patch
+            of = names if word == "deep_at" else names[e[:, 0]]
+            out[g.name][word] = [[str(of[i]), round(float(bad[i]), 1), *np.round(at[i], 2).tolist()] for i in worst]
     return out
 
 
