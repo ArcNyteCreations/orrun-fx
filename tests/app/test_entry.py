@@ -33,7 +33,7 @@ def no_installed_components(tmp_path, monkeypatch):
     monkeypatch.delenv("ORRUNFX_ZOZO_ROOT", raising=False)
 
 
-def test_self_test_passes_and_reports(tmp_path, no_installed_components):
+def test_self_test_passes_and_reports(tmp_path, no_installed_components, vulkan):  # the four objects: three need it
     report = tmp_path / "report.json"
     assert main(["--self-test", str(report)]) == 0
     r = json.loads(report.read_text(encoding="utf-8"))

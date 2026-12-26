@@ -137,7 +137,7 @@ def _brick_gen():
     g = GN.new_gen(bricks.BrickStore.from_field(_field(), 0.04))
     g2, d = g.edit({"kind": "sphere", "centre": (0.1, 0.1, 0.1), "radius": 0.15}, "subtract", 0.02)
     g3, d3 = g2.edit({"kind": "capsule", "a": (-0.2, 0, 0), "b": (0.2, 0, 0), "radius": 0.1}, "offset", 0, 0.01)
-    out = [*g3.level(0), *g3.edges(), np.array([g3.bytes_alone([g2]), g3.nbytes()])]
+    out = [*g3.level(0), *g3.edges(), np.array([g3.bytes_alone([g2]), g3.nbytes()], np.int64)]
     for x in (*d["levels"], *d3["levels"]):
         out += [x["changed"], x["added"], x["removed"]]
     return out
@@ -588,10 +588,10 @@ def _brick_edits():
     for dist, half, cell, edges in ((lambda p: np.linalg.norm(p, axis=1) - 0.4, 0.4, 0.02, None),
                                     (lambda p: np.maximum(np.abs(p).max(1) - 0.3, np.linalg.norm(p, axis=1) - 0.45), 0.3, 0.02, 30.0)):
         g = GN.new_gen(B.BrickStore.from_distance(dist, (np.full(3, -half), np.full(3, half)), cell, edges=edges))
-        out += [np.array(g.hash()), np.array(g.nbytes())]
+        out += [np.array(g.hash()), np.array(g.nbytes(), np.int64)]
         for brush, op, k, s in EDITS:
             g2, d = g.edit(brush, op, k, s)
-            out += [np.array(g2.hash()), np.array([g2.nbytes(), g2.bytes_alone([g]), g.bytes_alone([g2]), *d["top"], *d["top0"]])]
+            out += [np.array(g2.hash()), np.array([g2.nbytes(), g2.bytes_alone([g]), g.bytes_alone([g2]), *d["top"], *d["top0"]], np.int64)]
             out += [lv[key] for lv in d["levels"] for key in ("changed", "added", "removed")]
             g = g2
     return out
@@ -662,7 +662,7 @@ def answers(name: str) -> list[np.ndarray]:
 def _flat(x):
     if isinstance(x, (list, tuple)):
         return [y for v in x for y in _flat(v)]
-    return [np.asarray(x)]
+    return [np.asarray(x, np.int64 if type(x) is int else None)]  # (numpy 1 on Windows makes 32-bit numbers of ints)
 
 
 if __name__ == "__main__":

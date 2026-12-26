@@ -160,4 +160,5 @@ def voxelize(vertices, faces, resolution: float) -> TetMesh:
 
 def inside_cells(V: np.ndarray, F: np.ndarray, lo: np.ndarray, h: np.ndarray, n: np.ndarray) -> np.ndarray:
     """Cells (i, j, k) of the grid at ``lo`` (cell size ``h``, ``n`` cells) whose centre is inside the closed mesh."""
-    return native.core("voxel_fill").voxel_fill(np.ascontiguousarray(V), np.ascontiguousarray(F), lo.tolist(), h.tolist(), n.tolist())
+    return native.core("voxel_fill").voxel_fill(
+        np.ascontiguousarray(V, np.float64), np.ascontiguousarray(F, np.int64), lo.tolist(), h.tolist(), n.tolist())

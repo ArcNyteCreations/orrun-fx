@@ -48,7 +48,7 @@ def _agree(got: np.ndarray, want: np.ndarray, name: str) -> None:
         rtol, atol = (1e-3, 1e-5) if name in ROUNDED else (1e-5, 1e-5) if got.dtype == np.float32 else (1e-9, 1e-9)
         np.testing.assert_allclose(got, want, rtol=rtol, atol=atol, err_msg=name)
     else:  # a sine's last bit may turn a rounding, once in a while
-        assert np.count_nonzero(got != want) <= 0.002 * got.size, name
+        assert np.count_nonzero(got != want) <= max(1, 0.002 * got.size), name
 
 
 @pytest.mark.parametrize("name", [*sorted(N.CALLS), *N.MORE])
