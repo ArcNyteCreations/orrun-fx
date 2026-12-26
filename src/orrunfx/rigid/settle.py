@@ -44,6 +44,7 @@ CREEP = 0.002  # [m] less than this
 CALM = ((1.0, 0.9), (2.5, 0.7), (4.0, 0.4))  # [s] from then on slow things keep only this share of their speed in a frame
 TOUCH = 1e-4  # [m] gaps smaller than this are none
 OVERLAP = 1e-4
+WEDGED = 5e-4  # [m] an overlap that is left when things are fitted one after another
 DEEP = 0.03  # of its size: what is deeper inside something than this is raised out of it before the fall
 
 
@@ -126,11 +127,12 @@ class MeshShape:
         # its own cell's side, when there is no surface between the two
         s = np.where(u + far[at] > np.linalg.norm(p - start - k * cell, axis=1), side[at], 0)
         s[np.any((p < self.lo) | (p > self.hi), axis=1)] = -1
-        for way in _ROUND:  # else that of a cell near it which it can see
+        for way in (*np.ndindex(2, 2, 2), *_ROUND):  # else that of a cell near it which it can see: one of the eight round it, or further off
             left = np.flatnonzero(s == 0)
             if not len(left):
                 break
-            q = np.clip(np.round((p[left] - start) / cell + way).astype(int), 0, np.array(side.shape) - 1)
+            at = (p[left] - start) / cell
+            q = np.clip((np.floor(at) if isinstance(way, tuple) else np.round(at + way)).astype(int) + (way if isinstance(way, tuple) else 0), 0, np.array(side.shape) - 1)
             there = side[tuple(q.T)]
             known = there != 0
             if known.any():
@@ -605,6 +607,14 @@ class _World:
                 best, way = self._pair(t, p, o.shape, o.M, q, lo, hi, best, way)
         return best, way
 
+    def two(self, k: int, j: int):
+        """How deep things ``k`` and ``j`` are in each other (below 0), and the way out for ``k``."""
+        t, o = self.things[k], self.things[j]
+        p, q = (x.skin @ x.M[:3, :3].T + x.M[:3, 3] for x in (t, o))
+        lo, hi = p.min(0), p.max(0)
+        up = np.array([0.0, 0.0, 1.0])
+        return self._pair(t, p, o.shape, o.M, q, lo, hi, 0.0, up) if self._near(lo, hi, (q.min(0), q.max(0))) else (0.0, up)
+
     @staticmethod
     def _pair(t: Thing, p, shape, M, q, lo, hi, best: float, way):
         a = (p - M[:3, 3]) @ M[:3, :3]
@@ -634,9 +644,47 @@ def _slope(shape, p) -> np.ndarray:
 
 def touch_up(things: list[Thing], still: list, floor) -> tuple[list[float], list[float]]:
     """Push things that overlap apart and let those that float down, on their real surfaces, by a few percent of their size at
-    the most: (gap, overlap) of each that is left. The lowest goes first and each is fitted to those before it, so what is done
-    for one is never undone by the next."""
+    the most: (gap, overlap) of each that is left."""
     world = _World(things, still, floor)
+    start = [t.M.copy() for t in things]
+    left = _fit(world)
+    if max(left[1], default=0.0) > WEDGED:  # one is wedged between others that were already in place: all of them have to give way
+        first = [t.M for t in things]
+        for t, M in zip(things, start, strict=True):
+            t.M = M
+        _ease(world)
+        again = _fit(world)
+        if max(again[1]) < max(left[1]):
+            return again
+        for t, M in zip(things, first, strict=True):
+            t.M = M
+    return left
+
+
+def _ease(world: _World) -> None:
+    """Push things that overlap apart, half the way each (what lies still does not move), all of them again and again."""
+    things = world.things
+    for _ in range(60):
+        most = 0.0
+        for k, t in enumerate(things):
+            d, way = world.of(k, (), 0.0)
+            if d < 0.0:
+                t.M[:3, 3] += way * (-d)
+                most = max(most, -d)
+            for j in range(k):
+                d, way = world.two(k, j)
+                if d < 0.0:
+                    t.M[:3, 3] -= 0.5 * d * way
+                    things[j].M[:3, 3] += 0.5 * d * way
+                    most = max(most, -d)
+        if most < 0.5 * OVERLAP:
+            break
+
+
+def _fit(world: _World) -> tuple[list[float], list[float]]:
+    """:func:`touch_up`'s one round: the lowest goes first and each is fitted to those before it, so what is done for one is
+    never undone by the next."""
+    things = world.things
     order = sorted(range(len(things)), key=lambda k: float((things[k].skin @ things[k].M[2, :3]).min() + things[k].M[2, 3]))
     for i, k in enumerate(order):
         t, far, was = things[k], 0.06 * things[k].shape.size, things[k].M.copy()
