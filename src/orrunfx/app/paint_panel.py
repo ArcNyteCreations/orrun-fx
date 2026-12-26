@@ -11,7 +11,6 @@ control sends a command (one undo step), the same thing an agent can do.
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor
@@ -36,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.params import ParamSpec
+from ..folders import home_dir
 from .paint_mode import CHANNEL_WORDS, DRAWERS, FILL_BY, MOVERS, TIP_WORDS, _srgb_chip
 from .sculpt_mode import col
 from .stage.components import GlassFrame, StageButton, ui_font
@@ -57,7 +57,7 @@ DETAIL_TIPS = {0: "As fine as the shape's surface already is (low on a new shape
                32: "32 texels a tile: small sharp marks, 16 times the memory of Low"}
 MAX_ROWS = 100  # layers listed in the box
 MIN_ROWS_H = 66  # px of the layer list always in sight
-EXPORT_DIR = Path.home() / "Orrun FX" / "exports"
+EXPORT_DIR = home_dir("exports", "Orrun FX/exports")
 
 
 def _label(text: str, name: str, size: str = "size.xs") -> QLabel:
@@ -469,7 +469,7 @@ class PaintPanel(GlassFrame):
         return m
 
     def _acescg(self) -> list:
-        from splatchar.paint.colors import srgb_to_acescg
+        from ..paint.core.colors import srgb_to_acescg
 
         import numpy as np
 
@@ -600,7 +600,7 @@ class AISetup(QDialog):
         cfg = ai.load_config()
         cur = (cfg.get("backends") or {}).get(cfg.get("default", ""), {})
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Off until you set it up. Orrun FX sends depth and normal pictures of the object "
+        lay.addWidget(QLabel("Off until you set it up. Orrastra sends depth and normal pictures of the object "
                              "(never the scene file) to the backend you pick, and paints what comes back as an "
                              "ordinary layer you can edit."))  # fmt: skip
         form = QFormLayout()

@@ -1,8 +1,8 @@
 # Licensing: what ships, under which licence, and how we keep it right
 
-Orrun FX is **GPL-3.0-or-later** (`LICENSE`) with one **additional permission under GPLv3 section 7**
-(`LICENSE-CUDA-EXCEPTION.txt`): you may combine it with NVIDIA's CUDA libraries. The splatchar character core
-(`packages/splatchar`) carries the same licence and permission.
+Orrastra is **GPL-3.0-or-later** (`LICENSE`) with one **additional permission under GPLv3 section 7**
+(`LICENSE-CUDA-EXCEPTION.txt`): you may combine it with NVIDIA's CUDA libraries. The character core
+(`src/orrunfx/character/core`) carries the same licence and permission.
 
 This page is the licence audit for the Windows installer (PRE_RELEASE 2.5). The audit is not a one-off: the
 installer build re-runs it on every build and fails when something ships under a licence the policy does not
@@ -35,7 +35,7 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 | Apache-2.0 | Newton, manifold3d, OpenTimelineIO, Steam Audio, uv | 12 |
 | MPL-2.0 | tqdm (MPL-2.0 AND MIT), pytetwild | 2 |
 | LGPL-3.0 | PySide6-Essentials, shiboken6, Qt | 3 |
-| GPL-3.0 | pedalboard (GPL-3.0-only), praat-parselmouth, splatchar | 3 |
+| GPL-3.0 | pedalboard (GPL-3.0-only), praat-parselmouth | 3 |
 | OFL-1.1 | Rajdhani, JetBrains Mono (bundled fonts) | 2 |
 | Other free | CPython (Python-2.0), typing_extensions (PSF-2.0), OpenUSD (TOST-1.0), PyInstaller bootloader (GPL-2.0+ with bootloader exception), pydantic-monty (code mode's script sandbox: MIT; its worker `monty.exe` MIT AND Python-2.0.1 AND Apache-2.0, shipped beside orrunfx.exe; added Dec 18) | 5 |
 | **Not free, accepted with a note** | warp-lang's NVIDIA parts | 1 |
@@ -65,11 +65,11 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 6. **Packages with no licence metadata or no licence file** (scipy, manifold3d, PySide6, pedalboard and a few
    classifier-only ones) are pinned by hand in `licences.toml` with the reason. A package with no licence text
    at all gets the standard text of its SPDX licence.
-7. **Data inside splatchar** (`packages/splatchar/src/splatchar/data/NOTICE.md`): MHR neutral and the LOD 1
+7. **Data inside the character core** (`src/orrunfx/character/core/data/NOTICE.md`): MHR neutral and the LOD 1
    cut that measures imported bodies (Apache-2.0),
    Anny skeleton (CC0-1.0), Z-Anatomy-derived chains (CC-BY-SA-4.0, attribution kept). CC-BY-SA-4.0 is one-way
    compatible with GPLv3. The NOTICE ships in the app.
-8. **Anatomy inside Orrun FX** (`src/orrunfx/flesh/data/NOTICE.md`): bones and muscles from BodyParts3D (CC-BY-4.0)
+8. **Anatomy inside Orrastra** (`src/orrunfx/flesh/data/NOTICE.md`): bones and muscles from BodyParts3D (CC-BY-4.0)
    and six trunk muscles from Z-Anatomy (CC-BY-SA-4.0, attribution kept), in two files so each keeps its own licence.
    The NOTICE ships in the app.
 
@@ -103,7 +103,7 @@ not part of the installer's notices; `components.toml` records each licence and 
 
 ## Corresponding source
 
-- **Orrun FX and splatchar:** this repository at the release tag (`v<version>`), linked from the release page.
+- **Orrastra and splatchar:** this repository at the release tag (`v<version>`), linked from the release page.
 - **GPL and LGPL parts we ship unmodified:** pedalboard, praat-parselmouth, PyAV's FFmpeg with x264 and x265, PySide6/shiboken6 and Qt, the
   PyInstaller bootloader. Their exact versions are in `THIRD_PARTY_NOTICES.txt` and the release SBOM; their
   source is on PyPI (sdists), the projects' repositories, and `download.qt.io` for Qt. On request (a GitHub

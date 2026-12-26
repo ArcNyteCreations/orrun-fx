@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render an orrun-fx cache in Blender Cycles from the command line.
+"""Render an Orrastra cache in Blender Cycles from the command line.
 
     orrunfx-blender shot.usda --out renders/shot_#### --frames 1-48 --samples 256
     orrunfx-blender shot.usda --blend shot.blend --no-render     # build the scene to light by hand
@@ -54,7 +54,7 @@ def candidates(env: dict | None = None, platform: str | None = None) -> list[str
 
 
 def installed(env: dict | None = None, platform: str | None = None) -> str | None:
-    """The user's own Blender (not the copy Orrun FX setup downloads), or None. The Components window
+    """The user's own Blender (not the copy Orrastra setup downloads), or None. The Components window
     shows it as found, so setup only offers to download Blender when there is none."""
     from ..components.store import bundled_home, components_home
 
@@ -115,7 +115,7 @@ def with_night(look: str, folder: Path, width: int = 4096) -> str:
     try:
         lamps, picture = night_picture(night, any(x.kind == "sun" for x in lk.lights), width)
     except ImportError:
-        print("orrunfx-blender: the look's night sky is left out: Orrun Render (orrunrender) is not installed", file=sys.stderr)
+        print("orrunfx-blender: the look's night sky is left out: Orrastra Render (orrunrender) is not installed", file=sys.stderr)
         return look
     d["lights"] = [*d["lights"], *lamps]
     path = folder / "night.f32"
@@ -127,7 +127,7 @@ def with_night(look: str, folder: Path, width: int = 4096) -> str:
 
 
 def main(argv: list[str] | None = None, run=subprocess.run) -> int:
-    p = argparse.ArgumentParser(prog="orrunfx-blender", description="Render an orrun-fx cache in Blender Cycles.")
+    p = argparse.ArgumentParser(prog="orrunfx-blender", description="Render an Orrastra cache in Blender Cycles.")
     p.add_argument("cache", help="a .usda cache from export_cache, or a smoke and fire folder from export_baked_gas or export_gas_sequence")
     p.add_argument("--out", default="", help="output images; #### is the frame (default: renders/<cache>_####)")
     p.add_argument("--frames", default="all", help='"all", "12", "1-48", "1-48x2" or "3 4 8"')

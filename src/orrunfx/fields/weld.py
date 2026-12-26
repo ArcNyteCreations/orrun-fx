@@ -150,7 +150,7 @@ def spatter(seam: np.ndarray, union, count: int, wire: float, leg: float, seed: 
 def heat_tint_layers(seam_feature: str, width: float, opacity: float = 0.85) -> list:
     """Paint fill layers for a stainless heat tint: one band per BSSA colour, coolest (widest) first, each masked by
     the seam's named edge feature reaching out a shrinking width (hotter nearer the seam)."""
-    from splatchar.paint.colors import srgb_to_acescg
+    from ..paint.core.colors import srgb_to_acescg
 
     out = []
     n = len(HEAT_TINT)

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Ground and rock surfaces: photo-scanned layers (rock, scree, soil, grass, sand, snow, moss ...) that a brick store
-mixes by weights kept in its bricks. Orrun Render's ``slang/ground.slang`` shades them; this module is its numpy twin,
+mixes by weights kept in its bricks. Orrastra Render's ``slang/ground.slang`` shades them; this module is its numpy twin,
 which the builders use to put the same textures' height into the bricks as real geometry (docs/plans/rocks-and-ground.md).
 
 One place on the surface, given its position in the object's own metres:

@@ -62,7 +62,7 @@ jobs:
         run: |
           uv venv --seed --python 3.13 .vkenv
           if [ -x .vkenv/Scripts/python.exe ]; then VPY=$PWD/.vkenv/Scripts/python.exe; else VPY=$PWD/.vkenv/bin/python; fi
-          "$VPY" -m pip install -q -e ./packages/splatchar -e . -e experimental/orrun-render
+          "$VPY" -m pip install -q -e . -e experimental/orrun-render
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|warp|manifold"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)

@@ -273,14 +273,14 @@ class StoreShape:
 
     def register(self) -> StoreShape:
         """The registered shape for this content (a live twin when there is one: see sculpt_nodes.BodyShape)."""
-        from splatchar.model.recipe import EXTERNALS
+        from ..fields.core.recipe import EXTERNALS
 
         return EXTERNALS.setdefault(self.ref, self)
 
 
 def store_of(f: FieldModel):
     """The imported store a field's root is, or None."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     n = f.nodes[f.root]
     if n.get("kind") != "external":
@@ -293,7 +293,7 @@ def _matrix(t: dict | None) -> np.ndarray:
     m = np.eye(3, 4)
     if not t:
         return m
-    from splatchar.model import sdf
+    from ..fields.core import sdf
 
     R = sdf.rotation_matrix(t["rotate"]) if "rotate" in t else np.eye(3)
     m[:, :3] = R * float(t.get("scale", 1.0))
@@ -314,7 +314,7 @@ def textured_parts(f: FieldModel, ground: bool = False) -> list[tuple[object, np
     is the field's surface). None when anything else is in it (a cut, a blend, another shape, a material tag
     on part of it is fine). ``ground`` (what draws the picture passes it): terrain and rocks count too, whose surface
     is scanned layers mixed by weights in their bricks and not tiles (fields/ground.py)."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     nodes = f.nodes
     out: list[tuple[object, np.ndarray]] = []

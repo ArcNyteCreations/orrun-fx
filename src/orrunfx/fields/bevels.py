@@ -177,7 +177,7 @@ def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
     """Flat bevels ``width`` wide along each face on every outside edge (``inside``: every inside corner):
     (stores, op). Join each store with the field by ``op``, one after the other."""
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
-    from splatchar.model.band import SPAN, TILE, BandStore
+    from .core.band import SPAN, TILE, BandStore
 
     g = _Flipped(f) if inside else f
     op = "min" if inside else "max"

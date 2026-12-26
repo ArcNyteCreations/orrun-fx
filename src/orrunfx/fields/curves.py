@@ -8,7 +8,7 @@ A curve is plain JSON (the Field Curve node's ``points`` parameter), a list of c
 ``handle`` is ``auto`` (smooth, set from the neighbours like Blender's Auto), ``vector`` (points at the
 neighbour: a corner), ``aligned`` (left and right stay opposite) or ``free``. A ``poly`` curve ignores handles
 (straight segments); so does a ``nurbs`` curve, which is pulled toward its points, each by its ``weight`` (1 when
-missing), over the knots of ``knot_vector`` (splatchar.model.nurbs). ``radius`` scales the sweep's profile; ``tilt`` (degrees) turns it about the curve.
+missing), over the knots of ``knot_vector`` (orrunfx.fields.core.nurbs). ``radius`` scales the sweep's profile; ``tilt`` (degrees) turns it about the curve.
 
 ``sample`` turns a curve into a dense polyline (points, radius, tilt per sample) by de Casteljau evaluation, which
 the ``sweep`` recipe kind and Curve Deform read. Edits (``add``, ``extrude``, ``move``, ``subdivide``,
@@ -106,7 +106,7 @@ def segments(pts: list, cyclic: bool) -> list[tuple[int, int]]:
 def nurbs_of(pts: list, cyclic: bool = False, order: int = 4, knots="endpoint"):
     """A NURBS curve ready to evaluate: (values (n, 5) = position, radius, tilt; weights; knots; order). A curve with
     fewer points than its order is of the order it can be; a closed one repeats its first points."""
-    from splatchar.model import nurbs as NB
+    from .core import nurbs as NB
 
     n = len(pts)
     k = max(2, min(int(order), n, NB.MAX_ORDER))
@@ -119,7 +119,7 @@ def nurbs_of(pts: list, cyclic: bool = False, order: int = 4, knots="endpoint"):
 
 
 def _sample_nurbs(pts, cyclic, resolution, order, knots):
-    from splatchar.model import nurbs as NB
+    from .core import nurbs as NB
 
     Q, w, U, k = nurbs_of(pts, cyclic, order, knots)
     n = len(Q)
@@ -266,7 +266,7 @@ def subdivide(pts: list, indices, cyclic: bool = False, kind: str = "bezier") ->
 def subdivide_nurbs(pts: list, indices, order: int = 4, knots="endpoint") -> tuple[list, list, int]:
     """A point more in every segment between neighbouring ``indices``, the open NURBS curve unchanged (Boehm's knot
     insertion): (points, knots, order). The order is lower than asked where the curve had too few points for it."""
-    from splatchar.model import nurbs as NB
+    from .core import nurbs as NB
 
     Q, w, U, k = nurbs_of(pts, False, order, knots)
     n = len(pts)

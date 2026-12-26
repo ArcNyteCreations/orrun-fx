@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The sculpt grid: a sparse correction on a regular lattice, kept in blocks of 7 x 7 x 7 vertices.
 
-Vertex ``g`` (integer triple) sits at ``g * cell`` metres, the lattice ``splatchar.model.band`` uses, and each block
+Vertex ``g`` (integer triple) sits at ``g * cell`` metres, the lattice ``orrunfx.fields.core.band`` uses, and each block
 owns the vertices ``7 k .. 7 k + 6`` along each axis, so no vertex is stored twice and a brush can read and write
 any box of vertices as one dense array (``gather`` / ``scatter``). ``to_band`` hands the grid to a field recipe as a
 ``BandStore`` (8 x 8 x 8 tiles sharing their border vertices), which the CPU field and the viewport's GPU trace
@@ -157,9 +157,9 @@ class Canvas:
         return h.hexdigest()[:20]
 
     def to_band(self):
-        """The grid as a ``splatchar.model.band.BandStore`` (made once per change)."""
+        """The grid as a ``orrunfx.fields.core.band.BandStore`` (made once per change)."""
         if self._band is None:
-            from splatchar.model.band import BandStore
+            from ..fields.core.band import BandStore
 
             st = BandStore(self.cell)
             keys = set(self.blocks)

@@ -48,7 +48,7 @@ def recipes_engine() -> Engine:
 
 def cage_field() -> FieldModel:
     """A subdivision cage (the poly-cage kind): a cube with one face pulled out."""
-    from splatchar.model.cage import Cage
+    from orrunfx.fields.core.cage import Cage
 
     c = Cage.cube((0.6, 0.4, 0.4), (0.0, 0.0, 0.5)).extrude([0], 0.2)
     return FieldModel.build("cage", {"kind": "cage", "cage": c.to_dict(), "levels": 2})

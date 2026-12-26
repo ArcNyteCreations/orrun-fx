@@ -11,7 +11,8 @@ the well", "sit on the bench", "look at her". The feet stay where they stand, on
 1. **A shelf** of 53 short motions (standing, hands, feelings, everyday work, sitting, fights), 21 ways of walking and running, 31
    still poses. `list_character_motions`, `character_motion`, `list_character_poses`, `character_pose`.
 2. **Fitting to any human body**: the captured person's limb directions and head on the character's own bone lengths, trunk bent through the
-   spine, feet held where they stand, inside the body's joint limits. A character with another skeleton gets the older limb-by-limb import.
+   spine, feet held where they stand, inside the body's joint limits. Arms that would swing through a
+   broader trunk or thigh turn out: elbows first, the hands stay close (`arm_room.py`). A character with another skeleton gets the older limb-by-limb import.
 3. **Directions**: `character_walk_to` (a point or an object, by way of other points), `character_turn_to`,
    `character_sit_on`, `character_stand_up`, and `character_look_at` for characters without a moving face.
 4. Each direction starts from how the character stands at that frame, so they chain. All of it ends up as ordinary pose keys.

@@ -24,7 +24,7 @@ BODIES = Path(__file__).resolve().parents[2] / "tests/data/bodies/makehuman.npz"
 def made(who: str, cell: float, keep: Path):
     """(tissue, shapes, joints, bind) of a free test body, kept in ``keep``. "full" is the woman with larger breasts, the size
     the measurements are for."""
-    from splatchar.bodyrig import rig_mesh
+    from orrunfx.character.core.bodyrig import rig_mesh
 
     from orrunfx.flesh import tissue
     from orrunfx.flesh.breast import Chest

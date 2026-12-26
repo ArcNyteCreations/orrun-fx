@@ -2,7 +2,7 @@
 """A character's flesh as a partner for tight cloth (``coupling.body.Flesh``): its skin goes out as a ``BodySurface``,
 what the cloth pressed on it comes back as a load on the fat and skin.
 
-The flesh solver (splatchar) holds each skin point on springs given as frequencies, with no mass of its own. A load
+The flesh solver (the character core) holds each skin point on springs given as frequencies, with no mass of its own. A load
 needs one: a point's mass is chosen so that a steady pressure ``p`` sinks the skin by ``p * fat / FAT_MODULUS``,
 what a fat layer of that thickness pressed over a wide area does. The spring's frequency (how the skin jiggles) stays as
 it was. Along the skin the same mass meets the solver's slide springs, so friction drags the skin with it.

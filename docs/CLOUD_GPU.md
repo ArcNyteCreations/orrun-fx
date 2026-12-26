@@ -48,35 +48,26 @@ but never run code on it.
 A plain CUDA pod spends ~14 paid minutes before a job starts (about 8 to boot, install system
 packages and register the runner, about 6 to pip-install Warp, Newton and Qt). The prebuilt images
 have the GitHub runner, all Python dependencies (in `/opt/venv`) and Blender already inside, so a
-job only checks out the code and installs Orrun FX itself (`pip install --no-deps -e .`, seconds).
+job only checks out the code and installs Orrastra itself (`pip install --no-deps -e .`, seconds).
 
-One recipe, `docker/gpu-runner/Dockerfile`, builds two images on a shared base (CUDA runtime,
+One recipe, `docker/gpu-runner/Dockerfile`, builds the image (CUDA runtime,
 system packages, runner, Blender):
 
 | Image | Target | Adds | Used by |
 | --- | --- | --- | --- |
-| `ghcr.io/arcnytecreations/orrun-fx-gpu-runner` | `orrunfx` | Orrun FX's runtime and dev dependencies, plus the character core's (numpy, Warp, USD) | `gpu-tests`, renders |
-| `ghcr.io/arcnytecreations/splatchar-gpu-runner` | `splatchar` | everything above, plus PyTorch (CUDA 12.8), gsplat with kernels compiled ahead of time, Meta's MHR assets, every `splatchar` extra | `char-gpu-*` |
+| `ghcr.io/arcnytecreations/orrun-fx-gpu-runner` | `orrunfx` | Orrastra's runtime and dev dependencies | `gpu-tests`, renders |
 
-The character image is built `FROM` the Orrun FX one, so their layers match up to that point and a
-pod host that already has one image pulls only the difference. They stay two images (Tora, 12
-December 2026) so Orrun FX jobs never pull the character extras. gsplat compiles in a separate
-CUDA devel stage; only its wheel reaches the image, so neither image carries nvcc.
-
-- Built by the `gpu-image` workflow (both images, one job) whenever `pyproject.toml`,
-  `packages/splatchar/pyproject.toml` or `docker/gpu-runner/` changes on main, and weekly (keeps
+- Built by the `gpu-image` workflow whenever `pyproject.toml`
+  or `docker/gpu-runner/` changes on main, and weekly (keeps
   the runner version current; GitHub rejects runners that fall too far behind). Only main pushes
   `:latest`.
-- A pull request that touches the recipe pushes both images as `:pr-<number>`. To try the character
-  image on a pod before merging, run `char-gpu-tests` by hand on the PR branch with
-  `image: ghcr.io/arcnytecreations/splatchar-gpu-runner:pr-<number>`.
+- A pull request that touches the recipe pushes the image as `:pr-<number>`.
 - Pods use an image automatically when it can be pulled without a login (`python -m orrunfx.cloud.runpod
   pick-image`); otherwise they fall back to the plain CUDA image, so nothing breaks.
 - **One-time step:** a package starts private and RunPod can't pull it. After the move to the
-  ArcNyteCreations org (2026-12-14) both images are new org packages, so this is needed again for each.
+  ArcNyteCreations org (2026-12-14) the image is a new org package, so this is needed again.
   Make it public once: GitHub, the ArcNyteCreations org, Packages, the package, Package settings,
-  Change visibility, Public. They only hold open-source third-party software (and MHR's Apache-2.0
-  assets), no Orrun FX code.
+  Change visibility, Public. It only holds open-source third-party software, no Orrastra code.
 
 ## Local runners (Tora's PCs, Windows)
 
@@ -125,7 +116,7 @@ script lives in `C:\Program Files\orrun-fx-runners`, which only administrators c
 Both run as Windows services (`packaging/runners/setup-runner-services.ps1`, started by
 double-clicking `Set up PC runners.cmd` and accepting the admin prompt). They:
 
-**Fork pull requests never run on the PC.** orrun-fx is public, and a fork's pull request brings its own
+**Fork pull requests never run on the PC.** Orrastra is public, and a fork's pull request brings its own
 workflow files, so it could ask for the PC's runner labels. Three layers stop it: the repository requires
 approval before any outside contributor's workflow runs; workflows only route same-repo work to the PC; and,
 the one no pull request can change, each runner's job hook (`packaging/runners/job-guard.ps1`, installed in

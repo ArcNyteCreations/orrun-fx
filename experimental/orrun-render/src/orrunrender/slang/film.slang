@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Orrun Render's film mode on Slang: render.py's render_kernel (RGB) for full scenes, line for line, so the same seed
+// Orrastra Render's film mode on Slang: render.py's render_kernel (RGB) for full scenes, line for line, so the same seed
 // gives the same sample streams as the Warp renderer (the frozen FR6 reference). Meshes and emissive triangles (NEE
 // over the light tree, MIS), point/spot/area lamps and the sun, Principled BSDF v2 or Lambert, FR2/FR3 field tiles,
 // FR6: random-walk subsurface and biophysical skin (skin tiles per surface), detail-recipe relief at hit time (field

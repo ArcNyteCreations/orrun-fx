@@ -308,7 +308,7 @@ class ComponentsDialog(QDialog):
     def __init__(self, parent=None, manifest: Manifest | None = None, first_run: bool = False):
         super().__init__(parent)
         self.setObjectName("components")
-        self.setWindowTitle("orrun-fx · Components")
+        self.setWindowTitle("Orrastra · Components")
         self.setStyleSheet(STYLE)
         self.resize(880, 680)
         self.manifest = manifest or load()
@@ -319,10 +319,10 @@ class ComponentsDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 20, 24, 16)
         outer.setSpacing(8)
-        head = QLabel("Finish setting up orrun-fx" if first_run else "Components")
+        head = QLabel("Finish setting up Orrastra" if first_run else "Components")
         head.setObjectName("heading")
         outer.addWidget(head)
-        sub = QLabel("These free tools and models plug into orrun-fx and InsideOut. Pick what you want and "
+        sub = QLabel("These free tools and models plug into Orrastra and InsideOut. Pick what you want and "
                      "setup fetches it, checks it and puts it in place. Each one keeps its own licence.")
         sub.setObjectName("sub")
         sub.setWordWrap(True)

@@ -430,11 +430,6 @@ class GrownScene:
 
 def build(log=print) -> GrownScene:
     """Grow the founder's left hand, bake its stores and pose it relaxed through its shell (CPU, a few minutes)."""
-    import importlib.util
-    import sys
-
-    if importlib.util.find_spec("splatchar") is None:  # the bench venv installs the renderer and src/ only
-        sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "packages" / "splatchar" / "src"))
     from orrunfx.character import grown_bench, recipe_maps as RM, stores as S  # noqa: PLC0415
     from orrunfx.character import grown_hand as G  # noqa: PLC0415
 

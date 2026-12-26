@@ -58,7 +58,7 @@ class Warp:
     """Atlas points taken into the body."""
 
     def __init__(self, a: Atlas, skin, bind, sizes):
-        from splatchar.bodyrig.template import template
+        from ..character.core.bodyrig.template import template
 
         t = template()
         self.W = t.dense_weights()
@@ -126,7 +126,7 @@ def arm_joints(rigged) -> tuple[dict, dict]:
 def fit(points, faces, rigged=None, log=None) -> Fitted:
     """Bones and muscles inside a body: ``points`` (n, 3) metres, Z up, facing -Y, feet on the ground; ``faces`` (m, 3).
     ``rigged``: the import rig's result for this body, when the caller has it. Raises ``NotABody`` for anything else."""
-    from splatchar.bodyrig import rig_mesh
+    from ..character.core.bodyrig import rig_mesh
 
     say = log or (lambda s: None)
     points, faces = np.asarray(points, float), np.asarray(faces)

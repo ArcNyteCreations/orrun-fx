@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Orrun Render's Principled BSDF v2 (experimental/orrun-render/src/orrunrender/principled.py, Cycles' closures
+// Orrastra Render's Principled BSDF v2 (experimental/orrun-render/src/orrunrender/principled.py, Cycles' closures
 // and energy tables) ported line for line. Colours are four channels (RGB and their mean) as in the Warp code.
 
 import res;

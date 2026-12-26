@@ -173,7 +173,7 @@ class Anatomy:
 def anatomy_at(engine_scene, name: str, t: float, held: dict, skin=None, want=("bones", "muscles", "fat", "breasts")) -> tuple[Anatomy, dict] | None:
     """The anatomy of character ``name`` at time ``t``; None while it is not fitted. ``held`` keeps built ones between calls;
     ``skin`` and ``want`` as in ``Anatomy.at``."""
-    from splatchar.flesh.pose import world_from_spec
+    from ..character.core.flesh.pose import world_from_spec
 
     from ..solvers.character import load_character, root_at, root_matrix, worn_pose_at
 

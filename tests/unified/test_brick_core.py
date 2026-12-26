@@ -26,7 +26,7 @@ def _same(a: B.BrickStore, b: B.BrickStore) -> bool:
 
 
 def _recipe(nodes: dict, root: str):
-    from splatchar.model.recipe import Recipe
+    from orrunfx.fields.core.recipe import Recipe
 
     return Recipe(name=root, nodes=nodes, root=root)
 

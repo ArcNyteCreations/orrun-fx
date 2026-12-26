@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Field recipes as programs for the compiled core (native/orrunfx-core/src/sdf.rs).
 
-``compile_model`` turns a field (``fields.model.FieldModel`` or a ``splatchar`` recipe) into a JSON program: one
+``compile_model`` turns a field (``fields.model.FieldModel`` or a field core recipe) into a JSON program: one
 node per recipe node, children before parents, transforms as the recipe's own rotation matrices, and the culling
 margins and cutter boxes the recipe computes. The core evaluates it as the recipe's numpy code does, batch for
 batch (the same culling), only without the temporaries. A cage is passed as its subdivided triangles (a "mesh" node:
@@ -47,7 +47,7 @@ def _recipe(model):
 def _xf(t: dict | None):
     if not t:
         return None
-    from splatchar.model import sdf
+    from ..fields.core import sdf
 
     return {"t": [float(x) for x in t.get("translate", (0, 0, 0))],
             "r": sdf.rotation_matrix(t["rotate"]).tolist() if "rotate" in t else None,
@@ -56,7 +56,7 @@ def _xf(t: dict | None):
 
 def _external_meshes(n: dict) -> list | None:
     """The triangles behind an ``external`` shape (an import's part meshes), or None."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     return getattr(EXTERNALS.get(n["ref"]), "meshes", None) or None
 
@@ -64,7 +64,7 @@ def _external_meshes(n: dict) -> list | None:
 def _external_halves(n: dict, count: int) -> list[float]:
     """Per part mesh of an ``external`` shape: the half thickness it is read as a shell of (open meshes, at the
     cell being baked: ``core/import_nodes.shell_half``), 0 for closed ones."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     fn = getattr(EXTERNALS.get(n["ref"]), "shell_halves", None)
     return list(fn()) if fn is not None else [0.0] * count
@@ -75,7 +75,7 @@ def _flat(a) -> list:
 
 
 def _sweep_node(n: dict) -> dict:
-    from splatchar.model.sweep import Sweep
+    from ..fields.core.sweep import Sweep
 
     s = Sweep(n)
     e = {"kind": "sweep", "p": _flat(s.P), "r": _flat(s.R), "tilt": _flat(s.tilt), "l": _flat(s.L), "t": _flat(s.T),
@@ -90,7 +90,7 @@ def _sweep_node(n: dict) -> dict:
 
 
 def _nurbs_node(n: dict) -> dict:
-    from splatchar.model.nurbs import Surface
+    from ..fields.core.nurbs import Surface
 
     s = Surface(n)
     return {"kind": "nurbs", "h": _flat(s.H), "nu": s.nu, "nv": s.nv, "ku": s.k[0], "kv": s.k[1], "uu": _flat(s.U[0]),
@@ -99,7 +99,7 @@ def _nurbs_node(n: dict) -> dict:
 
 
 def _weld_node(n: dict) -> dict:
-    from splatchar.model import weld as W
+    from ..fields.core import weld as W
 
     s = W.Seam(n)
     return {"s": _flat(s.S), "l": _flat(s.L), "t": _flat(s.T), "s0": _flat(s.s0), "leg": s.leg, "convexity": s.conv,
@@ -108,8 +108,8 @@ def _weld_node(n: dict) -> dict:
 
 
 def _deform_node(n: dict) -> dict:
-    """The deform's numbers as splatchar.model.deform works them out from the node."""
-    from splatchar.model import deform as DF
+    """The deform's numbers as orrunfx.fields.core.deform works them out from the node."""
+    from ..fields.core import deform as DF
 
     op, ax = n["op"], int(n.get("axis", 0 if n["op"] == "curve" else 2))
     e: dict = {"op": op, "axis": ax}
@@ -153,7 +153,7 @@ def _deform_node(n: dict) -> dict:
 
 def _plain_band(n: dict):
     """The BandStore a band node reads, if it is one the core can: not a sculpt layer's brick pages, nor too big."""
-    from splatchar.model import band as BD
+    from ..fields.core import band as BD
 
     st = BD.get(n["band"])
     return st if type(st) is BD.BandStore and len(st.tiles) <= MAX_TILES else None
@@ -176,7 +176,7 @@ def _fits(n: dict) -> bool:
         return _plain_band(n) is not None
     if n["kind"] != "deform" or n["op"] != "image":
         return True
-    from splatchar.model.deform import _pixels
+    from ..fields.core.deform import _pixels
 
     return _pixels(n).size <= MAX_IMAGE
 
@@ -185,7 +185,7 @@ def compile_model(model, meshes: list | None = None) -> str | None:
     """The JSON program for a field, or None when it uses a node the core can't evaluate. Cages become "mesh"
     nodes whose (points, triangles) are appended to ``meshes``, to pass beside the program; without a list a
     field with a cage gives None."""
-    from splatchar.model import sdf
+    from ..fields.core import sdf
 
     r = _recipe(model)
     nodes = r.nodes
@@ -216,7 +216,7 @@ def compile_model(model, meshes: list | None = None) -> str | None:
         k = n["kind"]
         e: dict = {"kind": k}
         if k == "cage":
-            from splatchar.model.cage import Cage
+            from ..fields.core.cage import Cage
 
             V, T = Cage.from_dict(n["cage"]).subdivide(int(n.get("levels", 2))).triangles()
             ms: list = meshes if meshes is not None else []  # never empty-handed: checked above
@@ -344,7 +344,7 @@ def warped(model):
 def compiled(model):
     """``distance(p)`` through a program the core has parsed once, for passes that ask thousands of times (the edge
     and fillet filters); None when the core cannot run the field."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     for n in _recipe(model).nodes.values():
         if n["kind"] == "external" and any(getattr(EXTERNALS.get(n["ref"]), "open", None) or ()):
@@ -360,8 +360,8 @@ def compiled(model):
 def _under_band(model):
     """``distance(p)`` for a field that ends in a correction the core can't read (a Sculpt Layer): the field under it
     as a program where that compiles, the correction as ever. None for any other field."""
-    from splatchar.model import band as BD
-    from splatchar.model.recipe import Recipe
+    from ..fields.core import band as BD
+    from ..fields.core.recipe import Recipe
 
     r = _recipe(model)
     n = r.nodes.get(r.root) or {}

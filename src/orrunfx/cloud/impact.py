@@ -44,7 +44,7 @@ SHARED_FILES = re.compile(
     r"|tests/orrunfx_strategies\.py|src/orrunfx/__init__\.py)$"
 )
 # Paths that never change test results here (their own workflows test them, or they are prose).
-IGNORED = re.compile(r"(\.md$|^docs/|^LICENSE|^\.github/workflows/(?!tests\.yml)|^experimental/|^packages/splatchar/(?!.*\.py$)"
+IGNORED = re.compile(r"(\.md$|^docs/|^LICENSE|^\.github/workflows/(?!tests\.yml)|^experimental/"
                      r"|^\.gitignore$|^\.claude/)")
 _MOD_STRING = re.compile(r"\borrunfx(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 
@@ -240,12 +240,6 @@ def select(root: Path, changed: list, shared_fraction: float = SHARED_FRACTION,
         if SHARED_FILES.match(f):
             return None, f"shared file changed: {f}"
         if IGNORED.search(f):
-            continue
-        if f.startswith("packages/splatchar/"):
-            # its own char-* workflows test it; only our modules that import it can break
-            for n, mp in g.files.items():
-                if "splatchar" in mp.read_text(encoding="utf-8", errors="replace"):
-                    add(n, None)
             continue
         p = root / f
         if f.endswith(".py") and (f.startswith("src/orrunfx/") or f.startswith("tests/")):

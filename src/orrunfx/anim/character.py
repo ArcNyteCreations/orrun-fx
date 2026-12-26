@@ -13,7 +13,7 @@ owner prefix): ``<joint>.rx|ry|rz`` (XYZ Euler degrees), ``root.x|y|z|yaw`` and 
 * channels -> keys: one pose key per frame any rotation or root channel has a key on; a joint is in that key when its
   channels have a key there (so sparse keys stay sparse and old blend modes play exactly as before).
 
-Pure functions on plain data; no splatchar.
+Pure functions on plain data; no character core.
 """
 
 from __future__ import annotations

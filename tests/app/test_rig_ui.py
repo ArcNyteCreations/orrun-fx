@@ -8,7 +8,6 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
@@ -24,8 +23,8 @@ def app():
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return str(publish(build_plan("biped").character, str(tmp_path_factory.mktemp("biped")), note="biped").path)
 

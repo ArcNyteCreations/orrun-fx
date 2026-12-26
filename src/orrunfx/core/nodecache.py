@@ -10,7 +10,7 @@ cooking again.
   nodes, Field to Mesh, or ``disk_cacheable(name)``): same key, same answer, no files or clocks read. Nodes that
   took less than ``min_seconds`` are not written (reading them back would cost about as much).
 * **Never stale after a code change.** File names hash the node key together with a fingerprint of the code
-  (every source file of orrunfx and splatchar, the compiled core, the numpy version): an update or a local edit
+  (every source file of orrunfx, the compiled core, the numpy version): an update or a local edit
   starts a fresh set of files, and old ones age out.
 * **Crash safe.** A file is written to a temporary name, synced and renamed, so it is whole or absent; a crash
   leaves at most a temporary file, removed on the next start. Every array carries a CRC32 (checked on read up to
@@ -50,6 +50,7 @@ from typing import Any
 
 import numpy as np
 
+from ..folders import app_dir
 from .geometry import CLASSES, GROUP_CLASSES, Geometry, _CowDict, _own
 
 MAGIC = b"ORNC\x00\x01\r\n"  # format 1; the \r\n catches a file mangled by a text-mode copy
@@ -90,7 +91,7 @@ _salt_lock = threading.Lock()
 
 
 def code_fingerprint() -> str:
-    """A hash of everything that decides what a node cooks: the source of orrunfx and splatchar, the compiled
+    """A hash of everything that decides what a node cooks: the source of orrunfx, the compiled
     core and numpy. Computed once per process (about 20 ms)."""
     global _salt
     with _salt_lock:
@@ -99,7 +100,7 @@ def code_fingerprint() -> str:
 
             h = hashlib.sha1()
             h.update(f"{np.__version__}|native={native.available()}|{native.version()}".encode())
-            for pkg in ("orrunfx", "splatchar"):
+            for pkg in ("orrunfx",):
                 spec = importlib.util.find_spec(pkg)
                 if spec is None or not spec.submodule_search_locations:
                     h.update(f"{pkg}:absent".encode())
@@ -321,7 +322,7 @@ def default_dir() -> Path:
         base = Path.home() / "Library" / "Caches"
     else:
         base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "orrun-fx" / "nodes"
+    return app_dir(base) / "nodes"
 
 
 def enabled() -> bool:

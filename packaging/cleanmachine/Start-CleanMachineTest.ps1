@@ -7,7 +7,7 @@ Inside, clean-machine-test.ps1 (the same script CI runs) does every check and wr
 reports into the shared folder. CI already runs it on every installer build; this is for a second look on a
 real desktop Windows.
 
-    powershell -ExecutionPolicy Bypass -File Start-CleanMachineTest.ps1 -Installer C:\Downloads\orrunfx-0.1.0-rc.1-setup.exe
+    powershell -ExecutionPolicy Bypass -File Start-CleanMachineTest.ps1 -Installer C:\Downloads\orrastra-0.1.0-rc.1-setup.exe
 
 Needs Windows 10/11 Pro, Enterprise or Education with "Windows Sandbox" turned on
 (Settings > Apps > Optional features > More Windows features > Windows Sandbox, then restart).

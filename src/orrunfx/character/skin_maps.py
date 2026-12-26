@@ -7,7 +7,7 @@ and three surface-optics values (``SURFACE``: sebum and sweat film, dryness; the
 the renderer derives its two-lobe specular and roughness from them). They are written in three layers:
 
 1. **Inherited base**: the member's body-average skin from its ``melanin`` and ``eumelanin`` traits, undertone and
-   sliders (``splatchar.family.modifiers.member_skin``).
+   sliders (``orrunfx.character.core.family.modifiers.member_skin``).
 2. **Anatomy by region** (``regions``): palms and soles carry about a third of the melanin and a thick epidermis
    (0.45-0.6 mm), nail beds almost none and a lot of blood, lips and fingertips more blood, eyelids the thinnest
    epidermis (0.04 mm), knuckles a little more melanin; superficial veins (``regions.veins``) raise blood and
@@ -191,7 +191,7 @@ def _trait(src: CharacterSource, name: str, default: float) -> float:
 
 def member_base(src: CharacterSource):
     """Layer 1: the member's body-average skin (``skin_optics.Skin``)."""
-    from splatchar.family.modifiers import NEUTRAL, member_skin
+    from .core.family.modifiers import NEUTRAL, member_skin
     from orrunfx.character.skin_optics import Skin
 
     vals = {k: v for k, v in src.traits.items()}

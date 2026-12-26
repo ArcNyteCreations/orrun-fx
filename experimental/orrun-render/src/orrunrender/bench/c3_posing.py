@@ -34,8 +34,8 @@ OUT = Path("docs/characters/c3")
 
 
 def founder():
-    from splatchar.family import Family, human_species
-    from splatchar.family.export import member_character
+    from orrunfx.character.core.family import Family, human_species
+    from orrunfx.character.core.family.export import member_character
 
     from orrunfx.character.skin_surface import source_from_family
 

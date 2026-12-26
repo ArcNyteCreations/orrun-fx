@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Every outside tool, library or model that Orrun FX or InsideOut fetches, in one list.
+# Every outside tool, library or model that Orrastra or InsideOut fetches, in one list.
 #
 # The setup window (orrunfx.exe --components, Help > Components) and `orrunfx-components` read this
 # file: they show each entry with its licence, download it with a progress bar, check its sha256,
@@ -33,7 +33,7 @@
 #                                 feature); `orrunfx-components install <id>` still installs it
 #   env                           variables the app sets at start-up when the component is installed;
 #                                 {dest} = its folder, {found:REL} = the folder that holds REL inside it
-#   modules                       Orrun FX modules that use it (the drift test reads these)
+#   modules                       Orrastra modules that use it (the drift test reads these)
 #   pins                          "module:CONSTANT" = value the code must agree with
 
 schema = 1
@@ -83,7 +83,7 @@ redistribute = true
 bundle = false
 platforms = ["windows", "linux"]
 source = "github-release"
-# Orrun FX's own ZOZO build (upstream plus packaging/zozo/*.patch, which adds buckling), released in this
+# Orrastra's own ZOZO build (upstream plus packaging/zozo/*.patch, which adds buckling), released in this
 # repository under "zozo-..." tags by .github/workflows/zozo-release.yml
 repo = "ArcNyteCreations/orrun-fx"
 only_tags = ["zozo-"]
@@ -97,7 +97,7 @@ skip_tags = ["addon"]
 approx_size = 1_000_000_000
 dest = "{components}/zozo"
 # ZOZO's packaged release carries a ".ppf-selfcontained" marker that makes its Python frontend add an
-# audit hook refusing every file write outside ZOZO's own folder, in whatever process imports it. Orrun FX
+# audit hook refusing every file write outside ZOZO's own folder, in whatever process imports it. Orrastra
 # imports the frontend into its own process (and writes caches, logs and scenes elsewhere), so the marker
 # is removed: the tree then behaves like a source checkout, the way CI's ZOZO job runs it.
 drop = ["**/.ppf-selfcontained"]
@@ -107,7 +107,7 @@ pins = { "orrunfx.solvers.cloth_zozo:RELEASES" = "https://api.github.com/repos/A
 
 # ---------------------------------------------------------------------------------------------------
 # NeDO, the fast preview cloth solver for soft garments (solvers/cloth_nedo.py; owner decision 2026-12-15). It runs
-# on PyTorch and Triton, which Orrun FX does not carry, so it gets its own environment like the film-audio tools
+# on PyTorch and Triton, which Orrastra does not carry, so it gets its own environment like the film-audio tools
 # below and runs as a subprocess (solvers/nedo_worker.py). Its weights are in the pinned tree. Triton on Windows is
 # the community triton-windows build.
 [[component]]
@@ -140,7 +140,7 @@ pins = { "orrunfx.solvers.cloth_nedo:NEDO_COMMIT" = "7fdfb8c074c44d8257089f992e3
 
 # ---------------------------------------------------------------------------------------------------
 # Film audio tools. Each runs in its own Python environment (they pin clashing PyTorch versions), made by
-# uv; Orrun FX runs them as subprocesses through the variables in `env`. Their models are fetched ahead
+# uv; Orrastra runs them as subprocesses through the variables in `env`. Their models are fetched ahead
 # of time into the shared Hugging Face cache, so the first use needs no network.
 
 [[component]]
@@ -405,8 +405,8 @@ pins = { "orrunfx.paint.ai_local:BASE_MODEL" = "stabilityai/stable-diffusion-xl-
 "orrunfx.components.store" = "resolves GitHub release assets for components"
 "orrunfx.paint.ai" = "Paint > AI texture: sends depth/normal pictures only to the image backend the person set up (their ComfyUI or local server, or a hosted API they ticked consent for); downloads no component"
 "orrunfx.paint.library" = "Paint > Free materials: reads Poly Haven's and ambientCG's public lists, and downloads the maps (CC0) of a material only when the person or an agent picks it; kept in ~/.orrunfx/paint/library"
-"orrunfx.library.props" = "Library > Models: downloads a ready-made model (CC0; Poly Haven and Grab3D, listed with sizes and sha256 in library/props.json) only when the person or an agent places it; kept in the app data folder under orrun-fx/models"
-"orrunfx.updates" = "Help > Check for Updates: reads this repository's GitHub release list to say whether a newer Orrun FX is out; downloads nothing"
+"orrunfx.library.props" = "Library > Models: downloads a ready-made model (CC0; Poly Haven and Grab3D, listed with sizes and sha256 in library/props.json) only when the person or an agent places it; kept in the app data folder under orrastra/models"
+"orrunfx.updates" = "Help > Check for Updates: reads this repository's GitHub release list to say whether a newer Orrastra is out; downloads nothing"
 
 # ---------------------------------------------------------------------------------------------------
 # Blender is optional: compositing, the reference renderer (Cycles) in tests, `orrunfx-blender` and hosts the InsideOut add-on. A Blender the user
@@ -415,7 +415,7 @@ pins = { "orrunfx.paint.ai_local:BASE_MODEL" = "stabilityai/stable-diffusion-xl-
 [[component]]
 id = "blender"
 name = "Blender"
-purpose = "Optional. Used for compositing, as a reference renderer in tests and to run the InsideOut character add-on; Orrun FX renders its own final frames with Orrun Render. Found if you already have it."
+purpose = "Optional. Used for compositing, as a reference renderer in tests and to run the InsideOut character add-on; Orrastra renders its own final frames with Orrastra Render. Found if you already have it."
 group = "Tools"
 product = "orrun-fx"
 required = false

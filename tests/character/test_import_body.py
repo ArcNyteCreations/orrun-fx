@@ -12,7 +12,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("scipy")
 
 from orrunfx_testing import fbx
@@ -29,7 +28,7 @@ MAKEHUMAN = {"l_lowarm": "lowerarm01.L", "l_lowleg": "lowerleg01.L", "l_uparm": 
 
 @cache
 def template():
-    from splatchar.full_body import zanatomy_body
+    from orrunfx.character.core.full_body import zanatomy_body
 
     return S.from_character(zanatomy_body(ligaments=False))
 
@@ -43,8 +42,8 @@ def makehuman(who: str):
 @cache
 def mhr_person(arms: str, seed: int):
     """(points, faces, true joints, true turns) of MHR reshaped, resized and posed by its own rig."""
-    from splatchar.bodyrig.fit import Model
-    from splatchar.bodyrig.template import template as measuring
+    from orrunfx.character.core.bodyrig.fit import Model
+    from orrunfx.character.core.bodyrig.template import template as measuring
 
     t = measuring()
     m, rng = Model(t), np.random.default_rng(seed)
@@ -107,7 +106,7 @@ def artist_posed(who: str, att, pose):
 def test_joints_land_on_the_true_ones(arms):
     """B2 and B5: known joints, A-pose and T-pose; hinges turn about the body's own axes. The measured joints are judged; the
     shoulders and elbows then move to the real bones inside (tests/flesh: an imported arm bends as it is posed)."""
-    from splatchar.bodyrig import rig_mesh
+    from orrunfx.character.core.bodyrig import rig_mesh
 
     v, f, J, turned = mhr_person(arms, 0)
     att, report = rigged(arms)
@@ -146,7 +145,7 @@ def test_t_pose_limits_are_shifted_to_the_rest_pose():
 def test_owner_joint_test_no_tears_and_volume_held(kind):
     """B3 and B6, on both sides of the body."""
     from scipy.spatial import cKDTree
-    from splatchar.bodyrig.template import template as measuring
+    from orrunfx.character.core.bodyrig.template import template as measuring
 
     att, _ = rigged(kind)
     v, f, sk = att.body.points, att.body.faces, att.skeleton
@@ -221,7 +220,7 @@ def test_same_input_same_rig():
 
 def test_bad_bodies_are_refused():
     """B7: said, not silently rigged."""
-    from splatchar.bodyrig import NotABody, rig_mesh
+    from orrunfx.character.core.bodyrig import NotABody, rig_mesh
 
     v, f = makehuman("woman")
     with pytest.raises(NotABody, match="scale"):
@@ -260,7 +259,7 @@ def without(v, f, att, joint):
 @pytest.mark.parametrize("what", ["fist", "bent fingers", "c_neck", "l_lowleg", "r_talocrural"])
 def test_a_closed_hand_or_a_missing_part_is_refused(what):
     """B7: these fit well over the body as a whole, so the whole-body gap does not show them."""
-    from splatchar.bodyrig import NotABody, rig_mesh
+    from orrunfx.character.core.bodyrig import NotABody, rig_mesh
 
     att, _ = rigged("woman")
     v, f, sk = att.body.points, att.body.faces, att.skeleton
@@ -360,9 +359,9 @@ def test_upright_reads_units_axes_and_facing():
 
 def test_command_makes_a_posable_character(tmp_path, monkeypatch):
     """A file in, a character out: same shape, full anatomy, poses in the scene like the weights say."""
-    from splatchar.full_body import zanatomy_body
-    from splatchar.package import read_character
-    from splatchar.rig.autoligament import main_children
+    from orrunfx.character.core.full_body import zanatomy_body
+    from orrunfx.character.core.package import read_character
+    from orrunfx.character.core.rig.autoligament import main_children
 
     from orrunfx.core.commands import CommandError, Engine
 

@@ -34,7 +34,7 @@ def test_every_kind_is_measured(result):
 
 def test_bytes_agree_with_the_documented_layouts(result):
     """Second method: the per-element sizes other docs give by hand."""
-    assert _row(result, "splats", "splatchar SplatSet")["bytes_per_element"] == 184  # NATIVE_CORE.md
+    assert _row(result, "splats", "SplatSet")["bytes_per_element"] == 184  # NATIVE_CORE.md
     assert _row(result, "splats", "SplatStore (f32")["bytes_per_element"] == pytest.approx(32, abs=0.5)
     assert _row(result, "splats", "SplatStore (q16")["bytes_per_element"] == pytest.approx(26, abs=0.5)
     assert _row(result, "strands", "HairSplats")["bytes_per_element"] == 82  # HAIR.md

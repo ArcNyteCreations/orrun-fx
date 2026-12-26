@@ -3,7 +3,7 @@
 
     python scripts/check_import_rig.py body.obj [--up auto] [--height 1.70] [--anatomy]
 
-Run it with this checkout's orrunfx and splatchar installed, or both ``src`` folders on PYTHONPATH.
+Run it with this checkout's orrunfx installed, or its ``src`` folder on PYTHONPATH.
 
 For bodies that may not leave a machine (licensed ones): nothing of the mesh is written or printed. Checks: joints
 under the skin, volume change and edge stretch at elbow 90, knee 60, shoulder 90 and fist, left and right
@@ -66,8 +66,8 @@ def anatomy(mesh: str, up: str, height: float) -> dict:
     """The package's own bones and muscles: how many, what they do to the posed skin, and whether they can be edited."""
     from pathlib import Path
 
-    from splatchar.muscles import MuscleField
-    from splatchar.package import publish, read_character
+    from orrunfx.character.core.muscles import MuscleField
+    from orrunfx.character.core.package import publish, read_character
 
     from orrunfx.character.import_body import import_package
     from orrunfx.core.liveflesh import FleshProcess

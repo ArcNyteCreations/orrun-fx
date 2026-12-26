@@ -368,7 +368,7 @@ def band_impulse(gains, delay_samples: float, sample_rate: int, length: int, tap
 def ambix_foa(amb: np.ndarray, lis: Endpoint) -> np.ndarray:
     """First-order ambiX (ACN W, Y, Z, X; SN3D) relative to the listener, from world-frame orthonormal SH.
 
-    Steam Audio's first-order channels are (W, left, up, front) in its own frame; in Orrun FX world axes
+    Steam Audio's first-order channels are (W, left, up, front) in its own frame; in Orrastra world axes
     front is +Y, left is -X and up is +Z. Rotating to the listener means projecting onto its axes.
     """
     w = amb[0] * SQRT_4PI

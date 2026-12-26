@@ -1,4 +1,4 @@
-# Orrun Render (experimental)
+# Orrastra Render (experimental)
 
 > **2026-12-15: the renderer is Slang only.** The NVIDIA Warp renderer this page grew up with (`render.py`,
 > `field_gpu.py`, the light caches, denoiser and splat tracing) is retired; `orrunrender.slang` (`SlangRenderer`
@@ -15,7 +15,7 @@ SSS on splats black), splats and meshes lit together, and spectral skin. Design,
 **Kept separate on purpose.** This folder is its own package (`orrunrender`) with its own tests and its own
 workflows (`renderer-tests`, `renderer-bench`), which run only when this folder changes. Nothing in
 `orrunfx`, the app or the character code imports it, and the main test suite skips `experimental/`. It
-joins Orrun FX only if Tora decides it has earned it (the R8 hero gate). Its benchmark-only dependencies
+joins Orrastra only if Tora decides it has earned it (the R8 hero gate). Its benchmark-only dependencies
 (`bpy`, `flip-evaluator`) are dev tools, not app components; they go in `components.toml` only if the
 renderer joins the app.
 
@@ -439,10 +439,10 @@ one row of every per-splat array, so shading is unchanged, and no BVH nears Warp
 ## Reading the unified field (U4): what FR0 adds
 
 The owner approved the unified material field (`docs/UNIFIED_FIELD.md`) on Dec 14: one object = a sparse tree of
-8x8x8-cell bricks holding shape, colour and material, which every tool reads. Orrun Render will read bricks
+8x8x8-cell bricks holding shape, colour and material, which every tool reads. Orrastra Render will read bricks
 directly in both of its modes (the real-time viewport and film-quality finals). Splats are import and export
 only (owner, Dec 14): there is no splat viewport fallback and no new splat-only render work. The plan (phases FR0 to FR7, gates, the brick contract agreed with the U1 brick store
-thread) is the owner's doc [Orrun Render reads the unified field](https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7);
+thread) is the owner's doc [Orrastra Render reads the unified field](https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7);
 the handoff note is `docs/handoff/notes/renderer-field.md`.
 
 FR0 (`orrunrender.field`) is the CPU reference the GPU phases are tested against:
@@ -741,13 +741,13 @@ On a GPU, run the benchmark from the Actions tab (`renderer-bench`) or label a p
   (ours 3.5, the same as our own mesh at that low sample count; CPU, 48 px, 256 spp).
 
 - **Tungsten light shows what spectral rendering buys.** On the colour chart under a 2856 K blackbody,
-  Orrun Render's spectral mode is within mean CIEDE2000 0.24 of Mitsuba 3, while RGB rendering, in both
+  Orrastra Render's spectral mode is within mean CIEDE2000 0.24 of Mitsuba 3, while RGB rendering, in both
   Cycles and our own RGB mode, is off by 2.9 on average and 8.75 on the worst patch (CPU, 96x64). Under
   daylight all three stay below 0.4.
 
-- On the CPU at 64x64 and 2048 spp, Orrun Render and Cycles 5.3 agree to 0.16% brightness on the Cornell
+- On the CPU at 64x64 and 2048 spp, Orrastra Render and Cycles 5.3 agree to 0.16% brightness on the Cornell
   box and 0.15% (FLIP 0.017) on the splat-and-mesh room.
 - **Cycles counts exactly coplanar, overlapping transparent faces only once.** A 5x5 sheet of overlapping
   60%-opacity discs in one plane let through 0.43 of the light in Cycles instead of the correct 0.08
-  (Orrun Render: 0.080). With every disc at its own depth, Cycles agrees (0.078). Benchmark scenes keep
+  (Orrastra Render: 0.080). With every disc at its own depth, Cycles agrees (0.078). Benchmark scenes keep
   surfels off a shared plane for this reason.

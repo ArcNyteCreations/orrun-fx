@@ -47,6 +47,6 @@ code are listed as gaps, so nothing is hidden.
    constant `fitted` in `fit/catalogue.py`, and add a CPU gate in `fit/gates.py` when the fit can be re-checked.
 4. When a judge or the owner names a fault, first make it a number (a new gate or statistic), then fix it.
 
-Build tools that download a source (for example `packages/splatchar/tools/grown_hand/mri/download.sh`) run once
+Build tools that download a source (for example `scripts/anatomy/grown_hand/mri/download.sh`) run once
 at build time; the data does not ship, so they are not app components (`components.toml` lists what the app
 itself downloads).

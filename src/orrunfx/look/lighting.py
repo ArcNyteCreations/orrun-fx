@@ -606,7 +606,7 @@ def hdri_mean(name: str) -> float:
 
 
 def read_hdr(path):
-    """A Radiance .hdr as float32 (H, W, 3). The app reads it itself (Orrun Render stays isolated, TRACKS.md); the same
+    """A Radiance .hdr as float32 (H, W, 3). The app reads it itself (Orrastra Render stays isolated, TRACKS.md); the same
     numbers as ``orrunrender.envmap.read_hdr`` (tests/look/test_lighting.py)."""
     return _read_rgbe(path)
 

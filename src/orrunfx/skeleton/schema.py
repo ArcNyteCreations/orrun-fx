@@ -15,7 +15,7 @@ A :class:`Skeleton` is a list of :class:`Joint` (parents before children) plus w
 Every reference to a joint is by name, and :meth:`Skeleton.rename_joint` rewrites all of them. ``side`` is an
 attribute set by the adapter (``L``, ``R``, ``C``); nothing parses names at use.
 
-Numpy only: this module must not import splatchar (tests/core/test_skeleton_layering.py).
+Numpy only: this module must not import the character core (tests/core/test_skeleton_layering.py).
 """
 
 from __future__ import annotations

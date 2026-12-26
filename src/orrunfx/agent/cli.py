@@ -4,7 +4,7 @@
     orrunfx-skill print                 the whole SKILL.md
     orrunfx-skill install               into Claude's and Hermes' user skill folders (Hermes: $HERMES_HOME,
                                         else %LOCALAPPDATA%\\hermes on Windows, else ~/.hermes)
-    orrunfx-skill install --dir PATH    into PATH/orrun-fx/SKILL.md
+    orrunfx-skill install --dir PATH    into PATH/orrastra/SKILL.md
     orrunfx-skill mcp-config [--hermes] the MCP server entry to paste into a client's config
 """
 
@@ -17,7 +17,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import NAME, skill_md
+from . import NAME, OLD_NAME, skill_md
 
 def _windows() -> bool:
     return sys.platform == "win32"
@@ -40,6 +40,16 @@ def targets() -> dict[str, Path]:
 AGENTS = ("claude", "hermes")
 
 
+def _remove_old(folder: Path) -> None:
+    """Take away the skill an older version installed under the app's old name, so agents don't load both. Only the file
+    we wrote goes; the folder stays if anything else is in it."""
+    f = folder / "SKILL.md"
+    if f.is_file() and f.read_text(encoding="utf-8", errors="replace").startswith(f"---\nname: {OLD_NAME}\n"):
+        f.unlink()
+        if not any(folder.iterdir()):
+            folder.rmdir()
+
+
 def install(dirs: list[Path]) -> list[Path]:
     written = []
     for d in dirs:
@@ -47,6 +57,7 @@ def install(dirs: list[Path]) -> list[Path]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(skill_md(), encoding="utf-8")
         written.append(path)
+        _remove_old(d / OLD_NAME)
     return written
 
 
@@ -65,14 +76,14 @@ def server_entry(code_mode: bool = False) -> dict:
 
 def mcp_config(code_mode: bool = False) -> dict:
     """Claude Desktop / Claude Code style JSON."""
-    return {"mcpServers": {"orrun-fx": server_entry(code_mode)}}
+    return {"mcpServers": {"orrastra": server_entry(code_mode)}}
 
 
 def claude_code_command(code_mode: bool = False) -> str:
     """The `claude mcp add` line for Claude Code."""
     e = server_entry(code_mode)
     parts = [e["command"], *e["args"]]
-    return "claude mcp add orrun-fx -- " + " ".join(f'"{x}"' if " " in x else x for x in parts)
+    return "claude mcp add orrastra -- " + " ".join(f'"{x}"' if " " in x else x for x in parts)
 
 
 def hermes_config(code_mode: bool = False) -> str:
@@ -81,7 +92,7 @@ def hermes_config(code_mode: bool = False) -> str:
     e = server_entry(code_mode)
     args = ", ".join(json.dumps(a) for a in e["args"])
     return ("mcp_servers:\n"
-            "  orrun-fx:\n"
+            "  orrastra:\n"
             f"    command: {json.dumps(e['command'])}\n"
             f"    args: [{args}]\n"
             "    timeout: 600\n"
@@ -109,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             print(claude_code_command(a.code_mode))
         else:
             print(json.dumps(mcp_config(a.code_mode), indent=2))
+        print(f"(take out an older {OLD_NAME!r} entry, or the tools load twice)", file=sys.stderr)
     else:
         t = targets()
         dirs = a.dir or [t[k] for k in (a.only or AGENTS)]

@@ -52,7 +52,7 @@ _COUNT0 = {"count": 1, "spread": 5.0, "size_vary": 0.5, "axis_vary": (0.0, 0.0, 
 
 def make(ctx, spec: RockSpec, look: RockLook, cell: float, p: dict) -> dict:
     """The rock (or rocks) as a field: built once per content."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     from ..fields.model import FieldError, FieldModel
     from ..rocks.bricks import build

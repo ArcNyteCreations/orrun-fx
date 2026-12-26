@@ -1,4 +1,4 @@
-"""FR2: surface material tiles of the unified field, as Orrun Render reads them.
+"""FR2: surface material tiles of the unified field, as Orrastra Render reads them.
 
 A field object has no UVs. Its colour and PBR inputs live in small r x r tiles per brick and *facing* (the main axis
 of the surface normal and its sign: +x, -x, +y, -y, +z, -z), as the U1 brick store writes them
