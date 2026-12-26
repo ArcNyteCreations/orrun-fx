@@ -26,7 +26,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-LIMB = {"arm": ("uparm", "lowarm", "wrist"), "leg": ("upleg", "lowleg", "talocrural")}
+import numpy as np
+
+LIMB = {  # what each limb's root, elbow or knee, and end are called: an app-made or imported person's, then the ready skeletons' ({l}, {L}: the side)
+    "arm": (("{l}_uparm", "{l}_lowarm", "{l}_wrist"), ("upperarm.{L}", "lowerarm.{L}", "hand.{L}")),
+    "leg": (("{l}_upleg", "{l}_lowleg", "{l}_talocrural"), ("thigh.{L}", "shin.{L}", "foot.{L}"), ("hip.{L}", "stifle.{L}", "hindpaw.{L}"),
+            ("femur_hind.{L}", "tibia_hind.{L}", "tarsus_hind.{L}")),
+    "midleg": (("femur_mid.{L}", "tibia_mid.{L}", "tarsus_mid.{L}"),),
+    "foreleg": (("shoulder.{L}", "elbow.{L}", "forepaw.{L}"), ("femur_front.{L}", "tibia_front.{L}", "tarsus_front.{L}")),
+}  # fmt: skip
+LIMB_WORDS = {"arm": "arm", "leg": "leg", "midleg": "middle leg", "foreleg": "front leg"}
 OBJECT = "object:"
 AIM = 1.0  # forearms (shins) from the elbow (knee) to its aim
 SHAPES = ("body", "ring", "box", "dot", "diamond", "cross", "arrow")
@@ -36,10 +45,53 @@ MOST = 256
 
 
 def limbs(lim) -> dict[str, tuple[str, str, str]]:
-    """{limb: its three joints} a body has: "l_arm", "r_arm", "l_leg", "r_leg"."""
-    have = set(lim.sk.joints)
-    out = {f"{s}_{k}": tuple(f"{s}_{j}" for j in js) for s in "lr" for k, js in LIMB.items()}
-    return {k: js for k, js in out.items() if set(js) <= have}
+    """{limb: its three joints} a body has: "l_arm", "r_arm", "l_leg", "r_leg"; an animal's front legs are "l_foreleg", "r_foreleg", an
+    insect's in between "l_midleg", "r_midleg"."""
+    got = lim.__dict__.get("_ik_limbs")
+    if got is None:
+        have, got = set(lim.sk.joints), {}
+        for s in "lr":
+            for k, ways in LIMB.items():
+                for js in (tuple(j.format(l=s, L=s.upper()) for j in way) for way in ways):
+                    if set(js) <= have:
+                        got.setdefault(f"{s}_{k}", js)
+        lim.__dict__["_ik_limbs"] = got = got or _found(lim)
+    return got
+
+
+def _found(lim) -> dict[str, tuple[str, str, str]]:
+    """The legs of a rigged file, by where its bones are: names are the maker's own, but for the ".L" and ".R" they were given."""
+    names, at = list(lim.sk.joints), np.asarray(lim.bind, float)[:, :3, 3]
+    turns = {int(j) for j in lim._dof_joint}
+    parents, tall = [int(p) for p in lim.parents], max(float(np.ptp(at[:, 2])), 1e-6)
+    low, legs = float(at[:, 2].min()), {}
+    for tip, name in enumerate(names):
+        below = [j for j, p in enumerate(parents) if p == tip and names[j].endswith(name[-2:])]
+        if name[-2:] not in (".L", ".R") or below or at[tip, 2] > low + 0.12 * tall:
+            continue
+        way = [tip]
+        while parents[way[-1]] >= 0 and names[parents[way[-1]]].endswith(name[-2:]):
+            way.append(parents[way[-1]])
+        way = [j for j in way[::-1] if j in turns]
+        long = np.linalg.norm(np.diff(at[way], axis=0), axis=1)
+        if len(way) > 3 and long[0] < 0.7 * long[1]:  # a shoulder blade
+            way = way[1:]
+        foot = next((k for k, j in enumerate(way) if at[j, 2] - low < 0.15 * tall), 0)
+        if foot >= 2:  # what is between the knee and there (a raised heel) bends along
+            legs.setdefault(name[-1].lower(), {}).setdefault(tuple(names[way[j]] for j in (0, 1, foot)), float(at[way[0], 1]))
+    out = {}
+    for s, mine in sorted(legs.items()):
+        rows = sorted(mine, key=lambda js: -mine[js])  # they face -Y: the back legs first
+        kinds = ("leg", "foreleg") if len(rows) == 2 else ("leg", "midleg", "foreleg")
+        if len(rows) <= 3:
+            out |= {f"{s}_{k}": js for k, js in zip(kinds, rows, strict=False)}
+    return out
+
+
+def limb_word(limb: str, have) -> str:
+    """"left front leg": what to call one of the limbs ``have`` (a body's)."""
+    back = "back " if limb[2:] == "leg" and f"{limb[0]}_foreleg" in have else ""
+    return f"{'left' if limb[0] == 'l' else 'right'} {back}{LIMB_WORDS[limb[2:]]}"
 
 
 def follow_at(rig: dict, limb: str, frame: float) -> str:
@@ -81,8 +133,8 @@ def checked(v: Any) -> dict:
     if v.get("limbs"):
         out["limbs"] = {}
         for k, one in _dict("rig limbs", v["limbs"]).items():
-            if not re.fullmatch(r"[lr]_(arm|leg)", str(k)):
-                raise ValueError(f"rig limbs: l_arm, r_arm, l_leg or r_leg, got {k!r}")
+            if not re.fullmatch(r"[lr]_(arm|leg|midleg|foreleg)", str(k)):
+                raise ValueError(f"rig limbs: l_arm, r_arm, l_leg, r_leg, l_foreleg, r_foreleg, l_midleg or r_midleg, got {k!r}")
             one = _dict(f"rig limbs {k}", one)
             if set(one) - {"follow", "aim", "stretch"}:
                 raise ValueError(f"rig limbs {k}: follow, aim and stretch, got {sorted(one)}")

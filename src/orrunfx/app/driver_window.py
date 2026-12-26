@@ -26,7 +26,6 @@ MOVES = {"shape": "Skin shape", "face": "Face", "turn": "Joint", "breath": "Brea
 SIDES = {"all": "All round", "front": "Front", "back": "Back", "outside": "Outside", "inside": "Inside", "up": "Top", "down": "Underneath"}
 HOWS = {"sum": "Added up", "average": "Average", "min": "The smallest", "max": "The largest", "expression": "A formula"}
 MIXES = {"replace": "Instead of its keys", "add": "Added to its keys", "multiply": "Times its keys"}
-LIMBS = {"l_arm": "Left arm", "r_arm": "Right arm", "l_leg": "Left leg", "r_leg": "Right leg"}
 UNITS = {"turn": "°", "angle": "°", "distance": " m", "place": " m"}
 
 
@@ -289,9 +288,10 @@ class DriverWindow(DLG.GlassDialog):
         if kind == "breath":
             return [(f"breath:{n}", n.capitalize()) for n in DIALS]
         if kind in ("ik", "stretch"):
-            from ..character.rig_settings import limbs
+            from ..character.rig_settings import limb_word, limbs
 
-            return [(f"{kind}:{k}", LIMBS[k]) for k in limbs(self.lim)]
+            have = limbs(self.lim)
+            return [(f"{kind}:{k}", limb_word(k, have).capitalize()) for k in have]
         if kind == "constraint":
             return [(CO.channel(x["id"], "influence"), f"{BC.LABELS[x['type']]} on {CT.label(j)}") for j, x in CO.every(self.c.rig)]
         if kind == "muscle":

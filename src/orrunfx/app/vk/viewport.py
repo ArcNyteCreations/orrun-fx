@@ -765,7 +765,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 look = c.get("look")
                 if look is not None and self._own_colours("character", name):  # its file's colours, solid parts only
                     tris = look.live(tris)
-                    veil = 0.5 if name in ghosts else 0.25 if name == self.selected else 0.0
+                    veil = 0.5 if name in ghosts else 0.25 if name == self.selected and c.get("source") != "pose" else 0.0  # posed: as it is
                     own = {"rgb": look.rgb, "tint": (*(_rgb("char.clay") if name in ghosts else _rgb("active")), veil)}
                 if m.get("rgb") is not None:  # skin weights being painted
                     own = {"rgb": m["rgb"]}

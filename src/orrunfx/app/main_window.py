@@ -8194,7 +8194,7 @@ class MainWindow(QMainWindow):
                         rest=[k.time * fps for k in c.keys if not k.pose and k.root is None])  # fmt: skip
             try:
                 info = self.engine.char_rig_keys(c.name)
-                body.limbs = info["limbs"]
+                body.limbs, body.legs = info["limbs"], tuple(info["legs"])
                 body.room = {round(k["time"] * fps, 3): k for k in info["keys"]}
             except Exception as e:  # noqa: BLE001 - a package without a rig shows its keys, and says why no limbs
                 self._log("error", f"dope sheet: {e}", {})

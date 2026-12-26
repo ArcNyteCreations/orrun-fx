@@ -99,6 +99,8 @@ def test_a_mesh_becomes_posable_and_a_joint_is_dragged(w):
     assert not page.made["moved"] and page._local("tentacle05") == pytest.approx(now, abs=1e-4)
     press(w, "creature_pose")
     assert w.rig.on and not page.moving and w.rig.name == "arm"
+    wait_until(lambda: "arm" in w.viewport.live_characters, 30, pump=QApplication.processEvents)
+    assert "look" in w.viewport.live_characters["arm"]
 
 
 def test_typing_a_place_and_starting_over(w):

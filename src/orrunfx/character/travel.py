@@ -53,10 +53,11 @@ def ever_led(c) -> bool:
 class _Limb:
     """What of a body's degrees of freedom moves one of its limbs."""
 
-    ids: tuple[int, int, int]  # shoulder, elbow, wrist (hip, knee, ankle)
+    ids: tuple[int, int, int]  # shoulder, elbow, wrist (hip, knee, ankle; an animal's hip, knee, paw)
     turn: list[int]  # the shoulder's
     hinge: int  # the elbow's, or -1
     sign: float  # which way of it bends
+    along: list[int]  # what bends between the elbow and the end: an animal's raised heel or wrist
     face: int  # the joint whose turn is the way the hand or foot faces
     palm: list[int]  # what turns it without moving it: a wrist and the forearm's twist, an ankle and the joint under it
     chain: list[int]  # the joints from the root to there
@@ -78,7 +79,10 @@ def _limb_of(lim, joints) -> _Limb:
                 if of(k) and np.linalg.norm(t[k] - t[end]) < 0.35 * np.linalg.norm(t[end] - t[j]):
                     own, face = own + of(k), int(k)
         sign = 1.0 if hinge < 0 or lim.range_hi[hinge] >= -lim.range_lo[hinge] else -1.0
-        memo[joints] = _Limb((i, j, end), of(i), hinge, sign, face, [*twist, *own], sorted({face, *(int(k) for k in lim._anc[face])}))
+        up, along = int(lim.parents[end]), []
+        while up not in (j, -1):
+            along, up = [*of(up), *along], int(lim.parents[up])
+        memo[joints] = _Limb((i, j, end), of(i), hinge, sign, along, face, [*twist, *own], sorted({face, *(int(k) for k in lim._anc[face])}))
     return memo[joints]
 
 
@@ -132,10 +136,12 @@ def aimed(lim, q, joints, point) -> tuple[np.ndarray, float]:
 def reach(lim, q, joints, to, facing=None, aim=None) -> np.ndarray:
     """``q`` with a limb's end at ``to``, turned as ``facing`` (3x3), its elbow or knee pointing at ``aim``, all in the skeleton's space;
     out of reach, as near as the straight limb gets. Inside the ranges of its joints, or as far past them as ``q`` already is."""
+    from .controls import _vector
+
     q, to, fk = np.array(q, float), np.asarray(to, float), _forward(lim)
     L = _limb_of(lim, joints)
     i, _j, _end = L.ids
-    ks = [*L.turn, *([L.hinge] if L.hinge >= 0 else [])]
+    ks = [*L.turn, *([L.hinge] if L.hinge >= 0 else []), *L.along]
     lo, hi = np.minimum(lim.range_lo, q), np.maximum(lim.range_hi, q)
     _R, t, ax = fk(q, L.chain)
     s, e, h = (t[x] for x in L.ids)
@@ -145,8 +151,11 @@ def reach(lim, q, joints, to, facing=None, aim=None) -> np.ndarray:
         now = np.arccos(np.clip((e - s) @ (h - e) / (a * b), -1, 1))
         want = np.arccos(np.clip((far * far - a * a - b * b) / (2 * a * b), -1, 1))
         q[L.hinge] = np.clip(q[L.hinge] + L.sign * np.degrees(want - now), lo[L.hinge], hi[L.hinge])
+    turned = facing is not None and bool(L.along)  # with a joint more than it takes, the whole leg sees to it that the paw stays flat
+    lever = 0.25 * (a + b)
+
     def off(q, aim):
-        _R, t, ax = fk(q, L.chain)
+        R, t, ax = fk(q, L.chain)
         s, h = t[i], t[L.ids[2]]
         r, J = to - h, np.array([np.cross(ax[k], h - t[int(lim._dof_joint[k])]) for k in ks]).T
         if aim is not None:
@@ -155,6 +164,9 @@ def reach(lim, q, joints, to, facing=None, aim=None) -> np.ndarray:
             if np.linalg.norm(p) > 1e-4:  # on the line itself it says nothing
                 r = np.r_[r, AIMS * np.arctan2(np.cross(d, p) @ way, d @ p)]
                 J = np.vstack([J, [AIMS * (ax[k] @ way) if k in L.turn else 0.0 for k in ks]])
+        if turned:
+            r = np.r_[r, lever * _vector(np.asarray(facing) @ R[L.face].T)]
+            J = np.vstack([J, lever * ax[ks].T])
         return r, J
 
     def go(q, aim):
@@ -186,6 +198,10 @@ def reach(lim, q, joints, to, facing=None, aim=None) -> np.ndarray:
 
     if aim is not None:
         q = go(q, np.asarray(aim, float))
+    if turned:
+        ks = [*ks, *(k for k in L.palm if k not in ks)]
+        q = go(q, None)
+        turned, ks = False, ks[: len(ks) - len(L.palm)]
     if facing is not None:  # (the forearm's twist can shift the wrist a hair)
         q = faced(lim, q, joints, facing)
     return go(q, None)  # at the end of a range the elbow gives way, not the hand

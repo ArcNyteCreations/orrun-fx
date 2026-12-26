@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from ..anim import keys as _K
+from . import rig_settings as RS
 from .creator_commands import CREATE_COMMANDS
 
 SCENE_COMMANDS = ("char_skin", "char_rig_pose", "char_rig_key", "char_rig_keys", "char_rig_move_key", "char_rig_delete_key",
@@ -219,7 +220,7 @@ class CharacterCommands:
                         "joint_room": {j: round(room.get(j, 1.0), 4) for j in pose}})  # fmt: skip
         order = [j for j in lim.sk.joints if j in turned]
         limbs = [{"name": n, "joints": [j for j in js if j in turned]} for n, js in rig_limbs(lim)]
-        return {"name": name, "keys": out, "joints": order, "limbs": [g for g in limbs if g["joints"]],
+        return {"name": name, "keys": out, "joints": order, "limbs": [g for g in limbs if g["joints"]], "legs": list(RS.limbs(lim)),
                 "blend": c.blend, "muscles": {m: [list(x) for x in v] for m, v in c.muscles.items()},
                 "activation": c.activation}
 

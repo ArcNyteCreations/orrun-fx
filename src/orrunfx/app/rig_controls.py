@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import character_view as CV
 from . import handles_view as HV
 from .names import (
     RIG as NAMES,  # the words live in names.py (one list for every surface)
@@ -318,6 +319,7 @@ class RigControls:
         self.face_try: dict[str, float] = {}  # face shapes the head window is trying, not keyed yet
         self.flesh_on = True
         self.flesh: LiveFlesh | None = None
+        self._coloured: tuple | None = None  # (package, the colours its file came with)
         self.whole = True  # a drag moves the whole body
         self.live = True  # keying a pose fills the frames to its neighbours
         self.hips: str | None = None  # the joint that carries the whole body
@@ -683,9 +685,15 @@ class RigControls:
         vp = self.w.viewport
         if mesh is not None:
             vp.live_characters = {self.name: {"mesh": mesh, "surfels": None, "source": "pose", "hair": mesh.get("hair"),
-                                              "outfit": mesh.get("outfit")}}
+                                              "outfit": mesh.get("outfit"), "look": self._file_look(mesh["triangles"])}}
         self._set_ghost_meshes(self.flesh.ghosts if self.onion else [])
         vp.update()
+
+    def _file_look(self, tris):
+        """The colours the body's file came with (kept: every tick asks)."""
+        if self._coloured is None or self._coloured[0] != self.package:
+            self._coloured = (self.package, CV.file_look(self.package, tris))
+        return self._coloured[1]
 
     def _set_ghost_meshes(self, ghosts: list) -> None:
         vp = getattr(self.w, "viewport", None)

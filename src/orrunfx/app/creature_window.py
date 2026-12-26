@@ -12,6 +12,7 @@ from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QSpinBox, QVBoxLayout, QWidget
 
 from ..character.creature_commands import KINDS, LIBRARY, NODE
+from ..core import character_view as CV
 from . import handles_view as HV
 from .pose_page import _button, _combo, _faint, _head
 from .stage import dialogs as DLG
@@ -125,12 +126,11 @@ class CreatureWindow(DLG.GlassDialog):
         except Exception:  # noqa: BLE001 - a person, or a body with its own bones
             return
         off = np.asarray(c.position, float)
-        from ..character import controls as CT
         from .rig_controls import side_token
 
         self.places = {j["joint"]: np.asarray(j["position"], float) + off for j in self.made["joints"]}
         self.parents = {j["joint"]: j["parent"] for j in self.made["joints"] if j["parent"] in self.places}
-        self.tokens = {j: side_token(CT.group(j)) for j in self.places}
+        self.tokens = {j: side_token(j) for j in self.places}
         if self.joint not in self.places:
             self.joint = next(iter(self.places))
 
@@ -305,8 +305,8 @@ class CreatureWindow(DLG.GlassDialog):
         box.setCurrentIndex(max(box.findData(self.joint), 0))
         box.activated.connect(lambda i: (setattr(self, "joint", box.itemData(i)), self._numbers(), self.win._refresh_handles()))
         self.joint_box = box
+        self.v.addWidget(box)
         row = QHBoxLayout()
-        row.addWidget(box, 1)
         self.xyz = []
         for k, axis in enumerate("XYZ"):
             s = QDoubleSpinBox()
@@ -316,9 +316,10 @@ class CreatureWindow(DLG.GlassDialog):
             s.setSingleStep(0.01)
             s.setPrefix(f"{axis} ")
             s.setAccessibleName(f"{axis} of the joint, metres")
+            s.setMinimumWidth(90)
             s.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
             s.editingFinished.connect(lambda k=k, s=s: self._typed(k, s.value()))
-            row.addWidget(s)
+            row.addWidget(s, 1)
             self.xyz.append(s)
         self.v.addLayout(row)
         self._numbers()
@@ -348,7 +349,11 @@ class CreatureWindow(DLG.GlassDialog):
         p = self._local(self.joint)
         if abs(p[k] - v) > 5e-5:
             p[k] = v
-            self._go("move_creature_joint", joint=self.joint, position=p, mirror=self.mirror)
+            self._move(self.joint, p)
+
+    def _move(self, joint: str, p: list[float]) -> None:
+        """Only noted until the skin is worked out: the body looks the same, so nothing is cooked again."""
+        self.win.send("move_creature_joint", name=self.name, joint=joint, position=p, mirror=self.mirror)
 
     def set_moving(self, on: bool) -> None:
         if on and self.made:
@@ -377,9 +382,9 @@ class CreatureWindow(DLG.GlassDialog):
             b = load_character(c).body
             f = np.asarray(b.face_indices).reshape(-1, 3)
             p = (np.asarray(b.points, float) + np.asarray(c.position, float)).astype(np.float32)
-            self._rest = (at, {"points": p, "triangles": f.astype(np.uint32), "rgb": np.full((len(p), 3), 0.55, np.float32)})
+            self._rest = (at, {"points": p, "triangles": f.astype(np.uint32)}, CV.file_look(c.package, f))
         v = self.win.viewport
-        v.live_characters = {self.name: {"mesh": self._rest[1], "surfels": None, "source": "pose", "hair": None, "outfit": None}}
+        v.live_characters = {self.name: {"mesh": self._rest[1], "surfels": None, "source": "pose", "hair": None, "outfit": None, "look": self._rest[2]}}
         v.update()
 
     def gizmos(self) -> list:
@@ -407,4 +412,4 @@ class CreatureWindow(DLG.GlassDialog):
         if self.mirror and other in base:
             self.places[other] = p * [-1.0, 1.0, 1.0] + at
         if final and np.linalg.norm(by) > 1e-9:
-            self._go("move_creature_joint", joint=part, position=p.tolist(), mirror=self.mirror)
+            self._move(part, p.tolist())

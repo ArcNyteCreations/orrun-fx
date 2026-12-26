@@ -38,6 +38,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMenu, QToolButton
 
 from ..anim import keys as _K
 from ..character.anim_tools import REST
+from ..character.rig_settings import limb_word
 from .names import DOPE as NAMES
 from .rig_controls import nice, token_for
 from .stage.glass import colour
@@ -53,7 +54,6 @@ AXIS_TOKENS = {"x": "dope.axis.x", "y": "dope.axis.y", "z": "dope.axis.z"}  # Bl
 INDENT = {"node": 4, "group": 14, "joint": 24, "chan": 34, "physics": 14, "summary": 4}
 MUSCLE = "muscle:"
 OTHERS = {"controls": ("ik:", "stretch:", "constraint:"), "breathing": ("breath:",), "face": ("face:",)}  # rows of what isn't a joint's turn
-LIMBS = {"l_arm": "Left arm", "r_arm": "Right arm", "l_leg": "Left leg", "r_leg": "Right leg"}
 DELETE_KEYS = (Qt.Key.Key_Delete, Qt.Key.Key_Backspace, Qt.Key.Key_X)
 GHOST_TOKENS = {"ok": "ghost.ok", "off": "ghost.off", "open": "ghost.open", "stale": "ghost.open"}
 SPRITE = 12  # px square a key's picture is drawn into
@@ -84,6 +84,7 @@ class Body:
     live: list[tuple[float, float]] = field(default_factory=list)
     physics: list[dict] = field(default_factory=list)  # RigControls.ghost_spans
     stands: dict[str, list] = field(default_factory=dict)  # {foot joint: [(first, last frame), ...]}
+    legs: tuple[str, ...] = ()  # rig_settings.limbs: a leg is a back leg where there are front ones
 
 
 # ("summary", "", "") | ("node", object or character, "") | ("chan", owner, channel)
@@ -246,7 +247,7 @@ class DopeModel:
                 return what[len(MUSCLE):].replace("_", " ")
             head, _, rest = what.partition(":")
             if head in ("ik", "stretch"):
-                return f"{LIMBS.get(rest, rest)}, " + ("IK" if head == "ik" else "length")
+                return f"{limb_word(rest, self.bodies[node].legs).capitalize()}, " + ("IK" if head == "ik" else "length")
             if rest:
                 return rest.replace("_", " ").replace(".", ", ").capitalize() if head != "face" else rest
             return NAMES["parts"].get(what.rpartition(".")[2], what)

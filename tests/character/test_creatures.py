@@ -158,6 +158,11 @@ def test_a_rigged_file_plays_by_its_own_bones(tmp_path, monkeypatch):
     assert "Worm" not in e.scene.object_names()
 
 
+def test_the_side_of_a_bone_is_read_however_its_maker_wrote_it():
+    names = ["mixamorig:LeftArm", "rearLeg.L_04", "rearLeg.R_04", "L_hand", "Bip01 R Thigh", "Lower", "foot_left", "l_wrist", "Left", "LeftArm", "Leftover"]
+    assert OB.clean(names) == ["Arm.L", "rearLeg_04.L", "rearLeg_04.R", "hand.L", "Bip01_Thigh.R", "Lower", "foot.L", "l_wrist", "Left", "Arm_2.L", "Leftover"]
+
+
 def test_own_motions_repeat_and_go_on_from_where_they_got_to(tmp_path, monkeypatch):
     monkeypatch.setenv("ORRUNFX_CHARACTER_DIR", str(tmp_path / "characters"))
     rigged(tmp_path / "worm.glb")
@@ -245,3 +250,41 @@ def test_every_ready_skeleton_is_whole():
     for k in KINDS:
         sk, specs, *_ = skeleton_of(template(k))
         assert all(np.isfinite(d.axis).all() and abs(np.linalg.norm(d.axis) - 1) < 1e-6 for s in specs for d in s.dofs), k
+
+
+@pytest.mark.parametrize("kind", ["wolf", "horse", "cat", "quadruped"])
+def test_a_paw_stays_flat_where_it_is_while_the_body_moves(kind, animal):
+    from orrunfx.character import rig_settings as RS
+    from orrunfx.character import travel as T
+
+    p, f, _ = animal
+    lim = JointLimits(CR.made(kind, template(kind), p, f, muscles=False))
+    legs = RS.limbs(lim)
+    assert [RS.limb_word(k, legs) for k in legs] == ["left back leg", "left front leg", "right back leg", "right front leg"]
+    tall = np.ptp(lim.bind[:, 2, 3])
+    for js in legs.values():
+        E = T.hand_at(lim, np.zeros(lim.D), js)
+        for by in ([0, 0, 0.05], [0, 0.06, 0.03], [0, -0.1, 0.08]):
+            to = E[:3, 3] + np.array(by) * tall
+            G = T.hand_at(lim, T.reach(lim, np.zeros(lim.D), js, to, E[:3, :3]), js)
+            assert np.linalg.norm(G[:3, 3] - to) < 1e-3 * tall and np.linalg.norm(G[:3, :3] - E[:3, :3]) < 0.12, (js, by)
+
+
+def test_legs_of_a_rigged_file_are_found_by_where_they_are():
+    from types import SimpleNamespace as NS
+
+    from orrunfx.character import rig_settings as RS
+
+    rows = [("hips", -1, 0, 0.4, 0.8), ("Blade.{}", 0, 0.1, -0.3, 0.85), ("UpA.{}", 1, 0.1, -0.4, 0.73), ("LoA.{}", 2, 0.1, -0.33, 0.37), ("Wr.{}", 3, 0.1, -0.37, 0.06),
+            ("Toe.{}", 4, 0.1, -0.4, 0.02), ("UpB.{}", 0, 0.1, 0.37, 0.77), ("LoB.{}", 6, 0.1, 0.32, 0.44), ("Heel.{}", 7, 0.1, 0.43, 0.3), ("Paw.{}", 8, 0.1, 0.44, 0.06)]  # fmt: skip
+    names, parents, at = ["hips"], [-1], [rows[0][2:]]
+    for s, w in (("L", 1), ("R", -1)):
+        base = len(names) - 1
+        for n, p, x, y, z in rows[1:]:
+            names.append(n.format(s))
+            parents.append(p + base if p else 0)
+            at.append((w * x, y, z))
+    bind = np.tile(np.eye(4), (len(names), 1, 1))
+    bind[:, :3, 3] = at
+    got = RS.limbs(NS(sk=NS(joints=names), bind=bind, parents=parents, _dof_joint=np.arange(len(names))))
+    assert got["l_foreleg"] == ("UpA.L", "LoA.L", "Wr.L") and got["r_leg"] == ("UpB.R", "LoB.R", "Paw.R") and len(got) == 4

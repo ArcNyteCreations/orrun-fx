@@ -732,7 +732,7 @@ class ViewportControls(ViewPanes):
         chars = snap.characters if snap is not None and getattr(snap, "characters", None) else {}
         live = getattr(self, "live_characters", None)  # the Pose tool's live flesh replaces the cooked frame
         if live:  # only the mesh: a cooked entry keeps its surfels
-            chars = {**chars, **{n: {**chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
+            chars = {**chars, **{n: {"look": c.get("look"), **chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
                                  for n, c in live.items()}}
             for n, c in live.items():
                 if c.get("outfit") and c["outfit"][1] is not None:  # the skin under the clothes isn't drawn

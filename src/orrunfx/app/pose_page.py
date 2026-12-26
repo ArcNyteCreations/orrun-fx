@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..character import controls as CT
+from ..character import rig_settings as RS
 from . import bone_panel, rig_lens
 from .joint_tree import JointTree, Row
 from .names import RIG as NAMES
@@ -269,12 +270,16 @@ class PosePage(QWidget):
             b.setEnabled(rig.on)
         self._row(self.on_btn, acts[0])
         self._row(*acts[1:])
-        self._row(_button("Head…", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.show_head(rig.name or self.win.selected), "rig_head"),
-                  _button("Hands…", "The hands in a window of their own: a dot on every knuckle, sliders and ready shapes", lambda: self.win.show_hand(), "rig_hands"),
-                  _button("Breathing…", "How they breathe, on top of any pose: asleep to gasping, held breaths, sighs", lambda: self.win.show_breath(rig.name or self.win.selected), "rig_breath"))
+        head = _button("Head…", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.show_head(rig.name or self.win.selected), "rig_head")
+        hands = _button("Hands…", "The hands in a window of their own: a dot on every knuckle, sliders and ready shapes", lambda: self.win.show_hand(), "rig_hands")
+        breath = _button("Breathing…", "How they breathe, on top of any pose: asleep to gasping, held breaths, sighs", lambda: self.win.show_breath(rig.name or self.win.selected), "rig_breath")
         paint = _button("Skin Weights", "Show which skin follows which bone, blue to red, and paint it", self.win.weights.toggle, "rig_weights", rig.painting())
         paint.setEnabled(rig.on)
-        self._row(paint, _button("Shapes and Drivers…", "Shapes added to the skin, and what moves by itself when something else does", lambda: self.win.show_drivers(rig.name or self.win.selected), "rig_drivers"))
+        drives = _button("Shapes and Drivers…", "Shapes added to the skin, and what moves by itself when something else does", lambda: self.win.show_drivers(rig.name or self.win.selected), "rig_drivers")
+        hands.setEnabled(rig.lim is None or any(CT.has_hand(rig.lim, s) for s in "lr"))
+        self._row(head, hands)
+        self._row(breath, paint)
+        self._row(drives)
 
     def _map(self, obj: dict) -> None:
         rig, lim = self.win.rig, self.win.rig.lim
@@ -530,9 +535,9 @@ class PosePage(QWidget):
         limb = rig.limb_of(rig.part) or (rig.limb_of(own.turns) if own else None)
         if limb is None:
             return
-        side, end = CT.SIDES[limb[0]].lower(), "hand" if limb.endswith("arm") else "foot"
+        word, end = RS.limb_word(limb, rig.limbs), "hand" if limb.endswith("arm") else "foot"
         led = rig.led[limb]
-        self.lay.addWidget(_head(f"What leads the {side} {limb[2:]}"))
+        self.lay.addWidget(_head(f"What leads the {word}"))
         self._choice({k: (w.format(end=end), tip.format(end=end)) for k, (w, tip) in LEAD_WORDS.items()}, led, "lead", lambda v: rig.lead(limb, v))
         tip = f"How much of each from here on: 0 its joints (FK), 100 its {end} (IK)"
         s = QSlider(Qt.Orientation.Horizontal)
@@ -548,7 +553,7 @@ class PosePage(QWidget):
         self._stretch(obj, limb)
         if led <= 0.0:
             return
-        follows = _combo("rig_follows", f"What the {side} {end} goes along with, from this frame on")
+        follows = _combo("rig_follows", f"What the {end} of the {word} goes along with, from this frame on")
         for key, word in self.followed(limb).items():
             follows.addItem(word, key)
         follows.setCurrentIndex(max(0, follows.findData(rig.follows[limb])))

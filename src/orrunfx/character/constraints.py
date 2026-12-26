@@ -91,6 +91,11 @@ def _bones(lim, ik: dict) -> BC.Bones:
             kids[p].append(i)
     goes, long = np.zeros((len(names), 3)), np.zeros(len(names))
     end = {lim.sk.index(a): lim.sk.index(b) for js in limbs(lim).values() for a, b in zip(js, js[1:], strict=False)}
+    turns = {int(j) for j in lim._dof_joint}
+    for i, j in list(end.items()):  # an animal's shin goes to its raised heel, not to the paw
+        while (up := parents[j]) != i:
+            j = up
+            end[i] = j if j in turns else end[i]
     many = np.ones(len(names), int)  # bones that hang on each, itself too: a forearm goes to the hand, not to a joint that only twists it
     for i in reversed(range(len(names))):
         if parents[i] >= 0:
@@ -249,15 +254,17 @@ def stretched(c, lim, world: np.ndarray, f: float, M: np.ndarray) -> np.ndarray:
 
 def longer(lim, world: np.ndarray, ids, k: float) -> np.ndarray:
     """The matrices with a limb's two bones ``k`` times as long; what hangs on them keeps its size."""
-    s, e, h = ids
-    a, b = (k - 1.0) * (world[e, :3, 3] - world[s, :3, 3]), (k - 1.0) * (world[h, :3, 3] - world[e, :3, 3])
+    s, _e, h = ids
+    way = {h}
+    while (up := int(lim.parents[min(way)])) not in (s, -1):  # (parents come first)
+        way.add(up)
     out = world.copy()
     for i in range(len(world)):
         j = i
-        while j >= 0 and j not in (e, h):
+        while j >= 0 and j not in way:
             j = int(lim.parents[j])
         if j >= 0:
-            out[i, :3, 3] += a + (b if j == h else 0.0)
+            out[i, :3, 3] += (k - 1.0) * (world[j, :3, 3] - world[s, :3, 3])
     return out
 
 

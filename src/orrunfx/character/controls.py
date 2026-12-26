@@ -37,7 +37,7 @@ TURNS = {
     "dorsiflexion": ("Tip the foot", "down", "up"), "inversion": ("Roll the sole", "out", "in"), "ball.flexion": ("Curl", "up", "down"), "spread": ("Spread", "together", "apart"),
     "thumb1.abduction": ("Away from the palm", "in", "out"), "thumb1.flexion": ("Across the palm", "out", "across"), "opposition": ("Roll", "nail to the back", "nail to the front"), "flexion": ("Bend", "back", "forward"), "abduction": ("Out sideways", "in", "out"),
 }  # fmt: skip
-GROUPS = ("Body", "Head", "Left arm", "Left hand", "Right arm", "Right hand", "Left leg", "Right leg", "Tail", "Wings", "Other")
+GROUPS = ("Body", "Head", "Left arm", "Left hand", "Right arm", "Right hand", "Left leg", "Right leg", "Left front leg", "Right front leg", "Left middle leg", "Right middle leg", "Left back leg", "Right back leg", "Tail", "Wings", "Other")
 HIDDEN = re.compile(r"twist|_proc|_null|teeth|tongue|_world|_end\b")  # joints that only carry skin: nobody poses these by hand
 
 
@@ -74,6 +74,9 @@ def group(joint: str) -> str:
         return f"{at} hand" if at else "Other"
     if "wing" in name:
         return "Wings"
+    legs = re.search(r"(?:^(scapula|shoulder|elbow|carpus|forepaw)|_front$|^front)|(_mid$|^mid)|(^(?:hip|stifle|hock|hindpaw)(?:_end)?$|_hind$|^rear|^hind|^back(?=[A-Z_]))", name)
+    if at and legs:
+        return f"{at} {'middle' if legs[2] else 'back' if legs[3] else 'front'} leg"
     if re.match(r"clavicle|uparm|upperarm|lowarm|lowerarm|wrist|humerus|scapula|shoulder|elbow|carpus|hand|fore", name):
         return f"{at} arm" if at else "Other"
     if re.match(r"upleg|lowleg|thigh|shin|talocrural|subtalar|ball|foot|hip|knee|stifle|hock|ankle|coxa|femur|tibia|tarsus|hind|toe|paw|hoof", name):

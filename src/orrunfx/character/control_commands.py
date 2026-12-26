@@ -178,7 +178,8 @@ class ControlCommands(BoneCommands, WeightCommands, DriverCommands, CreatureComm
 
     def limb_ik(self, name: str, limb: str, led: float | None = None, follows: str | None = None, frame: float = 0.0,
                 ease: bool = False, stretch: float | None = None, length: float | None = None) -> dict[str, Any]:  # fmt: skip
-        """What leads an arm or leg of character ``name`` ("l_arm", "r_arm", "l_leg", "r_leg") from ``frame`` on. ``led`` 0: its joints
+        """What leads an arm or leg of character ``name`` ("l_arm", "r_arm", "l_leg", "r_leg"; an animal's front
+        legs "l_foreleg", "r_foreleg") from ``frame`` on. ``led`` 0: its joints
         (FK; from key to key every joint turns, the hand swings in an arc and moves with the body). 1: its hand or foot (IK; it goes
         straight from key to key and stays where it is while the body moves, a hand on a table, a foot on a pedal). In between: that
         much of each; ``ease`` goes there gradually from the key before instead of at ``frame``. ``follows``: what a leading hand goes
@@ -260,7 +261,7 @@ class ControlCommands(BoneCommands, WeightCommands, DriverCommands, CreatureComm
         if not lim.allowed(q):
             q = np.asarray(lim.project(q), float).reshape(-1)
         part = "elbow" if limb.endswith("arm") else "knee"
-        n = self._tools_key(f"aim the {CT.SIDES[limb[0]].lower()} {part} of {name}", c, lim, f, q, root, live=bool(live), rig=rig)
+        n = self._tools_key(f"aim the {part} of the {RS.limb_word(limb, RS.limbs(lim))} of {name}", c, lim, f, q, root, live=bool(live), rig=rig)
         return {"name": name, "frame": float(frame), "keys": n, "limb": limb, **self._limbs(c, lim, f, q, root)[limb]}
 
     def rig_setup(self, name: str, locks: dict | None = None, order: dict | None = None, groups: dict | None = None,

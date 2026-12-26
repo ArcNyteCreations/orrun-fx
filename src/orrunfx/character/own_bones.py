@@ -38,16 +38,24 @@ class Rig:
     notes: list[str]
 
 
+SIDE = re.compile(r"(?:^|(?<=[_.]))(?P<one>[LR]|left|right|LEFT|RIGHT)(?=[_.]|$)|(?P<word>Left|Right)(?=[A-Z0-9_.]|$)")
+
+
 def clean(names) -> list[str]:
-    """Joint names without a program's own prefix ("mixamorig:Hips"), only letters, digits, "_" and ".", each one once."""
+    """Joint names without a program's own prefix ("mixamorig:Hips"), only letters, digits, "_" and ".", each one once. The side, however
+    the maker wrote it (LeftArm, rearLeg.L_04, L_hand), goes to the end as ".L" or ".R", where every control looks for it."""
     out: list[str] = []
     for n in names:
         s = re.sub(r"[^\w.]+", "_", str(n).rsplit("|", 1)[-1].rsplit(":", 1)[-1]).strip("_") or "bone"
+        side, m = "", SIDE.search(s)
+        rest = re.sub(r"[_.]{2,}", "_", s[: m.start()] + s[m.end() :]).strip("_.") if m else ""
+        if m and rest:
+            s, side = rest, "." + (m["one"] or m["word"])[0].upper()
         s = f"b{s}" if s[0].isdigit() else s
         k, base = 2, s
-        while s in out:
+        while s + side in out:
             s, k = f"{base}_{k}", k + 1
-        out.append(s)
+        out.append(s + side)
     return out
 
 
