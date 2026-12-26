@@ -154,14 +154,28 @@ def fresh_id(have: list[dict], type_: str) -> str:
 
 def renamed(anim: dict | None, was: str, now: str | None, copy: bool = False) -> dict | None:
     """The scene's animation with the keys of ``was``'s constraints under ``now`` (None: without them; ``copy``: under both)."""
-    chans = (anim or {}).get("channels") or {}
-    mine = {p: ch for p, ch in chans.items() if p.startswith(f"{OWNER}{was}/")}
-    if not mine or anim is None:
+    head = f"{OWNER}{was}/"
+    if anim is None or not any(p.startswith(head) for p, _ in keyed(anim, muted=True)):
         return anim
-    out = {p: ch for p, ch in chans.items() if copy or p not in mine}
-    if now is not None:
-        out.update({f"{OWNER}{now}/{p.split('/', 1)[1]}": ch for p, ch in mine.items()})
-    return {**anim, "channels": out}
+
+    def moved(chans: dict) -> dict:
+        mine = {p: ch for p, ch in chans.items() if p.startswith(head)}
+        out = {p: ch for p, ch in chans.items() if copy or p not in mine}
+        if now is not None:
+            out.update({f"{OWNER}{now}/{p.split('/', 1)[1]}": ch for p, ch in mine.items()})
+        return out
+
+    new = {**anim, "channels": moved(anim.get("channels") or {})}
+    if anim.get("layers"):
+        new["layers"] = [{**ly, "channels": moved(ly.get("channels") or {})} for ly in anim["layers"]]
+    return new
+
+
+def keyed(anim: dict | None, muted: bool = False) -> list[tuple[str, dict]]:
+    """Every (path, channel) of the scene's animation: its own, then those of its layers (``muted``: the muted ones too)."""
+    anim = anim or {}
+    rows = [anim, *(ly for ly in anim.get("layers") or () if muted or not ly.get("mute"))]
+    return [r for d in rows for r in (d.get("channels") or {}).items()]
 
 
 def without(anim: dict | None) -> dict | None:
@@ -376,7 +390,10 @@ def _sign(at: Places, name: str) -> str | None:
         return None
     todo, seen, kept = [name], set(), []
     said: list[Any] = [at.fps]
-    chans = ((getattr(at.scene, "anim", None) or {}).get("channels") or {}).items()
+    anim = getattr(at.scene, "anim", None) or {}
+    chans = keyed(anim, muted=True)
+    if any(r[0].startswith(OWNER) for ly in anim.get("layers") or () for r in (ly.get("channels") or {}).items()):
+        said.append([{a: b for a, b in ly.items() if a != "channels"} for ly in anim["layers"]])  # weight, mode, mute
     while todo:
         k = todo.pop()
         if k in seen:

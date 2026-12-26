@@ -754,7 +754,8 @@ def last_frame(scene, data: dict, name: str) -> int:
     last, more_after, todo, seen = 0.0, 0.0, [name], set()
     pointed = {s.parent for st in attached(data).values() for s in st if s.type == "VERTEX"}  # on their points: every step counts
     pointed |= {c["target"] for k in CN.held(data) for c in CN.rows(data, k) if c.get("target") and (c.get("part") or c["type"] == "follow_path")}
-    chans = ((getattr(scene, "anim", None) or {}).get("channels") or {}).items()
+    anim = getattr(scene, "anim", None) or {}
+    chans, own = CN.keyed(anim), anim.get("channels") or {}
     while todo:
         k = todo.pop()
         if k in seen:
@@ -768,7 +769,9 @@ def last_frame(scene, data: dict, name: str) -> int:
                 continue
             more_after += CN.settles(c)
             if c["type"] == "follow_path" and not CN.of(c, "fixed_position"):
-                last = max(last, CN.of(c, "start_frame") + _offset_at_end(c, dict(chans).get(CN.channel(k, c["id"], "offset"))) + CN.of(c, "frames") if CN.of(c, "clamp") else 1000.0)
+                offset = CN.channel(k, c["id"], "offset")
+                ends = CN.of(c, "clamp") and sum(p == offset for p, _ in chans) == (offset in own)  # (a layer's says no end)
+                last = max(last, CN.of(c, "start_frame") + _offset_at_end(c, own.get(offset)) + CN.of(c, "frames") if ends else 1000.0)
         for p, ch in chans:
             if p.startswith(f"{CN.OWNER}{k}/"):
                 last = max(last, *(_ends(ch)))

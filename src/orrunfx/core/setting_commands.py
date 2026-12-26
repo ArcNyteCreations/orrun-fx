@@ -128,11 +128,11 @@ class SettingCommands:
             n = g.edit_node(node)
             done = []
             for k in keys:
-                mine = [c for part in ("anim", "expr") for c in n.get(part, {}) if c.split(".")[0] == k]
+                mine = [c for part in ("anim", "expr", "curves") for c in n.get(part, {}) if c.split(".")[0] == k]
                 if mine or not same(n["params"].get(k), plain(t.defaults[k])):
                     done.append(k)
                     n["params"][k] = plain(copy.deepcopy(t.defaults[k]))
-                    for part in ("anim", "expr"):
+                    for part in ("anim", "expr", "curves"):
                         if n.get(part):
                             n[part] = {c: v for c, v in n[part].items() if c not in mine}
                             if not n[part]:

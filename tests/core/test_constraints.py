@@ -8,6 +8,7 @@ import pytest
 from scipy.integrate import solve_ivp
 from scipy.spatial.transform import Rotation
 
+from orrunfx.anim import store as AS
 from orrunfx.core import attach as AT
 from orrunfx.core import constraints as CN
 from orrunfx.core.commands import CommandError, Engine
@@ -432,3 +433,25 @@ def test_the_next_of_a_deleted_targets_name_is_not_its_target():
     assert e.object_constraints(prop)["constraints"][0]["values"]["target"] == aim
     with pytest.raises(CommandError, match="influence"):
         e.set_constraint(prop, "track_to", {"influence": None}, frame=0)
+
+
+def test_keys_on_a_layer_count_like_the_scenes_own():
+    e, cart, prop, aim = scene()
+    e.add_constraint(prop, "track_to", aim)
+    path = CN.channel(prop, "track_to", "influence")
+
+    def layered(value, **more):
+        layer = {"name": "fix", "mode": "replace", "weight": 1.0, "mute": False,
+                 "channels": {path: {"keys": [[0, 0.0], [40, value]]}}, **more}
+        e.scene.anim = AS.check({"channels": {}, "layers": [layer]})
+        at = AT.Places(e.scene.graph, e.scene, 0.0)
+        return CN.signature(at, prop), AT.last_frame(e.scene, e.scene.graph, prop)
+
+    (one, end), (two, _) = layered(1.0), layered(0.5)
+    assert end >= 40 and one != two and layered(1.0, weight=0.5)[0] != one and layered(1.0, mute=True)[1] < 40
+    layered(1.0)
+    moved = CN.renamed(e.scene.anim, prop, "Other")
+    new = CN.channel("Other", "track_to", "influence")
+    assert list(moved["layers"][0]["channels"]) == [new]
+    assert set(CN.renamed(e.scene.anim, prop, "Other", copy=True)["layers"][0]["channels"]) == {path, new}
+    assert not CN.renamed(e.scene.anim, prop, None)["layers"][0]["channels"]
