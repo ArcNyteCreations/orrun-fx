@@ -347,6 +347,10 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | `quilt` (channel width), `binding` (a fabric) | Padded channels with their stitches; a tape round every open edge |
 | a cape with `around` and `hood` | A cloak round the shoulders, gathered into a neckband. A plain cape on a person from the app is cut the same way, with less of the front covered |
 
+**With plate armor** ([ARMOR.md](ARMOR.md)) cloaks, capes and scarves go over the plates: they are cut clear of them and rest on them as they
+move. Fit the outfit again after changing the armor. As soon as anything else is in the outfit (a gambeson, mail, a tabard), all of it is worn
+beneath the plates and does not meet them.
+
 **Arm room.** Many motions swing a hand right through the hip. A dressed person's arms are therefore held a little further out, just
 enough for the cloth between arm and body: the clothes set how far (`arm_room` on the character, in metres; "Arm room" under Sewn outfit in the
 person panel). 0 turns it off, and the arms then move exactly as animated.

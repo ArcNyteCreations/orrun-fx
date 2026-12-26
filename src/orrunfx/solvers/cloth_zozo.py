@@ -552,6 +552,7 @@ class ZozoClothSolver:
         self.used: dict[str, np.ndarray] = {}  # which of a character's points are in the simulation
         self.gives: dict[str, np.ndarray] = {}  # which of a body's points are soft flesh (skin_folds.parted)
         if "character" in sources:  # characters' simulated skin, the whole shot ahead (rule character -> cloth)
+            from ..cloth.worn import over_armor
             from .character import character_frames
 
             given = getattr(scene, "body_frames", {})  # a fitting's own body (cloth/worn.py)
@@ -574,6 +575,16 @@ class ZozoClothSolver:
                 if c.name in self.gives:
                     self.gives[c.name] = self.gives[c.name][used]
                 self.used[c.name] = used
+                metal = getattr(scene, "body_plates", {}).get(c.name)
+                if c.name not in given and any(r["character"] == c.name and over_armor(scene, r) for r in scene.outfits):
+                    from ..character.armory import colliders
+
+                    metal = colliders(c, times)
+                if metal is not None and len(metal[1]):  # what goes over armor rests on its plates; they may touch the skin, as it may itself
+                    n = frames.shape[1]
+                    frames, tris = np.concatenate([frames, metal[0].astype(frames.dtype)], 1), np.concatenate([tris, metal[1].astype(tris.dtype) + n])
+                    if c.name in self.gives:
+                        self.gives[c.name] = np.r_[self.gives[c.name], np.zeros(frames.shape[1] - n, bool)]
                 self.bodies[c.name] = (times, frames, tris, mu)
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order
@@ -762,7 +773,7 @@ class ZozoClothSolver:
         A collider that never moves, and fixed hardware, are built as static and are not in the output at all;
         its vertices are appended after the output, at their fixed positions.
         """
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         parts, static = [], []
         for name, _ in self.order:
@@ -780,7 +791,7 @@ class ZozoClothSolver:
         perm = np.empty(len(mine), np.int64)
         perm[static] = len(raw) + np.arange(int(static.sum()))
         dyn = np.nonzero(~static)[0]
-        tree = cKDTree(raw)
+        tree = KDTree(raw)
         k = min(8, len(raw))
         far, cand = tree.query(mine[dyn], k=k)
         while k < len(raw) and far.reshape(len(dyn), k)[:, -1].min() < 1e-6:  # more points at one place than were asked for
@@ -1116,10 +1127,10 @@ class ZozoClothSolver:
             self._ride_body(zo, ids, local_ids, x, a, sew_time)
         elif a.target in self.bodies:
             # ride the body: each held point follows its nearest body points (skinned per frame), at its offset
-            from scipy.spatial import cKDTree
+            from scipy.spatial import KDTree
 
             times, frames, _, _ = self.bodies[a.target]
-            dist, ind = cKDTree(frames[0]).query(x, k=3)
+            dist, ind = KDTree(frames[0]).query(x, k=3)
             w = 1.0 / np.maximum(dist, 1e-6)
             w /= w.sum(axis=1, keepdims=True)
             offset = x - np.einsum("nk,nkd->nd", w, frames[0][ind])
@@ -1178,7 +1189,7 @@ class ZozoClothSolver:
         """Hold an outfit's points to the person who wears it. Each point keeps its place against the patch of skin
         nearest to it, turning with it; with ``slide_to`` (metres from the person's own place) it is first drawn there
         while the outfit is sewn."""
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         times, frames, _, _ = self.bodies[a.target]
         goal = x
@@ -1188,7 +1199,7 @@ class ZozoClothSolver:
                 raise ValueError("slide_to moves one pinned point: attach it with 'panel:edge:k'")
             c = next((c for c in self.scene.characters if c.name == a.target), None)
             goal = np.asarray(a.slide_to, float).reshape(1, 3) + (np.asarray(c.position, float) if c is not None else 0.0)
-        near = cKDTree(frames[0]).query(goal, k=min(24, len(frames[0])))[1]
+        near = KDTree(frames[0]).query(goal, k=min(24, len(frames[0])))[1]
         held = np.empty((len(frames), len(goal), 3))
         for i, ind in enumerate(near):
             p0 = frames[0][ind]

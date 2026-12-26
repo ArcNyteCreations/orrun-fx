@@ -1383,6 +1383,10 @@ def character_frame(scene: Scene, o: Outfit) -> Frame | None:
     f.motion = (mc, times, frames) if len(times) > 1 else None
     f.wearer = who if mc is None else None
     f.skin = frames[0]
+    if f.wearer is not None and who is not None and who.armor and all(p.kind in ("cape", "scarf") for p in o.pieces):  # cut to go over the plates
+        from .worn import _alone, plates
+
+        f.skin = np.concatenate([f.skin, plates(who, _alone(who, []), [0.0])[0][0] + np.asarray(who.position, float)])
     return f
 
 

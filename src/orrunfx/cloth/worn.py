@@ -224,7 +224,8 @@ def key_of(scene, r: dict) -> str:
     c = person(scene, r)
     pieces = set(r["pieces"])
     what = {"body": c.package if c else "", "pieces": [cut(o) for o in _objects(scene, r)],
-            "ties": [asdict(a) for a in scene.attachments if a.object in pieces]}
+            "ties": [asdict(a) for a in scene.attachments if a.object in pieces],
+            **({"armor": c.armor} if c and over_armor(scene, r) else {})}
     return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
@@ -303,7 +304,7 @@ def _alone(c, keys: list):
     d.hairstyle, d.outfit = {}, {}
     d.channels = {}
     d.muscles = {}
-    d.arm_room = 0.0  # the keys given have it already
+    d.arm_room, d.armor = 0.0, {}  # the keys given have the arms out already
     d.keys = keys
     if d.blend in ("euler", "curves"):
         d.blend = "limits"
@@ -379,6 +380,33 @@ def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = N
     return s
 
 
+def over_armor(scene, r: dict) -> bool:
+    """Does the outfit go over the person's plate armor? Capes, cloaks and scarves do. With anything else in it (a gambeson, mail) it is
+    worn beneath, as the plates' padding is, and does not meet them."""
+    c = person(scene, r)
+    if c is None or not c.armor:
+        return False
+    on = [g for g in scene.garments if g.name in r["pieces"]]
+    return bool(on) and all(g.name.endswith("_scarf") or any(p.name in ("cloak", "cape") and p.material not in ("mail", "mail_light") for p in g.panels) for g in on)
+
+
+def plates(c, d, times) -> tuple[np.ndarray, np.ndarray]:
+    """The outside of ``c``'s armor as the body ``d`` moves (the same person, posed alone): points (K, N, 3) and triangles."""
+    from splatchar.flesh.pose import world_from_spec
+
+    from ..character import armory
+    from ..solvers.character import load_character, pose_at
+
+    a = armory.make(c.package, c.armor, c.outfit)
+    if a is None:
+        return np.zeros((len(times), 0, 3)), np.zeros((0, 3), int)
+    ch, out, tris = load_character(c), [], np.zeros((0, 3), int)
+    for t in times:
+        x, tris = a.outer(a.frames(world_from_spec(ch, pose_at(d, float(t)))), d.position)
+        out.append(x)
+    return np.stack(out), np.asarray(tris, int)
+
+
 def move_panel(p, by) -> None:
     """Move a pattern piece where it lies around the body, with the lines it is laid along."""
     dx, dy, dz = (float(v) for v in by)
@@ -406,7 +434,8 @@ def _take(sim, s) -> dict[str, dict]:
                        "rotation": [round(float(v), 4) for v in euler_from_matrix(quat_matrix(at[3:]))]}  # fmt: skip
     for c in s.characters:
         if c.name in cloth.used:
-            s.body_now = (cloth.used[c.name], np.array(cloth.positions(c.name), float), np.asarray(cloth.bodies[c.name][2]))
+            n, t = len(cloth.used[c.name]), np.asarray(cloth.bodies[c.name][2])  # (plates come after the skin)
+            s.body_now = (cloth.used[c.name], np.array(cloth.positions(c.name), float)[:n], t[t.max(axis=1) < n])
     return out
 
 
@@ -520,22 +549,25 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
         gloved, gloved_tris, _ = mittens(rest_frames[:1], tris, rest_frames[0])
         still = (np.zeros(1), gloved, gloved_tris, SKIN_FRICTION)
         rest, steps = {}, dressing(scene, r)
+        metal = {c.name: plates(c, _alone(c, []), [0.0])} if over_armor(scene, r) else {}
         for k, on in enumerate(steps):
             s = _stage(scene, r, still, rest or None, on)
+            s.body_plates = metal
             sew = max((g.sew_time for g in s.garments if g.name not in rest), default=0.0)
             last = k + 1 == len(steps)
             rest, gaps = _run(s, sew + SETTLE + (MOST_SETTLE if last else 0.0),
                               lambda a, k=k: tell((k + a) / len(steps) * half, "sewing it on"), sew + SETTLE if last else None)  # fmt: skip
     start, flesh = rest, None
     if pose:
-        times, frames, tris, mu = character_frames(
-            _alone(c, [PoseKey(0.0, {}), PoseKey(MOVE, {j: (v[0], v[1], v[2]) for j, v in pose.items()})]), fps, device, after=MEET)
+        moving = _alone(c, [PoseKey(0.0, {}), PoseKey(MOVE, {j: (v[0], v[1], v[2]) for j, v in pose.items()})])
+        times, frames, tris, mu = character_frames(moving, fps, device, after=MEET)
         goal = _skin_now(c, fps, device)
         w = np.clip((times - MOVE) / max(times[-1] - MOVE, 1e-6), 0.0, 1.0)[:, None, None]
         tris0 = tris
         frames, tris, gives = parted(frames * (1.0 - w) + goal[None] * w, tris, rest_frames[0],
                                room_for([g for g in scene.garments if g.name in r["pieces"]]))
         s = _stage(scene, r, (times, frames, tris, mu), rest)
+        s.body_plates = {c.name: plates(c, moving, times)} if over_armor(scene, r) else {}
         s.body_gives, s.body_slides = {c.name: gives}, (SLIP, float(times[-1]))
         start, gaps = _run(s, times[-1] + SETTLE + MOST_SETTLE,
                            lambda a: tell(half + a * (1.0 - half), "moving into the first pose"), times[-1] + SETTLE)

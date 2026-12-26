@@ -337,3 +337,25 @@ def test_a_buckle_is_kept_where_it_hung():
     got = W._take(O(solvers={"cloth": cloth}), O(garments=[], straps=[], hardware=[O(name="buckle")], characters=[]))["buckle"]
     assert got["position"] == [0.1, 0.2, 1.0]
     assert np.allclose(euler_matrix(got["rotation"]), [[0, -1, 0], [1, 0, 0], [0, 0, 1]], atol=1e-4)
+
+
+def test_a_cloak_goes_over_plate_armor_and_a_gambeson_under_it(engine):
+    """What goes over is cut clear of the plates and sewn again when they change; what is worn beneath does not meet them."""
+    from orrunfx.solvers.skin_folds import folded_over
+
+    engine.character_armor("Ann", armor="shoulder guard")
+    engine.dress("a wool cloak", character="Ann", resolution=0.05)
+    r = W.record_of(engine.scene, "Ann")
+    c = W.person(engine.scene, r)
+    assert W.over_armor(engine.scene, r)
+    x, t = W.plates(c, W._alone(c, []), [0.0])
+    g = engine.scene.garments[0]
+    gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+    n = len(gm.positions)
+    both, tris = np.concatenate([gm.positions, x[0] + c.position]), np.concatenate([np.asarray(gm.triangles), t + n])
+    assert len(t) and not folded_over(both, tris, np.arange(len(both)) < n).any()
+    was = W.key_of(engine.scene, r)
+    engine.character_armor("Ann", armor="knight")
+    assert W.key_of(engine.scene, W.record_of(engine.scene, "Ann")) != was
+    engine.dress("a quilted canvas gambeson, a wool cloak", character="Ann", resolution=0.05)
+    assert not W.over_armor(engine.scene, W.record_of(engine.scene, "Ann"))
