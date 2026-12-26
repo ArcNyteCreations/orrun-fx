@@ -110,7 +110,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `lod_select` (one camera, budget 200k; 10B-element tables) | `PointLOD.select`, `MeshLOD.select` | points (152,588 chunks) 6 vs 380 ms; meshes (610,352 chunks) 14 vs 3,020 ms |
 | `mesh_levels` (2M triangles, one bucket) | `meshstream.bucket_levels` vertex clustering | 0.28 vs 2.7 s (whole bucket 1.2 vs 3.4 s) |
 | `unique_pairs` (6M edges of a 2M-triangle mesh) | viewport wires (`geo_overlay.prim_edges`) | prim_edges 0.6 vs 4.7 s |
-| `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD, `stream.build_splats`) | 0.17 vs 2.8 s |
+| `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD) | 0.17 vs 2.8 s |
 | `brick_build` (hard object, 256 cells) | `BrickStore.from_field` / `from_distance` | 117 vs 643 ms |
 | `brick_edges` (hard object, 256 cells) | `bricks.find_edges` (twin sampling through `sdf_eval`) | 406 vs 1281 ms |
 | `tile_lsq` (1M samples, 30 CG steps) | `colour_quality.Tiles.fit` (`BrickStore.bake_tiles`) | 0.94 vs 4.0 s |
@@ -331,23 +331,6 @@ Measured (4-CPU cloud container, uniform points, spill forced): 20M points 6.9 s
 `PointLOD.build`; 50M points 18.3 s with peak extra RAM 3.6 GB (four 8M buckets in flight) for a 1.2 GB
 float64 source on disk; select + gather of a 200k-point view 4 ms.
 
-### Streamed splats
-
-`stream.build_splats(points, scale, rot, color, opacity, material, shell, kind)` builds `SplatLOD`'s levels out
-of core, bucket by bucket as `stream.build` (buckets of 2M splats; any input may be a spilled map). Each bucket is a
-`PointLOD` with radius 3 sigma plus `lod.splat_levels` (the same rules as `SplatLOD`, exact over each node's
-leaves). The folder is an `orrunfx.stream/1` folder with meta `kind: "splats"` and, per level, beside `P`/`R`:
-`L{l}.center.f32` (3, the opacity x area weighted centre the covariance is about; `P` is the plain mean that
-`R` bounds), `L{l}.scale.f32` (3, sigma), `L{l}.rot.f32` (4, wxyz), `L{l}.opacity.f32`, `L{l}.Cd.f16` (weighted
-albedo), `L{l}.material.i32`, `L{l}.shell.u8`; each is in meta `attrs` with its width and dtype. Hair splats
-(kind 3) never merge with the surface: they are a second stream in `hair/` (root meta `hair: "hair"`); the root
-`meta.json` is written last, so it commits both. With no surface splats the root has `n: 0` and empty files.
-`stream.open_splats(folder)` maps one (`.surface`, `.hair`: PointLODs whose level `attrs` are those files;
-`SplatStream.gather(selection)` gives `SplatLOD.gather`'s dict); `stream.make_splats(...)` goes through the LOD
-cache. A set that fits one bucket gives `SplatLOD`'s nodes and attributes exactly (tests/core/test_splatstream.py).
-Measured (4 CPUs, random splats): 10M splats 5.6-5.9 s with 1.7-2.1 GB peak extra RAM using the compiled
-`splat_levels` (numpy twin: 21 s, 4.2 GB). RAM is constant in n: ~300 B per splat of a bucket (900 B with the
-twin), four buckets in flight at most, fewer when RAM is short.
 
 ### Brick stores (the unified field, U1)
 
@@ -467,10 +450,6 @@ point (about one scale in 2^40).
 - **Frame cache:** `CacheRecorder.record` writes each character's store as `splats/<name>/<block>.<array>`
   (records as (n, 20) uint8). `cache.read_splats(path, frame, name)` reads one back as a SplatStore, without
   the character core.
-- **Orrun Render:** `splatstore.save(store, path)` writes an uncompressed `.npz` (format `orrunfx.splats/1`,
-  the same arrays). `orrunrender.splatfile.load_splats(path)` decodes it with numpy into Gaussians, so the
-  renderer still imports nothing from Orrun FX; its test checks the decode against a file this package wrote.
-  Reading the records straight inside the renderer's kernels is the renderer's own later step.
 
 ## Copy-on-write geometry
 

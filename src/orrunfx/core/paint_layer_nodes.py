@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .nodegraph import NODE_TYPES, GraphError, Socket, node
+from .nodegraph import GraphError, Socket, node
 from .params import ParamSpec
 
 LAYERS_IN, LAYERS_OUT = Socket("layers", "layers"), Socket("layers", "layers")
@@ -543,5 +543,3 @@ _tex("tex_direction", "Surface Direction", "tex", {}, {}, lambda c, i, p: {"tex"
 _tex("tex_mask", "Mask to Texture", "tex", {}, {},
      lambda c, i, p: {"tex": {"op": "mask", "masks": list(i["mask"] or ())}},
      "A mask as a texture: wear, dirt, curvature or cavity for a ramp or a blend.", ("mask",))
-
-PAINT_TYPES = tuple(k for k, t in NODE_TYPES.items() if t.category == "paint")

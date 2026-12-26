@@ -548,12 +548,6 @@ def measure(parts: list[Part], train: int | None = None, test: int = 1_000_000, 
             "rows": rows}
 
 
-def at_budget(result: dict, store: str, budget: int) -> dict | None:
-    """The most accurate row of ``store`` that fits in ``budget`` bytes."""
-    ok = [r for r in result["rows"] if r["store"] == store and r["bytes"] <= budget]
-    return max(ok, key=lambda r: r["psnr_db"]) if ok else None
-
-
 # -- pictures -----------------------------------------------------------------------------------------------------
 def render(points: np.ndarray, colours: np.ndarray, normals: np.ndarray, size: int = 1024, view=(0.35, -1.0, 0.25),
            up=(0.0, 0.0, 1.0), box=None) -> np.ndarray:

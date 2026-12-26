@@ -125,7 +125,7 @@ def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int =
 
 def _raster_native(pt: C.Part, spacing: float, origin: np.ndarray, ax: np.ndarray, area: np.ndarray):
     """One part's grid through ``tile_raster``: the per-triangle set-up is the numpy code's, the per-point walk
-    and texture read are compiled. Triangles go in the twin's order (by main axis, then triangle number)."""
+    and texture read are compiled. Triangles go by main axis, then triangle number."""
     gus, gvs, boxes, tris = [], [], [], []
     for a in range(3):
         ua, va = _AX[a]

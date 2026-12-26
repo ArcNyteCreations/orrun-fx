@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import math
 from contextvars import ContextVar
-from typing import Any
 
 import numpy as np
 
@@ -680,10 +679,6 @@ def separate_transform(m: Matrix) -> tuple[Value, Value, Value]:
     n = [f("normalize", c) for c in cols]
     n = [where(neg, -c, c) for c in n]
     return vec(m[0, 3], m[1, 3], m[2, 3]), q_of([[n[c][r] for c in range(3)] for r in range(3)]), where(neg, -size, size)
-
-
-def is_matrix(v: Any) -> bool:
-    return isinstance(v, Matrix)
 
 
 TAU = 2.0 * math.pi

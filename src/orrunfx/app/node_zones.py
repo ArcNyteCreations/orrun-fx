@@ -147,10 +147,3 @@ def paint(p: QPainter, zones: list[dict], items: dict, status: dict, nodes: dict
         p.restore()
         hits.append((head, z))
     return hits
-
-
-def header_at(hits: list[tuple[QRectF, dict]], pt: QPointF) -> dict | None:
-    for r, z in reversed(hits):
-        if r.contains(pt):
-            return z
-    return None

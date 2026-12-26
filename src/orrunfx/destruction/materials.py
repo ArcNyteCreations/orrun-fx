@@ -26,8 +26,6 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 
-BEHAVIOURS = ("rigid", "brittle", "ductile", "splinter", "crumble")
-
 
 @dataclass(frozen=True)
 class StructuralMaterial:

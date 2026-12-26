@@ -18,7 +18,7 @@ PR 581's splat-era film renderer removal; sim code; `experimental/`.
 ## Findings that need no action or later work
 - The `*_gate_gpu` scripts and `api.py` are NOT orphans: they run by path from `slang-render.yml` (`cmd=`) or are the code-mode API. My first scan missed `-m`/`cmd=` uses.
 - Docs still describing Warp (ARCHITECTURE, PERFORMANCE, WINDOWS_APP, TESTING) change as each sim moves to Slang; not stale yet.
-- `viewport.vsync` preference now has no effect on Vulkan (vsync is always on): remove the pref in a follow-up that touches preferences.
+- (Done 2026-12-25.) `viewport.vsync` preference had no effect on Vulkan (vsync is always on): remove the pref in a follow-up that touches preferences.
 - Still-GL wording in UI_DESIGN, WORKSPACES, NODE_GRAPH, FEATURE_PARITY, PHASE1_SPEC: historical notes; PHASE1_SPEC should be archived.
 
 ## Acceptance

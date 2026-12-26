@@ -27,8 +27,6 @@ from pathlib import Path
 
 from .. import __version__
 
-SCENE_SUFFIX = ".orrun"
-
 
 def parse(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="orrunfx", description="orrun-fx simulation and VFX app")
@@ -118,7 +116,7 @@ def self_test(report_path: str) -> int:
                 "gpu": str(wp.get_cuda_device()) if wp.is_cuda_available() else None}
 
     def native_core():
-        """Which geometry kernels run: the compiled core (native/orrunfx-core) or its numpy twins."""
+        """The compiled core (native/orrunfx-core) loads and works."""
         import numpy as np
 
         from ..core import native
@@ -490,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("orrun-fx")
+    if not compiled_core_works():
+        return 1
     preload_native_libraries()
     if args.components:
         from ..components.store import write_settings
@@ -543,6 +543,22 @@ def main(argv: list[str] | None = None) -> int:
     elif start is None:
         offer_first_run(w)  # with the start screen up, its "This PC" card offers setup instead of a second window
     return app.exec()
+
+
+def compiled_core_works() -> bool:
+    """Whether the compiled core loads. Nothing runs without it, so the person is told at the start and the app closes."""
+    from ..core import native
+
+    try:
+        native.core("transform_points")
+        return True
+    except native.NativeCoreMissing as e:
+        from PySide6.QtWidgets import QMessageBox
+
+        print(e, file=sys.stderr)
+        QMessageBox.critical(None, "A part of the app is missing",
+                             f"The app can't start: its compiled core is missing or too old. Installing the app again puts it back.\n\n{e}")
+        return False
 
 
 def load_prefs():

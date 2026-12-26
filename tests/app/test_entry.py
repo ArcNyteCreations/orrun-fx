@@ -10,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
 from orrunfx_testing import wait_until  # noqa: E402
+from orrunfx.app import __main__ as M  # noqa: E402
 from orrunfx.app.__main__ import main, parse  # noqa: E402
 
 
@@ -96,6 +97,20 @@ def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
     sys.stdout.flush()
     assert sys.stdout is sys.stderr
     assert "hello from the app" in (tmp_path / "orrun-fx" / "orrunfx.log").read_text(encoding="utf-8")
+
+
+def test_without_the_compiled_core_the_app_says_so_and_closes(monkeypatch, capsys):
+    from PySide6.QtWidgets import QMessageBox
+
+    from orrunfx.core import native
+
+    said = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: said.append(text))
+    assert M.compiled_core_works() and not said
+    monkeypatch.setattr(native, "_core", None)
+    assert main([]) == 1
+    assert len(said) == 1 and "compiled core is missing" in said[0]
+    assert "orrunfx_core" in capsys.readouterr().err
 
 
 @pytest.mark.gpu

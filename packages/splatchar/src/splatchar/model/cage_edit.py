@@ -63,10 +63,6 @@ def _compact(c: Cage) -> Cage:
     return out
 
 
-def _edge_tags(c: Cage) -> tuple[set, dict]:
-    return set(c.creases), dict(c.weights)
-
-
 def _split_edge_tags(c: Cage, a: int, b: int, chain: list[int]) -> None:
     """Edge a-b became the chain a, ..., b: its crease and weight go to every piece."""
     e = _ekey(a, b)
@@ -303,12 +299,6 @@ def fit(
         x = new
     c.verts = x
     return c
-
-
-def fit_error(c: Cage, distance: Callable[[np.ndarray], np.ndarray], levels: int = 3) -> float:
-    """The largest distance of the subdivided cage's points from the target surface."""
-    sub, _ = c.subdivision(levels)
-    return float(np.max(np.abs(distance(sub.verts))))
 
 
 # -- moving -----------------------------------------------------------------------------------------------------------

@@ -257,24 +257,21 @@ def test_render_within_tolerance(mode):
     assert np.abs(got - ref).max() / ref.max() < 0.005
 
 
-# -- plain arrays and the store file (frame cache, Orrun Render) ------------------------------------------
+# -- plain arrays (frame cache) ------------------------------------------------------------------------------
 @pytest.mark.parametrize("mode", ["f32", "q16"])
-def test_save_load_and_arrays_keep_every_byte(tmp_path, mode):
-    from orrunfx.core.splatstore import FORMAT, from_arrays, load, save, to_arrays
+def test_arrays_keep_every_byte(mode):
+    from orrunfx.core.splatstore import from_arrays, to_arrays
 
     n = 3000
     p, s, r, c, o = _splats(n, seed=9)
     kind = np.where(np.arange(n) % 7 == 0, HAIR_KIND, 0)
     hair = np.where((kind == HAIR_KIND)[:, None], np.float32(0.4), np.float32(np.nan)) * np.ones((n, 5), np.float32)
     store = SplatStore.pack(p, s, r, c, o, kind=kind, hair=hair, positions=mode, chunk=256)
-    save(store, tmp_path / "s.npz")
-    with np.load(tmp_path / "s.npz") as z:
-        assert str(z["format"]) == FORMAT
-    for back in (load(tmp_path / "s.npz"), from_arrays(to_arrays(store))):
-        for a, b in zip(store.blocks(), back.blocks(), strict=True):
-            assert a.records.tobytes() == b.records.tobytes() and b.chunk == 256
-            assert np.array_equal(a.points(), b.points())
-            assert (a.hair is None) == (b.hair is None)
-        assert back.nbytes == store.nbytes  # nothing but the order map is dropped
+    back = from_arrays(to_arrays(store))
+    for a, b in zip(store.blocks(), back.blocks(), strict=True):
+        assert a.records.tobytes() == b.records.tobytes() and b.chunk == 256
+        assert np.array_equal(a.points(), b.points())
+        assert (a.hair is None) == (b.hair is None)
+    assert back.nbytes == store.nbytes  # nothing but the order map is dropped
     with pytest.raises(ValueError):
         from_arrays({"surface.records": np.zeros((2, 20), np.uint8)})  # no positions

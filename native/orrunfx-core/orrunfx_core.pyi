@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Type stub for the compiled core (src/*.rs). Call these only through ``orrunfx.core.native`` (and
-``orrunfx.core.framecache`` for the cache classes), whose wrappers fall back to the numpy twins.
+``orrunfx.core.framecache`` for the cache classes), whose wrappers say so when it is missing.
 Bad input raises ValueError (OSError for cache files); nothing panics across the boundary. tests/core/test_native_twins.py checks that
 this stub names every kernel."""
 

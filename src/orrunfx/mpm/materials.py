@@ -124,7 +124,6 @@ PRESETS: dict[str, Material] = {
 
 OVERRIDES = ("density", "stiffness", "poisson", "friction_angle", "yield_stress", "viscosity", "flow_index",
              "hardening")
-SNOW_PRESETS = ("powder_snow", "packed_snow")
 
 
 def resolve(kind: str, **over) -> Material:

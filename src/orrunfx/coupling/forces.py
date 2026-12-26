@@ -467,11 +467,6 @@ class ForceField:
         x = np.asarray(x, float).reshape(-1, 3)
         return self.act(x, np.zeros_like(x), who, rows)[0]
 
-    def acts_on(self, who: int) -> bool:
-        """Whether any of the forces is meant for ``who`` at all, now or later."""
-        name = next(k for k, bit in FEELS.items() if bit == who)
-        return any(getattr(f, name) for f in self._in.forces)
-
     # -- who else brings the wind, or keeps it off ---------------------------------------------------------------------
     def use_gas(self, gas, who: int) -> None:
         """A gas solver whose moving air the simulations ``who`` feel: inside its smoke that air already carries the wind

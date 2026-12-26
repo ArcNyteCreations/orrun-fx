@@ -235,18 +235,17 @@ def mesh_levels(sc, so, inv, pu, chunk: int, depth: int):
 
 
 def splat_levels(p, scale, rot, color, opacity, material, shell, order, firsts) -> list[tuple]:
-    """Call only through ``lod.splat_levels``, which picks this or its twin (``lod.native_splat_levels``).
-    The levels of one splat LOD (compiled): the leaves in LOD order,
+    """Call only through ``lod.splat_levels``, which checks the inputs (``lod.native_splat_levels``). The levels of one splat LOD (compiled): the leaves in LOD order,
     then per entry of ``firsts`` (each coarse level's node starts, finest first), (center, color, scale, rot,
     opacity, material, shell).
-    Float inputs must already be float32 (or float16): the caller falls back to the twin otherwise."""
+    Float inputs must already be float32 (or float16): the caller works others out itself."""
     f32 = lambda a, w: np.ascontiguousarray(a, np.float32).reshape(-1, w)
-    return list(core("splat_levels").splat_levels(f32(p, 3), f32(scale, 3), f32(rot, 4), f32(color, 3),
-                                   np.ascontiguousarray(opacity, np.float32).ravel(),
-                                   np.ascontiguousarray(material, np.int64).ravel(),
-                                   np.ascontiguousarray(shell, np.int64).ravel(),
-                                   np.ascontiguousarray(order, np.int64).ravel(),
-                                   [np.ascontiguousarray(f, np.int64).ravel() for f in firsts]))
+    return list(core("splat_levels").splat_levels(
+        f32(p, 3), f32(scale, 3), f32(rot, 4), f32(color, 3), np.ascontiguousarray(opacity, np.float32).ravel(),
+        np.ascontiguousarray(material, np.int64).ravel(),
+        np.ascontiguousarray(shell, np.int64).ravel(),
+        np.ascontiguousarray(order, np.int64).ravel(),
+        [np.ascontiguousarray(f, np.int64).ravel() for f in firsts]))
 
 
 def unique_pairs(a, b) -> np.ndarray:

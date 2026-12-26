@@ -35,7 +35,6 @@ OTHER_EDITS = ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
                "load_scene", "new_scene")  # commands that can change the stack Sculpt mode works on
 SPACING = 0.1  # dabs every tenth of the radius
 PREVIEW_MS = 90  # live stroke preview: at most this often
-LAZY = 0.0  # lazy mouse: off (the stroke follows the cursor)
 # gesture tools: drag a box, a lasso or a line on the view (docs/SCULPT_MODE.md "Masks, face sets and gestures")
 GESTURES = {"mask_box": ("box", "Box Mask"), "mask_lasso": ("lasso", "Lasso Mask"), "hide_box": ("box", "Box Hide"),
             "trim_box": ("box", "Box Trim"), "trim_lasso": ("lasso", "Lasso Trim"),

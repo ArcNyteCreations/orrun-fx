@@ -32,7 +32,6 @@ from pathlib import Path
 import numpy as np
 
 KINDS = ("impact", "slide", "roll", "splash", "cloth")
-STATIC = -1
 
 
 @dataclass

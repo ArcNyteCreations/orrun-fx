@@ -379,11 +379,11 @@ def native_splat_levels(p, attrs: dict) -> bool:
 
 def splat_levels(lod: PointLOD, p: np.ndarray, attrs: dict) -> list[dict]:
     """Per level of ``lod`` (built on ``p``), what each node draws as (SplatLOD's rules): center, color, scale,
-    rot, opacity, material, shell. Exact over each node's leaves (core/stream.py writes these out of core).
+    rot, opacity, material, shell. Exact over each node's leaves.
 
     The compiled core does it when ``native_splat_levels`` (float32/float16 inputs, (n, 3) albedo: what SplatLOD
-    and the stream pass): one read of the splats, coarser levels from their children, ~24 bytes a splat. It agrees with this numpy
-    twin within rounding, not bit for bit (docs/NATIVE_CORE.md "Splat levels")."""
+    passes): one read of the splats, coarser levels from their children, ~24 bytes a splat. Other inputs are worked out here
+    (docs/NATIVE_CORE.md "Splat levels")."""
     coarse = [lv.first for lv in lod.levels[1:]]
     if native_splat_levels(p, attrs) and lod.levels[0].first is None and all(f is not None for f in coarse):  # leaves, then nodes
         rows = native.splat_levels(p, attrs["scale"], attrs["rot"], attrs["color"], attrs["opacity"],

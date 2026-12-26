@@ -29,10 +29,6 @@ OPS = ("bend", "twist", "taper", "stretch", "wave", "lattice", "curve", "noise",
 MAX_LATTICE = 4
 
 
-def _other(axis: int, toward: int) -> int:
-    return 3 - axis - toward
-
-
 def check(n: dict) -> None:
     from .recipe import RecipeError
 

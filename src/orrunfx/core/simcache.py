@@ -393,21 +393,6 @@ def truncate_after(path, frame: int) -> int | None:
     return cut
 
 
-def checkpoint_before(path, frame: int) -> int | None:
-    """The newest checkpoint in the frame cache at ``path`` strictly before ``frame``, or None."""
-    from .checkpoint import checkpoints
-    from .framecache import open_reader
-
-    p = Path(path)
-    if not p.exists() or not p.stat().st_size:
-        return None
-    try:
-        ok = [c for c in checkpoints(open_reader(p)) if c < frame]
-    except (OSError, ValueError):
-        return None
-    return ok[-1] if ok else None
-
-
 def prepare_resume(cache, old_scene, new_scene, fps: float) -> int | None:
     """Get the frame cache ``cache``, made from ``old_scene`` (a Scene, its dict, or None when unknown), ready for a
     run of ``new_scene``: cut after the newest checkpoint before the first frame the edit changes and return that
