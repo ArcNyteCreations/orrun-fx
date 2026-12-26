@@ -104,7 +104,8 @@ TOKENS = {
     "handle.hot": "#ffffff",
     # control rig (A6): how much room a joint has left; shape says it too (thick ring, solid box at the limit)
     "rig.room": "#8c9bab",  # steel: plenty of room
-    "rig.near": "#f5a82e",  # amber: nearing what the body can do
+    "rig.left": "#45b4ff", "rig.right": "#ff8f42", "rig.middle": "#a5e84a",  # the controls of the body's left, right and middle
+    "rig.near": "#ffe03a",  # yellow: nearing what the body can do
     "rig.limit": "#f0503f",  # red: at the limit
     # onion skins (A7): the poses of the keys before and after the playhead, as faint bones
     "rig.onion.before": "#4cc6e0",  # cyan: where the pose comes from
@@ -375,7 +376,7 @@ LIGHT_GLASS = {
     "solver.rigid": "#5b2bb0", "solver.fluid": "#00628f", "solver.gas": "#8f4300", "solver.cloth": "#7e4a00",
     "pipe.poly": "#05604b", "pipe.splat": "#8a1d5a",
     "pipe.poly.soft": "rgba(5, 96, 75, 0.12)", "pipe.splat.soft": "rgba(138, 29, 90, 0.12)",
-    "rig.room": "#4c5d6d", "rig.near": "#8a5200", "rig.limit": "#b02818", "rig.onion.before": "#006a85",
+    "rig.room": "#4c5d6d", "rig.left": "#0a5a96", "rig.right": "#9c4208", "rig.middle": "#3d6410", "rig.near": "#6f5a00", "rig.limit": "#b02818", "rig.onion.before": "#006a85",
     "rig.onion.after": "#8a2a84", "rig.muscle": "#9a4114",
     "rig.pin": "#1b6b3c", "rig.ghost": "#6a3fc0", "ghost.ok": "#1b6b3c", "ghost.off": "#a83a0c", "ghost.open": "#4c5d6d",
     "axis.x": "#b0182f", "axis.y": "#3f6b00", "axis.z": "#0d55b0",
@@ -404,6 +405,7 @@ CONTRAST_PAIRS = [
     ("text.link", "bg.card", 4.5), ("text.link", "bg.panel", 4.5), ("text", "bg.hover", 4.5),
     ("axis.x", "bg.tab.active", 4.5), ("axis.y", "bg.tab.active", 4.5), ("axis.z", "bg.tab.active", 4.5),
     ("rig.room", "bg.app", 3.0), ("rig.near", "bg.app", 3.0), ("rig.limit", "bg.app", 3.0),
+    ("rig.left", "bg.app", 3.0), ("rig.right", "bg.app", 3.0), ("rig.middle", "bg.app", 3.0),
     ("rig.room", "bg.panel", 3.0), ("rig.near", "bg.panel", 3.0), ("rig.limit", "bg.panel", 3.0),
     ("rig.onion.before", "bg.app", 3.0), ("rig.onion.after", "bg.app", 3.0), ("rig.muscle", "bg.app", 3.0),
     ("rig.pin", "bg.app", 3.0), ("rig.ghost", "bg.app", 3.0), ("ghost.ok", "bg.app", 3.0), ("ghost.off", "bg.app", 3.0),

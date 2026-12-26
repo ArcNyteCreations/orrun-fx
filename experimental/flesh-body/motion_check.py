@@ -5,6 +5,8 @@ Everything goes the way the app goes (new_person / new_character, character_moti
     slang-render cmd=experimental/flesh-body/motion_check.py app=true target=moonhome
     python experimental/flesh-body/motion_check.py ONE woman final walk 48     (one shot; "rough" for final: a quick try without a card)
 
+    python experimental/flesh-body/motion_check.py ONE C:/bodies/her/her.usda final run 48     (a character package instead of a made body)
+
 The end of the log has one line per pose and shot, with every mark that was missed."""
 
 from __future__ import annotations
@@ -26,6 +28,9 @@ MARKED = ("inside_out_pct", "crossed_pct", "stretch_p99", "longest", "volume_pct
 
 def make(e, who: str) -> str:
     """The body, once: its package and its fitted flesh are kept between the calls."""
+    if who.endswith(".usda"):
+        e.create_object("character", Path(who).stem, package=who, tier="far", output="mesh")
+        return who
     kept = KEEP / f"{who}.txt"
     if kept.exists():
         e.create_object("character", who, package=kept.read_text(), tier="far", output="mesh")
@@ -56,6 +61,32 @@ def where(s) -> dict:
     return dict(Counter(s.character.skeleton.joints[j] for j in s.W[near].argmax(1)).most_common(6))
 
 
+class Breasts:
+    """How far each breast's tip travels on the chest, for the measurements in docs/plans/flesh-sim.md ("Breasts")."""
+
+    def __init__(self, s):
+        import numpy as np
+
+        near = s.model.bust.near[:, :2] if s.model.bust else np.zeros((len(s.model.x), 0))
+        self.tip = [int(np.argmin(np.where(near[:, i] > 0.5, s.model.x[:, 1], 9))) for i in range(near.shape[1]) if (near[:, i] > 0.5).any()]
+        self.chest, self.rows = next(i for i, n in enumerate(s.character.skeleton.joints) if n == "c_spine3"), []
+
+    def see(self, s) -> None:
+        if self.tip:
+            turn = s.world[self.chest, :3, :3] @ s.inv[self.chest, :3, :3]
+            self.rows.append((s.nodes[self.tip] - s.placed[0][self.tip]) @ turn)  # beside where the bones alone carry it, in the chest's directions
+
+    def said(self, s, skip: int) -> dict:
+        import numpy as np
+
+        if not self.tip:
+            return {"breasts": "none found"}
+        r = 100 * np.array(self.rows[skip:])
+        v = lambda a: [round(float(q), 2) for q in a]  # noqa: E731
+        return {"ml": v(1e6 * np.array(s.model.bust.volume)), "support": [p["support"] for p in s.model.bust.of[:2]], "up_cm": v(np.ptp(r[..., 2], 0)),
+                "forward_cm": v(np.ptp(r[..., 1], 0)), "side_cm": v(np.ptp(r[..., 0], 0)), "furthest_cm": v(np.linalg.norm(r, axis=2).max(0))}  # fmt: skip
+
+
 def one(who: str, quality: str, shot: str, frames: int) -> None:
     import numpy as np
 
@@ -66,6 +97,7 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
     e = Engine()
     t = time.perf_counter()
     make(e, who)
+    who = Path(who).stem
     if shot not in ("poses", "setup"):
         e.character_motion(who, shot, seconds=frames / e.scene.settings.fps)
     e.flesh_setup(who, quality="draft" if quality == "rough" else "final" if quality == "fine" else quality)
@@ -84,7 +116,7 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
             r = run(s, m)
             print("RESULT", who, quality, m, json.dumps({k: v for k, v in r.items() if k != "move"}), flush=True)
         return
-    ms, seen, rig = [], [], []
+    ms, seen, rig, breasts = [], [], [], Breasts(s)
     for f in range(1, frames + 1):
         t = time.perf_counter()
         sim.step(1)
@@ -92,9 +124,11 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
         x = s.points()
         seen.append(x)
         rig.append(s.anchors())
+        breasts.see(s)
         if f % 2 == 0:
             rows.append({"frame": f, **judge(s.model, s.nodes), **shown(s.rest, s.faces, x), "where": where(s)})
             print("FRAME", who, shot, json.dumps(rows[-1]), flush=True)
+    print("BREASTS", who, quality, shot, json.dumps(breasts.said(s, min(frames // 2, round(e.scene.settings.fps)))), flush=True)  # once it has settled in
     worst = {k: max((r[k] for r in rows), key=abs) for k in MARKED}
     # a skin that shakes jumps back and forth between frames far more than the skeleton's own skin does
     def jolt(p):

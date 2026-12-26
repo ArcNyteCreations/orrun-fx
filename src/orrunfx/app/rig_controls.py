@@ -2,14 +2,13 @@
 """Control rig on the body (A6): pose a character by dragging its joints, inside its anatomical limits.
 
 With the Pose tool on and a character selected, every joint that turns gets a control in the viewport,
-drawn through the handle layer (the same path as the node handles, both viewports): a ring on a joint,
-a box on a limb end (hand, foot, paw, tail tip), and the bones between them. Dragging a control moves
+drawn through the handle layer (the same path as the node handles, both viewports): a ring that goes round the
+arm, leg, back or finger, an outline under the foot, a halo over the head, and the bones between them. Dragging a control moves
 that point by IK (``orrunfx.character.core.rig.control``): the joints above it turn, never past what ligaments,
 muscles, bone and flesh allow. Releasing keys the pose at the current frame, one undo step.
 
-Each control is tinted by how much room its joint has left: steel (``rig.room``), amber
-(``rig.near``), red (``rig.limit``). Shape says it too: at the limit a ring goes thick and a box goes
-solid. While dragging, the hint line names the joint, its room left and the nearest limit in plain
+A control's colour says its side: blue on the body's left, orange on its right, green down the middle, until its joint nears
+the end of what it can do: then yellow (``rig.near``), and at the end red and thick (``rig.limit``). While dragging, the hint line names the joint, its room left and the nearest limit in plain
 words, and a faint cone of reach is drawn around the joint above.
 
 With Whole body on (docs/plans/animation-tools.md) a drag moves the hips, back and legs too, balanced over the feet;
@@ -51,6 +50,13 @@ def token_for(margin: float) -> str:
     if margin <= LIMIT:
         return "rig.limit"
     return "rig.near" if margin < NEAR else "rig.room"
+
+
+def side_token(joint: str) -> str:
+    """Blue on the body's left, orange on its right, green down the middle."""
+    from ..character.controls import bare
+
+    return {"l": "rig.left", "r": "rig.right"}.get(bare(joint)[0], "rig.middle")
 
 
 def nice(joint: str) -> str:
@@ -106,7 +112,7 @@ class RigGizmo:
                 m = room.get(parent, 1.0)
                 bones.setdefault((token_for(m), 1.5 if m > LIMIT else 3.0), []).extend((pos[parent], pos[child]))
         for (tok, width), segs in bones.items():
-            out.append(HV.Shape("", tok, lines=np.array(segs), width=width, alpha=0.75))
+            out.append(HV.Shape("", tok, lines=np.array(segs), width=width, alpha=0.4 if tok == "rig.room" else 0.75))
         for j in ctl.controls:
             if j in pos:
                 out += self._control(j, held, camera, h)
@@ -126,38 +132,30 @@ class RigGizmo:
         return out
 
     def _control(self, j: str, held, camera, h: int) -> list[HV.Shape]:
-        """One control: its shape says what it is (a wide ring carries the body, a ring goes round a limb, a box ends one), its
-        colour how much room the joint has left, or the colour the animator gave it."""
+        """One control: its outline fits this body (character/control_shapes.py), its colour says which side it is on, or is the one
+        the animator gave it; near the end of what the joint can do it turns yellow, at the end red and thick. What runs behind
+        the body is faint, so a ring reads as going round it."""
         ctl, c = self.ctl, np.asarray(self.ctl.positions[j], float)
-        look, own = ctl.look.get(j, {}), ctl.info.get(j)
         m = ctl.room.get(ctl.turns.get(j, j), 1.0)
-        full = m <= LIMIT
-        tok = look.get("colour") if look.get("colour") and m >= NEAR else token_for(m)
+        tok = ctl.look.get(j, {}).get("colour") or side_token(j)
+        tok = tok if m >= NEAR else token_for(m)
         px = HV.world_per_px(camera, c, h)
-        kind = look.get("shape") or (own.shape if own else "ring")
-        big = float(look.get("size", 1.0))
-        f, u, w = camera.basis()
+        f, _, _ = camera.basis()
         out = []
-        if j in held:  # pinned: filled, inside its ring or box
+        if j in held:  # pinned: filled, inside its outline
             out.append(HV.Shape("", "rig.pin", dots=np.array([c]), dot=BOX_PX * 0.55))
-        width = 4.0 if full else 2.0
-        if kind == "body":  # flat round the body, as large as it is
-            r = max((own.size if own else 0.15) * big, RING_PX * px)
-            out.append(HV.Shape(j, tok, lines=HV.circle(c, ctl.along.get(j, np.array([0.0, 0.0, 1.0])), r, 48), width=width))
-        elif kind == "ring":
-            r = max((own.size if own else 0.0) * big, RING_PX * px) if j in ctl.along else RING_PX * px * big
-            out.append(HV.Shape(j, tok, lines=HV.circle(c, ctl.along.get(j, f), r, 32), width=width))
-        elif kind == "dot":
-            out.append(HV.Shape(j, tok, dots=np.array([c]), dot=(DOT_PX + (2 if full else 0)) * big))
-        else:
-            s = BOX_PX * 0.5 * px * big
-            if kind == "box" and full:  # solid at the limit
-                out.append(HV.Shape(j, tok, dots=np.array([c]), dot=BOX_PX * big))
-            else:
-                flat = {"box": ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1)), "diamond": ((0, -1.3), (1.3, 0), (0, 1.3), (-1.3, 0), (0, -1.3)),
-                        "arrow": ((0, -1.3), (0, 1.3), (-0.8, 0.4), (0, 1.3), (0.8, 0.4))}.get(kind)  # fmt: skip
-                pairs = list(zip(flat[:-1], flat[1:], strict=True)) if flat else [((-1.2, 0), (1.2, 0)), ((0, -1.2), (0, 1.2))]
-                out.append(HV.Shape(j, tok, lines=np.array([c + s * (a * u + b * w) for ab in pairs for a, b in ab]), width=width))
+        o, R = ctl.outlines.get(j), ctl.facing.get(j)
+        fine = j in ctl.fine
+        width = 4.0 if m <= LIMIT else 1.6 if fine else 2.6
+        if o is None or R is None:
+            return [*out, HV.Shape(j, tok, lines=HV.circle(c, f, RING_PX * px, 32), width=width)]
+        grow = max(1.0, (DOT_PX * 0.6 if fine else RING_PX) * px / max(o.size, 1e-6))  # from far away still big enough to hit
+        mid = o.centre @ R.T
+        lines = c + mid + (o.lines @ R.T - mid) * grow
+        behind = (lines.mean(1) - c - mid) @ f > 0.02 * o.size
+        for part, alpha in ((lines[~behind], 1.0), (lines[behind], 0.35)):
+            if len(part):
+                out.append(HV.Shape(j, tok, lines=part.reshape(-1, 3), width=width, alpha=alpha))
         return out
 
     # -- turn rings -----------------------------------------------------------------------------------------------
@@ -234,6 +232,9 @@ class RigControls:
         self.ends: set[str] = set()
         self.info: dict = {}  # control -> controls.Control: its name, group, shape and size
         self.look: dict[str, dict] = {}  # how the animator dressed some of them
+        self.outlines: dict = {}  # how each control is drawn, in its joint's space (character/control_shapes.py)
+        self.facing: dict[str, np.ndarray] = {}  # how each joint stands turned in the scene
+        self.fine: set[str] = set()  # small controls: fingers, toes, collarbones
         self.along: dict[str, np.ndarray] = {}  # which way the bone of each control runs, for the rings round limbs
         self.locks: list[int] = []  # degrees of freedom no control turns
         self.quiet: set[str] = set()  # groups whose controls are hidden
@@ -360,6 +361,7 @@ class RigControls:
         self.lim = lim = _rig_limits(self.package, obj["limits"])
         pose = self.w.engine.char_rig_pose(name, self.time())
         self.q = control.dofs_of(lim, pose["euler"])
+        from ..character import control_shapes as CS
         from ..character import controls as CT
         from ..character.rig_settings import locked_at
 
@@ -370,6 +372,8 @@ class RigControls:
         self.info = {c.joint: c for c in every}
         self.controls = [c.joint for c in every if c.group not in self.quiet and c.joint not in own]
         self.ends = {c.joint for c in every if c.shape == "box"}
+        self.fine = {c.joint for c in every if c.shape == "dot"}
+        self.outlines = CS.outlines(lim, self.look)
         self.turns = {c.joint: self._turner(lim, c.joint, c.turns) for c in every}
         self.bones = []
         for c in every:  # from each control to the nearest one above it
@@ -459,6 +463,7 @@ class RigControls:
         R, t = lim.world(np.stack([np.asarray(self.q, float), np.zeros(lim.D)]))
         t = self._place(t[0])
         self.positions = {n: t[i] for i, n in enumerate(lim.sk.joints)}
+        self.facing = {n: self.root[:3, :3] @ R[0, i] for i, n in enumerate(lim.sk.joints)}
         up = {c: p for c, p in self.bones}
         below: dict[str, str] = {}
         for c, p in self.bones:

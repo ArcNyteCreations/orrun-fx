@@ -39,7 +39,7 @@ WAY_WORDS = {"turn": ("Turn", "From key to key every joint turns: the hand swing
              "drag": ("Hold in space", "From key to key the hand or foot goes straight there and stays put when the body moves: a hand "
                                        "on a table, a foot on a pedal (IK). Nothing moves at the frame you switch")}  # fmt: skip
 LOOKS = {"": "Usual shape", "ring": "Ring", "body": "Wide ring", "box": "Box", "dot": "Dot", "diamond": "Diamond", "cross": "Cross", "arrow": "Arrow"}
-COLOURS = {"": "By room left", "#4cc6e0": "Cyan", "#f5a82e": "Amber", "#5fd38a": "Green", "#d77ad0": "Pink", "#7fb3ff": "Blue"}
+COLOURS = {"": "By side", "#4cc6e0": "Cyan", "#f5a82e": "Amber", "#5fd38a": "Green", "#d77ad0": "Pink", "#7fb3ff": "Blue"}
 MAP_H = 210
 
 
