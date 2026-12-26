@@ -1,7 +1,7 @@
 # Data files shipped with the character core
 
 The character core's code is GPL-3.0-or-later. These data files ship inside the package (and inside the
-Orrun FX app) under their own licences, all compatible with GPL-3.0-or-later and safe for commercial
+Orrastra app) under their own licences, all compatible with GPL-3.0-or-later and safe for commercial
 use. Each JSON file also names its licence in its `license` field; `tests/test_core_split.py` checks
 that this list and those fields agree.
 
@@ -14,8 +14,8 @@ that this list and those fields agree.
 | `grown_hand_skin_field.npz` | CC-BY-4.0 | The grown hand's skin as a field: the mean skin level set of real hands in the rest space of the reference grown skeleton (signed distance on a grid; no mesh). Derived from: Bohan Wang, George Matcuk, Jernej Barbic: Hand MRI dataset, University of Southern California, 2020, http://www.jernejbarbic.com/hand-mri-dataset (CC BY 4.0), flat-pose scans. Changes: skin level sets extracted, pulled back through registered grown bones, averaged across subjects (`scripts/anatomy/grown_hand/mri`). |
 | `mhr_neutral.json` | Apache-2.0 | MHR, Copyright (c) Meta Platforms, Inc. and affiliates, Apache License 2.0, https://github.com/facebookresearch/MHR |
 | `mhr_lod1.npz` | Apache-2.0 | MHR, Copyright (c) Meta Platforms, Inc. and affiliates, Apache License 2.0, https://github.com/facebookresearch/MHR. Changes: only the LOD 1 rest mesh, its 45 identity shapes and skin weights (half floats) and the neutral skeleton are kept, in metres with Z up. Used to measure joints and skin weights on an imported body (`orrunfx.character.core.bodyrig`). |
-| `skin_optics.npz` | BSD-3-Clause (tables); free to use (haemoglobin) | CIE 1931 2-degree colour matching functions and the CIE D65 illuminant, 360-830 nm, as tabulated in Mitsuba 3 (BSD-3-Clause; the CIE tables themselves are published standards); molar extinction of HbO2 and Hb compiled by S. Prahl from W. B. Gratzer and N. Kollias (https://omlc.org/spectra/hemoglobin/). The same tables as Orrun Render's `cie.npz` and `haemoglobin.npz`. |
-| `muscle_atlas.json` | GPL-3.0-or-later | Muscle attachments and actions compiled by Orrun FX contributors from standard anatomy; names follow Terminologia Anatomica 2 as listed by Z-Anatomy (CC BY-SA 4.0). No Z-Anatomy geometry. |
+| `skin_optics.npz` | BSD-3-Clause (tables); free to use (haemoglobin) | CIE 1931 2-degree colour matching functions and the CIE D65 illuminant, 360-830 nm, as tabulated in Mitsuba 3 (BSD-3-Clause; the CIE tables themselves are published standards); molar extinction of HbO2 and Hb compiled by S. Prahl from W. B. Gratzer and N. Kollias (https://omlc.org/spectra/hemoglobin/). The same tables as Orrastra Render's `cie.npz` and `haemoglobin.npz`. |
+| `muscle_atlas.json` | GPL-3.0-or-later | Muscle attachments and actions compiled by Orrastra contributors from standard anatomy; names follow Terminologia Anatomica 2 as listed by Z-Anatomy (CC BY-SA 4.0). No Z-Anatomy geometry. |
 | `zanatomy_mhr.json` | CC-BY-SA-4.0 | Derived from Z-Anatomy (https://github.com/Z-Anatomy/Models-of-human-anatomy), CC BY-SA 4.0, itself based on BodyParts3D, (c) The Database Center for Life Science, CC BY-SA 2.1 JP. Changes: retargeted to MHR's skeleton and reduced to round-cone chains. The non-commercial Z-Anatomy parts (internal ear, kidney) are not used. |
 
 Nothing from SMPL, SMPL-X, SKEL or FLAME is used. The full MHR assets (about 700 MB, Apache-2.0)

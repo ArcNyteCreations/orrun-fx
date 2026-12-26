@@ -82,7 +82,7 @@ class DrapeModel:
         with np.load(path, allow_pickle=False) as z:
             head = json.loads(str(z["config"]))
             if head.pop("format", None) != FORMAT:
-                raise ValueError(f"{path} is not an Orrun drape weights file")
+                raise ValueError(f"{path} is not an Orrastra drape weights file")
             if head.pop("version", None) != FORMAT_VERSION:
                 raise ValueError(f"{path}: unsupported drape weights version")
             meta = json.loads(str(z["meta"])) if "meta" in z else {}
@@ -202,7 +202,7 @@ def cleanup(g: ClothGraph, body: BodyCloud, x: np.ndarray, iterations: int = 20,
 
 # -- shipped weights --------------------------------------------------------------------------------
 def find_weights() -> str | None:
-    """The drape weights the app uses: ``ORRUNFX_DRAPE_WEIGHTS``, else the copy installed with Orrun FX."""
+    """The drape weights the app uses: ``ORRUNFX_DRAPE_WEIGHTS``, else the copy installed with Orrastra."""
     env = os.environ.get(ENV_WEIGHTS)
     if env and os.path.isfile(env):
         return env

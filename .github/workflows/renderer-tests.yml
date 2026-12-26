@@ -1,4 +1,4 @@
-# Orrun Render (experimental/orrun-render) tests on GitHub's Linux runners, CPU only (the Slang renderer runs on
+# Orrastra Render (experimental/orrun-render) tests on GitHub's Linux runners, CPU only (the Slang renderer runs on
 # Mesa lavapipe, its software fallback, against the retired Warp renderer's frozen pictures, tests/warp_ref.py).
 # Kept apart from the main suite on purpose: they run only when the renderer's folder changes, and the
 # main tests never look inside experimental/ (see experimental/orrun-render/README.md).

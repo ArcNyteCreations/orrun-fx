@@ -1,10 +1,10 @@
-# orrun-fx agent guide
+# Orrastra agent guide
 
-orrun-fx is a GPU simulation engine for film VFX with a node graph on top. You drive it through its MCP tools; anything an artist can do in the app, you can do here. This guide says how to work with it well. The reference at the end lists every tool and node, generated from the code, so it is always current.
+Orrastra is a GPU simulation engine for film VFX with a node graph on top. You drive it through its MCP tools; anything an artist can do in the app, you can do here. This guide says how to work with it well. The reference at the end lists every tool and node, generated from the code, so it is always current.
 
 ## Working with the artist
 
-When the orrun-fx app is open you work on **the scene the artist is looking at**: they watch each change land,
+When the Orrastra app is open you work on **the scene the artist is looking at**: they watch each change land,
 see your calls in their Agent panel, and can undo any of your edits (they show as "Agent: …" in their
 history). The `live_status` tool says whether you are live or on a private headless scene; `attach_live` moves
 you onto the app's scene. So:
@@ -584,5 +584,5 @@ wood burned (`write=False` only reports them).
   deprecated tools. Within one API major version a tool keeps its name and every argument; new tools and new
   optional arguments come in minor versions.
 - A tool on its way out still works for at least two minor app releases. Its description starts with
-  `DEPRECATED since orrun-fx X, removed in Y: use Z instead`, and the reference lists it under "Deprecated tools".
+  `DEPRECATED since Orrastra X, removed in Y: use Z instead`, and the reference lists it under "Deprecated tools".
   Switch to the replacement when you see it; scripts that check `api_info()["deprecated"]` can do so ahead of time.

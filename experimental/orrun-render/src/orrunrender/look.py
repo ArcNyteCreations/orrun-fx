@@ -1,11 +1,11 @@
-"""Read Orrun FX's shared look definitions (``orrunfx.look``) into an Orrun Render scene.
+"""Read Orrastra's shared look definitions (``orrunfx.look``) into an Orrastra Render scene.
 
-The app's Lit viewport, its Cycles export and Orrun Render all describe materials with the same
+The app's Lit viewport, its Cycles export and Orrastra Render all describe materials with the same
 Principled BSDF v2 names, so one look renders the same everywhere. This module only reads plain data: a
-``Look`` / ``Material`` object, or the dicts ``Look.to_dict()`` and ``asdict(Material)`` give, so Orrun
+``Look`` / ``Material`` object, or the dicts ``Look.to_dict()`` and ``asdict(Material)`` give, so Orrastra
 Render never imports the app (it stays separate until it is promoted).
 
-What maps today: every material input Orrun Render's Principled BSDF has (``orrunrender.principled``),
+What maps today: every material input Orrastra Render's Principled BSDF has (``orrunrender.principled``),
 subsurface (weight, Radius x Scale), emission (colour x strength), the working space (ACEScg colours are
 converted to linear Rec.709, the renderer's space), a constant or gradient world and the lamps (sun, point, spot,
 area, as ``orrunrender.scene.Lamp``: Blender's units, with temperature, exposure, normalize, shape and spread), HDRI
@@ -53,7 +53,7 @@ def _rgb(v, space: str) -> tuple[float, float, float]:
 
 
 def material_from_look(m, working_space: str = "Rec709") -> Material:
-    """An Orrun Render material from an ``orrunfx.look.Material`` (or its dict)."""
+    """An Orrastra Render material from an ``orrunfx.look.Material`` (or its dict)."""
     d = _as_dict(m)
     kw = {k: float(d[k]) for k in _PRINCIPLED_KEYS if k in d}
     for k in ("specular_tint", "coat_tint", "sheen_tint"):
@@ -76,7 +76,7 @@ def material_from_look(m, working_space: str = "Rec709") -> Material:
 
 
 def lamp_from_look(li, working_space: str = "Rec709") -> Lamp:
-    """An ``orrunfx.look.Light`` (or its dict) as an Orrun Render lamp, in Cycles' terms: colour times the blackbody
+    """An ``orrunfx.look.Light`` (or its dict) as an Orrastra Render lamp, in Cycles' terms: colour times the blackbody
     colour (``use_temperature``), power times 2^exposure (``Normalize`` off: times the lamp's area), area shape
     (square/rectangle/disk/ellipse, ``size`` x ``size_y``) and Spread. The look's ``size`` is the radius of a point
     or spot lamp, the edge of an area lamp and the sun's angular diameter in degrees. A light that is off has power 0."""
@@ -158,7 +158,7 @@ def _turned(degrees) -> tuple[float, float, float, float]:
 
 
 def blackbody_rgb(kelvin: float) -> tuple[float, float, float]:
-    """Blender's light Temperature colour (orrunfx.look.blackbody_rgb, the same fit; kept here so Orrun Render never
+    """Blender's light Temperature colour (orrunfx.look.blackbody_rgb, the same fit; kept here so Orrastra Render never
     imports the app)."""
     t = float(kelvin)
     if t >= 12000.0:
@@ -326,7 +326,7 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
 
 
 def read_cloth_surfels(path, look=None, frame: float | None = None, scene: Scene | None = None) -> Gaussians:
-    """Cloth surfels from an Orrun FX USD cache (``/World/<garment>/Surfels``, Points with customData
+    """Cloth surfels from an Orrastra USD cache (``/World/<garment>/Surfels``, Points with customData
     kernel = "surfel"): positions and wxyz orientations at ``frame`` (default the first sample), scales
     (s, s, 0), opacities, primvars splatchar:albedo, orrun:material (an index into customData materials[])
     and orrun:shell. With ``scene`` and ``look``, each fabric name becomes a Principled material in the

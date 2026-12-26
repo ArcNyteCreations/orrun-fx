@@ -33,7 +33,7 @@ def bc7_encode(blocks: np.ndarray) -> np.ndarray:
 
 
 def bc7_decode(data: np.ndarray) -> np.ndarray:
-    """(n, 16) uint8 BC7 mode 6 blocks to (n, 16, 3) float32 RGB. Other modes are not written by Orrun FX."""
+    """(n, 16) uint8 BC7 mode 6 blocks to (n, 16, 3) float32 RGB. Other modes are not written by Orrastra."""
     return native.core("bc7_decode").bc7_decode(np.ascontiguousarray(np.asarray(data, np.uint8).reshape(-1, 16)))
 
 

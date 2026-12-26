@@ -41,7 +41,7 @@ KERNEL_GAUSSIAN = "gaussian"
 LOOKS = "Looks"
 
 # Namespaces. InsideOut's attributes keep their names where we share a meaning,
-# so its tools and Orrun FX read them unchanged; our additions use splatchar:.
+# so its tools and Orrastra read them unchanged; our additions use splatchar:.
 NS = "splatchar"
 IO = "insideout"
 

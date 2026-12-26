@@ -109,7 +109,7 @@ def test_missing_hdri_falls_back_to_a_grey_sky(monkeypatch, tmp_path):
 
 
 def test_the_fallback_hdr_reader_matches_orrun_render(tmp_path):
-    """Without Orrun Render the app reads HDRIs itself (auto exposure); both readers agree on flat and RLE files."""
+    """Without Orrastra Render the app reads HDRIs itself (auto exposure); both readers agree on flat and RLE files."""
     np = pytest.importorskip("numpy")
     envmap = pytest.importorskip("orrunrender.envmap")
     from orrunrender.bench.cycles import write_hdr  # noqa: PLC0415

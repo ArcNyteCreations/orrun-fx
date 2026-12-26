@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Keeps components.toml honest as Orrun FX grows.
+"""Keeps components.toml honest as Orrastra grows.
 
 * Any module that downloads (urlopen, urlretrieve, requests, httpx, Hugging Face hub...) must be listed
   under a component's ``modules`` or in ``[network]`` with a reason. Add a new tool, forget the list,

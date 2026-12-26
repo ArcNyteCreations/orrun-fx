@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """C3: a character posed through a shell (docs/characters/C3.md; plan "Photoreal humans on bricks").
 
-The brick stores (C1) never move: they hold the rest body. A pose moves a *sheet* of the skin, and Orrun Render's
+The brick stores (C1) never move: they hold the rest body. A pose moves a *sheet* of the skin, and Orrastra Render's
 shell map (FR9, ``orrunrender.shell.ShellMap``) carries the rest stores through it: each posed sheet triangle is
 extruded into a prism, cut into tets, and a camera ray crossing a posed tet marches the rest bricks along the same
 ray mapped exactly to rest space. Detail (C2 recipe: ridges, pores, furrows, creases) is read at the rest point,

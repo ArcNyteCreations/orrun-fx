@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Draw the app icon (an orbit around a planet: orrun-fx's own mark) as a multi-size .ico and .png.
+"""Draw the app icon (an orbit around a planet: Orrastra's own mark) as a multi-size .ico and .png.
 
     python packaging/make_icon.py packaging/build
 """

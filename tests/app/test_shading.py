@@ -29,7 +29,7 @@ def make(app, settings=None):
 def test_header_has_one_button_per_shading_and_lit_starts_checked(app):
     w = make(app)
     try:
-        assert list(w.shading_buttons) == [k for k, *_ in shadings()]  # Rendered too, where Orrun Render is installed
+        assert list(w.shading_buttons) == [k for k, *_ in shadings()]  # Rendered too, where Orrastra Render is installed
         # Lit is the default where the GPU can draw it; the software viewport keeps the choice too
         assert w.shading_buttons[w.viewport.shading].isChecked()
         for key, b in w.shading_buttons.items():

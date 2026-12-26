@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from . import moves as M
-from . import places
+from . import going, places
 from .perform import LOOK, POSTURE, _err, _number
 
 ACT_READS = ("list_character_motions", "list_character_poses")
@@ -24,6 +24,7 @@ ACT_EDITS = ("character_motion", "character_pose", "character_walk_to", "charact
 ACT_COMMANDS = ACT_READS + ACT_EDITS
 SETTLE = 8  # frames over which what the fitting can't take over from the pose before goes
 PERSONAL = 0.9  # metres between two people who walk up to each other
+MOVING = 0.25  # metres a second the hips go at least when someone is on the move, not standing
 CLEAR = 0.45  # metres kept from an object walked up to
 
 
@@ -40,6 +41,7 @@ class _Mover:
     q: np.ndarray
     was: M.Acting
     start: np.ndarray  # (x, y) of the hips
+    came: M.Acting  # ``was``, and if they are on the move the two frames before it
 
 
 def _nice(x) -> list[float]:
@@ -54,6 +56,7 @@ class ActingCommands:
 
         def _find(self, name: str) -> Any: ...
         def _tools_write(self, label: str, c, **fields) -> None: ...
+
         sim: Any
         motion: Any
 
@@ -116,7 +119,15 @@ class ActingCommands:
         if fresh:
             was = M.stand_at(b, "stand", start, math.radians(yaw))
             q = np.zeros(lim.D)
-        return _Mover(c, lim, b, fps, t, fresh, q, was, start)
+        came = was
+        if not fresh and t - 2 / fps >= min(times) - 1e-6:
+            before = [
+                M.now(b, pose_dofs(lim, pose_at(bare, x, lim)), root_at(bare, x)) for x in (t - 2 / fps, t - 1 / fps)
+            ]
+            if np.linalg.norm(was.pel[0, :2] - before[0].pel[0, :2]) * fps / 2 > MOVING:
+                came = M.cat([*before, was])
+                came.yaw = np.unwrap(came.yaw)
+        return _Mover(c, lim, b, fps, t, fresh, q, was, start, came)
 
     def _move(self, m: _Mover, a: M.Acting, label: str, release: bool = False) -> dict[str, Any]:
         """Fit ``a`` to the body and write it as keys from the mover's frame; what was there after it goes."""
@@ -127,7 +138,7 @@ class ActingCommands:
 
         c = m.c
         try:
-            Q, root, down = M.fit(m.body, a, m.fps, None if m.fresh else (m.q, SETTLE))
+            Q, root, down = M.fit(m.body, a, m.fps, None if m.fresh else (m.q, SETTLE), going=release)
         except M.CantMove as e:
             raise _err(f"{c.name}: {e}") from None
         poses = _key_poses(m.lim, Q, c.blend == "channels")
@@ -394,11 +405,14 @@ class ActingCommands:
                     1.0, _number("distance", distance, 0.0, 100.0) / max(float(np.linalg.norm(d)), 1e-9)
                 )
             yaw = self._facing(m, facing, spot)
-        a = M.walk(m.body, m.was, np.array([*way, spot]), yaw, m.fps, gait, k)
+        try:
+            a = M.walk(m.body, m.came, np.array([*way, spot]), yaw, m.fps, gait, k)
+        except M.CantMove as e:
+            raise _err(f"{name}: {e}") from None
         skip = {name, *([target] if isinstance(target, str) else [])}
         met = self._in_the_way(m, a, skip)  # (before the edit, which drops what was simulated)
         out = self._move(m, a, f"{name} goes to {target if isinstance(target, str) else 'a place'}", release=True)
-        return {**out, "gait": gait, "credit": M.shelf()[gait]["credit"], "in_the_way": met}
+        return {**out, "gait": gait, "credit": going.credit(gait), "in_the_way": met}
 
     def _in_the_way(self, m: _Mover, a: M.Acting, skip: set) -> list[str]:
         """Who and what someone walks through (objects higher than a step and lower than their head)."""
@@ -442,7 +456,9 @@ class ActingCommands:
             if last_frame(self.scene, self.scene.graph, key) > frames[0]:
                 at = [self._places_at(f).place(key) for f in frames]
                 made = places.shape(self, key, frames[0]) if all(x is not None for x in at) else None
-                if made and places.shape_meets(made[0], off, np.array(at) @ np.linalg.inv(at[0]), path, 0.12, m.body.height):
+                if made and places.shape_meets(
+                    made[0], off, np.array(at) @ np.linalg.inv(at[0]), path, 0.12, m.body.height
+                ):
                     out.append(label)
                 continue
             a0, a1 = lo - off, hi - off
@@ -455,7 +471,7 @@ class ActingCommands:
         return out
 
     def character_turn_to(self, name: str, target: float | list | str, frame: float | None = None) -> dict[str, Any]:
-        """Person ``name`` turns on the spot with small steps to face ``target``: a point [x, y], an object, a person, or
+        """Person ``name`` turns on the spot, as people were recorded doing it, to face ``target``: a point [x, y], an object, a person, or
         degrees (0 looks along -Y, 90 along +X), from ``frame`` (None: when their motion so far ends). Keys after
         ``frame`` are replaced. One undo step."""
         m = self._mover(name, frame)
@@ -463,8 +479,15 @@ class ActingCommands:
         if yaw is None:
             raise _err("the target is where they stand; there is nothing to turn to")
         y0 = float(m.was.yaw[0])
-        a = M.step_over(m.body, m.was, m.was.pel[0, :2], y0 + M.wrap(yaw - y0), m.fps)
-        return self._move(m, a, f"{name} turns", release=True)
+        spot = m.was.pel[0, :2]
+        if len(m.came) > 1:  # on the move they need a few steps to come to a stand
+            v = (m.came.pel[-1, :2] - m.came.pel[0, :2]) * m.fps / 2
+            spot = spot + v * (0.3 + 0.2 * float(np.linalg.norm(v)))
+        try:
+            a = M.step_over(m.body, m.came, spot, y0 + M.wrap(yaw - y0), m.fps)
+        except M.CantMove as e:
+            raise _err(f"{name}: {e}") from None
+        return {**self._move(m, a, f"{name} turns", release=True), "credit": going.credit("walk")}
 
     def character_sit_on(self, name: str, seat: list | str, frame: float | None = None, seconds: float = 2.0,
                          facing: float | list | str | None = None, gait: str = "walk") -> dict[str, Any]:  # fmt: skip
@@ -511,17 +534,15 @@ class ActingCommands:
         stand = M.seat_spot(b, spot, yaw)
         parts, was = [], m.was
         try:
+            y0 = float(was.yaw[0])
             if np.linalg.norm(stand - here) > 0.35 * b.leg:
-                front = stand + 0.3 * b.leg * fwd
+                front = stand + 0.2 * b.leg * fwd
                 if foot is not None:
                     way = places.around(here, front, foot, 0.25)
-                parts.append(M.walk(b, was, np.array([*way, front]), None, m.fps, gait))
-                was = parts[-1][-1]
-            y0 = float(was.yaw[0])
-            yaw = y0 + M.wrap(yaw - y0)
-            if np.linalg.norm(stand - was.pel[0, :2]) > 0.03 or abs(yaw - y0) > 0.08:
-                parts.append(M.step_over(b, was, stand, yaw, m.fps))
-                was = parts[-1][-1]
+                parts.append(M.walk(b, m.came, np.array([*way, front]), yaw, m.fps, gait, spot=stand))
+            elif np.linalg.norm(stand - was.pel[0, :2]) > 0.03 or abs(M.wrap(yaw - y0)) > 0.08:
+                parts.append(M.step_over(b, m.came, stand, y0 + M.wrap(yaw - y0), m.fps))
+            was = parts[-1][-1] if parts else was
             parts.append(M.sit(b, was, spot, m.fps))
             sat = sum(len(p) - 1 for p in parts)
             if stay:
@@ -532,7 +553,7 @@ class ActingCommands:
         met = self._in_the_way(m, a, {name, *([seat] if isinstance(seat, str) else [])})
         out = self._move(m, a, f"{name} sits down", release=True)
         return {**out, "seat": _nice(spot + np.asarray(m.c.position, float)), "seated_from": round(m.time * m.fps + sat, 4),
-                "in_the_way": met}  # fmt: skip
+                "in_the_way": met, "credit": going.credit(gait)}  # fmt: skip
 
     def character_stand_up(self, name: str, frame: float | None = None) -> dict[str, Any]:
         """Person ``name`` gets up from their seat from ``frame`` (None: when their motion so far ends) and stands at

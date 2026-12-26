@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """F6 reference runs: Instant Meshes (pynanoinstantmeshes, BSD-3) and Blender's QuadriFlow (bpy, GPL) on the gate
-set, from the same 400-cell brick store's dense mesh as Orrun FX's remesher, measured by the same ``quality``.
+set, from the same 400-cell brick store's dense mesh as Orrastra's remesher, measured by the same ``quality``.
 
-Not part of Orrun FX and not installed with it: a developer runs it by hand after
+Not part of Orrastra and not installed with it: a developer runs it by hand after
 ``pip install pynanoinstantmeshes bpy``. Writes docs/unified/f6/references.json.
 """
 

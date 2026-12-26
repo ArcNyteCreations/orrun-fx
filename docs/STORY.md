@@ -63,7 +63,7 @@ the web, -23 for television).
 ## Files
 
 `.mp4`, `.mov`, `.mkv` and `.webm`, with the same codecs and quality settings as a rendered animation, or numbered pictures
-(`film_####.png`) with a `.wav` beside them. Without a name of your own the film goes beside the story; a file there that Orrun FX did not make
+(`film_####.png`) with a `.wav` beside them. Without a name of your own the film goes beside the story; a file there that Orrastra did not make
 is kept, and the film gets another name. A name you give is written over.
 
 ## Scripts and agents

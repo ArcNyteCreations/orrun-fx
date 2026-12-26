@@ -162,7 +162,7 @@ pairing wire. The graph stays one DAG, so keys, copy/paste, subnets and undo wor
 `bake_node(node)`. Once baked it reads those frames back and nothing upstream cooks there (outside the range it
 is live). *Delete Bake* / `clear_node_bake` goes back to live; an undo of it brings the setting back but not the
 files, and the node then says to bake again. Files: the node cache format for geometry plus JSON for objects,
-in the node's *Folder*, else `ORRUNFX_BAKE_DIR`, else `<user cache>/orrun-fx/bakes`.
+in the node's *Folder*, else `ORRUNFX_BAKE_DIR`, else `<user cache>/orrastra/bakes`.
 
 Held until the unified field (U1/U2) lands: zones that loop over fields, and fields inside a simulation zone.
 

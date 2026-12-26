@@ -174,7 +174,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._film_pass = None
         self._gas_vol_pass = None
         self.weather_view.device_lost()
-        self._rendered = None  # rendered.RenderedView while a view is in Rendered (Orrun Render's path tracing)
+        self._rendered = None  # rendered.RenderedView while a view is in Rendered (Orrastra Render's path tracing)
         for v in self.view_list:
             v._rendered = None
         self._raster = None

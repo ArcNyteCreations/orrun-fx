@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Is there a newer Orrun FX on my release channel? (docs/RELEASES.md)
+"""Is there a newer Orrastra on my release channel? (docs/RELEASES.md)
 
 Releases are GitHub releases of this repository tagged ``v<version>`` (SemVer). Two channels:
 
@@ -139,8 +139,8 @@ class Result:
         if self.error:
             return f"Could not check for updates ({self.error})."
         if self.newer:
-            return f"Orrun FX {self.newer.version} is out on the {self.channel} channel (you have {self.current})."
-        return f"Orrun FX {self.current} is the newest on the {self.channel} channel."
+            return f"Orrastra {self.newer.version} is out on the {self.channel} channel (you have {self.current})."
+        return f"Orrastra {self.current} is the newest on the {self.channel} channel."
 
 
 def check(channel: str | None = None, fetch: Callable[[str], Any] = _fetch) -> Result:
