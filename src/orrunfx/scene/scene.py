@@ -741,6 +741,8 @@ class Character:
     hairstyle: dict[str, Any] = field(default_factory=dict)
     # format 40 (docs/plans/outfits-hair-ages.md): the ready outfit worn, as choices (character.wardrobe.settings_of); {}: none
     outfit: dict[str, Any] = field(default_factory=dict)
+    # format 50 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/arm_room.py); 0: as animated
+    arm_room: float = 0.0
     fps: float = 24.0
 
     def __post_init__(self) -> None:

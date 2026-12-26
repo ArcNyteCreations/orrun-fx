@@ -1606,6 +1606,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         for n in there:
             self.scene.remove(n)
         self.scene.outfits = [x for x in self.scene.outfits if x["name"] != r["name"]]
+        for c in self.scene.characters:
+            if c.name == r["character"]:
+                c.arm_room = 0.0
         self._invalidate()
         return {"name": r["name"], "removed": there}
 

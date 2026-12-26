@@ -335,6 +335,17 @@ class PersonPanel(QWidget):
         self.fetch_btn = self._button("Load Outfit…", "personLoadOutfit", "Cut a saved outfit to this person and sew it on", self.load_outfit)
         for b in (self.describe_btn, self.refit_btn, self.strip_btn, self.keep_btn, self.fetch_btn):
             sewn.body_layout.addWidget(b)
+        self.arm_room = self._spin(0.0, 300.0, 0.0, 5.0, 0, " mm", "Off")
+        self.arm_room.setObjectName("personArmRoom")
+        self.arm_room.setAccessibleName("Arm room")
+        self.arm_room.setToolTip("Holds the arms at least this far from the body, so cloth fits between. Set by the clothes; Off: the arms move just as animated")
+        self.arm_room.editingFinished.connect(self._arm_room_set)
+        self.arm_row = QWidget()
+        row = QHBoxLayout(self.arm_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Arm room"))
+        row.addWidget(self.arm_room, 1)
+        sewn.body_layout.addWidget(self.arm_row)
         self.sewn_note = _faint()
         self.sewn_note.setObjectName("personSewnNote")
         sewn.body_layout.addWidget(self.sewn_note)
@@ -349,6 +360,12 @@ class PersonPanel(QWidget):
             self.busy, self.busy_word, self.busy_who = "dress", "Cutting the patterns", self.name
             self.win.send("dress", description=text, character=self.name)
             self._show_busy()
+
+    def _arm_room_set(self) -> None:
+        c = next((c for c in self.win.engine.scene.characters if c.name == self.name), None)
+        mm = self.arm_room.value()
+        if c is not None and not self._loading and abs(1e3 * c.arm_room - mm) >= 0.5:
+            self.win.send("set_param", name=self.name, param="arm_room", value=round(mm / 1e3, 4))
 
     def save_outfit(self) -> None:
         if self.name is None or self.busy:
@@ -376,6 +393,11 @@ class PersonPanel(QWidget):
         self.refit_btn.setVisible(r is not None)
         self.strip_btn.setVisible(r is not None)
         self.keep_btn.setVisible(r is not None)
+        self.arm_row.setVisible(r is not None)
+        if r is not None and not self.arm_room.hasFocus():
+            self.arm_room.blockSignals(True)
+            self.arm_room.setValue(1e3 * next((c.arm_room for c in scene.characters if c.name == self.name), 0.0))
+            self.arm_room.blockSignals(False)
         text = "Nothing sewn yet."
         if r is not None:
             pieces = ", ".join(words(p.removeprefix(f"{r['name']}_")).lower() for p in r["pieces"])

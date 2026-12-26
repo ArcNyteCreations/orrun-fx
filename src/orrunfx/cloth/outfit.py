@@ -1427,6 +1427,7 @@ def _onto(who, boxes: list[AnimatedBox], b: Built) -> None:
 def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
     """Add the mannequin (or, on a real character, its hidden anchors) and the outfit to ``scene``."""
     from .tailor import topstitch
+    from .worn import make_room
     from .worn import shift as move_pieces
 
     f = character_frame(scene, o)
@@ -1472,6 +1473,7 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
             b.notes.append(f"{', '.join(joined)}: placed by hand, so kept with the new outfit")
         scene.outfits.append({"name": o.name, "character": who.name, "at": [float(v) for v in who.position], "spec": o.to_dict(),
                               "pieces": [*(x.name for x in new), *joined], "joined": joined, "fit": {}})
+        make_room(scene, who.name, not was)
     return {
         "outfit": o.to_dict(),
         "body": [x.name for x in boxes],

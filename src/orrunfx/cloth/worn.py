@@ -127,12 +127,25 @@ def join(scene, character: str, garment: str) -> dict:
             if other is not r:
                 other["pieces"] = [p for p in other["pieces"] if p != garment]
                 other["joined"] = [p for p in other.get("joined", []) if p != garment]
+        first = not r["pieces"]
         r["pieces"].append(garment)
+        make_room(scene, character, first)
         r["joined"] = [*r.get("joined", []), garment]  # placed by hand: no settings make it, so dressing anew keeps it
         tidy(scene)
     if not any(x["source"] == "character" and x["target"] == "cloth" for x in scene.coupling):
         scene.coupling.append({"source": "character", "target": "cloth", "mode": "one_way"})
     return r
+
+
+def make_room(scene, character: str, first: bool) -> None:
+    """Hold a person's arms as far out as what they wear needs. ``first``: they wore nothing sewn until now; later the setting is
+    only kept up with their clothes, and stays off when somebody turned it off."""
+    from ..character.arm_room import needed
+
+    c = next(c for c in scene.characters if c.name == character)
+    on = {n for r in scene.outfits if r["character"] == character for n in r["pieces"]}
+    if first or c.arm_room:
+        c.arm_room = max(c.arm_room, needed([g for g in scene.garments if g.name in on]))
 
 
 def follow(scene, r: dict) -> None:
@@ -213,10 +226,10 @@ def key_of(scene, r: dict) -> str:
 # -- poses ----------------------------------------------------------------------------------------------------------
 def first_pose(c) -> dict[str, list[float]]:
     """The joints a shot starts turned, in degrees."""
-    from ..solvers.character import pose_at
+    from ..solvers.character import worn_pose_at
 
     out = {}
-    for j, v in pose_at(c, 0.0).items():
+    for j, v in worn_pose_at(c, 0.0).items():
         v = np.asarray(v, float)
         if np.abs(v).max() > SAME_POSE:
             out[j] = [round(float(a), 3) for a in v]
@@ -285,6 +298,7 @@ def _alone(c, keys: list):
     d.hairstyle, d.outfit = {}, {}
     d.channels = {}
     d.muscles = {}
+    d.arm_room = 0.0  # the keys given have it already
     d.keys = keys
     if d.blend in ("euler", "curves"):
         d.blend = "limits"

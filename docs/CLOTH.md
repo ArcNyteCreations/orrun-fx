@@ -346,6 +346,10 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | `quilt` (channel width), `binding` (a fabric) | Padded channels with their stitches; a tape round every open edge |
 | a cape with `around` and `hood` | A cloak round the shoulders, gathered into a neckband |
 
+**Arm room.** Many motions swing a hand right through the hip. A dressed person's arms are therefore held a little further out, just
+enough for the cloth between arm and body: the clothes set how far (`arm_room` on the character, in metres; "Arm room" under Sewn outfit in the
+person panel). 0 turns it off, and the arms then move exactly as animated.
+
 `set_garment_trim` changes quilting, binding and mail rings later without fitting again, `list_closures` and `set_closure` open or close buttons and
 zippers during the shot, and `save_outfit` / `load_outfit` keep an outfit in an `.outfit.json` file that any person can put on: the pieces are
 cut again to whoever wears them. Keys of the file this version does not know (such as `armor`) are kept as they are.

@@ -1082,6 +1082,10 @@ class LiveFlesh:
                     return
                 continue
             n, euler, act_at, root = want
+            if act_at[0] is not None:
+                from ..solvers.character import worn_pose
+
+                euler = worn_pose(act_at[0], euler)
             try:
                 pts, tris, ms = proc.pose(build, euler, _activation(*act_at))
             except FleshError as e:

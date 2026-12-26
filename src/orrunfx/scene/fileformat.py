@@ -416,8 +416,8 @@ def _as_is(d: dict) -> dict:
 
 
 def _v49_to_v50(d: dict) -> dict:
-    """Format 50: ``outfits``, sewn clothes fitted to people made in the app (cloth/worn.py). Older files have none.
-    Renders draw garments smoothed, with a thickness and their stitches; older files keep the plain sheet they rendered with."""
+    """Format 50: ``outfits``, sewn clothes fitted to people made in the app (cloth/worn.py). Older files have none,
+    and hold no one's arms clear of their body (``characters[].arm_room`` 0). Renders draw garments smoothed, with a thickness and their stitches; older files keep the plain sheet they rendered with."""
     for g in _list(d, "garments"):
         g.setdefault("solidify", False)
         g.setdefault("subdivisions", 0)

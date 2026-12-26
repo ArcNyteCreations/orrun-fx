@@ -463,6 +463,8 @@ def check_character(c) -> None:
         raise ValueError(f"character {c.name!r} is solved by the character solver")
     if not isinstance(c.flesh, dict):
         raise ValueError(f"character {c.name!r}: flesh holds solver settings by name")
+    if not is_number(c.arm_room) or not 0.0 <= c.arm_room <= 0.3:
+        raise ValueError(f"character {c.name!r}: arm_room is from 0 (off) to 0.3 metres")
     from ..character.hairdo import settings_of
 
     from ..character.wardrobe import settings_of as outfit_of

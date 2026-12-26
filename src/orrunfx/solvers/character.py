@@ -201,6 +201,20 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     return played_pose(c, t, lim)
 
 
+def worn_pose(c: Character, euler: dict) -> dict:
+    """The pose ``euler`` as the character can take it in what they wear: with the arms clear of the body (character/arm_room.py)."""
+    if not c.arm_room:
+        return euler
+    from ..character.arm_room import with_room
+
+    return with_room(c.package, load_character(c), euler, c.arm_room)
+
+
+def worn_pose_at(c: Character, t: float) -> dict:
+    """``pose_at``, as the character can take it in what they wear."""
+    return worn_pose(c, pose_at(c, t))
+
+
 def base_pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     """``pose_at`` from the keys alone, without live in-betweens and layers."""
     if getattr(c, "blend", "euler") == "curves":
@@ -897,7 +911,7 @@ class CharacterSolver:
 
         from ..character.face import plays, turned, weights_at
 
-        world = world_from_spec(run.ch, pose_at(run.obj, t))
+        world = world_from_spec(run.ch, worn_pose_at(run.obj, t))
         root = root_at(run.obj, t)
         run.world_before = run.world
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
