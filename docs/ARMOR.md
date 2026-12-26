@@ -33,13 +33,14 @@ shaped from the body, over the ready outfit when one is worn. `over` is the room
 | `leather` | the straps and gloves |
 | `keel`, `flutes`, `points`, `rivets` | a ridge down the middle, grooves, pointed outlines, how close the rivets stand (0: none) |
 | `lames` | how many sliding plates a joint has |
-| `size`, `wing`, `spikes` | pauldrons, couters and poleyns; `spikes` also on the helm and gauntlets |
+| `size`, `wing`, `spikes` | pauldrons, couters and poleyns (a big pauldron with little `dome` is broad instead of high); `spikes` also on the helm and gauntlets |
 | `guard` | the raised edge of a pauldron that guards the neck |
 | `height`, `mantle` | the gorget: how high the collar goes, how far it spreads over the shoulders |
 | `waist`, `belly` | the cuirass: how drawn in, how rounded in front |
 | `emblem`, `emblem_size` | a raised star, cross or diamond on the breast, in the border's metal or leather |
-| `length`, `flare` | fauld and tassets; `flare` also on vambraces, gauntlets and greaves |
-| `cuff`, `fingers` | gauntlets: the cuff's length, plates on the fingers or not |
+| `dome` | pauldrons: from flat and sloping to bulging |
+| `length`, `flare` | fauld and tassets; `length` also on the cuirass (lower ends it higher at the waist), `flare` on vambraces, gauntlets and greaves |
+| `cuff`, `fingers` | gauntlets: the cuff's length, plates on the fingers or not; both at 0 leave a plain leather glove |
 | `wrap` | cuisses and greaves: how far round the leg they go |
 | `toe` | sabatons: how pointed |
 | `style`, `visor`, `beak`, `tail`, `crest`, `horns`, `wings` | the helm: great helm, cross helm (pointed, closed, a cross over the face), close helm, barbute, sallet, open, circlet |
@@ -51,7 +52,8 @@ mantle float: each frame they are moved off what lies under them, by the least t
 
 ## Rendering, exports, cloth
 - Pieces are named `Character.piece` (`Mara.left pauldron`), so object settings and looks of your own can be put on one.
-- Exports write the plates frame by frame, like the outfits. Skin and cloth well under plates are left out; skirts hang over plated legs.
+- Exports write the plates frame by frame, like the outfits. Skin and cloth well under plates are left out, and a loose top is
+  pressed in under them and just beside them; skirts hang over plated legs.
 - `character.armory.colliders(character, times)` gives the outside of the plates, as open sheets with the same points at every time, for cloth to lie on.
 - Hair on the head isn't drawn under a helm; brows, lashes and beard are.
 

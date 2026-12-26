@@ -230,6 +230,61 @@ def test_plates_and_borders_can_be_leather(man):
     assert AY.look_of(s["left vambrace"], PL.RIVET)[0] == "armor_worn"  # rivets are metal
 
 
+def test_a_breastplate_can_end_higher_and_a_shoulder_lie_flatter(man):
+    def points(piece: str, **settings) -> np.ndarray:
+        a = AY.make(man, {"armor": "knight", "detail": 0.01, "pieces": {piece.split()[-1] + ("s" if " " in piece else ""): settings}, "without": ["fauld", "tassets"]})
+        return np.concatenate([p.solid.points for p in a.plates if p.piece == piece and p.weights is None])
+
+    assert points("cuirass", length=0.1)[:, 2].min() > points("cuirass", length=1.0)[:, 2].min() + 0.03
+    flat, round_ = (points("left pauldron", dome=d, size=1.4)[:, 2].max() for d in (0.0, 1.0))
+    assert flat < round_ - 0.01
+
+
+def test_a_gauntlet_with_no_cuff_and_no_fingers_is_a_glove(man):
+    a = AY.make(man, {"armor": "knight", "detail": 0.01, "pieces": {"gauntlets": {"cuff": 0.0, "fingers": 0}}})
+    assert {p.group for p in a.plates if p.piece == "left gauntlet"} <= {"l glove"} and "left gauntlet" in a.pieces
+
+
+def test_a_loose_sleeve_stays_even_when_pressed_under_plates(man):
+    """Pressing follows a smoothed direction: no spikes, so neighbours' faces don't turn against each other more than they did."""
+    from orrunfx.character import plates as PL
+    from orrunfx.character import wardrobe as WD
+
+    worn = WD.make(man, {"outfit": "villager"})
+    a = AY.make(man, {"armor": "knight"}, {"outfit": "villager"})
+    how = [(p, d) for p, d in zip(worn.pieces, a.pressed, strict=True) if d is not None]
+    assert how and max(np.abs(d[0]).max() for _, d in how) > 0.004
+
+    def folded(x, t):  # faces that look away from their points' mean direction
+        n = PL.normals(x, t)
+        f = np.cross(x[t[:, 1]] - x[t[:, 0]], x[t[:, 2]] - x[t[:, 0]])
+        return (np.einsum("ij,ij->i", f, n[t].sum(1)) < 0).mean()
+
+    for p, d in how:
+        assert folded(AY._press(p.points, p.tris, d), p.tris) < folded(np.asarray(p.points, float), p.tris) + 0.005
+
+
+def test_a_pauldrons_edge_beside_the_helm_is_even(man):
+    """It was cut in steps there: no corner of the rim turns sharply."""
+    from collections import Counter
+
+    a = AY.make(man, {"armor": "knight"})
+    cop = max((p for p in a.plates if p.piece == "left pauldron" and p.weights is None), key=lambda p: len(p.solid.skin)).solid
+    seen = Counter(tuple(sorted(e)) for t in cop.faces.tolist() for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])))
+    nxt: dict = {}
+    for (i, j), c in seen.items():
+        if c == 1:
+            nxt.setdefault(i, []).append(j)
+            nxt.setdefault(j, []).append(i)
+    x = cop.skin
+    turns = []
+    for i, two in nxt.items():
+        if len(two) == 2:
+            u, v = x[i] - x[two[0]], x[two[1]] - x[i]
+            turns.append(np.degrees(np.arccos(np.clip(u @ v / max(np.linalg.norm(u) * np.linalg.norm(v), 1e-12), -1, 1))))
+    assert np.mean(np.array(turns) > 60) < 0.03
+
+
 def test_left_and_right_can_differ_and_pieces_can_go(man):
     a = AY.make(man, {"armor": "shoulder guard"})
     assert "left pauldron" in a.pieces and "right pauldron" not in a.pieces and "cuirass" not in a.pieces
