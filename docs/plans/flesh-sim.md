@@ -301,6 +301,15 @@ hand 30 and 12 mm). With the arm at rest or lower nothing changes, and a shrug a
 skeleton, so posing, IK, the flesh and exported skeletons agree; joint limits are still read on the pose as set. The share is saved in the
 package: bodies imported before keep their old poses until they are imported again. `collar.ON = False` turns it off for all.
 
+With the final smoothing, all three free bodies pass all seven poses (21 of 21, 4090), new sharp folds included: none with the arms to the
+side or forward. The same bodies with the collarbones still and rising (`experimental/flesh-body/shoulder_shape.py`), arms to the side:
+
+| | Straight-armed woman | Woman | Heavy |
+| --- | --- | --- | --- |
+| Worst muscle | -5.9 (misses) -> -4.3 % | -3.5 -> -2.6 % | -2.7 -> -2.4 % |
+| Left subclavius | -17.6 -> +9.3 % | -28.1 -> +12.2 % | -39.0 -> +2.5 % |
+| New sharp folds | 0 -> 0 mm | 36 -> 0 mm | 0 -> 0 mm |
+
 ## Cloth on the flesh (step 6)
 
 Cloth meets the skin as it moves through the frame; what it presses comes back to the flesh one frame later, half of the last
