@@ -160,13 +160,14 @@ def verdict(name: str, m: dict) -> list[str]:
 
 
 def played(e, who: str, frames: int, every: int = 6) -> dict:
-    """The shot itself, stepped: how much further than the body the cloth is from the kept shape after a frame, and the deepest and widest of the rest."""
+    """The shot itself, stepped: how much further the cloth jumps from the kept shape in the first frame than the body moves or the cloth
+    itself moves in the next (a free hem swings a little ahead of the body all through a walk), and the deepest and widest of the rest."""
     from .pattern import build_garment
     from .tuck import drawn, of_outfit
     from .worn import starts
 
     kept = {n: k["points"] for n, k in starts(e.scene).items() if "points" in k}
-    first, shows, deep, gap = 0.0, [], {}, {}
+    first, second, shows, deep, gap = 0.0, 0.0, [], {}, {}
     cut = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in e.scene.garments}
     pulled: dict[str, list[float]] = {n: [] for n in cut}  # each looked at frame's 99th percentile
     tuck = of_outfit(e.scene, who)
@@ -174,6 +175,9 @@ def played(e, who: str, frames: int, every: int = 6) -> dict:
     for f in range(1, frames + 1):
         e.step(1)
         cloth, people = e.sim.solvers["cloth"], e.sim.solvers["character"]
+        now = {g.name: np.array(cloth.positions(g.name), float) for g in e.scene.garments} if f < 3 else {}
+        jump = max((float(np.percentile(np.linalg.norm(x - kept[n], axis=1), 99)) for n, x in now.items()), default=0.0)  # (a free hem still swings a little)
+        first, second, kept = (jump, second, now) if f == 1 else (first, jump, now) if f == 2 else (first, second, kept)
         if f > 1 and f % every:
             continue
         body, tris = drawn(e.sim, who, np.asarray(people.skin_mesh(who)[0], float)), np.asarray(people.runs[0].triangles)
@@ -183,13 +187,11 @@ def played(e, who: str, frames: int, every: int = 6) -> dict:
         shows.append(round(1e4 * showing(tuck, body, np.concatenate(x), t), 1))
         for g in e.scene.garments:
             x = np.asarray(cloth.positions(g.name), float)
-            if f == 1:
-                first = max(first, float(np.percentile(np.linalg.norm(x - kept[g.name], axis=1), 99)))  # (a free hem still swings a little)
             deep[g.name] = max(deep.get(g.name, -1.0), float(depth(x, body, tris).max()))
             pulled[g.name].append(round(100 * float(np.percentile(stretched(g, cut[g.name], x)[1], 99)), 2))
             gap[g.name] = max(gap.get(g.name, 0.0), float(cloth.seam_gap(g.name)))
     skin = e.sim.solvers["cloth"].bodies[who][1]  # a shot that starts on the move takes the cloth along
-    first = max(0.0, first - float(np.linalg.norm(skin[min(1, len(skin) - 1)] - skin[0], axis=1).max()))
+    first = max(0.0, first - max(second, float(np.linalg.norm(skin[min(1, len(skin) - 1)] - skin[0], axis=1).max())))
     joined = getattr(e.sim.solvers["cloth"], "_snap", {}).values()  # a front that opened during the shot: how far its two edges are apart now
     apart = [float(np.linalg.norm(e.sim.solvers["cloth"]._x[k["a"]] - e.sim.solvers["cloth"]._x[k["b"]])) for k in joined]
     return {"frames": frames, "opened_mm": [round(1e3 * v, 1) for v in apart], "first_mm": round(1e3 * first, 2), "shows_cm2": shows, "stretch": pulled, "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},

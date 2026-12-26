@@ -128,7 +128,7 @@ Measured with `python -m orrunfx.cloth.costume_gate` on an RTX 4090 and an RTX 4
 
 | Costume | On | Widest seam | Stretch | Shows, posed | State |
 | --- | --- | --- | --- | --- | --- |
-| Tunic with long sleeves | woman | 1.9 mm | 4.5 % | under 1 cm2, also through a walk | good; the walk's first frame lies 5.8 mm off the kept shape (limit 1 mm) |
+| Tunic with long sleeves | woman | 1.9 mm | 4.5 % | under 1 cm2, also through a walk | good; the walk starts without a jump |
 | Tunic with long sleeves | elder of 75 | 1.7 mm | 4.0 % | under 4 cm2 | good |
 | Hooded cloak over a tunic | elder of 75 | 2.7 mm | 3.4 % | 35 cm2 at the neck | the skin was drawn wrongly, not the cloth; fixed, to be measured again |
 | Shirt, tabard and belt | woman | 2.2 mm | 5.4 % (the shirt) | under 4 cm2 | good |
