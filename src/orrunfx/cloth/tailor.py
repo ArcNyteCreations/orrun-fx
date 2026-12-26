@@ -23,7 +23,7 @@ LAP = 0.02  # a buttoned front reaches this far past the middle [m]
 TATTER = 0.09  # how wide a tatter of a torn hem is, about [m]
 AJAR = 0.012  # an open front's edges start this far either side of it
 COLLAR = 5.0  # how many times stiffer than its fabric a collar is, as it is sewn double with interfacing between
-PLY = 0.007  # between two plies of one garment as they start (a lapped front, a pocket, a turned cuff)
+PLY = 0.0035  # between two plies of one garment as they start (a lapped front, a pocket, a turned cuff)
 
 
 def tailored(o: O.Outfit) -> bool:
@@ -336,7 +336,8 @@ def pleated_skirt(o, p, f, prof, out, waist_box: str) -> None:
     if h < 0.15:
         raise O.OutfitError("skirt: too short")
     # each half of the waist is n pleats; a pleat of width w takes 3 w of cloth
-    path = {s: np.vstack([f.waist_quarter(0.012, -1.0, s, z_top)[::-1], f.waist_quarter(0.012, 1.0, s, z_top)[1:]]) for s in (-1.0, 1.0)}
+    off = 0.014 + 2 * PLY  # the middle of the folds' thickness, so the cloth is cut long enough to lie there
+    path = {s: np.vstack([f.waist_quarter(off, -1.0, s, z_top)[::-1], f.waist_quarter(off, 1.0, s, z_top)[1:]]) for s in (-1.0, 1.0)}
     arc = {s: float(np.linalg.norm(np.diff(q, axis=0), axis=1).sum()) for s, q in path.items()}
     n = int(p.pleat_count or max(4, 2 * round(max(arc.values()) / 0.09)))
     n += n % 2
@@ -396,6 +397,25 @@ def _folded(n: int, w: float, kind: str, r_in: float, f, front: bool) -> tuple[n
     return line, creases, ways
 
 
+PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
+CREASE = 0.08  # of a pleat's width: how far its folds stop from its ends
+
+
+def _unstretched(line: np.ndarray, rest: np.ndarray) -> np.ndarray:
+    """The line with every piece drawn in to its cut length: pins hold the waist, so a piece they stretch can't give."""
+    q = line.copy()
+    for _ in range(400):
+        d = np.diff(q, axis=0)
+        now = np.linalg.norm(d, axis=1)
+        over = np.maximum(now - rest, 0.0)
+        if over.max() < 0.002 * rest.max():
+            break
+        step = 0.25 * d * (over / np.maximum(now, 1e-9))[:, None]  # half of the full correction, shared by the two ends
+        q[:-1] += step
+        q[1:] -= step
+    return q
+
+
 def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) -> None:
     """Pin each waist point where the folded pleats put it: along the waist, and further out the more plies lie under it."""
     from .pattern import build_garment
@@ -416,17 +436,25 @@ def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) 
         a2 = np.where(flip, 3 * w - a, a)
         ply = np.where(flip, np.minimum((a2 / w).astype(int), 2), ply)
         along = np.where(flip, w - np.where(ply == 0, a2, np.where(ply == 1, 2 * w - a2, a2 - 2 * w)), along)
-        lift = 0.010 - 0.004 * ply
+        if kind == "box":
+            # neighbors fold toward each other: their folds stop a little short of the line where they meet
+            near, far = CREASE * w * (ply > 0), CREASE * w * (ply < 2)
+            near, far = np.where(flip, far, near), np.where(flip, near, far)
+            along = near + along * (1.0 - (near + far) / w)
+            lift = PLY * (1 - ply)
+        else:
+            lift = PLY * (2.0 * along / w - ply)  # each pleat leans on the next like roof tiles, so the cloth runs on without a step
         q = path[s]
         run = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))])
         x0 = gm.positions[ids, 0] - f.cx
         at = k * w + along
-        if (x0[-1] - x0[0]) * (q[-1, 0] - q[0, 0]) < 0:
+        if (x0[np.argmax(t)] - x0[np.argmin(t)]) * (q[-1, 0] - q[0, 0]) < 0:  # (the edge's own points may run against u)
             at = arc[s] - at
         px, py = np.interp(at, run, q[:, 0]), np.interp(at, run, q[:, 1])
         nrm = np.stack([px, py], 1) / np.maximum(np.hypot(px, py), 1e-9)[:, None]
+        at2 = _unstretched(np.stack([px, py], 1) + nrm * lift[:, None], np.linalg.norm(np.diff(gm.rest[ids], axis=0), axis=1))
         for j in range(1, len(ids) - 1):
-            goal = (float(px[j] + nrm[j, 0] * lift[j]), float(py[j] + nrm[j, 1] * lift[j]), float(gm.positions[ids[j], 2] - z_box))
+            goal = (float(at2[j, 0]), float(at2[j, 1]), float(gm.positions[ids[j], 2] - z_box))
             out.attachments.append(Attachment(g.name, f"{side}:2:{j}", box, slide_to=(round(goal[0], 5), round(goal[1], 5), round(goal[2], 5))))
 
 

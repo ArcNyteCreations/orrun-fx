@@ -42,13 +42,15 @@ def _hits(x: np.ndarray, n: np.ndarray, start: np.ndarray, far: float, cloth: np
 
 
 @wp.kernel
-def _through(both: wp.uint64, cloth: wp.uint64, x: wp.array(dtype=wp.vec3), d: wp.vec3, skin: wp.int32, within: wp.float32,
+def _through(both: wp.uint64, x: wp.array(dtype=wp.vec3), d: wp.vec3, skin: wp.int32, within: wp.float32,
              out: wp.array(dtype=wp.int32)):  # fmt: skip
     i = wp.tid()
     q = wp.mesh_query_ray(both, x[i], d, 10.0)
     out[i] = -1
     if q.result and q.face < skin:  # ty: ignore[missing-attribute]
-        if wp.mesh_query_ray(cloth, x[i] + d * q.t, d, within).result:  # ty: ignore[missing-attribute]
+        # cloth inside the body: the ray meets it before it comes out of the skin again (an arm held in front of a cloak is no fault)
+        behind = wp.mesh_query_ray(both, x[i] + d * (q.t + 1.0e-4), d, within)  # ty: ignore[missing-attribute]
+        if behind.result and behind.face >= skin:  # ty: ignore[missing-attribute]
             out[i] = q.face  # ty: ignore[missing-attribute]
 
 
@@ -59,10 +61,10 @@ def comes_through(skin: np.ndarray, tris: np.ndarray, cloth: np.ndarray, cloth_t
         return wp.Mesh(points=wp.array(p.astype(np.float32), dtype=wp.vec3, device="cpu"),
                        indices=wp.array(t.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))  # fmt: skip
 
-    both, alone = mesh(np.concatenate([skin, cloth]), np.concatenate([tris, cloth_tris + len(skin)])), mesh(cloth, cloth_tris)
+    both = mesh(np.concatenate([skin, cloth]), np.concatenate([tris, cloth_tris + len(skin)]))
     out = wp.zeros(len(x), dtype=wp.int32, device="cpu")
     wp.launch(_through, dim=len(x), device="cpu", outputs=[out],
-              inputs=[both.id, alone.id, wp.array(x.astype(np.float32), dtype=wp.vec3, device="cpu"), wp.vec3(*map(float, d)), len(tris), DEEP + 0.02])  # fmt: skip
+              inputs=[both.id, wp.array(x.astype(np.float32), dtype=wp.vec3, device="cpu"), wp.vec3(*map(float, d)), len(tris), DEEP + 0.02])  # fmt: skip
     return out.numpy()
 
 
