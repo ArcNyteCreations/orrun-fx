@@ -331,3 +331,15 @@ def test_words_reach_the_right_piece(words, want):
     tops = {p.name: p for p in o.pieces if p.kind == "top"}
     for name, d in want.items():
         assert {k: getattr(tops[name], k) for k in d} == d
+
+
+def test_a_dressed_outfit_shows_its_seams(people):
+    e = engine_with(people, "Ann")
+    e.character_outfit("Ann", "villager")
+    out = e.dress(outfit={"pieces": [JACKET]}, character="Ann")
+    assert any("ready outfit" in n for n in out["notes"])
+    g = e.scene.garments[0]
+    plain = [s for s in g.seams if s.stitch is None]
+    assert len(plain) == 1 and plain[0].a_edge == g.closures[0]["a_edge"]  # all but the zipper
+    d = finished(g, build(g).positions)
+    assert [rgb for _, _, rgb in d.threads] == [tuple(plain[0].stitch or g.seams[0].stitch["color"])]

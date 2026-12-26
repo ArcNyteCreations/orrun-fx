@@ -1,2 +1,4 @@
 --who woman --minutes 12
 --who man,child,elder --only tunic,layers,cloak,mail --minutes 12
+--who woman --only tunic,coat,cloak,mail --motion walk --minutes 15
+--who woman --only tunic,coat --motion sit_down --minutes 15

@@ -13,6 +13,7 @@ import math
 import numpy as np
 
 from ..scene.scene import Attachment, Fastener, Garment, Panel, Seam, Tack
+from . import materials as mats
 from . import outfit as O
 
 BUTTON_RES = 0.03  # a buttoned front is meshed at least this finely, or the line its buttons sit on is lost [m]
@@ -478,6 +479,20 @@ def trim(g: Garment, p) -> None:
         g.contact_offset = max(g.contact_offset, 0.003)
     if p.binding:
         g.bindings = [{"panel": q, "edge": e, "width": 0.012, "material": p.binding} for q, e in free_edges(g)]
+
+
+def topstitch(g: Garment) -> None:
+    """The thread along each seam, a shade darker than its fabric. Leather is sewn with a heavy one; linked rings with none."""
+    from ..look import LIBRARY
+
+    material = {q.name: q.material for q in g.panels}
+    zips = {(c["a"], c["a_edge"]) for c in g.closures if c["kind"] == "zipper"}
+    for s in g.seams:
+        m = mats.sheet(material[s.a])
+        if s.stitch is None and not m.lock and (s.a, s.a_edge) not in zips:
+            look = LIBRARY.get(m.look or material[s.a])
+            rgb = look.base_color if look is not None else (0.5, 0.45, 0.38)
+            s.stitch = {"style": "heavy_thread" if material[s.a] == "leather" else "thread", "color": [round(0.6 * float(v), 4) for v in rgb]}
 
 
 def free_edges(g: Garment) -> list[tuple[str, int]]:

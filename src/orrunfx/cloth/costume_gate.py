@@ -90,8 +90,33 @@ def verdict(name: str, m: dict) -> list[str]:
                              (f"stretched {m['stretch'][1]} %", m["stretch"][1] > 100 * most)) if bad]  # fmt: skip
 
 
-def one(costume: str, who: str, out: Path, resolution: float) -> dict:
-    """One fit, its measures, and its scene."""
+def played(e, who: str, frames: int, every: int = 6) -> dict:
+    """The shot itself, stepped: how far the first frame is from the kept shape, and the deepest and widest of the rest."""
+    from .worn import starts
+
+    kept = {n: k["points"] for n, k in starts(e.scene).items() if "points" in k}
+    first, deep, gap = 0.0, {}, {}
+    for f in range(1, frames + 1):
+        e.step(1)
+        cloth, people = e.sim.solvers["cloth"], e.sim.solvers["character"]
+        if f > 1 and f % every:
+            continue
+        _, _, tris, _ = cloth.bodies[who]
+        body = np.asarray(cloth._x[cloth.objects[who]["start"]:cloth.objects[who]["start"] + cloth.objects[who]["count"]]) if who in cloth.objects else None
+        if body is None or len(body) <= tris.max():
+            body, tris = np.asarray(people.skin_mesh(who)[0], float), np.asarray(people.runs[0].triangles)
+        for g in e.scene.garments:
+            x = np.asarray(cloth.positions(g.name), float)
+            if f == 1:
+                first = max(first, float(np.linalg.norm(x - kept[g.name], axis=1).max()))
+            deep[g.name] = max(deep.get(g.name, -1.0), float(depth(x, body, tris).max()))
+            gap[g.name] = max(gap.get(g.name, 0.0), float(cloth.seam_gap(g.name)))
+    return {"frames": frames, "first_mm": round(1e3 * first, 2), "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
+            "gap_mm": {n: round(1e3 * v, 2) for n, v in gap.items()}}  # fmt: skip
+
+
+def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", seconds: float = 2.0) -> dict:
+    """One fit, its measures, and its scene. ``motion``: then the shot of that ready motion too."""
     from ..character import person as P
     from ..core.commands import Engine
     from . import worn
@@ -105,7 +130,10 @@ def one(costume: str, who: str, out: Path, resolution: float) -> dict:
     e = Engine()
     e.create_object("character", who, package=package, tier="far")
     said = e.dress(COSTUMES[costume], character=who, resolution=resolution)
-    e.character_pose(who, "relaxed")
+    if motion:
+        e.character_motion(who, motion, frame=0, seconds=seconds)
+    else:
+        e.character_pose(who, "relaxed")
     stages = []
     run = worn._run
 
@@ -123,9 +151,17 @@ def one(costume: str, who: str, out: Path, resolution: float) -> dict:
         e.fit_outfit(who)
     finally:
         worn._run = run
-        e.save_scene(str(out / f"{costume}-{who}.orrun"))
+        e.save_scene(str(out / f"{costume}-{who}{motion and '-' + motion}.orrun"))
     faults = [f"{('at rest', 'posed')[i]} {n}: {w}" for i, s in enumerate(stages) for n, m in s["pieces"].items() for w in verdict(n, m)]
-    return {"costume": costume, "who": who, "ignored": said.get("ignored", []), "stages": stages, "faults": faults}
+    shot = None
+    if motion:
+        t = time.time()
+        shot = played(e, who, int(round(seconds * float(e.scene.settings.fps))))
+        shot["seconds"] = round(time.time() - t, 1)
+        print(costume, who, motion, json.dumps(shot), flush=True)
+        faults += [f"{motion} {n}: {v} mm in the skin" for n, v in shot["deep_mm"].items() if v > 1e3 * DEEPEST]
+        faults += [f"{motion} {n}: seam {v} mm open" for n, v in shot["gap_mm"].items() if v > 1e3 * WIDEST_SEAM]
+    return {"costume": costume, "who": who, "motion": motion, "shot": shot, "ignored": said.get("ignored", []), "stages": stages, "faults": faults}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,17 +171,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--who", default="woman")
     ap.add_argument("--resolution", type=float, default=0.03)
     ap.add_argument("--minutes", type=float, default=60.0, help="stop a fit that takes longer")
+    ap.add_argument("--motion", default="", help="a ready motion to play after the fit (walk, sit...)")
     ap.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     out = Path(a.out or tempfile.mkdtemp(prefix="costumes"))
     out.mkdir(parents=True, exist_ok=True)
     if a.one:
         try:
-            r = one(a.only, a.who, out, a.resolution)
+            r = one(a.only, a.who, out, a.resolution, a.motion)
         except Exception as e:  # noqa: BLE001 (reported with the others)
             traceback.print_exc()
             r = {"costume": a.only, "who": a.who, "faults": [f"{type(e).__name__}: {str(e)[:400]}"]}
-        (out / f"{a.only}-{a.who}.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
+        (out / f"{a.only}-{a.who}{a.motion and '-' + a.motion}.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
         return bool(r["faults"])
     bad = 0
     for who in a.who.split(","):
@@ -153,13 +190,13 @@ def main(argv: list[str] | None = None) -> int:
             t = time.time()
             try:
                 code = subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--one", "--only", costume, "--who", who, "--out", str(out),
-                                       "--resolution", str(a.resolution)], check=False, timeout=60 * a.minutes).returncode  # fmt: skip
+                                       "--resolution", str(a.resolution), "--motion", a.motion], check=False, timeout=60 * a.minutes).returncode  # fmt: skip
             except subprocess.TimeoutExpired:
                 code = f"none: over {a.minutes:g} minutes"
-            f = out / f"{costume}-{who}.json"
+            f = out / f"{costume}-{who}{a.motion and '-' + a.motion}.json"
             faults = json.loads(f.read_text(encoding="utf-8"))["faults"] if f.exists() else [f"stopped with code {code}"]
             bad += bool(faults)
-            print(f"== {costume} on {who}: {'; '.join(faults) or 'good'} ({time.time() - t:.0f} s)", flush=True)
+            print(f"== {costume} on {who}{a.motion and ', ' + a.motion}: {'; '.join(faults) or 'good'} ({time.time() - t:.0f} s)", flush=True)
     print(f"== {bad} with faults; saved in {out}")
     return bool(bad)
 

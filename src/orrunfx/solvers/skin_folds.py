@@ -226,5 +226,6 @@ def parted(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float =
         shut = np.maximum(shut, near @ shut > 0)
     kept = tris[shut[tris].max(1) == 0]
     soft = moved > 0.1 * room
+    soft &= out_x < (HANDS - 2 * CUFF) * out_x.max()  # the wrist lies in its mitten: let go, it would cut through it
     soft &= ~_crossed(out[0], kept, soft)  # skin that already cuts through skin where the run starts can't be let go
     return out.astype(np.asarray(frames).dtype), kept, soft
