@@ -16,6 +16,8 @@ from functools import lru_cache
 import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d
+from scipy.sparse import coo_matrix, diags
+from scipy.sparse.linalg import spsolve
 
 from . import moves as M
 
@@ -33,6 +35,7 @@ FADE_KIND = 0.3  # and between everybody's takes and those of a way of walking
 AGAIN = 4  # hops between two changes at least
 TURNING = 0.9  # seconds a radian of turning takes at the least
 TO_TURN = 2.5  # seconds it takes to begin and to end a turn on the spot
+LONGER = 0.15  # by how much a walker's strides can grow; a runner's are near what the legs reach
 CHANGE = 0.35  # what any change costs, in seconds
 WORST = 1.6  # a change that costs more is none
 WORST_KIND = 3.0  # and one between everybody's takes and those of a way of walking
@@ -279,6 +282,8 @@ def find(
         cand = np.minimum(u[src][:, None] + grid, long)
         spots = np.stack([np.interp(cand, way.s, way.x[:, i]) for i in (0, 1)], -1)
         off = np.linalg.norm(spots - p[:, None], axis=2)
+        # nobody gets further along the way than they went: a corner can't be skipped
+        off = np.where(grid > 1.5 * np.hypot(mv[:, 0], mv[:, 1])[:, None] + 0.06 * leg, np.inf, off)
         k = off.argmin(1)
         u2, beside = cand[np.arange(len(k)), k], off[np.arange(len(k)), k] / leg
         left = long - u2
@@ -440,7 +445,7 @@ def _spread(a: M.Acting, xy: np.ndarray, yaw: float) -> M.Acting:
     return a
 
 
-def hold(a: M.Acting, was: M.Acting, leg: float) -> M.Acting:
+def hold(a: M.Acting, was: M.Acting, leg: float, fps: float) -> M.Acting:
     """Feet that stay where they stand: each stretch a foot stands gets one place, the one it is at when it starts from
     ``was``, else where it stood on average; what that moves goes over in the air."""
     F = len(a)
@@ -451,7 +456,11 @@ def hold(a: M.Acting, was: M.Acting, leg: float) -> M.Acting:
     came = [not a.down[:, k].all() for k in (0, 1)]
     for k in (0, 1):
         want = a.ball[:, k, :2].copy()
-        runs = [(lo, hi) for lo, hi in M._runs(a.down[:, k]) if hi - lo >= 2 or lo == 0 or hi == F - 1]
+        runs = [
+            (lo, hi)
+            for lo, hi in M._runs(a.down[:, k])
+            if hi - lo + 1 >= max(round(0.09 * fps), 1) or lo == 0 or hi == F - 1
+        ]
         a.down[:, k] = False
         if not runs:
             continue
@@ -482,7 +491,9 @@ def go(
     ``spot``: where the hips come to rest, if that is a little beside it."""
     here = was.pel[-1, :2]
     pts = np.concatenate([here[None], np.asarray(points, float).reshape(-1, 2)])
-    size = np.sqrt(speed)
+    # someone faster takes longer steps too, as far as the legs reach; the rest is more steps
+    size = min(np.sqrt(speed), 1.0 + LONGER / max(tk.pace / b.leg, 1.0) ** 2)
+    quicker = speed / size
     if np.linalg.norm(np.diff(pts, axis=0), axis=1).sum() < 1e-3:
         pts[-1] += 1e-3 * np.array([np.sin(was.yaw[-1]), -np.cos(was.yaw[-1])])
         if yaw is None:
@@ -492,7 +503,11 @@ def go(
     tries = []
     # over a few steps nobody in the takes went just as far: they come out of longer or shorter ones
     for x in (1.0, 0.8, 0.62, 0.45, 0.3) if 0.05 < long < 3.0 else (1.0,):
-        way = M.Path2(here + (pts - here) / size / x, 0.30 * b.leg * _wide(tk.pace))
+        steps = np.linalg.norm(np.diff(pts, axis=0), axis=1) / size / x
+        soft = min(
+            0.30 * b.leg * _wide(tk.pace), 0.25 * float(steps[steps > 1e-6].min(initial=np.inf))
+        )  # (a corner stays a corner)
+        way = M.Path2(here + (pts - here) / size / x, soft)
         got = find(tk, first, float(was.yaw[-1]), way, yaw, b.leg, len(was))
         if got.cost > 14.0 + 2.0 * way.long / tk.pace:  # lost its way: look more widely
             more = find(tk, first, float(was.yaw[-1]), way, yaw, b.leg, len(was), 4 * BEAM)
@@ -511,7 +526,7 @@ def go(
         apart = np.einsum("fka,fa->fk", a.ball[..., :2] - a.pel[:, None, :2], side)
         a.ball[..., :2] = here + size * (a.ball[..., :2] - here) - (size - 1) * apart[..., None] * side[:, None]
         a.pel[:, :2] = here + size * (a.pel[:, :2] - here)
-    clock = np.sqrt(b.leg / 0.85) / np.sqrt(speed)
+    clock = np.sqrt(b.leg / 0.85) / quicker
     n = max(1, int(np.ceil((len(a) - 1) / tk.fps * clock * fps - 1e-6)))
     a = a.at(np.linspace(0.0, len(a) - 1, n + 1))
     t = np.arange(len(a)) / fps
@@ -522,7 +537,7 @@ def go(
             v = v + left.reshape(-1, *([1] * (v.ndim - 1))) * (getattr(was, n)[-1] - v[0])
             setattr(a, n, v if n == "pel" else M._unit(v))
     a.ball[..., 2] = was.ball[-1, :, 2] + M.smooth(t / 0.3)[:, None] * (a.ball[..., 2] - was.ball[-1, :, 2])
-    return hips_follow(b, hold(a, was[-1], b.leg), fps)
+    return hips_follow(b, hold(a, was[-1], b.leg, fps), fps)
 
 
 def hips_follow(b: M.Body, a: M.Acting, fps: float) -> M.Acting:
@@ -547,15 +562,13 @@ def hips_follow(b: M.Body, a: M.Acting, fps: float) -> M.Acting:
         # a foot that leaves soon, with the other one down for good, may turn on its ball
         after = np.clip((y - np.arange(x, y + 1)) / (0.3 * fps), 0.0, 1.0) if y < F - 1 else np.ones(y - x + 1)
         counts[x : y + 1, i] = np.where(a.down[x : y + 1, 1 - i], 0.05 + 0.95 * after, 1.0)
-    base = np.zeros((n, n))
     f = np.arange(F)
-    base[f, f] = 0.02
-    base[0, 0] = base[F - 1, F - 1] = 1e4
-    bend = np.zeros((F - 2, F))
-    bend[f[:-2], f[:-2]], bend[f[:-2], f[1:-1]], bend[f[:-2], f[2:]] = 1.0, -2.0, 1.0
-    base[:F, :F] += 6.0 * (fps / 30.0) ** 3 * bend.T @ bend
+    own = np.full(n, 0.02)
+    own[0] = own[F - 1] = 1e4
+    bend = diags([1.0, -2.0, 1.0], [0, 1, 2], shape=(F - 2, n))
+    base = 6.0 * (fps / 30.0) ** 3 * bend.T @ bend
     for r, (_i, x, y) in enumerate(runs):
-        base[F + r, F + r] = 1e4 if x == 0 else 0.6 + 0.03 * (y - x)
+        own[F + r] = 1e4 if x == 0 else 0.6 + 0.03 * (y - x)
     # who comes to rest puts the last foot down as people stand, not turned in
     low, high = np.repeat(lo[None], F, 0), np.repeat(hi[None], F, 0)
     for i, x, y in runs:
@@ -566,20 +579,21 @@ def hips_follow(b: M.Body, a: M.Acting, fps: float) -> M.Acting:
             counts[-4:, i] = 4.0
     x = np.zeros(n)
     for _ in range(12):
-        A, rhs = base.copy(), np.zeros(n)
+        rhs = np.zeros(n)
+        at, to, by = [np.arange(n)], [np.arange(n)], [own]
         for i in (0, 1):
             on = of[:, i] >= 0
             now = angle[:, i] - x[:F] + np.where(on, x[F + of[:, i]], 0.0)
             goal = np.clip(now, low[:, i], high[:, i])
             act = np.flatnonzero(on & (np.abs(goal - now) > 1e-6))
             w, r, d = counts[act, i], F + of[act, i], goal[act] - angle[act, i]  # wanted: turned foot less turned hips
-            A[act, act] += w
-            np.add.at(A, (r, r), w)
-            np.add.at(A, (act, r), -w)
-            np.add.at(A, (r, act), -w)
+            at += [act, r, act, r]
+            to += [act, r, r, act]
+            by += [w, w, -w, -w]
             rhs[act] -= w * d
             np.add.at(rhs, r, w * d)
-        new = np.linalg.solve(A, rhs)
+        A = base + coo_matrix((np.concatenate(by), (np.concatenate(at), np.concatenate(to))), shape=(n, n))
+        new = spsolve(A.tocsc(), rhs)
         step = float(np.abs(new - x).max())
         x = new
         if step < 0.05:
@@ -618,6 +632,12 @@ def _store() -> dict[str, list[tuple[np.ndarray, float, dict]]]:
                     p = CubicSpline(np.arange(len(p)), p, axis=0)(np.arange((len(p) - 1) * n + 1) / n)
                 out.setdefault(str(name).split("/")[0], []).append((p, FPS, about[str(name)]))
     return out
+
+
+def credit(gait: str) -> str:
+    """Whom to credit for someone going, starting, turning and stopping like that."""
+    got = [M._credit(about["source"]) for way in dict.fromkeys(("", gait)) for _p, _fps, about in _store()[way]]
+    return "; ".join(dict.fromkeys(got))
 
 
 def _pace(p: np.ndarray, fps: float) -> float:

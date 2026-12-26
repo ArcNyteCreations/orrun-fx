@@ -30,7 +30,7 @@ FISTS = {"punch": 1.0, "box": 1.0, "guard": 0.9, "punch_kick": 1.0, "kick": 0.8,
 FIST = (52.0, 62.0, 40.0)  # degrees the three joints of a finger bend in a closed hand
 STILL = 0.30  # metres a second (on a grown person): a ball of the foot slower than this near the floor stands
 NEAR = 0.035  # metres over the floor
-SHORT = 1.1  # leg lengths: a way shorter than this is a step or two
+SHORT = 0.45  # leg lengths: a way shorter than this is a step or two
 TURN = 20.0  # degrees: less is turned with small steps
 SPIN = 1.6  # radians a second: a foot that turns faster than this doesn't stand
 STEP = 0.03  # metres: a foot this far from where a motion starts takes a step there, nearer ones stay
@@ -528,7 +528,9 @@ def step_over(b: Body, was: Acting, xy, yaw: float, fps: float, stand: str = "st
     if abs(yaw - float(was.yaw[-1])) > np.radians(TURN) or len(was) > 1:
         from . import going
 
-        a = going.go(b, going.takes(b, "walk"), was, was.pel[-1, :2], yaw, fps, spot=xy)
+        here = was.pel[-1, :2]
+        near = np.linalg.norm(np.asarray(xy, float)[:2] - here) < 0.1 * b.leg
+        a = going.go(b, going.takes(b, "walk"), was, here if near else xy, yaw, fps, spot=xy)
         return at_ease(b, a, fps, stand)
     yaw0 = float(was.yaw[0])
     turn = yaw - yaw0
@@ -629,8 +631,7 @@ def walk(
     points = np.asarray(points, float).reshape(-1, 2)
     here = was.pel[-1, :2]
     stand = STAND.get(gait, "stand")
-    way = np.concatenate([here[None], points])
-    if len(was) == 1 and np.linalg.norm(np.diff(way, axis=0), axis=1).sum() < SHORT * b.leg:
+    if len(was) == 1 and len(points) == 1 and np.linalg.norm(points[0] - here) < SHORT * b.leg:
         turn = 0.0 if yaw is None else wrap(yaw - float(was.yaw[-1]))
         return step_over(b, was, points[-1] if spot is None else spot, float(was.yaw[-1]) + turn, fps, stand)
     a = going.go(b, going.takes(b, gait), was, points, yaw, fps, speed, spot)
@@ -759,10 +760,10 @@ def _heels_up(
 
 
 def fit(
-    b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = None
+    b: Body, a: Acting, fps: float, first: tuple[np.ndarray, int] | None = None, going: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(poses (F, D) degrees, roots (F, 4) x, y, z, yaw in degrees, which feet stand (F, 2)) of the character doing ``a``. ``first``: (the pose it is in
-    before, frames over which what is left of it goes)."""
+    before, frames over which what is left of it goes). ``going``: no leg moves with a jerk, as nobody kicks or leaps."""
     from .core.rig.control import Goal, solve_frames
     from .core.rig.retarget import pelvis_drop
 
@@ -931,7 +932,9 @@ def fit(
             mine = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{SIDES[k]}_" and j[2:] in ARMS]
             bad, jump = float((inside[:, k] ** 2).sum()), jumps(k)
             even_to[k] = even_to[k] or max(1.5 * jump, 0.015)
-            if best[k] is None or (bad < best[k][0] and jump < even_to[k]):  # an arm that jumps is worse than one that touches
+            if best[k] is None or (
+                bad < best[k][0] and jump < even_to[k]
+            ):  # an arm that jumps is worse than one that touches
                 best[k] = bad, mine, Q[:, mine].copy()
             if inside[:, k].max() < 0.002:
                 hit.remove(k)
@@ -948,7 +951,9 @@ def fit(
             Q[np.ix_(new, mine)] = 0.5 * (starts[k] + solved)[np.ix_(new, mine)]
             costs_of[k] = arm(k, new, costs_of[k])
         even({f"{SIDES[k]}_{n}" for k in hit for n in ARMS}, 0.8)
-    for _bad, mine, q in filter(None, best):  # (each joint keeps its own limits, so the arms can come from different rounds)
+    for _bad, mine, q in filter(
+        None, best
+    ):  # (each joint keeps its own limits, so the arms can come from different rounds)
         solved[:, mine] = q
     Q = solved
     # hands meant for something near the floor: knees bend until they get there
@@ -1044,13 +1049,18 @@ def fit(
             pel[:, 2] += higher
             root[:, 2] += higher
     # a leg in the air that got stuck at a limit for a frame or two jumps there: the frames around it lead over instead
-    if F > 5:
+    if going and F > 5:
         n = fps / 30.0
         for k, s in enumerate(SIDES):
             cols = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{s}_" and j[2:] in LEGS]
             jerk = np.zeros(F)
             jerk[1:-1] = np.abs(np.diff(Q[:, cols], 2, axis=0)).max(1) * n
             w = maximum_filter1d((jerk > JERK).astype(float), 2 * round(3 * n) + 1, mode="nearest")
+            at = root[:, None, :3] + np.einsum(
+                "fab,fkb->fka", R, lim.world(Q, joints=[ix[f"{s}_ball"]])[1][:, [ix[f"{s}_ball"]]]
+            )
+            off = np.linalg.norm(at[:, 0] - balls_at[:, k], axis=1) > 0.02
+            w *= maximum_filter1d(off.astype(float), 2 * round(3 * n) + 1, mode="nearest")
             w[down[:, k]] = 0.0
             if w.any():  # (standing feet stay exactly where they are)
                 w = np.minimum(w, distance_transform_edt(~down[:, k]) / (2.0 * n)) if down[:, k].any() else w

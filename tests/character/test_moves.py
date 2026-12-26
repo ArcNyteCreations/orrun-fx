@@ -211,7 +211,7 @@ def test_walk_to_arrives_and_faces(package, who):
     Q, a, b = played(e)
     assert np.linalg.norm(a.pel[-1, :2] - [-1.0, 1.5]) < 0.03
     assert abs(math.degrees(M.wrap(a.yaw[-1]))) < 3.0
-    assert got["feet_off_mm"] < 10 and slips(a, b) < SLIP
+    assert got["feet_off_mm"] < 10 and slips(a, b) < SLIP and "mocap.cs.cmu.edu" in got["credit"]
     assert a.ball[..., 2].min() > b.ball_z - 0.01
     assert np.asarray(b.lim.allowed(Q)).all()
 
@@ -278,6 +278,26 @@ def test_going_back_goes_out_of_the_turn(package, gait):
     assert len(a) / 30.0 < (8.0 if gait == "run" else 13.0 if gait == "zombie" else 8.0)
 
 
+def test_short_ways_fast_ones_and_turns_in_mid_run_keep_their_feet(package):
+    b = M.body(rig_limits(package("man")))
+    was = M.stand_at(b, "stand", (0.0, 0.0), 0.0)
+    back = M.walk(b, was, np.array([[0.0, 0.8]]), None, 30.0)
+    assert abs(abs(math.degrees(M.wrap(back.yaw[-1]))) - 180.0) < 3.0  # they turn to where they go, however near
+    via = M.walk(b, was, np.array([[0.3, 0.4], [0.6, 0.0]]), None, 30.0)
+    assert via.pel[:, 1].max() > 0.15
+    run = M.walk(b, was, np.array([[0.0, -9.0]]), None, 24.0, "run", 2.0)
+    mid = M.walk(b, was, np.array([[0.0, -9.0]]), None, 30.0, "run")[np.arange(60, 63)]
+    turn = M.step_over(b, mid, mid.pel[-1, :2] + [0.0, -2.0], math.pi / 2, 30.0)
+    for a, fps in ((run, 24.0), (turn, 30.0), (M.walk(b, was, np.array([[0.9, 0.0]]), 0.0, 30.0), 30.0)):
+        assert a.down.any(0).all()
+        Q, root, down = M.fit(b, a, fps)
+        got = M.cat([M.now(b, q, r) for q, r in zip(Q, root, strict=True)])
+        for k in (0, 1):
+            for lo, hi in M._runs(down[:, k]):
+                p = got.ball[lo : hi + 1, k, :2]
+                assert np.linalg.norm(p - np.median(p, axis=0), axis=1).max() < SLIP
+
+
 def test_a_new_direction_in_mid_walk_goes_on_from_the_step(scene):
     scene.character_walk_to("Ann", [1.0, -4.0])
     scene.character_walk_to("Ann", [3.0, -2.5], frame=48)
@@ -299,7 +319,9 @@ def test_facing_is_from_where_they_stop_and_the_short_way(scene):
 
 
 def test_who_and_what_they_would_walk_through(scene, package):
-    scene.create_object("character", "Bob", package=package("girl"), tier="far", output="mesh", position=[1.0, -1.5, 0.0])
+    scene.create_object(
+        "character", "Bob", package=package("girl"), tier="far", output="mesh", position=[1.0, -1.5, 0.0]
+    )
     scene.create_object("rigid_box", "Wall", half_extents=[1.0, 0.02, 1.0], position=[1.0, -3.0, 1.0])
     assert scene.character_walk_to("Ann", [1.0, -5.0], gait="run")["in_the_way"] == ["Bob", "Wall"]
 
@@ -308,7 +330,9 @@ def test_by_way_of_the_far_side_they_go_round_too(scene):
     scene.create_object("rigid_box", "Crate", half_extents=[0.4, 0.4, 0.4], position=[1.0, -1.5, 0.4])
     scene.character_walk_to("Ann", "Crate", via=[[1.0, -3.0]])
     _Q, a, _b = played(scene)
-    assert not places.inside(places.hull(np.array([[0.6, -1.9], [1.4, -1.9], [1.4, -1.1], [0.6, -1.1]])), a.pel[:, :2]).any()
+    assert not places.inside(
+        places.hull(np.array([[0.6, -1.9], [1.4, -1.9], [1.4, -1.1], [0.6, -1.1]])), a.pel[:, :2]
+    ).any()
 
 
 def test_up_from_a_high_stool(package):
@@ -320,7 +344,9 @@ def test_up_from_a_high_stool(package):
 
 
 def test_walk_up_to_a_person(scene, package):
-    scene.create_object("character", "Bob", package=package("man"), tier="far", output="mesh", position=[1.0, -3.0, 0.0])
+    scene.create_object(
+        "character", "Bob", package=package("man"), tier="far", output="mesh", position=[1.0, -3.0, 0.0]
+    )
     got = scene.character_walk_to("Ann", "Bob", distance=0.8)
     assert abs(got["at"][1] + 2.2) < 0.03 and abs(got["facing"]) < 3
 
@@ -433,7 +459,10 @@ def test_the_list_s_own_shapes_can_be_walked_to_sat_on_and_looked_at(scene, type
 
 
 def rolling(e, name="Cart", start=(4.0, -1.5), end=(-2.0, -1.5), seconds=2.0):
-    keys = [{"time": t, "position": [*p, 0.225], "rotation": [0, 0, r]} for t, p, r in ((0.0, start, 0.0), (seconds, end, 90.0))]
+    keys = [
+        {"time": t, "position": [*p, 0.225], "rotation": [0, 0, r]}
+        for t, p, r in ((0.0, start, 0.0), (seconds, end, 90.0))
+    ]
     e.create_object("animated_box", name, half_extents=[0.4, 0.3, 0.225], keys=keys)
 
 
@@ -469,7 +498,9 @@ def test_moving_things_are_in_the_way_only_when_they_meet(scene):
     _Q, a, _b = played(scene)
     meets = int(np.argmax(a.pel[:, 1] < -1.5)) / scene.scene.settings.fps  # when she is where it crosses
     assert walk["in_the_way"] == []
-    rolling(scene, "Early", (1.0, -1.5), (9.0, -1.5), 0.8 * meets)  # stands in her way when she starts, gone when she comes
+    rolling(
+        scene, "Early", (1.0, -1.5), (9.0, -1.5), 0.8 * meets
+    )  # stands in her way when she starts, gone when she comes
     rolling(scene, "Hits", (1.0 + 3 * meets, -1.5), (1.0 - 3 * meets, -1.5), 2 * meets)  # never there at either end
     assert scene.character_walk_to("Ann", [1.0, -4.0], frame=0)["in_the_way"] == ["Hits"]
 
