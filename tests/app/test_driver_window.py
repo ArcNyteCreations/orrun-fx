@@ -138,10 +138,10 @@ def test_a_body_goes_out_and_comes_back_as_a_shape(h, monkeypatch, tmp_path):
 
 
 def test_the_controls_sit_on_a_joint_that_is_driven(h):
-    w, name = h.win, h.name
-    w.rig.set_on(True)
-    w._refresh_handles()
-    was = w.rig.positions["r_wrist"].copy()
-    w.engine.add_driver(name, "turn:r_lowarm.flexion", [{"kind": "turn", "joint": "l_lowarm", "dof": "flexion"}], map=[[0, 90], [90, 90]])
-    w._refresh_handles()
-    assert w.rig.positions and ((w.rig.positions["r_wrist"] - was) ** 2).sum() ** 0.5 > 0.1
+    win, name = h.win, h.name
+    win.rig.set_on(True)
+    win._refresh_handles()
+    was = win.rig.positions["r_wrist"].copy()
+    win.engine.add_driver(name, "turn:r_lowarm.flexion", [{"kind": "turn", "joint": "l_lowarm", "dof": "flexion"}], map=[[0, 90], [90, 90]])
+    win._refresh_handles()
+    assert win.rig.positions and ((win.rig.positions["r_wrist"] - was) ** 2).sum() ** 0.5 > 0.1

@@ -1644,7 +1644,7 @@ def a_pose(r, w):
             page.on_btn.click()
             return
         seen = [c for kind in (QPushButton, QSlider, QComboBox, QDoubleSpinBox) for c in page.findChildren(kind)
-                if c.objectName().startswith("rig_") and c.isEnabled()]
+                if c.objectName().startswith("rig_") and c.isEnabled() and c.objectName() != "rig_motion_pick"]  # (it opens a file box)
         c = r.choice(seen) if seen else None
         if isinstance(c, QPushButton) and c.menu() is not None:  # (a click would wait in the menu)
             page.fill_groups(c.menu())

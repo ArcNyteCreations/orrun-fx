@@ -138,6 +138,7 @@ class Doc:
     frames: np.ndarray = field(default_factory=lambda: np.zeros(1))  # frame number of each sample
     fps: float = 24.0
     notes: list[str] = field(default_factory=list)  # what a format could not hold
+    clips: list[str] = field(default_factory=list)  # the animations the file names, any of which ``read(clip=)`` takes
 
     def add(self, node: Node) -> int:
         self.nodes.append(node)

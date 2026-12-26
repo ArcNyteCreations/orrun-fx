@@ -93,7 +93,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "anim_clean_up",
              "anim_smooth", "anim_decimate", "anim_fix_flips", "anim_bake_channels", "skel_info",
              "skel_export", "pose_drag", "pose_key", "pose_pin", "list_controls", "pose_joint", "pose_hand", "pose_foot",
-             "limb_ik", "limb_aim", "bone_constraints", "add_bone_constraint", "set_bone_constraint", "remove_bone_constraint", "skin_weights", "weight_paint", "weight_tool", "list_drivers", "add_driver",
+             "limb_ik", "limb_aim", "bone_constraints", "add_bone_constraint", "set_bone_constraint", "remove_bone_constraint", "skin_weights", "weight_paint", "weight_tool", "list_creatures", "make_creature", "creature_joints", "move_creature_joint", "fit_creature", "import_rigged", "own_motions", "play_own_motion", "list_drivers", "add_driver",
              "set_driver", "remove_driver", "skin_shapes", "add_skin_shape", "key_skin_shape", "remove_skin_shape", "save_body_mesh", "rig_setup", "breathing_at", "character_breathing", "anim_tween", "anim_inbetween", "anim_bake",
              "anim_layer", "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),

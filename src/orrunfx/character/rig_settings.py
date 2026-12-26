@@ -16,6 +16,7 @@
 ``look``    {joint: {"shape", "size", "colour"}}: how a control is drawn
 ``weights`` the skin shares painted over the body's own, and ``weight_locks`` [joint, ...] the bones no tool changes (weights.py)
 ``drivers`` what moves what (drivers.py) and ``skin_shapes`` the shapes added to the skin (skin_shapes.py)
+``creature`` {joint: [x, y, z]}: joints of a creature moved since its skin was worked out (creature_commands.py)
 ``breath``  how it breathes on top of any pose (character/breath.py)
 
 Only what differs from the usual is kept: {} is a rig as it comes."""
@@ -30,7 +31,7 @@ OBJECT = "object:"
 AIM = 1.0  # forearms (shins) from the elbow (knee) to its aim
 SHAPES = ("body", "ring", "box", "dot", "diamond", "cross", "arrow")
 KEYS = ("locks", "order", "limbs", "groups", "hidden", "solo", "look", "breath", "constraints", "ik", "tracks", "shapes",
-        "weights", "weight_locks", "drivers", "skin_shapes")
+        "weights", "weight_locks", "drivers", "skin_shapes", "creature")
 MOST = 256
 
 
@@ -153,6 +154,10 @@ def checked(v: Any) -> dict:
         from .skin_shapes import checked as shaped
 
         out["skin_shapes"] = shaped(v["skin_shapes"])
+    if v.get("creature"):
+        out["creature"] = {str(j): [float(x) for x in p] for j, p in _dict("rig creature", v["creature"]).items()}
+        if any(len(p) != 3 for p in out["creature"].values()):
+            raise ValueError("rig creature: each joint has a place, [x, y, z]")
     if v.get("shapes"):
         out["shapes"] = {str(k): str(x) for k, x in _dict("rig shapes", v["shapes"]).items()}
     if v.get("tracks"):

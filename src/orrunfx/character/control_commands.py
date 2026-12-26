@@ -12,13 +12,14 @@ from . import constraints as CO
 from . import controls as CT
 from . import rig_settings as RS
 from .bone_commands import BONE_COMMANDS, BONE_READS, BoneCommands
+from .creature_commands import CREATURE_COMMANDS, CREATURE_READS, CreatureCommands
 from .driver_commands import DRIVER_COMMANDS, DRIVER_READS, DriverCommands
 from .weight_commands import WEIGHT_COMMANDS, WEIGHT_READS, WeightCommands
 
 CONTROL_COMMANDS = ("list_controls", "pose_joint", "pose_hand", "pose_foot", "limb_ik", "limb_aim", "rig_setup", "character_breathing", "breathing_at",
-                    *BONE_COMMANDS, *WEIGHT_COMMANDS, *DRIVER_COMMANDS)  # fmt: skip
+                    *BONE_COMMANDS, *WEIGHT_COMMANDS, *DRIVER_COMMANDS, *CREATURE_COMMANDS)  # fmt: skip
 SNAP = 1e-3  # frames
-CONTROL_READS = ("list_controls", "breathing_at", *BONE_READS, *WEIGHT_READS, *DRIVER_READS)
+CONTROL_READS = ("list_controls", "breathing_at", *BONE_READS, *WEIGHT_READS, *DRIVER_READS, *CREATURE_READS)
 
 
 def _err(msg: str):
@@ -37,7 +38,7 @@ def _number(what: str, v, lo: float, hi: float) -> float:
     return x
 
 
-class ControlCommands(BoneCommands, WeightCommands, DriverCommands):
+class ControlCommands(BoneCommands, WeightCommands, DriverCommands, CreatureCommands):
     """Mixed into Engine beside AnimTools."""
 
     if TYPE_CHECKING:
