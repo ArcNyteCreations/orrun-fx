@@ -1070,6 +1070,9 @@
    "net": "optional",
    "pos": "optional"
   },
+  "creature_joints": {
+   "name": "required"
+  },
   "crumple_sound": {
    "frames_file": "optional",
    "loudness": "optional",
@@ -1747,6 +1750,11 @@
    "net": "required",
    "save": "optional"
   },
+  "fit_creature": {
+   "muscles": "optional",
+   "name": "required",
+   "template": "optional"
+  },
   "flesh_info": {
    "name": "required"
   },
@@ -1922,6 +1930,16 @@
    "prim": "optional",
    "start": "optional"
   },
+  "import_rigged": {
+   "height_m": "optional",
+   "look": "optional",
+   "motion": "optional",
+   "name": "required",
+   "position": "optional",
+   "source": "required",
+   "tier": "optional",
+   "turn": "optional"
+  },
   "import_scene": {
    "camera": "optional",
    "kind": "optional",
@@ -2093,6 +2111,7 @@
    "frame": "optional",
    "name": "required"
   },
+  "list_creatures": {},
   "list_drivers": {
    "frame": "optional",
    "name": "required"
@@ -2131,6 +2150,17 @@
   },
   "look_inside_asset": {
    "node": "required"
+  },
+  "make_creature": {
+   "height_m": "optional",
+   "look": "optional",
+   "muscles": "optional",
+   "name": "required",
+   "position": "optional",
+   "source": "required",
+   "template": "required",
+   "tier": "optional",
+   "turn": "optional"
   },
   "map_fly_to": {
    "name": "required"
@@ -2173,6 +2203,12 @@
    "part": "optional",
    "size": "optional",
    "smooth": "optional"
+  },
+  "move_creature_joint": {
+   "joint": "required",
+   "mirror": "optional",
+   "name": "required",
+   "position": "required"
   },
   "move_handle": {
    "by": "optional",
@@ -2294,6 +2330,9 @@
    "size": "optional"
   },
   "own_maps": {},
+  "own_motions": {
+   "name": "required"
+  },
   "paint_add_filter": {
    "channels": "optional",
    "index": "optional",
@@ -2671,6 +2710,13 @@
    "node": "optional",
    "speed": "optional",
    "way": "optional"
+  },
+  "play_own_motion": {
+   "every": "optional",
+   "motion": "required",
+   "name": "required",
+   "repeat": "optional",
+   "start": "optional"
   },
   "pose_drag": {
    "balance": "optional",

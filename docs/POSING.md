@@ -1,6 +1,6 @@
 # Posing a person: the controls on the body
 
-Select a person, then the Pose tool (or right-click, Pose Mode). Everything here works on people made in the app and on imported ones
+Select a person or a creature, then the Pose tool (or right-click, Pose Mode). Everything here works on people made in the app and on imported ones
 (Character Creator's, say), and every control has a command, named in brackets. Keys, in-betweens, layers and pins are in
 [ANIMATION.md](ANIMATION.md#animating-a-character).
 
@@ -136,3 +136,28 @@ breathing opens the mouth and nostrils. One slider, Effort, goes from asleep thr
 somebody can run out of breath and calm down again. "From how hard they have been running" does that by itself. Speed, depth, chest or
 belly, held breaths and sighs are there too. Breathing gives way to speech: in before a line, out while it is said (`character_breathing`,
 `breathing_at`). The numbers behind it and their sources are at the top of `src/orrunfx/character/breath.py`.
+
+## Creatures of your own
+
+File, "Make It Posable…" (or right-click a shape) turns any mesh into something with bones to pose: a shape in the scene, an animal from the
+Library, or an OBJ, glTF, FBX, USD or Alembic file (`make_creature`).
+
+1. Pick the mesh and a ready skeleton: a person, four legs, horse, cat, wolf, bird, fish, tail, tentacle, six legs, serpent, a winged
+   person or a centaur (`list_creatures`). "Four legs" does for animals that aren't on the list.
+2. The mesh must stand as the skeleton does: feet on the ground and apart, arms or wings away from the body. Say which side the front view
+   shows if it faces another way.
+3. "Make It Posable" sizes the skeleton to the mesh, puts each joint in the middle of the flesh and gives the skin its shares of every
+   bone, up to a minute for a detailed animal. Colours and textures stay. "Grow muscles on the bones" adds muscles too.
+4. Look at the bones. "Move Joints" shows the body at rest with a dot on every joint: drag one that sits wrong, or type its place; "Both
+   sides" moves its twin along (`move_creature_joint`). Then "Work Out the Skin" (`fit_creature`). Poses you made stay. "Start Over with
+   This" lays another skeleton in the same mesh.
+
+Then everything on this page works on it: rings, limits, groups, constraints, drivers, painting the shares. Hooves and paws lead a leg as a
+foot does ("Hand or joints"), and what lies between knee and paw bends along so that the paw stays flat.
+
+## Files that are rigged already
+
+A glTF or FBX with a skeleton, and the Library's animals, keep the bones, the skin and the motions they were made with: pick "The bones it
+came with" (`import_rigged`). Its motions are listed under "Its own motions"; "Play from Here" keys one from the playhead on, as often
+over as you say, going on from where the last round ended (`play_own_motion`). The keys are ordinary keys. Left and right are read from the
+bones' names however the maker wrote them, and an animal's legs are found by where they stand.

@@ -39,7 +39,7 @@ class JointGizmo:
     def desc(self) -> dict:
         p = self.page.places
         o = p.get(self.hot) if self.hot in p else np.mean(list(p.values()), 0)
-        return {"kind": "creature", "name": self.name, "origin": np.asarray(o, float).tolist()}
+        return {"kind": "creature", "name": self.name, "origin": np.asarray(o, float).tolist(), "parts": list(p)}
 
     @desc.setter
     def desc(self, _value) -> None:

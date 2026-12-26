@@ -1617,7 +1617,7 @@ def a_pose(r, w):
     if g is None:
         return
     op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel", "pin", "tween", "live", "bake",
-                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page", "head", "hand", "breath", "drivers",
+                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page", "head", "hand", "breath", "drivers", "creature",
                    "lead", "lead", "joints", "weights"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
@@ -1753,6 +1753,33 @@ def a_pose(r, w):
                     b.click()
             else:
                 r.choice([h._usual, h.reload, h.close])()
+    elif op == "creature":
+        w.show_creature()
+        h = w.creature_window
+        k = r.random()
+        if k < 0.25 and not w.busy:  # a tapered post, big enough for a tentacle
+            path = Path(tempfile.gettempdir()) / "orrun-monkey-post.obj"
+            ring = [(np.cos(a), np.sin(a)) for a in np.linspace(0, 2 * np.pi, 10, endpoint=False)]
+            pts = [(x * (0.1 - 0.004 * i), y * (0.1 - 0.004 * i), 0.1 * i) for i in range(13) for x, y in ring]
+            quads = [(i * 10 + j, i * 10 + (j + 1) % 10, i * 10 + 10 + (j + 1) % 10, i * 10 + 10 + j) for i in range(12) for j in range(10)]
+            quads += [tuple(range(9, -1, -1)), tuple(range(120, 130))]
+            path.write_text("".join("v {:.5f} {:.5f} {:.5f}\n".format(*x) for x in pts) + "".join("f " + " ".join(str(v + 1) for v in q) + "\n" for q in quads))
+            h.choose(str(path))
+            h.skeleton, h.muscles = r.choice(["tentacle", "tail", "wolf"]), False
+            h.make()
+        elif k < 0.4:
+            h.set_moving(not h.moving)
+        elif k < 0.6 and h.made and h.places:
+            for final in (False, True):
+                h.on_drag(r.choice(list(h.places)), {"by": [r.uniform(-0.1, 0.1) for _ in range(3)]}, final)
+        elif k < 0.75 and (boxes := [b for b in h.scroll.findChildren(QComboBox) if b.isEnabled() and b.count()]):
+            b = r.choice(boxes)
+            b.setCurrentIndex(r.randrange(b.count()))
+            b.activated.emit(b.currentIndex())
+        elif k < 0.9 and (buttons := [b for b in h.scroll.findChildren(QPushButton) if b.isEnabled() and b.objectName() not in ("creature_file", "creature_make")]):
+            r.choice(buttons).click()
+        else:
+            h.close()
     elif op == "drivers":
         w.show_drivers()
         h = w.driver_window

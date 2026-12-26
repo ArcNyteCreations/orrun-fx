@@ -3560,7 +3560,8 @@ def pose_foot(name: str, side: str, roll: float, frame: float = 0.0, live: bool 
 
 def limb_ik(name: str, limb: str, led: float | None = None, follows: str | None = None, frame: float = 0.0, ease: bool = False, stretch: float | None = None, length: float | None = None) -> dict[str, Any]:
     """
-    What leads an arm or leg of character ``name`` ("l_arm", "r_arm", "l_leg", "r_leg") from ``frame`` on. ``led`` 0: its joints
+    What leads an arm or leg of character ``name`` ("l_arm", "r_arm", "l_leg", "r_leg"; an animal's front
+    legs "l_foreleg", "r_foreleg") from ``frame`` on. ``led`` 0: its joints
     (FK; from key to key every joint turns, the hand swings in an arc and moves with the body). 1: its hand or foot (IK; it goes
     straight from key to key and stays where it is while the body moves, a hand on a table, a foot on a pedal). In between: that
     much of each; ``ease`` goes there gradually from the key before instead of at ``frame``. ``follows``: what a leading hand goes
@@ -3767,6 +3768,76 @@ def save_body_mesh(name: str, path: str, frame: float | None = None) -> dict[str
     """
     Write the skin of character ``name`` as an .obj file to model a shape on, at rest or as it stands at ``frame``; add_skin_shape
     reads it back (``mesh`` the file, ``frame`` the same). Move points only: a shape keeps the body's points and their order.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def list_creatures() -> dict[str, Any]:
+    """
+    The ready skeletons for ``make_creature``: {id, name, about, joints}.
+
+    [group: anim; reads only]
+    """
+
+def make_creature(name: str, template: str, source: str, turn: int = 0, height_m: float = 0.0, muscles: bool = True, look: bool = True, tier: str = 'background', position: list | None = None) -> dict[str, Any]:
+    """
+    Make a character to pose from any mesh: a ready skeleton (``template``, from list_creatures) is sized to it, each joint is put
+    in the middle of the flesh, and the skin gets its shares of every bone. ``source``: a mesh file (OBJ, glTF, FBX, USD, Alembic),
+    "library:<model>" for a ready-made model that was fetched, or "node:<id>" for a shape in the scene. It must stand as the skeleton
+    does (four legs on the ground, wings or arms away from the body) and face the front; ``turn`` (0, 90, 180, 270) turns it so.
+    ``height_m`` scales it; 0 keeps its size. ``muscles`` also grows muscles on the bones. ``look`` keeps its colours and textures. Then
+    move joints with move_creature_joint and work the skin out again with fit_creature. Up to a minute. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def creature_joints(name: str) -> dict[str, Any]:
+    """
+    The joints of a creature made here, as they would be laid now: [{joint, parent, label, position (metres, from the creature's own
+    origin at rest), moved}], its ``template`` and whether any was ``moved`` since the skin was last worked out.
+
+    [group: anim; reads only]
+    """
+
+def move_creature_joint(name: str, joint: str, position: list, mirror: bool = True) -> dict[str, Any]:
+    """
+    Put one joint of a creature somewhere else in its body at rest (metres, from the creature's own origin). ``mirror``: the same
+    joint on the other side goes along; a middle joint then stays on the middle. The bones show it at once, the skin follows after
+    fit_creature. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def fit_creature(name: str, template: str = '', muscles: bool | None = None) -> dict[str, Any]:
+    """
+    Work a creature's skin, limits and muscles out again with its joints where they were moved to. ``template``: start over with
+    another ready skeleton instead. Poses stay, but for joints the new one doesn't have. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def import_rigged(name: str, source: str, turn: int = 0, height_m: float = 0.0, look: bool = True, motion: str = '', tier: str = 'background', position: list | None = None) -> dict[str, Any]:
+    """
+    Bring a rigged file (FBX, glTF, USD) in as a character that keeps its own bones, skin shares and motions. ``source``: the file, or
+    "library:<model>" for a fetched ready-made animal or monster. ``turn`` (0, 90, 180, 270) makes it face the front, ``height_m`` scales it (0
+    keeps its size). ``motion``: the one of its motions to play from the start ("" for the first, "none" for none); play_own_motion
+    plays another. Every bone turns three ways without limits. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def own_motions(name: str) -> dict[str, Any]:
+    """
+    The motions a rigged file brought along with character ``name``: [{name, seconds}].
+
+    [group: anim; reads only]
+    """
+
+def play_own_motion(name: str, motion: str, start: float = 0.0, repeat: int = 1, every: int = 1) -> dict[str, Any]:
+    """
+    Put one of a rigged file's own motions (own_motions lists them) on its character as pose keys from scene frame ``start``, one every
+    ``every`` frames, ``repeat`` times over; keys that were there go. A motion that goes somewhere goes on from where it got to.
+    One undo step.
 
     [group: anim; changes the scene (undoable)]
     """
