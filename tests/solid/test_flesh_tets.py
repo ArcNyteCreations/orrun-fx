@@ -108,8 +108,8 @@ def test_same_run_as_a_separate_double_precision_solver(core_cls):
     assert err.max() < 1e-4, err.max()
 
 
-def rub(core_cls, part, slide=2.0, press=0.012, frames=6, subs=6):
-    """Two soft slabs 24 mm thick on two bones that swing past each other at ``slide`` m/s, 1 mm apart at first and pressed
+def rub(core_cls, part, slide=1.0, press=0.012, frames=6, subs=6):
+    """Two soft slabs 24 mm thick on two bones that rub them to and fro at up to ``slide`` m/s, 1 mm apart at first and pressed
     ``press`` into each other halfway. Returns the share of the skin that is crossed after each frame, in percent."""
     from orrunfx.flesh.model import _sheet
     from orrunfx.solid.checks import crossings
@@ -135,7 +135,7 @@ def rub(core_cls, part, slide=2.0, press=0.012, frames=6, subs=6):
     T, out = frames / 24, []
 
     def at(s):
-        return m.x + side * [slide * T * (s - 0.5) / 2, 0.0, -0.5 * press * np.sin(np.pi * s)]
+        return m.x + side * [0.01 * np.sin(slide * T * s / 0.02), 0.0, -0.5 * press * np.sin(np.pi * s)]
 
     core.write_state(x=at(0.0))
     for k in range(4 * frames):

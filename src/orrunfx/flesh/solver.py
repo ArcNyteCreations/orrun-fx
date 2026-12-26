@@ -21,6 +21,7 @@ from .skin import Bind, Relax
 
 PARTS = 4  # calls per frame: bones move in a straight line within a call, so a frame is cut into smooth pieces
 CONTACT_K = 4000.0  # [N/m]
+PART = 3  # rounds of keeping facing skins apart as the bones carry them (thighs in a run)
 LISTS = 96  # contacts kept per triangle, point and edge: a collarbone's fold needs up to 43 at 8 mm
 REST_MIN = 0.012  # [m] skin closer than this at rest does not push on itself
 FLOOR_MU = 0.5  # friction of skin on a floor or a box
@@ -74,7 +75,7 @@ class TissueSolver:
         c = self.core = SolidCore(self.model.m, lists=LISTS)
         c.newton_steps, c.cg_iterations = s.newton, s.cg
         c.carry, c.cmesh_mu = True, 0.0
-        c.rest_min, c.contact_k = REST_MIN, CONTACT_K
+        c.rest_min, c.contact_k, c.part = REST_MIN, CONTACT_K, PART
         self.placed = self.model.pose(self.world)
         self._solid_set = False
         if self.model.bust:

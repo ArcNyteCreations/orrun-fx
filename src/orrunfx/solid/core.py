@@ -109,7 +109,7 @@ class SolidCore:
         self.friction_scale = 1.0
         self.carry = False  # set_kinematic rows of free vertices say where their bones carry them (flesh on a rig)
         self.rest_min = 0.0  # self contact ignores pairs closer than this at rest [m]
-        self.part = 0  # with carry: rounds of moving skin that its bones carried into other skin back out (sd_part)
+        self.part = 0  # with carry: rounds of keeping facing skins apart while their bones carry them (sd_part)
         self.redetect = False  # with carry: find contacts again before every Newton step after the first
         self.advance = 2  # with rigid pieces: times the first guess is carried on past its bound (sd_advance)
         self._recs: dict = {}
@@ -456,13 +456,18 @@ class SolidCore:
                 rec.dispatch(self.k["sd_advance"], n, self._push(h, s, 0, n, 0))
                 rec.dispatch(self.k["sd_recentre"], n, self._push(h, s, 0, n, 1))
             if self.smesh is not None:
+                part = self.part if self.carry else 0
+                if part:
+                    rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 0))
                 if self._smesh_built or s > 0:
                     self.smesh.record_refit(rec)
                 else:
                     self.smesh.record_build(rec, self.b["xd" if self.carry or self.n_ride else "xs"], self.b["smesh_tri"], nt)
-                for _ in range(self.part if self.carry else 0):
-                    rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 0))
-                    rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 1))
+                if part:
+                    for _ in range(part):
+                        rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 1))
+                        rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 2))
+                    rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 3))
                     self.smesh.record_refit(rec)
             self._record_detect(rec, h, s, n, nt, ne)
             if self.n_ride:
