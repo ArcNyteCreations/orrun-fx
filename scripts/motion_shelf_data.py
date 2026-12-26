@@ -151,7 +151,18 @@ def fetch(folder: Path) -> dict[str, Path]:
         at = f"skeleton/{k}/{k}_skeleton.glb" if style else ids[k]
         p = folder / f"{k}.glb"
         if not p.is_file():
-            subprocess.run(["curl", "-sfL", "--retry", "3", "-o", p, f"{HUB}/{'100style' if style else 'cmu-mocap'}-glb/resolve/main/{at}"], check=True)
+            subprocess.run(
+                [
+                    "curl",
+                    "-sfL",
+                    "--retry",
+                    "3",
+                    "-o",
+                    p,
+                    f"{HUB}/{'100style' if style else 'cmu-mocap'}-glb/resolve/main/{at}",
+                ],
+                check=True,
+            )
         return k, p
 
     with ThreadPoolExecutor(8) as ex:
@@ -244,11 +255,17 @@ def build(whole: np.ndarray) -> dict[str, float]:
     """What the fitting needs to know of the person: how high the ankle joint is over a flat foot's ball, and how far the
     shoulders sit above the base of the neck when they are let down (metres)."""
     floor = np.percentile(np.minimum(whole[:, 4, 2], whole[:, 8, 2]), 5)
-    a, b = np.concatenate([whole[:, 3, 2], whole[:, 7, 2]]) - floor, np.concatenate([whole[:, 4, 2], whole[:, 8, 2]]) - floor
+    a, b = (
+        np.concatenate([whole[:, 3, 2], whole[:, 7, 2]]) - floor,
+        np.concatenate([whole[:, 4, 2], whole[:, 8, 2]]) - floor,
+    )
     up = whole[:, 9] - whole[:, 0]
     up /= np.linalg.norm(up, axis=1, keepdims=True)
     lift = np.concatenate([((whole[:, k] - whole[:, 9]) * up).sum(1) for k in (10, 15)])
-    return {"ankle": round(float(np.percentile(a[b < 0.03], 10)), 4), "shoulder": round(float(np.percentile(lift, 25)), 4)}
+    return {
+        "ankle": round(float(np.percentile(a[b < 0.03], 10)), 4),
+        "shoulder": round(float(np.percentile(lift, 25)), 4),
+    }
 
 
 def hug(stand: np.ndarray) -> np.ndarray:
@@ -324,7 +341,7 @@ def best_loop(p: np.ndarray, least: float) -> np.ndarray:
     f = np.concatenate([q, v], 1).reshape(F, -1)
     best = min(((np.linalg.norm(f[a] - f[b]), a, b) for a in range(0, int(F * (1 - least)) + 1, 2)
                 for b in range(a + int(F * least), F, 2)), default=(0, 0, F - 1))  # fmt: skip
-    return p[best[1]: best[2] + 1]
+    return p[best[1] : best[2] + 1]
 
 
 def strides(p: np.ndarray, count: int = 2) -> np.ndarray:
@@ -338,7 +355,11 @@ def strides(p: np.ndarray, count: int = 2) -> np.ndarray:
     own = np.einsum("fab,fpb->fpa", R, rel)
     ahead = -(own[:, 3, 1] - own[:, 7, 1])  # how far the left foot is in front
     ahead = gaussian_filter1d(ahead, 2)
-    tops = [f for f in range(2, len(p) - 2) if ahead[f] >= ahead[f - 1] and ahead[f] > ahead[f + 1] and ahead[f] > 0.4 * ahead.max()]
+    tops = [
+        f
+        for f in range(2, len(p) - 2)
+        if ahead[f] >= ahead[f - 1] and ahead[f] > ahead[f + 1] and ahead[f] > 0.4 * ahead.max()
+    ]
     best = None
     for i in range(len(tops) - count):
         a, b = tops[i], tops[i + count]
@@ -352,8 +373,13 @@ def strides(p: np.ndarray, count: int = 2) -> np.ndarray:
             continue
         n = np.array([-way[1], way[0]]) / dist
         bend = np.ptp((path - path[0]) @ n)
-        cost = np.linalg.norm(own[a] - own[b], axis=1).mean() + abs(yaw[a] - yaw[b]) + 0.5 * np.ptp(gaussian_filter1d(yaw[a : b + 1], 6)) + 0.3 * bend \
+        cost = (
+            np.linalg.norm(own[a] - own[b], axis=1).mean()
+            + abs(yaw[a] - yaw[b])
+            + 0.5 * np.ptp(gaussian_filter1d(yaw[a : b + 1], 6))
+            + 0.3 * bend
             + 0.2 * np.ptp(gaps) / gaps.mean()
+        )
         if best is None or cost < best[0]:
             best = (cost, a, b, np.arctan2(way[1], way[0]) + np.pi / 2)
     _cost, a, b, way = best
@@ -385,11 +411,23 @@ def going(files: dict[str, Path]) -> None:
             whole = points(files[src], way in ("run", "jog"))
             p = whole[int(a * FPS) : None if b is None else int(b * FPS) + 1]
             name = f"{way}/{i}"
-            (fast if way in ("run", "jog") else slow)[name] = level(p, whole, heading(p)[0])[:: 1 if way in ("run", "jog") else 2]
+            (fast if way in ("run", "jog") else slow)[name] = level(p, whole, heading(p)[0])[
+                :: 1 if way in ("run", "jog") else 2
+            ]
             about[name] = {"source": src, **build(whole)}
-    both = {f"{k}_{n}": v for k, (c, f) in {"slow": (slow, FPS // 2), "fast": (fast, FPS)}.items() for n, v in pack(c, f).items()}
+    both = {
+        f"{k}_{n}": v
+        for k, (c, f) in {"slow": (slow, FPS // 2), "fast": (fast, FPS)}.items()
+        for n, v in pack(c, f).items()
+    }
     np.savez_compressed(OUT / "going.npz", about=np.array(json.dumps(about)), **both)
-    print("going", sum(map(len, slow.values())) * 2 / FPS + sum(map(len, fast.values())) / FPS, "s", (OUT / "going.npz").stat().st_size / 1e6, "MB")
+    print(
+        "going",
+        sum(map(len, slow.values())) * 2 / FPS + sum(map(len, fast.values())) / FPS,
+        "s",
+        (OUT / "going.npz").stat().st_size / 1e6,
+        "MB",
+    )
 
 
 def main(folder: Path) -> None:
@@ -402,7 +440,17 @@ def main(folder: Path) -> None:
         if loop:
             p = close(best_loop(p, 0.6), False)
         clips[name] = level(p, whole, heading(p)[0])
-        about["motions"].append({"name": name, "group": group, "seconds": round((len(p) - 1) / FPS, 3), "loop": bool(loop), "about": text, "source": src, **build(whole)})
+        about["motions"].append(
+            {
+                "name": name,
+                "group": group,
+                "seconds": round((len(p) - 1) / FPS, 3),
+                "loop": bool(loop),
+                "about": text,
+                "source": src,
+                **build(whole),
+            }
+        )
     clips["wave"] = over_legs(clips["wave"], clips["stand"])
     by = {m["name"]: m for m in about["motions"]}
     by["wave"].update(ankle=by["stand"]["ankle"], source=f"{by['wave']['source']} over {by['stand']['source']}")
@@ -424,7 +472,14 @@ def main(folder: Path) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(OUT / "shelf.npz", **pack(clips))
     (OUT / "shelf.json").write_text(json.dumps(about, indent=1) + "\n", encoding="utf-8")
-    print(len(clips), "clips", sum(len(p) for p in clips.values()) / FPS, "s", (OUT / "shelf.npz").stat().st_size / 1e6, "MB")
+    print(
+        len(clips),
+        "clips",
+        sum(len(p) for p in clips.values()) / FPS,
+        "s",
+        (OUT / "shelf.npz").stat().st_size / 1e6,
+        "MB",
+    )
 
 
 if __name__ == "__main__":

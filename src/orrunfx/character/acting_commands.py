@@ -122,7 +122,9 @@ class ActingCommands:
             was = M.now(b, q, root)
         came = was
         if not fresh and t - 2 / fps >= min(times) - 1e-6:
-            before = [M.now(b, pose_dofs(lim, pose_at(bare, x, lim)), root_at(bare, x)) for x in (t - 2 / fps, t - 1 / fps)]
+            before = [
+                M.now(b, pose_dofs(lim, pose_at(bare, x, lim)), root_at(bare, x)) for x in (t - 2 / fps, t - 1 / fps)
+            ]
             if np.linalg.norm(was.pel[0, :2] - before[0].pel[0, :2]) * fps / 2 > MOVING:
                 came = M.cat([*before, was])
                 came.yaw = np.unwrap(came.yaw)
@@ -465,7 +467,7 @@ class ActingCommands:
         return out
 
     def character_turn_to(self, name: str, target: float | list | str, frame: float | None = None) -> dict[str, Any]:
-        """Person ``name`` turns on the spot with small steps to face ``target``: a point [x, y], an object, a person, or
+        """Person ``name`` turns on the spot, as people were recorded doing it, to face ``target``: a point [x, y], an object, a person, or
         degrees (0 looks along -Y, 90 along +X), from ``frame`` (None: when their motion so far ends). Keys after
         ``frame`` are replaced. One undo step."""
         m = self._mover(name, frame)

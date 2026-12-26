@@ -24,11 +24,15 @@ HOP = 3  # frames of the takes between two moments where one can go over to anot
 ONE_SIDED = ("limp", "walk_with_stick")  # not the same mirrored
 STRANGE = 5  # moments of the other kind of takes (own, or everybody's) looked at from each one
 NEXT = 14  # moments to go over to that are looked at from each one
+CMU_HIPS = 0.10  # leg lengths: the hip joints of that skeleton are so far too far forward (its people stand with the ankles 15 cm behind them)
+APART = 0.21  # leg lengths between the balls of the feet of someone at rest, at the least
+TOES = -0.12  # sine of how far they may point in
 BEAM = 1500  # ways followed at a time
 FADE = 0.17  # seconds before and after such a moment over which one goes over into the other
 FADE_KIND = 0.3  # and between everybody's takes and those of a way of walking
 AGAIN = 4  # hops between two changes at least
 TURNING = 0.9  # seconds a radian of turning takes at the least
+TO_TURN = 2.5  # seconds it takes to begin and to end a turn on the spot
 CHANGE = 0.35  # what any change costs, in seconds
 WORST = 1.6  # a change that costs more is none
 WORST_KIND = 3.0  # and one between everybody's takes and those of a way of walking
@@ -47,6 +51,7 @@ class Takes:
     look: np.ndarray  # (N, C) what a change is judged by
     own: np.ndarray  # (N,) of this way of walking, not of the takes everybody starts and stops with
     still: np.ndarray  # (N,) standing at ease
+    stiff: np.ndarray  # (N,) turning with the head no further than the hips: 0 to 1
     quiet: np.ndarray  # (N,) hardly moving, however the feet stand
     to: np.ndarray  # (N, K) moments that are nearly the same
     cost: np.ndarray  # (N, K)
@@ -72,8 +77,13 @@ def _features(a: M.Acting, fps: float, leg: float) -> np.ndarray:
     ], 1)  # fmt: skip
 
 
+def _head_ahead(a: M.Acting) -> np.ndarray:
+    """How far the head is turned from the hips, degrees."""
+    return np.degrees((M._heading(a.head_on) - a.yaw + np.pi) % (2 * np.pi) - np.pi)
+
+
 def takes_of(clips: list[M.Acting], fps: float, leg: float, own_clip: np.ndarray) -> Takes:
-    clip, frame, on, move, look, still, quiet = [], [], [], [], [], [], []
+    clip, frame, on, move, look, still, stiff, quiet = [], [], [], [], [], [], [], []
     n = 0
     for i, a in enumerate(clips):
         at = np.arange(0, len(a), HOP)
@@ -89,10 +99,24 @@ def takes_of(clips: list[M.Acting], fps: float, leg: float, own_clip: np.ndarray
         w = np.abs(np.gradient(a.yaw)) * fps
         e = np.linalg.norm(np.gradient(a.ball, axis=0), axis=2).max(1) * fps / leg
         apart = np.abs(np.einsum("fba,fb->fa", M.rz(a.yaw), a.ball[:, 0] - a.ball[:, 1])[:, 1]) / leg
-        still.append(((v < 0.14) & (w < 0.35) & (e < 0.14) & a.down.all(1) & (apart < (0.4 if own_clip[i] else 0.2)))[at])
+        toes = np.einsum("fba,fkb->fka", M.rz(a.yaw), a.foot)[..., 0] * [1.0, -1.0]  # out is more than 0
+        rest = (
+            (v < 0.14)
+            & (w < 0.35)
+            & (e < 0.14)
+            & a.down.all(1)
+            & (apart < (0.4 if own_clip[i] else 0.2))
+            & (toes.min(1) > TOES)
+        )
+        still.append(rest[at])
+        turns = np.gradient(np.unwrap(a.yaw)) * fps
+        lead = _head_ahead(a) * np.sign(turns)
+        stiff.append(np.where(np.abs(turns) > 0.6, np.clip((8.0 - lead) / 16.0, 0.0, 1.0), 0.0)[at])
         quiet.append(((v < 0.16) & (w < 0.3) & (e < 0.16))[at])
         n += len(at)
-    clip, frame, on, move, look, still, quiet = (np.concatenate(x) for x in (clip, frame, on, move, look, still, quiet))
+    clip, frame, on, move, look, still, stiff, quiet = (
+        np.concatenate(x) for x in (clip, frame, on, move, look, still, stiff, quiet)
+    )
     N = len(clip)
     own = own_clip[clip]
     far = 0 if own.all() else STRANGE
@@ -119,7 +143,23 @@ def takes_of(clips: list[M.Acting], fps: float, leg: float, own_clip: np.ndarray
     speed = np.hypot(move[:, 0], move[:, 1]) * fps / HOP
     going = own & (speed > 0.5 * np.percentile(speed[own], 90))
     pace = float(np.median(speed[going]))
-    return Takes(clips, fps, clip, frame, on, move, look, own, still, quiet, to, cost, pace, _to_go(on, move, own, still, to, cost, leg, pace, HOP / fps))
+    return Takes(
+        clips,
+        fps,
+        clip,
+        frame,
+        on,
+        move,
+        look,
+        own,
+        still,
+        stiff,
+        quiet,
+        to,
+        cost,
+        pace,
+        _to_go(on, move, own, still, to, cost, leg, pace, HOP / fps),
+    )
 
 
 def _ahead(pace: float, leg: float) -> np.ndarray:
@@ -148,7 +188,9 @@ def _to_go(on, move, own, still, to, cost, leg: float, pace: float, dt: float) -
     x = np.clip((ahead - far[:, None] / leg - ahead[0]) / (ahead[1] - ahead[0]), 0.0, D - 1.0)
     lo = np.minimum(x.astype(int), D - 2)
     x = (x - lo).astype(np.float32)
-    others = np.where(own[plays], 0.0, np.minimum(far / dt / pace, 1.0))[:, None] * (0.8 + 2.5 * np.clip(ahead / 0.7, 0.0, 1.0))
+    others = np.where(own[plays], 0.0, np.minimum(far / dt / pace, 1.0))[:, None] * (
+        0.8 + 2.5 * np.clip(ahead / 0.7, 0.0, 1.0)
+    )
     spent = (dt * (1.0 + others)).astype(np.float32)
     end = np.full((2 * N, D), 1e3, np.float32)
     end[np.r_[still, still]] = 0.5 * (ahead / 0.09) ** 2
@@ -180,7 +222,16 @@ def _wide(pace: float) -> float:
     return float(np.clip(pace / 1.2, 1.0, 3.0))
 
 
-def find(tk: Takes, first: np.ndarray, yaw0: float, way: M.Path2, yaw: float | None, leg: float, len_: int = 1) -> _Way:
+def find(
+    tk: Takes,
+    first: np.ndarray,
+    yaw0: float,
+    way: M.Path2,
+    yaw: float | None,
+    leg: float,
+    len_: int = 1,
+    beam: int = BEAM,
+) -> _Way:
     """The moments that lead from standing or going like ``first`` (features) and facing ``yaw0`` along ``way`` to its end, standing there facing
     ``yaw`` (None: as they come)."""
     dt = HOP / tk.fps
@@ -201,7 +252,7 @@ def find(tk: Takes, first: np.ndarray, yaw0: float, way: M.Path2, yaw: float | N
     grid = np.linspace(0.0, 0.7 * leg, 19)
     lengths = _ahead(tk.pace, leg)
     wide = _wide(tk.pace)
-    beam = int(BEAM * min(wide, 2.0))
+    beam = int(beam * min(wide, 2.0))
     aim_end = float(way.angle[-1]) if yaw is None else yaw
     wrap = lambda x: (x + np.pi) % (2 * np.pi) - np.pi  # noqa: E731
     most = int((8.0 + 3.0 * long / tk.pace) / dt)
@@ -235,9 +286,31 @@ def find(tk: Takes, first: np.ndarray, yaw0: float, way: M.Path2, yaw: float | N
         walking = np.clip(left / (0.7 * leg), 0.0, 1.0)
         off_way = np.abs(wrap(f2 - ahead))
         moving = np.hypot(mv[:, 0], mv[:, 1]) / dt / tk.pace
-        c2 = cost[src] + extra + dt * (1.0 + 3.0 * np.minimum(beside / 0.3 / wide, 4.0) ** 2 + walking * moving * 1.6 * np.minimum(off_way / 0.6 / np.sqrt(wide), 3.0) ** 2)
-        c2 = c2 + np.where(tk.own[frm], 0.0, dt * (0.8 + 2.5 * walking) * np.minimum(moving, 1.0) * np.where(now == 0, np.clip(u2 / leg - 0.4, 0.0, 1.0), 1.0))
+        c2 = (
+            cost[src]
+            + extra
+            + dt
+            * (
+                1.0
+                + 3.0 * np.minimum(beside / 0.3 / wide, 4.0) ** 2
+                + walking * moving * 1.6 * np.minimum(off_way / 0.6 / np.sqrt(wide), 1.5) ** 2
+            )
+        )
+        c2 = c2 + np.where(
+            tk.own[frm],
+            0.0,
+            dt
+            * (0.8 + 2.5 * walking)
+            * np.minimum(moving, 1.0)
+            * np.where(now == 0, np.clip(u2 / leg - 0.4, 0.0, 1.0), 1.0),
+        )
         c2 = c2 + dt * 1.5 * walking * (moving < 0.1) * (step > 6)  # nobody stands about on the way
+        idle = np.clip(1.0 - np.abs(mv[:, 2]) / dt / 1.2, 0.0, 1.0) * np.clip(
+            np.abs(wrap(aim_end - f2)) / 0.4 - 1.0, 0.0, 1.0
+        )
+        c2 = c2 + dt * (
+            1.5 * (1 - walking) * idle * (step > 6) + 0.8 * tk.stiff[frm]
+        )  # nor half round, and the head goes first
         n2 = tk.on[frm]
         # what is still to come, at the least
         turn = walking * off_way + (1 - walking) * np.abs(wrap(aim_end - f2))
@@ -245,6 +318,8 @@ def find(tk: Takes, first: np.ndarray, yaw0: float, way: M.Path2, yaw: float | N
         x = np.clip((left / leg - lengths[0]) / (lengths[1] - lengths[0]), 0.0, len(lengths) - 1.001)
         lo = x.astype(int)
         rest = tk.to_go[row, lo] * (1 + lo - x) + tk.to_go[row, lo + 1] * (x - lo)
+        # (standing still is no better than being about to turn, as long as there is something left to turn)
+        rest = np.maximum(rest, TO_TURN * np.clip(turn / 0.3 - 0.7, 0.0, 1.0))
         rest = rest + np.maximum(left - lengths[-1] * leg, 0.0) / tk.pace + TURNING * turn
         miss = np.linalg.norm(p - way.x[-1], axis=1) / leg
         done = c2 + (miss / 0.09) ** 2 * 0.5 + (wrap(aim_end - f2) / 0.17) ** 2 * 0.5
@@ -252,12 +327,18 @@ def find(tk: Takes, first: np.ndarray, yaw0: float, way: M.Path2, yaw: float | N
         i = int(np.argmin(done))
         total = c2 + rest
         # the best of those that are much the same
-        key = n2.astype(np.int64) * 4096 + (np.round(u2 / (0.05 * wide * leg)).astype(np.int64) % 64) * 64 + np.round(f2 / (0.12 * wide)).astype(np.int64) % 64
+        key = (
+            n2.astype(np.int64) * 4096
+            + (np.round(u2 / (0.05 * wide * leg)).astype(np.int64) % 64) * 64
+            + np.round(f2 / (0.12 * wide)).astype(np.int64) % 64
+        )
         key = key * 3 + now
         order = np.argsort(total, kind="stable")
         _k, one = np.unique(key[order], return_index=True)
         keep = order[np.sort(one)]
-        if len(keep) > beam:  # the best, and the best of those that are further on: someone in a corner is slower for a while
+        if (
+            len(keep) > beam
+        ):  # the best, and the best of those that are further on: someone in a corner is slower for a while
             part = (u2[keep] / (0.25 * leg)).astype(np.int64)
             by = np.lexsort((np.arange(len(keep)), part))
             starts = np.flatnonzero(np.r_[True, np.diff(part[by]) != 0])
@@ -312,7 +393,9 @@ def _joined(tk: Takes, w: _Way) -> M.Acting:
         after_ = 0 if last else _fade(tk, w.at[e - 1], w.at[e])
         hi = lo + (e - a - (1 if last else 0)) * HOP
         hi = min(hi, len(clip) - 1)
-        mid = 0 if out is None else len(out) - 1 - fade  # the frame of what is there so far that is the same moment as this take's ``lo``
+        mid = (
+            0 if out is None else len(out) - 1 - fade
+        )  # the frame of what is there so far that is the same moment as this take's ``lo``
         before = min(fade, lo, mid)
         after = min(after_, len(clip) - 1 - hi)
         idx = np.arange(lo - before, hi + after + 1)
@@ -327,14 +410,18 @@ def _joined(tk: Takes, w: _Way) -> M.Acting:
         p = p.moved(0.0, (*(out.pel[mid, :2] - p.pel[before, :2]), 0.0))
         both = out[np.arange(mid - before, len(out))], p[np.arange(0, before + fade + 1)]
         k = M.smooth(np.arange(before + fade + 1) / (before + fade))
-        out = M.cat([out[np.arange(0, mid - before)], M.mix(both[0], both[1], k), p[np.arange(before + fade + 1, len(p))]])
+        out = M.cat(
+            [out[np.arange(0, mid - before)], M.mix(both[0], both[1], k), p[np.arange(before + fade + 1, len(p))]]
+        )
     return out
 
 
 def _spread(a: M.Acting, xy: np.ndarray, yaw: float) -> M.Acting:
     """What is left to ``xy`` and ``yaw``, spread over the way: the turn where they turn, the place where they go."""
     yaw0 = a.yaw.copy()
-    turned = np.r_[0.0, np.cumsum(np.abs(np.diff(a.yaw)) + 0.15 * np.linalg.norm(np.diff(a.pel[:, :2], axis=0), axis=1) + 1e-6)]
+    turned = np.r_[
+        0.0, np.cumsum(np.abs(np.diff(a.yaw)) + 0.15 * np.linalg.norm(np.diff(a.pel[:, :2], axis=0), axis=1) + 1e-6)
+    ]
     by = (yaw - yaw0[-1]) * turned / turned[-1]
     R = M.rz(by)
     # every step of the hips turned by what has been added until then
@@ -353,10 +440,15 @@ def _spread(a: M.Acting, xy: np.ndarray, yaw: float) -> M.Acting:
     return a
 
 
-def hold(a: M.Acting, was: M.Acting) -> M.Acting:
+def hold(a: M.Acting, was: M.Acting, leg: float) -> M.Acting:
     """Feet that stay where they stand: each stretch a foot stands gets one place, the one it is at when it starts from
     ``was``, else where it stood on average; what that moves goes over in the air."""
     F = len(a)
+    side = np.array([np.cos(a.yaw[-1]), np.sin(a.yaw[-1])])
+    more = max(
+        APART * leg - float((a.ball[-1, 0, :2] - a.ball[-1, 1, :2]) @ side), 0.0
+    )  # wider than some people in the takes stop
+    came = [not a.down[:, k].all() for k in (0, 1)]
     for k in (0, 1):
         want = a.ball[:, k, :2].copy()
         runs = [(lo, hi) for lo, hi in M._runs(a.down[:, k]) if hi - lo >= 2 or lo == 0 or hi == F - 1]
@@ -367,6 +459,8 @@ def hold(a: M.Acting, was: M.Acting) -> M.Acting:
         for lo, hi in runs:
             a.down[lo : hi + 1, k] = True
             place = was.ball[-1, k, :2] if lo == 0 else np.median(want[lo : hi + 1], axis=0)
+            if hi == F - 1 and came[k]:
+                place = place + (1 - 2 * k) * more / max(sum(came), 1) * side
             fix[lo : hi + 1] = place - want[lo : hi + 1]
         if runs[0][0] > 0:
             fix[0] = was.ball[-1, k, :2] - want[0]
@@ -399,7 +493,11 @@ def go(
     # over a few steps nobody in the takes went just as far: they come out of longer or shorter ones
     for x in (1.0, 0.8, 0.62, 0.45, 0.3) if 0.05 < long < 3.0 else (1.0,):
         way = M.Path2(here + (pts - here) / size / x, 0.30 * b.leg * _wide(tk.pace))
-        tries.append((find(tk, first, float(was.yaw[-1]), way, yaw, b.leg, len(was)), way, x))
+        got = find(tk, first, float(was.yaw[-1]), way, yaw, b.leg, len(was))
+        if got.cost > 14.0 + 2.0 * way.long / tk.pace:  # lost its way: look more widely
+            more = find(tk, first, float(was.yaw[-1]), way, yaw, b.leg, len(was), 4 * BEAM)
+            got = min(got, more, key=lambda e: e.cost)
+        tries.append((got, way, x))
     w, way, x = min(tries, key=lambda e: e[0].cost - 1.2 * np.log(e[2]))
     size *= x
     a = _joined(tk, w)
@@ -417,9 +515,14 @@ def go(
     n = max(1, int(np.ceil((len(a) - 1) / tk.fps * clock * fps - 1e-6)))
     a = a.at(np.linspace(0.0, len(a) - 1, n + 1))
     t = np.arange(len(a)) / fps
-    a = M.mix(was[-1], a, M.smooth(t / (0.4 if len(was) == 1 else 0.2)), skip=("ball", "down", "yaw"))
+    left = 1.0 - M.smooth(t / (0.4 if len(was) == 1 else 0.25))
+    for n in M.VECTORS:  # what is different at the start goes away while the take plays on (nothing stops for it)
+        if n != "ball":
+            v = getattr(a, n)
+            v = v + left.reshape(-1, *([1] * (v.ndim - 1))) * (getattr(was, n)[-1] - v[0])
+            setattr(a, n, v if n == "pel" else M._unit(v))
     a.ball[..., 2] = was.ball[-1, :, 2] + M.smooth(t / 0.3)[:, None] * (a.ball[..., 2] - was.ball[-1, :, 2])
-    return hips_follow(b, hold(a, was[-1]), fps)
+    return hips_follow(b, hold(a, was[-1], b.leg), fps)
 
 
 def hips_follow(b: M.Body, a: M.Acting, fps: float) -> M.Acting:
@@ -453,13 +556,21 @@ def hips_follow(b: M.Body, a: M.Acting, fps: float) -> M.Acting:
     base[:F, :F] += 6.0 * (fps / 30.0) ** 3 * bend.T @ bend
     for r, (_i, x, y) in enumerate(runs):
         base[F + r, F + r] = 1e4 if x == 0 else 0.6 + 0.03 * (y - x)
+    # who comes to rest puts the last foot down as people stand, not turned in
+    low, high = np.repeat(lo[None], F, 0), np.repeat(hi[None], F, 0)
+    for i, x, y in runs:
+        if y == F - 1 and x > 0:
+            out_ = 1 - 2 * i
+            ends = rest[i] - 4.0 * out_, rest[i] + 14.0 * out_
+            low[-4:, i], high[-4:, i] = np.maximum(min(ends), lo[i]), np.minimum(max(ends), hi[i])
+            counts[-4:, i] = 4.0
     x = np.zeros(n)
     for _ in range(12):
         A, rhs = base.copy(), np.zeros(n)
         for i in (0, 1):
             on = of[:, i] >= 0
             now = angle[:, i] - x[:F] + np.where(on, x[F + of[:, i]], 0.0)
-            goal = np.clip(now, lo[i], hi[i])
+            goal = np.clip(now, low[:, i], high[:, i])
             act = np.flatnonzero(on & (np.abs(goal - now) > 1e-6))
             w, r, d = counts[act, i], F + of[act, i], goal[act] - angle[act, i]  # wanted: turned foot less turned hips
             A[act, act] += w
@@ -526,10 +637,28 @@ def takes(b: M.Body, gait: str) -> Takes:
         store = _store()
         own, clips = [], []
         # who goes slowly also starts, turns and stops slowly
-        quick = float(np.clip(np.sqrt(np.median([_pace(p, fps) for p, fps, _a in store[gait]]) / 0.85), 0.75, 1.4)) if gait != "walk" else 1.0
+        quick = (
+            float(np.clip(np.sqrt(np.median([_pace(p, fps) for p, fps, _a in store[gait]]) / 0.85), 0.75, 1.4))
+            if gait != "walk"
+            else 1.0
+        )
+        # the head of those people isn't quite straight on their skeleton: straight on is how they carry it going straight on
+        bias: dict[str, list] = {}
+        for p, fps, about in (*store[""], *store[gait]):
+            if about["source"][:1].isdigit():
+                a = M.in_measures(b, p, fps, about, False, 0.0)
+                on = np.abs(np.gradient(np.unwrap(a.yaw)) * fps) < 0.26
+                bias.setdefault(about["source"].split("_")[0], []).append(_head_ahead(a)[on])
+        askew = {k: float(np.median(np.concatenate(v))) for k, v in bias.items()}
         for way in ("", gait):
             for p, fps, about in store[way]:
-                a = M.in_measures(b, p, fps, about, way in ("run", "jog", "walk_rushed"), M.FISTS.get(way, 0.0), turning=True)
+                a = M.in_measures(
+                    b, p, fps, about, way in ("run", "jog", "walk_rushed"), M.FISTS.get(way, 0.0), turning=True
+                )
+                if about["source"][:1].isdigit():
+                    R = M.rz(np.radians(-askew[about["source"].split("_")[0]]))
+                    a.head_on, a.head_up = a.head_on @ R.T, a.head_up @ R.T
+                    a.pel += b.leg * CMU_HIPS * np.stack([-np.sin(a.yaw), np.cos(a.yaw), 0 * a.yaw], -1)
                 if way == "" and quick != 1.0:
                     a = a.at(np.arange(0.0, len(a) - 1 + 1e-6, quick))
                 sides = [a] if way in ONE_SIDED else [a, a.mirrored()]

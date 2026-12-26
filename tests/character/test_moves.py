@@ -76,6 +76,7 @@ def test_everything_asked_for_is_on_the_shelf_with_its_credit():
 
 def test_the_data_is_small():
     assert 0 < sum(f.stat().st_size for f in (P.DATA.parent / "motions").glob("shelf.*")) < 3e6
+    assert 0 < (P.DATA.parent / "motions" / "going.npz").stat().st_size < 3e6
 
 
 @pytest.mark.parametrize("who", list(PEOPLE))
@@ -234,6 +235,58 @@ def test_every_way_of_walking_starts_and_stops_with_planted_feet(package, gait):
         step = np.linalg.norm(np.diff(a.ball[..., :2], axis=0), axis=-1)
         assert (step * (a.down[1:] & a.down[:-1])).max() < 1e-6 and step.max() < 0.35
         assert np.linalg.norm(a.pel[-1, :2] - to) < 1e-3
+
+
+def _heads(b, a, fps=30.0):
+    """(hips, head) as they turn, degrees, of the character itself."""
+    Q, root, down = M.fit(b, a, fps)
+    got = M.cat([M.now(b, q, r) for q, r in zip(Q, root, strict=True)])
+    deg = lambda x: np.degrees(np.unwrap(x))  # noqa: E731
+    return deg(got.yaw), deg(M._heading(got.head_on)), got, down
+
+
+@pytest.mark.parametrize("who", list(PEOPLE))
+def test_turning_on_the_spot_is_how_people_turn(package, who):
+    b = M.body(rig_limits(package(who)))
+    was = M.stand_at(b, "stand", (0.0, 0.0), 0.0)
+    for turn, least, most in ((90, 0.8, 2.6), (180, 1.4, 4.0), (-135, 1.2, 3.6)):
+        a = M.step_over(b, was, (0.0, 0.0), math.radians(turn), 30.0)
+        assert least < len(a) / 30.0 < most, turn
+        assert abs(math.degrees(M.wrap(a.yaw[-1] - math.radians(turn)))) < 1.0
+        hips, head, got, down = _heads(b, a)
+        assert ((head - hips) * np.sign(hips[-1] - hips[0])).max() > 6.0, turn  # the head goes first
+        assert np.linalg.norm(got.pel[:, :2], axis=1).max() > 0.02  # the weight goes from foot to foot
+        for k in (0, 1):
+            for lo, hi in M._runs(down[:, k]):
+                p = got.ball[lo : hi + 1, k, :2]
+                assert np.linalg.norm(p - np.median(p, axis=0), axis=1).max() < SLIP
+        side = np.array([math.cos(a.yaw[-1]), math.sin(a.yaw[-1])])
+        assert (got.ball[-1, 0, :2] - got.ball[-1, 1, :2]) @ side > 0.17 * b.leg  # not one foot against the other
+
+
+@pytest.mark.parametrize("gait", ["walk", "walk_angry", "zombie", "run"])
+def test_going_back_goes_out_of_the_turn(package, gait):
+    b = M.body(rig_limits(package("man")))
+    was = M.stand_at(b, "stand", (0.0, 0.0), 0.0)
+    far = 8.0 if gait == "run" else 3.0
+    a = M.walk(b, was, np.array([[0.0, far]]), None, 30.0, gait)
+    v = np.linalg.norm(np.diff(a.pel[:, :2], axis=0), axis=1) * 30.0
+    on = np.linalg.norm(a.pel[:, :2] - a.pel[-1, :2], axis=1)
+    way = v[np.flatnonzero(v > 0.25)[0] : np.flatnonzero(on > 0.4)[-1]]
+    assert max((hi - lo + 1 for lo, hi in M._runs(way < 0.08)), default=0) < 12  # nobody stops and stands on the way
+    assert np.linalg.norm(a.pel[-1, :2] - [0.0, far]) < 1e-3
+    assert len(a) / 30.0 < (8.0 if gait == "run" else 13.0 if gait == "zombie" else 8.0)
+
+
+def test_a_new_direction_in_mid_walk_goes_on_from_the_step(scene):
+    scene.character_walk_to("Ann", [1.0, -4.0])
+    scene.character_walk_to("Ann", [3.0, -2.5], frame=48)
+    Q, a, b = played(scene)
+    fps = scene.scene.settings.fps
+    v = np.linalg.norm(np.diff(a.pel[:, :2], axis=0), axis=1) * fps
+    assert v[40:60].min() > 0.25  # they don't stop for it
+    assert np.linalg.norm(np.diff(a.ball, axis=0), axis=2).max() < 0.35
+    assert slips(a, b) < SLIP and np.linalg.norm(a.pel[-1, :2] - [3.0, -2.5]) < 0.03
 
 
 def test_facing_is_from_where_they_stop_and_the_short_way(scene):

@@ -356,7 +356,9 @@ def carry(b: Body, name: str) -> tuple[Acting, float]:
     return in_measures(b, p, fps, about, name in ("jog", "run", "walk_rushed"), FISTS.get(name, 0.0)), fps
 
 
-def in_measures(b: Body, p: np.ndarray, fps: float, about: dict, fast: bool = False, fist: float = 0.0, turning: bool = False) -> Acting:
+def in_measures(
+    b: Body, p: np.ndarray, fps: float, about: dict, fast: bool = False, fist: float = 0.0, turning: bool = False
+) -> Acting:
     """What the captured person (points ``p``) does, in this body's measures. ``fast``: they run. ``turning``: a foot that turns
     quickly takes a step, however low."""
     names = _store()[3]
@@ -611,7 +613,14 @@ class Path2:
 
 
 def walk(
-    b: Body, was: Acting, points: np.ndarray, yaw: float | None, fps: float, gait: str = "walk", speed: float = 1.0, spot=None
+    b: Body,
+    was: Acting,
+    points: np.ndarray,
+    yaw: float | None,
+    fps: float,
+    gait: str = "walk",
+    speed: float = 1.0,
+    spot=None,
 ) -> Acting:
     """From how someone stands or goes (``was``) along ``points`` (K, 2) to the last of them, ending at ease with the hips over it
     (over ``spot``, if that is a little beside it) and facing ``yaw`` (None: the way they came)."""
@@ -1050,7 +1059,9 @@ def fit(
                 floor = np.minimum(low(Q), b.ball_z) - 0.004
                 for _ in range(6):  # (more than once: the limits don't let it go all the way at once)
                     q = Q.copy()
-                    q[:, cols] += w[:, None] * (gaussian_filter1d(Q[:, cols], 1.2 * n, axis=0, mode="nearest") - Q[:, cols])
+                    q[:, cols] += w[:, None] * (
+                        gaussian_filter1d(Q[:, cols], 1.2 * n, axis=0, mode="nearest") - Q[:, cols]
+                    )
                     q = _inside(lim, q, Q)
                     # and not where that would take the foot through the floor
                     Q = np.where((low(q) < floor)[:, None], Q, q)
@@ -1138,7 +1149,7 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, firs
 
 MISS = 0.006  # metres
 TRIES = 7  # rounds of finding places the feet can stand
-JERK = 14.0  # degrees a frame (at 30 a second) an angle of a leg changes its speed by at most, more is the solver jumping
+JERK = 14.0  # degrees a frame that an angle of a leg changes its speed by at most; more is the solver jumping
 ARMS = ("clavicle", "uparm", "lowarm", "wrist")
 ROOM_TRIES = 4  # rounds of turning the arms out of the trunk
 LEGS = ("upleg", "lowleg", "talocrural", "subtalar", "ball")
