@@ -61,7 +61,8 @@ def reshape(ch, identity, assets: str = "", basis: IdentityBasis | None = None):
     sk = ch.skeleton
     ji = ch.body.joint_indices if ch.body.joint_indices is not None else basis.species.rig["joint_indices"]
     jw = ch.body.joint_weights if ch.body.joint_weights is not None else basis.species.rig["joint_weights"]
-    out.skeleton = Skeleton(list(sk.joints), list(sk.parents), refit_joints(sk.bind, sk.parents, ji, jw, old, new))
+    bind = refit_joints(sk.bind, sk.parents, ji, jw, old, new)
+    out.skeleton = Skeleton(list(sk.joints), list(sk.parents), bind, sk.collar)
     out.measurements = {**ch.measurements, "height_cm": round(float(new[:, 2].max() - new[:, 2].min()) * 100, 2)}
     if getattr(ch, "sheet", None) is not None:
         out.sheet = carry_sheet(ch.sheet, old, new)

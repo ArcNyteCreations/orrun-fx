@@ -83,7 +83,10 @@ def pose(skeleton, move: str, amount: float) -> np.ndarray:
         if axis == "hinge":
             axis = np.cross(W[j, :3, 3] - W[names.index(joint.replace("lowarm", "uparm")), :3, 3], (0, -1, 0))
         W = turned(W, skeleton.parents, j, axis, np.radians(degrees) * amount)
-    return W
+    from splatchar.skinning import world_transforms
+
+    # as the app poses it: a collarbone that rises with its arm does so here too
+    return world_transforms(skeleton, np.stack([W[k] if q < 0 else np.linalg.inv(W[q]) @ W[k] for k, q in enumerate(skeleton.parents)]))
 
 
 def judge(model, x) -> dict:

@@ -144,8 +144,8 @@ def _swept(lim, j: int, rest: np.ndarray, home: np.ndarray, A: np.ndarray):
                 rows.append(q)
     if not rows:
         return
-    R, t = lim.world(np.array(rows))
-    R0, t0 = lim.world(np.zeros((1, lim.D)))
+    R, t = lim._world(np.array(rows))
+    R0, t0 = lim._world(np.zeros((1, lim.D)))
     h = home[A]
     local = np.einsum("sba,sb->sa", R0[0, h], rest[A] - t0[0, h])
     for n in range(len(rows)):
@@ -452,7 +452,7 @@ class SoftTissue:
             rs, rj, rp = rs[r_], rj[r_], rp[r_]
             ks, km, kt = ks[k_], km[k_], kt[k_]
         if True:
-            R, t = self.lim.world(q)
+            R, t = self.lim._world(q)
             n = len(q)
             X = np.zeros((n, self.n_used, 3))
             rad = np.broadcast_to(radius, (n, self.n_used)).copy()

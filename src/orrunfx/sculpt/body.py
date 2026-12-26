@@ -62,7 +62,7 @@ def resized(ch, lengths: dict | None):
             if p == j:
                 local[c][:3, 3] *= s
     out = copy.copy(ch)
-    out.skeleton = Skeleton(list(sk.joints), list(sk.parents), world_transforms(sk, local))
+    out.skeleton = Skeleton(list(sk.joints), list(sk.parents), world_transforms(sk, local), sk.collar)
     specs = []
     for spec in ch.joint_specs:
         s = float(lengths.get(spec.joint, 1.0))
