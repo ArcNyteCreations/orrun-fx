@@ -50,6 +50,8 @@ TOKENS = {
     "dope.box.edge": "rgba(255, 255, 255, 0.63)", "dope.box.fill": "rgba(255, 255, 255, 0.08)",
     "dope.ruler": "rgba(0, 0, 0, 0.24)",
     "accent.soft": "rgba(71, 114, 179, 0.45)",  # outliner selected row
+    "button.main": "#4772b3", "button.main.ink": "#ffffff",  # the one button of a pop-up that goes ahead
+    "button.danger": "#8a2f38", "button.danger.ink": "#ffffff",  # and one that can't be taken back
     "accent.fill": "#4772b3",  # orrun-fx: backgrounds of pressed, checked and selected items (white text sits on it)
     "active": "#ffa028",  # space_view3d.active: the active object
     "select": "#ed5700",  # space_view3d.select: other selected objects
@@ -281,6 +283,7 @@ THEMES: dict[str, dict] = {
         "accent": "#38e0ff",  # painted live data only (playheads, cache bars); never a fill or an edge in the QSS
         # pressed, checked and selected fills are the latched grey; selected rows a quiet white (Gamma phase 2)
         "accent.soft": "rgba(242, 247, 250, 0.10)", "accent.fill": "#3a444c",
+        "button.main": "#c3d0d9", "button.main.ink": "#0c1318",
         "active": "#38e0ff", "select": "#2a8fc4",
         # states: each has its own colour and shape
         "state.cooking": "#ffb347", "state.stale": "#b0bac6", "state.asleep": "#b0bac6",
@@ -367,7 +370,7 @@ LIGHT_GLASS = {
     "border": "#a6b9c9", "border.strong": "#5f7586", "area.outline": "#a6b9c9",
     "text": "#0c1721", "text.hi": "#000000", "text.dim": "#2a3f50", "text.faint": "#3c5163",
     "text.disabled": "#5f7182", "text.link": "#0a4f8a",
-    "accent.soft": "rgba(20, 60, 100, 0.12)", "accent.fill": "#9fb4c5",
+    "accent.soft": "rgba(20, 60, 100, 0.12)", "accent.fill": "#9fb4c5", "button.main": "#24516f", "button.main.ink": "#ffffff",
     # live data and states, deep enough to read on pale glass (same hues as Dark)
     "accent": "#006a85", "active": "#006a85", "signal": "#006a85", "tl.playhead": "#006a85", "select": "#1a5f94",
     "state.cooking": "#8f4700", "state.stale": "#4a5c6d", "state.asleep": "#4a5c6d", "state.cached": "#044a2b",
@@ -646,6 +649,12 @@ QPushButton, QToolButton {{ background: {t["bg.button"]}; border: 1px solid {t["
 QPushButton:hover, QToolButton:hover {{ background: {t["bg.button.hover"]}; }}
 QPushButton:pressed, QToolButton:pressed, QToolButton:checked {{ background: {t["accent.fill"]}; color: {t["text.hi"]}; }}
 QToolButton:disabled {{ color: {t["text.disabled"]}; }}
+QPushButton[role="main"] {{ background: {t["button.main"]}; color: {t["button.main.ink"]}; font-weight: 600; }}
+QPushButton[role="danger"] {{ background: {t["button.danger"]}; color: {t["button.danger.ink"]}; font-weight: 600; }}
+QPushButton[role="main"]:disabled, QPushButton[role="danger"]:disabled {{ background: {t["bg.button"]}; color: {t["text.disabled"]}; }}
+QLabel#dialogTitle {{ font-weight: 600; color: {t["text.hi"]}; }}
+QLabel#dialogWords {{ color: {t["text"]}; }}
+QToolButton#dialogClose {{ background: transparent; border: none; padding: 0; min-height: 0; }}
 QToolButton#primary {{ background: {t["accent.fill"]}; color: {t["text.hi"]}; font-weight: 600; }}
 QToolButton#icon {{ background: transparent; border: none; padding: 3px; min-height: 0; }}
 QToolButton#icon:hover {{ background: {t["bg.button"]}; }}

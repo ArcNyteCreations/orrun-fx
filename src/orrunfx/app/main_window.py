@@ -52,14 +52,12 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMenu,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -176,6 +174,7 @@ from .geo_jobs import GeoJobs
 from .ladder import LadderDrag
 from .setting_fields import SettingFields
 from .worker import SimWorker, Snapshot
+from .stage import dialogs as DLG
 
 if TYPE_CHECKING:
     from .render_view import RenderView
@@ -2595,9 +2594,8 @@ class MainWindow(QMainWindow):
             if not path:
                 return
         if width is None:
-            width, ok = QInputDialog.getDouble(self, "Picture width", "How wide the whole picture is, in metres:",
-                                               1.0, 0.01, 20.0, 3)  # fmt: skip
-            if not ok:
+            width = DLG.ask_number(self, "Trace Panels", "How wide the whole picture is", 1.0, 0.01, 20.0, 3, " m", "Trace")
+            if width is None:
                 return
         g = self.pattern.garment
         if not g:
@@ -4380,8 +4378,7 @@ class MainWindow(QMainWindow):
                                               SCENE_FILTER)
         if path and not Path(path).suffix:  # typed "cake": a scene file, which Open lists
             path += ".orrun"
-            if Path(path).exists() and QMessageBox.question(
-                    self, "Save Scene As", f"{Path(path).name} is already there. Replace it?") != QMessageBox.StandardButton.Yes:
+            if Path(path).exists() and not DLG.confirm(self, "Save Scene As", f"{Path(path).name} is already there. Replace it?", "Replace", danger=True):
                 return False
         if path:
             self._save_to(path)
@@ -4559,17 +4556,14 @@ class MainWindow(QMainWindow):
         text = html.escape(result.message())  # an offline error reads "<urlopen error ...>"
         if result.newer:
             text += f'<br><br><a href="{html.escape(result.newer.url, quote=True)}">Open the release page</a>'
-        box = QMessageBox(QMessageBox.Icon.Information, "Check for Updates", text, QMessageBox.StandardButton.Ok, self)
-        box.setTextFormat(Qt.TextFormat.RichText)
-        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        box.open()
+        DLG.tell(self, "Check for Updates", text, rich=True, art="file_refresh")
 
     def about(self) -> None:
-        QMessageBox.about(
+        DLG.tell(
             self, "About orrun-fx",
             f"<b>orrun-fx {__version__}</b><br>Node-based simulation for film. GPL-3.0-or-later.<br><br>"
             "The look follows Blender's default theme, and the icons are Blender's icon set "
-            "(GPL-2.0-or-later, Blender Authors). orrun-fx is not affiliated with the Blender Foundation.",
+            "(GPL-2.0-or-later, Blender Authors). orrun-fx is not affiliated with the Blender Foundation.", rich=True,
         )
 
     def undo_history(self) -> QMenu | None:
@@ -5977,9 +5971,9 @@ class MainWindow(QMainWindow):
     def edit_marker(self, frame: int) -> None:
         """Double-click on the ruler: name (or rename) the marker at a frame."""
         existing = next((m for m in self.engine.scene.markers if m["frame"] == frame), None)
-        name, ok = QInputDialog.getText(self, "Marker", f"Name for frame {frame}:",
-                                        text=existing["name"] if existing else "")
-        if ok:
+        name = DLG.ask_name(self, "Rename Marker" if existing else "Add Marker", f"Name for frame {frame}", existing["name"] if existing else "",
+                            "Rename" if existing else "Add", empty=True)
+        if name is not None:
             self.send("add_marker", frame=frame, name=name, note=existing["note"] if existing else "")
 
     def go_to(self, frame: int) -> None:
@@ -8359,12 +8353,10 @@ class MainWindow(QMainWindow):
         if name is not None:
             self._graph_edit("create_asset", nodes=list(nodes), name=name)
             return
-        dlg = QInputDialog(self)
-        dlg.setWindowTitle("Package as an asset")
-        dlg.setLabelText("Asset name. Parameters you changed from their defaults appear on the asset node;\n"
-                         "the same name again saves a new version. It is also saved to the asset library.")
+        dlg = DLG.NameBox(self, "Package as an Asset", "Asset name", go="Package", words="Parameters you changed from their defaults appear on "
+                          "the asset node. The same name again saves a new version. It is also saved to the asset library.")
         dlg.setAttribute(Qt.WA_DeleteOnClose)
-        dlg.textValueSelected.connect(lambda t: t.strip() and self._graph_edit("create_asset", nodes=list(nodes),
+        dlg.done_with.connect(lambda t: t.strip() and self._graph_edit("create_asset", nodes=list(nodes),
                                                                               name=t.strip()))
         self.asset_dialog = dlg
         dlg.open()
@@ -9774,14 +9766,11 @@ class MainWindow(QMainWindow):
         prev = getattr(self, "expression_dialog", None)
         if prev is not None:
             prev.close()
-        dlg = QInputDialog(self)
-        dlg.setWindowTitle(f"Expression for {node}.{chan}")
-        dlg.setLabelText("F = frame, T = seconds, value = keyed value, ch(\"node.param\") reads another parameter.\n"
-                         "Functions: sin cos sqrt abs min max clamp lerp fit smoothstep noise rand floor ceil round…\n"
-                         "Leave empty to remove the expression.")
-        dlg.setTextValue(old)
+        dlg = DLG.NameBox(self, f"Expression for {node}.{chan}", "Expression", old, "Set", empty=True, words="F = frame, T = seconds, value = keyed "
+                          "value, ch(\"node.param\") reads another parameter.\nFunctions: sin cos sqrt abs min max clamp lerp fit smoothstep "
+                          "noise rand floor ceil round…\nLeave it empty to remove the expression.")
         dlg.setAttribute(Qt.WA_DeleteOnClose)
-        dlg.textValueSelected.connect(lambda t: self._anim_edit("set_expression", node, chan, expression=t))
+        dlg.done_with.connect(lambda t: self._anim_edit("set_expression", node, chan, expression=t))
         self.expression_dialog = dlg
         dlg.destroyed.connect(lambda *_: setattr(self, "expression_dialog", None))
         dlg.open()
@@ -11305,13 +11294,7 @@ class MainWindow(QMainWindow):
 
     def _ask_save(self) -> str:
         name = Path(self.scene_path).name if self.scene_path else "this scene"
-        box = QMessageBox(QMessageBox.Question, "Save Changes", f"Save changes to {name} before closing?", parent=self)
-        save = box.addButton("Save", QMessageBox.AcceptRole)
-        drop = box.addButton("Don't Save", QMessageBox.DestructiveRole)
-        box.setEscapeButton(box.addButton("Cancel", QMessageBox.RejectRole))
-        box.setDefaultButton(save)
-        box.exec()
-        return "save" if box.clickedButton() is save else "discard" if box.clickedButton() is drop else "cancel"
+        return DLG.ask_save(self, "Save Changes", f"Save changes to {name} before closing?")
 
     def closeEvent(self, e):
         if not self._may_close():
@@ -11451,17 +11434,9 @@ class MainWindow(QMainWindow):
         return "kept" if found else "none"
 
     def _ask_recovery(self, text: str, newer: Path | None = None) -> str:
-        box = QMessageBox(QMessageBox.Question, "Recover Scene", text, parent=self)
-        file = box.addButton(f"Open {newer.name}", QMessageBox.AcceptRole) if newer is not None else None
-        rec = box.addButton("Recover Older Autosave" if file is not None else "Recover", QMessageBox.AcceptRole)
-        dis = box.addButton("Discard", QMessageBox.DestructiveRole)
-        box.addButton("Decide Later", QMessageBox.RejectRole)
-        box.setDefaultButton(file or rec)
-        box.setWindowFlag(Qt.WindowStaysOnTopHint)  # it holds the window until answered: never behind another app
-        box.exec()
-        if file is not None and box.clickedButton() is file:
-            return "open"
-        return "recover" if box.clickedButton() is rec else "discard" if box.clickedButton() is dis else "later"
+        rows = [("open", f"Open {newer.name}", "main"), ("recover", "Recover Older Autosave", "")] if newer is not None else [("recover", "Recover", "main")]
+        return DLG.choose(self, "Recover Scene", text, [*rows, ("discard", "Discard", "danger"), ("later", "Decide Later", "cancel")], "recover_last",
+                          on_top=True) or "later"
 
 
 def _clear_layout(layout) -> None:

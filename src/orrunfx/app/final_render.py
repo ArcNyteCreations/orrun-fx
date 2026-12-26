@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from ..core import render_options as RO
@@ -37,6 +37,7 @@ from ..core.render_camera import camera_of
 from ..audio.voice.onto_video import problem, sounds_of
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
+from .stage import dialogs as DLG
 
 
 # -- the shot -------------------------------------------------------------------------------------------------------
@@ -536,11 +537,11 @@ def _scrolled(page: QWidget) -> QScrollArea:
     return s
 
 
-class RenderSettingsDialog(QDialog):
+class RenderSettingsDialog(DLG.GlassDialog):
     """Render > Render Settings: the scene's final render settings (one undo step when applied)."""
 
     def __init__(self, window, embedded: bool = False):
-        super().__init__(window)
+        super().__init__(window, "render_still", framed=not embedded)
         self.win = window
         self.embedded = embedded  # the Render tab of the right stack: Apply keeps it open, Revert reloads the scene's
         if embedded:
@@ -725,6 +726,8 @@ class RenderSettingsDialog(QDialog):
             buttons.accepted.connect(lambda: self.apply())
             buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
+        if not embedded:
+            self.resize(620, 680)
 
     def reload(self) -> None:
         """Show the scene's render settings (after an undo, a loaded scene or Revert)."""

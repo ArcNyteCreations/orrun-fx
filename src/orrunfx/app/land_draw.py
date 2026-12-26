@@ -15,13 +15,14 @@ import threading
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout,
                                QWidget)
 
 from ..render.node_look import NODE_TOKENS
 from ..core.plant_commands import SCATTERS, last_of, map_picture, marks_of
 from .draw_modes import DrawMode, _Box, _fit
 from .sculpt_mode import col
+from .stage import dialogs as DLG
 
 TOOLS = (("move", "Move", "Move points and spots; pick one to change its own width and strength"), ("brush", "Brush", "Paint by hand"),
          ("line", "Line", "Click point after point; double-click or Enter ends the line"), ("spot", "Spot", "Press in the middle and drag out its size"),
@@ -831,8 +832,8 @@ class YourMaps(QWidget):
         self.sync()
 
     def ask(self) -> None:
-        name, ok = QInputDialog.getText(self, "Add a map", "What is it called?")
-        if ok and name.strip():
+        name = DLG.ask_name(self, "Add Map", "Name", go="Add")
+        if name:
             self.add(name)
 
     def lay_down(self, what: str, says: dict) -> None:

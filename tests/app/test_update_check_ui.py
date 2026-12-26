@@ -7,7 +7,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from orrunfx.app.stage.dialogs import Message
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx import updates as U  # noqa: E402
@@ -35,9 +36,9 @@ def test_check_for_updates(app, monkeypatch, tmp_path):
     try:
         assert w.act_check_updates in next(b.menu() for b in w.top_menus if b.text() == "Help").actions()
         w.act_check_updates.trigger()  # "auto" on a pre-release build = preview
-        wait_until(lambda: [b for b in w.findChildren(QMessageBox) if b.isVisible()], 10, pump=app.processEvents)
-        box = next(b for b in w.findChildren(QMessageBox) if b.isVisible())
-        assert asked == ["preview"] and "99.0.0-rc.1" in box.text() and "example.invalid/r" in box.text()
+        wait_until(lambda: [b for b in w.findChildren(Message) if b.isVisible()], 10, pump=app.processEvents)
+        box = next(b for b in w.findChildren(Message) if b.isVisible())
+        assert asked == ["preview"] and "99.0.0-rc.1" in box.words.text() and "example.invalid/r" in box.words.text()
         box.close()
         prefs.set("updates.channel", "stable")
         w.check_updates()
@@ -49,11 +50,11 @@ def test_check_for_updates(app, monkeypatch, tmp_path):
         assert len(asked) == 2
         w._update_checked(U.Result("preview", "0.1.0-rc.1", fake_check("preview").newer), False)
         assert "99.0.0-rc.1" in w.notice_label.text()
-        for b in w.findChildren(QMessageBox):
+        for b in w.findChildren(Message):
             b.close()
         w._update_checked(U.Result("preview", "0.1.0-rc.1", error="URLError: <urlopen error offline>"), True)
-        box = next(b for b in w.findChildren(QMessageBox) if b.isVisible())
-        assert "&lt;urlopen error offline&gt;" in box.text()  # the reason shows; Qt would hide it as a tag
+        box = next(b for b in w.findChildren(Message) if b.isVisible())
+        assert "&lt;urlopen error offline&gt;" in box.words.text()  # the reason shows; Qt would hide it as a tag
         box.close()
     finally:
         w.close()

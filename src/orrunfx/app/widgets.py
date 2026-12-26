@@ -202,15 +202,10 @@ class EditorFocus(QObject):
 
 
 def colour_dialog(colour, parent=None, title: str = ""):
-    """Qt's colour picker with its numbers in sight (the arrows ate them) and nothing chosen yet."""
-    from PySide6.QtWidgets import QAbstractSpinBox, QColorDialog
+    """The colour picker (stage/dialogs.py), nothing chosen yet."""
+    from .stage.dialogs import ColourDialog
 
-    d = QColorDialog(colour, parent) if colour is not None else QColorDialog(parent)
-    if title:
-        d.setWindowTitle(title)
-    for b in d.findChildren(QAbstractSpinBox):
-        b.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-    return d
+    return ColourDialog(colour, parent, title)
 
 
 def pick_colour(colour, parent=None, title: str = ""):

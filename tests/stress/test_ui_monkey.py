@@ -878,9 +878,9 @@ def a_window(r, w):
         from orrunfx.app import main_window as MW
 
         w.act_check_updates.trigger()
-        wait_until(lambda: [b for b in w.findChildren(MW.QMessageBox) if b.isVisible()], 10,
+        wait_until(lambda: [b for b in w.findChildren(MW.DLG.Message) if b.isVisible()], 10,
                    pump=QApplication.processEvents)
-        for b in w.findChildren(MW.QMessageBox):
+        for b in w.findChildren(MW.DLG.Message):
             b.close()
     elif op == "components":  # Help > Components: tick things about, never start a download
         d = w.show_components()

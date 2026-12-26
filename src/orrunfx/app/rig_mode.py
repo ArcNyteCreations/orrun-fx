@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QInputDialog, QWidget
+from PySide6.QtWidgets import QWidget
 
 from ..core import scene_objects as SO
 from ..rig import solve as K
@@ -32,6 +32,7 @@ from ..rig import spec as S
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from .rig_bones import TOOL_WORDS, BoneTools
 from .theme import TOKENS
+from .stage import dialogs as DLG
 
 GIZMO_PX = 46.0  # hinge arc radius on screen
 RULER_MAX = 0.6  # m of a slider's ruler drawn when it has no limits
@@ -447,10 +448,10 @@ class RigMode(QObject, BoneTools):
 
     def save_part(self) -> None:
         """The whole rig, or only the bodies of the picked parts, under a name in the Library."""
-        name, ok = QInputDialog.getText(self.win, "Save Rig Part", "Name:")
-        if ok and name.strip():
+        name = DLG.ask_name(self.win, "Save Rig Part", "Name", go="Save", words="It goes into the Library, with its joints and their settings.")
+        if name:
             bodies = list(dict.fromkeys(b for b in map(self.body_of_part, self.parts) if b))
-            self.send("rig_part_save", name=name.strip(), **({"bodies": bodies} if bodies else {}))
+            self.send("rig_part_save", name=name, **({"bodies": bodies} if bodies else {}))
 
     def bind(self) -> None:
         """B: the picked parts become one body (named after the first part, or the body it is already in)."""
