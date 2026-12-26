@@ -604,12 +604,13 @@ def liquid_sound(scene: BakedScene, seed: int = 0, device: str = "cpu", splash_s
     for o in scene.objects:
         if not o.dynamic:
             continue
-        was_in = None
+        was_in, thick = None, float(np.ptp(o.vertices, axis=0).min())
         for k in range(scene.frames):
             w = o.world(k)
             lo, hi = w.min(0), w.max(0)
             top = liquid_top(q.frame(k)[0], lo, hi, sp)
-            inside = bool(top is not None and lo[2] < top)
+            # (out again only when clear of it, as in render.py: a rebound in the hole it made is no second plop)
+            inside = bool(top is not None and lo[2] < top + (0.25 * thick if was_in else 0.0))
             if was_in is False and inside:
                 w0 = o.world(k - 1)
                 vz = (lo[2] - w0.min(0)[2]) / dt
@@ -619,7 +620,7 @@ def liquid_sound(scene: BakedScene, seed: int = 0, device: str = "cpu", splash_s
                     t = (k - 1 + frac) * dt
                     pos = (0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), top)
                     speed, mass = float(-vz), mass_of(o)
-                    water = water.extend(entry_bubbles(t, pos, speed, mass, float(np.ptp(o.vertices, axis=0).min()), rng))
+                    water = water.extend(entry_bubbles(t, pos, speed, mass, thick, rng))
                     splashes.append(SoundEvent(t, "splash", o.name, q.name, material_name(o), "water", pos, (0.0, 0.0, 1.0),
                                                mass * speed, speed, 0.0))  # fmt: skip
             was_in = inside

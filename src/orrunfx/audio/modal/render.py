@@ -296,7 +296,8 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
                     surf = bub.top(q[i, :3], min(b.half_extents), bool(inside[i]))
                     bottom = q[i, 2] - b.half_extents[2]
                     was = inside[i]
-                    inside[i] = bottom < surf
+                    # (out again only when clear of it: a rebound off the floor in the hole it made is no second plop)
+                    inside[i] = bottom < surf + (0.5 * min(b.half_extents) if was else 0.0)
                     vz = (q[i, 2] - prev_q[i, 2]) / dt_frame
                     if inside[i] and not was and vz < -0.2:
                         entries.append((t_now - dt_frame / 2, i, (q[i, 0], q[i, 1], surf), -vz))
