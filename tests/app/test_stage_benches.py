@@ -8,6 +8,8 @@ import pytest
 from PySide6.QtCore import QRect, QSettings
 from PySide6.QtWidgets import QApplication
 
+from orrunfx_testing import wait_until
+
 from orrunfx.app import theme as T
 from orrunfx.app.main_window import MainWindow
 from orrunfx.app.stage.bench import (
@@ -20,6 +22,8 @@ from orrunfx.app.stage.bench import (
     pin_layout,
     shot_share,
 )
+
+from orrunfx.core.commands import CommandError
 
 SIZES = [(1600, 900), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160), (1600, 1200)]
 
@@ -127,6 +131,46 @@ def test_tabs_switch_panels_inside_a_group(win, app):
     w.toggle_drawer("Graph", True)  # the toolbar's Graph button brings its tab back
     _settle(app)
     assert st.drawers["Graph"].is_open and st.bench.active[0] == "Graph"
+
+
+def test_pinning_leaves_a_sidebar_page_in_the_sidebar(win, app):
+    """The open sidebar page is among the open panels, and pinning took it into the frame: nothing was placed after."""
+    st = win.stage
+    st.close_pinned()
+    win.stage_open = ["Lens", "Timeline"]
+    st.set_drawers({"Lens", "Timeline"})
+    st.pin_to("bottom")
+    _settle(app)
+    assert st.bench.groups == [["Timeline"]] and st.drawers["Timeline"].pinned
+    st.close_pinned()
+    st.set_drawers({"Render"})
+    st.pin_to("right")  # a sidebar page alone: nothing to pin
+    assert st.bench.edge is None and st.bench.groups == []
+
+
+def test_settings_wait_when_the_scene_changes_under_them(win, app, monkeypatch):
+    """The command thread takes the picked thing out while its settings are being built."""
+    build, tries = win._build_props, []
+
+    def racing():
+        tries.append(1)
+        if len(tries) == 1:
+            win.engine.changes += 1
+            win.engine.get_node("gone")
+        build()
+
+    monkeypatch.setattr(win, "_build_props", racing)
+    win._fill_props()
+    assert len(tries) == 1
+    wait_until(lambda: len(tries) == 2, 5.0, pump=app.processEvents)
+    assert win.params_layout.count() > 0
+
+    def wrong():
+        win.engine.get_node("gone")
+
+    monkeypatch.setattr(win, "_build_props", wrong)
+    with pytest.raises(CommandError):  # nothing changed meanwhile: a fault of the panel's own is not hidden
+        win._fill_props()
 
 
 def test_frame_menu_floats_and_pins_to_the_other_edge(win, app):

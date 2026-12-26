@@ -4,6 +4,7 @@ log, play carries on from the last checkpoint, and nothing in the app reads the 
 
 import functools
 import os
+import threading
 
 import pytest
 
@@ -97,3 +98,68 @@ def test_bake_then_reset_is_logged_and_closing_deletes_the_frames(app, tmp_path,
         w.cancel_cook()
         w.close()
     assert not orc.exists()
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_quick_edits_build_the_last_scene_and_not_each_one(app, monkeypatch):
+    """Each edit asks for a build. One that is still waiting when the scene was edited again is passed over."""
+    monkeypatch.delenv("ORRUNFX_SIM_PROCESS", raising=False)
+    w = MainWindow(end_frame=12)
+    try:
+        w.show()
+        w.autocook_btn.setChecked(False)
+        built, asked = [], threading.Event()
+        run = w.worker._run_live
+
+        def held(name, args):  # the first build is on its way until every edit has asked for its own
+            built.append(name)
+            assert asked.wait(120)
+            return run(name, args)
+
+        monkeypatch.setattr(w.worker, "_run_live", held)
+        w.send("create_object", kind="rigid_box", name="crate", position=[0.0, 0.0, 1.0], half_extents=[0.2, 0.2, 0.2])
+        w._scene_changed(0)
+        wait(app, lambda: built)
+        for z in (2.0, 3.0, 4.0, 5.0, 6.0):
+            w.send("set_param", name="crate", param="position", value=[0.0, 0.0, z])
+            w._scene_changed(0)
+        asked.set()
+        wait(app, lambda: not w.busy and not w.pending)
+        assert built == ["build", "build"], "the first and the last, none between"
+        assert w.engine.get_object("crate")["position"][2] == pytest.approx(6.0)
+        assert w.worker._live_scene == (w.engine.scene, w.engine.changes)
+        assert w.viewport.snapshot is not None and w.viewport.snapshot.frame == 0
+        w.send("build")  # asked for alone, it runs
+        wait(app, lambda: not w.busy and not w.pending)
+        assert built == ["build"] * 3
+    finally:
+        asked.set()
+        w.stop()
+        w.cancel_cook()
+        w.close()
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_setting_changed_and_put_back_at_once_keeps_every_played_frame(app, monkeypatch):
+    """The first of the two builds is passed over, and the scene is again the one that played."""
+    monkeypatch.setenv("ORRUNFX_CHECKPOINT_SECONDS", "0")
+    monkeypatch.delenv("ORRUNFX_SIM_PROCESS", raising=False)
+    w = MainWindow(end_frame=12)
+    try:
+        w.show()
+        w.autocook_btn.setChecked(False)
+        w.send("create_object", kind="rigid_box", name="crate", position=[0.0, 0.0, 1.0], half_extents=[0.2, 0.2, 0.2])
+        w._scene_changed(0)
+        w.send("step", frames=6)
+        wait(app, lambda: not w.busy and not w.pending and 6 in w.frames)
+        for z in (2.0, 1.0):
+            w.send("set_param", name="crate", param="position", value=[0.0, 0.0, z])
+            w._scene_changed(6)
+        wait(app, lambda: not w.busy and not w.pending)
+        newest = max(w.frames)
+        assert sorted(w.frames) == list(range(newest + 1)), "no frame before the newest is missing"
+        assert newest == w.worker.sim_frame
+    finally:
+        w.stop()
+        w.cancel_cook()
+        w.close()
