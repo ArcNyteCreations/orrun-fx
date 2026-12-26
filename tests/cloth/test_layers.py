@@ -336,14 +336,15 @@ def test_zozo_silk_lies_flush_on_a_lumpy_bodysuit_and_onto_the_skin_through_its_
     assert d_skin[mid].min() > 0.0005, "never through the skin"
 
 
-def test_a_belt_goes_round_the_folds_of_draped_cloth():
+@pytest.mark.parametrize("beside", [0.33, 0.29])  # well clear, and so near that its inner side is within reach of the belt
+def test_a_belt_goes_round_the_folds_of_draped_cloth(beside):
     """The coat hangs in deep folds; a belt cut to the body starts inside them. It is laid round them, flat, and the coat stays put."""
     from orrunfx.cloth.layers import lay_over
     from orrunfx.solvers.skin_folds import folded_over
 
     coat, ct, ang = tube(0.17)
     coat[:, :2] *= (1.0 + 0.2 * np.sin(9 * ang))[:, None]
-    arm, at, _ = tube(0.05, centre=(0.33, 0.0))  # a sleeve beside it
+    arm, at, _ = tube(0.05, centre=(beside, 0.0))  # a sleeve beside it
     belt, bt, turn = tube(0.18, 1.08, 1.12, h=0.013)
     body = tube(0.14)[:2]
     was = coat.copy()

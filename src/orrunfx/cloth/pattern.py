@@ -469,7 +469,9 @@ def _mesh_outline(outline, h: float, edge_counts: list[int] | None = None, holes
     e1, e2 = uv[tri[:, 1]] - uv[tri[:, 0]], uv[tri[:, 2]] - uv[tri[:, 0]]
     flip = (e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) < 0
     tri[flip] = tri[flip][:, [0, 2, 1]]
-    tri = tri[np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) > 1e-14 * h * h]
+    # points along a slanted straight edge are in line only to rounding, so Delaunay can lay a triangle with no area on them
+    long = np.maximum((e1 * e1).sum(1), (e2 * e2).sum(1))
+    tri = tri[np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) > 1e-9 * long]
 
     # every outline segment must be a triangle edge
     have = {tuple(sorted(e)) for t in tri for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}

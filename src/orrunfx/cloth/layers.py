@@ -178,6 +178,21 @@ def stack_layers(
     return moved
 
 
+def _round(tris: np.ndarray, x: np.ndarray, close) -> np.ndarray:
+    """Of the triangles at a belt's height, those of the parts that lie under it: of each part that hangs together there, more than half has to be
+    ``close``. A sleeve hangs beside a belt, even where its folds touch it."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    if not len(tris):
+        return tris
+    ids, t = np.unique(tris, return_inverse=True)
+    t = t.reshape(-1, 3)
+    part = connected_components(coo_matrix((np.ones(2 * len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), shape=(len(ids), len(ids))), directed=False)[1]
+    share = np.bincount(part, close(x[ids])) / np.bincount(part)
+    return tris[share[part[t[:, 0]]] > 0.5]
+
+
 def _wrap(sheet: dict, worn: Sequence[dict]) -> float:
     """Widen a belt or sash that lies round the body until it goes round the folds under it, as if pulled tight over them. The same step out
     for all of it in one direction, so it stays a flat band. Returns the widest step [m]."""
@@ -198,11 +213,12 @@ def _wrap(sheet: dict, worn: Sequence[dict]) -> float:
     under = []
     for w in worn:
         p, t = np.asarray(w["positions"], float), np.asarray(w["triangles"], int)
+        t = _round(t[((p[t][:, :, 2] > low) & (p[t][:, :, 2] < high)).any(axis=1)], p, lambda q: polar(q)[1] < np.interp(polar(q)[0], turn, near) + BESIDE)
+        p = p[np.unique(t)] if len(t) else p[:0]
+        t = np.searchsorted(np.unique(t), t)
         under += [p, p[t].mean(axis=1), 0.5 * (p[t[:, 0]] + p[t[:, 1]]), 0.5 * (p[t[:, 1]] + p[t[:, 2]]), 0.5 * (p[t[:, 2]] + p[t[:, 0]])]
     u = np.concatenate(under)
     u = u[(u[:, 2] > low) & (u[:, 2] < high)]
-    a, r = polar(u)
-    u = u[r < np.interp(a, turn, near) + BESIDE]  # (sleeves hang beside a belt, not under it)
     if len(u) < 3:
         return 0.0
     corners = u[ConvexHull(u[:, :2]).vertices, :2]
