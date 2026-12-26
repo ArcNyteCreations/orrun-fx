@@ -130,7 +130,7 @@ def full_body_gate(
     import warp as wp
 
     from orrunfx.character.core.full_body import zanatomy_body
-    from orrunfx.character.core.flesh.pose import world_from_spec
+    from orrunfx.character.core.skinning import world_from_spec
 
     th = {**BODY_THRESHOLDS, **(thresholds or {})}
     ch = zanatomy_body()

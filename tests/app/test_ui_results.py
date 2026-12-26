@@ -152,7 +152,7 @@ def test_every_app_module_that_starts_threads_delivers_through_ui_results():
 
 def test_the_pose_tools_results_belong_to_the_window(app):
     """RigControls is not a QObject (rig_controls.py): its UiResults is a child of the window, so Qt drops the live
-    flesh's queued meshes with the window, and a new LiveFlesh supersedes the old one's."""
+    flesh's queued meshes with the window, and a new LiveSkin supersedes the old one's."""
     from orrunfx.app import rig_controls as RC
 
     win = QWidget()

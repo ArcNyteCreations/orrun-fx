@@ -91,7 +91,7 @@ def test_bad_muscle_mode(arm):
 
 
 def test_full_body_muscles_stay_apart():
-    from orrunfx.character.core.flesh.pose import world_from_spec
+    from orrunfx.character.core.skinning import world_from_spec
     from orrunfx.character.core.full_body import zanatomy_body
 
     ch = zanatomy_body()

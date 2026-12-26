@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Motion made with the animator's tools through the bones and muscles under the skin (docs/plans/animation-tools.md
+"""Motion made with the animator's tools on the skin the skeleton carries (docs/plans/animation-tools.md
 A10), on a free imported body that is not ours: poses from a whole-body drag, live in-betweens and an accepted physics
 ghost tear and fold the skin no more than the same turns keyed by hand, and nothing jumps between frames. The same motion
 then goes through the simulated muscle, fat and skin (docs/FLESH.md), on one arm.
@@ -19,8 +19,8 @@ pytest.importorskip("scipy")
 
 from orrunfx.character import motion as M
 from orrunfx.core.commands import Engine
-from orrunfx.core.liveflesh import FleshProcess
-from orrunfx.solvers.character import pose_at, rig_limits
+from orrunfx.scene.scene import Character
+from orrunfx.solvers.character import pose_at, posed_skin, rig_limits
 
 BODIES = Path(__file__).resolve().parents[1] / "data" / "bodies" / "makehuman.npz"
 FPS = 24.0
@@ -42,8 +42,8 @@ class Skin:
     """The posed skin's faults, each frame measured against the body at rest."""
 
     def __init__(self, package):
-        self.flesh, self.build = FleshProcess(), ("guest", package, (0.0, 0.0, 0.0), {}, "cpu")
-        self.rest, self.tris, _ = self.pose({})
+        self.body = Character("guest", package)
+        self.rest, self.tris = posed_skin(self.body, {})
         t = self.tris
         self.edges = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1), axis=0)
         self.length = self._lengths(self.rest)
@@ -55,8 +55,7 @@ class Skin:
         self.volume = self._volume(self.rest)
 
     def pose(self, euler):
-        pts, tris, _ms = self.flesh.pose(self.build, {k: [float(x) for x in v] for k, v in euler.items()})
-        return np.asarray(pts, float), np.asarray(tris), _ms
+        return posed_skin(self.body, euler)[0]
 
     def _lengths(self, p):
         return np.linalg.norm(p[self.edges[:, 0]] - p[self.edges[:, 1]], axis=1)
@@ -92,22 +91,19 @@ def motions_of(e, body, side="r"):
     yield "with the ghost", e.scene.find("hero")
 
 
-def test_tool_made_motion_goes_through_the_muscles(body):
+def test_tool_made_motion_bends_the_skin_no_worse_than_keys(body):
     frames = np.arange(0, 25, 2)
     motions = {name: [pose_at(c, f / FPS) for f in frames] for name, c in motions_of(Engine(), body)}
 
     skin, report = Skin(body), {}
-    try:
-        for name, poses in motions.items():
-            pts = [skin.pose(q)[0] for q in poses]
-            bad = [skin.faults(p) for p in pts]
-            step = [float(np.linalg.norm(b - a, axis=1).max()) for a, b in zip(pts, pts[1:], strict=False)]
-            report[name] = {"torn": max(b["torn"] for b in bad), "folded": max(b["folded"] for b in bad),
-                            "volume": max(abs(b["volume"]) for b in bad), "step_mm": 1000 * max(step),
-                            "finite": all(b["finite"] for b in bad)}  # fmt: skip
-        report["rest"] = skin.faults(skin.rest)
-    finally:
-        skin.flesh.close()
+    for name, poses in motions.items():
+        pts = [skin.pose(q) for q in poses]
+        bad = [skin.faults(p) for p in pts]
+        step = [float(np.linalg.norm(b - a, axis=1).max()) for a, b in zip(pts, pts[1:], strict=False)]
+        report[name] = {"torn": max(b["torn"] for b in bad), "folded": max(b["folded"] for b in bad),
+                        "volume": max(abs(b["volume"]) for b in bad), "step_mm": 1000 * max(step),
+                        "finite": all(b["finite"] for b in bad)}  # fmt: skip
+    report["rest"] = skin.faults(skin.rest)
     if os.environ.get("ORRUNFX_FLESH_REPORT"):
         Path(os.environ["ORRUNFX_FLESH_REPORT"]).write_text(json.dumps(report, indent=1))
     ref = report["by hand"]

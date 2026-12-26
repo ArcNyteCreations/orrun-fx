@@ -458,13 +458,6 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return rendered.warm_main(raw[1:])
-    if raw[:1] == ["--liveflesh"]:  # ... and the Pose tool's live flesh, so it never waits on the window
-        from ..components import activate
-        from ..core import liveflesh
-
-        activate()
-        install_kernels()
-        return liveflesh.serve()
     if raw[:1] == ["--voicefx"]:  # ... and voice FX away from Warp: pedalboard/Praat are GPL-only (docs/LICENSING.md)
         from ..audio.voice import fxworker
 

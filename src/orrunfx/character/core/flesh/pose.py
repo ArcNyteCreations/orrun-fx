@@ -18,9 +18,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..skinning import world_from_spec
 from .solver import FleshSettings, FleshSolver
 
-__all__ = ["PosedSkin", "pose_skin", "simulate_skin", "world_from_spec"]
+__all__ = ["PosedSkin", "pose_skin", "simulate_skin"]
 
 
 @dataclass
@@ -33,16 +34,6 @@ class PosedSkin:
     normals: np.ndarray
     frames: int = 0
     settled: bool = True
-
-
-def world_from_spec(ch, pose_spec: dict | None, amount: float = 1.0) -> np.ndarray:
-    """Joint world matrices for ``{joint: [x, y, z] degrees}``, scaled by ``amount`` (0 = rest)."""
-    from ..skinning import euler_xyz, rotate_about_joint, world_transforms
-
-    sk = ch.skeleton
-    spec = pose_spec or {}
-    local = rotate_about_joint(sk, {j: euler_xyz(np.asarray(d, np.float64) * amount) for j, d in spec.items()})
-    return world_transforms(sk, local)
 
 
 def _solver(ch, settings, device) -> FleshSolver:

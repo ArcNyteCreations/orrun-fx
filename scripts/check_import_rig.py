@@ -63,16 +63,17 @@ def private_folder():
 
 
 def anatomy(mesh: str, up: str, height: float) -> dict:
-    """The package's own bones and muscles: how many, what they do to the posed skin, and whether they can be edited."""
+    """The package's own bones and muscles: how many, how its skin poses in the app, and whether they can be edited."""
     from pathlib import Path
 
     from orrunfx.character.core.muscles import MuscleField
     from orrunfx.character.core.package import publish, read_character
 
     from orrunfx.character.import_body import import_package
-    from orrunfx.core.liveflesh import FleshProcess
+    from orrunfx.scene.scene import Character
     from orrunfx.skeleton import body as B
     from orrunfx.skeleton import from_character
+    from orrunfx.solvers.character import posed_skin
 
     with private_folder() as tmp:
         t0 = time.time()
@@ -85,30 +86,15 @@ def anatomy(mesh: str, up: str, height: float) -> dict:
         out: dict = {"package_seconds": round(time.time() - t0, 1), "muscles": len(ch.muscles),
                      "bones": sum(len(s.bone_chains) + len(s.extra_segments) for s in ch.joint_specs),
                      "ligaments": len(ch.ligaments), "poses": {}}  # fmt: skip
-        flesh, build = FleshProcess(), ("check", package, (0.0, 0.0, 0.0), {}, "cpu")
-        try:
-            t0 = time.time()
-            still = flesh.pose(build, {})[0]
-            out["flesh_build_seconds"] = round(time.time() - t0, 1)
-            out["rest_moved_mm"] = round(1000 * float(np.linalg.norm(still - v, axis=1).max()), 3)
-            for sd in "lr":
-                for name, pose in poses(sk, sd).items():
-                    euler = {k: list(x) for k, x in B.pose_rotations(sk, pose).items()}
-                    q, _, ms = flesh.pose(build, euler)
-                    q = np.asarray(q, np.float64)
-                    skinned = B.skin_points(sk, v, ch.body.joint_indices, ch.body.joint_weights,
-                                            sk.world(sk.local_from_dofs(pose)))  # fmt: skip
-                    off = 1000 * np.linalg.norm(q - skinned, axis=1)
-                    out["poses"][f"{sd}_{name}"] = {
-                        **surface(q, f, e, rest, V0), "finite": bool(np.isfinite(q).all()), "ms": round(ms),
-                        "moved_by_anatomy_mm": [round(float(np.percentile(off, p)), 2) for p in (50, 99, 100)],
-                    }  # fmt: skip
-            arm = [m.name for m in ch.muscles if "l_lowarm" in (m.origin_joint, m.insertion_joint)]
-            bend = {k: list(x) for k, x in B.pose_rotations(sk, poses(sk, "l")["elbow_90"]).items()}
-            a, b = (np.asarray(flesh.pose(build, bend, act)[0]) for act in (None, dict.fromkeys(arm, 1.0)))
-            out["arm_muscles_tensed_move_skin_mm"] = round(1000 * float(np.linalg.norm(a - b, axis=1).max()), 2)
-        finally:
-            flesh.close()
+        person = Character("check", package)
+        out["rest_moved_mm"] = round(1000 * float(np.linalg.norm(posed_skin(person, {})[0] - v, axis=1).max()), 3)
+        for sd in "lr":
+            for name, pose in poses(sk, sd).items():
+                t0 = time.perf_counter()
+                q = np.asarray(posed_skin(person, {k: list(x) for k, x in B.pose_rotations(sk, pose).items()})[0], np.float64)
+                ms = 1000 * (time.perf_counter() - t0)
+                out["poses"][f"{sd}_{name}"] = {**surface(q, f, e, rest, V0), "finite": bool(np.isfinite(q).all()), "ms": round(ms)}
+        arm = [m.name for m in ch.muscles if "l_lowarm" in (m.origin_joint, m.insertion_joint)]
         # what add_muscle and set_muscle do, without their anatomy report: change the list, publish, read it back
         import copy
 

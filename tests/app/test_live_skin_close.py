@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""issue 388: the Pose tool's live flesh must never call back into a window that is closing. A pose that finishes
+"""issue 388: the Pose tool's live skin must never call back into a window that is closing. A pose that finishes
 after ``close`` (or whose signal was already queued) is dropped, and the window's close stops the flesh first."""
 
 import threading
@@ -12,19 +12,18 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx.app import rig_controls as RC  # noqa: E402
+from orrunfx.solvers import character as SC  # noqa: E402
 
 
-class _SlowProc:
-    device = "cpu"
-
+class _SlowSkin:
     def __init__(self):
         self.started = threading.Event()
         self.go = threading.Event()
 
-    def pose(self, build, euler, activation):
+    def __call__(self, body, euler):
         self.started.set()
         self.go.wait(10)
-        return np.zeros((3, 3)), np.zeros((1, 3), int), 1.0
+        return np.zeros((3, 3)), np.zeros((1, 3), int)
 
 
 @pytest.fixture
@@ -33,20 +32,17 @@ def app():
 
 
 def _flesh(monkeypatch, proc, calls):
-    import orrunfx.core.liveflesh as LF
-
-    monkeypatch.setattr(LF, "shared", lambda: proc)
-    monkeypatch.setattr(RC, "_flesh_device", lambda: "cpu")
+    monkeypatch.setattr(SC, "posed_skin", proc)
     obj = {"package": "pkg", "position": [0, 0, 0]}
-    return RC.LiveFlesh("bob", obj, lambda: calls.append(1))
+    return RC.LiveSkin("bob", obj, lambda: calls.append(1))
 
 
 def test_a_pose_that_finishes_after_close_never_reaches_the_window(app, monkeypatch):
-    proc, calls = _SlowProc(), []
+    proc, calls = _SlowSkin(), []
     f = _flesh(monkeypatch, proc, calls)
     f.request({"hip": [0, 0, 0]})
     assert proc.started.wait(5)
-    f.close()  # the window closes while the flesh process is still posing
+    f.close()  # the window closes while the skin's thread is still posing
     proc.go.set()
     f._thread.join(5)
     for _ in range(20):
@@ -55,7 +51,7 @@ def test_a_pose_that_finishes_after_close_never_reaches_the_window(app, monkeypa
 
 
 def test_a_signal_already_queued_is_dropped_by_close(app, monkeypatch):
-    proc, calls = _SlowProc(), []
+    proc, calls = _SlowSkin(), []
     proc.go.set()
     f = _flesh(monkeypatch, proc, calls)
     f.request({"hip": [0, 0, 0]})
@@ -70,7 +66,7 @@ def test_a_signal_already_queued_is_dropped_by_close(app, monkeypatch):
     assert calls == []
 
 
-def test_the_pose_tool_shut_down_starts_no_flesh():
+def test_the_pose_tool_shut_down_starts_no_skin():
     class W:
         selected = "bob"
 
@@ -82,20 +78,17 @@ def test_the_pose_tool_shut_down_starts_no_flesh():
     assert rc.flesh is None and rc.closed
 
 
-def test_a_window_deleted_without_close_stops_the_flesh(app, monkeypatch):
+def test_a_window_deleted_without_close_stops_the_skin(app, monkeypatch):
     """Test teardown can delete a window without closeEvent: the flesh stops and no callback runs."""
     from PySide6.QtWidgets import QWidget
 
-    proc, calls = _SlowProc(), []
-    import orrunfx.core.liveflesh as LF
-
-    monkeypatch.setattr(LF, "shared", lambda: proc)
-    monkeypatch.setattr(RC, "_flesh_device", lambda: "cpu")
+    proc, calls = _SlowSkin(), []
+    monkeypatch.setattr(SC, "posed_skin", proc)
     win = QWidget()
     win.selected = "bob"
     rc = RC.RigControls(win)
     rc.on, rc.name = True, "bob"
-    rc.flesh = f = RC.LiveFlesh(
+    rc.flesh = f = RC.LiveSkin(
         "bob", {"package": "pkg", "position": [0, 0, 0]}, lambda: (calls.append(1), rc._flesh_ready())
     )
     f.request({"hip": [0, 0, 0]})

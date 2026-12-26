@@ -27,7 +27,7 @@ class CantLook(ValueError):
 
 
 def _world(c, t: float):
-    from .core.flesh.pose import world_from_spec
+    from .core.skinning import world_from_spec
 
     from ..solvers.character import load_character, pose_at, root_at, root_matrix
 
@@ -96,7 +96,7 @@ def _turns(ch, pose: dict, yaw: float, pitch: float, parts: dict[str, float] | N
     rest axes, on top of ``pose``): a few Gauss-Newton steps, the least turn that does it, without tilting the head."""
     from scipy.spatial.transform import Rotation
 
-    from .core.flesh.pose import world_from_spec
+    from .core.skinning import world_from_spec
 
     parts = parts or dict(zip(HEAD, SHARE, strict=True))
 
@@ -151,7 +151,7 @@ def look(c, face, target: np.ndarray, start: float, turn: float, end: float, sha
     """(channels of the layer, what happened). ``start``, ``turn`` and ``end`` in the character's frames."""
     import copy
 
-    from .core.flesh.pose import world_from_spec
+    from .core.skinning import world_from_spec
 
     from ..anim import keys as K
     from ..anim.curve import value_at
@@ -237,7 +237,7 @@ def posture(c, limbs: dict, frame: float) -> dict[str, list]:
     captured: retargeting carries over how limbs move from the body's own rest pose, whose arms and legs are spread.
     ``limbs`` {"l_arm" | "r_arm" | "l_leg" | "r_leg": mean direction of the whole limb, person's own axes}."""
     from scipy.spatial.transform import Rotation
-    from .core.flesh.pose import world_from_spec
+    from .core.skinning import world_from_spec
 
     from ..anim import keys as K
     from ..solvers.character import load_character, pose_at

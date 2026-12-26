@@ -35,7 +35,7 @@ NEAR = 0.35  # margin below which a control turns amber (orrunfx.character.core.
 LIMIT = 0.05  # and red
 
 ONION_ALPHA = 0.55
-FLESH_TRIES = 2  # live flesh failures in a row before it gives up on a body
+SKIN_TRIES = 2  # live skin failures in a row before it gives up on a body
 GHOST_CACHE = 32  # onion-skin meshes kept per body
 ONION_MAX = 3  # keys each side the onion skins can show
 GHOST_FRAMES = 480  # the physics ghost looks at this many frames round the playhead of a longer motion
@@ -168,7 +168,7 @@ class RigControls:
         self.part: str | None = None  # the control picked last
         self.joint: str | None = None  # and the joint that turns for it (the Muscles section lists its muscles)
         self.flesh_on = True
-        self.flesh: LiveFlesh | None = None
+        self.flesh: LiveSkin | None = None
         self.whole = True  # a drag moves the whole body
         self.live = True  # keying a pose fills the frames to its neighbours
         self.hips: str | None = None  # the joint that carries the whole body
@@ -187,20 +187,20 @@ class RigControls:
         self.show_ghost_state = None  # the Lens's words about the ghost, while they are on show
         self.on_ghost = lambda: None  # the Lens and the Dope Sheet follow a new ghost (the window sets it)
         self.blend = 1.0  # how far Apply goes toward a library pose (the Lens slider)
-        self.closed = False  # the window is closing: the live flesh is gone for good
+        self.closed = False  # the window is closing: the live skin is gone for good
         from PySide6.QtCore import QObject
 
         from .ui_results import UiResults
 
-        # RigControls is not a QObject: this child of the window carries the live flesh's results, so Qt drops
-        # them with the window (issue 388), and each new LiveFlesh supersedes the last one's queued meshes
+        # RigControls is not a QObject: this child of the window carries the live skin's results, so Qt drops
+        # them with the window (issue 388), and each new LiveSkin supersedes the last one's queued meshes
         self.results = UiResults(window if isinstance(window, QObject) else None, name="pose-results")
         gone = getattr(window, "destroyed", None)
         if gone is not None:  # a window deleted without closeEvent (test teardown) stops the flesh too (issue 388)
             gone.connect(lambda *_: self.shutdown())
 
     def shutdown(self) -> None:
-        """The window is closing: stop the live flesh so nothing reaches a torn-down window."""
+        """The window is closing: stop the live skin so nothing reaches a torn-down window."""
         self.closed = True
         self.flesh_on = False
         results = getattr(self, "results", None)
@@ -373,10 +373,10 @@ class RigControls:
         self.why = {j: v["why"] for j, v in r.items()}
         self._show_flesh()
 
-    # ---------------------------------------------------------------- live flesh
+    # ---------------------------------------------------------------- live skin
     def _show_flesh(self) -> None:
-        """Pose the body's flesh to the controls (a separate, light flesh solver; no cook). Built on a background
-        thread the first time; a slow body is redrawn at most every few frames while dragging."""
+        """Pose the body's skin to the controls (no cook), on a thread: a slow body is redrawn at most every few frames
+        while dragging."""
         if self.closed or not (self.on and self.flesh_on and self.name and self.lim is not None):
             return
         sel = getattr(self.w, "selected", None)
@@ -389,19 +389,17 @@ class RigControls:
         if self.flesh is None or not self.flesh.serves(self.name, obj):
             if self.flesh is not None:
                 self.flesh.close()
-            self.flesh = LiveFlesh(self.name, obj, self._flesh_ready, self.results)
-            self.w.notice(NAMES["flesh_wait"], 3000)
+            self.flesh = LiveSkin(self.name, obj, self._flesh_ready, self.results)
         import dataclasses
 
         c = self.w.engine.scene.find(self.name)
         snap = dataclasses.replace(c) if c is not None else None  # the thread reads a copy, never the scene
-        fps = float(self.w.engine.scene.settings.fps)
-        self.flesh.request(control_euler(self.lim, self.q), snap, self.time(), fps, tuple(self.root4))
+        self.flesh.request(control_euler(self.lim, self.q), snap, self.time(), tuple(self.root4))
         if self.onion:  # no neighbouring keys: an empty request clears the last ghosts
-            self.flesh.request_ghosts(self.ghost_poses, snap, fps)
+            self.flesh.request_ghosts(self.ghost_poses, snap)
 
     def _flesh_ready(self) -> None:
-        """Called on the UI thread when the live flesh has a new mesh."""
+        """Called on the UI thread when the live skin has a new mesh."""
         if self.flesh is None or self.closed or not _alive(self.w):
             return
         if not (self.on and self.flesh_on) or getattr(self.w, "selected", None) != self.name:
@@ -420,7 +418,7 @@ class RigControls:
             vp.live_ghosts = list(ghosts)
 
     def _clear_flesh(self) -> None:
-        """Stop the live flesh (its thread and solver go) and give the viewport back the cooked frame."""
+        """Stop the live skin (its thread goes) and give the viewport back the cooked frame."""
         if self.flesh is not None:
             self.flesh.close()
             self.flesh = None
@@ -956,39 +954,33 @@ def control_euler(lim, q) -> dict:
     return control.euler_of(lim, np.asarray(q, float))
 
 
-class LiveFlesh:
-    """A light flesh solver for one character, posed straight from the Pose tool's controls.
+class LiveSkin:
+    """One character's skin, posed straight from the Pose tool's controls: the skeleton carries it, with nothing
+    simulated on top (``solvers.character.posed_skin``).
 
-    It is the scene's own character solver on a one-character scene at the ``crowd`` tier (the skinned
-    muscle and fat field, no dynamics), so the skin it shows is the same body the cook makes, minus slide
-    and jiggle. It runs in the app's live flesh process (``core.liveflesh``), so it never waits on the
-    window and a crash there never closes the app; a thread here talks to it. ``request`` keeps only the
-    newest pose; when its mesh comes back ``ready`` is called on the UI thread. ``ghosts`` asks for the onion
-    skins' posed skins too (after the live pose, each kept by its pose so scrubbing does not pose it again).
-    Muscle activation (keyed channels, or the motion's effort) is worked out here, off the UI thread, from a
-    copy of the scene character. Nothing here touches the scene or undo."""
+    A thread here poses it, so a dense body never makes the window wait. ``request`` keeps only the newest pose; when
+    its mesh is ready ``ready`` is called on the UI thread. ``ghosts`` asks for the onion skins' posed skins too (after
+    the live pose, each kept by its pose so scrubbing does not pose it again). It works on a copy of the scene
+    character; nothing here touches the scene or undo."""
 
     def __init__(self, name: str, obj: dict, ready, results=None):
         import threading
 
-        from ..solvers.character import rig_flesh
+        from ..scene.scene import Character
         from .ui_results import UiResults
 
         self.name = name
         self.package = obj["package"]
         self.position = tuple(obj.get("position", (0.0, 0.0, 0.0)))
-        self.flesh_settings = rig_flesh(obj.get("tier", ""), obj.get("flesh", {}))
+        self.body = Character(name, self.package, position=self.position)
         self.mesh: dict | None = None
         self.error: str | None = None
-        self.ms = 0.0  # time the last pose took in the flesh process
         self.asked = 0  # poses asked for so far
         self.done = 0  # the newest of them the mesh shows
-        self.done_at = 0.0  # perf_counter time that mesh came back
-        self.device = _flesh_device()
         # meshes reach the UI thread through the window's UiResults (queued, dropped once the window or a newer
-        # LiveFlesh took over); a LiveFlesh made without one (tests) gets its own
-        self._results = results if results is not None else UiResults(name=f"live-flesh-{name}")
-        self._job = self._results.job("live-flesh")
+        # LiveSkin took over); a LiveSkin made without one (tests) gets its own
+        self._results = results if results is not None else UiResults(name=f"live-skin-{name}")
+        self._job = self._results.job("live-skin")
         self._ready = ready
         self._want = None
         self._ghost_want: list | None = None
@@ -996,25 +988,24 @@ class LiveFlesh:
         self._ghost_cache: dict = {}
         self._cv = threading.Condition()
         self._stop = False
-        self._thread = threading.Thread(target=self._run, name=f"live-flesh-{name}", daemon=True)
+        self._thread = threading.Thread(target=self._run, name=f"live-skin-{name}", daemon=True)
         self._thread.start()
 
     def serves(self, name: str, obj: dict) -> bool:
-        return (name, obj["package"], tuple(obj.get("position", (0.0, 0.0, 0.0))), obj.get("flesh", {})) == (
-            self.name, self.package, self.position, self.flesh_settings)
+        return (name, obj["package"], tuple(obj.get("position", (0.0, 0.0, 0.0)))) == (self.name, self.package, self.position)
 
-    def request(self, euler: dict, character=None, time: float = 0.0, fps: float = 24.0, root=None) -> None:
-        """Pose to ``euler``; ``character`` (a copy of the scene Character) and ``time`` give the muscles'
-        activation at that time, ``root`` (x, y, z, yaw) where a drag has the body (default: where its keys do)."""
+    def request(self, euler: dict, character=None, time: float = 0.0, root=None) -> None:
+        """Pose to ``euler``; ``character`` (a copy of the scene Character) and ``time`` give the face, hair and clothes of
+        that time, ``root`` (x, y, z, yaw) where a drag has the body (default: where its keys do)."""
         with self._cv:
             self.asked += 1
-            self._want = (self.asked, dict(euler), (character, float(time), float(fps)), root)
+            self._want = (self.asked, dict(euler), character, float(time), root)
             self._cv.notify()
 
-    def request_ghosts(self, ghosts: list[tuple[str, dict, float]], character=None, fps: float = 24.0) -> None:
+    def request_ghosts(self, ghosts: list[tuple[str, dict, float]], character=None) -> None:
         """Onion skins: (token, euler, time) each; posed after the live pose."""
         with self._cv:
-            self._ghost_want = [(tok, dict(e), (character, float(t), float(fps))) for tok, e, t in ghosts]
+            self._ghost_want = [(tok, dict(e), character, float(t)) for tok, e, t in ghosts]
             self._cv.notify()
 
     def close(self) -> None:
@@ -1037,29 +1028,37 @@ class LiveFlesh:
         with self._cv:
             if self._stop:
                 return False
-            return self._results.post(self._deliver, kind="live-flesh", job=self._job)
+            return self._results.post(self._deliver, kind="live-skin", job=self._job)
 
-    def _pose_ghosts(self, proc, build, ghosts) -> None:
+    def _pose_ghosts(self, ghosts) -> None:
+        from ..solvers.character import posed_skin
+
         out = []
-        for token, euler, act_at in ghosts:
-            sig = _ghost_sig(euler, act_at)
+        for token, euler, character, t in ghosts:
+            sig = tuple(sorted((j, tuple(round(float(x), 6) for x in v)) for j, v in euler.items()))
             mesh = self._ghost_cache.get(sig)
             if mesh is None:  # kept unplaced: two keys with one pose share it wherever the walk has them
-                pts, tris, _ms = proc.pose(build, euler, _activation(*act_at))
+                pts, tris = posed_skin(self.body, euler)
                 mesh = {"points": pts, "triangles": tris}
                 if len(self._ghost_cache) >= GHOST_CACHE:
                     self._ghost_cache.pop(next(iter(self._ghost_cache)))
                 self._ghost_cache[sig] = mesh
-            out.append((token, {**mesh, "points": _placed(mesh["points"], self.position, act_at)}))
+            out.append((token, {**mesh, "points": _placed(mesh["points"], self.position, character, t)}))
         self.ghosts = out
 
+    def _pose(self, euler, character, t, root) -> dict:
+        from ..solvers.character import live_head, live_outfit, posed_skin, worn_pose
+
+        if character is not None:
+            euler = worn_pose(character, euler)
+        pts, tris = posed_skin(self.body, euler)
+        mesh = {"points": _placed(pts, self.position, character, t, root), "triangles": tris}
+        if character is not None:
+            mesh["points"], mesh["hair"] = live_head(character, t, euler, mesh["points"], root)
+            mesh["outfit"] = live_outfit(character, t, euler, root)
+        return mesh
+
     def _run(self) -> None:
-        import time
-
-        from ..core.liveflesh import FleshError, shared
-
-        proc = shared()
-        build = (self.name, self.package, self.position, self.flesh_settings, self.device)
         failures = 0
         while True:
             with self._cv:
@@ -1072,38 +1071,18 @@ class LiveFlesh:
                     want = None
                 else:
                     want, self._want = self._want, None
-            if want is None:
-                try:
-                    self._pose_ghosts(proc, build, ghosts)
-                except FleshError as e:
-                    self.error = str(e)
-                    continue
-                if not self._emit():
-                    return
-                continue
-            n, euler, act_at, root = want
-            if act_at[0] is not None:
-                from ..solvers.character import worn_pose
-
-                euler = worn_pose(act_at[0], euler)
             try:
-                pts, tris, ms = proc.pose(build, euler, _activation(*act_at))
-            except FleshError as e:
-                self.error = str(e)
-                failures += 1
-                if failures >= FLESH_TRIES:  # this body keeps failing: stop until it changes
+                if want is None:
+                    self._pose_ghosts(ghosts)
+                else:
+                    self.mesh = self._pose(*want[1:])
+                    self.done, self.error, failures = want[0], None, 0
+            except Exception as e:  # noqa: BLE001 - a body that can't be read or posed: the cooked frame stays
+                self.error = f"{type(e).__name__}: {e}"
+                failures += want is not None
+                if failures >= SKIN_TRIES:  # this body keeps failing: stop until it changes
                     return
                 continue
-            failures = 0
-            self.error, self.device = None, proc.device
-            self.ms = ms
-            self.mesh = {"points": _placed(pts, self.position, act_at, root), "triangles": tris}
-            if act_at[0] is not None:
-                from ..solvers.character import live_head, live_outfit
-
-                self.mesh["points"], self.mesh["hair"] = live_head(act_at[0], act_at[1], euler, self.mesh["points"], root)
-                self.mesh["outfit"] = live_outfit(act_at[0], act_at[1], euler, root)
-            self.done, self.done_at = n, time.perf_counter()
             if not self._emit():
                 return
 
@@ -1118,56 +1097,14 @@ def _alive(w) -> bool:
         return True
 
 
-def _placed(points, position, act_at, root=None):
+def _placed(points, position, character, t, root=None):
     """The posed skin moved to ``root``, or by the keys' root track at that time (an imported walk); unchanged without
     either."""
-    character, t, _fps = act_at
     from ..solvers.character import place_points, root_at
 
     if root is not None:
         return place_points(points, position, root) if any(root) else points
-    if character is None:
-        return points
-
-    return place_points(points, position, root_at(character, t))
-
-
-def _activation(character, time: float, fps: float) -> dict | None:
-    if character is None:
-        return None
-    from ..solvers.character import activation_at
-
-    try:
-        return activation_at(character, time, fps) or None
-    except Exception:  # noqa: BLE001 - a body A3 cannot work out: pose with relaxed muscles
-        return None
-
-
-def _ghost_sig(euler: dict, act_at) -> tuple:
-    character, t, fps = act_at
-    pose = tuple(sorted((j, tuple(round(float(x), 6) for x in v)) for j, v in euler.items()))
-    muscles = repr(sorted((character.muscles or {}).items())) if character is not None else ""
-    mode = getattr(character, "activation", "keys")
-    motion = ()
-    if mode == "motion" and character is not None:  # the effort at a key depends on every key (accelerations)
-        from ..solvers.character import motion_signature
-
-        try:
-            motion = motion_signature(character, fps)
-        except OSError:
-            motion = ("?",)
-    return pose, muscles, mode, round(t, 6) if mode == "motion" or muscles else 0.0, motion
-
-
-def _flesh_device() -> str:
-    """The live flesh runs where the scene's simulation does (Preferences > System > Compute Device, else the
-    GPU when there is one)."""
-    try:
-        from ..core.simulation import default_device
-
-        return default_device()
-    except Exception:  # noqa: BLE001 - no Warp device answer: the CPU always works
-        return "cpu"
+    return points if character is None else place_points(points, position, root_at(character, t))
 
 
 __all__ = ["NAMES", "RigControls", "RigGizmo"]

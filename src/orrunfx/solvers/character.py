@@ -79,7 +79,7 @@ def root_matrix(root) -> np.ndarray:
 
 def place_points(points: np.ndarray, position, root) -> np.ndarray:
     """Points posed at the character's ``position`` (no root) moved rigidly by ``root``: the Pose tool's live
-    flesh and the playblast take the body there without simulating the travel."""
+    skin and the playblast take the body there without simulating the travel."""
     if root is None:
         return points
     m = root_matrix(root)
@@ -87,11 +87,24 @@ def place_points(points: np.ndarray, position, root) -> np.ndarray:
     return ((np.asarray(points, float) - p) @ m[:3, :3].T + m[:3, 3] + p).astype(np.asarray(points).dtype)
 
 
+def posed_skin(c: Character, euler: dict) -> tuple[np.ndarray, np.ndarray]:
+    """(points at the character's position, triangles) of its skin in the pose ``euler``, carried by the skeleton alone:
+    what the Pose tool and the playblast show at once. Simulated flesh and the keys' root are left out."""
+    from ..character.core.skinning import PlainSkin, world_from_spec
+    from ..scene.usd_character import triangulate
+
+    ch = load_character(c)
+    skin = PlainSkin(ch)
+    skin.set_pose(world_from_spec(ch, euler))
+    skin.step_frame()
+    return skin.points() + np.asarray(c.position, float), triangulate(ch.body.face_counts, ch.body.face_indices)
+
+
 def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None) -> tuple[np.ndarray, tuple | None]:
-    """What the live flesh leaves out: (``points`` placed in the scene, with the face of time ``t`` on them; the hair, brows and lashes as
+    """What ``posed_skin`` leaves out: (``points`` placed in the scene, with the face of time ``t`` on them; the hair, brows and lashes as
     viewport segments or None). The hair rides the head and does not swing: nothing is simulated.
     ``root``: where the Pose tool has the body (None: where its keys do)."""
-    from ..character.core.flesh.pose import world_from_spec
+    from ..character.core.skinning import world_from_spec
 
     from ..character import hairdo
     from ..character.armory import under_helm
@@ -134,7 +147,7 @@ def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, n
     """The outfit and the armor in a pose shown live: (their pieces as the viewports' cloth, the skin points hidden under
     them), or None. ``euler``: as it is drawn (``worn_pose``).
     ``root`` as in ``live_head``."""
-    from ..character.core.flesh.pose import world_from_spec
+    from ..character.core.skinning import world_from_spec
 
     from ..character import armory, wardrobe
 
@@ -165,11 +178,6 @@ def first_boxes(scene: Scene, origin) -> np.ndarray:
     q = np.array(out, float).reshape(-1, 10)
     q[:, :3] -= origin
     return q[np.sort(np.argsort(np.linalg.norm(q[:, :3], axis=1), kind="stable")[:MOST_BOXES])]
-
-
-def rig_flesh(tier: str, flesh: dict) -> dict:
-    """The settings the Pose tool's quick skin takes from a character: none from simulated flesh, whose names it does not know."""
-    return {} if tier == "tissue" else dict(flesh)
 
 
 def character_store(c: Character) -> dict:
@@ -919,7 +927,7 @@ class CharacterSolver:
         return out
 
     def _pose(self, run: _Run, t: float) -> None:
-        from ..character.core.flesh.pose import world_from_spec
+        from ..character.core.skinning import world_from_spec
 
         from ..character.face import plays, turned, weights_at
 
