@@ -803,6 +803,7 @@ class MainWindow(QMainWindow):
         self.photo_window = None  # View > Match Photo, made when first opened
         self.hand_window: Any = None  # and their hands (hand_window.py)
         self.breath_window: Any = None  # how they breathe (breath_window.py)
+        self.driver_window: Any = None  # what moves what on a person, and the skin's own shapes (driver_window.py)
         self.head_window: Any = None  # the face of a person (head_window.py), made when first opened
         self.match_window = None  # File > Match Points, made when first opened
         self.render_view: RenderView | None = None  # Render > View Render, made when first opened
@@ -5732,6 +5733,7 @@ class MainWindow(QMainWindow):
                 (3, "Make a person walk, sit or move", "Ready motions and poses, walk there, sit there, look there"),
                 (5, "Put armor on a person", "Ready plate armors, metals and the shape of each piece"))],
             Entry("Paint skin weights: which bones carry which skin", "Person", self.paint_weights, hint="Weight colors on the body, a brush, smooth, mirror, limit"),
+            Entry("Shapes and drivers: what moves what on a person", "Person", lambda: self.show_drivers(), hint="Shape keys on the skin, a joint that swells a muscle, moves the face or another joint"),
             Entry("Breathing window: how a person breathes", "Person", lambda: self.show_breath(), hint="Asleep to gasping, held breaths, sighs, tired from running"),
             Entry("Hand window: pose a person's hands", "Person", lambda: self.show_hand(), hint="A dot on every knuckle, sliders and ready shapes"),
             Entry("Head window: change a person's face or give them a line", "Person", lambda: self.show_head(), hint="Dots and sliders on the face, expressions, talking, blinks"),
@@ -6427,6 +6429,8 @@ class MainWindow(QMainWindow):
             self.head_window.on_done(name)
         if self.breath_window is not None and self.breath_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
             self.breath_window.pick(self.breath_window.name)
+        if self.driver_window is not None and self.driver_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
+            self.driver_window.reload()
         if changes_scene(name) or name in ("undo", "redo", "new_scene", "load_scene"):
             self.sound.refresh()
         if name in STRIP_COMMANDS and name not in STRIP_READS:
@@ -6665,6 +6669,15 @@ class MainWindow(QMainWindow):
             self.breath_window = BreathWindow(self)
         people = [c.name for c in self.engine.scene.characters]
         self.breath_window.open(name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None))
+
+    def show_drivers(self, name: str | None = None) -> None:
+        """The floating window for the shapes of a person's skin and for what moves what."""
+        from .driver_window import DriverWindow
+
+        if self.driver_window is None:
+            self.driver_window = DriverWindow(self)
+        people = [c.name for c in self.engine.scene.characters]
+        self.driver_window.open(name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None))
 
     def show_hand(self, side: str | None = None) -> None:
         """The floating window for the hands of whoever is posed; the pose controls go on for it."""
@@ -7950,6 +7963,8 @@ class MainWindow(QMainWindow):
             self.head_window.pick(name)
         if self.breath_window is not None and self.breath_window.isVisible():
             self.breath_window.pick(name)
+        if self.driver_window is not None and self.driver_window.isVisible():
+            self.driver_window.pick(name)
         self._mark_rows()  # picked elsewhere: the list lights it
 
     # -- properties ------------------------------------------------------------------------------

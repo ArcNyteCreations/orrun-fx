@@ -1617,7 +1617,7 @@ def a_pose(r, w):
     if g is None:
         return
     op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel", "pin", "tween", "live", "bake",
-                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page", "head", "hand", "breath",
+                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page", "head", "hand", "breath", "drivers",
                    "lead", "lead", "joints", "weights"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
@@ -1646,7 +1646,15 @@ def a_pose(r, w):
         seen = [c for kind in (QPushButton, QSlider, QComboBox, QDoubleSpinBox) for c in page.findChildren(kind)
                 if c.objectName().startswith("rig_") and c.isEnabled()]
         c = r.choice(seen) if seen else None
-        if isinstance(c, QPushButton):
+        if isinstance(c, QPushButton) and c.menu() is not None:  # (a click would wait in the menu)
+            page.fill_groups(c.menu())
+            acts = [a for a in c.menu().actions() if a.isEnabled() and a.isCheckable()]
+            acts += [a for s in c.menu().actions() if s.menu() is not None for a in s.menu().actions()]
+            if acts:
+                r.choice(acts).trigger()
+            elif (joint := w.rig.joint_of(w.rig.part)) is not None:
+                w.engine.rig_setup(w.rig.name, groups={"Mine": [joint]})
+        elif isinstance(c, QPushButton):
             c.click()
         elif isinstance(c, QComboBox):
             c.setCurrentIndex(r.randrange(c.count()))
@@ -1745,6 +1753,27 @@ def a_pose(r, w):
                     b.click()
             else:
                 r.choice([h._usual, h.reload, h.close])()
+    elif op == "drivers":
+        w.show_drivers()
+        h = w.driver_window
+        if h.c is not None:
+            k = r.random()
+            if k < 0.15:
+                h.add_bump()
+            elif k < 0.3:
+                h.add()
+            elif k < 0.6 and (boxes := [b for b in h.scroll.findChildren(QComboBox) if b.isEnabled() and b.count()]):
+                b = r.choice(boxes)
+                b.setCurrentIndex(r.randrange(b.count()))
+                b.activated.emit(b.currentIndex())
+            elif k < 0.75 and (boxes := h.scroll.findChildren(QDoubleSpinBox)):
+                b = r.choice(boxes)
+                b.setValue(r.uniform(-5, 95))
+                b.editingFinished.emit()
+            elif k < 0.95 and (boxes := [b for b in h.scroll.findChildren(QPushButton) if b.isEnabled() and "file" not in b.objectName() and "save" not in b.objectName()]):
+                r.choice(boxes).click()
+            else:
+                h.close()
     elif op == "cancel":
         w._cancel_handle(g)
     elif op == "pin" and parts:  # click a joint: pin it, or let it go

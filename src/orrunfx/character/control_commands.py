@@ -12,12 +12,13 @@ from . import constraints as CO
 from . import controls as CT
 from . import rig_settings as RS
 from .bone_commands import BONE_COMMANDS, BONE_READS, BoneCommands
+from .driver_commands import DRIVER_COMMANDS, DRIVER_READS, DriverCommands
 from .weight_commands import WEIGHT_COMMANDS, WEIGHT_READS, WeightCommands
 
 CONTROL_COMMANDS = ("list_controls", "pose_joint", "pose_hand", "pose_foot", "limb_ik", "limb_aim", "rig_setup", "character_breathing", "breathing_at",
-                    *BONE_COMMANDS, *WEIGHT_COMMANDS)  # fmt: skip
+                    *BONE_COMMANDS, *WEIGHT_COMMANDS, *DRIVER_COMMANDS)  # fmt: skip
 SNAP = 1e-3  # frames
-CONTROL_READS = ("list_controls", "breathing_at", *BONE_READS, *WEIGHT_READS)
+CONTROL_READS = ("list_controls", "breathing_at", *BONE_READS, *WEIGHT_READS, *DRIVER_READS)
 
 
 def _err(msg: str):
@@ -36,7 +37,7 @@ def _number(what: str, v, lo: float, hi: float) -> float:
     return x
 
 
-class ControlCommands(BoneCommands, WeightCommands):
+class ControlCommands(BoneCommands, WeightCommands, DriverCommands):
     """Mixed into Engine beside AnimTools."""
 
     if TYPE_CHECKING:
@@ -73,7 +74,7 @@ class ControlCommands(BoneCommands, WeightCommands):
                 "hands": {s: CT.read_hand(lim, q, s) for s in "lr" if CT.has_hand(lim, s)},
                 "feet": {s: round(CT.read_roll(lim, q, s), 2) for s in "lr" if CT.has_foot(lim, s)},
                 "hand_shapes": list(CT.SHAPES), "limbs": self._limbs(c, lim, f, q, _root), "limits": c.limits,
-                "rig": {k: v for k, v in c.rig.items() if k not in ("tracks", "shapes", "weights")}}  # fmt: skip
+                "rig": {k: v for k, v in c.rig.items() if k not in ("tracks", "shapes", "weights", "skin_shapes")}}  # fmt: skip
 
     # -- posing ---------------------------------------------------------------------------------------------------
     def pose_joint(
@@ -263,18 +264,19 @@ class ControlCommands(BoneCommands, WeightCommands):
 
     def rig_setup(self, name: str, locks: dict | None = None, order: dict | None = None, groups: dict | None = None,
                   hidden: list | None = None, look: dict | None = None, limits: str = "",
-                  weight_locks: list | None = None) -> dict[str, Any]:  # fmt: skip
+                  weight_locks: list | None = None, ik: dict | None = None, solo: str | None = None) -> dict[str, Any]:  # fmt: skip
         """Set the controls of character ``name`` up; what is left out stays. ``locks`` {joint: [degree of freedom, ...]} that no
         drag turns ([] unlocks), ``order`` {joint: "XYZ"...} for typed X, Y, Z angles, ``groups`` {name: [joint, ...]} of your own
-        ([] removes one), ``hidden`` [group, ...] not shown, ``look`` {joint: {"shape", "size", "colour"}} of a control ({}: as
+        ([] removes one), ``hidden`` [group, ...] not shown, ``solo`` one of your groups whose controls alone are shown ("" ends it), ``look`` {joint: {"shape", "size", "colour"}} of a control ({}: as
         usual), ``limits`` "warn" (past what a body can do is shown in red, nothing is changed), "stop" (poses are kept inside) or
-        "off", ``weight_locks`` [joint, ...] whose skin weights no painting changes. One undo step."""
+        "off", ``weight_locks`` [joint, ...] whose skin weights no painting changes, ``ik`` {joint: {"stiffness" 0 to 0.99, "stretch" 0 to 1,
+        "limits" false to bend past its range}}: how a bone gives way in the chain of an Inverse Kinematics constraint. One undo step."""
         c, lim, _s = self._tools_on(name)
         turns = {j: {d for k, d in CT.dofs_at(lim, j)} for j in dict.fromkeys(j for j, _d in lim.dofs)}
-        for what, given in (("locks", locks), ("order", order), ("look", look)):
+        for what, given in (("locks", locks), ("order", order), ("look", look), ("ik", ik)):
             for j in given or {}:
-                if j not in (turns if what != "look" else lim.sk.joints):
-                    raise _err(f"{what}: no joint {j!r}" + (" that turns" if what != "look" else ""))
+                if j not in (turns if what not in ("look", "ik") else lim.sk.joints):
+                    raise _err(f"{what}: no joint {j!r}" + (" that turns" if what not in ("look", "ik") else ""))
         for j, ds in (locks or {}).items():
             if set(ds) - turns[j]:
                 raise _err(f"locks: {CT.label(j)} has {', '.join(sorted(turns[j]))}")
@@ -284,11 +286,15 @@ class ControlCommands(BoneCommands, WeightCommands):
             if bad := [j for j in js if j not in lim.sk.joints]:
                 raise _err(f"groups: no joint {bad[0]!r}")
         rig = dict(c.rig)
-        for k, given in (("locks", locks), ("order", order), ("groups", groups), ("look", look)):
+        for k, given in (("locks", locks), ("order", order), ("groups", groups), ("look", look), ("ik", ik)):
             if given is not None:
                 rig[k] = {j: v for j, v in {**rig.get(k, {}), **given}.items() if v}
         if hidden is not None:
             rig["hidden"] = list(hidden)
+        if solo is not None:
+            if solo and solo not in rig.get("groups", {}):
+                raise _err(f"solo: no group {solo!r} of your own; there is {', '.join(rig.get('groups', {})) or 'none'}")
+            rig["solo"] = solo
         if weight_locks is not None:
             if bad := [j for j in weight_locks if j not in lim.sk.joints]:
                 raise _err(f"weight_locks: no joint {bad[0]!r}")
@@ -297,7 +303,7 @@ class ControlCommands(BoneCommands, WeightCommands):
         if limits:
             fields["limits"] = limits
         self._tools_write(f"set up the rig of {name}", c, **fields)
-        return {"name": name, "rig": {k: v for k, v in c.rig.items() if k != "weights"}, "limits": c.limits}
+        return {"name": name, "rig": {k: v for k, v in c.rig.items() if k not in ("tracks", "shapes", "weights", "skin_shapes")}, "limits": c.limits}
 
     # -- breathing (character/breath.py) ----------------------------------------------------------------------------
     def breathing_at(self, name: str, frame: float = 0.0) -> dict[str, Any]:

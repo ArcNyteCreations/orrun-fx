@@ -119,10 +119,13 @@ def settings(c) -> dict:
 def dial(c, name: str, t: float) -> float:
     """A dial's value at ``t`` seconds: its channel when it is keyed, else its setting."""
     from ..anim.curve import value_at
+    from .drivers import value
 
     usual, lo, hi = DIALS[name]
     ch = c.channels.get(CHANNEL + name)
-    v = float(value_at(ch, t * float(c.fps))) if ch else float(((c.rig or {}).get("breath") or {}).get(name, usual))
+    v = value(c, CHANNEL + name, t * float(c.fps))
+    if v is None:
+        v = float(value_at(ch, t * float(c.fps))) if ch else float(((c.rig or {}).get("breath") or {}).get(name, usual))
     return min(max(v, lo), hi)
 
 
@@ -323,10 +326,13 @@ _TRACKS: OrderedDict = OrderedDict()
 
 def _said(c, tall: float) -> str:
     """Everything the breaths of a character depend on."""
+    from .drivers import moves, signed
+
     b = settings(c)
+    drives = signed(c) if moves(c, CHANNEL) else ""
     own = {k: v for k, v in c.channels.items() if k.startswith(CHANNEL) or (b.get("running") and k.startswith("root."))}
     over = [ly for ly in c.layers if any(p.startswith("root.") for p in ly.get("channels", ()))] if b.get("running") else []
-    return json.dumps([b, own, over, c.live if b.get("running") else [], [(x["sound"], x["start"]) for x in c.speech], c.fps, round(tall, 4)], sort_keys=True, default=str)
+    return json.dumps([drives, b, own, over, c.live if b.get("running") else [], [(x["sound"], x["start"]) for x in c.speech], c.fps, round(tall, 4)], sort_keys=True, default=str)
 
 
 def track(c, tall: float = TALL) -> Track | None:
@@ -342,6 +348,7 @@ def track(c, tall: float = TALL) -> Track | None:
         object.__setattr__(still, "channels", dict(c.channels))
         object.__setattr__(still, "rig", dict(c.rig))
         object.__setattr__(still, "speech", list(c.speech))
+        object.__setattr__(still, "pose_now", None)
         got = Track(still, tall)
     _TRACKS[key] = got
     while len(_TRACKS) > KEPT:

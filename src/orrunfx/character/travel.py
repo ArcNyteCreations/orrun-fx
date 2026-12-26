@@ -33,13 +33,19 @@ AIMS = 0.1  # metres that an elbow a radian off its aim counts as
 def led_at(c, limb: str, f: float) -> float:
     """How much ``limb`` is led by its hand or foot at character frame ``f``: 0 by its joints, 1 by its hand."""
     from ..anim.curve import value_at
+    from .drivers import value
 
-    ch = c.channels.get(CHANNEL + limb)
-    return min(max(float(value_at(ch, f)), 0.0), 1.0) if ch else 0.0
+    v = value(c, CHANNEL + limb, f)
+    if v is None:
+        ch = c.channels.get(CHANNEL + limb)
+        v = float(value_at(ch, f)) if ch else 0.0
+    return min(max(v, 0.0), 1.0)
 
 
 def ever_led(c) -> bool:
-    return any(p.startswith(CHANNEL) for p in c.channels)
+    from .drivers import moves
+
+    return any(p.startswith(CHANNEL) for p in c.channels) or bool(moves(c, CHANNEL))
 
 
 # -- one limb ---------------------------------------------------------------------------------------------------------

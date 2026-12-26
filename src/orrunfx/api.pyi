@@ -3580,13 +3580,14 @@ def limb_aim(name: str, limb: str, to: list | None = None, turn: float | None = 
     [group: anim; changes the scene (undoable)]
     """
 
-def rig_setup(name: str, locks: dict | None = None, order: dict | None = None, groups: dict | None = None, hidden: list | None = None, look: dict | None = None, limits: str = '', weight_locks: list | None = None) -> dict[str, Any]:
+def rig_setup(name: str, locks: dict | None = None, order: dict | None = None, groups: dict | None = None, hidden: list | None = None, look: dict | None = None, limits: str = '', weight_locks: list | None = None, ik: dict | None = None, solo: str | None = None) -> dict[str, Any]:
     """
     Set the controls of character ``name`` up; what is left out stays. ``locks`` {joint: [degree of freedom, ...]} that no
     drag turns ([] unlocks), ``order`` {joint: "XYZ"...} for typed X, Y, Z angles, ``groups`` {name: [joint, ...]} of your own
-    ([] removes one), ``hidden`` [group, ...] not shown, ``look`` {joint: {"shape", "size", "colour"}} of a control ({}: as
+    ([] removes one), ``hidden`` [group, ...] not shown, ``solo`` one of your groups whose controls alone are shown ("" ends it), ``look`` {joint: {"shape", "size", "colour"}} of a control ({}: as
     usual), ``limits`` "warn" (past what a body can do is shown in red, nothing is changed), "stop" (poses are kept inside) or
-    "off", ``weight_locks`` [joint, ...] whose skin weights no painting changes. One undo step.
+    "off", ``weight_locks`` [joint, ...] whose skin weights no painting changes, ``ik`` {joint: {"stiffness" 0 to 0.99, "stretch" 0 to 1,
+    "limits" false to bend past its range}}: how a bone gives way in the chain of an Inverse Kinematics constraint. One undo step.
 
     [group: anim; changes the scene (undoable)]
     """
@@ -3688,6 +3689,86 @@ def skin_weights(name: str, joint: str = '', at: list | None = None) -> dict[str
     the body came, and ``locked`` bones.
 
     [group: anim; reads only]
+    """
+
+def list_drivers(name: str, frame: float = 0.0) -> dict[str, Any]:
+    """
+    The drivers of character ``name``, in the order they work: each as ``add_driver`` takes it, with what it ``reads_now`` and
+    ``gives`` at ``frame`` and its ``problem`` ("" when it works).
+
+    [group: anim; reads only]
+    """
+
+def add_driver(name: str, to: str, reads: list, map: list | None = None, how: str = 'sum', expression: str = '', mix: str = 'replace') -> dict[str, Any]:
+    """
+    Let one thing move another on character ``name``, on every frame. ``to``, what it moves: "shape:<skin shape>", "face:jawOpen",
+    "breath:effort", "ik:l_arm", "stretch:l_arm", "constraint:<id>.influence", "muscle:<name>", "turn:<joint>.<degree of freedom>"
+    (list_controls names them), or a setting of a shape in the scene, "object:box1.size.z". ``reads`` is a list of what it goes by:
+    {"kind": "turn", "joint", "dof"} (degrees); {"kind": "place", "of", "axis": x, y or z, "space": "world" or "body"} (metres);
+    {"kind": "distance" or "angle", "of", "to"}; {"kind": "channel", "channel": "face:jawOpen"}; {"kind": "frame"}. ``of`` and ``to`` are
+    joints, "object:<name>" or "object:<character>|<joint>". ``how`` several become one number: sum, average, min, max, or "expression" with
+    ``expression`` over their "name"s (a, b, ... when not given), such as "a * 0.5 + sin(b)". ``map`` turns that number into what is given,
+    [[0, 0], [90, 1]]: at 0 degrees 0, at 90 degrees 1, held outside. ``mix``: replace what is keyed there, add to it or multiply it.
+    One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def set_driver(name: str, driver: str, to: str | None = None, reads: list | None = None, map: list | None = None, how: str | None = None, expression: str | None = None, mix: str | None = None, mute: bool | None = None) -> dict[str, Any]:
+    """
+    Change driver ``driver`` (its id, from list_drivers) of character ``name``; what is left out stays. ``mute`` switches it off
+    without losing it. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def remove_driver(name: str, driver: str) -> dict[str, Any]:
+    """
+    Take a driver off character ``name``: what it moved goes back to its own keys and settings. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def skin_shapes(name: str, frame: float = 0.0) -> dict[str, Any]:
+    """
+    The shapes added to the skin of character ``name``: {name: {``value`` at ``frame``, ``points`` that move, the ``most`` one moves
+    in metres, whether it is ``keyed``, the ``drivers`` that move it}}.
+
+    [group: anim; reads only]
+    """
+
+def add_skin_shape(name: str, shape: str, joint: str = '', push: float = 0.01, radius: float = 0.08, along: float = 0.5, side: str = 'all', mesh: str = '', frame: float | None = None) -> dict[str, Any]:
+    """
+    Add a shape called ``shape`` to the skin of character ``name`` (or make it anew): Blender's shape key. Either the skin around
+    the bone of ``joint`` pushed out by ``push`` metres (in, below 0), fading over ``radius`` metres along the bone from the place
+    ``along`` it (0 its joint, 1 the next), on one ``side`` of the body or "all": front, back, outside, inside, up, down. Or as ``mesh``
+    has it, an object in the scene or an .obj, .ply or .stl file with the same points as the body (save_body_mesh writes one to model
+    on): modelled at rest, or, with ``frame``, on the body as it stands at that frame. It shows as much as key_skin_shape or a driver says; nothing yet. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def key_skin_shape(name: str, shape: str, value: float, frame: float | None = None) -> dict[str, Any]:
+    """
+    How much of skin shape ``shape`` of character ``name`` shows: 0 none, 1 all of it (-2 to 2). With ``frame`` it is keyed there;
+    without, it is set for the whole shot and its keys go. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def remove_skin_shape(name: str, shape: str) -> dict[str, Any]:
+    """
+    Take a shape off the skin of character ``name``, with its keys and the drivers that move it. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def save_body_mesh(name: str, path: str, frame: float | None = None) -> dict[str, Any]:
+    """
+    Write the skin of character ``name`` as an .obj file to model a shape on, at rest or as it stands at ``frame``; add_skin_shape
+    reads it back (``mesh`` the file, ``frame`` the same). Move points only: a shape keeps the body's points and their order.
+
+    [group: anim; changes the scene (undoable)]
     """
 
 

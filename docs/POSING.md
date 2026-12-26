@@ -54,7 +54,7 @@ caches (Transform Cache).
 
 ## Skin weights
 
-**Skin Weights** on the Pose page (also in the right-click menu of a body being posed, and in the command search) shows which skin
+**Skin Weights** on the Pose page (also under *Rig* in the right-click menu of a body being posed, and in the command search) shows which skin
 follows which bone: blue follows the picked bone not at all, green half, red all the way. Pick a bone in the list, or point at the body
 and press **I**. The line under the list says which bones carry the skin under the mouse. A limb's joint stands for all the small
 twist bones along it.
@@ -81,6 +81,37 @@ By command: `skin_weights` (what follows what), `weight_paint` (one stroke), `we
 places), `rig_setup(weight_locks=...)`. Only the points that were changed are kept, in the scene, not in the person's file; the same
 person in another scene is as they came. With muscles and fat on, the flesh moves most of the skin itself and the weights carry the
 head, the hands and the feet. Clothes keep the weights they were made with.
+
+## Shapes and drivers
+
+Pose page, **Shapes and Drivers...** (also under *Rig* in the right-click menu of a body being posed). A shape is Blender's shape key on a body: skin that
+stands somewhere else. A driver lets one thing move another by itself on every frame, such as a bent elbow that swells the biceps.
+
+**Make a shape.** Pick a bone, a side, how far the skin comes out and how far it reaches, and press *Add Shape*. Or press *Save Body to
+Model On...*, move its points in Blender or any other program, and read it back with *Shape from File...*: the body goes out in the pose it
+stands in, so a crease is modelled where it shows. Add and remove no points. A slider says how much shows; *Key* keys it.
+
+**Make a driver.** Pick a joint and press *Add a Driver*. The card reads as a sentence: *when* the elbow bends, *it moves* the shape; *at* 0° *it
+is* 0, *at* 90° *it is* 1. Pose the body and press *Here* to take the number as it is now. Between two points it goes straight, through more
+it goes softly, and past the ends it holds. *More* has several things at once, a formula (`a * 0.5 + sin(F / 10)`), and whether it replaces what
+is keyed, adds to it or multiplies it.
+
+| It goes by | It moves |
+| --- | --- |
+| how far a joint turns | a shape of the skin, of the face |
+| how far apart two joints or things are | another joint |
+| how differently two are turned | breathing |
+| where something is | how much a hand leads its arm, how long a limb is |
+| another setting of the body | a bone constraint, a muscle |
+| the frame number | any number of a shape in the scene (its keys are kept up to date with the pose) |
+
+A driver reads the pose as it is without drivers, so none can go round in a circle; one that reads what an earlier one moves gets the new
+number. By command: `list_drivers`, `add_driver`, `set_driver`, `remove_driver`, `skin_shapes`, `add_skin_shape`, `key_skin_shape`,
+`remove_skin_shape`, `save_body_mesh`. Clothes lie over a shape, and it sits on top of the simulated muscles and fat.
+
+## Groups of your own
+
+*My Groups* on the Pose page: make a group from the picked control, tick others into it, hide it with its button, or *Work on Only* that one.
 
 ## The joint list
 

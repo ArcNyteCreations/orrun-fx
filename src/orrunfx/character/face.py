@@ -140,7 +140,9 @@ CHANNEL = "face:"  # a character channel (or layer channel) named face:jawOpen m
 
 def plays(c) -> bool:
     """Whether anything in the character's animation moves its face."""
-    return any(p.startswith(CHANNEL) for p in c.channels) or any(
+    from .drivers import moves
+
+    return bool(moves(c, CHANNEL)) or any(p.startswith(CHANNEL) for p in c.channels) or any(
         p.startswith(CHANNEL) for ly in c.layers if not ly.get("mute") for p in ly["channels"])  # fmt: skip
 
 
@@ -148,12 +150,14 @@ def weights_at(c, face: Face, t: float) -> np.ndarray:
     """The 52 weights at ``t`` seconds: the character's own face channels, then its layers in order."""
     from ..anim import layers as AL
     from ..anim.curve import value_at
+    from .drivers import moves, value
 
     f = float(t) * float(c.fps)
-    names = {p for p in c.channels if p.startswith(CHANNEL)} | {p for p in AL.targets(c.layers) if p.startswith(CHANNEL)}
+    names = {p for p in c.channels if p.startswith(CHANNEL)} | {p for p in AL.targets(c.layers) if p.startswith(CHANNEL)} | set(moves(c, CHANNEL))
     out = {}
     for p in names:
-        v = float(value_at(c.channels[p], f)) if p in c.channels else 0.0
+        if (v := value(c, p, f)) is None:
+            v = float(value_at(c.channels[p], f)) if p in c.channels else 0.0
         a, b = AL.affine(c.layers, p, f)
         out[p[len(CHANNEL):]] = a * v + b
     return face.vector(out)

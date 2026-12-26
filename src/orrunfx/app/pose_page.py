@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -273,7 +274,7 @@ class PosePage(QWidget):
                   _button("Breathing…", "How they breathe, on top of any pose: asleep to gasping, held breaths, sighs", lambda: self.win.show_breath(rig.name or self.win.selected), "rig_breath"))
         paint = _button("Skin Weights", "Show which skin follows which bone, blue to red, and paint it", self.win.weights.toggle, "rig_weights", rig.painting())
         paint.setEnabled(rig.on)
-        self._row(paint)
+        self._row(paint, _button("Shapes and Drivers…", "Shapes added to the skin, and what moves by itself when something else does", lambda: self.win.show_drivers(rig.name or self.win.selected), "rig_drivers"))
 
     def _map(self, obj: dict) -> None:
         rig, lim = self.win.rig, self.win.rig.lim
@@ -305,9 +306,51 @@ class PosePage(QWidget):
         only = _button("Only this part", f"Hide every control but those of: {(mine or 'the picked joint').lower()}",
                        lambda: self._setup(hidden=[g for g in groups if g != mine]), "rig_solo")
         only.setEnabled(mine is not None and len(groups) > 1)
-        every_ = _button("Show all", "Show every control again", lambda: self._setup(hidden=[]), "rig_show_all")
-        every_.setEnabled(bool(hidden))
+        every_ = _button("Show all", "Show every control again", lambda: self._setup(hidden=[], solo=""), "rig_show_all")
+        every_.setEnabled(bool(hidden or obj.get("rig", {}).get("solo")))
         self._row(only, every_)
+        own = _button("My Groups", "Groups of controls of your own, to show, hide or work on alone", None, "rig_my_groups")
+        menu = QMenu(own)
+        menu.aboutToShow.connect(lambda: self.fill_groups(menu))
+        own.setMenu(menu)
+        self._row(own)
+
+    def fill_groups(self, menu: QMenu) -> None:
+        """The animator's own groups: whether the picked control is in each, a new one, and taking one apart."""
+        rig = self.win.rig
+        joint, mine = rig.joint_of(rig.part) if rig.part else None, self._thing()[1].get("rig", {}).get("groups", {})
+        menu.clear()
+        for g, js in mine.items():
+            a = menu.addAction(g)
+            a.setCheckable(True)
+            a.setChecked(joint in js)
+            a.setEnabled(joint is not None)
+            a.setToolTip(f"Whether the picked control is in {g}")
+            a.triggered.connect(lambda on, g=g, js=js: self._setup(groups={g: [*js, joint] if on else [j for j in js if j != joint]}))
+        if mine:
+            menu.addSeparator()
+        new = menu.addAction("New Group from the Picked Control…")
+        new.setEnabled(joint is not None)
+        new.triggered.connect(lambda: self.new_group(joint))
+        for word, run in (("Work on Only", lambda g: self._setup(solo=g)), ("Take Apart", self._ungroup)):
+            m = menu.addMenu(word)
+            m.setEnabled(bool(mine))
+            for g in mine:
+                m.addAction(g).triggered.connect(lambda _on=False, g=g, run=run: run(g))
+
+    def new_group(self, joint: str) -> None:
+        from .stage.dialogs import ask_name
+
+        taken = {*CT.GROUPS, *self._thing()[1].get("rig", {}).get("groups", {})}
+        name = ask_name(self, "New Group", "Name", next(n for n in ("Group", *(f"Group {i}" for i in range(2, 999))) if n not in taken), "Make")
+        if name and name.strip() in taken:
+            self.win.notice(f"There is a group {name.strip()} already", 4000)
+        elif name and name.strip():
+            self._setup(groups={name.strip(): [joint]})
+
+    def _ungroup(self, g: str) -> None:
+        hidden = self._thing()[1].get("rig", {}).get("hidden", ())
+        self._setup(groups={g: []}, hidden=[x for x in hidden if x != g])
 
     def _joint_rows(self, obj: dict) -> list[Row]:
         """The body's joints, each under the one it hangs from: from the hips up and out."""
@@ -585,6 +628,33 @@ class PosePage(QWidget):
         if joint in rig.lim.sk.joints:
             self.lay.addWidget(_head("Constraints"))
             bone_panel.section(self.win, joint, self.lay)
+            self._in_chain(joint)
+
+    def _in_chain(self, joint: str) -> None:
+        """How this bone gives way in an Inverse Kinematics constraint's chain, while there is one."""
+        obj = self._thing()[1].get("rig", {})
+        if not any(x["type"] == "ik" for cs in obj.get("constraints", {}).values() for x in cs):
+            return
+        now = {"stiffness": 0.0, "stretch": 0.0, "limits": True, **obj.get("ik", {}).get(joint, {})}
+
+        def put(**what) -> None:
+            new = {**now, **what}
+            if new != now:
+                self._setup(ik={joint: {k: v for k, v in new.items() if v != (k == "limits")}})
+
+        row = [QLabel("In an IK chain")]
+        for k, word, tip, most in (("stiffness", "Stiff ", "How little it turns beside the other bones of the chain", 0.99), ("stretch", "Stretch ", "How much longer it may become to reach", 1.0)):
+            b = self._number(f"rig_ik_{k}", tip, None)
+            b.setRange(0.0, most)
+            b.setDecimals(2)
+            b.setSingleStep(0.05)
+            b.setPrefix(word)
+            b.setSuffix("")
+            b.setValue(float(now[k]))
+            b.editingFinished.connect(lambda k=k, b=b: put(**{k: round(b.value(), 2)}))
+            row.append(b)
+        keeps = _button("Limits", "It stays within what the joint can do", lambda on: put(limits=on), "rig_ik_limits", bool(now["limits"]))
+        self._row(*row, keeps)
 
     def _limits(self, obj: dict) -> None:
         self.lay.addWidget(_head("At the body's limits"))

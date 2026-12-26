@@ -97,15 +97,16 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     from ..character.armory import under_helm
     from ..character import breath
     from ..character.face import find, moves_at, turned
+    from ..character.skin_shapes import on_skin
 
     face = find(c.package)
-    if face is None and not breath.settings(c):
+    if face is None and not breath.settings(c) and not c.rig.get("skin_shapes"):
         return points, None
     ch = load_character(c)
     world, root = world_from_spec(ch, euler), root_at(c, t) if root is None else root
     if root is not None:
         world = np.einsum("ab,jbc->jac", root_matrix(root), world)
-    swell = breath.skin_moves(c, ch, world, t)
+    swell = on_skin(c, ch, world, t)
     if swell is not None:
         points = np.array(points + swell, points.dtype)
     if face is None:
@@ -124,8 +125,9 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
 def worn_pose(c: Character, euler: dict, t: float, made=None, root=None) -> dict:
     """The pose ``euler`` of time ``t`` as it is drawn: with the breath on it, and as the character can take it in its armor
     (``made``, when it is at hand), with the arms clear of the breastplate; then its bone constraints. ``root`` as in ``live_head``."""
-    from ..character import breath, constraints
+    from ..character import breath, constraints, drivers
 
+    euler = drivers.turned(c, euler, t, root)
     if breath.settings(c):
         euler = breath.posed(c, load_character(c), euler, t)
     if c.armor:
@@ -167,10 +169,10 @@ def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, n
 
 
 def _breathing(c: Character, ch, outfit, world, t: float):
-    """What the breath does to each piece of the outfit, for ``Outfit.pose``; None without breathing."""
-    from ..character import breath
+    """What the breath and the skin's shapes do to each piece of the outfit, for ``Outfit.pose``; None without them."""
+    from ..character.skin_shapes import on_skin
 
-    d = breath.skin_moves(c, ch, world, t)
+    d = on_skin(c, ch, world, t)
     if d is None:
         return None
     near = outfit.near(ch.body.points)
@@ -429,9 +431,12 @@ def activation_at(c: Character, t: float, fps: float = 24.0, wait: bool = True) 
     A3 works every muscle's effort out of the keyed motion (gravity and the motion's accelerations, least
     effort, smooth in time); keyed channels hold their values and the others make up the difference.
     ``wait=False`` (the UI thread) never starts that work: until it is done only the keyed channels come back."""
+    from ..character import drivers
     from ..core.animation import evaluate_keys
 
     keyed = {m: min(1.0, max(0.0, _muscle_at(c, m, k, t, evaluate_keys))) for m, k in (c.muscles or {}).items() if k}
+    for p in drivers.moves(c, "muscle:"):
+        keyed[p[7:]] = min(1.0, max(0.0, drivers.value(c, p, t * float(c.fps)) or 0.0))
     if getattr(c, "activation", "keys") != "motion" or not c.keys:
         return keyed
     got = motion_activation(c, fps, wait)
@@ -625,7 +630,7 @@ class _Run:
     face: Any = None  # character.face.Face of a package that has one
     face_now: np.ndarray | None = None  # this frame's moves of its points, on top of the skinned skeleton (world axes)
     face_before: np.ndarray | None = None  # the frame before's
-    swell_now: np.ndarray | None = None  # what this frame's breath does to the skin, where the flesh isn't simulated (character/breath.py)
+    swell_now: np.ndarray | None = None  # what this frame's breath (where the flesh isn't simulated) and shapes do to the skin (character/skin_shapes.py)
     swell_before: np.ndarray | None = None  # the frame before's
     hair: Any = None  # character.hairdo.Mover of a person
     outfit: Any = None  # character.wardrobe.Outfit it wears
@@ -985,17 +990,19 @@ class CharacterSolver:
     def _pose(self, run: _Run, t: float) -> None:
         from ..character.core.flesh.pose import world_from_spec
 
-        from ..character import breath
+        from ..character import breath, skin_shapes
         from ..character.face import moves_at, turned
 
         world = world_from_spec(run.ch, worn_pose_at(run.obj, t, run.armor))
         root = root_at(run.obj, t)
         run.world_before = run.world
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
+        run.swell_before = run.swell_now
         if run.obj.tier == "tissue":  # the simulated trunk swells from within
             run.flesh.set_breath(breath.amounts(run.obj, run.ch, t))
+            run.swell_now = skin_shapes.moves(run.obj, run.ch, run.world, t)
         else:
-            run.swell_before, run.swell_now = run.swell_now, breath.skin_moves(run.obj, run.ch, run.world, t)
+            run.swell_now = skin_shapes.on_skin(run.obj, run.ch, run.world, t)
         run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
         run.face_before, run.face_now = run.face_now, None
         if run.face is not None and (moves := moves_at(run.obj, run.face, run.ch, t)) is not None:
@@ -1305,11 +1312,12 @@ def moves_until(c: Character) -> float:
     if breath.settings(c):
         return math.inf
     from ..anim.curve import channel_parts
+    from ..character.drivers import moved_until
     from ..anim.keys import frame
 
-    last = c.keys[-1].time if len(c.keys) > 1 else 0.0
+    last = max(c.keys[-1].time if len(c.keys) > 1 else 0.0, moved_until(c))
     for p, ch in c.channels.items():
-        if p.startswith("face:") and len(channel_parts(ch)[0]) > 1:
+        if p.startswith(("face:", "shape:")) and len(channel_parts(ch)[0]) > 1:
             last = max(last, max(frame(k) for k in channel_parts(ch)[0]) / float(c.fps))
     for ly in getattr(c, "layers", None) or []:
         for ch in () if ly.get("mute") else ly["channels"].values():

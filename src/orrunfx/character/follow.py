@@ -27,11 +27,12 @@ def followed(rig: dict, own: str = "") -> list[str]:
     """What the rig of character ``own`` needs the places of: "object" or "character|joint"."""
     from ..rig.bone_constraints import looks_at
     from .constraints import every
+    from .drivers import objects
 
     out = {w[len(OBJECT) :] for one in (rig.get("limbs") or {}).values() for _f, w in one.get("follow", ()) if w.startswith(OBJECT)}
     for _j, c in every(rig):
         out |= {f"{n}|{b}" if b else n for n, b in looks_at(c) if n and n != own}
-    return sorted(out)
+    return sorted(out | objects(rig, own))
 
 
 def _track(rig: dict, name: str, f: float):

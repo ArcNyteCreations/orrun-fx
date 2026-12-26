@@ -169,6 +169,7 @@ def constrained(c, lim, world: np.ndarray, t: float, root=None) -> np.ndarray:
 
 def host(c, lim, f: float) -> BC.Host:
     from ..anim.curve import value_at
+    from .drivers import value
     from .follow import shape_at, track_at
 
     def thing(name: str, bone: str):
@@ -176,6 +177,8 @@ def host(c, lim, f: float) -> BC.Host:
         return None if at is None else BC.Thing(at)
 
     def number(_own: str, x: dict, setting: str) -> float:
+        if (v := value(c, channel(x["id"], setting), f)) is not None:
+            return v
         ch = c.channels.get(channel(x["id"], setting))
         return float(value_at(ch, f)) if ch else float(BC.of(x, setting))
 
@@ -210,9 +213,13 @@ def _library(c, lim, name: str, bone: str, frame: float) -> np.ndarray | None:
 def stretch_at(c, limb: str, f: float) -> float:
     """How many times its length ``limb`` is keyed to be at character frame ``f``."""
     from ..anim.curve import value_at
+    from .drivers import value
 
-    ch = c.channels.get(STRETCH + limb)
-    return max(float(value_at(ch, f)), 0.1) if ch else 1.0
+    v = value(c, STRETCH + limb, f)
+    if v is None:
+        ch = c.channels.get(STRETCH + limb)
+        v = float(value_at(ch, f)) if ch else 1.0
+    return max(v, 0.1)
 
 
 def stretched(c, lim, world: np.ndarray, f: float, M: np.ndarray) -> np.ndarray:

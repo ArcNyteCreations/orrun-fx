@@ -3958,12 +3958,33 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._follow_objects()
 
     def _follow_objects(self) -> bool:
-        """The hands that follow objects know where those are now; answers whether any moved."""
-        if not any(c.rig.get("limbs") or c.rig.get("tracks") or c.rig.get("constraints") for c in self.scene.characters):
+        """The hands that follow objects know where those are now, and what a character's drivers move in the scene is where they
+        put it; answers whether any moved."""
+        if not any(c.rig.get(k) for c in self.scene.characters for k in ("limbs", "tracks", "constraints", "drivers")):
             return False
+        from ..character.drivers import bake
         from ..character.follow import refresh
 
-        return refresh(self)
+        moved = refresh(self)
+        for _again in range(3):  # what a driver moves may be what a hand follows
+            if not bake(self):
+                break
+            moved = True
+            if not refresh(self):
+                break
+        return moved
+
+    def _publish_graph(self, g) -> None:
+        """The scene with graph ``g``, whose keys follow from what is in the scene already: no step of its own to undo."""
+        try:
+            cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
+        except G.GraphError:
+            return
+        scene = _with_graph(self.scene, g.data)
+        cooked.apply(scene)
+        scene_objects.sync_colliders(scene)
+        self.scene = scene
+        self._forked = g.data
 
     def _ensure_sim(self) -> Simulation:
         if self.sim is None:

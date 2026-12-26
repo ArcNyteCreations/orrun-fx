@@ -405,6 +405,12 @@ class ContextMenus:
         got = w.viewport._handle_at(pos)
         self.pose_joint(r.joint_of(got[1]) if got is not None and isinstance(got[0], RigGizmo) else None, at)
 
+    def fill_rig(self, m) -> None:
+        """What the body's rig itself is made of."""
+        w, r = self.win, self.win.rig
+        self.row(m, "Paint Skin Weights", lambda: w.weights.toggle(True), "brush_data", "Which bones carry which skin, blue to red, with a brush")
+        self.row(m, "Shapes and Drivers…", lambda: w.show_drivers(r.name), "pose_hlt", "Shapes added to the skin, and what moves by itself when something else does")
+
     def pose_joint(self, part: str | None, at: QPoint) -> None:
         """One joint of the body being posed, picked on the body or in the joint list; None: the body."""
         from .rig_controls import nice
@@ -429,7 +435,8 @@ class ContextMenus:
         self.row(m, "Mirror Pose", r.mirror, "mod_mirror", "One side's pose on the other side too")
         self.row(m, "Flip Pose", r.flip, None, "Left and right change places")
         self.row(m, "Reset Pose", r.reset, "loop_back", "Back to the rest pose")
-        self.row(m, "Clear Pins", r.clear_pins, "unpinned", enabled=bool(r.pins))
+        if r.pins:
+            self.row(m, "Clear Pins", r.clear_pins, "unpinned")
         self.put(m, None)
         self.row(m, "Save Pose…", self.save_pose, "preset", "Keep this pose in the body's library")
         names = r.poses()
@@ -437,7 +444,7 @@ class ContextMenus:
             self.sub(m, "Apply Pose", "armature_data", lambda s: [self.row(s, n, lambda n=n: r.apply_pose(n)) for n in names])
         self.put(m, None)
         self.sub(m, "Edit Person", "person", self.fill_person)
-        self.row(m, "Paint Skin Weights", lambda: w.weights.toggle(True), "brush_data", "Which bones carry which skin, blue to red, with a brush")
+        self.sub(m, "Rig", "armature_data", self.fill_rig)
         self.row(m, "Leave Pose Mode", lambda: r.set_on(False))
         self.show(m, at)
 

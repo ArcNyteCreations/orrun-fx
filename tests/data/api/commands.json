@@ -93,6 +93,15 @@
    "panel": "required",
    "width": "optional"
   },
+  "add_driver": {
+   "expression": "optional",
+   "how": "optional",
+   "map": "optional",
+   "mix": "optional",
+   "name": "required",
+   "reads": "required",
+   "to": "required"
+  },
   "add_empty": {
    "at": "optional",
    "holds": "optional",
@@ -233,6 +242,17 @@
    "garment": "required",
    "name": "required",
    "scale": "optional"
+  },
+  "add_skin_shape": {
+   "along": "optional",
+   "frame": "optional",
+   "joint": "optional",
+   "mesh": "optional",
+   "name": "required",
+   "push": "optional",
+   "radius": "optional",
+   "shape": "required",
+   "side": "optional"
   },
   "add_sound": {
    "file": "required",
@@ -1951,6 +1971,12 @@
    "objects": "required",
    "what": "optional"
   },
+  "key_skin_shape": {
+   "frame": "optional",
+   "name": "required",
+   "shape": "required",
+   "value": "required"
+  },
   "land_draw": {
    "at": "optional",
    "mark": "optional",
@@ -2064,6 +2090,10 @@
   "list_character_motions": {},
   "list_character_poses": {},
   "list_controls": {
+   "frame": "optional",
+   "name": "required"
+  },
+  "list_drivers": {
    "frame": "optional",
    "name": "required"
   },
@@ -2744,6 +2774,10 @@
    "source": "required",
    "target": "required"
   },
+  "remove_driver": {
+   "driver": "required",
+   "name": "required"
+  },
   "remove_fastener": {
    "garment": "required",
    "name": "required"
@@ -2794,6 +2828,10 @@
   "remove_size": {
    "garment": "required",
    "name": "required"
+  },
+  "remove_skin_shape": {
+   "name": "required",
+   "shape": "required"
   },
   "remove_sound": {
    "sound": "required"
@@ -3028,11 +3066,13 @@
   "rig_setup": {
    "groups": "optional",
    "hidden": "optional",
+   "ik": "optional",
    "limits": "optional",
    "locks": "optional",
    "look": "optional",
    "name": "required",
    "order": "optional",
+   "solo": "optional",
    "weight_locks": "optional"
   },
   "rig_snap": {
@@ -3093,6 +3133,11 @@
    "path": "optional",
    "type": "required",
    "version": "optional"
+  },
+  "save_body_mesh": {
+   "frame": "optional",
+   "name": "required",
+   "path": "required"
   },
   "save_face_expression": {
    "expression": "required",
@@ -3253,6 +3298,17 @@
    "mode": "optional",
    "source": "required",
    "target": "required"
+  },
+  "set_driver": {
+   "driver": "required",
+   "expression": "optional",
+   "how": "optional",
+   "map": "optional",
+   "mix": "optional",
+   "mute": "optional",
+   "name": "required",
+   "reads": "optional",
+   "to": "optional"
   },
   "set_edge_curve": {
    "c1": "optional",
@@ -3498,6 +3554,10 @@
    "path": "required"
   },
   "skel_info": {
+   "name": "required"
+  },
+  "skin_shapes": {
+   "frame": "optional",
    "name": "required"
   },
   "skin_weights": {

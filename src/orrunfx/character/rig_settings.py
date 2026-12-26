@@ -12,8 +12,10 @@
             character's frames; ``shapes`` {object: a name for its curve or surface}; the engine keeps both up to date (follow.py)
 ``groups``  {name: [joint, ...]}: the animator's own groups of controls, besides the body's
 ``hidden``  [group, ...]: groups whose controls are not shown
+``solo``    one of the animator's own groups: only its controls are shown
 ``look``    {joint: {"shape", "size", "colour"}}: how a control is drawn
 ``weights`` the skin shares painted over the body's own, and ``weight_locks`` [joint, ...] the bones no tool changes (weights.py)
+``drivers`` what moves what (drivers.py) and ``skin_shapes`` the shapes added to the skin (skin_shapes.py)
 ``breath``  how it breathes on top of any pose (character/breath.py)
 
 Only what differs from the usual is kept: {} is a rig as it comes."""
@@ -27,8 +29,8 @@ LIMB = {"arm": ("uparm", "lowarm", "wrist"), "leg": ("upleg", "lowleg", "talocru
 OBJECT = "object:"
 AIM = 1.0  # forearms (shins) from the elbow (knee) to its aim
 SHAPES = ("body", "ring", "box", "dot", "diamond", "cross", "arrow")
-KEYS = ("locks", "order", "limbs", "groups", "hidden", "look", "breath", "constraints", "ik", "tracks", "shapes",
-        "weights", "weight_locks")
+KEYS = ("locks", "order", "limbs", "groups", "hidden", "solo", "look", "breath", "constraints", "ik", "tracks", "shapes",
+        "weights", "weight_locks", "drivers", "skin_shapes")
 MOST = 256
 
 
@@ -102,6 +104,8 @@ def checked(v: Any) -> dict:
         out["groups"] = {str(g): names(f"group {g}", js) for g, js in _dict("rig groups", v["groups"]).items()}
     if v.get("hidden"):
         out["hidden"] = sorted(set(names("hidden", v["hidden"])))
+    if v.get("solo") and v["solo"] in out.get("groups", {}):  # one that was taken apart shows everything again
+        out["solo"] = str(v["solo"])
     if v.get("look"):
         out["look"] = {}
         for j, x in _dict("rig look", v["look"]).items():
@@ -141,6 +145,14 @@ def checked(v: Any) -> dict:
         out["weights"] = painted(v["weights"])
     if v.get("weight_locks"):
         out["weight_locks"] = sorted(names("weight_locks", v["weight_locks"]))
+    if v.get("drivers"):
+        from .drivers import checked as driven
+
+        out["drivers"] = driven(v["drivers"])
+    if v.get("skin_shapes"):
+        from .skin_shapes import checked as shaped
+
+        out["skin_shapes"] = shaped(v["skin_shapes"])
     if v.get("shapes"):
         out["shapes"] = {str(k): str(x) for k, x in _dict("rig shapes", v["shapes"]).items()}
     if v.get("tracks"):

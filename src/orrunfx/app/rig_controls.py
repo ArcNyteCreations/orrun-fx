@@ -447,6 +447,9 @@ class RigControls:
         own = {j: g for g, js in rig.get("groups", {}).items() for j in js if g in self.quiet}  # a group of the animator's own
         self.info = {c.joint: c for c in every}
         self.controls = [c.joint for c in every if c.group not in self.quiet and c.joint not in own]
+        if rig.get("solo"):
+            self.quiet = {c.group for c in every}
+            self.controls = [c.joint for c in every if c.joint in rig["groups"][rig["solo"]]]
         self.ends = {c.joint for c in every if c.shape == "box"}
         self.fine = {c.joint for c in every if c.shape == "dot"}
         self.outlines = CS.outlines(lim, self.look)
@@ -586,8 +589,15 @@ class RigControls:
     def _constrained(self, R: np.ndarray, t: np.ndarray):
         """The joints as the bone constraints leave them, so that the controls sit on the body."""
         from ..character import constraints as CO
+        from ..character import drivers as DR
+        from ..solvers.character import pose_dofs
 
         c = self.w.engine.scene.find(self.name) if self.name else None
+        if c is not None and DR.moves(c, DR.TURN):
+            euler = control_euler(self.lim, self.q)
+            if (now := DR.turned(c, euler, self.time(), tuple(self.root4))) is not euler:
+                R, t = R.copy(), t.copy()
+                R[:1], t[:1] = self.lim.world(np.asarray(pose_dofs(self.lim, now), float).reshape(1, -1))
         if c is None or not CO.works(c):
             return R, t
         M = np.tile(np.eye(4), (R.shape[1], 1, 1))
@@ -618,7 +628,7 @@ class RigControls:
 
         self.extra = {}
         for limb, js in self.limbs.items():
-            if CT.group(js[-1]) in self.quiet:
+            if CT.group(js[-1]) in self.quiet and js[-1] not in self.controls:
                 continue
             face = self.faces[limb]
             self.extra[GRIP + limb] = self.positions[face] + self.grips[limb].centre @ self.facing[face].T
@@ -657,6 +667,8 @@ class RigControls:
 
             snap.channels = {**c.channels, **{CHANNEL + n: [K.make(0.0, float(v), "constant")] for n, v in self.face_try.items()}}
         fps = float(self.w.engine.scene.settings.fps)
+        if snap is not None:  # what its drivers read
+            object.__setattr__(snap, "pose_now", (self.time(), control_euler(self.lim, self.q), tuple(self.root4)))
         self.flesh.request(control_euler(self.lim, self.q), snap, self.time(), fps, tuple(self.root4))
         if self.onion:  # no neighbouring keys: an empty request clears the last ghosts
             self.flesh.request_ghosts(self.ghost_poses, snap, fps)

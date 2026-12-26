@@ -410,6 +410,48 @@ def test_limits_and_looks(w, app):
     assert ann(w).rig["look"]["l_wrist"]["shape"] == "diamond" and w.rig.look["l_wrist"]["shape"] == "diamond"
 
 
+def test_groups_of_your_own(w, app, monkeypatch):
+    from PySide6.QtWidgets import QMenu
+
+    from orrunfx.app.stage import dialogs
+
+    monkeypatch.setattr(dialogs, "ask_name", lambda *_a, **_k: "Reach")
+    menu = lambda: (lambda m: (w.pose_page.fill_groups(m), m)[1])(QMenu())  # noqa: E731
+    act = lambda m, word: next(a for a in m.actions() if a.text() == word)  # noqa: E731
+    w.rig.pick("l_wrist")
+    m = menu()
+    act(m, "New Group from the Picked Control…").trigger()
+    settle(w, app, lambda: ann(w).rig.get("groups") == {"Reach": ["l_wrist"]})
+    w.rig.pick("c_head")
+    m = menu()
+    act(m, "Reach").trigger()
+    settle(w, app, lambda: ann(w).rig["groups"]["Reach"] == ["l_wrist", "c_head"])
+    m = menu()
+    act(m, "Work on Only").menu().actions()[0].trigger()
+    settle(w, app, lambda: ann(w).rig.get("solo") == "Reach")
+    assert sorted(w.rig.controls) == ["c_head", "l_wrist"]
+    find(w, QPushButton, "show_all").click()
+    settle(w, app, lambda: not ann(w).rig.get("solo"))
+    assert len(w.rig.controls) > 20
+    m = menu()
+    act(m, "Take Apart").menu().actions()[0].trigger()
+    settle(w, app, lambda: not ann(w).rig.get("groups"))
+
+
+def test_how_a_bone_gives_way_in_a_chain(w, app):
+    w.rig.pick("l_lowarm")
+    assert w.pose_page.findChild(QDoubleSpinBox, "rig_ik_stiffness") is None
+    goal = w.engine.add_empty("Goal", at=[0.5, -0.4, 1.2])["id"]
+    w.engine.add_bone_constraint(ann(w).name, "l_wrist", "ik", goal)
+    w.pose_page.reload()
+    b = find(w, QDoubleSpinBox, "ik_stiffness")
+    b.setValue(0.6)
+    b.editingFinished.emit()
+    settle(w, app, lambda: ann(w).rig.get("ik") == {"l_lowarm": {"stiffness": 0.6}})
+    find(w, QPushButton, "ik_limits").click()
+    settle(w, app, lambda: ann(w).rig["ik"]["l_lowarm"].get("limits") is False)
+
+
 def test_nobody_selected_says_what_to_do(w, app):
     w.select(None)
     w.pose_page.reload()
