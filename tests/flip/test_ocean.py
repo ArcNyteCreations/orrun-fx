@@ -133,13 +133,16 @@ def test_the_drawn_sea_follows_the_water_in_it():
     assert out[gone].max() < -5 * dx + 1e-6  # nothing is left out but the middle
 
 
-def test_an_ocean_resumes_bit_for_bit(vulkan):
+@pytest.mark.parametrize("crate", [False, True])
+def test_an_ocean_resumes_bit_for_bit(vulkan, crate):
     from orrunfx.core import checkpoint
     from orrunfx.core.simulation import Simulation
-    from orrunfx.scene.scene import LiquidBody, Scene
+    from orrunfx.scene.scene import LiquidBody, RigidBox, Scene
+
+    crates = [RigidBox("crate", position=(0.0, 0.0, 0.1), half_extents=(0.2, 0.2, 0.2), density=400.0)] if crate else []
 
     def sim():
-        return Simulation(Scene(liquid_bodies=[LiquidBody("bay", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.125, foam=1.0,
+        return Simulation(Scene(rigid_boxes=crates, liquid_bodies=[LiquidBody("bay", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.125, foam=1.0,
                                                           ocean_wind=6.0, ocean_fetch=1.0)]))
 
     a = sim()
@@ -152,5 +155,6 @@ def test_an_ocean_resumes_bit_for_bit(vulkan):
     checkpoint.resume(b, *saved)
     for _ in range(4):
         b.step()
+    assert (a.solvers["liquid"].c.n > 0) is crate  # only what is in the sea has simulated water round it
     for name in ("x", "v", "flag"):
         assert np.array_equal(a.solvers["liquid"].c.read(name), b.solvers["liquid"].c.read(name)), name

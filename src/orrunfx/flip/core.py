@@ -727,7 +727,9 @@ class FlipCore:
 
     def write(self, name: str, arr: np.ndarray) -> None:
         dt = np.uint32 if name == "flag" else np.float32
-        a = np.ascontiguousarray(arr, dt).reshape(self.n, -1)
+        a = np.ascontiguousarray(arr, dt).reshape(self.n, dict(STATE)[name])
+        if not self.n:
+            return  # an open sea with nothing in it has no simulated water
         self.bufs[name].copy_from_numpy(a.view(np.uint8).ravel())
 
     def read_phi(self) -> tuple[np.ndarray, np.ndarray]:
