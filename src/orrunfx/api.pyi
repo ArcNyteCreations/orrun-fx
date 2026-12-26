@@ -4710,7 +4710,7 @@ def char_rig_muscle_key(name: str, muscle: str, time: float, value: float, inter
     """
     Key muscle ``muscle`` of character ``name`` at ``time`` (s) to activation ``value`` (0 relaxed .. 1
     fully on; a clench by hand), replacing a key there. With activation "motion" the keyed value holds and
-    the other muscles make up the difference. One undo step.
+    the other muscles make up the difference. It shows on simulated flesh only (flesh_setup). One undo step.
 
     [group: char_body; reads only]
     """

@@ -24,7 +24,7 @@ class _Skins:
     def __init__(self, path: Path, frame: dict, faces: dict):
         self.path, self.f, self.faces = path, frame, faces
 
-    def skin(self, name: str):
+    def skin_mesh(self, name: str):
         return self.f["skins"][name], None
 
     def skin_faces(self, name: str):

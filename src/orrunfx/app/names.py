@@ -68,7 +68,8 @@ RIG: dict[str, Any] = {  # posing a character on the body (rig_controls, rig_len
     "onion_count": "Keys each side",
     "onion_count_tip": "How many keys before and after this frame the onion skins show",
     "muscles": "Muscles",
-    "muscle_pick_tip": "A muscle of the joint picked last (or of the whole body): key its activation by hand",
+    "muscle_pick_tip": "A muscle of the joint picked last (or of the whole body): key its activation by hand. "
+                       "It shows on a body with simulated flesh (Flesh > Set up flesh)",
     "muscle_value": "Activation",
     "muscle_value_tip": "How hard the muscle works at this frame: 0 relaxed, 100 % fully on (a clench)",
     "muscle_key": "Key muscle",

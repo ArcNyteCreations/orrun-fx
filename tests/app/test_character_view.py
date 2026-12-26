@@ -71,8 +71,8 @@ def test_gather_takes_core_characters_from_their_solver():
     pts, tris = tetra()
 
     class Solver:
-        def skin(self, name):
-            return pts, np.zeros_like(pts)
+        def skin_mesh(self, name):
+            return pts, tris
 
         def skin_faces(self, name):
             return [3] * len(tris), tris.ravel()
@@ -81,7 +81,7 @@ def test_gather_takes_core_characters_from_their_solver():
                              sim=SimpleNamespace(time=0.5, solvers={"character": Solver()}))
     g = CV.gather(engine)["Kestrel"]
     assert g["source"] == "core" and g["mesh"]["triangles"].tolist() == tris.tolist()
-    broken = SimpleNamespace(skin=lambda n: 1 / 0, skin_faces=lambda n: None)  # never takes the viewport down
+    broken = SimpleNamespace(skin_mesh=lambda n: 1 / 0, skin_faces=lambda n: None)  # never takes the viewport down
     engine.sim.solvers["character"] = broken
     assert CV.gather(engine)["Kestrel"] == {"mesh": None, "hair": None, "source": "core"}
 

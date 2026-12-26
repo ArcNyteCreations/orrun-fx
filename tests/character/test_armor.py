@@ -412,7 +412,9 @@ def test_a_bake_plays_back_with_what_is_worn_and_exports_all_its_metals(scene, t
     rec.close()
     live = character_view_of(scene)["outfit"]
     snap = BakedFrames(tmp_path / "a.cache").snapshot(scene, scene.sim.frame)
-    got = snap.characters["Man"]["outfit"]
+    man = snap.characters["Man"]
+    assert np.allclose(man["mesh"]["points"], scene.sim.solvers["character"].skin_mesh("Man")[0], atol=1e-5), "the skin plays back too"
+    got = man["outfit"]
     assert set(got) <= set(snap.cloth), "the views draw it"
     assert set(got) == set(live)
     for n in ("Man.cuirass", "Man.tunic"):
