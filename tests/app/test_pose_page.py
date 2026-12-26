@@ -9,7 +9,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 pytest.importorskip("pxr")
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QPushButton, QSlider  # noqa: E402
 
@@ -229,19 +229,59 @@ def test_groups_hide_show_and_solo(w, app):
     assert {w.rig.info[j].group for j in w.rig.controls} == {"Right arm"}
 
 
-def test_the_hand_and_foot_cards(w, app):
-    w.rig.pick("l_wrist")
-    find(w, QPushButton, "hand_Fist").click()
-    settle(w, app, lambda: ann(w).keys)
-    assert min(CT.read_hand(w.rig.lim, played(w), "l")["curl"].values()) > 0.98
-    s = find(w, QSlider, "hand_index")
-    assert s.value() >= 98
-    s.setValue(10)  # a click on the track: one step, keyed at once
-    settle(w, app, lambda: CT.read_hand(w.rig.lim, played(w), "l")["curl"]["index"] < 0.12)
-    assert CT.read_hand(w.rig.lim, played(w), "l")["curl"]["ring"] > 0.98
+def test_the_foot_card(w, app):
     w.rig.pick("l_talocrural")
     find(w, QSlider, "foot_roll").setValue(30)
-    settle(w, app, lambda: CT.read_roll(w.rig.lim, played(w), "l") > 28)
+    settle(w, app, lambda: ann(w).keys)
+    assert CT.read_roll(w.rig.lim, played(w), "l") > 28
+
+
+def hand(w, app):
+    w.rig.pick("l_wrist")
+    find(w, QPushButton, "this_hand").click()
+    h = w.hand_window
+    wait_until(lambda: h.pad.picture is not None and h.pad.at, 60, pump=app.processEvents)
+    return h
+
+
+def test_the_hand_window_shapes_and_sliders(w, app):
+    h = hand(w, app)
+    assert h.isVisible() and not h.isModal() and h.side == "l"
+    h.tiles["Fist"].click()
+    settle(w, app, lambda: ann(w).keys)
+    assert min(CT.read_hand(w.rig.lim, played(w), "l")["curl"].values()) > 0.98 and h.sliders["index"].value() >= 98
+    assert max(CT.read_hand(w.rig.lim, played(w), "r")["curl"].values()) < 0.5
+    h.both.setChecked(True)
+    h.sliders["index"].setValue(10)  # a click on the track: one step, keyed at once
+    settle(w, app, lambda: CT.read_hand(w.rig.lim, played(w), "l")["curl"]["index"] < 0.12)
+    for s in "lr":
+        got = CT.read_hand(w.rig.lim, played(w), s)["curl"]
+        assert got["index"] < 0.12 and got["ring"] > 0.98, s
+    wait_until(lambda: len(h.tile_pictures) == len(CT.SHAPES), 60, pump=app.processEvents)
+    h.close()
+
+
+def test_a_knuckle_dragged_on_the_picture_bends_and_spreads(w, app):
+    h, lim = hand(w, app), w.rig.lim
+    at = h.pad.at["l_index1"].toPoint()
+    bend, fan = (lim._index["l_index1", d] for d in ("flexion", "spread"))
+    was = np.array(w.rig.q)
+    QTest.mousePress(h.pad, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
+    tip = lim.sk.index("l_index3")
+    x0 = h.drawers["l"].spot(h.drawers["l"].placed(w.rig.q, h.palm)[1], 380)[tip, 0]
+    QTest.mouseMove(h.pad, at + QPoint(-10, 0))
+    x1 = h.drawers["l"].spot(h.drawers["l"].placed(w.rig.q, h.palm)[1], 380)[tip, 0]
+    assert x1 < x0 - 1, "the finger goes with the mouse"
+    QTest.mouseMove(h.pad, at + QPoint(-10, 40))
+    assert not ann(w).keys, "nothing is keyed while the mouse is down"
+    QTest.mouseRelease(h.pad, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at + QPoint(-10, 40))
+    settle(w, app, lambda: ann(w).keys)
+    q = played(w)
+    assert q[bend] == pytest.approx(was[bend] + 32, abs=1) and abs(q[fan] - was[fan]) > 2
+    assert w.rig.part == "l_index1"
+    h.pad.zeroed.emit("l_index1")
+    settle(w, app, lambda: abs(played(w)[bend]) < 0.1)
+    h.close()
 
 
 def test_travel_limits_and_looks(w, app):

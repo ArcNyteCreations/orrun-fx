@@ -252,6 +252,8 @@ class PosePage(QWidget):
             b.setEnabled(rig.on)
         self._row(self.on_btn, acts[0])
         self._row(*acts[1:])
+        self._row(_button("Head window", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.show_head(rig.name or self.win.selected), "rig_head"),
+                  _button("Hand window", "The hands in a window of their own: a dot on every knuckle, sliders and ready shapes", lambda: self.win.show_hand(), "rig_hands"))
 
     def _map(self, obj: dict) -> None:
         rig, lim = self.win.rig, self.win.rig.lim
@@ -412,32 +414,11 @@ class PosePage(QWidget):
         return CT.bare(self.win.rig.part or "")[0] or "l"
 
     def _hand(self) -> None:
-        rig, lim, side = self.win.rig, self.win.rig.lim, self._side()
+        rig, side = self.win.rig, self._side()
         own = rig.info.get(rig.part)
-        if own is None or not own.group.endswith(("hand", "arm")) or not CT.has_hand(lim, side):
+        if own is None or not own.group.endswith(("hand", "arm")) or not CT.has_hand(rig.lim, side):
             return
-        self.lay.addWidget(_head(f"{CT.SIDES[side]} hand"))
-        grid = QGridLayout()
-        grid.setSpacing(4)
-        for i, shape in enumerate(CT.SHAPES):
-            b = _button(shape, f"{CT.SIDES[side]} hand: {shape.lower()}, keyed at this frame",
-                        lambda shape=shape: self.win._graph_edit("pose_hand", name=rig.name, side=side, shape=shape, frame=float(self.win.slider.value()), live=rig.live),
-                        f"rig_hand_{shape}")  # fmt: skip
-            grid.addWidget(b, i // 3, i % 3)
-        self.lay.addLayout(grid)
-        rows = QGridLayout()
-        rows.setColumnStretch(1, 1)
-        for i, (key, word, tip) in enumerate((("curl", "Curl", "Every finger, flat to a tight fist"), ("spread", "Spread", "Fingers together to wide apart"),
-                                              *((f, HAND_WORDS[f], f"{HAND_WORDS[f]}: flat to closed") for f in CT.HAND))):  # fmt: skip
-            if key == "spread":
-                put = lambda q, v: CT.set_hand(lim, q, side, spread=v / 100.0)  # noqa: E731
-            elif key == "curl":
-                put = lambda q, v: CT.set_hand(lim, q, side, v / 100.0)  # noqa: E731
-            else:
-                put = lambda q, v, key=key: CT.set_hand(lim, q, side, {key: v / 100.0})  # noqa: E731
-            rows.addWidget(QLabel(word), i, 0)
-            rows.addWidget(self._slider(f"hand_{key}", tip, 0, 100, put), i, 1)
-        self.lay.addLayout(rows)
+        self._row(_button(f"{CT.SIDES[side]} hand…", "The hand window: dots on every knuckle, sliders and ready shapes", lambda: self.win.show_hand(side), "rig_this_hand"))
 
     def _foot(self) -> None:
         rig, lim, side = self.win.rig, self.win.rig.lim, self._side()
@@ -495,12 +476,6 @@ class PosePage(QWidget):
                     if not b.hasFocus():
                         with QSignalBlocker(b):
                             b.setValue(float(v))
-            if "hand_curl" in self.sliders:
-                h = CT.read_hand(rig.lim, rig.q, self._side())
-                self._set("hand_spread", 100 * h["spread"])
-                self._set("hand_curl", 100 * float(np.mean(list(h["curl"].values()))))
-                for f, v in h["curl"].items():
-                    self._set(f"hand_{f}", 100 * v)
             if "foot_roll" in self.sliders:
                 self._set("foot_roll", CT.read_roll(rig.lim, rig.q, self._side()))
         finally:

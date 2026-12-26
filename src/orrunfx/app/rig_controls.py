@@ -249,6 +249,7 @@ class RigControls:
         self.ghost_poses: list[tuple[str, dict, float]] = []  # (token, euler, key time) for the skin ghosts
         self.part: str | None = None  # the control picked last
         self.joint: str | None = None  # and the joint that turns for it (the Muscles section lists its muscles)
+        self.face_try: dict[str, float] = {}  # face shapes the head window is trying, not keyed yet
         self.flesh_on = True
         self.flesh: LiveFlesh | None = None
         self.whole = True  # a drag moves the whole body
@@ -489,6 +490,9 @@ class RigControls:
         page = getattr(self.w, "pose_page", None)
         if page is not None and page.isVisible():
             page.follow()
+        hand = getattr(self.w, "hand_window", None)
+        if hand is not None and hand.isVisible():
+            hand.reload()
         self._show_flesh()
 
     # ---------------------------------------------------------------- live flesh
@@ -513,6 +517,11 @@ class RigControls:
 
         c = self.w.engine.scene.find(self.name)
         snap = dataclasses.replace(c) if c is not None else None  # the thread reads a copy, never the scene
+        if snap is not None and self.face_try:  # the head window holds a dot: the body shows the face before it is keyed
+            from ..anim import keys as K
+            from ..character.face import CHANNEL
+
+            snap.channels = {**c.channels, **{CHANNEL + n: [K.make(0.0, float(v), "constant")] for n, v in self.face_try.items()}}
         fps = float(self.w.engine.scene.settings.fps)
         self.flesh.request(control_euler(self.lim, self.q), snap, self.time(), fps, tuple(self.root4))
         if self.onion:  # no neighbouring keys: an empty request clears the last ghosts

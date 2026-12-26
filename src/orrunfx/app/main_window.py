@@ -798,6 +798,8 @@ class MainWindow(QMainWindow):
         self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
         self.photo_window = None  # View > Match Photo, made when first opened
+        self.hand_window: Any = None  # and their hands (hand_window.py)
+        self.head_window: Any = None  # the face of a person (head_window.py), made when first opened
         self.match_window = None  # File > Match Points, made when first opened
         self.render_view: RenderView | None = None  # Render > View Render, made when first opened
         self.story_window = None  # Render > Story, made when first opened
@@ -5724,8 +5726,9 @@ class MainWindow(QMainWindow):
                 (0, "Change a person's age or body", "Age, build, height, face and skin tone"), (1, "Change a person's clothes", "Ready outfits, colors and fabrics"),
                 (2, "Change a person's hair or beard", "Styles, length, curl, color, beard and brows"),
                 (3, "Make a person walk, sit or move", "Ready motions and poses, walk there, sit there, look there"),
-                (4, "Change a person's face or give them a line", "Expressions, blinking and speech"),
                 (5, "Put armor on a person", "Ready plate armors, metals and the shape of each piece"))],
+            Entry("Hand window: pose a person's hands", "Person", lambda: self.show_hand(), hint="A dot on every knuckle, sliders and ready shapes"),
+            Entry("Head window: change a person's face or give them a line", "Person", lambda: self.show_head(), hint="Dots and sliders on the face, expressions, talking, blinks"),
             Entry("Add cloth sheet", "Object", lambda: self.add_object("garment"), hint="A square of cloth that falls and drapes over what collides"),
             *[Entry(f"Add {t['label'].lower()} node", "Node", lambda k=k: self.add_node(k), "Tab", hint=str(t.get("help") or "").split("\n")[0][:140])
               for k, t in (self.node_view.node_types or {}).items() if not k.startswith("__") and k not in ("rigid_box", "breakable")],
@@ -6413,6 +6416,9 @@ class MainWindow(QMainWindow):
             self._person_done(name, result, origin)
         if changes_scene(name):
             self.person_panel.on_done(name, result)
+        if self.head_window is not None and (name in ("undo", "redo", "new_scene", "load_scene", "save_face_expression", "delete_face_expression")
+                                             or changes_scene(name) and name != "step"):
+            self.head_window.on_done(name)
         if changes_scene(name) or name in ("undo", "redo", "new_scene", "load_scene"):
             self.sound.refresh()
         if name in STRIP_COMMANDS and name not in STRIP_READS:
@@ -6625,6 +6631,27 @@ class MainWindow(QMainWindow):
         self._set_drawer("Pose", True)
         self.pose_page.reload()
 
+    def show_head(self, name: str | None = None) -> None:
+        """The floating window for the face of ``name``, or of whoever is picked."""
+        from .head_window import HeadWindow
+
+        if self.head_window is None:
+            self.head_window = HeadWindow(self)
+        people = [c.name for c in self.engine.scene.characters]
+        self.head_window.open(name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None))
+
+    def show_hand(self, side: str | None = None) -> None:
+        """The floating window for the hands of whoever is posed; the pose controls go on for it."""
+        from .hand_window import HandWindow
+
+        if self.hand_window is None:
+            self.hand_window = HandWindow(self)
+        people = [c.name for c in self.engine.scene.characters]
+        name = self.selected if self.selected in people else people[0] if len(people) == 1 else None
+        if name is not None and not (self.rig.on and self.rig.name == name):
+            self.pose_character(name)
+        self.hand_window.open(side)
+
     def show_person_tab(self, tab: int) -> None:
         """The Person page at one of its tabs, for whoever is there (nobody yet: who to make)."""
         self._set_drawer("Person", True)
@@ -6709,6 +6736,8 @@ class MainWindow(QMainWindow):
         if message.split(":", 1)[0] in PHOTO_COMMANDS and self.photo_window is not None:
             self.photo_window.on_failed(*(x.strip() for x in message.split(":", 1)))
         self.person_panel.on_failed(message)
+        if self.head_window is not None:
+            self.head_window.on_failed(message)
         if message.split(":", 1)[0] in FLESH_COMMANDS:
             self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
@@ -7891,6 +7920,8 @@ class MainWindow(QMainWindow):
         self._refresh_handles()
         self.flesh_panel.selected()
         self.person_panel.selected()
+        if self.head_window is not None and self.head_window.isVisible():
+            self.head_window.pick(name)
         self._mark_rows()  # picked elsewhere: the list lights it
 
     # -- properties ------------------------------------------------------------------------------
@@ -11490,6 +11521,10 @@ class MainWindow(QMainWindow):
             self.photo_window.results.close()
         if self.render_view is not None:
             self.render_view.release()
+        if self.head_window is not None:
+            self.head_window.results.close()
+        if self.hand_window is not None:
+            self.hand_window.results.close()
         self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()

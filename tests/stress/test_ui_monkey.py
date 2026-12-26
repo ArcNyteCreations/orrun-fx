@@ -1186,8 +1186,7 @@ def a_benches(r, w):
             else:
                 w.escape()
         else:
-            p.set_expression()
-            p.unsay_btn.click()
+            p.head_btn.click()
     elif op == "group":
         st.tab_buttons[r.choice(list(st.tab_buttons))].click()
     elif op == "pin":
@@ -1617,7 +1616,7 @@ def a_pose(r, w):
     if g is None:
         return
     op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel", "pin", "tween", "live", "bake",
-                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page"])
+                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page", "head", "hand"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
         part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
@@ -1657,6 +1656,40 @@ def a_pose(r, w):
         elif c is not None:
             c.setValue(r.uniform(-90, 90))
             c.editingFinished.emit()
+    elif op == "head":  # the face in its own window: a dot, a slider, a ready face, a mouth, blinks
+        w.show_head()
+        h = w.head_window
+        if h.face is not None:
+            k = r.random()
+            if k < 0.35:
+                d = h.pad.held = r.choice(list(h.pad.at))
+                h.pad.go(d, r.uniform(-2, 2), r.uniform(-2, 2), False)
+                h.pad.held = None
+                h._keep() if r.random() < 0.8 else h.close()
+            elif k < 0.6:
+                h.both.setChecked(r.random() < 0.5)
+                h.sliders[r.choice(list(h.sliders))].setValue(r.randint(0, 100))
+            elif k < 0.85:
+                h.how.setValue(r.randint(0, 100))
+                h.tiles[r.choice(list(h.tiles))].click()
+            else:
+                r.choice([h.rest, h.blink, h.refresh, h.close])()
+    elif op == "hand":
+        w.show_hand(r.choice(["l", "r", None]))
+        h = w.hand_window
+        if h.lim is not None:
+            h.both.setChecked(r.random() < 0.5)
+            r.choice([*h.side_btns.values(), *h.face_btns.values()]).click()
+            k = r.random()
+            if k < 0.4 and h.pad.at and h.side in h.drawers:
+                h._drag(r.choice(list(h.pad.at)), r.uniform(-90, 90), r.uniform(-90, 90))
+                h._end()
+            elif k < 0.7:
+                h.sliders[r.choice(list(h.sliders))].setValue(r.randint(-100, 100))
+            elif k < 0.9:
+                h.tiles[r.choice(list(h.tiles))].click()
+            else:
+                h.close()
     elif op == "cancel":
         w._cancel_handle(g)
     elif op == "pin" and parts:  # click a joint: pin it, or let it go
