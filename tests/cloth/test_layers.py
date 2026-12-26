@@ -374,3 +374,18 @@ def test_a_belt_is_laid_no_closer_than_the_solver_starts_from():
               for k, (n, x, t) in enumerate((("coat", coat, ct), ("belt", belt, bt)))]  # fmt: skip
     lay_over(sheets, [])
     assert np.linalg.norm(belt - closest_on_triangles(belt, coat, ct), axis=1).min() >= 0.003 + CLOSE - 1e-9
+
+
+def test_a_refused_start_says_what_runs_through_what():
+    from types import SimpleNamespace as N
+
+    from orrunfx.solvers import cloth_zozo
+
+    solver = next(c for c in vars(cloth_zozo).values() if isinstance(c, type) and hasattr(c, "_nearest_pairs"))
+    flat = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    up = np.array([[0.2, 0.2, -0.5], [0.3, 0.2, 0.5], [0.2, 0.3, 0.5]])
+    t = np.array([[0, 1, 2]])
+    meshes = {"shirt": N(positions=flat, triangles=t), "belt": N(positions=up, triangles=t), "scarf": N(positions=flat + [0, 0, 2.0], triangles=t)}
+    garments = [N(name=n, contact_offset=0.0) for n in meshes]
+    said = solver._nearest_pairs(N(_carried=lambda g, m: [], bodies={}), garments, meshes)
+    assert said.startswith("shirt runs through belt (2 triangles) at (") and "scarf runs" not in said and "itself" not in said

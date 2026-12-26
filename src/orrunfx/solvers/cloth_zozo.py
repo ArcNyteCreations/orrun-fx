@@ -744,7 +744,7 @@ class ZozoClothSolver:
         except (RuntimeError, ValueError) as e:
             if "too close" not in str(e) and "self-intersection" not in str(e):
                 raise
-            raise RuntimeError(f"{e} Nearest to each other: {self._nearest_pairs(garments, meshes)}") from None
+            raise RuntimeError(f"{e} What touches: {self._nearest_pairs(garments, meshes)}") from None
         ses = app.session.create(fixed)
         g = list(scene.settings.gravity)
         frames = int(math.ceil(self.max_seconds * self.fps)) + 1
@@ -963,6 +963,7 @@ class ZozoClothSolver:
     def _nearest_pairs(self, garments: list[Garment], meshes: dict) -> str:
         """Which things start nearest to each other, and where: what to look at when the solver refuses a start."""
         from ..cloth.layers import closest_on_triangles
+        from .skin_folds import folded_over
 
         things = [(g.name, np.asarray(meshes[g.name].positions, float), np.asarray(meshes[g.name].triangles), g.contact_offset) for g in garments]
         for h in self._carried(garments, meshes):
@@ -976,7 +977,15 @@ class ZozoClothSolver:
                     d = np.linalg.norm(x - closest_on_triangles(x, y, u), axis=1) - off - off2
                     k = int(np.argmin(d))
                     found.append((float(d[k]), f"{n} and {m} {1e3 * d[k]:.1f} mm at ({x[k][0]:.2f}, {x[k][1]:.2f}, {x[k][2]:.2f})"))
-        return "; ".join(w for _, w in sorted(found)[:4])
+        through = []  # and which already run through each other
+        for i, (n, x, t, _off) in enumerate(things):
+            for m, y, u, _off2 in [(n, x[:0], t[:0], 0.0), *things[i + 1 :]]:
+                both = np.concatenate([x, y])
+                cut = folded_over(both, np.concatenate([t, u + len(x)]), np.ones(len(both), bool))
+                if cut.any() and (m == n or (cut[: len(t)].any() and cut[len(t) :].any())):
+                    c = both[np.concatenate([t, u + len(x)])[cut]].mean(axis=(0, 1))
+                    through.append(f"{n} runs through {'itself' if m == n else m} ({int(cut.sum())} triangles) at ({c[0]:.2f}, {c[1]:.2f}, {c[2]:.2f})")
+        return "; ".join([*through[:4], *(w for _, w in sorted(found)[:4])])
 
     def _carried(self, garments: list[Garment], meshes: dict) -> list:
         """The hardware, with what is put on now moved along with the cloth it lies at: a belt laid out wider takes its buckle with it."""

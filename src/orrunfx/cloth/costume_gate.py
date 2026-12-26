@@ -101,7 +101,7 @@ def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarr
     return out
 
 
-def dressed(scene, who: str) -> tuple[dict, float]:
+def dressed(scene, who: str, where: list | None = None) -> tuple[dict, float]:
     """The shot's first frame as it is drawn: how deep each garment lies in the drawn skin [m], and how much covered skin shows through
     the cloth, on average from thirteen sides [m2]. Deep in a crease cloth and skin still mix; what counts is what one sees of it."""
     from . import worn as W
@@ -120,24 +120,33 @@ def dressed(scene, who: str) -> tuple[dict, float]:
             n += len(pts[g.name])
     cloth, cloth_tris = np.concatenate(list(pts.values())), np.concatenate(faces)
     skin = tuck(W._skin_now(c, fps, "cpu"), cloth, cloth_tris)
-    return {k: float(depth(x, skin, tuck.tris).max()) for k, x in pts.items()}, showing(tuck, skin, cloth, cloth_tris)
+    return {k: float(depth(x, skin, tuck.tris).max()) for k, x in pts.items()}, showing(tuck, skin, cloth, cloth_tris, where=where)
 
 
-def showing(tuck, skin: np.ndarray, cloth: np.ndarray, cloth_tris: np.ndarray, pixel: float = 0.002) -> float:
-    """How much of the skin the outfit covers shows through it, on average from thirteen sides [m2]. Hands and wrists are left out."""
+def showing(tuck, skin: np.ndarray, cloth: np.ndarray, cloth_tris: np.ndarray, pixel: float = 0.002, where: list | None = None) -> float:
+    """How much of the skin the outfit covers shows through it, on average from thirteen sides [m2]. Hands and wrists are left out.
+    ``where``: filled with the worst places, as [cm2, x, y, z] in 10 cm boxes."""
     from .tuck import comes_through
 
     out = np.abs(tuck.rest[:, 0] - np.median(tuck.rest[:, 0]))
     under = np.zeros(len(skin), bool)
     under[tuck.under] = True
     of = (under & (out < 0.62 * out.max()))[tuck.tris].all(1)
-    mid, seen = skin.mean(0), 0
+    mid, seen, hit = skin.mean(0), 0, np.zeros(len(tuck.tris))
     for a in 2 * np.pi * np.arange(13) / 13:
         d, r = np.array([np.sin(a), np.cos(a), 0.0]), np.array([np.cos(a), -np.sin(a), 0.0])
         across, up = np.meshgrid(np.arange(-0.6, 0.6, pixel), np.arange(cloth[:, 2].min(), cloth[:, 2].max(), pixel))
         x = mid * [1, 1, 0] - 3.0 * d + across.reshape(-1, 1) * r + up.reshape(-1, 1) * [0.0, 0.0, 1.0]
         at = comes_through(skin, tuck.tris, cloth, cloth_tris, x, d)
-        seen += int(of[at[at >= 0]].sum())
+        at = at[at >= 0]
+        at = at[of[at]]
+        seen += len(at)
+        np.add.at(hit, at, 1)
+    if where is not None:
+        k = np.flatnonzero(hit)
+        boxes, of_box = np.unique(np.round(10 * skin[tuck.tris[k]].mean(1)).astype(int), axis=0, return_inverse=True)
+        area = np.bincount(of_box.ravel(), hit[k], len(boxes)) * 1e4 * pixel**2 / 13
+        where += [[round(float(area[i]), 1), *(boxes[i] / 10).tolist()] for i in np.argsort(-area)[:6]]
     return seen * pixel**2 / 13
 
 
@@ -224,11 +233,12 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
         worn._run = run
         e.save_scene(kept_at := str(out / f"{costume}-{who}{motion and '-' + motion}.orrun"))
     done = {s["when"]: s for s in stages}  # the last of each: before it the outer layers are not on yet
-    drawn, shows = dressed(e.scene, who)
+    where: list = []
+    drawn, shows = dressed(e.scene, who, where)
     for n, deep in drawn.items():  # the drawn skin gives way as the solver's own body does (tuck.py)
         m = done["posed"]["pieces"][n]
         m["solver_deep_mm"], m["drawn_deep_mm"], m["deep_mm"] = m["deep_mm"], round(1e3 * deep, 2), 0.0
-    print(costume, who, "drawn", json.dumps({"mm": {n: round(1e3 * v, 1) for n, v in drawn.items()}, "shows_cm2": round(1e4 * shows, 1)}), flush=True)
+    print(costume, who, "drawn", json.dumps({"mm": {n: round(1e3 * v, 1) for n, v in drawn.items()}, "shows_cm2": round(1e4 * shows, 1), "shows_at": where}), flush=True)
     faults = [f"{when} {n}: {w}" for when, s in done.items() for n, m in s["pieces"].items() for w in verdict(n, m)]
     if shows > SHOWS:
         faults.append(f"posed: {1e4 * shows:.1f} cm2 of covered skin shows")
