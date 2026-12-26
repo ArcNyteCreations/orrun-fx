@@ -211,15 +211,14 @@ def self_test(report_path: str) -> int:
         return {"frame": stats["frame"], "device": str(e.sim.device)}
 
     def character():
-        """The character core builds the stub arm and steps its skin and fat sim two frames on the CPU."""
+        """The character core builds the stub arm and its skin follows the skeleton."""
         import numpy as np
 
-        from ..character.core.flesh.solver import FleshSettings, FleshSolver
+        from ..character.core.skinning import PlainSkin
         from ..character.core.stub import stub_arm
 
-        ch = stub_arm(splats=False)
-        sol = FleshSolver(FleshSettings())
-        sol.build(ch, "cpu")
+        ch = stub_arm()
+        sol = PlainSkin(ch)
         for _ in range(2):
             sol.set_pose(ch.skeleton.bind)
             sol.step_frame()
@@ -460,13 +459,6 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return rendered.warm_main(raw[1:])
-    if raw[:1] == ["--liveflesh"]:  # ... and the Pose tool's live flesh, so it never waits on the window
-        from ..components import activate
-        from ..core import liveflesh
-
-        activate()
-        install_kernels()
-        return liveflesh.serve()
     if raw[:1] == ["--voicefx"]:  # ... and voice FX away from Warp: pedalboard/Praat are GPL-only (docs/LICENSING.md)
         from ..audio.voice import fxworker
 

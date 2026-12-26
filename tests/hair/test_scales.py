@@ -2,7 +2,6 @@
 """Hair H6b: overlapping scales that never pass through each other, at rest and when the skin bends."""
 
 import numpy as np
-import pytest
 
 from orrunfx.core.commands import Engine
 from orrunfx.hair import Strands
@@ -102,20 +101,15 @@ def test_scale_layering_node():
                           Strands.from_geometry(e2.geometry("groom")).points)
 
 
-@pytest.mark.parametrize("path", ["g.usda", "g.npz"])
-def test_narrowed_scales_export_narrow(tmp_path, path):
+def test_narrowed_scales_export_narrow(tmp_path):
+    from orrunfx.hair.usd import ribbon_scale
+
     e = _patch(200)
     e.create_node("hair_scales", "layers", {})
     e.connect("groom", "fibres", "layers", "fibres")
-    st = Strands.from_geometry(e.geometry("layers"))
-    if path.endswith("npz"):
-        from orrunfx.hair.splats import fibre_gaussians
-
-        g = fibre_gaussians(st)
-        assert g.scales[:, 1].min() < 0.75 * g.scales[:, 1].max()
-    else:
-        res = e.export_hair("layers", str(tmp_path / path))
-        assert res["ribbons"] == 200
+    w = ribbon_scale(Strands.from_geometry(e.geometry("layers")))
+    assert w.min() < 0.75 * w.max()
+    assert e.export_hair("layers", str(tmp_path / "g.usda"))["ribbons"] == 200
 
 
 def test_scale_layering_passes_a_mesh_through():

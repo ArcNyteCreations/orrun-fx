@@ -89,9 +89,9 @@ NODE_CONTRAST = [
 ]
 
 LODS = ("far", "mid", "near")
-# Node positions in a scene are in graph units, laid out (auto_layout, _free_spot, older files) for the small
+# Node positions in a scene are in graph units, laid out (auto_layout, _free_spot) for the small
 # boxes of the first editor. These nodes are bigger, so drawings spread the same layout by these factors (the
-# editor divides again when it reports a move): old scenes open without overlaps; the scene format is unchanged.
+# editor divides again when it reports a move).
 SPREAD = (2.0, 2.4)
 # a node's kind (its category; a source node's kind is "object") -> one of seven families
 FAMILY = {"geometry": "geo", "terrain": "geo", "modify": "mod", "attribute": "mod", "value": "mod", "text": "mod", "windows": "geo", "material": "fld", "field": "fld", "paint": "fld", "object": "emi", "collider": "emi",

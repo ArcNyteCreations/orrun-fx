@@ -109,27 +109,26 @@ def test_a_push_on_the_skin_is_held_to_the_pressure_cap():
 
 
 def test_undo_is_one_step_with_a_full_history(engine):
-    engine.scene.characters[0].flesh = {"softness": 1.0}
     engine.undo_limit = 3
     for x in range(6):
         engine.set_param("Ann", "position", [float(x), 0.0, 0.0])
     engine.flesh_setup("Ann")
     assert ann(engine).activation == "motion"
     engine.undo()
-    assert ann(engine).tier != "tissue" and ann(engine).flesh == {"softness": 1.0} and ann(engine).activation != "motion"
+    assert ann(engine).tier != "tissue" and ann(engine).flesh == {} and ann(engine).activation != "motion"
     engine.undo()
     assert ann(engine).position[0] == 4.0  # the step before it was not eaten
 
 
 def test_what_it_goes_back_to_is_kept_in_the_scene(engine, tmp_path):
-    ann(engine).tier, ann(engine).flesh = "background", {"softness": 1.0}
+    ann(engine).tier = "background"
     engine.flesh_setup("Ann")
     engine.flesh_setup("Ann", "final")
     engine.save_scene(str(tmp_path / "s.json"))
     again = Engine()
     again.load_scene(str(tmp_path / "s.json"))
     again.flesh_remove("Ann")
-    assert (ann(again).tier, ann(again).flesh, ann(again).activation) == ("background", {"softness": 1.0}, "keys")
+    assert (ann(again).tier, ann(again).flesh, ann(again).activation) == ("background", {}, "keys")
 
 
 def test_another_tier_takes_no_tissue_settings(engine):
@@ -161,11 +160,9 @@ def test_half_a_file_is_made_again(tmp_path):
     assert setup._load(p) is None
 
 
-def test_the_pose_tool_and_agents():
+def test_what_an_agent_may_change():
     from orrunfx.app.agent_panel import changes_scene
-    from orrunfx.solvers.character import rig_flesh
 
-    assert rig_flesh("tissue", {"cell": 0.012}) == {} and rig_flesh("hero", {"a": 1}) == {"a": 1}
     assert not changes_scene("flesh_info") and not changes_scene("flesh_test") and changes_scene("flesh_set")
 
 

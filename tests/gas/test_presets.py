@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Pyro presets, the gas nodes in the graph, and the agent commands that make and export smoke and fire."""
 
-from dataclasses import replace
-
 import pytest
 import warp as wp
 
@@ -39,30 +37,28 @@ def test_scale_keeps_the_look():
     assert fine.voxel_size == pytest.approx(base.voxel_size / 2)
 
 
-def _cook_graph(version, params):
+def _cooked(params):
     g = G.Graph()
     g.add_node("pyro_preset", "fx", params)
-    g.data["nodes"]["fx"]["version"] = version
     g.add_node("gas_solver", "gas_solver")
     g.add_node("output", "output")
     g.connect("fx", "objects", "gas_solver", "objects")
     g.connect("gas_solver", "state", "output", "solvers")
-    return g.cook()
+    out = g.cook()
+    (dom,) = out.gas_domains
+    return dom, out.gas_sources
 
 
 @pytest.mark.parametrize("name", list(PYRO_PRESETS))
 def test_only_small_flames_are_brightened(name):
-    """Version 4 differs from version 3 in the glow alone, and only for flames too thin to show."""
+    """The glow is turned up only for flames too thin to show."""
     for scale in (0.5, 1.0, 12.0):
-        old, new = (_cook_graph(v, {"preset": name, "scale": scale}) for v in (3, 4))
-        (a,), (b,) = old.gas_domains, new.gas_domains
-        assert a.flame_brightness == 1.0 and b.flame_brightness >= 1.0
-        assert replace(b, flame_brightness=1.0) == a and new.gas_sources == old.gas_sources
-        burns = any(s.fuel > 0 for s in new.gas_sources)
-        if not burns or (scale >= 1.0 and name not in ("candle", "torch")):
-            assert b.flame_brightness == 1.0
+        dom, sources = _cooked({"preset": name, "scale": scale})
+        assert dom.flame_brightness >= 1.0
+        if not any(s.fuel > 0 for s in sources) or (scale >= 1.0 and name not in ("candle", "torch")):
+            assert dom.flame_brightness == 1.0
         elif name not in ("candle", "torch"):
-            assert b.flame_brightness == pytest.approx(1.0 / scale)  # half as deep, twice the glow
+            assert dom.flame_brightness == pytest.approx(1.0 / scale)  # half as deep, twice the glow
 
 
 def test_a_small_flame_looks_the_same_at_any_size():

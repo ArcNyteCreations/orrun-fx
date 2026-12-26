@@ -170,7 +170,7 @@ class FleshCommands:
         except ValueError as e:  # not a body the rig can measure, or a bad setting
             raise _err(f"could not set up the flesh of {name}: {e}") from None
         if not on:  # what flesh_remove goes back to
-            flesh["before"] = {"tier": c.tier, "flesh": dict(c.flesh), "activation": c.activation}
+            flesh["before"] = {"tier": c.tier, "activation": c.activation}
         with self._flesh_step():
             self._flesh_put(name, "tissue", flesh)
             if c.activation != "motion" and not c.muscles:  # nobody keyed a muscle: they flex with the motion by themselves
@@ -263,9 +263,9 @@ class FleshCommands:
         the fitted anatomy stays on disk). One undo step."""
         c = self._flesh_character(name)
         if c.tier == "tissue":
-            was = {"tier": "hero", "flesh": {}, "activation": c.activation, **c.flesh.get("before", {})}
+            was = {"tier": "hero", "activation": c.activation, **c.flesh.get("before", {})}
             with self._flesh_step():
-                self._flesh_put(name, was["tier"], dict(was["flesh"]))
+                self._flesh_put(name, was["tier"], {})
                 if c.activation != was["activation"]:
                     self.set_param(name, "activation", was["activation"])
         return self.flesh_info(name)

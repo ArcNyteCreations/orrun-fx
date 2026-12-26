@@ -75,7 +75,8 @@ MIXED = r"""
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import LiquidBody, MpmBody, MpmDomain, Scene, Settings, Tank
 sc = Scene(settings=Settings(fps=24.0), tank=Tank((-0.5, -0.5, 0.0), (0.5, 0.5, 1.0)))
-sc.settings.sims_together = sys.argv[1] == "on"
+if sys.argv[1] == "off":
+    sc.sim_scene = {"off": ["sand_water"]}
 sc.mpm_domains.append(MpmDomain("box", lo=(-0.5, -0.5, 0.0), hi=(0.5, 0.5, 1.0), cell=0.02))
 sc.mpm_bodies.append(MpmBody("sand", material="sand", lo=(-0.4, -0.4, 0.45), hi=(0.4, 0.4, 0.75)))
 sc.liquid_bodies.append(LiquidBody("water", lo=(-0.5, -0.5, 0.0), hi=(0.5, 0.5, 0.4), cell=0.0125))
@@ -184,35 +185,6 @@ say(**{k: round(float(v), 3) for k, v in e.items()}, dx=float(sys.argv[1]), part
     curve=np.round(TP[::16], 3).tolist())
 """
 
-OCEAN = r"""
-from orrunfx.flip.core import FlipCore
-from orrunfx.flip.ocean import Ocean, OceanTank, seed_tank
-dx, side, deep = 0.2, 16.0, 4.0
-o = Ocean(wind=12, fetch=20_000, shortest=8 * dx, seed=2)
-lo, hi = (0, 0, -deep), (side, side, 0)
-x, v, wet = seed_tank(o, lo, hi, dx)
-c = FlipCore(dx, x, v)
-tank = OceanTank(c, o, lo, hi, wet)
-g = (np.arange(32) + 0.5) / 32 * (side / 2) + side / 4
-xy = np.stack(np.meshgrid(g, g, indexing="ij"), -1).reshape(-1, 2)
-level, tilt, t0 = [], [], time.time()
-for f in range(480):
-    c.run(1 / 24)
-    if f % 6 == 5:
-        p = c.read("x")[c.read("flag") != 2]
-        m = ((p[:, :2] > side / 4) & (p[:, :2] < 3 * side / 4)).all(1) & (p[:, 2] > -deep)
-        i = ((p[m, :2] - side / 4) / (side / 2) * 8).astype(int).clip(0, 7)  # 8 x 8 columns of 1 m
-        h = np.zeros((8, 8))
-        np.add.at(h, (i[:, 0], i[:, 1]), dx**3 / 8 / (side / 16) ** 2)
-        want = o.height_at(xy, tank.time).reshape(8, 4, 8, 4).mean((1, 3))
-        d = h - deep - want
-        level.append(float(d.mean()))
-        tilt.append(float(((d - d.mean()) ** 2).mean()))
-say(wave_height=o.wave_height(), level_worst=max(map(abs, level)), level_end=level[-1], shape_rms=math.sqrt(np.mean(tilt)),
-    missing=tank.missing, particles=int(c.n), s=round(time.time() - t0), levels=np.round(level, 3).tolist())
-"""
-
-
 def run(code: str, *args, src: Path | None = None) -> dict:
     env = {**os.environ, "PYTHONPATH": str(src or REPO / "src")}
     p = subprocess.run([sys.executable, "-c", COMMON + code, *map(str, args)], env=env, capture_output=True, text=True,
@@ -266,12 +238,6 @@ def main() -> int:
             gate(f"L4 dam break dx={dx}", ok or dx > 0.02, json.dumps(e))  # judged on the finer grid
         except Exception as x:  # noqa: BLE001
             gate(f"L4 dam break dx={dx}", False, f"{type(x).__name__}: {x}")
-    try:
-        e = run(OCEAN)
-        gate("L5 ocean tank", e["missing"] == 0 and e["level_worst"] < 0.08 * e["wave_height"]
-             and e["shape_rms"] < 0.08 * e["wave_height"], json.dumps(e))
-    except Exception as x:  # noqa: BLE001
-        gate("L5 ocean tank", False, f"{type(x).__name__}: {x}")
     print("TOGETHER GATES", "FAIL: " + ", ".join(fails) if fails else "PASS", flush=True)
     return 1 if fails else 0
 

@@ -13,7 +13,7 @@ from collections import OrderedDict
 import numpy as np
 
 from ..core.geometry import Geometry
-from ..core.nodegraph import NODE_VERSIONS, OBJ_OUT, GraphError, Socket, node
+from ..core.nodegraph import OBJ_OUT, GraphError, Socket, node
 from ..core.params import ParamSpec
 from .field import GroomField, MeshSurface, Stroke
 from .grow import Roots, finish, grow_paths, scatter_roots
@@ -497,8 +497,8 @@ class _SimState:
         self.key, self.solver, self.body_rest, self.start = key, solver, body_rest, start
         self.frame = start
         self.frames: dict[int, np.ndarray] = {start: solver.x.numpy().copy()}
-        self.normals: dict[int, np.ndarray] = {}  # hair_sim v2: carried ribbon normals per kept frame
-        self.act: dict[int, tuple] = {}  # hair_sim v2: (raise, curl, direction) each frame was simulated with
+        self.normals: dict[int, np.ndarray] = {}  # carried ribbon normals per kept frame
+        self.act: dict[int, tuple] = {}  # (raise, curl, direction) each frame was simulated with
         self.act_now: tuple = (0.0, 0.0, 0.0)
         self.skin_n: np.ndarray | None = None
 
@@ -536,41 +536,7 @@ def _rigid_fit(rest: np.ndarray, now: np.ndarray):
     return Rotation.from_matrix(Rm).as_quat(), b - Rm @ a
 
 
-@node("hair_sim", "Fibre Solver", "hair", "hair",
-      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
-      outputs=[Socket("fibres", "geometry")], time_dependent=True,
-      params={"start": ParamSpec("Start frame", "", 0, 10**6, 0, 240, 1, 0, integer=True,
-                                 help="The groom is the rest state at this frame"),
-              "hold": ParamSpec("Hold", "", 0.0, 1.0, 0.0, 1.0, 0.05,
-                                help="How strongly fibres keep their groom (0 = pure physics)"),
-              "stiffness": ParamSpec("Stiffness", "x", 0.01, 100.0, 0.1, 10.0, 0.1,
-                                     help="Multiplies the material's real stiffness (Young's modulus)"),
-              "damping": ParamSpec("Damping", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1),
-              "drag": ParamSpec("Air drag", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1, help="Pull toward the wind"),
-              "wind": ParamSpec("Wind", "m/s", -100.0, 100.0, -10.0, 10.0, 0.1, vector=True),
-              "gravity": ParamSpec("Gravity", "m/s²", -100.0, 100.0, -20.0, 20.0, 0.1, vector=True),
-              "friction": ParamSpec("Body friction", "", 0.0, 1.0, 0.0, 1.0, 0.05),
-              "substeps": ParamSpec("Substeps", "per frame", 1, 64, 1, 32, 1, 0, integer=True),
-              "iterations": ParamSpec("Iterations", "per substep", 1, 32, 1, 16, 1, 0, integer=True),
-              "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
-                                 help="Grid spacing of the body's distance field; 0 picks one from the body's size")},
-      defaults={"start": 0, "hold": 1.0, "stiffness": 1.0, "damping": 1.0, "drag": 2.0, "wind": (0.0, 0.0, 0.0),
-                "gravity": (0.0, 0.0, -9.81), "friction": 0.3, "substeps": 8, "iterations": 4, "voxel": 0.0},
-      summary="Fibres move from frame {start}, sub-steps {substeps}")
-def _hair_sim(ctx, inputs, p):
-    """Simulates guide fibres from the start frame on: they bend like their material, hold their groom,
-    never stretch, and rest on and slide over the body (wired into "body"; it may move, and its rigid
-    motion carries the fibres' roots). Frames are kept for scrubbing back. 2k to 20k guides is the
-    intended size; film-density fur is made from guides at render time."""
-    return _sim_cook(ctx, inputs, p, v2=False)
-
-
-ACT_PARAMS = ("raise", "curl", "curl_direction")  # hair_sim v2: may change over time without a new simulation
-
-
-def _upgrade_sim_v1(p: dict) -> dict:
-    return {**p, "raise": 0.0, "curl": 0.0, "curl_direction": 0.0, "hair_friction": 0.0, "hair_volume": 0.0,
-            "hair_squash": 0.25}
+ACT_PARAMS = ("raise", "curl", "curl_direction")  # may change over time without a new simulation
 
 
 def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
@@ -594,84 +560,9 @@ def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
     return out
 
 
-def _sim_cook(ctx, inputs, p, v2: bool):
-    from .solver import FibreParams, FibreSolver, SdfGrid
-
-    fib = _need(inputs, ctx, "fibres")
-    body = inputs.get("body")
-    frame = round(ctx.frame)
-    start = int(p["start"])
-    if frame <= start or fib.count("prim") == 0:
-        return {"fibres": fib}
-    st = Strands.from_geometry(fib)
-    if st.uniform() is None or st.uniform() < 3:
-        raise GraphError(f"node {ctx.node_id!r}: every fibre needs the same number of points (at least 3)")
-    params = FibreParams(gravity=tuple(p["gravity"]), wind=tuple(p["wind"]), drag=float(p["drag"]),
-                         damping=float(p["damping"]), hold=float(p["hold"]), substeps=int(p["substeps"]),
-                         iterations=int(p["iterations"]), friction=float(p["friction"]),
-                         youngs_scale=float(p["stiffness"]), sleep=bool(p.get("sleep", False)))
-    if v2 and "hair_friction" in p:
-        from .contact import ContactParams
-
-        params.hair_contact = ContactParams(friction=float(p["hair_friction"]), volume=float(p["hair_volume"]),
-                                            squash=float(p["hair_squash"]))
-    act = tuple(float(p[k]) for k in ACT_PARAMS) if v2 else ()
-    key = (tuple(sorted((k, str(v)) for k, v in p.items() if not (v2 and k in ACT_PARAMS))), _fingerprint(fib),
-           _fingerprint(body))
-    state = _SIM_CACHE.get(ctx.node_id)
-    if state is not None and v2 and frame in state.frames and state.act.get(frame, act) != act:
-        state = None  # raise or curl changed at a frame already simulated: simulate again from the start
-    if state is None or state.key != key or (frame < state.frame and frame not in state.frames):
-        grid, rest = None, None
-        if body is not None:
-            tris = _skin(ctx, body)
-            lo, hi = body.P.min(0), body.P.max(0)
-            size = float(np.max(hi - lo))
-            vox = float(p["voxel"]) or max(size / 160.0, 0.002)
-            pad = 0.1 * size + 4 * vox
-            grid = SdfGrid.from_surface(MeshSurface(body.P, tris), lo - pad, hi + pad, vox)
-            rest = body.P.copy()
-        state = _SimState(key, FibreSolver(st, params, body=grid), rest, start)
-        if v2:
-            state.skin_n = _root_skin_normals(st, body, ctx)
-        _SIM_CACHE[ctx.node_id] = state
-    if frame in state.frames and frame <= state.frame:
-        normal = state.normals.get(frame, st.normal) if v2 else st.normal
-        out = Strands(state.frames[frame].astype(np.float32), st.counts, st.width, normal, st.kind, st.root_tri,
-                      st.root_uvw, st.ids, st.prim_extra, st.point_extra)
-        return {"fibres": out.to_geometry()}
-    if frame - state.frame > 10_000:
-        raise GraphError(f"node {ctx.node_id!r}: {frame - state.frame} frames to simulate at once is too many")
-    fps = ctx.fps
-    s = state.solver
-    if v2 and state.act_now != act:
-        from .actuate import actuate
-
-        P0, N0 = st.grid().astype(np.float64), st.normal.reshape(s.S, s.n, 3).astype(np.float64)
-        s.set_rest(*actuate(P0, N0, state.skin_n, st.kind, act[0], act[1], act[2]))
-        state.act_now = act
-    for f in range(state.frame + 1, frame + 1):
-        # the graph hands over this frame's upstream; frames skipped while scrubbing forward use it too
-        roots = st.grid()[:, 0]
-        rot = None
-        if body is not None and state.body_rest is not None:
-            q, t = _rigid_fit(state.body_rest, body.P)
-            s.set_body(t, q)
-            rot = np.tile(q, (s.S, 1))
-        s.set_roots(roots, rot)
-        s.step(1.0 / fps)
-        state.frame = f
-        state.keep(f)
-        if v2:
-            state.act[f] = act
-            if f in state.frames:
-                state.normals[f] = s.normals().reshape(-1, 3).astype(np.float32)
-    return {"fibres": s.strands(st, transport=v2).to_geometry()}
-
-
 @node("hair_sim", "Fibre Solver", "hair", "hair",
       inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
-      outputs=[Socket("fibres", "geometry")], time_dependent=True, version=2, upgrade=_upgrade_sim_v1,
+      outputs=[Socket("fibres", "geometry")], time_dependent=True,
       params={"start": ParamSpec("Start frame", "", 0, 10**6, 0, 240, 1, 0, integer=True,
                                  help="The groom is the rest state at this frame"),
               "hold": ParamSpec("Hold", "", 0.0, 1.0, 0.0, 1.0, 0.05,
@@ -699,53 +590,92 @@ def _sim_cook(ctx, inputs, p, v2: bool):
               "hair_volume": ParamSpec("Hair volume", "1/s²", 0.0, 1e6, 0.0, 5000.0, 50.0, 0,
                                        help="How hard packed fibres push apart, so hair keeps its body (0 = off)"),
               "hair_squash": ParamSpec("Hair squash", "", 0.0, 10.0, 0.0, 1.0, 0.05, 2,
-                                       help="How much denser than groomed hair may pack before it pushes back")},
+                                       help="How much denser than groomed hair may pack before it pushes back"),
+              "sleep": ParamSpec("Sleep when still", toggle=True,
+                                 help="Still fibres stop being solved until their root, the body, gravity or the wind "
+                                      "moves; off = solve every fibre every step")},
       defaults={"start": 0, "hold": 1.0, "stiffness": 1.0, "damping": 1.0, "drag": 2.0, "wind": (0.0, 0.0, 0.0),
                 "gravity": (0.0, 0.0, -9.81), "friction": 0.3, "substeps": 8, "iterations": 4, "voxel": 0.0,
                 "raise": 0.0, "curl": 0.0, "curl_direction": 0.0, "hair_friction": 0.0, "hair_volume": 0.0,
-                "hair_squash": 0.25})
-def _hair_sim_v2(ctx, inputs, p):
+                "hair_squash": 0.25, "sleep": True},
+      summary="Fibres move from frame {start}, sub-steps {substeps}")
+def _hair_sim(ctx, inputs, p):
     """Simulates guide fibres from the start frame on: they bend like their material, hold their groom,
     never stretch, and rest on and slide over the body (wired into "body"; it may move, and its rigid
     motion carries the fibres' roots). Frames are kept for scrubbing back. 2k to 20k guides is the
-    intended size; film-density fur is made from guides at render time. Version 2 adds Raise and Curl,
-    which change the fibres' rest shape so they move there by physics, and turns ribbon normals with the fibres
-    (a feather vane stays flat on its rachis)."""
-    return _sim_cook(ctx, inputs, p, v2=True)
+    intended size; film-density fur is made from guides at render time. Raise and Curl change the fibres' rest
+    shape so they move there by physics, and ribbon normals turn with the fibres (a feather vane stays flat on its
+    rachis). Still fibres sleep: one whose points have all moved slower than 1 mm/s for 0.5 s skips its solve until
+    its root, the body, gravity or the wind moves (docs/SPARSE_SOLVERS.md). With hair contact on, fibres never sleep
+    (a neighbour can push a sleeper)."""
+    from .contact import ContactParams
+    from .solver import FibreParams, FibreSolver, SdfGrid
 
+    fib = _need(inputs, ctx, "fibres")
+    body = inputs.get("body")
+    frame = round(ctx.frame)
+    start = int(p["start"])
+    if frame <= start or fib.count("prim") == 0:
+        return {"fibres": fib}
+    st = Strands.from_geometry(fib)
+    if st.uniform() is None or st.uniform() < 3:
+        raise GraphError(f"node {ctx.node_id!r}: every fibre needs the same number of points (at least 3)")
+    params = FibreParams(gravity=tuple(p["gravity"]), wind=tuple(p["wind"]), drag=float(p["drag"]),
+                         damping=float(p["damping"]), hold=float(p["hold"]), substeps=int(p["substeps"]),
+                         iterations=int(p["iterations"]), friction=float(p["friction"]),
+                         youngs_scale=float(p["stiffness"]), sleep=bool(p["sleep"]))
+    params.hair_contact = ContactParams(friction=float(p["hair_friction"]), volume=float(p["hair_volume"]),
+                                        squash=float(p["hair_squash"]))
+    act = tuple(float(p[k]) for k in ACT_PARAMS)
+    key = (tuple(sorted((k, str(v)) for k, v in p.items() if k not in ACT_PARAMS)), _fingerprint(fib),
+           _fingerprint(body))
+    state = _SIM_CACHE.get(ctx.node_id)
+    if state is not None and frame in state.frames and state.act.get(frame, act) != act:
+        state = None  # raise or curl changed at a frame already simulated: simulate again from the start
+    if state is None or state.key != key or (frame < state.frame and frame not in state.frames):
+        grid, rest = None, None
+        if body is not None:
+            tris = _skin(ctx, body)
+            lo, hi = body.P.min(0), body.P.max(0)
+            size = float(np.max(hi - lo))
+            vox = float(p["voxel"]) or max(size / 160.0, 0.002)
+            pad = 0.1 * size + 4 * vox
+            grid = SdfGrid.from_surface(MeshSurface(body.P, tris), lo - pad, hi + pad, vox)
+            rest = body.P.copy()
+        state = _SimState(key, FibreSolver(st, params, body=grid), rest, start)
+        state.skin_n = _root_skin_normals(st, body, ctx)
+        _SIM_CACHE[ctx.node_id] = state
+    if frame in state.frames and frame <= state.frame:
+        normal = state.normals.get(frame, st.normal)
+        out = Strands(state.frames[frame].astype(np.float32), st.counts, st.width, normal, st.kind, st.root_tri,
+                      st.root_uvw, st.ids, st.prim_extra, st.point_extra)
+        return {"fibres": out.to_geometry()}
+    if frame - state.frame > 10_000:
+        raise GraphError(f"node {ctx.node_id!r}: {frame - state.frame} frames to simulate at once is too many")
+    fps = ctx.fps
+    s = state.solver
+    if state.act_now != act:
+        from .actuate import actuate
 
-def _v3_spec():
-    from ..core.nodegraph import NODE_VERSIONS
-
-    v2 = NODE_VERSIONS["hair_sim"][2]
-    params = {**v2.params, "sleep": ParamSpec("Sleep when still", toggle=True,
-                                              help="Still fibres stop being solved until their root, the body, "
-                                                   "gravity or the wind moves; off = solve every fibre every step")}
-    return params, {**v2.defaults, "sleep": True}
-
-
-_V3_PARAMS, _V3_DEFAULTS = _v3_spec()
-
-
-@node("hair_sim", "Fibre Solver", "hair", "hair",
-      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
-      outputs=[Socket("fibres", "geometry")], time_dependent=True, version=3,
-      upgrade=lambda p: {**p, "sleep": True}, params=_V3_PARAMS, defaults=_V3_DEFAULTS)
-def _hair_sim_v3(ctx, inputs, p):
-    """As version 2, and still fibres sleep: a fibre whose points have all moved slower than 1 mm/s for 0.5 s
-    skips its solve until its root, the body, gravity or the wind moves (docs/SPARSE_SOLVERS.md). With hair
-    contact on, fibres never sleep (a neighbour can push a sleeper). Versions 1 and 2 never sleep."""
-    return _sim_cook(ctx, inputs, p, v2=True)
-
-
-@node("hair_sim", "Fibre Solver", "hair", "hair",
-      inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
-      outputs=[Socket("fibres", "geometry")], time_dependent=True, version=4,
-      upgrade=dict, params=_V3_PARAMS, defaults=_V3_DEFAULTS)
-def _hair_sim_v4(ctx, inputs, p):
-    """As version 3. It was the first on the sims' own GPU device (Vulkan); every version runs there now (scene format 47),
-    and versions 1 to 3 end within half a millimetre of where they did."""
-    return _sim_cook(ctx, inputs, p, v2=True)
+        P0, N0 = st.grid().astype(np.float64), st.normal.reshape(s.S, s.n, 3).astype(np.float64)
+        s.set_rest(*actuate(P0, N0, state.skin_n, st.kind, act[0], act[1], act[2]))
+        state.act_now = act
+    for f in range(state.frame + 1, frame + 1):
+        # the graph hands over this frame's upstream; frames skipped while scrubbing forward use it too
+        roots = st.grid()[:, 0]
+        rot = None
+        if body is not None and state.body_rest is not None:
+            q, t = _rigid_fit(state.body_rest, body.P)
+            s.set_body(t, q)
+            rot = np.tile(q, (s.S, 1))
+        s.set_roots(roots, rot)
+        s.step(1.0 / fps)
+        state.frame = f
+        state.keep(f)
+        state.act[f] = act
+        if f in state.frames:
+            state.normals[f] = s.normals().reshape(-1, 3).astype(np.float32)
+    return {"fibres": s.strands(st, transport=True).to_geometry()}
 
 
 @node("hair_scales", "Scale Layering", "hair", "hair",
@@ -827,9 +757,10 @@ def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
                 "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "represents": 1.0, "dry_time": 1200.0,
                 "fur": 0, "voxel": 0.0},
       summary="Fibres ready to simulate, sub-steps {substeps}")
-def _hair_object(ctx, inputs, p, rests_on_hair: bool = False):
+def _hair_object(ctx, inputs, p):
     """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
-    wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body"."""
+    wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body". A cloth coupled
+    two way (lagged, VBD) rests on the hair's volume."""
     from ..core.nodegraph import Bundle
     from ..scene.scene import HairObject
 
@@ -854,15 +785,5 @@ def _hair_object(ctx, inputs, p, rests_on_hair: bool = False):
         _check_follicles(ctx, st, body)
         skin = (np.asarray(body.P, np.float64), _skin(ctx, body))
     cooked.put(key, st, sdf, skin)
-    obj = HairObject(ctx.node_id, **vals, groom=key, cloth_rests_on_hair=rests_on_hair)
+    obj = HairObject(ctx.node_id, **vals, groom=key, cloth_rests_on_hair=True)
     return {"objects": Bundle(hair=(obj,), makers=((ctx.node_id, ctx.node_id),))}
-
-
-@node("hair_object", "Hair Object", "hair", "hair", inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
-      outputs=[OBJ_OUT], makes="hair", version=2, upgrade=dict, params=NODE_VERSIONS["hair_object"][1].params,
-      defaults=NODE_VERSIONS["hair_object"][1].defaults)
-def _hair_object_v2(ctx, inputs, p):
-    """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
-    wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body". A cloth coupled
-    two way (lagged, VBD) rests on the hair's volume (version 1: it could drape between guides onto the skin)."""
-    return _hair_object(ctx, inputs, p, rests_on_hair=True)

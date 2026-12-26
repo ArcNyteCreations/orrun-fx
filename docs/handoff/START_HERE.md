@@ -24,7 +24,7 @@ Bars the owner judges by:
 - **Renderer = Slang on Vulkan** (one core, real-time + film). Warp renderer is to be retired; Rust brick core; sims move off Warp/Newton to Slang compute (simkit).
 - Stage is the only UI; node editor stays Qt (GPU node canvas decision pending, see STATE).
 - Hair = real strands. Materials = OpenPBR. Neural textures: low-memory tier AFTER Slang FR1/FR2 (config E). Shape codes parked.
-- Never change a shipped node's behaviour or the scene format in place: add a node version or migration + old file in `tests/data/scenes/`.
+- Until the release candidate nothing is held for old saves (Arc 2026-12-26): change nodes and the scene format in place, no migrations or node versions, and remove replaced code at once.
 - Only free tools; every outside tool/model goes in `src/orrunfx/components/components.toml` + `docs/COMPONENTS.md`.
 - AI features are optional; the app never starts an agent by itself.
 - Declined (do not re-raise): secrets environment, outside-collaborator workflow approval, PC runner account.

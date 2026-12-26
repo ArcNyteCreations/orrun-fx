@@ -32,14 +32,11 @@ SOURCES = {s.key: s for s in (
            "J. Res. NIST 122:026, 2017)", "NIST open data (US Government work)",
            "https://doi.org/10.18434/M38597", "fit",
            "data/nist_skin_forearm.npz: the 100 subjects' average spectra, 400-700 nm every 5 nm"),
-    Source("usc_hand_mri", "USC Hand MRI dataset, 4 adults x 12 poses (Wang, Matcuk, Barbic 2020)", "CC-BY-4.0",
-           "https://viterbi-web.usc.edu/~jbarbic/hand-mri-dataset/", "fit",
-           "grown hand skin field and bones (scripts/anatomy/grown_hand/mri)"),
     Source("smithsonian_casts", "Smithsonian 3D life casts of hands (Lincoln and others)", "CC0-1.0",
            "", "validation"),
     Source("commons_photos", "Three Wikimedia Commons skin photos (fingertip macro, skin close-up, back of hand)",
            "CC0 / CC BY / CC BY-SA (per photo)", "https://commons.wikimedia.org", "validation",
-           "uncalibrated light and camera: statistics only (bench/look_gate.py, FR7 finger gate)"),
+           "uncalibrated light and camera: statistics only (bench/look_gate.py)"),
     Source("commons_back_of_hand", "Light skin and hair (Helena Paffen, Wikimedia Commons), back of hand macro",
            "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:Light_skin_and_hair.jpg", "fit",
            "statistics only, quoted as measured facts (the photo never ships): the skin's own chromaticity spread "
@@ -51,10 +48,7 @@ SOURCES = {s.key: s for s in (
     Source("jung_2015", "Nail width, length and transverse radius per finger, 300 adults (Jung et al., Arch. Plast. "
            "Surg. 42(6):753, 2015)", "published measured values (article text CC BY-NC 3.0; only its numbers are "
            "used, quoted as facts with the citation)", "https://doi.org/10.5999/aps.2015.42.6.753", "fit",
-           "fit.nails.JUNG_2015: nail size shares fitted to it (D1)"),
-    Source("murdan_ijcs", "Nail plate transverse curvature, 182 adults (Murdan et al., Int. J. Cosmet. Sci.)",
-           "published values", "https://discovery.ucl.ac.uk/id/eprint/1351489/", "validation",
-           "fit.nails.MURDAN: second curvature reference (gate nail_size)"),
+           "data/fitted/nail_size_jung.json: nail size shares fitted to it (D1)"),
     Source("xiao_2017", "Skin colour of 960 people in 4 groups at forehead, cheek, back of hand and inner arm "
            "(Xiao et al., Skin Res. Technol. 23:21, 2017)", "CC-BY (open access)",
            "https://eprints.whiterose.ac.uk/id/eprint/100718/", "fit",

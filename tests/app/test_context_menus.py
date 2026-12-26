@@ -162,7 +162,7 @@ def test_the_node_editor_answers_a_right_click(app, w):
 
 
 def test_nearest_line_wins_and_a_far_click_takes_none(w):
-    pane = (0, 0, 400, 300, "", w.viewport.camera)
+    pane = (0, 0, 400, 300, w.viewport.camera)
     t = np.asarray(w.viewport.camera.target, float)
     a, b = np.array([t, t + (0, 0, 0.5)]), np.array([t + (0.5, 0, 0), t + (0.5, 0, 0.5)])
     xy, _z = w.viewport.camera.project(a, 400, 300)

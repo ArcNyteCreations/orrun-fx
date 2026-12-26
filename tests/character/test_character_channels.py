@@ -95,12 +95,8 @@ def test_a_limb_is_retimed_on_its_own_in_one_undo_step(engine):
     assert e.get_object("hero")["keys"] == [] or all(not set(k["pose"]) & set(ARM) for k in e.get_object("hero")["keys"])
 
 
-def test_per_joint_edits_refuse_euler_blending_and_bad_times(engine):
+def test_per_joint_edits_refuse_bad_times(engine):
     e = engine
-    e.set_param("hero", "blend", "euler")
-    with pytest.raises(CommandError, match="Euler"):
-        e.char_rig_move_key("hero", 1.0, 1.5, joints=["lowerarm.L"])
-    e.set_param("hero", "blend", "limits")
     with pytest.raises(CommandError):
         e.char_rig_move_keys("hero", [0.7], 0.1, joints=["lowerarm.L"])  # no key there
     with pytest.raises(CommandError):
@@ -146,25 +142,16 @@ def test_effort_from_motion_with_a_keyed_muscle_held(engine):
     assert all(abs(v - 0.8) < 1e-6 for v in held)
 
 
-def test_the_cook_poses_the_flesh_with_the_keyed_activation(engine):
-    """The character solver hands each frame's activations to the flesh: a fully keyed flexor bulges the skin
-    against the same motion with relaxed muscles."""
+def test_a_keyed_muscle_pulls_in_the_simulated_flesh(engine):
+    """A keyed flexor drives the fitted muscles made of its strands, and no other."""
+    from orrunfx.flesh.muscles import efforts
+
     e = engine
-    e.set_param("hero", "tier", "crowd")
-    relaxed = _skin(e)
-    flexor = next(m for m in e.char_rig_muscles("hero", "lowerarm.L")["muscles"] if "lowerarm_flex_pos" in m)
-    e.char_rig_muscle_key("hero", flexor, 0.0, 1.0, "constant")
-    flexed = _skin(e)
-    assert np.abs(flexed - relaxed).max() > 1e-4
-
-
-def _skin(e):
-    from orrunfx.core.simulation import Simulation
-
-    e.scene.settings.device = "cpu"
-    sim = Simulation(e.scene)
-    sim.solvers["character"].advance_to(0.75)
-    return sim.solvers["character"].skin_mesh("hero")[0].copy()
+    muscles = e.char_rig_muscles("hero")["muscles"]
+    flexor = next(k for k, m in enumerate(muscles) if "lowerarm_flex" in m)
+    e.char_rig_muscle_key("hero", muscles[flexor], 0.0, 1.0, "constant")
+    rows = [[flexor], [flexor, flexor + 1], [flexor + 1], []]  # the strands of four fitted muscles
+    np.testing.assert_allclose(efforts(rows, muscles, activation_at(e.scene.find("hero"), 0.75)), [1.0, 0.5, 0.0, 0.0])
 
 
 def test_mirrored_paste_of_a_limb_key_names_only_the_mirrored_limb(engine):

@@ -87,10 +87,7 @@ abi3 wheels (B50).
   warns). Signing is required before a stable release.
 
 ### 2.4 Formats and API frozen for the candidate
-- [ ] Scene format: current version has a migration from every earlier version, and an old-scene file from
-  each earlier format version is in `tests/data/scenes/` (format 8 is current since N2/N3; check files for 6 and 7
-  are there). Bricks in a scene need their own format step if 2.7 changes the scene file. **B32** (corpus covers 18 of 76 node types and only checks
-  that files open): golden output per node version for the shipped nodes.
+- [ ] Scene format: freeze it. From the first release on, old scenes open (Arc 2026-12-26: nothing is held before then).
 - [ ] Every shipped node has a version; nothing changed in place since its last version (CLAUDE.md rule).
 - [x] MCP/command API reports a version; deprecation path written in the agent skill (UPGRADE_PATH checklist).
 - [ ] Cache formats (`.orc` frame cache, `orrunfx.stream/1`, `orrunfx.meshstream/1`, USD caches) documented as

@@ -269,7 +269,7 @@ class LooseObjects:
 
 def near(lines: list[tuple[str, np.ndarray]], pane: tuple, pos, reach: float = NEAR) -> tuple[str | None, np.ndarray]:
     """(key, the point) of the line pairs drawn nearest to a screen point, within ``reach`` pixels."""
-    x0, y0, w, h, _what, cam = pane
+    x0, y0, w, h, cam = pane
     if not QRectF(x0, y0, w, h).contains(pos):
         return None, np.zeros(3)
     at, best, name, where = np.array([pos.x() - x0, pos.y() - y0]), reach, None, np.zeros(3)

@@ -360,19 +360,18 @@ pytest tests/golden --update-goldens
   exit together with the session's baked frames, unless a saved scene
   uses them (kept as `kept-*` in the same folder and brought back when it is opened); `ORRUNFX_AUTOSAVE=0` turns it off) and, after a crash, offers the newest
   leftover back on launch (`tests/app/test_recovery.py`). The autosave's scene carries
-  the format header, so recovering never re-runs migrations meant for older files.
+  the format header; one from another build is not offered.
 * Undo restores exactly the previous scene; save then load is identical.
 * No solver drifts over a long run (`tests/physics/test_long_run_drift.py`): a bouncing body never gains energy and a
   resting one doesn't creep (480 frames), a dam break keeps its particles and volume and never gains energy, gas
   keeps its mass in a still closed box, a hanging strap loses energy, settles and doesn't stretch. Rising hot
-  smoke keeps its mass to 1e-4 with conservative advection (the default since Gas Domain version 2); the old
-  MacCormack advection is not conservative (at 5 cm voxels the total dips to about 64% before recovering), so its
+  smoke keeps its mass to 1e-4 with conservative advection (every smoke domain's); the
+  MacCormack advection of the Gas Step node is not conservative (at 5 cm voxels the total dips to about 64% before recovering), so its
   test only bounds the drift.
 * Index arrays for Warp and Newton are cast with `orrunfx.core.limits.index32`, which refuses an index or a
   length past int32 instead of wrapping (`tests/core/test_limits.py` rejects raw `.astype(np.int32)` casts of
   mesh indices).
-* Shipped node types keep their parameters, defaults and sockets (`tests/core/test_node_contract.py`), and engine
-  code never imports the Qt app (`tests/test_layering.py`).
+* Engine code never imports the Qt app (`tests/test_layering.py`).
 
 ### What these tests found and fixed (December 2026)
 
