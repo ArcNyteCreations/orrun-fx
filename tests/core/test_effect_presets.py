@@ -7,16 +7,20 @@ import pytest
 from orrunfx.core import effects as E
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.effect_presets import EFFECTS
+from orrunfx.core.instances import is_copy
 
 WHAT = {"black_hole": "holes", "force_field": "sheets", "portal": "portals", "beam": "curves", "lightning": "curves",
-        "shockwave": "sheets", "spell": "curves"}
+        "shockwave": "sheets", "spell": "curves", "flock": "copies"}
 
 
 def parts(e, frame):
     return E.parts(e.geometry(e.effect_outputs()[0], frame=frame))
 
 
-def _any(p, what):
+def _any(e, frame, what):
+    if what == "copies":  # plain shapes, drawn as any other
+        return is_copy(e.geometry(e.effect_outputs()[0], frame=frame)).any()
+    p = parts(e, frame)
     v = getattr(p, what)
     return v is not None and (len(v) if isinstance(v, (list, tuple)) else len(v.counts)) > 0
 
@@ -32,7 +36,7 @@ def test_it_is_one_undo_step_and_shows_what_it_says(kind):
         assert node in r["nodes"].values() and (d is None or param in str(d))
     assert len(e.effect_outputs()) == 1
     for frame in (1, 10):
-        assert _any(parts(e, frame), WHAT[kind]), frame
+        assert _any(e, frame, WHAT[kind]), frame
     e.undo()
     assert not e.scene.graph["nodes"]
 
@@ -75,5 +79,5 @@ def test_it_reaches_the_render_scene(kind):
     shot = O.shot_from_engine(e, camera=O.ShotCamera((0, -6, 2), (0, 0, 1)), frame=14)
     scene, notes = O.build_scene(shot, 64, 36)
     assert not notes
-    got = {"holes": scene.hole is not None, "portals": bool(scene.portals), "sheets": bool(scene.energy), "curves": bool(scene.glows)}
+    got = {"holes": scene.hole is not None, "portals": bool(scene.portals), "sheets": bool(scene.energy), "curves": bool(scene.glows), "copies": bool(scene.meshes)}
     assert got[WHAT[kind]]

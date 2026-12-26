@@ -76,11 +76,6 @@ class Workload:
     def push(self, b: dict, n: int, off: int) -> bytes:
         return _ARGS.pack(*(b[k].device_address for k in self._ORDER), int(n), int(off), K, float(self.m_h2))
 
-    def push_dict(self, b: dict, n: int, off: int) -> dict:
-        d = {k: b[k].device_address for k in self._ORDER}
-        d.update(n=int(n), off=int(off), k=K, m_h2=float(self.m_h2))
-        return d
-
     def reset_slang(self, b: dict) -> None:
         b["pos"].copy_from_numpy(self.pos0.ravel())
         b["vel"].copy_from_numpy(np.zeros(self.nv * 3, np.float32))

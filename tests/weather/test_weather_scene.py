@@ -161,13 +161,6 @@ def test_a_field_models_top_gets_the_snow_and_its_overhang_shelters(engine):
     assert d[n // 2, n // 2] > 0.09 and d[2, 2] > 0.09
 
 
-def test_old_files_have_no_weather():
-    from orrunfx.scene import fileformat
-
-    d, notes = fileformat.migrate({"format": {"name": "orrun-scene", "version": 21}, "settings": {}})
-    assert d["weathers"] == [] and fileformat.FORMAT_VERSION >= 23
-
-
 def test_moving_and_scaling_weather_takes_its_ground_along(engine):
     engine.create_weather(preset="storm", center=[1.0, 0.0, 0.0], size=8.0)
     engine.translate_object("weather", [2.0, 3.0, 0.5])

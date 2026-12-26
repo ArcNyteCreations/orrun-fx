@@ -391,6 +391,7 @@ def test_scene_files_from_before_the_graph_still_load(tmp_path):
     assert sim_part(e.scene) == sim_part(scene) and "block" in e.scene.graph["nodes"]
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_procedural_scene_simulates(engine):
     engine.new_scene()
     engine.set_tank([0, 0, 0], [1.0, 0.6, 1.0])

@@ -18,6 +18,7 @@ import splatchar.bodyrig.fit as rig_fit  # noqa: E402
 from atlas_skin import closed_skin  # noqa: E402
 from bp3d import load  # noqa: E402
 from extra import on_twin_bones  # noqa: E402
+from forearm import lay, turn  # noqa: E402
 
 from orrunfx.flesh.atlas import DATA, pack  # noqa: E402
 from orrunfx.flesh.shapes import BONES, EXTRA, MUSCLES  # noqa: E402
@@ -54,10 +55,12 @@ def main(zip_, raw):
     metres = lambda parts: {n: (lambda q, g: (q * 1e-3 - [0, 0, floor], g))(*light(*parts[n])) for n in parts}  # noqa: E731
     main_ = metres(load(zip_, [n for n in [*BONES, *MUSCLES] if n not in EXTRA]))
     extra = metres(on_twin_bones(zip_, raw, EXTRA))
+    main_, arms = turn(zip_, floor, main_, (v, f))
+    skin, bind, sizes = lay(r.skin, r.bind, arms, v)
     pts = np.concatenate([q for p in (main_, extra) for q, _ in p.values()])
     lo, span = pts.min(0), float(np.ptp(pts, axis=0).max())
     DATA.mkdir(exist_ok=True)
-    np.savez_compressed(DATA / "atlas_bp3d.npz", **pack(main_, lo, span), skin=r.skin.astype(np.float32), bind=r.bind, sizes=r.sizes)
+    np.savez_compressed(DATA / "atlas_bp3d.npz", **pack(main_, lo, span), skin=skin.astype(np.float32), bind=bind, sizes=sizes)
     np.savez_compressed(DATA / "atlas_z.npz", **pack(extra, lo, span))
     for n in ("atlas_bp3d.npz", "atlas_z.npz"):
         print(n, round((DATA / n).stat().st_size / 1e6, 2), "MB")

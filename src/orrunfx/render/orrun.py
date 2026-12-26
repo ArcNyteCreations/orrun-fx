@@ -116,6 +116,7 @@ class Shot:
     # what is displayed or wired into an Effect Output: [(name, core.geometry.Geometry)]. Drawn from here are its points,
     # curves, energy surfaces, black hole, portals and gas (render/effects.py); its surfaces are in ``meshes``
     effects: list = field(default_factory=list)
+    flowing: bool = False  # what is made anew every frame carries its speed (motion blur)
     held: list = field(default_factory=list)  # geometries with copies as their nodes gave them, to know them again
     looks: dict = field(default_factory=dict)  # material name -> the look made of nodes that takes its place (Material Output)
     view: bool = False  # for the viewport's Rendered mode: what is hidden there is left out, not what renders hide
@@ -449,6 +450,8 @@ class _Builder:
         grids = volume_grids(vol) if grids is None else grids
         v = pyro_volume(grids, float(vol.get("ambient", 293.15) if ambient is None else ambient), look=look or vol.get("look", "soot"),
                         fire=str(vol.get("fire", "flame")), drawn=vol)
+        if grids.get("velocity") is not None and self.shot.flowing:
+            v.velocity, v.velocity_scale = Grid.of(grids["velocity"]), _frame_way(self.shot.scene)
         g = vol.get("glow") or {}
         if float(g.get("strength", 0.0)) > 0.0:
             v.glow, v.glow_from = float(g["strength"]), str(g.get("source", "density"))
@@ -600,9 +603,17 @@ def _cloth(b: _Builder) -> None:
             if len(ids):
                 own = (c.get("colours") or {}).get(panel)  # a ready outfit's, as picked (sRGB)
                 own = None if own is None else _linear(own)
-                mat = b.object_material(name, fabric or "cotton", colour=own)
-                b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids],
-                       b.material(fabric or "cotton", colour=own) if mat is None else mat)
+                rough = (c.get("rough") or {}).get(panel)
+                mat = b.object_material(name, fabric or "cotton", colour=own, roughness=rough)
+                label = f"{name}.{panel}" if panel else name
+                if mat is None and c.get("finish") and str(fabric).startswith("armor_"):  # plate: its marks are a look's
+                    from ..character import armor_look
+
+                    b.mesh(label, c["points"], tris[ids], b.sc.add_material(name=label), look=armor_look.text(c["finish"]),
+                           attrs=armor_look.attrs(c["rest"], c["normals"], own, float(rough or 0.0)), normals=c["normals"])
+                    continue
+                b.mesh(label, c["points"], tris[ids], b.material(fabric or "cotton", colour=own, roughness=rough) if mat is None else mat,
+                       attrs=None if c.get("normals") is None else {"N": np.asarray(c["normals"], np.float32)}, normals=c.get("normals"))
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
 
@@ -624,6 +635,8 @@ def _characters(b: _Builder) -> None:
             b.sc.add_strands(Strands(*c["hair"].curves(), basis="linear", name=name))
         if c.get("outfit_error"):
             b.notes.append(f"{name}: drawn without the outfit ({c['outfit_error']})")
+        if c.get("armor_error"):
+            b.notes.append(f"{name}: drawn without the armor ({c['armor_error']})")
         m = c.get("mesh")
         if m and len(m["triangles"]):
             if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden")):
@@ -927,8 +940,49 @@ def _mpm(b: _Builder) -> None:
         one, two = ((0.7, 0.6, 0.45), (0.5, 0.4, 0.3)) if rec is None or len(rec) < 5 else (rec[2], rec[3])
         s = np.asarray(shade, np.float32).reshape(-1, 1)
         b.sc.add_points(pos, float(radius), colour=np.asarray(one, np.float32) * (1.0 - s) + np.asarray(two, np.float32) * s,
-                        name=f"{name}.grains")
+                        velocity=_grain_way(b, name, pos), name=f"{name}.grains")
         b._grow(pos)
+
+
+def _flow(c: dict):
+    from orrunrender.flow import Flow
+
+    return Flow(float(c["cell"]), np.asarray(c["cells"], np.int32), np.asarray(c["velocity"], np.float32))
+
+
+def _frame_way(scene) -> float:
+    """What a speed (m/s) of gas, water or sand is worth in the picture's blur: metres a frame."""
+    from ..core import render_options as RO
+
+    options = getattr(getattr(scene, "render", None), "options", None)
+    return float(RO.full(options)["blur_flow"]) / float(scene.settings.fps)
+
+
+def _flowing(shot: Shot, name: str) -> bool:
+    """Whether a thing made anew every frame gets motion blur from its own speed."""
+    from .object_settings import owner, props, still
+
+    return shot.flowing and owner(name, props(shot.scene)) not in still(shot.scene)
+
+
+def add_flows(scene, shot: Shot) -> None:
+    """Motion blur of water, spray, foam, sand and snow: a lattice round each surface that goes with it (orrunrender.flow)."""
+    from orrunrender.flow import FlowShell
+    from orrunrender.motion import shutter_of
+
+    flows = getattr(shot.snap, "flows", None) or {}
+    for f in scene.fields:
+        if f.name in flows and f.shell is None and _flowing(shot, f.name):
+            f.shell = FlowShell.build(f.bricks, _flow(flows[f.name]), _frame_way(shot.scene), shutter_of(scene), f.name)
+
+
+def _grain_way(b: _Builder, name: str, pos) -> np.ndarray | tuple[float, float, float]:
+    """How far each grain goes in a frame, from its body's flow (nothing without motion blur)."""
+    flow = (getattr(b.shot.snap, "flows", None) or {}).get(name) if _flowing(b.shot, name) else None
+    if flow is None:
+        return (0.0, 0.0, 0.0)
+    v, known = _flow(flow).at(pos)
+    return np.where(known[:, None], v, 0.0) * _frame_way(b.shot.scene)
 
 
 def _liquid(b: _Builder) -> None:
@@ -978,6 +1032,9 @@ def volume_grids(vol: dict) -> dict:
             blocks = np.asarray(vol[name], np.float32).reshape(-1, 8, 8, 8)
             out[name] = Grid(np.asarray(vol["tiles"], np.int64), blocks, float(vol["voxel_size"]),
                              tuple(vol["translation"]), vol.get("copies"))
+    if vol.get("velocity") is not None:  # (a value every other voxel; orrunrender.volume)
+        out["velocity"] = Grid(np.asarray(vol["tiles"], np.int64), np.asarray(vol["velocity"], np.float32).reshape(-1, 4, 4, 4, 3),
+                               float(vol["voxel_size"]), tuple(vol["translation"]))
     return out
 
 
@@ -1008,12 +1065,14 @@ def _gas(b: _Builder) -> None:
     meta = grids["density"].get("metadata", {}) if isinstance(grids["density"], dict) else {}
     ambient = float(meta.get("orrunfx_ambient", vol.get("ambient", domains[0].ambient) if vol else domains[0].ambient))
     look = getattr(domains[0], "look", look) or look
-    g = {k: v for k, v in grids.items() if k in ("density", "temperature", "flame")}
+    g = {k: v for k, v in grids.items() if k in ("density", "temperature", "flame", "velocity")}
     glows = [d.glow for d in domains if float((getattr(d, "glow", None) or {}).get("strength", 0.0)) > 0.0]
     if glows and any(getattr(d, "glow", None) != glows[0] for d in domains):
         b.notes.append("smoke and fire: the gas domains share one glow, the first one's")
     fire = str(meta.get("orrunfx_fire", vol.get("fire", domains[0].fire) if vol else domains[0].fire))
     nodes = next((b.shot.looks[n] for n in (*(d.name for d in domains), "gas") if n in b.shot.looks), "")
+    if not all(_flowing(b.shot, d.name) for d in domains):
+        g.pop("velocity", None)
     b.volume({**domains[0].drawn(), "glow": glows[0] if glows else None, "fire": fire}, g, look, ambient, nodes)
     for d in domains:
         b._grow([d.lo, d.hi])
@@ -1289,8 +1348,8 @@ def add_motion(scene, prev, nxt, shutter: float, sharp=None) -> list[str]:
     """Motion blur (orrunrender.motion): ``scene`` (this frame's render scene) gets ``shutter`` and where each thing is
     in ``prev`` / ``nxt`` (the previous / next frame's render scenes, or None): meshes with the same name and
     triangles, field instances by name, posed bodies' sheets, hair by name and curve counts, and the camera.
-    Things whose shape changes between frames (a remeshed liquid surface) stay sharp, and those whose name ``sharp`` says
-    yes to. Returns notes."""
+    A thing whose triangles change between frames can't be followed and stays sharp, unless it carries its own speed (water,
+    foam, sand and snow: ``add_flows``; gas: its velocity grid). So do those whose name ``sharp`` says yes to. Returns notes."""
     scene.shutter = float(shutter)
     notes: list[str] = []
     own = getattr(scene, "own_motion", {})  # meshes that know their motion (shards): id is their place in the scene
@@ -1353,8 +1412,12 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
     """``build_scene`` with motion blur: the previous and next frame's snapshots (None: that side holds still) give
     each thing's motion over a shutter of ``shutter`` frames, centred on the frame (``position`` 1: it opens there, -1:
     it closes there). Returns (scene, notes)."""
+    shot = replace(shot, flowing=shutter > 0.0)
     scene, notes = build_scene(shot, width, height)
     scene.shutter_position = float(position)
+    if shutter > 0.0 and (getattr(shot.snap, "flows", None) or any(v.velocity is not None for v in scene.volumes)):
+        scene.shutter = float(shutter)
+        add_flows(scene, shot)
     if shutter > 0.0 and (scene.glows or any(m.vertices_prev is not None or m.copy_move is not None for m in scene.meshes)):
         # (particles, curves and geometry with a "velocity" carry their own speed)
         scene.shutter = float(shutter)
@@ -1375,7 +1438,7 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
             continue
         other = replace(shot, snap=_broken_as(shot.scene, snap, shot.snap) if snap is not None else None,
                                     fields=[replace(f, matrix=f.near[(df + 1) // 2]) if f.near is not None else f for f in shot.fields], frame=shot.frame + df, gas_vdb=None, gas_grids=None,
-                                    gas_volume=None, cloud_volume=None, falling=False, effects=[],
+                                    gas_volume=None, cloud_volume=None, falling=False, effects=[], flowing=False,
                                     camera=shot.cameras.get(shot.frame + df, shot.camera))
         sides.append(build_scene(other, width, height)[0])
     from .object_settings import owner, props, still
@@ -1505,21 +1568,29 @@ def _card():
     return _CARD[0]
 
 
+KEEP_FROM = 10.0  # seconds: a tile or an eye that took less is drawn again rather than kept
+
+
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
                  exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
-                 display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None, kept: Kept | None = None) -> dict:
+                 display: str | None = None, info: dict | None = None, whole: tuple[int, int] | None = None, kept: Kept | None = None,
+                 part_stays: bool = False) -> dict:
     """Render ``scene`` in film mode, once: the multilayer EXR (Blender pass names: Combined, light passes and light
     groups, Depth, Normal, Albedo, Cryptomatte; with glare a Glare pass, what it changed) to ``exr`` and the display picture (the Look's OCIO view, display and
     exposure: orrunrender.ocio) to ``png``. With ``settings.denoise`` and Open Image Denoise installed, Combined and the picture are denoised (as
     Blender's) and the EXR keeps the raw one as "Noisy Image". ``progress(done, spp)`` is called between chunks;
     ``cancelled()`` True stops the render (raises ``Cancelled``). ``info``: what the files and burned-in text say (scene,
     frame, time, camera, lens ...). ``whole``: the whole picture's size when ``scene`` renders a region of it that isn't
-    cropped. ``kept``: the renderer of the picture before, used again where only the camera moved. A scene with a 3D pair renders both eyes. Returns {exr, png, seconds, spp, denoised, notes}."""
+    cropped. ``kept``: the renderer of the picture before, used again where only the camera moved. A picture too large for the
+    card is drawn in tiles, and one that was stopped goes on from what was kept of it (render/tiles.py; ``part_stays``: that is
+    not cleared yet). A scene with a 3D pair renders both eyes. Returns {exr, png, seconds, spp, denoised, notes}."""
     import time
 
     from ..core import render_options as RO
 
     from orrunrender.slang import FilmRenderer
+
+    from . import tiles as T
 
     g = RO.full(settings.options)
     lens3d = getattr(scene, "stereo", None)
@@ -1541,43 +1612,115 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
         notes.append("spectral: the EXR holds the Combined image only (passes are RGB)")
     one = kept is None
     kept = Kept() if kept is None else kept
-    r = kept.renderer(scene, layers_wanted, spectral, lambda: FilmRenderer(scene, "vulkan", device=device or _card(), passes=layers_wanted, spectral=spectral))
-    r.adaptive_threshold = max(float(settings.noise_threshold), 0.0)
-    r.adaptive_min_samples = max(int(settings.min_samples), 0)
-    r.clamp_direct = max(float(settings.clamp_direct), 0.0)
-    r.clamp_indirect = max(float(settings.clamp_indirect), 0.0)
-    if r.clamp_indirect == 0.0 and any(".flash " in lamp.name for lamp in scene.lamps):
+    width, height = int(scene.camera.width), int(scene.camera.height)
+    tw, th, tiles = T.split(width, height, int(g["tile_size"]), layers_wanted, len({la.lightgroup for la in scene.lamps}))
+    clamp = max(float(settings.clamp_indirect), 0.0)
+    if clamp == 0.0 and any(".flash " in lamp.name for lamp in scene.lamps):
         # lightning caught in the odd raindrop is thousands of times white: a few such paths never average out
-        r.clamp_indirect = FLASH_CLAMP * 2.0 ** -float(exposure)
+        clamp = FLASH_CLAMP * 2.0 ** -float(exposure)
     out: dict = {"spp": int(settings.spp)}
-    try:
-        spp, done = int(settings.spp), 0
+    progress_kept = None
+    if g["resume"] and (first := exr or png) is not None:
+        from .. import __version__
+
+        progress_kept = T.Progress(T.folder_for(first), lambda: T.content_key(
+            __version__, scene, T.files_of(scene), layers_wanted, spectral, clamp, (tw, th), whole, settings.clamp_direct, settings.seed, settings.noise_threshold, settings.min_samples))
+    spp, times = int(settings.spp), []
+
+    def sample(r, i: int) -> None:
+        """All the samples of tile ``i``, on top of what is kept of it."""
+        r.adaptive_threshold = max(float(settings.noise_threshold), 0.0)
+        r.adaptive_min_samples = max(int(settings.min_samples), 0)
+        r.clamp_direct, r.clamp_indirect = max(float(settings.clamp_direct), 0.0), clamp
+        done, before = 0, 0.0
+        had = progress_kept.load(i) if progress_kept is not None else None
+        if had is not None and int(had[0]["count"][0]) <= spp and r.resume(had[0]):
+            done, before = r.samples, had[1]
+            notes.append(f"went on from {done} of {spp} samples" + (f" (tile {i + 1} of {len(tiles)})" if len(tiles) > 1 else ""))
         t_render = time.perf_counter()
+        spent = lambda: before + time.perf_counter() - t_render  # noqa: E731
+
+        def keep() -> None:
+            if progress_kept is not None and done > 0:
+                progress_kept.save(i, r.state(), spent())
+
+        most = max(settings.time_limit - sum(times), 0.0) / (len(tiles) - i)  # the time limit is the whole picture's
         while done < spp:
             if cancelled is not None and cancelled():
+                keep()
                 raise Cancelled(f"stopped after {done} of {spp} samples")
-            if settings.time_limit > 0.0 and done > 0 and time.perf_counter() - t_render >= settings.time_limit:
+            if settings.time_limit > 0.0 and done > 0 and spent() >= most:
                 notes.append(f"time limit: stopped at {done} of {spp} samples")
-                out["spp"] = done
+                out["spp"] = min(out["spp"], done)
                 break
             n = min(8, spp - done)
             r.render(n, seed=int(settings.seed), _image=False)
             done += n
             if progress is not None:
-                progress(done, spp)
+                progress((i * spp + done) // len(tiles), spp)
             if r.adaptive_threshold > 0.0 and getattr(r, "adaptive_samples", n) == 0:  # every pixel converged
                 notes.append(f"adaptive sampling: every pixel under the noise threshold by {done - n} samples")
                 break
-        raw = r.image("srgb").astype(np.float64)
-        img, denoised = raw, False
-        cover = r.alpha() if r.has_alpha else None
-        if settings.denoise:
-            try:
-                see = {"colour and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]]
-                img = r.denoised("srgb", quality=g["denoise_quality"], see=see).astype(np.float64)
-                denoised = True
-            except Exception as e:  # noqa: BLE001 - no denoiser installed: the raw render
-                notes.append(f"not denoised: {e}")
+            if progress_kept is not None and done < spp and progress_kept.due():
+                keep()
+        if (part_stays or i + 1 < len(tiles)) and spent() > KEEP_FROM:  # this one is done, the picture is not
+            keep()
+        times.append(spent())
+
+    see, quality = {"colour and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]], g["denoise_quality"]
+
+    def renderer(sc, tile: bool):
+        r = kept.renderer(sc, layers_wanted, spectral, lambda: FilmRenderer(sc, "vulkan", device=device or _card(), passes=layers_wanted, spectral=spectral))
+        r.tile = tile
+        return r
+
+    try:
+        denoised, layers = False, None
+        if len(tiles) == 1:
+            r = renderer(scene, False)
+            sample(r, 0)
+            raw = r.image("srgb").astype(np.float64)
+            img = raw
+            cover = r.alpha() if r.has_alpha else None
+            if settings.denoise:
+                try:
+                    img = r.denoised("srgb", quality=quality, see=see).astype(np.float64)
+                    denoised = True
+                except Exception as e:  # noqa: BLE001 - no denoiser installed: the raw render
+                    notes.append(f"not denoised: {e}")
+        else:
+            raw = cover = albedo = normal = None
+            for i, (x, y) in enumerate(tiles):
+                r = renderer(T.part_of(scene, x, y, tw, th), True)
+                sample(r, i)
+                mine = r.image("srgb").astype(np.float64)
+                raw = T.put(raw, mine, x, y, width, height)
+                if r.has_alpha:
+                    cover = T.put(cover, r.alpha(), x, y, width, height)
+                if settings.denoise and see != "none":
+                    a_, n_ = r.denoise_guides()
+                    albedo, normal = T.put(albedo, a_, x, y, width, height), T.put(normal, n_, x, y, width, height)
+                if layers_wanted:
+                    from orrunrender.slang.aov import layers_of
+
+                    got = layers_of(r, spp, int(settings.seed), combined=mine, transparent=g["transparent"])
+                    if layers is None:
+                        layers = replace(got, width=width, height=height, passes={}, crypto={})
+                    for k, (a_, how) in got.passes.items():
+                        layers.passes[k] = (T.put(layers.passes[k][0] if k in layers.passes else None, a_, x, y, width, height), how)
+                    for k, (a_, names) in got.crypto.items():
+                        layers.crypto[k] = (T.put(layers.crypto[k][0] if k in layers.crypto else None, a_, x, y, width, height), names)
+            assert raw is not None  # (there is always at least one tile)
+            img = raw
+            if settings.denoise:
+                try:
+                    from orrunrender import oidn
+
+                    img = oidn.denoise(raw.astype(np.float32), albedo, normal if see == "both" else None, hdr=True, quality=quality).astype(np.float64)
+                    denoised = True
+                except Exception as e:  # noqa: BLE001 - no denoiser installed: the raw render
+                    notes.append(f"not denoised: {e}")
+        bare = raw
         clean = img
         lens = glare_of(settings)
         if lens is not None:
@@ -1607,9 +1750,14 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             from .picture import write_exr
 
             if layers_wanted:
-                from orrunrender.slang.aov import layers_of
+                if layers is None:
+                    from orrunrender.slang.aov import layers_of
 
-                layers = layers_of(r, spp, int(settings.seed), combined=img, transparent=g["transparent"])
+                    layers = layers_of(r, spp, int(settings.seed), combined=img, transparent=g["transparent"])
+                else:  # put together from tiles, whose Combined is the raw one
+                    rgba = layers.passes["Combined"][0].astype(np.float64)
+                    rgba[..., :3] += img - bare
+                    layers.passes["Combined"] = (rgba.astype(np.float32), "RGBA")
                 if g["film_exposure"] != 1.0:
                     for k in [k for k, (_a, how) in layers.passes.items() if how == "RGB" and k not in UNLIT]:
                         layers.passes[k] = (layers.passes[k][0] * np.float32(g["film_exposure"]), "RGB")
@@ -1651,6 +1799,8 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             out["png"] = str(png)
         out["image"] = shown
         out["alpha"] = cover
+        if progress_kept is not None and not part_stays:
+            progress_kept.clear()
     except BaseException:
         kept.close()
         raise
@@ -1727,10 +1877,14 @@ def _render_pair(scene, settings, lens: dict, exr, png, exposure, view, device, 
         tag = "_L" if side == "left" else "_R"
         step = None if progress is None else (lambda d, n, k=k: progress((k * n + d) // 2, n))
         got[side] = render_scene(sc, settings, _tagged(exr, tag), _tagged(png, tag) if how == "separate files" else None, exposure, view, device, step,
-                                 cancelled, display, {**(info or {}), "eye": side}, whole, kept)
+                                 cancelled, display, {**(info or {}), "eye": side}, whole, kept, part_stays=side == "left")
     if mine:
         kept.close()
     one, two = got["left"], got["right"]
+    if left := one.get("exr") or one.get("png"):
+        from . import tiles as T
+
+        T.Progress(T.folder_for(left), str).clear()
     out = {**one, "spp": spp, "seconds": round(one["seconds"] + two["seconds"], 2), "notes": list(dict.fromkeys([*one["notes"], *two["notes"]])),
            "right": {k: two[k] for k in ("exr", "png") if k in two}, "eyes": (one["image"], two["image"])}
     out["notes"] += optics.strain(lens, math.tan(math.radians(0.5 * scene.camera.fov_deg)), one.get("near"))
@@ -2195,6 +2349,9 @@ def write_job(path, scene, settings: Settings, exr=None, png=None, exposure: flo
     return path
 
 
+STOP_FILE = "stop"  # beside the job files: the worker keeps what it has of its picture and ends
+
+
 def worker_main(argv: list[str]) -> int:
     """Render the job files named in ``argv`` one after another, on this process's own GPU device (SlangPy holds
     Python's lock while it waits on the GPU, so the app renders in a child process). Prints ``RENDER_PROGRESS
@@ -2216,9 +2373,12 @@ def _work(argv: list[str], kept: Kept) -> int:
         print("usage: --render <job.pkl> [...]", file=sys.stderr)
         return 2
     failed = 0
+    stop = Path(argv[0]).parent / STOP_FILE
     for i, path in enumerate(argv):
+        made: list = []
+        if stop.exists():
+            return 3
         try:
-            made = []
             with open(path, "rb") as fh:
                 job = pickle.load(fh)  # noqa: S301 - our own job file, written by write_job in the parent
             files, options = job.get("files") or [], Settings.of(job["settings"]).options
@@ -2229,13 +2389,17 @@ def _work(argv: list[str], kept: Kept) -> int:
             res = render_scene(job["scene"], Settings.of(job["settings"]), job["exr"], job["png"], job["exposure"],
                                job["view"], progress=lambda d, n, i=i: print(f"RENDER_PROGRESS {i} {d} {n}",
                                                                               flush=True),
-                               display=job.get("display"), info=job.get("info"), whole=job.get("whole"), kept=kept)
+                               display=job.get("display"), info=job.get("info"), whole=job.get("whole"), kept=kept,
+                               cancelled=stop.exists)
             for k in ("image", "alpha", "eyes"):
                 res.pop(k, None)
             if job.get("video"):  # the last frame of a video: put it together
                 v = job["video"]
                 res["video"] = join_video(v["path"], v["frames"], v["fps"], Settings.of(job["settings"]).options, job.get("info"), v.get("lines", ()))
             print("RENDER_DONE " + json.dumps({"job": i, **res}), flush=True)
+        except Cancelled:
+            RO.unclaim(made)
+            return 3
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs
             failed += 1
             RO.unclaim(made)

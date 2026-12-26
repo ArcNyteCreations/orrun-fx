@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Shared Stage parts. New UI builds from these and never invents a sibling (design system, "Components").
 
-This phase (S0) has the frame parts: GlassFrame, StageButton, Chip, JumpStrip and the state marks. The value
+This phase (S0) has the frame parts: GlassFrame, StageButton, Chip and the state marks. The value
 field, Lens section and table arrive with the Lens (S2).
 """
 
@@ -12,7 +12,7 @@ from html import escape
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygon, QPolygonF, QRegion
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QToolButton, QWidget
 
 from shiboken6 import isValid
 
@@ -546,32 +546,6 @@ class Chip(QFrame):
         p.end()
 
 
-class JumpStrip(QWidget):
-    """A row of section names in body order, each with a count of its rows; clicking one asks to jump there."""
-
-    jump = Signal(str)
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setObjectName("jumpStrip")
-        self.lay = QHBoxLayout(self)
-        self.lay.setContentsMargins(0, 0, 0, 0)
-        self.lay.setSpacing(TOKENS["space.1"])
-        self.buttons: dict[str, StageButton] = {}
-
-    def set_sections(self, sections: list[tuple[str, int]]) -> None:
-        for b in self.buttons.values():
-            b.deleteLater()
-        self.buttons.clear()
-        for name, count in sections:
-            b = StageButton(name, f"Jump to {name}")
-            b.hint = str(count)
-            b.clicked.connect(lambda _=False, n=name: self.jump.emit(n))
-            self.lay.addWidget(b)
-            self.buttons[name] = b
-        self.lay.addStretch(1)
-
-
 class GlassL(GlassFrame):
     """One piece of glass in the shape of an L (bible "Layout"): the main L top left (toolbar arm + verb leg), its
     mirror bottom right (view-info arm + view-mode leg). ``arm`` and ``leg`` are plain holders for the controls;
@@ -591,6 +565,7 @@ class GlassL(GlassFrame):
         self.arm_h = 48  # the arm's thickness and the leg's width (StageChrome sets both)
         self.leg_w = 46
         self.points: list[QPointF] = []
+        self.rule = 0  # px from the bottom of a line across the arm: panels above it, the strip of buttons under it
 
     def shape_to(self, w: int, h: int, arm_h: int, leg_w: int) -> None:
         """Size the L: a w x h box, the arm arm_h thick, the leg leg_w wide."""
@@ -611,11 +586,6 @@ class GlassL(GlassFrame):
             return QRectF(0, 0, self.width(), self.arm_h)
         return QRectF(0, self.height() - self.arm_h, self.width(), self.arm_h)
 
-    def leg_rect(self) -> QRectF:
-        if self.corner == "tl":
-            return QRectF(0, 0, self.leg_w, self.height())
-        return QRectF(self.width() - self.leg_w, 0, self.leg_w, self.height())
-
     def paintEvent(self, _event) -> None:
         if not self.points:
             return
@@ -623,38 +593,9 @@ class GlassL(GlassFrame):
         behind = self.backdrop.region(self) if self.backdrop is not None else None
         paint_glass(p, QRectF(self.rect()), self.tier, self.focused, _px("chamfer.l"), False, behind,
                     self.adapt, shape=self.points, band=float(TOKENS["rim.width.small"]))
-        p.end()
-
-
-class SideLabel(QWidget):
-    """A quiet sideways label on a leg, reading bottom to top (the verbs still being built)."""
-
-    def __init__(self, text: str = "", parent: QWidget | None = None):
-        super().__init__(parent)
-        self._text = text
-        self.setFont(ui_font("size.xs"))
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-
-    def text(self) -> str:
-        return self._text
-
-    def setText(self, text: str) -> None:
-        self._text = text
-        self.updateGeometry()
-        self.update()
-
-    def sizeHint(self) -> QSize:
-        fm = QFontMetrics(self.font())
-        return QSize(fm.height() + 4, fm.horizontalAdvance(self._text) + 8)
-
-    def paintEvent(self, _event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        p.translate(0, self.height())
-        p.rotate(-90)
-        p.setFont(self.font())
-        p.setPen(_c("text.faint"))
-        p.drawText(QRectF(0, 0, self.height(), self.width()), Qt.AlignmentFlag.AlignCenter, self._text)
+        if self.rule:
+            end = self.width() - (self.leg_w if self.height() > self.arm_h + 2 else 0)
+            p.fillRect(QRectF(6, self.height() - self.rule, end - 12, 1), _c("flat.rule"))
         p.end()
 
 

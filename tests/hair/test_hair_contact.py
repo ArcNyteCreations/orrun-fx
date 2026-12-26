@@ -3,13 +3,15 @@
 hair from packing tighter than its groom."""
 
 import numpy as np
-import warp as wp
+import pytest
 
 from orrunfx.core.commands import Engine
 from orrunfx.hair import Strands
-from orrunfx.hair.contact import ContactParams, HairGrid
+from orrunfx.hair.contact import ContactParams
 from orrunfx.hair.field import MeshSurface
 from orrunfx.hair.solver import FibreParams, FibreSolver, SdfGrid
+
+pytestmark = pytest.mark.usefixtures("vulkan")
 
 
 def _groom(kind="hair", count=800, **groom):
@@ -26,23 +28,31 @@ def _groom(kind="hair", count=800, **groom):
     return Strands.from_geometry(e.geometry("groom")), sdf
 
 
-def _seg(st):
-    return np.linalg.norm(np.diff(st.grid(), axis=1), axis=2)
-
-
 def test_grid_friction_keeps_momentum_and_never_adds_energy():
+    from orrunfx.hair.solver_slang import PUSH
+
+    st, _ = _groom(count=300)
+    s = FibreSolver(st, FibreParams(hair_contact=ContactParams(friction=0.5, cell=0.02)))
     rng = np.random.default_rng(0)
-    n = 4000
-    x = wp.array(rng.random((n, 3)) * 0.1, dtype=wp.vec3, device="cpu")
-    v0 = rng.normal(size=(n, 3))
-    v = wp.array(v0, dtype=wp.vec3, device="cpu")
-    m = rng.random(n) + 0.5
-    g = HairGrid(ContactParams(friction=0.5, cell=0.02), wp.array(m, dtype=float, device="cpu"),
-                 np.full(n, 1e-4), np.full((n // 10, 9), 0.01), "cpu")
-    g.measure(x)
-    g.apply(x, v, 1 / 200)
-    v1 = v.numpy().astype(np.float64)
-    assert np.allclose((m[:, None] * v1).sum(0), (m[:, None] * v0).sum(0), atol=1e-3)  # momentum kept
+    n = s.S * s.n
+    v0, m = rng.normal(size=(n, 3)), (rng.random(n) + 0.5).astype(np.float32)
+    s.x.assign((rng.random((n, 3)) * 0.1).astype(np.float32))
+    s.v.assign(v0.astype(np.float32))
+    s.mass.assign(m)  # no roots: every point free
+    s._m_scale = None  # the sums' scale follows the masses
+    s._write_info(1 / 200, False, False, False)
+    rec = s.sim.rp.record()
+
+    def go(name, threads):
+        rec.dispatch(s.sim.k[name], threads, PUSH.pack(s.sim.info.device_address, 1, 0))
+
+    s.grid.record(go, rec)
+    go("hr_gather", n)
+    rec.end()
+    rec.submit()
+    v1 = s.velocities().reshape(-1, 3).astype(np.float64)
+    assert np.abs(v1 - v0).max() > 0.1
+    assert np.allclose((m[:, None] * v1).sum(0), (m[:, None] * v0).sum(0), atol=2e-3)  # momentum kept
     assert (m * (v1**2).sum(1)).sum() < (m * (v0**2).sum(1)).sum()  # friction only takes energy
 
 
@@ -61,14 +71,12 @@ def test_volume_keeps_hair_from_packing():
     percentile, and its densest 1% packs at least 15% less than with no volume, without blowing apart."""
     st, sdf = _groom(count=1500)
     out = {}
-    for name, cp in (("off", None), ("on", ContactParams(volume=1000.0, cell=0.0125))):
-        s = FibreSolver(st, FibreParams(hold=0.0, hair_contact=cp), body=sdf)
-        meter = HairGrid(ContactParams(cell=0.0125), s.mass, st.width.astype(float), _seg(st), s.device)
-        meter.measure(s.x)
+    for name, volume in (("off", 1e-9), ("on", 1000.0)):
+        s = FibreSolver(st, FibreParams(hold=0.0, hair_contact=ContactParams(volume=volume, cell=0.0125)), body=sdf)
         for _ in range(48):
             s.step(1 / 24)
-        r = meter.packing(s.x)
-        r0 = meter.rho0.numpy()
+        r = s.grid.packing()
+        r0 = s.grid.rho0.numpy()
         out[name] = r[r0 > 0.5 * r0[r0 > 0].mean()]
     p95, p99 = np.percentile(out["on"], 95), np.percentile(out["on"], 99)
     assert p95 < 1.3, p95

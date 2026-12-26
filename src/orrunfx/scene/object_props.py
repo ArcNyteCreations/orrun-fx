@@ -35,7 +35,7 @@ class PropDef:
     label: str
     tray: str
     section: str
-    kind: str  # bool | int | float | vec3 | bvec3 | enum | text | colour | matrix | stages
+    kind: str  # bool | int | float | vec3 | bvec3 | enum | text | colour | matrix | stages | constraints
     default: object
     blender: str  # the Blender RNA property it answers (Object.<name>), for the inventory diff
     help: str = ""
@@ -86,6 +86,13 @@ class PropDef:
                 return _matrix(v, self.key)
             elif k == "stages":
                 return _stages(v, self.key)
+            elif k == "constraints":
+                from ..core import constraints as CN
+
+                try:
+                    return CN.check(v)
+                except CN.ConstraintError as e:
+                    raise PropError(str(e)) from None
             elif k == "enum":
                 if v not in self.options:
                     raise PropError(f"{self.key} must be one of {self.options}; got {v!r}")
@@ -152,6 +159,8 @@ COMMON: tuple[PropDef, ...] = (
        effect="the scene", help="Which of the parent's place, turn and scale it takes"),
     _p("parent_inverse", "Offset", "OBJECT", "Relations", "matrix", [], "matrix_parent_inverse", effect="the scene", hidden=True),
     _p("parent_later", "Later changes", "OBJECT", "Relations", "stages", [], "constraints[Child Of].influence", effect="the scene", hidden=True),
+    _p("constraints", "Constraints", "OBJECT", "Constraints", "constraints", [], "constraints", hidden=True,
+       effect="the scene: Track To, Follow Path, Lag and the others (core/constraints.py)"),
     _p("pass_index", "Pass index", "OBJECT", "Relations", "int", 0, "pass_index", lo=0, hi=32767,
        help="A number for compositing masks (object index pass)"),
     _p("sets", "Groups", "OBJECT", "Groups", "text", "", "users_collection", most=1024, effect="the viewport and renders",
@@ -224,7 +233,7 @@ COMMON_BY_KEY = {p.key: p for p in COMMON}
 
 
 # what a shape has: the rest of the settings reach only what is simulated so far
-SHAPE = ("parent", "parent_type", "parent_part", "parent_takes", "parent_inverse", "parent_later", "sets", "selectable")
+SHAPE = ("parent", "parent_type", "parent_part", "parent_takes", "parent_inverse", "parent_later", "constraints", "sets", "selectable")
 
 
 def props_for(kind: str) -> tuple[PropDef, ...]:

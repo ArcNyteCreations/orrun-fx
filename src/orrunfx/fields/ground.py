@@ -19,7 +19,7 @@ WIDTH = 8
 TINT, UP = 6, 7
 # the scanned materials a layer can be (orrunfx.look.ground.MATERIALS, which is not loaded with the nodes)
 MATERIALS = ("grey rock", "granite", "scree", "dirt", "grass", "sand", "snow", "sandstone", "basalt", "limestone", "slate",
-             "marble", "tuff", "moss", "lichen")
+             "marble", "tuff", "moss", "lichen", "fresh snow", "packed snow", "old snow")
 # the outline a texture's height gets where the surface leans: laid on from above up to this lean, from the sides past it
 UP_LO, UP_HI = 0.55, 0.85
 

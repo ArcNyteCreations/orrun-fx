@@ -71,15 +71,18 @@ def main_children(ch) -> dict[str, str]:
     return out
 
 
-def grow_ligaments_for(ch, give: float = GIVE) -> list[Ligament]:
+def grow_ligaments_for(ch, give: float = GIVE, whole_range: bool = False) -> list[Ligament]:
     """``grow_ligaments`` for any character (a human body, not only a body plan)."""
     from types import SimpleNamespace
 
-    return grow_ligaments(SimpleNamespace(character=ch, main_child=main_children(ch)), give)
+    return grow_ligaments(SimpleNamespace(character=ch, main_child=main_children(ch)), give, whole_range)
 
 
-def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
-    """Capsule bands for every moving joint of a built plan's character (see the module doc)."""
+def grow_ligaments(plan, give: float = GIVE, whole_range: bool = False) -> list[Ligament]:
+    """Capsule bands for every moving joint of a built plan's character (see the module doc).
+
+    ``whole_range``: a band chosen although another motion stretches it a hair further (up to 0.1 %) gets that much
+    more slack; without it such a band can stop that motion halfway."""
     ch = plan.character
     sk = ch.skeleton
     pos = sk.bind[:, :3, 3]
@@ -174,6 +177,11 @@ def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
                 k = int(np.argmax(np.where(valid, rate, -np.inf)))
                 tag = "pos" if sgn > 0 else "neg"
                 end_b = B_all[k]
+                more = 0.0
+                if whole_range:  # the longest it gets in any motion, looked at every half degree
+                    more = max(max(lengths(d, x)[k] for x in np.arange(d.min_deg, d.max_deg, 0.5)) / L_end[k] - 1.0
+                               for d in spec.dofs)  # fmt: skip
+                    more = max(more, 0.0)
                 mine.append(
                     Ligament(
                         name=f"{name[:-2] if _side(name) else name}_{dof.name}_{tag}{_side(name)}",
@@ -183,7 +191,7 @@ def grow_ligaments(plan, give: float = GIVE) -> list[Ligament]:
                         offset_b=tuple(float(x) for x in Rj.T @ (end_b - J)),
                         via=[(name, tuple(float(x) for x in Rj.T @ (V[ia[k]] - J)))] if wraps[k] else [],
                         # (a hair past the end, so a range that ends at rest holds in round-off)
-                        slack=float(L_end[k] * (1.0 + 1e-5) / (1.0 + give)),
+                        slack=float(L_end[k] * (1.0 + 1e-5 + more) / (1.0 + give)),
                         give=give,
                         kind="capsule" if wraps[k] or is_obl[k] else "cruciate",
                     )

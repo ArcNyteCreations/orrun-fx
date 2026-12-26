@@ -87,7 +87,6 @@ def test_textured_parts_follow_moves_and_unions_but_not_cuts(tmp_path, cache):
 
 def test_compiled_core_reads_the_import_mesh(tmp_path, cache):
     """The compiled core evaluates an import as its triangles (a "mesh" node): same distance as the numpy twin."""
-    from orrunfx.core import native
     from orrunfx.unified import sdf_native
 
     p = write_prop(tmp_path / "prop")
@@ -101,11 +100,9 @@ def test_compiled_core_reads_the_import_mesh(tmp_path, cache):
     q = np.random.default_rng(0).uniform(-0.2, 0.2, (500, 3))
     from orrunfx.unified import meshsdf
 
-    want = meshsdf.distance_np(*meshes[0], q)
-    assert np.allclose(f.distance(q), want, atol=1e-6)  # the recipe's own read (the shape's twin)
-    if native.wants("sdf_eval", None):
-        got = sdf_native.distance(f, prog, None, meshes)(q)
-        assert np.allclose(got, want, atol=1e-6)
+    want = meshsdf.distance(*meshes[0])[0](q)
+    assert np.allclose(f.distance(q), want, atol=1e-6)  # the recipe's own read
+    assert np.allclose(sdf_native.distance(f, prog, meshes)(q), want, atol=1e-6)
 
 
 def _off(a: np.ndarray, b: np.ndarray) -> np.ndarray:

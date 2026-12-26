@@ -304,7 +304,7 @@ def catch_up() -> int:
     return close(w)
 
 
-def main(parts: tuple = tuple(SHOTS)) -> int:
+def main(parts: tuple = tuple(SHOTS), script: str = __file__) -> int:
     if "--part" in sys.argv:
         part = sys.argv[sys.argv.index("--part") + 1]
         return {"clip": clip, "catch_up": catch_up}.get(part, lambda: shot(part))()
@@ -326,7 +326,7 @@ def main(parts: tuple = tuple(SHOTS)) -> int:
     codes = {}
     for part in chosen.split(",") if chosen else parts:
         t = time.time()
-        codes[part] = subprocess.run([sys.executable, __file__, "--part", part], env=env, check=False).returncode
+        codes[part] = subprocess.run([sys.executable, script, "--part", part], env=env, check=False).returncode
         print(f"PART {part}: exit {codes[part]}, {time.time() - t:.0f} s", flush=True)
     return int(any(codes.values()))
 

@@ -27,7 +27,6 @@ from typing import Any
 
 KEY = "net"
 IN, OUT = "__in__", "__out__"  # the two rails inside a subnet (view only, never in the graph)
-RAILS = (IN, OUT)
 MAX_DEPTH = 32
 _ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.\-]{0,63}")
 

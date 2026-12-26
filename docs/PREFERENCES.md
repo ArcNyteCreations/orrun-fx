@@ -69,7 +69,6 @@ A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 | Viewport | Anti-Aliasing Samples | `viewport.msaa` | 8 | 0, 2, 4, 8, 16 | live |
 | Viewport | Supersampling | `viewport.supersample` | True |  | live |
 | Viewport | Shadow Resolution | `viewport.shadow_size` | 4096 | 1024, 2048, 4096, 8192 | live |
-| Viewport | Vertical Sync | `viewport.vsync` | True |  | next start |
 | Viewport | Shading at Start | `viewport.start_shading` | last | last, solid, lit, debug | live |
 | Viewport | Field of View | `viewport.fov` | 40.0 | 10–120 ° | live |
 | Viewport | Show Grid | `viewport.grid` | True |  | live |
@@ -94,7 +93,8 @@ A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 | Navigation | Pan Speed | `nav.pan_speed` | 1.0 | 0.1–5 × | live |
 | Navigation | Zoom Speed | `nav.zoom_speed` | 1.0 | 0.1–5 × | live |
 | Navigation | Invert Zoom Direction | `nav.invert_zoom` | False |  | live |
-| Navigation | Zoom to Mouse Position | `nav.zoom_to_mouse` | False |  | live |
+| Navigation | Zoom to Mouse Position | `nav.zoom_to_mouse` | True |  | live |
+| Navigation | Auto Depth | `nav.auto_depth` | True |  | live |
 | Navigation | Emulate 3 Button Mouse (Alt+LMB) | `nav.alt_orbit` | True |  | live |
 | Add-ons & Components | Components Folder | `components.home` | "" (default folder) |  | next start |
 | Simulation & GPU | Frame Cache Limit | `sim.frame_cache_gb` | 0.0 | 0–4096 GB | live |

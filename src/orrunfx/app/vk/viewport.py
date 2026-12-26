@@ -244,6 +244,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self.shading == "solid" and (self.cavity or self.outline):
             self._solid_fx(enc, x0, w, h)
         self._camera_fx(enc, x0, w, h)
+        self._draw_pictures("back", "default")
         self._paint_grid()  # under the smoke: the gas composites over the floor's grid
         self._gas_flat(enc, x0, w, h)
         self._paint_overlays(vp, eye, w, h)
@@ -476,8 +477,37 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._draw_cameras()
         self._draw_handles()
 
+    def _draw_pictures(self, *depths: str) -> None:
+        """The reference pictures (app/reference_view.py) of these depths."""
+        if self.plain:
+            return
+        for d in depths:
+            for k, corners, show in self.pictures(self.camera, d):
+                self.raster.picture(k, show.image, corners, show.opacity, d)
+
+    def _pictures_in_rendered(self, enc, width: int, height: int) -> None:
+        """Rendered leaves no depth: the scene is drawn once more, unseen, for the pictures it hides."""
+        import slangpy as spy
+
+        if self.plain or not (self.pictures(self.camera, "default") or self.pictures(self.camera, "back")):
+            return
+        R, (col, nrm, dep) = self.raster, self.targets
+        away = getattr(self, "_unseen_target", None)
+        if away is None or (away.width, away.height) != (col.width, col.height):
+            away = self._unseen_target = self.device.create_texture(format=col.format, width=col.width, height=col.height,
+                                                                    usage=spy.TextureUsage.render_target)
+        R.end()
+        R.begin(enc, away, nrm, dep)
+        self._paint_opaque(width, height, self.panes()[0][4])
+        R.end()
+        R.begin(enc, col, nrm, dep, load=True)
+        self._draw_pictures("back", "default")
+        R.end()
+        R.begin_targets(enc, [col, nrm], dep, load=True, clear_depth=True)
+
     def _draw_cameras(self) -> None:
         """The scene's cameras as wires, their focus and the path of the one in use (app/shot_view.py)."""
+        self._draw_pictures("front")
         for pts, tone, alpha in self.camera_lines():
             self._lines(pts, (*_rgb(tone), alpha))
         self._draw_marks()
@@ -768,7 +798,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             st = State(bias=-4.0, cull=st.cull, depth_test=st.depth_test, depth_write=st.depth_write)
         for name, c in cloth.items():
             pts = np.ascontiguousarray(c["points"], np.float32)
-            nrm = self._vertex_normals("cloth:" + name, c["points"], c["triangles"])
+            nrm = c["normals"] if c.get("normals") is not None else self._vertex_normals("cloth:" + name, c["points"], c["triangles"])
             for panel, fabric, ids in c["panels"]:
                 tris = np.ascontiguousarray(c["triangles"][ids], np.uint32)
                 if not tris.size:
@@ -779,8 +809,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     rgb = self._colour(base, "cloth", name, selected=True)
                 else:
                     rgb = self._colour(base, "cloth", name)
-                self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts),
-                           **(self._film_look(name) or self._film_material(fabric, "cotton")))
+                film = self._film_look(name) or self._film_material(fabric, "cotton")
+                if film and not self._film_look(name) and panel in (c.get("rough") or {}):  # an armor's metal says how smooth it is
+                    film = {**film, "rough": c["rough"][panel]}
+                self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts), **film)
             for fpts, ftris, frgb in c.get("fasteners", ()):
                 if not len(ftris):
                     continue
@@ -852,7 +884,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             R.field(live, base=display, pixel=pixel, mode=1, line=self.mode_colour(kind) or VM.wire_colour(),
                     edge_alpha=0.3, grid_step=step)
         else:
-            R.field(live, base=self.mode_colour(kind) or display, pixel=pixel, grid_step=step)
+            plain = self.mode_colour(kind)  # a view that says something with the colour hides the paint
+            R.field(live, base=plain or display, pixel=pixel, grid_step=step, paint=plain is None)
 
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
@@ -1184,8 +1217,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.shading, self._film, self._mesh_state = "solid", None, State()
         bare: frozenset = frozenset()  # what draws nothing
         try:
+            worn = {n: c["of"] for n, c in self.cloth().items() if c.get("of")}
             for alone in self.outlined_each:
-                self._alone = alone
+                self._alone = alone | {n for n, of in worn.items() if of in alone}  # the line goes round clothes and armor too
                 before = R.draws
                 if self.show_bodies:
                     self._draw_boxes()
@@ -1202,7 +1236,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     if m is not None and m.label in self._alone and len(m.tris):
                         self._mesh(m.points, O.shading_normals(m), m.tris, base=(1.0, 1.0, 1.0), keep=(f"outlined_{i}", (m.points, m.tris)))
                 if R.draws == before:
-                    bare |= self._alone
+                    bare |= alone
         finally:
             self._alone, self.shading, self._film, self._mpm_lives, self._mesh_state = None, mode, film, lives, state
             R.end()
@@ -1296,6 +1330,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj, _, _ = self._camera(width, height)
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (width, height)
+        self._pictures_in_rendered(enc, width, height)
         if self.show_bodies:
             self._draw_selection()
         hits = self._rendered.moving_hits()
@@ -1389,6 +1424,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj, _, _ = self._camera(w, h)
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (w, h)
+        self._draw_pictures("back", "default")
         if not self.floor_seen():  # the floor has the grid on it; without it the see-through one shows where it was
             self._paint_grid()
         tank = self.scene.tank if self.scene is not None else None

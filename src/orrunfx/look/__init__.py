@@ -133,12 +133,39 @@ class Light:
     volume: float = 1.0  # how much it lights fog and smoke (Blender's volume factor)
     lightgroup: str = ""
     enabled: bool = True
+    # from here on (LIGHT_LATER): left out of a file while they are as they start
+    visible_camera: bool = False  # the camera sees the lamp itself shine (Blender's Ray Visibility > Camera, off for lights)
+    diffuse: float = 1.0  # how much it lights by dull, by shiny and by see-through surfaces (Blender's names)
+    glossy: float = 1.0
+    transmission: float = 1.0
+    gel: RGB = (1.0, 1.0, 1.0)  # a colored sheet in front: what it lets through of red, green and blue
+    ies: str = ""  # a photometric file (.ies): how strongly a real lamp shines each way (Blender's IES Texture)
+    roll: float = 0.0  # degrees about its local Z; 0 keeps its picture and its flaps upright
+    pattern: str = ""  # a picture the light shines through: one of PATTERNS, or a file; "" = none
+    pattern_distance: float = 0.5  # m in front of the lamp; farther falls sharper (0: on the lamp itself)
+    pattern_size: tuple[float, float] = (0.0, 0.0)  # m wide and high; 0 = as wide as the light is there
+    pattern_offset: tuple[float, float] = (0.0, 0.0)  # moved right and up, in shares of its size
+    pattern_rotation: float = 0.0  # degrees
+    pattern_softness: float = 0.0  # 0..1
+    pattern_strength: float = 1.0  # 0 = no pattern, 1 = all of it
+    pattern_invert: bool = False
+    pattern_repeat: bool = False
+    flap_length: float = 0.0  # m; 0 = no flaps (barn doors)
+    flap_left: float = 90.0  # degrees: 90 wide open, 0 straight ahead, under 0 folded in over the light
+    flap_right: float = 90.0
+    flap_top: float = 90.0
+    flap_bottom: float = 90.0
+    portal: bool = False  # area: gives no light, shows the sky's light the way in (Blender's Portal)
 
     def __post_init__(self):
         if self.kind not in LIGHT_KINDS:
             raise ValueError(f"light kind {self.kind!r} is not one of {LIGHT_KINDS}")
         if self.shape not in AREA_SHAPES:
             raise ValueError(f"area shape {self.shape!r} is not one of {AREA_SHAPES}")
+
+    def later(self) -> dict:
+        """The settings of LIGHT_LATER that were changed."""
+        return {k: v for k in LIGHT_LATER if (v := getattr(self, k)) != getattr(Light, k)}
 
     def towards(self) -> tuple[float, float, float]:
         """Unit vector from the surface towards the light (for a sun)."""
@@ -152,11 +179,12 @@ class Light:
         return (float(self.size), float(y))
 
     def effective_color(self) -> RGB:
-        """Colour times the blackbody colour of ``temperature`` (Rec.709 linear, luminance 1) when it is on."""
+        """Colour times the blackbody colour of ``temperature`` (Rec.709 linear, luminance 1) when it is on, times the gel."""
+        c = _rgb(a * g for a, g in zip(self.color, self.gel, strict=True))
         if not self.use_temperature:
-            return tuple(self.color)  # type: ignore[return-value]
+            return c
         t = blackbody_rgb(self.temperature)
-        return _rgb(c * k for c, k in zip(self.color, t, strict=True))
+        return _rgb(a * k for a, k in zip(c, t, strict=True))
 
     def effective_power(self) -> float:
         """Power with exposure and Normalize applied (Blender: normalize off = power per m^2 of the area lamp, or
@@ -168,7 +196,7 @@ class Light:
                 p *= sx * sy * (math.pi / 4.0 if self.shape in ("disk", "ellipse") else 1.0)
             elif self.kind in ("point", "spot"):
                 p *= 4.0 * math.pi * max(self.size, 1e-3) ** 2
-        return p if self.enabled else 0.0
+        return p if self.enabled and not (self.portal and self.kind == "area") else 0.0
 
     def radiance_scale(self) -> RGB:
         """Colour x strength, the factor a direct-light shader multiplies by (sun: irradiance)."""
@@ -196,6 +224,31 @@ class Light:
             c = sum(a * b for a, b in zip(to, self.direction, strict=True)) / (n * dn)
             e *= spot_factor(c, self.spot_angle, self.spot_blend)
         return e
+
+
+LIGHT_LATER = tuple(f.name for f in fields(Light))[[f.name for f in fields(Light)].index("visible_camera"):]
+PATTERNS = ("window", "blinds", "leaves", "branches", "bars", "grid", "dots", "breakup", "clouds", "water", "gradient")  # orrunrender.lampfx
+BLOCKER_KINDS = ("rectangle", "disk", "box", "sphere")
+
+
+@dataclass(frozen=True)
+class Blocker:
+    """Something that holds light back and is itself never seen (a flag, a net, a scrim on a film set)."""
+
+    name: str
+    kind: str = "rectangle"  # rectangle | disk | box | sphere
+    position: tuple[float, float, float] = (0.0, 0.0, 2.0)
+    rotation: tuple[float, float, float] = (0.0, 0.0, 0.0)  # degrees about X, then Y, then Z; a flat one lies level at 0
+    size: tuple[float, float, float] = (1.0, 1.0, 1.0)  # m: wide, high, deep
+    density: float = 1.0  # 1 stops all light, 0 none
+    edge: float = 0.0  # 0..1: the share of it that fades out at its edge
+    color: RGB = (1.0, 1.0, 1.0)  # tints the light that comes through
+    lights: tuple[str, ...] = ()  # the lamps it works on; none = all of them, the sun too
+    enabled: bool = True
+
+    def __post_init__(self):
+        if self.kind not in BLOCKER_KINDS:
+            raise ValueError(f"blocker kind {self.kind!r} is not one of {BLOCKER_KINDS}")
 
 
 def spot_factor(cos_t: float, angle_deg: float, blend: float) -> float:
@@ -431,6 +484,7 @@ class Look:
     backdrop: Backdrop | None = None  # a seamless studio sweep behind the subject (replaces the floor)
     atmosphere: Atmosphere | None = None  # fog, height fog, light shafts (None = clear air)
     night: Night | None = None  # stars, a milky way and moons behind everything (None = none)
+    blockers: list[Blocker] = field(default_factory=list)  # what holds the lamps' light back
 
     def __post_init__(self):
         if self.working_space not in WORKING_SPACES:
@@ -483,6 +537,13 @@ class Look:
     # -- files --------------------------------------------------------------------------------
     def to_dict(self) -> dict:
         d = asdict(self)
+        for li, row in zip(self.lights, d["lights"], strict=True):  # a plain lamp is written as it always was
+            changed = li.later()
+            for k in LIGHT_LATER:
+                if k not in changed:
+                    del row[k]
+        if not self.blockers:
+            del d["blockers"]
         d["version"] = 1
         return d
 
@@ -508,7 +569,7 @@ def look_from_dict(d: dict) -> Look:
         working_space=d.get("working_space", "Rec709"),
         view=d.get("view", "AgX"),
         exposure=float(d.get("exposure", 0.0)),
-        lights=[_build(Light, x) for x in d.get("lights", [])],
+        lights=[light_from_dict(x) for x in d.get("lights", [])],
         world=_build(World, d.get("world", {})),
         materials={k: _build(Material, v) for k, v in d.get("materials", {}).items()},
         floor=_build(Material, d["floor"]) if d.get("floor") else None,
@@ -516,7 +577,20 @@ def look_from_dict(d: dict) -> Look:
         backdrop=_backdrop(d["backdrop"]) if d.get("backdrop") else None,
         atmosphere=_atmosphere(d["atmosphere"]) if d.get("atmosphere") else None,
         night=night_from_dict(d["night"]) if d.get("night") else None,
+        blockers=[blocker_from_dict(x) for x in d.get("blockers") or ()],
     )
+
+
+def light_from_dict(d: dict) -> Light:
+    li = _build(Light, d)
+    return replace(li, pattern_size=tuple(li.pattern_size), pattern_offset=tuple(li.pattern_offset)) if li.later() else li
+
+
+def blocker_from_dict(d: dict) -> Blocker:
+    names = d.get("lights") or ()
+    if isinstance(names, str) or not all(isinstance(x, str) for x in names):
+        raise ValueError("a blocker's lights is a list of lamp names")
+    return replace(_build(Blocker, {k: v for k, v in d.items() if k != "lights"}), lights=tuple(names))
 
 
 def _atmosphere(d: dict) -> Atmosphere:
@@ -615,6 +689,8 @@ LIBRARY: dict[str, Material] = {
             "leather", (0.30, 0.18, 0.11), 0.45, coat_weight=0.2, coat_roughness=0.3
         ),
         _metal("steel", (0.56, 0.57, 0.58), 0.3),
+        # plate armor by its finish; each piece brings its metal's colour and roughness (character/armor.py)
+        *(_metal(f"armor_{n}", (0.66, 0.67, 0.69), r) for n, r in (("polished", 0.16), ("satin", 0.32), ("hammered", 0.26), ("worn", 0.34))),
         _metal("sheet_steel", (0.62, 0.64, 0.68), 0.3),
         _metal("spring_steel", (0.55, 0.56, 0.58), 0.18),  # ground and polished, as a blade
         _metal("aluminium", (0.91, 0.92, 0.92), 0.25),

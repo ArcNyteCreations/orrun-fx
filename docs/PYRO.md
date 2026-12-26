@@ -6,19 +6,18 @@ blocks.
 
 Code: `src/orrunfx/gas/` (engine) and `src/orrunfx/solvers/gas.py` (the adapter on the shared clock).
 
-### Two engines, one solver
+### The engine
 
-The engine runs on the **simkit** (Slang compute on Vulkan, `gas/vk.py` + `simkit/shaders/gas.slang`): the
-default for new Gas Domains (node version 3 and later, Pyro Preset version 3 and later). The original Warp engine (`gas/solver.py`,
-`grid.py`, `ops.py`, `pressure.py`) stays as its twin and for scenes saved before format 11, which keep `engine:
-warp` until their Gas Domain node is upgraded. The two share the host side (`gas/tiles.py`: tiles, sleep and wake;
-`gas/settings.py`) and are checked step for step against each other (`tests/gas/test_vk_twin.py`: smoke columns
-with both advection schemes, fire with turbulence and a rotated box source, closed walls, wind): fields agree to
-float rounding and the pressure solve takes the same number of iterations. Each step records every kernel into one
+The engine runs on the **simkit** (Slang compute on Vulkan, `gas/vk.py` + `simkit/shaders/gas.slang`), so smoke and
+fire need a Vulkan graphics driver, and the app says so where there is none. The Warp engine it was ported from is gone
+from scenes. Its solver (`gas/solver.py`, `grid.py`, `ops.py`, `pressure.py`) stays for the microsolver nodes
+(`core/gas_nodes.py`), which still run on it, and shares the host side (`gas/tiles.py`: tiles, sleep and wake;
+`gas/settings.py`). `tests/gas/test_vk_twin.py` checks the two step for step (smoke columns with both advection schemes,
+closed walls, wind) and holds fire with turbulence to the Warp engine's saved answers: fields agree to float rounding
+and the pressure solve takes the same number of iterations. Each step records every kernel into one
 command buffer; the conjugate-gradient loop runs on the GPU in blocks of 4 guarded iterations (a flag stops the
-rest once converged), so a step reads back one flag, not every residual. Cloth and hair that read the gas's wind
-get a Warp copy of the velocity per gas step (`velocity_field`); the microsolver nodes (`gas_nodes.py`) still
-run on Warp.
+rest once converged), so a step reads back one flag, not every residual. Cloth that reads the gas's wind
+gets a Warp copy of the velocity per gas step (`velocity_field`).
 
 ### Drawn as a volume
 
@@ -100,7 +99,6 @@ off hot gas of wood's richness just fast enough to carry that power, and the hei
 - **Against footage** (FIRESENSE wood fires, Zenodo 836749): rims and bodies have the colours of the real ones; the
   brightest parts stay less yellow (green/red 0.63 to 0.78 against 0.98 to 1.01), as those cameras overexpose them, and
   the edges are smoother than a real log fire's.
-- It runs on the simkit engine only. Without a Vulkan device the domain falls back to simple burning, with a note.
 
 ### Fine fire over coarser air
 
@@ -128,7 +126,7 @@ Seconds a frame to simulate and show in the app at Detail 1, RTX 4080, 2026-12-2
 ### Turbulence and plume gates
 
 A grid-resolved hot column never mixes into the air: without a model only numerical diffusion spreads it, and
-finer grids make it worse. The simkit engine adds Deardorff's subgrid model as FDS uses it (`subgrid:
+finer grids make it worse. The engine adds Deardorff's subgrid model as FDS uses it (`subgrid:
 deardorff`, the Gas Domain v3 default): `nu_t = C_v dx sqrt(k_sgs)`, `k_sgs = |u - u_hat|^2 / 2` with `u_hat` a
 3x3x3 box filter, `C_v = 0.1`, turbulent Prandtl 0.5, explicit conservative face fluxes capped at the stable
 `dx^2 / 6 dt`. A Gas Source's `heat_release` (kW) pours in exactly that power (`rho_a cp dT V = Q dt` over the
@@ -151,7 +149,7 @@ Pyro Preset nodes (v3) cap flames at 1200 K above the air (measured 1300-1500 K;
 ### Flow-map air motion and vortex ring gates
 
 A one-step back-trace (MacCormack) blurs the air's own motion a little every step, so swirls, wakes and vortex
-rings fade within a few voxels of travel. The simkit engine can carry it along **flow maps** instead
+rings fade within a few voxels of travel. The engine can carry it along **flow maps** instead
 (`GasDomain.velocity_advection = "flow_map"` / `GasSettings`, for scripts and the gates only, not yet a node
 parameter: it fails two 4090 gates, below, and keeps ~30 more fields per domain; the default stays `maccormack`; Leapfrog Flow Maps, Sun et al., SIGGRAPH 2025, reimplemented from
 the paper and its MIT reference code in `gas/vk.py` `_step_flow_map` / `_fm_reinit` and `gas.slang`
@@ -177,7 +175,7 @@ the paper and its MIT reference code in `gas/vk.py` `_step_flow_map` / `_fm_rein
 - A cycle needs one fixed step: when the frame's step size changes, the cycle closes early at the old one.
 - Memory: 6 fields per stored step (midpoint velocity and change) plus the cycle's start velocity, 33 more floats
   a voxel at 5 steps (about twice a MacCormack domain). Solids are re-imposed after the pullback (the paper leaves
-  moving solids to future work). A machine with no Vulkan device runs the Warp twin with MacCormack and says so.
+  moving solids to future work).
 
 Gates (`gas/ring_gate.py`): a thin Gaussian-core ring must travel at Saffman's speed `Gamma / (4 pi R) (ln(8 R /
 a) - 0.558)` within 10%, with circulation, radius and core size measured from the sim's own vorticity; kinetic
@@ -285,10 +283,16 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
   (ignition, burn rate, heat, max temperature, soot, flame lifetime, flame brightness, expansion) and turbulence (strength, size).
   Time and forces: `time_scale` (slow motion), `min_steps`, `gravity_scale`, `flame_vorticity` (extra swirl where it burns).
   Look only, the sim is the same: `smoke_color`, `smoke_opacity`, `smoke_scatter` (which way smoke throws light), `flame_tint`.
+- `GasSource` shapes: ball, box, cylinder, any field model (`shape` "model", `model` its node) and the painted parts of a My Map
+  (`shape` "map": a slab as high as `size` says, inside the box). `skin` keeps to a layer under the surface (of a map: to its rim, as
+  mist along a shore), `grow` emits from further out. `speed` blows along the shape's own Z, fanned out by `spread`; `rotation`
+  turns both. `substeps` fills the gaps a fast source leaves between steps. `trails` lumps fly out as it starts, fall, and draw smoke
+  behind them; the trail thins as it burns out. `attach_to` a breakable: every piece faster than `trail_least` smokes along its way.
+  A sampled shape is 72 distances long (a map 384), so detail finer than that is rounded (`gas/shape.py`).
 - `GasSource`: shape, centre, size, density, temperature (kelvin above ambient), fuel, velocity, mode,
   noise, start and end frames, and `attach_to` (a rigid or animated box it rides on). Mode `remove` takes gas away;
   `push_out` blows outward from the shape and `ride_push` is the share of a moving source's speed the gas picks up.
-- The defaults of all of these leave older scenes as they were. Flame vorticity and `push_out` need the simkit engine.
+- The defaults of all of these leave older scenes as they were.
 
 ### Next to Blender's settings
 
@@ -301,12 +305,12 @@ counterpart there. What Blender has and we do not yet:
 | Blender | Here |
 | --- | --- |
 | Guides: another domain or an effector steers the flow | No guiding |
-| Emit from any mesh, a vertex group, a texture or particles | Spheres, boxes and burning solids, broken up by noise |
+| Emit from a texture or particles | Any model, painted areas and flying pieces, broken up by noise; no texture on the amount |
 | Force field weights per type, effector collections | Wind and turbulence on the domain, no weights |
 | Smoke color per source, mixing in the air | One color per domain |
 | Linear dissolve | Exponential only (Blender's "Slow") |
 | Lowest flame temperature as a setting | Set by the burning itself |
-| Sampling substeps for emitters and colliders, planar meshes, surface thickness | One sample per step |
+| Sampling substeps for colliders, planar meshes | One sample a step for colliders; an open sheet needs a Shell first |
 | Cache compression, precision and frame offset | One fixed cache format |
 | Several gas domains in a scene | One |
 
@@ -324,6 +328,8 @@ Force objects blow at their speed in the gas's own time too, as the domain's win
 - A Pyro Preset (version 5) has its own controls: smoke, fire strength, turbulence, speed, wind, flame brightness, flame
   tint and smoke colour. The first four and the brightness are factors, 1 is the preset as made. A candle is clean at
   1 and smokes above it. Everything else is on the Gas Domain and Gas Source nodes it can be replaced with.
+- **Simulate > Smoke or Fire from Field** (`smoke_from_model`): smoke, mist, fire or an explosion out of the selected field node or My Map.
+- A Pyro Preset can be aimed: `aim`, `blast` [m/s], `blast_spread` and `trails` (an explosion out of a doorway). All 0 leaves the preset as made.
 - MCP group `gas`: `list_pyro_presets`, `create_pyro`, `export_gas_vdb`. `create_object` also takes
   `gas_domain` and `gas_source`, and `set_coupling` takes mode `field` (cloth in the gas).
 - In the app: the command palette lists "Add <preset> (smoke and fire)"; the outliner has a Smoke and Fire

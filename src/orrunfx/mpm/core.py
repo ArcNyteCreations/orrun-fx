@@ -37,6 +37,7 @@ C_OVERFLOW, C_ACTIVE, C_SPEED, C_STIFF = 1, 0, 4, 5
 MAX_BLOCKS = 1_000_000  # default budget of grid blocks (64 nodes, ~3 KB each with the hash): past it, an error
 KEY_RANGE = 1 << 20  # block coordinates reach +-2^20 blocks from the origin on each axis
 GONE = 0x80000000  # mat bit of a particle that left the grid (fell past kill_z)
+WAIT_ONE = 0x1000  # with GONE: one more substep before it joins (mpm.slang)
 MAX_RECORDINGS = 8
 
 
@@ -66,12 +67,13 @@ class MpmCore:
 
     ``mats``: (M, 16) material records (materials.record); ``x``, ``v``: (n, 3); ``mat``: (n,) material slots;
     ``plast``: (n, 2) plastic state at the start. ``wave``: (M,) wave speed of each material at rest (m/s),
+    ``late``: (n,) which of them wait outside the grid until ``wake`` lets them in (a pour).
     ``hardens``: (M,) whether its stiffness grows (snow: the wave speed scales with the square root).
     """
 
     def __init__(self, origin, dx: float, mats, x, v, mat, plast, wave, hardens=None, gravity=(0, 0, -9.81),
                  ground=None, ground_mu: float = 0.5, wall_mu: float = 0.3, kill_z: float = -1.0e30,
-                 max_blocks: int = MAX_BLOCKS, dev=None):
+                 max_blocks: int = MAX_BLOCKS, dev=None, late=None):
         self.dev = dev if dev is not None else simdev.sim_device()
         self.rp = Replay(self.dev)
         self.k = Kernels.get(self.rp, "mpm.slang", ENTRIES)
@@ -92,6 +94,9 @@ class MpmCore:
         self.pmass = float(np.max(self.mats[:, 3])) if len(self.mats) else 1.0
         self.mscale = float(2.0 ** 30 / max(self.pmass, 1e-30))
         self.iscale = float(2.0 ** 28 / max(self.pmass, 1e-30))
+        mat = np.ascontiguousarray(mat, np.uint32).reshape(-1).copy()
+        if late is not None and len(mat):
+            mat[np.asarray(late, bool)] |= GONE
         self._x0 = (x.copy(), np.ascontiguousarray(v, np.float32).reshape(-1, 3).copy(),
                     np.ascontiguousarray(mat, np.uint32).reshape(-1).copy(),
                     np.ascontiguousarray(plast, np.float32).reshape(-1, 2).copy())
@@ -124,6 +129,7 @@ class MpmCore:
         self.pushed = False  # an acceleration per particle (set_push) is on
         self.push = np.zeros((0, 3), np.float32)
         self.forced = None  # set_forces: the most the force objects add
+        self._coming: list[tuple] = []  # what wake let in, until the next run
         self.substeps_run = 0
         self.calls = 0
         self.grows = 0
@@ -147,6 +153,7 @@ class MpmCore:
                 self.bufs[name].copy_from_numpy(np.ascontiguousarray(arr).view(np.uint8).ravel())
         self.max_speed = float(np.max(np.linalg.norm(v, axis=1))) if len(v) else 0.0
         self.max_stiff = 1.0
+        self._coming = []
         self.pushed, self.push = False, np.zeros((0, 3), np.float32)
         want = len(blocks_of(x, self.origin, self.dx))
         self._alloc_pool(max(self.cap, 2 * want + 64))
@@ -418,6 +425,7 @@ class MpmCore:
         if self.n == 0:
             return 0
         k = self.substeps_for(dt)
+        self._let_in(k, dt)
         while True:
             rec = self._recording(k, dt)
             rec.submit()
@@ -484,6 +492,34 @@ class MpmCore:
     def gone(self) -> np.ndarray:
         """Which particles left the grid (fell past ``kill_z``): they stay where they crossed it, still."""
         return (self.read_mat() & GONE) != 0
+
+    def wake(self, first: int, x: np.ndarray, v: np.ndarray, slot: int, early: np.ndarray) -> None:
+        """Let the waiting particles from ``first`` on into the grid in the next ``run``, each ``early`` seconds into it at ``x`` with
+        velocity ``v``, of material ``slot``."""
+        if not len(x):
+            return
+        if slot >= WAIT_ONE:
+            raise ValueError(f"MPM: only the first {WAIT_ONE:,} bodies can pour")
+        self._coming.append((int(first), np.asarray(x, np.float64), np.asarray(v, np.float64), int(slot), np.asarray(early, np.float64)))
+        self.max_speed = max(self.max_speed, float(np.max(np.linalg.norm(v, axis=1))))
+
+    def _let_in(self, k: int, dt: float) -> None:
+        """The particles ``wake`` named, for a run of ``k`` substeps: each joins at the start of the substep it comes in, as far back
+        along its fall as it is early, so a stream is whole and even."""
+        if not self._coming:
+            return
+        h, g = dt / k, np.asarray(self.gravity)
+        enc = self.dev.create_command_encoder()
+        for first, x, v, slot, early in self._coming:
+            n = np.clip(np.floor(early / h), 0, k - 1)
+            back = (early - n * h)[:, None]
+            x = np.ascontiguousarray(x - (v - 0.5 * g * back) * back, np.float32)
+            v = np.ascontiguousarray(v - g * back, np.float32)
+            mat = (n.astype(np.uint32) * np.uint32(WAIT_ONE) | np.where(n > 0, np.uint32(GONE), np.uint32(0)) | np.uint32(slot)).astype(np.uint32)
+            for name, a, w in (("x", x, 3), ("x0", x, 3), ("v", v, 3), ("mat", mat, 1)):
+                enc.upload_buffer_data(self.bufs[name], 4 * w * first, a.reshape(-1).view(np.uint8))
+        self.dev.submit_command_buffer(enc.finish())
+        self._coming = []
 
     def active_blocks(self) -> int:
         return int(min(fetch(self.dev, self.bufs["counts"]).view(np.uint32)[2], self.cap))

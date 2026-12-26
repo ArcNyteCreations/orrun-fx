@@ -119,13 +119,20 @@ class PropPanel(QFrame):
         self.toggle.setCheckable(True)
         self.toggle.setChecked(open_)
         self.toggle.toggled.connect(self._set_open)
-        lay.addWidget(self.toggle)
+        self._head = QHBoxLayout()
+        self._head.setContentsMargins(0, 0, 0, 0)
+        self._head.addWidget(self.toggle, 1)
+        lay.addLayout(self._head)
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(4, 0, 0, 0)
         self.body_layout.setSpacing(3)
         lay.addWidget(self.body)
         self._set_open(open_)
+
+    def add_to_header(self, w: QWidget) -> None:
+        """A small button at the right end of the header."""
+        self._head.addWidget(w)
 
     def _set_open(self, on: bool) -> None:
         self.toggle.setIcon(icon("disclosure_tri_down" if on else "disclosure_tri_right", size=10))
@@ -335,12 +342,16 @@ class LinesEdit(QPlainTextEdit):
         super().__init__(parent)
         self.setObjectName("lines")
         self.max_len = max_len
-        self.setPlainText(re.sub(r"\\\\|\\n", _unwritten, text))
-        self._last = self.value()
+        self.put(text)
         self.setTabChangesFocus(True)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         rows = min(max(self.toPlainText().count("\n") + 1, 1), 8)
         self.setFixedHeight(rows * self.fontMetrics().lineSpacing() + 12)
+
+    def put(self, text: str) -> None:
+        """Show the setting's text; ``done`` says nothing of it."""
+        self.setPlainText(re.sub(r"\\\\|\\n", _unwritten, text))
+        self._last = self.value()
 
     def value(self) -> str:
         return self.toPlainText().replace("\n", "\\n")[: self.max_len]

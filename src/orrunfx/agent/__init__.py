@@ -52,8 +52,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
                 "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch", "add_size", "set_size", "remove_size", "place_hardware",
                 "pattern_image", "auto_sew", "trace_pattern"),
-    "hair": ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats", "bake_hair_hull"),
-    "destruction": ("create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
+    "hair": ("groom_stroke", "groom_clear", "export_hair", "export_hair_splats", "bake_hair_hull", "add_feathers", "add_wing"),
+    "destruction": ("create_fissure", "crack_along", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
                     "destruction_sound"),
     "fields": ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list", "field_damage_remove",
                "field_damage_from_sim", "field_pull", "field_bevel", "field_slot", "field_loopcut",
@@ -85,9 +85,12 @@ GROUPS: dict[str, tuple[str, ...]] = {
             "rig_key", "rig_set_keys", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export", "rig_medial", "rig_bone",
             "rig_chain", "rig_bone_remove", "rig_bone_mirror", "rig_bind", "rig_bind_auto", "rig_ik", "rig_ik_fk",
             "rig_soft", "rig_weights", "rig_weight_paint", "rig_weight_transfer", "rig_weight_probe"),
+    "rig_parts": ("rig_part_save", "rig_part_list", "rig_part_add"),  # joints saved once, fitted to any model (docs/RIG_MODE.md)
+    "vehicles": ("vehicle_add", "vehicle_wheels", "vehicle_suspension", "vehicle_sample", "vehicle_hitch", "vehicle_report"),  # any model on wheels (docs/VEHICLES.md)
     # the one animation core and skeleton schema (docs/plans/rig-foundation.md): channels in frames, keys with
     # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
-    "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "skel_info",
+    "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "anim_clean_up",
+             "anim_smooth", "anim_decimate", "anim_fix_flips", "anim_bake_channels", "skel_info",
              "skel_export", "pose_drag", "pose_key", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake",
              "anim_layer", "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
@@ -97,42 +100,53 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "gas": ("list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover",
             "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
     "move": ("animate_move", "animate_objects", "stop_moving"),  # from here to there, without keys (docs/MOVE.md)
-    "effects": ("list_effects", "create_effect"),  # ready energy effects as nodes (docs/EFFECTS.md)
+    "effects": ("list_effects", "create_effect", "effect_at_hits", "find_hits"),  # ready energy effects as nodes (docs/EFFECTS.md)
     "windows": ("list_windows", "create_window", "add_to_window", "move_in_window", "take_from_window"),  # game windows in the scene (docs/WINDOWS.md)
     "forces": ("list_force_presets", "create_force"),  # wind, vortex, magnet (docs/FORCES.md)
-    "taps": ("list_tap_presets", "create_tap", "water_from_model"),  # taps, hoses, drains, water from a model (docs/LIQUID.md)
+    "taps": ("list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model"),  # taps, hoses, drains, water or sand from a model (docs/LIQUID.md, docs/MPM.md)
     "history": ("undo", "redo", "get_history"),
     "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
     "map": ("scene_map", "map_select", "map_fly_to"),  # the scene map: list/plot objects, select, fly the view
-    "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view"),  # the terrain generator
+    "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view", "terrain_lay"),  # the terrain generator
     "villages": ("village_lists", "village_add", "village_set", "village_read", "building_add", "building_change"),  # docs/VILLAGES.md
     "plants": ("plants_list", "plants_add", "life_add", "plant_set", "plant_shape", "plants_wind", "scatter_edit", "own_map_add", "own_maps", "land_draw", "own_map_picture"),  # docs/PLANTS.md
+    # settings back to their defaults, presets of the user's own, places to look from
+    "settings_and_views": ("reset_params", "list_setting_presets", "save_setting_preset", "apply_setting_preset", "delete_setting_preset",
+                           "list_views", "save_view", "rename_view", "remove_view"),
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     # people by age, their hair, a face that acts, gaze, lines with lip sync (docs/PEOPLE.md)
     "people": ("new_person", "list_hairstyles", "character_hair", "list_character_motions", "character_motion",
                "list_character_poses", "character_pose", "character_walk_to", "character_turn_to", "character_sit_on",
                "character_stand_up", "list_face_expressions",
                "face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",
-               "character_stop_saying", "list_outfits", "character_outfit", "character_facial_hair", "list_ages", "change_person"),
+               "character_stop_saying", "list_outfits", "character_outfit", "character_facial_hair", "list_ages", "change_person",
+               "list_armors", "character_armor", "armor_to_objects"),  # plate armor (docs/ARMOR.md)
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
     "cameras": ("list_cameras", "list_shots", "create_camera", "use_camera", "aim_camera", "focus_camera", "direct_camera", "cut_to_camera",
                 "get_view_settings", "set_view_settings", "render_takes"),
+    # match a camera to a photo, trace things in it, lay them on the land (docs/PHOTO.md)
+    "photo": ("photo_match", "photo_info", "photo_known", "photo_solve", "photo_outline", "photo_remove_outline", "photo_paint", "photo_picture"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
-                 "remove_light", "add_moon", "set_moon", "remove_moon", "set_sky_time"),  # ... moons, a real place's sky; presets, lamps, world, sweep (docs/plans/lighting.md)
+                 "remove_light", "add_blocker", "set_blocker", "remove_blocker", "add_portals", "add_moon", "set_moon", "remove_moon", "set_sky_time"),  # ... moons, a real place's sky; presets, lamps, world, sweep (docs/plans/lighting.md)
     # whole objects: add, name, place, copy, key; several at once; attach to another object or a hand; groups (docs/ATTACH.md)
     "objects": ("list_objects", "add_shape", "add_empty", "rename_object", "show_object", "show_objects", "object_look", "object_collides",
                 "activate_object", "object_place", "place_object", "transform_object", "transform_objects", "duplicate_object",
                 "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "find_objects", "attach_object",
                 "detach_object", "object_attachment", "character_joints", "group_objects", "ungroup_objects", "set_group", "remove_group",
-                "list_groups", "combine_objects", "join_objects"),
+                "list_groups", "combine_objects", "join_objects",
+                # aim at, travel along, trail behind (docs/CONSTRAINTS.md)
+                "add_constraint", "set_constraint", "remove_constraint", "object_constraints"),
+    # let things fall and settle, drop piles, reference pictures, ropes, cables and chains (docs/PLACING.md)
+    "placing": ("settle_objects", "drop_copies", "add_reference_pictures", "hang_cable", "hang_on_cable"),
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
     "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)
     "match": ("match_start", "match_set_point", "match_remove_point", "match_remove", "match_set_height", "get_match",
               "match_check", "match_transfer"),
     "markers": ("add_marker", "remove_marker", "list_markers"),
-    "sound": ("list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
+    # sounds on the timeline, then what a simulation sounds like (docs/SOUND.md)
+    "sound": ("add_sound", "set_sound", "remove_sound", "list_sounds", "list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
     "acoustics": ("acoustics_status", "acoustics_fetch_steam_audio", "acoustics_load", "acoustics_export_blend",
                   "acoustics_box", "acoustics_add_box", "acoustics_place", "acoustics_remove",
                   "acoustics_set_material", "acoustics_materials", "acoustics_estimate", "acoustics_bake",

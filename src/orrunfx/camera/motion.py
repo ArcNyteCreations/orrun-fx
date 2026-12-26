@@ -216,7 +216,7 @@ def places(scene, name: str, frames, motion: Motion | None = None) -> np.ndarray
     spare = start(scene, whole)
     from ..core import attach as AT
 
-    hangs = whole == name and whole in AT.attached(getattr(scene, "graph", None))
+    hangs = whole == name and whole in AT.carried_names(getattr(scene, "graph", None))
     for i, f in enumerate(frames):
         p = motion.at(name, f) if motion is not None and "/" not in name else None
         if p is None and hangs:

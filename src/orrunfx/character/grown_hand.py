@@ -25,7 +25,7 @@ import functools
 import numpy as np
 
 from . import posing as P
-from .skin_surface import CharacterSource, SkinSurface, _unit
+from .skin_surface import CharacterSource, SkinSurface
 
 if TYPE_CHECKING:
     from splatchar.grown import GrownHand
@@ -513,10 +513,6 @@ class GrownHandPose(P.CharacterPose):
         self.shell.pose(closed[self.keep])
         self.last = P.PosedSheet(closed[self.keep], ps.contact, res, it, ps.solver, closed)
         return self.last
-
-
-def palm_normal_world(model: GrownHandModel) -> np.ndarray:
-    return _unit(model.xf[:3, :3] @ model.hand.palm)
 
 
 # -- the shape gate: the grown skin measured as ANSUR II measures a hand -------------------------------------------

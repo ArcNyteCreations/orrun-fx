@@ -356,14 +356,6 @@ class Geometry:
         self.attrib(cls, name)
         del self.attribs[cls][name]
 
-    def rename_attrib(self, cls: str, old: str, new: str) -> None:
-        a = self.attrib(cls, old)
-        if "P" in (old, new) and cls == "point":
-            raise GeometryError("P (the point position) cannot be renamed")
-        check_name(new)
-        del self.attribs[cls][old]
-        self.attribs[cls][new] = a
-
     def detail(self, name: str):
         v = self.attrib("detail", name)[0]
         return v.tolist() if isinstance(v, np.ndarray) else (v.item() if hasattr(v, "item") else v)

@@ -21,6 +21,7 @@ Numpy only: this module must not import splatchar (tests/core/test_skeleton_laye
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,7 +35,6 @@ ATTACHMENT_KINDS = ("bone", "muscle", "ligament", "organ", "surface", "marker")
 CONSTRAINT_KINDS = ("piston", "pin", "aim", "ik", "gear", "driver", "copy", "limit", "other")
 CORRECTIVE_BASES = ("linear", "rbf")
 EULER_CHANNELS = ("rx", "ry", "rz")
-TRANSLATE_CHANNELS = ("tx", "ty", "tz")
 
 
 class SkeletonError(ValueError):
@@ -197,6 +197,7 @@ class Skeleton:
                  name: str = "skeleton", source: str = ""):  # fmt: skip
         self.name = name
         self.source = source
+        self.settle: Callable | None = None  # (skeleton, turns) -> turns: joints that follow others by themselves
         self.joints = list(joints)
         self.attachments = list(attachments or [])
         self.constraints = list(constraints or [])
@@ -351,16 +352,13 @@ class Skeleton:
     def world(self, local: np.ndarray) -> np.ndarray:
         """(J, 4, 4) world matrices from parent-relative ones (stable joint order)."""
         local = np.asarray(local, np.float64)
+        if self.settle is not None:
+            local = local.copy()
+            local[:, :3, :3] = self.settle(self, local[:, :3, :3])
         out = np.empty_like(local)
         for i, j in enumerate(self.joints):
             out[i] = local[i] if j.parent < 0 else out[j.parent] @ local[i]
         return out
-
-    def world_from_euler(self, rotations: dict | None = None, translations: dict | None = None,
-                         root: np.ndarray | None = None) -> np.ndarray:  # fmt: skip
-        """World matrices of an Euler pose; ``root`` (4, 4) moves the whole skeleton."""
-        W = self.world(self.local_from_euler(rotations, translations))
-        return W if root is None else np.einsum("ab,jbc->jac", np.asarray(root, np.float64), W)
 
     def skinning(self, world: np.ndarray) -> np.ndarray:
         """(J, 4, 4) skinning matrices world @ inverse(bind)."""

@@ -17,7 +17,7 @@ memory and on disk) and the time of each conversion. Nothing in the app uses it.
 - **Reference objects.** `hard`: a 1 x 0.6 x 0.4 m box with a chamfered 12 cm bore (hard surface). `smooth`:
   two balls blended together (organic). Each is meshed at 256 and 512 cells along its longest side.
 - **What is made.** Quads from the narrow-band mesher (`fields/mesh.py`), split into triangles; one splat per
-  triangle (bound with splatchar `bind`, packed into `SplatStore`, streamed with `stream.build_splats`);
+  triangle (bound with splatchar `bind`, packed into `SplatStore`);
   1M particles filling the object (a `Geometry` wire with P, v, Cd, pscale, age, id, and a point stream folder);
   20,000 straight 16-point fibres on its surface (`hair.Strands`, `fibre_gaussians`, the store's hair block);
   gas voxels 4 mesh cells wide over its inside (`gas.TileGrid` with every solver field, and a VDB file).

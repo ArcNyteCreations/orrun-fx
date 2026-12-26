@@ -25,6 +25,8 @@ PULL = 1.5e5  # [Pa] full effort at rest length pulls 0.4 x this
 LIMITS = {"cell": (0.004, 0.02), "fat": (100, 1e5), "muscle": (100, 1e6), "passive": (0, 1e6), "volume": (1e4, 1e8), "skin": (0, 1e4), "strength": (0, 4),
           "flex": (0, 2), "gravity": (0, 2), "smooth": (0, 1), "substeps": (4, 64), "newton": (1, 16), "cg": (5, 500)}
 
+ELBOW = 0.06  # [m] round the elbow: the ends of its bones, which lie right under the skin
+
 
 @dataclass
 class TissueSettings:
@@ -142,6 +144,12 @@ class TissueModel:
         if self.bust:
             self.bust.hang(m, self.tri)
         self.bones = BonePose(shapes, joints, bind, {k[5:]: d[k] for k in d if k.startswith("ball ")})
+        self.forearms = {n: v for n, (v, _f) in shapes.items() if n.endswith((" radius", " ulna"))}
+        self.elbows = {}  # the bones' ends that meet there: part they move with -> points
+        for s_, k in self.bones.side.items():
+            for n, part in ((" radius", "forearm"), (" ulna", "forearm"), (" humerus", "humerus")):
+                v = np.asarray(shapes[s_.title() + n][0], float)
+                self.elbows[s_.title() + n] = (f"{s_} {part}", v[np.linalg.norm(v - k["elbow"], axis=1) < ELBOW])
         self._solid(shapes)
 
     def _own(self, parts: dict):

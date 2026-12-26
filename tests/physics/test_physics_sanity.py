@@ -19,6 +19,7 @@ def _rigid(e: Engine):
 
 
 # -- analytic cases ------------------------------------------------------------------------------
+@pytest.mark.usefixtures("vulkan")
 def test_free_fall_matches_analytic():
     e = Engine()
     e.set_settings(device="cpu")
@@ -28,6 +29,7 @@ def test_free_fall_matches_analytic():
     assert z == pytest.approx(10 - 0.5 * G * 0.5**2, abs=0.01)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_momentum_is_conserved_without_gravity():
     e = Engine()
     e.set_settings(device="cpu", gravity=[0, 0, 0])
@@ -36,6 +38,7 @@ def test_momentum_is_conserved_without_gravity():
     assert e.get_scene_stats()["rigid"]["bodies"]["b"]["position"] == pytest.approx([1, 2, 10], abs=1e-3)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_energy_never_grows_for_a_bouncing_box():
     e = Engine()
     e.set_settings(device="cpu")
@@ -68,6 +71,7 @@ def test_fluid_at_rest_stays_at_rest_and_keeps_its_mass():
     assert abs(stats["mean_density"] - 1000.0) / 1000.0 < 0.02, "volume drifted"
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_runs_repeat_bit_for_bit():
     def run():
         e = Engine()
@@ -101,6 +105,7 @@ EXTREMES = [
 ]
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 @pytest.mark.parametrize("label, changes", EXTREMES, ids=[x[0] for x in EXTREMES])
 def test_extreme_settings_never_explode(label, changes):
@@ -142,6 +147,7 @@ def test_fluid_block_that_seeds_no_particles_is_harmless():
     assert stats["fluid"]["particles"] == 0, stats
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_reset_after_a_coupled_run_matches_a_fresh_run():
     """Reset must clear everything a run leaves behind (positions, velocities, pending reaction forces)."""
     def run(e):

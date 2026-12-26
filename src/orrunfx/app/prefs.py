@@ -146,7 +146,6 @@ SETTINGS: tuple[Setting, ...] = (
     S("viewport.msaa", "viewport", "choice", 8, choices=(0, 2, 4, 8, 16), group="quality"),
     S("viewport.supersample", "viewport", "bool", True, group="quality"),
     S("viewport.shadow_size", "viewport", "choice", 4096, choices=(1024, 2048, 4096, 8192), group="quality"),
-    S("viewport.vsync", "viewport", "bool", True, restart=True, group="quality"),
     S("viewport.textures", "viewport", "choice", "auto", choices=("auto", "full", "neural"), group="quality"),
     S("viewport.texture_budget", "viewport", "int", 2048, 64, 65536, 64, "MB", group="quality"),
     S("viewport.film_preview", "viewport", "bool", True, group="quality"),
@@ -171,6 +170,9 @@ SETTINGS: tuple[Setting, ...] = (
     S("anim.end_frame", "animation", "int", 240, 1, 1_000_000, 1, group="timeline"),
     S("anim.loop", "animation", "bool", True, group="playback"),
     S("anim.realtime", "animation", "bool", False, group="playback"),
+    S("anim.sync", "animation", "choice", "audio", choices=("every_frame", "drop", "audio"), group="playback"),
+    S("anim.play_audio", "animation", "bool", True, group="playback"),
+    S("anim.audio_scrub", "animation", "bool", True, group="playback"),
     S("anim.auto_cook", "animation", "bool", True, group="playback"),
     S("anim.interpolation", "animation", "choice", "smooth", choices=("constant", "linear", "smooth", "ease"),
       group="keys"),
@@ -181,7 +183,8 @@ SETTINGS: tuple[Setting, ...] = (
     S("nav.pan_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="orbit"),
     S("nav.zoom_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="zoom"),
     S("nav.invert_zoom", "navigation", "bool", False, group="zoom"),
-    S("nav.zoom_to_mouse", "navigation", "bool", False, group="zoom"),
+    S("nav.zoom_to_mouse", "navigation", "bool", True, group="zoom"),
+    S("nav.auto_depth", "navigation", "bool", True, group="orbit"),
     S("nav.alt_orbit", "navigation", "bool", True, group="mouse"),
     # -- components (outside tools and models, components.toml) -----------------------------------------------
     S("components.home", "components", "path", "", restart=True),
@@ -282,9 +285,6 @@ class Preferences:
 
     def __getitem__(self, key: str) -> Any:
         return self.get(key)
-
-    def is_default(self, key: str) -> bool:
-        return key not in self.values
 
     def set(self, key: str, value: Any) -> bool:
         """Change a setting (checked and clamped); True when it changed. Watchers run, then the store saves if

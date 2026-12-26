@@ -239,6 +239,7 @@ def _quat(deg) -> wp.quat:
 
 # -- the solver -----------------------------------------------------------------------
 class ClothSolver:
+    can_tear = False  # whether garments and straps may rip (the unified solver's can)
     ckpt_borrowed = ("_wind",)  # the scene's force objects, shared by its solvers (core/checkpoint.py)
 
     def __init__(
@@ -473,10 +474,11 @@ class ClothSolver:
             return wp.vec3(*p), wp.quat(*q)
         return wp.vec3(*o.position), wp.quat(*o.start_turn()) if isinstance(o, RigidBox) else wp.quat_identity()
 
-    def _add_sheet(self, b, name, kind, rest_uv, flat, placed, tris, tri_mat, panel_ranges=None, edges=None, offset=0.0):
+    def _add_sheet(self, b, name, kind, rest_uv, flat, placed, tris, tri_mat, panel_ranges=None, edges=None, offset=0.0, item=None):
         """Add one sheet object. ``flat`` positions give the rest shape; ``placed`` the start pose."""
         start = b.particle_count
         n = len(flat)
+        tears = self.can_tear and item is not None and (item.tear > 0 or bool(item.cut_by.strip()))
         p0 = flat[tris[:, 0]]
         area = 0.5 * np.linalg.norm(np.cross(flat[tris[:, 1]] - p0, flat[tris[:, 2]] - p0), axis=1)
         mass = np.zeros(n)
@@ -485,6 +487,10 @@ class ClothSolver:
             mass[tri] += m.areal_density * area[t] / 3.0
             radius[tri] = np.maximum(radius[tri], 0.5 * m.thickness + offset)  # contact offset: kept this much further out
         b.add_particles(flat.tolist(), [(0.0, 0.0, 0.0)] * n, mass.tolist(), radius=radius.tolist())
+        if tears:  # points for its rips to split into, out of play until then
+            off = int(newton.ParticleFlags.ACTIVE)
+            b.add_particles([tuple(flat[0].tolist())] * n, [(0.0, 0.0, 0.0)] * n, [0.0] * n, radius=[max(radius.tolist())] * n,
+                            flags=[int(b.particle_flags[start]) & ~off] * n)
         lame = [mats.membrane_lame(m) for m in tri_mat]
         g = tris + start
         b.add_triangles(g[:, 0], g[:, 1], g[:, 2], tri_ke=[x[0] for x in lame], tri_ka=[x[1] for x in lame],
@@ -527,6 +533,14 @@ class ClothSolver:
             "thickness": thick,
             "stretch": stretch,
         }
+        if tears:
+            e = flat[tris] - flat[np.roll(tris, -1, 1)]
+            self.objects[name] |= {
+                "count": 2 * n, "spare": n,
+                "rest_uv": np.concatenate([rest_uv, np.repeat(rest_uv[:1], n, 0)]), "flat": np.concatenate([flat, np.repeat(flat[:1], n, 0)]),
+                "tear": min(m.tear_strain for m in tri_mat) * float(item.tear), "size": float(np.median(np.linalg.norm(e, axis=2))),
+                "longest": float(np.linalg.norm(e, axis=2).max()), "density": np.array([m.areal_density for m in tri_mat]),
+                "cut_by": tuple(x.strip() for x in item.cut_by.split(",") if x.strip())}
         return start
 
     def _stacked_garments(self, scene: Scene, garments: list[Garment]) -> dict:
@@ -569,7 +583,7 @@ class ClothSolver:
         tri_mat = [fabrics[i] for i in gm.tri_panel]
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
         start = self._add_sheet(b, g.name, "garment", gm.rest, flat, gm.positions, gm.triangles, tri_mat, ranges, edges,
-                                offset=g.contact_offset)  # fmt: skip
+                                offset=g.contact_offset, item=g)  # fmt: skip
         rest = seam_rest(g, gm, 0.0)  # laced seams stay their gap apart
         for i, ((a, c), si) in enumerate(zip(gm.seam_pairs, gm.seam_of_pair, strict=True)):
             # critically damped seam springs: seams close without snapping the panels around
@@ -591,7 +605,7 @@ class ClothSolver:
         pos = lay_strap(s, m.uv)
         tri_mat = [mats.sheet(s.material)] * len(m.triangles)
         edges = {"start": m.edges[0], "end": m.edges[2], "right": m.edges[1], "left": m.edges[3]}
-        self._add_sheet(b, s.name, "strap", m.uv, pos, pos, m.triangles, tri_mat, edges=edges)
+        self._add_sheet(b, s.name, "strap", m.uv, pos, pos, m.triangles, tri_mat, edges=edges, item=s)
 
     # -- attachments -------------------------------------------------------------------
     def select(self, obj: str, where: str, length: float = 0.0) -> list[int]:
@@ -604,6 +618,7 @@ class ClothSolver:
             if length > 0 and where in ("start", "end"):
                 v = o["rest_uv"][:, 1]
                 near = v <= v.min() + length + 1e-9 if where == "start" else v >= v.max() - length - 1e-9
+                near = near[: o["count"] - o.get("spare", 0)]  # (not the points kept for rips)
                 ids |= set(np.nonzero(near)[0].tolist())
             return [o["start"] + i for i in sorted(ids)]
         pt = parse_point(where)

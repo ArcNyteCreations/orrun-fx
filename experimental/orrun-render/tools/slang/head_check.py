@@ -175,7 +175,7 @@ def install_extras() -> None:
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
     r = subprocess.run([sys.executable, "-m", "orrunfx.components.cli", "install", "oidn"], env=env, check=False)
     print("oidn install exit", r.returncode, flush=True)
-    # the Rust field core (all cores): without it the scan import falls back to the numpy twins, ~100x slower here
+    # the Rust field core (all cores): the scan import does not run without it
     # (3D Scan Store head 265 s -> 3 s). The render job doesn't install it, so build it when cargo is there.
     if importlib.util.find_spec("orrunfx_core") is None:
         cargo = shutil.which("cargo") or str(
@@ -197,7 +197,7 @@ def install_extras() -> None:
         importlib.invalidate_caches()
     print(
         "rust field core:",
-        "yes" if importlib.util.find_spec("orrunfx_core") else "NO (numpy fallback, slow)",
+        "yes" if importlib.util.find_spec("orrunfx_core") else "NO (the scan import needs it)",
         flush=True,
     )
 

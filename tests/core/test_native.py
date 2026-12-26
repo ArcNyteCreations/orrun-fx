@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The compiled core (native/orrunfx-core) against its numpy twins: same bits, and faster.
+"""The compiled core's basic kernels (native/orrunfx-core) against plain maths, and the node chain's speed.
+Every kernel's saved answers: test_native_reference.py."""
 
-Without the orrunfx_core wheel only the numpy twins are checked. The native-core CI job builds the wheel and
-sets ORRUNFX_REQUIRE_NATIVE=1, so there a missing or broken build fails instead of skipping.
-"""
-
-import os
 import time
 
 import numpy as np
@@ -15,15 +11,6 @@ from orrunfx.core import native
 from orrunfx.core.geometry import Geometry, GeometryError
 from orrunfx_testing import check_speed
 
-needs_native = pytest.mark.skipif(not native.available(), reason="orrunfx_core (compiled core) not installed")
-
-
-def test_required_build_is_loaded():
-    if os.environ.get("ORRUNFX_REQUIRE_NATIVE") == "1":
-        assert native.available(), "ORRUNFX_REQUIRE_NATIVE=1 but orrunfx_core did not import"
-        assert native.version()
-
-
 def _rot(rng):
     q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
     return q @ np.diag(rng.uniform(0.2, 3.0, 3))
@@ -31,12 +18,12 @@ def _rot(rng):
 
 @pytest.mark.parametrize("n", [0, 1, 7, 50_000])
 @pytest.mark.parametrize("masked", [False, True])
-def test_transform_twin_matches_plain_maths(n, masked):
+def test_transform_matches_plain_maths(n, masked):
     rng = np.random.default_rng(n)
     p, m = rng.normal(size=(n, 3)), _rot(rng)
     piv, t = rng.normal(size=3), rng.normal(size=3)
     mask = rng.random(n) < 0.5 if masked else None
-    out = native.transform_points(p, m, piv, t, mask, use_native=False)
+    out = native.transform_points(p, m, piv, t, mask)
     want = (p - piv) @ m.T + piv + t
     if mask is not None:
         want = np.where(mask[:, None], want, p)
@@ -44,63 +31,44 @@ def test_transform_twin_matches_plain_maths(n, masked):
     assert out is not p and out.shape == (n, 3)
 
 
-@needs_native
-@pytest.mark.parametrize("n", [0, 1, 7, 50_000])
-@pytest.mark.parametrize("masked", [False, True])
-def test_transform_native_gives_the_same_bits(n, masked):
-    rng = np.random.default_rng(100 + n)
-    p, m = rng.normal(size=(n, 3)) * 50, _rot(rng)
-    piv, t = rng.normal(size=3), rng.normal(size=3)
-    mask = rng.random(n) < 0.3 if masked else None
-    a = native.transform_points(p, m, piv, t, mask, use_native=True)
-    b = native.transform_points(p, m, piv, t, mask, use_native=False)
-    assert np.array_equal(a, b)
-
-
-@needs_native
-def test_transform_native_reads_strided_and_float32_input():
+def test_transform_reads_strided_and_float32_input():
     rng = np.random.default_rng(3)
-    big = rng.normal(size=(1000, 6))
-    p = big[:, ::2]  # not contiguous
-    a = native.transform_points(p.astype(np.float32), np.eye(3), translate=(1, 2, 3), use_native=True)
-    b = native.transform_points(p.astype(np.float32), np.eye(3), translate=(1, 2, 3), use_native=False)
-    assert np.array_equal(a, b)
+    p = rng.normal(size=(1000, 6))[:, ::2]  # not contiguous
+    assert np.array_equal(native.transform_points(p, np.eye(3), translate=(1, 2, 3)), p + (1, 2, 3))
+    f = p.astype(np.float32)
+    assert np.array_equal(native.transform_points(f, np.eye(3), translate=(1, 2, 3)), f.astype(np.float64) + (1, 2, 3))
     with pytest.raises(ValueError):
         native.transform_points(p, np.eye(3), mask=np.ones(5, bool))
 
 
-@pytest.mark.parametrize("use", [False, pytest.param(True, marks=needs_native)])
-def test_out_of_range(use):
+def test_out_of_range():
     v = np.arange(100, dtype=np.int64)
-    assert not native.any_out_of_range(v, 100, use_native=use)
-    assert native.any_out_of_range(v, 99, use_native=use)
-    assert native.any_out_of_range(np.array([3, -1]), 10, use_native=use)
-    assert not native.any_out_of_range(np.zeros(0, np.int64), 0, use_native=use)
+    assert not native.any_out_of_range(v, 100)
+    assert native.any_out_of_range(v, 99)
+    assert native.any_out_of_range(np.array([3, -1]), 10)
+    assert not native.any_out_of_range(np.zeros(0, np.int64), 0)
 
 
 @pytest.mark.parametrize("op", ["sum", "min", "max"])
 @pytest.mark.parametrize("k", [None, 1, 3])
-def test_segment_reduce_twins(op, k):
+def test_segment_reduce_is_the_ufunc_at_each_owner(op, k):
     rng = np.random.default_rng(7)
     n_out, m = 1000, 5000
     owner = rng.integers(0, n_out - 10, m)  # the last 10 owners get nothing
     vals = rng.normal(size=(m,) if k is None else (m, k))
     ref = np.full((n_out,) + vals.shape[1:], {"sum": 0.0, "min": np.inf, "max": -np.inf}[op])
     {"sum": np.add, "min": np.minimum, "max": np.maximum}[op].at(ref, owner, vals)
-    twin = native.segment_reduce(vals, owner, n_out, op, use_native=False)
-    assert twin.shape == ref.shape and np.array_equal(twin, ref)
-    if native.available():
-        assert np.array_equal(native.segment_reduce(vals, owner, n_out, op, use_native=True), ref)
+    got = native.segment_reduce(vals, owner, n_out, op)
+    assert got.shape == ref.shape and np.array_equal(got, ref)
 
 
-@pytest.mark.parametrize("use", [False, pytest.param(True, marks=needs_native)])
-def test_segment_first(use):
+def test_segment_first():
     owner = np.array([2, 0, 2, 0, 1, 2], dtype=np.int64)
-    assert native.segment_first(owner, 4, use_native=use).tolist() == [1, 4, 0, -1]
+    assert native.segment_first(owner, 4).tolist() == [1, 4, 0, -1]
     with pytest.raises(ValueError):
-        native.segment_first(np.array([5]), 4, use_native=use)
+        native.segment_first(np.array([5]), 4)
     with pytest.raises(ValueError):
-        native.segment_reduce(np.ones(2), np.array([0, 9]), 4, "sum", use_native=use)
+        native.segment_reduce(np.ones(2), np.array([0, 9]), 4, "sum")
 
 
 def test_bad_primitive_names_the_same_point_as_before():
@@ -111,38 +79,6 @@ def test_bad_primitive_names_the_same_point_as_before():
         g.add_prims(np.array([[0, 1, 2], [0, -1, 2]]))
     g.add_prims(np.array([[0, 1, 2], [1, 2, 3]]))
     assert g.count("prim") == 2 and g.vertex_point.tolist() == [0, 1, 2, 1, 2, 3]
-
-
-def _best(fn, k=5):
-    ts = []
-    for _ in range(k):
-        t = time.perf_counter()
-        fn()
-        ts.append(time.perf_counter() - t)
-    return min(ts)
-
-
-@needs_native
-@pytest.mark.serial
-def test_phase1_gate_native_beats_numpy():
-    """Phase 1 gate (docs/NATIVE_CORE.md): each kernel at least 1.5x the numpy twin on 1M elements."""
-    rng = np.random.default_rng(0)
-    n = 1_000_000
-    p, m = rng.normal(size=(n, 3)), _rot(rng)
-    owner = np.repeat(np.arange(n), 4)  # vertices -> points of a quad mesh: near-sorted owners
-    vals = rng.normal(size=(4 * n, 3))
-    verts = rng.integers(0, n, 4 * n)
-    cases = {
-        "transform": lambda use: native.transform_points(p, m, (1, 2, 3), (0, 0, 1), use_native=use),
-        "out of range": lambda use: native.any_out_of_range(verts, n, use_native=use),
-        "first": lambda use: native.segment_first(owner, n, use_native=use),
-        "sum": lambda use: native.segment_reduce(vals, owner, n, "sum", use_native=use),
-        "min": lambda use: native.segment_reduce(vals, rng.permutation(owner), n, "min", use_native=use),
-    }
-    for name, fn in cases.items():
-        fast, slow = _best(lambda: fn(True)), _best(lambda: fn(False))
-        check_speed(slow / fast >= 1.5, f"{name}: compiled {fast * 1e3:.1f} ms vs numpy {slow * 1e3:.1f} ms "
-                                        f"({slow / fast:.2f}x, gate 1.5x)")
 
 
 @pytest.mark.serial
@@ -168,15 +104,15 @@ def test_phase0_gate_big_node_chain():
     check_speed(seconds < 0.7, f"20-node chain on 250k points took {seconds:.2f} s (gate 0.7 s)")
 
 
-@needs_native
 @pytest.mark.parametrize("masked", [False, True])
-def test_unit_rows_same_bits(masked):
+def test_unit_rows_have_length_one(masked):
     rng = np.random.default_rng(5)
     a = rng.normal(size=(50_000, 3)) * rng.lognormal(0, 4, (50_000, 1))
     a[::9] = 0.0  # zero rows stay zero
-    m = rng.random(len(a)) < 0.5 if masked else None
-    fast, slow = native.unit_rows(a.copy(), m, use_native=True), native.unit_rows(a.copy(), m, use_native=False)
-    assert np.array_equal(fast, slow)
+    m = rng.random(len(a)) < 0.5 if masked else np.ones(len(a), bool)
+    ln = np.linalg.norm(a, axis=1, keepdims=True)
+    want = np.where(m[:, None], a / np.where(ln > 0, ln, 1.0), a)
+    np.testing.assert_allclose(native.unit_rows(a.copy(), m if masked else None), want, rtol=1e-14, atol=0)
     with pytest.raises(ValueError, match="writable contiguous"):
         native.unit_rows(a[:, :2].copy())
 
@@ -205,9 +141,8 @@ def test_copy_on_write_gate_big_node_chain():
 
 
 # -- parallel concatenation (Geometry.merge) ----------------------------------------------------------
-@pytest.mark.parametrize("use", [False, pytest.param(True, marks=needs_native)])
 @pytest.mark.parametrize("dtype,cols", [(np.float64, 3), (np.int64, 1), (np.bool_, 1), (np.float64, 4)])
-def test_concat_same_bytes_as_numpy(use, dtype, cols, monkeypatch):
+def test_concat_same_bytes_as_numpy(dtype, cols, monkeypatch):
     monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 0)  # the compiled path at any size
     rng = np.random.default_rng(1)
     sizes = [300_000, 0, 7, 123_457]  # big enough for the compiled path; an empty part; odd block tails
@@ -215,18 +150,17 @@ def test_concat_same_bytes_as_numpy(use, dtype, cols, monkeypatch):
     if cols == 1:
         parts = [p.ravel() for p in parts]
     parts[0] = parts[0][::-1]  # not contiguous: copied first
-    got = native.concat(parts, use_native=use)
+    got = native.concat(parts)
     want = np.concatenate(parts)
     assert got.dtype == want.dtype and got.shape == want.shape and got.tobytes() == want.tobytes()
 
 
-@pytest.mark.parametrize("use", [False, pytest.param(True, marks=needs_native)])
-def test_concat_offset_matches_numpy(use, monkeypatch):
+def test_concat_offset_matches_numpy(monkeypatch):
     monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 0)
     rng = np.random.default_rng(2)
     parts = [rng.integers(0, 1000, n) for n in (200_000, 0, 99_999)]
     offs = [0, 5, 2**40]
-    got = native.concat_offset(parts, offs, use_native=use)
+    got = native.concat_offset(parts, offs)
     assert np.array_equal(got, np.concatenate([p + o for p, o in zip(parts, offs)])) and got.dtype == np.int64
 
 
@@ -241,7 +175,7 @@ def test_merge_gives_the_same_geometry_both_ways(monkeypatch):
     geos[1].set_attrib("point", "id", np.arange(50_000), type="int")
     monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 0)
     a = Geometry.merge(geos)
-    monkeypatch.setattr(native, "available", lambda: False)
+    monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 1 << 60)  # as small merges go: numpy
     b = Geometry.merge(geos)
     for t in ("vertex_point", "prim_start", "prim_closed"):
         assert np.array_equal(getattr(a, t), getattr(b, t))

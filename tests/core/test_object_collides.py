@@ -77,17 +77,8 @@ def test_what_cannot_collide_says_why():
         e.object_collides(key, friction=9)
 
 
-@pytest.mark.parametrize("engine", ["newton", "slang"])
-def test_a_box_lands_on_a_shape(engine):
-    if engine == "slang":
-        from orrunfx.simkit.device import sim_device
-
-        try:
-            sim_device()
-        except Exception as ex:  # noqa: BLE001
-            pytest.skip(f"no Vulkan device: {ex}")
+def test_a_box_lands_on_a_shape(vulkan):
     e = Engine()
-    e.set_settings(rigid_engine=engine)
     key = shape(e, "field_box", size=[1.0, 1.0, 0.4])
     e.place_object(key, location=[0.0, 0.0, 0.2])
     e.create_object("rigid_box", "crate", position=[0.1, 0.0, 0.8], half_extents=[0.1, 0.1, 0.1])

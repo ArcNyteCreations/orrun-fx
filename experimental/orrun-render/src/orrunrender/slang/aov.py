@@ -56,8 +56,9 @@ def denoise_features(r: FilmRenderer, spp: int = 16, seed: int = 0) -> tuple[np.
     if em is not None:  # an HDRI: its colour along each pixel's centre ray
         pos, right, up, fwd = r.scene.camera.basis()
         th = math.tan(math.radians(r.scene.camera.fov_deg) / 2)
-        sx = ((np.arange(w) + 0.5) / w * 2 - 1) * th
-        sy = (1 - (np.arange(h) + 0.5) / h * 2) * th * h / w
+        x0, y0, fw, fh = getattr(r.scene.camera.film, "region", None) or (0, 0, w, h)
+        sx = ((np.arange(w) + x0 + 0.5) / fw * 2 - 1) * th
+        sy = (1 - (np.arange(h) + y0 + 0.5) / fh * 2) * th * fh / fw
         d = fwd + sx[None, :, None] * right + sy[:, None, None] * up
         d = (d / np.linalg.norm(d, axis=2, keepdims=True)).reshape(-1, 3)
         env = np.clip(em.radiance(d), 0.0, 1.0).reshape(h, w, 3)
@@ -101,7 +102,7 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
     def record(enc, s0: int, n: int, p0: int, m: int) -> None:
         frame = {"cam_pos": spy.float4(*pos, tan_half), "cam_right": spy.float4(*right, float(ao_distance)),
                  "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)),
-                 "width": w, "height": h,
+                 "width": w, "height": h, "whole": r._whole(),
                  "sample0": s0, "n_samples": n, "seed": int(seed), "n_mesh_obj": len(scene.meshes),
                  "has_vol": int(bool(scene.volumes)), "pix0": p0, "pix_n": m, "row_stride": r.row_stride() if p0 or m < npix else 1, "has_glow": int(getattr(r, "has_glow", False)), "has_vis": int(getattr(r, "has_vis", False)), "has_portal": int(getattr(r, "has_portals", False))}
         with enc.begin_compute_pass() as pe:

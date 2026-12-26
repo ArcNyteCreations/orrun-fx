@@ -8,7 +8,6 @@ import time
 
 import numpy as np
 import pytest
-from orrunfx.core import native
 from orrunfx.fields.model import FieldModel
 from orrunfx.unified import bricks as B
 from orrunfx.unified import quadmesh as QM
@@ -199,23 +198,6 @@ def test_a_face_walk_that_crosses_itself_is_cut_into_simple_loops():
     # a loop and the same loop backwards cancel; a lone edge back and forth goes
     assert QM._simple_loops([0, 1, 2, 5, 2, 1]) == []
     assert QM.open_edges([[0, 1, 2], [0, 2, 1]]) == 0 and QM.open_edges([[0, 1, 2]]) == 3
-
-
-@pytest.mark.skipif(not native.has("quad_positions"), reason="orrunfx_core (compiled core) not installed")
-def test_compiled_position_sweeps_give_the_same_bits(box):
-    model, store = box
-    levels = QM.hierarchy(QM.dense(store, model), 0.03)
-    for lv in levels[:2]:
-        assert lv.crease.any() and lv.corner.any()
-        g = QM._Graph(lv)
-        rng = np.random.default_rng(0)
-        Q = QM._unit(QM._tangent(rng.normal(size=lv.V.shape), lv.N))
-        start = lv.V + QM._tangent(rng.normal(size=lv.V.shape), lv.N) * 0.01
-        S = rng.uniform(0.02, 0.04, len(lv.V))
-        a, b = start.copy(), start.copy()
-        QM._pos_sweeps(lv, g, Q, a, S, 3, use_native=False)
-        QM._pos_sweeps(lv, g, Q, b, S, 3, use_native=True)
-        assert np.array_equal(a, b) and not np.array_equal(a, start)
 
 
 def test_face_normals_are_the_one_face_ones():

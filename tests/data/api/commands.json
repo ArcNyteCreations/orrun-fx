@@ -1,5 +1,5 @@
 {
- "api": "1.33",
+ "api": "1.44",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -62,6 +62,20 @@
   "activate_object": {
    "object": "required"
   },
+  "add_blocker": {
+   "**": "optional",
+   "kind": "optional",
+   "light": "optional",
+   "name": "optional"
+  },
+  "add_constraint": {
+   "frame": "optional",
+   "objects": "required",
+   "part": "optional",
+   "target": "optional",
+   "type": "required",
+   "values": "optional"
+  },
   "add_dart": {
    "at": "optional",
    "depth": "optional",
@@ -86,6 +100,14 @@
    "panel": "required",
    "style": "optional",
    "to": "optional"
+  },
+  "add_feathers": {
+   "clean": "optional",
+   "count": "optional",
+   "kinds": "optional",
+   "length": "optional",
+   "object": "optional",
+   "seed": "optional"
   },
   "add_fold": {
    "angle": "optional",
@@ -162,12 +184,25 @@
    "sides": "optional",
    "size": "optional"
   },
+  "add_portals": {
+   "building": "optional",
+   "most": "optional",
+   "node": "required"
+  },
   "add_reference": {
    "asset": "required",
    "name": "required",
    "payload": "optional",
    "scale": "optional",
    "translate": "optional"
+  },
+  "add_reference_pictures": {
+   "at": "optional",
+   "background": "optional",
+   "distance": "optional",
+   "height": "optional",
+   "opacity": "optional",
+   "pictures": "required"
   },
   "add_seam": {
    "a": "required",
@@ -190,6 +225,12 @@
    "name": "required",
    "scale": "optional"
   },
+  "add_sound": {
+   "file": "required",
+   "frame": "optional",
+   "name": "optional",
+   "values": "optional"
+  },
   "add_sublayer": {
    "index": "optional",
    "path": "required"
@@ -206,6 +247,14 @@
    "part": "required",
    "window": "required"
   },
+  "add_wing": {
+   "feathers": "optional",
+   "fold": "optional",
+   "name": "optional",
+   "other_side": "optional",
+   "rows": "optional",
+   "size": "optional"
+  },
   "aim_camera": {
    "camera": "required",
    "eye": "optional",
@@ -220,13 +269,43 @@
    "name": "required",
    "start": "optional"
   },
+  "anim_bake_channels": {
+   "bake_modifiers": "optional",
+   "channels": "required",
+   "end": "optional",
+   "interpolation": "optional",
+   "remove_outside": "optional",
+   "start": "optional",
+   "step": "optional"
+  },
   "anim_channels": {
    "owner": "optional"
+  },
+  "anim_clean_up": {
+   "allowed": "optional",
+   "allowed_move": "optional",
+   "end": "optional",
+   "feet": "optional",
+   "keys": "optional",
+   "name": "required",
+   "shake": "optional",
+   "sigma": "optional",
+   "start": "optional"
   },
   "anim_contacts": {
    "end": "optional",
    "name": "required",
    "start": "optional"
+  },
+  "anim_decimate": {
+   "allowed": "optional",
+   "channels": "required",
+   "end": "optional",
+   "mode": "optional",
+   "ratio": "optional",
+   "start": "optional",
+   "threshold": "optional",
+   "together": "optional"
   },
   "anim_delete_key": {
    "frame": "required",
@@ -241,6 +320,11 @@
    "owner": "optional",
    "paths": "optional",
    "velocity": "optional"
+  },
+  "anim_fix_flips": {
+   "channels": "required",
+   "end": "optional",
+   "start": "optional"
   },
   "anim_inbetween": {
    "end": "optional",
@@ -276,6 +360,19 @@
    "interpolation": "optional",
    "path": "required",
    "value": "required"
+  },
+  "anim_smooth": {
+   "blend_in_out": "optional",
+   "channels": "required",
+   "cutoff": "optional",
+   "end": "optional",
+   "factor": "optional",
+   "method": "optional",
+   "order": "optional",
+   "samples": "optional",
+   "sigma": "optional",
+   "start": "optional",
+   "width": "optional"
   },
   "anim_tween": {
    "amount": "optional",
@@ -332,6 +429,15 @@
    "seed": "optional",
    "shape": "optional",
    "variation": "optional"
+  },
+  "apply_setting_preset": {
+   "name": "required",
+   "to": "optional"
+  },
+  "armor_to_objects": {
+   "kind": "optional",
+   "name": "required",
+   "pieces": "optional"
   },
   "arrange_panel": {
    "gap": "optional",
@@ -1264,6 +1370,16 @@
   "char_validate": {
    "path": "required"
   },
+  "character_armor": {
+   "armor": "optional",
+   "arms_out": "optional",
+   "detail": "optional",
+   "name": "required",
+   "over": "optional",
+   "pieces": "optional",
+   "settings": "optional",
+   "without": "optional"
+  },
   "character_face": {
    "frame": "optional",
    "name": "required"
@@ -1417,6 +1533,14 @@
   "copy_nodes": {
    "nodes": "required"
   },
+  "crack_along": {
+   "clear": "optional",
+   "curve": "optional",
+   "name": "required",
+   "points": "optional",
+   "size": "optional",
+   "strength": "optional"
+  },
   "create_asset": {
    "help": "optional",
    "label": "optional",
@@ -1478,12 +1602,16 @@
    "name": "required"
   },
   "create_pyro": {
+   "aim": "optional",
    "attach_to": "optional",
+   "blast": "optional",
+   "blast_spread": "optional",
    "detail": "optional",
    "name": "required",
    "position": "optional",
    "preset": "required",
-   "scale": "optional"
+   "scale": "optional",
+   "trails": "optional"
   },
   "create_subnet": {
    "label": "optional",
@@ -1601,6 +1729,10 @@
    "panel": "required",
    "point": "required"
   },
+  "delete_setting_preset": {
+   "kind": "optional",
+   "name": "required"
+  },
   "delete_sticky_note": {
    "note": "required"
   },
@@ -1676,6 +1808,25 @@
    "replace": "optional",
    "resolution": "optional"
   },
+  "drop_copies": {
+   "at": "optional",
+   "bounciness": "optional",
+   "count": "optional",
+   "damping_rotation": "optional",
+   "damping_translation": "optional",
+   "density": "optional",
+   "frame": "optional",
+   "friction": "optional",
+   "iterations": "optional",
+   "objects": "required",
+   "on": "optional",
+   "random_size": "optional",
+   "seconds": "optional",
+   "seed": "optional",
+   "shape": "optional",
+   "spread": "optional",
+   "substeps": "optional"
+  },
   "dump_ui": {
    "at": "optional",
    "max_lines": "optional"
@@ -1696,6 +1847,16 @@
   },
   "edit_asset": {
    "node": "required"
+  },
+  "effect_at_hits": {
+   "again": "optional",
+   "against": "optional",
+   "kind": "optional",
+   "least_speed": "optional",
+   "most": "optional",
+   "name": "optional",
+   "of": "optional",
+   "seconds": "optional"
   },
   "evaluate_param": {
    "frame": "optional",
@@ -2155,6 +2316,9 @@
    "radius": "optional",
    "start": "optional"
   },
+  "find_hits": {
+   "node": "required"
+  },
   "find_objects": {
    "of": "optional",
    "pattern": "optional",
@@ -2293,6 +2457,31 @@
    "move": "optional",
    "name": "optional",
    "objects": "optional"
+  },
+  "hang_cable": {
+   "end": "optional",
+   "end_on": "optional",
+   "frame": "optional",
+   "kind": "optional",
+   "length": "optional",
+   "name": "optional",
+   "sag": "optional",
+   "start": "optional",
+   "start_on": "optional",
+   "thickness": "optional"
+  },
+  "hang_on_cable": {
+   "cable": "required",
+   "count": "optional",
+   "distance": "optional",
+   "drop": "optional",
+   "hang": "optional",
+   "hide": "optional",
+   "objects": "optional",
+   "random_turn": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "uneven": "optional"
   },
   "import_body": {
    "bump": "optional",
@@ -2450,6 +2639,7 @@
    "what": "required"
   },
   "list_ages": {},
+  "list_armors": {},
   "list_assets": {},
   "list_bricks": {},
   "list_cameras": {
@@ -2474,11 +2664,16 @@
   "list_peoples": {},
   "list_presets": {},
   "list_pyro_presets": {},
+  "list_setting_presets": {
+   "kind": "optional"
+  },
   "list_shots": {},
   "list_sky_covers": {},
   "list_sound_materials": {},
+  "list_sounds": {},
   "list_stitch_styles": {},
   "list_tap_presets": {},
+  "list_views": {},
   "list_weather_presets": {},
   "list_windows": {},
   "load_scene": {
@@ -2617,6 +2812,9 @@
    "friction": "optional",
    "object": "required",
    "on": "optional"
+  },
+  "object_constraints": {
+   "object": "required"
   },
   "object_look": {
    "clear": "optional",
@@ -2899,6 +3097,65 @@
    "suggestions": "optional",
    "width": "optional"
   },
+  "photo_info": {
+   "photo": "optional"
+  },
+  "photo_known": {
+   "length": "optional",
+   "lines": "optional",
+   "photo": "optional",
+   "points": "optional",
+   "zero": "optional"
+  },
+  "photo_match": {
+   "camera": "optional",
+   "photo": "optional",
+   "picture": "required"
+  },
+  "photo_outline": {
+   "box": "optional",
+   "clicks": "optional",
+   "name": "required",
+   "photo": "optional",
+   "reach": "optional",
+   "rings": "optional",
+   "same_colour": "optional",
+   "size": "optional",
+   "smallest": "optional",
+   "without": "optional"
+  },
+  "photo_paint": {
+   "cell": "optional",
+   "close": "optional",
+   "leave_front": "optional",
+   "map": "optional",
+   "outline": "required",
+   "photo": "optional",
+   "smallest": "optional",
+   "soft": "optional"
+  },
+  "photo_picture": {
+   "outline": "optional",
+   "path": "required",
+   "photo": "optional",
+   "size": "optional",
+   "what": "optional"
+  },
+  "photo_remove_outline": {
+   "name": "required",
+   "photo": "optional"
+  },
+  "photo_solve": {
+   "any_direction": "optional",
+   "move": "optional",
+   "near": "optional",
+   "photo": "optional",
+   "refine": "optional",
+   "shoreline": "optional",
+   "sky": "optional",
+   "skyline": "optional",
+   "water": "optional"
+  },
   "physics_accept": {
    "end": "optional",
    "name": "required",
@@ -2990,6 +3247,15 @@
    "start": "required",
    "state": "optional"
   },
+  "pour_from_model": {
+   "lasts": "optional",
+   "litres": "optional",
+   "material": "optional",
+   "name": "optional",
+   "node": "required",
+   "speed": "optional",
+   "use": "optional"
+  },
   "profile_graph": {
    "frame": "optional",
    "node": "optional",
@@ -3012,8 +3278,17 @@
    "path": "optional"
   },
   "redo": {},
+  "remove_blocker": {
+   "name": "required"
+  },
   "remove_bricks": {
    "name": "required"
+  },
+  "remove_constraint": {
+   "constraint": "optional",
+   "frame": "optional",
+   "keep": "optional",
+   "object": "required"
   },
   "remove_coupling": {
    "source": "required",
@@ -3070,6 +3345,9 @@
    "garment": "required",
    "name": "required"
   },
+  "remove_sound": {
+   "sound": "required"
+  },
   "remove_sublayer": {
    "path": "required"
   },
@@ -3077,9 +3355,16 @@
    "garment": "required",
    "index": "required"
   },
+  "remove_view": {
+   "name": "required"
+  },
   "rename_object": {
    "name": "required",
    "object": "required"
+  },
+  "rename_view": {
+   "name": "required",
+   "to": "required"
   },
   "render_final": {
    "camera": "optional",
@@ -3109,6 +3394,10 @@
    "seed": "optional"
   },
   "reset": {},
+  "reset_params": {
+   "name": "required",
+   "params": "optional"
+  },
   "retopo_edit": {
    "axis": "optional",
    "co": "optional",
@@ -3244,6 +3533,23 @@
    "mode": "required",
    "node": "required"
   },
+  "rig_part_add": {
+   "forward": "optional",
+   "mirror": "optional",
+   "node": "required",
+   "onto": "optional",
+   "part": "optional",
+   "shapes": "optional",
+   "steering": "optional"
+  },
+  "rig_part_list": {},
+  "rig_part_save": {
+   "about": "optional",
+   "bodies": "optional",
+   "name": "required",
+   "node": "required",
+   "tags": "optional"
+  },
   "rig_pose_set": {
    "frame": "optional",
    "joint": "required",
@@ -3334,6 +3640,19 @@
   },
   "save_scene": {
    "path": "required"
+  },
+  "save_setting_preset": {
+   "name": "required",
+   "overwrite": "optional",
+   "source": "optional"
+  },
+  "save_view": {
+   "distance": "required",
+   "fov": "optional",
+   "name": "required",
+   "pitch": "required",
+   "target": "required",
+   "yaw": "required"
   },
   "scatter_edit": {
    "action": "required",
@@ -3426,6 +3745,10 @@
    "limit": "optional",
    "query": "optional"
   },
+  "set_blocker": {
+   "**": "optional",
+   "name": "required"
+  },
   "set_brick_frames": {
    "frames": "required",
    "name": "required"
@@ -3444,6 +3767,13 @@
    "final": "optional",
    "name": "required",
    "values": "required"
+  },
+  "set_constraint": {
+   "constraint": "required",
+   "frame": "optional",
+   "index": "optional",
+   "object": "required",
+   "values": "optional"
   },
   "set_coupling": {
    "mode": "optional",
@@ -3633,6 +3963,10 @@
    "time": "required",
    "utc_offset": "optional"
   },
+  "set_sound": {
+   "sound": "required",
+   "values": "required"
+  },
   "set_sticky_note": {
    "colour": "optional",
    "net": "optional",
@@ -3659,6 +3993,20 @@
    "source": "required",
    "target": "required"
   },
+  "settle_objects": {
+   "bake_to_keyframes": "optional",
+   "bounciness": "optional",
+   "damping_rotation": "optional",
+   "damping_translation": "optional",
+   "density": "optional",
+   "frame": "optional",
+   "friction": "optional",
+   "iterations": "optional",
+   "objects": "required",
+   "seconds": "optional",
+   "shape": "optional",
+   "substeps": "optional"
+  },
   "show_object": {
    "object": "required",
    "render": "optional",
@@ -3677,6 +4025,13 @@
   },
   "skel_info": {
    "name": "required"
+  },
+  "smoke_from_model": {
+   "effect": "optional",
+   "height": "optional",
+   "name": "optional",
+   "node": "required",
+   "skin": "optional"
   },
   "start_recording": {
    "path": "optional"
@@ -3822,6 +4177,12 @@
    "node": "optional",
    "stats": "optional"
   },
+  "terrain_lay": {
+   "name": "optional",
+   "node": "optional",
+   "settings": "optional",
+   "what": "optional"
+  },
   "terrain_preview": {
    "layer": "optional",
    "node": "optional",
@@ -3891,6 +4252,42 @@
   },
   "uv_seams_clear": {
    "node": "required"
+  },
+  "vehicle_add": {
+   "curve": "optional",
+   "ground": "optional",
+   "mode": "optional",
+   "node": "required",
+   "settings": "optional",
+   "start": "optional"
+  },
+  "vehicle_hitch": {
+   "coupling": "optional",
+   "hitch": "optional",
+   "node": "required",
+   "trailer": "optional"
+  },
+  "vehicle_report": {
+   "end": "optional",
+   "frame": "optional",
+   "node": "required",
+   "step": "optional"
+  },
+  "vehicle_sample": {
+   "drive": "optional",
+   "kind": "optional"
+  },
+  "vehicle_suspension": {
+   "axle": "optional",
+   "node": "required",
+   "parts": "optional",
+   "points": "optional",
+   "settings": "optional",
+   "type": "optional"
+  },
+  "vehicle_wheels": {
+   "node": "required",
+   "wheels": "optional"
   },
   "village_add": {
    "age": "optional",

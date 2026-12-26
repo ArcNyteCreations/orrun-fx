@@ -9,6 +9,7 @@ so a groom stays editable and is saved as its recipe.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import numpy as np
 
@@ -22,12 +23,18 @@ def _err(msg: str):
 
 
 class HairCommands:
+    """Mixed into Engine (core/commands.py)."""
+
+    scene: Any
+    set_node_param: Any
+    geometry: Any
+
     def _strokes_node(self, node: str) -> list:
         g = self.scene.graph
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
-        if g["nodes"][node]["type"] not in ("groom_strokes", "curves_brush"):
-            raise _err(f"{node!r} is not a Groom Strokes node (or a Curve Brush)")
+        if g["nodes"][node]["type"] not in ("groom_strokes", "curves_brush", "feather_paint"):
+            raise _err(f"{node!r} is not a Groom Strokes node (or a Curve Brush or Feather Paint)")
         try:
             return list(json.loads(g["nodes"][node]["params"].get("strokes", "[]") or "[]"))
         except ValueError:
@@ -40,7 +47,9 @@ class HairCommands:
         below 0), density (thins), puff (lifts off the skin), clump (gathers locks; below 0 loosens) or smooth
         (evens out neighbouring fibre shapes); radius (m) and strength default to the node's
         brush settings; invert flips the strength (the viewport's Ctrl: shorten, thin back, unclump). One undo
-        step. A Curve Brush node takes strokes too, with its own brushes (hook, pinch, grow, slide, add...)."""
+        step. A Curve Brush node takes strokes too, with its own brushes (hook, pinch, grow, slide, add...), and so does Feather
+        Paint: there brush is the name of a feather type, or none to clear feathers away (as invert does)."""
+        from .feather_nodes import NAME
         from .nodes import BRUSHES, MAX_STROKE_POINTS, MAX_STROKES
 
         strokes = self._strokes_node(node)
@@ -49,7 +58,13 @@ class HairCommands:
             from ..core.strand_ops import BRUSHES
         params = self.scene.graph["nodes"][node]["params"]
         brush = brush or params.get("brush", "comb")
-        if brush not in BRUSHES:
+        if self.scene.graph["nodes"][node]["type"] == "feather_paint":
+            if invert:
+                brush, invert = "none", False
+            if not NAME.match(str(brush)):
+                raise _err(f"brush is the name of a feather type, or none; got {brush!r}")
+            strength = abs(float(params.get("strength", 1.0) if strength is None else strength))
+        elif brush not in BRUSHES:
             raise _err(f"brush must be one of {', '.join(BRUSHES)}; got {brush!r}")
         radius = float(params.get("radius", 0.03) if radius is None else radius)
         strength = float(params.get("strength", 1.0) if strength is None else strength)
@@ -77,7 +92,7 @@ class HairCommands:
         return {"node": node, "strokes": len(strokes), "brush": brush, "points": len(P)}
 
     def groom_clear(self, node: str) -> dict:
-        """Remove every stroke from a Groom Strokes or Curve Brush node (one undo step)."""
+        """Remove every stroke from a Groom Strokes, Curve Brush or Feather Paint node (one undo step)."""
         self._strokes_node(node)
         self.set_node_param(node, "strokes", "[]")
         return {"node": node, "strokes": 0}

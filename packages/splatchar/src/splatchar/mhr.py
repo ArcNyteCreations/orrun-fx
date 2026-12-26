@@ -33,8 +33,6 @@ from .package import Body, Character
 from .skeleton import Skeleton
 
 NUM_IDENTITY = 45
-NUM_EXPRESSION = 72
-NUM_MODEL_PARAMS = 204  # rigid + pose + scale; identity and expression come after these
 PARAMS_PER_JOINT = 7
 
 CM_TO_M = 0.01

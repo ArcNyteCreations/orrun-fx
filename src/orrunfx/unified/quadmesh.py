@@ -457,37 +457,15 @@ def _round4(o, q, t, p, s):
     return o + q * (np.round(_dot(q, p - o) / s) * s)[:, None] + t * (np.round(_dot(t, p - o) / s) * s)[:, None]
 
 
-def _pos_sweep(lv: Level, g: _Graph, Q: np.ndarray, O: np.ndarray, S: np.ndarray) -> None:
-    for c, src, dst, w in g.sets:
-        b0, b1, _, _, _ = _pos_compat(
-            lv.V[src], lv.N[src], Q[src], O[src], lv.V[dst], lv.N[dst], Q[dst], O[dst], S[src], S[dst]
-        )
-        sug = (b1 - (b0 - O[src])) * w[:, None]
-        tot = np.bincount(src, w, g.n)[c]
-        o = _bincount3(src, sug, g.n)[c] / np.maximum(tot, 1e-30)[:, None]
-        v, n, q = lv.V[c], lv.N[c], Q[c]
-        o = o - n * _dot(n, o - v)[:, None]
-        o = np.where((tot > 0)[:, None], o, O[c])
-        O[c] = _round4(o, q, np.cross(n, q), v, S[c])
-        _pin_pos(lv, Q, O, c, S)
-
-
-def _pos_sweeps(lv: Level, g: _Graph, Q: np.ndarray, O: np.ndarray, S: np.ndarray, iters: int,
-                use_native: bool | None = None) -> None:
+def _pos_sweeps(lv: Level, g: _Graph, Q: np.ndarray, O: np.ndarray, S: np.ndarray, iters: int) -> None:
     """``iters`` position sweeps over ``O``, in place."""
-    if not native.wants("quad_positions", use_native):
-        for _ in range(iters):
-            _pos_sweep(lv, g, Q, O, S)
-        return
     # neighbours by vertex, each vertex's in the order the sweep adds them
     src = np.concatenate([lv.E[:, 0], lv.E[:, 1]])
     by = np.argsort(src, kind="stable")
     kind = np.where(lv.corner, 2, lv.crease).astype(np.uint8)
     sets = [c for c, *_ in g.sets]
     out = np.ascontiguousarray(O, np.float64)
-    core = native._core
-    assert core is not None
-    core.quad_positions(
+    native.core("quad_positions").quad_positions(
         *(np.ascontiguousarray(a, np.float64) for a in (lv.V, lv.N, Q)), out, np.ascontiguousarray(S, np.float64), kind,
         np.concatenate([[0], np.cumsum(np.bincount(src, minlength=g.n))]).astype(np.int64),
         np.concatenate([lv.E[:, 1], lv.E[:, 0]])[by].astype(np.int64), np.concatenate([lv.w, lv.w])[by],

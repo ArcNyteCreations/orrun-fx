@@ -209,7 +209,106 @@ Result (24 steps, 8 mm, all seven poses on each body; skin crossed / worst muscl
 | Lying on one side | 0.36 %, 3.5 %, 10.0x | 0.13 %, 3.3 %, 5.6x | 0.09 %, 2.6 %, 7.2x |
 
 A frame takes 3.4 s (CC4), 1.6 s (woman) and 2.0 s (heavy) on the 4090. The 15x edge is in the fat beside the hip bone, inside the body.
-The ulna goes up to 2.6 mm into the upper arm's bone from 70 degrees on; not mended.
+The ulna goes up to 2.6 mm into the upper arm's bone from 70 degrees on; mended on 2026-12-25, below.
+
+## The elbow and the wrist (2026-12-25)
+
+A second CC4 body missed the muscle mark: a left finger flexor lost 5.4 % with the elbows bent. All causes are in where the bones are
+put, none in the solver:
+
+- **Arm bones went into each other at the elbow**, up to 6 mm at rest and 9.5 mm bent on CC4 bodies. Each bone was fitted alone, and the
+  forearm turned about the middle of the upper arm bone's lower end. The atlas' own elbow bends from -10 to 140 degrees with no overlap
+  about one line (`flesh/elbow.py`, found by `scripts/flesh_atlas/elbow_axis.py`). The three bones are now fitted as that joint, whole
+  and in real shape. Free bodies: no overlap in any arm pose.
+- **The rig's shoulders and elbows sat 25 to 33 mm from the real ones**, so the forearm was pushed 13 to 37 mm into the hand whenever the arm
+  moved. On import they now move onto the fitted bones (`on_the_bones` in `character/import_body.py`); skin, weights and wrists stay. If a
+  joint would move by more than a fifth of the upper arm, the measured ones are kept and the report says so. Bodies imported
+  earlier keep their joints until they are imported again.
+- **The shoulder no longer lifts by itself.** The hand is the rig's, so a shoulder that rose on its own pushed the forearm into it. The ball
+  stays where the rig's collarbone carries it; the blade turns about it and the collarbone still reaches the blade. With arms to the side
+  and the rig's collarbones still, the collarbone goes 3.5 mm into a rib; raised by 12 to 16 degrees it is clear. The rig now raises
+  it with the arm (see "The collarbone rises with the arm").
+- **Every forearm was 12 % too short and turned the wrong way.** The atlas' fingers touch, so the template's hands slid 40 mm down it and its
+  wrist landed in the hand; and the atlas stands palms forward, our bodies thumbs forward. `scripts/flesh_atlas/forearm.py` turns the
+  atlas' radius 95 degrees round its ulna, relaxes the flesh round them so that muscles keep their volume, and lays the template on
+  the atlas' own wrist. Bone sizes on the free bodies: forearm 0.88 -> 1.05, upper arm 0.96.
+
+- **A body made with straight arms got its forearm the wrong way round**, 19 mm out of the skin: the atlas' own elbow stands bent by
+  14 degrees, the fit could straighten it by only 5, and it knew no sideways lean between upper arm and forearm (bodies differ by 5 to 9
+  degrees). Both are allowed now, and the wrist end counts more. A free body with its elbows straightened: radius at most 4 mm out,
+  ulna 0, direction within 8 degrees. An arm that still fits badly keeps its measured joints, and the import report says how it lies.
+
+- **The point of a bent elbow came through the skin**, up to 12 mm on a CC4 body. The tissue covered it; the last smoothing of the shown
+  skin (`Relax`) uncovered it. Its number of steps came from the whole mesh, where a fine head rules, so an arm's coarser skin was
+  smoothed 31 mm wide instead of 15, and smoothing shrinks what is round. Points with longer edges now go slower, and what it takes
+  off a round shape is given back. Free bodies, bent to 110 degrees: 5 to 6 mm out before, 1 mm after. Marks: `elbow_out_mm` (3), what the pose adds
+  over rest, and `elbow_rest_mm` (5), what the fit leaves out at rest.
+- **Slowed too much, coarse skin keeps sharp folds.** Slowing by the square of the edges' length keeps the reach the same everywhere, but a
+  CC4 body's shoulders, knees and ankles then showed folds the wider smoothing had taken out. It goes by the length itself now.
+  `folds_mm`: length of the edges bent more than 90 degrees sharper than at rest. Free bodies, simulated round one joint (woman / heavy):
+
+  | | Not slowed | By the square | By the length (now) |
+  | --- | --- | --- | --- |
+  | Shoulder, arms to the side | 0 / 121 | 90 / 181 | 0 / 61 |
+  | Knee, squat | 524 / 1312 | 732 / 861 | 438 / 725 |
+  | Elbow, bent (woman / straight-armed) | 295 / 177 | 122 / 92 | 154 / 142 |
+
+  Whole bodies [mm of folds], with the limit each move got:
+
+  | | CC4 body, by the square | CC4 body, now | Free bodies, now | Limit |
+  | --- | --- | --- | --- | --- |
+  | Arms to the side | 219 | 52 | 0 to 36 | 120 |
+  | Lying on one side | 139 | 82 | 23 to 63 | 120 |
+  | Squat | 565 | 269 | 181 to 332 | 450 |
+  | Elbows bent | 93 | 98 | 12 to 206 | 250 |
+  | Arms down | 22 | 0 | 0 to 84 | 120 |
+  | Arms forward, lying on the back | 0 | 0 | 0 | 50 |
+
+  Known leftover: the CC4 body's bent right elbow keeps five or six sharp edges of 11 to 31 mm; the elbow's limit would not catch them, as
+  free bodies' coarser elbows read higher. Nor would the arms-down limit catch its earlier 22 mm.
+
+New marks: `forearm_out_mm` (5), `forearm_turn_deg` (30, the radius off the thumb's side) and `arm_bend_deg` (5): the bend at the elbow as
+seen, against the rig's bones. It cuts the arm across: the upper arm runs from the shoulder's joint to its lowest clear cut, the forearm
+through its own. Readings over the upper arm's skin as a whole (12.7 degrees at worst) took in the skin near the armpit, which the rig's own
+weights already leave 15 to 40 mm behind the bone in a raised arm. Cut by cut the forearm's skin sits on its bone to 1 mm in raised arms.
+The upper arm's drifts to 5 to 12 mm beside its bone two thirds of the way down and is back at the elbow: `arm_beside_mm` reports it, no mark yet.
+
+Tried and dropped: firmer muscle ends (volume 3x, shape 4x) changed next to nothing. Letting the elbow give half of the way passed every
+mark but bent a CC4 body's straight arms by 40 degrees.
+
+Free bodies, 24 steps, 8 mm, before -> after:
+
+| | Woman | Heavy |
+| --- | --- | --- |
+| Elbows bent: pieces inside out | 0.031 -> 0.002 % | 0.022 -> 0.001 % |
+| Elbows bent: worst muscle | -3.5 -> -2.3 % | -4.4 -> -2.1 % |
+| Lying on one side: pieces inside out | 0.034 -> 0.002 % | 0.030 -> 0.002 % |
+| Lying on one side: finger extensor | -11.6 -> under 2 % | -14.0 -> under 2 % |
+
+The third body, the woman with straightened elbows, passes six poses; with the arms to the side the front part of the left deltoid (56 ml)
+loses 5.8 % (3.1 % on the woman as made, 1.5 % on the CC4 body). It is pinched between the tip of the shoulder blade and the upper arm
+bone, which is what a collarbone that stays down does: with the rig's collarbones raised by 14 of the 106 degrees it loses 4.2 % and
+passes (`experimental/flesh-body/deltoid.py`).
+
+The subclavius (3 to 6 ml, does not show) changes by up to 40 % with the arms raised and the collarbones still, and by 9 % or less with
+them raised by 14 degrees: it swelled, and now shrinks, because the collarbone is not where a real one goes.
+
+### The collarbone rises with the arm
+
+`splatchar.rig.collar`: an imported body's collarbone turns up by 0.146 of its arm's raise from rest, setting in over 20 degrees: 14 degrees
+with the arms 106 up to the side, about 6 with them forward. The arm keeps the turn it was posed with and moves along with the shoulder (the
+hand 30 and 12 mm). With the arm at rest or lower nothing changes, and a shrug adds nothing to itself. Every place that places joints asks the
+skeleton, so posing, IK, the flesh and exported skeletons agree; joint limits are still read on the pose as set. The share is saved in the
+package: bodies imported before keep their old poses until they are imported again. `collar.ON = False` turns it off for all.
+
+With the final smoothing, all three free bodies pass all seven poses (21 of 21, 4090), new sharp folds included: none with the arms to the
+side or forward. The same bodies with the collarbones still and rising (`experimental/flesh-body/shoulder_shape.py`), arms to the side:
+
+| | Straight-armed woman | Woman | Heavy |
+| --- | --- | --- | --- |
+| Worst muscle | -5.9 (misses) -> -4.3 % | -3.5 -> -2.6 % | -2.7 -> -2.4 % |
+| Left subclavius | -17.6 -> +9.3 % | -28.1 -> +12.2 % | -39.0 -> +2.5 % |
+| New sharp folds | 0 -> 0 mm | 36 -> 0 mm | 0 -> 0 mm |
 
 ## Cloth on the flesh (step 6)
 

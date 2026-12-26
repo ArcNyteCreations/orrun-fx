@@ -9,6 +9,8 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import pytest
+
 spec = importlib.util.spec_from_file_location("agent_tester", Path(__file__).with_name("agent_tester.py"))
 agent_tester = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent_tester)
@@ -28,6 +30,7 @@ def scripted(turns):
     return create
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_harness_runs_tools_and_reports_clean(tmp_path):
     create = scripted([
         [("new_scene", {"preset": "heavy_splash", "params": {"spacing": 0.1, "device": "cpu"}})],

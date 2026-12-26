@@ -223,15 +223,6 @@ def slot(f: FieldModel, a_ray: tuple, b_ray: tuple, width: float, depth: float) 
             "size": [length + w, w, 2.0 * deep], "corner_radius": 0.5 * w}
 
 
-def _euler_for_z(z: np.ndarray) -> list[float]:
-    """Euler angles (degrees, the shapes' X-Y-Z convention) that turn local +Z onto ``z``."""
-    G = _gesture()
-    x = np.cross([0.0, 0.0, 1.0] if abs(z[2]) < 0.9 else [1.0, 0.0, 0.0], z)
-    x /= np.linalg.norm(x)
-    R = np.stack([x, np.cross(z, x), z], 1)
-    return G._euler_xyz(R)
-
-
 def loopcut(f: FieldModel, graph: dict, origin, direction, stroke_dir) -> tuple[str, dict, dict]:
     """Split the box under the ray in two along the line the stroke draws, where the ray meets it: returns the box node, its
     new parameters (the first half) and the second half's parameters (a new box beside it)."""

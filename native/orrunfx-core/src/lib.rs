@@ -25,6 +25,7 @@ mod cliffs;
 mod concat;
 mod edges;
 mod fbx;
+mod feathers;
 mod gen;
 mod ground;
 mod images;
@@ -472,6 +473,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(noise::rock_waves, m)?)?;
     m.add_function(wrap_pyfunction!(ground::ground_heights, m)?)?;
     m.add_function(wrap_pyfunction!(phasor::phasor_sums, m)?)?;
+    m.add_function(wrap_pyfunction!(feathers::feather_beside, m)?)?;
     m.add_function(wrap_pyfunction!(cliffs::cliff_cut, m)?)?;
     m.add_function(wrap_pyfunction!(fbx::fbx_scene, m)?)?;
     m.add_class::<cache::CacheWriter>()?;

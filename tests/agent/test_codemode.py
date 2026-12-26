@@ -240,6 +240,7 @@ def test_cancel_stops_a_script_and_rolls_it_back(engine):
 
 
 # -- 7. look -----------------------------------------------------------------------------------------------------
+@pytest.mark.usefixtures("vulkan")
 def test_look_returns_pictures_and_drops_a_fifth(engine):
     from orrunfx.render.preview import ensure_qt
 
@@ -253,6 +254,7 @@ def test_look_returns_pictures_and_drops_a_fifth(engine):
     assert len(r["pictures"]) == 1
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_mcp_run_script_carries_the_pictures_scaled_to_1568(tmp_path):
     from mcp import Client
 
@@ -283,6 +285,7 @@ def _recipes() -> list[tuple[str, str]]:
     return out
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("title,code", _recipes(), ids=[t for t, _ in _recipes()])
 def test_every_recipe_in_the_code_mode_guide_runs(engine, title, code):
     from orrunfx.render.preview import ensure_qt

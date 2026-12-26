@@ -14,6 +14,7 @@ def _engine():
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_create_a_breakable_and_simulate_it():
     e = _engine()
     nodes = {n["id"]: n["type"] for n in e.describe_graph()["nodes"]}
@@ -52,6 +53,7 @@ def test_scene_files_keep_breakables(tmp_path):
     assert e2.get_object("wall")["material"] == "brick"
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_modeled_solid_breaks_too_and_lives_in_the_scene():
     e = Engine()
     v, f = box_mesh((0.2, 0.2, 0.2))
@@ -69,6 +71,7 @@ def test_a_modeled_solid_breaks_too_and_lives_in_the_scene():
     assert "block" not in e.scene.object_names()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_usd_cache_holds_every_piece_with_its_broken_faces(tmp_path):
     pxr = pytest.importorskip("pxr")
     pytest.importorskip("pxr.UsdGeom")

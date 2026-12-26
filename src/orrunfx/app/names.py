@@ -140,6 +140,19 @@ DOPE: dict[str, Any] = {  # the Dope Sheet (scene_dope.py)
     "select_all": "Select all keys",
 }
 
+FEATHERS = {  # Add > Feathers
+    "menu": "Feathers",
+    "cover": "On the Picked Shape",
+    "cover_entry": "Add feathers to the picked shape",
+    "cover_tip": "Cover the picked shape with feathers that lie on each other and never cut through",
+    "wing": "Wing",
+    "wing_entry": "Add wing",
+    "wing_tip": "A wing of feathers that opens and closes with Fold on its Main Feathers node",
+    "other_wing": "Wing for the Other Side",
+    "other_wing_entry": "Add wing for the other side",
+    "other_wing_tip": "The other wing of a pair",
+}
+
 GROOM = {  # the Groom verb: the shelf's Groom tab (brushes), the Groom tool's notices
     "tab": "Groom",
     "verb_tip": "Groom hair and fur: pick a brush on the shelf and drag on the skin. Shift smooths, Ctrl inverts",

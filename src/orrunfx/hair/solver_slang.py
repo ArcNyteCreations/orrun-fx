@@ -4,7 +4,7 @@
 A substep is one recorded command buffer: fibres, hair touching hair, cloth over hair, wet hair. The kernels read one
 struct (``_info``) with every address and number, written before each step, so a recording is made again only when a
 part of the pass is switched on or its buffers' sizes change. Air is sampled where the gas keeps it
-(shaders/hair_gas.slang), a Warp gas or liquid is copied over.
+(shaders/hair_gas.slang), a Warp liquid is copied over.
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ class SlangHairGrid:
 class SlangClothContact(ClothBase):
     """Cloth over hair (hair/cloth_contact.py has the method); it takes its buffers from the solver it is used in."""
 
-    def __init__(self, device: str = "", friction: float = 0.3):
+    def __init__(self, friction: float = 0.3):
         self.friction = float(friction)
         self.nc, self.nt = 0, 0
         self.a: Any = None  # base, vel, pts, prev, half, tri, J (int64), hits, tau
@@ -185,7 +185,8 @@ class SlangClothContact(ClothBase):
 class SlangWet(Wet):
     """Wet hair (hair/wet.py has the method): the arrays; the passes run in the substep."""
 
-    def _engine(self, solver) -> None:
+    def __init__(self, solver, density, roots, dry_time: float = 1200.0):
+        super().__init__(solver, density, roots, dry_time)
         self.near = SimpleNamespace(grid=HashGrid(solver.sim.rp, 64, 64, 64, solver.S * solver.n))
 
 
@@ -193,7 +194,7 @@ class SlangFibreSolver(FibreSolver):
     def __init__(self, *args, **kw):
         from ..simkit.vkreplay import Replay
 
-        dev = simdev.sim_device()
+        dev = simdev.need_sim_device("Simulated hair and fur")
         rp = Replay(dev)
         self.sim = SimpleNamespace(dev=dev, rp=rp, k=Kernels.get(rp, "hair.slang", ENTRIES), info=buffer(dev, INFO.size),
                                    recs={}, dummy=buffer(dev, 64, np.zeros(16, np.float32)), liquid=None, made_for=None,
@@ -325,10 +326,7 @@ class SlangFibreSolver(FibreSolver):
     # -- stepping ---------------------------------------------------------------------------------------------------
     def _sample_air(self, field, h: float) -> None:
         """Wind at the points, and the heat they take from a hot gas (hair/heat.py)."""
-        gas = getattr(field, "gas", None)
-        if gas is None:  # Warp arrays (gas.coupling.GasField)
-            self._sample_warp(field, h)
-            return
+        gas = field.gas
         g, r, n = gas.grid, gas.r, self.S * self.n
         if "hair_wind" not in r.k:
             r.k.update(Kernels.get(r.rp, "hair_gas.slang", GAS_ENTRIES))
@@ -358,26 +356,6 @@ class SlangFibreSolver(FibreSolver):
         """The wind of force objects at the points, where no gas is coupled."""
         self._reader().run("fp_wind", self.S * self.n, x=self.x.buf.b, out=self._wind_pt.buf.b, row=self.force_row,
                            v=None if self.wet is None else self.wet.phi.buf.b, rows=int(self.wet is not None))
-
-    def _sample_warp(self, field, h: float) -> None:
-        import warp as wp
-
-        from .air import sample_wind
-
-        dev = field.u.device
-        vec: Any = lambda a: wp.array(a.numpy(), dtype=wp.vec3, device=dev)  # noqa: E731
-        x, wind = vec(self.x), wp.zeros(self.S * self.n, dtype=wp.vec3, device=dev)
-        sample_wind(field, x, wind)
-        self._wind_pt.assign(wind.numpy() + self._force_wind(self.x.numpy()))
-        if field.temperature is None:
-            return
-        if self.heat is None:
-            self.heat = Heat(self, self._dens)
-        flt = lambda a: wp.array(a.numpy(), dtype=float, device=dev)  # noqa: E731
-        T, char = flt(self.heat.T), flt(self.heat.char)
-        self.heat.launch(field, x, vec(self.v), wind, flt(self.radius), flt(self.heat._rho_c), h, T, char)
-        self.heat.T.assign(T.numpy())
-        self.heat.char.assign(char.numpy())
 
     def _take_liquid(self) -> None:
         """The liquid's particles now, on this device (the SPH solver is on Warp; the FLIP water is here already)."""

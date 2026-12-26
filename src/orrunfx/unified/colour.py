@@ -491,34 +491,12 @@ def _dilate_flat(img, filled, offset, rx, ry):
     return img
 
 
-def _dilate(img: np.ndarray, filled: np.ndarray, use_native: bool | None = None) -> np.ndarray:
-    """Fill each tile's empty texels from filled neighbours (so bilinear reads never mix in black). The compiled
-    core's ``tile_dilate`` gives the same bits."""
-    if native.wants("tile_dilate", use_native) and img.dtype == np.float32 and img.ndim == 4:
-        core = native._core
-        assert core is not None
-        img, filled = core.tile_dilate(np.ascontiguousarray(img), np.ascontiguousarray(filled, bool))
-    else:
-        img, filled = _dilate_np(img, filled)
+def _dilate(img: np.ndarray, filled: np.ndarray) -> np.ndarray:
+    """Fill each tile's empty texels from filled neighbours (so bilinear reads never mix in black)."""
+    img, filled = native.core("tile_dilate").tile_dilate(np.ascontiguousarray(img, np.float32), np.ascontiguousarray(filled, bool))
     if not filled.all():  # a tile with no texels at all cannot happen; keep it safe anyway
         img[~filled] = img[filled].mean(0) if filled.any() else 0.0
     return img
-
-
-def _dilate_np(img: np.ndarray, filled: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    img, filled = img.copy(), filled.copy()
-    for _ in range(img.shape[1] + img.shape[2]):
-        if filled.all():
-            break
-        acc = np.zeros_like(img)
-        cnt = np.zeros(filled.shape, np.float32)
-        for ax, sh in ((1, 1), (1, -1), (2, 1), (2, -1)):
-            acc += np.roll(img * filled[..., None], sh, ax)
-            cnt += np.roll(filled, sh, ax).astype(np.float32)
-        new = ~filled & (cnt > 0)
-        img[new] = acc[new] / cnt[new][:, None]
-        filled |= new
-    return img, filled
 
 
 # -- scoring ------------------------------------------------------------------------------------------------------
@@ -568,12 +546,6 @@ def measure(parts: list[Part], train: int | None = None, test: int = 1_000_000, 
             "texture_bytes": texture_bytes(parts), "textures": len({id(pt.texture) for pt in parts}),
             "texels_on_surface": texels, "train_points": train, "test_points": test,
             "rows": rows}
-
-
-def at_budget(result: dict, store: str, budget: int) -> dict | None:
-    """The most accurate row of ``store`` that fits in ``budget`` bytes."""
-    ok = [r for r in result["rows"] if r["store"] == store and r["bytes"] <= budget]
-    return max(ok, key=lambda r: r["psnr_db"]) if ok else None
 
 
 # -- pictures -----------------------------------------------------------------------------------------------------

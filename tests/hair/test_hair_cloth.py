@@ -13,6 +13,8 @@ from orrunfx.hair.cloth_contact import ClothContact
 from orrunfx.hair.solver import FibreParams, FibreSolver
 from orrunfx.scene.scene import Garment, MeshCollider, Panel
 
+pytestmark = pytest.mark.usefixtures("vulkan")
+
 
 def _hanging(S=5, n=11, length=0.1) -> Strands:
     P = np.zeros((S, n, 3))
@@ -40,8 +42,8 @@ def _sheet(z: float, size=0.4, cells=20):
 def test_a_rising_sheet_sweeps_hanging_hair_up_and_lets_none_through():
     """Gate: a sheet rising at 0.5 m/s through hanging fibres pushes every free point up ahead of it; none ends
     below the sheet until the sheet reaches the roots, which are held to the skin."""
-    s = FibreSolver(_hanging(), FibreParams(hold=0.0), device="cpu")
-    s.cloth = ClothContact("cpu")
+    s = FibreSolver(_hanging(), FibreParams(hold=0.0))
+    s.cloth = ClothContact()
     pts, tri = _sheet(-0.15)
     vel = np.tile([0.0, 0.0, 0.5], (len(pts), 1))
     pushed = 0
@@ -56,9 +58,9 @@ def test_a_rising_sheet_sweeps_hanging_hair_up_and_lets_none_through():
 
 
 def test_a_sheet_out_of_reach_changes_nothing():
-    a = FibreSolver(_hanging(), FibreParams(hold=0.5), device="cpu")
-    b = FibreSolver(_hanging(), FibreParams(hold=0.5), device="cpu")
-    b.cloth = ClothContact("cpu")
+    a = FibreSolver(_hanging(), FibreParams(hold=0.5))
+    b = FibreSolver(_hanging(), FibreParams(hold=0.5))
+    b.cloth = ClothContact()
     pts, tri = _sheet(-0.5)
     b.cloth.set_surface(pts, np.zeros_like(pts), tri, np.full(len(tri), 1e-3))
     for _ in range(6):
@@ -273,18 +275,6 @@ def test_two_way_cloth_rests_on_the_hairs_volume_as_it_moves():
     out = wp.zeros(len(x), dtype=wp.int32, device="cpu")
     wp.launch(_inside, len(x), [hull.id, wp.array(x, dtype=wp.vec3, device="cpu"), 1e-3, out], device="cpu")
     assert out.numpy().sum() == 0
-
-
-def test_hair_object_version_1_keeps_the_cloth_off_the_hairs_volume():
-    """A scene saved with Hair Object version 1 keeps its old two-way behaviour (docs/SCENE_FORMAT.md)."""
-    from pathlib import Path
-
-    e = Engine()
-    out = e.load_scene(str(Path(__file__).parent.parent / "data" / "scenes" / "format6-hair-object-v1.orrun"))
-    assert out["outdated_nodes"] == ["mane"]
-    assert [h.cloth_rests_on_hair for h in e.scene.hair] == [False]
-    e.step(1)
-    assert e.sim.solvers["cloth"]._hair_volumes == {} and e.sim.solvers["hair"].volume_hulls() == {}
 
 
 @pytest.mark.gpu

@@ -35,7 +35,7 @@ and old commands that edit a key keep its handles. More interpolations:
 | `sine` `quad` `cubic` `quart` `quint` `expo` `circ` `back` `elastic` `bounce` | Penner easings; `e` is `in`, `out`, `in_out` or `auto` (out for back, elastic, bounce) |
 
 A channel can also be a dict `{"keys": [...], "extrapolation": "hold" | "linear" | "cycle" | "cycle_offset" |
-"bounce", "modifiers": [...]}` with modifiers `noise`, `stepped`, `limits`, `cycles`.
+"bounce", "modifiers": [...]}`; see [Modifiers](#modifiers). A node's channels keep their keys in `anim` and the rest beside them in `curves`.
 
 ## One store, evaluated at any time (`orrunfx.anim`)
 
@@ -89,6 +89,52 @@ physics_ghost("hero")["spans"]                                                  
 physics_accept("hero", weight=0.8)
 anim_score("hero")                                                              # foot slide, balance, flight, limits
 ```
+
+## Clean up captured motion
+
+Pick a character, right-click a key in Curves or the Dope Sheet and choose **Clean Up > Clean Up Motion**. In one undo step it repairs
+flips, takes the shake out, keeps the feet where they stand, and leaves few keys, each a whole pose. More *Allowed Change* gives fewer keys.
+It cleans the keys; layers stay on top as they are.
+
+The same menu works on any chosen keys, of characters and of everything else:
+
+| Tool | What it does |
+| --- | --- |
+| Smooth (Gaussian), Butterworth Smooth | the same keys, evened out |
+| Decimate (Ratio), Decimate (Allowed Change), Clean Keyframes | fewer keys, the same motion, and the rest untouched when only some keys are chosen |
+| Discontinuity (Euler) Filter | turns that jump by 360 degrees between keys no longer spin round |
+| Bake Channels | a key on every frame, modifiers worked in |
+
+```
+anim_clean_up("hero", shake=1.0, allowed=2.0)                  # or keys=20 for at most 20
+anim_smooth("hero/upperarm.L.rx", method="butterworth", cutoff=3.0)
+anim_decimate("crate/position.z", mode="error", allowed=0.01)
+anim_fix_flips("hero")
+```
+
+## Modifiers
+
+A modifier changes what a curve plays and leaves its keys alone. The **Modifiers** button of the Curves panel lists those of the chosen
+curve, worked from top to bottom. Blender's are all there (Generator, Built-in Function, Envelope, Cycles, Noise, Limits, Stepped
+Interpolation, Smooth), and two more: **Lag** trails behind the keys, and **Spring** swings past them and settles. Each can be muted, mixed
+in by Influence, and limited to a range of frames that it blends into and out of.
+
+A frame plays the same whether you jump to it or play up to it. On a node, an expression works on the keys first and the modifiers on
+what it gives. For a whole object that trails or wobbles, see [CONSTRAINTS.md](CONSTRAINTS.md).
+
+## Many keys at once in Curves
+
+| What | How |
+| --- | --- |
+| One more key, or one less | Shift+click |
+| What a box touches; everything; nothing | drag over empty space; A; Alt+A |
+| Move, scale from the playhead | G, S, or drag a chosen key; X or Y for one direction; type a number; Esc puts it back |
+| Copy, paste at the playhead, duplicate | Ctrl+C, Ctrl+V, Shift+D |
+| Delete | X or Delete |
+| Interpolation, easing, handle type | right-click |
+| Slider tools: Scale Average, Push Pull, Blend to Neighbor, Shear, Time Offset | right-click |
+
+They work on every chosen channel, and one drag is one undo step.
 
 ## Expressions
 

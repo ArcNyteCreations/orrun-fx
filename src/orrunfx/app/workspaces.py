@@ -75,7 +75,6 @@ WORKSPACES: tuple[Workspace, ...] = (
 )
 
 BY_NAME = {w.name: w for w in WORKSPACES}
-GROUP_LABELS = {"character": "Character"}
 
 
 def enabled() -> list[Workspace]:

@@ -29,10 +29,6 @@ OPS = ("bend", "twist", "taper", "stretch", "wave", "lattice", "curve", "noise",
 MAX_LATTICE = 4
 
 
-def _other(axis: int, toward: int) -> int:
-    return 3 - axis - toward
-
-
 def check(n: dict) -> None:
     from .recipe import RecipeError
 
@@ -236,7 +232,10 @@ def _lattice_offset(n: dict, q: np.ndarray) -> np.ndarray:
     off = np.asarray(n["offsets"], np.float64).reshape(c[2], c[1], c[0], 3)
     u = (q - lo) / (hi - lo)
     bu, bv, bw = _bern(c[0], u[:, 0]), _bern(c[1], u[:, 1]), _bern(c[2], u[:, 2])
-    return np.einsum("ni,nj,nk,kjid->nd", bu, bv, bw, off)
+    # one direction after the other: all three in one einsum takes a hundred times as long
+    a = (bw @ off.reshape(c[2], -1)).reshape(len(q), c[1], -1)
+    a = np.einsum("nj,njx->nx", bv, a).reshape(len(q), c[0], 3)
+    return np.einsum("ni,nid->nd", bu, a)
 
 
 def lattice_slope(n: dict) -> float:

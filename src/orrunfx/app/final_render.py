@@ -26,8 +26,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
@@ -35,7 +34,7 @@ from ..core import render_options as RO
 from ..core import scene_view
 from ..core.camera_commands import take_output
 from ..core.render_camera import camera_of
-from ..audio.voice.onto_video import lines_of, problem
+from ..audio.voice.onto_video import problem, sounds_of
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
 
@@ -58,6 +57,9 @@ def view_camera(viewport, size: tuple[int, int] | None = None) -> O.ShotCamera:
     return out
 
 
+STOP_WAIT_MS = 15_000  # how long a stopped render may take to keep what it has; the first shader compile can't be asked to stop
+
+
 def render_shape(scene) -> tuple[int, int]:
     """(width, height) of a render without a camera node, wider for pixels that aren't square."""
     w, h = RO.picture_size(scene.render)
@@ -71,8 +73,9 @@ def neighbour_snaps(frame_at, frame: int, on: bool) -> tuple:
     return frame_at(frame - 1), frame_at(frame + 1)
 
 
-def render_look(viewport):
-    f = getattr(viewport, "render_look", None)
+def render_look(viewport, whole: bool = False):
+    """The light of what ``viewport`` shows; ``whole``: with every lamp, also while one is on Solo (as files are rendered)."""
+    f = (getattr(viewport, "_whole_look", None) if whole else None) or getattr(viewport, "render_look", None)
     if callable(f):
         return f()
     from ..look import studio_look
@@ -109,14 +112,14 @@ def display_colour(viewport) -> tuple:
 def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fine: bool = True, objects: bool = True) -> O.Shot:
     """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
     its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids). ``fine``: paint shown
-    as a quick picture is cooked in full first (not for the view's own frames). ``objects``: with the scene's other objects."""
+    as a quick picture is cooked in full first and every lamp shines (not for the view's own frames). ``objects``: with the scene's other objects."""
     snap = getattr(viewport, "snapshot", None)
     from ..core.effects import carried
     from ..core.move_nodes import unmoved
     from ..weather.cover import adapted
     from .field_store import VIEW_CELLS, bake
 
-    shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport), snap),
+    shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport, whole=fine), snap),
                   camera=camera if camera is not None else view_camera(viewport),
                   hidden=frozenset(getattr(viewport, "hidden", ()) or ()),
                   frame=int(getattr(snap, "frame", 0) or 0), tank=bool(getattr(viewport, "show_tank", True)))
@@ -305,6 +308,7 @@ class FinalRender(QObject):
         self.results: list[dict] = []
         self.tmp: tempfile.TemporaryDirectory | None = None
         self.output = ""
+        self._stopped = False
         self._line.connect(self._on_line)
 
     def busy(self) -> bool:
@@ -341,7 +345,7 @@ class FinalRender(QObject):
 
             shown = [f for _, f in RO.frame_pairs(rs, frames or [])]
             if why := (video_problem(clip, g) or video_sizes(scene, rs, shown, camera)
-                       or problem(lines_of(scene, shown), str(g.get("video_sound") or ""))):
+                       or problem(sounds_of(scene, shown), str(g.get("video_sound") or ""))):
                 win.notice(f"Not rendered: {why}", 8000)
                 return False
         motion = win.engine.motion
@@ -395,10 +399,12 @@ class FinalRender(QObject):
                 stills.append(png)
                 if clip and len(stills) == len(pairs):
                     more["video"] = {"path": clip, "frames": stills, "fps": float(scene.settings.fps),
-                                     "lines": lines_of(scene, [f for _, f in pairs])}
+                                     "lines": sounds_of(scene, [f for _, f in pairs])}
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
-                O.write_job(path, built, per_frame, exr, png, float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0)), **more)
-                self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files})
+                exposure = float(getattr(shot.look, "exposure", 0.0)) + float(lens.get("exposure", 0.0))
+                O.write_job(path, built, per_frame, exr, png, exposure, **more)
+                self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png, "files": files, "look": {
+                    "view": settings.view, "display": settings.display, "exposure": exposure, "options": dict(settings.options or {})}})
         finally:
             if keep is not None:
                 win._scrub(keep)
@@ -457,6 +463,15 @@ class FinalRender(QObject):
             return f"Preparing {what}. The first render after the app starts can take a few minutes"
         return f"Rendering {what}: {done} of {self.spp} samples"
 
+    def _goes_on(self) -> bool:
+        """Whether something is kept of the picture that was stopped: the next render starts from there."""
+        from ..render.tiles import folder_for
+
+        if len(self.results) >= len(self.jobs):
+            return False
+        job = self.jobs[len(self.results)]
+        return any(folder_for(job["exr"] or job["png"]).glob("tile_*.npz"))
+
     def _on_line(self, line: str) -> None:
         kind, _, rest = line.partition(" ")
         if kind == "RENDER_PROGRESS":
@@ -470,19 +485,29 @@ class FinalRender(QObject):
             if code != 0 and len(self.results) < len(self.jobs):  # stopped in the middle of a frame
                 RO.unclaim(self.jobs[len(self.results)]["files"])
             out = {"jobs": self.jobs, "results": self.results, "notes": self.notes, "code": code,
-                   "stopped": getattr(self, "_stopped", False)}
+                   "stopped": self._stopped, "goes_on": self._stopped and self._goes_on()}
             self._stopped = False
             if self.tmp is not None:
                 self.tmp.cleanup()
                 self.tmp = None
             self.finished.emit(out)
 
-    def stop(self) -> bool:
+    def stop(self, now: bool = False) -> bool:
+        """Stops the render: the worker keeps what it has of the picture first, within STOP_WAIT_MS. ``now``, or asked again: at once."""
         p = self.proc
         if p is None or p.poll() is not None:
             return False
+        if self._stopped or now or self.tmp is None:
+            self._stopped = True
+            p.kill()
+            return True
         self._stopped = True
-        p.kill()
+        self.progress.emit("Stopping")
+        try:
+            (Path(self.tmp.name) / O.STOP_FILE).touch()
+        except OSError:
+            p.kill()
+        QTimer.singleShot(STOP_WAIT_MS, self, lambda: p.kill() if p is self.proc and p.poll() is None else None)
         return True
 
 
@@ -805,39 +830,9 @@ class RenderSettingsDialog(QDialog):
         return True
 
 
-class RenderResult(QDialog):
-    """The finished picture (the display PNG), with where its files went."""
-
-    def __init__(self, parent, png: str, exr: str | None, notes: list[str], seconds: float, denoised: bool,
-                 video: str | None = None):
-        super().__init__(parent)
-        self.setObjectName("renderResult")
-        self.setWindowTitle(f"Render: {Path(png).name}")
-        lay = QVBoxLayout(self)
-        files = f"Saved {video or png}" + (f" and {exr}" if exr else "")
-        info = QLabel(f"{files}  ·  {seconds:.0f} s{'  ·  denoised' if denoised else ''}")
-        info.setObjectName("faint")
-        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        lay.addWidget(info)
-        for n in notes:
-            lab = QLabel(n)
-            lab.setObjectName("faint")
-            lab.setWordWrap(True)
-            lay.addWidget(lab)
-        pic = QLabel()
-        pic.setPixmap(QPixmap(png))
-        if pic.pixmap().isNull():  # a video, or a format the window can't show
-            pic.setText("Open the file to see it")
-        area = QScrollArea()
-        area.setWidget(pic)
-        lay.addWidget(area, 1)
-        px = pic.pixmap()
-        self.resize(min(1600, px.width() + 40), min(1000, px.height() + 100 + 20 * len(notes)))
-
-
 def render_main(argv: list[str]) -> int:
     """``python -m orrunfx.app --render <jobs>``: the render worker."""
     return O.worker_main(argv)
 
 
-__all__ = ["FinalRender", "RenderResult", "RenderSettingsDialog", "render_main", "shot_from_view"]
+__all__ = ["FinalRender", "RenderSettingsDialog", "render_main", "shot_from_view"]

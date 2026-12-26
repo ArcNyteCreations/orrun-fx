@@ -508,9 +508,3 @@ class FurMaker:
             near = nr.to_numpy().view(np.int32)[:F].copy()
         self.last_stats = {"made": len(rows), "of": len(self.b)}
         return FurFrame(pts, wid, rows, near, self.b.kind, self.b.ids[rows])
-
-
-def make_fur(binding: FurBinding, skin_points, skin_tris, guide_points, params: FurParams | None = None,
-             cam: Camera | None = None, device: str | None = None) -> FurFrame:
-    """One frame of fur (a FurMaker for many frames keeps its GPU arrays)."""
-    return FurMaker(binding, skin_tris, params, device).make(skin_points, guide_points, cam)

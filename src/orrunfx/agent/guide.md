@@ -32,6 +32,11 @@ inside another, cloth through a body, a splash that never happens).
   `scene_image` before and after an edit and compare their paths to check the edit did what you meant.
 - `graph_image()`: the node graph, with problems outlined in red.
 
+Matching a photo: `photo_match(picture)` makes a camera for it; stand it roughly right with `aim_camera`, then `photo_known(points=[{"px": [x, y], "at": [X, Y, Z]}])`
+or lines, or `photo_solve(skyline=True, any_direction=True)` to go by the terrain. `photo_outline(name, clicks=[[x, y]])` traces a thing (`same_colour=True` for
+everything alike), `photo_solve(skyline=True, shoreline=name)` also finds the place by a lake's edge, `photo_paint(outline)` paints it on the terrain as a map, and
+`photo_picture()` shows how it all lies. Details: docs/PHOTO.md.
+
 Shots are cameras made of nodes: `create_camera(shot="giant", subject="troll")` adds a ready one (`list_shots`), `direct_camera` adds
 steps to it (`[{"do": "move", "move": "push in", "amount": 2}]`), `focus_camera` sets what is sharp, `cut_to_camera` cuts and `render_takes` renders every camera from one
 simulation. Moving a camera never re-runs a simulation. Settings: `set_view_settings` (guides, safe areas) and `set_render_settings`.
@@ -430,6 +435,21 @@ fx = create_effect(kind="portal", position=[0, 0, 1], size=1.0)
 set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # any setting in fx["params"]
 ```
 
+`create_effect(kind="flock")` is a flock on a path: the node `flock` steers particles round each other, things to avoid, goals and leaders (`docs/EFFECTS.md`, Flocks). To put another shape on each boid, disconnect the dart from `fx["nodes"]["copies"]` and connect yours to its `things`; its setting `face` says which side of the shape is the front.
+### Piles, reference pictures and cables
+
+`settle_objects` lets objects fall until they lie still and leaves them there: real contact, so nothing floats or overlaps. Put things roughly over a table and settle them, instead of working out heights. `drop_copies` makes a pile from a few objects. Check `still`, `gap` and `overlap` in the reply. `add_reference_pictures` stands pictures round a place to model against. `hang_cable` and `hang_on_cable` string ropes, cables and chains, with lanterns or washing. More: `docs/PLACING.md`.
+
+```python
+basket = library_place(ref="prop:wicker_basket_01", position=[0, 0, 0])["nodes"][0]
+apple = library_place(ref="prop:food_apple_01", position=[1, 0, 0])["nodes"][0]
+drop_copies([apple], count=12, on=basket, random_size=0.1)
+line = hang_cable([-3, 0, 3], [3, 0, 3.2], kind="rope", sag=0.4)
+hang_on_cable(line["id"], hang="bulbs", count=10)
+add_reference_pictures({"front": "refs/front.png", "side": "refs/side.png"}, height=1.8)
+```
+Sparks, dust or an explosion where things hit each other: `effect_at_hits(kind="sparks", of="sword", against="shield")` plays the shot, finds each hit's frame and place, and sets the effect off there. After changing the shot, `find_hits(node=...)` refreshes its Hits node. `crack_along(name="wall", points=[[x, y, z], ...])` draws the line a breakable breaks along.
+
 ### Taps, hoses and drains
 
 `create_tap` brings water in or takes it out: tap, hose, shower, burst, spring (a box kept full), drain, pump. It is a Water node with `flow` set to `inflow` or `outflow`, and it joins the scene's full water (not a river). Water leaves along the shape's own Z.
@@ -441,6 +461,8 @@ create_tap(preset="hose", name="hose", attach_to="arm", position=[0, 0, 0.1], ro
 set_keyframe(node="tap", param="on", frame=48, value=0)   # shut it; litres, speed, lo, hi, rotation play too
 create_tap(preset="drain", name="plughole", position=[0, 0, 0.03])
 water_from_model(node="jug", use="inflow", litres=2)   # any field model: use="body" fills it, "outflow" drains through it
+smoke_from_model(node="statue", effect="fire")   # smoke, fire, mist or explosion out of a model; a My Map node: mist off a drawn shore (skin=3 keeps to its rim)
+pour_from_model(node="jug", material="sand", litres=2, lasts=4)   # sand, powder_snow, packed_snow, mud or jelly; use="body" fills it
 ```
 
 ### Game windows in the scene: status, level up, quests, warnings

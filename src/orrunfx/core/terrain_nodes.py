@@ -17,6 +17,8 @@ from functools import partial
 
 from ..fields import ground as FG
 from ..fields.ground import MATERIALS as FG_MATERIALS
+from ..terrain.snow import DEFAULTS as SNOW_DEFAULTS
+from ..terrain.snow import KINDS as SNOW_KINDS
 from ..rocks.types import TYPES as ROCK_TYPES
 from ..terrain import patterns as PT
 from ..terrain import presets as TP
@@ -406,6 +408,56 @@ def _terrain_material(ctx, inputs, p):
     """Splat weights by rule: rock on steep ground, scree below cliffs, sand by water, grass and dirt by height
     and rain, snow from Climate. Six weights that sum to one: rock, scree, dirt, grass, sand, snow."""
     return _stage(ctx, inputs, {"kind": "material", **{k: p[k] for k in p}})
+
+
+# -- painted areas (docs/plans/painted-areas.md) ------------------------------------------------------
+MAP_IN = Socket("map", "own_map")
+
+
+def _area(ctx, inputs, s: dict) -> dict:
+    """A stage that works where a map of the user's own says so, a mask, or both."""
+    m = inputs.get("map")
+    if m is not None:
+        if any(k["kind"] == "fill" for k in m.data["marks"]):
+            raise GraphError(f"node {ctx.node_id!r}: a map that is filled from the land can't cover the same land; use a Terrain Mask for "
+                             "that, and lines, areas, spots or paint on the map")
+        s["map"] = {"kind": "mask", "source": "map", "map": m.text, "frame": m.frame}
+    return _stage(ctx, inputs, s)
+
+
+@node("terrain_snow", "Terrain Snow", "terrain", "terrain", inputs=[TERRAIN_IN, MAP_IN, MASK_IN], outputs=[TERRAIN_OUT],
+      params={"type": ParamSpec("Snow", choices=tuple(SNOW_KINDS), help="fresh: soft and white; wind-packed: ridges cut by the wind; old: summer snow with hollows melted by the sun"),
+              "depth": _m("Depth", 0.0, 100.0, (0.0, 4.0), 0.05, 2, help="How thick it lies where the map is 1"),
+              "edge": _m("Edge width", 0.0, 50.0, (0.05, 3.0), 0.05, 2, help="How far in from the outline it takes to rise to its full depth"),
+              "smooth": _m("Levels over", 0.1, 200.0, (0.5, 20.0), 0.1, 1, help="Hollows and humps up to this wide are filled and covered"),
+              "fill": _m("Fill hollows", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "0: the same depth over every bump; 1: a level top, deep in hollows, with the highest stones bare"),
+              "holds": _m("Holds to", 0.0, 90.0, (20.0, 70.0), 1.0, 0, "°", "Steeper ground than this sheds its snow"),
+              "uneven": _m("Uneven depth", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Drifts: thicker here, thinner there"),
+              "relief": _m("Surface relief", 0.0, 10.0, (0.0, 2.0), 0.05, 2, "x", "Height of the swells, wind ridges or sun hollows, x their real size"),
+              "cups": _m("Sun hollows", 0.05, 5.0, (0.15, 1.2), 0.05, 2, help="How wide the hollows in old snow are"),
+              "wind": _m("Wind towards", -360.0, 360.0, (0.0, 360.0), 1.0, 0, "°", "The way the ridges of wind-packed snow run"),
+              "dirt": _m("Dirt", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Dust and small stones lying on it")},
+      defaults=dict(SNOW_DEFAULTS),
+      summary="{type} snow, {depth} deep")  # fmt: skip
+def _terrain_snow(ctx, inputs, p):
+    """Real snow on the land, as thick as you say, where your map says: paint it, draw round it, or trace it from a photo. It is part
+    of the ground, not a colour on it: it fills hollows, thins out to an edge, leaves steep rock bare, and has the ground's finest
+    detail near the camera. With no map or mask it lies everywhere."""
+    return _area(ctx, inputs, {"kind": "snow", **{k: p[k] for k in p}})
+
+
+@node("terrain_cover", "Terrain Cover", "terrain", "terrain", inputs=[TERRAIN_IN, MAP_IN, MASK_IN], outputs=[TERRAIN_OUT],
+      params={"material": ParamSpec("Material", choices=tuple(m for m in MATERIALS if m != "snow"), help="What the ground is made of there"),
+              "strength": _m("Strength", 0.0, 1.0, (0.0, 1.0), 0.05, 2, ""),
+              "rough": _m("Broken edge", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Lets the edge run out in patches where the map is weaker"),
+              "rough_size": _m("Patch size", 0.05, 100.0, (0.2, 10.0), 0.1, 1),
+              "holds": _m("Holds to", 0.0, 90.0, (20.0, 90.0), 1.0, 0, "°", "Steeper ground than this keeps its own material")},
+      defaults={"material": "grass", "strength": 1.0, "rough": 0.5, "rough_size": 2.0, "holds": 90.0},
+      summary="{material} where the map says")  # fmt: skip
+def _terrain_cover(ctx, inputs, p):
+    """Makes the ground rock, scree, dirt, grass or sand where your map says, over what Terrain Auto Material chose. Several in a row
+    lie over each other in order."""
+    return _area(ctx, inputs, {"kind": "cover", **{k: p[k] for k in p}})
 
 
 @node("terrain_scatter", "Terrain Scatter", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],

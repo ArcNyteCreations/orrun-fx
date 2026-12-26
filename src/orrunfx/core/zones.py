@@ -58,7 +58,7 @@ MAX_PASSES = 100_000  # a for-each or repeat zone runs at most this many passes 
 MAX_BAKE_FRAMES = 100_000
 MAX_SIM_FRAMES = 20_000  # frames one cook of a simulation zone may run to catch up
 OVER = ("piece", "point", "primitive", "object", "copy")
-_I_RE = re.compile(r"\bI\b")
+
 
 
 @dataclass(frozen=True)
@@ -243,14 +243,6 @@ def _end_deps(run: G._Run, end: str) -> list[str]:
     return _plan(run, end)[1]
 
 
-def _uses_i(run: G._Run, steps: list[str]) -> bool:
-    key = ("uses_i", tuple(steps))
-    got = run.memo.get(key)
-    if got is None:
-        got = run.memo[key] = any(_I_RE.search(t) for k in steps for t in run.g.nodes[k].get("expr", {}).values())
-    return got
-
-
 def identity(run: G._Run, end: str) -> str:
     """A hash of everything upstream of ``end`` at every frame (types, settings, keys, expressions, wires) and
     the frame rate: a simulation zone's states stay valid while it is the same."""
@@ -267,7 +259,7 @@ def identity(run: G._Run, end: str) -> str:
     rows = []
     for k in sorted(seen):
         n = run.g.nodes[k]
-        rows.append([k, n["type"], n.get("version", 1), n["params"], n.get("anim", {}), n.get("expr", {}),
+        rows.append([k, n["type"], n.get("version", 1), n["params"], n.get("anim", {}), n.get("expr", {}), *([n["curves"]] if n.get("curves") else []),
                      bool(n.get("flags", {}).get("bypass")),
                      sorted([s.name, e["from"], e["out"]] for s in run.g.type_of(k).inputs for e in run.incoming(k, s.name))])
     got = run.memo[key] = hashlib.sha1(json.dumps([rows, run.fps], sort_keys=True).encode()).hexdigest()

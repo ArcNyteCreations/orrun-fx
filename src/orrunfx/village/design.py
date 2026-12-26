@@ -122,6 +122,9 @@ class Stair:
     ladder: bool = False
 
 
+CHIMNEYS = ("stack", "hood", "forge", "oven")  # the hearths that send a chimney up through the roof (an open one has a louvre)
+
+
 @dataclass
 class Hearth:
     part: int
@@ -656,7 +659,7 @@ def _windows(d: Design, K: dict, rng, st: Style, folk: People) -> None:
                 c = p.corners(len(p.storeys) - 1)
                 L = math.dist(c[side], c[(side + 1) % 4])
                 x = L / 2
-                if any(h.kind in ("stack", "forge", "oven") and h.part == n and (h.way[0] < 0 if side == 1 else h.way[0] > 0 if side == 3 else False) for h in d.hearths):
+                if any(h.kind in CHIMNEYS and h.part == n and (h.way[0] < 0 if side == 1 else h.way[0] > 0 if side == 3 else False) for h in d.hearths):
                     x += 0.95 * f
                 w = 0.5 * f
                 z = p.eaves + 0.55 * f

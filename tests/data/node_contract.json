@@ -199,6 +199,7 @@
    "bend": 0.0,
    "bounce": 0.0,
    "breaks": 0,
+   "cracks": "",
    "debris": 1.0,
    "density": 0.0,
    "detail": 0.05,
@@ -271,6 +272,7 @@
    "bend": 0.0,
    "bounce": 0.0,
    "breaks": 1,
+   "cracks": "",
    "debris": 1.0,
    "density": 0.0,
    "detail": 0.05,
@@ -1508,6 +1510,15 @@
    "shape": 0.0
   }
  },
+ "curves_from_splines@1": {
+  "inputs": [
+   "splines"
+  ],
+  "outputs": [
+   "curves"
+  ],
+  "params": {}
+ },
  "curves_kink@1": {
   "inputs": [
    "geometry",
@@ -1867,6 +1878,193 @@
    "seed": 0,
    "sharpness": 4.0,
    "tinted": false
+  }
+ },
+ "feather_layering@1": {
+  "inputs": [
+   "feathers",
+   "body",
+   "rest"
+  ],
+  "outputs": [
+   "feathers"
+  ],
+  "params": {
+   "gap": 0.4,
+   "max_lift": 35.0,
+   "passes": 4,
+   "side": "right over left",
+   "smooth": 6
+  }
+ },
+ "feather_paint@1": {
+  "inputs": [],
+  "outputs": [
+   "strokes"
+  ],
+  "params": {
+   "brush": "none",
+   "radius": 0.03,
+   "strength": 1.0,
+   "strokes": "[]"
+  }
+ },
+ "feather_shape@1": {
+  "inputs": [
+   "curves"
+  ],
+  "outputs": [
+   "type"
+  ],
+  "params": {
+   "balance": -1.0,
+   "bar_colour": [
+    0.75,
+    0.66,
+    0.52
+   ],
+   "bar_width": 0.3,
+   "barb_angle": 0.0,
+   "barb_curve": -1.0,
+   "barb_points": 9,
+   "bars": 0.0,
+   "base": -1.0,
+   "bow": 0.0,
+   "colour": [
+    0.42,
+    0.32,
+    0.24
+   ],
+   "cup": -1.0,
+   "density": 0.0,
+   "down": -1.0,
+   "down_colour": [
+    0.62,
+    0.58,
+    0.54
+   ],
+   "edge_colour": [
+    0.6,
+    0.5,
+    0.38
+   ],
+   "edge_share": 0.0,
+   "kind": "contour",
+   "length": 0.0,
+   "name": "",
+   "quill": -1.0,
+   "shaft": 0.0,
+   "shaft_colour": [
+    0.8,
+    0.72,
+    0.58
+   ],
+   "tip": -1.0,
+   "tip_colour": [
+    0.2,
+    0.14,
+    0.1
+   ],
+   "tip_share": 0.12,
+   "widest": -1.0,
+   "width": 0.0
+  }
+ },
+ "feather_strands@1": {
+  "inputs": [
+   "feathers",
+   "types",
+   "body"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "barbules": 20.0,
+   "colour_variation": 0.12,
+   "fill": 1.0,
+   "fluff": 1.0,
+   "gaps": 0.35,
+   "make": "texture",
+   "points": 0,
+   "roughness": 0.55,
+   "ruffle": 0.15,
+   "ruffle_up": 0.1,
+   "seed": 0,
+   "sheen": 0.15,
+   "shown": 0.2,
+   "split_depth": 0.6,
+   "split_size": 0.35,
+   "splits": 1.6,
+   "texture_size": 1536,
+   "tilt": 0.25,
+   "translucency": 0.35
+  }
+ },
+ "feather_trace@1": {
+  "inputs": [],
+  "outputs": [
+   "type"
+  ],
+  "params": {
+   "barb_angle": 0.0,
+   "barb_curve": -1.0,
+   "barb_points": 9,
+   "cup": -1.0,
+   "density": 0.0,
+   "down": -1.0,
+   "image": "",
+   "kind": "flight",
+   "length": 0.0,
+   "middle": false,
+   "name": "",
+   "shadow": true,
+   "shaft": 0.0,
+   "threshold": 0.0,
+   "turn_round": false
+  }
+ },
+ "feather_types@1": {
+  "inputs": [
+   "feathers",
+   "types",
+   "skin",
+   "strokes"
+  ],
+  "outputs": [
+   "feathers",
+   "types"
+  ],
+  "params": {
+   "amounts": "",
+   "bend": 1.0,
+   "mirror": false,
+   "own_length": false,
+   "painted": false,
+   "pick": "chance",
+   "seed": 0,
+   "size": 1.0,
+   "size_variation": 0.1
+  }
+ },
+ "feathers_between@1": {
+  "inputs": [
+   "main",
+   "arm"
+  ],
+  "outputs": [
+   "feathers"
+  ],
+  "params": {
+   "count": 24,
+   "row_count": 1.0,
+   "row_length": 0.55,
+   "row_rise": 0.005,
+   "row_shift": 0.002,
+   "rows": 2,
+   "seed": 0,
+   "underside": false,
+   "variation": 0.05
   }
  },
  "field_array@1": {
@@ -2960,6 +3158,95 @@
    "width": 0.35
   }
  },
+ "flock@1": {
+  "inputs": [
+   "geometry",
+   "path",
+   "goal",
+   "avoid",
+   "collider",
+   "leader"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "air_acc_max": 2.0,
+   "air_ave_max": 1.0,
+   "air_personal_space": 0.5,
+   "air_speed_max": 5.0,
+   "air_speed_min": 0.3,
+   "average": 0.5,
+   "avoid": 2.0,
+   "avoid_boids": true,
+   "avoid_predict": false,
+   "avoid_things": true,
+   "bank": 1.0,
+   "collision": 2.0,
+   "evaluation": "average",
+   "fear": 0.0,
+   "fear_distance": 3.0,
+   "fight": 3.0,
+   "fuzziness": 0.5,
+   "goal": 1.0,
+   "goal_predict": false,
+   "ground": true,
+   "ground_height": 0.0,
+   "group": "",
+   "height": 1.0,
+   "land_acc_max": 2.0,
+   "land_ave_max": 1.0,
+   "land_jump_speed": 0.0,
+   "land_personal_space": 0.5,
+   "land_smooth": 3.0,
+   "land_speed_max": 2.0,
+   "land_stick_force": 0.0,
+   "leader": 0.0,
+   "leader_distance": 1.0,
+   "leader_line": false,
+   "leader_queue": 0,
+   "level": 0.2,
+   "look_ahead": 1.0,
+   "match": 1.0,
+   "neighbours": 7,
+   "only_air": "",
+   "only_land": "",
+   "order": "avoid collision separate fight leader path goal match together speed",
+   "path": 1.5,
+   "path_width": 1.0,
+   "pitch": 1.0,
+   "seed": 0,
+   "separate": 1.5,
+   "sight": 5.0,
+   "speed": 0.6,
+   "together": 0.5,
+   "use_climb": false,
+   "use_flight": true,
+   "use_land": false,
+   "view": 300.0,
+   "wander": 0.2
+  }
+ },
+ "flock_fight@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "accuracy": 1.0,
+   "aggression": 2.0,
+   "distance": 20.0,
+   "flee_distance": 20.0,
+   "group": "",
+   "health": 1.0,
+   "range": 1.0,
+   "remove": true,
+   "seed": 0,
+   "strength": 0.5
+  }
+ },
  "fluid_block@1": {
   "inputs": [],
   "outputs": [
@@ -3041,6 +3328,20 @@
    "spot": "",
    "stretch": 0,
    "until": 0
+  }
+ },
+ "follow_feathers@1": {
+  "inputs": [
+   "feathers",
+   "rest",
+   "main"
+  ],
+  "outputs": [
+   "feathers"
+  ],
+  "params": {
+   "near": 4,
+   "roots": true
   }
  },
  "footprints@1": {
@@ -3885,21 +4186,38 @@
    "end": -1,
    "fire_power": 0.0,
    "fuel": 0.0,
+   "grow": 0.0,
    "heat_release": 0.0,
    "inflow_turbulence": 0.0,
    "mode": "max",
+   "model": "",
    "noise": 0.0,
    "noise_size": 0.25,
    "push_out": 0.0,
    "ride_push": 1.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "shape": "sphere",
    "size": [
     0.2,
     0.2,
     0.2
    ],
+   "skin": 0.0,
+   "speed": 0.0,
+   "spread": 0.0,
    "start": 0,
+   "substeps": 0,
    "temperature": 300.0,
+   "trail_least": 1.0,
+   "trail_size": 0.12,
+   "trail_speed": 12.0,
+   "trail_spread": 70.0,
+   "trail_time": 1.2,
+   "trails": 0,
    "velocity": [
     0.0,
     0.0,
@@ -4466,6 +4784,78 @@
   ],
   "params": {}
  },
+ "hang_along@1": {
+  "inputs": [
+   "curve",
+   "things"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": true,
+   "by": "count",
+   "count": 8,
+   "distance": 0.5,
+   "drop": 0.0,
+   "hang": "things",
+   "margin": 0.06,
+   "random_size": 0.0,
+   "random_turn": 0.0,
+   "seed": 0,
+   "size": 1.0,
+   "uneven": 0.0
+  }
+ },
+ "hanging_cable@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry",
+   "curve"
+  ],
+  "params": {
+   "by": "sag",
+   "end": [
+    2.0,
+    0.0,
+    2.5
+   ],
+   "end_on": "",
+   "gusts": 0.5,
+   "kind": "rope",
+   "length": 4.5,
+   "link_length": 0.0,
+   "link_width": 0.0,
+   "points": 64,
+   "sag": 0.4,
+   "seed": 0,
+   "sides": 10,
+   "start": [
+    -2.0,
+    0.0,
+    2.5
+   ],
+   "start_on": "",
+   "thickness": 0.02,
+   "weight": 0.0,
+   "wind": 0.0,
+   "wind_way": 90.0
+  }
+ },
+ "hits@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "again": 0.15,
+   "against": "",
+   "found": "",
+   "least_speed": 2.0,
+   "of": "",
+   "seconds": 3.0
+  }
+ },
  "hold_frames@1": {
   "inputs": [
    "geometry"
@@ -4521,6 +4911,7 @@
    "geometry"
   ],
   "params": {
+   "face": "off",
    "pick": -1,
    "point_size": false,
    "random_size": 0.0,
@@ -5273,6 +5664,58 @@
    "length": 1.0
   }
  },
+ "look_room@1": {
+  "inputs": [
+   "at",
+   "width",
+   "height",
+   "depth",
+   "move",
+   "seed",
+   "walls",
+   "floor",
+   "variety",
+   "daylight",
+   "lamps",
+   "lit",
+   "warmth",
+   "curtains"
+  ],
+  "outputs": [
+   "light",
+   "distance",
+   "lit",
+   "random"
+  ],
+  "params": {
+   "curtains": 0.35,
+   "daylight": 0.3,
+   "depth": 4.5,
+   "floor": [
+    0.32,
+    0.2,
+    0.12
+   ],
+   "furniture": true,
+   "height": 2.8,
+   "lamps": 1.0,
+   "lit": 0.4,
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "seed": 0.0,
+   "variety": 0.6,
+   "walls": [
+    0.75,
+    0.7,
+    0.62
+   ],
+   "warmth": 2800.0,
+   "width": 4.0
+  }
+ },
  "look_seen@1": {
   "inputs": [
    "shader"
@@ -5419,6 +5862,35 @@
    "glow_colour": [
     1.0,
     1.0,
+    1.0
+   ]
+  }
+ },
+ "main_feathers@1": {
+  "inputs": [
+   "arm"
+  ],
+  "outputs": [
+   "feathers",
+   "arm"
+  ],
+  "params": {
+   "arm_size": 1.0,
+   "bend": 12.0,
+   "count": 7,
+   "droop": 10.0,
+   "first": 0.12,
+   "fold": 0.0,
+   "folded_angle": 88.0,
+   "inner_angle": 95.0,
+   "inner_length": 0.16,
+   "other_side": false,
+   "outer_angle": 18.0,
+   "outer_length": 0.3,
+   "spread": 1.0,
+   "up": [
+    0.0,
+    0.0,
     1.0
    ]
   }
@@ -5975,6 +6447,7 @@
   ],
   "params": {
    "density": 0.0,
+   "flow": "body",
    "flow_index": 0.0,
    "friction_angle": 0.0,
    "hardening": 0.0,
@@ -5983,16 +6456,31 @@
     0.2,
     0.4
    ],
+   "inherit": 1.0,
+   "lasts": 5.0,
+   "litres": 0.0,
    "lo": [
     -0.2,
     -0.2,
     0.0
    ],
    "material": "sand",
+   "model": "",
+   "on": true,
    "poisson": 0.0,
+   "push_out": 0.0,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "seed": 0,
    "shape": "box",
+   "speed": 0.0,
+   "spread": 0.0,
+   "start": 0.0,
    "stiffness": 0.0,
+   "uneven": 0.0,
    "velocity": [
     0.0,
     0.0,
@@ -6535,6 +7023,26 @@
    "strength": 20.0
   }
  },
+ "particle_burst@1": {
+  "inputs": [
+   "geometry",
+   "hits"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": 0.5,
+   "bounce": 0.5,
+   "count": 150,
+   "full_speed": 6.0,
+   "life": 0.6,
+   "life_spread": 0.4,
+   "seed": 0,
+   "size": 0.003,
+   "spread": 4.0
+  }
+ },
  "particle_collide@1": {
   "inputs": [
    "geometry",
@@ -6723,6 +7231,18 @@
    "length": 0.05,
    "points": 4,
    "taper": 1.0
+  }
+ },
+ "photo_match@1": {
+  "inputs": [
+   "camera"
+  ],
+  "outputs": [
+   "camera"
+  ],
+  "params": {
+   "data": "",
+   "picture": ""
   }
  },
  "plant@1": {
@@ -7132,7 +7652,14 @@
    "objects"
   ],
   "params": {
+   "aim": [
+    0.0,
+    0.0,
+    0.0
+   ],
    "attach_to": "",
+   "blast": 0.0,
+   "blast_spread": 25.0,
    "brightness": 1.0,
    "detail": 1.0,
    "flame_tint": [
@@ -7155,6 +7682,7 @@
    ],
    "speed": 1.0,
    "strength": 1.0,
+   "trails": 0,
    "turbulence": 1.0,
    "wind": [
     0.0,
@@ -7178,6 +7706,31 @@
     0.0
    ],
    "seed": 0
+  }
+ },
+ "reference_image@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "axis_aligned": false,
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "cyclic": false,
+   "depth": "default",
+   "frame_offset": 0,
+   "frames": 1000,
+   "offset_x": -0.5,
+   "offset_y": -0.5,
+   "opacity": 1.0,
+   "picture": "",
+   "side": "both",
+   "size": 2.0,
+   "start_frame": 0
   }
  },
  "repeat_begin@1": {
@@ -8182,6 +8735,30 @@
    "size": 0.05
   }
  },
+ "suspension@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "arms": "",
+   "axle": "all",
+   "axle_parts": "",
+   "damping": 0.35,
+   "links": "",
+   "points": "",
+   "rods": "",
+   "shocks": "",
+   "springs": "",
+   "stiffness": 0.0,
+   "travel": 0.0,
+   "type": "auto",
+   "upper_arms": "",
+   "uprights": ""
+  }
+ },
  "tank@1": {
   "inputs": [],
   "outputs": [
@@ -8251,6 +8828,23 @@
    "snow_line": 2200.0,
    "snow_slope": 45.0,
    "wind": 270.0
+  }
+ },
+ "terrain_cover@1": {
+  "inputs": [
+   "terrain",
+   "map",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "holds": 90.0,
+   "material": "grass",
+   "rough": 0.5,
+   "rough_size": 2.0,
+   "strength": 1.0
   }
  },
  "terrain_detail@1": {
@@ -8487,6 +9081,29 @@
    "ragged": 0.4,
    "shape": "volcano",
    "strength": 0.5
+  }
+ },
+ "terrain_snow@1": {
+  "inputs": [
+   "terrain",
+   "map",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "cups": 0.45,
+   "depth": 1.0,
+   "dirt": 0.3,
+   "edge": 2.0,
+   "fill": 0.8,
+   "holds": 50.0,
+   "relief": 1.0,
+   "smooth": 3.0,
+   "type": "old",
+   "uneven": 0.3,
+   "wind": 0.0
   }
  },
  "terrain_spline@1": {
@@ -9136,6 +9753,37 @@
   }
  },
  "transform_geometry@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "group": "",
+   "pivot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotate": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "translate": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "transform_geometry@2": {
   "inputs": [
    "geometry"
   ],
@@ -10225,6 +10873,108 @@
   "params": {
    "dimensions": "3",
    "w": 0.0
+  }
+ },
+ "vehicle@1": {
+  "inputs": [
+   "field",
+   "trailer"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "ackermann": 1.0,
+   "anti_roll": 0.0,
+   "balance": "auto",
+   "braking": 9.0,
+   "camber": 0.0,
+   "caster": 0.0,
+   "center_of_mass": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "coupling": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "damping": 0.35,
+   "differential": "open",
+   "drawbar_parts": "",
+   "drive": "rear",
+   "forward": "auto",
+   "grip": 1.0,
+   "hitch": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "mass": 0.0,
+   "max_steering": 35.0,
+   "pull": 4.0,
+   "rolling_resistance": 0.012,
+   "softness": 0.05,
+   "steering": "front",
+   "stiffness": 0.0,
+   "suspension": true,
+   "tire_bounce": 0.1,
+   "top_speed": 0.0,
+   "travel": 0.0,
+   "wheel_mass": 0.0,
+   "wheel_type": "tire",
+   "wheels": "",
+   "wobble": 0.0
+  }
+ },
+ "vehicle_drive@1": {
+  "inputs": [
+   "field",
+   "curve",
+   "path",
+   "ground"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "along": "speed",
+   "banking": 1.0,
+   "brake": 0.0,
+   "bulge": 1.0,
+   "drift": 0.0,
+   "end": "stop",
+   "floor": 0.0,
+   "floor_on": false,
+   "grip": 1.0,
+   "ground": "auto",
+   "hand_brake": 0.0,
+   "limits": true,
+   "mode": "follow path",
+   "motor": true,
+   "move": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "moving": true,
+   "offset": 0.0,
+   "overshoot": 0.0,
+   "response": 0.4,
+   "speed": 8.0,
+   "start": 1.0,
+   "start_at": 0.0,
+   "steer": 0.0,
+   "steer_blend": 0.0,
+   "stick": 1.0,
+   "substeps": 0,
+   "turn": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "wheel_spin": 1.0
   }
  },
  "village_build@1": {

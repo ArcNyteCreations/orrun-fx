@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What each preference does: one applier per key, run at start and again whenever the value changes.
 
-``before_app(prefs)`` sets what must be in place before Qt or the maths libraries start (vsync, threads, the
+``before_app(prefs)`` sets what must be in place before Qt or the maths libraries start (threads, the
 components folder, the compute device); ``attach(window, prefs)`` wires the rest to a MainWindow and applies every
 value at once. tests/app/test_prefs.py checks that every setting in prefs.SETTINGS has an applier here, so no
 setting is ever a placeholder.
@@ -101,7 +101,6 @@ class Link:
             "viewport.supersample": self._supersample,
             "viewport.textures": self._textures, "viewport.texture_budget": self._textures,
             "viewport.film_preview": self._film_preview,
-            "viewport.vsync": lambda v: None,  # before_app: needs a new GL context
             "viewport.start_shading": self._start_shading, "viewport.fov": self._fov,
             "viewport.grid": lambda v: window.viewport.set_display("grid", v),
             "viewport.solid_light": self._solid, "viewport.matcap": self._solid, "viewport.matcap_tint": self._solid,
@@ -113,10 +112,13 @@ class Link:
             "anim.interpolation": lambda v: setattr(window, "key_interpolation", v),
             "anim.end_frame": self._end_frame, "anim.loop": lambda v: window.loop_btn.setChecked(v),
             "anim.realtime": lambda v: window.realtime_btn.setChecked(v),
+            "anim.sync": lambda v: window.set_sync(v),
+            "anim.play_audio": lambda v: window.act_play_audio.setChecked(v),
+            "anim.audio_scrub": lambda v: window.act_audio_scrub.setChecked(v),
             "anim.auto_cook": lambda v: window.autocook_btn.setChecked(v),
             "keymap.overrides": self._keymap,
             "nav.orbit_speed": self._nav, "nav.pan_speed": self._nav, "nav.zoom_speed": self._nav,
-            "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.alt_orbit": self._nav,
+            "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.auto_depth": self._nav, "nav.alt_orbit": self._nav,
             "components.home": lambda v: None,  # before_app: the components are found at start
             "updates.channel": lambda v: None,  # read by Help > Check for Updates when it runs
             "updates.check_on_start": lambda v: None,  # read once in MainWindow.__init__ (installed app only)
@@ -306,7 +308,7 @@ class Link:
         g = self.prefs.get
         self.w.viewport.nav.update(orbit=g("nav.orbit_speed"), pan=g("nav.pan_speed"), zoom=g("nav.zoom_speed"),
                                    invert_zoom=g("nav.invert_zoom"), zoom_to_mouse=g("nav.zoom_to_mouse"),
-                                   alt_orbit=g("nav.alt_orbit"))
+                                   auto_depth=g("nav.auto_depth"), alt_orbit=g("nav.alt_orbit"))
 
     # -- animation ----------------------------------------------------------------------------------------------
     def _end_frame(self, n: int) -> None:

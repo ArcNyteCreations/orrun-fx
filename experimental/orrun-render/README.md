@@ -412,61 +412,17 @@ scene-linear Rec.709 or ACEScg (`--space acescg`, chromaticities tagged), ZIP, f
   Cryptomatte node's matte for an object equals our coverage exactly. Blender cannot read deep EXR, so
   there is no deep output.
 
-## What S1 adds: splat sets far bigger than memory, streamed from disk
-
-The compiled core keeps a huge point or splat result on disk as an `orrunfx.stream/1` folder (main repo,
-docs/NATIVE_CORE.md "Streamed results"): Z-order chunks, and per chunk a chain of coarser levels whose nodes
-carry a known error. `orrunrender.streamed` reads it with numpy alone (memory maps; only the per-chunk tables
-are read up front, about 50 MB at ten billion splats), picks a level per chunk for the camera and a splat
-budget, and hands the chosen nodes to the renderer as ordinary Gaussians:
-
-    from orrunrender.streamed import streamed_gaussians
-    g, sel = streamed_gaussians(folder, scene.camera, max_error_px=1.0, budget=16_000_000)
-    scene.add_gaussians(g)
-
-- **Nodes.** Level 0 is the splats themselves. A splat stream (`meta.kind == "splats"`, written by the compiled
-  core's coming `stream.build_splats`; names agreed: `center`, `scale`, `rot`, `opacity`, `Cd`, `material`,
-  `shell`) gives each coarse node SplatLOD's moment-matched Gaussian with coverage-keeping opacity; a flat one
-  (thinnest axis under 5% of the widest) becomes a surfel. A plain point stream gives isotropic nodes of sigma
-  = radius / 3, coloured by `Cd` when present. `material_map` maps the stream's look/ material numbers to scene
-  materials.
-- **Coarse nodes are widened to keep their area.** A Gaussian of peak opacity 1 covers 2 pi s1 s2 (its
-  integral); the solid patch it stands for, a uniform disc with the same second moments, covers 4 pi s1 s2
-  (a ball, from any side, 5 pi s^2). Unwidened, tiled coarse nodes let light through at their seams: the
-  image came out +2.2% to +7.9% bright at 2-4 px error on the test scenes. Widened by sqrt 2 in plane (flat)
-  or sqrt 2.5 (round): +0.2% at 2 px, -0.7% to +2.1% at 4 px. Tried first: plain moment matching (above),
-  and a fixed 1.4-1.6x (fits one error level, not the other).
-- **Picking levels.** The coarsest level whose error, projected from the chunk's nearest point, is under
-  `max_error_px`. A path tracer also needs what the camera can't see (shadows, bounce light), so chunks
-  outside the view pyramid stay in, at `offscreen` (8) times the error. Over `budget`, the bound rises for
-  every chunk (binary search). `ChunkCache` keeps decoded (chunk, level) blocks between frames under a byte
-  budget, so a moving camera reads only chunks whose level changed.
-- **Measured (4-CPU cloud container, plain point streams of a 2 km terrain, 1080p camera, budget 8M):**
-  30M points: select 1 ms, gather 0.9-1.3 s, peak RAM 2.86 GB; 120M points (5.7 GB on disk): select 2 ms,
-  gather 0.8-1.1 s, peak RAM 2.93 GB. Four times the source, same memory: what is held is the budget, not
-  the scene. Select grows with the chunk count (about 150 ms at ten billion splats).
-- **Gates** (`tests/test_streamed.py`, fixture written by Orrun FX's own `stream.build` + `lod.SplatLOD`,
-  `tests/data/make_stream_v1.py`): level 0 decodes to the source splats bit for bit (float16 colour to
-  1e-3); budget and error bound respected; off-screen chunks kept coarse; a render at 2 px error with 36%
-  fewer splats is within 1% brightness of the full render and within 2.5x its noise.
-- **Since S2** a moving camera no longer rebuilds the whole set: see below.
-
 ## What S2 adds: splats as chunks, one BVH each under a top-level BVH
 
-`Gaussians.chunks` (row counts per chunk; streamed sets fill it with their Z-order chunks) gives each chunk its
+`Gaussians.chunks` (row counts per chunk) gives each chunk its
 own `wp.Bvh` (leaf size 4), and a top-level `wp.Bvh` over the chunk boxes sits above them (`render.SplatTree`:
 top-level id, per-chunk BVH ids, first rows and boxes). `trace`, `peel_splats`, `transmittance` and the
 subsurface walk go top level -> chunk BVH -> splat; with one chunk the top level is skipped. Splat `gi` is still
 one row of every per-splat array, so shading is unchanged, and no BVH nears Warp's 2^31 item cap.
 
-    view = StreamedView(folder, Renderer(scene, splat_capacity=renderer_capacity(budget)), budget=budget)
-    view.update(camera)   # each frame: only (chunk, level) blocks that changed are swapped
-    view.renderer.render(1)
-
 - `Renderer(splat_capacity=)` reserves rows; `Renderer.swap_chunks(remove=handles, add=[Gaussians])` writes
   new chunks into free row runs, builds only their BVHs and the top level, and recompiles the kernel only when
-  a chunk brings hair or subsurface the scene had none of. `StreamedView` diffs each selection against what is
-  resident. Not with the glued cache yet (its update sites and splat neighbours are built once).
+  a chunk brings hair or subsurface the scene had none of. Not with the glued cache yet (its update sites and splat neighbours are built once).
 - **Exact:** the same rows split into any chunks give the same image to 1e-4 (tests/test_chunks.py: hybrid,
   surfel skin with subsurface, hair, the cached frame with peeling), because each splat keeps its row and its
   random number. Hair segments share their end caps, so a ray can tie exactly on two capsules; a tie now goes

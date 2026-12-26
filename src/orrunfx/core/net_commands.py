@@ -318,7 +318,7 @@ class NetCommands:
             display = g.data.get("display") == node
             keep = {"type": n["type"], "version": n.get("version", 1), "label": defn["label"], "node": node,
                     "params": copy.deepcopy(n["params"]), "links": ins + outs, "display": display}
-            for key in ("anim", "expr", "flags"):
+            for key in ("anim", "expr", "curves", "flags"):
                 if n.get(key):
                     keep[key] = copy.deepcopy(n[key])
             base = n["pos"]
@@ -337,7 +337,7 @@ class NetCommands:
                 k, _, param = p["target"].partition(".")
                 m = g.edit_node(made[k])
                 m["params"][param] = copy.deepcopy(keep["params"][p["name"]])
-                for key in ("anim", "expr"):
+                for key in ("anim", "expr", "curves"):
                     for chan in [c for c in m.get(key, {}) if c.split(".")[0] == param]:
                         del m[key][chan]
                     for chan, val in cast(dict, keep.get(key, {})).items():
@@ -390,7 +390,7 @@ class NetCommands:
                 g.nodes[a["node"]] = {"type": a["type"], "version": a["version"], "params": copy.deepcopy(a["params"]),
                                       "pos": list(rec0.get("pos", [0.0, 0.0]))}
                 n = g.edit_node(a["node"])
-                for key in ("anim", "expr", "flags"):
+                for key in ("anim", "expr", "curves", "flags"):
                     if a.get(key):
                         n[key] = copy.deepcopy(a[key])
                 if level is not None:
@@ -418,10 +418,10 @@ class NetCommands:
         def change(g):
             AS.register(defn)
             g.store_asset(defn)
-            anim, expr = {}, {}
+            anim, expr, curves = {}, {}, {}
             for p in defn["params"]:
                 node_id, _, param = p["target"].partition(".")
-                for key, into in (("anim", anim), ("expr", expr)):
+                for key, into in (("anim", anim), ("expr", expr), ("curves", curves)):
                     for chan, val in g.nodes[node_id].get(key, {}).items():
                         if chan.split(".")[0] == param:
                             into[p["name"] + chan[len(param):]] = copy.deepcopy(val)
@@ -434,7 +434,7 @@ class NetCommands:
             g.add_node(defn["type"], nid, pos=list(rec0.get("pos", wiring["pos"])))
             n = g.edit_node(nid)
             n[N.KEY] = level
-            for key, val in (("anim", anim), ("expr", expr)):
+            for key, val in (("anim", anim), ("expr", expr), ("curves", curves)):
                 if val:
                     n[key] = val
             if a.get("flags"):

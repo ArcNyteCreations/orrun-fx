@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Sleeping islands for the Slang rigid solver: the rules of solvers/rigid_sleep.py (docs/SPARSE_SOLVERS.md).
+"""Sleeping islands for the Slang rigid solver: the rules are in docs/SPARSE_SOLVERS.md.
 
 The host decides once a frame which islands fall asleep; waking (an awake body touches one, or the force on one
 changes) runs on the GPU inside the step."""

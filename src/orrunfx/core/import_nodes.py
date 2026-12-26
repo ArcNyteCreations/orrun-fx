@@ -217,20 +217,6 @@ def is_open(T: np.ndarray) -> bool:
     return bool((cnt == 1).any())
 
 
-def _mesh_distance(V: np.ndarray, T: np.ndarray):
-    """The exact distance to one part's triangles, as ``materials.part_store`` reads it: the compiled core, else
-    the numpy twin for small meshes and a BVH (Warp) for big ones."""
-    from . import native
-    from ..unified import meshsdf
-    from ..unified.colour import Part
-
-    if native.wants("sdf_eval", None) or len(T) <= meshsdf.TWIN_MAX:
-        return meshsdf.distance(V, T)[0]
-    from ..unified.materials import exact_mesh_distance
-
-    return exact_mesh_distance(Part(V, T, np.zeros((len(V), 2)), np.zeros((1, 1, 3), np.uint8)))
-
-
 class StoreShape:
     """An imported store as an ``external`` recipe shape: its distance, bounds and Lipschitz bound. With the
     import's ``meshes`` the distance is the exact distance to their triangles (what the store was baked from; the
@@ -266,7 +252,9 @@ class StoreShape:
         if not self.meshes:
             return self.store.distance(p)
         if self._dist is None:
-            self._dist = [_mesh_distance(V, T) for V, T in self.meshes]
+            from ..unified import meshsdf
+
+            self._dist = [meshsdf.distance(V, T)[0] for V, T in self.meshes]
         out = None
         for d, half in zip(self._dist, self.shell_halves(), strict=True):
             e = d(p)

@@ -54,7 +54,9 @@ struct GroundStore    // one store's surface (ground.py STORE_DT)
     int first;        // its first brick in g_gd_w (250 words a brick)
     int base;         // its first level-0 row
     float cell;       // the cell the textures' height was put into the geometry at (0: it was not)
-    float3 pad;
+    float glint;      // snow: the share of its crystals that can mirror the sun (0: none do)
+    int gl_k;         // the layer that has them
+    float pad;
 };
 
 struct NtcInfo        // neural texture tier (ntc.py): one store's model
@@ -230,6 +232,7 @@ struct SceneRes
     StructuredBuffer<float4> g_spot_a;    // per material: beam direction, cos half angle (< -1.5 none)
     StructuredBuffer<float4> g_spot_b;    // lamp centre, spot_smooth
     StructuredBuffer<LampInfo> g_lamps;
+    StructuredBuffer<float4> g_lx;        // what is on the lamps and in their way, and light portals (lampfx.py table)
     // subsurface and skin per material: (weight, ior, roughness, -), radius rgb, skin a, skin b
     StructuredBuffer<float4> g_mat_sss;
     StructuredBuffer<float4> g_mat_sss_r;
@@ -336,6 +339,7 @@ struct SceneRes
     StructuredBuffer<float4> g_vol_fx;  // per volume 4 rows: glow colour, strength; second colour; first leaf cell; 1 where g_vol_rgb counts, how deep what glows is
     StructuredBuffer<float> g_vol_glow; // what the free glow follows, per voxel (as g_vol_dens)
     StructuredBuffer<float4> g_vol_rgb; // VOL_TINT: per voxel 2 rows: scattering colour; glow [radiance per metre]
+    StructuredBuffer<uint2> g_vol_vel;  // VOL_MOVES: per leaf row 64 velocities [voxels a frame], three halves each
     StructuredBuffer<float> g_vol_lp;   // VOL_LIGHT: per leaf cell (as g_vol_maj): the chance per volume that a light sample lands there
     StructuredBuffer<float> g_vol_lc;   // the glowing leaf cells: their chances added up
     StructuredBuffer<int2> g_vol_li;    // ... and (volume, cell in it); row 0: (how many, 0)

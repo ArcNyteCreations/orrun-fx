@@ -53,12 +53,14 @@ def _wedge_scene():
     return s
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_rigid_solver_hands_out_piece_planes():
     sim = Simulation(_wedge_scene())
     cols = sim.solvers["rigid"].colliders()
     assert cols.planes is not None and cols.plane_range.numpy()[0][1] == 5
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_cloth_drapes_over_a_piece_with_its_real_shape():
     """A sheet dropped on the wedge's slope ends up lying along the slope (a box would hold it flat at the top),
     and building cloth next to a breakable no longer fails on the piece count."""

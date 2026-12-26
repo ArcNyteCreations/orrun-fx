@@ -30,6 +30,7 @@ def _box_scene() -> Engine:
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_bake_plays_and_scrubs_without_simulating_again(app, tmp_path, monkeypatch):
     e = _box_scene()
     w = MainWindow(engine=e, end_frame=6)
@@ -61,6 +62,7 @@ def test_a_bake_plays_and_scrubs_without_simulating_again(app, tmp_path, monkeyp
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_an_edit_lets_go_of_the_bake(app, tmp_path, monkeypatch):
     e = _box_scene()
     w = MainWindow(engine=e, end_frame=3)
@@ -94,6 +96,7 @@ def test_keyed_shapes_play_in_a_scene_that_simulates_nothing(app):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_play_from_past_the_simulated_frames_starts_at_the_last_one(app):
     w = MainWindow(engine=_box_scene(), end_frame=20)
     w.show()

@@ -53,6 +53,7 @@ struct AovFrame
     int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
     int pix_n;  // its pixel count
     int row_stride;  // as film.slang's FilmFrame
+    int4 whole;
     int has_glow;  // particles and curves (glow.slang)
     int has_vis;     // some things are hidden from the camera (g_vis)
     int has_portal;  // (portal.slang) the passes show what is seen through them, at the distance it seems
@@ -77,6 +78,8 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
     if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;
     int px = pix % width;
     int py = pix / width;
+    int wpix = fr.whole.z > 0 ? (py + fr.whole.y) * fr.whole.z + px + fr.whole.x : pix;  // as film.slang's
+    int wnum = fr.whole.z > 0 ? fr.whole.z * fr.whole.w : npix;
     float aspect = float(height) / float(width);
     float tan_half = fr.cam_pos.w;
     float3 cam_pos = fr.cam_pos.xyz;
@@ -84,7 +87,7 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
     float ao_dist = fr.cam_right.w;
     for (int s = 0; s < fr.n_samples; s++)
     {
-        uint rng = rand_init(uint(fr.seed + 7919), uint((fr.sample0 + s) * npix + pix));
+        uint rng = rand_init(uint(fr.seed + 7919), uint((fr.sample0 + s) * wnum + wpix));
         CamIn ci = (CamIn)0;
         float j1 = randf(rng), j2 = randf(rng);  // (left to right, as two calls in the lines below were)
         float sx = (float(px) + j1) / float(width) * 2.0 - 1.0;

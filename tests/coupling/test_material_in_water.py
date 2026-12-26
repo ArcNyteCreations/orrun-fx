@@ -4,7 +4,6 @@ liquid cores against numbers worked out by hand. Lavapipe is enough."""
 
 from types import SimpleNamespace
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -188,13 +187,10 @@ def test_runs_repeat_bit_for_bit():  # W6
         assert np.array_equal(a, b)
 
 
-def test_sand_stays_in_the_tanks_corners_and_an_old_file_keeps_its_sand():
+def test_sand_stays_in_the_tanks_corners():
     """A grid node just outside a tank's corner lies in the ends of two walls, and each has to push it back in: a wall
-    that stops at the corner pushed it out past its end, and 1 % of the sand crept out in 10 s. Files from before format
-    34 keep that wall and their sand."""
+    that stops at the corner pushed it out past its end, and 1 % of the sand crept out in 10 s."""
     from orrunfx.core.commands import Engine
-
-    old = str(Path(__file__).parents[1] / "data" / "scenes" / "format32-sand-under-water.orrun")
 
     def holds(boxes, hi):
         """Do the two walls along x push nodes 1 to 40 mm outside them, beside a corner, straight back in?"""
@@ -207,12 +203,10 @@ def test_sand_stays_in_the_tanks_corners_and_an_old_file_keeps_its_sand():
                         return False
         return True
 
-    for tight in (False, True):
-        e = Engine()
-        e.load_scene(old)
-        assert e.scene.settings.tight_beds is False
-        if tight:
-            e.set_settings(tight_beds=True)
-        e.step(1)
-        assert e.sim.solvers["liquid"].core.fill_pores is tight
-        assert holds(e.sim.solvers["mpm"].static_boxes, np.array(e.scene.tank.hi)) is tight
+    e = Engine()
+    e.set_tank([0, 0, 0], [0.4, 0.4, 0.6])
+    e.create_object("mpm_body", "sand", lo=[0, 0, 0], hi=[0.4, 0.4, 0.1])
+    e.create_object("liquid_body", "water", lo=[0, 0, 0.1], hi=[0.4, 0.4, 0.3], cell=0.05)
+    e.step(1)
+    assert e.sim.solvers["liquid"].core.fill_pores
+    assert holds(e.sim.solvers["mpm"].static_boxes, np.array(e.scene.tank.hi))

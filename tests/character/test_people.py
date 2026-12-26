@@ -5,7 +5,6 @@ the hair and the line in the video."""
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -224,7 +223,7 @@ def test_hair_brows_and_lashes_follow_the_head_and_lids(girl):
     ch = read_character(girl[0])
     rest = np.asarray(ch.body.points, float)
     bind = ch.skeleton.bind[list(ch.skeleton.joints).index("c_head")]
-    mover = H.Mover(h, bind, 24.0, (0, 0, -9.81), "cpu")
+    mover = H.Mover(h, bind, 24.0, (0, 0, -9.81))
     mover.start(bind)
     still = mover.pose(bind, rest, rest, np.zeros(3))
     assert np.abs(still.face - h.face).max() < 1e-6
@@ -304,14 +303,6 @@ def test_speech_and_hair_are_saved(scene, tmp_path):
     again = e.scene.characters[0]
     assert again.speech == c.speech and again.hairstyle == c.hairstyle
     assert json.dumps(again.hairstyle)
-
-
-def test_older_scenes_open_without_lines_or_hair():
-    old = Path(__file__).parents[1] / "data" / "scenes" / "format35-character-without-speech.orrun"
-    e = Engine()
-    assert e.load_scene(str(old))["upgraded"]
-    c = e.scene.find("hero")
-    assert c.speech == [] and c.hairstyle == {} and c.layers[0]["name"] == "nod"
 
 
 # -- done twice -----------------------------------------------------------------------------------------------------

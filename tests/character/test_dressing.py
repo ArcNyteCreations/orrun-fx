@@ -214,7 +214,7 @@ def test_long_hair_stays_off_the_shoulders_when_the_head_turns(people):
     w = _turn(ch, bind, "c_head", (0, 0, 1), 60)
     skin = np.asarray(ch.body.points, float)
     h = H.grow(package, {"style": "long straight", "count": 2000})
-    mover = H.Mover(h, bind[names.index("c_head")], 24.0, (0, 0, -9.81), "cpu")
+    mover = H.Mover(h, bind[names.index("c_head")], 24.0, (0, 0, -9.81))
     mover.start(w[names.index("c_head")])
     got = mover.pose(w[names.index("c_head")], skin, skin, np.zeros(3), [(b.skin, b.skin_normal)])
     x = (h.guides + got.guides) @ got.head[:3, :3].T + got.head[:3, 3]
@@ -256,13 +256,6 @@ def test_growing_up_keeps_the_rest(scene, monkeypatch, tmp_path):
     assert WD.make(c.package, c.outfit) is not None
     scene.undo()
     assert _who(scene, "Kid").package == before
-
-
-def test_older_scenes_open_undressed():
-    e = Engine()
-    assert e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format38-character-before-outfits.orrun"))["upgraded"]
-    c = _who(e, "hero")
-    assert c.outfit == {} and H.settings_of(c.hairstyle)["style"] == "bob"
 
 
 def test_clothes_come_along_in_a_live_pose(people):

@@ -13,6 +13,7 @@ import json
 import math
 from collections import OrderedDict
 
+from ..anim import curve as C
 from ..core.nodegraph import GraphError, ParamSpec, Socket, node
 from ..fields.model import FieldError, FieldModel
 from . import deform as D
@@ -102,6 +103,12 @@ def channels(text) -> dict:
         raise S.RigError(f"the channels are not valid JSON: {e}") from None
     if not isinstance(ch, dict) or not all(isinstance(v, dict) for v in ch.values()):
         raise S.RigError('channels are {"joint": {"value": v, "keys": [[frame, v, interp], ...]}}')
+    for j, c in ch.items():
+        if c.get("modifiers") or c.get("extrapolation"):  # (scene format 41)
+            try:
+                C.check_channel({k: c[k] for k in ("extrapolation", "modifiers") if k in c} | {"keys": [[0.0, 0.0, "linear"]]})
+            except (C.CurveError, TypeError, ValueError) as e:
+                raise S.RigError(f"{j}: {e}") from None
     return ch
 
 

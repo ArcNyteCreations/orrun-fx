@@ -27,6 +27,7 @@ def test_edit_scene_through_commands():
     assert e.describe_scene()["rigid_boxes"] == []
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_rigid_only_scene_falls_and_rests():
     e = Engine()
     e.set_settings(device="cpu")

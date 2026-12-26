@@ -25,6 +25,7 @@ wp.config.quiet = True
 G = 9.81
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_rigid_energy_and_rest_hold_over_480_frames():
     """A bouncing box never gains energy; a box resting on the floor doesn't creep (20 s)."""
     e = Engine()

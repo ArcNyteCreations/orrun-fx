@@ -124,7 +124,6 @@ PRESETS: dict[str, Material] = {
 
 OVERRIDES = ("density", "stiffness", "poisson", "friction_angle", "yield_stress", "viscosity", "flow_index",
              "hardening")
-SNOW_PRESETS = ("powder_snow", "packed_snow")
 
 
 def resolve(kind: str, **over) -> Material:
@@ -157,8 +156,9 @@ SOFTEN_CELL = 0.03  # m: the cell the snow presets' soften_strain was set at (te
 CRACK_BAND_POWER = 0.4
 
 
-def record(m: Material, particle_volume: float) -> np.ndarray:
-    """The GPU's 16 floats: kind, mu, lambda, particle mass, particle volume, -, -, -, then per kind 8..12."""
+def record(m: Material, particle_volume: float, closes: bool = False) -> np.ndarray:
+    """The GPU's 16 floats: kind, mu, lambda, particle mass, particle volume, -, -, -, then per kind 8..12. ``closes`` (Cam-Clay
+    snow): it remembers how far it has come apart and is loose until it has closed up again (the kind's half; a pour's)."""
     mu, lam = lame(m)
     r = np.zeros(MAT, np.float32)
     r[0], r[1], r[2] = KINDS[m.kind], mu, lam
@@ -182,6 +182,7 @@ def record(m: Material, particle_volume: float) -> np.ndarray:
         r[8], r[9], r[10], r[11] = 6.0 * s / (3.0 - s), m.tension_ratio, m.hardening, m.hardening_modulus
         r[12], r[13], r[14] = m.stiffening * m.density, cam_clay_start(m), m.max_hardening
         r[15] = min(cam_clay_start(m) + m.loosen_strain, 0.0)
+        r[0] += 0.5 if closes else 0.0
     return r
 
 
@@ -223,6 +224,17 @@ def plastic_starts(m: Material, x: np.ndarray, seed: int = 0) -> np.ndarray:
         f = np.exp(m.scatter * _region_normals(x, m.scatter_size, seed) - 0.5 * m.scatter**2)
         st[:, 0] = -np.arcsinh(m.consolidation * f / m.hardening_modulus) / m.hardening
     return st
+
+
+def poured_starts(m: Material, starts: np.ndarray, dense: np.ndarray) -> np.ndarray:
+    """``starts`` of a pour's particles that come out ``dense`` times as close as at rest: sand and snow poured thinner than they lie
+    start apart by that much, so they close up where they land instead of standing as they fell."""
+    apart = -np.log(np.clip(dense, 1e-6, 1.0)).astype(np.float32)
+    if m.kind == "sand":
+        starts[:, 0] = apart
+    elif m.kind == "cam_clay":
+        starts[:, 1] = np.where(apart > 1e-3, -apart, starts[:, 1])
+    return starts
 
 
 def plastic_start(m: Material) -> tuple[float, float]:

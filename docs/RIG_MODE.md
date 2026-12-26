@@ -74,6 +74,16 @@ in `rig_report`. Under a block it stretches m g / k and reads m g. In Physical a
 Kinematic the spring is posed at the keyed travel and reads its static tension against `rest` (default 0, as modelled). **Rocks** drops spheres that hit
 each body's own field (pockets included), the floor and each other.
 
+## Rig parts
+
+Joints made once can be used again. **Rig Parts** in the Rig box fits the ready **Wheel set** (every wheel of the model rolls, hangs on
+a spring, and the front ones steer) or a part you saved; **Save Joints to Library** there saves the whole rig, or only the bodies
+of the picked parts. A part keeps no shapes: each joint's place is told from the box of the body it moves, so it lands on the same
+spot of the new model at that model's size, also when its wheels stand further apart. Limits in metres, springs, motors and
+breaking points grow with the size. It finds the matching shapes by name, else by where they stand; `rig_part_add` takes them by
+hand (`shapes`), hangs the part on a body (`onto`) and mirrors it (`mirror`). Commands: `rig_part_save`, `rig_part_list`,
+`rig_part_add` (group `rig_parts`); in the Library they are the kind *Rig parts*. Code: `rig/part.py`.
+
 ## Agent and export
 
 Agent group `rig` (AGENTS.md): `rig_add`, `rig_body`, `rig_snap`, `rig_joint`, `rig_joint_set`,

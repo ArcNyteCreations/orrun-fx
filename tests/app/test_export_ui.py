@@ -40,6 +40,7 @@ def test_export_is_in_the_file_menu_and_says_why_items_are_grey(app):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_bake_then_export_cache_writes_usd(app, tmp_path, monkeypatch):
     e = Engine()
     e.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
@@ -64,6 +65,7 @@ def test_bake_then_export_cache_writes_usd(app, tmp_path, monkeypatch):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_export_smoke_as_vdb(app, tmp_path):
     w = MainWindow(end_frame=4)
     w.add_pyro("campfire")
@@ -77,6 +79,7 @@ def test_export_smoke_as_vdb(app, tmp_path):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_export_smoke_sequence_from_the_bake_without_stepping_here(app, tmp_path, monkeypatch):
     e = Engine()
     w = MainWindow(engine=e, end_frame=3)
@@ -175,6 +178,7 @@ def test_a_shot_goes_out_and_a_scene_file_comes_in(app, tmp_path):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_simulated_shot_is_baked_before_it_goes_out(app):
     e = Engine()
     e.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])

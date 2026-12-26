@@ -15,24 +15,24 @@ pytest.importorskip("PySide6")
 
 HERE = Path(__file__).resolve().parent
 
-# The same parts in Blender 5.3 (mm scene units, plain hard-surface mesh: no subdivision), every key, click and
+# The same parts in Blender 5.3 (a scene in metres, as ours: a length in mm takes its unit; plain hard-surface mesh: no subdivision), every key, click and
 # orbit. Blender's bevel is one segment (a chamfer) by default; rounding takes wheel turns for segments.
 BLENDER = {
     "receiver": [
-        "Tab", "2", "click edge", "Shift+click edge", "Ctrl+B", "8", "Enter",  # chamfer the slide
+        "Tab", "2", "click edge", "Shift+click edge", "Ctrl+B", "8", "m", "m", "Enter",  # chamfer the slide
         "Ctrl+R", "click (place)", "right-click (centred)",  # loop cut
-        "orbit", "3", "click face", "E", "9", "0", "Enter", "R", "Y", "1", "5", "Enter",  # grip and rake
+        "orbit", "3", "click face", "E", "9", "0", "m", "m", "Enter", "R", "Y", "1", "5", "Enter",  # grip and rake
         "orbit", "K", "click", "click", "click", "click", "click first", "Enter",  # port outline
-        "click face", "E", "-", "3", "Enter",  # sink the port
-        "2", "click edge", "Ctrl+B", "3", "Enter",  # chamfer
-        "3", "click face", "I", "7", "Enter", "E", "-", "1", "5", "0", "Enter",  # bore
+        "click face", "E", "-", "3", "m", "m", "Enter",  # sink the port
+        "2", "click edge", "Ctrl+B", "3", "m", "m", "Enter",  # chamfer
+        "3", "click face", "I", "7", "m", "m", "Enter", "E", "-", "1", "5", "0", "m", "m", "Enter",  # bore
     ],
     "crate": [
-        "Tab", "3", "click top", "I", "3", "0", "Enter", "E", "-", "1", "0", "Enter",
-        "click front", "I", "3", "0", "Enter", "E", "-", "1", "0", "Enter",
+        "Tab", "3", "click top", "I", "3", "0", "m", "m", "Enter", "E", "-", "1", "0", "m", "m", "Enter",
+        "click front", "I", "3", "0", "m", "m", "Enter", "E", "-", "1", "0", "m", "m", "Enter",
         "2", "Alt+Z", "click", "Shift+click", "Shift+click", "Shift+click", "Alt+Z",
-        "Ctrl+B", "2", "0", "wheel", "wheel", "wheel", "wheel", "Enter",  # round: segments by wheel
-        "3", "K", "click", "click", "click", "click", "click first", "Enter", "click face", "E", "-", "4", "0", "Enter",
+        "Ctrl+B", "2", "0", "m", "m", "wheel", "wheel", "wheel", "wheel", "Enter",  # round: segments by wheel
+        "3", "K", "click", "click", "click", "click", "click first", "Enter", "click face", "E", "-", "4", "0", "m", "m", "Enter",
     ],
 }  # fmt: skip
 OPS = {

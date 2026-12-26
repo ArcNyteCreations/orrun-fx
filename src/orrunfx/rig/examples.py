@@ -67,9 +67,6 @@ def geometry() -> dict:
             "A3": TIP + 0.22 * sd + 0.22 * nf, "B3": rk}  # fmt: skip
 
 
-SHAPES_DOC = "base, slew ring, turret, pinion, boom, stick, bucket (with its pocket), rocker, link, rams"
-
-
 def excavator(e, name: str = "exc") -> dict:
     """Model, rig and key the excavator arm in engine ``e``. Answers the node names."""
     g = geometry()

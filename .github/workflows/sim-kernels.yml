@@ -32,6 +32,9 @@ jobs:
       - uses: ./.github/actions/lock-constraints  # the Warp in uv.lock: the one the app freezes
       - name: Install
         run: python -m pip install -e ./packages/splatchar -e ".[dev]"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/NATIVE_CORE.md)
+        env:
+          VPY: python
       - name: More swap
         # out of memory shuts the machine down partway (2026-12-24, at 69 %); swap rides out the peaks, as in tests.yml
         run: |

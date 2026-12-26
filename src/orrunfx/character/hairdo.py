@@ -642,15 +642,15 @@ def _detail(roots, guides, near, weight, m: Marks, s: dict, rng):
 class Mover:
     """The guides of one character through time: one call a frame."""
 
-    def __init__(self, hairdo: Hairdo, bind: np.ndarray, fps: float = 24.0, gravity=(0.0, 0.0, -9.81), device: str = "cpu", still: bool = False):
+    def __init__(self, hairdo: Hairdo, bind: np.ndarray, fps: float = 24.0, gravity=(0.0, 0.0, -9.81), still: bool = False):
         self.hairdo, self.fps = hairdo, float(fps)
         self.unbind = np.linalg.inv(bind)
         self.solver = None
         # (still: it rides the head and nothing more, as a bun and a buzz cut always do)
         if hairdo.has_hair and not still and hairdo.settings["style"] not in PINNED:
-            self._solver(gravity, device)
+            self._solver(gravity)
 
-    def _solver(self, gravity, device) -> None:
+    def _solver(self, gravity) -> None:
         from ..hair.field import MeshSurface
         from ..hair.solver import FibreParams, FibreSolver, SdfGrid
         from ..hair.strands import Strands
@@ -665,7 +665,7 @@ class Mover:
         sp, st = h.surface
         body = SdfGrid.from_surface(MeshSurface(sp, st), sp.min(0) - 0.02, sp.max(0) + 0.02, 0.004)
         self.solver = FibreSolver(s, FibreParams(gravity=tuple(gravity), air=1.0, drag=0.0, damping=4.0, hold=1.0, hold_hz=9.0,
-                                                 substeps=6), body=body, device=device)  # fmt: skip
+                                                 substeps=6), body=body)  # fmt: skip
 
     def _place(self, head: np.ndarray):
         from scipy.spatial.transform import Rotation

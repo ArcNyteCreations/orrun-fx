@@ -142,7 +142,9 @@ def gather(engine) -> dict[str, dict]:
         else:
             panels.append(("", g.panels[0].material if g.panels else "cotton", np.arange(len(tris))))
         seams = seam_lines(g, rest) if rest is not None and not simulated else []
-        stitches, fasteners = trims(g, pts) if rest is not None and len(pts) == len(rest.positions) else ([], [])
+        # cloth that can tear carries its spare points after its own (solid/tear.py)
+        own = rest is not None and (len(pts) == len(rest.positions) or (g.tear > 0 or g.cut_by) and len(pts) == 2 * len(rest.positions))
+        stitches, fasteners = trims(g, pts[:len(rest.positions)]) if own else ([], [])
         out[g.name] = {"points": pts, "triangles": tris, "panels": panels, "kind": "garment", "simulated": simulated,
                        "seams": seams, "stitches": stitches, "fasteners": fasteners}  # fmt: skip
     if solver is not None:

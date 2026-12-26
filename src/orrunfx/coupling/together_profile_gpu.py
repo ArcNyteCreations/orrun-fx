@@ -214,7 +214,7 @@ def main() -> int:
         frames("mixed", MIXED, mode)
     detail("mixed", mixed("say("), """for s in sim.solvers.values():
         s.c._drop_recordings()""", "on")
-    slang = gate.RIGID.replace("sys.argv[1]", '"slang"', 1)
+    slang = gate.RIGID
     few = slang.replace("range(512)", "range(48)")
     for code, sweeps in ((slang, False), (few, False), (few, True)):
         run(f"rigid slang sweeps={sweeps} bodies={48 if code is few else 512}", scene(code, f"""
@@ -223,10 +223,8 @@ c.sweeps = {sweeps}
 c.touch()
 profile(step, 12, 24, lambda: dict(iterations=c.iterations, colours=c.colours))"""))
     detail("rigid", slang, 'sim.solvers["rigid"].core.touch()')
-    run("rigid", scene(gate.RIGID, "profile(step, 12, 24)"), "newton")
-    for engine in ("slang", "warp"):
-        run("hair", scene(gate.HAIR, "profile(step, 5, 24)"), engine)
-    detail("hair", gate.HAIR, "s.sim.recs.clear()", "slang")
+    run("hair", scene(gate.HAIR, "profile(step, 5, 24)"))
+    detail("hair", gate.HAIR, "s.sim.recs.clear()")
     return 0
 
 

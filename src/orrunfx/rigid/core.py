@@ -113,6 +113,7 @@ class RigidCore:
         self.ckpt, self.ckpt_sizes = np.zeros(0, np.uint8), []
         self.debris = None  # rigid.debris.RigidDebris
         self.shards = None  # rigid.shards.RigidShards
+        self.whole: Any = None  # rigid.settle.Whole: things of several solids that never come apart
         self.tree = self.nb >= TREE_BODIES if tree is None else bool(tree) and self.nb > 0
         self.bvh: Any = None  # simkit.prims.Bvh over the bodies' boxes, see want_bvh
         self.parity = 0
@@ -387,6 +388,8 @@ class RigidCore:
         if self.breaker is not None:
             rec.dispatch(self.breaker.k["rb_crush"], cap, PUSH.pack(address, h, par, 0, 0))
         go("rb_end", max(nb, 1))
+        if self.whole is not None:
+            self.whole.record(rec, address, h, par)
         if self.cues is not None:
             cue("rb_clock", 1)
         if self.debris is not None:

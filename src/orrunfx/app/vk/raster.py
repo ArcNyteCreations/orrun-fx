@@ -77,7 +77,9 @@ class Raster:
         self._frame_obj = None
         self._matcap = None
         self._matcap_key = None
+        self._smooth = None  # the sampler of reference pictures
         self._empty = None
+        self._no_paint: tuple | None = None  # what the field pass binds for a field without paint
         self.sampler = device.create_sampler(
             min_filter=spy.TextureFilteringMode.linear, mag_filter=spy.TextureFilteringMode.linear,
             address_u=spy.TextureAddressingMode.clamp_to_edge, address_v=spy.TextureAddressingMode.clamp_to_edge,
@@ -100,6 +102,7 @@ class Raster:
                 "bg": ("raster.slang", "bg_vs", "bg_fs"), "grid": ("raster.slang", "grid_vs", "grid_fs"),
                 "mesh": ("raster.slang", "mesh_vs", "mesh_fs"), "sheet": ("raster.slang", "mesh_vs", "sheet_fs"),
                 "sheet_traced": ("raster.slang", "mesh_vs", "sheet_traced_fs"),
+                "picture": ("raster.slang", "picture_vs", "picture_fs"),
                 "outline": ("raster.slang", "bg_vs", "outline_fs"),
                 "sheets_over": ("raster.slang", "bg_vs", "sheets_over_fs"), "line": ("raster.slang", "line_vs", "line_fs"),
                 "sphere": ("raster.slang", "sphere_vs", "sphere_fs"),
@@ -353,6 +356,37 @@ class Raster:
     def fullscreen(self, prog: str, state: State, blocks: dict | None = None, d: dict | None = None) -> None:
         self._draw(prog, state, 3, d or {}, blocks)
 
+    def picture(self, name: str, image: np.ndarray, corners, opacity: float, depth: str) -> None:
+        """A reference picture ((h, w, 4) uint8, kept under ``name`` while it is the same array) between four corners in the world. ``depth``: default
+        (hidden by what is in front), front (over everything) or back (behind everything)."""
+        spy = self.spy
+
+        def make():
+            a = np.ascontiguousarray(image, np.uint8)
+            levels = [a]
+            while max(levels[-1].shape[:2]) > 1:  # smaller copies: a big picture seen small does not shimmer
+                b = levels[-1]
+                h, w = max(1, b.shape[0] // 2), max(1, b.shape[1] // 2)
+                q = b[: 2 * h, : 2 * w] if min(b.shape[:2]) > 1 else np.broadcast_to(b[: max(1, 2 * h), : max(1, 2 * w)], b[: 2 * h, : 2 * w].shape)
+                r = q.reshape(h, q.shape[0] // h, w, q.shape[1] // w, 4).astype(np.uint16)
+                levels.append(np.ascontiguousarray((r.sum((1, 3)) // (r.shape[1] * r.shape[3])).astype(np.uint8)))
+            t = self.dev.create_texture(format=spy.Format.rgba8_unorm, width=a.shape[1], height=a.shape[0], mip_count=len(levels),
+                                        usage=spy.TextureUsage.shader_resource | spy.TextureUsage.copy_destination)
+            for i, b in enumerate(levels):
+                t.copy_from_numpy(b, 0, i)
+            return (t,)
+
+        tex = self.kept(f"picture_{name}", (image,), make)[0]
+        if self._smooth is None:
+            linear, edge = spy.TextureFilteringMode.linear, spy.TextureAddressingMode.clamp_to_edge
+            self._smooth = self.dev.create_sampler(min_filter=linear, mag_filter=linear, mip_filter=linear, max_anisotropy=8,
+                                                   address_u=edge, address_v=edge, address_w=edge)
+        solid = opacity >= 0.999 and depth == "default"
+        state = ON_TOP if depth == "front" else State(blend=True, depth_write=solid, normals=False, bias=0.0 if depth == "back" else 1.0)
+        self._draw("picture", state, 6, {}, {"PictureIn": {
+            "image": tex, "lin": self._smooth, "corner": [spy.float4(*_f4(c, 1.0)) for c in np.asarray(corners, float)],
+            "how": spy.float4(float(opacity), float(depth == "back"), 0.0, 0.0)}})
+
     def grid(self, centre, extent: float, minor, major, fade: float) -> None:
         self._draw("grid", OVERLAY, 6, {"centre": centre, "extra": (extent, fade, 0, 0), "tint": minor,
                                         "foam": major})
@@ -494,15 +528,54 @@ class Raster:
 
         return self.kept("field:%x" % id(packed), (packed,), make)
 
+    def _paint_buffers(self, pack) -> tuple:
+        """The buffers of a paint_view.Pack. After a brush stroke only the texels it changed go up."""
+        name = "paint:%x" % id(pack.keys)  # (a stroke's pack shares its bricks with the one before)
+        got = self._kept.get(name)
+        old = got[0][0] if got is not None else None
+        if old is not None and old is not pack:
+            if old.keys is pack.keys and (all(pack.texels[c] is old.texels[c] for c in pack.texels)
+                                          or (pack.before is not None and pack.before() is old)):
+                assert got is not None
+                keys, bricks, *tex = got[1]
+                enc = None
+                for buf, c in zip(tex, pack.texels, strict=True):
+                    for start, n in pack.runs.get(c, ()) if pack.texels[c] is not old.texels[c] else ():
+                        enc = enc or self.dev.create_command_encoder()
+                        enc.upload_buffer_data(buf, 4 * start, np.ascontiguousarray(pack.texels[c][start:start + n]))
+                if enc is not None:
+                    self.dev.submit_command_buffer(enc.finish())
+                self._kept[name] = ((pack,), got[1])
+            else:
+                self.drop(name)
+
+        def make():
+            return (self.static_buffer(pack.keys, np.uint32), self.static_buffer(pack.bricks, np.uint32, cols=2),
+                    *(self.static_buffer(pack.texels[c], np.uint32) for c in pack.texels))
+
+        return self.kept(name, (pack,), make)
+
     def field(self, live, *, base, pixel: float, mode: int = 0, line=(1.0, 1.0, 1.0), alpha: float = 1.0,
               edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None,
-              look=None) -> None:
+              look=None, paint: bool = True) -> None:
         """Trace ``live`` (field_store.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
         block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map). ``look`` (Lit): (roughness,
         mottle scale m, mottle amount, second colour[, snow (F0, micro depth m, glints per m^2, micro scale m),
         wrap rgb]) of the surface's own material; None: the film's roughness. Textures read through the store's rest
-        offsets (MPM) where it has them."""
+        offsets (MPM) where it has them. The field's paint shows in Solid and Lit (a picture's own textures in Lit only)."""
         spy = self.spy
+        pack = getattr(live, "paint", None)
+        if mode not in (0, 3) or look or not paint or (pack is not None and mode == 0 and not pack.painted):
+            pack = None
+        if pack is not None:
+            pb = self._paint_buffers(pack)
+            p_rows, p_ints = self.buffer(pack.rows, cols=4), self.buffer(pack.ints, np.int32, cols=4)
+        else:
+            if self._no_paint is None:
+                u = self.static_buffer(np.zeros(1), np.uint32)
+                self._no_paint = (u, self.static_buffer(np.zeros(2), np.uint32, cols=2), u, u, u, self.static_buffer(np.zeros(4), cols=4),
+                                  self.static_buffer(np.zeros(4), np.int32, cols=4))
+            *pb, p_rows, p_ints = self._no_paint
         pk = live.packed
         t_idx, t_at, t_rg, t_rc, t_rs = self._field_textures(pk)
         lev_lo = [spy.int4(0, 0, 0, 0)] * 8
@@ -523,7 +596,8 @@ class Raster:
                                  1.0 if pk.get("rest") is not None else 0.0),
              "index": t_idx, "rest": t_rs,
              "atlas": t_at,
-             "ranges": t_rg, "recs": t_rc}
+             "ranges": t_rg, "recs": t_rc, "p_n": pack.parts if pack is not None else 0, "p_pad": spy.int3(0, 0, 0),
+             "p_rows": p_rows, "p_ints": p_ints, "p_keys": pb[0], "p_bricks": pb[1], "p_col": pb[2], "p_rm": pb[3], "p_emi": pb[4]}
         st = State(blend=state.blend or mode != 4, depth_test=state.depth_test,
                    depth_write=state.depth_write, cull="none" if ortho_dir is not None else "front",
                    normals=state.normals, bias=state.bias)

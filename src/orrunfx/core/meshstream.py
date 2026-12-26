@@ -167,7 +167,7 @@ def bucket_levels(C: np.ndarray, P, box, chunk: int):
     codes = native.morton_codes(PU.astype(np.float32), lo3.astype(np.float32), (lo3 + side).astype(np.float32))
     so = np.argsort(codes, kind="stable")
     sc = codes[so]
-    more, err = native.mesh_levels(sc, so, inv, PU, chunk, DEPTH)  # compiled, or its numpy twin
+    more, err = native.mesh_levels(sc, so, inv, PU, chunk, DEPTH)
     return order, levels + more, err, lo, hi, starts
 
 

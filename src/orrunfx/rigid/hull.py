@@ -92,8 +92,9 @@ def convex_hull(points: np.ndarray, corners: int = MAX_CORNERS) -> Hull:
             planes.append([*n, float((p @ n).max())])
     owner: dict[tuple[int, int], int] = {}
     for f, lp in enumerate(loops):
-        for a, b in zip(lp, np.roll(lp, -1), strict=True):
-            owner[(int(a), int(b))] = f
+        ids = lp.tolist()
+        for pair in zip(ids, ids[1:] + ids[:1], strict=True):
+            owner[pair] = f
     edges = [(a, b, f, owner[(b, a)]) for (a, b), f in owner.items() if a < b]
     planes = np.array(planes)
     planes[:, 3] -= planes[:, :3] @ com

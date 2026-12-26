@@ -6,6 +6,18 @@ timing that its shape, size, material and impact speed give it. Design and plan:
 All dependencies are free and open (Warp, NumPy, SciPy); the core does not import the Qt app, so a Blender
 add-on can drive it (phase 6, built).
 
+## Sounds on the timeline
+
+Playback > Add Sound puts a file (WAV, MP3, OGG, FLAC, or a video's sound) on the timeline from the playhead on. Its wave shows under the
+frames beside the lines characters say. Drag it to move it; right-click for its settings (Strip Offset Start and End, Volume, Pan, Mute). It
+plays with Play, a short piece is heard while you drag the playhead (Audio Scrubbing), and rendered videos have it too.
+
+Playback also has Blender's three ways to keep time: **Play Every Frame** shows them all, however long it takes; **Frame Dropping** keeps
+the speed; **Sync to Audio**, the usual one, keeps the picture with what is heard. A scene stores where the file is, not the file itself.
+
+Commands: `add_sound`, `set_sound`, `remove_sound`, `list_sounds`. Code: `audio/strips.py` (what is stored and how it is mixed),
+`app/timeline_sound.py` (playing).
+
 ## Phase 1: rigid impacts (built)
 
 ```

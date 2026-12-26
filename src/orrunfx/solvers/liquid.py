@@ -141,33 +141,33 @@ def _box_sdf(half, planes=()):
     return sdf
 
 
-def _model_node(scene: Scene, b: LiquidBody):
-    """The graph, and the output a water takes its shape from."""
+def _model_node(scene: Scene, b, what: str = "water"):
+    """The graph, and the output a water (or a sand body) takes its shape from."""
     from ..core import nodegraph as G
 
     graph = scene.graph or {"nodes": {}}
     if not b.model or b.model not in graph["nodes"]:
-        raise ValueError(f"water {b.name!r}: no node {b.model!r} to take its shape from (set Model to a field model's node)")
+        raise ValueError(f"{what} {b.name!r}: no node {b.model!r} to take its shape from (set Model to a field model's node)")
     g = G.Graph(graph)
     out = next((s.name for s in g.type_of(b.model).outputs if s.type == "field"), None)
     if out is None:
-        raise ValueError(f"water {b.name!r}: node {b.model!r} is not a field model")
+        raise ValueError(f"{what} {b.name!r}: node {b.model!r} is not a field model")
     return g, out
 
 
-def model_field(scene: Scene, b: LiquidBody):
+def model_field(scene: Scene, b, what: str = "water"):
     """The field model a water takes its shape from (None: it has a plain shape)."""
     if b.shape != "model":
         return None
     from ..fields.model import FieldModel
 
-    g, out = _model_node(scene, b)
+    g, out = _model_node(scene, b, what)
     f = g.evaluate(b.model, {}, 0.0, float(scene.settings.fps))[out]
     if not isinstance(f, FieldModel):
-        raise ValueError(f"water {b.name!r}: node {b.model!r} is not a field model")
+        raise ValueError(f"{what} {b.name!r}: node {b.model!r} is not a field model")
     lo, hi = f.bounds()
     if not np.isfinite([lo, hi]).all():
-        raise ValueError(f"water {b.name!r}: the field of {b.model!r} is endless; cut it with a box first")
+        raise ValueError(f"{what} {b.name!r}: the field of {b.model!r} is endless; cut it with a box first")
     return f
 
 
@@ -945,6 +945,21 @@ class LiquidSolver:
                     out[name + FOAM] = self._surface("foam_maker", pts, name + FOAM, spray=True, cap=self.foam.cap)
         t.surface_stores, t.surface_key = out, self.frame_calls
         return out
+
+    def surface_flows(self) -> dict:
+        """How fast each of ``surface_stores``' surfaces goes (core/flow_cells.py), by the same names: motion blur."""
+        from ..core.flow_cells import SAMPLES, cells_of
+
+        if not self.c.n or not self.bodies:
+            return {}
+        k = max(1, -(-self.c.n // SAMPLES))  # before the copies below, so millions of particles cost little
+        x, v, f = (self.c.read(q)[::k] for q in ("x", "v", "flag"))
+        name, cell = self.bodies[0].name, 2.0 * float(self.c.dx)
+        out = {name: cells_of(x[f == 0], v[f == 0], cell), name + SPRAY: cells_of(x[f == 1], v[f == 1], cell)}
+        if self.foam is not None and self.foam.n:
+            a = self.foam.read()
+            out[name + FOAM] = cells_of(a[:, :3], a[:, 3:6], cell)
+        return {k: c for k, c in out.items() if c is not None}
 
     def sea_meshes(self) -> dict:
         """The open sea drawn round an ocean tank: {the water's name + SEA: (points, triangles)}, a sheet with the tank

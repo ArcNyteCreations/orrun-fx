@@ -116,6 +116,7 @@ def test_render_image_writes_exr_and_png(app, tmp_path):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_rendered_film_preview_gets_the_whole_shot(app):
     """Rendered: the whole shot (boxes here) is the scene its renderer is made from (the still view's film preview
     draws all of it, the real-time core what it can), made again only when what the view shows changes."""
@@ -134,6 +135,12 @@ def test_rendered_film_preview_gets_the_whole_shot(app):
     core, _cut = core_scene(sc)
     assert len(core.meshes) == len(sc.meshes)  # the moving view: same boxes
     assert _same_key(rv.scene_spec(w.viewport, 64, 48)[0], key)  # nothing changed: same scene
+    n = w.engine.add_shape("field_sphere", "Ball", {"radius": 0.1})
+    w.engine.object_look(n["id"], colour=[0.8, 0.1, 0.1])
+    w._refresh_scene()
+    app.processEvents()
+    key = rv.scene_spec(w.viewport, 64, 48)[0]
+    assert _same_key(rv.scene_spec(w.viewport, 64, 48)[0], key)  # nor with a colour of its own: it would start over at every frame
     box = w.engine.scene.rigid_boxes[0].name
     w.viewport.hidden = set(w.viewport.hidden or ()) | {box}
     key2, make2, _, _ = rv.scene_spec(w.viewport, 64, 48)
@@ -142,6 +149,7 @@ def test_rendered_film_preview_gets_the_whole_shot(app):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_rendered_draws_the_meshes_of_a_scene_without_a_simulation(app):
     """No simulation, so no snapshot: Rendered still draws the meshes, alone and beside a field (it drew the field only)."""
     pytest.importorskip("orrunrender")
@@ -165,6 +173,7 @@ def test_rendered_draws_the_meshes_of_a_scene_without_a_simulation(app):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_render_settings_keep_the_sim(app):
     """Render settings never change the simulation: the play process and the cooked frames stay."""
     w = _tank(app)

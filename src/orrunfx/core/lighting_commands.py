@@ -14,12 +14,19 @@ from dataclasses import asdict, fields, replace
 from typing import TYPE_CHECKING, Any
 
 LIGHTING_COMMANDS = ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light",
-                     "set_light", "remove_light", "add_moon", "set_moon", "remove_moon", "set_sky_time")
+                     "set_light", "remove_light", "add_blocker", "set_blocker", "remove_blocker", "add_portals", "add_moon", "set_moon", "remove_moon", "set_sky_time")
 LIGHTING_READS = ("list_light_presets", "get_lighting")
 MAX_LIGHTS = 256
 LIGHT_LIMITS = {"power": (0.0, 1.0e7), "size": (0.0, 1.0e3), "size_y": (0.0, 1.0e3), "spot_angle": (1.0, 180.0),
                 "spot_blend": (0.0, 1.0), "spread": (1.0, 180.0), "temperature": (800.0, 20000.0),
-                "exposure": (-32.0, 32.0), "volume": (0.0, 100.0)}
+                "exposure": (-32.0, 32.0), "volume": (0.0, 100.0), "diffuse": (0.0, 100.0), "glossy": (0.0, 100.0),
+                "transmission": (0.0, 100.0), "roll": (-3600.0, 3600.0), "pattern_distance": (0.0, 1.0e3),
+                "pattern_rotation": (-3600.0, 3600.0), "pattern_softness": (0.0, 1.0), "pattern_strength": (0.0, 1.0),
+                "flap_length": (0.0, 1.0e3), "flap_left": (-80.0, 90.0), "flap_right": (-80.0, 90.0),
+                "flap_top": (-80.0, 90.0), "flap_bottom": (-80.0, 90.0)}
+MAX_BLOCKERS = 64
+MAX_PORTALS = 64  # all light portals of a shot
+BLOCKER_LIMITS = {"density": (0.0, 1.0), "edge": (0.0, 1.0)}
 WORLD_LIMITS = {"strength": (0.0, 1.0e6), "rotation": (-3600.0, 3600.0), "sun_elevation": (-90.0, 90.0),
                 "sun_rotation": (-3600.0, 3600.0), "sun_size": (0.0, 90.0), "sun_intensity": (0.0, 1.0e3),
                 "altitude": (0.0, 60000.0), "air": (0.0, 10.0), "aerosol": (0.0, 10.0), "ozone": (0.0, 10.0)}
@@ -66,6 +73,9 @@ def check_lighting(d: dict) -> None:
         raise ValueError("light names must be unique")
     for li in look.lights:
         _check_light(li)
+    if sum(li.portal for li in look.lights) > MAX_PORTALS:
+        raise ValueError(f"lighting holds at most {MAX_PORTALS} portals")
+    _check_blockers(look.blockers)
     for k, (lo, hi) in WORLD_LIMITS.items():
         _num(getattr(look.world, k), f"world {k}", lo, hi)
     for k in ("color", "zenith", "horizon", "ground"):
@@ -122,7 +132,7 @@ def _changed(cur, values: dict, what: str):
     kw = {}
     for k, v in values.items():
         if isinstance(v, (list, tuple)):
-            v = tuple(float(x) for x in v)
+            v = tuple(x if isinstance(x, str) else float(x) for x in v)
         elif isinstance(getattr(cur, k), float) and isinstance(v, int) and not isinstance(v, bool):
             v = float(v)
         kw[k] = v
@@ -162,6 +172,38 @@ def _check_light(li) -> None:
         raise ValueError(f"light {li.name!r} color can't be negative")
     if sum(x * x for x in li.direction) < 1e-12:
         raise ValueError(f"light {li.name!r} direction can't be zero")
+    if not li.later():
+        return
+    _three(li.gel, f"light {li.name!r} gel", 0.0, 1.0)
+    for k, lo in (("pattern_size", 0.0), ("pattern_offset", -1.0e3)):
+        v = getattr(li, k)
+        if not isinstance(v, tuple) or len(v) != 2:
+            raise ValueError(f"light {li.name!r} {k} is two numbers")
+        for x in v:
+            _num(x, f"light {li.name!r} {k}", lo, 1.0e3)
+    for k in ("pattern", "ies"):
+        if not isinstance(getattr(li, k), str) or len(getattr(li, k)) > 4096:
+            raise ValueError(f"light {li.name!r} {k} is a name or the path of a file")
+    for k in ("visible_camera", "pattern_invert", "pattern_repeat", "portal"):
+        if not isinstance(getattr(li, k), bool):
+            raise ValueError(f"light {li.name!r} {k} is true or false")
+    if li.portal and li.kind != "area":
+        raise ValueError(f"light {li.name!r}: only an area light can be a portal")
+
+
+def _check_blockers(blockers) -> None:
+    if len(blockers) > MAX_BLOCKERS:
+        raise ValueError(f"lighting holds at most {MAX_BLOCKERS} blockers")
+    names = [b.name for b in blockers]
+    if not all(isinstance(x, str) and x for x in names) or len(set(names)) != len(names):
+        raise ValueError("each blocker needs a name of its own")
+    for b in blockers:
+        for k, (lo, hi) in BLOCKER_LIMITS.items():
+            _num(getattr(b, k), f"blocker {b.name!r} {k}", lo, hi)
+        for k, lo, hi in (("position", -1.0e6, 1.0e6), ("rotation", -3600.0, 3600.0), ("size", 1.0e-4, 1.0e5), ("color", 0.0, 1.0)):
+            _three(getattr(b, k), f"blocker {b.name!r} {k}", lo, hi)
+        if not isinstance(b.enabled, bool):
+            raise ValueError(f"blocker {b.name!r} enabled is true or false")
 
 
 class LightingCommands:
@@ -172,9 +214,11 @@ class LightingCommands:
         _edit: Any
         _as_one: Any
         _drop_children: Any
+        _constraint_keys: Any
 
         def _checkpoint(self, label: str) -> None: ...
         def _map_proxies(self) -> Any: ...
+        def _openings_of(self, node: str, building: str = "") -> list[tuple]: ...
 
     def _set_look(self, look, label: str, view: str | None = None) -> dict:
         from .commands import CommandError
@@ -492,7 +536,12 @@ class LightingCommands:
     def set_light(self, name: str, target: list[float] | None = None, **values) -> dict:
         """Change a lamp's settings (get_lighting lists them; e.g. power, position, color, temperature,
         use_temperature, size, size_y, shape, spread, spot_angle, enabled); ``target`` aims it at a point; ``rename``
-        gives it a new name. One undo step."""
+        gives it a new name. What it can have on it: gel (RGB let through), pattern (window, blinds, leaves, branches, bars,
+        grid, dots, breakup, clouds, water, gradient, or a picture file; "" none) with pattern_distance m, pattern_size and
+        pattern_offset [x, y], pattern_rotation deg, pattern_softness, pattern_strength, pattern_invert, pattern_repeat; flaps:
+        flap_length m with flap_left, flap_right, flap_top, flap_bottom (90 open .. -80 folded in); ies (a photometric file);
+        roll deg; diffuse, glossy, transmission, volume (how much it lights by kind of surface); cast_shadow; visible_camera;
+        portal (an area light in an opening that only guides the sky's light in). One undo step."""
         from ..look import Light
         from .commands import CommandError
 
@@ -522,6 +571,7 @@ class LightingCommands:
         lights = list(look.lights)
         lights[idx] = li
         if li.name != name:
+            look = replace(look, blockers=[replace(b, lights=tuple(li.name if x == name else x for x in b.lights)) for b in look.blockers])
             with self._as_one(f"light {name}"):
                 self._rename_props("light:" + name, "light:" + li.name)
                 return self._set_look(replace(look, lights=lights), f"light {name}")
@@ -543,8 +593,104 @@ class LightingCommands:
             self._rename_props(AT.LIGHT + name, None)
             return self._set_look(replace(look, lights=[x for x in look.lights if x.name != name]), f"remove light {name}")
 
+    # -- blockers and portals ---------------------------------------------------------------------------------------------
+    def _blocker(self, name: str):
+        from .commands import CommandError
+
+        look = scene_look(self.scene)
+        i = next((i for i, b in enumerate(look.blockers) if b.name == name), None)
+        if i is None:
+            raise CommandError(f"no blocker named {name!r}; " + (f"there are {[b.name for b in look.blockers]}" if look.blockers else "add_blocker puts one in"))
+        return look, i
+
+    def add_blocker(self, kind: str = "rectangle", name: str = "", light: str = "", **settings) -> dict:
+        """Put in something that holds light back and is never seen itself, like a flag on a film set: kind rectangle, disk, box or
+        sphere. With ``light`` it works on that lamp alone and stands halfway between it and what it lights, facing it; else on
+        every lamp. Settings: position, rotation (deg about X, Y, Z; a flat one lies level at 0), size [x, y, z] m, density (1
+        stops all light), edge (0..1, fades out), color (tints what comes through), lights (names), enabled. Returns the
+        lighting. One undo step."""
+        from ..look import BLOCKER_KINDS, Blocker
+        from .commands import CommandError
+
+        if kind not in BLOCKER_KINDS:
+            raise CommandError(f"kind is one of {', '.join(BLOCKER_KINDS)}")
+        look = scene_look(self.scene)
+        names = {b.name for b in look.blockers}
+        if not name:
+            i = 1
+            while (name := f"blocker{i}") in names:
+                i += 1
+        if name in names:
+            raise CommandError(f"there is already a blocker named {name!r}")
+        lo, hi, _ = self._subject()
+        mid = [0.0, 0.0, 1.0] if lo is None else [(a + b) / 2 for a, b in zip(lo, hi, strict=True)]
+        start = Blocker(name, kind, position=(mid[0], mid[1], (hi[2] if hi else 2.0) + 0.5))
+        if light:
+            li = next((x for x in look.lights if x.name == light), None)
+            if li is None:
+                raise CommandError(f"no light named {light!r}; get_lighting lists them")
+            n = math.sqrt(sum(x * x for x in li.direction))
+            d = [x / n for x in li.direction]
+            far = 4.0 if li.kind == "sun" else math.dist(li.position, mid)
+            at = [m - 0.5 * far * x for m, x in zip(mid, d, strict=True)] if li.kind == "sun" else [p + 0.5 * far * x for p, x in zip(li.position, d, strict=True)]
+            tilt = math.degrees(math.acos(min(max(-d[2], -1.0), 1.0)))
+            start = replace(start, lights=(light,), position=(at[0], at[1], at[2]), rotation=(tilt, 0.0, math.degrees(math.atan2(d[1], d[0])) - 90.0 if tilt > 1e-3 else 0.0))
+        return self._with_blocker(look, start, settings, f"add blocker {name}")
+
+    def _with_blocker(self, look, b, settings: dict, label: str, at: int | None = None) -> dict:
+        from .commands import CommandError
+
+        try:
+            if isinstance(settings.get("lights"), str):
+                settings = {**settings, "lights": [settings["lights"]] if settings["lights"] else []}
+            b = _changed(b, settings, "blocker")
+            known = {x.name for x in look.lights}
+            if settings.get("lights") and (gone := [x for x in b.lights if x not in known]):
+                raise CommandError(f"no light named {gone[0]!r}; get_lighting lists them")
+        except (TypeError, ValueError) as e:
+            raise CommandError(str(e)) from None
+        all_ = list(look.blockers)
+        if at is None:
+            all_.append(b)
+        else:
+            all_[at] = b
+        return self._set_look(replace(look, blockers=all_), label)
+
+    def set_blocker(self, name: str, **values) -> dict:
+        """Change a blocker's settings (add_blocker lists them); ``rename`` gives it a new name. One undo step."""
+        look, i = self._blocker(name)
+        new = values.pop("rename", None)
+        return self._with_blocker(look, look.blockers[i], {**values, **({"name": str(new)} if new else {})}, f"blocker {name}", i)
+
+    def remove_blocker(self, name: str) -> dict:
+        """Take a blocker away. One undo step."""
+        look, i = self._blocker(name)
+        return self._set_look(replace(look, blockers=[b for j, b in enumerate(look.blockers) if j != i]), f"remove blocker {name}")
+
+    def add_portals(self, node: str, building: str = "", most: int = 24) -> dict:
+        """Put a light portal in every window and open gateway of a building made here, the largest first (at most ``most``), so that
+        daylight finds its way in and a room renders with less noise. ``node``: a Building node, or any node of a village with the
+        ``building``'s name (village_read lists them). Portals this command made there before are replaced. One undo step."""
+        from ..look import Light
+        from .commands import CommandError
+
+        if isinstance(most, bool) or not isinstance(most, int) or not 1 <= most <= MAX_PORTALS:
+            raise CommandError(f"most is a whole number from 1 to {MAX_PORTALS}")
+        holes = self._openings_of(node, building)
+        if not holes:
+            raise CommandError("this building has no windows or open gateways")
+        look = scene_look(self.scene)
+        head = f"portal {building or node} "
+        kept = [x for x in look.lights if not (x.portal and x.name.startswith(head) and x.name[len(head):].isdigit())]
+        holes = sorted(holes, key=lambda h: -h[2] * h[3])[:most]
+        new = [Light(f"{head}{i + 1}", "area", position=at, direction=way, shape="rectangle", size=wide, size_y=high, portal=True)
+               for i, (at, way, wide, high) in enumerate(holes)]
+        return self._set_look(replace(look, lights=[*kept, *new]), f"portals of {building or node}")
+
     def _rename_props(self, was: str, now: str | None) -> None:
         """What a lamp hangs on and its groups go by its name: they get the new one, or go (None)."""
+        from . import constraints as CN
+
         props = (self.scene.graph or {}).get("props") or {}
         if was not in props and not any(was in json.dumps(p) for p in props.values()):
             return
@@ -560,9 +706,14 @@ class LightingCommands:
                         p["parent"] = now
                     if p.get("parent_later"):
                         p["parent_later"] = [{**r, "parent": now} if r.get("parent") == was else r for r in p["parent_later"]]
+                    if p.get("constraints"):
+                        p["constraints"] = [{**c, "target": now} if c.get("target") == was else c for c in p["constraints"]]
+                elif p.get("constraints"):
+                    p["constraints"] = CN.aimless(p["constraints"], {was})
                 out[now if k == was and now is not None else k] = p
             g.data["props"] = out
             if not out:
                 g.data.pop("props")
 
         self._edit("lamp", change)
+        self._constraint_keys(was, now)

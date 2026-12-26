@@ -117,81 +117,30 @@ def _top_grid(store) -> tuple[np.ndarray, np.ndarray]:
     return c.min(0), c.max(0) - c.min(0) + 1
 
 
-def build_np(coords: list[np.ndarray], top0, dims, edge_cell: np.ndarray) -> BrickIndex:
-    """numpy twin of the core's ``brick_index``: the index of levels with brick coords ``coords`` (each sorted by
-    Morton key, as stored), top grid ``top0``/``dims`` and sorted level-0 ``edge_cell`` ids."""
-    top0 = np.asarray(top0, np.int64)
-    dims = np.asarray(dims, np.int64)
-    L = len(coords)
-    ct = np.asarray(coords[-1], np.int64).reshape(-1, 3)
-    rel = ct - top0
-    if len(ct) and not ((rel >= 0) & (rel < dims)).all():
-        raise ValueError("a top-level brick lies outside the top grid")
-    top = np.full(int(dims.prod()), NONE, np.uint32)
-    top[(rel[:, 2] * dims[1] + rel[:, 1]) * dims[0] + rel[:, 0]] = np.arange(len(ct), dtype=np.uint32)
-    child = [np.zeros((0, 8), np.uint32)]
-    for lv in range(1, L):
-        pc = np.asarray(coords[lv], np.int64).reshape(-1, 3)
-        kc = np.asarray(coords[lv - 1], np.int64).reshape(-1, 3)
-        ch = np.full((len(pc), 8), NONE, np.uint32)
-        if len(kc):
-            from .bricks import morton
-
-            pk = morton(pc)
-            par = morton(kc >> 1)
-            pi = np.searchsorted(pk, par)
-            pi = np.minimum(pi, max(len(pk) - 1, 0))
-            if not len(pk) or not (pk[pi] == par).all():
-                raise ValueError(f"a level-{lv - 1} brick has no parent at level {lv}")
-            k = (kc[:, 0] & 1) | ((kc[:, 1] & 1) << 1) | ((kc[:, 2] & 1) << 2)
-            ch[pi, k] = np.arange(len(kc), dtype=np.uint32)
-        child.append(ch)
-    n0 = len(coords[0])
-    cid = np.asarray(edge_cell, np.int64)
-    b = cid >> 9
-    if len(cid) and ((b >= n0).any() or (np.diff(cid) <= 0).any()):
-        raise ValueError("edge cells must be sorted, unique and inside level 0")
-    ub, first = np.unique(b, return_index=True)
-    slot = np.full(n0, NONE, np.uint32)
-    slot[ub] = np.arange(len(ub), dtype=np.uint32)
-    bits = np.zeros((len(ub), EDGE_WORDS), np.uint32)
-    if len(cid):
-        s = np.searchsorted(ub, b)
-        j = cid & 511
-        np.bitwise_or.at(bits, (s, j >> 5), (np.uint32(1) << (j & 31).astype(np.uint32)).astype(np.uint32))
-    return BrickIndex(top0, dims, top, child, slot, bits, first.astype(np.uint32))
+def build(coords: list[np.ndarray], top0, dims, edge_cell: np.ndarray) -> BrickIndex:
+    """The index of levels with brick coords ``coords`` (each sorted by Morton key, as stored), top grid
+    ``top0``/``dims`` and sorted level-0 ``edge_cell`` ids. ValueError when a brick has no parent or lies outside."""
+    t, d = [int(x) for x in top0], [int(x) for x in dims]
+    top, child, slot, bits, first = native.core("brick_index").brick_index(
+        [np.ascontiguousarray(c, np.int32) for c in coords], t, d, np.ascontiguousarray(edge_cell, np.uint32))
+    return BrickIndex(np.array(t, np.int64), np.array(d, np.int64), top, [np.zeros((0, 8), np.uint32)] + list(child), slot, bits, first)
 
 
-def index(store, use_native: bool | None = None) -> BrickIndex:
-    """The runtime index of a brick store (built by the compiled core when it has ``brick_index``)."""
+def index(store) -> BrickIndex:
+    """The runtime index of a brick store."""
     top0, dims = _top_grid(store)
-    coords = [np.ascontiguousarray(L.coord, np.int32) for L in store.levels]
-    edges = np.ascontiguousarray(store.levels[0].edge_cell if store.levels else np.zeros(0), np.uint32)
-    if native.wants("brick_index", use_native):
-        core = native._core
-        assert core is not None
-        top, child, slot, bits, first = core.brick_index(coords, [int(x) for x in top0], [int(x) for x in dims], edges)
-        return BrickIndex(top0, dims, top, [np.zeros((0, 8), np.uint32)] + list(child), slot, bits, first)
-    return build_np(coords, top0, dims, edges)
+    return build([L.coord for L in store.levels], top0, dims, store.levels[0].edge_cell if store.levels else np.zeros(0))
 
 
-def lookup(store, level: int, query, cells, use_native: bool | None = None):
+def lookup(store, level: int, query, cells):
     """Rows and stop levels of bricks ``query`` (m, 3) at ``level``, and the sharp-edge record of each (level-0
     brick row, local cell) in ``cells`` (k, 2): the walk every reader implements (the core's ``brick_find``)."""
     q = np.ascontiguousarray(query, np.int64).reshape(-1, 3)
     ce = np.ascontiguousarray(cells, np.int64).reshape(-1, 2)
-    if native.wants("brick_find", use_native):
-        top0, dims = _top_grid(store)
-        coords = [np.ascontiguousarray(L.coord, np.int32) for L in store.levels]
-        edges = np.ascontiguousarray(store.levels[0].edge_cell, np.uint32)
-        core = native._core
-        assert core is not None
-        return core.brick_find(coords, [int(x) for x in top0], [int(x) for x in dims], edges, int(level), q, ce)
-    ix = index(store, use_native=False)
-    rows, at = ix.find(level, q)
-    ok = (ce[:, 1] >= 0) & (ce[:, 1] < 512)
-    rec = np.where(ok, ix.edge_record(ce[:, 0], np.clip(ce[:, 1], 0, 511)), NONE).astype(np.uint32)
-    return rows, at, rec
+    top0, dims = _top_grid(store)
+    coords = [np.ascontiguousarray(L.coord, np.int32) for L in store.levels]
+    edges = np.ascontiguousarray(store.levels[0].edge_cell, np.uint32)
+    return native.core("brick_find").brick_find(coords, [int(x) for x in top0], [int(x) for x in dims], edges, int(level), q, ce)
 
 
 GOLDEN_STORE = "golden-bricks/assembly/refs/00"  # under tests/data/unified: the U1 golden object (sharp edges)
@@ -215,23 +164,23 @@ def golden_queries(store, seed: int = 0) -> dict:
     return out
 
 
-def golden(store, use_native: bool | None = False) -> dict:
+def golden(store) -> dict:
     """What a reader must return for ``golden_queries(store)``: rows and stop levels per level, edge records, the
     index arrays themselves and the aprons (tests/data/unified/brick-layout/expected.npz)."""
     from . import bricks as B
 
     q = golden_queries(store)
     out = dict(q)
-    ix = index(store, use_native)
+    ix = index(store)
     out.update(top0=ix.top0, dims=ix.dims, top=ix.top, edge_slot=ix.edge_slot, edge_bits=ix.edge_bits,
                edge_first=ix.edge_first)
     for lv in range(len(store.levels)):
         if lv:
             out[f"child{lv}"] = ix.child[lv]
-        out[f"row{lv}"], out[f"at{lv}"], rec = lookup(store, lv, q[f"q{lv}"], q["cells"], use_native)
+        out[f"row{lv}"], out[f"at{lv}"], rec = lookup(store, lv, q[f"q{lv}"], q["cells"])
     out["record"] = rec
     for lv in range(min(2, len(store.levels))):
-        out[f"apron{lv}"] = B.apron(store, lv, use_native)
+        out[f"apron{lv}"] = B.apron(store, lv)
     return out
 
 
@@ -246,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("out", help="folder to write expected.npz into")
     a = ap.parse_args(argv)
     root = Path(__file__).resolve().parents[3] / "tests" / "data" / "unified"
-    data = golden(B.open_store(root / GOLDEN_STORE), use_native=False)
+    data = golden(B.open_store(root / GOLDEN_STORE))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "expected.npz", "wb") as fh:

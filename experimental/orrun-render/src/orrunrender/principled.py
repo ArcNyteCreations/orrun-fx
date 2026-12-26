@@ -46,7 +46,6 @@ import numpy as np
 DATA = Path(__file__).with_name("data")
 
 RES = 32  # every Cycles table is 32 along each axis
-VALID_H = True  # Cycles' CLOSURE_WEIGHT_CUTOFF
 
 # offsets into the one flat table array (same packing as Cycles' lookup_table)
 _ORDER = (("ggx_E", 1024), ("ggx_Eavg", 32), ("ggx_glass_E", 32768), ("ggx_glass_Eavg", 1024),

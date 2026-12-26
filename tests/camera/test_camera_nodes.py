@@ -11,6 +11,7 @@ from orrunfx.camera import optics as O
 from orrunfx.camera import rigs as R
 from orrunfx.camera import solve as S
 from orrunfx.core.commands import CommandError, Engine
+from orrunfx.core.nodegraph import GraphError
 from orrunfx.core.render_camera import camera_at, camera_of, cut_frames
 
 
@@ -44,6 +45,15 @@ def test_a_body_alone_is_a_plain_camera(e):
     assert "lens" not in c and c["fov"] == pytest.approx(math.degrees(2 * math.atan(18 / 50 / (16 / 9))), abs=1e-4)
 
 
+def test_a_camera_deleted_meanwhile_is_a_plain_error(e):
+    """The view lists the cameras, the engine's thread deletes one, the view asks for its place: refused, not a KeyError."""
+    out = chain(e)[-1]
+    e.delete_node(out)
+    with pytest.raises(GraphError, match="deleted"):
+        camera_at(e.scene, 0, out)
+
+
+@pytest.mark.usefixtures("vulkan")
 def test_moving_a_camera_keeps_the_simulation(e):
     e.create_object("rigid_box", "crate", position=[0, 0, 1], half_extents=[0.2, 0.2, 0.2])
     ids = chain(e)
@@ -142,6 +152,7 @@ def test_a_crash_shakes_later_and_softer_far_away(e):
     assert 10 <= a <= 12 and b - a == pytest.approx(12, abs=1) and small == pytest.approx(big * 0.5 ** (50 / 20), rel=0.35)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_blows_come_from_the_simulation(e):
     e.create_object("rigid_box", "crate", position=[0, 0, 1.5], half_extents=[0.25, 0.25, 0.25])
     m = M.Motion(e.scene)

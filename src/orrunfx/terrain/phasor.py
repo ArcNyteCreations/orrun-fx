@@ -17,9 +17,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..core import native
-from .fmath import TAU, fatan2, fcos, fexp, flog, fsin, hash2, rehash, smoothstep, unit
-
-KERNELS_PER_CELL = 2
+from .fmath import TAU, fatan2, fexp, flog, smoothstep
 
 
 def phasor(x, y, wx, wy, wavelength: float, seed: int, salt: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -33,37 +31,13 @@ def phasor(x, y, wx, wy, wavelength: float, seed: int, salt: int = 0) -> tuple[n
     return fatan2(im, re), np.sqrt(re * re + im * im)
 
 
-def _sums(x, y, wx, wy, f: float, cell: float, seed: int, salt: int, use_native: bool | None = None) -> tuple[np.ndarray, np.ndarray]:
+def _sums(x, y, wx, wy, f: float, cell: float, seed: int, salt: int) -> tuple[np.ndarray, np.ndarray]:
     """The kernels' real and imaginary sums at each point."""
-    radius = cell
-    if native.wants("phasor_sums", use_native):
-        a = np.broadcast_arrays(x, y, wx, wy)
-        core = native._core
-        assert core is not None
-        re, im = core.phasor_sums(*(np.ascontiguousarray(v, np.float64).ravel() for v in a), float(f), float(cell),
-                                  (seed * 0xC2B2AE3D + salt * 0x27D4EB2F) & 0xFFFFFFFF)
-        return re.reshape(a[0].shape), im.reshape(a[0].shape)
-    cx, cy = np.floor(x / cell), np.floor(y / cell)
-    ix, iy = cx.astype(np.int64), cy.astype(np.int64)
-    re = np.zeros(np.broadcast(x, y).shape)
-    im = np.zeros_like(re)
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-            h = hash2(ix + dx, iy + dy, seed, salt)
-            for k in range(KERNELS_PER_CELL):
-                h1 = rehash(h, 3 * k + 1)
-                h2 = rehash(h1, 3 * k + 2)
-                h3 = rehash(h2, 3 * k + 3)
-                kx = (cx + dx + unit(h1)) * cell
-                ky = (cy + dy + unit(h2)) * cell
-                ox, oy = x - kx, y - ky
-                d2 = (ox * ox + oy * oy) / (radius * radius)
-                w = np.clip(1.0 - d2, 0.0, 1.0)
-                w = w * w
-                ph = f * (wx * ox + wy * oy) + TAU * unit(h3)
-                re = re + w * fcos(ph)
-                im = im + w * fsin(ph)
-    return re, im
+    a = np.broadcast_arrays(x, y, wx, wy)
+    re, im = native.core("phasor_sums").phasor_sums(
+        *(np.ascontiguousarray(v, np.float64).ravel() for v in a), float(f), float(cell),
+        (seed * 0xC2B2AE3D + salt * 0x27D4EB2F) & 0xFFFFFFFF)
+    return re.reshape(a[0].shape), im.reshape(a[0].shape)
 
 
 def profile(phase: np.ndarray, sharpness: float) -> np.ndarray:

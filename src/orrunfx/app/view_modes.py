@@ -162,10 +162,6 @@ SOLVER_TOKEN = {"rigid": "solver.rigid", "fluid": "vp.color.fluid", "gas": "solv
 _SHADES = ((0, 0.0), (22, -0.12), (-22, 0.1), (40, 0.0), (-40, -0.12), (10, 0.14), (-10, -0.16), (30, 0.07))
 
 
-def solver_colour(kind: str, tokens: dict | None = None) -> np.ndarray:
-    return np.array(object_colour(kind, 0, "solver", tokens))
-
-
 def object_colour(kind: str, index: int, by: str = "object", tokens: dict | None = None) -> tuple:
     """Color mode's flat colour for the ``index``-th object of a solver kind (rgb floats 0..1). Cached on the
     colours it is made from, as the search away from the signals is too slow to run per draw."""

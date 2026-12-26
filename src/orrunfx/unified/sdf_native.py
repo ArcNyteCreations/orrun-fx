@@ -25,7 +25,6 @@ SUPPORTED = {"box", "sphere", "cylinder", "torus", "capsule", "cone", "halfspace
              "union", "intersect", "subtract", "morph", "groove", "shell", "offset", "displace", "mirror", "array",
              "radial", "cage", "external", "deform", "sweep", "weld", "nurbs",
              "band"}
-NEWER = {"deform", "sweep", "weld", "nurbs", "band"}  # kinds a compiled core from before FIELD_PROGRAM lacks
 WARPS = {"deform", "sweep", "weld", "nurbs"}  # kinds whose numpy code is slow enough that every reader compiles them
 MAX_TILES = 8192  # and a band with more tiles
 MAX_IMAGE = 512 * 512  # an image deform with more pixels than this stays with the recipe (the program is text)
@@ -36,9 +35,9 @@ BAKE_CELL: ContextVar[float | None] = ContextVar("bake_cell", default=None)
 it read it (an open imported mesh is a shell some cells thick, so every bake sees it)."""
 
 
-def _current() -> bool:
-    """Whether the compiled core reads all of today's programs (an older wheel may lack parts)."""
-    return native.has("SdfProgram") and native.has("FIELD_PROGRAM")
+def _core():
+    """The compiled core, new enough to read today's field programs (an older one has the kernels but not every kind)."""
+    return native.core("FIELD_PROGRAM")
 
 
 def _recipe(model):
@@ -192,8 +191,6 @@ def compile_model(model, meshes: list | None = None) -> str | None:
     nodes = r.nodes
     if r.root is None or any(n["kind"] not in SUPPORTED or not _fits(n) for n in nodes.values()):
         return None
-    if any(n["kind"] in NEWER or n.get("flat") for n in nodes.values()) and not _current():
-        return None  # an older compiled core, from before it knew them (it would read a flat bevel as a round one)
     if meshes is None and any(n["kind"] in ("cage", "external") for n in nodes.values()):
         return None
     if any(n["kind"] == "external" and not _external_meshes(n) for n in nodes.values()):
@@ -337,9 +334,9 @@ COMPILE_FROM = 512  # points in one question: fewer are answered sooner by the r
 
 def warped(model):
     """``distance(p)`` through the compiled program for a field with a deform, sweep, weld or NURBS surface in it, or
-    None (nothing slow in it, no compiled core, or a node the core doesn't know). FieldModel.distance reads big
+    None (nothing slow in it, or a node the core doesn't know). FieldModel.distance reads big
     batches with it, so picking, sculpting and the health check are as quick as the bake."""
-    if not any(n["kind"] in WARPS for n in _recipe(model).nodes.values()) or not _current():
+    if not any(n["kind"] in WARPS for n in _recipe(model).nodes.values()):
         return None
     return compiled(model)
 
@@ -349,8 +346,6 @@ def compiled(model):
     and fillet filters); None when the core cannot run the field."""
     from splatchar.model.recipe import EXTERNALS
 
-    if not _current():
-        return None
     for n in _recipe(model).nodes.values():
         if n["kind"] == "external" and any(getattr(EXTERNALS.get(n["ref"]), "open", None) or ()):
             return None  # an open mesh is a shell as thick as the cell being baked: a kept program would fix that
@@ -358,13 +353,11 @@ def compiled(model):
     program = compile_model(model, meshes)
     if program is None:
         return None
-    core = native._core
-    assert core is not None
-    prog = core.SdfProgram(program, meshes or None)
+    prog = _core().SdfProgram(program, meshes or None)
     return lambda p: prog.eval(np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)))
 
 
-def _under_band(model, use_native):
+def _under_band(model):
     """``distance(p)`` for a field that ends in a correction the core can't read (a Sculpt Layer): the field under it
     as a program where that compiles, the correction as ever. None for any other field."""
     from splatchar.model import band as BD
@@ -383,25 +376,23 @@ def _under_band(model, use_native):
     under, st = Recipe(r.name, keep, n["child"]), BD.get(n["band"])
     if any(q["kind"] == "external" for q in keep.values()):
         return None
-    child = distance(under, None, use_native, None)
+    child = distance(under)
     if getattr(st, "wants_child", False):
         return lambda p: (lambda d: d + st.sample(p, d))(np.asarray(child(p)))
     return lambda p: np.asarray(child(p)) + st.sample(p)
 
 
-def distance(model, program: str | None = None, use_native: bool | None = None, meshes: list | None = None):
-    """``distance(p) -> (m,)`` for a field: the compiled program when the core has ``sdf_eval`` and the field
-    compiles, else the recipe (the twin, within rounding), with the field under a sculpted layer still compiled."""
-    if program is None and native.wants("sdf_eval", use_native):
+def distance(model, program: str | None = None, meshes: list | None = None):
+    """``distance(p) -> (m,)`` for a field: the compiled program when the field compiles, else the recipe,
+    with the field under a sculpted layer still compiled."""
+    if program is None:
         meshes = []
         program = compile_model(model, meshes)
-    if program is not None and native.wants("sdf_eval", use_native):
-        core = native._core
-        assert core is not None
+    if program is not None:
+        core = _core()
 
         def run(p):
             return core.sdf_eval(program, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)), meshes or None)
 
         return run
-    layered = _under_band(model, use_native) if native.wants("sdf_eval", use_native) else None
-    return layered or model.distance
+    return _under_band(model) or model.distance

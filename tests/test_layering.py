@@ -22,7 +22,7 @@ PROMOTED = {"orrunfx.app.vk.rendered", "orrunfx.app.vk.surface", "orrunfx.app.vk
 PROMOTED |= {"orrunfx.render.orrun", "orrunfx.render.effects"}  # (effects: the part of orrun.py that reads effect nodes)
 PROMOTED |= {"orrunfx.render.look_code", "orrunfx.render.look_scene"}  # (the part of orrun.py that reads materials made of nodes)
 # The camera's lens and film, which rays see an object, and the picture after the render: parts of orrun.py too.
-PROMOTED |= {"orrunfx.camera.optics", "orrunfx.render.object_settings", "orrunfx.render.picture"}
+PROMOTED |= {"orrunfx.camera.optics", "orrunfx.render.object_settings", "orrunfx.render.picture", "orrunfx.render.tiles"}
 KNOWN = {
     "orrunfx.render.preview": {"orrunfx.app.matcap"},
 }

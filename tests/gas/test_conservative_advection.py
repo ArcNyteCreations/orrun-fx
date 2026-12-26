@@ -1,24 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Flux-form (conservative) scalar advection, gas_domain / pyro_preset version 2: smoke keeps its mass, leaves
-only through open sides, stays non-negative and bounded, and old scenes keep MacCormack (docs/SCENE_FORMAT.md)."""
+only through open sides, stays non-negative and bounded."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 
 import numpy as np
 import pytest
 import warp as wp
 
 from orrunfx.core import nodegraph as G
-from orrunfx.core.commands import Engine
 from orrunfx.gas.grid import HI_Y, LO_Y, LO_Z
 from orrunfx.gas.solver import GasSettings, GasSolver
 from orrunfx.scene.scene import Scene
 
 wp.config.quiet = True
-OLD = Path(__file__).parent.parent / "data" / "scenes" / "format5-gas-maccormack.orrun"
 
 
 def _solver(closed, wind=(0.0, 0.0, 0.0), dx=0.05, cfl_dt=1 / 48):
@@ -76,48 +72,7 @@ def test_a_new_domain_solves_its_air_in_full_and_the_ready_made_fires_take_the_f
         assert [d.air for d in _cook("pyro_preset", {"preset": fire}).gas_domains] == ["fast"], fire
 
 
-def test_new_nodes_are_conservative_and_old_files_keep_maccormack():
+def test_nodes_are_conservative():
     for kind, params in (("gas_domain", {"lo": (0, 0, 0), "hi": (0.8, 0.8, 0.8)}),
                          ("pyro_preset", {"preset": "torch", "scale": 0.5})):
         assert [d.advection for d in _cook(kind, params).gas_domains] == ["conservative"], kind
-
-    e = Engine()
-    out = e.load_scene(str(OLD))
-    assert out["outdated_nodes"] == ["box", "torch"]
-    assert {d.name: d.advection for d in e.scene.gas_domains} == {"box": "maccormack"}
-    e.upgrade_node("box")
-    assert {d.name: d.advection for d in e.scene.gas_domains} == {"box": "conservative"}
-    assert e.get_node("box")["params"]["advection"] == "conservative"
-
-
-def test_a_maccormack_domain_bakes_as_before_and_conservative_keeps_more_smoke():
-    """The old file's domain (version 1 node, MacCormack) loses some of its rising puff; the upgraded one
-    keeps it all (the source stops after frame 6, the box has an open top so wait less than the rise)."""
-    totals = {}
-    for upgrade in (False, True):
-        e = Engine()
-        e.load_scene(str(OLD))
-        if upgrade:
-            e.upgrade_node("box")
-        e.step(frames=6)
-        gas = e.sim.solvers["gas"].gas
-        m6 = gas.total("density")
-        e.step(frames=12)
-        totals[upgrade] = gas.total("density") / m6
-    assert totals[True] == pytest.approx(1.0, abs=1e-4)
-    assert totals[False] < totals[True]
-
-
-def test_old_files_without_a_graph_keep_maccormack(tmp_path):
-    """A scene saved with objects but no node graph gets its graph rebuilt on load; the domain's migrated
-    advection must survive that."""
-    data = json.loads(OLD.read_text())
-    data["graph"] = None
-    (tmp_path / "old.orrun").write_text(json.dumps(data))
-    e = Engine()
-    e.load_scene(str(tmp_path / "old.orrun"))
-    assert [d.advection for d in e.scene.gas_domains] == ["maccormack"]
-    for advection in ("conservative", "maccormack"):
-        e = Engine()
-        e.create_object(kind="gas_domain", name="air", lo=[0, 0, 0], hi=[1, 1, 1], advection=advection)
-        assert [d.advection for d in e.scene.gas_domains] == [advection]

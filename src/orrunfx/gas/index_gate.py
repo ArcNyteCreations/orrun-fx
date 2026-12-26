@@ -2,8 +2,7 @@
 """Field hashes of a set of gas scenes, for checking that a change of the tile index changes no number
 (docs/plans/sims-gas-b2a.md). Run it on two commits on the same machine and compare the JSON:
 
-    python -m orrunfx.gas.index_gate out.json            # Warp CPU twin and the simkit engine (lavapipe or GPU)
-    python -m orrunfx.gas.index_gate out.json --engine vk
+    python -m orrunfx.gas.index_gate out.json            # on lavapipe or a GPU
 
 Every scene hashes every field of the grid (active voxels in tile order, so slot numbers do not matter), the
 active tiles, each coarse multigrid level's fields and the pressure iterations of every step. The scenes cover
@@ -49,34 +48,15 @@ def _solver_hash(s, iters) -> dict:
     return out
 
 
-def _make(engine: str, st: GasSettings, chans, sources, fire=False, turbulence=False) -> Any:
-    from .combustion import Combustion, Turbulence
+def _make(st: GasSettings, chans, sources, fire=False, turbulence=False) -> Any:
+    from . import vk
 
-    if engine == "warp":
-        from .solver import GasSolver
-
-        s = GasSolver(st, [Channel(**vars(c)) for c in chans], device="cpu")
-    else:
-        from . import vk
-
-        s = vk.VkGasSolver(st, [Channel(**vars(c)) for c in chans])
+    s = vk.VkGasSolver(st, [Channel(**vars(c)) for c in chans])
     s.sources = [replace(x) for x in sources]
-    reactions: list[Any] = s.reactions
-    forces: list[Any] = s.forces
     if fire:
-        if engine == "warp":
-            reactions.append(Combustion())
-        else:
-            from . import vk
-
-            reactions.append(vk.VkCombustion())
+        s.reactions.append(vk.VkCombustion())
     if turbulence:
-        if engine == "warp":
-            forces.append(Turbulence(strength=4.0, size=0.2, seed=5))
-        else:
-            from . import vk
-
-            forces.append(vk.VkTurbulence(strength=4.0, size=0.2, seed=5))
+        s.forces.append(vk.VkTurbulence(strength=4.0, size=0.2, seed=5))
     return s
 
 
@@ -120,32 +100,26 @@ def scenes() -> dict:
     }
 
 
-def run(engines=("warp", "vk"), only=None, log=print) -> dict:
+def run(only=None, log=print) -> dict:
     out: dict = {}
-    for name, (st, chans, srcs, opts, steps, dt) in scenes().items():
+    todo: dict[str, Any] = {name: lambda row=row: _run(_make(*row[:3], **row[3]), row[4], row[5]) for name, row in scenes().items()}
+    todo["rigid_crate"] = _crate
+    for name, go in todo.items():
         if only and name not in only:
             continue
-        for engine in engines:
-            t = time.perf_counter()
-            s = _make(engine, st, chans, srcs, **opts)
-            out[f"{engine}/{name}"] = _run(s, steps, dt)
-            log(f"{engine}/{name}: {time.perf_counter() - t:.1f} s")
-    if not only or "rigid_crate" in only:
-        for engine in engines:
-            t = time.perf_counter()
-            out[f"{engine}/rigid_crate"] = _crate(engine)
-            log(f"{engine}/rigid_crate: {time.perf_counter() - t:.1f} s")
+        t = time.perf_counter()
+        out[f"vk/{name}"] = go()
+        log(f"vk/{name}: {time.perf_counter() - t:.1f} s")
     return out
 
 
-def _crate(engine: str) -> dict:
+def _crate() -> dict:
     """A crate falling through a smoke column: boxes rasterized into the gas and dragged by it."""
     from ..core.simulation import Simulation
     from ..scene.scene import GasDomain, GasSource, RigidBox, Scene, Settings, Tank
 
     sc = Scene(settings=Settings(device="cpu"))
-    sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.2), voxel_size=0.05,
-                     engine="warp" if engine == "warp" else "simkit", subgrid="none"))
+    sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.2), voxel_size=0.05, subgrid="none"))
     sc.add(GasSource("fire", center=(0.0, 0.0, 0.2), size=(0.12, 0.12, 0.12)))
     sc.tank = Tank((-0.4, -0.4, 0.0), (0.4, 0.4, 0.4))
     sc.add(RigidBox("crate", position=(0.0, 0.0, 0.6), half_extents=(0.05, 0.05, 0.05)))
@@ -176,12 +150,10 @@ def compare(a: dict, b: dict) -> list[str]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("out")
-    ap.add_argument("--engine", choices=("warp", "vk", "both"), default="both")
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--against", help="earlier JSON to compare with")
     a = ap.parse_args(argv)
-    engines = ("warp", "vk") if a.engine == "both" else (a.engine,)
-    res = run(engines, a.only)
+    res = run(a.only)
     with open(a.out, "w") as f:
         json.dump(res, f, indent=1, sort_keys=True)
     if a.against:

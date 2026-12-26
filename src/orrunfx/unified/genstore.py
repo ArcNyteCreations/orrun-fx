@@ -112,7 +112,7 @@ def save(gen, folder: str | Path) -> dict:
     return {"hash": h, "chunks_written": wrote, "folder": str(folder)}
 
 
-def load(folder: str | Path, h: str, use_native: bool | None = None):
+def load(folder: str | Path, h: str):
     """The generation with content hash ``h`` from ``folder``. Raises ValueError with the reason."""
     if not isinstance(h, str) or not HASH_RE.match(h):
         raise ValueError(f"brick store reference must be sha256:<64 hex digits>, got {h!r}")
@@ -145,11 +145,7 @@ def load(folder: str | Path, h: str, use_native: bool | None = None):
                 None if man["edge_angle"] is None else float(man["edge_angle"]), levels)
         if len(args[0]) != 3 or len(args[5]) != 3 or len(args[6]) != 3:
             raise ValueError("bad grid")
-        if native.wants("BrickGen", use_native):
-            assert native._core is not None
-            g = native._core.BrickGen.from_chunks(*args)
-        else:
-            g = GN.BrickGen.from_chunks(*args)
+        g = native.core("BrickGen").BrickGen.from_chunks(*args)
         ok = g.hash() == h
     except FileNotFoundError as e:
         raise ValueError(f"brick store {h[:19]}... is missing a chunk ({Path(e.filename).name})") from None

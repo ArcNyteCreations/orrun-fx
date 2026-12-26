@@ -195,7 +195,7 @@ def eval_mask(m: dict, x, y, layers: dict, extent: tuple[float, float, float, fl
     elif src == "map":  # one the user made (usermaps.py)
         from ..usermaps import value
 
-        w = value(json.loads(m["map"]), x, y, None, float(m.get("frame", 1.0)))
+        w = value(m["map"], x, y, None, float(m.get("frame", 1.0)))
     elif src == "image":
         img = load_mask_image(m.get("path", ""))
         x0, y0, x1, y1 = extent

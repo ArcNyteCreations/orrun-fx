@@ -281,8 +281,26 @@ def _output(ctx, inputs, p):
     return {"camera": inputs["camera"]}
 
 
+@node("photo_match", "Photo Match", "camera", "geometry", inputs=[CAM_IN], outputs=[CAM_OUT],
+      params={"picture": words("Photo", "The picture file this camera is matched to", 4096),
+              "data": words("Matched", "Points, lines and outlines on the photo, as JSON (the Photo window and the photo commands write it)", 40_000_000)},
+      defaults={"picture": "", "data": ""}, summary="Matched to a photo[: {picture}|picture]")  # fmt: skip
+def _photo(ctx, inputs, p):
+    """A photo and what is known about it: places paired with the scene, lines along its axes, outlines traced on it (docs/PHOTO.md).
+    The Photo window matches the camera wired in here to it and lays the outlines on the land. The camera passes through unchanged."""
+    if inputs.get("camera") is None:
+        raise GraphError(f"node {ctx.node_id!r}: wire the camera to match into it")
+    try:
+        ok = isinstance(json.loads(p["data"] or "{}"), dict)
+    except json.JSONDecodeError:
+        ok = False
+    if not ok:
+        raise GraphError(f"node {ctx.node_id!r}: what is kept about the photo can't be read")
+    return {"camera": inputs["camera"]}
+
+
 KINDS = ("camera_body", "camera_lens", "camera_focus", "camera_rig", "camera_operator", "camera_shake", "camera_impact", "camera_move",
-         "camera_stereo", "camera_output")  # fmt: skip
+         "camera_stereo", "camera_output", "photo_match")  # fmt: skip
 LOOKS: set[str] = set()  # other nodes no simulation sees (the skin nodes add theirs)
 
 

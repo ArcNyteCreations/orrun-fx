@@ -50,8 +50,7 @@ _AX = ((1, 2), (0, 2), (0, 1))  # in-plane axes of each facing axis (as colour._
 
 
 # -- an even bake grid ----------------------------------------------------------------------------------------------
-def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int = 6_000_000, where: bool = False,
-           use_native: bool | None = None):
+def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int = 6_000_000, where: bool = False):
     """Surface points on an even grid: every triangle is projected along its main axis and sampled at the centres
     of a ``spacing`` grid aligned to ``origin`` (so samples sit evenly inside every tile texel whose size is a
     multiple of ``spacing``). Returns points relative to ``origin`` (float32), part number * 6 + facing (int16),
@@ -64,7 +63,7 @@ def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int =
         nrm = cr / np.maximum(np.linalg.norm(cr, axis=1), 1e-30)[:, None]
         ax = np.argmax(np.abs(nrm), axis=1)
         face = 2 * ax + (nrm[np.arange(len(nrm)), ax] < 0)
-        if native.wants("tile_raster", use_native) and pt.texture.dtype == np.uint8 and pt.texture.ndim == 3:
+        if pt.texture.dtype == np.uint8 and pt.texture.ndim == 3:
             p, t, w, c = _raster_native(pt, spacing, origin, ax, area)
             P.append(p)
             D.append((face[t] + DIRS * j).astype(np.int16))
@@ -126,7 +125,7 @@ def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int =
 
 def _raster_native(pt: C.Part, spacing: float, origin: np.ndarray, ax: np.ndarray, area: np.ndarray):
     """One part's grid through ``tile_raster``: the per-triangle set-up is the numpy code's, the per-point walk
-    and texture read are compiled. Triangles go in the twin's order (by main axis, then triangle number)."""
+    and texture read are compiled. Triangles go by main axis, then triangle number."""
     gus, gvs, boxes, tris = [], [], [], []
     for a in range(3):
         ua, va = _AX[a]
@@ -148,9 +147,7 @@ def _raster_native(pt: C.Part, spacing: float, origin: np.ndarray, ax: np.ndarra
         return (np.zeros((0, 3), np.float32), np.zeros(0, np.int64), np.zeros((0, 3)),
                 np.zeros((0, nc), np.float32))
     f64 = np.float64
-    core = native._core
-    assert core is not None
-    return core.tile_raster(
+    return native.core("tile_raster").tile_raster(
         np.ascontiguousarray(np.concatenate(gus), f64), np.ascontiguousarray(np.concatenate(gvs), f64),
         np.ascontiguousarray(np.concatenate(boxes), np.int64), np.ascontiguousarray(np.concatenate(tris), np.int64),
         np.ascontiguousarray(pt.points, f64), np.ascontiguousarray(pt.uv, f64), np.ascontiguousarray(pt.tris, np.int64),
@@ -158,10 +155,9 @@ def _raster_native(pt: C.Part, spacing: float, origin: np.ndarray, ax: np.ndarra
 
 
 # -- tiles ----------------------------------------------------------------------------------------------------------
-def lsq(idx: np.ndarray, w: np.ndarray, c: np.ndarray, x0: np.ndarray, iters: int, lam_rel: float, r2: int,
-        use_native: bool | None = None) -> np.ndarray:
+def lsq(idx: np.ndarray, w: np.ndarray, c: np.ndarray, x0: np.ndarray, iters: int, lam_rel: float, r2: int) -> np.ndarray:
     """``_lsq`` for tiles of ``r2`` texels (the compiled core when it has ``tile_lsq``); ``x0`` is not changed."""
-    return _lsq(idx, w, c, np.array(x0, np.float32), iters, lam_rel, r2=r2, use_native=use_native)
+    return _lsq(idx, w, c, np.array(x0, np.float32), iters, lam_rel, r2=r2)
 
 
 def _bilerp(tx: np.ndarray, ty: np.ndarray, r: int) -> tuple[np.ndarray, np.ndarray]:
@@ -176,17 +172,15 @@ def _bilerp(tx: np.ndarray, ty: np.ndarray, r: int) -> tuple[np.ndarray, np.ndar
 
 
 def _lsq(idx: np.ndarray, w: np.ndarray, c: np.ndarray, x0: np.ndarray, iters: int, lam_rel: float,
-         r2: int | None = None, use_native: bool | None = None) -> np.ndarray:
+         r2: int | None = None) -> np.ndarray:
     """Texel values x minimising |A x - c|^2 + lam |x - x0|^2, A the bilinear read (4 weights a row); Jacobi
     preconditioned conjugate gradients, the three channels at once. With ``r2`` (texels a tile, every row's 4
     texels in one tile) the compiled core solves it tile by tile (``tile_lsq``, same iteration)."""
     n, m = len(idx), len(x0)
     diag = np.bincount(idx.ravel(), (w * w).ravel(), minlength=m).astype(np.float32)
     lam = np.float32(lam_rel * float(np.median(diag[diag > 0]))) if (diag > 0).any() else np.float32(0)
-    if r2 and native.wants("tile_lsq", use_native):
-        core = native._core
-        assert core is not None
-        return core.tile_lsq(np.ascontiguousarray(idx, np.int32), np.ascontiguousarray(w, np.float32),
+    if r2:
+        return native.core("tile_lsq").tile_lsq(np.ascontiguousarray(idx, np.int32), np.ascontiguousarray(w, np.float32),
                              np.ascontiguousarray(c, np.float32), np.ascontiguousarray(x0, np.float32), int(r2),
                              int(iters), float(lam))
     A = sp.csr_matrix((w.ravel(), idx.ravel(), np.arange(0, 4 * n + 1, 4)), shape=(n, m))
@@ -241,15 +235,12 @@ class Tiles:
         va = np.array([v for _, v in _AX])[a]
         return local[rows, ua] * self.r, local[rows, va] * self.r
 
-    def fit(self, p, d, c, iters: int = 30, lam_rel: float = 0.02, keys: np.ndarray | None = None,
-            use_native: bool | None = None) -> Tiles:
+    def fit(self, p, d, c, iters: int = 30, lam_rel: float = 0.02, keys: np.ndarray | None = None) -> Tiles:
         """Bake the tiles from samples ``p`` (relative to the grid origin), facings ``d`` and values ``c``. Without
         given ``keys``, the compiled core's ``tile_fit_prep`` does the set-up (same bits)."""
-        if keys is None and native.wants("tile_fit_prep", use_native) and np.asarray(c).shape[1:] == (3,):
+        if keys is None and np.asarray(c).shape[1:] == (3,):
             r2 = self.r * self.r
-            core = native._core
-            assert core is not None
-            self.keys, idx, w, avg, filled = core.tile_fit_prep(
+            self.keys, idx, w, avg, filled = native.core("tile_fit_prep").tile_fit_prep(
                 np.ascontiguousarray(p, np.float32), np.ascontiguousarray(d, np.int64),
                 np.ascontiguousarray(c, np.float32), float(np.float32(self.L)), self.r)
             x0 = C._dilate(avg.reshape(-1, self.r, self.r, 3), filled.reshape(-1, self.r, self.r)).reshape(-1, 3)

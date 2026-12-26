@@ -60,7 +60,6 @@ WORLD_BONES = {
 FIXED = ("eye",)  # eyeballs keep their size (their position follows the head)
 FOOT_JOINTS = ("talocrural", "subtalar", "transversetarsal", "ball")
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
-SCALP = "scalp"  # distance from the skull's top to the vertex, kept from the reference
 
 
 @cache

@@ -19,11 +19,14 @@ from collections.abc import Iterable
 from . import groups
 
 KEY = "objects"
+HANG = "hang_along"
 SHOWN = ("field", "geometry", "objects")
 FIELDS = {"node", "label", "view", "render", "look", "collides"}
 COLLIDER = "/collides"  # ends the name of the Field Collider that an object's Collides switch keeps in the scene
 # what an object is made of to look at: a base material, and its colour (sRGB), roughness and metal in place of the material's
 LOOK = {"material", "colour", "roughness", "metallic"}
+# wires a node only looks along (the road a vehicle drives on): what is there stays an object of its own
+LOOKS_AT = {("vehicle_drive", "curve"), ("vehicle_drive", "path"), ("vehicle_drive", "ground")}
 LOOK_MATERIALS = ("plastic", "clay", "rubber", "concrete", "brick", "stone", "wood", "steel", "aluminium", "copper", "gold", "brass",
                   "glass", "ice")
 MAX_LABEL = 64
@@ -153,13 +156,30 @@ def sync_colliders(scene) -> None:
 
 def _feeds(data: dict) -> dict[str, list[str]]:
     into: dict[str, list[str]] = {}
+    nodes = data.get("nodes", {})
+    hung = {k for k, n in nodes.items() if n.get("type") == HANG}  # what hangs on a cable is no part made of the cable, nor of the lamp it repeats
+    ends = {r.get("node") for r in records(data).values()} if hung else set()
+    if hung:
+        hung |= {e["from"] for e in data.get("links", ()) if e["to"] in hung and e["from"] not in ends and nodes.get(e["from"], {}).get("type") == "field_to_mesh"}
     for e in data.get("links", ()):
+        if _looks(data, e) or (e["to"] in hung and (e["from"] in ends or e["in"] == "curve")):
+            continue
         into.setdefault(e["to"], []).append(e["from"])
     return into
 
 
+def _looks(data: dict, e: dict) -> bool:
+    return ((data.get("nodes") or {}).get(e["to"], {}).get("type"), e["in"]) in LOOKS_AT
+
+
+def looked_at(data: dict, nodes) -> list[dict]:
+    """The wires along which ``nodes`` look at others that are not among them (a copy looks at the same ones)."""
+    mine = set(nodes)
+    return [e for e in data.get("links", ()) if e["to"] in mine and e["from"] not in mine and _looks(data, e)]
+
+
 def upstream(data: dict, node: str, into: dict[str, list[str]] | None = None) -> set[str]:
-    """Every node that ``node`` is made from (not itself)."""
+    """Every node that ``node`` is made from (not itself, nor what it only looks at)."""
     into = _feeds(data) if into is None else into
     seen: set[str] = set()
     todo = list(into.get(node, ()))

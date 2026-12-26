@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""How taps, hoses and drains (docs/LIQUID.md) look in the viewport: line pairs showing the shape water comes in or goes out
+"""How taps, hoses and drains (docs/LIQUID.md) and pours of sand, snow and mud (docs/MPM.md) look in the viewport: line pairs showing the shape it comes in or goes out
 through, and an arrow the way it goes. Never part of a render."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ BOX = _CORNERS[np.array(_EDGES).reshape(-1)]
 
 def outline(p: dict) -> np.ndarray:
     """Line pairs in the shape's own frame, about its middle. ``p``: its values at the frame."""
-    half = 0.5 * np.abs(np.asarray(p["hi"], float) - np.asarray(p["lo"], float)) + float(p["grow"])
+    half = 0.5 * np.abs(np.asarray(p["hi"], float) - np.asarray(p["lo"], float)) + float(p.get("grow", 0.0))
     long = max(2.0 * float(half[:2].min()), 0.05)
     if p["shape"] == "sphere":
         c = _ring(1.0, 0.0)
@@ -44,15 +44,15 @@ def outline(p: dict) -> np.ndarray:
 
 
 def places(scene, frame: float, frames: dict | None = None) -> list[tuple[str, dict, np.ndarray, np.ndarray]]:
-    """(name, values, middle, rotation matrix) of each tap and drain at a frame. ``frames``: name -> (position, rotation
+    """(name, values, middle, rotation matrix) of each tap, drain and pour at a frame. ``frames``: name -> (position, rotation
     matrix) of the boxes they ride on."""
     out = []
-    for b in getattr(scene, "liquid_bodies", ()):
+    for b in (*getattr(scene, "liquid_bodies", ()), *getattr(scene, "mpm_bodies", ())):
         if b.flow not in TAP_FLOWS:
             continue
         p = at_frame(b, frame)
         x, R = 0.5 * (np.asarray(p["lo"], float) + np.asarray(p["hi"], float)), _rotate(p["rotation"])
-        ride = (frames or {}).get(p["attach_to"]) if p["attach_to"] else None
+        ride = (frames or {}).get(p["attach_to"]) if p.get("attach_to") else None
         if ride is not None:
             x, R = np.asarray(ride[0], float) + ride[1] @ x, ride[1] @ R
         out.append((b.name, p, x, R))
@@ -60,7 +60,7 @@ def places(scene, frame: float, frames: dict | None = None) -> list[tuple[str, d
 
 
 def lines(scene, frame: float, frames: dict | None = None, hidden=()) -> list[tuple[str, bool, np.ndarray]]:
-    """(name, on, world line pairs) of each tap and drain that is not hidden."""
+    """(name, on, world line pairs) of each tap, drain and pour that is not hidden."""
     out = []
     for n, p, x, R in places(scene, frame, frames):
         if n in hidden:
