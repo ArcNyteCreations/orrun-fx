@@ -49,7 +49,7 @@ Plan and gates: [plans/unified-solid-solver.md](plans/unified-solid-solver.md); 
 
 **What still needs VBD.** Hardware moved by keys; drags, releases and springy attachments; cloth resting on hair;
 free hardware hanging on cloth in a group with a modeled piece (`shape="mesh"`), or on
-points something else holds too; files saved before formats 18, 20 and 28, which keep the solver they were made with; NeDO's sewing and its fallback;
+points something else holds too; NeDO's sewing and its fallback;
 machines with no Vulkan device, and a unified solver that fails to build. The unified solver also builds its scene
 with VBD's code (`UnifiedClothSolver` extends `cloth_vbd.ClothSolver`).
 

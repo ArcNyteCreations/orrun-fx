@@ -43,12 +43,6 @@ def core(name: str) -> Any:
     return _core
 
 
-def wants(name: str, use_native: bool | None = None) -> bool:
-    """For ``destruction/fracture.py`` and ``look/ground.py`` only, which still carry a numpy copy while other work
-    changes them. Use :func:`core` everywhere else."""
-    return use_native if use_native is not None else core(name) is not None
-
-
 def version() -> str | None:
     return getattr(_core, "__version__", None)
 

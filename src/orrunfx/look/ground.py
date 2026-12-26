@@ -406,19 +406,10 @@ def _height_mip(material: str, res: int, where: str | None, k: int) -> np.ndarra
     return (m.ca[min(k, len(m.ca) - 1)][..., 3:].astype(np.float32) / 255)
 
 
-def _laid(a, b, t: float, u, v, salt: int, use_native: bool | None = None) -> np.ndarray:
+def _laid(a, b, t: float, u, v, salt: int) -> np.ndarray:
     """Heights at (u, v), in tiles, laid without a repeat, ``t`` of the way from mip level ``a`` to ``b`` (n, n, 1)."""
-    if native.wants("ground_heights", use_native):
-        core = native._core
-        assert core is not None
-        return core.ground_heights(a[..., 0], b[..., 0], float(t), np.ascontiguousarray(u, np.float64), np.ascontiguousarray(v, np.float64), int(salt))
-    ci, cj, w = lattice(u, v)
-    out = np.zeros(len(u))
-    for q in range(3):
-        ox, oy = hash2(ci[q], cj[q], salt)
-        h = _bilinear(a, u + ox, v + oy)[:, 0]
-        out += w[q] * (h if t <= 0 else h * (1 - t) + _bilinear(b, u + ox, v + oy)[:, 0] * t)
-    return out
+    return native.core("ground_heights").ground_heights(
+        a[..., 0], b[..., 0], float(t), np.ascontiguousarray(u, np.float64), np.ascontiguousarray(v, np.float64), int(salt))
 
 
 def _heights(material: str, res: int, lod: float, u, v, salt: int) -> np.ndarray:

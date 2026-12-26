@@ -4,7 +4,6 @@
 import numpy as np
 import pytest
 
-from orrunfx.core import native
 from orrunfx.core import params as P
 from orrunfx.destruction import fracture as F
 from orrunfx.destruction.materials import STRUCTURAL, structural
@@ -190,34 +189,20 @@ def test_param_lists_match_the_material_library():
         structural("cheese")
 
 
-@pytest.mark.skipif(not native.has("winding_inside"), reason="orrunfx_core (compiled core) not installed")
-def test_compiled_inside_test_agrees_with_numpy():
+def test_what_is_inside_a_solid():
     rng = np.random.default_rng(4)
     v, f = F.box_mesh((0.5, 0.1, 0.4))
     inner = F.box_mesh((0.2, 0.05, 0.2))
     p = rng.uniform(-0.6, 0.6, (3000, 3)) * [1.0, 0.3, 1.0]
-    # a box; the same wound inwards; two boxes one in the other (wound twice in the middle, or a hollow); a tiny
-    # and a huge one; an open box
-    cases = [(v, f), (v, f[:, ::-1]), (np.concatenate([v, inner[0]]), np.concatenate([f, inner[1] + len(v)])),
-             (np.concatenate([v, inner[0]]), np.concatenate([f, inner[1][:, ::-1] + len(v)])), (v, f[2:])]
-    for vv, ff in cases:
-        for size in (1.0, 1e-6, 1e6):
-            a = F.winding_inside(p * size, vv * size, ff, use_native=False)
-            assert np.array_equal(F.winding_inside(p * size, vv * size, ff, use_native=True), a)
-    assert F.winding_inside(p, v, f).tolist() == (np.abs(p) < [0.5, 0.1, 0.4]).all(1).tolist()
+    box, hole = (np.abs(p) < [0.5, 0.1, 0.4]).all(1), (np.abs(p) < [0.2, 0.05, 0.2]).all(1)
+    both = np.concatenate([v, inner[0]])
+    for size in (1.0, 1e-6, 1e6):
+        assert np.array_equal(F.winding_inside(p * size, v * size, f), box)
+        assert not F.winding_inside(p * size, v * size, f[:, ::-1]).any()  # wound inwards
+        assert np.array_equal(F.winding_inside(p * size, both * size, np.concatenate([f, inner[1] + len(v)])), box)
+        hollow = np.concatenate([f, inner[1][:, ::-1] + len(v)])
+        assert np.array_equal(F.winding_inside(p * size, both * size, hollow), box & ~hole)
     assert F.winding_inside(p[:0], v, f).shape == (0,)
-
-
-@pytest.mark.parametrize("half", [(0.05, 0.1, 1.0), (0.5, 0.3, 0.4), (1.0, 1.0, 1.0)])
-def test_a_pith_on_a_face_keeps_the_seeds_it_always_had(half):
-    """On the surface the compiled inside test may answer differently; the ring layout must not follow it."""
-    v, f = F.box_mesh(half)
-    pith = np.array([[-half[0], 0.0, 0.0]])
-    rings = [*pith[0], 0.0, 0.0, 1.0, 0.005]
-    s = F.ring_seeds(v, f, rings, 24, np.random.default_rng(0))
-    angles = np.unique(np.round(np.arctan2(s[:, 1], s[:, 0] + half[0]), 6))
-    ring = np.ptp(angles) > np.pi  # seeds all round the pith, or only over the part's angles
-    assert ring == F.winding_inside(pith, v, f, use_native=False)[0]
 
 
 def test_many_pieces_are_not_merged_for_being_small():

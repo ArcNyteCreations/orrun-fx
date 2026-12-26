@@ -129,26 +129,10 @@ def mass_properties(v: np.ndarray, f: np.ndarray) -> tuple[float, np.ndarray]:
     return float(vol), cen
 
 
-def winding_inside(points: np.ndarray, v: np.ndarray, f: np.ndarray, chunk: int = 256,
-                   use_native: bool | None = None) -> np.ndarray:
+def winding_inside(points: np.ndarray, v: np.ndarray, f: np.ndarray) -> np.ndarray:
     """True where points are inside the closed mesh (generalised winding number > 1/2)."""
-    if native.wants("winding_inside", use_native):
-        core = native._core
-        assert core is not None
-        return core.winding_inside(np.ascontiguousarray(points, np.float64), np.ascontiguousarray(v, np.float64),
-                                   np.ascontiguousarray(f, np.int64))
-    out = np.zeros(len(points), dtype=bool)
-    tri = v[f]
-    for s in range(0, len(points), chunk):
-        p = points[s:s + chunk]
-        a, b, c = (tri[None, :, k, :] - p[:, None, :] for k in range(3))
-        la, lb, lc = (np.linalg.norm(x, axis=2) for x in (a, b, c))
-        det = np.einsum("pij,pij->pi", a, np.cross(b, c))
-        den = (la * lb * lc + np.einsum("pij,pij->pi", a, b) * lc + np.einsum("pij,pij->pi", b, c) * la
-               + np.einsum("pij,pij->pi", c, a) * lb)
-        w = np.arctan2(det, den).sum(axis=1) / (2.0 * np.pi)
-        out[s:s + chunk] = w > 0.5
-    return out
+    return native.core("winding_inside").winding_inside(
+        np.ascontiguousarray(points, np.float64), np.ascontiguousarray(v, np.float64), np.ascontiguousarray(f, np.int64))
 
 
 def _sample_inside(v, f, n, rng, weight=None, oversample=8) -> np.ndarray:
@@ -259,9 +243,7 @@ def ring_seeds(v: np.ndarray, f: np.ndarray, rings, n: int, rng) -> np.ndarray:
     x, y = d @ e1, d @ e2
     r = np.hypot(x, y)
     rmin, rmax = float(r.min()), float(r.max())
-    # numpy on purpose: a pith often lies right on a face, where only the rounding decides, and the compiled test
-    # rounds differently (saved wood would break into other pieces)
-    pith_in = bool(winding_inside((o + 0.5 * (t.min() + t.max()) * a)[None], v, f, use_native=False)[0])
+    pith_in = bool(winding_inside((o + 0.5 * (t.min() + t.max()) * a)[None], v, f)[0])
     if pith_in:  # the pith runs through the solid (a log): bands from the pith out
         rmin = 0.0
     n_ax = max(1, int(round(n / 12)))
