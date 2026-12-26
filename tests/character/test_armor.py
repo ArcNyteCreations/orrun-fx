@@ -189,6 +189,26 @@ def test_hinges_never_cut_themselves(knight, man):
         assert turn > 0.8 * (hi - lo - 12.0), "the limb did turn"
 
 
+@pytest.mark.parametrize("name", ["knight", "crusader"])
+def test_a_gauntlets_cuff_follows_the_forearm(man, name):
+    """Over a loose sleeve too: a funnel little wider than the forearm's plate, close about the wrist."""
+    a = AY.make(man, {"armor": name}, {"outfit": "villager"})
+    of = {n: a.bind[i][:3, 3] for i, n in enumerate(a.names)}
+    wrist, d = of["l_wrist"], of["l_lowarm"] - of["l_wrist"]
+    d = d / np.linalg.norm(d)
+
+    def reach(group):
+        q = np.concatenate([p.solid.points for p in a.plates if p.group == group]) - wrist
+        s = q @ d
+        return s, np.linalg.norm(q - s[:, None] * d, axis=1)
+
+    s, r = reach("l cuff")
+    vs, vr = reach("l forearm")
+    under = vr[vs < s.max()].max()
+    assert r.max() < 1.35 * under
+    assert r[s < s.min() + 0.005].max() < 0.055 and np.percentile(r[s < s.min() + 0.25 * np.ptp(s)], 99) < 0.62 * r.max()
+
+
 def test_left_and_right_can_differ_and_pieces_can_go(man):
     a = AY.make(man, {"armor": "shoulder guard"})
     assert "left pauldron" in a.pieces and "right pauldron" not in a.pieces and "cuirass" not in a.pieces

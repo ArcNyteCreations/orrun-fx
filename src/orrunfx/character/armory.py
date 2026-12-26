@@ -128,7 +128,11 @@ class Form:
                 if worn.settings["pieces"][p.name]["make"] in ("top", "legs", "shoes", "belt"):
                     more.append(p.points[np.unique(p.tris)])
         for q in more:
-            i = tree.query(q)[1]
+            far, i = tree.query(q)
+            # a loose sleeve is pressed flat by the forearm's plate: it takes up the padding rather than adding to it
+            flat = part[0][i][:, 5]
+            flat = self.over * smooth((flat - 1.05) / 0.25) * (part[0][i][:, 0] > 0.6)
+            q = q + (b.skin[i] - q) * np.minimum(flat / np.maximum(far, 1e-6), 1.0)[:, None]
             x.append(q)
             w.append(b.W[i])
             part.append(part[0][i])
@@ -162,8 +166,8 @@ class Tube:
 
     M = 72
 
-    def __init__(self, x: np.ndarray, o, d, u, lo: float, hi: float, grow: float, step: float = 0.006, slab: float = 0.006, soft: int = 4):
-        from scipy.ndimage import gaussian_filter, maximum_filter
+    def __init__(self, x: np.ndarray, o, d, u, lo: float, hi: float, grow: float, step: float = 0.006, slab: float = 0.006, soft: int = 4, close: bool = False):
+        from scipy.ndimage import gaussian_filter, maximum_filter, minimum_filter
 
         self.o, self.d = np.asarray(o, float), unit(np.asarray(d, float))
         self.u = unit(np.asarray(u, float) - self.d * (np.asarray(u, float) @ self.d))
@@ -181,7 +185,11 @@ class Tube:
             r = blur(np.maximum(r, need))
         low = np.maximum(need - r, 0.0)
         low = blur(maximum_filter(low, (5, 9), mode=("nearest", "wrap")), 1.5)
-        self.r = r + low + grow
+        r = r + low
+        if close:  # the smoothing fills hollows: come back in as far as that stays smooth and outside
+            r = r - blur(minimum_filter(r - need, (9, 13), mode=("nearest", "wrap")), 0.8)
+            r = r + np.maximum(need - r, 0.0).max()
+        self.r = r + grow
 
     def at(self, s, a) -> np.ndarray:
         """The reach at ``s`` and angle ``a`` (radians)."""
@@ -512,7 +520,7 @@ def _arm(kit: Kit, s: str) -> dict:
     up_long, low_long = np.linalg.norm(el - sh), np.linalg.norm(wr - el)
     grow = kit.grow
     upper = Tube(f.x[mine & (f.arm > 0.9) & (f.down_arm < 1.15)], sh, el - sh, jt.e2, 0.1 * up_long, up_long, grow, slab=0.012, soft=9)
-    lower = Tube(f.x[mine & (f.down_arm > 0.85)], el, wr - el, jt.e2, 0.0, 1.0 * low_long, grow, slab=0.010, soft=6)
+    lower = Tube(f.x[mine & (f.down_arm > 0.85)], el, wr - el, jt.e2, 0.0, 1.0 * low_long, grow, slab=0.010, soft=6, close=True)
     # the forearm turns inside its plate, so towards the wrist the plate gets round
     t = smooth((lower.s / low_long - 0.45) / 0.45)[:, None]
     lower.r = (1 - t) * lower.r + t * lower.r.max(1, keepdims=True)
@@ -562,11 +570,12 @@ def vambrace(kit: Kit):
     s, k, p = _side(kit.name), kit.k, kit.p
     m = _arm(kit, s)
     tube = m["lower"]
-    end = m["low_long"] - (0.085 if kit.name.replace("vambrace", "gauntlet") in kit.names else 0.028) * k  # a gauntlet's cuff goes over it
+    glove = kit.every.get(kit.name.replace("vambrace", "gauntlet"))
+    end = m["low_long"] - (0.045 + 0.07 * glove["cuff"] if glove else 0.028) * k  # a gauntlet's cuff goes over it
     c = _crook(m["hl"], 1.0, 0.075 * k, 0.10 * k)
     flare = lambda q, _a: 0.012 * p["flare"] * k * smooth((q - end + 0.03 * k) / (0.03 * k)) * 0.5  # noqa: E731
     sol = shell(kit, tube, c, end, extra=flare, relief=_limb_relief(kit, m["hl"], end))
-    kit.memo[f"vambrace {s}"] = float(tube.at(np.linspace(0.5, 0.95, 10)[:, None] * m["low_long"], np.linspace(0, 6.2, 30)[None]).max()) + kit.t + (0.006 * p["flare"] + 2.2 * p["edge_size"]) * k
+    kit.memo[f"vambrace {s}"] = end, kit.t, (0.006 * p["flare"] + 2.2 * p["edge_size"]) * k
     kit.add([sol, *kit.rivet(sol, 0.03, only=lambda q: (q - m["wr"]) @ tube.d < -0.6 * m["low_long"] + 0.05 * k)], Slide(f"{s}_lowarm~"), group=f"{s} forearm")
 
 
@@ -640,23 +649,44 @@ def gauntlet(kit: Kit):
         back = -back
     grow = 0.35 * f.over + 0.6 * p["clearance"] * k  # a glove, not a padded sleeve
     thin = kit.make(thickness=0.75 * kit.t, band=0.6 * kit.make().band)
-    # the cuff: over the forearm's plate, wide open towards the elbow
+    # the cuff: a funnel from the wrist over the end of the forearm's plate, no wider than that needs
     low = m["lower"]
     cone = 1.0 * m["low_long"]
     long = (0.05 + 0.07 * p["cuff"]) * k
-    inside = max(kit.memo.get(f"vambrace {s}", float(low.at(np.full(30, 0.8 * cone), np.linspace(0, 6.2, 30)).max()) + 0.002 * k), 0.0) + 0.0025 * k
-    wrist_r = float(low.at(np.full(30, cone), np.linspace(0, 6.2, 30)).max())
     jt = _joint(f, f"{s}_wrist", "flexion", unit(el - wr), ahead, back)
-    around = f.x[(np.linalg.norm(f.x - wr, axis=1) < 0.05 * k) & (f.side == (1.0 if s == "l" else -1.0))]
-    _fit(jt, around, grow, (55.0, jt.whole - 40.0), round_=1.16 * (wrist_r + kit.t))
-    jt.r = jt.width = max(jt.r, jt.width)
-    jt.mid, jt.square = 0.0, 2.0  # part of a ball: it turns every way in it
+    around = f.b.skin[(np.linalg.norm(f.b.skin - wr, axis=1) < 0.03 * k) & (f.b.side == (1.0 if s == "l" else -1.0))]
     tube = Tube(f.x[f.limb(s, "arm") & (f.down_arm > 1.2)], wr, el - wr, back, 0.0, 0.6 * cone, 0.0, soft=2)
-    top = np.sqrt(max(jt.r**2 - (wrist_r + kit.t) ** 2, 0.0)) if jt.r > wrist_r + kit.t else 0.0
+    turn = np.linspace(-np.pi, np.pi, 73)
+    neck = lambda a: tube.at(np.full_like(a, 0.02 * k), a) + grow + 0.001 * k  # as flat as the wrist it turns with  # noqa: E731
+    edge = neck(turn) + kit.t
+    wide, high = float((edge * np.abs(np.sin(turn))).max()), float((edge * np.cos(turn)).max())  # the lames lie over the back only
+    _fit(jt, around, grow, (55.0, jt.whole - 40.0))
+    jt.r, jt.width = max(jt.r, 1.16 * high), max(jt.width, 1.16 * wide)
+    jt.r, jt.width = max(jt.r, 0.75 * jt.width), max(jt.r, jt.width)  # not far from a ball: the wrist turns sideways in it too
+    jt.mid, jt.square = 0.0, 2.0
+    inside = 1.0 - (edge * np.sin(turn) / jt.width) ** 2 - (edge * np.maximum(np.cos(turn), 0.0) / jt.r) ** 2
+    top = jt.r * float(np.sqrt(max(inside.min(), 0.05)))  # the cuff begins where its rim still lies inside the lames
+    # behind the first lame it opens into a round funnel, no wider than the forearm's plate needs, which turns under it
+    out = max(float(np.sqrt(jt.r**2 - high**2)) + 0.001 * k, top)
+    q0 = np.linspace(out, top + long + 0.02 * k, 60)
+    need = tube.at(q0[:, None], turn[None]).max(1) + grow
+    met = out + 0.6 * (top + long - out)  # where it has become round
+    if f"vambrace {s}" in kit.memo:
+        end_v, thick, rolled = kit.memo[f"vambrace {s}"]
+        under = cone - q0 < end_v + 0.004 * k
+        plate = low.at((cone - q0)[:, None], turn[None]).max(1) + thick + rolled * (cone - q0 > end_v - 0.014 * k)
+        need = np.where(under, plate, need)
+        met = max(cone - end_v - 0.004 * k, out + 0.01 * k)
+    need = need + 0.0025 * k
+    far = q0 >= met
+    first_r = float(need[far][0])
+    lean = max(float(((need[far] - first_r) / np.maximum(q0[far] - met, 0.004 * k)).max()), 0.10)
 
     def cuff_r(q, a):
         t = np.clip((q - top) / long, 0, 1)
-        want = np.maximum(wrist_r + 0.001 * k + (inside - wrist_r) * smooth((t - 0.05) / 0.32), 0) + 0.03 * p["flare"] * k * t**1.7
+        w = np.clip((q - out) / (met - out), 0, 1)
+        want = neck(a) * (1 - w) + (first_r + lean * (np.maximum(q, met) - met)) * w + 0.014 * p["flare"] * k * t**2.5
+        want = np.maximum(want, tube.at(q, a) + grow)
         return want - tube.at(q, a + 0.0)
 
     point = lambda a: long + top + 0.02 * p["points"] * k * np.maximum(1 - np.abs(np.degrees(a)) / 70.0, 0) - 0.012 * k * smooth((np.abs(np.degrees(a)) - 100) / 60)  # noqa: E731
@@ -678,7 +708,7 @@ def gauntlet(kit: Kit):
             i = int(np.argmin(((sol.skin - (knuckles[n] - 1.2 * jr * ahead + jr * back)) ** 2).sum(1)))
             solids.append(_spike(sol.skin[i], sol.normal[i], 0.022 * k, 0.0065 * k))
     kit.add(solids, Slide(f"{s}_wrist"), group=f"{s} hand")
-    under = [float(np.degrees(np.arcsin(min(r / jt.r, 0.95)))) + 3.0 for r in (wrist_r + kit.t + 0.001 * k, float(plate_t.at(np.full(21, first), np.linspace(-1.2, 1.2, 21)).max()) + thin.thickness)]
+    under = [float(np.degrees(np.arcsin(min(r / jt.r, 0.95)))) + 3.0 for r in (high, float(plate_t.at(np.full(21, first), np.linspace(-1.2, 1.2, 21)).max()) + thin.thickness)]
     lames(kit, jt, f"{s}_lowarm", f"{s}_wrist", (under[0], under[1]), 5, make=replace(thin, band=0.0), group=f"{s} wrist", rivet=False, side=0.86)
     if p["fingers"]:
         for n in FINGERS:

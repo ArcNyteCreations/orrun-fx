@@ -74,9 +74,12 @@ Read from Blender 5.3.1 (`bpy`). Blender has no armor tool; these are the parts 
   a fix (47 before); 36 to 44 points of a tunic and up to 32 of skin where they meet the rims of armholes and neck, up to 6 mm; so not zero.
 - **P3** elbow, knee, index and middle finger lames never cut each other over the joint's whole range. On some hands the little finger's (15 to 18
   edges on the woman) and the thumb's touch at rest. Gaps between neighbours were looked at in pictures, not measured.
-- **P4** knight, 58 poses taken from the 74 motions: 0.12 % of edges in the middle pose, 0.40 % at the 95th percentile, 0.505 % in the worst (a punch),
-  so the worst is a hair over the limit of 0.5 %. Past about 75 degrees of elbow bend (102 at the knee) the limb's own plates meet (docs/ARMOR.md).
+- **P4** knight, 58 poses taken from the 74 motions: 0.12 % of edges in the middle pose, 0.37 % at the 95th percentile, 0.43 % in the worst (a sword
+  fight), inside the limit of 0.5 %. The wrist's lames clear each other over its whole bend, but touch when it leans more than about 15 degrees sideways. Past about 75 degrees of elbow bend (102 at the knee) the limb's own plates meet (docs/ARMOR.md).
 - **P5** closed, outward, no zero-area triangles; only the leather gloves are open, at the wrist, on purpose.
 - **P6** saves, opens and undoes. Opening older scenes isn't tested, on Arc's word (2026-12-25).
 - **P7** final renders show metal, border and leather; `test_every_armor_control_is_one_command` presses every control of the page.
 - A knight is 406,000 triangles with points 10 mm apart and 790,000 at the usual 5 mm.
+- Arc's look at the first pictures: the shapes suit, but "they all have a weird wrist thing". The gauntlets' cuffs stood off the forearm like bells: they took
+  the forearm's widest radius right at the wrist, and a loose sleeve was added to the padding. Now the cuff is a funnel that starts as flat as the wrist
+  and is only as wide as the forearm's plate under it needs, and a sleeve is pressed flat there.
