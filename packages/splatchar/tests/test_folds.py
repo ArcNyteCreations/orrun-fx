@@ -55,7 +55,8 @@ def test_a_normal_that_turns_over_is_not_trusted():
 
 
 def test_a_body_still_builds_without_scipy(monkeypatch):
-    from splatchar.arm import anatomy_arm
+    from orrunfx_arm_character import anatomy_arm
+
     from splatchar.flesh import folds
     from splatchar.flesh.solver import FleshSettings, FleshSolver
 

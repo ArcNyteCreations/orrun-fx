@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import json
-
 import numpy as np
 import pytest
 
@@ -246,71 +244,7 @@ def test_project_image_from_view():
     assert out["albedo"][left, 0].mean() > 0.8 and out["albedo"][right, 2].mean() > 0.8
 
 
-def test_commands_on_stub_package(tmp_path):
-    from splatchar.commands import run
-    from splatchar.package import read_character
-
-    pkg = run("create_stub_character", out_dir=str(tmp_path / "chars"))["path"]
-    proj = str(tmp_path / "arm.splatpaint.npz")
-    info = run("paint_new", source=pkg, out=proj)
-    assert info["splats"] > 100 and set(info["bakes"]) == {"ao", "curvature"}
-    run("paint_smart_material", project=proj, name="skin_base")
-    run(
-        "paint_add_layer",
-        project=proj,
-        layer=json.dumps(
-            {
-                "name": "Freckles",
-                "channels": {"albedo": {"value": [0.3, 0.12, 0.06]}},
-                "masks": [{"kind": "noise", "params": {"scale": 0.01}, "lo": 0.6, "hi": 0.7}],
-            }
-        ),
-    )
-    run("paint_add_mask", project=proj, layer=0, mask='{"kind": "facing", "params": {"direction": [0, -1, 0]}}')
-    run("paint_remove_mask", project=proj, layer=0, index=0)
-    s = run("paint_stroke", project=proj, points="[[200, 256], [320, 256]]", value="[0.5, 0.0, 0.0]", radius_px=25)
-    assert s["splats_touched"] > 5
-    r = run("paint_render", project=proj, out_png=str(tmp_path / "a.png"), size=128)
-    assert (tmp_path / "a.png").exists() and r["channel"] == "lit"
-    run("paint_render", project=proj, out_png=str(tmp_path / "b.png"), channel="albedo", size=64, supersample=1)
-    run("paint_render", project=proj, out_png=str(tmp_path / "m.png"), channel="mask", mask_layer=1, size=64)
-    run("paint_export_ply", project=proj, out=str(tmp_path / "a.ply"))
-    assert (tmp_path / "a.ply").exists()
-    info = run("paint_info", project=proj)
-    assert [x["name"] for x in info["layers"]][-2:] == ["Freckles", "Paint"]
-    pub = run("paint_apply", project=proj)
-    assert pub["version"].endswith("v002")
-    before, after = read_character(pkg), read_character(pub["path"])
-    assert not np.allclose(before.splats.albedo, after.splats.albedo)
-    assert after.splats.normal is not None and after.splats.roughness is not None
-    # re-opening the published version gives back the painted material as the new base
-    proj2 = str(tmp_path / "arm2.splatpaint.npz")
-    run("paint_new", source=pub["path"], out=proj2, bake="")
-    sc1, sc2 = PaintScene.load(proj), PaintScene.load(proj2)
-    ev = L.evaluate(sc1)
-    assert np.abs(sc2.base["albedo"] - ev["albedo"]).max() < 1e-4
-    assert np.abs(sc2.base["normal"] - ev["normal"]).max() < 1e-4
-
-
 # ---------------------------------------------------------------- phase 2
-
-
-def test_lit_shading_and_back_face_culling():
-    from splatchar.paint.shade import facing_opacity, lighting, lit_radiance, tonemap_srgb
-
-    sc = sphere_scene(3000)
-    ch = L.evaluate(sc)
-    eye = np.array([0.0, -1.0, 0.0])
-    lit = lit_radiance(sc, ch, lighting("studio"), view_origin=eye)
-    assert lit.shape == (len(sc), 3) and np.isfinite(lit).all() and lit.max() > 0
-    sunset = lit_radiance(sc, ch, lighting("sunset", rotate_deg=90), view_origin=eye)
-    assert np.abs(lit - sunset).mean() > 1e-3  # lighting changes the preview
-    rgb = tonemap_srgb(lit)
-    assert rgb.min() >= 0 and rgb.max() <= 1
-    op = facing_opacity(sc, np.ones(len(sc)), view_origin=eye)
-    front = sc.positions[:, 1] < -0.05
-    back = sc.positions[:, 1] > 0.05
-    assert op[front].min() == 1 and op[back].max() == 0  # far side of a thin part never bleeds through
 
 
 def test_noise_finer_than_splats_is_dropped():
@@ -359,45 +293,3 @@ def test_part_mask():
     lay = L.Layer("Top", "fill", channels={"albedo": {"value": [1, 0, 0]}}, masks=[m])
     v = L.layer_mask(sc, lay)
     assert v[sc.positions[:, 2] > 0].min() == 1 and v[sc.positions[:, 2] <= 0].max() == 0
-
-
-@pytest.fixture(scope="module")
-def pipe(tmp_path_factory):
-    from splatchar.commands import run
-
-    d = tmp_path_factory.mktemp("model")
-    recipe = str(d / "pipe.splatmodel.json")
-    run("model_new", path=recipe, name="pipe")
-    run("model_add", path=recipe, id="tube", node={"kind": "cylinder", "radius": 0.05, "height": 0.3})
-    flange = {"kind": "cylinder", "radius": 0.08, "height": 0.02, "transform": {"translate": [0, 0, 0.14]}}
-    run("model_add", path=recipe, id="flange", node=flange)
-    run("model_add", path=recipe, id="all", node={"kind": "union", "children": ["tube", "flange"]})
-    return d, recipe
-
-
-def test_paint_field_model_and_remodel(pipe):
-    from splatchar.commands import run
-
-    d, recipe = pipe
-    proj = str(d / "pipe.splatpaint.npz")
-    info = run("paint_new", source=recipe, out=proj, spacing=0.008)
-    sc = PaintScene.load(proj)
-    assert info["splats"] == len(sc) > 500 and sc.meta["kind"] == "model"
-    assert set(sc.meta["parts"]) == {"tube", "flange"} and "curvature" in sc.bakes
-    # the flange rim is convex: curvature from the exact field is positive there
-    rim = (np.hypot(sc.positions[:, 0], sc.positions[:, 1]) > 0.077) & (np.abs(sc.positions[:, 2] - 0.15) < 0.003)
-    assert rim.any() and np.median(sc.bakes["curvature"][rim]) > 0.2
-    s = run("paint_stroke", project=proj, points="[[300, 256], [340, 256]]", value="[1.0, 0.0, 0.0]", radius_px=20)
-    assert s["splats_touched"] > 5
-    before = PaintScene.load(proj)
-    painted = before.layers[-1].alpha["albedo"] > 0.5
-    run("model_set", path=recipe, id="tube", changes={"radius": 0.055})
-    r = run("paint_remodel", project=proj)
-    after = PaintScene.load(proj)
-    assert r["splats"] == len(after) and len(after.layers) == len(before.layers)
-    kept = after.layers[-1].alpha["albedo"] > 0.5
-    assert kept.sum() > 0.5 * painted.sum()
-    # the carried stroke sits where it was, moved out with the tube wall
-    c0 = before.positions[painted].mean(0)
-    c1 = after.positions[kept].mean(0)
-    assert np.linalg.norm(c1 - c0) < 0.02

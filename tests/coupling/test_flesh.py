@@ -13,6 +13,8 @@ pytest.importorskip("slangpy")
 pytest.importorskip("newton")
 pytest.importorskip("pxr")
 
+from orrunfx_stub_arm import stub_arm_package  # noqa: E402
+
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 from orrunfx.core.simulation import Simulation  # noqa: E402
 from orrunfx.coupling.body import PRESSURE_CAP, BodyContact, vertex_areas_normals  # noqa: E402
@@ -34,7 +36,7 @@ def device():
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory):
-    return Engine().char_create_stub_character(out_dir=str(tmp_path_factory.mktemp("arm")), name="Arm")["path"]
+    return stub_arm_package(tmp_path_factory.mktemp("arm"))
 
 
 def arm_scene(package, mode="lagged", keys=None, density=None, z=1.48, backend="unified"):

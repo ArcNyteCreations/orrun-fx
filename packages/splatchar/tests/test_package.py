@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import pytest
+from orrunfx_package_check import validate_path
 from pxr import Usd, UsdGeom, UsdSkel, UsdVol
 
 from splatchar import conventions as C
@@ -11,7 +12,6 @@ from splatchar.skeleton import anny_joint_names, anny_joints, joint_paths
 from splatchar.skinning import axis_angle, lbs, rotate_about_joint, world_transforms
 from splatchar.splats import pose, quat_to_matrix, rest_world
 from splatchar.stub import stub_arm
-from splatchar.validate import validate_path
 
 
 @pytest.fixture

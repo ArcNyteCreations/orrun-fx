@@ -5,10 +5,9 @@ import copy
 
 import numpy as np
 import pytest
+from orrunfx_arm_character import anatomy_arm, limbed_creature
 
-from splatchar import commands
 from splatchar.anatomy_rules import check_character, crossed_joints, moment_arm
-from splatchar.arm import anatomy_arm, limbed_creature
 from splatchar.muscles import MuscleField, deform_skin, pose_world, round_cone_sdf, smin
 from splatchar.package import publish, read_character
 from splatchar.stub import stub_arm
@@ -77,7 +76,7 @@ def test_skin_bulges_over_the_biceps_and_rests_unchanged(arm):
     assert np.abs(off).max() == 0.0
     world, act = flexed(arm)
     posed, off = deform_skin(arm, world, act, field)
-    from splatchar.arm import ARM_DIR, FRONT, SHOULDER
+    from orrunfx_arm_character import ARM_DIR, FRONT, SHOULDER
 
     t = (arm.body.points - SHOULDER) @ ARM_DIR
     front = arm.body.points @ FRONT
@@ -231,47 +230,3 @@ def test_anatomy_round_trips_through_the_package(arm, tmp_path):
         assert (a.joint, a.role, [d.name for d in a.dofs]) == (b.joint, b.role, [d.name for d in b.dofs])
         assert np.allclose([d.axis for d in a.dofs] or 0, [d.axis for d in b.dofs] or 0, atol=1e-6)
     assert errors(back) == set()
-
-
-def test_validate_runs_the_anatomy_rules(tmp_path):
-    r = commands.run("create_anatomy_character", out_dir=str(tmp_path))
-    assert r["anatomy"]["ok"]
-    v = commands.run("validate", path=r["path"])
-    assert v["ok"]
-    r2 = commands.run("remove_muscle", path=r["path"], name="triceps_brachii.L")
-    assert r2["version"].endswith("_v002") and r2["breaking"]
-    v2 = commands.run("validate", path=r2["path"])
-    assert not v2["ok"] and "dof_unactuated" in {i["code"] for i in v2["issues"]}
-
-
-def test_agent_can_add_a_muscle_and_read_its_action(tmp_path):
-    r = commands.run("create_anatomy_character", out_dir=str(tmp_path))
-    # anconeus: lateral epicondyle to the olecranon, a small elbow extensor
-    added = commands.run(
-        "add_muscle",
-        path=r["path"],
-        name="anconeus.L",
-        origin_joint="upperarm01.L",
-        insertion_joint="lowerarm01.L",
-        origin_offset="[0.21, 0.012, -0.19]",
-        insertion_offset="[0.02, 0.012, -0.01]",
-        peak_radius=0.005,
-    )
-    assert added["version"].endswith("_v002")
-    arms = commands.run("moment_arms", path=added["path"], joint="lowerarm01.L", dof="flexion")
-    assert "anconeus.L" in arms["moment_arms_mm"]
-    rep = commands.run("muscle_report", path=added["path"], pose='{"lowerarm01.L": {"flexion": 90}}')
-    assert rep["muscles"]["biceps_brachii.L"]["belly_ratio"] < 1
-
-
-def test_render_writes_a_png(tmp_path):
-    r = commands.run("create_anatomy_character", out_dir=str(tmp_path))
-    out = commands.run(
-        "render_anatomy",
-        path=r["path"],
-        out_png=str(tmp_path / "a.png"),
-        poses='[{}, {"angles": {"lowerarm01.L": {"flexion": 90}}}]',
-        size=96,
-    )
-    data = open(out["png"], "rb").read()
-    assert data[:8] == b"\x89PNG\r\n\x1a\n"

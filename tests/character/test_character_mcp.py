@@ -12,6 +12,8 @@ import pytest
 pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
+from orrunfx_stub_arm import stub_arm_package  # noqa: E402
+
 from orrunfx.agent import GROUPS, reference  # noqa: E402
 from orrunfx.core.commands import COMMANDS, CommandError, Engine  # noqa: E402
 from orrunfx.mcp.server import create_server  # noqa: E402
@@ -35,13 +37,11 @@ async def _agent_session(tmp_path):
                 sc = json.loads(r.content[0].text)
             return sc["result"] if isinstance(sc, dict) and set(sc) == {"result"} else sc
 
-        made = await call("char_create_stub_character", out_dir=str(tmp_path / "chars"), name="Arm")
-        out["made"] = made
-        out["valid"] = await call("char_validate", path=made["path"])
+        arm = stub_arm_package(tmp_path / "chars")
         await call("new_scene")
         await call("set_settings", params={"fps": 24.0, "device": "cpu"})
         keys = [{"time": 0.0, "pose": {}}, {"time": 0.5, "pose": {ELBOW: [0.0, 0.0, 70.0]}}]
-        await call("create_object", kind="character", name="hero", params={"package": made["path"], "keys": keys})
+        await call("create_object", kind="character", name="hero", params={"package": arm, "keys": keys})
         await call("build")
         await call("start_recording")
         out["rest"] = await call("char_skin", name="hero", points=True)
@@ -49,7 +49,7 @@ async def _agent_session(tmp_path):
         out["posed"] = await call("char_skin", name="hero", points=True)
         out["cache"] = await call("export_cache", path=str(tmp_path / "cache.usda"))
         bad = await client.call_tool("create_object", {"kind": "character", "name": "ghost",
-                                                       "params": {"package": made["path"], "keys": [
+                                                       "params": {"package": arm, "keys": [
                                                            {"time": 0.0, "pose": {"no_such_joint": [1, 2, 3]}}]}})
         out["bad"] = (bad.is_error, bad.content[0].text)
     return out
@@ -62,17 +62,15 @@ def session(tmp_path_factory):
 
 def test_char_tools_are_on_the_one_server(session):
     char = {t for t in session["tools"] if t.startswith("char_")}
-    assert {"char_create_mhr_character", "char_validate", "char_skin", "char_fit_appearance", "char_model_new",
-            "char_paint_new", "char_flesh_settings"} <= char
+    assert {"char_skin", "char_rig_pose", "char_rig_key"} <= char
     # the Create area's commands (new_character, ...) share the char_body group but keep their own names
-    assert char == {n for g in ("char_body", "char_look", "char_model") for n in GROUPS[g] if n.startswith("char_")}
+    assert char == {n for n in GROUPS["char_body"] if n.startswith("char_")}
     assert all(n in COMMANDS for n in char)
 
 
 def test_agent_builds_poses_and_caches_a_character(session):
-    assert session["valid"]["ok"]
     rest, posed = np.array(session["rest"]["points"]), np.array(session["posed"]["points"])
-    assert session["posed"]["frame"] == 12 and len(rest) == len(posed) == session["made"]["points"]
+    assert session["posed"]["frame"] == 12 and len(rest) == len(posed) > 100
     moved = np.linalg.norm(posed - rest, axis=1)
     assert moved.max() > 0.05  # the forearm swung up by 70 degrees half way through its 0.5 s key
     assert np.isfinite(posed).all()
@@ -96,18 +94,17 @@ def test_a_wrong_joint_is_refused_with_its_name(session):
     assert is_error and "no_such_joint" in text
 
 
-def test_skill_reference_lists_the_char_groups():
+def test_skill_reference_lists_the_char_group():
     ref = reference()
-    for g in ("char_body", "char_look", "char_model"):
-        assert f"### {g}" in ref
+    assert "### char_body" in ref
     assert "`char_skin(" in ref
 
 
 def test_character_scene_round_trips_and_undoes(tmp_path):
     e = Engine()
-    made = e.char_create_stub_character(out_dir=str(tmp_path), name="Arm")
+    arm = stub_arm_package(tmp_path)
     e.new_scene()
-    e.create_object("character", "a", package=made["path"], keys=[{"time": 0.0, "pose": {ELBOW: [0, 0, 30]}}],
+    e.create_object("character", "a", package=arm, keys=[{"time": 0.0, "pose": {ELBOW: [0, 0, 30]}}],
                     tier="background")
     e.save_scene(path=str(tmp_path / "s.json"))
     e2 = Engine()
@@ -117,22 +114,17 @@ def test_character_scene_round_trips_and_undoes(tmp_path):
     e.undo()
     assert "a" not in e.scene.object_names()
     with pytest.raises(CommandError, match="tier"):
-        e.create_object("character", "b", package=made["path"], tier="cinematic")
+        e.create_object("character", "b", package=arm, tier="cinematic")
     with pytest.raises(CommandError, match="no package"):
         e.create_object("character", "c", package=str(tmp_path / "missing.usda"))
 
 
-def test_splat_errors_come_back_as_command_errors(tmp_path):
-    with pytest.raises(CommandError, match="FileNotFoundError|no such|not found"):
-        Engine().char_package_info(path=str(tmp_path / "nothing.usda"))
-
-
 def test_character_alone_steps_and_resets(tmp_path):
     e = Engine()
-    made = e.char_create_stub_character(out_dir=str(tmp_path), name="Arm")
+    arm = stub_arm_package(tmp_path)
     e.new_scene()
     e.set_settings(device="cpu")
-    e.create_object("character", "a", package=made["path"])
+    e.create_object("character", "a", package=arm)
     e.build()
     e.step(3)
     s = e.char_skin("a")
@@ -143,19 +135,21 @@ def test_character_alone_steps_and_resets(tmp_path):
 
 def test_surfels_ride_the_simulated_skin(tmp_path):
     e = Engine()
-    made = e.char_create_stub_character(out_dir=str(tmp_path), name="Arm")
+    arm = stub_arm_package(tmp_path)
     e.new_scene()
     e.set_settings(device="cpu")
-    e.create_object("character", "a", package=made["path"], position=[1.0, 0.0, 0.0], output="surfels",
+    e.create_object("character", "a", package=arm, position=[1.0, 0.0, 0.0], output="surfels",
                     keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}])
     e.build()
     solver = e.sim.solvers["character"]
     rest = solver.surfels("a")
+    splats = len(rest["centres"])
+    assert splats > 100
     e.step(8)
     posed = solver.surfels("a")
     st = solver.stats()["characters"]["a"]
-    assert st["surfels"] == made["splats"] == len(posed["centres"]) and st["triangles"] > 0 and st["output"] == "surfels"
-    assert posed["radii"].shape == (made["splats"], 2) and posed["albedo"].shape == (made["splats"], 3)
+    assert st["surfels"] == splats == len(posed["centres"]) and st["triangles"] > 0 and st["output"] == "surfels"
+    assert posed["radii"].shape == (splats, 2) and posed["albedo"].shape == (splats, 3)
     assert np.allclose(np.linalg.norm(posed["normals"], axis=1), 1.0, atol=1e-6)
     moved = np.linalg.norm(posed["centres"] - rest["centres"], axis=1)
     assert moved.max() > 0.05 and np.median(moved) < moved.max()  # the forearm moved, the upper arm less
@@ -165,7 +159,7 @@ def test_surfels_ride_the_simulated_skin(tmp_path):
     from orrunfx.core.cache import CacheRecorder, read_splats
 
     store = solver.splat_store("a")
-    assert len(store) == made["splats"] and store.bytes_per_splat == 32
+    assert len(store) == splats and store.bytes_per_splat == 32
     d = surfel_arrays(store)
     order = store.surface.order  # stored (Z) order -> the solver's rows
     np.testing.assert_array_equal(d["centres"], posed["centres"][order].astype(np.float32))
@@ -185,7 +179,7 @@ def test_surfels_ride_the_simulated_skin(tmp_path):
     e2 = Engine()  # a fresh solver (as after a crash and resume) stores the splats in the same rows
     e2.new_scene()
     e2.set_settings(device="cpu")
-    e2.create_object("character", "a", package=made["path"], position=[1.0, 0.0, 0.0], output="surfels")
+    e2.create_object("character", "a", package=arm, position=[1.0, 0.0, 0.0], output="surfels")
     e2.build()
     e2.step(3)
     assert np.array_equal(e2.sim.solvers["character"].splat_store("a").surface.order, order)

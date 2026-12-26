@@ -6,7 +6,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from splatchar.commands import run
 from splatchar.family import Family, Species, TraitSpec, gain, human_species, inherit_value, trait_rng
 from splatchar.family.demo import demo_body, render_sheet
 from splatchar.family.export import member_character, refit_joints
@@ -278,8 +277,9 @@ def test_refit_joints_follows_a_uniform_scale(sp):
 
 
 def test_member_becomes_a_valid_character_package(sp, tmp_path):
+    from orrunfx_package_check import validate_path
+
     from splatchar.package import publish
-    from splatchar.validate import validate_path
 
     f = family(sp, n_kids=1)
     ch = member_character(f, "kid0")
@@ -341,32 +341,6 @@ def test_any_species_inherits_choices_and_seeds():
 
 
 # ----------------------------------------------------------------------------- commands
-
-
-def test_commands_end_to_end(tmp_path):
-    p = str(tmp_path / "fam")
-    run("family_create", path=p, name="Cmd")
-    run("family_add_founder", path=p, member="mum", demo_seed=11, height=1.63, traits={"skin_tone": [72, 12, 17]})
-    run("family_add_founder", path=p, member="dad", demo_seed=22, height=1.86)
-    kid = run("family_add_child", path=p, member="kid", parents="mum,dad", seed=3)
-    assert set(kid["likeness"]) >= {"nose_tip", "ears"}
-    r = run("family_set_trait", path=p, member="kid", trait="nose_tip", mode="pin", parent="mum")
-    assert r["status"] == {"source": "pin", "parent": "mum"}
-    run("family_add_child", path=p, member="grandkid", parents="kid", seed=1)
-    r = run("family_set_trait", path=p, member="mum", trait="skin_tone", value="[60, 10, 15]")
-    assert {c["member"] for c in r["changed"]} == {"mum", "kid", "grandkid"}
-    r = run("family_set_member", path=p, member="kid", seed=4)
-    assert {c["member"] for c in r["changed"]} == {"kid", "grandkid"}
-    r = run("family_set_signature", path=p, trait="ears", source="dad")
-    assert r["signature"] == {"ears": "dad"}
-    whole = run("family_resolve", path=p)
-    assert whole["order"].index("grandkid") > whole["order"].index("kid")
-    obj = tmp_path / "kid.obj"
-    out = run("family_export_member", path=p, member="kid", out_obj=str(obj))
-    assert obj.is_file() and out["height_m"] > 1.5
-    png = tmp_path / "sheet.png"
-    run("family_render", path=p, out_png=str(png), size=64)
-    assert png.stat().st_size > 1000
 
 
 def test_render_sheet_shows_every_member(sp, tmp_path):

@@ -1,5 +1,7 @@
 # Family traits
 
+> Taken out on 2026-12-26 (owner): the `family_*` commands. This page keeps the method and the measurements.
+
 Build relatives from parent characters so the audience reads them as one family. Code:
 `packages/splatchar/src/splatchar/family/` (numpy only). Commands: `family_*` (CLI `splatchar family-...`, the
 same names as MCP tools, and the family-tree tab in the app).

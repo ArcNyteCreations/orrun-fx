@@ -3,6 +3,7 @@
 
 import numpy as np
 import pytest
+from orrunfx_package_check import validate_path
 from pxr import Usd
 
 from splatchar import conventions as C
@@ -12,7 +13,6 @@ from splatchar.sheet import SheetSplats, bind_to_sheet, pose_sheet_splats, seed_
 from splatchar.splats import quat_to_matrix
 from splatchar.stub import stub_arm
 from splatchar.surfels import sample_surface
-from splatchar.validate import validate_path
 
 
 def _arm_with_sheet(n=3000):
@@ -116,18 +116,6 @@ def test_sheet_splats_need_the_sheet(tmp_path):
     ch.splats = fs
     with pytest.raises(ValueError, match="skin sheet"):
         publish(ch, tmp_path)
-
-
-def test_rest_pull_limits_slide_on_a_real_muscle_field():
-    from splatchar.spike import ride_demo
-
-    r = ride_demo(flex_deg=90, activation=1.0, n_splats=8000)
-    assert r["biceps_radius_scale"] > 1.1  # the biceps really bulges
-    for mode in ("rest_pull", "free_slide"):
-        assert r[mode]["hole_fraction"] < 0.002
-        assert r[mode]["depth_error_p99_mm"] < 0.5
-    assert r["rest_pull"]["slide_p99_mm"] < r["free_slide"]["slide_p99_mm"]
-    assert r["rest_pull"]["pass"]
 
 
 class _Sphere:

@@ -3,9 +3,9 @@
 
 import numpy as np
 import pytest
+from orrunfx_muscle_gate import arm_gate
 
 from splatchar.flesh.gate import pose_at
-from splatchar.flesh.muscle_gate import arm_gate
 from splatchar.flesh.muscle_sim import MuscleSim
 from splatchar.flesh.solver import FleshSettings, FleshSolver
 from splatchar.muscles import MuscleField
@@ -113,8 +113,7 @@ def test_full_body_gate_on_cuda():
     import warnings
 
     import warp as wp
-
-    from splatchar.flesh.muscle_gate import full_body_gate
+    from orrunfx_muscle_gate import full_body_gate
 
     wp.init()
     if not wp.is_cuda_available():

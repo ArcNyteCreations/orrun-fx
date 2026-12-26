@@ -17,9 +17,9 @@ import time
 
 import numpy as np
 
-from ..muscles import MuscleField
-from .gate import pose_at
-from .muscle_sim import MuscleSim, MuscleSimSettings
+from splatchar.muscles import MuscleField
+from splatchar.flesh.gate import pose_at
+from splatchar.flesh.muscle_sim import MuscleSim, MuscleSimSettings
 
 ARM_THRESHOLDS = {
     "max_volume_error": 0.02,
@@ -87,7 +87,7 @@ def arm_gate(
     hold_s: float = 1.5,
     thresholds: dict | None = None,
 ) -> dict:
-    from ..stub import stub_arm
+    from splatchar.stub import stub_arm
 
     th = {**ARM_THRESHOLDS, **(thresholds or {})}
     ch = stub_arm(splats=False)
@@ -129,8 +129,8 @@ def full_body_gate(
     bending). By hand on a 4090; on CPU it reports but does not judge the time."""
     import warp as wp
 
-    from ..full_body import zanatomy_body
-    from .pose import world_from_spec
+    from splatchar.full_body import zanatomy_body
+    from splatchar.flesh.pose import world_from_spec
 
     th = {**BODY_THRESHOLDS, **(thresholds or {})}
     ch = zanatomy_body()

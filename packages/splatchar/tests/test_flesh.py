@@ -1,7 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-import json
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -125,22 +122,6 @@ def test_phase3_gate_passes():
     m = r["metrics"]
     assert m["stretch_ratio"] < 0.6 and m["mean_slide_mm"] > 1.0
     assert m["jiggle_mm"] > 1.0 and m["settle_s"] < 1.0
-
-
-def test_flesh_gate_command_is_json(tmp_path):
-    from splatchar import commands
-
-    r = commands.run("run_flesh_gate", hold_s=1.0, cache_path=str(tmp_path / "arm.usda"))
-    json.dumps(r)
-    assert (tmp_path / "arm.usda").exists()
-    assert "settings" in commands.run("flesh_settings")
-
-
-def test_cli_stdout_is_pure_json():
-    out = subprocess.run(
-        [sys.executable, "-m", "splatchar.cli", "flesh-settings"], capture_output=True, text=True, check=True
-    ).stdout
-    json.loads(out)
 
 
 def test_gate_on_meshless_skin_sheet():
@@ -319,7 +300,8 @@ def test_neck_plug_holds_its_rim_on_the_full_body():
     import math
     from pathlib import Path
 
-    from splatchar.bench import skin_triangles
+    from orrunfx_arm_character import triangulate_faces
+
     from splatchar.flesh.implants import Implant, capped_cylinder_np
     from splatchar.full_body import zanatomy_body
     from splatchar.sheet import seed_sheet
@@ -329,7 +311,7 @@ def test_neck_plug_holds_its_rim_on_the_full_body():
     imp = Implant.load(Path(__file__).parent / "data" / "neck_plug_implant.json")
     ch = zanatomy_body()
     b = ch.body
-    tris = skin_triangles(ch)
+    tris = triangulate_faces(b.face_counts, b.face_indices)
     sp = math.sqrt(triangle_areas(b.points, tris).sum() / 8000)
     sheet = seed_sheet(b.points, tris, sp, b.joint_indices, b.joint_weights)
     sol = FleshSolver(FleshSettings.preset("background"))

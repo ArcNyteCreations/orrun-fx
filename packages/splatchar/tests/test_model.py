@@ -4,12 +4,10 @@
 import numpy as np
 import pytest
 
-from splatchar import commands
 from splatchar.model import sdf
 from splatchar.model.cage import Cage, MeshField
 from splatchar.model.contour import contour
 from splatchar.model.recipe import Recipe, RecipeError
-from splatchar.model.seed import quality, seed
 
 
 def _mesh_volume(v, f):
@@ -95,70 +93,13 @@ def test_mirror_cage_welds_the_seam():
     assert not whole.open_edges()
 
 
-def test_crease_surfels_do_not_overhang_and_cover():
+def test_bad_parameters_are_rejected():
     r = Recipe()
-    r.add("b", {"kind": "box", "size": [0.1, 0.06, 0.04], "transform": {"rotate": [20, 30, 10]}})
-    sp = 0.002
-    plain = quality(r, seed(r, sp, crease=False), sp, n_check=20_000)
-    sharp = quality(r, seed(r, sp, crease=True), sp, n_check=20_000)
-    px = 0.1 / 1080
-    assert plain["overhang_p99_m"] > 5 * px
-    assert sharp["overhang_p99_m"] < 1 * px
-    assert sharp["hole_fraction"] < 0.005
-
-
-def test_commands_build_check_render_pick_export(tmp_path):
-    P = str(tmp_path / "m.splatmodel.json")
-    run = commands.run
-    run("model_new", path=P)
-    run("model_cage_new", path=P, id="body", size=[0.1, 0.1, 0.1], levels=1)
-    faces = run("model_cage_faces", path=P, id="body")["faces"]
-    top = max(faces, key=lambda f: f["normal"][2])["face"]
-    run("model_cage_edit", path=P, id="body", op="extrude", faces=[top], distance=0.04)
-    run("model_add", path=P, id="hole", node={"kind": "cylinder", "radius": 0.01, "height": 0.3})
-    run(
-        "model_add",
-        path=P,
-        id="cut",
-        node={"kind": "subtract", "children": ["body", "hole"], "blend": "round", "radius": 0.002},
-    )
-    chk = run("model_check", path=P)
-    assert chk["ok"], chk
-    img = run("model_render", path=P, out=str(tmp_path / "m.png"), size=64)
-    assert (tmp_path / "m.png").exists() and img["seconds"] >= 0
-    hit = run("model_pick", path=P, x=20, y=20, view="top", size=64)
-    assert hit["hit"] and hit["shape"] in ("body", "hole")
-    mesh = run("model_export_mesh", path=P, out=str(tmp_path / "m.obj"))
-    assert mesh["triangles"] > 100
-    spl = run("model_to_splats", path=P, out=str(tmp_path / "m.ply"), spacing=0.006)
-    assert spl["surfels"] > 100 and (tmp_path / "m.ply").read_bytes().startswith(b"ply")
-    run("model_undo", path=P)
-    assert run("model_info", path=P)["root"] == "body"
-
-
-def test_render_and_pick_do_not_tunnel_through_chamfered_blends(tmp_path):
-    # found by the blind agent test: round and chamfer blends overestimate distance by up to sqrt 2
-    P = str(tmp_path / "b.splatmodel.json")
-    run = commands.run
-    run("model_new", path=P)
-    run("model_add", path=P, id="tall", node={"kind": "box", "size": [0.2, 0.03, 0.05]})
-    run("model_add", path=P, id="slab", node={"kind": "box", "size": [0.3, 0.1, 0.006]})
-    node = {"kind": "intersect", "children": ["tall", "slab"], "blend": "chamfer", "radius": 0.0008}
-    run("model_add", path=P, id="i", node=node, make_root=True)
-    assert run("model_pick", path=P, x=64, y=64, view="top", size=128)["hit"]
-
-
-def test_bad_parameters_are_rejected_before_saving(tmp_path):
-    P = str(tmp_path / "b.splatmodel.json")
-    run = commands.run
-    run("model_new", path=P)
-    run("model_add", path=P, id="t", node={"kind": "box", "size": [0.01, 0.01, 0.01]})
+    r.add("t", {"kind": "box", "size": [0.01, 0.01, 0.01]})
     with pytest.raises(RecipeError, match="axis"):
-        run("model_add", path=P, id="r", node={"kind": "radial", "child": "t", "count": 8, "axis": "z"})
+        r.add("r", {"kind": "radial", "child": "t", "count": 8, "axis": "z"})
     with pytest.raises(RecipeError, match="radius"):
-        run("model_add", path=P, id="s", node={"kind": "sphere", "radius": "big"})
-    info = run("model_info", path=P)
-    assert [n["id"] for n in info["nodes"]] == ["t"] and "node_reference" in info
+        r.add("s", {"kind": "sphere", "radius": "big"})
 
 
 def test_transform_on_an_operation_moves_its_result():
@@ -172,16 +113,9 @@ def test_transform_on_an_operation_moves_its_result():
     assert lo[0] > 0.8 and hi[0] < 1.25
 
 
-def test_check_flags_walls_thinner_than_the_export_voxel(tmp_path):
-    from splatchar.model.commands import model_check
-    from splatchar.model.contour import contour
-
+def test_export_refuses_a_grid_too_fine_to_hold():
     r = Recipe()
     r.add("s", {"kind": "sphere", "radius": 0.1})
-    r.add("sh", {"kind": "shell", "child": "s", "thickness": 0.001}, make_root=True)
-    p = r.save(tmp_path / "thin.splatmodel.json")
-    c = model_check(str(p))
-    assert not c["ok"] and "under_resolved" in [i["code"] for i in c["issues"]]
     with pytest.raises(ValueError, match="coarser voxel"):
         contour(r.distance, r.gradient, *r.bounds(), voxel=1e-4)
 
@@ -392,18 +326,6 @@ def test_rim_bevel_and_fillet_follow_later_edits():
     p = np.random.default_rng(1).uniform(r.bounds()[0], r.bounds()[1], (2000, 3))
     cpu = np.concatenate([r.distance(p[i : i + 200]) for i in range(0, len(p), 200)])
     assert np.abs(GpuField(r, "cpu").distance(p) - cpu).max() < 1e-6  # edges run on the GPU too
-
-
-def test_mcp_tool_errors_reach_the_agent():
-    from splatchar.mcp_server import _reporting
-
-    def boom(path: str) -> dict:
-        raise ValueError("nothing under that pixel")
-
-    from mcp.server.mcpserver.exceptions import ToolError
-
-    with pytest.raises(ToolError, match="nothing under that pixel"):
-        _reporting(boom)("x")
 
 
 def _closed_and_oriented(f: np.ndarray) -> bool:

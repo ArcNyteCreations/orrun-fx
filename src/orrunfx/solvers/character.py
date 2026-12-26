@@ -529,7 +529,7 @@ def check_character(c: Character) -> dict:
     import os
 
     if not os.path.isfile(c.package):
-        raise ValueError(f"character {c.name!r}: no package at {c.package!r} (make one with char_create_mhr_character)")
+        raise ValueError(f"character {c.name!r}: no package at {c.package!r} (make one with new_character)")
     try:
         ch = load_character(c)
     except Exception as e:  # noqa: BLE001 - any read failure is the package's fault, report it

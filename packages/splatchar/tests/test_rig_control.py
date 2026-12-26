@@ -106,35 +106,6 @@ def test_reach_colours_and_plain_words(biped):
     assert C.plain_words("range:lowerarm.L.flex") == "lowerarm (left) at the end of its flex"
 
 
-def test_rig_commands_on_a_package(tmp_path, biped):
-    import json
-
-    from splatchar.commands import COMMANDS
-    from splatchar.package import publish
-    from splatchar.skinning import euler_xyz
-
-    ch, lim = biped
-    path = str(publish(ch, str(tmp_path), note="biped").path)
-    q = np.zeros(lim.D)
-    q[lim._index[("upperarm.L", "flex")]] = 50.0
-    q[lim._index[("upperarm.L", "abduct")]] = 20.0
-    q[lim._index[("lowerarm.L", "flex")]] = 60.0
-    goal = [{"joint": "hand.L", "target": _at(lim, q, "hand.L").tolist()}]
-    out = COMMANDS["rig_ik"](path, json.dumps(goal))
-    assert out["allowed"] and out["error_m"][0] < 0.001
-    # the scene-key Euler of each moved joint is the same rotation as its degrees of freedom
-    from splatchar.rig.limits import _rodrigues
-
-    got = lim.vector(out["pose"])
-    for joint, e in out["euler"].items():
-        R = np.eye(3)
-        for k in np.flatnonzero(lim._dof_joint == lim.sk.index(joint)):
-            R = R @ _rodrigues(lim._dof_axis[k], np.radians([got[k]]))[0]
-        assert np.allclose(euler_xyz(e), R, atol=1e-5)
-    reach = COMMANDS["rig_reach"](path, json.dumps(out["pose"]))
-    assert set(reach["lowerarm.L"]) == {"margin", "colour", "why"}
-
-
 def test_scene_key_euler_round_trip(biped):
     _, lim = biped
     rng = np.random.default_rng(3)
@@ -197,31 +168,3 @@ def test_side_names():
     for a, b in (("hand.L", "hand.R"), ("l_wrist", "r_wrist"), ("foot_l", "foot_r"), ("LeftArm", "RightArm")):
         assert C.other_side(a) == b and C.other_side(b) == a and C.is_left(a) and not C.is_left(b)
     assert C.other_side("spine01") is None
-
-
-def test_drag_update_is_timed_part_by_part(biped):
-    """Gate A7 drag (IK + reach colours + crowd-tier flesh) runs on any body; the CPU only reports its time."""
-    from splatchar.rig.drag_gate import drag_gate
-
-    ch, _lim = biped
-    r = drag_gate(ch, device="cpu", steps=4, warm=1)
-    print("A7 drag, biped CPU:", r)
-    assert r["control"] == "hand.L" and r["total_ms"] >= r["ik_ms"] > 0 and r["flesh_ms"] > 0
-
-
-def test_drag_update_gate_on_cuda():
-    """Gate A7 on the GPU pod (skipped without CUDA): one drag update on the full human under 16 ms (warned
-    about, not failed: the pod's timing is read from this test's output)."""
-    import warnings
-
-    import warp as wp
-
-    from splatchar.rig.drag_gate import drag_gate
-
-    wp.init()
-    if not wp.is_cuda_available():
-        pytest.skip("needs CUDA")
-    r = drag_gate(device="cuda:0")
-    print("A7 drag, full human:", r)
-    if not r["passed"]:
-        warnings.warn(f"A7 drag update {r['total_ms']:.1f} ms on {r['device']} (gate 16): {r}", stacklevel=1)

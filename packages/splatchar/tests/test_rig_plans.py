@@ -7,11 +7,11 @@ import json
 
 import numpy as np
 import pytest
+from orrunfx_plan_gate import limb_flesh, plan_report
 
 from splatchar.anatomy_rules import _closed, fast_winding_number, winding_number
 from splatchar.muscles import triangles
 from splatchar.rig import TEMPLATES, Plan, build_plan, template
-from splatchar.rig.gate import limb_flesh, plan_report
 from splatchar.rig.plans import expand_mirrors
 
 _REPORTS: dict[str, dict] = {}

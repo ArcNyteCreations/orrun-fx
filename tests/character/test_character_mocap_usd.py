@@ -28,7 +28,7 @@ def clips(tmp_path_factory):
     from splatchar.rig import build_plan
     from splatchar.rig.bvh import Y_UP, write_bvh
     from splatchar.rig.limits import JointLimits
-    from splatchar.rig.walk import clip_of, walk
+    from orrunfx_walk import clip_of, walk
     from splatchar.skeleton import joint_paths
 
     d = tmp_path_factory.mktemp("usdmotion")

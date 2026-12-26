@@ -1,5 +1,7 @@
 # Splat Painter: Substance-style texturing for splats
 
+> Taken out on 2026-12-26 (owner): the Blender add-on and the `paint_*` commands. This page keeps the method and the measurements.
+
 Status: 12 December 2026, prototype. Engine in `src/splatchar/paint/` (numpy only), Blender add-on in `blender/splat_painter/`, commands `paint_*` on the CLI and MCP server.
 
 ## Why splats need their own painter

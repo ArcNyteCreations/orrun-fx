@@ -73,10 +73,6 @@ A job then only checks out the code and installs splatchar itself, which takes s
   Change visibility, Public. It only holds open-source third-party software and MHR's Apache-2.0
   assets, no splatchar code.
 
-## Appearance benchmark
-
-`char-gpu-appearance` (PRs labelled `char-gpu-appearance`, or by hand) starts an L40S pod (the prebuilt image once it is public, else the CUDA devel image), runs `tests/gpu/test_gsplat_appearance.py` and `scripts/appearance_gpu_bench.py` (gsplat against the numpy reference, gsplat material fitting speed and accuracy, 1080p render time), posts the numbers as notices and uploads `appearance-results`.
-
 ## Windows GPU check for gsplat (Tora's PC)
 
 (DELETED 2026-12-21, kept as history) `char-gsplat-windows` is the one character job allowed on the self-hosted runner on Tora's PC (Tora's OK,

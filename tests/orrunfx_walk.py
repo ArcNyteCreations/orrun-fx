@@ -16,9 +16,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import control
-from .bvh import Clip, Motion
-from .retarget import _dof_chain, _rz, limbs_of, pelvis_drop, pelvis_of
+from splatchar.rig import control
+from splatchar.rig.bvh import Clip, Motion
+from splatchar.rig.retarget import _dof_chain, _rz, limbs_of, pelvis_drop, pelvis_of
 
 
 @dataclass

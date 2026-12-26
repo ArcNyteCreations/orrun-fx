@@ -6,7 +6,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from splatchar.commands import run
 from splatchar.family import Family, human_species
 from splatchar.family.demo import demo_body
 from splatchar.family.export import member_character
@@ -142,18 +141,3 @@ def test_bad_sliders_are_refused(sp):
     with pytest.raises(ValueError):
         f.add_founder("b", modifiers={"sex": 3})
     assert "b" not in f.members
-
-
-def test_modifier_commands(tmp_path):
-    p = str(tmp_path / "fam")
-    run("family_create", path=p)
-    sp = run("family_species", path=p)
-    assert set(sp["sliders"]) == {"age", "sex", "weight", "fitness", "frailty"}
-    run("family_add_founder", path=p, member="gran", demo_seed=1, height=1.58, modifiers={"age": 75, "sex": -1})
-    run("family_add_founder", path=p, member="gramps", demo_seed=2, height=1.80, modifiers={"age": 78, "sex": 1})
-    run("family_add_child", path=p, member="kid", parents="gran,gramps")
-    out = run("family_set_modifiers", path=p, member="kid", age=7, sex=1)
-    assert out["modifiers"] == {"age": 7.0, "sex": 1.0}
-    assert out["height_m"] < 1.4 < out["adult_height_m"]
-    out = run("family_set_modifiers", path=p, member="kid", weight=0.5)
-    assert out["modifiers"] == {"age": 7.0, "sex": 1.0, "weight": 0.5}

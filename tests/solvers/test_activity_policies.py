@@ -191,9 +191,9 @@ def test_hair_out_of_view_freezes_and_catches_up():
 def arm(tmp_path_factory):
     pytest.importorskip("splatchar")
     pytest.importorskip("pxr")
-    from orrunfx.core.commands import Engine
+    from orrunfx_stub_arm import stub_arm_package
 
-    return Engine().char_create_stub_character(out_dir=str(tmp_path_factory.mktemp("arm")), name="Arm")["path"]
+    return stub_arm_package(tmp_path_factory.mktemp("arm"))
 
 
 @pytest.mark.parametrize("policy", ["freeze", "catch_up"])

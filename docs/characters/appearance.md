@@ -1,5 +1,7 @@
 # Appearance: relightable material on skin splats (phase 4)
 
+> Taken out on 2026-12-26 (owner): fitting splats to pictures and the splat renderer. This page keeps the method and the measurements.
+
 Status: 11 December 2026. Code in `src/splatchar/appearance/`, tests in `tests/appearance/` (CPU) and `tests/gpu/` (gsplat on CUDA).
 
 ## The idea

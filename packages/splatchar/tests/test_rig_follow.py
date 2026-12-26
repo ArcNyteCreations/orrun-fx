@@ -6,12 +6,12 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from orrunfx_walk import walk
 
 from splatchar.rig import build_plan
 from splatchar.rig.follow import FOLLOW, swing, tails_of
 from splatchar.rig.limits import JointLimits
 from splatchar.rig.retarget import auto_mapping, limbs_of, retarget
-from splatchar.rig.walk import walk
 
 FPS = 30.0
 

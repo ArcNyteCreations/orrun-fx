@@ -4,28 +4,95 @@ mesh <-> splat link that keeps both painted alike."""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from splatchar.paint import Layer, Mask, PaintLink, PaintScene, TexelScene, evaluate
+from splatchar.paint import Layer, Mask, PaintLink, PaintScene, TexelScene, ViewCam, evaluate
 from splatchar.paint.exr import read_exr, read_rgb, write_exr
-from splatchar.paint.texels import read_obj, udim_tile
+from splatchar.paint.texels import matrix_to_quat, udim_tile
 
-_spec = importlib.util.spec_from_file_location(
-    "paint_parity_demo", Path(__file__).resolve().parents[2] / "scripts" / "paint_parity_demo.py"
-)
-demo = importlib.util.module_from_spec(_spec)
-sys.modules["paint_parity_demo"] = demo
-_spec.loader.exec_module(demo)
+FACES = [(0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1)]
+ISLAND = [(0.03, 0.03), (0.52, 0.03), (0.03, 0.52), (1.03, 0.03), (1.52, 0.03), (1.03, 0.52)]
+
+
+def rounded(c, size, r):
+    """Cube surface points c in [-1, 1]^3 -> rounded box (half size ``size``, edge radius r)."""
+    inner = np.clip(c * size, -(size - r), size - r)
+    d = c * size - inner
+    n = d / np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-12)
+    return inner + r * n, n
+
+
+def face_grid(axis, sign, n):
+    g = (np.arange(n + 1) / n) * 2 - 1
+    a, b = [k for k in range(3) if k != axis]
+    GI, GJ = np.meshgrid(g, g, indexing="ij")
+    c = np.zeros(GI.shape + (3,))
+    c[..., axis], c[..., a], c[..., b] = sign, GI, GJ
+    return c, (GI + 1) / 2, (GJ + 1) / 2
+
+
+def crate_mesh(n=24, size=0.15, r=0.03):
+    V, UV, F = [], [], []
+    for f, (axis, sign) in enumerate(FACES):
+        c, u, v = face_grid(axis, sign, n)
+        p, _ = rounded(c.reshape(-1, 3), size, r)
+        base = len(V and np.concatenate(V)) if V else 0
+        V.append(p)
+        ou, ov = ISLAND[f]
+        UV.append(np.stack([ou + 0.45 * u.ravel(), ov + 0.45 * v.ravel()], 1))
+        for i in range(n):
+            for j in range(n):
+                q = base + i * (n + 1) + j
+                F += [[q, q + n + 1, q + 1], [q + 1, q + n + 1, q + n + 2]]
+    V, UV, F = np.concatenate(V), np.concatenate(UV), np.array(F)
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    flip = (fn * V[F].mean(1)).sum(1) < 0
+    F[flip] = F[flip][:, ::-1]
+    return V, F, UV
+
+
+def crate_surfels(m=110, size=0.15, r=0.03):
+    P, N = [], []
+    for axis, sign in FACES:
+        g = ((np.arange(m) + 0.5) / m) * 2 - 1
+        a, b = [k for k in range(3) if k != axis]
+        GI, GJ = np.meshgrid(g, g, indexing="ij")
+        c = np.zeros(GI.shape + (3,))
+        c[..., axis], c[..., a], c[..., b] = sign, GI, GJ
+        p, nrm = rounded(c.reshape(-1, 3), size, r)
+        P.append(p)
+        N.append(nrm)
+    P, N = np.concatenate(P), np.concatenate(N)
+    h = np.where(np.abs(N[:, 2:3]) < 0.9, [[0, 0, 1.0]], [[1.0, 0, 0]])
+    t = np.cross(h, N)
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    q = matrix_to_quat(np.stack([t, np.cross(N, t), N], 2))
+    sp = 2 * size / m
+    return PaintScene(P, q, np.tile([0.6 * sp, 0.6 * sp, 0.0], (len(P), 1)), np.ones(len(P)), meta={"name": "crate"})
+
+
+def look_at(eye, target=(0, 0, 0), w=512, h=512, fov=35.0) -> ViewCam:
+    eye = np.asarray(eye, np.float64)
+    f = np.asarray(target, np.float64) - eye
+    f /= np.linalg.norm(f)
+    r = np.cross(f, [0, 0, 1.0])
+    r /= np.linalg.norm(r)
+    u = np.cross(r, f)
+    V = np.eye(4)
+    V[0, :3], V[1, :3], V[2, :3] = r, u, -f
+    V[:3, 3] = -V[:3, :3] @ eye
+    t = 1 / np.tan(np.radians(fov) / 2)
+    n, fa = 0.01, 10.0
+    P = np.array([[t, 0, 0, 0], [0, t, 0, 0], [0, 0, (fa + n) / (n - fa), 2 * fa * n / (n - fa)], [0, 0, -1, 0]])
+    return ViewCam(P @ V, w, h, eye, f)
 
 
 @pytest.fixture(scope="module")
 def crate():
-    V, F, UV = demo.crate_mesh(n=10)
+    V, F, UV = crate_mesh(n=10)
     return V, F, UV
 
 
@@ -37,7 +104,7 @@ def tx(crate):
 
 @pytest.fixture()
 def sp():
-    return demo.crate_surfels(m=40)
+    return crate_surfels(m=40)
 
 
 # ---------------------------------------------------------------- EXR
@@ -181,7 +248,7 @@ def test_link_strokes_and_projection_land_on_both(tx, sp):
     link = PaintLink(tx, sp)
     link.share_bakes(("curvature",))
     uid = link.add_layer(Layer("Stroke", kind="paint"))
-    cam = demo.look_at([0.0, -0.6, 0.0], w=256, h=256, fov=40)
+    cam = look_at([0.0, -0.6, 0.0], w=256, h=256, fov=40)
     hits = link.stroke(uid, cam, [[128, 128], [140, 130]], "albedo", (0.9, 0.05, 0.05), radius_px=12)
     assert hits["texels"] > 0 and hits["surfels"] > 0
     for d in ("texels", "surfels"):
@@ -231,29 +298,3 @@ def _write_obj(path, V, F, UV):
             f.write(f"vt {t[0]} {t[1]}\n")
         for a, b, c in F + 1:
             f.write(f"f {a}/{a} {b}/{b} {c}/{c}\n")
-
-
-def test_mesh_commands(crate, sp, tmp_path):
-    from splatchar.commands import run
-
-    V, F, UV = crate
-    obj = tmp_path / "crate.obj"
-    _write_obj(obj, V, F, UV)
-    V2, F2, UV2, UVF2 = read_obj(obj)
-    assert np.allclose(V2, V) and (F2 == F).all() and np.allclose(UV2[UVF2], UV[F])
-    proj = str(tmp_path / "crate.splatpaint.npz")
-    info = run("paint_new_mesh", source=str(obj), out=proj, resolution="64", bake="curvature,ao")
-    assert info["domain"] == "texels" and set(info["tiles"]) == {"1001", "1002"}
-    run("paint_smart_material", project=proj, name="painted_metal_worn")
-    maps = run("paint_export_maps", project=proj, out_dir=str(tmp_path / "maps"), fmt="exr")
-    assert Path(maps["maps"]["albedo"]["1002"]).exists()
-    r = run("paint_render", project=proj, out_png=str(tmp_path / "r.png"), size=96, supersample=1)
-    from PIL import Image
-
-    a = np.asarray(Image.open(r["image"]))
-    assert r["domain"] == "texels" and a[..., 3].mean() > 20
-    sp_proj = str(tmp_path / "s.splatpaint.npz")
-    sp.save(sp_proj)
-    out = run("paint_sync", mesh_project=proj, splat_project=sp_proj)
-    assert len(out["layers"]) == 4
-    assert len(PaintScene.load(sp_proj).layers) == 4

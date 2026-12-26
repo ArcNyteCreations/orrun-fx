@@ -16,11 +16,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from .anatomy import Dof, FatLayer, JointSpec, Muscle, Organ
-from .muscles import MuscleField
-from .package import Body, Character
-from .skeleton import Skeleton
-from .stub import ARM_DIR, LOWER, SHOULDER, UPPER
+from splatchar.anatomy import Dof, FatLayer, JointSpec, Muscle, Organ
+from splatchar.muscles import MuscleField
+from splatchar.package import Body, Character
+from splatchar.skeleton import Skeleton
+from splatchar.stub import ARM_DIR, LOWER, SHOULDER, UPPER
 
 LAT = np.array([ARM_DIR[2] * -1, 0.0, ARM_DIR[0]])  # in the arm's frontal plane, pointing up and out
 FRONT = np.array([0.0, -1.0, 0.0])
@@ -397,10 +397,10 @@ def _closed_tube(pts, quads, caps_pts, rings, segs, base):
 
 def _orient_outward(points, counts, idx):
     """Flip the winding of any closed shell whose faces point inward (signed volume < 0)."""
-    from .package import Body
+    from splatchar.package import Body
 
     b = Body(points, np.array(counts), np.array(idx))
-    from .muscles import triangles
+    from splatchar.muscles import triangles
 
     t = triangles(b)
     p = points[t]
@@ -505,8 +505,8 @@ def anatomy_arm(name: str = "AnatomyArm", splats: bool = True) -> Character:
         fat_layer=arm_fat(),
     )
     if splats:
-        from .muscles import triangles
-        from .splats import bind
+        from splatchar.muscles import triangles
+        from splatchar.splats import bind
 
         tris = triangles(body)
         p = body.points[tris]
@@ -518,7 +518,7 @@ def anatomy_arm(name: str = "AnatomyArm", splats: bool = True) -> Character:
         tris, centre, area = tris[keep], centre[keep], area[keep]
         size = np.sqrt(area) * 0.6
         k = len(tris)
-        from .splats import matrix_to_quat, triangle_frames
+        from splatchar.splats import matrix_to_quat, triangle_frames
 
         R, _ = triangle_frames(body.points, tris)
         ch.splats = bind(
@@ -548,7 +548,7 @@ def limbed_creature(pairs: int = 2, spacing: float = 0.22, name: str = "FourArms
     """A creature with ``pairs`` of arms down its chest, both sides, each a copy of the
     stand-in arm with its girdle and muscles: the limb-module idea in miniature.
     Its skin is one rough blob, enough for the structural rules."""
-    from .preview import sphere_mesh
+    from splatchar.preview import sphere_mesh
 
     base_sk, base_specs = arm_skeleton(), arm_joint_specs()
     base_muscles = arm_muscles(base_sk)
@@ -667,3 +667,12 @@ def _weld(pts, tris, tol=1e-9):
     t = remap[inv.ravel()][tris]
     keep = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
     return new_pts, t[keep]
+
+
+def triangulate_faces(counts, indices) -> np.ndarray:
+    """Polygons as (T, 3) triangles, each fanned from its first corner."""
+    counts, indices = np.asarray(counts, np.int64), np.asarray(indices, np.int64)
+    start = np.concatenate([[0], np.cumsum(counts)[:-1]])
+    return np.array(
+        [indices[[s, s + k, s + k + 1]] for s, c in zip(start, counts, strict=True) for k in range(1, c - 1)]
+    )

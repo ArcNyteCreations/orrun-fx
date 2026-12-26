@@ -133,7 +133,7 @@ modeling thread's neck plug on the full body through a neck turn.
 
 ## GPU state
 
-Every GPU workflow logs `python -m splatchar.cloud.gpu_state` before and after its work
+Until 2026-12-26 every GPU workflow logged `python -m splatchar.cloud.gpu_state` before and after its work
 (other compute processes, utilisation, SM clock against its maximum, temperature, power,
 throttle reasons) as annotations, and `tune_flesh` and the frame benchmark mark each timed
 run `gpu_quiet`. A run that shares the card is flagged, not trusted.

@@ -6,12 +6,12 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from orrunfx_walk import clip_of, walk
 
 from splatchar.rig import build_plan
 from splatchar.rig.bvh import read_bvh, write_bvh
 from splatchar.rig.limits import JointLimits
 from splatchar.rig.retarget import foot_slide, limbs_of, pelvis_of, retarget
-from splatchar.rig.walk import clip_of, walk
 
 FRAMES = 90
 

@@ -145,28 +145,12 @@ jobs:
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
-      - name: GPU state before (other processes, clocks, temperature)
-        run: '"$VPY" -m splatchar.cloud.gpu_state --label before'
       - name: Warp sees the GPU
         run: |
           "$VPY" -c "import warp as wp; wp.init(); assert wp.is_cuda_available(), 'no CUDA device'; print(wp.get_cuda_device())"
       - name: Test suite
         run: |
           "$VPY" -m pytest -q
-      - name: Fat and skin tuning (phase 3)
-        if: always()
-        run: |
-          "$VPY" scripts/tune_flesh.py --device cuda:0 --out flesh_tuning.json
-      - name: GPU state after
-        if: always()
-        run: '"$VPY" -m splatchar.cloud.gpu_state --label after'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        if: always()
-        with:
-          name: flesh-tuning
-          path: |
-            packages/splatchar/flesh_tuning.json
-          if-no-files-found: ignore
 
   cleanup:
     needs: [start, test]

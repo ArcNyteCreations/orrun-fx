@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from splatchar.commands import run
 from splatchar.family import Family
 from splatchar.family.demo import demo_body
 from splatchar.family.species import height_of, load_species
@@ -35,9 +34,10 @@ def test_example_species_loads(crested):
 
 
 def test_example_family_inherits_and_exports(crested, tmp_path):
+    from orrunfx_package_check import validate_path
+
     from splatchar.family.export import member_character
     from splatchar.package import publish
-    from splatchar.validate import validate_path
 
     f = Family(crested, "Crested")
     f.add_founder("a", demo_body(crested, 5, 2.1), crown_shape="fan", plate_layout=4242, modifiers={"sex": 1})
@@ -145,14 +145,12 @@ def test_family_with_a_species_file_survives_a_move(tmp_path):
     sdir = tmp_path / "species"
     sdir.mkdir()
     sfile = write_grid_species(sdir)
-    fam = tmp_path / "families" / "one"
-    run("family_create", path=str(fam), species=str(sfile))
-    assert json.loads((fam / "family.json").read_text())["species"]["path"] == "../../species/species.json"
-    run("family_add_founder", path=str(fam), member="p", traits={"spores": "puffs"})
-    run("family_add_child", path=str(fam), member="k", parents="p")
+    ref = {"kind": "file", "path": "../../species/species.json"}
+    fam = Family(load_species(sfile), "Fam", ref)
+    fam.add_founder("p", spores="puffs")
+    fam.add_child("k", ["p"])
+    fam.save(tmp_path / "families" / "one")
     (tmp_path / "families").rename(tmp_path / "families2")  # the relative species path still resolves
-    out = run("family_resolve", path=str(tmp_path / "families2" / "one"))
-    assert [m["id"] for m in out["members"]] == ["p", "k"]
-    png = tmp_path / "s.png"
-    run("family_render", path=str(tmp_path / "families2" / "one"), out_png=str(png), view="body", size=48)
-    assert png.stat().st_size > 500
+    back = Family.load(tmp_path / "families2" / "one")
+    assert list(back.members) == ["p", "k"]
+    assert str(back.resolve()["k"]["values"]["spores"]) == "puffs"

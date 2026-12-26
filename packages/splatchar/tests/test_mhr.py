@@ -6,10 +6,10 @@ import importlib.util
 
 import numpy as np
 import pytest
+from orrunfx_package_check import validate_path
 
 from splatchar import mhr as M
 from splatchar.skinning import lbs
-from splatchar.validate import validate_path
 
 
 def _inverse_state(s):

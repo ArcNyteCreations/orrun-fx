@@ -1,87 +1,29 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Character commands of the command API (MCP groups ``char_body``, ``char_look`` and ``char_model``).
+"""Character commands of the command API (MCP group ``char_body``): the skin, the pose keys, the saved poses
+and the muscles of a character in the scene, and the Create area's commands (``creator_commands``).
 
-Every command of splatchar's own API (``splatchar.commands.COMMANDS``: build bodies, fit them, check
-anatomy, paint, field modeling, ...) becomes an Engine command named ``char_<name>`` with the same
-arguments and documentation, so an agent drives the body, its look, cloth and the rest of the
-simulation through one MCP connection. They work on character package files, not on the scene, so
-they are not part of undo. ``char_skin`` reads a character's simulated skin out of the running scene.
-
-To put a character in the scene: make or pick a package (e.g. ``char_create_mhr_character``), then
-``create_object("character", name, params={"package": ..., "keys": [...]})``, ``build`` and ``step``.
+To put a character in the scene: ``new_person``, ``new_character`` or ``import_body``, then ``build`` and
+``step``; or ``create_object("character", name, params={"package": ..., "keys": [...]})`` for a package made
+before.
 """
 
 from __future__ import annotations
 
-import functools
-import inspect
 import itertools
 from typing import Any
 
 import numpy as np
 
-from . import available
+from ..anim import keys as _K
+from .creator_commands import CREATE_COMMANDS
 
-# splatchar raises these for mistakes an agent can fix; the message goes back to it
-AGENT_ERRORS = (ValueError, KeyError, TypeError, FileNotFoundError, NotImplementedError)
-GROUP_OF_MODULE = {"appearance": "char_look", "paint": "char_look", "model": "char_model"}
 SCENE_COMMANDS = ("char_skin", "char_rig_pose", "char_rig_key", "char_rig_keys", "char_rig_move_key", "char_rig_delete_key",
                   "char_rig_copy_key", "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_poses", "char_rig_save_pose", "char_rig_apply_pose", "char_rig_delete_pose",
                   "char_rig_muscles", "char_rig_muscle_key", "char_rig_muscle_keys", "char_rig_muscle_delete_key",
                   "char_rig_activation", "char_rig_bvh_limbs", "char_rig_import_bvh")
 
 
-def _splat_commands() -> dict:
-    if not available():
-        return {}
-    from splatchar.commands import COMMANDS
-
-    return dict(COMMANDS)
-
-
-def _group(fn) -> str:
-    parts = fn.__module__.split(".")
-    return GROUP_OF_MODULE.get(parts[1] if len(parts) > 2 else "", "char_body")
-
-
-def _method(name: str, fn):
-    """An Engine method that runs splatchar command ``fn`` (same signature, documentation and type hints)."""
-
-    @functools.wraps(fn)
-    def run(self, *args, **kwargs):
-        from ..core.commands import CommandError
-
-        try:
-            return fn(*args, **kwargs)
-        except ImportError as e:
-            raise CommandError(
-                f"char_{name} needs a tool this install does not have ({e.name or e}); the character look "
-                "tools that use torch and gsplat run on the GPU pods or in the character tools component"
-            ) from None
-        except AGENT_ERRORS as e:
-            raise CommandError(f"{type(e).__name__}: {e}") from None
-        except OSError as e:  # a folder that cannot be written, a file that cannot be read
-            raise CommandError(f"char_{name}: {e}") from None
-        except Exception as e:
-            if type(e).__module__.startswith("pxr"):  # USD could not open or read the file it was given
-                raise CommandError(f"char_{name}: USD could not read it: {str(e).strip()[:300]}") from None
-            raise
-
-    sig = inspect.signature(fn)
-    self_param = inspect.Parameter("self", inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    run.__signature__ = sig.replace(parameters=[self_param, *sig.parameters.values()])
-    run.__name__ = run.__qualname__ = f"char_{name}"
-    return run
-
-
-_SPLAT = _splat_commands()
-from ..anim import keys as _K
-from .creator_commands import CREATE_COMMANDS  # noqa: E402 - the Create area's commands (grown characters)
-
-CHAR_GROUPS: dict[str, tuple[str, ...]] = {"char_body": SCENE_COMMANDS + CREATE_COMMANDS, "char_look": (), "char_model": ()}
-for _name, _fn in _SPLAT.items():
-    _g = _group(_fn)
-    CHAR_GROUPS[_g] = (*CHAR_GROUPS[_g], f"char_{_name}")
+CHAR_GROUPS: dict[str, tuple[str, ...]] = {"char_body": SCENE_COMMANDS + CREATE_COMMANDS}
 CHAR_COMMANDS: tuple[str, ...] = tuple(n for names in CHAR_GROUPS.values() for n in names)
 
 
@@ -135,7 +77,7 @@ class CharacterCommands:
         return {"name": name, "time": float(time), "keyed": keyed, "pose": lim.as_pose(q), "euler": euler}
 
     def char_rig_key(self, name: str, time: float, pose: dict) -> dict[str, Any]:
-        """Key character ``name`` at ``time`` (s) with ``pose`` ({joint: {dof: degrees}}, as char_rig_ik answers):
+        """Key character ``name`` at ``time`` (s) with ``pose`` ({joint: {dof: degrees}}):
         it replaces a key already at that time. The pose is first brought inside the body's anatomical limits.
         One undo step."""
         from ..core.commands import CommandError
@@ -616,7 +558,7 @@ class CharacterCommands:
 
     def char_rig_save_pose(self, name: str, pose_name: str, time: float = 0.0, pose: dict | None = None) -> dict[str, Any]:
         """Save the pose character ``name`` holds at ``time`` (s) in its body's pose library as ``pose_name``
-        (replaces a pose of that name); ``pose`` ({joint: {dof: degrees}}, as char_rig_ik answers) saves that
+        (replaces a pose of that name); ``pose`` ({joint: {dof: degrees}}) saves that
         pose instead. The library is a file beside the package, so every shot with that body has it; not undo."""
         from splatchar.rig import control
 
@@ -869,7 +811,3 @@ def _rig_limits(package: str):
     if lim is None:
         raise CommandError(f"no character package at {package!r}")
     return lim
-
-
-for _name, _fn in _SPLAT.items():
-    setattr(CharacterCommands, f"char_{_name}", _method(_name, _fn))
