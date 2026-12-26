@@ -425,3 +425,23 @@ def test_a_coat_is_cut_wider_for_what_is_under_it(people):
 
     alone, over = coat([]), coat([{"kind": "top", "name": "gambeson", "quilt": 0.04, "material": "canvas", "sleeves": "long"}])
     assert 0.02 < over["back"] - alone["back"] < 0.08 and 0.03 < over["sleeve_l"] - alone["sleeve_l"] < 0.12
+
+
+@pytest.mark.parametrize("kind", ["knife", "box"])
+@pytest.mark.parametrize("who", ["Ann", "Bo"])
+def test_a_pleated_waist_is_drawn_to_its_own_side_and_its_folds_stay_apart(people, who, kind):
+    from orrunfx.cloth.tailor import _clearance
+
+    e = engine_with(people, who)
+    e.dress(outfit={"name": "o", "pieces": [{"kind": "skirt", "pleats": kind}]}, character=who)
+    s = e.scene
+    g = s.garments[0]
+    m = build(g)
+    at = {a.where: a.slide_to for a in s.attachments if a.object == g.name}
+    for i, side in enumerate(("front", "back")):
+        ids = np.asarray(m.panel_edges[i][2])
+        goal = np.array([at[f"{side}:2:{j}"] for j in range(len(ids))])[:, :2]  # the ends by the side seams are held too
+        start, cut = m.positions[ids][:, :2], np.linalg.norm(np.diff(m.rest[ids], axis=0), axis=1)
+        for share in (0.0, 0.25, 0.5, 0.75, 1.0):
+            assert _clearance(start + share * (goal - start)) > 0.0015  # the solver keeps cloth 1 mm apart
+        assert (np.linalg.norm(np.diff(goal, axis=0), axis=1) / cut).max() < 1.03

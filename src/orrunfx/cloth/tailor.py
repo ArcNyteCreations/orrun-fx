@@ -23,7 +23,9 @@ LAP = 0.02  # a buttoned front reaches this far past the middle [m]
 TATTER = 0.09  # how wide a tatter of a torn hem is, about [m]
 AJAR = 0.012  # an open front's edges start this far either side of it
 COLLAR = 5.0  # how many times stiffer than its fabric a collar is, as it is sewn double with interfacing between
-PLY = 0.0035  # between two plies of one garment as they start (a lapped front, a pocket, a turned cuff)
+EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
+PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
+PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
 
 
 def tailored(o: O.Outfit) -> bool:
@@ -346,7 +348,7 @@ def pleated_skirt(o, p, f, prof, out, waist_box: str) -> None:
     r_in = float(np.max(np.interp(np.linspace(z_top - h, z_top, 60), prof.z, prof.r))) + O.LAYER_GAP
     R = r_in
     for side, front in (("front", True), ("back", False)):
-        w = arc[-1.0 if front else 1.0] / n
+        w = EASE * arc[-1.0 if front else 1.0] / n
         L = 3 * n * w
         line, creases, ways = _folded(n, w, p.pleats, r_in, f, front)
         R = max(R, float(np.hypot(line[:, 0] - f.cx, line[:, 1] - f.cy).max()))
@@ -356,7 +358,8 @@ def pleated_skirt(o, p, f, prof, out, waist_box: str) -> None:
         panels.append(panel)
     seams = [Seam("front", 1, "back", 3), Seam("front", 3, "back", 1)]
     O._orient(panels, seams)
-    g = Garment(f"{o.name}_{p.name or 'skirt'}", panels, seams, resolution=min(o.resolution, 0.025), sew_time=1.0)
+    fine = 0.42 * EASE * min(arc.values()) / n  # a point between a pleat's folds too: a ply drawn straight would cut a round waist's corner
+    g = Garment(f"{o.name}_{p.name or 'skirt'}", panels, seams, resolution=min(o.resolution, 0.025, fine), sew_time=1.0)
     trim(g, p)
     out.garments.append(g)
     _pleat_waist(g, f, p.pleats, n, path, arc, waist_box, out)
@@ -397,7 +400,9 @@ def _folded(n: int, w: float, kind: str, r_in: float, f, front: bool) -> tuple[n
     return line, creases, ways
 
 
+EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
 PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
+PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
 CREASE = 0.08  # of a pleat's width: how far its folds stop from its ends
 
 
@@ -413,7 +418,25 @@ def _unstretched(line: np.ndarray, rest: np.ndarray) -> np.ndarray:
         step = 0.25 * d * (over / np.maximum(now, 1e-9))[:, None]  # half of the full correction, shared by the two ends
         q[:-1] += step
         q[1:] -= step
+        q[0], q[-1] = line[0], line[-1]
     return q
+
+
+def _clearance(line: np.ndarray) -> float:
+    """How near a folded line comes to itself [m], not counting neighboring pieces. 0 where it crosses itself."""
+    a, b = line[:-1], line[1:]
+    n = len(a)
+    i, j = np.triu_indices(n, 2)
+
+    def side(p, q, r):
+        return (q[:, 0] - p[:, 0]) * (r[:, 1] - p[:, 1]) - (q[:, 1] - p[:, 1]) * (r[:, 0] - p[:, 0])
+
+    if np.any((side(a[i], b[i], a[j]) * side(a[i], b[i], b[j]) < 0) & (side(a[j], b[j], a[i]) * side(a[j], b[j], b[i]) < 0)):
+        return 0.0
+    away = np.abs(np.arange(n + 1)[:, None] - np.arange(n)[None] - 0.5) > 2.0  # points against pieces two or more along
+    u = np.clip(np.einsum("pnk,nk->pn", line[:, None] - a[None], b - a) / np.maximum(((b - a) ** 2).sum(1), 1e-18), 0.0, 1.0)
+    d = np.linalg.norm(line[:, None] - a[None] - u[..., None] * (b - a)[None], axis=2)
+    return float(d[away].min()) if away.any() else math.inf
 
 
 def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) -> None:
@@ -424,7 +447,7 @@ def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) 
     z_box = 0.5 * (f.z_hip + O.GAP + f.z_chest)
     for i, side in enumerate(("front", "back")):
         s = -1.0 if side == "front" else 1.0
-        w = arc[s] / n
+        w = EASE * arc[s] / n
         ids = np.asarray(gm.panel_edges[i][2])
         cut = gm.rest[ids, 0]
         t = cut - cut.min()
@@ -441,19 +464,29 @@ def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) 
             near, far = CREASE * w * (ply > 0), CREASE * w * (ply < 2)
             near, far = np.where(flip, far, near), np.where(flip, near, far)
             along = near + along * (1.0 - (near + far) / w)
-            lift = PLY * (1 - ply)
+            tier = 1.0 - ply
         else:
-            lift = PLY * (2.0 * along / w - ply)  # each pleat leans on the next like roof tiles, so the cloth runs on without a step
+            tier = 2.0 * along / w - ply  # each pleat leans on the next like roof tiles, so the cloth runs on without a step
         q = path[s]
         run = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))])
         x0 = gm.positions[ids, 0] - f.cx
-        at = k * w + along
+        at = (k * w + along) / EASE
         if (x0[np.argmax(t)] - x0[np.argmin(t)]) * (q[-1, 0] - q[0, 0]) < 0:  # (the edge's own points may run against u)
             at = arc[s] - at
         px, py = np.interp(at, run, q[:, 0]), np.interp(at, run, q[:, 1])
         nrm = np.stack([px, py], 1) / np.maximum(np.hypot(px, py), 1e-9)[:, None]
-        at2 = _unstretched(np.stack([px, py], 1) + nrm * lift[:, None], np.linalg.norm(np.diff(gm.rest[ids], axis=0), axis=1))
-        for j in range(1, len(ids) - 1):
+        rest = np.linalg.norm(np.diff(gm.rest[ids], axis=0), axis=1)
+        tries = []
+        for gap in PLIES:
+            line = _unstretched(np.stack([px, py], 1) + nrm * (gap * tier)[:, None], rest)
+            for end, by in ((0, 1), (-1, -2)):  # the side seams' ends come along, a stitch apart: left loose they would be sewn far ahead of the rest
+                d = line[by] - line[end]
+                line[end] += d / max(float(np.linalg.norm(d)), 1e-9) * 0.0015
+            tries.append((_clearance(line), line))
+        room, at2 = max(tries, key=lambda v: v[0])
+        if room <= 0.0:
+            raise O.OutfitError("skirt: the pleats don't fit the waist; use fewer or wider pleats")
+        for j in range(len(ids)):
             goal = (float(at2[j, 0]), float(at2[j, 1]), float(gm.positions[ids[j], 2] - z_box))
             out.attachments.append(Attachment(g.name, f"{side}:2:{j}", box, slide_to=(round(goal[0], 5), round(goal[1], 5), round(goal[2], 5))))
 

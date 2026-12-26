@@ -201,6 +201,32 @@ def _inscribed(loop: np.ndarray, centre: np.ndarray) -> tuple[float, float]:
     return float(ax * lo), float(ay * lo)
 
 
+def _straight_hand(path: np.ndarray, wrist: float, points: np.ndarray, H: float) -> np.ndarray:
+    """An arm's line with the part past the wrist drawn straight on through the hand. Cuts through a hand wander from thumb to
+    fingers, and a sleeve rolled round them would tilt into the hand. The reach there is how far the hand stands out from the line."""
+    arm = path[path[:, 0] <= wrist]
+    low = arm[arm[:, 0] >= wrist - 0.05 * H]
+    if len(low) < 2:
+        return path
+    d = low[-1, 1:4] - low[0, 1:4]
+    d /= np.linalg.norm(d)
+    end = arm[-1]
+    off = points - end[1:4]
+    t = off @ d
+    hand = off[(t > 0.01 * H) & (t < 0.06 * H) & (np.linalg.norm(off - t[:, None] * d, axis=1) < 0.055 * H)]
+    if len(hand):  # straight on, through the middle of the hand
+        d = 0.5 * (hand.min(axis=0) + hand.max(axis=0))
+        d /= np.linalg.norm(d)
+        t = off @ d
+    out = np.linalg.norm(off - t[:, None] * d, axis=1)
+    step = 0.006 * H
+    rows = []
+    for a in np.arange(step, 0.13 * H, step):
+        by = out[(np.abs(t - a) < step) & (out < 0.055 * H)]
+        rows.append([end[0] + a, *(end[1:4] + a * d), float(by.max()) if len(by) else (rows[-1][4] if rows else end[4])])
+    return np.vstack([arm, rows])
+
+
 def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
     """A mannequin frame (cloth/outfit.Frame) read off a real body mesh, for drafting and placing garments.
 
@@ -383,8 +409,7 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
             if far.any():
                 thin = far & (g <= 1.03 * g[far].min())
                 arm_len = float(along[1:][thin].max())
-    if "l" not in paths:
-        paths = {}
+    paths = {n: _straight_hand(q, arm_len, points, H) for n, q in paths.items()} if "l" in paths else {}
     joints, dirs, parts = {}, {}, []
     for part, zlo, zhi in (("torso", z_chest, z_arm), ("waist", z_hip, z_chest), ("pelvis", z_crotch, z_hip)):
         hx, hy = anchor[part]

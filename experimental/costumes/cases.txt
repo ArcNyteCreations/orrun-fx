@@ -1,1 +1,3 @@
---who woman --only cloak --minutes 40
+--who woman --only layers --minutes 40
+--who woman --only kilt --minutes 25
+--who woman --only tabard --minutes 40
