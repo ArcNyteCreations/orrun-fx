@@ -339,8 +339,8 @@ def dress(description: str = '', outfit: dict | None = None, name: str | None = 
     coat, gambeson, tabard, hoodie; length waist|hip|thigh|knee|calf|ankle, sleeves none|short|elbow|long, neckline round|v|boat,
     fit and sleeve_fit fitted|regular|loose, collar none|stand|shirt, hood, opening none|front, closure none|buttons|zipper|clasp,
     cuffs none|band|turned, pockets, quilt, binding, sides sewn|open; up to four tops in layers, each with its own name), skirts and trousers (rise low|mid|high;
-    trousers thigh to ankle; skirt pleats none|knife|box), capes (around: a cloak, with or without a hood), belts (buckle material) and belt items (pouch, sheath, canteen).
-    Give a plain-English description, or an outfit spec ({name, body: {height, chest, waist, hips, arm_angle,
+    trousers thigh to ankle; skirt pleats none|knife|box), capes (around: a cloak, with or without a hood; swept: thrown back behind the shoulders), scarves, belts (buckle material) and belt items (pouch, sheath, canteen).
+    Every piece takes a colour [r, g, b]. Give a plain-English description ("a dark brown leather belt, a black wool cloak thrown back behind the shoulders"), or an outfit spec ({name, body: {height, chest, waist, hips, arm_angle,
     position}, pieces: [{kind, material, length, sleeves, neckline, fit, sleeve_fit, collar, hood, rise, flare,
     buckle, items: [{kind, material, side}]}], resolution, motion: still|sway}; plan_outfit returns its JSON
     Schema). Adds the mannequin (animated boxes named <name>_torso ...), the garments, hardware and
