@@ -264,8 +264,9 @@ class MpmSolver:
         """What the pours give in the next ``dt`` seconds, each as far back along its way as it is early."""
         for name, (when, x, v, slot) in self._pours.items():
             i, j = np.searchsorted(when, (self.time, self.time + dt))
-            if j > i:
-                self.c.wake(self.spans[name][0] + int(i), x[i:j] - v[i:j] * (when[i:j] - self.time)[:, None], v[i:j], slot)
+            if j > i:  # with the fall it will have had by then taken off: the stream has no gaps from one call to the next
+                early, g = (when[i:j] - self.time)[:, None], np.asarray(self.scene.settings.gravity, np.float64)
+                self.c.wake(self.spans[name][0] + int(i), x[i:j] - (v[i:j] - 0.5 * g * early) * early, v[i:j] - g * early, slot)
 
     # -- coupling in ------------------------------------------------------------------------------------------------
     def set_colliders(self, source: str, colliders) -> None:

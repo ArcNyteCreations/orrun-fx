@@ -92,13 +92,10 @@ def scenes(k: float) -> dict:
             ("animated_box", "sword", dict(half_extents=[0.01, 0.4, 0.02], keys=[
                 dict(time=0.0, position=[-0.75, 0, 1.6], rotation=[0, -25, 0]), dict(time=0.3, position=[0.75, 0, 1.25], rotation=[0, -25, 0])]))],
             ((0, 0, 1.2), 2.4, 8.0), (6, 12, 24)),
-        "door_blast": (None, [
-            ("animated_box", "left_wall", dict(half_extents=[0.1, 0.8, 1.2], keys=[dict(time=0.0, position=[0, -1.3, 1.2])])),
-            ("animated_box", "right_wall", dict(half_extents=[0.1, 0.8, 1.2], keys=[dict(time=0.0, position=[0, 1.3, 1.2])]))],
-            ((1.2, 0, 1.2), 7.0, 10.0), (6, 16, 36)),
+        "door_blast": (None, [], ((1.2, 0, 1.2), 8.0, 10.0), (6, 16, 36)),
         "drawn_crack": (None, [
             ("breakable", "wall", dict(position=[0, 0, 1.0], half_extents=[1.2, 0.08, 1.0], material="concrete", pieces=60)),
-            ("rigid_box", "ram", dict(position=[0, -1.6, 1.0], half_extents=[0.15, 0.15, 0.15], density=7800.0, velocity=[0, 9, 0.8]))],
+            ("rigid_box", "ram", dict(position=[0, -1.6, 1.0], half_extents=[0.15, 0.15, 0.15], density=7800.0, velocity=[0, 6, 1.2]))],
             ((0, 0, 0.9), 4.6, 12.0), (3, 8, 24)),
     }
 
@@ -109,6 +106,13 @@ def _pinned(send) -> None:
 
 def _blast(send) -> None:
     """An explosion behind a doorway, blown out through it, with trails."""
+    send("create_node", type="field_boolean", name="wall", params={"mode": "subtract"})
+    send("create_node", type="field_box", name="whole", params={"size": [0.2, 4.2, 2.6], "center": [0.6, 0, 1.3]})
+    send("create_node", type="field_box", name="door", params={"size": [0.6, 1.0, 2.0], "center": [0.6, 0, 1.0]})
+    send("connect", source="whole", output="field", target="wall", input="a")
+    send("connect", source="door", output="field", target="wall", input="b")
+    send("set_node_flag", node="wall", flag="display", on=True)
+    send("field_collider", node="wall", name="wall_stops")
     send("create_pyro", preset="explosion", name="blast", position=[-0.4, 0, 1.0], aim=[1, 0, 0.1], blast=12.0, trails=8)
 
 

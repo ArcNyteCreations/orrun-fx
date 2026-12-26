@@ -173,3 +173,21 @@ def test_two_bodies_with_different_friction_rest_at_different_angles(vulkan):
         return np.degrees(np.arctan2(x[:, 2].max(), np.percentile(np.hypot(x[:, 0], x[:, 1]), 95)))
 
     assert angle(45.0) > angle(15.0) + 10.0
+
+
+def test_a_falling_stream_has_no_gaps(vulkan):
+    from orrunfx.core.simulation import Simulation
+
+    s = Scene()
+    s.mpm_domains.append(MpmDomain("d", (-0.3, -0.3, 0), (0.3, 0.3, 2.0), cell=0.025))
+    s.mpm_bodies.append(MpmBody("p", "sand", "cylinder", flow="inflow", lasts=2.0, speed=-1.2, lo=(-0.05, -0.05, 1.8), hi=(0.05, 0.05, 1.9)))
+    a = Simulation(s)
+    a.step(9)
+    m = a.solvers["mpm"]
+    i, j = m.ranges["p"]
+    z = m.positions()[i:j, 2]
+    a.close()
+    n, at = np.histogram(z, np.arange(z.min() + 0.02, 1.8, 0.02))
+    fall = 1.2**2 + 2 * 9.81 * (1.8 - 0.5 * (at[1:] + at[:-1]))
+    even = n * np.sqrt(fall)  # the faster it falls the thinner it gets
+    assert z.min() < 1.0 and even.min() > 0.3 * np.median(even) and even.max() < 2 * np.median(even)
