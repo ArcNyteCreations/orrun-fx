@@ -6,6 +6,7 @@
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -13,8 +14,16 @@ ROOT = HERE.parent.parent
 out = ROOT / "slang-out"
 out.mkdir(exist_ok=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", str(ROOT / "packages" / "splatchar"), "-e", f"{ROOT}[zozo]"], check=True)
-where = subprocess.run([sys.executable, "-m", "orrunfx.solvers.cloth_zozo", "install", "--dest", str(Path(os.environ.get("RUNNER_TEMP", str(ROOT))) / "zozo")],
-                       check=True, capture_output=True, text=True).stdout.strip().splitlines()[-1]  # fmt: skip
+for left in (2, 1, 0):  # the download fails now and then
+    got = subprocess.run([sys.executable, "-m", "orrunfx.solvers.cloth_zozo", "install", "--dest", str(Path(os.environ.get("RUNNER_TEMP", str(ROOT))) / "zozo")],
+                         check=False, capture_output=True, text=True)  # fmt: skip
+    if got.returncode == 0:
+        break
+    print("ZOZO was not installed:", got.stdout[-1500:], got.stderr[-3000:], flush=True)
+    if not left:
+        raise SystemExit(1)
+    time.sleep(20)
+where = got.stdout.strip().splitlines()[-1]
 env = {**os.environ, "ORRUNFX_ZOZO_ROOT": where, "PYTHONUTF8": "1"}
 code = 0
 for i, line in enumerate(x for x in (HERE / "cases.txt").read_text(encoding="utf-8").splitlines() if x.strip()):
