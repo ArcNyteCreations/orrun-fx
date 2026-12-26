@@ -125,6 +125,64 @@ def test_clothes_are_one_click_and_follow_undo(page):
     assert not man(w).outfit and p.outfits.currentItem().data(Qt.ItemDataRole.UserRole) == "none" and not p._pieces
 
 
+def test_every_armor_control_is_one_command(page):
+    from orrunfx.character import armor as A
+
+    w, p = page, page.person_panel
+    p.tabs.setCurrentIndex(5)
+    assert p.armors.currentItem().data(Qt.ItemDataRole.UserRole) == "none" and not p.armor_box.isVisible()
+    n = undo_steps(w)
+    p.armors.itemClicked.emit(item(p.armors, "shoulder guard"))
+    assert p.busy == "character_armor" and p.note.text()
+    go(w)
+    assert man(w).armor["armor"] == "shoulder guard" and undo_steps(w) == n + 1 and p.armor_box.isVisible()
+
+    def change(part):
+        p.armor_part.setCurrentIndex(p.armor_part.findData(part))
+        p.armor_part.activated.emit(p.armor_part.currentIndex())
+
+    def now():
+        return A.settings_of(man(w).armor)["pieces"]
+
+    assert not p.armor_num["size"].isVisibleTo(p) and p.armor_num["thickness"].isVisibleTo(p)  # all pieces: only what all have
+    p.armor_pick["metal"].setCurrentIndex(p.armor_pick["metal"].findData("bronze"))
+    p.armor_pick["metal"].activated.emit(p.armor_pick["metal"].currentIndex())
+    go(w)
+    assert {q["metal"] for q in now().values()} == {"bronze"}
+    change("left pauldron")
+    assert p.armor_on.isChecked() and p.armor_num["size"].isVisibleTo(p) and not p.armor_pick["style"].isVisibleTo(p)
+    p.armor_num["size"].setValue(100)
+    go(w)
+    assert now()["left pauldron"]["size"] == pytest.approx(p._value(p.armor_num["size"]))
+    p._put(p.armor_num["lames"], 5)
+    go(w)
+    assert now()["left pauldron"]["lames"] == 5
+    change("helm")
+    assert not p.armor_on.isChecked() and not p.armor_pick["style"].isEnabled()
+    p.armor_on.click()
+    go(w)
+    assert "helm" in now() and p.armor_pick["style"].isEnabled()
+    p.armor_on.click()
+    go(w)
+    assert "helm" not in now()
+    p.arms_out.click()
+    go(w)
+    assert man(w).armor["arms_out"] is False
+    change("left pauldron")
+    sent = []
+    real, w.send = w.send, lambda c, **a: sent.append((c, a))
+    try:
+        p.armor_copy.click()
+    finally:
+        w.send = real
+    assert sent == [("armor_to_objects", {"name": "Man", "pieces": ["left pauldron"]})]
+    p.on_failed("armor_to_objects: stopped")
+    while undo_steps(w) > n:
+        w.undo()
+        go(w)
+    assert not man(w).armor and p.armors.currentItem().data(Qt.ItemDataRole.UserRole) == "none"
+
+
 def test_hair_and_beard(page):
     w, p = page, page.person_panel
     p.tabs.setCurrentIndex(2)

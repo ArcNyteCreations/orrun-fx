@@ -82,7 +82,6 @@ def clip(v: np.ndarray, t: np.ndarray, f: np.ndarray, snap: float = 0.25) -> tup
     made: dict = {"n": len(v)}
 
     def cross(i, o):  # where the edge from an inside point to an outside one is cut (the point itself when it lies on the cut)
-        s = f[i] / (f[i] - f[o])
         on = f[i] == 0
         key, inv = np.unique(i.astype(np.int64) * len(v) + o, return_inverse=True)
         got = made["n"] + inv.reshape(-1)
@@ -90,7 +89,6 @@ def clip(v: np.ndarray, t: np.ndarray, f: np.ndarray, snap: float = 0.25) -> tup
         ks = f[ki] / (f[ki] - f[ko])
         extra.append(v[ki] + ks[:, None] * (v[ko] - v[ki]))
         made["n"] += len(key)
-        del s
         return np.where(on, i, got)
 
     one = t[k == 1]
@@ -109,10 +107,7 @@ def clip(v: np.ndarray, t: np.ndarray, f: np.ndarray, snap: float = 0.25) -> tup
     f2 = np.concatenate([f, np.zeros(len(v2) - len(f))])
     tris = np.concatenate(out)
     # the same cut point found from both sides of an edge is one point
-    key = {}
-    del key
-    uniq, first, inv = np.unique(np.round(v2[:, :3], 9), axis=0, return_index=True, return_inverse=True)
-    del uniq
+    _uniq, first, inv = np.unique(np.round(v2[:, :3], 9), axis=0, return_index=True, return_inverse=True)
     tris = first[inv.reshape(-1)[tris]]
     tris = tris[(tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2])]
     area = np.linalg.norm(np.cross(v2[tris[:, 1], :3] - v2[tris[:, 0], :3], v2[tris[:, 2], :3] - v2[tris[:, 0], :3]), axis=1)
@@ -197,7 +192,7 @@ def plate(x: np.ndarray, out: np.ndarray, keep: np.ndarray | None, make: Make, c
     used, inv = np.unique(t, return_inverse=True)
     v, t = v[used], inv.reshape(-1, 3)
     rings = loops(t, len(v))
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     def to_edge(q):
         dense = []
@@ -209,7 +204,7 @@ def plate(x: np.ndarray, out: np.ndarray, keep: np.ndarray | None, make: Make, c
         line = np.concatenate(dense) if dense else np.zeros((0, 3))
         if rim is not None and len(line):
             line = line[rim(line)]
-        return cKDTree(line).query(q)[0] if len(line) else np.full(len(q), 1.0)
+        return KDTree(line).query(q)[0] if len(line) else np.full(len(q), 1.0)
 
     make_edge = make.edge if edge is None else edge
     w = make.band if band is None else band
@@ -360,8 +355,7 @@ def tube(path: np.ndarray, r: np.ndarray, part: int = METAL, sides: int = 14, up
     caps = [np.stack([np.full(sides, m * sides), j, (j + 1) % sides], 1),
             np.stack([np.full(sides, m * sides + 1), (m - 1) * sides + (j + 1) % sides, (m - 1) * sides + j], 1)]  # fmt: skip
     t = np.concatenate([t, *caps])
-    e = t[: 2 * sides]  # the caps face the way the sides do
-    del e
+    # (the caps face the way the sides do)
     t = _outward(p - p.mean(0), t)
     return Solid(p, t, np.full(len(t), part))
 
@@ -414,10 +408,10 @@ def _last_row(m: int, k: int) -> np.ndarray:
 def along_edge(s: Solid, gap: float, inset: float, only=None) -> tuple[np.ndarray, np.ndarray]:
     """(points, normals) every ``gap`` metres along the edges of a plate, ``inset`` in from them: where its rivets go.
     ``only`` (points -> bool): which places to keep."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     pts, nrm = [], []
-    tree = cKDTree(s.skin)
+    tree = KDTree(s.skin)
     for r in loops(s.faces, len(s.skin)):
         a, n = s.skin[r], s.normal[r]
         step = np.linalg.norm(np.roll(a, -1, 0) - a, axis=1)
@@ -447,7 +441,7 @@ def along_edge(s: Solid, gap: float, inset: float, only=None) -> tuple[np.ndarra
 
 def s_edge(s: Solid, i: np.ndarray) -> np.ndarray:
     """How far points ``i`` of a plate's middle are from its edge."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     r = np.concatenate([x for x in loops(s.faces, len(s.skin))] or [np.zeros(0, int)])
-    return cKDTree(s.skin[r]).query(s.skin[i])[0] if len(r) else np.full(len(i), 1.0)
+    return KDTree(s.skin[r]).query(s.skin[i])[0] if len(r) else np.full(len(i), 1.0)

@@ -85,10 +85,10 @@ def _dress(entry: dict, name: str, solver) -> None:
     if outfit is None and armor is None:
         return
     entry["outfit"], hidden = dressed(name, outfit, armor)
-    if entry["mesh"] is not None:
+    if entry["mesh"] is not None and hidden is not None:
         entry["hidden"] = hidden
         tris, look = entry["mesh"]["triangles"], entry.get("look")
-        entry["mesh"]["triangles"] = shown_triangles(tris if look is None else look.live(tris), entry["hidden"])
+        entry["mesh"]["triangles"] = shown_triangles(tris if look is None else look.live(tris), hidden)
 
 
 def outfits(characters: dict[str, dict]) -> dict[str, dict]:

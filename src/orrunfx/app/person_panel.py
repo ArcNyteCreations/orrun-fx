@@ -366,7 +366,7 @@ class PersonPanel(QWidget):
         def rowed(k: str, make) -> None:
             r = g.rowCount()
             make()
-            self.armor_rows[k] = [it.widget() for i in range(g.columnCount()) if (it := g.itemAtPosition(r, i)) is not None and it.widget() is not None]
+            self.armor_rows[k] = [x for i in range(g.columnCount()) if (it := g.itemAtPosition(r, i)) is not None and (x := it.widget()) is not None]
 
         for k, text, tip in ARMOR_PICKS:
             self.armor_pick[k] = c = self._combo()
@@ -869,7 +869,7 @@ class PersonPanel(QWidget):
                 self.armor_pick[k].setCurrentIndex(self.armor_pick[k].findData(now) if isinstance(now, str) else -1)
                 continue
             s = self.armor_num[k]
-            lo, hi = A.LAMES[kind] if k == "lames" else A.LIMITS[k]
+            lo, hi = A.LAMES[str(kind)] if k == "lames" else A.LIMITS[k]
             s.setProperty("lo", lo)
             s.setProperty("hi", hi)
             self._put(s, full[k])

@@ -139,7 +139,7 @@ def _bind_characters(doc: Doc, scene, frames) -> None:
             plates = None
         under = [x.hidden for x in (worn, plates) if x is not None]
         if under:  # the skin under the clothes stays out, as in the views
-            hidden = np.logical_or.reduce(under)
+            hidden = np.any(under, axis=0)
             if uv is not None:
                 uv = uv[np.repeat(~np.logical_and.reduceat(hidden[indices], np.cumsum(counts) - counts), counts)]
             counts, indices = uncovered((counts, indices), hidden)

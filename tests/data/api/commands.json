@@ -1,5 +1,5 @@
 {
- "api": "1.33",
+ "api": "1.44",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -332,6 +332,11 @@
    "seed": "optional",
    "shape": "optional",
    "variation": "optional"
+  },
+  "armor_to_objects": {
+   "kind": "optional",
+   "name": "required",
+   "pieces": "optional"
   },
   "arrange_panel": {
    "gap": "optional",
@@ -1263,6 +1268,16 @@
   },
   "char_validate": {
    "path": "required"
+  },
+  "character_armor": {
+   "armor": "optional",
+   "arms_out": "optional",
+   "detail": "optional",
+   "name": "required",
+   "over": "optional",
+   "pieces": "optional",
+   "settings": "optional",
+   "without": "optional"
   },
   "character_face": {
    "frame": "optional",
@@ -2450,6 +2465,7 @@
    "what": "required"
   },
   "list_ages": {},
+  "list_armors": {},
   "list_assets": {},
   "list_bricks": {},
   "list_cameras": {

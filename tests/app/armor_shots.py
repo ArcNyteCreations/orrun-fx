@@ -16,7 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
-SHOTS = "knight paladin dwarven:hammered elven knight:worn:close dark_lord::walk@0.6 page"
+SHOTS = "paladin:close knight elven dark_lord::walk@0.6 dwarven fluted_knight royal_guard crusader page"
 
 
 def main(out: Path) -> int:
@@ -29,7 +29,11 @@ def main(out: Path) -> int:
     man = os.environ.get("ARMOR_PACKAGE") or P.build("Man", P.Spec(age=34, sex="male"), Path(tempfile.mkdtemp()), look=False)[0]
 
     def shot(path: Path) -> None:
-        print(f"VK_SHOT {path.stem} " + base64.b64encode(path.read_bytes()).decode(), flush=True)
+        from PIL import Image
+
+        small = path.with_suffix(".jpg")  # the log carries it
+        Image.open(path).convert("RGB").save(small, quality=92)
+        print(f"VK_SHOT {path.stem} " + base64.b64encode(small.read_bytes()).decode(), flush=True)
 
     def scene(e, name: str, finish: str, motion: str) -> None:
         e.create_object("character", "Man", package=man, tier="far", output="mesh")
@@ -41,11 +45,9 @@ def main(out: Path) -> int:
     for what in shots:
         if what == "page":
             continue
-        name, finish, motion, close = [*what.split(":"), "", "", ""][:4]
-        if finish == "close":
-            finish, close = "", "close"
-        if motion == "close":
-            motion, close = "", "close"
+        name, *more = what.split(":")
+        close = "close" in more
+        finish, motion = [*(m for m in more if m != "close"), "", ""][:2]
         t = time.time()
         e = Engine()
         e.new_scene()

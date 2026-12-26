@@ -18,6 +18,7 @@ import json
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -118,9 +119,9 @@ class Form:
         self.over = over * self.k
         x, w = [b.skin], [b.W]
         part = [np.stack([b.arm, b.hand, b.head, b.foot, b.side, b.down_arm, b.down_leg], 1)]
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
-        tree = cKDTree(b.skin)
+        tree = KDTree(b.skin)
         more = [q for q, _n, _g in b.base]
         if worn is not None:
             for p in worn.pieces:
@@ -142,6 +143,9 @@ class Form:
     def limb(self, s: str, what: str) -> np.ndarray:
         mine = self.side == (1.0 if s == "l" else -1.0)
         return mine & {"arm": self.arm > 0.6, "leg": (self.arm < 0.3) & (self.down_leg > 0.0), "hand": self.hand > 0.3}[what]
+
+    def j_at(self, joint: str) -> np.ndarray:
+        return self.bind[self.names.index(joint), :3, 3]
 
 
 def _hull(pts: np.ndarray, m: int) -> np.ndarray | None:
@@ -301,7 +305,7 @@ class Joint:
         return q @ self.axis, np.arctan2(b, a) % (2 * np.pi), np.hypot(a, b)
 
 
-def _joint(f: Form, joint: str, dof: str, to_a: np.ndarray, to_b: np.ndarray, hint: np.ndarray, sense: float = 0.0) -> Joint:
+def _joint(f: Form, joint: str, dof: str, to_a: np.ndarray, to_b: np.ndarray, hint: np.ndarray) -> Joint:
     """The joint's hinge. ``to_a``, ``to_b``: from it along the two parts. ``hint``: the side that opens."""
     axis, lo, hi = f.dofs[joint][dof]
     axis = unit(axis)
@@ -316,14 +320,7 @@ def _joint(f: Form, joint: str, dof: str, to_a: np.ndarray, to_b: np.ndarray, hi
     return Joint(f.j_at(joint), axis, e1, e2, whole, min(ends), max(ends))
 
 
-def _j_at(self, joint: str) -> np.ndarray:
-    return self.bind[self.names.index(joint), :3, 3]
-
-
-Form.j_at = _j_at  # type: ignore[attr-defined]
-
-
-def _fit(jt: Joint, pts: np.ndarray, grow: float, span: tuple[float, float], stack: float, round_: float = 0.0) -> Joint:
+def _fit(jt: Joint, pts: np.ndarray, grow: float, span: tuple[float, float], round_: float = 0.0) -> Joint:
     """The joint's width and radius from the points ``pts`` it goes over: those between the angles ``span``."""
     x, a, r = jt.seen(pts)
     k = (np.degrees(a) > span[0]) & (np.degrees(a) < span[1])
@@ -338,7 +335,6 @@ def _fit(jt: Joint, pts: np.ndarray, grow: float, span: tuple[float, float], sta
     jt.r = float((r[near] / np.maximum(jt.rim(x[near]), 0.35)).max()) + grow
     if round_:
         jt.r = max(jt.r, round_)
-    del stack
     return jt
 
 
@@ -348,13 +344,12 @@ def _reach_of(jt: Joint, tube: Tube, sign: float, start: float, thick: float, ha
     a = np.radians(np.linspace(-half, half, 41))
     s = start + sign * np.linspace(0.0, 0.12, 121)[:, None]
     p = tube.place(s, a[None], tube.at(s, a[None]) + thick)
-    x, ang, r = jt.seen(p.reshape(-1, 3))
+    x, _ang, r = jt.seen(p.reshape(-1, 3))
     room = (jt.rim(x) - r).reshape(p.shape[:2]).min(1)
     ok = np.flatnonzero(room > 0.0015)
     if not len(ok):
         return 0.0, 60.0
     i = int(ok[-1])
-    del ang
     out = float(np.max(tube.at(np.full(1, start + sign * 0.001 * i), np.zeros(1)))) + thick
     return 0.001 * i, float(np.degrees(np.arcsin(min(out / jt.r, 0.97))))
 
@@ -370,7 +365,7 @@ def lames(kit: Kit, jt: Joint, a: str, b: str, ends: tuple[float, float], n: int
     now = jt.whole - sum(ends)
     w = (most + (n - 1) * lap) / n
     w = min(max(w * 1.04, 24.0), max(least, 24.0)) if least > 24.0 else w
-    deep = mk.thickness + GAP * k + (mk.edge_size * 0.0)
+    deep = mk.thickness + GAP * k
     m = (n - 1) / 2
     out = []
     wide = min(max(least, w), w * 1.35)
@@ -412,7 +407,7 @@ def lames(kit: Kit, jt: Joint, a: str, b: str, ends: tuple[float, float], n: int
         if rivet and kit.p["rivets"] > 0:
             for sgn in (-1, 1):  # the pivots at both ends
                 xx = jt.mid + sgn * 0.88 * side * jt.width
-                rr = jt.rim(xx) + nest + mk.thickness + (0.0 if relief is None else 0.0)
+                rr = jt.rim(xx) + nest + mk.thickness
                 pp = jt.place(np.array([xx]), np.radians([c]), np.array([rr]))
                 i0 = int(np.argmin(((s.skin - pp) ** 2).sum(1)))
                 solids.append(PL.rivets(s.skin[[i0]], s.normal[[i0]], 0.0028 * k))
@@ -467,7 +462,7 @@ def _straps(kit: Kit, tube: Tube, at: list, wrap: float, front: float = 0.0, gro
     return out
 
 
-def _limb_relief(kit: Kit, tube: Tube, s0: float, s1: float, wide: float = 60.0, high: float = 0.007):
+def _limb_relief(kit: Kit, s0: float, s1: float, wide: float = 60.0, high: float = 0.007):
     """A keel or flutes along the front of a limb's plate, running out at its ends."""
     p, k = kit.p, kit.k
     if not (p["keel"] or p["flutes"]):
@@ -512,7 +507,7 @@ def _arm(kit: Kit, s: str) -> dict:
     lower.r = (1 - t) * lower.r + t * lower.r.max(1, keepdims=True)
     a, b = 55.0, jt.whole - 55.0
     near = mine & (np.linalg.norm(f.x - el, axis=1) < 0.085 * k)
-    _fit(jt, f.x[near], grow, (a, b), 0.0)
+    _fit(jt, f.x[near], grow, (a, b))
     edge = kit.t + 2.2 * kit.p["edge_size"] * k
     jt.r = max(jt.r, 1.18 * (max(upper.at(np.array([up_long - 0.035 * k]), np.zeros(1))[0], lower.at(np.array([0.035 * k]), np.zeros(1))[0]) + edge))
     jt.width = max(jt.width, 1.04 * (max(upper.at(np.array([up_long - 0.03 * k] * 2), np.pi * np.array([0.5, 1.5])).max(),
@@ -543,11 +538,11 @@ def rerebrace(kit: Kit):
     if end - top < 0.03 * kit.k:
         return
     tube = m["upper"]
-    c = _crook(end, -1.0, 0.055 * kit.k, 0.75 * (end - top))
+    c = _crook(end, -1.0, 0.080 * kit.k, 0.75 * (end - top))
     out = np.arctan2(m["away"] @ tube.v, m["away"] @ tube.u)
     first = lambda a: top + 0.065 * kit.k * smooth((0.45 - np.cos(a - out)) / 1.2)  # hollowed out for the armpit  # noqa: E731
     wrap, front = 200.0, float(np.degrees(out))  # open against the chest
-    sol = shell(kit, tube, first, c, wrap=wrap, front=front, relief=_limb_relief(kit, tube, top, end))
+    sol = shell(kit, tube, first, c, wrap=wrap, front=front, relief=_limb_relief(kit, top, end))
     straps = _straps(kit, tube, [top + 0.62 * (end - top)], wrap, front)
     kit.add([sol, *kit.rivet(sol, 0.035, only=lambda q: (q - m["el"]) @ -tube.d < 0.07 * kit.k), *straps], Slide(f"{s}_uparm"), group=f"{s} upper arm")
 
@@ -557,12 +552,10 @@ def vambrace(kit: Kit):
     m = _arm(kit, s)
     tube = m["lower"]
     end = m["low_long"] - (0.085 if kit.name.replace("vambrace", "gauntlet") in kit.names else 0.028) * k  # a gauntlet's cuff goes over it
-    c = _crook(m["hl"], 1.0, 0.045 * k, 0.08 * k)
+    c = _crook(m["hl"], 1.0, 0.075 * k, 0.10 * k)
     flare = lambda q, _a: 0.012 * p["flare"] * k * smooth((q - end + 0.03 * k) / (0.03 * k)) * 0.5  # noqa: E731
-    sol = shell(kit, tube, c, end, extra=flare, relief=_limb_relief(kit, tube, m["hl"], end))
-    r = tube.at(np.array([0.45 * m["low_long"], 0.75 * m["low_long"]]), np.zeros(2))
+    sol = shell(kit, tube, c, end, extra=flare, relief=_limb_relief(kit, m["hl"], end))
     kit.memo[f"vambrace {s}"] = float(tube.at(np.linspace(0.5, 0.95, 10)[:, None] * m["low_long"], np.linspace(0, 6.2, 30)[None]).max()) + kit.t + (0.006 * p["flare"] + 2.2 * p["edge_size"]) * k
-    del r
     kit.add([sol, *kit.rivet(sol, 0.03, only=lambda q: (q - m["wr"]) @ tube.d < -0.6 * m["low_long"] + 0.05 * k)], Slide(f"{s}_lowarm~"), group=f"{s} forearm")
 
 
@@ -575,7 +568,7 @@ def _wing(kit: Kit, jt: Joint, x: float, sgn: float, big: float, centre: float):
     # three lobes towards the open side, small behind
     shape = 0.62 + 0.38 * np.cos(0.5 * a) ** 2 * (1.0 + 0.30 * p["points"] * np.abs(np.cos(1.5 * a)) ** 3 - 0.16 * (1 - np.cos(3 * a)) / 2)
     rr = big * r * shape
-    h = 0.10 * big * (1 - r**2) + 0.18 * big * r**2 * smooth((np.abs(a) - 0.2) / 2.0) * 0.0 + 0.0022 * k * _flutes(np.clip(a / 2.0, -1, 1), max(p["flutes"], 0)) * r
+    h = 0.10 * big * (1 - r**2) + 0.0022 * k * _flutes(np.clip(a / 2.0, -1, 1), max(p["flutes"], 0)) * r
     pts = jt.pivot + (x + sgn * h)[..., None] * jt.axis
     q = a + np.radians(centre)
     pts = pts + (rr * np.cos(q))[..., None] * jt.e1 + (rr * np.sin(q))[..., None] * jt.e2
@@ -612,7 +605,7 @@ def couter(kit: Kit):
     a = np.pi / 2 * np.array([1.0, -1.0])
     clear = max(float(m["upper"].at(np.full(2, m["up_long"] - q * kit.k), a).max()) for q in (0.02, 0.05)) + kit.t + 0.004 * kit.k
     clear = max(clear, max(float(m["lower"].at(np.full(2, q * kit.k), a).max()) for q in (0.02, 0.05)) + kit.t + 0.004 * kit.k)
-    lames(kit, jt, f"{s}_uparm", f"{s}_lowarm~", m["ends"], p["lames"], cop=0.010 * p["size"] + 0.012 * (p["size"] - 1), keel=p["keel"], flutes=0,
+    lames(kit, jt, f"{s}_uparm", f"{s}_lowarm~", (m["ends"][0], m["ends"][1]), p["lames"], cop=0.010 * p["size"] + 0.012 * (p["size"] - 1), keel=p["keel"], flutes=0,
           points=p["points"], dress=_cop(kit, jt, outer, clear), group=f"{s} elbow")  # fmt: skip
 
 
@@ -644,7 +637,7 @@ def gauntlet(kit: Kit):
     wrist_r = float(low.at(np.full(30, cone), np.linspace(0, 6.2, 30)).max())
     jt = _joint(f, f"{s}_wrist", "flexion", unit(el - wr), ahead, back)
     around = f.x[(np.linalg.norm(f.x - wr, axis=1) < 0.05 * k) & (f.side == (1.0 if s == "l" else -1.0))]
-    _fit(jt, around, grow, (55.0, jt.whole - 40.0), 0.0, round_=1.16 * (wrist_r + kit.t))
+    _fit(jt, around, grow, (55.0, jt.whole - 40.0), round_=1.16 * (wrist_r + kit.t))
     jt.r = jt.width = max(jt.r, jt.width)
     jt.mid, jt.square = 0.0, 2.0  # part of a ball: it turns every way in it
     tube = Tube(f.x[f.limb(s, "arm") & (f.down_arm > 1.2)], wr, el - wr, back, 0.0, 0.6 * cone, 0.0, soft=2)
@@ -656,7 +649,7 @@ def gauntlet(kit: Kit):
         return want - tube.at(q, a + 0.0)
 
     point = lambda a: long + top + 0.02 * p["points"] * k * np.maximum(1 - np.abs(np.degrees(a)) / 70.0, 0) - 0.012 * k * smooth((np.abs(np.degrees(a)) - 100) / 60)  # noqa: E731
-    cuff = shell(kit, tube, 0.85 * top, point, extra=cuff_r, rim=lambda q: (q - wr) @ tube.d > top + 0.6 * long, relief=_limb_relief(kit, tube, top, top + long, 70.0, 0.004))
+    cuff = shell(kit, tube, 0.85 * top, point, extra=cuff_r, rim=lambda q: (q - wr) @ tube.d > top + 0.6 * long, relief=_limb_relief(kit, top, top + long, 70.0, 0.004))
     kit.add([cuff, *kit.rivet(cuff, 0.024, only=lambda q: (q - wr) @ tube.d > top + 0.75 * long)], Slide(f"{s}_lowarm"), group=f"{s} cuff", order=1)
     # the back of the hand
     hand = pts[(f.share(*(f"{s}_{n}{i}" for n in FINGERS for i in "123"))[f.limb(s, "hand")] < 0.6)]
@@ -675,7 +668,7 @@ def gauntlet(kit: Kit):
             solids.append(_spike(sol.skin[i], sol.normal[i], 0.022 * k, 0.0065 * k))
     kit.add(solids, Slide(f"{s}_wrist"), group=f"{s} hand")
     under = [float(np.degrees(np.arcsin(min(r / jt.r, 0.95)))) + 3.0 for r in (wrist_r + kit.t + 0.001 * k, float(plate_t.at(np.full(21, first), np.linspace(-1.2, 1.2, 21)).max()) + thin.thickness)]
-    lames(kit, jt, f"{s}_lowarm", f"{s}_wrist", tuple(under), 5, make=replace(thin, band=0.0), group=f"{s} wrist", rivet=False, side=0.86)
+    lames(kit, jt, f"{s}_lowarm", f"{s}_wrist", (under[0], under[1]), 5, make=replace(thin, band=0.0), group=f"{s} wrist", rivet=False, side=0.86)
     if p["fingers"]:
         for n in FINGERS:
             _finger(kit, s, n, back, grow, replace(thin, thickness=0.55 * kit.t, band=0.0))
@@ -703,7 +696,7 @@ def _finger(kit: Kit, s: str, n: str, back: np.ndarray, grow: float, mk: Make) -
         near = own[(np.linalg.norm(own - at[i], axis=1) < 0.016 * k) & (np.abs((own - at[i]) @ jt.axis) < 0.011 * k)]
         if len(near) < 12:
             continue
-        _fit(jt, near, grow, (60.0, jt.whole - 60.0), 0.0)
+        _fit(jt, near, grow, (60.0, jt.whole - 60.0))
         joints[i] = jt
     stack = 2 * (mk.thickness + GAP * k) + mk.thickness  # three lames
     half = [1.0, 1.0, 1.0]  # to the middle between it and its neighbours
@@ -771,9 +764,9 @@ def _glove(kit: Kit, s: str, grow: float) -> Plate | None:
     t = inv.reshape(-1, 3)
     sol = Solid(x, t, np.full(len(t), PL.LINING), x, b.skin_normal[used], np.full(len(x), 0.05), t)
     rim = np.unique(np.concatenate(PL.loops(t, len(x))))
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
-    sol.deep = cKDTree(x[rim]).query(x)[0]
+    sol.deep = KDTree(x[rim]).query(x)[0]
     w = b.W[used].astype(float)
     return Plate(kit.name, sol, Slide(f"{s}_wrist"), group=f"{s} glove", weights=(w / w.sum(1, keepdims=True)).astype(np.float32))
 
@@ -792,7 +785,7 @@ def _leg(kit: Kit, s: str) -> dict:
     calf = f.x[mine & (f.down_leg > 0.88) & (f.down_leg < 2.05) & (f.foot < 0.4)]
     lower = Tube(calf, kn, ank - kn, FRONT, 0.0, 1.0 * low_long, grow, step=0.01, slab=0.008)
     near = mine & (np.linalg.norm(f.x - kn, axis=1) < 0.12 * k)
-    _fit(jt, f.x[near], grow, (58.0, jt.whole - 58.0), 0.0)
+    _fit(jt, f.x[near], grow, (58.0, jt.whole - 58.0))
     edge = kit.t + 2.2 * kit.p["edge_size"] * k
     jt.r = max(jt.r, 1.16 * (max(upper.at(np.array([up_long - 0.05 * k]), np.zeros(1))[0], lower.at(np.array([0.05 * k]), np.zeros(1))[0]) + edge))
     half = np.pi * np.array([0.5, 1.5])
@@ -815,7 +808,7 @@ def cuisse(kit: Kit):
     front = outer * 30.0  # open on the inside of the thigh, where a saddle goes
     base = 0.24 * m["up_long"]
     top = lambda a: base - 0.05 * k * np.sin(np.clip(a + np.radians(front), -1.9, 1.9)) * outer + 0.02 * k  # noqa: E731
-    sol = shell(kit, tube, top, _crook(end, -1.0, 0.06 * k, 0.2 * k), wrap=wrap, front=front, relief=_limb_relief(kit, tube, base, end, 45.0, 0.010))
+    sol = shell(kit, tube, top, _crook(end, -1.0, 0.06 * k, 0.2 * k), wrap=wrap, front=front, relief=_limb_relief(kit, base, end, 45.0, 0.010))
     straps = _straps(kit, tube, [base + 0.3 * (end - base), base + 0.68 * (end - base)], wrap, front)
     kit.add([sol, *kit.rivet(sol, 0.045), *straps], Slide(f"{s}_upleg"), group=f"{s} thigh")
 
@@ -828,7 +821,7 @@ def poleyn(kit: Kit):
     half = np.pi * np.array([0.5, 1.5])
     clear = max(float(m["upper"].at(np.full(2, m["up_long"] - q * kit.k), half).max()) for q in (0.02, 0.05, 0.07)) + kit.t + 0.005 * kit.k
     clear = max(clear, max(float(m["lower"].at(np.full(2, q * kit.k), half).max()) for q in (0.02, 0.05, 0.07)) + kit.t + 0.005 * kit.k)
-    lames(kit, jt, f"{s}_upleg", f"{s}_lowleg", m["ends"], p["lames"], cop=0.014 * p["size"] + 0.014 * (p["size"] - 1), keel=p["keel"], points=p["points"],
+    lames(kit, jt, f"{s}_upleg", f"{s}_lowleg", (m["ends"][0], m["ends"][1]), p["lames"], cop=0.014 * p["size"] + 0.014 * (p["size"] - 1), keel=p["keel"], points=p["points"],
           dress=_cop(kit, jt, outer, clear), group=f"{s} knee")  # fmt: skip
 
 
@@ -874,7 +867,7 @@ def greave(kit: Kit):
             clear = soft * np.logaddexp(0.0, np.clip(clear, -0.05, 0.05) / soft)
             return np.maximum(flare(q, a), clear * (1.0 - smooth((np.abs(np.degrees(a)) - 95.0) / 40.0)))
 
-    sol = shell(kit, tube, _crook(m["hl"], 1.0, 0.07 * k, 0.12 * k), low, wrap=wrap, extra=bell, relief=_limb_relief(kit, tube, m["hl"], end, 40.0, 0.009))
+    sol = shell(kit, tube, _crook(m["hl"], 1.0, 0.07 * k, 0.12 * k), low, wrap=wrap, extra=bell, relief=_limb_relief(kit, m["hl"], end, 40.0, 0.009))
     solids = [sol, *kit.rivet(sol, 0.04)]
     if wrap >= 359 and sol is not None:  # the seam of its two halves, and their hinges
         for side in (0.5 * np.pi, 1.5 * np.pi):
@@ -889,7 +882,6 @@ def greave(kit: Kit):
 
 def sabaton(kit: Kit):
     f, k, p, s = kit.f, kit.k, kit.p, _side(kit.name)
-    m = _leg(kit, s)
     ank, ball = f.j_at(f"{s}_talocrural"), f.j_at(f"{s}_ball")
     mine = f.x[f.limb(s, "leg") & (f.foot > 0.5)]
     floor = float(mine[:, 2].min())
@@ -909,7 +901,7 @@ def sabaton(kit: Kit):
     jb = _joint(f, f"{s}_ball", "flexion", -ahead, ahead, UP)
     jb.square = 5.0
     near = mine[np.abs((mine - ball) @ ahead) < 0.035 * k]
-    _fit(jb, near[near[:, 2] > ball[2] - 0.004 * k], grow, (50.0, 130.0), 0.0)
+    _fit(jb, near[near[:, 2] > ball[2] - 0.004 * k], grow, (50.0, 130.0))
     b0 = at(ball)
     sides = tube.place(np.full(2, b0), np.pi * np.array([0.5, 1.5]), tube.at(np.full(2, b0), np.pi * np.array([0.5, 1.5])) + kit.t + 0.0035 * k)
     lo, hi = sorted((sides - jb.pivot) @ jb.axis)
@@ -942,7 +934,7 @@ def sabaton(kit: Kit):
 
     arch = lambda a: b0 - 0.9 * room * (1 - side_on(a)) - 0.0015 * k  # noqa: E731
     sol = shell(kit, tube, first, arch, wrap=196.0, extra=meet, make=mk, edge="plain",
-                relief=_limb_relief(kit, tube, first, b0, 60.0, 0.005))  # fmt: skip
+                relief=_limb_relief(kit, first, b0, 60.0, 0.005))  # fmt: skip
     kit.add([sol, *kit.rivet(sol, 0.03, 0.008, r=0.0026)], Slide(foot), group=f"{s} foot")
     lames(kit, ja, f"{s}_lowleg", f"{s}_talocrural", (up, max(ja.whole - low_end + 9.0, 6.0)), 3, make=replace(mk, band=0.0), group=f"{s} ankle", rivet=False, side=0.80, taper=0.1, edge="plain")
 
@@ -966,7 +958,7 @@ def sabaton(kit: Kit):
         mid = lim.mean(1)
         c = mid[:, None] + 0.5 * (B * (lim[:, 1] - lim[:, 0] + 2 * grow)[:, None]) * fade[:, None]
         x = o + A[..., None] * ahead + c[..., None] * side
-        x[..., 2] = floor - 0.0
+        x[..., 2] = floor
         sole = PL.plate(x, np.broadcast_to(UP, x.shape), None, replace(mk, thickness=0.006 * k, band=0.0), edge="plain")
         if sole is not None:
             sole.parts[:] = PL.STRAP
@@ -1032,7 +1024,7 @@ def _ball_clear(kit: Kit, x: np.ndarray, more: float, top: bool = False) -> np.n
 
 
 def pauldron(kit: Kit):
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     s, k, p = _side(kit.name), kit.k, kit.p
     m = _shoulder(kit, s)
@@ -1043,9 +1035,9 @@ def pauldron(kit: Kit):
     e1, e2, axis = -away, UP, FRONT
     arm = float(np.degrees(np.arctan2(m["d"] @ e2, m["d"] @ e1)) % 360.0)
     last = arm - float(np.degrees(np.arcsin(min(m["arm"] / m["r"], 0.97)))) - 1.0
-    cop0, cop1 = 52.0, 150.0
+    cop1 = 150.0
     step = (last - cop1) / max(n - 1, 1)
-    base = m["r"] + kit.t * 0.0
+    base = m["r"]
     a_u, a_c = Slide(f"{s}_clavicle"), f"{s}_uparm"
     # the lames, from the arm up
     for i in range(n - 1, 0, -1):
@@ -1096,7 +1088,7 @@ def pauldron(kit: Kit):
     ob, rr, room = ob[near], rr[near], np.concatenate(room)[near]
     need = np.full(A.shape, top_r)
     if len(ob):
-        hit = cKDTree(ob / rr[:, None]).query_ball_point(way.reshape(-1, 3), 0.09)
+        hit = KDTree(ob / rr[:, None]).query_ball_point(way.reshape(-1, 3), 0.09)
         need = np.array([max((rr[h] + room[h]).max(initial=0.0), top_r) for h in (np.asarray(h, int) for h in hit)]).reshape(A.shape)
     bad = need > 1.95 * top_r
     need = _drape(np.minimum(need, 1.95 * top_r), 24)
@@ -1113,7 +1105,7 @@ def pauldron(kit: Kit):
     relief = dome + k * smooth(egg / 0.25) * (0.012 * p["keel"] * _keel(np.clip(u * 1.5, -1, 1)) + 0.003 * _flutes(np.clip(u * 1.15, -1, 1), p["flutes"]))
     head = [q.solid.points[::3] for q in kit.plates if q.group == "head"]  # with its wings and horns
     pts = c + need[..., None] * way
-    helm = cKDTree(np.concatenate(head)) if head else None
+    helm = KDTree(np.concatenate(head)) if head else None
     if helm is not None:  # it has to turn beside this
         for x in (pts, pts + (dome + 0.012 * k * p["keel"] + kit.t)[..., None] * way):
             keep = np.minimum(keep, helm.query(x.reshape(-1, 3), distance_upper_bound=0.2)[0].reshape(keep.shape) - (0.022 + 0.35 * p["edge_size"]) * k)
@@ -1142,7 +1134,7 @@ def _inside(helm: np.ndarray, x: np.ndarray, room: float) -> np.ndarray:
     a = np.arctan2(rim[:, 1] - mid[1], rim[:, 0] - mid[0])
     far = np.zeros(36)
     np.maximum.at(far, ((a / (2 * np.pi)) % 1.0 * 36).astype(int) % 36, np.hypot(*(rim[:, :2] - mid).T))
-    far = np.maximum.reduce([far, np.roll(far, 1), np.roll(far, -1)])
+    far = np.max([far, np.roll(far, 1), np.roll(far, -1)], 0)
     q = x[..., :2] - mid
     here = far[((np.arctan2(q[..., 1], q[..., 0]) / (2 * np.pi)) % 1.0 * 36).astype(int) % 36]
     return (x[..., 2] > low - room) & (np.hypot(q[..., 0], q[..., 1]) < here + room)
@@ -1152,7 +1144,7 @@ def _guard(kit: Kit, sol: Solid, c: np.ndarray, away: np.ndarray, high: float, h
     """The upright plate beside the neck that catches a blow at it."""
     k = kit.k
     a = np.radians(np.linspace(-62, 62, 27))
-    top = c + 0.0 * UP
+    top = c
     r = 0.052 * k
     ring = np.sin(a)[:, None] * FRONT * 1.35 - np.cos(a)[:, None] * away
     feet = []
@@ -1174,7 +1166,7 @@ def _guard(kit: Kit, sol: Solid, c: np.ndarray, away: np.ndarray, high: float, h
             h = np.where(np.convolve(near, np.ones(5), "same") > 0, 0.8 * h, h)
         ok = np.r_[0, (h > 0.012 * k).astype(int), 0]
         starts, ends = np.flatnonzero(np.diff(ok) > 0), np.flatnonzero(np.diff(ok) < 0)
-        if not len(starts) or (ends - starts).max() < 9:
+        if not len(starts) or int(np.max(ends - starts)) < 9:
             return []
         i = int(np.argmax(ends - starts))
         run = slice(starts[i], ends[i])
@@ -1304,7 +1296,7 @@ def fauld(kit: Kit):
         way = np.arctan2(x @ tube.v, x @ tube.u) % (2 * np.pi)
         over = np.hypot(x @ tube.u, x @ tube.v) - get(np.stack([np.full(len(x), -z0), way], -1)) + 0.0025 * k
         np.maximum.at(first, (way / (2 * np.pi) * 72).astype(int) % 72, over)
-        wide = np.maximum.reduce([np.roll(first, i) for i in range(-3, 4)])
+        wide = np.max([np.roll(first, i) for i in range(-3, 4)], 0)
         first = np.mean([np.roll(wide, i) for i in range(-3, 4)], 0)
     first = (lambda q, f=np.r_[first, first[0]]: np.interp(np.asarray(q) % (2 * np.pi), (np.arange(73) + 0.5) * 2 * np.pi / 72, f, period=2 * np.pi))
     kit.memo["fauld"] = {"low": low, "r": lambda z, q: get(np.stack([-np.asarray(z), np.asarray(q) % (2 * np.pi)], -1)) + first(q) + n * deep}
@@ -1349,7 +1341,7 @@ def tasset(kit: Kit):
         S, A = np.meshgrid(np.linspace(0, 1, rows), a0, indexing="ij")
         last = i == n - 1
         z = hi - each * S
-        r = lead[None] + (top - z) * flare + (n - 1 - i) * 0.0 + i * (kit.t + 0.0012 * k)
+        r = lead[None] + (top - z) * flare + i * (kit.t + 0.0012 * k)
         q = np.radians(sg * mid + half * A)
         # sides fall straight down: the width in metres stays that of its top
         x = tube.place(z, q, r)
@@ -1377,10 +1369,9 @@ def tasset(kit: Kit):
 
 # -- neck and head ----------------------------------------------------------------------------------------------------
 def gorget(kit: Kit):
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     f, k, p = kit.f, kit.k, kit.p
-    j = f.j
     n0, h0 = f.j_at("c_neck"), f.j_at("c_head")
     piv, d = n0, unit(h0 - n0)  # where the neck turns: its lames are parts of balls round that
     along = (f.x - piv) @ d
@@ -1410,16 +1401,15 @@ def gorget(kit: Kit):
     # the mantle: a round plate lying on the chest, the shoulders and the cuirass
     a = 2 * np.pi * np.arange(144) / 144
     under = np.concatenate([f.x[(f.head < 0.5) & (f.arm < 0.7)] + [0, 0, kit.grow], *(q.skin + [0, 0, 0.004 * k] for q in kit.memo.get("cuirass", []))])
-    tree = cKDTree(under[:, :2])
-    c = piv + (low * np.pi / 180) * 0.0 * d
+    tree = KDTree(under[:, :2])
     e = np.radians(low + 7.0)
-    rin = (R0 + 0.0) * np.cos(e)
+    rin = R0 * np.cos(e)
     long = (0.045 + 0.085 * p["mantle"]) * k
     m = kit.cells(long, 8)
     q = np.linspace(0, 1, m)[:, None]
     ring = np.cos(a)[None, :, None] * u + np.sin(a)[None, :, None] * v
     shape = 1.0 + 0.30 * np.clip(np.cos(a), 0, 1) ** 2 + 0.12 * p["points"] * np.maximum(1 - np.abs(np.angle(np.exp(1j * a))) / 0.35, 0) + 0.12 * np.clip(-np.cos(a), 0, 1) ** 2
-    base = c + R0 * np.sin(e) * d
+    base = piv + R0 * np.sin(e) * d
     xy = (base + rin * ring)[0, :, :2][None] + (q * long * shape)[..., None] * (ring[..., :2] / np.linalg.norm(ring[..., :2], axis=-1, keepdims=True))
     hit = tree.query_ball_point(xy.reshape(-1, 2), 0.009 * k)
     z = np.array([under[h, 2].max() if h else -9.0 for h in hit]).reshape(xy.shape[:2])
@@ -1438,7 +1428,6 @@ def gorget(kit: Kit):
     h = 0.0025 * k * _flutes(np.clip(np.angle(np.exp(1j * a)) / 1.6, -1, 1), p["flutes"])[None] * smooth(q / 0.3) * smooth((1 - q) / 0.3)
     mantle = PL.plate(x, np.broadcast_to(UP, x.shape), keep, kit.make(), closed=True, relief=np.broadcast_to(h, z.shape))
     kit.add([mantle, *kit.rivet(mantle, 0.034)], Slide(UPPER), group="mantle", order=4, clear=("trunk",), lift=0.03 * k)
-    del j
 
 
 def _head(kit: Kit) -> dict:
@@ -1571,13 +1560,15 @@ def helm(kit: Kit):
     if p["crest"] and style != "circlet":
         solids.append(_crest(kit, x, c, eye, p["crest"]))
     for sg in (1.0, -1.0):
+        if sol is None:
+            break
         if p["horns"]:
             solids.append(_horn(kit, sol, c, sg, p["horns"]))
         if p["wings"]:
             solids += _wings(kit, sol, c, eye, sg, p["wings"])
     kit.add(solids, Slide("c_head"), group="head")
     if style == "close helm":
-        kit.add(_visor(kit, x, c, eye, chin, zlow, off, cols), Slide("c_head"), group="head")
+        kit.add(_visor(kit, x, c, eye, chin, zlow, off), Slide("c_head"), group="head")
 
 
 def _bar_plate(path: np.ndarray, n: np.ndarray, wide: float, thick: float) -> Solid:
@@ -1597,7 +1588,7 @@ def _holes(lat, y, A, k, z0: float, rows: int, cols: int, one: bool) -> np.ndarr
     return keep
 
 
-def _visor(kit: Kit, x, c, eye, chin, zlow, off, cols) -> list:
+def _visor(kit: Kit, x, c, eye, chin, zlow, off) -> list:
     """The face of a close helm: a sight, a snout with holes, hinged at the temples."""
     k, p = kit.k, kit.p
     a = np.degrees(off)
@@ -1636,7 +1627,7 @@ def _visor(kit: Kit, x, c, eye, chin, zlow, off, cols) -> list:
     if sol is not None:
         for sg in (1, -1):
             i = int(np.argmin(((sol.skin - (hinge + [sg * 0.12 * k, 0, 0])) ** 2).sum(1)))
-            out.append(PL.rivets(sol.skin[[i]] - 0.0 * sol.normal[[i]], sol.normal[[i]], 0.008 * k, PL.TRIM).moved(m))
+            out += [q.moved(m) for q in [PL.rivets(sol.skin[[i]], sol.normal[[i]], 0.008 * k, PL.TRIM)] if q is not None]
     return out
 
 
@@ -1717,7 +1708,12 @@ class Obstacle:
     n: np.ndarray
     at: int = -1  # the plate it is, or
     joint: str = ""  # the joint it goes with
-    tree: object = None
+    tree: Any = None
+    # its middle and box, and how far it reaches from that
+    mid: Any = None
+    lo: Any = None
+    hi: Any = None
+    r: float = 0.0
 
 
 @dataclass
@@ -1733,7 +1729,7 @@ class Armor:
     scale: float
 
     def __post_init__(self):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         self.inv = np.linalg.inv(self.bind)
         self.pieces = list(dict.fromkeys(p.piece for p in self.plates))
@@ -1750,7 +1746,7 @@ class Armor:
         self.rest = {n: x.astype(np.float32) for n, x in self._x.items()}
         self.solid = [Obstacle(p.group, p.solid.skin, p.solid.normal, i) for i, p in enumerate(self.plates) if len(p.solid.skin) and p.weights is None]
         for o in [*self.solid, *self.skins]:
-            o.tree = cKDTree(o.x)
+            o.tree = KDTree(o.x)
             o.mid, o.lo, o.hi = o.x.mean(0), o.x.min(0), o.x.max(0)
             o.r = float(np.linalg.norm(o.x - o.mid, axis=1).max())
         self._near: dict = {}
@@ -2113,7 +2109,7 @@ def look_of(s: dict, kind: int) -> tuple[str, tuple, float]:
 
 def _covered(plates: list, x: np.ndarray, scale: float) -> np.ndarray:
     """Which points lie well under a plate."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     out = np.zeros(len(x), bool)
     for group in dict.fromkeys(p.group for p in plates if p.hides and not p.group.endswith((" ankle", " toes", " wrist"))):
@@ -2124,7 +2120,7 @@ def _covered(plates: list, x: np.ndarray, scale: float) -> np.ndarray:
         near = np.flatnonzero(((x > q.min(0) - 0.05) & (x < q.max(0) + 0.05)).all(1) & ~out)
         if not len(near):
             continue
-        far, i = cKDTree(q).query(x[near], distance_upper_bound=0.07 * scale)
+        far, i = KDTree(q).query(x[near], distance_upper_bound=0.07 * scale)
         ok = np.isfinite(far)
         i = np.where(ok, i, 0)
         gone = q[i] - x[near]
@@ -2135,7 +2131,7 @@ def _covered(plates: list, x: np.ndarray, scale: float) -> np.ndarray:
     # and so is all that is near it, or a gap that opens as the plates move would show a hole
     seen = np.flatnonzero(~out)
     if len(seen) and out.any():
-        out &= cKDTree(x[seen]).query(x, distance_upper_bound=0.008 * scale)[0] >= 0.008 * scale
+        out &= KDTree(x[seen]).query(x, distance_upper_bound=0.008 * scale)[0] >= 0.008 * scale
     return out
 
 
@@ -2208,7 +2204,7 @@ def colliders(character, times) -> tuple[np.ndarray, np.ndarray]:
     if a is None:
         return np.zeros((len(times), 0, 3)), np.zeros((0, 3), np.int64)
     ch = load_character(character)
-    out, tris = [], None
+    out, tris = [], np.zeros((0, 3), int)
     for t in times:
         world = world_from_spec(ch, worn_pose_at(character, float(t)))
         root = root_at(character, float(t))

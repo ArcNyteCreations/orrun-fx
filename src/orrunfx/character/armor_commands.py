@@ -74,8 +74,8 @@ class ArmorCommands:
                 old = {p: dict(x) for p, x in new.get("pieces", {}).items()}
                 for p, x in dict(pieces).items():
                     for side in A.SIDES if p in A.PIECES and p not in A.SINGLE else ():
-                        one = old.get(f"{side} {A.one_of(p)}")
-                        for k in one and set(one) & set(x) or ():
+                        one = old.get(f"{side} {A.one_of(p)}", {})
+                        for k in set(one) & set(x):
                             del one[k]
                     old[p] = {**old.get(p, {}), **dict(x)}
                 new["pieces"] = old
@@ -112,6 +112,8 @@ class ArmorCommands:
             want = [n for p in (pieces or A.settings_of(c.armor)["pieces"]) for n in A._spread(p)]
         except (OSError, KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
             raise _err(f"can't copy that: {e}") from None
+        if made is None:
+            raise _err(f"{name} wears no plates")
         gone = [n for n in want if n not in made.rest]
         if gone:
             raise _err(f"{name} doesn't wear {', '.join(gone)}")
