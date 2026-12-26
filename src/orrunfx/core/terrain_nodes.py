@@ -704,7 +704,7 @@ def _terrain_to_field_2(ctx, inputs, p):
             "terrain": TG.BuiltTerrain(t, partial(_ground_parts, t, box, dict(p), focus, rocks))}
 
 
-ROUGH = 256  # cells across the first look at a tile
+ROUGH = 192  # cells across the first look at a tile
 
 
 def rough_field(name: str, t: Terrain, p: dict):

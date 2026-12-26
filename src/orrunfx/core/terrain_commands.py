@@ -368,8 +368,8 @@ class TerrainCommands:
             pool = _water_of(g)
             pos = g.nodes[old[0]].get("pos", [0.0, 0.0]) if old else [0.0, -400.0]
             end = old[-1] if old else None
-            readers = [dict(ln) for ln in g.links if ln["from"] == end and ln["out"] == "terrain"] if end else []
             kept = [k for k in old if g.nodes[k]["type"] in KEPT]
+            readers = [dict(ln) for ln in g.links if ln["out"] == "terrain" and ln["to"] not in old and (ln["from"] == end or ln["from"] in old and ln["from"] not in kept)]
             shown = end is not None and g.data.get("display") == end
             for k in old:
                 ups = [ln["from"] for ln in g.links if ln["to"] == k and ln["in"] in ("features", "mask")]
@@ -496,6 +496,8 @@ class TerrainCommands:
             node = None
             for k in reversed(chain(g)):
                 n = g.nodes[k]
+                if n["type"] in ("terrain_snow", "terrain_cover") and (n["params"].get("material", "") if n["type"] == "terrain_cover" else "snow") != tool and not erase:
+                    break  # painted over since: a new layer on top of it
                 if n["type"] == ("terrain_snow" if tool == "snow" else "terrain_cover") and (tool == "snow" or n["params"].get("material") == tool):
                     node = next((ln["from"] for ln in g.links if ln["to"] == k and ln["in"] == "map" and g.nodes[ln["from"]]["type"] == "own_map"), None)
                     if node:
@@ -544,7 +546,8 @@ class TerrainCommands:
         elif what == "rivers":
             p = {"source": "land", "count": 6, "width": max(2.0, round(t.cell * 2.0, 1)), "least": 0.5}
         elif what == "erosion":
-            p = {"years": 2.0e5, "steps": 24}
+            like = {k: t.macro_params[k] for k in ("lake_min_depth", "lake_fill", "talus", "cliff") if k in t.macro_params}  # it wears as this land does
+            p = {"years": 2.0e5, "steps": 24, **like}
         out: dict = {}
 
         def change(g):

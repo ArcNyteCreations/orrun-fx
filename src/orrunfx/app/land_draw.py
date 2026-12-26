@@ -107,6 +107,7 @@ class Pen(QObject):
         self.step = 0.1  # metres between a lasso's points
         self.hand = "raise"  # what the pen does to the land itself (HANDS)
         self.hands: dict[str, tuple[float, float, float]] = {}  # each one's own size, strength and softness
+        self.others = (self.size, self.strength, self.soft)  # ... and those of what is drawn on everything else
         self.land_width = lambda: 1000.0  # metres across the land
         self.sent: list[dict] = []  # strokes on the land the picture does not show yet
         self.stroke: list | None = None  # places of a brush stroke or a spot being drawn
@@ -127,6 +128,9 @@ class Pen(QObject):
         if node == self.target:
             return
         self.end_line()
+        if LAND in (node, self.target):  # metres of land and shares of a map are no measure for each other
+            self._put_away()
+            self.size, self.strength, self.soft = (self.hands.get(self.hand) or self._first(self.hand)) if node == LAND else self.others
         self.target, self.picked, self.stroke, self.moving, self.thing = node, None, None, None, None
         if self.tool not in self.tools():
             self.tool = self.tools()[0]
@@ -138,10 +142,17 @@ class Pen(QObject):
             return
         self.end_line()
         self.cancel()
-        self.hands[self.hand] = (self.size, self.strength, self.soft) if self.target == LAND else self.hands.get(self.hand, self._first(self.hand))
+        self._put_away()
         self.target, self.hand, self.tool = LAND, hand, "line" if hand in LINES else "brush"
         self.size, self.strength, self.soft = self.hands.get(hand) or self._first(hand)
         self.changed.emit()
+
+    def _put_away(self) -> None:
+        """Keep the numbers of what was drawn with until now."""
+        if self.target == LAND:
+            self.hands[self.hand] = (self.size, self.strength, self.soft)
+        else:
+            self.others = (self.size, self.strength, self.soft)
 
     def _first(self, hand: str) -> tuple[float, float, float]:
         share, much, soft = FIRST.get(hand, (0.015, 1.0, 0.6))

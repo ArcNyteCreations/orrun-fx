@@ -9,7 +9,7 @@ import pytest
 
 from orrunfx.core import native
 from orrunfx.terrain.core import Terrain
-from orrunfx.terrain.metrics import direction_bias
+from orrunfx.terrain.metrics import direction_lean
 from orrunfx.terrain.presets import preset
 
 pytestmark = pytest.mark.skipif(not native.has("Erosion"), reason="needs the compiled core")
@@ -92,10 +92,14 @@ def test_the_same_land_every_time():
 
 @pytest.mark.parametrize("name", ["alpine", "badlands", "hills", "mesas"])
 def test_slopes_face_no_way_of_the_grid_more_than_another(name):
-    """Surveyed land measured the same way has 0.01 to 0.07 four ways and 0.003 to 0.04 eight. The margin is left out: it falls to the
-    square's sides, whose four ways are no grid's."""
-    t = preset(name).draft()
-    s = t.solve()
-    pad = int(round((t.extent()[0] - s.x0) / s.cell))
-    four, eight = direction_bias(s.height[pad:-pad, pad:-pad], s.cell)
-    assert four < 0.07 and eight < 0.04
+    """Surveyed land measured the same way has 0.01 to 0.07 four ways and 0.003 to 0.04 eight. One land leans by chance, as its few
+    big valleys happen to lie (up to 0.13); a grid would lean every land the same way, so the leaning is averaged over several lands.
+    The margin is left out: it falls to the square's sides, whose four ways are no grid's."""
+    b, lean = preset(name), []
+    for seed in range(20, 28):
+        t = Terrain({**b.world, "seed": seed}, b.macro_params, b.features, b.stages).draft()
+        s = t.solve()
+        pad = int(round((t.extent()[0] - s.x0) / s.cell))
+        lean.append(direction_lean(s.height[pad:-pad, pad:-pad], s.cell))
+    four, eight = np.abs(np.mean(lean, 0))
+    assert four < 0.06 and eight < 0.03

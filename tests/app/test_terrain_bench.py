@@ -84,12 +84,12 @@ def test_map_card_goes_with_the_bench(app, win):
     assert win.map_card.isVisible() and win.stage.shot_rect().contains(win.map_card.geometry())
 
 
-def _small(win, app):
+def _small(win, app, name="hills"):
     """A landform small enough for a test, picked by its picture as a person does."""
     from orrunfx.terrain import presets as TP
 
-    kept = TP.PRESETS["hills"]
-    TP.PRESETS["hills"] = {**kept, "world": {**kept["world"], "size": 97, "cell": 60.0}}
+    kept = TP.PRESETS[name]
+    TP.PRESETS[name] = {**kept, "world": {**kept["world"], "size": 97, "cell": 60.0}}
     try:
         g = win.terrain_panel.gallery
         at = next(g.item(i) for i in range(g.count()) if g.item(i).text() == kept["label"])
@@ -97,7 +97,7 @@ def _small(win, app):
         wait_until(lambda: not win.busy and win.terrain_watch.terrain is not None, 60, pump=app.processEvents)
         win._graph_edit("set_node_param", name="terrain_build", param="cell", value=60.0)  # and built coarsely: software drawing is slow
     finally:
-        TP.PRESETS["hills"] = kept
+        TP.PRESETS[name] = kept
 
 
 def _rest(win, app):
@@ -143,11 +143,57 @@ def test_the_land_is_shaped_with_the_mouse_and_every_stroke_undoes(app, win):
     wait_until(lambda: "beside the land" in win.notice_label.text(), 20, pump=app.processEvents)
 
 
+def test_a_landform_with_a_sea_shows_too(app, win):
+    """It has something to simulate, and its first look is not left to a rebuild that fails."""
+    win._stage_verb("Terrain")
+    _settle(app)
+    _small(win, app, "sea_cliffs")
+    _rest(win, app)
+    assert win.viewport.overlay_field is not None and win.viewport.shows_land()
+
+
+def test_each_tool_keeps_its_own_numbers(app, win):
+    from orrunfx.app.land_draw import LAND
+
+    win._stage_verb("Terrain")
+    _settle(app)
+    _small(win, app)
+    pen = win.land_pen
+    pen.target, others = "somewhere else", (3.0, 0.4, 0.2)
+    pen.size, pen.strength, pen.soft = others
+    pen.take("raise")
+    pen.size = 333.0
+    pen.take("river")
+    assert pen.target == LAND and pen.size != 333.0
+    pen.take("raise")
+    assert pen.size == 333.0
+    pen.set_target("somewhere else")
+    assert (pen.size, pen.strength, pen.soft) == others
+
+
+def test_the_first_look_fills_the_shot_beside_the_map_card(app, win):
+    import itertools
+
+    import numpy as np
+
+    win._stage_verb("Terrain")
+    _settle(app)
+    win.engine.terrain_start("dune_sea")
+    win._frame_when_seen = win.engine.scene.graph["display"]
+    win._refresh_scene()
+    wait_until(lambda: win._frame_when_seen is None, 60, pump=app.processEvents)
+    v = win.viewport
+    xy, _ = v.camera.project(np.array(list(itertools.product(*np.stack(v.scene_bounds(), 1)))), v.width(), v.view_height())
+    card = v.mapFromGlobal(win.map_card.mapToGlobal(win.map_card.rect().topLeft())).x()
+    assert xy[:, 0].min() > 0 and xy[:, 0].max() <= card + 2 and np.ptp(xy[:, 0]) > 0.6 * card
+
+
 def test_settings_show_the_land_and_change_it(app, win):
     win._stage_verb("Terrain")
     _settle(app)
     _small(win, app)
     _rest(win, app)
+    assert win.viewport.shows_land()  # no floor or grid at height zero over the land's low parts
     panel = win.terrain_panel
     panel.refresh()
     (node, _), row = next((k, w) for k, w in panel.rows.items() if k[1] == "uplift")
@@ -178,6 +224,9 @@ def test_cancel_stops_the_work_and_the_next_change_starts_it_again(app, win):
     wait_until(lambda: panel.cancel_btn.isVisible(), 60, pump=app.processEvents)
     panel.cancel_btn.click()
     wait_until(lambda: win.geo_jobs.idle, 60, pump=app.processEvents)
+    win._refresh_scene()  # drawing the shot again doesn't start it again
+    wait_until(lambda: win.geo_jobs.idle, 20, pump=app.processEvents)
+    assert not panel.cancel_btn.isVisible() and not win.terrain_watch.busy()
     assert not [m for m in failed if "scene is empty" not in m]  # (an empty scene has nothing to simulate)
 
 

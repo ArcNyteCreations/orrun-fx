@@ -50,6 +50,7 @@ BASE = 0.2  # metres: under this cell the terrain's own height is read this fine
 OVERLAP = 3  # bricks (of the outer ring) two rings share
 SKIN_MOST = 6e6  # terrain samples one shared view of the cliffs may hold (about 0.5 GB)
 TILE = 64  # brick columns a side of one work tile
+PLAIN = 4.0  # m: cells this coarse hold nothing of the scanned surfaces' relief, which is centimetres to a metre deep
 CHUNK = 64  # terrain samples a side of one square read at once
 CHUNKS_KEPT = 1200  # squares one build holds (about 0.23 MB each)
 MOST_AT_ONCE = 24_000  # candidate bricks a thread weighs at a time (about 10 KB each)
@@ -309,7 +310,7 @@ class Sheet:
         cf = self.cliffs
         fade = cf.fade(c) if cf is not None else 0.0
         out["cliff"] = np.full_like(h, fade)
-        if sp.depth > 0:
+        if sp.depth > 0 and c < PLAIN:
             from ..look.ground import GEO_CELLS, displacement
 
             n = np.stack([-gx * nz, -gy * nz, nz], -1).reshape(-1, 3)

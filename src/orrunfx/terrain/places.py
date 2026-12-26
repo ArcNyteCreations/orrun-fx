@@ -10,8 +10,10 @@ opens on another machine by fetching it again.
 from __future__ import annotations
 
 import re
+import threading
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -52,6 +54,28 @@ def parse(text: str) -> tuple[float, float]:
     return lat, lon
 
 
+class NotCovered(SurveyError):
+    """The survey has no file there."""
+
+
+class NotHere(SurveyError):
+    """The place is not on this computer yet, and whoever asked can't wait for it."""
+
+
+_ASKS = threading.local()
+
+
+@contextmanager
+def without_waiting():
+    """Inside, :func:`fetch` gives only what is on this computer already (``NotHere`` otherwise): for the window's own thread. Gives a list that
+    is not empty afterwards when something was missing."""
+    prev, _ASKS.missing = getattr(_ASKS, "missing", None), []
+    try:
+        yield _ASKS.missing
+    finally:
+        _ASKS.missing = prev
+
+
 def _ranged(url: str):
     """Read parts of a file on a server."""
 
@@ -62,7 +86,7 @@ def _ranged(url: str):
                 return r.read(n)
         except urllib.error.HTTPError as e:
             if e.code in (403, 404):
-                raise SurveyError("the US survey has no heights there: it covers the United States only. Load a survey file of your own for other places") from None
+                raise NotCovered("the US survey has no heights there: it covers the United States only. Load a survey file of your own for other places") from None
             raise SurveyError(f"the survey's server answered with error {e.code}; try again later") from None
         except (OSError, urllib.error.URLError) as e:
             raise SurveyError(f"can't reach the survey's server: {getattr(e, 'reason', e)}") from None
@@ -78,13 +102,24 @@ def fetch(lat: float, lon: float, wide: float = 8000.0, opener=_ranged) -> Path:
     out = folder() / f"usgs_{lat:.5f}_{lon:.5f}_{wide:.0f}.tif"
     if out.is_file():
         return out
+    wider = []
+    for f in folder().glob(f"usgs_{lat:.5f}_{lon:.5f}_*.tif"):
+        across = f.stem.rpartition("_")[2]
+        if across.isdigit() and float(across) >= wide:
+            wider.append((float(across), f))
+    if wider:  # a smaller piece of a place that is here
+        return min(wider)[1]
+    missing = getattr(_ASKS, "missing", None)
+    if missing is not None:
+        missing.append(out)
+        raise NotHere("the place is being fetched")
     half = 0.5 * wide * 1.02 / 111_000.0
     corners = {tile_of(lat + a, lon + b / max(np.cos(np.radians(lat)), 0.05)) for a in (-half, half) for b in (-half, half)}
     parts = []
     for t in sorted(corners):
         try:
             parts.append(Survey.of(opener(URL.format(tile=t)), f"USGS {t}"))
-        except SurveyError:
+        except NotCovered:  # beside the coast or the border; anything else that fails is not kept as land
             if len(corners) == 1:
                 raise
     if not parts:

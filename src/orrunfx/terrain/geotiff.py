@@ -186,8 +186,9 @@ class Survey:
             b = b.reshape(rows, t.itemsize, cols).transpose(0, 2, 1)
             return np.ascontiguousarray(b).view(np.dtype(">" + t.str[1:]))[..., 0].astype(np.float64)
         a = np.frombuffer(raw, t, rows * cols).reshape(rows, cols)
-        if p == 2 and t.kind in "iu":
-            a = np.cumsum(a, axis=1, dtype=t.newbyteorder("="))
+        if p == 2:  # differences of the samples' bits, floats too
+            bits = np.dtype(f"u{t.itemsize}")
+            a = np.cumsum(a.astype(t.newbyteorder("=")).view(bits), axis=1, dtype=bits).view(t.newbyteorder("="))
         return a.astype(np.float64)
 
     def window(self, j0: int, i0: int, ny: int, nx: int) -> np.ndarray:

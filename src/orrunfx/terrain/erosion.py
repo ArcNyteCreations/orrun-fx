@@ -61,7 +61,7 @@ STAGE: dict[str, Any] = {**ROCK, "years": 1.0e5, "steps": 16, "cell": 0.0}  # ce
 MARGIN = 0.125  # of the land's width, on every side
 CHANNEL = 5.0e4  # m^2 a stream drains to be kept in ``Solved.channels``
 COARSEST = 160  # cells across the first level
-DRAFT = 280  # cells across a draft
+DRAFT = 200  # cells across a draft
 MOST = 4097  # cells across, margin not counted
 _SHORE = 2  # cells a lake's level reaches past it, so its shore is where the ground meets it
 
@@ -176,11 +176,11 @@ class _Work:
 
     def tell(self, level: int, steps: int) -> None:
         self.done += self.weigh[level] * steps
-        progress.report(int(1000 * self.done / max(self.total, 1)), 1000, self.message)
         progress.check()
+        progress.report(int(1000 * self.done / max(self.total, 1)), 1000, self.message)
 
 
-def _run(h, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, level: int, last: bool):
+def _run(h, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, level: int, last: bool, sea: float = -1e30):
     dip, way = float(p["dip"]), np.radians(float(p["dip_direction"]))
     beds = (float(p["beds"]), min(max(float(p["bed_contrast"]), 0.0), 1.0), dip * float(np.cos(way)), dip * float(np.sin(way))) if float(p["beds"]) > 0 else None
     c = np.ascontiguousarray
@@ -189,7 +189,7 @@ def _run(h, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, 
     while todo > 0:
         n = min(bite, todo)
         e.run(n, years / steps, 1e-4 * float(p["erodibility"]) * 1e6 ** (0.4 - float(p["m"])), float(p["m"]), float(p["gravel"]), float(p["diffusion"]), float(p["talus"]),
-              max(float(p["cliff"]), float(p["talus"])), float(p["lake_fill"]), -1e30, 0.9, float(p["rest"]))
+              max(float(p["cliff"]), float(p["talus"])), float(p["lake_fill"]), sea, 0.9, float(p["rest"]))
         todo -= n
         work.tell(level, n)
     if last and float(p["floors"]) > 0:
@@ -304,5 +304,7 @@ def erode(t: Terrain, stage: dict, ground) -> Solved:
     steps = max(1, int(p["steps"]))
     work = _Work([n * n], [steps], "Eroding the land")
     rock, rain = _ground(p, t.seed + 7, X, Y, h)
-    out = _run(h, cell, p, np.zeros_like(h), rock, rain, np.maximum(lay["soil"], 0.0), t.seed + 101, steps, float(p["years"]), work, 0, True)
+    at = next((i for i, s in enumerate(t.stages) if s == stage), len(t.stages))
+    sea = max((float(s.get("level", 0.0)) for s in t.stages[:at] if s["kind"] == "sea"), default=-1e30)  # no river cuts deeper than the sea it runs to
+    out = _run(h, cell, p, np.zeros_like(h), rock, rain, np.maximum(lay["soil"], 0.0), t.seed + 101, steps, float(p["years"]), work, 0, True, sea)
     return Solved(x0, y0, cell, out[0], out[1], _lakes(out[2], out[0], cell, float(p["lake_min_depth"])), np.maximum(lay["wear"], 0.0) + out[3], out[4], h, out[5])

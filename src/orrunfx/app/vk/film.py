@@ -220,7 +220,7 @@ class FilmPass:
             R.set_camera(view, proj, eye, L)
             R.fullscreen("sky", State(depth_test=False, depth_write=False, normals=False))
             self.night.draw(self.look, np.linalg.inv(vk_p @ view), 2.0 / (float(proj[0, 0]) * W), float(getattr(view_widget.snapshot, "time", 0.0) or 0.0), view_widget)
-            if view_widget.floor_seen() and not view_widget.shows_sea():
+            if view_widget.floor_seen() and not view_widget.own_ground():
                 R._draw("ground", State(normals=False), 6, {})
             tank_model = None
             if tank is not None and view_widget.show_tank:

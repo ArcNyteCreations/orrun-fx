@@ -459,7 +459,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _paint_grid(self):
         """The floor grid: blended over the opaque scene, depth-tested against it."""
         R, cam = self.raster, self.camera
-        if self.show_grid and not self.shows_sea():
+        if self.show_grid and not self.own_ground():
             R.grid(cam.target, max(4.0, cam.distance * 4), _rgb("vp.grid"), _rgb("vp.grid.major"),
                    max(1.5, cam.distance * 1.2))
 
@@ -705,6 +705,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             steel = self._film_look(name) or self._film_material("sheet_steel")
             self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
                        base=self._colour(base, "metal", name, selected=name == self.selected), **steel)
+
+    def own_ground(self) -> bool:
+        """What is shown is ground itself, land or an open sea: the floor and its grid at height zero would cover all that lies lower."""
+        return self.shows_sea() or self.shows_land()
 
     def shows_sea(self) -> bool:
         """An open sea is drawn: the floor at z = 0 would cut through its waves, so it is left out."""

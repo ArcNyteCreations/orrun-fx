@@ -86,6 +86,17 @@ def test_the_sea_has_cliffs_beaches_and_a_floor_that_deepens():
     assert deep[0] < deep[1] < deep[2]
 
 
+def test_wearing_the_land_later_leaves_its_sea_and_rivers():
+    _, river = _river()
+    t = LAND.with_stage(river).with_stage({"kind": "sea", "coast": "-1100 -500; 1100 -500", "level": 40.0})
+    a, b = _grid(t), _grid(t.with_stage({"kind": "erode", "years": 1e5, "steps": 6}))
+    wet = np.isfinite(a["water"]) & (a["water"] - a["height"] > 1.0)
+    assert wet.any() and np.isfinite(b["water"])[wet].all()
+    np.testing.assert_allclose(b["water"][wet], a["water"][wet], atol=1e-6)
+    np.testing.assert_allclose(b["height"][wet], a["height"][wet], atol=1e-6)
+    assert np.abs(b["height"] - a["height"])[~np.isfinite(a["water"])].max() > 0.5  # the rest did wear
+
+
 # -- by hand -----------------------------------------------------------------------------------------------
 def test_brushes_do_what_they_say_and_only_there():
     def shaped(*marks) -> np.ndarray:
@@ -103,6 +114,8 @@ def test_brushes_do_what_they_say_and_only_there():
     assert np.ptp(flat[core]) < 0.05 * np.ptp(h[core]) + 0.05
     rough = lambda a: np.abs(np.diff(a, 2, axis=0))[core[1:-1]].mean()  # noqa: E731
     assert rough(soft) < 0.7 * rough(h)
+    half = _grid(LAND.with_stage({"kind": "sculpt", "amount": 0.5, "strokes": json.dumps([{**spot, "tool": "raise", "strength": 30.0}])}))["height"]
+    np.testing.assert_allclose((half - h)[core], 15.0, atol=0.2)
 
 
 # -- survey files ------------------------------------------------------------------------------------------
@@ -129,6 +142,15 @@ def test_a_survey_file_comes_back_at_true_size(tmp_path):
         Survey.open(tmp_path / "bad.tif")
 
 
+def test_a_file_packed_as_differences_is_read_whether_whole_numbers_or_not():
+    for kind in ("i2", "f4"):
+        h = np.round(_hills(8), 1).astype(kind)
+        bits = h.view(f"u{h.itemsize}")
+        packed = np.diff(bits, axis=1, prepend=bits[:, :1] * 0).astype(bits.dtype).tobytes()
+        f = Survey(lambda at, n: packed[at : at + n], "<", {256: 8, 257: 8, 258: 8 * h.itemsize, 259: 1, 317: 2, 339: 3 if kind == "f4" else 2, 273: (0,), 279: (len(packed),), 278: 8}, "a")
+        np.testing.assert_array_equal(f.block(0, 8, 8), h)
+
+
 @pytest.mark.parametrize("text", ["48.75, -113.64", "48.75 N 113.64 W", "48°45'0\"N 113°38'24\"W", "113.64 W 48.75 N"])
 def test_places_are_read_the_way_maps_write_them(text):
     assert places.parse(text) == pytest.approx((48.75, -113.64))
@@ -152,6 +174,26 @@ def test_a_place_is_fetched_once_and_the_server_is_asked_for_parts_only(tmp_path
     assert places.fetch(48.75, -113.64, 1000.0, opener) == p and len(asked) == 1
     with pytest.raises(SurveyError):
         places.fetch(48.75, -113.64, 1e6, opener)
+    assert places.fetch(48.75, -113.64, 600.0, opener) == p and len(asked) == 1  # a piece of what is here
+    with places.without_waiting() as missing, pytest.raises(places.NotHere):  # the window's own thread never fetches
+        places.fetch(40.5, -105.5, 1000.0, opener)
+    assert missing and len(asked) == 1
+
+
+def test_a_server_that_fails_leaves_no_half_place_behind(tmp_path, monkeypatch):
+    monkeypatch.setattr(places, "folder", lambda: tmp_path / "kept")
+    file = geotiff.write(tmp_path / "tile.tif", _hills(), 10.0).read_bytes()
+
+    def opener(url):
+        def read(at, n):
+            if "w114" in url:
+                raise SurveyError("can't reach the survey's server")
+            return file[at : at + n]
+        return read
+
+    with pytest.raises(SurveyError, match="reach"):  # two tiles are needed and one fails
+        places.fetch(48.75, -113.0, 3000.0, opener)
+    assert not list((tmp_path / "kept").glob("*.tif"))
 
 
 # -- the Terrain page's commands -----------------------------------------------------------------------------
@@ -277,3 +319,21 @@ def test_fine_ground_brings_loose_rocks_of_the_lands_own_stone():
     e.terrain_build(size=256.0, cell=2.0, fine=0.05)
     e.terrain_build(size=256.0, cell=2.0, fine=0.05)
     assert len(rocks()) == 1 and e.scene.graph["nodes"][rocks()[0]]["params"]["preset"] == "sandstone_boulder"
+
+
+def test_paint_goes_on_top_of_what_was_painted_since():
+    e = _start()
+    first = e.terrain_draw("grass", WAY, 150.0)["node"]
+    e.terrain_draw("sand", WAY, 150.0)
+    again = e.terrain_draw("grass", WAY, 150.0)["node"]
+    assert again != first
+    assert [s.get("material") for s in _shown(e).stages if s["kind"] == "cover"][-3:] == ["grass", "sand", "grass"]
+
+
+def test_a_map_that_reads_the_land_follows_a_new_landform():
+    e = _start()
+    node = e.own_map_add("mine")["node"]
+    read = lambda: [ln["from"] for ln in e.scene.graph["links"] if ln["to"] == node and ln["in"] == "terrain"]  # noqa: E731
+    assert read()
+    e.terrain_start("mesas", build=False)
+    assert len(read()) == 1 and read()[0] in e.scene.graph["nodes"]

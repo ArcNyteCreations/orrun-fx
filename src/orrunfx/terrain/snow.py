@@ -60,14 +60,20 @@ class _Lattice:
     def __init__(self, make, step: float):
         self.make, self.step = make, step  # make(i0, j0, n) -> (n, n, k) samples from lattice point (i0, j0)
         self._lock, self._got = threading.Lock(), OrderedDict()
+        self._none: set = set()  # squares with nothing in them; most of a land under a few strokes
 
     def _chunk(self, i: int, j: int) -> np.ndarray | None:
         with self._lock:
+            if (i, j) in self._none:
+                return None
             if (i, j) in self._got:
                 self._got.move_to_end((i, j))
                 return self._got[i, j]
         got = self.make(i * CHUNK - 1, j * CHUNK - 1, CHUNK + 3)
         with self._lock:
+            if got is None:
+                self._none.add((i, j))
+                return None
             self._got[i, j] = got
             if len(self._got) > KEPT:
                 self._got.popitem(last=False)
@@ -108,11 +114,17 @@ class Snow:
         """Samples of the map, its outline blurred by ``blur`` metres."""
         from scipy.ndimage import gaussian_filter
 
+        from ..usermaps import reach
+
         pad = math.ceil(3 * blur / step)
         parts = [m for m in (self.s.get("map"), self.s.get("mask")) if m]
+        boxes = [reach(q["map"]) for q in parts if q.get("source", "altitude") == "map" and not q.get("invert")]
 
         def make(i0, j0, n):
             m = n + 2 * pad
+            x0, y0, x1, y1 = (i0 - pad) * step, (j0 - pad) * step, (i0 - pad + m) * step, (j0 - pad + m) * step
+            if any(b is not None and (b[0] > x1 or b[2] < x0 or b[1] > y1 or b[3] < y0) for b in boxes):
+                return None
             X, Y = np.meshgrid((np.arange(i0 - pad, i0 - pad + m)) * step, (np.arange(j0 - pad, j0 - pad + m)) * step)
             v = np.ones((m, m))
             for q in parts:

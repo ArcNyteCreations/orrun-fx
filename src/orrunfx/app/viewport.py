@@ -835,6 +835,12 @@ class ViewportControls:
 
         return bool(RO.of(getattr(self.scene, "render", None))["floor"])
 
+    def shows_land(self) -> bool:
+        """Built terrain is among what is shown."""
+        nodes = (getattr(self.scene, "graph", None) or {}).get("nodes") or {}
+        shown = (self.overlay_field, *(getattr(self, "overlay_object_fields", None) or ()))
+        return any((nodes.get(getattr(f, "node", None)) or {}).get("type") == "terrain_to_field" for f in shown)
+
     def floor_seen(self) -> bool:
         """Whether the view draws the floor: not from under it, where it would hide the whole scene (Front view, framed high)."""
         return self.shows_floor() and float(self.camera.eye()[2]) > self.ground_height()

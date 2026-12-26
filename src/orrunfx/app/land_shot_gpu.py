@@ -15,7 +15,7 @@ import time
 from orrunfx.app.ground_shot_gpu import FAILURES, _emit, aim, close, main, rendered, settled
 from orrunfx.app.mpm_shot_gpu import _wait
 
-LIGHT = "golden_hour"
+LIGHT = "clear_noon"
 LAKE = "48.7497, -113.6428"
 TIMES: dict = {}
 
@@ -77,12 +77,23 @@ class Hand:
 
     def shot(self, name: str, real: bool = True) -> None:
         if real:
-            rendered(self.app, self.w, 12.0)
+            rendered(self.app, self.w, 3.0)
+            self.sky()
         else:
             self.w.set_shading("solid")
             self.w.viewport.render_to_image()
             _wait(self.app, 1.5)
         _emit(self.w.grab().toImage(), name)
+
+    def sky(self, most: float = 120.0) -> None:
+        """Wait for the still view's full picture: until then the sky is one colour."""
+        v, t = self.w.viewport, time.time()
+        r = v._rendered
+        while time.time() - t < most and not (r.info is not None and r.info.film_spp and not r.converging()):
+            self.app.processEvents()
+            v.render_to_image()
+            time.sleep(0.02)
+        print(f"full picture after {time.time() - t:.0f} s, {getattr(r.info, 'film_spp', 0)} samples", flush=True)
 
     # -- the mouse ---------------------------------------------------------------------------------------------
     def at(self, x: float, y: float):
@@ -146,9 +157,14 @@ def start(h: Hand) -> None:
 
 
 def close_up(h: Hand) -> None:
+    import numpy as np
+
     h.pick("alpine")
     h.light()
-    h.look((900.0, -2600.0, 1500.0), (300.0, -300.0, 700.0), 40.0)
+    ground = lambda x, y: float(h.w.terrain_watch.terrain.height(np.array([x]), np.array([y]))[0])  # noqa: E731
+    best = max(((x, y) for x in range(-2500, 2501, 500) for y in range(-2500, 2501, 500)), key=lambda q: ground(*q))  # a summit, from a hill in front of it
+    away = (best[0] + 700.0, best[1] - 1900.0)
+    h.look((*away, max(ground(*away), ground(*best) - 350.0) + 180.0), (*best, ground(*best) - 250.0), 40.0)
     h.shot("1_alpine_close")
 
 
@@ -173,9 +189,10 @@ def hands(h: Hand) -> None:
     h.stroke("valley", [(200, 1300), (0, -200), (-700, -2200)], 260.0, 120.0)
     h.stroke("smooth", _between((-2400, -1500), (-1400, -1300), 10), 350.0)
     h.stroke("snow", _between((-1200, 1400), (800, 1500), 14), 500.0)
+    h.timed("undo", h.w.act_undo.trigger)
+    h.timed("redo", h.w.act_redo.trigger)
     h.light()
     h.shot("6_shaped_by_hand")
-    h.timed("undo", h.w.act_undo.trigger)
 
 
 def lake(h: Hand) -> None:

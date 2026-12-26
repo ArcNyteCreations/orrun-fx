@@ -66,10 +66,16 @@ def spectrum_band_power(h: np.ndarray, dx: float, lo_wavelength: float, hi_wavel
     return float(F[m].sum())
 
 
-def direction_bias(h: np.ndarray, dx: float) -> tuple[float, float]:
-    """How much more slopes face four and eight ways of the compass than the ways between: a grid shows here. Surveyed land has 0.01
-    to 0.07 and 0.003 to 0.04 (tests/terrain/test_erosion.py)."""
+def direction_lean(h: np.ndarray, dx: float) -> np.ndarray:
+    """Which way slopes face more than the ways between, as two complex numbers: four ways and eight ways of the compass."""
     gy, gx = np.gradient(np.asarray(h, np.float64), dx)
     g = np.hypot(gx, gy)[2:-2, 2:-2]
     t = np.arctan2(gy, gx)[2:-2, 2:-2][g > 0.03]
-    return float(abs(np.exp(4j * t).mean())), float(abs(np.exp(8j * t).mean()))
+    return np.array([np.exp(4j * t).mean(), np.exp(8j * t).mean()])
+
+
+def direction_bias(h: np.ndarray, dx: float) -> tuple[float, float]:
+    """How much more slopes face four and eight ways of the compass than the ways between: a grid shows here. Surveyed land has 0.01
+    to 0.07 and 0.003 to 0.04 (tests/terrain/test_erosion.py)."""
+    four, eight = np.abs(direction_lean(h, dx))
+    return float(four), float(eight)

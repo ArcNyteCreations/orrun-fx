@@ -17,11 +17,12 @@ import copy
 import hashlib
 import json
 import threading
-from typing import Any
 from collections import OrderedDict
+from typing import Any
 
 import numpy as np
 
+from ..core import progress
 from . import erosion as _erosion
 from . import grading as _grading
 from . import heightmap as _heightmap
@@ -166,7 +167,9 @@ class Terrain:
                 _SOLVED.move_to_end(k)
                 return hit
             busy = _BUSY.setdefault(k, threading.Lock())
-        with busy:  # a second thread that wants the same land waits for the first
+        while not busy.acquire(timeout=0.1):  # a second thread that wants the same land waits for the first
+            progress.check()
+        try:
             with _CACHE_LOCK:
                 hit = _SOLVED.get(k)
             if hit is None:
@@ -175,6 +178,8 @@ class Terrain:
                     _SOLVED[k] = hit
                     while len(_SOLVED) > _MOST_SOLVED:
                         _SOLVED.popitem(last=False)
+        finally:
+            busy.release()
         with _CACHE_LOCK:
             _BUSY.pop(k, None)
         return hit
@@ -186,11 +191,11 @@ class Terrain:
         x = np.asarray(x, np.float64)
         y = np.asarray(y, np.float64)
         stages = self.stages if upto is None else self.stages[:upto]
-        begin = 0  # a grid stage that covers everything makes what came before it needless
+        begin = -1  # a grid stage that covers everything makes what came before it needless
         for i, s in enumerate(stages):
             if s["kind"] == "place" and not s.get("mask") and _heightmap.covers(self, s, x, y):
                 begin = i
-        h, layers = self._start().layers(x, y) if begin == 0 else (np.zeros(np.broadcast(x, y).shape), {})
+        h, layers = self._start().layers(x, y) if begin < 0 else (np.zeros(np.broadcast(x, y).shape), {})
         for i, s in enumerate(stages):
             k = s["kind"]
             if k not in SHAPE_STAGES or i < begin:
@@ -236,8 +241,15 @@ class Terrain:
             now, was = read([r.height, r.before], [True, True], *at)
             new, on = h + now - was, strength * np.ones(np.shape(h))
             got = r.layers(x, y)[1]
-        for k in ("bed", "sandy"):
-            layers.pop(k, None)
+        if s["kind"] == "erode" and layers and any(q["kind"] in ("sea", "river") for q in self.stages[:i]):
+            deep = np.where(np.isfinite(layers["water"]), layers["water"] - h, -1.0)  # the sea and the rivers that were laid stay, and so does their bed
+            on = on * smoothstep(1.0, 0.0, deep)
+            for k in ("water", "shore"):
+                if k in got and k in layers:
+                    got[k] = np.where(np.isfinite(layers[k]), layers[k], got[k])
+        else:
+            for k in ("bed", "sandy"):
+                layers.pop(k, None)
         if not layers:
             layers.update(got)
             return new
@@ -253,7 +265,7 @@ class Terrain:
             marks = _sculpt.strokes(s.get("strokes", ""))
             if not marks:
                 return h
-            return _sculpt.add(_sculpt.shape(self._before(i), marks, lambda X, Y, st: t._eval(X, Y, i, st)[0]), x, y, h, layers, strength)
+            return _sculpt.add(_sculpt.shape(self._before(i), marks, lambda X, Y, st: t._eval(X, Y, i, st)[0]), x, y, h, layers, strength * float(s.get("amount", 1.0)))
         if k == "river":
             reaches = _rivers.lay_out(self._before(i), s, t._until(i).solve(), self.extent(), lambda X, Y: t._eval(X, Y, i, self.cell)[0])
             return _rivers.carve(reaches, s, x, y, h, layers, strength)
@@ -365,7 +377,7 @@ _ROAD_CACHE: dict = {}
 
 
 def _road(t: Terrain, f: dict, x, y, h):
-    k = (t.macro_key(), json.dumps(f, sort_keys=True, default=float))
+    k = (t._before(len(t.stages)), json.dumps(f, sort_keys=True, default=float))
     prof = _ROAD_CACHE.get(k)
     if prof is None:
         poly = spline_poly(f, t.cell * 0.25)
@@ -386,6 +398,8 @@ def _road(t: Terrain, f: dict, x, y, h):
                 zs[i] = np.clip(zs[i], zs[i + 1] - grade * ds, zs[i + 1] + grade * ds)
         prof = (Path(poly), s, zs)
         _ROAD_CACHE[k] = prof
+        while len(_ROAD_CACHE) > 64:
+            _ROAD_CACHE.pop(next(iter(_ROAD_CACHE)))
     path, s, zs = prof
     wide, soft = float(f.get("width", 8.0)), float(f.get("soft", 12.0))
     d, arc = path.near(x, y, 0.5 * wide + soft)
