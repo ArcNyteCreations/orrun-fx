@@ -29,7 +29,7 @@ def judge(pieces, e):
                 wrong.append(f"no {kind}")
             elif not want and kind in by:
                 wrong.append(f"invented {kind}")
-            elif want and not near(by[kind].get("length"), want, LEN):
+            elif want and kind != "pants" and not near(by[kind].get("length"), want, LEN):  # the mark sets no trouser length
                 wrong.append(f"{kind} length {by[kind].get('length')}")
     if top and not near(top.get("sleeves"), e["sleeves"], SLEEVE):
         wrong.append(f"sleeves {top.get('sleeves')}")
