@@ -2356,7 +2356,7 @@ class Viewport(ViewportControls, QWidget):
                 gas_rgb = np.broadcast_to(np.array(VM.object_colour("gas", 0, self.color_by)), (len(snap.gas_points), 3))
         for _, kind, payload in items:
             if kind == 0:
-                xy, z, k = cast(Any, payload)
+                xy, z, k = payload
                 if z <= 0.01:
                     continue
                 r = max(1.0, radius * s / z)
@@ -2374,7 +2374,7 @@ class Viewport(ViewportControls, QWidget):
                     p.drawEllipse(QPointF(*xy), r, r)
                     p.setPen(Qt.PenStyle.NoPen)
                     continue
-                p.setBrush(_rgba(np.array(fluid.getRgbF()[:3]) * shade, 0.6 * alpha))
+                p.setBrush(_rgba(np.array([fluid.redF(), fluid.greenF(), fluid.blueF()]) * shade, 0.6 * alpha))
                 p.drawEllipse(QPointF(*xy), r, r)
             elif kind in (2, 5):  # a character triangle (clay) or a cloth triangle (its fabric's colour)
                 if kind == 5:
