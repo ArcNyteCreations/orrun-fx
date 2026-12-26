@@ -34,7 +34,7 @@ def text(finish: str) -> str:
     # no plate is quite even: wiping, handling and old polish
     cloudy = noise(p * 22.0, 4.0, 0.6)
     rough = rough * (0.80 + 0.40 * cloudy)
-    height = noise(p * 16.0, 1.0) * 0.0009  # metres: a beaten plate is never quite flat
+    height = noise(p * 9.0, 1.0) * 0.0005  # metres: a beaten plate is never quite flat
     if hammer:
         q = p * 105.0 + (noise(p * 60.0, 1.0) - 0.5) * 0.7
         cell = V.native("voronoi", 4, (3, 0, 0, 0, 0), vec(q.x, q.y, q.z, 0.0), V.const(1.0), V.const(0.0), V.const(0.5), V.const(2.0), V.const(0.0),
@@ -48,10 +48,12 @@ def text(finish: str) -> str:
             here = between(0.52, 0.66, noise(p * 13.0 + 3.0 * k, 2.0))
             lines = f("max", lines, (1.0 - between(0.0, 0.022, f("abs", n - 0.5))) * here)
         pits = between(0.66, 0.78, noise(p * 260.0, 2.0)) * between(0.45, 0.70, noise(p * 17.0 + 11.0, 3.0))
+        spots = between(0.64, 0.74, noise(p * 85.0 + 31.0, 3.0)) * between(0.42, 0.62, noise(p * 7.0 + 17.0, 3.0))
         dark = between(0.50, 0.72, noise(p * 9.0 + 4.0, 5.0, 0.62))
-        height = height - (lines * 0.00006 + pits * 0.00012) * wear
-        rough = f("min", rough + (0.10 * lines + 0.25 * pits + 0.16 * dark) * wear, 0.85)
-        base = base * (1.0 - (0.42 * dark + 0.45 * pits) * wear) + vec(0.05, 0.022, 0.008) * (pits * dark * wear)
+        height = height - (lines * 0.00006 + pits * 0.00012 + spots * 0.00020) * wear
+        rough = f("min", rough + (0.10 * lines + 0.25 * pits + 0.25 * spots + 0.16 * dark + 0.12 * noise(p * 5.0 + 21.0, 6.0, 0.68)) * wear, 0.85)
+        grime = between(0.42, 0.66, noise(p * 5.0 + 21.0, 6.0, 0.68))
+        base = base * (1.0 - (0.42 * dark + 0.45 * pits + 0.55 * spots + 0.25 * grime) * wear) + vec(0.05, 0.022, 0.008) * (pits * dark * wear)
     n = bumped(height, V.const(1.0), V.const(1.0), N())
     one = L.Lobe(V.const((1.0, 1.0, 1.0)), {"base": V.to(base, 3), "metallic": V.const(1.0), "roughness": V.to(rough, 1), "n": n})
     return L.dump(L.Shader([one]), name=f"{finish} plate")

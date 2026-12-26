@@ -62,7 +62,7 @@ ARMOR_NUMBERS = {
     "flutes": ("Flutes", "How many grooves fan over it"), "trim_width": ("Border width", "In millimetres"), "edge_size": ("Edge size", "In millimetres"),
     "thickness": ("Thickness", "In millimetres"), "clearance": ("Clearance", "Between the plate and what is under it"), "rivets": ("Rivets", "None to many"),
     "lames": ("Lames", "How many sliding plates"), "wing": ("Wing", "How far the plate spreads at the joint's side"),
-    "guard": ("Neck guard", "A plate standing up by the neck"), "spikes": ("Spikes", "How many"), "visor": ("Visor", "Shut to open"),
+    "dome": ("Dome", "Flat to bulging"), "guard": ("Neck guard", "A plate standing up by the neck"), "spikes": ("Spikes", "How many"), "visor": ("Visor", "Shut to open"),
     "beak": ("Beak", "How far the visor juts out"), "tail": ("Tail", "How far it covers the neck"), "crest": ("Crest", "Its height"),
     "horns": ("Horns", "Their length"), "wings": ("Wings", "Their size"), "height": ("Collar", "How high the collar stands"),
     "mantle": ("Mantle", "How far it spreads over the shoulders"), "waist": ("Waist", "How narrow the waist is drawn"),

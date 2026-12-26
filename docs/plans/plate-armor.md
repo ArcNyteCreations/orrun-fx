@@ -86,3 +86,8 @@ Read from Blender 5.3.1 (`bpy`). Blender has no armor tool; these are the parts 
 - Arc's target picture (2026-12-25): a knight in worn steel. Added for it: the ready armor "wandering knight", the cross helm, emblems, and leather as a
   plate's or a border's material. No plate cuts another at rest on the five bodies; 58 poses: 0.01 % in the middle one, 0.40 % in the worst. Not in it: mail sleeves,
   the hood and the torn cloak (sewn clothing, another build), the sword and shield, and engraving. Eleven ready armors now.
+- Arc on the first wandering knight: "Sadly its kind of comical." Beside the picture: an egg of a helm, balls for shoulders, a long barrel of a breastplate,
+  funnels for gloves, metal like foil. Changed: the helm follows the jaw, `dome` and `length` say how flat the shoulders and how short the breastplate are, plain gloves,
+  duller and dirtier worn steel, trunk plates closer to the body, a loose top pressed in under the plates it shows beside, and an even edge where a pauldron makes room for the
+  helm (it was ragged on every armor). Now 0 edges cut at rest on five bodies; 58 poses: 0.02 % in the
+  middle one, 0.39 % in the worst.

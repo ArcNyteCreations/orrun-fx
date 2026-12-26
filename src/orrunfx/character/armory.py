@@ -122,17 +122,15 @@ class Form:
         from scipy.spatial import KDTree
 
         tree = KDTree(b.skin)
-        more = [q for q, _n, _g in b.base]
+        more = [(q, False) for q, _n, _g in b.base]
         if worn is not None:
             for p in worn.pieces:
                 if worn.settings["pieces"][p.name]["make"] in ("top", "legs", "shoes", "belt"):
-                    more.append(p.points[np.unique(p.tris)])
-        for q in more:
+                    more.append((p.points[np.unique(p.tris)], worn.settings["pieces"][p.name]["make"] == "top"))
+        for q, soft in more:
             far, i = tree.query(q)
-            # a loose sleeve is pressed flat by the forearm's plate: it takes up the padding rather than adding to it
-            flat = part[0][i][:, 5]
-            flat = self.over * smooth((flat - 1.05) / 0.25) * (part[0][i][:, 0] > 0.6)
-            q = q + (b.skin[i] - q) * np.minimum(flat / np.maximum(far, 1e-6), 1.0)[:, None]
+            if soft:  # a loose top is pressed flat by the plates: it takes up the padding rather than adding to it
+                q = q + (b.skin[i] - q) * np.minimum(self.over / np.maximum(far, 1e-6), 1.0)[:, None]
             x.append(q)
             w.append(b.W[i])
             part.append(part[0][i])
@@ -571,7 +569,7 @@ def vambrace(kit: Kit):
     m = _arm(kit, s)
     tube = m["lower"]
     glove = kit.every.get(kit.name.replace("vambrace", "gauntlet"))
-    end = m["low_long"] - (0.045 + 0.07 * glove["cuff"] if glove else 0.028) * k  # a gauntlet's cuff goes over it
+    end = m["low_long"] - (0.045 + 0.07 * glove["cuff"] if glove and (glove["cuff"] or glove["fingers"]) else 0.028) * k  # a gauntlet's cuff goes over it
     c = _crook(m["hl"], 1.0, 0.075 * k, 0.10 * k)
     flare = lambda q, _a: 0.012 * p["flare"] * k * smooth((q - end + 0.03 * k) / (0.03 * k)) * 0.5  # noqa: E731
     sol = shell(kit, tube, c, end, extra=flare, relief=_limb_relief(kit, m["hl"], end))
@@ -649,6 +647,11 @@ def gauntlet(kit: Kit):
         back = -back
     grow = 0.35 * f.over + 0.6 * p["clearance"] * k  # a glove, not a padded sleeve
     thin = kit.make(thickness=0.75 * kit.t, band=0.6 * kit.make().band)
+    if not p["cuff"] and not p["fingers"]:  # a plain leather glove
+        glove = _glove(kit, s, 0.35 * grow)
+        if glove is not None:
+            kit.plates.append(glove)
+        return
     # the cuff: a funnel from the wrist over the end of the forearm's plate, no wider than that needs
     low = m["lower"]
     cone = 1.0 * m["low_long"]
@@ -1035,6 +1038,8 @@ def _shoulder(kit: Kit, s: str) -> dict:
     turn = np.arctan2(away @ tube.v, away @ tube.u) + np.linspace(-1.3, 1.3, 27)
     arm = float(tube.at(np.full(27, 0.4 * m["up_long"]), turn).max()) + kit.t + 2.2 * kit.p["edge_size"] * k
     R = max(R, 1.2 * arm)
+    own = kit.every.get(("left" if s == "l" else "right") + " pauldron", {"size": 1.0, "dome": 1.0})
+    R *= 1.0 + 0.2 * max(own["size"] - 1.0, 0.0) * max(1.0 - 2.0 * own["dome"], 0.0)  # a big flat shoulder is broad, not high
     top = 0.88 * np.sqrt(max(R * R - arm * arm, 0.0))
     got = {"c": c, "d": d, "r": R, "tube": top, "arm": arm, "away": away}
     kit.memo[f"shoulder {s}"] = got
@@ -1143,15 +1148,24 @@ def pauldron(kit: Kit):
         from scipy.ndimage import distance_transform_edt, gaussian_filter
 
         keep = np.minimum(keep, gaussian_filter(distance_transform_edt(~bad) - distance_transform_edt(bad), 2.0) * kit.detail * k - 0.008 * k)
-    dome = 0.55 * (size - 1.0) * top_r * np.clip(egg * 1.8, 0, 1) ** 0.8 + 0.010 * k * np.clip(egg, 0, 1) ** 0.7
+    dome = 1.1 * p["dome"] * (size - 1.0) * top_r * np.clip(egg * 1.8, 0, 1) ** 0.8 + 0.020 * p["dome"] * k * np.clip(egg, 0, 1) ** 0.7
     relief = dome + k * smooth(egg / 0.25) * (0.012 * p["keel"] * _keel(np.clip(u * 1.5, -1, 1)) + 0.003 * _flutes(np.clip(u * 1.15, -1, 1), p["flutes"]))
     head = [q.solid.points[::3] for q in kit.plates if q.group == "head"]  # with its wings and horns
     pts = c + need[..., None] * way
     helm = KDTree(np.concatenate(head)) if head else None
     if helm is not None:  # it has to turn beside this
+        from scipy.ndimage import gaussian_filter
+
+        beside = np.full(keep.shape, 0.08 * k)
         for x in (pts, pts + (dome + 0.012 * k * p["keel"] + kit.t)[..., None] * way):
-            keep = np.minimum(keep, helm.query(x.reshape(-1, 3), distance_upper_bound=0.2)[0].reshape(keep.shape) - (0.022 + 0.35 * p["edge_size"]) * k)
-            keep = np.where(_inside(helm.data, x, 0.016 * k), -0.01 * k, keep)
+            off = np.minimum(helm.query(x.reshape(-1, 3))[0].reshape(keep.shape), 0.08 * k)
+            beside = np.minimum(beside, np.where(_inside(helm.data, x, 0.0), -off, off))
+        # drawn even over 2 cm, or the edge follows every step of the grid; the sharp field still holds it off
+        beside = beside - (0.022 + 0.35 * p["edge_size"]) * k
+        even = beside
+        for _ in range(6):
+            even = gaussian_filter(np.minimum(even, beside), 0.008 * k / (kit.detail * k), mode="nearest")
+        keep = np.minimum(keep, even)
     sol = PL.plate(pts, way, keep, kit.make(), relief=relief)
     if sol is None:
         return
@@ -1230,7 +1244,9 @@ def _trunk(kit: Kit) -> dict:
     on = (f.arm < 0.08) & (f.head < 0.5)  # without the fold at the armpit, which goes when the arm hangs
     o = np.array([0.5 * (j["root"][0] + j["c_neck"][0]), b.axis[1], 0.0])
     grow = kit.grow
-    tube = Tube(f.x[on], o, UP, FRONT, hip - 0.12 * b.size, neck + 0.03 * k, grow, step=0.01, slab=0.012, soft=8)
+    tube = Tube(f.x[on], o, UP, FRONT, hip - 0.12 * b.size, neck + 0.03 * k, grow, step=0.01, slab=0.012, soft=8, close=True)
+    short = 1.0 - kit.every["cuirass"]["length"] if "cuirass" in kit.names else 0.0
+    waist += 0.24 * short * (neck - waist)  # up to the body's own waist, over the hip bones
     got = {"waist": waist, "neck": neck, "hip": hip, "tube": tube, "size": b.size}
     kit.memo["trunk"] = got
     return got
@@ -1252,7 +1268,7 @@ def cuirass(kit: Kit):
         front = np.cos(np.clip(a, -np.pi / 2, np.pi / 2))
         chest = 0.014 * k * p["waist"] * np.sin(np.clip(t, 0, 1.4) / 1.4 * np.pi) ** 2
         belly = 0.040 * k * p["belly"] * np.exp(-(((t - 0.42) / 0.42) ** 2)) * np.clip(front, 0, 1) ** 1.5
-        lip = 0.010 * k * smooth(1 - (z - z0) / (0.02 * k))
+        lip = (0.010 if "fauld" in kit.names else 0.003) * k * smooth(1 - (z - z0) / (0.02 * k))
         beside = np.abs(np.sin(a)) ** 6 * smooth(t - 0.2)  # close under the arms
         return chest * (1.0 - beside) + belly + lip - 0.4 * kit.grow * beside
 
@@ -1552,7 +1568,7 @@ def helm(kit: Kit):
         r = np.maximum(0.25 * (r2[:-2] + r2[2:]) + 0.25 * (np.roll(r, 1, 1) + np.roll(r, -1, 1)), _ray(m["eq"], way))
     bowl = c + (r + pad)[..., None] * way
     if style == "cross helm":  # drawn up to a blunt point
-        bowl = c + (r + pad + 0.016 * k * (np.cos(th)[:, None] ** 8))[..., None] * way
+        bowl = c + (r + pad + 0.008 * k * (np.cos(th)[:, None] ** 6))[..., None] * way
     if style == "great helm":
         rim = np.linalg.norm(bowl[-1] - c, axis=1)
         flat = c[2] + tall + pad + 0.004 * k
@@ -1572,8 +1588,11 @@ def helm(kit: Kit):
         want = np.zeros(cols) if got is None else got + pad
         down = (c[2] - z) / max(c[2] - zlow, 1e-6)
         nape = p["tail"] * 0.035 * k * down**2 * smooth((np.abs(off) - 1.5) / 1.2)
-        ease = {"great helm": 0.0, "barbute": -0.004, "close helm": -0.010, "cross helm": -0.012}.get(style, 0.0) * k * down
-        rim = np.maximum(np.maximum(want, 0.985 * rim), rim + ease - 0.0006 * k)
+        ease = {"great helm": 0.0, "barbute": -0.004, "close helm": -0.010}.get(style, 0.0) * k * down
+        if style == "cross helm":  # it follows the jaw in
+            rim = np.maximum(want, 0.980 * rim)
+        else:
+            rim = np.maximum(np.maximum(want, 0.985 * rim), rim + ease - 0.0006 * k)
         low.append(np.concatenate([c[:2] + (rim + nape)[:, None] * round_[:, :2], np.full((cols, 1), z)], 1))
     if low:  # drawn even: a face's shape doesn't show in its helm
         q = np.concatenate([bowl[-1:], np.stack(low)])
@@ -1613,7 +1632,7 @@ def helm(kit: Kit):
         slit = np.maximum(np.abs(y) - 0.0055 * k, np.abs(lat - 0.040 * k) - 0.032 * k)
         keep = np.minimum(np.minimum(keep, slit), _holes(lat, y, A, k, -0.045, 4, 6, one=False))
     if style == "cross helm":
-        slit = np.maximum(np.abs(y) - 0.0050 * k, np.abs(lat - 0.042 * k) - 0.034 * k)
+        slit = np.maximum(np.abs(y) - 0.0072 * k * np.clip(1.15 - lat / (0.16 * k), 0, 1), np.abs(lat - 0.044 * k) - 0.038 * k)
         keep = np.minimum(np.minimum(keep, slit), _holes(lat, y, A, k, -0.055, 3, 4, one=False))
     if style == "close helm":  # the face is the visor's
         gap = np.maximum(lat - 0.088 * k - 0.010 * k * np.clip(y / (0.05 * k), -1, 1), np.maximum(y - 0.030 * k, -(y + 0.070 * k)))
@@ -1624,7 +1643,7 @@ def helm(kit: Kit):
     q = (x - c)[..., 0] / (0.10 * k)
     relief = relief + 0.0025 * k * _flutes(np.clip(q, -1, 1), p["flutes"]) * smooth((z - eye[2] - 0.03 * k) / (0.04 * k))
     if style == "cross helm":  # the face comes forward to a ridge
-        relief = relief + 0.012 * k * np.maximum(1 - lat / (0.055 * k), 0) * smooth((0.06 * k - y) / (0.05 * k))
+        relief = relief + k * np.maximum(1 - lat / (0.075 * k), 0) * (0.006 + 0.014 * smooth((0.02 * k - y) / (0.07 * k))) * smooth((0.10 * k - y) / (0.06 * k))
     sol = PL.plate(x, out, keep, kit.make(), closed=True, relief=relief)
     solids = [sol]
     if style != "circlet":
@@ -1637,13 +1656,13 @@ def helm(kit: Kit):
         solids += [_bar_plate(band[ok], FRONT, 0.017 * k, 0.0016 * k + kit.t)]
     if style == "cross helm":
         on = x + relief[..., None] * unit(out)
-        down = on[2:-1, 0]
-        solids.append(_bar_plate(down, unit(np.gradient(down, axis=0) @ np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])), 0.016 * k, 0.0018 * k + kit.t))
+        down = on[2:, 0]
+        solids.append(_bar_plate(down, unit(np.gradient(down, axis=0) @ np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])), 0.013 * k, 0.0060 * k + kit.t))
         turn = np.flatnonzero(np.abs(off) < 1.9)
         turn = turn[np.argsort(off[turn])]
-        high = eye[2] + 0.0135 * k
-        brow_ = np.stack([[np.interp(-high, -on[2:, i, 2], on[2:, i, j]) for j in (0, 1)] + [high] for i in turn])
-        solids.append(_bar_plate(brow_, unit((brow_ - c) * [1, 1, 0]), 0.013 * k, 0.0012 * k + kit.t))
+        for high, wide, thick in ((0.0155, 0.014, 0.0040), (-0.0130, 0.009, 0.0022)):  # the lips of the sight
+            band = np.stack([[np.interp(-eye[2] - high * k, -on[2:, i, 2], on[2:, i, j]) for j in (0, 1)] + [eye[2] + high * k] for i in turn])
+            solids.append(_bar_plate(band, unit((band - c) * [1, 1, 0]), wide * k, thick * k + kit.t))
     if p["crest"] and style != "circlet":
         solids.append(_crest(kit, x, c, eye, p["crest"]))
     for sg in (1.0, -1.0):
@@ -1813,6 +1832,7 @@ class Armor:
     skins: list  # Obstacle: limbs without a plate
     hidden: np.ndarray  # (V,) package points well under the plates
     worn_hidden: list  # per piece of the outfit underneath: its points well under them
+    pressed: list  # per piece of it: how the plates over it press it in (see _press), or None
     scale: float
 
     def __post_init__(self):
@@ -2150,6 +2170,8 @@ def dressed(name: str, outfit, armor) -> tuple[dict, np.ndarray | None]:
     hidden under them or None). ``outfit`` (``wardrobe.OutfitPose``) and ``armor`` (``ArmorPose``) or None each. What of the
     clothes lies well under a plate is left out: it can't come through then; skirts hang over plated legs."""
     if outfit is not None and armor is not None:
+        flat = [_press(x, p.tris, d).astype(np.float32) for x, d, p in zip(outfit.points, armor.armor.pressed, outfit.outfit.pieces, strict=True)]
+        outfit = replace(outfit, points=flat)
         outfit = outfit.over(armor.legs(), 0.006 * armor.armor.scale)
     worn = {} if outfit is None else outfit.cloth(name)
     hidden = None if outfit is None else outfit.outfit.hidden
@@ -2279,6 +2301,52 @@ def make(package: str, armor: dict, outfit: dict | None = None) -> Armor | None:
     return _make(str(package), Path(package).stat().st_mtime_ns, json.dumps(s, sort_keys=True), json.dumps(outfit or {}, sort_keys=False))
 
 
+def _pressed(plates: list, f: Form, worn) -> list:
+    """How far plates press a loose top in, per piece: as ``Form`` took it when they were measured, fading out beside them."""
+    from scipy.spatial import KDTree
+
+    metal = KDTree(np.concatenate([p.solid.skin for p in plates if p.weights is None and len(p.solid.skin)]))
+    body = np.concatenate([f.b.skin, *(q for q, _n, _g in f.b.base)])  # with the shirt they always wear
+    skin = KDTree(body)
+    out: list = []
+    for p in worn.pieces:
+        if worn.settings["pieces"][p.name]["make"] != "top":
+            out.append(None)
+            continue
+        far, i = skin.query(p.points)
+        beside = metal.query(p.points)[0]
+        d = np.minimum(f.over, np.maximum(far - 0.002 * f.k, 0.0)) * smooth((0.06 * f.k - beside) / (0.03 * f.k))
+        mean = _neighbours(p.tris, len(p.points))
+        d = d * np.sign(np.einsum("ij,ij->i", PL.normals(p.points, p.tris), p.points - body[i]))
+        for _ in range(12):  # folds turn the sign and the closest point about: an even press leaves no spikes
+            d = mean @ d
+        out.append((d, mean))
+    return out
+
+
+def _neighbours(tris: np.ndarray, n: int):
+    """A sparse matrix that gives each point the mean of itself and the points it shares an edge with."""
+    from scipy.sparse import coo_matrix, diags, identity
+
+    t = np.asarray(tris)
+    a, b = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]).T
+    m = coo_matrix((np.ones(2 * len(a)), (np.r_[a, b], np.r_[b, a])), shape=(n, n)).tocsr()
+    m.data[:] = 1.0
+    m = m + identity(n, format="csr")
+    return (diags(1.0 / np.asarray(m.sum(1)).ravel()) @ m).tocsr()
+
+
+def _press(points: np.ndarray, tris: np.ndarray, how) -> np.ndarray:
+    """Cloth points pressed in under the plates; ``how`` is one entry of ``Armor.pressed``."""
+    if how is None:
+        return points
+    d, mean = how
+    n = PL.normals(np.asarray(points, float), tris)
+    for _ in range(12):
+        n = mean @ n
+    return np.asarray(points, float) - d[:, None] * PL.unit(n)
+
+
 @lru_cache(maxsize=6)
 def _make(package: str, stamp: int, settings: str, outfit: str) -> Armor:
     from splatchar.package import read_character
@@ -2293,7 +2361,9 @@ def _make(package: str, stamp: int, settings: str, outfit: str) -> Armor:
     k = f.k
     hidden = _covered(plates, np.asarray(ch.body.points, float), k)
     bare = [p for p in plates if not p.group.endswith((" thigh", " knee", " shin"))]  # a skirt hangs over these (``dressed``)
-    worn_hidden = [_covered(plates if p.loose is None else bare, p.points, k) for p in worn.pieces] if worn is not None else []
+    pressed = _pressed(plates, f, worn) if worn is not None else []
+    under = [_press(p.points, p.tris, d) for p, d in zip(worn.pieces, pressed, strict=True)] if worn is not None else []
+    worn_hidden = [_covered(plates if p.loose is None else bare, x, k) for p, x in zip(worn.pieces, under, strict=True)] if worn is not None else []
     axes = {}
     for side in "lr":
         d = unit(f.j_at(f"{side}_wrist") - f.j_at(f"{side}_lowarm"))
@@ -2306,7 +2376,7 @@ def _make(package: str, stamp: int, settings: str, outfit: str) -> Armor:
             on = (b.side == sign) & (b.arm < 0.2) & (b.down_leg > 0.12) & (b.down_leg < 1.0)
             pick = np.flatnonzero(on)[::6]
             skins.append(Obstacle(f"{side} leg skin", b.skin[pick] + f.over * b.skin_normal[pick], b.skin_normal[pick], joint=f"{side}_upleg"))
-    return Armor(s, plates, list(ch.skeleton.joints), np.asarray(ch.skeleton.bind, float), axes, skins, hidden, worn_hidden, k)
+    return Armor(s, plates, list(ch.skeleton.joints), np.asarray(ch.skeleton.bind, float), axes, skins, hidden, worn_hidden, pressed, k)
 
 
 def colliders(character, times) -> tuple[np.ndarray, np.ndarray]:
