@@ -321,7 +321,7 @@ def test_a_line_is_said_from_the_playhead(page, monkeypatch):
 
 def test_every_tab_lies_inside_the_sidebar(empty):
     bar = empty.person_panel.tabs.tabBar()
-    assert bar.count() == 5 and bar.tabRect(4).right() <= empty.person_panel.tabs.width()
+    assert bar.count() == 6 and bar.tabRect(5).right() <= empty.person_panel.tabs.width()
 
 
 def test_a_wide_font_squeezes_the_tabs_instead_of_pushing_one_out(empty, app, monkeypatch):
