@@ -75,7 +75,7 @@ class RigOverlay(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         try:
-            self.mode.paint(p, self.width(), self.height())
+            self.mode.view.paint_views(p, lambda: self.mode.paint(p, self.width(), self.height()))
         finally:
             p.end()
 
@@ -276,12 +276,12 @@ class RigMode(QObject, BoneTools):
     # -- geometry of the gizmos ---------------------------------------------------------------------------------
     def _project(self, pts) -> tuple[np.ndarray, np.ndarray]:
         v = self.view
-        return v.camera.project(np.asarray(pts, float).reshape(-1, 3), max(1, v.width()), max(1, v.height()))
+        return v.project(pts)
 
     def _unit_px(self, at: np.ndarray) -> float:
         v = self.view
         _, z = self._project(at[None])
-        return float(max(z[0], 1e-6) * 2.0 * math.tan(0.5 * v.camera.fov) / max(1, v.height()))
+        return float(max(z[0], 1e-6) * 2.0 * math.tan(0.5 * v.camera.fov) / v.view_height())
 
     def gizmo(self, j: dict) -> dict | None:
         """World points of a joint's gizmo: ``centre``, ``wedge`` (limit range), ``needle`` (two points),
@@ -607,7 +607,7 @@ class RigMode(QObject, BoneTools):
             return
         p.setPen(QPen(col("rig.frame", 0.6), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(QRectF(1, 1, w - 2, h - 2))
+        self.view.mode_frame(p)
         if self.tool == "weights":
             self.paint_weights(p)
         elif self.labels:
@@ -752,8 +752,9 @@ class RigMode(QObject, BoneTools):
         sw = 12 if swatch else 0
         tw = fm.horizontalAdvance(text) + 12 + (sw + 4 if sw else 0)
         th = fm.height() + 6
-        x = min(max(4.0, at.x() + 10), self.view.width() - tw - 4)
-        y = min(max(4.0, at.y() - th - 6), self.view.height() - th - 4)
+        vx, vy, vw, vh = self.view.view_rect()
+        x = min(max(vx + 4.0, at.x() + 10), vx + vw - tw - 4)
+        y = min(max(vy + 4.0, at.y() - th - 6), vy + vh - th - 4)
         p.fillRect(QRectF(x, y, tw, th), col("glass.textbed"))
         p.setBrush(Qt.BrushStyle.NoBrush)  # the outline only: a brush left by the last shape would cover the text
         p.setPen(QPen(col("rig.frame") if strong else col("border.strong"), 1.5 if strong else 1))

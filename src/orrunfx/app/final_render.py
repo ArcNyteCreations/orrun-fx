@@ -50,7 +50,7 @@ def view_camera(viewport, size: tuple[int, int] | None = None) -> O.ShotCamera:
     if size is None or not hasattr(viewport, "view_picture"):
         return out
     x, y, w, h = viewport.view_picture(size[0] / size[1])
-    W, H = float(max(1, viewport.width())), float(max(1, viewport.height()))
+    W, H = (float(v) for v in viewport.view_rect()[2:])
     out.fov = 2.0 * math.atan(h / H * math.tan(0.5 * out.fov))
     sx, sy = (x + 0.5 * w - 0.5 * W) / w, (0.5 * H - y - 0.5 * h) / w  # in picture widths
     if max(abs(sx), abs(sy)) > 1e-4:

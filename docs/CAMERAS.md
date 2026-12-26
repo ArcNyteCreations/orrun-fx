@@ -158,10 +158,6 @@ and colour settings below, so it looks like the final.
 | Cameras: 3D: depth point plane | `stereo_plane` | As it says | off | Convergence Plane |
 | Cameras: 3D: what both eyes see | `stereo_volume` | As it says | off | Convergence Volume |
 | Cameras: 3D: look with | `eye` | middle, left, right, red cyan glasses | middle | Stereo 3D eye |
-| Views: Views | `panes` | one view, one camera beside it, two cameras beside it, three cameras beside it | one view | Split area |
-| Views: First camera | `pane_1` | A camera's name; empty takes the next one | empty | ours |
-| Views: Second camera | `pane_2` | As it says | empty | ours |
-| Views: Third camera | `pane_3` | As it says | empty | ours |
 | Picture: Picture | `picture` | A file, a numbered sequence (name_####.png) or a video: a storyboard or real footage to match | empty | Background Images |
 | Picture: In front | `picture_front` | As it says | off | Depth |
 | Picture: Strength | `picture_strength` | As it says | 0.5 | Opacity |

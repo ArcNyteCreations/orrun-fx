@@ -56,7 +56,7 @@ class DrawOverlay(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         try:
-            self.mode.paint(p, self.width(), self.height())
+            self.mode.view.paint_views(p, lambda: self.mode.paint(p, self.width(), self.height()))
         finally:
             p.end()
 
@@ -157,7 +157,7 @@ class DrawMode(QObject):
         pts = np.asarray(pts, float).reshape(-1, 3)
         if len(pts) == 0:
             return np.zeros((0, 2)), np.zeros(0)
-        return v.camera.project(pts, max(1, v.width()), max(1, v.height()))
+        return v.project(pts)
 
     def surface(self, pos: QPointF, field_node: str | None) -> np.ndarray | None:
         f = self.engine.field(field_node) if field_node else None
@@ -271,7 +271,7 @@ class DrawMode(QObject):
     def paint(self, p: QPainter, w: int, h: int) -> None:
         p.setPen(QPen(col("edit.select", 0.55), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(QRectF(1, 1, w - 2, h - 2))
+        self.view.mode_frame(p)
 
     def on_done(self, name: str, result) -> None:  # noqa: ARG002
         if self.active:

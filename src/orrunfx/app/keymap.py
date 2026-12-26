@@ -123,7 +123,7 @@ KEYMAP: tuple[Key, ...] = (
     *[K("window", f"Alt+{i}", f"Go to Saved View {i}") for i in range(1, 10)],
     K("window", "Ctrl+Alt+Num+0", "Camera to View", "=", owner="Cameras"),
     K("viewport", "Ctrl+Alt+Click", "Focus There (looking through a camera)", "", owner="Cameras"),
-    K("viewport", "Ctrl+Alt+Q", "Toggle Quad View", "=", status="planned"),
+    K("window", "Ctrl+Alt+Q", "Toggle Quad View", "="),
     K("viewport", "Shift+D", "Duplicate", "="),
     K("viewport", "I", "Insert Keyframe", "="),
     K("viewport", "Shift+Click", "Select One More", "=", "Shift+Click"),

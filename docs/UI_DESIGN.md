@@ -73,9 +73,25 @@ round of bots and judges on the whole app, and replaces the sideways words, the 
   Pattern the arm's own top edge goes up and the panel lies in that same glass, with no glass or outline of its own. Nothing sits
   on top of the L. The strip of buttons under it never moves, and the panel stops at the sidebar, so a node's settings can be
   changed with the graph open. Drag the top edge for height.
-- **Two panels share the arm** side by side, with one line between them to drag (double-click: even halves). Library, Map and
-  Pattern go beside the graph or the timeline by themselves; any other two through a panel's Split button or Shift+click on a
-  panel's button. The newest is on the right.
+- **Up to four panels share the arm** side by side, as many as fit at 280 px each, with a line between them to drag (double-click: even
+  shares). Library, Map and Pattern go beside the graph or the timeline by themselves; any others through a panel's Split button or
+  Shift+click on a panel's button. The newest is on the right. The picker at the start of a panel's title row puts another panel in its place.
+- **Split areas** (owner, 2026-12-26: "Keep the two Ls, split inside them"; drawings `ui/mockups/v6-split-areas/a-*.png`; `app/areas.py`,
+  `app/area_layouts.py`, `stage/areas_ui.py`, `app/view_panes.py`): the room between the Ls divides into areas. The top bar, the tool
+  column and the sidebar stay.
+  - An area shows a view or an editor (Nodes, Timeline, Curves, Spreadsheet, Library, Map). The picker at the start of its header changes
+    that, splits it, fills the room with it or closes it. An editor is open once: picked again elsewhere, the two change places.
+  - Drag an area's lower corner into it to split it there, or over the area beside it to join them. Drag a border to resize, double-click
+    it for even halves, right-click it for Split, Join and Swap. The Window menu has the same, Toggle Quad View (Ctrl+Alt+Q) and Reset Areas.
+  - Every view has a camera, a shading and a camera to look through of its own. **The view under the mouse is the live one**: tools, keys and
+    menus work in it, and it has the lighter outline. A tool that holds the mouse stays in its view until it is done.
+  - The first view wears the full header. The others have a short one: picker, which view it is, four shadings, axis ball.
+  - Ctrl+Space fills the room with the area under the mouse, and again brings all back. With one view it folds the panels away.
+  - One view alone fills the window under the glass, and is lifted for an open panel. With several, each has its own room and none is lifted.
+  - Workspaces open with what their job needs once the window is 1600 px wide: Animation a big view, the shot's camera and a close-up over
+    Timeline and Curves; Texturing a big view, a close-up and the top over Nodes; Rigging a big view and the front. A layout you change is
+    kept for that workspace. Views keep their side and shading between sessions, not a place in a scene.
+  - One GPU view draws them all. Never make a second one for another area.
 - **The tool column ends above the raised arm**: it goes two icons wide when it must, as Blender's does. Only a column that is
   still too long keeps the arm out of the corner.
 - **The list answers the view's keys** (Shift+D, G, R, S, I, X, F2), and a right click on a row opens the same menu as on the thing in the view.

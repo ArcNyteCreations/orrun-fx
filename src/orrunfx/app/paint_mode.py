@@ -297,7 +297,7 @@ class PaintMode(DrawMode):
 
     def _scale(self) -> float:
         v = self.view
-        return 0.5 * max(1, v.height()) / math.tan(0.5 * v.camera.fov)
+        return 0.5 * v.view_height() / math.tan(0.5 * v.camera.fov)
 
     def world_radius(self, at: np.ndarray) -> float:
         z = float((np.asarray(at) - self.view.camera.eye()) @ self.view.camera.basis()[0])
@@ -654,7 +654,7 @@ class PaintMode(DrawMode):
         elif k == Qt.Key.Key_I:
             self.set_tool("paint" if self.tool == "pick" else "pick")
         elif k == Qt.Key.Key_F:
-            at = self.hover or QPointF(self.view.width() / 2, self.view.height() / 2)
+            at = self.hover or self.view.view_middle()
             self.adjust = {"press": QPointF(at), "start": self.radius_px}
             self.drag = {"adjust": True}
         elif k == Qt.Key.Key_X:

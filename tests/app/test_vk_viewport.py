@@ -669,9 +669,8 @@ def test_window_sheets_over_rendereds_moving_frames_are_hidden_by_what_the_rays_
         vp.close()
 
 
-def test_window_sheets_sit_right_in_every_view_beside(vk_app):
-    """The views beside the main one start lower in the picture: their windows' own finer picture lands where they do."""
-    import copy
+def test_window_sheets_sit_right_in_every_view(vk_app):
+    """The other views start lower in the picture: their windows' own finer picture lands where they do."""
     from types import SimpleNamespace
 
     from orrunfx.app.geo_overlay import OverlayMesh
@@ -682,14 +681,14 @@ def test_window_sheets_sit_right_in_every_view_beside(vk_app):
         vp.set_shading("solid")
         vp.camera.yaw, vp.camera.pitch, vp.camera.distance = -np.pi / 2, 0.0, 4.0
         vp.camera.target = np.array([0.0, 0.0, 0.5])
-        vp.side_cameras = [copy.deepcopy(vp.camera) for _ in range(2)]
-        assert [p[1] > 0 for p in vp.panes()] == [False, False, True]
+        spots = [(0, 0, 360, 400), (366, 0, 234, 190), (366, 196, 234, 204)]
+        vp.set_views([(i + 1, r, {}) for i, r in enumerate(spots)])
         none = _rgb(vp.render_to_image(600, 400))
         m = OverlayMesh()
         m.sheets = [(np.float32([[-0.4, 0, 0.3], [0.4, 0, 0.3], [0.4, 0, 0.7], [-0.4, 0, 0.7]]), np.uint32([[0, 1, 2], [0, 2, 3]]), np.full((4, 3), 255, np.uint8), 1.0)]
         vp.overlay_effects = (m,)
         got = np.abs(_rgb(vp.render_to_image(600, 400)) - none).sum(-1) > 60
-        for x, y, w, h, *_ in vp.panes():
+        for x, y, w, h in spots:
             rows, cols = np.nonzero(got[int(y) : int(y + h), int(x) : int(x + w)])
             assert len(rows) > 100 and abs(rows.mean() - h / 2) < 3 and abs(cols.mean() - w / 2) < 3, (x, y, w, h)
     finally:

@@ -38,6 +38,7 @@ from ..theme import TOKENS
 from ..ui_results import UiResults
 from ...solvers.weather import owner
 from ...weather.falling import view_cone
+from ..view_panes import HEAD
 from ..viewport import OrbitCamera, ViewportControls, quat_to_matrix
 from .geometry import CUBE_EDGES, cube, look_at, perspective
 from .raster import OPAQUE, State, make_targets
@@ -102,7 +103,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._sheet_fine = None  # windows' own finer picture (_draw_light_sheets)
         self._gas_vol_pass = None
         self.weather_view = WeatherView(self)
-        self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
         self._look = None
         self._film = None  # (program, roughness, metallic, linear base) while the Lit pass draws the scene
         self.field_pass = True  # the field view traces bricks on this GPU (field_store's packing on the CPU)
@@ -150,16 +150,20 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if textures not in ("auto", "full", "neural"):
             raise ValueError(f"textures={textures!r}: one of auto, full, neural")
         self.textures, self.texture_budget = textures, budget
-        if self._rendered is not None:
-            self._rendered.set_textures(textures, budget)
+        for r in self._renderers():
+            r.set_textures(textures, budget)
         self.update()
 
     def set_film_preview(self, on: bool) -> None:
         """Preferences > Viewport: a still Rendered view refines into film mode's denoised picture."""
         self.film_preview = bool(on)
-        if self._rendered is not None:
-            self._rendered.set_film_preview(self.film_preview)
+        for r in self._renderers():
+            r.set_film_preview(self.film_preview)
         self.update()
+
+    def _renderers(self) -> list:
+        """The renderer of each view that is in Rendered."""
+        return [r for r in (self._rendered if v is self.view_now else v._rendered for v in self.view_list) if r is not None]
 
     def update_compare_labels(self) -> None:
         """Compare's labels are drawn in the frame's 2D layer (no Qt widgets over the native window)."""
@@ -170,7 +174,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._film_pass = None
         self._gas_vol_pass = None
         self.weather_view.device_lost()
-        self._rendered = None
+        self._rendered = None  # rendered.RenderedView while a view is in Rendered (Orrun Render's path tracing)
+        for v in self.view_list:
+            v._rendered = None
         self._raster = None
         self._targets = None
         self._overlay_tex = None
@@ -201,25 +207,38 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         col, nrm, dep = self._targets
         R.begin(enc, col, nrm, dep)
         self._frame_scale = width / max(1, self.width())  # device pixels per logical pixel in this frame
-        if self.shading == "rendered" and self._paint_rendered(enc, width, height):
-            R.end()
-            self._paint_2d(enc, col, width)
-            return col
+        k = self._frame_scale
+        try:
+            for v in self.each_view():
+                self._paint_view(enc, k, height, whole=v.rect is None)
+        finally:
+            self.pane_y = 0
+        R.set_viewport(0, width)
+        R.end()
+        self._paint_2d(enc, col, width)
+        self._last_raster = R
+        return col
+
+    def _paint_view(self, enc, k: float, height: int, whole: bool) -> None:
+        """The live view, or Compare's two halves of it."""
+        R, (col, nrm, dep) = self.raster, self.targets
         main = self.camera
         if self.looking_through():
             main.centred = False
-        k = self._frame_scale
+        x, y, w, h = self.view_rect()
+        self.pane_y, ph = (0, height) if whole else (round(y * k), max(1, round(h * k)))
+        if self.shading == "rendered" and self._paint_rendered(enc, round(x * k), max(1, round(w * k)), ph):
+            return
         try:
-            for i, (x0, y0, w, h, what, cam) in enumerate(self.panes()):  # one view, Compare's two halves, or several cameras
+            for x0, _y, w, _h, what, cam in self.panes():
                 px0, pw = round(x0 * k), max(1, round(w * k))
-                self.pane_y, ph = (0, height) if h >= self.height() else (round(y0 * k), max(1, round(h * k)))
-                eyes = cam.eyes() if i == 0 and hasattr(cam, "eyes") else ()
+                eyes = cam.eyes() if hasattr(cam, "eyes") else ()
                 if eyes:  # red cyan glasses: the left eye's picture, then the right one's, then both in one
                     self.camera = eyes[0]
                     self._paint_pane(enc, px0, pw, ph, what)
                     R.end()
                     left = self._glasses().keep(enc, col)
-                    R.begin(enc, col, nrm, dep)
+                    R.begin_targets(enc, [col, nrm], dep, load=True, clear_depth=True)
                     cam = eyes[1]
                 self.camera = cam
                 self._paint_pane(enc, px0, pw, ph, what)
@@ -228,12 +247,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     self._glasses().both_eyes(enc, col, left, (px0, self.pane_y, pw, ph))
                     R.begin(enc, col, nrm, dep, load=True)
         finally:
-            self.camera, self.pane_y = main, 0
-        R.set_viewport(0, width)
-        R.end()
-        self._paint_2d(enc, col, width)
-        self._last_raster = R
-        return col
+            self.camera = main
 
     def _paint_pane(self, enc, x0: int, w: int, h: int, what: str) -> None:
         self.raster.set_viewport(x0, w, self.pane_y, h)
@@ -260,8 +274,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def frame_done(self, ms: float) -> None:
         if self._raster is not None:
             self.raster.frame_done()
-        if self._rendered is not None and self.shading == "rendered":
-            self._rendered.frame_done(ms)
+        for _v in self.each_view():
+            if self._rendered is not None and self.shading == "rendered":
+                self._rendered.frame_done(ms)
         self.painted()
 
     def render_to_image(self, width=None, height=None, chrome: bool = False):
@@ -485,7 +500,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             for k, corners, show in self.pictures(self.camera, d):
                 self.raster.picture(k, show.image, corners, show.opacity, d)
 
-    def _pictures_in_rendered(self, enc, width: int, height: int) -> None:
+    def _pictures_in_rendered(self, enc, x0: int, width: int, height: int) -> None:
         """Rendered leaves no depth: the scene is drawn once more, unseen, for the pictures it hides."""
         import slangpy as spy
 
@@ -497,13 +512,17 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             away = self._unseen_target = self.device.create_texture(format=col.format, width=col.width, height=col.height,
                                                                     usage=spy.TextureUsage.render_target)
         R.end()
+        at = (x0, width, self.pane_y, height)
         R.begin(enc, away, nrm, dep)
+        R.set_viewport(*at)
         self._paint_opaque(width, height, self.panes()[0][4])
         R.end()
         R.begin(enc, col, nrm, dep, load=True)
+        R.set_viewport(*at)
         self._draw_pictures("back", "default")
         R.end()
         R.begin_targets(enc, [col, nrm], dep, load=True, clear_depth=True)
+        R.set_viewport(*at)
 
     def _draw_cameras(self) -> None:
         """The scene's cameras as wires, their focus and the path of the one in use (app/shot_view.py)."""
@@ -849,7 +868,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return self.overlay_field
 
     def _field_pixel(self) -> float:
-        h = self._view_px[1] if hasattr(self, "_view_px") else max(1.0, self.height() * self.devicePixelRatioF())
+        h = self._view_px[1] if hasattr(self, "_view_px") else max(1.0, self.view_height() * self.devicePixelRatioF())
         return 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, h)
 
     def _draw_field(self) -> bool:
@@ -1006,7 +1025,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._drop_cached("overlay_copies" + tag)
             self._drop_cached("overlay_copies" + tag + "_picked")
             return
-        w, h = getattr(self, "_view_px", None) or (max(1, self.width()), max(1, self.height()))
+        w, h = getattr(self, "_view_px", None) or self.view_rect()[2:]
         eye, view, proj = self._camera(w, h)[:3]
         lit = self._film is not None
         basis = (-view[2, :3], view[0, :3], view[1, :3])
@@ -1186,7 +1205,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         for g in self.handles:
             if g.node in self.unseen:
                 continue
-            for sh in g.shapes(self.camera, max(1, self.height())):
+            for sh in g.shapes(self.camera, self.view_height()):
                 rgba = (*_rgb(sh.token), sh.alpha)
                 if len(sh.lines):
                     self._thick(sh.lines, rgba, sh.width, depth=False)
@@ -1302,17 +1321,36 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def rest_view(self, seconds: float) -> None:
         """Rendered draws no more of its still view for so long, unless something moves: what is coming needs the GPU."""
-        if self._rendered is not None:
-            self._rendered.rest_until = time.monotonic() + seconds
-            if seconds > 0:
-                QTimer.singleShot(int(seconds * 1000) + 20, self, self.update)  # it goes on, whatever became of it
+        for r in (got := self._renderers()):
+            r.rest_until = time.monotonic() + seconds
+        if got and seconds > 0:
+            QTimer.singleShot(int(seconds * 1000) + 20, self, self.update)  # it goes on, whatever became of it
 
     def wants_frames(self) -> bool:
-        r = self._rendered
-        return (self.shading == "rendered" and r is not None and r.sv is not None and r.converging()
-                and time.monotonic() >= r.rest_until)
+        now = time.monotonic()
+        for v in self.view_list:
+            r, shading = (self._rendered, self.shading) if v is self.view_now else (v._rendered, v.shading)
+            if shading == "rendered" and r is not None and r.sv is not None and r.converging() and now >= r.rest_until:
+                return True
+        return False
 
-    def _paint_rendered(self, enc, width: int, height: int) -> bool:
+    def _onto(self, enc, col, tex, x0: int, y0: int) -> None:
+        """Put a view's traced picture in its place in the frame."""
+        import slangpy as spy
+
+        if (tex.width, tex.height) == (col.width, col.height):
+            enc.blit(col, tex)
+            return
+        mid = getattr(self, "_pane_tex", None)
+        if mid is None or (mid.width, mid.height, mid.format) != (tex.width, tex.height, col.format):
+            U = spy.TextureUsage
+            mid = self._pane_tex = self.device.create_texture(format=col.format, width=tex.width, height=tex.height,
+                                                              usage=U.render_target | U.shader_resource | U.copy_source | U.copy_destination)
+        enc.blit(mid, tex)  # (blit changes the format and covers a whole target; copy does neither)
+        w, h = min(tex.width, col.width - x0), min(tex.height, col.height - y0)
+        enc.copy_texture(col, 0, 0, spy.uint3(x0, y0, 0), mid, 0, 0, spy.uint3(0, 0, 0), spy.uint3(w, h, 1))
+
+    def _paint_rendered(self, enc, x0: int, width: int, height: int) -> bool:
         """Rendered: the path-traced frame (rendered.py) under the wires and handles. False when the renderer
         has nothing to draw (no traced field): the view falls back to Solid's look for this frame."""
         from .rendered import RenderedView
@@ -1326,14 +1364,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R.end()
         tex = self._rendered.encode(enc, self, width, height, sync=getattr(self, "_picture", False))
         if tex is None:
-            R.begin(enc, col, nrm, dep)
+            R.begin(enc, col, nrm, dep, load=True)
             return False
-        enc.blit(col, tex)
-        R.begin(enc, col, nrm, dep, load=True, clear=(0, 0, 0, 1))
+        self._onto(enc, col, tex, x0, self.pane_y)
+        R.begin(enc, col, nrm, dep, load=True)
+        R.set_viewport(x0, width, self.pane_y, height)
         eye, view, proj, _, _ = self._camera(width, height)
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (width, height)
-        self._pictures_in_rendered(enc, width, height)
+        self._pictures_in_rendered(enc, x0, width, height)
         if self.show_bodies:
             self._draw_selection()
         hits = self._rendered.moving_hits()
@@ -1558,7 +1597,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     # -- the 2D layer ------------------------------------------------------------------------------------------
     def _overlay_2d(self) -> bool:
-        return bool(len(self.views()) > 1 or self.looking_through() or self.side_cameras or self.camera_names() or MK.labels(self.scene, self.snapshot, self.unseen) or self.shader_check or self.field_label
+        return bool(len(self.view_list) > 1 or len(self.views()) > 1 or self.looking_through() or self.camera_names() or MK.labels(self.scene, self.snapshot, self.unseen) or self.shader_check or self.field_label
                     or self.rendered_status() or (self.picture_ratio is not None and self.picture_ratio()))
 
     def rendered_status(self) -> str | None:
@@ -1570,10 +1609,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         """Rendered's status: a small tag at the view's top left, over Solid's look."""
         f = QFont(self.font())
         p.setFont(f)
-        rect = QRectF(12, 10, max(40.0, self.width() - 24.0), 60)
+        x, y, vw, _h = self.view_rect()
+        y += 0 if self.whole() else HEAD
+        rect = QRectF(x + 12, y + 10, max(40.0, vw - 24.0), 60)
         bg = QColor(TOKENS["bg.panel"])
         bg.setAlpha(215)
-        p.fillRect(QRectF(8, 6, min(self.width() - 16.0, 9.0 * len(text) + 16), 26 if len(text) < 90 else 44), bg)
+        p.fillRect(QRectF(x + 8, y + 6, min(vw - 16.0, 9.0 * len(text) + 16), 26 if len(text) < 90 else 44), bg)
         p.setPen(QColor(TOKENS["text"]))
         p.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, text)
 
@@ -1585,17 +1626,20 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         from .text import GpuText, TextPainter
 
         p = TextPainter(width / max(1, self.width()))
-        views = self.views()
-        if len(views) > 1:
-            self._paint_compare(p, views)
+        def one() -> None:
+            views = self.views()
+            if len(views) > 1:
+                self._paint_compare(p, views)
+            if self.shader_check:
+                self._label_shader_check(p, self.view_height())
+            status = self.rendered_status()
+            if status:
+                self._paint_rendered_status(p, status)
+
+        self.paint_views(p, one)
         self.paint_cameras(p)
-        if self.shader_check:
-            self._label_shader_check(p, self.height())
         if self.field_label:
             self.paint_field_label(p)
-        status = self.rendered_status()
-        if status:
-            self._paint_rendered_status(p, status)
         text = getattr(self, "_text", None)
         if text is None:
             text = self._text = GpuText(self.device)
@@ -1603,18 +1647,19 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _paint_compare(self, p, views) -> None:
         """Compare: a divider and, over each half, which output it shows (or why it is empty)."""
-        h = self.height()
+        _x, y, _w, h = self.view_rect()
         bold, small = QFont(self.font()), QFont(self.font())
         bold.setWeight(QFont.Weight.DemiBold)
         x1 = views[1][0]
-        p.fillRect(QRectF(x1 - 1, 0, 2, h), QColor(TOKENS["bg.app"]))
+        p.fillRect(QRectF(x1 - 1, y, 2, h), QColor(TOKENS["bg.app"]))
+        y += 0 if self.whole() else HEAD
         for (x0, w, _), (token, title, sub) in zip(views, self.compare_texts(views), strict=True):
             p.setFont(bold)
             p.setPen(QColor(TOKENS[token]))
-            p.drawText(QRectF(x0 + 12, 10, w - 24, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, title)
+            p.drawText(QRectF(x0 + 12, y + 10, w - 24, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, title)
             p.setFont(small)
             p.setPen(QColor(TOKENS["vp.label"]))
-            p.drawText(QRectF(x0 + 12, 28, w - 24, 36), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, sub)
+            p.drawText(QRectF(x0 + 12, y + 28, w - 24, 36), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, sub)
 
     def _label_shader_check(self, painter, h):
         f = QFont(self.font())
@@ -1631,7 +1676,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 x = x0 + (q[0] / q[3] * 0.5 + 0.5) * w
                 y = (1.0 - (q[1] / q[3] * 0.5 + 0.5)) * h
                 if 0 <= x - x0 <= w and 0 <= y <= h:
-                    painter.drawText(int(x - 50), int(y + 2), 100, 16, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                    painter.drawText(int(x - 50), int(self.view_rect()[1] + y + 2), 100, 16, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
                                      name.replace("_", " ").title())
 
     # -- interaction (same controls as the other viewports) ------------------------------------------------------

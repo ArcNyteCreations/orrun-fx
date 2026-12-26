@@ -134,7 +134,7 @@ class EditOverlay(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         try:
-            self.mode.paint(p, self.width(), self.height())
+            self.mode.view.paint_views(p, lambda: self.mode.paint(p, self.width(), self.height()))
         finally:
             p.end()
 
@@ -565,7 +565,7 @@ class EditMode(QObject):
 
     def _project(self, pts: np.ndarray):
         v = self.view
-        return v.camera.project(np.asarray(pts, float), max(1, v.width()), max(1, v.height()))
+        return v.project(pts)
 
     def _px(self) -> float:
         """Pick distance in logical pixels (Qt scales with the UI, so 200% needs nothing extra)."""
@@ -1052,7 +1052,7 @@ class EditMode(QObject):
         """Metres per screen pixel at a world point's depth."""
         v = self.view
         _, z = self._project(at[None])
-        return float(max(z[0], 1e-6) * 2.0 * math.tan(0.5 * v.camera.fov) / max(1, v.height()))
+        return float(max(z[0], 1e-6) * 2.0 * math.tan(0.5 * v.camera.fov) / v.view_height())
 
     def _screen_dir(self, at: np.ndarray, d: np.ndarray) -> np.ndarray:
         """Screen pixels per metre along world direction d at point at (a 2-vector)."""
@@ -1673,7 +1673,7 @@ class EditMode(QObject):
         # the mode frame: a thin rule round the view and the mode's word (never the colour alone)
         p.setPen(QPen(_col("edit.select", 0.55), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(QRectF(1, 1, w - 2, h - 2))
+        self.view.mode_frame(p)
         if self.overlays["features"]:
             for s in feats:
                 if s.kind != "edge" or s.owner in self.hidden or s.name in self.hidden:
@@ -1976,8 +1976,9 @@ class EditMode(QObject):
         lines = text.split("\n")
         tw = max(fm.horizontalAdvance(t) for t in lines) + 14
         th = fm.height() * len(lines) + 8
-        x = min(max(4.0, at.x() + 20), self.view.width() - tw - 4)
-        y = min(max(4.0, at.y() + 16), self.view.height() - th - 4)
+        vx, vy, vw, vh = self.view.view_rect()
+        x = min(max(vx + 4.0, at.x() + 20), vx + vw - tw - 4)
+        y = min(max(vy + 4.0, at.y() + 16), vy + vh - th - 4)
         p.fillRect(QRectF(x, y, tw, th), _col("glass.textbed"))
         p.setPen(QPen(_col("border.strong"), 1))
         p.drawRect(QRectF(x, y, tw, th))

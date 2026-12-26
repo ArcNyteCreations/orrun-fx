@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the viewport shows while it looks through a camera (scene format 33): frame, guides, safe areas, sensor, sharpness, a
-picture behind the shot, and which cameras stand beside the view. ``scene.render.viewing`` holds what differs from
+"""What the viewport shows while it looks through a camera (scene format 33): frame, guides, safe areas, sensor, sharpness and a
+picture behind the shot. ``scene.render.viewing`` holds what differs from
 :data:`DEFAULTS`. Nothing here changes a render."""
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ from ..camera.optics import n, pick, words, yes
 from .render_options import Option, whole
 
 ASPECTS = ("off", "9:16", "4:5", "1:1", "4:3", "1.43", "16:9", "1.85", "1.90", "2.20", "2.39", "2.76", "own")
-PANES = ("one view", "one camera beside it", "two cameras beside it", "three cameras beside it")
 
 OPTIONS: dict[str, Option] = {
     # -- the frame
@@ -58,11 +57,6 @@ OPTIONS: dict[str, Option] = {
     "stereo_volume": Option("Cameras", yes("3D: what both eyes see"), False, "Convergence Volume"),
     "eye": Option("Cameras", pick("3D: look with", ("middle", "left", "right", "red cyan glasses")), "middle", "Stereo 3D eye"),
     "lamps": Option("Lamps", yes("Show lamps", "Draws every lamp where it stands; a click picks it"), True, "Extras"),
-    # -- views
-    "panes": Option("Views", pick("Views", PANES), "one view", "Split area"),
-    "pane_1": Option("Views", words("First camera", "A camera's name; empty takes the next one"), "", ""),
-    "pane_2": Option("Views", words("Second camera"), "", ""),
-    "pane_3": Option("Views", words("Third camera"), "", ""),
     # -- a picture in the camera's view
     "picture": Option("Picture", words("Picture", "A file, a numbered sequence (name_####.png) or a video: a storyboard or real footage to match", 4096), "", "Background Images"),
     "picture_front": Option("Picture", yes("In front"), False, "Depth"),

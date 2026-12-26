@@ -1054,7 +1054,8 @@ class LandMode(DrawMode):
                 k = np.linspace(0, len(j) - 1, 12_000).astype(int)
                 i, j = i[k], j[k]
             q, ok = to_screen(np.stack([x0 + (x1 - x0) * i / (n - 1), y0 + (y1 - y0) * j / (n - 1)], 1))
-            ok &= (q[:, 0] > 0) & (q[:, 0] < w) & (q[:, 1] > 0) & (q[:, 1] < h)
+            vx, vy, vw, vh = self.view.view_rect()
+            ok &= (q[:, 0] > vx) & (q[:, 0] < vx + vw) & (q[:, 1] > vy) & (q[:, 1] < vy + vh)
             level = np.clip(np.ceil(v[j, i] / max(1.0, float(v.max())) * 5), 1, 5).astype(int)
             c = QColor(NODE_TOKENS["wire.own_map"])
             for lv in range(1, 6):
@@ -1064,7 +1065,7 @@ class LandMode(DrawMode):
         at = self.ground(self.hover) if self.hover is not None else None
         paint_marks(p, self.pen, to_screen, None if at is None else at[:2])
         if self.look.error:
-            self.label(p, self.look.error[:160], QPointF(12, h - 40))
+            self.label(p, self.look.error[:160], self.view.low_corner())
 
 
 class LandPanel(_Box):

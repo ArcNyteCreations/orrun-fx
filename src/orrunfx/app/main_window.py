@@ -117,6 +117,7 @@ from .quick_menus import QuickMenu
 from . import fabric_panel, look_panel, rig_lens
 from . import start_screen as SS
 from . import workspaces as WS
+from .area_layouts import AreaLayouts
 from .agent_panel import AgentLink, AgentPanel, changes_scene
 from .person_panel import PERSON_EDITS
 from .placing_ui import PlacingUI
@@ -153,7 +154,7 @@ from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .object_list import Load, ObjectList
 from .stage.window import DRAWERS as STAGE_DRAWERS
-from .stage.window import LOW_MOST, drawer_slot
+from .stage.window import drawer_slot
 from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..render.object_settings import gone
@@ -1016,6 +1017,15 @@ class MainWindow(QMainWindow):
         self.act_frame = A("Frame All", self.frame_all, "Home", "zoom_all")
         self.act_max = A("Toggle Maximize Area", lambda: self.toggle_maximize(self.area_under_cursor() or "viewport"),
                          "Ctrl+Space", "fullscreen_enter")  # fmt: skip
+        self.area_actions = [
+            A("Split Area Left and Right", lambda: self._area(lambda a: a.split_here("x")), None, "split_vertical",
+              tip="Cut the area under the mouse in two; an area's corner, dragged, does it too"),
+            A("Split Area Top and Bottom", lambda: self._area(lambda a: a.split_here("y")), None, "split_horizontal",
+              tip="Cut the area under the mouse in two, one over the other"),
+            A("Toggle Quad View", lambda: self._area(lambda a: a.toggle_quad()), "Ctrl+Alt+Q", "grid",
+              tip="Top, front, right and your own view at once; again goes back"),
+            A("Reset Areas", lambda: self._area(lambda a: a.reset()), None, "loop_back",
+              tip="This workspace's areas as they come")]
         self.act_about = A("About orrun-fx", self.about)
         # the scene map (owner priority 4): the Map drawer and the small map in the shot's corner
         self.act_scene_map = A("Scene Map", lambda: self.toggle_scene_map(), "Ctrl+M", "view_ortho",
@@ -1540,7 +1550,7 @@ class MainWindow(QMainWindow):
         for a in [*self.preset_actions.values(), None, *soon]:
             self.presets_menu.addSeparator() if a is None else self.presets_menu.addAction(a)
         self.file_menu.insertMenu(self.file_menu.actions()[1], self.presets_menu)
-        self.window_menu = menu("Window", [self.act_max])
+        self.window_menu = menu("Window", [self.act_max, *self.area_actions])
         menu("Help", [*self.help_actions, None, self.act_start_screen, self.act_components, self.act_check_updates,
                       None, self.act_about])
         h.addSpacing(16)
@@ -4878,9 +4888,12 @@ class MainWindow(QMainWindow):
         if mode in self.shading_buttons:  # Rendered has a button only if Orrun Render was in at start
             self.shading_buttons[mode].setChecked(True)
         stage = getattr(self, "stage", None)
-        if stage is not None:
+        main = stage is None or self.area_layouts.is_main()
+        if stage is not None and main:
             stage.set_view_mode(mode)
-        if self.settings is not None:
+        elif stage is not None:
+            self.area_layouts.sync()
+        if self.settings is not None and main:
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in shadings())[mode]} shading", 2000)
         self._show_heat_scale()
@@ -5159,11 +5172,18 @@ class MainWindow(QMainWindow):
         """None, "viewport" or the maximized dock."""
         return getattr(self, "_max_area", None)
 
+    def _area(self, do) -> None:
+        if self.stage is not None:
+            do(self.area_layouts)
+
     def toggle_maximize(self, area=None) -> None:
         """The area fills the window (and back), like Blender's maximize area. Ctrl+Space picks the area
         under the mouse; each area's header has a button; with no area given, the viewport."""
         if area is self.node_dock and getattr(self, "stage", None) is not None:
             self.toggle_graph_full()  # Stage: the Graph's full view (the shot in an inset)
+            return
+        if (getattr(self, "stage", None) is not None and getattr(self, "_max_state", None) is None
+                and (area is None or area == "viewport") and self.area_layouts.fill()):
             return
         if (getattr(self, "stage", None) is not None and getattr(self, "_max_state", None) is None
                 and (area is None or area == "viewport")):
@@ -6317,6 +6337,8 @@ class MainWindow(QMainWindow):
             self.anim_node = None
             self.selected = self.viewport.selected = None
             self.node_view.select_object(None)
+            if self.stage is not None:
+                QTimer.singleShot(0, self, self.area_layouts.scene_came)
         if name in ("create_object", "create_pattern", "load_garment_preset") and origin == "UI":
             self.ops.say_what_passes_through()
         if name == "create_window" and origin == "UI" and isinstance(result, dict):
@@ -7662,7 +7684,9 @@ class MainWindow(QMainWindow):
 
         v, k = self.viewport, pix.width() / max(1, self.viewport.width())
         w, h = render_shape(self.engine.scene)
-        x, y, w, h = v.camera.layout(v.width(), v.height()) if v.looking_through() else v.view_picture(w / h)
+        vx, vy, vw, vh = v.view_rect()
+        x, y, w, h = v.camera.layout(vw, vh) if v.looking_through() else v.view_picture(w / h)
+        x, y = vx + x, vy + y
         return pix.copy(QRect(round(x * k), round(y * k), round(w * k), round(h * k)).intersected(pix.rect()))
 
     # -- shelf ---------------------------------------------------------------------------------------------
@@ -9392,7 +9416,7 @@ class MainWindow(QMainWindow):
 
     def _on_light_handle(self, gizmo, part: str, args: dict, final: bool) -> None:
         cam = getattr(self.viewport, "camera", None)
-        values = gizmo.drag_values(part, args, cam, max(1, self.viewport.height()))
+        values = gizmo.drag_values(part, args, cam, self.viewport.view_height())
         if not final:
             gizmo.preview(values)
             self.status_left.setText(f"{gizmo.node}: " + "  ".join(f"{k} {_fmt_value(v)}" for k, v in values.items()))
@@ -10392,7 +10416,12 @@ class MainWindow(QMainWindow):
                 self.toggle_maximize(self.node_dock)  # maximized: any call restores
             self.node_view.set_full_view(on)
             return
-        self.stage.full = {"Graph"} if on else set()
+        leaf = self.stage.split.areas.showing("Graph")
+        if leaf is not None:  # in an area: that area takes the room
+            if (self.stage.split.full == leaf.id) != on:
+                self.stage.split.fill(leaf.id)
+        else:
+            self.stage.full = {"Graph"} if on else set()
         if on and "Graph" not in self.stage_open:
             self.toggle_drawer("Graph", True)
         self.node_view.drawer = not on  # full view: zoom levels follow the zoom, framing keeps mid
@@ -10451,6 +10480,7 @@ class MainWindow(QMainWindow):
                                      self.stage_menu)
             self.stage.on_place = self._stage_placed
             self.stage.on_split = self.split_drawer
+            self.area_layouts = AreaLayouts(self)
             self.stage.undo_btn.clicked.connect(self.undo)
             self.stage.redo_btn.clicked.connect(self.redo)
             self.stage.play_btn.clicked.connect(self.toggle_play)
@@ -10475,7 +10505,6 @@ class MainWindow(QMainWindow):
             self.viewport.lift_now = self.stage.view_shift_px  # framing while it is open lifts by what it covers now
             self.viewport.picture_area = self.stage.picture_rect
             self.viewport.picture_ratio = self._render_outline
-            self.viewport.shot_area = self.stage.shot_rect  # several cameras side by side share it
             self.viewport.frame_room = self.stage.shot_size  # a pinned frame: framing fits what the shot keeps
             self.stage.on_bench = self._bench_changed
             self.stage.on_pin_state = self._bench_pin_state
@@ -10531,7 +10560,9 @@ class MainWindow(QMainWindow):
                 self.sel_layer.request_sync()
                 st = self.stage
                 if st is not None:
-                    st.axis_ball.set_basis(*self.viewport.camera.basis())
+                    with self.viewport.as_pane(self.area_layouts.main_view()):
+                        st.axis_ball.set_basis(*self.viewport.camera.basis())
+                    st.split.sync(self.area_layouts.word)
                 if prev is not None:
                     prev()
 
@@ -10584,7 +10615,8 @@ class MainWindow(QMainWindow):
             else:
                 self.centralWidget().layout().removeWidget(panel)
             self.stage.drawers[name].set_body(panel)
-        self.timeline.header.title.hide()  # the drawer already says Timeline
+        self.timeline.header.title.hide()  # the drawer already says Timeline, and its type picker shows the mark
+        self.timeline.header.mark.hide()
         self._stage_window_menu()
         if getattr(self, "_menu_chamfer", None) is None:  # menus share the panels' cut corners and steel edge
             from .stage.glass import MenuChamfer
@@ -10732,7 +10764,13 @@ class MainWindow(QMainWindow):
             return
         is_open = name in self.stage_open
         on = (not is_open) if on is None else on
-        held = self.stage.pinned_names()
+        held = self.stage.held_names()
+        if name in self.stage.split.names():  # in an area of the view: closing it closes the area
+            if not on:
+                self.area_layouts.close_editor(name)
+            elif self.stage.split.full is not None and name not in self.stage.split.editor_rects():
+                self.stage.split.fill(None)
+            return
         if name in held:  # a panel in the pinned frame: open shows its tab, close takes it out of the frame
             if on:
                 if name not in self.stage_open:
@@ -10752,8 +10790,8 @@ class MainWindow(QMainWindow):
                 return
             others = [o for o in self.stage_open if STAGE_DRAWERS[o][0] == STAGE_DRAWERS[name][0] and o not in held]
             gone_ = [o for o in others if drawer_slot(o) == drawer_slot(name)]  # one panel of a kind at a time
-            if len(others) >= LOW_MOST and len(gone_) != 1:
-                gone_ = others[-1:]  # two are side by side: the newest gives its half up
+            if len(others) > 1 and len(gone_) != 1:
+                gone_ = others[-1:]  # several are side by side: the newest gives its place up
             for other in gone_:
                 self.stage_open.remove(other)
             self.stage_open.append(name)
@@ -10776,14 +10814,14 @@ class MainWindow(QMainWindow):
         st = self.stage
         if st is None or name not in st.drawers or name in self.stage_open:
             return
-        held = st.pinned_names()
+        held = st.held_names()
         lows = [n for n in self.stage_open if STAGE_DRAWERS[n][0] == "bottom" and n not in held]
         if st._pinned_low() or not lows:
             self._set_drawer(name, True)
             return
         if self.graph_full:
             self.toggle_graph_full(False)
-        for other in lows[LOW_MOST - 1:]:
+        for other in lows[st.low_most() - 1:]:
             self.stage_open.remove(other)
         self.stage_open.append(name)
         self._stage_apply()
@@ -10907,6 +10945,8 @@ class MainWindow(QMainWindow):
             kept[left] = [n for n in low if n in self.stage_open]
         self._bench_verb = verb.name
         b = self._bench_for(verb.name)
+        inside = self.area_layouts.switch(verb.name)
+        self.area_layouts.opened()
         st.bench = b
         st.full = set()  # a Graph full view belongs to the bench it was opened on
         if hasattr(self, "node_view") and self.node_view.full_view:
@@ -10914,7 +10954,7 @@ class MainWindow(QMainWindow):
             self.node_view.set_full_view(False)
             if hasattr(self, "graph_full_btn"):
                 self.graph_full_btn.setText("Full view")
-        from .stage.bench import can_pin
+        from .stage.bench import can_pin, default_bench
 
         if b.edge and can_pin(st.host.width()):
             pinned = [st.drawer_of(n) for n in b.pinned()]
@@ -10923,7 +10963,7 @@ class MainWindow(QMainWindow):
             pinned = []
             for a in b.active:
                 n = st.drawer_of(a)
-                if n in STAGE_DRAWERS and drawer_slot(n) not in sides:
+                if n in STAGE_DRAWERS and drawer_slot(n) not in sides and (n in verb.drawers or b != default_bench(verb.name)):
                     sides.add(drawer_slot(n))
                     pinned.append(n)
         else:
@@ -10931,7 +10971,7 @@ class MainWindow(QMainWindow):
         own = list(b.floating) if b.edge else list(verb.drawers)
         if not b.edge and verb.name in kept:
             own = [n for n in own if n not in low] + kept[verb.name]
-        opened = pinned + own
+        opened = pinned + own + inside
         self._bench_prev = set(pinned)
         self._bench_pinning = st.pin_lay() is not None
         QTimer.singleShot(0, self, self._sync_map_card)  # Terrain: the map as an inset card (bible v3 section 7)
@@ -11011,6 +11051,8 @@ class MainWindow(QMainWindow):
             if self.settings is not None:
                 self.settings.setValue(f"stage/bench/{verb}", b.to_json())
         pinned = {st.drawer_of(n) for n in b.pinned()} if b.edge else set()
+        for n in pinned & st.split.names():  # pinned now: its area closes
+            self.area_layouts.close_editor(n)
         prev = getattr(self, "_bench_prev", set())
         keep = [n for n in self.stage_open if n in pinned or n in b.floating or n not in prev]
         self.stage_open = list(dict.fromkeys(keep + sorted(pinned - set(keep))))
@@ -11243,10 +11285,12 @@ class MainWindow(QMainWindow):
         saved = "saving…" if self._saving else "not saved" if self.unsaved() else "saved" if self.scene_path else ""  # "": a new scene
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
-        fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
-        name = str(getattr(self.viewport.camera, "name", "") or "") if self.viewport.looking_through() else ""
-        local = " (Local)" if self.viewport.away else ""
-        lens = f"{self._view_word()}{local} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective"
+        with self.viewport.as_pane(self.area_layouts.main_view()):  # the header is the main view's
+            fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
+            name = str(getattr(self.viewport.camera, "name", "") or "") if self.viewport.looking_through() else ""
+            local = " (Local)" if self.viewport.away else ""
+            lens = f"{self._view_word()}{local} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective"
+        self.area_layouts.sync()
         self.stage.set_camera((name if len(name) < 25 else name[:23] + "…") or lens)
         self._outline()
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)

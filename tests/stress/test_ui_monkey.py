@@ -495,6 +495,28 @@ def objects_by_keys(r, w):
     assert not w.ops.moving
 
 
+def _right_click(w, r) -> None:
+    """The menu of whatever is under a place in the view, opened and closed again."""
+    v = w.viewport
+    at = QPointF(r.uniform(0, v.width()), r.uniform(0, v.height()))
+    v.follow(at)
+    w.menus.view(at)
+    m = QApplication.activePopupWidget()
+    if m is not None:
+        m.close()
+
+
+def _areas(w, r) -> None:
+    """One step on the split areas."""
+    c, lay = w.stage.split, w.area_layouts
+    ids = [n.id for n in c.areas.leaves()]
+    i = r.choice(ids)
+    r.choice([lambda: c.split(i, r.choice("xy"), r.random(), r.random() < 0.5), lambda: c.close(i),
+              lambda: c.swap(i, r.choice(ids)), lambda: c.show(i, r.choice(["view", *c.kinds()])), lay.fill, lay.toggle_quad,
+              lay.reset, lambda: w.viewport.activate(i), lambda: c.resize("", r.uniform(0, 1500)),
+              lambda: c.kind_menu(i), lambda: c.view_menu(i) if i in c.heads else None])()
+
+
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
@@ -603,7 +625,7 @@ def a_window(r, w):
                 p.set(key, r.uniform(s.lo, min(s.hi, (s.lo or 0) + 10 * (s.step or 1))))
     elif op == "menus":  # Object / Select menu items that act on the scene
         r.choice([w.toggle_selected_hidden, w.show_all, lambda: w.select_step(r.choice([-1, 1])),
-                  w.act_select_none.trigger])()
+                  w.act_select_none.trigger, lambda: _right_click(w, r)])()
     elif op == "shelf":  # shelf tools, tear-off and back, hide and show
         pick = r.choice(["tool", "float", "hide", "reorder"])
         if pick == "tool":
@@ -640,6 +662,8 @@ def a_window(r, w):
                 QTest.keyClick(w.viewport, r.choice([Qt.Key_N, Qt.Key_T]))
         elif r.random() < 0.5:
             w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
+        elif r.random() < 0.35:  # split areas: cut, close, swap, fill, change what one shows, Quad View, another view live
+            _areas(w, r)
         elif r.random() < 0.15:  # a second panel beside the open one, and the line between them
             if r.random() < 0.6:
                 m = w.stage.split_menu(r.choice(list(w.stage.split_btns)))
@@ -648,7 +672,7 @@ def a_window(r, w):
                     r.choice(acts).trigger()
                 m.deleteLater()
             else:
-                w.stage.low_split = r.random()
+                w.stage.low_splits = tuple(sorted(r.random() for _ in range(r.randint(1, 3))))
                 w.stage.place()
         elif r.random() < 0.3:  # F6 / Shift+F6 area cycle, F10 menus (closed again), Ctrl+K toggle, Quick start
             k = r.choice(["f6", "shift_f6", "f10", "palette", "quick"])
@@ -3303,6 +3327,34 @@ def test_rapid_undo_redo_does_not_desync(app, window, errors):
     settle(app, w)
     assert not errors.items, "\n".join(errors.items)
     check_consistent(w)
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_split_areas_mixed_with_everyday_steps(app, window, errors, seed):
+    from orrunfx.app.stage.window import VERBS
+
+    r = random.Random(seed)
+    w = window
+    for i in range(50):
+        k = r.random()
+        if k < 0.55:
+            _areas(w, r)
+        elif k < 0.7:
+            w._stage_verb(r.choice([v.name for v in VERBS if v.workspace]))
+        elif k < 0.8:
+            _right_click(w, r)
+        elif k < 0.9:
+            w.toggle_drawer(r.choice(["Lens", "Timeline", "Graph", "Library", "Curves"]))
+        else:
+            w.resize(r.randint(900, 2200), r.randint(600, 1200))
+        app.processEvents()
+        c, v = w.stage.split, w.viewport
+        shown = [n.id for n in c.areas.views() if n.id in c.shown()]
+        assert not shown or [x.id for x in v.view_list] == shown, f"step {i}: the views drawn are the views there are"
+        assert v.view_now in v.view_list and c.areas.views(), i
+        assert set(c.areas.editors()) <= set(w.stage_open), i
+    settle(app, w)
+    assert not errors.items, "\n".join(errors.items)
 
 
 @pytest.mark.parametrize("seed", [1, 2])
