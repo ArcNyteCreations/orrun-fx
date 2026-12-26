@@ -73,7 +73,7 @@ class PatternCommands:
     def _pattern_edit(self, garment: str, label: str, fn) -> list[str]:
         """Run fn(garment copy, attachments copy, snaps copy) -> warnings; check the result meshes; commit."""
         from ..core.commands import _check_materials
-        from . import grading
+        from . import closures, grading
         from .pattern import build_garment
 
         old = self._garment(garment)
@@ -82,6 +82,9 @@ class PatternCommands:
         snaps = copy.deepcopy(self.scene.snaps)
         try:
             warns = fn(g, att, snaps) or []
+            if g.closures:
+                snaps, more = closures.after_edit(g, snaps)
+                warns = [*warns, *more]
             grading.after_edit(old, g)  # sizes stay in step (an edit at a non-base size changes only that size)
             _check_trims(g)
             if g.panels:
@@ -1073,6 +1076,11 @@ class PatternCommands:
             if new_name is not None:
                 if not new_name or new_name in [q.name for q in g.fasteners if q is not f]:
                     raise E.EditError(f"{new_name!r} cannot name a fastener: it is empty or taken")
+                for c in g.closures:
+                    c["fasteners"] = [new_name if n == f.name else n for n in c.get("fasteners", [])]
+                    to_of = (c.get("held") or {}).get("fasteners", {})
+                    if f.name in to_of:
+                        to_of[new_name] = to_of.pop(f.name)
                 f.name = new_name
             return _outside(g, f)
 

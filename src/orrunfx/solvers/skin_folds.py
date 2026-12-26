@@ -18,7 +18,7 @@ HANDS = 0.78  # at rest the arms stand out from the body: this far out along the
 THIN = 0.035  # [m] parts thinner than this keep their shape
 ROUNDS = 2
 EVEN = 12  # rounds of evening out the direction
-FLESH = 6.0e5  # [Pa/m] how hard soft flesh pushes back: 18 kPa over 3 cm
+FLESH = 2.0e5  # [Pa/m] how hard soft flesh pushes back: about 8 kPa stiff and 4 cm deep
 SKIN = (1.0, 50.0)  # density [kg/m2] and stretch stiffness [N/m / that] of the skin over it
 SLOPE = 0.35  # how steeply the drawn-back skin rises to the skin around it: a steep dent would catch cloth itself
 

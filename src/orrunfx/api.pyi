@@ -295,16 +295,9 @@ def fit_outfit(name: str, again: bool = False) -> dict:
     Fit a person's sewn outfit (``name``: the outfit or the person): it is sewn on their resting body, then the body
     moves into the shot's first pose with the clothes on, and the shot starts dressed like that. Needed after dress,
     after a pattern changes and after the first pose changes (then only the move is done again; ``again`` sews anew).
-    Takes from seconds to minutes and says how far it is; cancel_fit stops it. One undo step.
+    Takes from seconds to minutes and says how far it is. One undo step.
 
     [group: cloth; changes the scene (undoable)]
-    """
-
-def cancel_fit() -> bool:
-    """
-    Stop a running fit_outfit after the frame it is on (safe from any thread). The outfit stays as it was.
-
-    [group: cloth; reads only]
     """
 
 def list_worn() -> list[dict]:

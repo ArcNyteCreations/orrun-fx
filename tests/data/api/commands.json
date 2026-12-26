@@ -487,7 +487,6 @@
    "settings": "optional",
    "turn": "optional"
   },
-  "cancel_fit": {},
   "capture_view": {
    "path": "optional",
    "width": "optional"

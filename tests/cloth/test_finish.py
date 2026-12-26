@@ -77,3 +77,10 @@ def test_stitches_are_thread_lying_on_the_cloth():
     off = np.abs(np.hypot(p[:, 0], p[:, 1]) - 0.4 / (2 * np.pi))
     assert 0.0 < off.max() < 0.005
     assert not F.finished(dataclasses.replace(g, render_stitches=False), x).threads
+
+
+def test_stitches_go_with_a_cloth_that_is_moved_out():
+    g, x = tube(stitch={"style": "thread", "color": [0.8, 0.1, 0.1]}, solid_thickness=0.01, quilt={"spacing": 0.05, "pattern": "channels"})
+    out = F.finished(dataclasses.replace(g, solid_offset=1.0), x)
+    for (p, _, _), (q, _, _) in zip(out.threads, F.finished(g, x).threads, strict=True):
+        assert np.hypot(p[:, 0], p[:, 1]).mean() - np.hypot(q[:, 0], q[:, 1]).mean() == pytest.approx(0.005, rel=0.25)

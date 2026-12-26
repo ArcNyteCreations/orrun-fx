@@ -49,6 +49,16 @@ FRAME_TIMES = {"gas_sources": ("start", "end"), "gas_source": ("start", "end")} 
 MAX_EVALS = 400_000  # graph channel evaluations (frames x animated channels) before giving up: frame 0
 
 
+def undrawn(d: dict) -> dict:
+    """A scene dict without what only says how garments are drawn, and without body guides (they only place patterns)."""
+    from ..cloth.worn import DRAWN
+
+    d = {k: v for k, v in d.items() if k != "body_guides"}
+    if d.get("garments"):
+        d["garments"] = [{k: v for k, v in g.items() if k not in DRAWN} for g in d["garments"]]
+    return d
+
+
 def sim_dict(scene) -> dict:
     """The parts of a scene (or its dict) a simulation reads."""
     from . import attach
@@ -68,6 +78,7 @@ def sim_dict(scene) -> dict:
     d = json.loads(json.dumps(d, default=_plain))  # tuples -> lists, the same as after a save and load
     for k in SIM_IGNORED:
         d.pop(k, None)
+    d = undrawn(d)
     if d.get("anim"):  # the render camera's keys move no sim
         from .render_camera import without
 

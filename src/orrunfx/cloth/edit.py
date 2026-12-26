@@ -126,6 +126,19 @@ def _remap(garment, panel_name: str, seg_map: dict[int, list[_Seg]], attachments
                 setattr(s, f"{side}_edge", longest(old))
                 if len(seg_map[old]) > 1:
                     warns.append(f"the seam on {panel_name}:{old} now sews only the longer part of the split edge")
+    for c in getattr(garment, "closures", None) or ():  # a zipper follows its seam, also while its teeth are held by snaps
+        for d in (c, (c.get("held") or {}).get("seam") or {}):
+            for side in ("a", "b"):
+                if d.get(side) == panel_name and f"{side}_edge" in d:
+                    d[f"{side}_edge"] = longest(int(d[f"{side}_edge"]))
+    if getattr(garment, "bindings", None):  # a tape runs on along every part of its edge
+        out, seen = [], set()
+        for b in garment.bindings:
+            for e in [seg.edge for seg in seg_map[int(b["edge"])]] if b["panel"] == panel_name else [b["edge"]]:
+                if (b["panel"], e) not in seen:
+                    seen.add((b["panel"], e))
+                    out.append({**b, "edge": e})
+        garment.bindings = out
     # notches (edge, share)
     if getattr(p, "notches", None):
         p.notches = [at(int(e), float(s)) for e, s in p.notches]
@@ -496,6 +509,18 @@ def rename_panel(garment, panel: str, new: str, attachments=(), snaps=()) -> lis
     for f in getattr(garment, "frays", None) or ():
         if f.panel == panel:
             f.panel = new
+    for b in getattr(garment, "bindings", None) or ():
+        if b["panel"] == panel:
+            b["panel"] = new
+    for c in getattr(garment, "closures", None) or ():
+        held = c.get("held") or {}
+        for d in (c, held.get("seam") or {}):
+            for side in ("a", "b"):
+                if d.get(side) == panel:
+                    d[side] = new
+        for to in (held.get("fasteners") or {}).values():
+            if to[0] == panel:
+                to[0] = new
     return []
 
 
@@ -527,6 +552,8 @@ def remove_panel(garment, panel: str, attachments, snaps) -> list[str]:
         warns.append(f"removed fastener(s) {', '.join(gone)} of {panel!r}")
     if getattr(garment, "frays", None):
         garment.frays = [f for f in garment.frays if f.panel != panel]
+    if getattr(garment, "bindings", None):
+        garment.bindings = [b for b in garment.bindings if b["panel"] != panel]
     return warns
 
 

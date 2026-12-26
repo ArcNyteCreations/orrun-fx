@@ -304,7 +304,7 @@ class SimWorker(QObject):
     def _run(self, name: str, args: dict):
         if self.sim_process and name in ("step", "build", "reset"):
             return self._run_live(name, args)
-        if self.sim_process and self._borrowed is not None and name in RECORDER_COMMANDS:
+        if self.sim_process and (self._borrowed is not None and name in RECORDER_COMMANDS or name == "fit_outfit"):
             self.shutdown()  # the cache's frames and last checkpoint go back to the engine first
         if name == "step":
             # one snapshot per frame, so every frame is cached for scrubbing (and the viewport moves live)
@@ -344,5 +344,7 @@ class SimWorker(QObject):
 
 
 def _sans_render(d: dict) -> dict:
-    """A scene dict without its final render settings, lighting and matched points (they never change the simulation)."""
-    return {k: v for k, v in d.items() if k not in ("render", "lighting", "matches")}
+    """A scene dict without its final render settings, lighting, matched points and how cloth is drawn (they never change the simulation)."""
+    from ..core.simcache import undrawn
+
+    return undrawn({k: v for k, v in d.items() if k not in ("render", "lighting", "matches")})

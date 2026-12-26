@@ -1518,6 +1518,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         from ..cloth.describe import parse_outfit
         from ..cloth.outfit import Outfit, OutfitError
         from ..cloth.outfit import dress as dress_scene
+        from ..cloth.worn import outfit_name
 
         report: dict = {"used": [], "ignored": [], "notes": []}
         try:
@@ -1532,7 +1533,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             if name:
                 o.name = name
             elif o.character and any(c.name == o.character for c in self.scene.characters) and o.name in ("character", ""):
-                o.name = f"{o.character}_outfit"
+                o.name = outfit_name(self.scene, o.character)
             if motion:
                 o.motion = motion
             if resolution:
@@ -1563,7 +1564,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         """Fit a person's sewn outfit (``name``: the outfit or the person): it is sewn on their resting body, then the body
         moves into the shot's first pose with the clothes on, and the shot starts dressed like that. Needed after dress,
         after a pattern changes and after the first pose changes (then only the move is done again; ``again`` sews anew).
-        Takes from seconds to minutes and says how far it is; cancel_fit stops it. One undo step."""
+        Takes from seconds to minutes and says how far it is. One undo step."""
         from ..cloth import worn
 
         r = worn.record_of(self.scene, name)
@@ -4201,7 +4202,7 @@ for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS):  # the animation core: each key/c
 
 COMMANDS = [
     "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "sim_report", "set_tank", "create_object", "delete_object",
-    "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit", "fit_outfit", "cancel_fit", "list_worn", "take_off_outfit", "save_outfit", "load_outfit",
+    "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit", "fit_outfit", "list_worn", "take_off_outfit", "save_outfit", "load_outfit",
    
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",

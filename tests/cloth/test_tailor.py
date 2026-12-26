@@ -42,6 +42,10 @@ def engine_with(people, *who):
     return e
 
 
+def build(g):
+    return build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+
+
 def crossings(x, tx, y, ty) -> int:
     """How many triangle pairs of two meshes (or of one) run through each other."""
     if len(tx) > 400:  # in shares: all the pairs at once would fill the memory
@@ -207,3 +211,123 @@ def test_hand_changed_patterns_stay_on_the_same_body_only(people, tmp_path):
     f.write_text("{}")
     with pytest.raises(CommandError, match="not an outfit file"):
         e.load_outfit(str(f), "Ann")
+
+
+def test_a_name_with_a_space_wears_clothes_too(people):
+    e = Engine()
+    for n in ("Person 1", "Person_1"):
+        e.create_object("character", n, package=people["Ann"], tier="far")
+        e.dress("a wool tunic", character=n)
+    assert [(r["name"], r["character"]) for r in e.list_worn()] == [("Person_1_outfit", "Person 1"), ("Person_1_outfit2", "Person_1")]
+
+
+def test_clothes_placed_by_hand_stay_when_an_outfit_is_put_on(people, tmp_path):
+    e = engine_with(people, "Ann")
+    e.create_object("garment", "scarf", panels=[{"name": "p", "outline": [[0, 0], [0.2, 0], [0.2, 0.5], [0, 0.5]]}])
+    point = e.arrangement_points()["points"][0]
+    e.arrange_panel("scarf", "p", point["name"])
+    with pytest.raises(CommandError, match="by hand"):
+        e.save_outfit("Ann", str(tmp_path / "a.outfit.json"))
+    out = e.dress("a wool tunic", character="Ann")
+    assert any("scarf" in n for n in out["notes"]) and "scarf" in e.scene.object_names()
+    e.dress("a wool dress", character="Ann")
+    (r,) = e.list_worn()
+    assert "scarf" in r["pieces"] and len(e.scene.garments) == 2
+
+
+def test_added_buttons_and_ring_sizes_come_along_in_a_file(people, tmp_path):
+    e = engine_with(people, "Ann")
+    e.dress("a mail hauberk", character="Ann")
+    g = e.scene.garments[0].name
+    e.set_garment_trim(g, ring_inner=0.010, ring_wire=0.0015)
+    e.save_outfit("Ann", str(tmp_path / "m.outfit.json"))
+    e.load_outfit(str(tmp_path / "m.outfit.json"), "Ann")
+    assert e.scene.garments[0].rings["inner"] == 0.010
+    e.dress("a wool tunic", character="Ann")
+    g = e.scene.garments[0]
+    e.add_fastener(g.name, "front", [0.0, 0.3], "button", "horn_button")
+    assert e.save_outfit("Ann", str(tmp_path / "t.outfit.json"))["edited"]
+    here = np.asarray(g.panels[0].position)
+    e.scene.characters[0].position = (1.0, 2.0, 0.0)
+    e.load_outfit(str(tmp_path / "t.outfit.json"), "Ann")
+    g = e.scene.garments[0]
+    assert len(g.fasteners) == 1 and np.allclose(np.asarray(g.panels[0].position) - here, (1.0, 2.0, 0.0), atol=1e-6)
+
+
+def test_a_closure_follows_its_edited_pattern(people):
+    e = engine_with(people, "Ann")
+    e.dress(outfit={"pieces": [JACKET | {"binding": "leather"}]}, character="Ann")
+    name = e.scene.garments[0].name
+    x = build(e.scene.garments[0]).positions
+    e.set_closure(name, opens=[1.0, 2.0])
+    e.set_panel(name, "front_l", name="fl")
+    g = e.scene.garments[0]
+    c = g.closures[0]
+    assert c["a"] == "fl" and any(b["panel"] == "fl" for b in g.bindings) and not any(b["panel"] == "front_l" for b in g.bindings)
+    assert all(s.a_where.startswith("fl:") for s in e.scene.snaps)
+    assert finished(g, x).trims
+    e.insert_pattern_point(name, "fl", 0, 0.5)
+    assert e.scene.garments[0].closures[0]["a_edge"] == c["a_edge"] + 1
+    e.set_closure(name)
+    e.set_closure(name, opens=[1.0, 2.0])
+    e.remove_panel(name, "fl")
+    assert not e.scene.garments[0].closures and not e.scene.snaps
+
+
+def test_a_button_taken_off_a_timed_front_holds_nothing(people):
+    e = engine_with(people, "Ann")
+    e.dress(outfit={"pieces": [COAT | {"buttons": 5}]}, character="Ann")
+    name = e.scene.garments[0].name
+    e.set_closure(name, opens=[1.0, 2.0])
+    e.remove_fastener(name, "button3")
+    assert len(e.scene.snaps) == 4 and e.scene.snaps[-1].release_time == 2.0
+
+
+def test_a_library_copy_of_a_timed_front_has_its_own_buttons(people, tmp_path, monkeypatch):
+    from orrunfx.library import objects as L
+
+    e = engine_with(people, "Ann")
+    e.dress(outfit={"pieces": [COAT | {"buttons": 5}]}, character="Ann")
+    name = e.scene.garments[0].name
+    e.set_closure(name, opens=[1.0, 2.0])
+    data, _ = L.capture(e, [name], tmp_path)
+    copy_of = L.put(e, json.loads(json.dumps(data, default=list)), [2.0, 0.0, 0.0], tmp_path, lambda g, n: None)["names"][name]
+    assert len(e.scene.snaps) == 10
+    e.set_closure(copy_of)
+    assert len(e.scene.snaps) == 5 and {s.a for s in e.scene.snaps} == {name}
+
+
+def test_buttons_and_pockets_mesh_at_every_resolution(people):
+    e = engine_with(people, "Ann")
+    for res in (0.02, 0.05, 0.08):
+        for pieces in ([COAT], [{**TOP, "sides": "open", "sleeves": "none", "length": "knee", "pockets": 4}]):
+            e.dress(outfit={"pieces": pieces, "resolution": res}, character="Ann")
+            assert len(build(e.scene.garments[0]).positions) > 100
+
+
+def test_how_cloth_is_drawn_keeps_the_frames(people):
+    from orrunfx.core.simcache import first_changed_frame
+
+    e = engine_with(people, "Ann")
+    e.dress("a wool tunic", character="Ann")
+    was = json.loads(json.dumps(e.scene.to_dict(), default=list))
+    name = e.scene.garments[0].name
+    e.set_cloth_finish(name, thickness=0.003)
+    e.set_garment_trim(name, quilting=0.03)
+    assert first_changed_frame(was, e.scene, 24.0) is None
+    e.set_fabric(name, "leather")
+    assert first_changed_frame(was, e.scene, 24.0) == 0
+
+
+@pytest.mark.parametrize("words, want", [
+    ("a linen shirt, a wool coat with a collar", {"coat": {"collar": "shirt"}}),
+    ("wool trousers and a linen shirt with a collar", {None: {"collar": "shirt"}}),
+    ("a tunic with a collar", {None: {"collar": "stand"}}),
+    ("a wool tunic with open sides", {None: {"sides": "open", "opening": "none", "sleeves": "none"}}),
+    ("a coat edged in red leather", {None: {"binding": "leather", "material": "wool"}}),
+])  # fmt: skip
+def test_words_reach_the_right_piece(words, want):
+    o, _ = parse_outfit(words)
+    tops = {p.name: p for p in o.pieces if p.kind == "top"}
+    for name, d in want.items():
+        assert {k: getattr(tops[name], k) for k in d} == d

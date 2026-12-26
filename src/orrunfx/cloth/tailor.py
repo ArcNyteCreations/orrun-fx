@@ -15,6 +15,7 @@ import numpy as np
 from ..scene.scene import Attachment, Fastener, Garment, Panel, Seam, Tack
 from . import outfit as O
 
+BUTTON_RES = 0.03  # a buttoned front is meshed at least this finely, or the line its buttons sit on is lost [m]
 LAP = 0.02  # a buttoned front reaches this far past the middle [m]
 AJAR = 0.012  # an open front's edges start this far either side of it
 PLY = 0.007  # between two plies of one garment as they start (a lapped front, a pocket, a turned cuff)
@@ -189,8 +190,9 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         _hood(o, f, mat, run, b.z_top, panels, seams, prof)
     # -- pockets
     if p.pockets:
-        _pockets(p, b, f, mat, panels, seams, tacks, R + 2 * PLY, v_at(f.z_waist), o)
-    g = Garment(name, panels, seams, resolution=o.resolution, sew_time=1.0 if (p.hood or under or p.collar == "shirt") else 0.7, tacks=tacks,
+        _pockets(p, b, f, mat, panels, seams, tacks, R + 2 * PLY, v_at(f.z_waist), o, float(front[2][0]) if p.sides == "open" else b.hw)
+    fine = min(o.resolution, BUTTON_RES) if opened and p.closure == "buttons" else o.resolution
+    g = Garment(name, panels, seams, resolution=fine, sew_time=1.0 if (p.hood or under or p.collar == "shirt") else 0.7, tacks=tacks,
                 fasteners=fasteners, closures=closures)  # fmt: skip
     trim(g, p)
     out.garments.append(g)
@@ -275,8 +277,8 @@ def _v3(x) -> tuple[float, float, float]:
     return float(x[0]), float(x[1]), float(x[2])
 
 
-def _pockets(p, b, f, mat, panels: list, seams: list, tacks: list, R: float, v_waist: float, o) -> None:
-    """Patch pockets on the front, held along their sides and bottom."""
+def _pockets(p, b, f, mat, panels: list, seams: list, tacks: list, R: float, v_waist: float, o, wide: float) -> None:
+    """Patch pockets on the front (``wide``: half its width), held along their sides and bottom."""
     sc = o.body.height / 1.75
     w, tall = 0.13 * sc, 0.15 * sc
     spots = [(1, v_waist - 0.06 * sc - tall), (-1, v_waist - 0.06 * sc - tall)][: min(p.pockets, 2)]
@@ -287,7 +289,7 @@ def _pockets(p, b, f, mat, panels: list, seams: list, tacks: list, R: float, v_w
             raise O.OutfitError(f"{p.name or 'top'}: too short for pockets there")
         chest = i > 2
         ww, hh = (0.10 * sc, 0.12 * sc) if chest else (w, tall)
-        u = 0.5 * b.hw
+        u = 0.5 * wide
         on = ("front_l" if side > 0 else "front_r") if p.opening == "front" else "front"
         front = next(q for q in panels if q.name == on)
         lo, hi = side * u - ww / 2, side * u + ww / 2

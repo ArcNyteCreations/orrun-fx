@@ -1409,6 +1409,8 @@ def _onto(who, boxes: list[AnimatedBox], b: Built) -> None:
 
 def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
     """Add the mannequin (or, on a real character, its hidden anchors) and the outfit to ``scene``."""
+    from .worn import shift as move_pieces
+
     f = character_frame(scene, o)
     boxes, b = build(o, f)
     motion = getattr(f, "motion", None)
@@ -1421,7 +1423,8 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
         _onto(who, boxes, b)
         boxes = []
     was = [r for r in scene.outfits if r["name"] == o.name or (who is not None and r["character"] == who.name)]
-    old = [n for r in was for n in r["pieces"] if n in scene.object_names()] if was else owned(scene, o.name)
+    joined = [n for r in was for n in r.get("joined", []) if n in r["pieces"] and n in scene.object_names()]  # placed by hand
+    old = [n for r in was for n in r["pieces"] if n in scene.object_names() and n not in joined] if was else owned(scene, o.name)
     if old and not replace:
         raise OutfitError(f"the scene already holds {o.name!r}; pass replace or pick another name")
     for n in old:
@@ -1440,8 +1443,12 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
     if not any(r["source"] == source and r["target"] == "cloth" for r in scene.coupling):
         scene.coupling.append({"source": source, "target": "cloth", "mode": "one_way"})
     if who is not None:
+        if joined:
+            by = np.asarray(who.position, float) - np.asarray(was[0]["at"], float)
+            move_pieces(scene.garments, scene.straps, scene.hardware, set(joined), by)
+            b.notes.append(f"{', '.join(joined)}: placed by hand, so kept with the new outfit")
         scene.outfits.append({"name": o.name, "character": who.name, "at": [float(v) for v in who.position], "spec": o.to_dict(),
-                              "pieces": [x.name for x in new], "fit": {}})
+                              "pieces": [*(x.name for x in new), *joined], "joined": joined, "fit": {}})
     return {
         "outfit": o.to_dict(),
         "body": [x.name for x in boxes],

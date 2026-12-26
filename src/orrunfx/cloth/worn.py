@@ -22,6 +22,7 @@ import copy
 import hashlib
 import json
 import math
+import re
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -97,15 +98,22 @@ def check_guides(scene) -> None:
             raise ValueError(f"body guide {x['name']!r}: points around it are {GUIDE_POINTS[0]} to {GUIDE_POINTS[1]}")
 
 
+def outfit_name(scene, character: str) -> str:
+    """The name of a person's outfit: theirs, in the letters, digits and underscores pieces are named with."""
+    base = re.sub(r"[^A-Za-z0-9]+", "_", character).strip("_") or "person"
+    taken = {x["name"] for x in scene.outfits if x["character"] != character}
+    name, i = f"{base}_outfit", 2
+    while name in taken:
+        name, i = f"{base}_outfit{i}", i + 1
+    return name
+
+
 def join(scene, character: str, garment: str) -> dict:
     """Make a garment part of what a person wears, so it is fitted with it. Returns the record."""
     c = next(c for c in scene.characters if c.name == character)
     r: Any = next((r for r in scene.outfits if r["character"] == character), None)
     if r is None:
-        name, i = f"{character}_outfit", 2
-        while any(x["name"] == name for x in scene.outfits):
-            name, i = f"{character}_outfit{i}", i + 1
-        new: dict[str, Any] = {"name": name, "character": character, "at": [float(v) for v in c.position], "spec": {}, "pieces": [], "fit": {}}
+        new: dict[str, Any] = {"name": outfit_name(scene, character), "character": character, "at": [float(v) for v in c.position], "spec": {}, "pieces": [], "fit": {}}
         scene.outfits.append(new)
         r = new
     follow(scene, r)
@@ -113,7 +121,9 @@ def join(scene, character: str, garment: str) -> dict:
         for other in scene.outfits:
             if other is not r:
                 other["pieces"] = [p for p in other["pieces"] if p != garment]
+                other["joined"] = [p for p in other.get("joined", []) if p != garment]
         r["pieces"].append(garment)
+        r["joined"] = [*r.get("joined", []), garment]  # placed by hand: no settings make it, so dressing anew keeps it
         tidy(scene)
     if not any(x["source"] == "character" and x["target"] == "cloth" for x in scene.coupling):
         scene.coupling.append({"source": "character", "target": "cloth", "mode": "one_way"})

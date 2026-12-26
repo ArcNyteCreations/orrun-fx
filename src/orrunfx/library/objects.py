@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Callable
-from dataclasses import fields
+from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Any
 
@@ -180,7 +180,12 @@ def capture(engine, names: list[str], files: Path) -> tuple[dict, list[str]]:
         data["show"] = shown if shown in keep else next(
             (k for k in [*nodes, *ends] if k in ends and set(_outs(g, k).values()) & set(MOVER)), None)
     if held:
-        d = scene.to_dict()
+        from ..cloth.closures import as_shut
+
+        d = {**scene.to_dict(), "garments": [asdict(as_shut(x)) for x in scene.garments]}  # a timed front is laid again by put
+        for sewn in d["garments"]:
+            for c in sewn["closures"]:
+                c.pop("snaps", None)
         lists = {f.name for f in fields(scene)}
         want = set(held)
         data["scene"] = {k: [o for o in v if isinstance(o, dict) and o.get("name") in want] for k, v in d.items()
@@ -368,6 +373,7 @@ def _free(taken: set[str], name: str) -> str:
 def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.Graph, list[str]], None]) -> dict:
     """Add a payload to the engine's scene, moved ``by``. ``note_use(graph, names)`` records where the copies came
     from. Returns {"names": {saved name: new name}, "notes"}. The caller makes it one undo step."""
+    from ..cloth.closures import set_times
     from ..core import assets as AS
     from ..core.commands import CommandError
     from ..scene.scene import Scene
@@ -467,6 +473,10 @@ def put(engine, data: dict, by: list[float], files: Path, note_use: Callable[[G.
         for o in extra.objects():
             scene.add(o)
         scene.attachments += extra.attachments
+        for g in extra.garments:
+            for c in list(g.closures):
+                if c.get("opens") or c.get("closes"):
+                    set_times(scene, g.name, c["name"], c.get("opens"), c.get("closes"), c.get("first", "top"))
         scene.joints = [*scene.joints, *extra.joints]
         _put_bricks(engine, data, names, by, files)
         engine._invalidate()

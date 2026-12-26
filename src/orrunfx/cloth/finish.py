@@ -221,7 +221,10 @@ def finished(g, x: np.ndarray) -> Drawn:
     f = _cached(key, levels, True)
     if f.open_at(x):
         f = _cached(key, levels, False)
-    p = f.points(x)
+    p = sheet = f.points(x)
+    if g.solidify and g.solid_offset:  # the sheet drawn moves across itself, and what is sewn on goes with it
+        half = np.full(len(g.panels), 0.5 * g.solid_thickness) if g.solid_thickness else half_thickness(g)
+        p = p + vertex_normals(p, f.mesh.triangles) * (float(g.solid_offset) * half[np.asarray(f.mesh.vertex_panel)])[:, None]
     thread, metal = [], []
     tr = _trims(key, levels, f.weld.max() + 1 < len(f.weld) or not len(f.pairs))
     if tr is not None:
@@ -242,7 +245,7 @@ def finished(g, x: np.ndarray) -> Drawn:
         return Drawn(p, none, np.zeros(0, np.int64), f.mesh.rest, thread, metal, extra, _rings(g, x, key))
     if not g.solidify:
         return Drawn(p, f.mesh.triangles, f.mesh.tri_panel, f.mesh.rest, thread, metal, extra)
-    return Drawn(*solid(g, f.mesh, p, up), thread, metal, extra)
+    return Drawn(*solid(g, f.mesh, sheet, up), thread, metal, extra)
 
 
 @lru_cache(maxsize=16)

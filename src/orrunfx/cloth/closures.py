@@ -36,7 +36,7 @@ def _shut(g: Garment, c: dict) -> None:
     if not held:
         return
     for f in g.fasteners:
-        if f.name in held.get("fasteners", {}):
+        if f.name in held.get("fasteners", {}) and f.to is None:
             f.to = tuple(held["fasteners"][f.name])
     if "seam" in held:
         from ..scene.scene import Seam
@@ -52,6 +52,36 @@ def as_shut(g: Garment) -> Garment:
     for c in g.closures:
         _shut(g, c)
     return g
+
+
+def after_edit(g: Garment, snaps: list[Snap]) -> tuple[list[Snap], list[str]]:
+    """Bring a garment's closures in line with its edited pattern: what lost its buttons or its seam is no closure any more, and
+    timed ones are laid again on the buttons and teeth there are now. Returns the scene's snaps and what to tell."""
+    panels = {p.name for p in g.panels}
+    kept, warns = [], []
+    shut = as_shut(g)
+    for c in g.closures:
+        if c["kind"] == "buttons":
+            c["fasteners"] = [f.name for f in shut.fasteners if f.name in c["fasteners"] and f.to and f.to[0] in panels]
+            there = bool(c["fasteners"])
+        else:
+            there = any((e.a, e.a_edge, e.b, e.b_edge) == (c["a"], c["a_edge"], c["b"], c["b_edge"]) for e in shut.seams
+                        if e.a in panels and e.b in panels)
+        if there:
+            kept.append(c)
+            continue
+        warns.append(f"the {c['kind']} {c['name']!r} is gone: nothing is left of it on the garment")
+        gone = set(c.get("snaps", ()))
+        snaps = [n for n in snaps if n.name not in gone]
+    g.closures = kept
+    if any(c.get("held") for c in kept):
+        s = Scene()
+        s.garments, s.snaps = [g], snaps
+        for c in kept:
+            if c.get("held"):
+                set_times(s, g.name, c["name"], c.get("opens"), c.get("closes"), c.get("first", "top"))
+        snaps = s.snaps
+    return snaps, warns
 
 
 def snap_names(g: Garment) -> set[str]:

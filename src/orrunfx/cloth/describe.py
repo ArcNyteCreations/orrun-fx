@@ -129,7 +129,7 @@ def _words(text: str) -> list[str]:
 
 
 def _clauses(text: str) -> list[list[str]]:
-    text = re.sub(r"\b(edged|bound|trimmed) (?:with|in) (\w+)", r", \2 binding, ", text.lower())
+    text = re.sub(r"\b(edged|bound|trimmed) (?:with|in) ([\w -]+?)\s*(?=[,;.]|\b(?:and|with|plus|over|under)\b|$)", r", \2 binding, ", text.lower())
     parts = re.split(r",|;|\.|\band\b|\bwith\b|\bplus\b|\bover\b|\bunder\b", text.lower())
     return [w for w in (_words(p) for p in parts) if w]
 
@@ -148,7 +148,10 @@ def _made(piece: Piece, words: list[str], head: str | None) -> list[str]:
         return bool(got)
 
     if piece.kind == "top":
-        if piece.sides != "open" and take(*OPEN_WORDS):
+        if "open" in words and has & {"side", "sides"}:  # sewn at the shoulders only, like a tabard
+            piece.sides, piece.sleeves, piece.opening = "open", "none", "none"
+            take("open", "side", "sides")
+        elif piece.sides != "open" and take(*OPEN_WORDS):
             piece.opening, piece.closure = "front", "none"
             take("front")
         elif piece.sides != "open" and take("button", "buttons", "buttoned", "toggle", "toggles"):
@@ -200,6 +203,7 @@ def parse_outfit(text: str, name: str = "character") -> tuple[Outfit, dict]:
     ignored: list[str] = []
     notes: list[str] = []
     first_top = ""
+    called: dict[int, str] = {}  # the garment word of each piece
 
     def last(kind: str | None = None) -> Piece | None:
         for p in reversed(pieces):
@@ -242,6 +246,7 @@ def parse_outfit(text: str, name: str = "character") -> tuple[Outfit, dict]:
             if kind == "top" and not alike:
                 first_top = head
             pieces.append(piece)
+            called[id(piece)] = head
             used.append(head)
         elif item:
             belt = last("belt")
@@ -286,7 +291,7 @@ def parse_outfit(text: str, name: str = "character") -> tuple[Outfit, dict]:
                     notes.append(f"{w}: hoods go on tops and cloaks (not on a {piece.kind}, nor with a collar)")
             elif w in COLLAR_WORDS or (w == "stand" and nxt == "collar"):
                 if piece.kind == "top" and not piece.hood:
-                    piece.collar = "shirt" if head in SHIRTS or (head is None and first_top in SHIRTS and piece is pieces[0]) else "stand"
+                    piece.collar = "shirt" if called.get(id(piece)) in SHIRTS else "stand"
                     used.append(w)
                 else:
                     ignored.append(w)
