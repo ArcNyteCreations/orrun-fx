@@ -24,13 +24,11 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListView,
@@ -55,6 +53,7 @@ from . import icons
 from .glass_tokens import qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
+from .stage import dialogs as DLG
 
 MIME = "application/x-orrunfx-library"  # a library ref, dragged out of the panel
 ICONS = {"object": "object_data", "model": "outliner_ob_mesh", "material": "shading_texture", "lighting": "radiobut_on",
@@ -166,11 +165,12 @@ class Tile(QStyledItemDelegate):
         p.restore()
 
 
-class SaveDialog(QDialog):
+class SaveDialog(DLG.GlassDialog):
     """Name, words and licence of something about to be saved."""
 
     def __init__(self, parent, what: str, name: str = "", now: dict | None = None):
         super().__init__(parent)
+        self.set_art("filebrowser")
         self.setObjectName("librarySave")
         self.setWindowTitle(what)
         now = now or {}
@@ -872,9 +872,9 @@ class LibraryPanel(QWidget):
         r = self.current()
         if r is None:
             return
-        name, ok = QInputDialog.getText(self, "Rename", "Name:", text=r["name"])
-        if ok and name.strip():
-            self.win.send_args("library_edit", {"ref": r["ref"], "name": name.strip()})
+        name = DLG.ask_name(self, "Rename", "Name", r["name"], "Rename")
+        if name:
+            self.win.send_args("library_edit", {"ref": r["ref"], "name": name})
 
     def _details(self) -> None:
         r = self.current()

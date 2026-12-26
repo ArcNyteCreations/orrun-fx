@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from ..core import render_options as RO
@@ -37,6 +37,7 @@ from ..core.render_camera import camera_of
 from ..audio.voice.onto_video import problem, sounds_of
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
+from .stage import dialogs as DLG
 
 
 # -- the shot -------------------------------------------------------------------------------------------------------
@@ -49,7 +50,7 @@ def view_camera(viewport, size: tuple[int, int] | None = None) -> O.ShotCamera:
     if size is None or not hasattr(viewport, "view_picture"):
         return out
     x, y, w, h = viewport.view_picture(size[0] / size[1])
-    W, H = float(max(1, viewport.width())), float(max(1, viewport.height()))
+    W, H = (float(v) for v in viewport.view_rect()[2:])
     out.fov = 2.0 * math.atan(h / H * math.tan(0.5 * out.fov))
     sx, sy = (x + 0.5 * w - 0.5 * W) / w, (0.5 * H - y - 0.5 * h) / w  # in picture widths
     if max(abs(sx), abs(sy)) > 1e-4:
@@ -536,11 +537,11 @@ def _scrolled(page: QWidget) -> QScrollArea:
     return s
 
 
-class RenderSettingsDialog(QDialog):
+class RenderSettingsDialog(DLG.GlassDialog):
     """Render > Render Settings: the scene's final render settings (one undo step when applied)."""
 
     def __init__(self, window, embedded: bool = False):
-        super().__init__(window)
+        super().__init__(window, "render_still", framed=not embedded)
         self.win = window
         self.embedded = embedded  # the Render tab of the right stack: Apply keeps it open, Revert reloads the scene's
         if embedded:
@@ -725,6 +726,8 @@ class RenderSettingsDialog(QDialog):
             buttons.accepted.connect(lambda: self.apply())
             buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
+        if not embedded:
+            self.resize(620, 680)
 
     def reload(self) -> None:
         """Show the scene's render settings (after an undo, a loaded scene or Revert)."""

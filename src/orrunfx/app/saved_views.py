@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QInputDialog, QMenu
+from PySide6.QtWidgets import QMenu
+from .stage import dialogs as DLG
 
 KEYS = 9
 
@@ -35,8 +36,8 @@ class SavedViews:
         """Keep the view on screen; with no name given, ask for one."""
         now = self.now()  # (as it is now, however long the name takes)
         if name is None:
-            name, ok = QInputDialog.getText(self.win, "Save View", "Name (one that is taken is replaced):", text=self._free_name())
-            if not ok:
+            name = DLG.ask_name(self.win, "Save View", "Name", self._free_name(), "Save", "A name that is taken is replaced.")
+            if name is None:
                 return
         if name.strip():
             self.win.send_args("save_view", {"name": name.strip(), **now})
@@ -61,8 +62,8 @@ class SavedViews:
     def rename(self, i: int, to: str | None = None) -> None:
         old = self.views()[i]["name"]
         if to is None:
-            to, ok = QInputDialog.getText(self.win, "Rename View", "Name:", text=old)
-            if not ok:
+            to = DLG.ask_name(self.win, "Rename View", "Name", old, "Rename")
+            if to is None:
                 return
         if to.strip() and to.strip() != old:
             self.win.send_args("rename_view", {"name": old, "to": to.strip()})

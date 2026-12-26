@@ -100,12 +100,11 @@ def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
 
 
 def test_without_the_compiled_core_the_app_says_so_and_closes(monkeypatch, capsys):
-    from PySide6.QtWidgets import QMessageBox
-
+    from orrunfx.app.stage import dialogs
     from orrunfx.core import native
 
     said = []
-    monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: said.append(text))
+    monkeypatch.setattr(dialogs, "tell", lambda parent, title, text, **k: said.append(text))
     assert M.compiled_core_works() and not said
     monkeypatch.setattr(native, "_core", None)
     assert main([]) == 1

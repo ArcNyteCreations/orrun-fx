@@ -73,12 +73,28 @@ round of bots and judges on the whole app, and replaces the sideways words, the 
   Pattern the arm's own top edge goes up and the panel lies in that same glass, with no glass or outline of its own. Nothing sits
   on top of the L. The strip of buttons under it never moves, and the panel stops at the sidebar, so a node's settings can be
   changed with the graph open. Drag the top edge for height.
-- **Two panels share the arm** side by side, with one line between them to drag (double-click: even halves). Library, Map and
-  Pattern go beside the graph or the timeline by themselves; any other two through a panel's Split button or Shift+click on a
-  panel's button. The newest is on the right.
+- **Up to four panels share the arm** side by side, as many as fit at 280 px each, with a line between them to drag (double-click: even
+  shares). Library, Map and Pattern go beside the graph or the timeline by themselves; any others through a panel's Split button or
+  Shift+click on a panel's button. The newest is on the right. The picker at the start of a panel's title row puts another panel in its place.
+- **Split areas** (owner, 2026-12-26: "Keep the two Ls, split inside them"; drawings `ui/mockups/v6-split-areas/a-*.png`; `app/areas.py`,
+  `app/area_layouts.py`, `stage/areas_ui.py`, `app/view_panes.py`): the room between the Ls divides into areas. The top bar, the tool
+  column and the sidebar stay.
+  - An area shows a view or an editor (Nodes, Timeline, Curves, Spreadsheet, Library, Map). The picker at the start of its header changes
+    that, splits it, fills the room with it or closes it. An editor is open once: picked again elsewhere, the two change places.
+  - Drag an area's lower corner into it to split it there, or over the area beside it to join them. Drag a border to resize, double-click
+    it for even halves, right-click it for Split, Join and Swap. The Window menu has the same, Toggle Quad View (Ctrl+Alt+Q) and Reset Areas.
+  - Every view has a camera, a shading and a camera to look through of its own. **The view under the mouse is the live one**: tools, keys and
+    menus work in it, and it has the lighter outline. A tool that holds the mouse stays in its view until it is done.
+  - The first view wears the full header. The others have a short one: picker, which view it is, four shadings, axis ball.
+  - Ctrl+Space fills the room with the area under the mouse, and again brings all back. With one view it folds the panels away.
+  - One view alone fills the window under the glass, and is lifted for an open panel. With several, each has its own room and none is lifted.
+  - Workspaces open with what their job needs once the window is 1600 px wide: Animation a big view, the shot's camera and a close-up over
+    Timeline and Curves; Texturing a big view, a close-up and the top over Nodes; Rigging a big view and the front. A layout you change is
+    kept for that workspace. Views keep their side and shading between sessions, not a place in a scene.
+  - One GPU view draws them all. Never make a second one for another area.
 - **The tool column ends above the raised arm**: it goes two icons wide when it must, as Blender's does. Only a column that is
   still too long keeps the arm out of the corner.
-- **The list answers the view's keys** (Shift+D, G, R, S, I, X, F2), and a right click on a row opens the Object menu.
+- **The list answers the view's keys** (Shift+D, G, R, S, I, X, F2), and a right click on a row opens the same menu as on the thing in the view.
 - **The floor is off in a new scene** (overlays menu, Render page); the grid shows instead. Older scenes keep theirs.
 - **Standard words.** A label uses the word Blender uses for the same thing (Parent, Insert Keyframe, Material), or
   another 3D app's when Blender has none, and never Blender's word for something else (Follow Path needs a curve there). No sentences or home-made phrases as names; the tooltip explains, and search takes the plain words.
@@ -200,6 +216,14 @@ key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB
   re-judge's "cyan while focused").
 - **The step ladder** (`app/ladder.py`). Hold the mouse still on a number: a column of steps (100 to 0.0001) opens. Move up
   or down to pick one, then sideways to change the number by it. A drag that starts at once scrubs; a click types.
+- **Right-click menus** (`app/context_menus.py`). One place builds them all, from what was clicked: a shape, a person, a lamp, a camera, several,
+  an empty spot, a corner, edge or face in Edit Mode, a posed control, a node, a list row. A title row names it, at most 14 rows
+  (`MOST`), first what only that kind of thing has, and All Object Actions last holds the rest. A row that can't work now is left out.
+- **Pop-up windows** (`app/stage/dialogs.py`). Every one is a `GlassDialog`: glass frame, a title row with a picture, the main button on the right, Esc closes.
+  Ask with `ask_name`, `ask_number`, `confirm`, `choose` and `tell`; `QMessageBox` and `QInputDialog` are not used (a test checks).
+- **Menus** (`app/quick_menus.py`). A letter typed in the Add, Object or Select menu searches everything in it. A row whose tip ends with a key of
+  the keymap, "(Shift+D)", shows that key while the menu is open. The Add menu stays one screen: a new kind goes into a submenu.
+- **Names**. Text for the user goes through `MainWindow.notice` or `in_words`, which turn ids (`field_box1_cut`) into the names on screen.
 - **Defaults** (`app/setting_fields.py`). A white bar in front of a setting's name says it is changed. Right-click has Reset
   to Default Value, Reset All to Default Values, Copy and Paste; over a field, Backspace, Ctrl+C and Ctrl+V do the same. A
   panel that makes its own number fields calls `win.setting_fields.track_spin`. Reset All and presets leave alone where a

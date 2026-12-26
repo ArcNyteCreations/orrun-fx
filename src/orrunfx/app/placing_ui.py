@@ -20,6 +20,7 @@ from ..core.placing_commands import HOW, MOST, SHAPES, VIEWS
 from ..core.render_options import Option, whole
 from .icons import icon
 from .option_form import OptionForm
+from .stage import dialogs as DLG
 
 FILES = "Pictures and videos (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.mp4 *.mov *.mkv *.webm);;All files (*)"
 SIDES = {"front": "Front", "right": "Side (right)", "left": "Left", "back": "Back", "top": "Top"}
@@ -54,11 +55,12 @@ HANG = {
 READY = {"hang": Option("Hang", pick("What", PN.HANG[1:], "Pick objects together with the cable to hang those instead"), PN.HANG[1])}
 
 
-class Ask(QDialog):
+class Ask(DLG.GlassDialog):
     """A few words, the settings, and a button that says what happens."""
 
     def __init__(self, parent, title: str, words: str, options: dict, go: str, now: dict | None = None):
         super().__init__(parent)
+        self.set_art("physics")
         self.setObjectName("placingAsk")
         self.setWindowTitle(title)
         lay = QVBoxLayout(self)
@@ -70,17 +72,18 @@ class Ask(QDialog):
         lay.addWidget(self.form, 1)
         self.buttons = _buttons(self, go)
         lay.addWidget(self.buttons)
-        self.resize(420, 420)
+        self.resize(420, 210 + 26 * min(len(options), 10))
 
     def values(self) -> dict:
         return self.form.values()
 
 
-class AskPictures(QDialog):
+class AskPictures(DLG.GlassDialog):
     """Which picture stands on which side, and how tall what they show is."""
 
     def __init__(self, parent, files: dict[str, str], start: str = ""):
         super().__init__(parent)
+        self.set_art("shading_texture")
         self.setObjectName("placingPictures")
         self.setWindowTitle("Front and Side Pictures")
         self._start = start

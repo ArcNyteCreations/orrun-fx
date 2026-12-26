@@ -17,7 +17,6 @@ from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -32,6 +31,7 @@ from PySide6.QtWidgets import (
 from ..components import store
 from ..components.manifest import Component, Manifest, load
 from .theme import TOKENS
+from .stage import dialogs as DLG
 
 T = TOKENS
 
@@ -53,9 +53,7 @@ def eta(seconds: float) -> str:
 
 
 STYLE = f"""
-QDialog#components {{ background: {T["bg.panel"]}; }}
 QScrollArea#list, QWidget#listBody {{ background: {T["bg.panel"]}; border: none; }}
-QLabel#heading {{ color: {T["text.hi"]}; font-size: 18px; font-weight: 600; }}
 QLabel#sub, QLabel#purpose, QLabel#meta {{ color: {T["text.dim"]}; }}
 QLabel#group {{ color: {T["text.faint"]}; font-size: {T["size.sm"]}px; font-weight: 600; letter-spacing: 1px;
                padding-top: 8px; }}
@@ -72,8 +70,6 @@ QProgressBar[kind="done"]::chunk {{ background: {T["state.cached"]}; }}
 QProgressBar[kind="failed"]::chunk {{ background: {T["state.error"]}; }}
 QProgressBar#total {{ max-height: 12px; min-height: 12px; border-radius: 6px; }}
 QProgressBar#total::chunk {{ border-radius: 6px; }}
-QPushButton#primary {{ background: {T["accent"]}; color: {T["text.hi"]}; font-weight: 600; padding: 6px 16px; }}
-QPushButton#primary:disabled {{ background: {T["bg.button"]}; color: {T["text.disabled"]}; }}
 """
 
 
@@ -300,7 +296,7 @@ class UpdateWorker(QObject):
         self.finished.emit(found)
 
 
-class ComponentsDialog(QDialog):
+class ComponentsDialog(DLG.GlassDialog):
     """The setup window. ``install_done`` fires with {id: error or None} after each run."""
 
     install_done = Signal(object)
@@ -308,7 +304,7 @@ class ComponentsDialog(QDialog):
     def __init__(self, parent=None, manifest: Manifest | None = None, first_run: bool = False):
         super().__init__(parent)
         self.setObjectName("components")
-        self.setWindowTitle("orrun-fx · Components")
+        self.setWindowTitle("Finish Setting Up orrun-fx" if first_run else "Components")
         self.setStyleSheet(STYLE)
         self.resize(880, 680)
         self.manifest = manifest or load()
@@ -319,9 +315,6 @@ class ComponentsDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 20, 24, 16)
         outer.setSpacing(8)
-        head = QLabel("Finish setting up orrun-fx" if first_run else "Components")
-        head.setObjectName("heading")
-        outer.addWidget(head)
         sub = QLabel("These free tools and models plug into orrun-fx and InsideOut. Pick what you want and "
                      "setup fetches it, checks it and puts it in place. Each one keeps its own licence.")
         sub.setObjectName("sub")
@@ -388,12 +381,12 @@ class ComponentsDialog(QDialog):
         self.close_button = QPushButton("Later" if first_run else "Close")
 
         self.close_button.clicked.connect(self.close)
-        foot.addWidget(self.close_button)
         self.go = QPushButton()
-        self.go.setObjectName("primary")
+        self.go.setProperty("role", "main")
         self.go.setDefault(True)
         self.go.clicked.connect(self.start)
         foot.addWidget(self.go)
+        foot.addWidget(self.close_button)
         outer.addLayout(foot)
         self.refresh()
 

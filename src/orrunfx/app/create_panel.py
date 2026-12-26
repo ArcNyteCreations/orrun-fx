@@ -14,9 +14,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QDialogButtonBox,
     QButtonGroup,
     QComboBox,
-    QDialog,
     QDoubleSpinBox,
     QFrame,
     QGridLayout,
@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 from .icons import pixmap
 from .skin_page import SkinPage
 from .widgets import PropPanel
+from .stage import dialogs as DLG
 
 STEPS = 100  # slider ticks per sigma
 TIER_LABELS = {"hero": "Hero", "background": "Background", "crowd": "Crowd", "far": "Far"}
@@ -451,7 +452,7 @@ class CreatePanel(QWidget):
             signal.emit(it.data(Qt.UserRole))
 
 
-class NewCharacterDialog(QDialog):
+class NewCharacterDialog(DLG.GlassDialog):
     """New Character: a name, hero or background, where the shape starts, and the final output."""
 
     STARTS = (("base", "Base body", "The average body: shape it with the sliders"),
@@ -460,13 +461,13 @@ class NewCharacterDialog(QDialog):
 
     def __init__(self, parent, name: str, presets: list[dict], taken: set[str]):
         super().__init__(parent)
+        self.set_art("person")
         self.setWindowTitle("New Character")
         self.setObjectName("panel")
         self.taken = taken
         v = QVBoxLayout(self)
         v.setContentsMargins(16, 14, 16, 14)
         v.setSpacing(10)
-        v.addWidget(_label("New character", "title"))
         v.addWidget(_label("One body feeds both outputs: the posed mesh (Poly) and the posed surfels (Splat).",
                            "faint", wrap=True))
         g = QGridLayout()
@@ -500,12 +501,12 @@ class NewCharacterDialog(QDialog):
         v.addLayout(g)
         self.error = _label("", "faint")
         v.addWidget(self.error)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(_button("Cancel", self.reject))
-        self.ok = _button("Create", self._accept, primary=True)
-        row.addWidget(self.ok)
-        v.addLayout(row)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.ok = box.button(QDialogButtonBox.StandardButton.Ok)
+        self.ok.setText("Create")
+        box.accepted.connect(self._accept)
+        box.rejected.connect(self.reject)
+        v.addWidget(box)
         self.name_edit.textChanged.connect(self._check)
         for b in self.start.buttons.values():
             b.toggled.connect(self._check)

@@ -175,7 +175,7 @@ def test_undo_redo_from_the_window(app, window):
     assert not window.redo_btn.isEnabled()
     window._edit("heavy", "density", None, 2200.0)
     wait(app, lambda: not window.busy)
-    assert window.undo_btn.isEnabled() and "heavy.density" in window.undo_btn.toolTip()
+    assert window.undo_btn.isEnabled() and "heavy: density" in window.undo_btn.toolTip()
     window.undo()
     wait(app, lambda: "Undid" in window.notice_label.text())  # (it goes after 5 s, simulating the tank again can take longer)
     wait(app, lambda: not window.busy)

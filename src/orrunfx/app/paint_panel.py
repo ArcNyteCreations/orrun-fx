@@ -17,15 +17,12 @@ from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
-    QColorDialog,
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QGridLayout,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
@@ -41,6 +38,8 @@ from .sculpt_mode import col
 from .stage.components import GlassFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
+from .stage import dialogs as DLG
+from .widgets import pick_colour
 
 RADIUS = ParamSpec("Radius", "px", 2, 600, 2, 200, 1, 0)
 UNIT = ParamSpec("Value", "", 0, 1, 0, 1, 0.01, 2)
@@ -51,7 +50,10 @@ STEADY = ParamSpec("Steady", "px", 0, 200, 0, 60, 1, 0)
 COPIES = ParamSpec("Copies", "", 1, 64, 1, 16, 1, 0)
 KIND_WORDS = {"fill": "Fill", "paint": "Paint", "folder": "Folder", "filter": "Filter"}
 FILTER_WORDS = {"blur": "Blur", "sharpen": "Sharpen", "warp": "Warp", "levels": "Levels", "hue": "Hue and Saturation"}
-DETAIL_WORDS = {0: "Detail: Field's own", -1: "Detail: Auto", 8: "Detail: 8", 16: "Detail: 16", 32: "Detail: 32"}
+DETAIL_WORDS = {0: "Detail: Same as Shape", -1: "Detail: Auto", 8: "Detail: Low", 16: "Detail: Medium", 32: "Detail: High"}
+DETAIL_TIPS = {0: "As fine as the shape's surface already is (low on a new shape)", -1: "Fine enough for the smallest brush stroke in it",
+               8: "8 texels a tile: big soft marks, least memory", 16: "16 texels a tile: 4 times the memory of Low",
+               32: "32 texels a tile: small sharp marks, 16 times the memory of Low"}
 MAX_ROWS = 100  # layers listed in the box
 MIN_ROWS_H = 66  # px of the layer list always in sight
 EXPORT_DIR = Path.home() / "Orrun FX" / "exports"
@@ -242,11 +244,12 @@ class PaintPanel(GlassFrame):
         lay.addLayout(row)
         row = QHBoxLayout()
         row.setSpacing(2)
-        self.detail_btn = StageButton("", "Texel detail of this object's paint: finer for small marks (more memory)")
+        self.detail_btn = StageButton("", "How fine this object's paint is: finer for small marks, at more memory")
         self.detail_btn.setObjectName("paintDetailMenu")
         dm = QMenu(self)
         for k, word in DETAIL_WORDS.items():
-            dm.addAction(word.split(": ")[1], lambda k=k: mode.send("paint_detail", detail=k))
+            dm.addAction(word.split(": ")[1], lambda k=k: mode.send("paint_detail", detail=k)).setToolTip(DETAIL_TIPS[k])
+        dm.setToolTipsVisible(True)
         self.detail_btn.setMenu(dm)
         self.export_btn = StageButton("Export", "Bake and write the painted object for another app")
         self.export_btn.setObjectName("paintExportMenu")
@@ -416,7 +419,7 @@ class PaintPanel(GlassFrame):
         self.mode.refresh()
 
     def _choose_colour(self) -> None:
-        c = QColorDialog.getColor(QColor.fromRgbF(*self.mode.color), self, "Brush colour")
+        c = pick_colour(QColor.fromRgbF(*self.mode.color), self, "Brush Colour")
         if c.isValid():
             self.mode.set_color([c.redF(), c.greenF(), c.blueF()])
 
@@ -494,9 +497,9 @@ class PaintPanel(GlassFrame):
         if self.mode.layer is None:
             self.mode.win.notice("Pick the layer or folder to save first", 4000)
             return
-        name, ok = QInputDialog.getText(self, "Save smart material", "Name on your shelf:")
-        if ok and name.strip():
-            self.mode.send("paint_save_smart", name=name.strip(), layers=[self.mode.layer])
+        name = DLG.ask_name(self, "Save Smart Material", "Name on your shelf", go="Save")
+        if name:
+            self.mode.send("paint_save_smart", name=name, layers=[self.mode.layer])
 
     def _fill_layer_menu(self) -> None:
         m, mode = self.layer_btn.menu(), self.mode
@@ -536,9 +539,9 @@ class PaintPanel(GlassFrame):
         self.mode.send("paint_move_layer", index=path, to=".".join([*parts[:-1], str(to)]))
 
     def _rename(self, path: str, old: str) -> None:
-        name, ok = QInputDialog.getText(self, "Rename layer", "Name:", text=old)
-        if ok and name.strip():
-            self.mode.send("paint_set_layer", index=path, changes={"name": name.strip()})
+        name = DLG.ask_name(self, "Rename Layer", "Name", old, "Rename")
+        if name:
+            self.mode.send("paint_set_layer", index=path, changes={"name": name})
 
     def export_menu(self) -> QMenu:
         from ..paint.export import PRESETS
@@ -575,15 +578,15 @@ class PaintPanel(GlassFrame):
             self.mode.win.notice("AI texturing is off: set up a backend first (AI > Set Up AI Texturing)", 6000)
             self.ai_setup()
             return
-        prompt, ok = QInputDialog.getText(self, "AI texture", "What to paint (\"rusty green steel, scratched\"):")
-        if ok and prompt.strip():
-            self.mode.send("paint_ai_texture", prompt=prompt.strip())
+        prompt = DLG.ask_name(self, "AI Texture", "What to paint", go="Paint", words="For example: rusty green steel, scratched.", tall=True)
+        if prompt:
+            self.mode.send("paint_ai_texture", prompt=prompt)
 
     def ai_setup(self) -> None:
         AISetup(self).open()
 
 
-class AISetup(QDialog):
+class AISetup(DLG.GlassDialog):
     """Preferences > AI texturing: one backend (a ComfyUI server, an HTTP image endpoint or the optional local
     model). Keys stay in an environment variable; a service on another machine needs the consent tick."""
 
@@ -592,11 +595,13 @@ class AISetup(QDialog):
         from ..paint import ai
 
         self.setObjectName("paintAISetup")
-        self.setWindowTitle("AI texturing")
+        self.set_art("tpaint_hlt")
+        self.setMinimumWidth(520)
+        self.setWindowTitle("AI Texturing")
         cfg = ai.load_config()
         cur = (cfg.get("backends") or {}).get(cfg.get("default", ""), {})
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Off until you set it up. Orrun FX sends depth and normal pictures of the object "
+        lay.addWidget(DLG.words_label("Off until you set it up. Orrun FX sends depth and normal pictures of the object "
                              "(never the scene file) to the backend you pick, and paints what comes back as an "
                              "ordinary layer you can edit."))  # fmt: skip
         form = QFormLayout()
@@ -617,7 +622,7 @@ class AISetup(QDialog):
         form.addRow("Key variable (env)", self.key_env)
         lay.addLayout(form)
         lay.addWidget(self.send_ok)
-        lay.addWidget(QLabel("Local: install \"AI texturing (SDXL + depth ControlNet)\" in Help > Components "
+        lay.addWidget(DLG.words_label("Local: install \"AI texturing (SDXL + depth ControlNet)\" in Help > Components "
                              "(optional, about 13 GB, licence with use rules you accept there)."))  # fmt: skip
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.save)

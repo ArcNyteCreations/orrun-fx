@@ -848,6 +848,11 @@
    "node": "required"
   },
   "clear_node_cache": {},
+  "clear_transforms": {
+   "frame": "optional",
+   "objects": "required",
+   "what": "required"
+  },
   "cloth_plan": {
    "preview": "optional"
   },

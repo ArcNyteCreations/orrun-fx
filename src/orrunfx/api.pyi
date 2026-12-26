@@ -1210,6 +1210,14 @@ def key_objects(objects: list, frame: float, what: str = 'all') -> dict:
     [group: objects; changes the scene (undoable)]
     """
 
+def clear_transforms(objects: list, what: str, frame: float | None = None) -> dict:
+    """
+    Set the location or rotation of several shapes back to 0, or their scale to 1: ``what`` is location, rotation or
+    scale. Keyed ones are keyed at ``frame``. One undo step.
+
+    [group: objects; changes the scene (undoable)]
+    """
+
 def add_constraint(objects: Any, type: str, target: str = '', part: str = '', values: dict | None = None, frame: float = 0.0) -> dict:
     """
     Make objects aim at, travel along or trail behind something; keyed moves of what they follow are followed on every frame.

@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from ..core.setting_commands import MISSING
 from .lamp_controls import LampControls, SoloRow
+from .person_panel import SidebarTabs
 
 MY_PRESETS = "My Presets"
 LAMP_KINDS = ("area", "spot", "point", "sun")
@@ -85,6 +86,11 @@ class LightingPanel(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("lightingTabs")
+        bar = SidebarTabs()
+        bar.setStyleSheet("font-size: 12px;")
+        self.tabs.setTabBar(bar)
+        self.tabs.setUsesScrollButtons(False)
+        bar.setExpanding(True)
         lay.addWidget(self.tabs)
         self.tabs.addTab(self._presets_tab(), "Presets")
         self.tabs.addTab(self._lamps_tab(), "Lamps")
@@ -136,6 +142,7 @@ class LightingPanel(QWidget):
         v.addWidget(self.preset_view)
         self.preset_grid = QGridLayout()
         self.preset_grid.setSpacing(4)
+        self.preset_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
         holder = QWidget()
         holder.setLayout(self.preset_grid)
         scroll = QScrollArea()
@@ -160,26 +167,44 @@ class LightingPanel(QWidget):
         if group == MY_PRESETS:
             self._fill_mine()
             return
-        for i, p in enumerate(LT.presets(group)):
+        for p in LT.presets(group):
             b = QPushButton(p.label)
             b.setObjectName(f"lightPreset_{p.name}")
             b.setCheckable(True)
             b.setToolTip(p.about)
             b.clicked.connect(lambda _=False, n=p.name: self.apply_preset(n))
-            self.preset_grid.addWidget(b, i // 2, i % 2)
             self.preset_buttons[p.name] = b
+        self._lay_out(list(self.preset_buttons.values()))
         self._mark_preset(self.lighting().get("preset", ""))
+
+    HALF = 142  # px: what a button gets with two side by side in the sidebar
+
+    def _lay_out(self, buttons: list[QPushButton]) -> None:
+        """Two in a row; one whose name needs more room has a row of its own, so none is cut off at the sidebar's edge."""
+        row, col = 0, 0
+        for b in buttons:
+            b.ensurePolished()
+            wide = b.sizeHint().width() > self.HALF
+            if wide and col:
+                row, col = row + 1, 0
+            self.preset_grid.addWidget(b, row, col, 1, 2 if wide else 1)
+            b.setMinimumWidth(1)  # a name of the user's own can be longer than the sidebar
+            row, col = (row, 1) if not wide and col == 0 else (row + 1, 0)
+        for c in (0, 1):
+            self.preset_grid.setColumnStretch(c, 1)
 
     def _fill_mine(self) -> None:
         mine = [p["name"] for p in self.win.engine.list_setting_presets("lighting")["presets"]]
-        for i, name in enumerate(mine):
+        buttons = []
+        for name in mine:
             b = QPushButton(name.replace("&", "&&"))
             b.setObjectName("myLightPreset")
             b.setToolTip("Light the shot with this one. Right-click to delete it")
             b.clicked.connect(lambda _=False, n=name: self.win._graph_edit("apply_setting_preset", name=n))
             b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             b.customContextMenuRequested.connect(lambda pos, b=b, n=name: self._mine_menu(n).popup(b.mapToGlobal(pos)))
-            self.preset_grid.addWidget(b, i // 2, i % 2)
+            buttons.append(b)
+        self._lay_out(buttons)
         if not mine:
             none = QLabel("None yet. Light the shot, then Save Preset… keeps it here")
             none.setObjectName("faint")
@@ -266,7 +291,8 @@ class LightingPanel(QWidget):
             form.addRow(label, b)
             self.win.setting_fields.track_spin(b, None, label, LAMP_DEFAULTS.get(key, MISSING))
             self.lamp_boxes[key] = b
-        self.normalize_box = QCheckBox("Normalize (power stays the same when the size changes)")
+        self.normalize_box = QCheckBox("Normalize")
+        self.normalize_box.setToolTip("The lamp gives the same light whatever its size")
         self.normalize_box.toggled.connect(lambda on: self._set(normalize=bool(on)))
         form.addRow("", self.normalize_box)
         self.where_label = QLabel()
