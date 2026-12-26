@@ -8029,7 +8029,8 @@ class MainWindow(QMainWindow):
 
     def _fill_shape(self, end: str, base: str) -> None:
         """The rest of an object's own settings: the shapes and steps that make it."""
-        if G.type_for(self.engine.get_node(base)).category == "field":
+        node = self.engine.scene.graph["nodes"].get(base)  # an edit still running may have deleted it: the next fill shows that
+        if node is not None and G.type_for(node).category == "field":
             from . import shapes_panel
 
             shapes = shapes_panel.build(self, end)
