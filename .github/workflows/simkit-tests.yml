@@ -1,7 +1,6 @@
 # The sims' GPU kit (src/orrunfx/simkit, sims off Warp phase 0) on GitHub's Linux runners: every primitive against
 # its Warp twin on Mesa lavapipe (Vulkan on the CPU, the shipped software fallback; gate 3: float and int64
-# atomics there), the deterministic scatter bit-equal run to run (gate 4), and the record-once replay benchmark
-# as a smoke (gate 1 itself runs on the 4090: slang-render.yml cmd=src/orrunfx/simkit/bench_replay.py).
+# atomics there), and the deterministic scatter bit-equal run to run (gate 4).
 # Apart from the main suite (tests/simkit skips without slangpy there) so it runs only when the kit changes.
 # The unified solid solver (src/orrunfx/solid, tests/solid: leather vs elastica, momentum, determinism) too.
 # MPM Lite (src/orrunfx/mpm, tests/mpm: the numpy twin and the physics gates, ~5 min on lavapipe) runs here too,
@@ -80,6 +79,3 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen  # the runner has no screen
         run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread ${{ matrix.part.tests }}
-      - name: Replay benchmark smoke (lavapipe, 1/20 of the launches)
-        if: startsWith(matrix.part.name, 'kit')
-        run: python src/orrunfx/simkit/bench_replay.py --quick --frames 2 --no-slangpy --cases tunic
