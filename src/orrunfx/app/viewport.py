@@ -2356,7 +2356,7 @@ class Viewport(ViewportControls, QWidget):
                 gas_rgb = np.broadcast_to(np.array(VM.object_colour("gas", 0, self.color_by)), (len(snap.gas_points), 3))
         for _, kind, payload in items:
             if kind == 0:
-                xy, z, k = payload
+                xy, z, k = cast(Any, payload)
                 if z <= 0.01:
                     continue
                 r = max(1.0, radius * s / z)

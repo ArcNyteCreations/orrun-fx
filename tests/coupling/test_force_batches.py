@@ -61,3 +61,14 @@ def test_a_shorter_batch_is_added_to_the_first_bodies():
 
     for batches in ([batch(1, (1, 0, 0)), batch(3, (0, 2, 0))], [batch(3, (0, 2, 0)), batch(1, (1, 0, 0))]):
         np.testing.assert_allclose(sum_batches(batches).force.numpy(), [[1, 2, 0], [0, 2, 0], [0, 2, 0]])
+
+
+def test_the_inertia_water_gives_a_body_survives_a_second_push():
+    """Foam in water with the wind on it: only the water gives added mass, for the bodies it knows."""
+    def batch(n, added=None):
+        a = wp.full(n, wp.vec3(1, 0, 0), dtype=wp.vec3, device="cpu")
+        return ForceBatch(a, wp.clone(a), wp.array(added, dtype=float, device="cpu") if added is not None else None)
+
+    out = sum_batches([batch(3), batch(2, [4.0, 5.0]), batch(1, [1.0])])
+    np.testing.assert_allclose(out.added_mass.numpy(), [5, 5, 0])
+    assert sum_batches([batch(3), batch(3)], out).added_mass is None  # nothing of an earlier step stays

@@ -437,7 +437,9 @@ class LiquidSolver:
         out: dict[str, Any] = {"dt": np.float64(t.dt)}
         out |= {f"box/{s}/{i}": a for s, rec in t.boxes.items() for i, a in enumerate(rec)}
         for s, f in t.last_forces.items():
-            out |= {f"force/{s}": f.force.numpy(), f"torque/{s}": f.torque.numpy(), f"added/{s}": cast(Any, f.added_mass).numpy()}
+            out |= {f"force/{s}": f.force.numpy(), f"torque/{s}": f.torque.numpy()}
+            if f.added_mass is not None:
+                out[f"added/{s}"] = f.added_mass.numpy()
         out |= {f"went/{s}": v for s, v in t.went.items()}
         out |= {k: v for k, v in (("pushed", t.pushed), ("sheet_j", t.sheet_j)) if v is not None}
         if t.last_sheet is not None:
@@ -458,7 +460,8 @@ class LiquidSolver:
         t.boxes = {s: tuple(got[f"box/{s}/{i}"] for i in range(2)) for s in {k.split("/")[1] for k in got if k.startswith("box/")}}
         for s in (k[6:] for k in got if k.startswith("force/")):
             f, tq = (cast(Any, wp.array)(got[f"{kind}/{s}"], dtype=wp.vec3, device=self.device) for kind in ("force", "torque"))
-            t.last_forces[s] = ForceBatch(f, tq, wp.array(got[f"added/{s}"], dtype=float, device=self.device))
+            added = got.get(f"added/{s}")
+            t.last_forces[s] = ForceBatch(f, tq, wp.array(added, dtype=float, device=self.device) if added is not None else None)
         t.went = {k[5:]: v for k, v in got.items() if k.startswith("went/")}
         t.pushed, t.sheet_j = True if "pushed" in got else None, got.get("sheet_j")
         if "last_sheet/0" in got:
@@ -835,6 +838,7 @@ class LiquidSolver:
         self.frame_calls += 1
         self._t.dt = 0.0  # no new reaction forces unless the water steps now
         if self.asleep or self.frozen:
+            self._t.went = {}  # (a body's speed from before is no speed of a step ago)
             self.slept_calls += 1
             if self.frozen and self._policy == "catch_up" and not self.asleep:
                 self.missed += dt
