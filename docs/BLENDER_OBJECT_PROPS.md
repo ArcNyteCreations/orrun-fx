@@ -32,7 +32,7 @@ names a Blender property this table does not list.
 | Relations | `constraints[Child Of].use_location_x` | Have | Lens > Object > Relations: Follows place, turn, scale (`parent_takes`) |
 | Relations | `constraints[Child Of].influence` | Have | attach, hand on and let go from a frame on (`parent_later`); gap: a share between 0 and 1 |
 | Relations | `parent_vertices` | Have | Part (`parent_part`): 1 or 3 points of a shape's mesh; gap: points of cloth or of a character's skin |
-| Relations | `track_axis` | Gap | gap: tracking lives in Constraints (not built) |
+| Relations | `track_axis` | Have | set on the Track To constraint itself (docs/CONSTRAINTS.md) |
 | Relations | `up_axis` | Gap | gap: as above |
 | Relations | `pass_index` | Have | Lens > Object > Relations: Pass index (`pass_index`, stored) |
 | Collections | `users_collection` | Have | Lens > Object > Groups: Groups (`sets`); Lens > Object > Groups: Layer (`layer`, stored) |
@@ -76,7 +76,7 @@ names a Blender property this table does not list.
 | Custom properties | `id_properties` | Have | custom (CUSTOM tray) |
 | Data | `data` | Have | Data tray (the object's type settings) and Field model |
 | Modifiers | `modifiers` | Have | Nodes tray (the Graph chain replaces the stack) |
-| Constraints | `constraints` | Gap | gap: Constraints tray once constraints exist |
+| Constraints | `constraints` | Have | Object > Constraints (`constraints`): Track To, Follow Path, Lag and the others (docs/CONSTRAINTS.md) |
 | Materials | `material_slots` | Gap | gap: Materials tray once the shader graph lands (parity map 3.6) |
 | Physics | `rigid_body` | Have | Data tray (rigid box density, velocity) and the Simulate bench |
 | Physics | `collision` | Have | Data tray (mesh collider friction, hold) |

@@ -69,6 +69,7 @@ def test_parts_materials_and_joints_come_in_from_the_usd(tmp_path):
     assert np.allclose(hinge.point, (0.5, 0.0, 1.75)) and np.allclose(np.abs(hinge.axis), (0, 0, 1))
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_an_imported_rig_holds_and_a_weak_weld_seam_lets_go(tmp_path):
     e = Engine()
     e.new_scene()
@@ -89,6 +90,7 @@ def test_an_imported_rig_holds_and_a_weak_weld_seam_lets_go(tmp_path):
     assert weak.sim.solvers["rigid"].piece_transforms("w_Pane")[0][2] < 1.5  # pane and flap fall
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_joint_commands_check_their_input_and_undo(tmp_path):
     e = Engine()
     e.new_scene()

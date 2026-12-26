@@ -89,6 +89,9 @@ import lens;
 #ifndef FEAT_LINE  // drawn lines (controls.py LineStyle)
 #define FEAT_LINE 0
 #endif
+#ifndef FEAT_SHOWN  // lamps the camera sees
+#define FEAT_SHOWN 0
+#endif
 #ifndef FEAT_GRAPH  // looks made of nodes (matgraph.py)
 #define FEAT_GRAPH 0
 #endif
@@ -215,6 +218,7 @@ struct FilmFrame
     int4 ctl0;    // most bounces: diffuse, glossy, transmission, volume
     int4 ctl1;    // most see-through surfaces, bounces before the short look at the sky (0: off), CTL_* flags
     float4 ctl2;  // light threshold, 1 / filter glossy, how far the short look goes, how much of the sky it takes
+    int4 whole;   // a tile's corner in the whole picture and that one's size (0: the frame is all of it): its random numbers
     float4 ctl3;  // clearest glass's roughness, the widest line's half width (radians a pixel's step)
 };
 static const int CTL_NO_REFLECT_CAUSTICS = 1, CTL_NO_REFRACT_CAUSTICS = 2, CTL_CLEAR = 4, CTL_CLEAR_GLASS = 8,
@@ -398,7 +402,19 @@ LampSample film_lamp(float4 ul, float3 origin, float3 back, float3 n_side, float
     return sample_lamp(ul, origin, back, n_side, n_pick);
 }
 
-Col lamp_le_c(LampSample ls, float4 lam)
+// what is on lamp m and in its way (lights.slang lamp_filter), as the picture's film counts it
+Col lamp_through(int m, float3 x, float3 w, float dist, float4 lam)
+{
+    float3 f = lamp_filter(m, x, w, dist);
+#if FEAT_SPEC
+    float most = max(f.x, max(f.y, f.z));
+    return most > 0.0 ? rgb_refl4(f / max(most, 1.0), lam) * max(most, 1.0) : Col(0.0);
+#else
+    return f;
+#endif
+}
+
+Col lamp_le_bare(LampSample ls, float4 lam)
 {
 #if FEAT_VOL
     if (VOL_LIGHT)
@@ -419,6 +435,13 @@ Col lamp_le_c(LampSample ls, float4 lam)
 #else
     return lamp_le(ls);
 #endif
+}
+
+Col lamp_le_c(LampSample ls, float4 lam)
+{
+    Col e = lamp_le_bare(ls, lam);
+    if (LAMP_FX && ls.m >= -1) e = e * lamp_through(ls.m, ls.o, ls.wi, ls.dist, lam);
+    return e;
 }
 
 
@@ -453,7 +476,7 @@ int hit_mat(Hit h)
 }
 
 static const int VIS_CAMERA = 1, VIS_DIFFUSE = 2, VIS_GLOSSY = 4, VIS_TRANS = 8, VIS_VOLUME = 16, VIS_SHADOW = 32,
-                 VIS_HOLDOUT = 64, VIS_CATCHER = 128;
+                 VIS_HOLDOUT = 64, VIS_CATCHER = 128, VIS_NO_SHADOW = 256, VIS_SHOWN = 512;
 #if FEAT_VIS || FEAT_ALPHA
 int4 vis_of(Hit h)
 {
@@ -462,6 +485,13 @@ int4 vis_of(Hit h)
 }
 
 int vis_lamp(int m) { return R.g_vis[1 + m].x; }
+
+// how much lamp m lights what a ray of kind ``ray`` left (Blender's Diffuse, Glossy and Transmission of a light)
+float lamp_share_of(int m, int ray)
+{
+    float3 k = lamp_share(m);
+    return ray == VIS_DIFFUSE ? k.x : (ray == VIS_GLOSSY ? k.y : (ray == VIS_TRANS ? k.z : 1.0));
+}
 
 // does light ``lm`` (material, or -1 the sun) light what has row v?
 bool vis_lit(int4 v, int lm)
@@ -480,6 +510,7 @@ bool vis_skip(Hit h, int ray, int lm)
     if ((g_film.ctl1.z & CTL_CATCH_ONLY) != 0 && (v.x & VIS_CATCHER) == 0) return true;
     if (ray == VIS_SHADOW && lm >= -1)
     {
+        if ((R.g_vis[1 + lm].x & VIS_NO_SHADOW) != 0) return true;
         int g = R.g_vis[1 + lm].w;
         return g >= 0 && ((v.z >> g) & 1) == 0;
     }
@@ -837,6 +868,8 @@ void film_body(uint3 tid)
     else if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;  // a bijection
     int px = pix % width;
     int py = pix / width;
+    int wpix = fr.whole.z > 0 ? (py + fr.whole.y) * fr.whole.z + px + fr.whole.x : pix;  // the pixel's number in the whole picture
+    int wnum = fr.whole.z > 0 ? fr.whole.z * fr.whole.w : width * height;
     int npix = width * height * R.g_use_passes;
     int gpix = width * height;  // the guides' normal half (R.g_guide)
     float aspect = float(height) / float(width);
@@ -851,16 +884,16 @@ void film_body(uint3 tid)
     uint t_all = FILM_STATS == 2 ? getRealtimeClock().x : 0u;
     for (int s = 0; s < fr.n_samples; s++)
     {
-        uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
+        uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * wnum + wpix));
         int si = fr.sample0 + s;
-        float4 cs = sample4(si, stream_seed(pix, fr.seed, 0));
+        float4 cs = sample4(si, stream_seed(wpix, fr.seed, 0));
         float sx = (float(px) + cs.x) / float(width) * 2.0 - 1.0;
         float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
         // the lens point (xy) and the moment in the shutter (z) share a sample stream
         float4 lu = float4(0.0);
         CamIn ci = (CamIn)0;
         if (CAM_X) cam_place(px, py, cam_jitter(cs.xy), ci.ndc, ci.uv);
-        if (CAM_X || fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(pix, fr.seed, 977));
+        if (CAM_X || fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(wpix, fr.seed, 977));
         g_time = fr.motion > 0 ? (CAM_X ? cam_time(lu.z, ci.uv) : lu.z) : 0.0;
         float3 c_pos = fr.cam_pos.xyz;
         float3 c_right = fr.cam_right.xyz;
@@ -1386,8 +1419,8 @@ void film_body(uint3 tid)
                     }
                 }
 #endif
-                ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
-                ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
+                ul = sample4(si, stream_seed(wpix, fr.seed, 1 + 2 * bounce));
+                ub = sample4(si, stream_seed(wpix, fr.seed, 2 + 2 * bounce));
 #if FEAT_HOLE
                 {
                     // the disk along this piece of the way
@@ -1437,7 +1470,7 @@ void film_body(uint3 tid)
                     float2 sp = vol_span(o, d, 0.0, h.kind != 0 || cut ? h.t : 1.0e30);
                     if (sp.x < sp.y && sp.y < 1.0e29)
                     {
-                        float4 ue = sample4(si, stream_seed(pix, fr.seed, 601 + 2 * bounce));
+                        float4 ue = sample4(si, stream_seed(wpix, fr.seed, 601 + 2 * bounce));
                         float3 mid = o + d * (0.5 * (sp.x + sp.y));
                         g_pick_two_sided = 1;
                         LightPick ep = pick_light(ue.z, mid, float3(0.0), la.n_lights);
@@ -1515,7 +1548,7 @@ void film_body(uint3 tid)
                                         els.m = m;
                                         els.f = f;
                                         els.tri = li;
-                                        float4 uj = sample4(si, stream_seed(pix, fr.seed, 602 + 2 * bounce));
+                                        float4 uj = sample4(si, stream_seed(wpix, fr.seed, 602 + 2 * bounce));
                                         float4 t_ox = vol_tr_march(o, d, te, vcol, vk, uj.x);
                                         float4 t_xy = vol_tr_march(xe, wi, dist, vcol, vk, uj.y);
                                         float pdf_a = ep.pmf / R.g_tri_area[li];
@@ -1543,10 +1576,22 @@ void film_body(uint3 tid)
                 g_vl_pdf = vl_at == bounce - 1 && !sharp(pdf_bsdf) ? pdf_bsdf : 0.0;
 #endif
 #if FEAT_LAMPS
-                if (la.n_lamp_tris > 0 && bounce > 0)  // lamps add their light where a ray crosses one (not camera rays)
+                if (la.n_lamp_tris > 0 && (bounce > 0 || FEAT_SHOWN != 0))  // lamps add their light where a ray crosses one (not camera rays)
                 {
                     float tl = h.kind != 0 || cut ? h.t : 1.0e30;
                     LampHit lq = lamp_query(o, d, tl);
+#if FEAT_SHOWN
+                    float past = 0.0;  // the camera looks through the lamps it does not see, and through every lamp's back
+                    for (int k = 0; k < 64 && bounce == 0 && lq.ok == 1; k++)
+                    {
+                        if ((vis_lamp(R.g_tris[lq.prim].w) & VIS_SHOWN) != 0 && dot(lq.normal, d) < 0.0) break;
+                        past += lq.t + THIN_STEP;
+                        lq.ok = 0;
+                        if (past >= tl) break;
+                        lq = lamp_query(o + d * past, d, tl - past);
+                    }
+                    lq.t += past;
+#endif
                     if (lq.ok == 1 && dot(lq.normal, d) < 0.0)
                     {
 #if FEAT_VOL
@@ -1558,8 +1603,10 @@ void film_body(uint3 tid)
                         int lp = lq.prim;
                         int lm = R.g_tris[lp].w;
                         Col c = beta * mat_le(lm, lam) * lamp_factor(lm, o, d);
+                        if (LAMP_FX) c = c * lamp_through(lm, o, d, lq.t, lam);
 #if FEAT_VIS
                         if ((vis_lamp(lm) & vray) != 0 || !vis_lit(vis_v, lm)) c = c * 0.0;
+                        if (LAMP_FX) c = c * lamp_share_of(lm, vray);
 #endif
                         if (vev.kind != 0) c = c * 0.0;
 #if FEAT_NIGHT
@@ -1571,7 +1618,7 @@ void film_body(uint3 tid)
 #else
                         float pdf_l = tri_light_pdf(o, n_prev, lp, lq.t, cos_l);
 #endif
-                        c = c * mis_bsdf(pdf_bsdf, pdf_l);
+                        if (bounce > 0 || FEAT_SHOWN == 0) c = c * mis_bsdf(pdf_bsdf, pdf_l);
 #if FEAT_VOL && VOL_EQUI
                         if (prev_vol == 1 && pdf_l > 0.0) c = c * 0.0;  // the segment's equiangular sample has it
 #endif
@@ -1806,6 +1853,10 @@ void film_body(uint3 tid)
 #else
                         Col cs2 = beta * la.sun_rgb.xyz * (sharp(pdf_bsdf) ? 1.0 : sun_mis(bounce, pdf_mis));
 #endif
+                        if (LAMP_FX) cs2 = cs2 * lamp_through(-1, o, d, 1.0e20, lam);
+#if FEAT_VIS
+                        if (LAMP_FX) cs2 = cs2 * lamp_share_of(-1, vray);
+#endif
 #if FEAT_NIGHT
                         NightRes mr = { R.g_night, R.g_night_star, R.g_night_cell, R.g_night_map };
                         if (pdf_bsdf > SHARP_PDF && night_moon_lamp(mr, la.sun_dir.xyz)) cs2 = cs2 * 0.0;  // a mirror sees the moon itself
@@ -1878,6 +1929,9 @@ void film_body(uint3 tid)
                             rtmax = ls.dist * (1.0 - 1.0e-4);
                             nee_f = Col(0.0);  // hair_eval once the shadow ray is through (render.py's stream order)
                             nee_le = lamp_le_c(ls, lam);
+#if FEAT_VIS
+                            if (LAMP_FX) nee_le = nee_le * lamp_share_of(ls.m, VIS_GLOSSY);
+#endif
 #if FEAT_GLOW || FEAT_ENERGY
                             nee_sc = mis_light(ls, ls.pdf, 1.0) / ls.pdf;
 #else
@@ -2222,6 +2276,14 @@ void film_body(uint3 tid)
                                     if ((lv & VIS_GLOSSY) != 0) ev.f_g = float4(0.0);
                                     if ((lv & VIS_TRANS) != 0) f_t = float4(0.0);
                                     if (lv != 0) ev.f = ev.f_d + ev.f_g + f_t;
+                                }
+                                if (LAMP_FX)
+                                {
+                                    float3 k = lamp_share(ls.m);
+                                    float4 f_t = max(ev.f - ev.f_d - ev.f_g, float4(0.0));
+                                    ev.f_d = ev.f_d * k.x;
+                                    ev.f_g = ev.f_g * k.y;
+                                    ev.f = ev.f_d + ev.f_g + f_t * k.z;
                                 }
                                 nee_lm = ls.m;
 #endif
@@ -2828,6 +2890,9 @@ void film_body(uint3 tid)
                         nee_b = beta;
                         nee_f = albedo;
                         nee_le = lamp_le_c(ls, lam);
+#if FEAT_VIS
+                        if (LAMP_FX) nee_le = nee_le * lamp_share_of(ls.m, VIS_DIFFUSE);
+#endif
                         nee_sc = cos_x / FILM_PI * tr * w / ls.pdf;
                         nee_lg = lamp_lg(ls.m);
                         nee_pd = pw_d;

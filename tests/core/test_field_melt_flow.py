@@ -171,6 +171,7 @@ def test_gas_heat_entries_round_trip_and_play_on_the_melt_node():
         M.parse_heat(json.dumps([{**entry, "temperature": [1.0]}]))
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_a_fire_from_the_gas_solver_melts_an_aluminium_plate():
     """field_heat_from_sim: a short fire under a plate writes gas heat windows to the melt node and the plate

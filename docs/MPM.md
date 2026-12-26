@@ -8,11 +8,44 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 
 - **Add > Sand, Powder snow, Packed snow and Mud** drops a body of that material; the first one adds an **MPM Domain** round the tank
   (or a 2 x 2 x 1.5 m box on the ground).
-- Nodes: **MPM Domain** (where the grid starts, cell size, ground, friction, kill height, block budget), **MPM Body** (material, box or sphere, start
+- Nodes: **MPM Domain** (where the grid starts, cell size, ground, friction, kill height, block budget), **MPM Body** (material; a box, ball, cylinder or field model, turned any way; start
   velocity, material overrides; 0 keeps the preset), wired into an **MPM Solver**. One domain per solver.
 - A body gets 2 x 2 x 2 particles a cell. The cell size sets detail and cost: 4 cm previews quickly, 1-2 cm for
   a shot.
 - Scene format 10 added `mpm_domains` and `mpm_bodies` (docs/SCENE_FORMAT.md).
+
+## Pouring
+
+**Add > Sand, Snow and Mud > Sand Pour, Snow Pour, Mud Pour**, or set any MPM Body's **Flow** to inflow. The material comes
+steadily out of the shape, which can be a field model: select its node and use
+**Simulate > Sand, Snow or Mud from Field** (`pour_from_model`), or set Shape to model. The settings have the names Water's taps have
+([LIQUID.md](LIQUID.md)):
+
+- **Amount**: litres a second. 0 is a full stream: as much as the opening carries at its speed. Asked for less, the stream is
+  thinner; asked for more, it leaves faster.
+- **Speed** along the shape's own Z, **Velocity** along the world's axes, **Push out** away from the surface. Push out alone lets
+  it come off the whole surface (snow shaken off a branch). With none of them it falls out.
+- **Starts at**, **Pours for** and **On** (keyframe it to open and shut). The shape's corners and rotation can be keyframed too,
+  and **Shape's own motion** says how much of that motion the material takes along; the shape keeps its size. Amount, Speed and
+  Velocity can be keyframed; Push out and Spread keep their first value.
+- **Spread** is the cone it sprays into, **Randomize speed** makes some of it faster and some slower.
+
+Everything a pour gives is worked out before the simulation starts (`src/orrunfx/mpm/pour.py`), so a replay, a checkpoint and a
+cache are exact. It also takes its memory from the start: a full 30 cm stream at 2 m/s in 2 cm cells is about 140,000 particles a
+second.
+
+Against Blender's particle emitter (it has no solver for sand, snow or mud):
+
+| Blender | Ours | |
+|---|---|---|
+| Number, Frame Start, End | *Amount* in litres a second, *Starts at*, *Pours for*, *On* | Have |
+| Lifetime and its randomness | grains stay; the domain's kill height takes the ones that fall away | Other way |
+| Emit from Volume | the whole shape's inside (Flow: body) or its opening (inflow) | Have |
+| Emit from Faces | *Push out* | Have |
+| Emit from Vertices, a vertex group for the density | | Not yet |
+| Normal, Object Align X Y Z, Object Velocity, Randomize | *Push out* or *Speed*, *Velocity*, *Shape's own motion*, *Randomize speed* | Have |
+| Tangent, Tangent Phase | | Not yet |
+| Seed | *Seed* | Have |
 
 ## Materials (`src/orrunfx/mpm/materials.py`)
 
@@ -45,6 +78,10 @@ them. Hencky elasticity as sand; the yield surface in Kirchhoff stress is
   ln J_p, so the stress does not jump (no energy from nothing). The softening strain scales with the cell, as (3 cm / cell)^0.4 (crack band, Bazant and Oh
   1983; the power is measured on a 4090: 1 gave a half-cell block four times tougher, MPM's B-splines spread a
   crack over more than one cell). Loosening stops 0.1 in ln Jp past the start, so blown-apart snow does not lose all hardening.
+- **Coming apart (poured snow only):** what `ln J_p` cannot hold of an opening is remembered (as a cohesion below 0), and the snow
+  carries no stress until it has closed up by that much, as sand's volume correction does (Tampubolon et al. 2017). A pour thinner
+  than its opening starts apart by its share. Without it a heap stood as thin as it had fallen (about a seventh of the snow's
+  density) and its surface was shreds. Snow that is there from the start is unchanged.
 - **Strength scatter:** natural snow's strength varies by about 30 % over centimetres; each 4 cm region's p0
   (and so its tension) is scaled by `exp(0.3 n - 0.045)`, n a hashed standard normal (`plastic_starts`), so a
   block that breaks breaks into clods, not sand (snow look round 1, Gus).

@@ -29,6 +29,7 @@ def _mass(half, density=1000.0):
     return 8 * half[0] * half[1] * half[2] * density
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_bolted_box_hangs_and_its_bolts_share_its_weight():
     b = _box("sign", (0.0, 0.0, 2.0), (0.1, 0.1, 0.1))
     j = Joint("bolts", "sign", "world", kind="bolt", point=(0.0, 0.0, 2.1))
@@ -38,6 +39,7 @@ def test_a_bolted_box_hangs_and_its_bolts_share_its_weight():
     assert abs(r.stats()["bodies"]["sign"]["position"][2] - 2.0) < 2e-3
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_bolts_spread_along_the_contact_and_pop_one_by_one():
     beam = _box("beam", (0.0, 0.0, 2.0), (0.5, 0.05, 0.05), density=7800)
     plate = _box("plate", (0.0, 0.0, 1.85), (0.5, 0.05, 0.1), density=7800)
@@ -64,6 +66,7 @@ def test_bolts_spread_along_the_contact_and_pop_one_by_one():
     assert weak.stats()["bodies"]["plate"]["position"][2] < 1.0  # and the plate falls
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_weld_seam_holds_by_its_length_and_tears_when_too_short_for_the_load():
     def run(per_metre):
         base = _box("floor_plate", (0.0, 0.0, 1.0), (0.3, 0.3, 0.02), density=7800)
@@ -83,6 +86,7 @@ def test_a_weld_seam_holds_by_its_length_and_tears_when_too_short_for_the_load()
     assert st["broken"] == st["bonds"] and st["bonds"] >= 6
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_hinged_door_swings_about_its_hinge_and_keeps_it():
     door = _box("door", (0.4, 0.0, 1.0), (0.4, 0.02, 0.9), density=600, velocity=(0.0, 1.0, 0.0))
     s = Scene()
@@ -102,6 +106,7 @@ def test_a_hinged_door_swings_about_its_hinge_and_keeps_it():
     assert np.allclose(r.joint_points(), [[0.0, 0.0, 1.0]], atol=3e-3)  # the viewport's marker stays on the hinge
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_slider_moves_only_along_its_axis_and_a_spring_stretches_by_its_weight():
     s = Scene()
     s.settings.gravity = (0.0, 0.0, 0.0)
@@ -123,6 +128,7 @@ def test_a_slider_moves_only_along_its_axis_and_a_spring_stretches_by_its_weight
     assert 1.0 - z == pytest.approx(_mass(box.half_extents) * G / k, rel=0.25)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_breakable_joins_through_its_nearest_pieces_and_tears_off_with_them():
     wall = Breakable("panel", position=(0.0, 0.0, 1.5), half_extents=(0.3, 0.02, 0.3), material="concrete",
                      pieces=12, anchored=False, strength=1e3)
@@ -138,6 +144,7 @@ def test_a_breakable_joins_through_its_nearest_pieces_and_tears_off_with_them():
     assert lowest > 1.1  # the panel hangs on (its glue is strong)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_bad_joints_are_refused_with_the_reason():
     s = Scene()
     s.rigid_boxes += [_box("a", (0, 0, 1.0)), _box("b", (2.0, 0, 1.0))]

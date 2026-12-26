@@ -84,8 +84,8 @@ Cycles; what is missing is the lighting system around it.
 
 - Lights: every setting in scope 1 is stored, saved and validated. Film draws kind, power, colour, temperature
   (Blender's blackbody fit), exposure, normalize, radius, size/size_y, shape, spread, spot size/blend, sun angle,
-  light group and on/off. `cast_shadow` and `camera` are kept (Blender parity, Cycles export) but film
-  does not draw them yet: rendering notes it (`volume` works since docs/plans/scene-starters.md, but not for a sun). Lux/lumen input was not built (power in W, irradiance shown instead).
+  light group and on/off. `cast_shadow` works since docs/plans/light-and-render.md, which also has `visible_camera`;
+  `camera` is kept and read by nothing (`volume` works since docs/plans/scene-starters.md, but not for a sun). Lux/lumen input was not built (power in W, irradiance shown instead).
 - Sky: Blender 5's multiple-scattering sky (not single-scattering Nishita) ported to numpy (`look/sky.py`), baked to
   an equirect map and its sun turned into a sun lamp; matches Cycles within 0.2%.
 - HDRIs: the comparison found ours turned 180 degrees and rotating the other way from Blender. `orrunrender.envmap`

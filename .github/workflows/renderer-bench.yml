@@ -136,6 +136,7 @@ jobs:
           fi
           "$VPY" -m pip install -q -e "experimental/orrun-render[dev,bench]"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core: the brick page table (src/orrunfx) runs on it
       - name: GPU lock (one GPU job at a time on the PC; its two runners share one 4090)
         if: runner.os == 'Windows'
         timeout-minutes: 25

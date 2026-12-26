@@ -67,6 +67,10 @@ class ObjectCommands:
     _cooked_to: Any
     _bake: Any
     attach_object: Any
+    _constraint_keys: Any
+    _holds_cables: Any
+    _let_cables_go: Any
+    _freed_cables: Any
     _undo: Any
     _redo: Any
     field: Any
@@ -274,8 +278,9 @@ class ObjectCommands:
                 SO.drop(self.scene.graph, [object])
             return out
         key, node = self._shape(object)
-        if AT.children(self.scene.graph, key):
+        if AT.children(self.scene.graph, key) or self._holds_cables({key}):
             with self._as_one(f"delete {SO.label(self.scene.graph, key)}"):
+                self._let_cables_go({key})
                 self._drop_children(key)
                 return self.remove_object(key)
         gone = self._own_nodes(node)
@@ -413,12 +418,14 @@ class ObjectCommands:
 
     def _inward(self, key: str, d, dR, P, at: float):
         """A step in the world, in the space of what carries an object: (move, turn, pivot)."""
-        if not AT.stages((self.scene.graph.get("props") or {}).get(key)) or key in self.own_space:
+        if key not in AT.carried_names(self.scene.graph) or key in self.own_space:
             return d, dR, P
-        F = AT.Places(self.scene.graph, self.scene, at, self.motion).carried(key)
+        where = AT.Places(self.scene.graph, self.scene, at, self.motion)
+        F = where.hung(key)
         back = np.linalg.inv(F)
         R = AT.split(F)[1]
-        P2 = None if P is None else back[:3, :3] @ np.asarray(P, float) + back[:3, 3]
+        seen = np.linalg.inv(where.carried(key))  # the pivot is a point of it as it is shown, with its constraints
+        P2 = None if P is None else seen[:3, :3] @ np.asarray(P, float) + seen[:3, 3]
         return back[:3, :3] @ np.asarray(d, float), R.T @ np.asarray(dR, float) @ R, P2
 
     def move_simulated(self, name: str, d, dR, s, P, at: float = 0.0) -> dict:
@@ -439,7 +446,7 @@ class ObjectCommands:
             for r in new:
                 if r.get("parent") == key:
                     f = float(r["frame"])
-                    F = AT.Places(self.scene.graph, self.scene, f, self.motion).carried(k)
+                    F = AT.Places(self.scene.graph, self.scene, f, self.motion).hung(k)
                     for a in AT.KEYS:
                         r.pop(a, None)
                     r["parent_inverse"] = [float(v) for v in F.reshape(-1)]
@@ -590,6 +597,9 @@ class ObjectCommands:
             return node
         x, y = g.nodes[node]["pos"]
         out = next(s.name for s in g.type_of(node).outputs if s.type == kind)
+        if SO.of_node(g.data, node) is None:  # shown by an Effect Output of its own until now: that would go on showing it where it was
+            for e in [e for e in g.links if e["from"] == node and g.nodes[e["to"]]["type"] == "effect_output"]:
+                g.remove_node(e["to"])
         SO.adopt(g, node)
         key = SO.of_node(g.data, node)
         new = g.add_node(type_, g.unique_id(f"{node}_place"), {"pivot": [float(v) for v in origin]}, [x + 220.0, y])
@@ -854,11 +864,22 @@ class ObjectCommands:
             nodes = sorted(SO.upstream(self.scene.graph, end) | {end})
         label = SO.label(self.scene.graph, self._any(object))
         apart = {"solver", "output"}
+        free = self._freed_cables(None)
 
         def change(g: G.Graph) -> tuple[str, str]:
             clip = NE.copy_nodes(g.data, [k for k in nodes if g.type_of(k).category not in apart])
             made = NE.paste_nodes(g, clip)
+            for e in SO.looked_at(g.data, nodes):
+                if not any(k["from"] == e["from"] and k["to"] == made[e["to"]] and k["in"] == e["in"] for k in g.links):
+                    g.connect(e["from"], e["out"], made[e["to"]], e["in"])
             new = made[end]
+            for e in list(g.links):  # what hangs on a cable: the copy hangs there too
+                if e["to"] in made and e["from"] not in made and g.nodes[e["to"]]["type"] in (SO.HANG, "field_to_mesh"):
+                    g.connect(e["from"], e["out"], made[e["to"]], e["in"])
+            for k, v in free.items():  # a copied cable is held by nothing, so that it can be moved away
+                if k in made:
+                    for p, x in v.items():
+                        g.set_param(made[k], p, x)
             text = SO.fresh_label(g.data, label, names)
             if object in names:
                 for e in list(g.links):  # it is simulated by the same solver
@@ -880,7 +901,9 @@ class ObjectCommands:
             g.data["display"] = new
             return k, new
 
+        was = object if object in names else SO.of_node(self.scene.graph, end) or ""
         key, node = self._edit(f"duplicate {label}", change)
+        self._constraint_keys(was, key, copy=True)
         if np.any(d):
             undo = list(self._undo)
             self.transform_object(key, move=[float(x) for x in d])

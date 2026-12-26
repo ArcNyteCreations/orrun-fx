@@ -27,6 +27,7 @@ import numpy as np
 
 from . import curve as C
 from . import keys as K
+from . import modifiers as M
 
 LAYER_MODES = ("replace", "add")
 
@@ -188,7 +189,8 @@ def _channel_dirty(a, b) -> tuple[float, float] | None:
                 lo = off + math.floor((lo - off) / step) * step
             if hi != math.inf:
                 hi = off + math.ceil((hi - off) / step + 1e-9) * step + step
-    return (lo, hi)
+    back, on = M.reach(mods)
+    return (lo - back, hi + on)
 
 
 def _neighbour(ka, kb, f: float, n: int) -> float:
@@ -265,7 +267,7 @@ def rescale_fps(store: dict, old_fps: float, new_fps: float) -> dict:
             return ks
         out = dict(ch, keys=ks)
         if mods:
-            out["modifiers"] = [_scale_mod(m, f) for m in mods]
+            out["modifiers"] = [M.scaled(m, f) for m in mods]
         return out
 
     out = empty()
@@ -273,16 +275,6 @@ def rescale_fps(store: dict, old_fps: float, new_fps: float) -> dict:
     out["layers"] = [dict(ly, channels={p: ch_scaled(c) for p, c in ly.get("channels", {}).items()})
                      for ly in store.get("layers", []) or []]  # fmt: skip
     return out
-
-
-def _scale_mod(m: dict, f: float) -> dict:
-    m = dict(m)
-    if m["type"] == "stepped":
-        m["step"] = float(m.get("step", 2.0)) * f
-        m["offset"] = float(m.get("offset", 0.0)) * f
-    if m["type"] == "noise":
-        m["scale"] = float(m.get("scale", 1.0)) * f
-    return m
 
 
 def frame_span(store: dict, owner: str | None = None) -> tuple[float, float] | None:

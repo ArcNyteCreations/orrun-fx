@@ -72,6 +72,7 @@ def test_convert_and_info(tmp_path):
     assert not out["ok"] and out["error"] and "Traceback" not in err and not (tmp_path / "c.abc").exists()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_export_simulates_to_the_range(tmp_path):
     e = Engine()
     e.create_object(kind="rigid_box", name="crate", position=[0.0, 0.0, 1.0], half_extents=[0.1, 0.1, 0.1])

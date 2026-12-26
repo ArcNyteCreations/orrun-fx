@@ -63,7 +63,7 @@ def object_boxes(scene, snapshot=None, hidden=()) -> list[tuple[str, np.ndarray,
 
         frame = float(getattr(snapshot, "frame", 0) or 0)
         out += [(n, x, R, np.full(3, HANDLE)) for n, _p, x, R in places(scene, frame, rides(scene, snapshot, out)) if n not in hidden]
-    if any(b.flow in TAP_FLOWS for b in getattr(scene, "liquid_bodies", ())):  # taps and drains: their shape's box
+    if any(b.flow in TAP_FLOWS for b in (*getattr(scene, "liquid_bodies", ()), *getattr(scene, "mpm_bodies", ()))):  # taps, drains, pours: their shape's box
         from .tap_view import places as taps
 
         frame = float(getattr(snapshot, "frame", 0) or 0)

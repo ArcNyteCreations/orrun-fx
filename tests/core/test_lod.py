@@ -4,14 +4,12 @@
 from __future__ import annotations
 
 import math
-import time
 
 import numpy as np
 import pytest
 
 from orrunfx.core import native
 from orrunfx.core.lod import HAIR_KIND, PointLOD, SplatLOD, dequantize, quantize
-from orrunfx_testing import check_speed
 
 FOV = math.radians(50)
 
@@ -47,19 +45,6 @@ def test_nodes_are_compact(lod):
     spacing = 100.0 / len(p) ** (1 / 3)
     # an octree cell, not a run of points across the curve: a level-1 node is about the points' spacing
     assert np.median(L.levels[1].R) < 2 * spacing and L.levels[1].R.max() < 4 * spacing
-
-
-@pytest.mark.skipif(not native.available(), reason="compiled core not installed")
-def test_kernels_give_the_same_bits_as_their_twins():
-    p = cube(200_000)
-    p[11, 2] = np.nan
-    assert np.array_equal(native.morton_codes(p, use_native=True), native.morton_codes(p, use_native=False))
-    P = p[native.morton_order(p)]
-    R = np.random.default_rng(2).random(len(P)).astype(np.float32)
-    codes = native.morton_codes(P)
-    first = np.concatenate([[0], np.flatnonzero(np.diff(codes >> np.uint64(12)) != 0) + 1])
-    for a, b in zip(native.lod_cluster(P, R, first, True), native.lod_cluster(P, R, first, False), strict=True):
-        assert np.array_equal(a, b, equal_nan=True)
 
 
 def test_bad_input_is_refused():
@@ -115,27 +100,6 @@ def test_views_share_one_budget_and_skip_what_they_cannot_see(lod):
                             "visible": hidden}], budget=50_000)
     assert a.count <= 35_000 and b.count <= 15_000
     assert (b.level[L.k // 2:] == -1).all() and (b.level[: L.k // 2] >= 0).all()
-
-
-def test_phase3_gate_lod_kernels_beat_numpy():
-    if not native.available():
-        pytest.skip("compiled core not installed")
-    p = cube(2_000_000)
-    P = p[native.morton_order(p)]
-    R = np.full(len(P), 0.01, np.float32)
-    first = np.concatenate([[0], np.flatnonzero(np.diff(native.morton_codes(P) >> np.uint64(9)) != 0) + 1])
-    for name, call in (("morton_codes", lambda u: native.morton_codes(P, use_native=u)),
-                       ("lod_cluster", lambda u: native.lod_cluster(P, R, first, use_native=u))):
-        best = {}
-        for u in (True, False):
-            ts = []
-            for _ in range(3):
-                t = time.perf_counter()
-                call(u)
-                ts.append(time.perf_counter() - t)
-            best[u] = min(ts)
-        check_speed(best[False] / best[True] >= 1.5,
-                    f"{name}: compiled {best[True] * 1e3:.1f} ms vs numpy {best[False] * 1e3:.1f} ms (gate 1.5x)")
 
 
 # -- phase 3b: coarse splats + 16-bit gather -------------------------------------------------------------

@@ -1,19 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Compact splats (core/splatstore.py): the pack kernels against their twins, the round-trip error gate,
+"""Compact splats (core/splatstore.py): the pack kernels, the round-trip error gate,
 memory per splat, hair kept apart, the splatchar converter, LOD and a small render against the originals."""
 
-import time
 
 import numpy as np
 import pytest
-from orrunfx_testing import check_speed
 
 from orrunfx.core import native
 from orrunfx.core.lod import HAIR_KIND, SplatLOD, quantize
 from orrunfx.core.splatstore import SplatStore, from_splatset, roundtrip_error
 
-needs_native = pytest.mark.skipif(not native.available(), reason="orrunfx_core (compiled core) not installed")
-USES = [False, True] if native.available() else [False]
 
 # the gate (docs/NATIVE_CORE.md "Compact splats")
 GATE = {"rotation_deg": 0.3, "scale_rel": 0.004, "color_rel": 2.0 ** -11, "opacity": 0.5 / 255 + 1e-7}
@@ -32,26 +28,7 @@ def _splats(n, seed=0, spread=2.0):
     return p, s, r, c, o
 
 
-# -- twins ------------------------------------------------------------------------------------------------
-@needs_native
-def test_pack_kernels_match_twins_bit_for_bit():
-    p, s, r, c, o = _splats(100_000, seed=3)
-    rng = np.random.default_rng(4)
-    m, f = rng.integers(0, 65536, len(o)), rng.integers(0, 256, len(o))
-    o = o * 1.4 - 0.2  # clamped on both paths
-    a, b = (native.pack_splats(s, r, c, o, m, f, use_native=u) for u in (True, False))
-    assert np.array_equal(a.view(np.uint8), b.view(np.uint8))
-    ua, ub = (native.unpack_splats(a, use_native=u) for u in (True, False))
-    for k in ua:
-        assert np.array_equal(ua[k], ub[k]), k
-    lo, hi = native.chunk_bounds(p, 4096)
-    qa, qb = (native.quantize_chunks(p, lo, hi, 4096, use_native=u) for u in (True, False))
-    assert np.array_equal(qa, qb)
-    da, db = (native.dequantize_chunks(qa, lo, hi, 4096, use_native=u) for u in (True, False))
-    assert np.array_equal(da, db)
-
-
-@needs_native
+# -- kernels ----------------------------------------------------------------------------------------------
 def test_float16_rounding_matches_numpy_at_the_edges():
     """Every float16 rounding case: halfway values (ties to even), subnormals, overflow, signed zero."""
     h = np.arange(65536, dtype=np.uint16).view(np.float16)
@@ -66,14 +43,12 @@ def test_float16_rounding_matches_numpy_at_the_edges():
     one = np.ones((n, 3), np.float32)
     rot = np.tile(np.float32([1, 0, 0, 0]), (n, 1))
     alb = np.repeat(vals[:, None], 3, axis=1)
-    a, b = (native.pack_splats(one, rot, alb, np.ones(n, np.float32), use_native=u) for u in (True, False))
-    assert np.array_equal(a.view(np.uint8), b.view(np.uint8))
+    a = native.pack_splats(one, rot, alb, np.ones(n, np.float32))
     with np.errstate(over="ignore"):
         assert np.array_equal(a["albedo"][:, 0].view(np.uint16), vals.astype(np.float16).view(np.uint16))
 
 
-@pytest.mark.parametrize("use", USES)
-def test_bad_input_raises_on_both_paths(use):
+def test_bad_input_raises():
     _, s, r, c, o = _splats(10)
     for bad in ("neg", "nan", "zero_rot"):
         s2, r2 = s.copy(), r.copy()
@@ -84,15 +59,14 @@ def test_bad_input_raises_on_both_paths(use):
         else:
             r2[7] = 0
         with pytest.raises(ValueError, match="splat"):
-            native.pack_splats(s2, r2, c, o, use_native=use)
+            native.pack_splats(s2, r2, c, o)
     for m in (np.full(10, 70000), np.full(10, 7.9)):
         with pytest.raises(ValueError, match="material"):
-            native.pack_splats(s, r, c, o, material=m, use_native=use)
+            native.pack_splats(s, r, c, o, material=m)
     with pytest.raises(ValueError, match="uint16"):
-        native.dequantize_chunks(np.zeros((3, 3), np.int32), np.zeros((1, 3)), np.ones((1, 3)), 8, use_native=use)
+        native.dequantize_chunks(np.zeros((3, 3), np.int32), np.zeros((1, 3)), np.ones((1, 3)), 8)
     with pytest.raises(ValueError, match="finite"):
-        native.quantize_chunks(np.full((3, 3), np.nan, np.float32), np.zeros((1, 3)), np.ones((1, 3)), 8,
-                               use_native=use)
+        native.quantize_chunks(np.full((3, 3), np.nan, np.float32), np.zeros((1, 3)), np.ones((1, 3)), 8)
 
 
 # -- round trip -------------------------------------------------------------------------------------------
@@ -283,54 +257,21 @@ def test_render_within_tolerance(mode):
     assert np.abs(got - ref).max() / ref.max() < 0.005
 
 
-# -- speed ------------------------------------------------------------------------------------------------
-def _best(fn, k=5):
-    ts = []
-    for _ in range(k):
-        t = time.perf_counter()
-        fn()
-        ts.append(time.perf_counter() - t)
-    return min(ts)
-
-
-@needs_native
-@pytest.mark.serial
-def test_pack_kernels_beat_numpy():
-    """docs/NATIVE_CORE.md: a kernel earns its place at 1.5x its twin on 1M elements."""
-    p, s, r, c, o = _splats(1_000_000, seed=12)
-    rec = native.pack_splats(s, r, c, o)
-    lo, hi = native.chunk_bounds(p, 65536)
-    q = native.quantize_chunks(p, lo, hi, 65536)
-    cases = {
-        "pack": lambda u: native.pack_splats(s, r, c, o, use_native=u),
-        "unpack": lambda u: native.unpack_splats(rec, use_native=u),
-        "quantize": lambda u: native.quantize_chunks(p, lo, hi, 65536, use_native=u),
-        "dequantize": lambda u: native.dequantize_chunks(q, lo, hi, 65536, use_native=u),
-    }
-    for name, fn in cases.items():
-        fast, slow = _best(lambda f=fn: f(True)), _best(lambda f=fn: f(False))
-        check_speed(slow / fast >= 1.5, f"{name}: compiled {fast * 1e3:.1f} ms vs numpy {slow * 1e3:.1f} ms "
-                                        f"({slow / fast:.2f}x, gate 1.5x)")
-
-
-# -- plain arrays and the store file (frame cache, Orrun Render) ------------------------------------------
+# -- plain arrays (frame cache) ------------------------------------------------------------------------------
 @pytest.mark.parametrize("mode", ["f32", "q16"])
-def test_save_load_and_arrays_keep_every_byte(tmp_path, mode):
-    from orrunfx.core.splatstore import FORMAT, from_arrays, load, save, to_arrays
+def test_arrays_keep_every_byte(mode):
+    from orrunfx.core.splatstore import from_arrays, to_arrays
 
     n = 3000
     p, s, r, c, o = _splats(n, seed=9)
     kind = np.where(np.arange(n) % 7 == 0, HAIR_KIND, 0)
     hair = np.where((kind == HAIR_KIND)[:, None], np.float32(0.4), np.float32(np.nan)) * np.ones((n, 5), np.float32)
     store = SplatStore.pack(p, s, r, c, o, kind=kind, hair=hair, positions=mode, chunk=256)
-    save(store, tmp_path / "s.npz")
-    with np.load(tmp_path / "s.npz") as z:
-        assert str(z["format"]) == FORMAT
-    for back in (load(tmp_path / "s.npz"), from_arrays(to_arrays(store))):
-        for a, b in zip(store.blocks(), back.blocks(), strict=True):
-            assert a.records.tobytes() == b.records.tobytes() and b.chunk == 256
-            assert np.array_equal(a.points(), b.points())
-            assert (a.hair is None) == (b.hair is None)
-        assert back.nbytes == store.nbytes  # nothing but the order map is dropped
+    back = from_arrays(to_arrays(store))
+    for a, b in zip(store.blocks(), back.blocks(), strict=True):
+        assert a.records.tobytes() == b.records.tobytes() and b.chunk == 256
+        assert np.array_equal(a.points(), b.points())
+        assert (a.hair is None) == (b.hair is None)
+    assert back.nbytes == store.nbytes  # nothing but the order map is dropped
     with pytest.raises(ValueError):
         from_arrays({"surface.records": np.zeros((2, 20), np.uint8)})  # no positions

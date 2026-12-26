@@ -22,7 +22,7 @@ def _env(monkeypatch):
 @pytest.fixture
 def e():
     eng = Engine()
-    eng.load_scene(f"{SCENES}/format1-houdini-core.orrun")
+    eng.load_scene(f"{SCENES}/grid-and-spheres.orrun")
     return eng
 
 
@@ -108,6 +108,7 @@ def test_swap_keeps_name_wires_and_shared_settings(e):
     assert r["dropped_wires"] == ["g.geometry → bl.geometry"]
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_wire_dots_boxes_notes_and_layout_keep_the_simulation(e):
     e.build()
     sim = e.sim

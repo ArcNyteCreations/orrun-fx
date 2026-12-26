@@ -72,7 +72,3 @@ EXTRAS: dict[str, tuple[str, ...]] = {
 
 # never imported at module level anywhere in the package
 HEAVY_IMPORTS: tuple[str, ...] = ("torch", "torchvision", "gsplat", "scipy", "mcp", "PIL", "mhr")
-
-
-def is_core(module: str) -> bool:
-    return module in CORE_MODULES

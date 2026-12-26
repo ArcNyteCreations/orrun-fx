@@ -173,10 +173,6 @@ class ThermalState:
         return out
 
 
-def to_celsius(kelvin) -> np.ndarray:
-    return np.asarray(kelvin, np.float64) - 273.15
-
-
 def vertex_values(vertices: np.ndarray, sample_points: np.ndarray, sample_values: np.ndarray) -> np.ndarray:
     """Each mesh vertex takes the value of its nearest sample (same index when the mesh is the sample set)."""
     if len(vertices) == len(sample_points) and np.array_equal(vertices, sample_points):

@@ -18,6 +18,7 @@ the main settings on the subnet itself. Open it to change how it works.
 | Energy beam | Glowing core, arcs round it, sparks where it lands | from, to, colour, thickness, arcs, sparks |
 | Lightning | Branching bolts that strike again and again | from, to, branches, strikes a second |
 | Shockwave | A blast that spreads, bends the view and throws dust | size, start, duration, strength |
+| Flock | Many small things flying as one round a path, a dart on each ([Flocks](#flocks)) | path, how many, size, speed, personal space, wander |
 | Magic spell | A turning circle of light with sparks winding up from it | size, colours, brightness, wildness |
 
 ```python
@@ -56,6 +57,31 @@ goes on into an output is drawn once.
 
 Effects are plain geometry, so Merge, Transform, groups and zones work on them: `pscale` (radius, m), `Cd` (colour),
 `glow` (light given off), `v` (m/s, for motion blur), and the prim attribute `effect` for sheets, holes and portals.
+
+## Flocks
+
+**Flock (Boids)** makes particles steer round each other: birds, fish, insects, a magic swarm. It goes in a simulation zone
+before **Step Particles** (with gravity there at 0; the flock does its own falling). The ready effect **Flock** is all of it
+wired up, with a plain dart on each boid: wire any other shape into the copies in its place.
+
+- **The rules**, each with a strength (0 is off): Separate, Match direction, Stay together, Follow path, Goal, Avoid, Avoid
+  Collision, Follow Leader, Average Speed (with Wander and Level) and Fight.
+- **What to wire in:** *path*, any curve, followed the way it is drawn (a closed one goes round; at the end of an open one they
+  mill about); *goal*, what they head for; *avoid*, what they flee from; *collider*, shapes they go round and cannot pass
+  through (unless *Deflectors* is off); *leader*, something to follow in place of the first boid. All of them may move.
+- **On land:** turn on *Allow Land* and they walk on the ground and the collider shapes; with *Allow Flight* too, they land
+  at a goal that lies on the ground and take off for one in the air or out of fear. *Jump Speed* lets them reach a goal above
+  them, *Allow Climbing* lets them crawl over the goal.
+- **Rule Evaluation:** *average* mixes the rules by strength; *fuzzy* takes the first in *Rule order* that wants a change;
+  *random* gives each boid one rule. *Only in the air* and *Only on land* name rules that hold only there.
+- **Teams and fights:** give points a whole number `team` (Attribute Create); a team flocks together. **Boids Fight**, before the
+  flock node, makes teams attack or flee by strength of numbers and lose `health`.
+- **Shapes on them:** in **Copies on Points**, *Faces its motion* says which side of the shape points the way it goes; it leans into
+  turns (*Banking*). This works for any points that have a `v`.
+
+They move by `v`, so forces wired in before the flock node push them. Attributes they carry: `heading`, `up`,
+`flock_state` (0 air, 1 land, 2 climbing, 3 falling), `flock_path` (how far along the path, 0 to 1). It runs on the processor: 3,000
+boids take about 0.05 s a step. Every setting next to Blender's: [plans/flocking.md](plans/flocking.md).
 
 ## Point code
 

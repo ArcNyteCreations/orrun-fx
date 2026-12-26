@@ -11,6 +11,8 @@ from orrunfx.coupling.liquid import LiquidField
 from orrunfx.hair import Strands
 from orrunfx.hair.solver import FibreParams, FibreSolver
 
+pytestmark = pytest.mark.usefixtures("vulkan")
+
 
 def _patch(g=6, n=16, length=0.15, spacing=0.006) -> Strands:
     """A g x g patch of hanging fibres ``spacing`` apart."""
@@ -49,7 +51,7 @@ def _tightness(s: FibreSolver) -> float:
 
 def test_wet_hair_clumps_out_of_the_water_and_lets_go_as_it_dries():
     """Gate: dipped tips come out clumped at least 3x tighter than dry, and the clumps open again once dry."""
-    s = FibreSolver(_patch(), FibreParams(hold=0.3), device="cpu")
+    s = FibreSolver(_patch(), FibreParams(hold=0.3))
     s.dry_time = 3.0
     for _ in range(12):
         s.step(1 / 24)
@@ -83,8 +85,8 @@ def test_hair_floats_in_water():
         return st
 
     params = FibreParams(hold=0.0, youngs_scale=1e-2)
-    air = FibreSolver(lying(), params, device="cpu")
-    water = FibreSolver(lying(), params, device="cpu")
+    air = FibreSolver(lying(), params)
+    water = FibreSolver(lying(), params)
     liquid, _grid = _pool(0.05)  # all under water
     water.set_liquid_field(liquid)
     for _ in range(6):

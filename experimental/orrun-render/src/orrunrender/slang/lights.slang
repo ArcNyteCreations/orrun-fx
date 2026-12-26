@@ -275,6 +275,174 @@ float lamp_factor(int m, float3 x, float3 w)
     return spot_factor(m, -w);
 }
 
+// --- what is on a lamp or in its way (lampfx.py): gel, pattern, IES profile, flaps, blockers ---
+// Link-time switches (FilmRenderer.scene_constants): some lamp has any of these; how many openings guide the world's light
+extern static const bool LAMP_FX = false;
+extern static const int LIGHT_PORTALS = 0;
+
+// where lamp m's record starts in g_lx (m a material, -1 the sun; 0: nothing on it)
+int lx_record(int m)
+{
+    if (m < -1) return 0;
+    int k = m + 1;
+    return int(R.g_lx[int(R.g_lx[0].y) + k / 4][k & 3]);
+}
+
+float3 lx_texel(int at, int w, int h, int i, int j, bool rep)
+{
+    if (rep)
+    {
+        i = ((i % w) + w) % w;
+        j = ((j % h) + h) % h;
+    }
+    else
+    {
+        i = clamp(i, 0, w - 1);
+        j = clamp(j, 0, h - 1);
+    }
+    return R.g_lx[at + j * w + i].xyz;
+}
+
+float3 lx_picture(int at, int w, int h, float2 uv, bool rep)
+{
+    float2 p = float2(uv.x * float(w), uv.y * float(h)) - 0.5;
+    float2 f = floor(p);
+    int i = int(f.x);
+    int j = int(f.y);
+    f = p - f;
+    return lerp(lerp(lx_texel(at, w, h, i, j, rep), lx_texel(at, w, h, i + 1, j, rep), f.x),
+                lerp(lx_texel(at, w, h, i, j + 1, rep), lx_texel(at, w, h, i + 1, j + 1, rep), f.x), f.y);
+}
+
+// What a blocker lets through of the straight way x + t w, 0 < t < dist
+float3 blocker_through(int b, float3 x, float3 w, float dist)
+{
+    float4 r0 = R.g_lx[b], r1 = R.g_lx[b + 1], r2 = R.g_lx[b + 2], how = R.g_lx[b + 3];
+    float3 p = float3(dot(r0.xyz, x) + r0.w, dot(r1.xyz, x) + r1.w, dot(r2.xyz, x) + r2.w);
+    float3 q = float3(dot(r0.xyz, w), dot(r1.xyz, w), dot(r2.xyz, w));
+    int kind = int(how.x);
+    float r = 2.0;  // how far out it is met: under 1 inside
+    if (kind <= 1)
+    {
+        if (abs(q.z) > 1.0e-12)
+        {
+            float t = -p.z / q.z;
+            float2 h = p.xy + t * q.xy;
+            if (t > 0.0 && t < dist) r = kind == 0 ? max(abs(h.x), abs(h.y)) : length(h);
+        }
+    }
+    else if (kind == 2)
+    {
+        float t0 = 0.0, t1 = dist;
+        for (int k = 0; k < 3; k++)
+        {
+            if (abs(q[k]) < 1.0e-12) { if (abs(p[k]) > 1.0) t1 = -1.0; }
+            else
+            {
+                float a = (-1.0 - p[k]) / q[k], c = (1.0 - p[k]) / q[k];
+                t0 = max(t0, min(a, c));
+                t1 = min(t1, max(a, c));
+            }
+        }
+        if (t0 < t1) r = 0.0;
+    }
+    else
+    {
+        float t = clamp(-dot(p, q) / max(dot(q, q), 1.0e-20), 0.0, dist);
+        r = length(p + t * q);
+    }
+    float stop = r < 1.0 ? 1.0 : 0.0;
+    if (how.z > 0.0 && kind != 2) stop = 1.0 - smoothstep(1.0 - how.z, 1.0, r);
+    return lerp(float3(1.0), R.g_lx[b + 4].xyz * (1.0 - how.y), stop);
+}
+
+// The share of lamp m's light that reaches x along w (unit, from x to the lamp, ``dist`` away)
+float3 lamp_filter(int m, float3 x, float3 w, float dist)
+{
+    int a = lx_record(m);
+    if (a == 0) return float3(1.0);
+    float4 gel = R.g_lx[a];
+    float3 f = gel.xyz;
+    float4 r0 = R.g_lx[a + 1], r1 = R.g_lx[a + 2], r2 = R.g_lx[a + 3];
+    float3 p = float3(dot(r0.xyz, x) + r0.w, dot(r1.xyz, x) + r1.w, dot(r2.xyz, x) + r2.w);  // the lamp's own frame: it shines to -z
+    float3 q = float3(dot(r0.xyz, w), dot(r1.xyz, w), dot(r2.xyz, w));
+    float4 pic = R.g_lx[a + 4];
+    if (pic.w > 0.5)
+    {
+        float4 sz = R.g_lx[a + 5], tn = R.g_lx[a + 6];
+        float2 h = float2(0.0);
+        bool met = false;
+        if (pic.w > 1.5)  // a globe round the lamp
+        {
+            float b = dot(p, q);
+            float c = dot(p, p) - sz.z * sz.z;
+            float disc = b * b - c;
+            if (c > 0.0 && disc > 0.0)
+            {
+                float t = -b - sqrt(disc);
+                float3 g = normalize(p + t * q);
+                met = t > 0.0 && t < dist;
+                h = float2(atan2(g.y, g.x) / (2.0 * LIGHTS_PI), -acos(clamp(g.z, -1.0, 1.0)) / LIGHTS_PI + 0.5);
+            }
+        }
+        else if (abs(q.z) > 1.0e-9)
+        {
+            float t = (-sz.z - p.z) / q.z;
+            met = t > 0.0 && t < dist * 1.0001 + 1.0e-5;
+            h = p.xy + t * q.xy;
+        }
+        if (met)
+        {
+            h = float2(tn.z * h.x + tn.w * h.y, tn.z * h.y - tn.w * h.x);
+            float2 uv = float2(0.5 + h.x * sz.x - tn.x, 0.5 - h.y * sz.y + tn.y);
+            bool rep = sz.w > 0.5;
+            if (!rep && (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)) f = f * gel.w;
+            else f = f * lx_picture(int(pic.x), int(pic.y), int(pic.z), uv, rep);
+        }
+    }
+    float4 hw = R.g_lx[a + 12];
+    if (hw.z > 0.0)  // the photometric table: rows straight ahead to straight back, 72 round
+    {
+        int n = int(hw.w);
+        float th = acos(clamp(q.z, -1.0, 1.0)) / LIGHTS_PI * float(n - 1);
+        float ph = atan2(-q.y, -q.x) / (2.0 * LIGHTS_PI) * 72.0 + 90.0;  // (0 round is the lamp's -y, as Cycles has it)
+        int i = min(int(th), n - 2);
+        int j = int(ph);
+        float fi = th - float(i), fj = ph - float(j);
+        int at = int(hw.z) + 72 * i;
+        float lo = lerp(R.g_lx[at + j % 72].x, R.g_lx[at + (j + 1) % 72].x, fj);
+        float hi = lerp(R.g_lx[at + 72 + j % 72].x, R.g_lx[at + 72 + (j + 1) % 72].x, fj);
+        f = f * lerp(lo, hi, fi);
+    }
+    for (int k = 0; k < 4; k++)  // flaps: left, right, top, bottom
+    {
+        float4 fl = R.g_lx[a + 7 + k];
+        if (fl.w < 0.5) continue;
+        // in the plane across the hinge: s away from the lamp's middle, z along its light; o along the hinge
+        float side = k == 0 || k == 3 ? -1.0 : 1.0;
+        float ps = (k < 2 ? p.x : p.y) * side - (k < 2 ? hw.x : hw.y);
+        float qs = (k < 2 ? q.x : q.y) * side;
+        float den = qs * fl.y + q.z * fl.x;
+        if (abs(den) < 1.0e-12) continue;
+        float t = -(ps * fl.y + p.z * fl.x) / den;
+        if (t <= 0.0 || t >= dist) continue;
+        float along = (ps + t * qs) * fl.x - (p.z + t * q.z) * fl.y;
+        float o = abs(k < 2 ? p.y + t * q.y : p.x + t * q.x);
+        if (along > 1.0e-5 && along < fl.z && o < (k < 2 ? hw.y : hw.x) + 0.5 * along) return float3(0.0);
+    }
+    float4 bl = R.g_lx[a + 13];
+    int nb = int(bl.y);
+    for (int k = 0; k < nb; k++) f = f * blocker_through(int(bl.x) + 5 * k, x, w, dist);
+    return f;
+}
+
+// How much lamp m lights by diffuse, glossy and transmitted reflection
+float3 lamp_share(int m)
+{
+    int a = lx_record(m);
+    return a == 0 ? float3(1.0) : R.g_lx[a + 11].xyz;
+}
+
 // The largest i in [0, n) with cdf[i] <= u (cdf[0] = 0, cdf[n] = 1): a fixed number of halvings, so every lane runs
 // the same trip count (lavapipe crashes on data-dependent loop exits with diverged lanes). n <= 65536.
 int env_find_marg(int n, float u)
@@ -339,6 +507,141 @@ float4 env_sample(float u1, float u2)
     return float4(d, pdf);
 }
 
+// --- openings that daylight comes through (lampfx.LightPortal): light samples of the world aim at them ---
+static const float PORTAL_MIN_SA = 3.0e-3;  // smaller: sampled by area, safer in single precision
+
+// A portal as x sees it (Urena et al. 2013, "An Area-Preserving Parametrization for Spherical Rectangles")
+struct PortalView
+{
+    float w;    // how much it counts in the choice; 0: x is not on the side it lights
+    float sa;   // its solid angle; 0: sample it by area
+    float x0, x1, y0, y1, z0;
+    float b0, b1, k;
+};
+
+PortalView portal_view(int i, float3 x)
+{
+    int a = 1 + 4 * i;
+    float3 v = R.g_lx[a].xyz - x;
+    float4 ux = R.g_lx[a + 1], uy = R.g_lx[a + 2];
+    PortalView p;
+    p.z0 = dot(v, R.g_lx[a + 3].xyz);
+    float cx = dot(v, ux.xyz), cy = dot(v, uy.xyz);
+    p.x0 = cx - ux.w;
+    p.x1 = cx + ux.w;
+    p.y0 = cy - uy.w;
+    p.y1 = cy + uy.w;
+    p.sa = 0.0;
+    p.b0 = p.b1 = p.k = 0.0;
+    p.w = 0.0;
+    if (p.z0 > -1.0e-4 * (ux.w + uy.w)) return p;
+    float r2 = p.z0 * p.z0 + pow(max(max(p.x0, -p.x1), 0.0), 2.0) + pow(max(max(p.y0, -p.y1), 0.0), 2.0);
+    p.w = min(-p.z0 * 4.0 * ux.w * uy.w / (r2 * sqrt(r2)), 2.0 * LIGHTS_PI);
+    float3 v00 = float3(p.x0, p.y0, p.z0), v01 = float3(p.x0, p.y1, p.z0);
+    float3 v10 = float3(p.x1, p.y0, p.z0), v11 = float3(p.x1, p.y1, p.z0);
+    float3 n0 = normalize(cross(v00, v10)), n1 = normalize(cross(v10, v11));
+    float3 n2 = normalize(cross(v11, v01)), n3 = normalize(cross(v01, v00));
+    float g0 = acos(clamp(-dot(n0, n1), -1.0, 1.0)), g1 = acos(clamp(-dot(n1, n2), -1.0, 1.0));
+    float g2 = acos(clamp(-dot(n2, n3), -1.0, 1.0)), g3 = acos(clamp(-dot(n3, n0), -1.0, 1.0));
+    p.b0 = n0.z;
+    p.b1 = n2.z;
+    p.k = 2.0 * LIGHTS_PI - g2 - g3;
+    float sa = g0 + g1 - p.k;
+    p.sa = sa >= PORTAL_MIN_SA ? sa : 0.0;
+    return p;
+}
+
+// a direction through it, in its own axes (not unit)
+float3 portal_dir(PortalView p, float u, float v)
+{
+    if (p.sa <= 0.0) return float3(lerp(p.x0, p.x1, u), lerp(p.y0, p.y1, v), p.z0);
+    float au = u * p.sa + p.k;
+    float s = sin(au);
+    float fu = (cos(au) * p.b0 - p.b1) / (abs(s) < 1.0e-9 ? 1.0e-9 : s);
+    float cu = clamp((fu > 0.0 ? 1.0 : -1.0) / sqrt(fu * fu + p.b0 * p.b0), -1.0, 1.0);
+    float xu = clamp(-(cu * p.z0) / max(sqrt(1.0 - cu * cu), 1.0e-7), p.x0, p.x1);
+    float d2 = xu * xu + p.z0 * p.z0;
+    float h0 = p.y0 / sqrt(d2 + p.y0 * p.y0), h1 = p.y1 / sqrt(d2 + p.y1 * p.y1);
+    float hv = h0 + v * (h1 - h0);
+    float yv = hv * hv < 1.0 - 1.0e-6 ? hv * sqrt(d2) / sqrt(1.0 - hv * hv) : p.y1;
+    return float3(xu, clamp(yv, p.y0, p.y1), p.z0);
+}
+
+// solid-angle density of direction d (unit) from it, 0 where d misses it
+float portal_dir_pdf(PortalView p, int i, float3 d)
+{
+    int a = 1 + 4 * i;
+    float4 ux = R.g_lx[a + 1], uy = R.g_lx[a + 2];
+    float dz = dot(d, R.g_lx[a + 3].xyz);
+    if (p.w <= 0.0 || dz >= -1.0e-9) return 0.0;
+    float t = p.z0 / dz;
+    float hx = t * dot(d, ux.xyz), hy = t * dot(d, uy.xyz);
+    if (hx < p.x0 || hx > p.x1 || hy < p.y0 || hy > p.y1) return 0.0;
+    return p.sa > 0.0 ? 1.0 / p.sa : t * t / (-dz * 4.0 * ux.w * uy.w);
+}
+
+static float3 g_portal_x = float3(0.0);  // where the last light sample was taken (its density counts at the path's next miss)
+
+float portal_total(float3 x)
+{
+    float total = 0.0;
+    for (int i = 0; i < LIGHT_PORTALS; i++) total += portal_view(i, x).w;
+    return total;
+}
+
+// the share of the world's light samples that aim at openings: most where they are in sight, few far away from them
+float portal_share(float total) { return total > 0.0 ? 0.8 * total / (total + 0.005) : 0.0; }
+
+float world_pdf(float3 x, float3 d)
+{
+    float total = portal_total(x);
+    float share = portal_share(total);
+    float pdf = (1.0 - share) * env_map_pdf(d);
+    if (total > 0.0)
+    {
+        for (int i = 0; i < LIGHT_PORTALS; i++)
+        {
+            PortalView p = portal_view(i, x);
+            pdf += share * p.w / total * portal_dir_pdf(p, i, d);
+        }
+    }
+    return pdf;
+}
+
+float4 world_sample(float3 x, float u1, float u2)
+{
+    g_portal_x = x;
+    float total = portal_total(x);
+    float share = portal_share(total);
+    float3 d;
+    if (u1 < share)
+    {
+        float t = u1 / share * total;
+        int pick = -1;
+        float rest = 0.5;
+        for (int i = 0; i < LIGHT_PORTALS; i++)
+        {
+            float w = portal_view(i, x).w;
+            if (pick < 0 && w > 0.0)
+            {
+                if (t < w) { pick = i; rest = t / w; }
+                t -= w;
+            }
+        }
+        if (pick < 0) return float4(0.0, 0.0, 1.0, 0.0);
+        float3 l = portal_dir(portal_view(pick, x), rest, u2);
+        int a = 1 + 4 * pick;
+        d = normalize(R.g_lx[a + 1].xyz * l.x + R.g_lx[a + 2].xyz * l.y + R.g_lx[a + 3].xyz * l.z);
+    }
+    else
+    {
+        float4 es = env_sample(min((u1 - share) / (1.0 - share), 0.99999994), u2);
+        if (es.w <= 0.0) return es;
+        d = es.xyz;
+    }
+    return float4(d, world_pdf(x, d));
+}
+
 // One next-event sample: the HDRI (chance p_env), else the sun (chance p_sun) or an emissive triangle picked at
 // (origin, n_pick). The shadow ray starts at ``back`` when the light lies behind ``n_side`` (pass n_side = 0 to
 // never switch).
@@ -354,12 +657,13 @@ LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, flo
     ls.wi = float3(0.0, 0.0, 1.0);
     ls.dist = 0.0;
     float u = ul.z;
+    if (LIGHT_PORTALS > 0) g_portal_x = origin;
     float pe = env_pick();
     if (pe > 0.0)
     {
         if (u < pe)
         {
-            float4 es = env_sample(ul.x, ul.y);
+            float4 es = LIGHT_PORTALS > 0 ? world_sample(origin, ul.x, ul.y) : env_sample(ul.x, ul.y);
             if (es.w <= 0.0) return ls;
             if (dot(es.xyz, n_side) < 0.0) ls.o = back;
             ls.wi = es.xyz;
@@ -542,7 +846,7 @@ float sun_mis(int bounce, float pdf_bsdf)
 float env_mis(int bounce, float pdf_bsdf, float3 d)
 {
     if (bounce == 0) return 1.0;
-    float pl = env_pick() * env_map_pdf(d);
+    float pl = env_pick() * (LIGHT_PORTALS > 0 ? world_pdf(g_portal_x, d) : env_map_pdf(d));
     return pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pl * pl);
 }
 

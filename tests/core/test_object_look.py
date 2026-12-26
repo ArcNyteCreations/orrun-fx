@@ -44,6 +44,7 @@ def test_a_wrong_look_is_refused(ball, bad):
     assert SO.look(e.scene.graph, key) == {}
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_look_keeps_the_simulated_frames():
     e = Engine()
     e.create_object("rigid_box", "crate", position=[0, 0, 1.0], half_extents=[0.1, 0.1, 0.1])

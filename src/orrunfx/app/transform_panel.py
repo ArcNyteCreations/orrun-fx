@@ -64,6 +64,10 @@ def fill(win, key: str, under=None) -> str | None:
 
     if (rel := attach_panel.panel(win, key)) is not None:
         win.params_layout.addWidget(rel)
+    from . import constraint_panel
+
+    if (rel := constraint_panel.panel(win, key)) is not None:
+        win.params_layout.addWidget(rel)
     if any(s.type == "field" for s in G.type_for(nodes[at["base"]]).outputs):
         win.params_layout.addWidget(_physics(win, key))
     return at["base"]
@@ -145,6 +149,7 @@ def _field(win, key: str, what: str, i: int | None, at: dict, unit: str, step: f
 
     s.editingFinished.connect(commit)
     win.show_sent(s, key, what, axis)
+    win.setting_fields.track_spin(s, None, s.accessibleName().capitalize(), 1.0 if what == "scale" else 0.0)
     win._lens_spins = getattr(win, "_lens_spins", {})
     win._lens_spins[(key, what, axis)] = s
     return s

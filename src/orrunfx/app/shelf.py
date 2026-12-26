@@ -405,9 +405,6 @@ class Shelf(QFrame):
         """Whether the tab belongs to the work at hand (Rig: only where posing does)."""
         return self.tabs.isTabVisible(TABS.index(name))
 
-    def current_tab(self) -> str:
-        return TABS[self.tabs.currentIndex()]
-
     # moving by the grip (inside the viewport; a torn-off shelf is moved by its window frame)
     def eventFilter(self, obj, e):
         if obj is self.grip and self.parent() is not None and not self.isWindow():

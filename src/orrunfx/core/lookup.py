@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import native
 from .geometry import Geometry
 
 
@@ -203,7 +202,7 @@ class Surface:
             tri, own = tri[keep], own[keep]
         self.tri, self.own = tri, own
         self.points = g.vertex_point[tri] if len(tri) else np.zeros((0, 3), np.int64)
-        self.q = MeshQuery(np.asarray(g.P), self.points, engine_="core" if native.wants("MeshBvh") else "numpy") if len(tri) else None
+        self.q = MeshQuery(np.asarray(g.P), self.points, engine_="core") if len(tri) else None
 
     def nearest(self, p: np.ndarray):
         """(place, signed distance, triangle, weights of its corners); triangle -1 where there is no surface."""

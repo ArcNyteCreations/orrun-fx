@@ -66,12 +66,6 @@ class HudButton(StageButton):
         self.on_drag: Callable[[int, int], None] | None = None  # press and drag (zoom, pan)
         self._from: QPoint | None = None
 
-    def set_glyph(self, name: str) -> None:
-        if name != self.glyph:
-            self.glyph = name
-            self.setIcon(icon(name))
-            self.update()
-
     def sizeHint(self) -> QSize:
         w = 0
         if self.glyph:

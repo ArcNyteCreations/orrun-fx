@@ -8,7 +8,7 @@ setRange, valueChanged, cached_to) so it can replace the old slider.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QLineF, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QToolTip, QWidget
 
@@ -21,6 +21,8 @@ PAD = 12  # px left and right of frame 0 and the last frame
 RULER_H = 24
 LANE_H = 5
 LANE_GAP = 3
+SOUND_H = 20  # a row of sounds
+SOUND_ROWS = 3  # sounds at the same time lie under each other, in this many rows
 
 
 def label_step(px_per_frame: float, fps: float = 24.0) -> int:
@@ -35,9 +37,16 @@ def label_step(px_per_frame: float, fps: float = 24.0) -> int:
     return nice[-1]
 
 
+def minor_step(step: int) -> int:
+    """Frames between the small ticks under labels ``step`` apart."""
+    return max(1, step // (5 if step % 5 == 0 else 4 if step % 4 == 0 else 2 if step % 2 == 0 else step))
+
+
 class TimelineWidget(QWidget):
     valueChanged = Signal(int)  # playhead moved by the user
     rangeChanged = Signal(int, int)  # playback in/out moved by the user
+    soundMoved = Signal(str, float)  # a sound dragged this many frames
+    soundMenu = Signal(str, QPoint)  # right-click on a sound, at this place on the screen
     markerActivated = Signal(int)  # double-click: add or rename a marker at this frame
 
     def __init__(self, parent=None):
@@ -54,6 +63,8 @@ class TimelineWidget(QWidget):
         self.lanes: list[tuple[str, str]] = []  # (label, colour token) per solver
         self.markers: list[dict] = []  # {"frame", "name", "note"}
         self.keyframes: list[float] = []  # keys of the node being looked at, drawn as diamonds
+        self.sounds: list[dict] = []  # timeline_sound.mixed_of's rows, each with its "row"
+        self._sound_drag: tuple[str, float, float] | None = None  # (which, frame it was taken at, frame it is at)
         self.fps = 24.0
         self._drag: str | None = None  # "playhead", "in", "out"
 
@@ -90,6 +101,30 @@ class TimelineWidget(QWidget):
             self.update()
             self.rangeChanged.emit(a, b)
 
+    def set_sounds(self, rows: list[dict]) -> None:
+        """Sounds under the ruler: the first free row each."""
+        ends = [-1e18] * SOUND_ROWS
+        out = []
+        for x in sorted(rows, key=lambda x: x["from"]):
+            i = next((i for i, e in enumerate(ends) if e <= x["from"]), min(range(SOUND_ROWS), key=lambda i: ends[i]))
+            ends[i] = max(ends[i], x["to"])
+            out.append({**x, "row": i})
+        self.sounds = out
+        self.setMinimumHeight(RULER_H + 2 * (LANE_H + LANE_GAP) + 8 + self.sound_height())
+        self.update()
+
+    def sound_height(self) -> int:
+        return SOUND_H * (1 + max((x["row"] for x in self.sounds), default=-1))
+
+    def sound_rect(self, x: dict) -> QRectF:
+        by = self._sound_drag[2] - self._sound_drag[1] if self._sound_drag and self._sound_drag[0] == x["id"] else 0.0
+        top = RULER_H + LANE_GAP + 1 + max(1, len(self.lanes)) * (LANE_H + LANE_GAP) + x["row"] * SOUND_H
+        a = self.x_of(x["from"] + by)
+        return QRectF(a, top, max(3.0, self.x_of(x["to"] + by) - a), SOUND_H - 2)
+
+    def sound_at(self, pos: QPointF) -> dict | None:
+        return next((x for x in reversed(self.sounds) if self.sound_rect(x).adjusted(-2, 0, 2, 0).contains(pos)), None)
+
     # -- geometry ----------------------------------------------------------------------
     def px_per_frame(self) -> float:
         return (self.width() - 2 * PAD) / max(1, self._max - self._min)
@@ -124,7 +159,7 @@ class TimelineWidget(QWidget):
 
         # ruler ticks and labels
         step = label_step(self.px_per_frame(), self.fps)
-        minor = max(1, step // (5 if step % 5 == 0 else 4 if step % 4 == 0 else 2 if step % 2 == 0 else step))
+        minor = minor_step(step)
         font = QFont(p.font())
         font.setPixelSize(t["size.xs"])
         p.setFont(font)
@@ -160,6 +195,9 @@ class TimelineWidget(QWidget):
                 x0 = self.x_of(self.cached_to)
                 p.drawRect(QRectF(x0, y, self.x_of(self.cooking_to) - x0, LANE_H))
             y += LANE_H + LANE_GAP
+
+        for x in self.sounds:
+            self._paint_sound(p, x)
 
         # in / out handles
         acc = QColor(t["text.dim"])
@@ -200,9 +238,42 @@ class TimelineWidget(QWidget):
         p.drawPolygon(QPolygonF([QPointF(x - 5, 0), QPointF(x + 5, 0), QPointF(x, 7)]))
         p.end()
 
+    def _paint_sound(self, p: QPainter, x: dict) -> None:
+        r = self.sound_rect(x)
+        c = QColor(TOKENS["dope.key"] if x["line"] else TOKENS["text.dim"])
+        c.setAlpha(70 if x["mute"] else 255)
+        bed = QColor(c)
+        bed.setAlpha(18 if x["mute"] else 40)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(bed)
+        p.drawRoundedRect(r, 3, 3)
+        wave, seen = x["wave"], r.intersected(QRectF(self.rect()))
+        if len(wave) and seen.width() > 0:
+            p.setPen(QPen(c, 1))
+            lines, mid = [], r.center().y()
+            for px in range(int(seen.left()), int(seen.right()) + 1):  # the loudest moment under each pixel
+                a = int((px - r.left()) / r.width() * len(wave))
+                b = max(a + 1, int((px + 1 - r.left()) / r.width() * len(wave)))
+                if 0 <= a < len(wave):
+                    high = min(1.0, float(wave[a:b].max())) * (r.height() / 2 - 1)
+                    lines.append(QLineF(px + 0.5, mid - high, px + 0.5, mid + high))
+            p.drawLines(lines)
+        if seen.width() > 30:
+            p.setPen(QColor(TOKENS["text"]))
+            words = p.fontMetrics().elidedText(x["label"], Qt.TextElideMode.ElideRight, int(seen.width()) - 8)
+            p.drawText(seen.adjusted(4, 0, -4, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, words)
+
     # -- interaction ---------------------------------------------------------------------------
     def mousePressEvent(self, e):
+        sound = self.sound_at(e.position())
+        if sound is not None and e.button() == Qt.MouseButton.RightButton:
+            self.soundMenu.emit(sound["id"], e.globalPosition().toPoint())
+            return
         if e.button() != Qt.LeftButton:
+            return
+        if sound is not None and not sound["line"]:
+            f = (e.position().x() - PAD) / self.px_per_frame()
+            self._sound_drag = (sound["id"], f, f)
             return
         x, y = e.position().x(), e.position().y()
         near_in = abs(x - self.x_of(self.range_in)) <= 6 and y <= RULER_H
@@ -215,6 +286,11 @@ class TimelineWidget(QWidget):
 
     def mouseMoveEvent(self, e):
         x, y = e.position().x(), e.position().y()
+        if self._sound_drag is not None:
+            who, a, _b = self._sound_drag
+            self._sound_drag = (who, a, a + round((x - PAD) / self.px_per_frame() - a))
+            self.update()
+            return
         if self._drag == "playhead":
             self.setValue(self.frame_at(x))
         elif self._drag == "in":
@@ -223,6 +299,10 @@ class TimelineWidget(QWidget):
             self.set_play_range(self.range_in, self.frame_at(x))
         else:
             m = self.marker_at(x, y)
+            s = self.sound_at(e.position())
+            if s is not None:
+                how = "Its line: say it again from another frame to move it" if s["line"] else "Drag to move it, right-click for its settings"
+                QToolTip.showText(e.globalPosition().toPoint(), f"{s['label']}\nFrames {s['from']:.0f} to {s['to']:.0f}. {how}", self)
             if m:
                 tip = f"{m['name'] or 'Marker'}  ·  frame {m['frame']}" + (f"\n{m['note']}" if m.get("note") else "")
                 QToolTip.showText(e.globalPosition().toPoint(), tip, self)
@@ -230,6 +310,16 @@ class TimelineWidget(QWidget):
             self.setCursor(Qt.SizeHorCursor if near else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
+        if self._sound_drag is not None:
+            who, a, b = self._sound_drag
+            self._sound_drag = None
+            if b != a:
+                for x in self.sounds:  # it stays where it was let go until the mix is made again
+                    if x["id"] == who:
+                        x["from"], x["to"] = x["from"] + b - a, x["to"] + b - a
+                self.soundMoved.emit(who, b - a)
+            self.update()
+            return
         self._drag = None
 
     def mouseDoubleClickEvent(self, e):

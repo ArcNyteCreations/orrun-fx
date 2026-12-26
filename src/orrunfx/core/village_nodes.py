@@ -282,6 +282,15 @@ def _style_change(G, S, p, ctx):
 _AUTO = ("as it comes", "yes", "no")
 
 
+def designed(p: dict, style=None) -> VD.Design:
+    """The design behind a Building node's settings."""
+    ch = {k: p[k] for k in ("wide", "deep", "storeys", "pitch") if p[k] > 0} | {k: p[k] for k in ("roof", "cover") if p[k] != "as it comes"} | {k: p[k] == "yes" for k in ("wing", "shed", "loft", "chimney") if p[k] != "as it comes"}
+    d = VD.design(p["kind"], p["people"], style or "", p["wealth"], p["seed"], **ch)
+    if none := VD.unmet(d, ch):
+        raise ValueError(f"there is no room for a {none[0]} on this {p['kind']}: make it larger, or set {none[0]} back to as it comes")
+    return d
+
+
 @geo_node("building", "Building", options={
           "kind": pick("Kind", VD.KINDS, "cottage"), "people": pick("People", VP.PEOPLES, "human", "Doors, ceilings, stairs and furniture are made to their size"), "wealth": num("Wealth", 0.5, 0.0, 1.0, (0.0, 1.0)), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
           "wide": num("Width", 0.0, 0.0, 60.0, (0.0, 20.0), "m", "0: as it comes"), "deep": num("Depth", 0.0, 0.0, 60.0, (0.0, 20.0), "m", "0: as it comes"), "storeys": whole("Storeys", 0, 0, 12, (0, 6), "0: as it comes"),
@@ -297,10 +306,7 @@ def _building(G, S, p, ctx):
     the same at every detail. On a terrain it stands on a level place of banked earth. 'plan' has the outside walls, rooms and doors of every storey as curves."""
 
     def make():
-        ch = {k: p[k] for k in ("wide", "deep", "storeys", "pitch") if p[k] > 0} | {k: p[k] for k in ("roof", "cover") if p[k] != "as it comes"} | {k: p[k] == "yes" for k in ("wing", "shed", "loft", "chimney") if p[k] != "as it comes"}
-        d = VD.design(p["kind"], p["people"], G.get("style") or "", p["wealth"], p["seed"], **ch)
-        if none := VD.unmet(d, ch):
-            raise ValueError(f"there is no room for a {none[0]} on this {p['kind']}: make it larger, or set {none[0]} back to as it comes")
+        d = designed(p, G.get("style"))
         from ..village.build import build
         from ..village.kit import assemble, rot
 
@@ -323,6 +329,22 @@ def _building(G, S, p, ctx):
         return assemble(items, p["fine"], p["models"]), g
 
     return said(ctx, make)
+
+
+def openings(d) -> list[tuple]:
+    """The windows and open gateways in a building's outside walls, in its own axes: (middle, the way in, wide, high)."""
+    out = []
+    for x in d.parts:
+        for (i, side), holes in [*x.holes.items(), *(((len(x.storeys) - 1, k), hs) for k, hs in x.gable_holes.items())]:
+            if i >= len(x.storeys):
+                continue
+            c = x.corners(i)
+            a, b = np.asarray(c[side], float), np.asarray(c[(side + 1) % len(c)], float)
+            u = (b - a) / max(float(np.linalg.norm(b - a)), 1e-9)
+            for h in holes:
+                if h.kind in ("window", "gap") and h.b - h.a > 0.05 and h.hi - h.lo > 0.05:
+                    out.append(((*(a + u * 0.5 * (h.a + h.b)), 0.5 * (h.lo + h.hi)), (-u[1], u[0], 0.0), h.b - h.a, h.hi - h.lo))
+    return out
 
 
 def plan(d) -> Geometry:

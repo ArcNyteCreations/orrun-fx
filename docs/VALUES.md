@@ -52,6 +52,10 @@ takes the look, simulated objects too.
   it. A filled shape is 96 voxels long and counts as one of the six volumes a shot can hold.
 - **Holdout**, a Lobe, cuts a hole in the alpha of the EXR. The PNG has no alpha, so it is black there.
 - **Bump** and **Displacement** shape the surface; **Extra Pass** writes a value into the EXR.
+- **Window Room** is a furnished room behind a flat window: walls, a sofa, a table, a cupboard, a lamp, a picture and curtains
+  that shift behind the frame as a real room's do. Wire its Light into a Surface's Glow colour (Glow 1, a black Colour, a low
+  Roughness for the pane). Rooms lie side by side along the wall; give them the spacing of the windows and slide them with
+  Move. Lit rooms is the share with the lamp on. It costs about as much as a texture, and nobody can walk in.
 - **What the surface knows:** Coordinates, Camera View, Surface Info, Object Info, Ray Info, Wireframe, Edge Fade, Corners
   (ambient occlusion), Round Edges (bevel), Ray, Light Here, Lamp Info, Light Falloff, Gas Info, Change Space.
 

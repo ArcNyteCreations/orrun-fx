@@ -172,13 +172,21 @@ class CacheRecorder:
             names += [s.name for s in getattr(sim.scene, "straps", []) if getattr(s, "solver", "cloth") == "cloth"]
             f["cloth"] = {n: c.positions(n).astype(np.float32).copy() for n in names if n in c.objects}
             self.cloth_faces = {n: c.triangles(n) for n in f["cloth"]}
+            torn = [x.name for x in (*sim.scene.garments, *getattr(sim.scene, "straps", [])) if x.name in f["cloth"] and (x.tear > 0 or x.cut_by)]
+            if torn:  # their triangles change as they tear
+                f["cloth_tris"] = {n: np.array(self.cloth_faces[n], np.int32) for n in torn}
             if hasattr(c, "hardware_names"):  # hardware pieces' poses (x, y, z, qx, qy, qz, qw)
                 hw = {n: np.asarray(c.hardware_transform(n), float).copy() for n in c.hardware_names()}
                 if hw:
                     f["hardware"] = hw
         if worn:
             f["cloth"] = {**f.get("cloth", {}), **{n: x["points"].astype(np.float32) for n, x in worn.items()}}
-            self.cloth_faces |= {n: x["triangles"] for n, x in worn.items()}
+            shown = {n: _shown(x) for n, x in worn.items()}
+            self.cloth_faces |= {n: tris for n, (tris, _parts) in shown.items()}
+            self.cloth_parts = {n: parts for n, (_tris, parts) in shown.items()}
+            self.cloth_rest = {n: x["rest"] for n, x in worn.items() if x.get("rest") is not None}
+        else:
+            self.cloth_parts, self.cloth_rest = {}, {}
         if self._writer is not None:
             if self.error is None:
                 try:
@@ -191,23 +199,27 @@ class CacheRecorder:
             self._frames.append(f)
 
     def _outfits(self, ch) -> dict[str, dict]:
-        """The characters' ready outfits now, as the views draw them; the skin under them is left out of ``faces``."""
+        """The characters' ready outfits and armor now, as the views draw them; the skin under them is left out of ``faces``."""
+        from ..character.armory import dressed
+
         out = {}
         for r in ch.runs if hasattr(ch, "outfit") else ():
             n = r.obj.name
             try:
-                now = ch.outfit(n)
+                now, plates = ch.outfit(n), ch.armor(n)
             except (ValueError, FloatingPointError):  # clothes that won't pose never stop a recording
                 continue
-            if now is not None:
-                out |= now.cloth(n)
-                self.faces[n] = uncovered(self.faces[n], now.outfit.hidden)
+            worn, hidden = dressed(n, now, plates)
+            if hidden is not None:
+                out |= worn
+                self.faces[n] = uncovered(self.faces[n], hidden)
         return out
 
     # -- the file -------------------------------------------------------------------------------------
     def _write_disk(self, f: dict, sim=None) -> None:
         w = self._writer
-        statics = _flatten_statics(self.faces, getattr(self, "sheet_faces", {}), getattr(self, "cloth_faces", {}))
+        statics = _flatten_statics(self.faces, getattr(self, "sheet_faces", {}), getattr(self, "cloth_faces", {}),
+                                   getattr(self, "cloth_parts", {}), getattr(self, "cloth_rest", {}))  # fmt: skip
         if not _same(statics, getattr(self, "_statics_written", None)):
             for name, a in statics.items():  # topology: frame -1, rewritten only when it changes
                 w.write_array(STATIC_FRAME, name, a)
@@ -234,7 +246,7 @@ class CacheRecorder:
             self.fps = float(m.get("fps", self.fps))
         if STATIC_FRAME in r.frames():
             st = {n: r.read_array(STATIC_FRAME, n) for n in r.names(STATIC_FRAME)}
-            self.faces, self.sheet_faces, self.cloth_faces = _unflatten_statics(st)
+            self.faces, self.sheet_faces, self.cloth_faces, self.cloth_parts, self.cloth_rest = _unflatten_statics(st)
             self._statics_written = st
 
     def write_usda(self, path: str, scene, hero: bool = False) -> dict:
@@ -303,13 +315,7 @@ class CacheRecorder:
         thick = {m.name: m.thickness for m in scene.metal_sheets}
         for ident, name in zip(idents, names, strict=True):
             m = w.prim(f"/World/{ident}", "Mesh", custom(orrunfx="metal_sheet"))
-            tris = [(f["frame"], f["sheet_tris"][name]) for f in self.frames if name in f.get("sheet_tris", {})]
-            if tris:  # it can tear: new triangles only on the frames they change
-                new = [t for i, t in enumerate(tris) if not i or not np.array_equal(t[1], tris[i - 1][1])]
-                w.attr(m, "faceVertexCounts", "int[]", samples=[(k, np.full(len(t), 3)) for k, t in new])
-                w.attr(m, "faceVertexIndices", "int[]", samples=new)
-            else:
-                _topology(w, m, faces[name])
+            _torn_topology(w, m, [(f["frame"], f["sheet_tris"][name]) for f in self.frames if name in f.get("sheet_tris", {})], faces[name])
             w.attr(m, "doubleSided", "uniform bool", True)
             w.attr(m, "primvars:orrunfx:thickness", "float", thick[name])
             w.attr(m, "points", "point3f[]", samples=[(f["frame"], f["sheets"][name]) for f in self.frames
@@ -334,13 +340,16 @@ class CacheRecorder:
             # an Xform holding the cloth Mesh ("geo") and, for a garment, its stitches and fasteners
             x = w.prim(f"/World/{ident}", "Xform", custom(orrunfx="garment" if name in garments else "outfit" if name in worn else "strap"))
             m = w.prim(f"{x}/geo", "Mesh")
-            _topology(w, m, faces[name])
+            _torn_topology(w, m, [(f["frame"], f["cloth_tris"][name]) for f in frames[name] if name in f.get("cloth_tris", {})], faces[name])
             w.attr(m, "doubleSided", "uniform bool", True)
             w.attr(m, "subdivisionScheme", "uniform token", "none")
             w.attr(m, "points", "point3f[]", samples=[(f["frame"], f["cloth"][name]) for f in frames[name]])
             if name in worn:
-                w.attr(m, "primvars:displayColor", "color3f[]", [worn[name][1]])
-                w.attr(m, "primvars:displayColor:interpolation", "uniform token", "constant")
+                rgb = np.zeros((len(faces[name]), 3))
+                for part, ids in parts_of(self, name).items():
+                    rgb[ids] = linear(worn[name].get(part, worn[name][""])[1])
+                w.attr(m, "primvars:displayColor", "color3f[]", rgb)
+                w.attr(m, "primvars:displayColor:interpolation", "uniform token", "uniform")
             g = garments.get(name)
             if g is not None:
                 self._pattern_usd(w, x, m, g, frames[name])
@@ -623,15 +632,38 @@ def uncovered(faces, hidden: np.ndarray):
     return counts[seen], indices[np.repeat(seen, counts)]
 
 
-def outfit_pieces(scene) -> dict[str, tuple[str, tuple]]:
-    """{"character.piece": (fabric, linear colour)} of every ready outfit in the scene."""
-    from ..character.wardrobe import settings_of
+def _torn_topology(w, m, tris: list, faces) -> None:
+    """A mesh's triangles; one that can tear (``tris``: (frame, triangles)) writes new ones only on the frames they change."""
+    if not tris:
+        _topology(w, m, faces)
+        return
+    new = [t for i, t in enumerate(tris) if not i or not np.array_equal(t[1], tris[i - 1][1])]
+    w.attr(m, "faceVertexCounts", "int[]", samples=[(k, np.full(len(t), 3)) for k, t in new])
+    w.attr(m, "faceVertexIndices", "int[]", samples=new)
 
-    out = {}
+
+def linear(rgb) -> tuple[float, float, float]:
+    """An sRGB colour as linear light."""
+    c = np.asarray(rgb, float)
+    return tuple(np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).tolist())
+
+
+def outfit_pieces(scene) -> dict[str, dict[str, tuple[str, tuple, float | None]]]:
+    """{"character.piece": {part: (fabric, sRGB colour, roughness or None for the fabric's own)}} of every ready outfit and
+    armor in the scene; "" is the piece itself, the others its trims."""
+    from ..character import armor as AR
+    from ..character.armory import NAMES, look_of
+    from ..character.wardrobe import TRIM, settings_of
+
+    out: dict = {}
     for c in getattr(scene, "characters", None) or []:
-        for part, p in (settings_of(c.outfit)["pieces"] if c.outfit else {}).items():
-            rgb = np.asarray(p["colour"], float)
-            out[f"{c.name}.{part}"] = (p["fabric"], tuple(np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4).tolist()))
+        for piece, p in (settings_of(c.outfit)["pieces"] if c.outfit else {}).items():
+            looks = out[f"{c.name}.{piece}"] = {"": (p["fabric"], p["colour"], None)}
+            if p["make"] in TRIM:
+                what, fabric, colour = TRIM[p["make"]]
+                looks[what] = (fabric, colour, None)
+        for piece, p in (AR.settings_of(c.armor)["pieces"] if getattr(c, "armor", None) else {}).items():
+            out[f"{c.name}.{piece}"] = {what: look_of(p, kind) for kind, what in NAMES.items()}
     return out
 
 
@@ -753,7 +785,7 @@ __all__ = ["CacheRecorder", "np"]
 
 # -- frame dicts <-> named arrays in the frame cache ---------------------------------------------------------
 STATIC_FRAME = -1  # topology (faces) lives in this frame of the file
-_GROUPS = ("chunks", "bars", "skins", "joints", "sheets", "sheet_tris", "cloth", "hardware")
+_GROUPS = ("chunks", "bars", "skins", "joints", "sheets", "sheet_tris", "cloth", "cloth_tris", "hardware")
 
 
 def _flatten(f: dict) -> dict[str, np.ndarray]:
@@ -816,7 +848,22 @@ def read_splats(path, frame: int, name: str):
     return from_arrays(arrays) if arrays else None
 
 
-def _flatten_statics(faces: dict, sheet_faces: dict, cloth_faces: dict) -> dict[str, np.ndarray]:
+def _shown(x: dict) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """What is drawn of something worn (a ``core.cloth_view`` entry): (its triangles, {part: which of them}). The rest lies
+    under other pieces and may come through them."""
+    ids = [np.asarray(i, np.int64) for _what, _fabric, i in x["panels"]]
+    ends = np.cumsum([0, *map(len, ids)])
+    tris = np.asarray(x["triangles"])[np.concatenate(ids)] if ids else np.zeros((0, 3), np.int32)
+    return tris, {p[0]: np.arange(a, b) for p, a, b in zip(x["panels"], ends[:-1], ends[1:], strict=True)}
+
+
+def parts_of(rec, name: str) -> dict[str, np.ndarray]:
+    """{part: triangle numbers} of something worn in a recording; one part ("") in recordings that don't say."""
+    got = getattr(rec, "cloth_parts", {}).get(name)
+    return got if got is not None else {"": np.arange(len(rec.cloth_faces[name]))}
+
+
+def _flatten_statics(faces: dict, sheet_faces: dict, cloth_faces: dict, cloth_parts: dict | None = None, cloth_rest: dict | None = None) -> dict[str, np.ndarray]:
     out = {}
     for n, fc in faces.items():
         if fc is None:
@@ -825,11 +872,13 @@ def _flatten_statics(faces: dict, sheet_faces: dict, cloth_faces: dict) -> dict[
             out[f"faces/{n}/counts"], out[f"faces/{n}/indices"] = (np.asarray(x) for x in fc)
     out.update({f"sheet_faces/{n}": np.asarray(t) for n, t in sheet_faces.items()})
     out.update({f"cloth_faces/{n}": np.asarray(t) for n, t in cloth_faces.items()})
+    out.update({f"cloth_parts/{n}/{what}": np.asarray(i) for n, parts in (cloth_parts or {}).items() for what, i in parts.items()})
+    out.update({f"cloth_rest/{n}": np.asarray(x) for n, x in (cloth_rest or {}).items()})
     return out
 
 
-def _unflatten_statics(st: dict[str, np.ndarray]) -> tuple[dict, dict, dict]:
-    faces, sheet, cloth = {}, {}, {}
+def _unflatten_statics(st: dict[str, np.ndarray]) -> tuple[dict, dict, dict, dict, dict]:
+    faces, sheet, cloth, parts, still = {}, {}, {}, {}, {}
     for name, a in st.items():
         head, _, rest = name.partition("/")
         if head == "faces_none":
@@ -842,8 +891,13 @@ def _unflatten_statics(st: dict[str, np.ndarray]) -> tuple[dict, dict, dict]:
             sheet[rest] = a
         elif head == "cloth_faces":
             cloth[rest] = a
+        elif head == "cloth_parts":
+            n, _, what = rest.rpartition("/")
+            parts.setdefault(n, {})[what] = a
+        elif head == "cloth_rest":
+            still[rest] = a
     faces = {n: (tuple(v) if v is not None else None) for n, v in faces.items()}
-    return faces, sheet, cloth
+    return faces, sheet, cloth, parts, still
 
 
 def _same(a: dict | None, b: dict | None) -> bool:

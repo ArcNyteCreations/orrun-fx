@@ -111,7 +111,6 @@ def test_hand_edited_json(data):
     # settings.sleep is true or false (issue 266)
     b'{"settings": {"sleep": Infinity}}', b'{"settings": {"sleep": "yes"}}', b'{"settings": {"sleep": 1}}',
     b'{"settings": {"cloth_unified": Infinity}}', b'{"settings": {"sims_together": NaN}}',
-    b'{"settings": {"rigid_engine": Infinity}}', b'{"settings": {"hair_engine": [1]}}',
     # an old file whose gas_domains is not a list (found at ORRUNFX_FUZZ_SCALE=100): migration 6 skips it
     b'{"gas_domains": true}', b'{"gas_domains": 1}', b'{"gas_domains": "abc"}', b'{"gas_domains": {"a": 1}}',
 ])  # fmt: skip
@@ -127,13 +126,13 @@ def test_every_setting_refuses_what_it_is_not():
             d["settings"][key] = bad
             _load_bytes(json.dumps(d).encode())
     e = Engine()
-    for key, bad in (("sims_together", 1), ("cloth_unified", "yes"), ("cloth_unified_hung", 1), ("tight_beds", 1), ("rigid_engine", "warp"), ("hair_engine", 0)):
+    for key, bad in (("sims_together", 1), ("cloth_unified", "yes"), ("cloth_unified_hung", 1), ("tight_beds", 1)):
         with pytest.raises(CommandError):
             e.set_settings(**{key: bad})
 
 
-def test_every_part_of_an_old_file_refuses_what_it_is_not():
-    """A migration step meets a number, text or an object where a list belongs: the file is refused or read, no crash."""
+def test_every_part_of_a_file_refuses_what_it_is_not():
+    """A reader meets a number, text or an object where a list belongs: the file is refused or read, no crash."""
     good = json.loads(GOOD)
     assert "format" not in good  # (so every migration step runs)
     for key in good:

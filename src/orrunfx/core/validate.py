@@ -104,8 +104,6 @@ def particle_estimate(fluid) -> int:
     return n
 
 
-RIGID_ENGINES = ("slang", "newton")
-HAIR_ENGINES = ("slang", "warp")
 
 
 def check_engine_settings(values: dict) -> None:
@@ -116,9 +114,6 @@ def check_engine_settings(values: dict) -> None:
     for f in fields(Settings):
         if isinstance(f.default, bool) and f.name in values and not isinstance(values[f.name], bool):
             raise ValueError(f"{f.name} is true or false")
-    for name, engines in (("rigid_engine", RIGID_ENGINES), ("hair_engine", HAIR_ENGINES)):
-        if name in values:
-            check_choice(values[name], engines, name.replace("_", " "))
 
 
 def validate_scene(scene, known: set | None = None) -> None:
@@ -313,6 +308,13 @@ def validate_scene(scene, known: set | None = None) -> None:
         if m["frame"] in frames:
             raise ValueError(f"two markers at frame {m['frame']}")
         frames.add(m["frame"])
+    if scene.sounds:
+        from ..audio.strips import check_all
+
+        check_all(scene.sounds)
+    from .view_commands import check_views
+
+    check_views(scene.views)
     names = set()
     for b in getattr(scene, "bricks", ()):
         if not isinstance(b, dict) or set(b) - {"frames"} != {"name", "store"}:
@@ -406,7 +408,15 @@ def _check_gas(scene, seen: set) -> None:
             raise ValueError(f"object {g.name!r} appears twice")
         seen.add(g.name)
         _check_finite(g, f"gas source {g.name!r}")
-        check_choice(g.shape, ("sphere", "box"), "source shape")
+        check_choice(g.shape, ("sphere", "box", "cylinder", "model", "map"), "source shape")
+        if g.shape in ("model", "map") and not g.model:
+            raise ValueError(f"gas source {g.name!r}: set Model to the node it takes its shape from")
+        check_vec(g.rotation, f"gas source {g.name!r} rotation")
+        for f in ("grow", "skin", "spread", "substeps", "trails", "trail_speed", "trail_spread", "trail_least"):
+            if getattr(g, f) < 0:
+                raise ValueError(f"gas source {g.name!r}: {f} cannot be negative")
+        if g.trail_time <= 0 or g.trail_size <= 0:
+            raise ValueError(f"gas source {g.name!r}: trail time and size must be above 0")
         check_choice(g.mode, ("max", "add", "remove"), "source mode")
         check_vec(g.center, f"gas source {g.name!r} centre")
         size = check_vec(g.size, f"gas source {g.name!r} size")
@@ -418,9 +428,9 @@ def _check_gas(scene, seen: set) -> None:
             raise ValueError(f"gas source {g.name!r}: fuel and density cannot be negative")
         if g.noise_size <= 0:
             raise ValueError(f"gas source {g.name!r}: noise size must be above 0")
-        bodies = {b.name for b in scene.rigid_boxes} | {b.name for b in getattr(scene, "animated_boxes", [])}
+        bodies = {b.name for b in (*scene.rigid_boxes, *getattr(scene, "animated_boxes", ()), *getattr(scene, "breakables", ()))}
         if g.attach_to and g.attach_to not in bodies:
-            raise ValueError(f"gas source {g.name!r} rides on {g.attach_to!r}, which is not a rigid or animated box")
+            raise ValueError(f"gas source {g.name!r} rides on {g.attach_to!r}, which is not a rigid or animated box or a breakable")
         check_choice(g.solver, SOLVERS, "solver")
 
 
@@ -467,11 +477,13 @@ def check_character(c) -> None:
         raise ValueError(f"character {c.name!r}: arm_room is from 0 (off) to 0.3 metres")
     from ..character.hairdo import settings_of
 
+    from ..character.armor import settings_of as armor_of
     from ..character.wardrobe import settings_of as outfit_of
 
     try:
         settings_of(c.hairstyle)
         outfit_of(c.outfit)
+        armor_of(c.armor)
     except (TypeError, ValueError) as e:
         raise ValueError(f"character {c.name!r}: {e}") from None
     for x in c.speech:

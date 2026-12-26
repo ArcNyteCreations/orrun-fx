@@ -21,7 +21,7 @@ from . import store as S
 KINDS: dict[str, tuple[str, str | None]] = {
     "object": ("Objects", "object"), "model": ("Models", "model"), "material": ("Materials", None),
     "lighting": ("Lighting", "lighting"), "sky": ("Skies", "sky"), "effect": ("Smoke, fire and weather", None),
-    "terrain": ("Terrains", None), "plant": ("Plants", None), "building": ("Buildings", None), "scene": ("Scenes", "scene"), "node": ("Node assets", None),
+    "terrain": ("Terrains", None), "plant": ("Plants", None), "building": ("Buildings", None), "scene": ("Scenes", "scene"), "rig": ("Rig parts", "rig"), "node": ("Node assets", None),
 }
 PICTURES = Path(__file__).with_name("pictures")
 BUILT_IN = "Orrun FX"

@@ -155,15 +155,31 @@ def reflectance(params) -> np.ndarray:
     slab over the dermis half-space, each from its Monte Carlo table (``_epidermis_table``): what the epidermis passes
     unscattered meets the dermis straight on, the rest diffuse, and light bounces between the two."""
     p = np.atleast_2d(params.as_array() if isinstance(params, Skin) else np.asarray(params, np.float64))
-    base, eu, pheo, oxy, deoxy, musp = _absorbers()
-    mel, eum, blood, sat, epi_mm, scat = (p[:, i : i + 1] for i in range(6))
-    mua_epi = mel * (eum * eu + (1.0 - eum) * pheo) + (1.0 - mel) * base
-    mua_derm = blood * (sat * oxy + (1.0 - sat) * deoxy) + (1.0 - blood) * base
-    sp = scat * musp
-    rc_d, rd_d = dermis_reflectance(mua_derm / (sp + mua_derm))
+    return layered(epidermis(p), dermis(p))
+
+
+def epidermis(p: np.ndarray) -> tuple[np.ndarray, ...]:
+    """The epidermis half of :func:`reflectance` for skin values (n, 6): uses only melanin, eumelanin and thickness."""
+    base, eu, pheo, _oxy, _deoxy, _musp = _absorbers()
+    mel, eum, epi_mm = p[:, 0:1], p[:, 1:2], p[:, 4:5]
+    mua = mel * (eum * eu + (1.0 - eum) * pheo) + (1.0 - mel) * base
     d = epi_mm * 1e-3
-    tau_s = np.broadcast_to(EPIDERMIS_MUSP * np.minimum(d, EPIDERMIS_SCATTER_M), mua_epi.shape)
-    rc, tc, rd, td, tcd = epidermis_slab(mua_epi * d, tau_s)
+    tau_s = np.broadcast_to(EPIDERMIS_MUSP * np.minimum(d, EPIDERMIS_SCATTER_M), mua.shape)
+    return epidermis_slab(mua * d, tau_s)
+
+
+def dermis(p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The dermis half of :func:`reflectance` for skin values (n, 6): uses only blood, oxygenation and scatter."""
+    base, _eu, _pheo, oxy, deoxy, musp = _absorbers()
+    blood, sat, scat = p[:, 2:3], p[:, 3:4], p[:, 5:6]
+    mua = blood * (sat * oxy + (1.0 - sat) * deoxy) + (1.0 - blood) * base
+    return dermis_reflectance(mua / (scat * musp + mua))
+
+
+def layered(epi: tuple[np.ndarray, ...], derm: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+    """Reflectance of the two halves together; the arrays broadcast."""
+    rc, tc, rd, td, tcd = epi
+    rc_d, rd_d = derm
     return rc + ((tc - tcd) * rd_d + tcd * rc_d) * td / (1.0 - rd * rd_d)
 
 

@@ -12,7 +12,7 @@ Tiers (what the user sees) and the solver behind each:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -183,6 +183,21 @@ def _pins(scene, g: Group) -> list[tuple[str, str]]:
     return out
 
 
+def tears(scene, g: Group) -> str:
+    """The first garment or strap of this group that can rip or be cut, or ''."""
+    return next((o.name for o in (*scene.garments, *scene.straps) if o.name in g.items and (o.tear > 0 or o.cut_by.strip())), "")
+
+
+def with_blades(scene):
+    """The scene with a one-way coupling to the cloth for every solver whose boxes cut it (``cut_by``) and that has none."""
+    names = {b.strip() for o in (*scene.garments, *scene.straps) for b in o.cut_by.split(",")}
+    have = {r["source"] for r in scene.coupling if r["target"] == "cloth"}
+    need = sorted({o.solver for o in (*scene.animated_boxes, *scene.rigid_boxes) if o.name in names} - have)
+    if not need:
+        return scene
+    return replace(scene, coupling=[*scene.coupling, *({"source": s, "target": "cloth", "mode": "one_way"} for s in need)])
+
+
 def _force_on(scene, g: Group) -> str:
     """The first force object that acts on cloth of this group, or ''."""
     from ..coupling.forces import feels
@@ -321,8 +336,11 @@ def plan(scene, requested: str | None = None, preview: bool = False, available=N
             uni = avail.get("unified", False) and _unified_ok(scene, g)
             flesh = uni and _flesh_reason(scene)
             on = _worn_reason(scene, g)
+            torn = tears(scene, g)
             if on and avail.get("zozo", False):
                 g.backend, g.reason = "zozo", on
+            elif torn and uni:
+                g.backend, g.reason = "unified", f"{torn} can tear"
             elif flesh:
                 g.backend, g.reason = "unified", flesh
             elif why:
@@ -345,6 +363,8 @@ def plan(scene, requested: str | None = None, preview: bool = False, available=N
             notes.append(f"{g.name}: {TIER[g.backend]} is not available here ({_why_not(g.backend)}); "
                          f"nearest option: {TIER[alt]}")
             g.backend, g.reason = alt, f"{TIER[g.backend]} not available; using {TIER[alt]}"
+        if g.backend != "unified" and (torn := tears(scene, g)):
+            notes.append(f"{torn} will not tear: only the Unified solver tears cloth, and this group runs on {TIER[g.backend]}")
         if g.backend == "zozo" and g.pinned and _two_way_reason(scene, g):
             notes.append(f"{g.name}: Hero is one-way, so rigid parts and fields will not be pushed back; "
                          f"Fast does that")

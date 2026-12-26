@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Smoke, fire and other gases on the sims' Vulkan device: the Slang port of orrunfx/gas (Warp), kernel for kernel
-// (gas/ops.py, sources.py, combustion.py, pressure.py, coupling.py, burning.py). The Warp engine stays as the
-// reference twin until the off-Warp plan retires it; docs/PYRO.md describes the method.
+// Smoke, fire and other gases on the sims' Vulkan device: the Slang port of orrunfx/gas (Warp), kernel for kernel.
+// The microsolver nodes still run on the Warp one (gas/ops.py, sources.py, pressure.py); docs/PYRO.md describes the method.
 //
 // Grid: 8^3 voxel tiles (an OpenVDB leaf each); voxel (i, j, k) of slot s sits at s * 512 + (i&7) * 64 + (j&7) * 8
 // + (k&7). A hash of the active tiles' coordinates gives each tile's slot (-1 inactive), and a table of each slot's
@@ -533,7 +532,7 @@ ENTRY void gas_bed(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 p = cell_centre(g, i, j, k);
-    float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p) * g.inv_dx, 0.0, 1.0);
+    float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p, A.p[4]) * g.inv_dx, 0.0, 1.0);
     if (cv <= 0.0) return;
     if (A.s[12] > 0.0)
     {
@@ -691,7 +690,7 @@ ENTRY void gas_inflow_turbulence(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThread
     for (int axis = 0; axis < 2; axis++)
     {
         float3 p = face_centre(g, axis, i, j, k);
-        float cv = clamp(0.5 - (shape_sdf(A.i[0], pose_arr(A.s), p) - A.s[13]) * g.inv_dx, 0.0, 1.0);
+        float cv = clamp(0.5 - (shape_sdf(A.i[0], pose_arr(A.s), p, A.p[4]) - A.s[13]) * g.inv_dx, 0.0, 1.0);
         if (cv <= 0.0) continue;
         float3 cn = curlnoise(state, float4(p * A.s[11], A.s[12]), 2u, 2.0, 0.5);
         float target = A.s[10] * cn[axis] - wind(g)[axis];
@@ -1015,10 +1014,42 @@ Pose pose_arr(float s[16]) { Pose o; o.c = float3(s[0], s[1], s[2]); o.q = float
 
 float3 to_local(Pose t, float3 p) { return qrot(float4(-t.q.xyz, t.q.w), p - t.c); }
 
-float shape_sdf(int shape, Pose t, float3 p)
+// distances over the shape's box (gas/shape.py Field): 3 counts, 3 spacings, 2 spare, then the values, x fastest
+float grid_sdf(float* f, float3 q)
 {
+    float3 n = float3(f[0], f[1], f[2]), h = float3(f[3], f[4], f[5]);
+    float3 at = q / h + 0.5 * (n - 1.0);
+    float3 c = clamp(at, float3(0.0), n - 1.0);
+    float3 lo = min(floor(c), n - 2.0), w = c - lo;
+    int nx = int(n.x), row = nx * int(n.y);
+    int o = 8 + int(lo.x) + nx * int(lo.y) + row * int(lo.z);
+    float a = lerp(lerp(f[o], f[o + 1], w.x), lerp(f[o + nx], f[o + nx + 1], w.x), w.y);
+    o += row;
+    float b = lerp(lerp(f[o], f[o + 1], w.x), lerp(f[o + nx], f[o + nx + 1], w.x), w.y);
+    return lerp(a, b, w.z) + length((at - c) * h);
+}
+
+// balls drawn out along paths: how many, 7 spare, then two ends, radius and a spare each
+float capsules_sdf(float* f, float3 p)
+{
+    float d = 1.0e30;
+    int n = int(f[0]);
+    for (int c = 0; c < n; c++)
+    {
+        float* r = f + 8 + 8 * c;
+        float3 a = float3(r[0], r[1], r[2]), ab = float3(r[3], r[4], r[5]) - a;
+        float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1.0e-12), 0.0, 1.0);
+        d = min(d, length(p - a - t * ab) - r[6]);
+    }
+    return d;
+}
+
+float shape_sdf(int shape, Pose t, float3 p, float* field)
+{
+    if (shape == 3) return capsules_sdf(field, p);
     float3 q = to_local(t, p);
     if (shape == 0) return length(q) - t.h.x;
+    if (shape == 2) return grid_sdf(field, q);
     float3 d = abs(q) - t.h;
     float outside = length(max(d, float3(0.0)));
     float inside = min(max(d.x, max(d.y, d.z)), 0.0);
@@ -1027,12 +1058,12 @@ float shape_sdf(int shape, Pose t, float3 p)
 
 ENTRY void gas_emit_scalar(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p0 f, p1 density less 1 (i3 = 1: the amount is for gas of ambient density, shared by what is there);
+    // p0 f, p4 the shape's field, p1 density less 1 (i3 = 1: the amount is for gas of ambient density, shared by what is there);
     // s0..9 transform + size, s10 amount, s11 dt, s12 noise, s13 freq, s14 time; i0 shape, i1 mode, i2 seed
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 p = cell_centre(g, i, j, k);
-    float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p) * g.inv_dx, 0.0, 1.0);
+    float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p, A.p[4]) * g.inv_dx, 0.0, 1.0);
     if (cv <= 0.0) return;
     float nz_amount = A.s[12];
     if (nz_amount > 0.0)
@@ -1050,7 +1081,8 @@ ENTRY void gas_emit_scalar(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 
 ENTRY void gas_emit_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
-    // p0..2 u v w; s0..9 transform + size, s10..12 velocity, s13..15 spin; i0 shape, i1 speed out of the surface (float)
+    // p0..2 u v w; s0..9 transform + size, s10..12 velocity, s13..15 spin; i0 shape, i1 speed out of the surface,
+    // i2 speed along the shape's Z, i3 how far that fans out, as a tangent (floats)
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     float3 centre = float3(A.s[0], A.s[1], A.s[2]);
@@ -1059,17 +1091,22 @@ ENTRY void gas_emit_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     for (int axis = 0; axis < 3; axis++)
     {
         float3 p = face_centre(g, axis, i, j, k);
-        float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p) * g.inv_dx, 0.0, 1.0);
+        float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p, A.p[4]) * g.inv_dx, 0.0, 1.0);
         if (cv > 0.0)
         {
             float3 target = vel + cross(spin, p - centre) - wind(g);
+            Pose t = pose_arr(A.s);
+            if (A.i[2] != 0)
+            {
+                float3 q = to_local(t, p) / max(t.h, float3(1.0e-6));
+                target += qrot(t.q, normalize(float3(asfloat(A.i[3]) * q.xy, 1.0))) * asfloat(A.i[2]);
+            }
             if (A.i[1] != 0)
             {
-                Pose t = pose_arr(A.s);
                 float e = 0.5 * g.dx;
-                float3 out_n = float3(shape_sdf(A.i[0], t, p + float3(e, 0.0, 0.0)) - shape_sdf(A.i[0], t, p - float3(e, 0.0, 0.0)),
-                                      shape_sdf(A.i[0], t, p + float3(0.0, e, 0.0)) - shape_sdf(A.i[0], t, p - float3(0.0, e, 0.0)),
-                                      shape_sdf(A.i[0], t, p + float3(0.0, 0.0, e)) - shape_sdf(A.i[0], t, p - float3(0.0, 0.0, e)));
+                float3 out_n = float3(shape_sdf(A.i[0], t, p + float3(e, 0.0, 0.0), A.p[4]) - shape_sdf(A.i[0], t, p - float3(e, 0.0, 0.0), A.p[4]),
+                                      shape_sdf(A.i[0], t, p + float3(0.0, e, 0.0), A.p[4]) - shape_sdf(A.i[0], t, p - float3(0.0, e, 0.0), A.p[4]),
+                                      shape_sdf(A.i[0], t, p + float3(0.0, 0.0, e), A.p[4]) - shape_sdf(A.i[0], t, p - float3(0.0, 0.0, e), A.p[4]));
                 target += out_n / max(length(out_n), 1.0e-6 * g.dx) * asfloat(A.i[1]);
             }
             A.p[axis][n] = wlerp(A.p[axis][n], target[axis], cv);

@@ -175,6 +175,7 @@ def test_a_second_pull_starts_where_the_first_one_ended(e):
     assert focus(0) == focus(80) == pytest.approx(4.0, abs=0.01)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_takes_are_one_pass_over_the_simulation(e, monkeypatch, tmp_path):
     pytest.importorskip("orrunrender")
     from orrunfx.render import orrun as O

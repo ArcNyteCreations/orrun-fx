@@ -95,3 +95,17 @@ def test_the_app_installs_it():
 
     src = (Path(errors.__file__).parent / "__main__.py").read_text(encoding="utf-8")
     assert "errors.install(w" in src  # with the log folder from Preferences > File Paths
+
+
+def test_a_native_crash_is_in_the_log_at_the_next_start(tmp_path):
+    """A crash in a driver or in Qt ended the app without a word (a bot, 2026-12-25): now the next start's log says where."""
+    import subprocess
+    import sys
+
+    code = ("import ctypes, sys; from pathlib import Path; from orrunfx.app import errors\n"
+            "errors.ErrorReporter(None, Path(sys.argv[1]))\n"
+            "if sys.argv[2] == 'crash':\n    ctypes.string_at(0)")
+    for how in ("crash", "clean"):
+        subprocess.run([sys.executable, "-c", code, str(tmp_path), how], capture_output=True, timeout=120)
+    log = (tmp_path / errors.LOG_NAME).read_text(encoding="utf-8")
+    assert "crashed last time" in log and "string_at" in log

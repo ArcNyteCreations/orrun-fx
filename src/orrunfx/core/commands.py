@@ -47,8 +47,11 @@ from ..paint.commands import PAINT_COMMANDS, PAINT_READS, PaintCommands
 from ..scene.compose_commands import COMPOSE_COMMANDS, COMPOSE_READS, ComposeCommands
 from ..character.anim_tools import TOOL_COMMANDS, TOOL_READS, AnimTools
 from ..rig.anim_commands import ANIM_COMMANDS, ANIM_READS, SKEL_COMMANDS, AnimCommands
+from ..rig.clean_commands import CLEAN_COMMANDS, CleanCommands
 from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
+from ..rig.part_commands import RIG_PART_COMMANDS, RIG_PART_READS, RigPartCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
+from ..hair.feather_commands import FEATHER_COMMANDS, FeatherCommands
 from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..character.creator_commands import CREATE_COMMANDS, CREATE_READS, CreatorCommands
@@ -112,20 +115,27 @@ from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .object_commands import OBJECT_COMMANDS, OBJECT_READS, ObjectCommands
 from .attach_commands import ATTACH_COMMANDS, ATTACH_READS, AttachCommands
+from ..audio.strip_commands import STRIP_COMMANDS, STRIP_READS, StripCommands
+from .constraint_commands import CONSTRAINT_COMMANDS, CONSTRAINT_READS, ConstraintCommands
 from .move_commands import MOVE_COMMANDS, MoveCommands
 from .window_commands import WINDOW_COMMANDS, WINDOW_READS, WindowCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
 from .camera_commands import CAMERA_COMMANDS, CAMERA_READS, CameraCommands
+from .photo_commands import PHOTO_COMMANDS, PHOTO_READS, PhotoCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
 from ..interchange.commands import FILE_COMMANDS, FileCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
 from .map_commands import MAP_COMMANDS, MapCommands
+from .placing_commands import PLACING_COMMANDS, PlacingCommands
 from .plant_commands import PLANT_COMMANDS, PLANT_READS, PlantCommands
+from ..vehicle.commands import VEHICLE_COMMANDS, VEHICLE_READS, VehicleCommands
 from .village_commands import VILLAGE_COMMANDS, VILLAGE_READS, VillageCommands
 from .terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS, TerrainCommands
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
+from .setting_commands import SETTING_COMMANDS, SettingCommands
+from .view_commands import VIEW_COMMANDS, VIEW_READS, ViewCommands
 
 KINDS = {
     "rigid_box": RigidBox,
@@ -156,8 +166,13 @@ OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
 def _drop_props(graph: dict, names) -> None:
     """A deleted object's small settings (graph["props"], scene/object_props.py) go with it, so a later object with
     the same name starts from the defaults."""
-    props = graph.get("props") or {}
+    from . import constraints as CN
+
     gone = set(names)
+    for k in graph.get("props") or {}:  # what aims at it has no target now, and doesn't take the next of that name
+        if any(c.get("target") in gone for c in CN.rows(graph, k)):
+            graph["props"] = {**graph["props"], k: {**graph["props"][k], CN.KEY: CN.aimless(CN.rows(graph, k), gone)}}
+    props = graph.get("props") or {}
     if gone & set(props):
         graph["props"] = {k: v for k, v in props.items() if k not in gone}
         if not graph["props"]:
@@ -522,10 +537,10 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
-             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, LightingCommands, MatchCommands, FleshCommands,
-             HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands):
+class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, ConstraintCommands, StripCommands,PlacingCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
+             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, VehicleCommands, AnimCommands, CleanCommands, AnimTools,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, PhotoCommands, LightingCommands, MatchCommands, FleshCommands,
+             HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands, SettingCommands, ViewCommands):
     """Holds one scene and, once built, its running simulation.
 
     Every command that changes the scene is undoable: the engine keeps the
@@ -874,7 +889,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         else:  # the step's graph was live once, so it was checked then: cook it (cache hits), no copy, no re-check
             self._adopt(self.scene, check=False)
             self._forked = self.scene.graph  # shared with the undo steps, like an edit's fork
-        if not changed and (attach.attached(before.graph) or attach.attached(self.scene.graph)):
+        if not changed and (attach.carried_names(before.graph) or attach.carried_names(self.scene.graph)):
             changed = _sim_changed(before, self.scene)  # what hangs on something acts from where that is
         if changed:  # marker-only changes keep the cooked simulation
             self._invalidate()
@@ -1010,8 +1025,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         inner_darts: [[u, v, width, length], ...] diamonds sewn shut, layer}],
         seams: [{a, a_edge, b, b_edge, reverse, stiffness}] (edges of different lengths gather),
         tacks: [{a: "panel:edge:k", b: "panel:edge:k"}], resolution, sew_time, pressure in Pa to inflate a
-        closed garment (zozo), layer (0 next to the body, higher outside), contact_offset in m (cloth thickness));
-        strap (start, end, width, material, across, resolution);
+        closed garment (zozo), layer (0 next to the body, higher outside), contact_offset in m (cloth thickness),
+        tear (0 never, 1 rips where the real fabric does), cut_by ("sword": boxes whose long edge cuts it));
+        strap (start, end, width, material, across, resolution, tear, cut_by);
         hardware (position, half_extents, rotation, material, density, velocity; shape box|frame|mesh, bar, slots,
         prong, fixed, keys: [{time, position, rotation}] to move a fixed piece; a mesh piece: source (OBJ, USD or glTF
         file), prim, scale, or points and triangles, a closed surface);
@@ -1036,8 +1052,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
         push_out, mode max|add|remove, noise, start, end, attach_to: a rigid or animated box it rides on).
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
-        mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
-        density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed);
+        mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere|cylinder|model, lo, hi, rotation, velocity;
+        0 = its own: density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed; flow inflow pours it
+        steadily out of the shape: litres a second, speed, push_out, spread, uneven, start and lasts in s, on);
         liquid_body (water: shape box|sphere|cylinder|model, lo, hi, cell, flow body|inflow|outflow and, for a river,
         spring|drain|rain|lake; for a tap or drain see create_tap, for water shaped as a model water_from_model);
         force (type wind|vortex|turbulence|magnet|push|drag|spring|bend, position, rotation: it points along its own Z, speed, radius, reach...; see
@@ -1168,6 +1185,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         name, kind = self._props_of(name)
         if not isinstance(values, dict) or not values:
             raise CommandError("values must be a non-empty {setting: value} map")
+        if "constraints" in values:
+            raise CommandError("constraints are set with add_constraint, set_constraint and remove_constraint")
         if set(values) & {"parent", "parent_type", "parent_part", "parent_takes"}:
             return self._set_parent(name, dict(values))
         probe = {"props": copy.deepcopy(self.scene.graph.get("props") or {})}
@@ -1286,6 +1305,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                     raise CommandError(f"{param}: {e}") from None
             else:
                 value = _coerce(value)
+            if param == "tear" and isinstance(obj, Garment | Strap):
+                _check(V.check_number, value, "tear", 0.0, 100.0)
+            if param == "cut_by" and isinstance(obj, Garment | Strap) and not isinstance(value, str):
+                raise CommandError(f"cut_by is one or more box names, comma separated, not {value!r}")
             if isinstance(obj, MetalSheet):
                 try:
                     _check_materials(type(obj)(**{**{f.name: getattr(obj, f.name) for f in fields(obj)}, param: value}))
@@ -1727,6 +1750,66 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         return out
 
     @_guarded(mutates=True)
+    def crack_along(self, name: str, points: list | None = None, curve: str | None = None, strength: float | None = None,
+                    size: float | None = None, clear: bool = False) -> dict:
+        """Draw a crack on a breakable: its pieces' borders follow the line, straight in from the surface, and it opens there
+        first. ``points`` ([x, y, z] each, in the world) lie on its surface; or give ``curve``, a Field Spline's name. Lines
+        add up; ``clear`` takes the old ones away first (alone: all of them). strength: the glue along all its lines, times
+        the usual (0.4 unless set). size: the pieces beside the lines [m], 0 for half the usual. The lines move and turn with
+        the breakable. One undo step."""
+        import numpy as np
+
+        from ..destruction import cracks as CR
+        from ..destruction.build import _rotation, world_mesh
+        from ..fields import curves as CV
+        from .curve_nodes import curve_points
+
+        graph = self.scene.graph
+        br = next((b for b in self.scene.breakables if b.name == name), None)
+        if br is None:
+            raise CommandError(f"{name!r} is not a breakable")
+        if name not in graph["nodes"] or "cracks" not in graph["nodes"][name]["params"]:
+            raise CommandError(f"{name!r} is made by another node, which has no cracks of its own")
+        if br.fissure:
+            raise CommandError(f"{name!r} has a Ground Fissure, which decides its pieces")
+        if points is not None and curve is not None:
+            raise CommandError("give points or a curve, not both")
+        if points is None and curve is None and not clear and strength is None and size is None:
+            raise CommandError("give points or a curve")
+        old = CR.parse(br.cracks)
+        lines = [] if clear or old is None else list(old.lines)
+        line = None
+        if curve is not None:
+            n = graph["nodes"].get(curve)
+            if n is None or n["type"] != "field_spline":
+                raise CommandError(f"{curve!r} is not a Field Spline")
+            pts = curve_points(curve, n["params"].get("points", ""))
+            if len(pts) < 2:
+                raise CommandError(f"{curve!r} needs at least two points")
+            line = CV.sample(CV.recalc(pts), False, n["params"].get("type", "bezier"), 8)[0]
+        elif points is not None:
+            try:
+                line = np.asarray(points, float).reshape(-1, 3)
+            except (TypeError, ValueError):
+                raise CommandError("points is a list of [x, y, z]") from None
+        if line is not None:
+            if len(line) < 2 or not np.isfinite(line).all() or np.ptp(line, axis=0).max() < 1e-5:
+                raise CommandError("a crack needs two different places")
+            v, f = world_mesh(br)
+            if CR.sheet(line, v, f, max(float(np.linalg.norm(np.ptp(v, axis=0))) / 40, 1e-4)) is None:
+                raise CommandError(f"the line does not lie on {name!r}")
+            lines.append(tuple(map(tuple, ((line - np.asarray(br.position, float)) @ _rotation(br.rotation)).tolist())))
+        c = CR.Cracks(tuple(lines), float(strength if strength is not None else old.strength if old else 0.4),
+                      float(size if size is not None else old.size if old else 0.0))
+        value = CR.text(c) if lines else ""
+        try:
+            CR.parse(value)
+        except ValueError as e:
+            raise CommandError(str(e)) from None
+        self._edit(f"crack {name}", lambda g: g.set_param(name, "cracks", value))
+        return {"name": name, "lines": len(lines), "strength": c.strength, "size": c.size}
+
+    @_guarded(mutates=True)
     def add_joint(self, name: str, a: str, b: str = "world", kind: str = "weld", point: list[float] | None = None,
                   axis: list[float] | None = None, break_force: float = 0.0, break_torque: float = 0.0,
                   force_per_metre: float = 0.0, fasteners: int = 0, spacing: float = 0.0,
@@ -2042,17 +2125,20 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=True)
     def create_pyro(self, preset: str, name: str, position: list[float] | None = None, scale: float = 1.0,
-                    detail: float = 1.0, attach_to: str = "") -> dict:
+                    detail: float = 1.0, attach_to: str = "", aim: list[float] | None = None, blast: float = 0.0,
+                    blast_spread: float = 25.0, trails: int = 0) -> dict:
         """Add a ready-made smoke or fire effect (see list_pyro_presets): a Pyro Preset node making a gas domain
         named ``name`` and its sources (name.fire ...), wired into the gas solver. scale resizes it (speeds follow
         so it looks the same, just bigger), detail 2 halves the voxel size, attach_to names a rigid or animated
-        box its sources ride on (couple that solver to gas so the body is seen)."""
+        box its sources ride on (couple that solver to gas so the body is seen). blast [m/s] blows it along aim [x, y, z],
+        fanned out blast_spread degrees to each side; trails is how many burning lumps fly out and draw smoke."""
         from ..gas.presets import PYRO_PRESETS
 
         _check(V.check_choice, preset, tuple(PYRO_PRESETS), "pyro preset")
         _check(V.check_name, name)
         position = [0.0, 0.0, 0.0] if position is None else position
-        params = {"preset": preset, "position": position, "scale": scale, "detail": detail, "attach_to": attach_to}
+        params = {"preset": preset, "position": position, "scale": scale, "detail": detail, "attach_to": attach_to,
+                  "aim": [0.0, 0.0, 0.0] if aim is None else aim, "blast": blast, "blast_spread": blast_spread, "trails": trails}
         for k, v in params.items():
             if k != "preset":
                 _check(G.NODE_TYPES["pyro_preset"].params[k].check, k, v)
@@ -2254,6 +2340,107 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         big = max(b - a for a, b in zip(lo, hi, strict=True))
         return self._add_water(name, {"shape": "model", "model": node, "flow": use, "lo": lo, "hi": hi, "litres": litres, "speed": speed},
                                cell, big / 24, f"water from {node}")
+
+    @_guarded(mutates=True)
+    def pour_from_model(self, node: str, material: str = "sand", use: str = "inflow", name: str = "", litres: float = 0.0,
+                        speed: float = 0.0, lasts: float = 5.0) -> dict:
+        """Sand, snow, mud or jelly in the shape of a field model (the graph node of a field shape, sculpt or imported mesh),
+        where it stands: use "inflow" pours it steadily out for lasts seconds, "body" fills the shape once. litres a second
+        (0: a full stream); speed [m/s] along the model's Z (0: it falls out). Makes an MPM Domain when the scene has none. The model
+        itself stays as it is: hide it, or a solid of the same shape holds the material in."""
+        from ..solvers.liquid import model_field
+
+        _check(V.check_choice, use, ("inflow", "body"), "use")
+        spec = G.NODE_TYPES["mpm_body"].params
+        if node not in self.scene.graph["nodes"]:
+            raise CommandError(f"no node {node!r}")
+        name = name or self._library_name(f"{node}_{material}")
+        _check(V.check_name, name)
+        if name in self.scene.object_names() or name in self.scene.graph["nodes"]:
+            raise CommandError(f"object {name!r} already exists")
+        body = MpmBody(name, material=material, shape="model", model=node, flow=use, litres=litres, speed=speed, lasts=lasts)
+        try:
+            f = model_field(self.scene, body, "MPM body")
+        except (ValueError, G.GraphError) as e:
+            raise CommandError(str(e)) from None
+        assert f is not None
+        body.lo, body.hi = (tuple(float(v) for v in b) for b in f.bounds())
+        params = {k: getattr(body, k) for k in spec}
+        for k, v in params.items():
+            _check(spec[k].check, k, v)
+        _validate_box("mpm_body", {k: params[k] for k in ("lo", "hi")})
+        big = max(b - a for a, b in zip(body.lo, body.hi, strict=True))
+        room = max(1.0, 2.0 * big)
+        dom = {"lo": [body.lo[0] - room, body.lo[1] - room, min(0.0, body.lo[2])],
+               "hi": [body.hi[0] + room, body.hi[1] + room, body.hi[2] + 0.5 * big], "cell": min(max(big / 8, 0.005), 0.1)}
+        new_domain = "" if self.scene.mpm_domains else self._library_name("mpm_domain")
+
+        def change(g: G.Graph):
+            g.add_node("mpm_body", name, params)
+            solver = self._ensure_solver(g, "mpm")
+            g.connect(name, "objects", solver, "objects")
+            if new_domain:
+                g.add_node("mpm_domain", new_domain, dom)
+                g.connect(new_domain, "objects", solver, "objects")
+
+        self._edit(f"{material.replace('_', ' ')} from {node}", change)
+        return self.get_object(name)
+
+    @_guarded(mutates=True)
+    def smoke_from_model(self, node: str, effect: str = "smoke", name: str = "", skin: float = 0.0, height: float = 0.0) -> dict:
+        """Smoke, fire, mist or an explosion out of a field model (the graph node of a field shape, sculpt or imported mesh),
+        where it stands, or out of the painted parts of a My Map, as mist off a drawn shore. effect: smoke, fire,
+        mist or explosion. skin [m] keeps to a layer under the surface (of a map: to its rim), 0 uses all of it; height [m] is how high a map
+        lies. Makes a Gas Domain when the scene has none. Every setting stays on the Gas Source it makes."""
+        import numpy as np
+
+        from ..gas.shape import EFFECTS, of_source, painted_box
+        from ..solvers.liquid import model_field
+
+        _check(V.check_choice, effect, tuple(EFFECTS), "effect")
+        spec = G.NODE_TYPES["gas_source"].params
+        if node not in self.scene.graph["nodes"]:
+            raise CommandError(f"no node {node!r}")
+        name = name or self._library_name(f"{node}_{effect}")
+        _check(V.check_name, name)
+        if name in self.scene.object_names() or name in self.scene.graph["nodes"]:
+            raise CommandError(f"object {name!r} already exists")
+        src = GasSource(name, shape="map" if self.scene.graph["nodes"][node]["type"].startswith("own_map") else "model", model=node, skin=skin)
+        try:
+            if src.shape == "map":
+                lo, hi = painted_box(self.scene, src, float(height))
+                src.center, src.size = tuple(0.5 * (lo + hi)), tuple(0.5 * (hi - lo))
+                of_source(self.scene, src)  # (says so when nothing is painted strongly enough)
+            else:
+                f = model_field(self.scene, src, "gas source")
+                assert f is not None
+                lo, hi = (np.asarray(b, float) for b in f.bounds())
+        except (ValueError, G.GraphError) as e:
+            raise CommandError(str(e)) from None
+        src.center, src.size = (tuple(float(x) for x in v) for v in (0.5 * (lo + hi), 0.5 * (hi - lo)))
+        big = float((hi - lo).max())
+        for k, v in EFFECTS[effect](big, src).items():
+            setattr(src, k, v)
+        params = {k: getattr(src, k) for k in spec}
+        for k, v in params.items():
+            _check(spec[k].check, k, v)
+        mist = effect == "mist"
+        side = (0.15 if mist else 1.0) * big
+        dom = {"lo": [float(lo[0] - side), float(lo[1] - side), float(min(0.0, lo[2]))],
+               "hi": [float(hi[0] + side), float(hi[1] + side), float(hi[2] + (max(0.3 * big, 2.0) if mist else 3.0 * big))],
+               "voxel_size": float(np.clip(big / (160 if mist else 24), 0.005, 1.0))}
+        new_domain = "" if self.scene.gas_domains else self._library_name("gas_domain")
+
+        def change(g: G.Graph):
+            g.add_node("gas_source", name, params)
+            solver = self._ensure_solver(g, "gas")
+            g.connect(name, "objects", solver, "objects")
+            if new_domain:
+                g.add_node("gas_domain", new_domain, dom)
+                g.connect(new_domain, "objects", solver, "objects")
+
+        self._edit(f"{effect} from {node}", change)
+        return self.get_object(name)
 
     def _add_water(self, name: str, own: dict, cell: float, fine: float, what: str) -> dict:
         """A Water node that joins the scene's water, or is the first."""
@@ -2760,7 +2947,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         chans = sorted(set(n.get("anim", {})) | set(n.get("expr", {})))
         return {"node": node, "time_dependent": g.time_dependent(node),
                 "channels": {c: {"keys": [_K.copy(k) for k in n.get("anim", {}).get(c, [])],
-                                 "expression": n.get("expr", {}).get(c)} for c in chans}}
+                                 "expression": n.get("expr", {}).get(c), **copy.deepcopy(g.curve(node, c))} for c in chans}}
 
     @_guarded(mutates=False)
     def evaluate_param(self, node: str, param: str, frame: float = 0.0) -> Any:
@@ -2828,10 +3015,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         def change(g):
             AS.register(defn)
             g.store_asset(defn)
-            anim, expr = {}, {}
+            anim, expr, curves = {}, {}, {}
             for p in defn["params"]:  # keys and expressions on promoted parameters move to the asset node
                 node_id, _, param = p["target"].partition(".")
-                for key, into in (("anim", anim), ("expr", expr)):
+                for key, into in (("anim", anim), ("expr", expr), ("curves", curves)):
                     for chan, val in g.nodes[node_id].get(key, {}).items():
                         if chan.split(".")[0] == param:
                             into[p["name"] + chan[len(param):]] = copy.deepcopy(val)
@@ -2843,7 +3030,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             N.tidy(g)
             nid = g.add_node(tname, g.unique_id(tname.removeprefix(AS.PREFIX)), pos=wiring["pos"])
             g.edit_node(nid)[N.KEY] = level  # where the selection was (None: the top level)
-            for key, val in (("anim", anim), ("expr", expr)):
+            for key, val in (("anim", anim), ("expr", expr), ("curves", curves)):
                 if val:
                     g.edit_node(nid)[key] = val
             for src, out, inp in wiring["inputs"]:
@@ -2898,7 +3085,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                 k, _, param = p["target"].partition(".")
                 m = g.nodes[made[k]]
                 m["params"][param] = copy.deepcopy(n["params"][p["name"]])
-                for key in ("anim", "expr"):
+                for key in ("anim", "expr", "curves"):
                     for chan in [c for c in m.get(key, {}) if c.split(".")[0] == param]:
                         del m[key][chan]
                     for chan, val in n.get(key, {}).items():
@@ -3543,7 +3730,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             # an edit keeps the frames before the first one it changes (core/simcache.py): the bake carries on from
             # the newest checkpoint before it; another scene's frames, or an edit at frame 0, start over
             try:
-                old = Scene.load(scene_file) if scene_file.exists() else None
+                old = Scene.load(scene_file) if scene_file.exists() and not simcache.made_on_old_rigid(scene_file) else None
             except (OSError, ValueError, KeyError, TypeError):
                 old = None
             kept = simcache.prepare_resume(p, old, self.scene, self.scene.settings.fps)
@@ -3973,8 +4160,7 @@ def _gas_dir(cache: Path) -> Path:
 
 
 def _burns(vdb: Path) -> tuple[bool, str]:
-    """Whether a gas VDB holds a flame grid (fire, not only smoke), and what that holds ("soot" or "flame"): as baked,
-    which a PC without Vulkan does with the simpler fire whatever the scene asks for."""
+    """Whether a gas VDB holds a flame grid (fire, not only smoke), and what that holds ("soot" or "flame"), as baked."""
     from ..gas.vdb import read_vdb
 
     try:
@@ -4145,6 +4331,12 @@ for _name in OBJECT_COMMANDS:  # whole objects: name, show, move, copy, key (doc
     setattr(Engine, _name, _guarded(mutates=_name not in OBJECT_READS)(getattr(Engine, _name)))
 for _name in ATTACH_COMMANDS:  # objects that move with others, groups, several at once (docs/ATTACH.md)
     setattr(Engine, _name, _guarded(mutates=_name not in ATTACH_READS)(getattr(Engine, _name)))
+for _name in CONSTRAINT_COMMANDS:  # objects that aim at, travel along or trail behind something (docs/CONSTRAINTS.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in CONSTRAINT_READS)(getattr(Engine, _name)))
+for _name in STRIP_COMMANDS:  # sounds on the timeline (docs/SOUND.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in STRIP_READS)(getattr(Engine, _name)))
+for _name in PLACING_COMMANDS:  # falling and settling, reference pictures, cables (docs/PLACING.md)
+    setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in MOVE_COMMANDS:  # from here to there (docs/MOVE.md)
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in EFFECT_COMMANDS:  # ready effects (docs/EFFECTS.md)
@@ -4153,7 +4345,7 @@ for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or b
     setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
 for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
     setattr(Engine, _name, _guarded(mutates=_name not in NETWORK_READS)(getattr(Engine, _name)))
-for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
+for _name in (*HAIR_COMMANDS, *FEATHER_COMMANDS):  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
     setattr(Engine, _name, _guarded(mutates=_name not in FIELD_READS)(getattr(Engine, _name)))
@@ -4177,6 +4369,8 @@ for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
 for _name in CAMERA_COMMANDS:  # cameras: each change is one undo step; lists and takes only read
     setattr(Engine, _name, _guarded(mutates=_name not in CAMERA_READS)(getattr(Engine, _name)))
+for _name in PHOTO_COMMANDS:  # matching a photo: each change is one undo step; info and pictures only read
+    setattr(Engine, _name, _guarded(mutates=_name not in PHOTO_READS)(getattr(Engine, _name)))
 for _name in FILE_COMMANDS:  # files of other tools: bringing one in is one undo step; the rest only read
     setattr(Engine, _name, _guarded(mutates=_name == "import_scene")(getattr(Engine, _name)))
 for _name in STORY_COMMANDS:  # a story is a file of its own with its own undo: the scene is never touched
@@ -4200,10 +4394,19 @@ for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; sea
     setattr(Engine, _name, _guarded(mutates=_name not in SCRIPT_READS)(getattr(Engine, _name)))
 for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
     setattr(Engine, _name, _guarded(mutates=_name not in RIG_READS)(getattr(Engine, _name)))
+for _name in RIG_PART_COMMANDS:  # rig parts: fitting one is one undo step; saving leaves the scene alone
+    setattr(Engine, _name, _guarded(mutates=_name not in RIG_PART_READS)(getattr(Engine, _name)))
+for _name in VEHICLE_COMMANDS:  # vehicles (docs/VEHICLES.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in VEHICLE_READS)(getattr(Engine, _name)))
 for _name in TOOL_COMMANDS:  # drag to pose, live in-betweens, layers, the physics ghost, motion scores
     setattr(Engine, _name, _guarded(mutates=_name not in TOOL_READS)(getattr(Engine, _name)))
-for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS):  # the animation core: each key/channel edit is one undo step
+for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS):  # the animation core: each key/channel edit is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in ANIM_READS)(getattr(Engine, _name)))
+
+for _name in SETTING_COMMANDS:  # defaults and the user's own presets; saving and deleting one changes no scene
+    setattr(Engine, _name, _guarded(mutates=_name in ("reset_params", "apply_setting_preset"))(getattr(Engine, _name)))
+for _name in VIEW_COMMANDS:  # places to look from: one undo step each, the simulation stays
+    setattr(Engine, _name, _guarded(mutates=_name not in VIEW_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
     "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "sim_report", "set_tank", "create_object", "delete_object",
@@ -4217,13 +4420,13 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS,*PLACING_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
-    *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
-    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
-    "create_fissure", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
+    *PATTERN_COMMANDS, *HAIR_COMMANDS, *FEATHER_COMMANDS, *NETWORK_EDIT_COMMANDS,
+    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
+    "create_fissure", "crack_along", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *RIG_PART_COMMANDS, *VEHICLE_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *CLEAN_COMMANDS, *TOOL_COMMANDS, *PERFORM_COMMANDS, *[n for n in ACT_COMMANDS if n not in PERFORM_COMMANDS],
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
-    *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *VILLAGE_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SCRIPT_COMMANDS,
+    *SOUND_COMMANDS, *STRIP_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *PLANT_COMMANDS, *VILLAGE_COMMANDS, *RENDER_COMMANDS, *CAMERA_COMMANDS, *PHOTO_COMMANDS, *FILE_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *STORY_COMMANDS, *SETTING_COMMANDS, *VIEW_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

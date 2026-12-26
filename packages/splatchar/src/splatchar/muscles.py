@@ -594,10 +594,6 @@ class PosedField:
         g = np.stack([self.sdf(p + e) - self.sdf(p - e) for e in np.eye(3) * eps], 1) / (2 * eps)
         return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
 
-    def nearest_owner(self, points: np.ndarray) -> list[str]:
-        d = self.row_distances(points)
-        return [self.owner[r] for r in d.argmin(0)]
-
 
 # ---------------------------------------------------------------- skin over the field
 def triangles(body) -> np.ndarray:

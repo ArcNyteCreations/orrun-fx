@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QInputDialog, QWidget
 
 from ..core import scene_objects as SO
 from ..rig import solve as K
@@ -97,6 +97,7 @@ class RigMode(QObject, BoneTools):
         self.hover: str | None = None  # a joint under the mouse
         self.labels = True
         self.placing = False  # J: waiting for a click on a pin, seam or face
+        self.tag_joints: list[tuple[QRectF, str]] = []  # the tags drawn over the parts, and the joint each one names
         self.place_feature: str | None = None
         self.place_snap: dict | None = None
         self.drag: dict | None = None  # {joint, press, start, value, kind}
@@ -424,6 +425,33 @@ class RigMode(QObject, BoneTools):
                     m.addAction(ops.label(k), lambda k=k: ops.join([k, key]))
             ops.popup(fill)
 
+    def rig_parts(self) -> None:
+        """Rig Parts: fit the ready wheel set or a saved part to this model, or save this one's joints."""
+        if not self.rig_node:
+            return
+        try:
+            parts = self.engine.rig_part_list()["parts"]
+        except Exception as e:  # noqa: BLE001 - a library folder that can't be read
+            self.win.notice(str(e), 6000)
+            return
+
+        def fill(m) -> None:
+            for p in parts:
+                a = m.addAction(p["name"], lambda p=p: self.send("rig_part_add", part=p["part"]))
+                a.setToolTip(p.get("problem") or p.get("about") or "Fits its joints to this model")
+                a.setEnabled("problem" not in p)
+            m.addSeparator()
+            save = m.addAction("Save Joints to Library…", self.save_part)
+            save.setEnabled(bool(self.info.get("joints")))
+        self.win.ops.popup(fill)
+
+    def save_part(self) -> None:
+        """The whole rig, or only the bodies of the picked parts, under a name in the Library."""
+        name, ok = QInputDialog.getText(self.win, "Save Rig Part", "Name:")
+        if ok and name.strip():
+            bodies = list(dict.fromkeys(b for b in map(self.body_of_part, self.parts) if b))
+            self.send("rig_part_save", name=name.strip(), **({"bodies": bodies} if bodies else {}))
+
     def bind(self) -> None:
         """B: the picked parts become one body (named after the first part, or the body it is already in)."""
         if not self.parts or not self.rig_node:
@@ -499,8 +527,9 @@ class RigMode(QObject, BoneTools):
     def pose_value(self, jid: str, value) -> None:
         self.send("rig_pose_set", joint=jid, value=value, frame=self.frame())
 
-    def key(self) -> None:
-        self.send("rig_key", joints=[self.joint] if self.joint and self.joint in self.info.get("free", []) else None,
+    def key(self, every: bool = False) -> None:
+        """Key the picked joint at this frame; with none picked, or ``every``, all that move."""
+        self.send("rig_key", joints=[self.joint] if not every and self.joint and self.joint in self.info.get("free", []) else None,
                   frame=self.frame())  # fmt: skip
 
     def clear(self, what: str) -> None:
@@ -546,7 +575,9 @@ class RigMode(QObject, BoneTools):
         if self.pose_node and self.pose_node not in g.get("nodes", {}):  # undone or deleted: back to Object mode
             self.win.edit_mode.set_mode("object")
             return
-        if name in RIG_COMMANDS and name not in RIG_READS or name in ("undo", "redo", "set_node_param", "join_objects", "load_scene",
+        if name == "rig_part_save" and isinstance(result, dict):
+            self.win.notice(f"Saved {result['name']} with {len(result['joints'])} joints: Rig Parts fits it to any model", 6000)
+        if name in RIG_COMMANDS and name not in RIG_READS or name in ("rig_part_add", "undo", "redo", "set_node_param", "join_objects", "load_scene",
                                                                       "new_scene", "frame"):  # fmt: skip
             self.refresh()
 
@@ -659,7 +690,7 @@ class RigMode(QObject, BoneTools):
                 p.drawEllipse(c[0], 12, 12)
             if picked or stop or state not in ("ok", "near limit"):
                 word = "" if state == "ok" else f" · {state}"
-                self._tag(p, f"{j['id']} {gz.get('value', '')}{word}", c[0], live=bool(gz.get("value")))
+                self._tag(p, f"{self.named(j['id'])} {gz.get('value', '')}{word}", c[0], live=bool(gz.get("value")))
 
     def _paint_snap(self, p: QPainter) -> None:
         s = self.place_snap
@@ -681,8 +712,11 @@ class RigMode(QObject, BoneTools):
     def _paint_tags(self, p: QPainter) -> None:
         bodies = self.info.get("bodies") or {}
         rides, rams = {}, set()
+        moved_by: dict[str, str] = {}  # a body: the joint that moves it, picked by clicking the body's tag
+        self.tag_joints = []
         for j in self.joints():
             if j["kind"] in S.TREE:
+                moved_by[j["child"]] = j["id"]
                 rides[j["child"]] = S.WORDS[j["kind"]] if j["id"] == j["child"] else f"{S.WORDS[j['kind']]} {self.named(j['id'])}"
             elif j["kind"] == "piston":
                 rams |= {j.get("barrel"), j.get("rod")}
@@ -703,11 +737,13 @@ class RigMode(QObject, BoneTools):
             if not pts:
                 continue
             sel = any(x in self.parts for x in parts)
-            self._tag(p, f"{self.named(b)} · {rides.get(b, 'free')}", pts[0], live=False, swatch=PART_TINTS[i % len(PART_TINTS)],
+            box = self._tag(p, f"{self.named(b)} · {rides.get(b, 'free')}", pts[0], live=False, swatch=PART_TINTS[i % len(PART_TINTS)],
                       strong=sel)  # fmt: skip
+            if b in moved_by:
+                self.tag_joints.append((box, moved_by[b]))
 
     def _tag(self, p: QPainter, text: str, at: QPointF, live: bool, swatch: str | None = None,
-             strong: bool = False) -> None:  # fmt: skip
+             strong: bool = False) -> QRectF:  # fmt: skip
         font = QFont(self.view.font())
         font.setPixelSize(max(12, int(TOKENS.get("size.xs", 12))))
         p.setFont(font)
@@ -727,6 +763,7 @@ class RigMode(QObject, BoneTools):
             tx += sw + 4
         p.setPen(col("signal") if live else col("text"))
         p.drawText(QRectF(tx, y, tw, th), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        return QRectF(x, y, tw, th)
 
     # -- events --------------------------------------------------------------------------------------------------
     def eventFilter(self, obj, e) -> bool:
@@ -844,6 +881,8 @@ class RigMode(QObject, BoneTools):
         if got is not None:
             return got
         jid = self.joint_at(pos)
+        if jid is None and self.tool == "pose":  # its tag names the joint: a click there picks it too
+            jid = next((i for r, i in reversed(self.tag_joints) if r.contains(pos)), None)
         if jid is not None:
             self.joint = jid
             self.parts = []

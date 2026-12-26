@@ -6,7 +6,7 @@ streams as the retired Warp renderer, whose frozen pictures the tests compare ag
 
 Bricks: each store is one BLAS of its level-0 brick boxes (procedural AABBs), a TLAS holds the instances. Brick
 lookups by coordinate (tile neighbours, the smooth normal's diagonal stencil, sharp-edge records) use the shared
-brick page table of docs/BRICK_LAYOUT.md, built by ``orrunfx.unified.layout.build_np`` (one layout, every reader).
+brick page table of docs/BRICK_LAYOUT.md, built by ``orrunfx.unified.layout.build`` (one layout, every reader).
 """
 
 from __future__ import annotations
@@ -425,7 +425,7 @@ def strand_arrays(strands_list, shutter: float = 0.0) -> tuple[dict, np.ndarray,
 
 def page_table(bs):
     """The brick index of one store (docs/BRICK_LAYOUT.md) from its level coords and level-0 edge cells."""
-    from orrunfx.unified.layout import build_np
+    from orrunfx.unified.layout import build
 
     coords = [np.ascontiguousarray(lv.coord, np.int64) for lv in bs.levels]
     top = coords[-1]
@@ -433,13 +433,13 @@ def page_table(bs):
     dims = (top.max(0) - top0 + 1) if len(top) else np.ones(3, np.int64)
     ec = np.asarray(getattr(bs.levels[0], "edge_cell", np.zeros(0)), np.int64)
     try:
-        return build_np(coords, top0, dims, ec), len(coords)
+        return build(coords, top0, dims, ec), len(coords)
     except ValueError:
         # a stand-in store whose coarser levels don't cover every brick (FR0's from_sdf keeps bricks by its own
         # rule): index level 0 alone, a one-level store under the same layout
         c0 = coords[0]
         t0 = c0.min(0)
-        return build_np([c0], t0, c0.max(0) - t0 + 1, ec), 1
+        return build([c0], t0, c0.max(0) - t0 + 1, ec), 1
 
 
 @dataclass

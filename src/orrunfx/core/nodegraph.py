@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, fields, replace
 from functools import partial
 from typing import Any
 
+from ..anim import curve as _C
 from ..anim import keys as _K
 from ..coupling.forces import lengths
 from ..coupling.sim_scene import PAIRS
@@ -56,8 +57,9 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
-                                                             "active_from", "spots", "fissure", *_MOTION), "sculpt_layer": ("gens",),
-                "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push"),
+                                                             "active_from", "spots", "cracks", "fissure", *_MOTION), "sculpt_layer": ("gens",),
+                "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push", "model", "rotation", "grow", "skin", "speed",
+                               "spread", "substeps", "trails", "trail_speed", "trail_spread", "trail_size", "trail_time", "trail_least"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
                                 "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent", "ocean_reach", "whitecaps", "ocean_height",
@@ -68,17 +70,19 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                                 "push_out", "inherit", "spread", "grow", "skin", "least_steps"),
                 "gas_domain": ("pad", "max_tiles", "flame_brightness", "time_scale", "min_steps", "gravity_scale",
                                "flame_vorticity", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_tint"),
+                "pyro_preset": ("aim", "blast", "blast_spread", "trails"),
                 "mpm_domain": ("kill_below", "max_blocks"),
+                "mpm_body": P.MPM_POUR,
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
                 "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
                 "field_retopo": ("radial", "radial_axis"),
                 "text_shape": ("marks", "slant", "thicker", "edge", "edge_steps", "bold_font", "italic_font", "both_font", "small", "line_at", "line_thick"),
                 "energy_surface": ("tinted",),
-                "instance_on_points": ("random_turn", "random_size", "seed", "point_size"),
+                "instance_on_points": ("random_turn", "random_size", "seed", "point_size", "face"),
                 "field_paint": ("detail",), "terrain_strata": ("vary",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
-SWITCHES = (("liquid_body", "on"), ("force", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
+SWITCHES = (("liquid_body", "on"), ("force", "on"), ("mpm_body", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
 
@@ -246,6 +250,7 @@ class Ctx:
     view: dict | None = None  # the render camera, when a node of the graph reads it (core/scene_view.py)
     final: bool = False  # cooked for the final picture, not for the viewport
     keys: dict = field(default_factory=dict)  # the node's own keyframes by channel, for what adds up over the shot
+    above: Callable[[str, str, str], list[str]] | None = None  # (input, node type, type to stop at) -> the nodes of that type upstream
 
     @property
     def time(self) -> float:
@@ -402,10 +407,10 @@ _BREAKABLE_DEFAULTS = {
     "impact": (0.0, 0.0, 0.5), "impact_focus": 0.0, "grain": (0.0, 0.0, 0.0), "detail": 0.05, "strength": 1.0,
     "debris": 1.0, "dust": 1.0, "glue": "on", "anchored": "on", "sound_material": "auto", "inside": "",
     "shards": 0.0, "dust_cloud": 0.0, "breaks": 0, "max_pieces": 0, "bend": 0.0, "rebar": 0.0, "rebar_size": 0.012,
-    "active_from": 0, "spots": "", "fissure": "", "friction": -1.0, **_STILL,
+    "active_from": 0, "spots": "", "cracks": "", "fissure": "", "friction": -1.0, **_STILL,
 }  # fmt: skip
 _BREAKING = ("shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size", "active_from", "spots",
-             "fissure")
+             "cracks", "fissure")
 
 
 def breakable_from_params(name: str, p: dict) -> Breakable:
@@ -517,9 +522,11 @@ def _transform(ctx, inputs, p):
         domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), voxel_size=d.voxel_size * s,
                                  turbulence_size=d.turbulence_size * s),
         source=lambda g: replace(g, center=g.center if g.attach_to else pt(g.center), size=size(g.size),
-                                 noise_size=g.noise_size * s),
+                                 noise_size=g.noise_size * s, **({} if s == 1.0 else {"grow": g.grow * s, "skin": g.skin * s,
+                                                                                      "trail_size": g.trail_size * s})),
         mpm_domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), cell=d.cell * s),
-        mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
+        mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi), **({} if b.flow == "body" or s == 1.0 else {
+            "velocity": size(b.velocity), "speed": b.speed * s, "push_out": b.push_out * s, "litres": b.litres * s**3})),
         liquid=lambda b: replace(b, **_turned_box(b, pt, s), cell=b.cell * s, velocity=size(b.velocity),
                                  **({} if s == 1.0 else {"speed": b.speed * s, "push_out": b.push_out * s, "grow": b.grow * s,
                                                          "litres": b.litres * s**3})),
@@ -712,19 +719,19 @@ _DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in 
 _DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in _DOMAIN_PARAMS if f != "sides"}
 
 
-def _gas_domain_from(name: str, p: dict, engine: str = "warp") -> GasDomain:
+def _gas_domain_from(name: str, p: dict) -> GasDomain:
     vals = {k: v for k, v in p.items() if k != "sides"}
     vals.setdefault("advection", "maccormack")  # version 1 nodes have no advection parameter
-    return GasDomain(name, closed=_SIDES[p["sides"]], engine=engine, **vals)
+    return GasDomain(name, closed=_SIDES[p["sides"]], **vals)
 
 
 @node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain",
       params=_DOMAIN_PARAMS, defaults={**_DOMAIN_DEFAULTS, "sides": "ground"},
       summary="A smoke box from {lo:pos} to {hi:pos}, {voxel_size} voxels")
-def _gas_domain(ctx, inputs, p, engine: str = "warp"):
+def _gas_domain(ctx, inputs, p):
     """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory)."""
     _check_box(ctx, p["lo"], p["hi"])
-    d = _gas_domain_from(ctx.node_id, p, engine)
+    d = _gas_domain_from(ctx.node_id, p)
     return {"objects": Bundle(gas_domains=(d,), makers=((ctx.node_id, ctx.node_id),))}
 
 
@@ -745,10 +752,10 @@ def _gas_domain_v2(ctx, inputs, p):
       defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
                 "max_temperature": FLAME_RISE, "look": "smoke"})
 def _gas_domain_v3(ctx, inputs, p):
-    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Runs on the
-    sims' Vulkan device, any GPU (version 2 ran on Warp, NVIDIA or CPU), with Deardorff subgrid turbulence, so
+    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). With
+    Deardorff subgrid turbulence, so
     hot plumes mix and spread as measured ones do (version 2's rose as unmixed columns)."""
-    return _gas_domain(ctx, inputs, p, engine="simkit")
+    return _gas_domain(ctx, inputs, p)
 
 
 AIR_FLAME_RISE = 2250.0  # K above ambient: fuel and air in perfect proportion, before the soot radiates (Gas Domain v4)
@@ -766,7 +773,7 @@ def _gas_domain_v4(ctx, inputs, p):
     """The air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Fuel burns where it meets
     air and stops when the air runs out, and the soot glows by its real temperature (version 3 burned fuel anywhere it
     was hot). Runs on the sims' Vulkan device, any GPU."""
-    return _gas_domain(ctx, inputs, p, engine="simkit")
+    return _gas_domain(ctx, inputs, p)
 
 
 _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]}
@@ -776,7 +783,8 @@ _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]
       params=P.SPECS["gas_source"], defaults=_SOURCE_DEFAULTS,
       summary="A {shape} of smoke at {center:pos}, {temperature}")
 def _gas_source(ctx, inputs, p):
-    """Emits smoke, heat, fuel and push into the gas domain from a sphere or box; can ride on a body."""
+    """Emits smoke, heat, fuel and push into the gas domain from a sphere, box, cylinder, any field model or the painted parts of a
+    My Map; can ride on a body or on the flying pieces of a breakable, blow one way and throw out trails."""
     g = GasSource(ctx.node_id, **p)
     return {"objects": Bundle(gas_sources=(g,), makers=((ctx.node_id, ctx.node_id),))}
 
@@ -803,7 +811,7 @@ _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.
 @node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
       defaults=_PYRO_DEFAULTS,
       summary="A {preset} at {position:pos}, {scale}× size")
-def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "warp", subgrid: str = "none",
+def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", subgrid: str = "none",
                  max_temperature: float | None = None, look: str = "soot", build=None):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
@@ -811,7 +819,7 @@ def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "w
     from ..gas import presets
 
     dom, sources = (build or presets.build)(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
-    dom = replace(dom, advection=advection, engine=engine, subgrid=subgrid,
+    dom = replace(dom, advection=advection, subgrid=subgrid,
                   max_temperature=dom.max_temperature if max_temperature is None else max_temperature,
                   look=SOOT_PRESETS.get(p["preset"], look))
     if p["attach_to"]:
@@ -836,9 +844,9 @@ def _pyro_preset_v2(ctx, inputs, p):
 def _pyro_preset_v3(ctx, inputs, p):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
-    Gas Source nodes. Runs on the sims' Vulkan device, any GPU (version 2 ran on Warp), with Deardorff subgrid
-    turbulence so smoke mixes into the air as it rises."""
-    return _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
+    Gas Source nodes. With Deardorff subgrid
+    turbulence, so smoke mixes into the air as it rises."""
+    return _pyro_preset(ctx, inputs, p, advection="conservative", subgrid="deardorff",
                         max_temperature=FLAME_RISE, look="smoke")
 
 
@@ -869,25 +877,35 @@ _PYRO_TWEAKS = {"smoke": ParamSpec("Smoke", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
                                         help="How brightly the fire glows; it moves the same"),
                 "flame_tint": P.SPECS["gas_domain"]["flame_tint"],
                 "smoke_color": P.SPECS["gas_domain"]["smoke_color"]}
+_PYRO_AIM = {"aim": ParamSpec("Direction", "", -1000.0, 1000.0, -1.0, 1.0, 0.1, 2, vector=True,
+                              help="Which way Blast blows and trails fly: 1, 0, 0 along X. All 0 is straight up"),
+             "blast": ParamSpec("Blast", "m/s", 0.0, 500.0, 0.0, 60.0, 0.5, 1,
+                                help="Blows the effect in its direction this fast, as an explosion comes out of a doorway"),
+             "blast_spread": ParamSpec("Blast spread", "°", 0.0, 85.0, 0.0, 60.0, 1.0, 1, help="How far the blast fans out to each side"),
+             "trails": ParamSpec("Trails", "", 0, 500, 0, 60, 1, 0, integer=True,
+                                 help="How many burning lumps fly out and draw smoke behind them")}
+_PYRO_AIM_OFF = {"aim": (0.0, 0.0, 0.0), "blast": 0.0, "blast_spread": 25.0, "trails": 0}
 _PYRO_TWEAKS_OFF = {"smoke": 1.0, "strength": 1.0, "turbulence": 1.0, "speed": 1.0, "wind": (0.0, 0.0, 0.0),
                     "brightness": 1.0, "flame_tint": (1.0, 1.0, 1.0), "smoke_color": (1.0, 1.0, 1.0)}
 
 
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params={**_PYRO_PARAMS, **_PYRO_TWEAKS},
-      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF}, version=5, upgrade=lambda p: {**p, **_PYRO_TWEAKS_OFF})
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params={**_PYRO_PARAMS, **_PYRO_TWEAKS, **_PYRO_AIM},
+      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF, **_PYRO_AIM_OFF}, version=5,
+      upgrade=lambda p: {**p, **_PYRO_TWEAKS_OFF, **_PYRO_AIM_OFF})
 def _pyro_preset_v5(ctx, inputs, p):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; change its smoke, strength, turbulence, speed, wind, colours and brightness here, or
     replace it with Gas Domain and Gas Source nodes for the rest. Campfire, torch, candle and wreckage fire burn with
     the oxygen they meet and glow as hot soot does (version 4 burned fuel wherever it was hot)."""
-    from ..gas.presets import REAL_FIRES, adjust, build
+    from ..gas.presets import REAL_FIRES, adjust, aimed, build
 
     if p["preset"] not in REAL_FIRES:
         out = _pyro_preset_v4(ctx, inputs, p)["objects"]
     else:
-        out = _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
+        out = _pyro_preset(ctx, inputs, p, advection="conservative", subgrid="deardorff",
                            max_temperature=AIR_FLAME_RISE, look="smoke", build=partial(build, real=True))["objects"]
     dom, sources = adjust(out.gas_domains[0], out.gas_sources, **{k: p[k] for k in _PYRO_TWEAKS})
+    sources = aimed(sources, p["aim"], p["blast"], p["blast_spread"], p["trails"], p["scale"])
     return {"objects": replace(out, gas_domains=(dom,), gas_sources=sources)}
 
 
@@ -907,7 +925,7 @@ def _mpm_domain(ctx, inputs, p):
 
 
 @node("mpm_body", "MPM Body", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_body",
-      params=P.MPM_BODY_V1, defaults=_MPM_BODY_DEFAULTS,
+      params=P.MPM_BODY_V1, defaults={k: _MPM_BODY_DEFAULTS[k] for k in P.MPM_BODY_V1},
       summary="A {shape} of {material}")
 def _mpm_body(ctx, inputs, p):
     """A body of sand, snow, mud or jelly filling a box (or the ball inside it), named after the node. Every
@@ -919,16 +937,18 @@ def _mpm_body(ctx, inputs, p):
 
 def _mpm_body_v1_to_v2(p: dict) -> dict:
     """Version 1's snow (Stomakhin 2013) becomes packed snow (Cam-Clay); its hardening meant something else."""
+    new = {k: _MPM_BODY_DEFAULTS[k] for k in P.MPM_POUR}
     if p.get("material") != "snow":
-        return dict(p)
-    return {**p, "material": "packed_snow", "hardening": 0.0}
+        return {**new, **p}
+    return {**new, **p, "material": "packed_snow", "hardening": 0.0}
 
 
 @node("mpm_body", "MPM Body", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_body", version=2,
-      upgrade=_mpm_body_v1_to_v2, params=P.SPECS["mpm_body"], defaults=_MPM_BODY_DEFAULTS)
+      upgrade=_mpm_body_v1_to_v2, params=P.SPECS["mpm_body"], defaults=_MPM_BODY_DEFAULTS,
+      summary="[A {shape} of {material}{?flow==body}][{material} pours out of a {shape}{?flow==inflow}]")
 def _mpm_body_v2(ctx, inputs, p):
-    """A body of sand, powder snow, packed snow, mud or jelly filling a box (or the ball inside it), named after
-    the node. Every value left at 0 comes from the material. Snow is cohesive Cam-Clay (docs/MPM.md "Snow"):
+    """A body of sand, powder snow, packed snow, mud or jelly filling a box, a ball, a cylinder or any field model, or
+    (Flow inflow) pouring steadily out of it; named after the node. Every value left at 0 comes from the material. Snow is cohesive Cam-Clay (docs/MPM.md "Snow"):
     powder that boots sink into and that puffs apart, packed snow that holds prints and breaks in clumps
     (version 1's snow was Stomakhin et al. 2013's)."""
     return _mpm_body(ctx, inputs, p)
@@ -1241,7 +1261,7 @@ class Graph:
                              f"version {newest} needs {sorted(t.params)}")
         n["params"] = {k: _plain(self._checked(t, k, v)) for k, v in params.items()}
         n["version"] = newest
-        for key in ("anim", "expr"):
+        for key in ("anim", "expr", "curves"):
             chans = {c: x for c, x in n.get(key, {}).items() if c.split(".")[0] in t.params}
             if chans:
                 n[key] = chans
@@ -1404,6 +1424,50 @@ class Graph:
             n.get("anim", {}).pop(channel, None)
             if not n.get("anim"):
                 n.pop("anim", None)
+            Graph._drop_curve(n, channel)
+
+    @staticmethod
+    def _drop_curve(n: dict, channel: str) -> None:
+        """How a channel goes on and its modifiers leave with the last thing they worked on."""
+        if channel in n.get("curves", {}) and channel not in n.get("anim", {}) and channel not in n.get("expr", {}):
+            n["curves"].pop(channel)
+            if not n["curves"]:
+                n.pop("curves")
+
+    def curve(self, node_id: str, channel: str) -> dict:
+        """{"extrapolation", "modifiers"} of a channel, as far as it has any."""
+        return self._node(node_id).get("curves", {}).get(channel) or {}
+
+    def set_curve(self, node_id: str, channel: str, extrapolation: str | None = None, modifiers: list | None = None) -> dict:
+        """How a keyed channel goes on past its keys, and what works on it after its keys and its expression."""
+        spec, _ = self._channel(node_id, channel)
+        n = self._mut(node_id)
+        keys = n.get("anim", {}).get(channel)
+        if not keys and channel not in n.get("expr", {}):
+            raise GraphError(f"{node_id}.{channel} has no keys and no expression yet; key it first")
+        if spec.toggle:
+            raise GraphError(f"{node_id}.{channel} is on or off: it takes no modifiers")
+        now = dict(n.get("curves", {}).get(channel) or {})
+        for k, v in (("extrapolation", extrapolation), ("modifiers", modifiers)):
+            if v is not None:
+                now[k] = v
+        now = self._checked_curve(node_id, channel, now)
+        n.setdefault("curves", {}).pop(channel, None)
+        if now:
+            n["curves"][channel] = now
+        if not n["curves"]:
+            n.pop("curves")
+        return now
+
+    @staticmethod
+    def _checked_curve(node_id: str, channel: str, c) -> dict:
+        if not isinstance(c, dict) or set(c) - {"extrapolation", "modifiers"} or not isinstance(c.get("modifiers", []), (list, tuple)):
+            raise GraphError(f"node {node_id!r}, channel {channel!r}: curves hold extrapolation and modifiers")
+        try:
+            got = _C.check_channel({**c, "keys": [[0.0, 0.0, "linear"]]})
+        except (_C.CurveError, TypeError, ValueError) as e:
+            raise GraphError(f"node {node_id!r}, channel {channel!r}: {e}") from None
+        return {k: v for k, v in got.items() if k != "keys"} if isinstance(got, dict) else {}
 
     def set_expression(self, node_id: str, channel: str, text: str) -> None:
         """Give a channel an expression; empty text removes it. The expression is checked by evaluating it
@@ -1414,6 +1478,7 @@ class Graph:
             n.get("expr", {}).pop(channel, None)
             if not n.get("expr"):
                 n.pop("expr", None)
+            self._drop_curve(n, channel)
             return
         try:
             A.parse(text)
@@ -1437,12 +1502,14 @@ class Graph:
         if channel is None:
             n.pop("anim", None)
             n.pop("expr", None)
+            n.pop("curves", None)
             return
         self._channel(node_id, channel)
         self._store_keys(n, channel, [])
         n.get("expr", {}).pop(channel, None)
         if not n.get("expr"):
             n.pop("expr", None)
+        self._drop_curve(n, channel)
 
     def set_values_at(self, node_id: str, values: dict, frame: float = 0.0, fps: float = 24.0) -> list[str]:
         """Set parameters the way a drag in the viewport does: a component with keyframes gets a key at
@@ -1486,6 +1553,31 @@ class Graph:
     def channel_value(self, node_id: str, channel: str, frame: float, fps: float = 24.0, _stack=(), it: int = 0) -> float:
         """One channel's value at a frame: keyframes (or the plain value), then the expression on top. ``it`` is
         the pass of the zone the node cooks in (``I`` in expressions, core/zones.py)."""
+        curve = self._node(node_id).get("curves", {}).get(channel)
+        if curve:
+            return self._curved(node_id, channel, curve, frame, fps, _stack, it)
+        return self._bare_value(node_id, channel, frame, fps, _stack, it)
+
+    def _curved(self, node_id: str, channel: str, curve: dict, frame: float, fps: float, _stack, it: int) -> float:
+        """A channel that goes on past its keys, or has modifiers: they come after the expression."""
+        n = self._node(node_id)
+        keys, text, mods = n.get("anim", {}).get(channel), n.get("expr", {}).get(channel), curve.get("modifiers") or []
+        try:
+            if keys and not text:
+                value = _C.value_at({"keys": keys, **curve}, frame)
+            else:
+                def fn(t: float) -> tuple[float, float]:
+                    at = lambda x: self._bare_value(node_id, channel, x, fps, _stack, it, curve)  # noqa: E731
+                    return at(t), (at(t + 0.01) - at(t - 0.01)) / 0.02
+
+                value = _C.modified(fn, mods, min(0.0, _K.frame(keys[0])) if keys else 0.0)(float(frame))[0]
+        except _C.CurveError as e:
+            raise GraphError(f"{node_id}.{channel}: {e}") from None
+        spec, _ = self._channel(node_id, channel)
+        return self._check_value(node_id, channel, spec, float(value), frame)
+
+    def _bare_value(self, node_id: str, channel: str, frame: float, fps: float, _stack, it: int, curve: dict | None = None) -> float:
+        """A channel's keys (or plain value) and its expression, without modifiers."""
         spec, comp = self._channel(node_id, channel)
         n = self._node(node_id)
         here = f"{node_id}.{channel}"
@@ -1494,7 +1586,8 @@ class Graph:
         param = A.split_channel(channel)[0]
         keys = n.get("anim", {}).get(channel)
         if keys:
-            value = A.evaluate_keys(keys, frame)
+            whole: Any = {"keys": keys, "extrapolation": curve["extrapolation"]} if curve and "extrapolation" in curve else keys
+            value = A.evaluate_keys(whole, frame)
         else:
             plain = n["params"][param]
             value = plain[comp] if comp is not None else plain
@@ -1541,12 +1634,17 @@ class Graph:
         """Whether the node's parameters can change with the frame (keys that differ, or an expression)."""
         n = self._node(node_id)
         t = self.type_of(node_id)
-        if n.get("expr") or t.time_dependent or (t.name in scene_view.READS and scene_view.moves(self.data)):
+        if n.get("expr") or any(c.get("modifiers") for c in n.get("curves", {}).values()) or t.time_dependent or (t.name in scene_view.READS and scene_view.moves(self.data)):
             return True
         if t.timed is not None and t.timed(n.get("params", {})):
             return True
         if any(len({repr(_K.value(k)) for k in keys}) > 1 for keys in n.get("anim", {}).values()):
             return True
+        if t.name == "hanging_cable":
+            from .placing_nodes import holder_moves
+
+            if holder_moves(self, node_id):
+                return True
         if not self.data.get("props"):
             return False
         from .attach import moves
@@ -1652,6 +1750,12 @@ class Graph:
                     raise GraphError(f"node {k!r}, channel {chan!r}: {e}") from None
                 for key in anim[chan]:
                     self._check_value(k, chan, spec, _K.value(key), _K.frame(key))
+            curves = n.get("curves", {})
+            if not isinstance(curves, dict) or any(c not in anim and c not in expr for c in curves):
+                raise GraphError(f"node {k!r}: curves must be {{keyed channel: ...}}")
+            for chan, c in curves.items():
+                self._channel(k, chan)
+                curves[chan] = self._checked_curve(k, chan, c)
             for chan, text in expr.items():
                 self._channel(k, chan)
                 try:
@@ -1889,7 +1993,7 @@ class Graph:
                 elif isinstance(o, MpmDomain):
                     res.mpm_domains.append(o)
                 elif isinstance(o, MpmBody):
-                    res.mpm_bodies.append(o)
+                    res.mpm_bodies.append(self._play_keys(o, res) if o.flow == "inflow" else o)
                 elif isinstance(o, LiquidBody):
                     res.liquid_bodies.append(self._play_keys(o, res) if o.flow in TAP_FLOWS else o)
                 elif isinstance(o, Weather):
@@ -1922,7 +2026,8 @@ class Graph:
     def _play_keys(self, f, res: Cooked):
         """A force, tap or drain with its node's keyframes on it, which it plays while the simulation runs."""
         kind, what, places, sizes = ("force", "a force", ("position",), lengths(f)) if isinstance(f, ForceObject) else (
-            "liquid_body", "a tap or drain", ("lo", "hi", "velocity", "rotation"), ("speed", "push_out", "grow", "litres"))
+            "liquid_body", "a tap or drain", ("lo", "hi", "velocity", "rotation"), ("speed", "push_out", "grow", "litres")) if isinstance(f, LiquidBody) else (
+            "mpm_body", "a pour", ("lo", "hi", "velocity", "rotation"), ("speed", "litres"))
         maker = res.makers[f.name]
         n = self.nodes.get(maker, {})
         root = f.name
@@ -1941,12 +2046,15 @@ class Graph:
             name = A.split_channel(chan)[0]
             if chan in n.get("expr", {}):
                 continue
-            if kind == "liquid_body" and name not in TAP_KEYS:
+            if kind == "mpm_body" and name in ("push_out", "spread", "inherit"):
+                res.warnings.append(f"{maker}: the {name} of a pour can't change during the shot; its first value is used")
+                continue
+            if kind != "force" and name not in TAP_KEYS:
                 continue
             if name in places and tuple(getattr(f, name)) != tuple(self._start(n, name)):
                 res.warnings.append(f"{maker}: its {name} is keyframed and moved by a later node; the keyframes are left out")
                 continue
-            keys[chan] = copy.deepcopy(k)
+            keys[chan] = copy.deepcopy(k) if chan not in n.get("curves", {}) else self._played_out(maker, chan, k, n["curves"][chan])
             if name in starts:  # one that starts at 0 says nothing of the scale: the others do
                 by = grown.get(name, next(iter(grown.values()), 1.0))
                 if kind == "liquid_body":  # its cell is never keyed, so it says how much bigger the tap was made
@@ -1954,6 +2062,22 @@ class Graph:
                 if abs(by - 1.0) > 1e-9:
                     self._scale_keys(keys[chan], by)
         return replace(f, anim=keys) if keys else f
+
+    @staticmethod
+    def _played_out(maker: str, chan: str, keys: list, curve: dict) -> list:
+        """A curve with modifiers as a key a frame, for a solver that reads keys: up to its end, and as long as it still swings."""
+        from ..anim import modifiers as M
+
+        a, b = _K.frame(keys[0]), _K.frame(keys[-1])
+        mods = curve.get("modifiers") or []
+        if curve.get("extrapolation", "hold") != "hold" or any(m["type"] not in ("lag", "spring", "smooth", "limits", "stepped") for m in mods):
+            b = max(b, 1000.0)  # it goes on and on
+        b += sum(M.memory(m) / 3.0 for m in mods if m["type"] in ("lag", "spring")) + sum(M.of(m, "width") for m in mods if m["type"] == "smooth")
+        ch = {"keys": keys, **curve}
+        try:
+            return [[float(f), float(_C.value_at(ch, float(f))), "linear"] for f in range(math.floor(a), min(math.ceil(b), math.floor(a) + 20_000) + 1)]
+        except _C.CurveError as e:
+            raise GraphError(f"{maker}.{chan}: {e}") from None
 
     @staticmethod
     def _scale_keys(keys: list, by: float) -> None:
@@ -2006,7 +2130,7 @@ class Graph:
              "multi": [s.name for s in t.inputs if s.multi],
              "params": copy.deepcopy(n["params"]), "pos": list(n["pos"]), "help": t.help,
              "type_label": t.label}  # fmt: skip
-        for extra in ("anim", "expr"):
+        for extra in ("anim", "expr", "curves"):
             if n.get(extra):
                 d[extra] = copy.deepcopy(n[extra])
         d["flags"] = {"display": self.data.get("display") == k, **{f: self.flag(k, f)
@@ -2073,6 +2197,20 @@ class _Run:
 
     def incoming(self, node_id: str, socket: str) -> list[dict]:
         return self.by_input.get((node_id, socket), [])
+
+    def _above(self, node_id: str, socket: str, kind: str, stop: str) -> list[str]:
+        """The nodes of type ``kind`` that feed an input, not looking past nodes of type ``stop``; muted ones left out."""
+        out, seen, todo = [], set(), [e["from"] for e in self.incoming(node_id, socket)]
+        while todo:
+            k = todo.pop()
+            n = self.g.nodes[k]
+            if k in seen or n["type"] == stop:
+                continue
+            seen.add(k)
+            if n["type"] == kind and not n.get("flags", {}).get("bypass"):
+                out.append(k)
+            todo += [e["from"] for s in self.g.type_of(k).inputs for e in self.incoming(k, s.name)]
+        return out
 
     def key(self, node_id: str) -> str:
         keys = self.keys
@@ -2145,7 +2283,8 @@ class _Run:
             if self.g.nodes[node_id].get("flags", {}).get("bypass"):
                 return _bypassed(t, inputs)
             data = self.g.data
-            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it, data.get("view"), bool(data.get("final")), self.g.nodes[node_id].get("anim") or {}), inputs, p)
+            return t.cook(Ctx(node_id, self.frame, self.fps, self.dt, self.it, data.get("view"), bool(data.get("final")), self.g.nodes[node_id].get("anim") or {},
+                              lambda inp, kind, stop: self._above(node_id, inp, kind, stop)), inputs, p)
         except GeometryError as e:  # an attribute or group a node needs is missing, etc.
             raise GraphError(f"node {node_id!r}: {e}") from None
 
@@ -2266,12 +2405,7 @@ def graph_from_scene(scene: Scene) -> dict:
                                            "viscosity": f.viscosity, "velocity": f.velocity}, [0.0, 0.0])
     for d in scene.gas_domains:
         sides = next((k for k, v in _SIDES.items() if set(v) == set(d.closed)), "ground")
-        nid = g.add_node("gas_domain", d.name, {**{f: getattr(d, f) for f in P.SPECS["gas_domain"]}, "sides": sides},
-                         [0.0, 0.0])
-        if d.engine == "warp":  # a scene from before format 11 keeps its engine: the version 2 node (Warp)
-            keep = node_type("gas_domain", 2).defaults
-            n = g.nodes[nid]
-            n["version"], n["params"] = 2, {k: v for k, v in n["params"].items() if k in keep}
+        g.add_node("gas_domain", d.name, {**{f: getattr(d, f) for f in P.SPECS["gas_domain"]}, "sides": sides}, [0.0, 0.0])
     for src in scene.gas_sources:
         g.add_node("gas_source", src.name, {f: getattr(src, f) for f in P.SPECS["gas_source"]}, [0.0, 0.0])
     for d in getattr(scene, "mpm_domains", []):
@@ -2361,6 +2495,7 @@ def auto_layout(g: Graph) -> None:
 from . import geo_nodes  # noqa: E402,F401  (registers the geometry node types)
 
 from ..hair import nodes as _hair_nodes  # noqa: E402,F401  (registers the hair node types)
+from ..hair import feather_nodes as _feather_nodes  # noqa: E402,F401  (registers the feather node types)
 from . import field_nodes  # noqa: E402,F401  (registers the field modeling node types)
 from . import zones  # noqa: E402,F401  (registers the zone node types and Bake: node networks N4)
 from . import gas_nodes  # noqa: E402,F401  (gas microsolver nodes: node networks N5)
@@ -2368,6 +2503,7 @@ from . import particle_nodes  # noqa: E402,F401  (forces and particle operators:
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
+from . import placing_nodes  # noqa: E402,F401  (registers reference pictures and hanging cables: docs/PLACING.md)
 from . import nurbs_nodes  # noqa: E402,F401  (registers Field NURBS Surface)
 from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
 from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
@@ -2388,6 +2524,7 @@ from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/V
 from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)
 from . import code_node  # noqa: E402,F401  (registers code as a value: docs/VALUES.md)
 from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
+from . import room_nodes  # noqa: E402,F401  (registers Window Room)
 from . import anime_nodes  # noqa: E402,F401  (registers the drawn-film nodes: docs/CAMERAS.md)
 from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
 from . import copy_more_nodes  # noqa: E402,F401  (registers arrays, copies on faces and edges, varied copies: docs/PLANTS.md)
@@ -2399,10 +2536,13 @@ from ..character import skin_nodes as _skin_nodes  # noqa: E402,F401  (registers
 from . import text_nodes  # noqa: E402,F401  (registers the text nodes: docs/VALUES.md)
 from . import function_nodes  # noqa: E402,F401  (registers functions, lists and bundles: docs/VALUES.md)
 from . import path_nodes  # noqa: E402,F401  (registers the curve nodes: docs/EFFECTS.md)
+from . import flock_nodes  # noqa: E402,F401  (registers Flock (Boids) and Boids Fight: docs/EFFECTS.md)
 from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
+from . import hit_nodes  # noqa: E402,F401  (registers Hits and Burst from Hits: docs/DESTRUCTION.md)
 from . import move_nodes  # noqa: E402,F401  (registers Move, from here to there: docs/MOVE.md)
 from . import model_nodes  # noqa: E402,F401  (registers the Library's ready-made models: docs/LIBRARY.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)
+from ..vehicle import nodes as _vehicle_nodes  # noqa: E402,F401  (registers Vehicle and Drive: docs/VEHICLES.md)

@@ -168,10 +168,12 @@ def test_paint_says_when_the_view_does_not_draw_it(app, w):
     w.set_shading("solid")
     w.edit_mode.set_mode("paint")
     settle(app, w)
-    if w.viewport.shading != "rendered":
-        says = w.paint_mode.panel.unseen
-        assert not says.isHidden() and says.text() == w.paint_mode.why_unseen()
-        assert "Rendered" in says.text() or "needs a graphics card" in says.text()  # no renderer here: no view to send them to
+    says = w.paint_mode.panel.unseen
+    if w.paint_mode.can_be_seen():
+        assert w.viewport.shading == "solid" and says.isHidden(), "Solid draws the paint"
+        w.set_shading("wire")
+        w.paint_mode.panel.sync()
+    assert not says.isHidden() and says.text() == w.paint_mode.why_unseen() != ""
     w.edit_mode.set_mode("object")
 
 

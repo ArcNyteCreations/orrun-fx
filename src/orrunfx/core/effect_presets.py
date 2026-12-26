@@ -197,6 +197,61 @@ def _black_hole(at, size) -> Recipe:
     return r
 
 
+def _flock(at, size) -> Recipe:
+    r = Recipe()
+    r.add("path", "curve_shape", {"radius": 3.0 * size, "position": tuple(at + [0, 0, 2.2 * size]), "points": 160})
+    r.add("path_wavy", "point_noise", {"kind": "vector", "strength": 0.9 * size, "size": 3.0 * size, "speed": 0.0, "octaves": 1}, "path")
+    r.add("start", "sphere_mesh", {"rows": 16, "columns": 32}, radius='0.35 * ch("{path}.radius")', center__x='ch("{path}.position.x") + ch("{path}.radius")',
+          center__y='ch("{path}.position.y")', center__z='ch("{path}.position.z")')
+    r.add("boids", "scatter", {"count": 150}, "start")
+    r.add("sim", "sim_begin", {}, "boids")
+    r.add("steer", "flock", {"air_speed_max": 4.0 * size, "speed": 0.7, "air_personal_space": 0.35 * size, "sight": 3.0 * size, "path_width": 0.8 * size,
+                             "path": 1.0}, "sim")
+    r.wire("path_wavy", "geometry", "steer", "path")
+    r.add("move", "particle_step", {"gravity": (0.0, 0.0, 0.0)}, "steer")
+    r.add("sim_end", "sim_end", {}, "move")
+    r.wire("sim", "zone", "sim_end", "zone")
+    # a plain dart, nose along x: wire any other shape into the copies in its place
+    r.add("ball", "sphere_mesh", {"radius": 0.5, "rows": 4, "columns": 6, "center": (0.0, 0.0, 0.0)})
+    r.add("body", "transform_geometry", {"scale": (1.0, 0.16, 0.14)}, "ball")
+    r.add("wings", "transform_geometry", {"scale": (0.26, 1.1, 0.03), "translate": (-0.12, 0.0, 0.02)}, "ball")
+    r.add("dart", "merge_geometry", {}, "body")
+    r.wire("wings", "geometry", "dart", "geometry")
+    r.add("paint", "look_surface", {"colour": (0.85, 0.28, 0.08), "roughness": 0.45})
+    r.add("dart_look", "look_output", {}, "dart")
+    r.wire("paint", "shader", "dart_look", "shader")
+    r.add("copies", "instance_on_points", {"face": "x", "scale": (0.26 * size,) * 3, "random_size": 0.2}, "sim_end", into="points")
+    r.wire("dart_look", "geometry", "copies", "things")
+    r.add("output", "effect_output", {}, "copies")
+    r.sliders = [("path.position", "Center"), ("path.radius", "Path radius"), ("path_wavy.strength", "Path waves"), ("boids.count", "How many"),
+                 ("copies.scale", "Size of each"), ("paint.colour", "Colour"), ("steer.air_speed_max", "Max speed"),
+                 ("steer.air_personal_space", "Personal space"), ("steer.path_width", "Path width"), ("steer.together", "Stay together"),
+                 ("steer.wander", "Wander")]
+    return r
+
+
+def sparks_at_hits(found: str, params: dict, size: float) -> Recipe:
+    """Sparks from every hit a Hits node holds; ``size``: how large the things are that hit [m]."""
+    r = Recipe()
+    r.add("hits", "hits", {**params, "found": found})
+    r.add("sim", "sim_begin")
+    r.add("air", "force_turbulence", {"strength": 3.0, "size": 0.4, "grip": 1.0}, "sim")
+    r.add("move", "particle_step", {"gravity": (0.0, 0.0, -9.81), "drag": 0.6}, "air")
+    r.add("ground", "particle_collide", {"bounce": 0.35}, "move")
+    r.add("burst", "particle_burst", {"count": 220, "size": 0.0025}, "ground")  # last: new ones are already where they should be
+    r.wire("hits", "geometry", "burst", "hits")
+    r.add("end_old", "particle_kill", {}, "burst")
+    r.add("sim_end", "sim_end", {}, "end_old")
+    r.wire("sim", "zone", "sim_end", "zone")
+    r.add("streaks", "particle_streaks", {"length": 0.02, "points": 3}, "sim_end")
+    r.add("glow", "glow_look", {"colour": (1.0, 0.55, 0.18), "end_colour": (1.0, 0.12, 0.02), "strength": 90.0, "radius": 0.0}, "streaks")
+    r.show("glow")
+    r.sliders = [("hits.of", "What hits"), ("hits.against", "What it hits"), ("hits.least_speed", "Least speed"), ("burst.count", "Sparks a hit"),
+                 ("burst.bounce", "Bounce"), ("burst.along", "Along"), ("burst.spread", "Random speed"), ("burst.life", "Life"),
+                 ("glow.colour", "Colour"), ("glow.end_colour", "End colour"), ("glow.strength", "Brightness")]
+    return r
+
+
 @dataclass(frozen=True)
 class Effect:
     label: str
@@ -208,6 +263,7 @@ EFFECTS = {
     "black_hole": Effect("Black hole", "Bends the light of everything round it, with a glowing disk and stars", _black_hole),
     "force_field": Effect("Force field", "A see-through shield with a pattern that ripples where it is hit", _force_field),
     "portal": Effect("Portal", "A round opening that shows another place, with a burning edge you can change or remove", _portal),
+    "flock": Effect("Flock", "Many small things that fly as one along a path: put a bird, a fish or a spark in place of the darts", _flock),
     "beam": Effect("Energy beam", "A glowing beam with arcs round it and sparks where it lands", _beam),
     "lightning": Effect("Lightning", "Branching bolts that strike again and again", _lightning),
     "shockwave": Effect("Shockwave", "A blast that spreads, bends the view and throws sparks", _shockwave),

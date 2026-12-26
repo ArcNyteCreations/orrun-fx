@@ -383,7 +383,7 @@ def swap_node(g: G.Graph, node: str, type_name: str) -> dict:
     for key in ("flags", "net"):
         if key in old:
             n[key] = copy.deepcopy(old[key])
-    for key in ("anim", "expr"):  # keys and expressions on parameters that still exist
+    for key in ("anim", "expr", "curves"):  # keys and expressions on parameters that still exist
         chans = {c: copy.deepcopy(x) for c, x in old.get(key, {}).items() if c.split(".")[0] in t.params}
         if chans:
             n[key] = chans

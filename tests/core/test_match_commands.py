@@ -9,7 +9,6 @@ import pytest
 
 from orrunfx.core.commands import CommandError, Engine
 
-OLD = Path(__file__).resolve().parents[1] / "data" / "scenes" / "format21-before-matches.orrun"
 
 
 @pytest.fixture
@@ -44,12 +43,6 @@ def test_points_are_undo_steps_and_survive_the_file(engine, tmp_path):
     assert set(e.scene.matches[0]["points"]["neck_notch"]) == {"a"}
     e.match_remove("m")
     assert e.get_match() == {"matches": [], "lists": {"chest": "Chest"}}
-
-
-def test_a_file_from_before_matches_opens():
-    e = Engine()
-    e.load_scene(str(OLD))
-    assert e.scene.matches == [] and "crate" in e.scene.object_names()
 
 
 def test_height_sets_the_scale(engine):

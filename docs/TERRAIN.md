@@ -47,6 +47,8 @@ samples it, and every expensive step is cached by content, so changing a late st
 | Terrain Cliffs | Turns steep ground into real cliffs: blocks between cracks, ledges, overhangs, fallen blocks, by rock type |
 | Terrain Climate | Snow line and rain shadow from a prevailing wind |
 | Terrain Auto Material | Rock, scree, dirt, grass, sand and snow weights by slope, height, flow and climate |
+| Terrain Snow | Real snow where a map says: fresh, wind-packed or old, with depth, an edge, filled hollows and bare steep rock (see Snow and materials by hand) |
+| Terrain Cover | Rock, scree, dirt, grass or sand where a map says, over what Auto Material chose |
 | Terrain Scatter | Places rocks (wire Rock or Rock Preset nodes in) or marks places for anything else, a pure function of world position |
 | Follow Camera | Keeps the finest ground along the shot camera's way (wire it into the field model's Focus) |
 | Terrain To Field Model | Bakes a region into bricks with its materials, fine ground near the camera, cliffs and scattered rocks |
@@ -54,9 +56,26 @@ samples it, and every expensive step is cached by content, so changing a late st
 Features (shapes, splines, masks) wire into the Macro or Preset node's *features* input; a mask also wires into a
 stage's *mask* input to limit it.
 
+**Snow and materials by hand.** In the Build panel, *Lay on land* and pick old, wind-packed or fresh snow, or a ground material. The
+Lasso is then in your hand: drag round where it should lie, on the map card or in the shot (Land mode, **A**); with *Erase* on it
+cuts a piece out. Lines, spots and the brush work on it too, and so do outlines traced from a photo. *Move* picks a drawn area to move it, change
+its strength or give its edge a fade in metres. What lies there is set on the Terrain Snow or Terrain Cover node:
+
+- *Depth*, *Edge width* (how far in from the outline it reaches full depth) and *Uneven depth* (drifts).
+- *Levels over* and *Fill hollows*: snow covers a smoothed copy of the ground, so it is deep in hollows, thin on humps, and tall stones
+  stand out of it. *Holds to*: steeper ground sheds it.
+- *Surface relief*: soft swells on fresh snow, ridges along *Wind towards* on wind-packed snow, hollows melted by the sun on old snow
+  (*Sun hollows* is their width). *Dirt*: dust and small stones on it.
+
+The snow is part of the ground, not a colour on it: it is built with the ground's finest cells near the camera, so it has an edge,
+casts shadows and hides what is under it. Plants stay rooted in the ground below. A map *filled from the land* can't cover the same land; use a Terrain
+Mask (altitude, slope, flow) in the node's *mask* input for that, alone or together with a map.
+
 **Code mode.**
 
 ```python
+snow = terrain_lay("snow", settings={"type": "old", "depth": 1.5})        # a map and a Terrain Snow node after the shown terrain
+land_draw(snow["name"], {"kind": "area", "rings": [[[0, 0], [30, 5], [22, 25], [-4, 18]]]})
 info = terrain_info(stats=True)            # which terrain the scene shows, its size, stages, slope/relief numbers
 terrain_preview("map.png", layer="flow")   # the map card's picture as a PNG (plan, height or flow)
 terrain_build(size=512, cell=1.0)          # bake a tile into a field model and show it (one undo step)

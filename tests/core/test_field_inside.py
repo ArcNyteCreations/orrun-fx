@@ -260,6 +260,7 @@ def test_rings_need_a_material_and_bad_insides_are_refused():
                                                                 "axis": [1, 0, 0], "spacing": 0}))
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_usd_pieces_carry_the_ring_number(tmp_path):
     pxr = pytest.importorskip("pxr")
     e = Engine()

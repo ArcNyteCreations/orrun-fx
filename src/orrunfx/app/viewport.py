@@ -46,7 +46,7 @@ _LIGHT = np.array([0.35, -0.5, 0.8]) / np.linalg.norm([0.35, -0.5, 0.8])
 ORBIT_STEP = 0.008  # radians per pixel of mouse at orbit speed 1
 PAN_STEP = 0.0015  # camera distances per pixel at pan speed 1
 ZOOM_STEP = 0.9  # distance factor per wheel notch at zoom speed 1
-NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": False, "alt_orbit": True}
+NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": True, "auto_depth": True, "alt_orbit": True}
 HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
 
@@ -57,6 +57,13 @@ def quat_to_matrix(q) -> np.ndarray:
         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
     ])  # fmt: skip
+
+
+def _picture_files(data) -> list[str]:
+    """The pictures and videos among files dragged in."""
+    from .reference_view import is_picture_file
+
+    return [u.toLocalFile() for u in data.urls() if u.isLocalFile() and is_picture_file(u.toLocalFile())]
 
 
 class OrbitCamera:
@@ -125,6 +132,22 @@ class OrbitCamera:
         d = f + ((x - w * 0.5) / s) * r + ((h * 0.5 - y) / s) * u
         return self.eye(), d / np.linalg.norm(d)
 
+    def aim_at(self, p) -> None:
+        """Keep the picture, and turn, slide and zoom by point ``p``'s distance from now on (Blender's Auto Depth)."""
+        e, (f, _r, _u) = self.eye(), self.basis()
+        depth = float((np.asarray(p, float) - e) @ f)
+        if np.isfinite(depth) and depth > 1e-4:
+            self.target, self.distance = e + f * depth, depth
+
+    def turn_about(self, p, yaw: float, pitch: float) -> None:
+        """Turn to ``yaw`` and ``pitch`` round point ``p``, which stays where it is on the screen."""
+        rel, was = np.asarray(p, float) - self.eye(), self.basis()
+        at = [float(rel @ v) for v in was]
+        self.yaw, self.pitch = yaw, pitch
+        now = self.basis()
+        eye = np.asarray(p, float) - sum(a * v for a, v in zip(at, now, strict=True))
+        self.target = eye + now[0] * self.distance
+
     MIN_FRAME_RADIUS = 0.05  # framing a single point (zero-size bounds) still leaves the camera 5 cm of room
 
     def frame(self, lo, hi) -> bool:
@@ -152,9 +175,26 @@ class ViewportControls:
     def rest_view(self, seconds: float) -> None:
         """Rendered's still view stops refining for so long (the Vulkan view)."""
 
+    solo_light: str | None = None  # the lamp that shines alone in the view (Lighting panel, Solo); renders keep them all
     look_frame: float | None = None  # the frame the window shows, for lamps that hang on something
 
     def render_look(self):
+        """The Look Lit and Rendered light the scene with (``_whole_look``), with one lamp alone while it is on Solo."""
+        look, name = self._whole_look(), self.solo_light
+        if not name or not any(li.name == name for li in look.lights):
+            return look
+        was = getattr(self, "_solo_look", None)
+        if was is None or was[0] is not look or was[1] != name:
+            from dataclasses import replace
+
+            from ..look import World
+
+            alone = replace(look, lights=[replace(li, enabled=True) for li in look.lights if li.name == name], night=None,
+                            world=World(kind="const", color=(0.0, 0.0, 0.0)))
+            was = self._solo_look = (look, name, alone)
+        return was[2]
+
+    def _whole_look(self):
         """The Look Lit and Rendered light the scene with: one set with ``set_look`` (Vulkan viewport), else the scene's
         lighting (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
         (Rendered keys its scene on it)."""
@@ -204,6 +244,7 @@ class ViewportControls:
         self.field_label = None
         self.on_field_drag = self.on_field_gesture = None
         self.on_library_drop = None  # on_library_drop(ref, point): a library item dragged in
+        self.on_picture_drop = None  # on_picture_drop(file, floor position xyz | None): a picture dragged in from outside
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
         self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
@@ -310,6 +351,7 @@ class ViewportControls:
         self.lock_camera = False  # orbiting and zooming move the camera looked through
         self.on_camera_moved = None  # (ShotCamera, orbit camera, final): with the lock on
         self.on_view_zoom = self.on_view_pan = None  # the wheel and a pan while looking through a camera
+        self._pivot: np.ndarray | None = None  # what lay under the mouse where a turn or slide of the view began
         self._locked = None  # the orbit camera a locked move works on
         self.on_spot = None  # (world point | None, object there | None): the one click a panel waits for
         self.on_focus_pick = None  # (world point, camera of the view): Ctrl+Alt+click while looking through a camera
@@ -611,7 +653,8 @@ class ViewportControls:
         paths = self.__dict__.setdefault("_motion_paths", MK.Paths())
         now = int(getattr(self.snapshot, "frame", 0) or 0)
         picked = set(self.picked_objects())
-        own = [(MK.empty_lines(M, size, show), "select" if k in picked else "text.dim", 0.95, False) for k, M, size, show in self.empties]
+        own = [(MK.empty_lines(M, size, show), "select" if k in picked else "text.dim", 0.95, False) for k, M, size, show in self.empties
+               if isinstance(show, str) or k in picked or show.image is None]
         if len(self.ties):  # from what is picked to what it hangs on
             own.append((self.ties, "active", 0.6, False))
         return [*own, *MK.marks(self.scene, self.snapshot, out, self.shading == "wire"), *paths.lines(self.scene, self.recorded, now, out)]
@@ -997,6 +1040,19 @@ class ViewportControls:
         self._navigate(self.camera, kind, dx, dy)
         self.update()
 
+    FAR = 20.0  # times the view's distance: ground further off than this is background, not a thing to turn round
+
+    def _nav_from(self, pos) -> None:
+        """A turn, slide or zoom begins at ``pos``: by what lies under it (Preferences > Navigation > Auto Depth), or as
+        before over empty space."""
+        self._pivot = None
+        if not self.nav["auto_depth"] or self.looking_through() or not isinstance(self.camera, OrbitCamera):
+            return
+        at = self.surface_at(pos)
+        if at is not None and np.linalg.norm(np.asarray(at) - self.camera.eye()) < self.FAR * self.camera.distance:
+            self.camera.aim_at(at)
+            self._pivot = np.asarray(at, float)
+
     def _move_shot(self, change, final: bool = False) -> None:
         """Move the camera looked through as if it were the orbit camera (Lock Camera to View)."""
         shot = self.camera
@@ -1011,13 +1067,18 @@ class ViewportControls:
     def _navigate(self, camera, kind: str, dx: float, dy: float) -> None:
         if kind == "orbit":
             k = ORBIT_STEP * self.nav["orbit"]
-            camera.yaw -= dx * k
-            camera.pitch = min(1.5, max(-1.5, camera.pitch + dy * k))  # under the floor too, as in Blender
+            yaw, pitch = camera.yaw - dx * k, min(1.5, max(-1.5, camera.pitch + dy * k))  # under the floor too, as in Blender
+            if self._pivot is not None and camera is self.camera:
+                camera.turn_about(self._pivot, yaw, pitch)
+            else:
+                camera.yaw, camera.pitch = yaw, pitch
         elif kind == "zoom":
             camera.distance *= ZOOM_STEP ** (-dy / 40.0 * self.nav["zoom"])
         else:
             _, r, u = camera.basis()
             k = camera.distance * PAN_STEP * self.nav["pan"]
+            if self._pivot is not None and camera is self.camera:  # what was grabbed goes with the mouse
+                k = camera.distance * 2.0 * math.tan(0.5 * camera.fov) / max(1, self.view_height()) * self.nav["pan"]
             camera.target = camera.target + (-dx * r + dy * u) * k
 
     def zoom_wheel(self, e) -> None:
@@ -1033,7 +1094,9 @@ class ViewportControls:
                 self.on_view_zoom(1.0 / factor)
             return
         if self.nav["zoom_to_mouse"]:
-            # the point under the mouse at the target's depth stays under the mouse (Blender's Zoom to Mouse)
+            # the point under the mouse stays under the mouse (Blender's Zoom to Mouse Position)
+            self._nav_from(e.position())
+            self._pivot = None
             o, d = self._ray(e.position())
             f = self.camera.basis()[0]
             depth = self.camera.distance / max(float(d @ f), 1e-3)
@@ -1092,13 +1155,15 @@ class ViewportControls:
             self._tool_press(e)
             return
         if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and alt):
-            mode = "pan" if e.modifiers() & Qt.ShiftModifier else "orbit"
+            mods = e.modifiers()
+            mode = "pan" if mods & Qt.ShiftModifier else "zoom" if mods & Qt.KeyboardModifier.ControlModifier else "orbit"
         else:
             mode = "pan"
+        self._nav_from(e.position())
         self._drag = (mode, e.position())
 
     def mouseReleaseEvent(self, e):
-        self._drag = self._box_press = None
+        self._drag = self._box_press = self._pivot = None
         if self._locked is not None:
             self._move_shot(lambda c: None, final=True)
         if self.cloth_drag is not None or self.cloth_stroke is not None:
@@ -1343,7 +1408,7 @@ class ViewportControls:
         from .library_panel import MIME as LIBRARY
         from .shelf import MIME
 
-        if e.mimeData().hasFormat(MIME) or e.mimeData().hasFormat(LIBRARY):
+        if e.mimeData().hasFormat(MIME) or e.mimeData().hasFormat(LIBRARY) or _picture_files(e.mimeData()):
             e.acceptProposedAction()
 
     dragMoveEvent = dragEnterEvent
@@ -1354,6 +1419,12 @@ class ViewportControls:
 
         if e.mimeData().hasFormat(LIBRARY) and self.on_library_drop is not None:
             self.on_library_drop(bytes(e.mimeData().data(LIBRARY)).decode(), self.surface_at(e.position()))
+            e.acceptProposedAction()
+            return
+        if (files := _picture_files(e.mimeData())) and self.on_picture_drop is not None:
+            at = self.floor_point(e.position())
+            for f in files:
+                self.on_picture_drop(f, None if at is None else [at[0], at[1], max(0.0, self.ground_height())])
             e.acceptProposedAction()
             return
         if not e.mimeData().hasFormat(MIME) or self.on_drop is None:
@@ -1462,6 +1533,8 @@ class ViewportControls:
                     _dist, node, lv = min(got, key=lambda g: g[0])
                     if lv is not self.overlay_field:
                         node = lv.node  # another object: all of it, not the shape in it
+            if self.empties and (picture := self.picture_at(o, d, near)) is not None:
+                node = self.shape_node(picture) or picture
             if node is not None:  # the field node that made the surface under the cursor
                 self.on_pick_node(node)
                 if self.tool != "select" and not self.extend and self.on_drag_object is not None:
@@ -1738,7 +1811,7 @@ class ViewportControls:
         """Force objects (app/force_view.py), taps and drains (app/tap_view.py) as (line pairs, (colour token, strength));
         one that is off is faint."""
         scene = self.scene
-        if scene is None or not (getattr(scene, "forces", None) or getattr(scene, "liquid_bodies", None)):
+        if scene is None or not (getattr(scene, "forces", None) or getattr(scene, "liquid_bodies", None) or getattr(scene, "mpm_bodies", None)):
             return []
         from . import force_view as FV
         from . import tap_view as TV
@@ -1811,7 +1884,10 @@ class ViewportControls:
 
     def shape_bounds(self, name: str) -> tuple | None:
         """(low, high) corner of an object made of nodes, from what is drawn of it now."""
-        for k, M, size, _show in self.empties:
+        for k, M, size, show in self.empties:
+            if k == name and not isinstance(show, str):
+                P = show.placed(M)
+                return P.min(0), P.max(0)
             if k == name:
                 return M[:3, 3] - size, M[:3, 3] + size
         node = self.shape_node(name)
@@ -1824,13 +1900,28 @@ class ViewportControls:
         m = next((m for m in (self.overlay_display, *self.overlay_effects) if m is not None and m.label == node and len(m.points)), None)
         return None if m is None else (m.points.min(0), m.points.max(0))
 
+    def pictures(self, cam, depth: str | None = None) -> list[tuple]:
+        """[(object, its four corners, how it is shown)] of the reference pictures a camera sees, the far ones first."""
+        out = [(k, show.placed(M), show) for k, M, _size, show in self.empties
+               if not isinstance(show, str) and (depth is None or show.depth == depth) and show.seen(M, cam)]
+        f, eye = cam.basis()[0], cam.eye()
+        return sorted(out, key=lambda r: -float((r[1].mean(0) - eye) @ f))
+
+    def picture_at(self, o, d, near: float | None) -> str | None:
+        """The reference picture a ray meets first, when nothing nearer than it does."""
+        far = {"front": 0, "default": 1, "back": 2}
+        got = [(far[show.depth], t, k) for k, M, _size, show in self.empties if not isinstance(show, str) and show.seen(M, self.camera)
+               and k not in MK.locked(self.scene) and (t := show.hit(M, o, d)) is not None]
+        rank, t, k = min(got, default=(3, 0.0, None))
+        return k if near is None or rank == 0 or (rank == 1 and t < near) else None
+
     def empty_at(self, pos) -> str | None:
         """The empty whose mark is within a few pixels of a screen point."""
         best, name = 9.0, None
         x0, _y, w, h, _what, cam = self.pane_at(pos)
         at = np.array([pos.x() - x0, pos.y() - _y])
         for k, M, size, show in self.empties:
-            if k in MK.locked(self.scene):
+            if k in MK.locked(self.scene) or not isinstance(show, str) and show.image is not None and not show.seen(M, cam):
                 continue
             pts = MK.empty_lines(M, size, show)
             xy, z = cam.project(pts, max(1, w), max(1, h))

@@ -149,6 +149,8 @@ class NightTab(QWidget):
 
     # -- building ----------------------------------------------------------------------------------------------------
     def _rows(self, form: QFormLayout, what: str, rows, limits: dict, send) -> None:
+        from ..core.setting_commands import field_default
+        from ..look import Moon, Night
         from .lighting_panel import _spin
 
         for key, label, step, places, suffix, tip in rows:
@@ -160,6 +162,7 @@ class NightTab(QWidget):
             whole = key == "seed"
             b.valueChanged.connect(lambda x, key=key, whole=whole: send(**{key: int(x) if whole else float(x)}))
             form.addRow(label, b)
+            self.panel.win.setting_fields.track_spin(b, None, label, field_default({"moon": Moon, "night": Night}[what], key))
             self.boxes[(what, key)] = b
 
     def _colour(self, form: QFormLayout, what: str, key: str, label: str, tip: str, send) -> None:

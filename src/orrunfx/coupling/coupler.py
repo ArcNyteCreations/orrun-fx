@@ -158,7 +158,7 @@ class Coupler:
                         dst.set_liquid_field(r.source, liquid)
                     continue
                 # a solver on the sims' own device samples the gas where it is; the others get it as Warp arrays
-                field = src if getattr(dst, "samples_gas", False) and getattr(src, "vk", False) else src.velocity_field()
+                field = src if getattr(dst, "samples_gas", False) else src.velocity_field()
                 if field is not None:
                     dst.set_velocity_field(r.source, field)
                 if hasattr(dst, "air_impulses") and hasattr(src, "set_air_impulses"):

@@ -103,6 +103,19 @@ def luminance(rgb: np.ndarray) -> np.ndarray:
     return rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
 
 
+def of_world(scene):
+    """The scene's gradient or constant world as a map, whose light can be sampled; None for a black one."""
+    from .scene import EnvMap
+
+    if scene.sky is None and max(scene.environment) <= 0.0:
+        return None
+    w, h = (1024, 512) if scene.sky is not None else (16, 8)
+    v, u = np.meshgrid((np.arange(h)[::-1] + 0.5) / h, (np.arange(w) + 0.5) / w, indexing="ij")
+    d = uv_to_directions(np.stack([u.ravel(), v.ravel()], 1))
+    rgb = scene.sky.radiance(d) if scene.sky is not None else np.tile(np.asarray(scene.environment, np.float64), (w * h, 1))
+    return EnvMap(rgb.reshape(h, w, 3).astype(np.float32))
+
+
 def directions_to_uv(d, rotation_deg: float = 0.0) -> np.ndarray:
     """(n, 3) unit world directions -> (n, 2) equirectangular (u, v) in [0, 1] (Cycles' convention, v up)."""
     d = np.asarray(d, np.float64).reshape(-1, 3)

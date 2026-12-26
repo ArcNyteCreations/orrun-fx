@@ -93,7 +93,10 @@ class RigPanel(GlassFrame):
         self.scrubs: dict[str, ScrubField] = {}
         self.key_btn = StageButton("Key", "Key this joint at the current frame (I)")
         self.key_btn.setObjectName("rigModeKey")
-        self.key_btn.clicked.connect(self.mode.key)
+        self.key_btn.clicked.connect(lambda: self.mode.key())
+        self.key_all_btn = StageButton("Key All", "Key every joint at the current frame (I with none picked)")
+        self.key_all_btn.setObjectName("rigModeKeyAll")
+        self.key_all_btn.clicked.connect(lambda: self.mode.key(every=True))
         mode_row = QHBoxLayout()
         mode_row.setSpacing(int(TOKENS["space.1"]))
         self.kinematic_btn = StageButton(
@@ -106,6 +109,7 @@ class RigPanel(GlassFrame):
         mode_row.addWidget(self.kinematic_btn)
         mode_row.addWidget(self.physical_btn)
         mode_row.addStretch(1)
+        mode_row.addWidget(self.key_all_btn)
         lay.addLayout(mode_row)
         self.list_label = QLabel("Joints")
         self.list_label.setFont(ui_font("size.xs"))
@@ -120,6 +124,11 @@ class RigPanel(GlassFrame):
         self.join_btn.setObjectName("rigJoinParts")
         self.join_btn.clicked.connect(self.mode.join_parts)
         lay.addWidget(self.join_btn)
+        self.parts_btn = StageButton("Rig Parts", "Fit ready joints to this model, a wheel set or parts you saved, at its own size; "
+                                     "or save this model's joints as a part")  # fmt: skip
+        self.parts_btn.setObjectName("rigParts")
+        self.parts_btn.clicked.connect(self.mode.rig_parts)
+        lay.addWidget(self.parts_btn)
         acts = QHBoxLayout()
         acts.setSpacing(int(TOKENS["space.1"]))
         self.bind_btn = StageButton("Bind", "The picked parts move together as one body (B)")
@@ -348,8 +357,8 @@ class RigPanel(GlassFrame):
         self.rows.setVisible(bool(joints))
         for j in joints[-MAX_ROWS:]:
             st = rows.get(j["id"], {}).get("state", "ok")
-            b = StageButton(f"{STATE_GLYPH.get(st, '•')} {j['id']} · {S.WORDS[j['kind']]} · {st}",
-                            f"Pick {j['id']}", checkable=True)  # fmt: skip
+            b = StageButton(f"{STATE_GLYPH.get(st, '•')} {self.mode.named(j['id'])} · {S.WORDS[j['kind']]} · {st}",
+                            f"Pick {self.mode.named(j['id'])}", checkable=True)  # fmt: skip
             b.setObjectName("rigJointRow")
             b.setChecked(j["id"] == m.joint)
             b.clicked.connect(lambda _=False, jid=j["id"]: self._pick(jid))

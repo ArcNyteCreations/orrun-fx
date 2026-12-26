@@ -34,6 +34,7 @@ import argparse
 import json
 import sys
 from collections import defaultdict
+from collections.abc import Collection
 from pathlib import Path
 
 PHASES = ("setup", "call", "teardown")
@@ -59,6 +60,16 @@ def read_map(path: Path | None, seed: Path = SEED) -> dict:
             tests.update(json.loads(f.read_text(encoding="utf-8"))["tests"] if f else {})
         except (OSError, ValueError, KeyError, TypeError):
             continue
+    return {"version": 1, "tests": tests}
+
+
+def at_least(durations: dict, floor: dict) -> dict:
+    """``durations`` with no test under its time in ``floor``. Windows' own map holds next to nothing for tests that
+    were skipped there when it was made (the graphics ones, until its machines had a Vulkan driver, 2026-12-25)."""
+    tests = dict(durations["tests"])
+    for n, t in floor["tests"].items():
+        own = tests.get(n, {})
+        tests[n] = {w: max(own.get(w, 0.0), t.get(w, 0.0)) for w in PHASES}
     return {"version": 1, "tests": tests}
 
 
@@ -104,18 +115,19 @@ def deselected(nodeid: str, skip: set[str]) -> bool:
 
 
 UNKNOWN_TEST_S = 2.0  # a test the map has never timed (new, or no map yet)
+UNKNOWN_SLOW_S = 60.0  # ... and marked `slow`: PRs never time those, so new ones all landed in one part (2026-12-25)
 
 
-def module_seconds(nodeids: list[str], durations: dict) -> dict[str, float]:
+def module_seconds(nodeids: list[str], durations: dict, slow: Collection[str] = ()) -> dict[str, float]:
     """Estimated seconds per test module: its tests' call and teardown times plus its slowest setup (a module
-    fixture)."""
+    fixture). ``slow``: the ids marked slow, which count more until they are timed."""
     tests = durations.get("tests", {})
     calls: dict[str, float] = defaultdict(float)
     setup: dict[str, float] = defaultdict(float)
     for n in nodeids:
         m = module_of(n)
         t = tests.get(n) or tests.get(n.split("[", 1)[0])
-        calls[m] += t.get("call", 0.0) + t.get("teardown", 0.0) if t else UNKNOWN_TEST_S
+        calls[m] += t.get("call", 0.0) + t.get("teardown", 0.0) if t else UNKNOWN_SLOW_S if n in slow else UNKNOWN_TEST_S
         setup[m] = max(setup[m], t.get("setup", 0.0) if t else 0.0)
     return {m: calls[m] + setup[m] for m in calls}
 

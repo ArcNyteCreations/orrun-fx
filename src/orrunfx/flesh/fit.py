@@ -15,8 +15,9 @@ from scipy.spatial import KDTree
 
 from .atlas import Atlas, atlas
 from .breast import Chest
-from .geom import inside, thin, volume
-from .shapes import ARM_END, BONES, MUSCLES, WHOLE, follows
+from .elbow import fit_arm, sits
+from .geom import inside, sample, thin, volume
+from .shapes import ARM_BONES, ARM_END, BONES, MUSCLES, WHOLE, follows
 
 HANDS = ("wrist", "thumb", "index", "middle", "ring", "pinky")
 LEGS = ("upleg", "lowleg", "foot", "talocrural", "subtalar", "transversetarsal", "ball")
@@ -61,8 +62,8 @@ class Warp:
 
         t = template()
         self.W = t.dense_weights()
-        hand = np.array([any(k in n for k in HANDS) for n in t.names])
-        use = self.W[:, hand].sum(1) < 0.05
+        hand = np.array([any(k in n for k in HANDS) and "twist" not in n for n in t.names])  # the twist joint is the forearm's
+        use = self.W[:, hand].sum(1) < 0.1
         R = bind[:, :3, :3] @ np.linalg.inv(a.bind[:, :3, :3])
         self.A = R * (np.maximum(sizes, 1e-3) / np.maximum(a.sizes, 1e-3))[:, None, None]
         self.t = bind[:, :3, 3] - np.einsum("jab,jb->ja", self.A, a.bind[:, :3, 3])
@@ -103,6 +104,25 @@ def whole(p, q):
     return s * a @ (U @ D @ Vt).T + q.mean(0), s
 
 
+def arm_joints(rigged) -> tuple[dict, dict]:
+    """Where the shoulders and elbows of a body the import rig measured really are: joint -> the point its fitted bones turn
+    about. The rig's own are guessed from the skin, about 30 mm off. And how its forearms lie in the skin (``elbow.sits``)."""
+    from .elbow import middle
+    from .tissue import ball_of
+
+    a, out, bones = atlas(), {}, {}
+    w = Warp(a, rigged.skin, rigged.bind, rigged.sizes)
+    for side in ("left", "right"):
+        S = side.title()
+        blade = whole(a.shapes[f"{S} scapula"][0], w(a.shapes[f"{S} scapula"][0], follows(f"{S} scapula")))[0]
+        laid = fit_arm(side, {n: w(a.shapes[n][0], follows(n)) for n in ARM_BONES if n.startswith(S)})
+        bones |= {n: v for n, (v, _size) in laid.items()}
+        arm = bones[f"{S} humerus"]
+        out[f"{side[0]}_uparm"] = ball_of((arm, a.shapes[f"{S} humerus"][1]), sample((blade, a.shapes[f"{S} scapula"][1]), 12000))[0]
+        out[f"{side[0]}_lowarm"] = middle(side, arm)
+    return out, sits(bones, rigged.skin, rigged.skin_faces, rigged.joints, rigged.bind)
+
+
 def fit(points, faces, rigged=None, log=None) -> Fitted:
     """Bones and muscles inside a body: ``points`` (n, 3) metres, Z up, facing -Y, feet on the ground; ``faces`` (m, 3).
     ``rigged``: the import rig's result for this body, when the caller has it. Raises ``NotABody`` for anything else."""
@@ -129,9 +149,15 @@ def fit(points, faces, rigged=None, log=None) -> Fitted:
     say("Keeping the bones in shape")
     grouped = {n for g in WHOLE.values() for n in g}
     at, by, scale = [w.skin], [0 * w.skin], {}
+    arms = {}
+    for side in ("left", "right"):
+        arms |= fit_arm(side, {n: new[n] for n in ARM_BONES if n.startswith(side.title())})
     for g in [*WHOLE.values(), *([n] for n in BONES if n not in grouped)]:
         q = np.concatenate([new[n] for n in g])
-        r, s = whole(np.concatenate([a.shapes[n][0] for n in g]), q)
+        if g[0] in arms:  # bones of one joint: each alone, they would go into each other
+            r, s = arms[g[0]]
+        else:
+            r, s = whole(np.concatenate([a.shapes[n][0] for n in g]), q)
         pick = thin(q, 0.008)
         at.append(q[pick])
         by.append(r[pick] - q[pick])

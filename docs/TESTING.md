@@ -55,7 +55,7 @@ test files the queued change can reach (heavy tests included), the nightly runs 
 | Windows tests | the same files, Python 3.13, quick tier | full, Python 3.12 and 3.13 |
 | Timing tests (`serial`) | not run (their limits only warn on PRs) | run alone, limits enforced nightly |
 | Static checks (ruff, ty ratchet, lock, pins) | yes | yes |
-| Compiled core (wheel + core tests) | Linux, only if `native/` or `core` changed | Linux and Windows |
+| Compiled core | every test job runs on it (prebuilt wheel, `.github/actions/native-core`) | the same; the merge queue also runs its timing tests |
 | Rust checks and fuzz | only if `native/` changed (60 s fuzz) | always (10 min fuzz nightly) |
 | Audio | Linux, only if audio code changed | Linux and Windows |
 | ZOZO, Blender | only if code they test changed | always |
@@ -73,13 +73,13 @@ loses no test's time; the `where` job picks the newest and every part reads its 
 serial"` is the PR tier without the measured list.
 
 **Split over parallel runners** (GitHub Team, 60 concurrent jobs, Dec 14). On PRs the Linux and Windows tests
-run as 4 parts each, in the merge queue as 4 too (repository variables `CI_PR_SHARDS`, `CI_QUEUE_SHARDS` override
-these; set them lower if the job cap drops again). On main and nightly Linux is 4 parts per Python
+run as 4 and 6 parts, in the merge queue as 8 and 16 (repository variables `CI_PR_SHARDS`, `CI_PR_WIN_SHARDS`,
+`CI_QUEUE_SHARDS`, `CI_QUEUE_WIN_SHARDS` override these; set them lower if the job cap drops again). On main and nightly Linux is 4 parts per Python
 (`CI_MAIN_SHARDS`, 120-minute limit; the 3.13 parts record coverage and the test times, and the `linux-maps` job joins them,
-checks the coverage floor and writes the maps; a part that was cut off leaves the old impact map in place) and Windows is 6
-parts (`CI_MAIN_WIN_SHARDS`; Windows stays under 60 minutes so it never holds the PC runner). Each part keeps whole
+checks the coverage floor and writes the maps; a part that was cut off leaves the old impact map in place) and Windows is 12
+parts (`CI_MAIN_WIN_SHARDS`, 60-minute limit; it draws the graphics tests on the processor). Each part keeps whole
 modules, balanced by their measured time on the same system (the nightly's Windows parts write their own map,
-`test-durations-win-v1-*`, in the `windows-times` job; `pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
+`test-durations-win-v1-*`, in the `windows-times` job, and no test counts less there than on Linux; `pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
 times map (the `where` job passes the exact cache key), so each test runs in exactly one part. A part starts its
 longest modules first (`pr_tier.longest_first`, with xdist's `--no-loadscope-reorder`), so an 8-minute test never
 starts last while the other workers sit idle. The required
@@ -88,8 +88,8 @@ that pass only when every part passed.
 
 **Merge queue** (`merge_group` in tests.yml and windows-app.yml). Once the queue is on for main, a PR with
 auto-merge joins it after its quick tier passes; the queue runs the test files the candidate's change can reach
-(impact selection on the diff from main to the candidate; slow and heavy tests included, Python 3.13, 4 parts per
-system) plus the installer when its files changed, and only a green candidate lands. Owner 2026-12-20: "stop running
+(impact selection on the diff from main to the candidate; slow and heavy tests included, Python 3.13, 8 Linux and
+16 Windows parts) plus the installer when its files changed, and only a green candidate lands. Owner 2026-12-20: "stop running
 five million tests for things that don't need it"; the full suite runs nightly.
 **No test twice on the same code** (Arc, 2026-12-25; `src/orrunfx/cloud/queue_reuse.py`): when nothing else landed since
 the PR's checks ran, the candidate is the same git tree. The queue then leaves out every test that passed on the PR and

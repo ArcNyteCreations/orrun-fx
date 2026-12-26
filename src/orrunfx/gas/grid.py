@@ -6,8 +6,8 @@ source) hold memory. The tile index follows the smoke too (docs/SPARSE_SOLVERS.m
 a hash of the active tiles' coordinates, so its size follows the tiles, not the space between them (a 1 km
 domain at 10 cm with a campfire in it needs kilobytes, not 7.8 GB, and two fires far apart cost two fires).
 On the host the tiles' slots sit in two levels like OpenVDB's (blocks of 16 x 16 x 16 tiles, and one int per
-block). The simkit engine (gas.slang) also keeps each slot's 26 neighbours, so a stencil lookup is one read;
-this Warp twin is the CPU reference and probes the hash every time. A tile is exactly an
+block). The gas engine (gas.slang) also keeps each slot's 26 neighbours, so a stencil lookup is one read;
+this Warp grid, for the microsolver nodes, probes the hash every time. A tile is exactly an
 OpenVDB / NanoVDB leaf node (same size, same voxel order inside it), so writing a VDB is a copy, not a
 conversion.
 

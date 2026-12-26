@@ -167,7 +167,8 @@ class SimWorker(QObject):
         baked = getattr(rec, "path", None) if rec is not None else None
         # (one brought back with its scene stays put instead: an opened scene plays from frame 0, beside its bake)
         if (rec is not None and baked is not None and self.engine._resume_recording and rec is not self._restored
-                and _same_scene(Path(baked).with_suffix(".scene.json"), self.engine.scene)):
+                and _same_scene(Path(baked).with_suffix(".scene.json"), self.engine.scene)
+                and not simcache.made_on_old_rigid(Path(baked).with_suffix(".scene.json"))):
             # a baked (or recovered) cache of this scene: play carries on from its last checkpoint, as it does
             # in the app's own process; the engine gets the file back in shutdown()
             rec.close()

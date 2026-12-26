@@ -110,27 +110,6 @@ def test_per_joint_edits_refuse_euler_blending_and_bad_times(engine):
         e.char_rig_copy_key("hero", 1.0, 1.5, mirror=True, joints=["lowerarm.L"])
 
 
-def test_format_3_scenes_keep_whole_pose_keys(tmp_path):
-    """A format 3 file loads with blend "limits": a joint a key leaves out is at rest there, as it played."""
-    e = Engine()
-    out = e.load_scene(str(SCENES / "format3-character-whole-pose-keys.orrun"))
-    assert out["upgraded"]
-    c = e.scene.find("hero")
-    assert c.blend == "limits" and c.muscles == {} and c.activation == "keys"
-    # the forearm, named only by the second key: "limits" blends it from rest; "channels" would hold it
-    import dataclasses
-
-    w = pose_at(c, 0.5)["lowerarm.L"]
-    assert np.allclose(w, 0.5 * np.array([60.0, 0.0, 0.0]))
-    assert np.allclose(pose_at(dataclasses.replace(c, blend="channels"), 0.5)["lowerarm.L"], [60.0, 0.0, 0.0])
-    p = tmp_path / "s.orrun"
-    e.save_scene(str(p))
-    import json
-
-    d = json.loads(p.read_text())
-    assert d["format"]["version"] >= 4 and d["characters"][0]["blend"] == "limits"
-
-
 def test_muscle_channels_key_play_and_undo(engine):
     e = engine
     muscles = e.char_rig_muscles("hero", "lowerarm.L")["muscles"]

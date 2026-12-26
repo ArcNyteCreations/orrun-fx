@@ -5,10 +5,6 @@ The compiled core (native/orrunfx-core/src/mesh.rs) builds a bounding volume hie
 finds each point's closest point exactly; the sign comes from the angle-weighted pseudonormal of the closest
 face, edge or vertex, so an open or double-sided mesh takes the sign of the side the point is on. Meshes are
 welded first (``weld``: one index per position), or the seams of a UV split read as open edges.
-
-``distance_np`` is the numpy twin: the same operations in the same order, against every triangle (fine for
-tests and small meshes). Without the compiled core, big meshes use ``materials.mesh_distance`` (nearest of
-dense surface samples, within about half the sample spacing) because the brute-force twin would take hours.
 """
 
 from __future__ import annotations
@@ -18,9 +14,6 @@ import json
 import numpy as np
 
 from ..core import native
-
-TWIN_MAX = 2_000  # triangles: above this, without the core, imports use the sampled approximation
-
 
 WELD = 1e-7  # points closer than this fraction of the mesh's size (on a grid) are one point
 
@@ -111,62 +104,12 @@ def _closest(p, a, b, c):
     return out, feat
 
 
-def distance_np(V: np.ndarray, T: np.ndarray, p: np.ndarray, normals=None, chunk: int = 262_144) -> np.ndarray:
-    """numpy twin of the core's mesh distance (welded V, T): exact, against every triangle that can be nearest."""
-    V = np.asarray(V, np.float64)
-    T = np.asarray(T, np.int64)
-    p = np.asarray(p, np.float64).reshape(-1, 3)
-    fn, en, vn = normals if normals is not None else pseudonormals(V, T)
-    out = np.full(len(p), np.nan)
-    if not len(p):
-        return out
-    a, b, c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
-    # only triangles that can be nearest: a ball around each, against the distance to the nearest corner. The slack
-    # is far above the rounding of either, so every triangle that ties for nearest is among them
-    from scipy.spatial import KDTree
-    from scipy.spatial.distance import cdist
-
-    mid = (a + b + c) / 3.0
-    size = np.sqrt(np.max([_dot(x - mid, x - mid) for x in (a, b, c)], 0))
-    near = KDTree(V[np.unique(T)]).query(p)[0]
-    slack = 1e-9 * (np.abs(V).max() + np.abs(p).max() + 1.0)
-    for s in range(0, len(p), 512):  # a brick's worth: points asked together lie together
-        q, reach = p[s:s + 512], near[s:s + 512] + slack
-        o = 0.5 * (q.min(0) + q.max(0))
-        r = np.sqrt(_dot(q - o, q - o).max())
-        some = np.flatnonzero(np.sqrt(_dot(mid - o, mid - o)) - size <= r + reach.max() + slack)
-        per = max(1, chunk // len(some))  # (far from the mesh that can be every triangle)
-        for k in range(0, len(q), per):
-            i, t = np.nonzero(cdist(q[k:k + per], mid[some]) <= size[some] + reach[k:k + per, None])
-            i, t = i + k, some[t]  # by point, then triangle
-            cl, ft = _closest(q[i], a[t], b[t], c[t])
-            d = q[i] - cl
-            d2 = _dot(d, d)
-            start = np.flatnonzero(np.r_[True, i[1:] != i[:-1]])
-            low = np.repeat(np.minimum.reduceat(d2, start), np.diff(np.r_[start, len(i)]))
-            hit = np.flatnonzero(d2 == low)
-            first = hit[np.unique(i[hit], return_index=True)[1]]  # ties: the lowest triangle index, as the core
-            f, tr = ft[first].astype(np.int64), t[first]
-            n = np.where((f == 0)[:, None], fn[tr],
-                         np.where(((f >= 1) & (f <= 3))[:, None], en[tr, np.clip(f - 1, 0, 2)],
-                                  vn[T[tr, np.clip(f - 4, 0, 2)]]))
-            sign = np.where(_dot(d[first], n) < 0, -1.0, 1.0)
-            out[s + i[first]] = sign * np.sqrt(d2[first])
-    return out
-
-
-def distance(points: np.ndarray, tris: np.ndarray, use_native: bool | None = None):
-    """``distance(p) -> (m,)`` for a mesh (welded here): the compiled core when it has ``sdf_eval``, else the
-    numpy twin. Returns (distance function, welded points, welded triangles)."""
+def distance(points: np.ndarray, tris: np.ndarray):
+    """``distance(p) -> (m,)`` for a mesh (welded here). Returns (distance function, welded points, welded triangles)."""
     V, T = weld(points, tris)
-    if native.wants("sdf_eval", use_native):
-        core = native._core
-        assert core is not None
-        prog = program(0)
+    prog = program(0)
 
-        def run(p):
-            return core.sdf_eval(prog, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)), [(V, T)])
+    def run(p):
+        return native.core("sdf_eval").sdf_eval(prog, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)), [(V, T)])
 
-        return run, V, T
-    nrm = pseudonormals(V, T)
-    return (lambda p: distance_np(V, T, p, nrm)), V, T
+    return run, V, T

@@ -64,7 +64,6 @@ def test_fillet_round_a_post_is_the_exact_arc():
     assert f.recipe().lipschitz() < 4  # no steps inside (the view marches by it)
 
 
-@pytest.mark.skipif(not native.has("FIELD_PROGRAM"), reason="orrunfx_core (compiled core) not installed")
 def test_the_compiled_core_reads_whole_bands_the_same():
     from orrunfx.unified import sdf_native
 
@@ -79,18 +78,17 @@ def test_the_compiled_core_reads_whole_bands_the_same():
         e.delete_node("flt")
 
 
-def test_an_old_filter_node_keeps_its_shape():
-    """Version 1 in a saved scene cooks as before; Upgrade gives the new surface (docs/SCENE_FORMAT.md)."""
+def test_a_core_too_old_for_todays_fields_is_said(monkeypatch):
+    from types import SimpleNamespace
+
+    from orrunfx.unified import sdf_native
+
     e = Engine()
     _plates(e)
-    _filtered(e, "corner", "fillet", 0.03, cell=0.005)
-    e.scene.graph["nodes"]["flt"]["version"] = 1
-    e.set_node_param("flt", "steps", 7)
-    old = e.field("flt")
-    assert "op" not in old.nodes[old.root]
-    e.upgrade_node("flt")
-    new = e.field("flt")
-    assert new.nodes[new.root]["op"] == "min"
+    old = SimpleNamespace(sdf_eval=native.core("sdf_eval").sdf_eval)  # has the kernel, not today's kinds of field
+    monkeypatch.setattr(native, "_core", old)
+    with pytest.raises(native.NativeCoreMissing, match="too old"):
+        sdf_native.distance(e.field("corner"))
 
 
 def test_round_rounds_outside_corners_only():

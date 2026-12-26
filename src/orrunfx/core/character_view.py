@@ -23,7 +23,7 @@ from .limits import index32
 # An imported body with its file's textures also has "look" (character.body_look.BodyLook), and a character wearing a skin
 # (character.skin_look.SkinLook); "look_error" says why one could not be drawn.
 # One that wears a ready outfit has "outfit" (its pieces as cloth_view's entries) and "hidden" ((P,) points under it), or
-# "outfit_error" (why it can't wear it).
+# "outfit_error" (why it can't wear it). Armor (character.armory) is drawn the same way and is in "outfit" too; "armor_error".
 # A person with hair, brows or lashes has "hair" (character.hairdo.HairPose).
 
 
@@ -72,20 +72,23 @@ def _add_look(entry: dict, package: str) -> None:
 
 
 def _dress(entry: dict, name: str, solver) -> None:
-    """The outfit's pieces as cloth (``entry["outfit"]``, drawn with the scene's cloth), and what of the body lies under it
+    """The outfit's and the armor's pieces as cloth (``entry["outfit"]``, drawn with the scene's cloth), and what of the body lies under it
     taken out of the drawing: it can't come through a sleeve then."""
     if not hasattr(solver, "outfit"):
         return
-    if solver.outfit_error(name):
-        entry["outfit_error"] = solver.outfit_error(name)
-    now = solver.outfit(name)
-    if now is None:
+    from ..character.armory import dressed
+
+    for what in ("outfit", "armor"):
+        if why := getattr(solver, f"{what}_error")(name):
+            entry[f"{what}_error"] = why
+    outfit, armor = solver.outfit(name), solver.armor(name)
+    if outfit is None and armor is None:
         return
-    entry["outfit"] = now.cloth(name)
-    if entry["mesh"] is not None:
-        entry["hidden"] = now.outfit.hidden
+    entry["outfit"], hidden = dressed(name, outfit, armor)
+    if entry["mesh"] is not None and hidden is not None:
+        entry["hidden"] = hidden
         tris, look = entry["mesh"]["triangles"], entry.get("look")
-        entry["mesh"]["triangles"] = shown_triangles(tris if look is None else look.live(tris), entry["hidden"])
+        entry["mesh"]["triangles"] = shown_triangles(tris if look is None else look.live(tris), hidden)
 
 
 def outfits(characters: dict[str, dict]) -> dict[str, dict]:

@@ -126,10 +126,10 @@ class VillageCommands:
                     _wire(g, made["layout"], "land", ln["to"], ln["in"])
                 for k, n in list(g.nodes.items()):  # and plants and scatters keep off the houses
                     if n["type"] in ("grow_plants", "plant_community", "scatter_things") and any(ln["to"] == k and ln["from"] == made["layout"] for ln in g.links):
-                        keep = made.setdefault("clear", add("scatter_where", "off_the_village", {"use_low": False, "use_high": True, "high": 0.12, "what": "village"}, 1))
-                        if not any(ln["to"] == keep and ln["in"] == "map" for ln in g.links):
-                            _wire(g, made["layout"], "built", keep, "map")
-                        _wire(g, keep, "rule", k, "rules")
+                        if "clear" not in made:  # one for them all
+                            made["clear"] = add("scatter_where", "off_the_village", {"use_low": False, "use_high": True, "high": 0.12, "what": "village"}, 1)
+                            _wire(g, made["layout"], "built", made["clear"], "map")
+                        _wire(g, made["clear"], "rule", k, "rules")
             last = made["village"] = add("village_build", base, {"age": float(age), "cause": cause, "ground": "patch" if src is not None else "whole"})
             _wire(g, made["layout"], "village", last, "village")
             if src is not None and not any(n["type"] == "terrain_to_field" for n in g.nodes.values()):
@@ -195,6 +195,38 @@ class VillageCommands:
             return self._geo_evaluate(G.Graph(graph), node, 0.0, graph)[output]
         except G.GraphError as e:
             raise _refuse(str(e)) from None
+
+    def _openings_of(self, node: str, building: str = "") -> list[tuple]:
+        """The windows and open gateways of a building in the scene: (middle, the way in, wide, high) (add_portals)."""
+        import math
+
+        import numpy as np
+
+        from .village_nodes import designed, openings
+
+        nodes = (self.scene.graph or {}).get("nodes") or {}
+        if node not in nodes:
+            raise _refuse(f"no node {node!r}")
+        if nodes[node]["type"] == "building":
+            from . import nodegraph as G
+
+            spec = G.node_type("building")
+            q = {**spec.defaults, **nodes[node]["params"]}
+            made_by = next((ln for ln in self.scene.graph["links"] if ln["to"] == node and ln["in"] == "style"), None)
+            d, turn = designed(q, self._cooked_value(made_by["from"], made_by["out"]) if made_by else None), math.radians(q["turn"])
+            floor = self._cooked_value(node, "plan")  # it stands on its terrain, wherever that is
+            at = np.array([*q["at"][:2], float(np.asarray(floor.P)[0, 2]) - d.parts[0].storeys[0].z if d.parts else q["at"][2]])
+        else:
+            _who, _what, layout = self._village_of(node)
+            places = {p.need.name: p for p in self._cooked_value(layout, "village").places}
+            if building not in places:
+                raise _refuse(f"no building named {building!r} in this village: {', '.join(list(places)[:20])}")
+            p = places[building]
+            d, at, turn = p.design, np.array([p.x, p.y, p.z]), p.turn
+        c, s = math.cos(turn), math.sin(turn)
+        go = lambda v: (c * v[0] - s * v[1], s * v[0] + c * v[1], v[2])  # noqa: E731
+        return [(tuple(float(a + b) for a, b in zip(go(m), at, strict=True)), tuple(float(a) for a in go(w)), float(wide), float(high))
+                for m, w, wide, high in openings(d)]
 
     def village_set(self, node: str, settings: dict) -> dict:
         """Change who lives in a village and see it built anew: any setting of Village People by name, such as {"count": 300, "threat":

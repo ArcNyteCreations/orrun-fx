@@ -13,6 +13,7 @@ import numpy as np
 
 from . import attach as AT
 from . import groups as GR
+from . import instances as I
 from . import nodegraph as G
 from . import scene_objects as SO
 from . import validate as V
@@ -55,6 +56,10 @@ class AttachCommands:
     remove_light: Any
     delete_node: Any
     _drop_children: Any
+    _holds_with: Any
+    _cables_among: Any
+    _cable_holders: Any
+    _let_cables_go: Any
     show_object: Any
     _map_proxies: Any
     field: Any
@@ -108,7 +113,7 @@ class AttachCommands:
             if self.sim is not None and self.sim.frame == math.floor(frame) and self.sim.frame not in self.motion.frames:
                 self._note_motion()
             return any(f >= math.floor(frame) and name in row for f, row in list(self.motion.frames.items()))
-        return all(self._cooked_to(p, frame) for p in AT.parents_of(self.scene.graph, name))
+        return all(self._cooked_to(p, frame) for p in AT.needs(self.scene.graph, name))
 
     # -- attaching ------------------------------------------------------------------------------------
     def attach_object(self, objects: Any, to: str, part: str = "", keep: bool = True, frame: float = 0.0, from_here: bool = False,
@@ -144,7 +149,7 @@ class AttachCommands:
             raise CommandError(f"{self._name(on)} is scaled to nothing, so nothing can be attached to it")
         for k in kids:
             if keep:
-                offset = np.linalg.inv(there) @ where.carried(k)
+                offset = np.linalg.inv(there) @ where.hung(k)
             else:
                 own = self._own(k, frame)
                 x, R, _ = AT.split(own)
@@ -312,7 +317,7 @@ class AttachCommands:
         label = f"let go of {many}"
         if stretch or from_here and frame > 0.0:
             where = self._places(frame)
-            self._put_stages(label, {k: self._staged(k, {"parent_inverse": _nums(where.carried(k)) if keep else []}, frame, from_here, stretch)
+            self._put_stages(label, {k: self._staged(k, {"parent_inverse": _nums(where.hung(k)) if keep else []}, frame, from_here, stretch)
                                      for k in kids})
         else:
             with self._as_one(label):
@@ -323,7 +328,7 @@ class AttachCommands:
         """Take the attachment away. What was carried goes into the object's own settings where they can hold it, else it stays
         as an offset."""
         where = self._places(frame)
-        F = {k: where.carried(k) for k in kids}
+        F = {k: where.hung(k) for k in kids}
         rest = {k: None for k in AT.KEYS}
         self._put_stages("let go", {k: rest for k in kids})
         if not keep:
@@ -657,7 +662,11 @@ class AttachCommands:
         if self._child(key)[1] == "shape":
             node = self._shape(key)[1]
             f = self.field(node, frame)
-            box = f.bounds() if f is not None else self.geometry(node, frame=frame).bounds()
+            if f is not None:
+                box = f.bounds()
+            else:
+                geo = self.geometry(node, frame=frame)
+                box = I.box_of(geo) if geo.count("point") else None  # (with the copies of a hung thing where they are)
             if box is not None and np.all(np.abs(np.asarray(box, float)) < 1e5):
                 return np.asarray(box[0], float), np.asarray(box[1], float)
         p = (self._places(frame).carried(key) @ self._own(key, frame))[:3, 3]
@@ -722,6 +731,7 @@ class AttachCommands:
         from ..scene import object_props as OP
 
         keys = self._several(objects)
+        keys += [k for k in self._holds_with(keys) if k not in keys]  # a rope copied with its posts brings the empties that tie it to them
         made: dict[str, str] = {}
         with self._as_one(f"duplicate {len(keys)} objects"):
             for k in keys:
@@ -731,15 +741,19 @@ class AttachCommands:
             for new in made.values():
                 p = props.get(new) or {}
                 rows = [{**r, "parent": made.get(r.get("parent", ""), r.get("parent", ""))} for r in p.get("parent_later", ())]
-                values = {**({"parent": made[p["parent"]]} if p.get("parent") in made else {}), **({"parent_later": rows} if rows else {})}
+                aims = [{**c, "target": made[c["target"]]} if c.get("target") in made else c for c in p.get("constraints", ())]
+                values = {**({"constraints": aims} if aims != p.get("constraints", []) else {}), **({"parent": made[p["parent"]]} if p.get("parent") in made else {}), **({"parent_later": rows} if rows else {})}
                 if values:
                     fix[new] = values
+
+            wires = self._cables_among(made)
 
             def change(g: G.Graph) -> None:
                 for k, v in fix.items():
                     OP.apply(g.data, k, "shape", v)
+                wires(g)
 
-            if fix:
+            if fix or wires(None):
                 self._edit("duplicate", change)
             if move is not None:
                 self.transform_objects(list(made.values()), move=move)
@@ -757,12 +771,14 @@ class AttachCommands:
             _drop_props(g.data, [k for k in g.data.get("props") or {} if k in had and k not in g.nodes and k not in SO.records(g.data)])
 
         ups = {p for k in AT.attached(data) for p in AT.parents_of(data, k) if SO.end_of(data, p) or p in data["nodes"]}
+        ups |= self._cable_holders()
         if ups:
             g = G.Graph(copy.deepcopy(data))
             change(g)
             gone = [p for p in ups if not SO.end_of(g.data, p) and p not in g.data["nodes"]]
             if gone:
                 with self._as_one(label):
+                    self._let_cables_go(set(gone))
                     for p in gone:
                         self._drop_children(p)
                     self._edit(label, change)

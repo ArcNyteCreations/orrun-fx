@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
     QScrollArea,
     QTabWidget,
@@ -30,7 +31,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.setting_commands import MISSING
+from .lamp_controls import LampControls, SoloRow
+
+MY_PRESETS = "My Presets"
 LAMP_KINDS = ("area", "spot", "point", "sun")
+LAMP_DEFAULTS = {"exposure": 0.0, "temperature": 6500.0, "size": 0.25, "size_y": 0.0, "spread": 180.0, "spot_angle": 45.0, "spot_blend": 0.15}
 SHAPES = ("square", "rectangle", "disk", "ellipse")
 WORLD_KINDS = ("sky", "hdri", "gradient", "const")
 WORLD_NAMES = {"sky": "Physical sky", "hdri": "HDRI", "gradient": "Gradient", "const": "Flat colour"}
@@ -52,7 +58,10 @@ LAMP_FIELDS = (
 
 
 def _spin(lo: float, hi: float, step: float, decimals: int, suffix: str = "", tip: str = "") -> QDoubleSpinBox:
-    b = QDoubleSpinBox()
+    from .main_window import ScrubSpinBox
+
+    b = ScrubSpinBox()
+    b.send_once = True  # a drag is one command, when it ends
     b.setRange(lo, hi)
     b.setSingleStep(step)
     b.setDecimals(decimals)
@@ -112,9 +121,15 @@ class LightingPanel(QWidget):
         v.addWidget(self.preset_note)
         self.preset_group = QComboBox()
         self.preset_group.setObjectName("lightingPresetGroup")
-        self.preset_group.addItems(list(LT.GROUPS))
-        self.preset_group.setToolTip("Studio setups, real-world light, epic scenes and magical light")
-        v.addWidget(self.preset_group)
+        self.preset_group.addItems([*LT.GROUPS, MY_PRESETS])
+        self.preset_group.setToolTip("Studio setups, real-world light, epic scenes, magical light, and the ones you saved")
+        top = QHBoxLayout()
+        top.addWidget(self.preset_group, 1)
+        self.save_mine = QPushButton("Save Preset…")
+        self.save_mine.setToolTip("Keep this shot's whole lighting under a name, to use in any scene")
+        self.save_mine.clicked.connect(lambda: self.save_preset())
+        top.addWidget(self.save_mine)
+        v.addLayout(top)
         self.preset_view = QCheckBox("Use the preset's view transform")
         self.preset_view.setChecked(True)
         self.preset_view.setToolTip("Studios and skin read best in Standard; skies and epic light in AgX")
@@ -141,6 +156,10 @@ class LightingPanel(QWidget):
             if w is not None:
                 w.deleteLater()
         self.preset_buttons = {}
+        self.preset_view.setEnabled(group != MY_PRESETS)  # one of your own holds its view transform
+        if group == MY_PRESETS:
+            self._fill_mine()
+            return
         for i, p in enumerate(LT.presets(group)):
             b = QPushButton(p.label)
             b.setObjectName(f"lightPreset_{p.name}")
@@ -150,6 +169,36 @@ class LightingPanel(QWidget):
             self.preset_grid.addWidget(b, i // 2, i % 2)
             self.preset_buttons[p.name] = b
         self._mark_preset(self.lighting().get("preset", ""))
+
+    def _fill_mine(self) -> None:
+        mine = [p["name"] for p in self.win.engine.list_setting_presets("lighting")["presets"]]
+        for i, name in enumerate(mine):
+            b = QPushButton(name.replace("&", "&&"))
+            b.setObjectName("myLightPreset")
+            b.setToolTip("Light the shot with this one. Right-click to delete it")
+            b.clicked.connect(lambda _=False, n=name: self.win._graph_edit("apply_setting_preset", name=n))
+            b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            b.customContextMenuRequested.connect(lambda pos, b=b, n=name: self._mine_menu(n).popup(b.mapToGlobal(pos)))
+            self.preset_grid.addWidget(b, i // 2, i % 2)
+        if not mine:
+            none = QLabel("None yet. Light the shot, then Save Preset… keeps it here")
+            none.setObjectName("faint")
+            none.setWordWrap(True)
+            self.preset_grid.addWidget(none, 0, 0)
+
+    def _mine_menu(self, name: str) -> QMenu:
+        m = QMenu(self)
+        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        m.addAction("Delete Preset", lambda: self.win.setting_fields.delete_preset(name, "lighting") and self._fill_presets(MY_PRESETS))
+        return m
+
+    def save_preset(self, name: str | None = None) -> None:
+        """Keep the shot's lighting as one of the user's own presets, and show them."""
+        if self.win.setting_fields.save_preset("lighting", "lighting", name):
+            if self.preset_group.currentText() == MY_PRESETS:
+                self._fill_presets(MY_PRESETS)
+            else:
+                self.preset_group.setCurrentText(MY_PRESETS)
 
     def _mark_preset(self, name: str) -> None:
         for n, b in self.preset_buttons.items():
@@ -183,6 +232,8 @@ class LightingPanel(QWidget):
         row.addWidget(add)
         row.addWidget(self.remove_btn)
         v.addLayout(row)
+        self.solo = SoloRow(self)
+        v.addWidget(self.solo)
         form = QFormLayout()
         self.lamp_form = form
         self.name_edit = QLineEdit()
@@ -213,6 +264,7 @@ class LightingPanel(QWidget):
             b.setObjectName(f"lighting_{key}")
             b.valueChanged.connect(lambda val, k=key: self._set(**{k: float(val)}))
             form.addRow(label, b)
+            self.win.setting_fields.track_spin(b, None, label, LAMP_DEFAULTS.get(key, MISSING))
             self.lamp_boxes[key] = b
         self.normalize_box = QCheckBox("Normalize (power stays the same when the size changes)")
         self.normalize_box.toggled.connect(lambda on: self._set(normalize=bool(on)))
@@ -221,8 +273,13 @@ class LightingPanel(QWidget):
         self.where_label.setObjectName("faint")
         self.where_label.setWordWrap(True)
         form.addRow("Where", self.where_label)
+        self.follows = QVBoxLayout()  # what the picked lamp aims at
+        form.addRow(self.follows)
         holder = QWidget()
-        holder.setLayout(form)
+        rows = QVBoxLayout(holder)
+        rows.addLayout(form)
+        self.extras = LampControls(self)  # what is on the lamp, what it lights, blockers
+        rows.addWidget(self.extras)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(holder)
@@ -249,6 +306,8 @@ class LightingPanel(QWidget):
         was, self._loading = self._loading, True  # reload calls this with _loading already set: keep it
         try:
             on = li is not None
+            self.extras.show_lamp(li)
+            self.solo.show_state()
             for w in (self.name_edit, self.enabled_box, self.kind_combo, self.color_edit, self.temp_box,
                       self.shape_combo, self.normalize_box, self.remove_btn, *self.lamp_boxes.values()):
                 w.setEnabled(on)
@@ -273,6 +332,19 @@ class LightingPanel(QWidget):
                                      "at {:.2f}, {:.2f}, {:.2f} m, shining along {:.2f}, {:.2f}, {:.2f}".format(*p, *d))
         finally:
             self._loading = was
+            self._show_constraints()
+
+    def _show_constraints(self) -> None:
+        from ..core.attach import LIGHT
+        from .constraint_panel import panel
+
+        while (it := self.follows.takeAt(0)) is not None:
+            if (w := it.widget()) is not None:
+                w.hide()
+                w.deleteLater()
+        box = panel(self.win, LIGHT + self.light_name) if self.light_name and hasattr(self.win, "ops") else None
+        if box is not None:
+            self.follows.addWidget(box)
 
     def _set(self, **values) -> None:
         if self.light_name and not self._loading:
@@ -358,6 +430,11 @@ class LightingPanel(QWidget):
         self.fog_g = _spin(-0.95, 0.95, 0.05, 2, "", "Forward scattering: higher makes shafts glow towards the light")
         self.fog_g.valueChanged.connect(lambda v: self._fog(anisotropy=float(v)))
         form.addRow("Glow", self.fog_g)
+        for b, name, dv in ((self.world_strength, "Strength", 1.0), (self.world_rotation, "Rotation", 0.0), (self.sun_el, "Sun height", 15.0),
+                            (self.sun_rot, "Sun rotation", 0.0), (self.sun_size, "Sun size", 0.545), (self.air, "Air", 1.0),
+                            (self.aerosol, "Haze", 1.0), (self.fog_vis, "Visibility", 30.0), (self.fog_height, "Fog height", 0.0),
+                            (self.fog_noise, "Patches", 0.0), (self.fog_g, "Glow", 0.5)):  # fmt: skip
+            self.win.setting_fields.track_spin(b, None, name, dv)
         return page
 
     def _fog_on(self, on: bool) -> None:
@@ -403,6 +480,7 @@ class LightingPanel(QWidget):
         self.exposure.setObjectName("lightingExposure")
         self.exposure.valueChanged.connect(lambda v: self._send("set_lighting", exposure=float(v)))
         form.addRow("Exposure", self.exposure)
+        self.win.setting_fields.track_spin(self.exposure, None, "Exposure", 0.0)
         self.view = QComboBox()
         self.view.setObjectName("lightingView")
         self.view.addItems(list(RENDER_VIEWS))
@@ -428,6 +506,7 @@ class LightingPanel(QWidget):
                 self.light_name = names[0] if names else None
             if self.light_name is not None:
                 self.lamp_list.setCurrentRow(names.index(self.light_name))
+            self.extras.reload(d)
             w = d.get("world", {})
             i = self.world_kind.findData(w.get("kind", "const"))
             self.world_kind.setCurrentIndex(max(i, 0))

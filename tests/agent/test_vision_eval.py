@@ -45,6 +45,7 @@ def scripted(turns, grade, seen):
 GOOD = {"goal_visible": True, "report_matches_pictures": True, "score": 8, "notes": "boxes apart, clean"}
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_an_agent_that_looks_and_fixes_passes(tmp_path):
     seen = {}
     create = scripted([
@@ -58,6 +59,7 @@ def test_an_agent_that_looks_and_fixes_passes(tmp_path):
     assert all(Path(p).exists() for p in r["pictures"])
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_unfixed_scene_and_no_looking_are_findings(tmp_path):
     seen = {}
     bad = {**GOOD, "goal_visible": False, "score": 3, "notes": "two boxes inside each other"}
@@ -68,6 +70,7 @@ def test_unfixed_scene_and_no_looking_are_findings(tmp_path):
     assert "numbers:" in kinds and "eyes: score 3" in kinds and "never looked" in kinds
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_scene_from_another_agent_is_graded_without_judging_how_it_looked(tmp_path):
     """Hermes (or any agent) builds the scene elsewhere; its saved scene and report are graded the same way."""
     from orrunfx.core.commands import Engine
@@ -80,6 +83,7 @@ def test_a_scene_from_another_agent_is_graded_without_judging_how_it_looked(tmp_
     assert r["looked"] is None and seen["grader_images"] == 2
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_code_mode_run_counts_turns_tokens_and_sees_script_pictures(tmp_path):
     """The code-mode bench: the same harness over the code-mode surface (search_api, run_script...)."""
     pytest.importorskip("pydantic_monty")

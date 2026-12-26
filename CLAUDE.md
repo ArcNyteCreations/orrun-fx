@@ -16,7 +16,8 @@
   `ci-broken` and `flaky` issues before fixing it. If one is assigned, wait or rebase; if none, open one, assign
   yourself, and fix it in its own small PR, so parallel PRs don't fix the same bug three times.
 - **Never change a shipped node's behaviour or the scene format in place.** Add a node version or a format
-  migration instead, and add an old file to `tests/data/scenes/` (docs/SCENE_FORMAT.md).
+  migration instead (docs/SCENE_FORMAT.md). Write no tests for scenes saved by older versions (owner 2026-12-25).
+- **Tests run on the compiled core only** (docs/NATIVE_CORE.md). Write none for the numpy fallback (owner 2026-12-25).
 - **Don't merge main into your branch just to catch up.** Main doesn't require branches to be up to date, so a
   catch-up merge only re-runs the whole suite on main's changes (2026-12-12 audit: 29% of PR test time).
   Merge main only to fix a real conflict, or when your change needs something that just landed on main.

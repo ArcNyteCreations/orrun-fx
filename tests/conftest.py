@@ -23,9 +23,6 @@ if not any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMI
     os.environ.setdefault("ORRUNFX_CHECK_FORKS", "1")
 # a worker result delivered off the GUI thread raises instead of touching widgets from a worker (app/ui_results.py)
 os.environ.setdefault("ORRUNFX_CHECK_THREADS", "1")
-# the numpy twins of the compiled core may run in tests (they are its reference); worker processes a test starts
-# inherit this, since they do not import pytest (orrunfx.core.native.twins_allowed)
-os.environ.setdefault("ORRUNFX_ALLOW_TWINS", "1")
 
 # the nightly sim-kernels run: every Warp module the tests load is also compiled ahead of time for the installer
 # (core/gpu_kernels.py), one folder per xdist worker, merged afterwards
@@ -58,7 +55,7 @@ if settings is not None:
 
 @pytest.fixture(scope="session")
 def vulkan():
-    """The sims' Vulkan device, or a skip where there is none (a hosted Windows runner has no lavapipe). It is the
+    """The sims' Vulkan device, or a skip where there is none (a failure where the job installed lavapipe). It is the
     process's one device (sim_device): each device made keeps about 175 MB until the process ends (issue 680)."""
     pytest.importorskip("slangpy")
     from orrunfx.simkit import device
@@ -66,6 +63,8 @@ def vulkan():
     try:
         return device.sim_device()
     except Exception as e:  # no Vulkan driver at all
+        if os.environ.get("ORRUNFX_LAVAPIPE_ICD"):
+            pytest.fail(f"this job installed lavapipe, but no Vulkan device opens: {e}")
         pytest.skip(f"no Vulkan device: {e}")
 
 
@@ -135,8 +134,11 @@ def pytest_terminal_summary(terminalreporter):
 
 _ONE_WORKER_MODULES = {"test_cloth_gate.py", "test_fluid_tank_gate.py", "test_pod_crash_gate.py",
                        "test_modeling_modes.py", "test_sculpt_mode.py", "test_paint_mode.py", "test_scan_skin.py",
-                       "test_body_look.py", "test_person_skin.py", "test_rig_ui.py", "test_rig_mocap_ui.py", "test_worn.py",
-                       "test_tailor.py"}
+                       "test_rig_ui.py", "test_rig_mocap_ui.py", "test_armor.py", "test_worn.py", "test_tailor.py"}
+# The same, where only the tests that use this module fixture need its worker; the module's other slow tests run beside
+# them (test_body_look's two own bakes waited for its shared one: 21 minutes on one worker, 2026-12-25).
+_ONE_WORKER_FIXTURES = {"test_body_look.py": "baked", "test_person_skin.py": "baked", "test_import_skin_detail.py": "baked",
+                        "test_dressing.py": "people"}
 
 # Slow tests that run only on the CPU (device="cpu"). The CPU CI jobs run them on every PR; the GPU job
 # deselects them (-m "not cpu_heavy") so its time goes to tests that touch CUDA.
@@ -192,11 +194,13 @@ def pytest_collection_modifyitems(config, items):
             # these modules share one expensive module fixture (a whole gate or app run, 25-190 s); spread over
             # workers, every worker ran it again, so keep each module on one worker
             item.add_marker(pytest.mark.xdist_group(item.path.stem))
+        elif _ONE_WORKER_FIXTURES.get(item.path.name) in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.xdist_group(item.path.stem))
     # Longest work first: xdist hands out work in collection order, so a 4-minute gate collected last ran alone
     # at the end while the other workers sat idle (December 2026: 84% -> 97% took 10-16 minutes). Whole
     # modules move, in their own order, so module fixtures are still built once.
     heavy = {item.path for item in items
-             if item.path.name in _ONE_WORKER_MODULES or item.nodeid.startswith(_CPU_HEAVY + _SLOW_FIRST)}
+             if item.path.name in _ONE_WORKER_MODULES or item.path.name in _ONE_WORKER_FIXTURES or item.nodeid.startswith(_CPU_HEAVY + _SLOW_FIRST)}
     items.sort(key=lambda item: 0 if item.path in heavy else 1)
 
 

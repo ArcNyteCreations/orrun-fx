@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from . import character_view, cloth_view
-from .cache import STATIC_FRAME, _unflatten, _unflatten_statics, read_splats
+from .cache import STATIC_FRAME, _unflatten, _unflatten_statics, outfit_pieces, read_splats
 from .snapshot import VIEW_POINTS, Snapshot
 
 
@@ -44,7 +44,8 @@ class _Cloth:
         return self.f["cloth"][name]
 
     def triangles(self, name: str):
-        return self.faces[name]
+        torn = self.f.get("cloth_tris", {}).get(name)
+        return self.faces[name] if torn is None else torn
 
 
 class BakedFrames:
@@ -63,7 +64,7 @@ class BakedFrames:
             numbers = [f for f in numbers if f <= kept[-1]]
         self.numbers = numbers
         self._have = set(numbers)
-        self._statics: tuple[dict, dict, dict] | None = None
+        self._statics: tuple[dict, dict, dict, dict, dict] | None = None
 
     @property
     def last(self) -> int:
@@ -80,7 +81,7 @@ class BakedFrames:
         if self._statics is None:
             st = {n: r.read_array(STATIC_FRAME, n) for n in r.names(STATIC_FRAME)} if STATIC_FRAME in r.frames() else {}
             self._statics = _unflatten_statics(st)
-        skin_faces, sheet_faces, cloth_faces = self._statics
+        skin_faces, sheet_faces, cloth_faces, parts, still = self._statics
         f = _unflatten(frame, {n: r.read_array(frame, n) for n in r.names(frame) if not n.startswith(("ckpt/", "splats/"))})
         s = Snapshot(frame, frame / self.fps, bodies=f.get("bodies"))
         if "points" in f:
@@ -91,7 +92,7 @@ class BakedFrames:
         if "debris" in f:
             x, rad = f["debris"]
             s.debris, s.debris_size, s.dust = x, float(rad.mean()) if len(rad) else 0.0, f.get("dust")
-        s.sheets = {n: (p, sheet_faces[n]) for n, p in f.get("sheets", {}).items() if n in sheet_faces}
+        s.sheets = {n: (p, f.get("sheet_tris", {}).get(n, sheet_faces[n])) for n, p in f.get("sheets", {}).items() if n in sheet_faces}
         solvers: dict = {}
         if "skins" in f:
             solvers["character"] = _Skins(self.path, f, skin_faces)
@@ -99,7 +100,31 @@ class BakedFrames:
             solvers["cloth"] = _Cloth(f, cloth_faces)
         there = SimpleNamespace(scene=engine.scene, sim=SimpleNamespace(time=s.time, frame=frame, solvers=solvers))
         s.characters, s.cloth = character_view.gather(there), cloth_view.gather(there)
+        for name, x in _worn(engine.scene, f.get("cloth", {}), cloth_faces, parts, still).items():
+            if (c := s.characters.get(x["of"])) is not None:
+                c.setdefault("outfit", {})[name] = x
+                s.cloth[name] = x
         return s
+
+
+def _worn(scene, points: dict, faces: dict, parts: dict, still: dict) -> dict[str, dict]:
+    """What the characters wear ready made in a frame, in its colours now, as the views draw it (``core.cloth_view``)."""
+    from ..character import armor as AR
+    from ..character.plates import normals
+
+    finish = {f"{c.name}.{n}": p["finish"] for c in scene.characters if c.armor for n, p in AR.settings_of(c.armor)["pieces"].items()}
+    out = {}
+    for name, looks in outfit_pieces(scene).items():
+        if name not in points or name not in parts:
+            continue  # put on after the bake
+        x, tris = points[name], faces[name]
+        of = {what: looks.get(what, looks[""]) for what in parts[name]}
+        out[name] = {"points": x, "triangles": tris, "panels": [(what, of[what][0], ids) for what, ids in parts[name].items()],
+                     "colours": {what: look[1] for what, look in of.items()}, "kind": "outfit", "of": name.rpartition(".")[0], "simulated": True}  # fmt: skip
+        if name in still and name in finish:
+            out[name] |= {"kind": "armor", "rest": still[name], "finish": finish[name], "rough": {what: look[2] for what, look in of.items()},
+                          "normals": normals(np.asarray(x, float), tris).astype(np.float32)}  # fmt: skip
+    return out
 
 
 def not_kept(scene) -> list[str]:

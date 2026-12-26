@@ -105,11 +105,17 @@ def artist_posed(who: str, att, pose):
 
 @pytest.mark.parametrize("arms", ["A", "T"])
 def test_joints_land_on_the_true_ones(arms):
-    """B2 and B5: known joints, A-pose and T-pose; hinges turn about the body's own axes."""
-    _v, _f, J, turned = mhr_person(arms, 0)
+    """B2 and B5: known joints, A-pose and T-pose; hinges turn about the body's own axes. The measured joints are judged; the
+    shoulders and elbows then move to the real bones inside (tests/flesh: an imported arm bends as it is posed)."""
+    from splatchar.bodyrig import rig_mesh
+
+    v, f, J, turned = mhr_person(arms, 0)
     att, report = rigged(arms)
     sk = att.skeleton
-    err = 1000 * np.linalg.norm(sk.bind[:, :3, 3] - J, axis=1)
+    err = 1000 * np.linalg.norm(rig_mesh(v, f).bind[:, :3, 3] - J, axis=1)
+    moved = 1000 * np.linalg.norm(sk.bind[:, :3, 3] - J, axis=1)
+    bones = [sk.index(f"{s}_{n}") for s in "lr" for n in ("uparm", "lowarm")]
+    assert 15 < moved[bones].min() and moved[bones].max() < 45
     fingers = [i for i, n in enumerate(sk.names) if any(k in n for k in FINGERS)]
     limbs = [sk.index(f"{s}_{n}") for s in "lr" for n in ("uparm", "lowarm", "wrist", "upleg", "lowleg", "talocrural")]
     assert np.median(err[fingers]) < 1.5 and err[fingers].max() < 5.0
@@ -133,7 +139,7 @@ def test_t_pose_limits_are_shifted_to_the_rest_pose():
         assert d.max + d.rest == pytest.approx(170.0, abs=0.1) and d.min <= 0.0 <= d.max
         W = sk.world(sk.local_from_dofs(owner_poses(sk)["shoulder_90"]))
         arm = W[sk.index("l_lowarm")][:3, 3] - W[sk.index("l_uparm")][:3, 3]
-        assert abs(np.degrees(np.arcsin(arm[2] / np.linalg.norm(arm)))) < 8.0
+        assert abs(np.degrees(np.arcsin(arm[2] / np.linalg.norm(arm)))) < 9.0  # between the real joints; 8 between the measured ones
 
 
 @pytest.mark.parametrize("kind", ["woman", "heavy", "A", "T"])

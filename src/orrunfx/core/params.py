@@ -182,7 +182,8 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                    "in and it puffs apart; packed snow: snowballs and trodden snow, holds prints and "
                                    "breaks in clumps; mud: flows once pushed past its yield stress; jelly: springs "
                                    "back"),
-        "shape": ParamSpec("Shape", choices=("box", "sphere"), help="Fill the box, or the ball inside it"),
+        "shape": ParamSpec("Shape", choices=("box", "sphere", "cylinder", "model"),
+                           help="Fill the box, the ball or upright cylinder inside it, or a field model (named under Model)"),
         "lo": ParamSpec("Min corner", "m", -10_000.0, 10_000.0, -2.0, 2.0, 0.01, vector=True,
                         help="Lower corner of the body"),
         "hi": ParamSpec("Max corner", "m", -10_000.0, 10_000.0, -2.0, 2.0, 0.01, vector=True,
@@ -206,6 +207,18 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                help="Snow: how fast it gets harder as it packs (xi); 0: the snow's own (4.5)"),
         "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
                           help="Jitter of the particles' places (different grains, same body)"),
+        "model": ParamSpec("Model", text=True, max_len=64, help="Shape model: the node of the field model it takes its shape from, stretched to the box"),
+        "rotation": ParamSpec("Rotation", "°", -36000.0, 36000.0, -180.0, 180.0, 1.0, 1, vector=True, help="Turns the shape about its box's middle"),
+        "flow": ParamSpec("Flow", choices=("body", "inflow"), help="body: the shape is full at the start and drops; inflow: it pours steadily out of the shape"),
+        "on": ParamSpec("On", toggle=True, help="Inflow: pours while on; keyframe it to open and shut"),
+        "start": ParamSpec("Starts at", "s", 0.0, 100_000.0, 0.0, 20.0, 0.1, 2, help="Inflow: when it starts to pour"),
+        "lasts": ParamSpec("Pours for", "s", 0.0, 100_000.0, 0.1, 30.0, 0.1, 2, help="Inflow: for how long. The whole pour takes memory from the start"),
+        "litres": ParamSpec("Amount", "l/s", 0.0, 1.0e9, 0.0, 100.0, 0.1, 3, help="Inflow: litres a second; 0: a full stream, as much as its opening carries at its speed"),
+        "speed": ParamSpec("Speed", "m/s", -100.0, 100.0, -10.0, 10.0, 0.05, 2, help="Inflow: how fast it comes out along the shape's own Z; with no speed at all it falls out"),
+        "push_out": ParamSpec("Push out", "m/s", 0.0, 100.0, 0.0, 10.0, 0.05, 2, help="Inflow: speed away from the shape's surface; alone, it comes off the whole surface"),
+        "inherit": ParamSpec("Shape's own motion", "", -10.0, 10.0, 0.0, 1.0, 0.05, 2, help="Inflow: how much of the moving shape's speed it takes along"),
+        "spread": ParamSpec("Spread", "°", 0.0, 180.0, 0.0, 60.0, 1.0, 1, help="Inflow: the cone it sprays into"),
+        "uneven": ParamSpec("Randomize speed", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2, help="Inflow: up to this share faster or slower"),
     },
     "sim_scene": {
         "sand_water": ParamSpec("Sand and water", toggle=True, help="Sand, snow, mud and jelly sink, float and wade in water"),
@@ -630,7 +643,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "center": ParamSpec("Centre", **_POS, help="Middle of the emitter (an offset in the body's frame when it rides on one)"),
         "size": ParamSpec("Size", "m", 0.0001, 1000.0, 0.01, 2.0, 0.01, vector=True,
                           help="Radius (sphere: first value) or half size (box)"),
-        "shape": ParamSpec("Shape", choices=("sphere", "box"), help="Emitter shape"),
+        "shape": ParamSpec("Shape", choices=("sphere", "box", "cylinder", "model", "map"),
+                           help="What it comes out of: a ball, a box, an upright cylinder, a field model, or the painted parts of a "
+                                "My Map (both named under Model)"),
         "density": ParamSpec("Smoke", "", 0.0, 1000.0, 0.0, 5.0, 0.05, 2, help="Smoke it emits"),
         "temperature": ParamSpec("Heat", "K", -1000.0, 20000.0, 0.0, 2000.0, 10.0, 0,
                                  help="Heat above the air it emits"),
@@ -647,7 +662,8 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "end": ParamSpec("End frame", "", -1, 10**7, -1, 240, 1, 0, integer=True,
                          help="Frame it stops (-1 = never)"),
         "attach_to": ParamSpec("Ride on", text=True,
-                               help="Name of a rigid or animated box it moves with (empty = stays put)"),
+                               help="Name of a rigid or animated box it moves with, or of a breakable whose flying pieces leave the "
+                                    "smoke behind them (empty = stays put)"),
         "heat_release": ParamSpec("Heat release", "kW", 0.0, 1.0e7, 0.0, 500.0, 1.0, 1,
                                   help="Heat it pours in, as a fire's heat release rate (a campfire is about 50 kW). The "
                                        "plume is resolved when the voxel is below a fifth of D* = 0.06 Q^0.4 m "
@@ -662,6 +678,27 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                               help="Speed straight out of the shape's surface (below 0 pulls in), on top of Push"),
         "ride_push": ParamSpec("Body's motion", "×", -10.0, 10.0, 0.0, 2.0, 0.05, 2,
                                help="Share of the motion of the body it rides on that it hands the gas"),
+        "model": ParamSpec("Model", text=True, help="Node of the field model or My Map it takes its shape from"),
+        "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
+                              help="Turns the shape, and with it the way Speed blows"),
+        "grow": ParamSpec("Surface emission", "m", 0.0, 100.0, 0.0, 1.0, 0.01, 3, help="How far outside the shape's surface it still emits"),
+        "skin": ParamSpec("Skin", "m", 0.0, 1000.0, 0.0, 2.0, 0.01, 3,
+                          help="Emits only from a layer this thick under the surface (0 = from all of it). Of a map: only along the rim of "
+                               "what is painted, as mist along a shore"),
+        "speed": ParamSpec("Speed", "m/s", -500.0, 500.0, -20.0, 40.0, 0.1, 2,
+                           help="Blows this fast along the shape's own Z; turn it with Rotation"),
+        "spread": ParamSpec("Spread", "°", 0.0, 85.0, 0.0, 60.0, 1.0, 1, help="How far Speed fans out to each side"),
+        "substeps": ParamSpec("Sampling substeps", "", 0, 64, 0, 10, 1, 0, integer=True,
+                              help="More places between two steps for a source that moves fast, so that it leaves no gaps"),
+        "trails": ParamSpec("Trails", "", 0, 500, 0, 60, 1, 0, integer=True,
+                            help="How many lumps fly out when it starts and draw smoke behind them"),
+        "trail_speed": ParamSpec("Trail speed", "m/s", 0.0, 500.0, 1.0, 40.0, 0.5, 1, help="How fast the fastest lump flies out"),
+        "trail_spread": ParamSpec("Trail spread", "°", 0.0, 180.0, 0.0, 180.0, 1.0, 1,
+                                  help="How far from the shape's own Z they fly: 90 a half ball, 180 every way"),
+        "trail_size": ParamSpec("Trail size", "m", 0.001, 100.0, 0.02, 1.0, 0.01, 3, help="Radius of a trail where it starts"),
+        "trail_time": ParamSpec("Trail time", "s", 0.02, 1000.0, 0.2, 5.0, 0.05, 2, help="How long a lump goes on smoking"),
+        "trail_least": ParamSpec("Slowest piece", "m/s", 0.0, 500.0, 0.0, 10.0, 0.1, 2,
+                                 help="Riding on a breakable: pieces slower than this leave no smoke"),
     },
     "breakable": {
         "position": ParamSpec("Position", **_POS, help="Centre of the solid at frame 0"),
@@ -717,6 +754,10 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "spots": ParamSpec("Spots", text=True, max_len=16384,
                            help="Weak and strong places (JSON list; each: at, radius in metres, strength times the "
                                 "usual, pieces: how many more to cut there)"),
+        "cracks": ParamSpec("Cracks", text=True, max_len=262144,
+                            help="Cracks drawn on it (Simulate > Draw a Crack): it breaks along these lines first. JSON: "
+                                 "lines, each a list of points in the object's own coordinates; strength, the glue on them "
+                                 "times the usual; size, the pieces beside them in metres, 0 for half the usual"),
         "fissure": ParamSpec("Fissure", text=True, max_len=65536,
                              help="A crack that runs through this ground along a path (JSON: path, a list of points "
                                   "whose last is the target; start frame, speed, width, branches...). Pieces are then "
@@ -758,8 +799,10 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
 }
 
 # MPM Body version 1: "snow" is Stomakhin et al. 2013's snow (kept for scenes made with it)
+MPM_POUR = ("model", "rotation", "flow", "on", "start", "lasts", "litres", "speed", "push_out", "inherit", "spread", "uneven")  # version 2 only
 MPM_BODY_V1 = {
-    **SPECS["mpm_body"],
+    **{k: v for k, v in SPECS["mpm_body"].items() if k not in MPM_POUR},
+    "shape": ParamSpec("Shape", choices=("box", "sphere"), help="Fill the box, or the ball inside it"),
     "material": ParamSpec("Material", choices=("sand", "snow", "mud", "jelly"),
                           help="sand: dry grains that pile and pour; snow: packs, holds prints, breaks in "
                                "clumps; mud: flows once pushed past its yield stress; jelly: springs back"),

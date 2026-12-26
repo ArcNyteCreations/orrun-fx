@@ -4,6 +4,8 @@ Film cameras made of nodes: a camera body, its lens, what it focuses on, what ca
 scene can hold many. Renders, exports and the viewport all look through the same solved path, and moving a camera never runs a simulation
 again. The plan and the list of settings against Blender's are in [plans/film-camera.md](plans/film-camera.md).
 
+To find the camera that took a photo, see [PHOTO.md](PHOTO.md).
+
 ## Quick start
 
 1. **View > Cameras** (or the Cameras drawer in Stage) lists the scene's cameras. Pick a ready shot, pick what it films, press **New camera**.
@@ -104,6 +106,11 @@ The output's ending picks the format: `.png .exr .jpg .tif .webp .avif .dpx .cin
 `.exr` writes the layered EXR and a PNG to look at; every other ending writes that one file. For grading, use `.exr`. The scene, frame, camera and
 your note go inside EXR, PNG, JPEG and video files; the other formats don't carry them.
 
+## Saved views
+
+View > Saved Views keeps the view on screen under a name, in the scene (format 46). Alt+1 to Alt+9 go back to the first
+nine. Commands: `save_view`, `list_views`, `rename_view`, `remove_view`; each change is one undo step.
+
 ## The view
 
 These change what the viewport shows, never a render (`set_view_settings`). The Rendered view uses the camera's lens and exposure, and the light path
@@ -188,6 +195,7 @@ these existed.
 | Time: Stretch to | `time_new` | As it says | 100 | Time Remapping New |
 | Motion blur: Shutter opens | `shutter_at` | start, centre, end | centre | Position |
 | Motion blur: Shutter curve | `shutter_curve` | time:open pairs, e.g. 0:0 0.2:1 0.8:1 1:0; empty is open throughout | empty | Shutter Curve |
+| Motion blur: Smoke and water | `blur_flow` | How far smoke, fire, water and sand blur: 1 is their true speed, 0 keeps them sharp | 1.0 × | Velocity Scale |
 | Motion blur: Rolling shutter | `rolling` | off, top_bottom, bottom_top, left_right, right_left | off | Rolling Shutter |
 | Motion blur: Line time | `rolling_share` | As it says | 0.1 | Rolling Shutter Duration |
 | Film: Floor | `floor` | The solid floor the lighting brings, in the Lit and Rendered views and in renders. Off: what is under height zero shows | on |  |
@@ -234,6 +242,8 @@ these existed.
 | Files: Sound file | `video_sound` | A WAV that goes into the video | empty | Audio |
 | Files: Replace files that exist | `overwrite` | As it says | on | Overwrite |
 | Files: Mark frames taken | `placeholders` | Writes an empty file first, so several machines can share a shot | off | Placeholders |
+| Files: Go on after a stop | `resume` | Keeps the progress of a picture beside it while it renders; after a stop or a crash the same scene goes on from there | on |  |
+| Frame: Tile size | `tile_size` | Draws in tiles of at most this many pixels a side, to save graphics memory; 0 tiles only a picture too large to draw whole | 0 | Tile Size |
 | Files: Write details into files | `metadata` | Scene, frame, time, camera, lens, samples and render time, in EXR, PNG, JPEG and video files | on | Metadata |
 | Files: Burn text into the picture | `burn_in` | As it says | off | Burn Into Image |
 | Files: What to burn | `burn_what` | Any of: scene date time frame camera lens focus size samples seconds note | scene frame camera lens | Include |

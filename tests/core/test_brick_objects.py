@@ -136,16 +136,6 @@ def test_a_crash_recovers_the_bricks(engine, tmp_path):
     assert not (tmp_path / "recover.json.bricks").exists()
 
 
-def test_a_format_8_scene_opens_with_no_brick_objects(tmp_path):
-    old = {"format": {"name": "orrun-scene", "version": 8, "app": "0.1.0"}, "settings": {}}
-    p = tmp_path / "old.orrun"
-    p.write_text(json.dumps(old))
-    e = Engine()
-    out = e.load_scene(str(p))
-    assert any("brick objects" in s for s in out["upgraded"])
-    assert e.list_bricks() == []
-
-
 def test_a_hand_edited_brick_list_is_refused(tmp_path):
     p = tmp_path / "bad.orrun"
     for bricks in ([{"name": "a", "store": "../x"}], [{"name": "a"}],

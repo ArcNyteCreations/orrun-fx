@@ -1,9 +1,10 @@
 name: core-wheel-windows
 
-# The compiled core (native/orrunfx-core) as a Windows wheel, built on a GitHub-hosted runner and published as a
+# The compiled core (native/orrunfx-core) as a wheel for Windows and for Linux, built on GitHub's runners and published as a
 # release asset named after the core's source tree: tag core-wheel-<git tree hash of native/orrunfx-core>.
 # The Obelisk PC (self-hosted, Windows) has no Rust toolchain and nobody installs one by hand, so
 # .github/actions/native-core downloads this wheel instead of building (docs/plans/native-core-in-ci.md).
+# Every test job installs the core too, so they download it instead of each building its own.
 # abi3: one wheel serves every Python >= 3.11. Rebuilt only when the core's sources change.
 on:
   push:
@@ -28,8 +29,12 @@ jobs:
   wheel:
     # a fork's PR token cannot write releases
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
     defaults:
       run:
         shell: bash
@@ -52,6 +57,7 @@ jobs:
           TARGET: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           tag="core-wheel-$(git rev-parse HEAD:native/orrunfx-core)"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Prebuilt orrunfx-core wheels for the source tree $tag (CI use; see .github/actions/native-core)." --prerelease --target "$TARGET"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Prebuilt orrunfx-core wheels for the source tree $tag (CI use; see .github/actions/native-core)." --prerelease --target "$TARGET" \
+            || gh release view "$tag" >/dev/null  # the other system's job made it in the meantime
           gh release upload "$tag" dist-native/*.whl --clobber
           echo "published $tag"

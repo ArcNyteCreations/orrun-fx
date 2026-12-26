@@ -144,13 +144,8 @@ def _same(a: Geometry, b: Geometry) -> None:
             assert np.array_equal(a.groups[c][k], b.groups[c][k]), k
 
 
-@pytest.mark.parametrize("use_native", [True, False])
 @pytest.mark.parametrize("case", _CASES, ids=lambda c: f"{c[0]}-{'-'.join(c[1])}")
-def test_nodes_same_bits_with_threads(small_spans, case, use_native):
-    if use_native and not native.available():
-        pytest.skip("compiled core not installed")
-    if not use_native:
-        small_spans.setattr(native, "available", lambda: False)
+def test_nodes_same_bits_with_threads(small_spans, case):
     g = _big_geo()
     small_spans.setenv("ORRUNFX_ROW_WORKERS", "1")
     small_spans.setattr(rows, "MIN_ROWS", 10**9)  # one piece: the code as it was before spans
@@ -192,18 +187,15 @@ def test_prim_centres_same_bits(small_spans):
     assert got.tobytes() == ref.tobytes() and got[:-1].tobytes() == ref_short.tobytes()
 
 
-@pytest.mark.parametrize("use_native", [True, False])
-def test_segment_reduce_into_spans_same_bits(use_native):
-    if use_native and not native.available():
-        pytest.skip("compiled core not installed")
+def test_segment_reduce_into_spans_same_bits():
     rng = np.random.default_rng(5)
     v = rng.standard_normal((5000, 3)) * 1e6
     o = rng.integers(0, 40, 5000)
     for op in ("sum", "min", "max"):
-        ref = native.segment_reduce(v, o, 40, op, use_native=use_native)
+        ref = native.segment_reduce(v, o, 40, op)
         out = np.full((40, 3), {"sum": 0.0, "min": np.inf, "max": -np.inf}[op])
         for s, e in rows.spans(5000, 700):
-            native.segment_reduce_into(out, v[s:e], o[s:e], op, use_native=use_native)
+            native.segment_reduce_into(out, v[s:e], o[s:e], op)
         assert out.tobytes() == ref.tobytes()
 
 
@@ -224,17 +216,3 @@ def test_scatter_v2_does_not_depend_on_threads_or_spans(small_spans):
     # every point lies on the plane of its source triangle's prim (prims here are triangles)
     a, b, c = (g.P[g.vertex_point[g.prim_start[src] + k]] for k in range(3))
     assert np.allclose(np.einsum("ij,ij->i", ref.P - a, np.cross(b - a, c - a)), 0, atol=1e-9)
-
-
-def test_twins_same_bits_with_threads(small_spans):
-    rng = np.random.default_rng(1)
-    p = rng.standard_normal((10_007, 3))
-    m = rng.random(3 * 3).reshape(3, 3)
-    mask = rng.random(len(p)) < 0.5
-    small_spans.setattr(rows, "MIN_ROWS", 10**9)
-    ref = [native.transform_points(p, m, (1, 2, 3), (0, 1, 0), k, use_native=False) for k in (None, mask)]
-    ref_u = [native.unit_rows(p.copy(), k, use_native=False) for k in (None, mask)]
-    small_spans.setattr(rows, "MIN_ROWS", 2000)
-    for k, r, ru in zip((None, mask), ref, ref_u):
-        assert native.transform_points(p, m, (1, 2, 3), (0, 1, 0), k, use_native=False).tobytes() == r.tobytes()
-        assert native.unit_rows(p.copy(), k, use_native=False).tobytes() == ru.tobytes()

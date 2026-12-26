@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Type stub for the compiled core (src/*.rs). Call these only through ``orrunfx.core.native`` (and
-``orrunfx.core.framecache`` for the cache classes), whose wrappers fall back to the numpy twins.
+``orrunfx.core.framecache`` for the cache classes), whose wrappers say so when it is missing.
 Bad input raises ValueError (OSError for cache files); nothing panics across the boundary. tests/core/test_native_twins.py checks that
 this stub names every kernel."""
 
@@ -190,6 +190,9 @@ def rock_waves(p: NDArray[np.float32], inv: NDArray[np.float32], shift: NDArray[
                round: NDArray[np.float32], adds: NDArray[np.uint32]) -> NDArray[np.float32]: ...
 def phasor_sums(x: NDArray[np.float64], y: NDArray[np.float64], wx: NDArray[np.float64], wy: NDArray[np.float64], f: float,
                 radius: float, add: int) -> tuple[NDArray[np.float64], NDArray[np.float64]]: ...
+def feather_beside(p: NDArray[np.float64], t: NDArray[np.float64], n: NDArray[np.float64], x: NDArray[np.float64],
+                   wide: NDArray[np.float64], cup: NDArray[np.float64], length: NDArray[np.float64], which: NDArray[np.int64],
+                   q: NDArray[np.float64]) -> NDArray[np.float64]: ...
 def ground_heights(a: NDArray[np.float32], b: NDArray[np.float32], t: float, u: NDArray[np.float64], v: NDArray[np.float64],
                    salt: int) -> NDArray[np.float64]: ...
 def quad_positions(v: NDArray[np.float64], n: NDArray[np.float64], q: NDArray[np.float64], o: NDArray[np.float64],

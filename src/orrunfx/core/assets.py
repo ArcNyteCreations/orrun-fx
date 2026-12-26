@@ -305,7 +305,7 @@ def _cooker(defn: dict):
             n = data["nodes"][node_id]
             v = p[spec["name"]]
             n["params"][param] = list(v) if isinstance(v, tuple) else v
-            for key in ("anim", "expr"):
+            for key in ("anim", "expr", "curves"):
                 for chan in [c for c in n.get(key, {}) if c.split(".")[0] == param]:
                     del n[key][chan]
         data |= {k: v for k, v in (("view", ctx.view), ("final", ctx.final)) if v}

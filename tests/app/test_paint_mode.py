@@ -136,21 +136,20 @@ def test_layer_swatches_look_like_the_paint():
     assert c is not None and [round(v, 2) for v in (c.redF(), c.greenF(), c.blueF())] == [0.85, 0.05, 0.04]
 
 
-@pytest.mark.parametrize("adapter,shading,goes,says", [
-    ("NVIDIA GeForce RTX 4090", "lit", ["rendered"], False), ("NVIDIA GeForce RTX 4090", "rendered", [], False),
-    ("llvmpipe (LLVM 19)", "lit", [], True), (None, "solid", [], True)])  # fmt: skip
-def test_paint_mode_goes_to_the_view_that_shows_paint(monkeypatch, adapter, shading, goes, says):
-    """Lit and Solid draw a painted field plain grey: painting there showed nothing."""
+@pytest.mark.parametrize("device,shading,goes,says", [
+    (True, "solid", [], False), (True, "lit", [], False), (True, "rendered", [], False), (True, "wire", ["lit"], False),
+    (None, "solid", [], True)])  # fmt: skip
+def test_paint_mode_stays_in_a_view_that_shows_paint(device, shading, goes, says):
     from types import SimpleNamespace as NS
 
-    from orrunfx.app import view_modes as VM
     from orrunfx.app.paint_mode import PaintMode
 
-    monkeypatch.setattr(VM, "renderer", lambda: None if adapter is None else object())
     went, said = [], []
-    view = NS(shading=shading, device=NS(info=NS(adapter_name=adapter)))
-    PaintMode._show_paint(NS(view=view, win=NS(set_shading=went.append, notice=lambda t, ms: said.append(t))))
+    m = NS(view=NS(shading=shading, device=device), win=NS(set_shading=went.append, notice=lambda t, ms: said.append(t)))
+    m.can_be_seen = lambda: PaintMode.can_be_seen(m)
+    PaintMode._show_paint(m)
     assert went == goes and bool(said) == says
+    assert bool(PaintMode.why_unseen(m)) == (says or bool(goes))
 
 
 def test_the_active_layer_stays_the_same_layer_when_paths_shift():
@@ -200,3 +199,62 @@ def test_another_object_gets_none_of_the_last_ones_clicks():
     with contextlib.suppress(AttributeError):
         pm.refresh()
     assert (pm.node, pm.path, pm.source, pm.last) == ("b", [], None, None)
+
+
+def _strokes():
+    """A Paint mode with no window: (mode, what it sent as (node, layer), a stroke)."""
+    from types import MethodType
+    from types import SimpleNamespace as NS
+
+    from orrunfx.app.paint_mode import PaintMode
+
+    sent, rests = [], []
+    m = NS(tool="paint", node="crate", layer=None, active=False, stroke=None, waiting=False, overlay=None, drying=[], _sent=[], _held=[],
+           _made={}, view=NS(overlay_field=None, rest_view=rests.append), rests=rests)
+    m.win = NS(notice=lambda *a: None, send_args=lambda c, a: sent.append((a["node"], a.get("layer"))))
+    m._lit = lambda: True
+    m._wet_colour = lambda: None
+    m.paint_layer = lambda: m.layer
+    m.shape_node = lambda n: n.removesuffix("_paint")  # (a first stroke puts a paint node on the shape and shows that)
+    m.wait_for_paint = lambda: False
+    m.stroke_args = lambda s: {} if m.layer is None else {"layer": m.layer}
+    for f in ("send", "finish", "_send_held", "stop_waiting", "shown_now", "_dried", "on_done", "on_failed"):
+        setattr(m, f, MethodType(getattr(PaintMode, f), m))
+    return m, sent, {"points": [[0.0, 0.0, 0.0]], "radius": 0.1}
+
+
+def test_two_quick_strokes_share_the_new_layer():
+    """The second stroke waits for the layer the first one makes (a bot got two layers, 2026-12-25)."""
+    m, sent, stroke = _strokes()
+    m.finish(stroke)
+    m.finish(stroke)
+    assert sent == [("crate", None)] and len(m.drying) == 2, "the second is drawn wet and waits"
+    m.on_done("paint_stroke", {"index": 0})
+    assert sent == [("crate", None), ("crate", "0")] and not m._held and not m._made
+
+
+def test_a_waiting_stroke_stays_on_the_object_it_was_drawn_on():
+    m, sent, stroke = _strokes()
+    m.finish(stroke)
+    m.finish(stroke)
+    m.node, m.layer = "ball", None  # another object is clicked before the first is back
+    m.finish(stroke)
+    m.finish(stroke)
+    m.on_done("paint_stroke", {"index": 3})
+    assert m.layer is None, "the crate's layer is not the ball's"
+    assert sent[1:] == [("crate", "3"), ("ball", None)] and len(m._held) == 1
+    m.on_done("paint_stroke", {"index": 3})
+    m.on_done("paint_stroke", {"index": 0})
+    assert sent[3:] == [("ball", "0")] and not m._held and m.layer == "0"
+    m.on_failed("paint_stroke: no")
+    assert not m._sent
+
+
+def test_rendered_goes_on_when_a_stroke_came_to_nothing():
+    m, _sent, stroke = _strokes()
+    m.waiting, m.tool = True, "erase"  # no layer to erase on
+    m.finish(stroke)
+    assert not m.waiting and m.rests == [0.0]
+    m.waiting, m.drying = True, [{"over": None}]
+    m.stop_waiting()
+    assert m.waiting, "paint is still on its way"

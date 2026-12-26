@@ -30,7 +30,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton, QToolButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QPushButton, QToolButton  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
@@ -110,6 +110,31 @@ def _no_sites(monkeypatch):
     from orrunfx.library import sources
 
     monkeypatch.setattr(sources, "web", lambda words, limit: ([], {}))
+
+
+@pytest.fixture(autouse=True)
+def _coarse_water(monkeypatch):
+    """The sim process gets water of 2 cm cells at the finest. A small tap brings its own 7.5 mm cells to a whole tank:
+    2.3 million particles, and without a graphics card one frame of them takes five minutes and more, so a run that met
+    both got nothing done in ``settle``'s time (2026-12-25). What the window shows and edits stays as it is."""
+    from orrunfx.core.livesim import SimProcess
+
+    send = SimProcess._request
+
+    def coarse(b: dict) -> dict:
+        return {**b, "cell": max(b.get("cell") or 0.02, 0.02)}
+
+    def request(self, msg):
+        if msg[0] == "load" and msg[1]:
+            d = dict(msg[1])
+            d["liquid_bodies"] = [coarse(b) for b in d.get("liquid_bodies") or []]
+            if graph := d.get("graph"):
+                d["graph"] = {**graph, "nodes": {n: {**v, "params": coarse(v["params"])} if v["type"] == "liquid_body" else v
+                                                 for n, v in graph["nodes"].items()}}
+            msg = (msg[0], d, *msg[2:])
+        return send(self, msg)
+
+    monkeypatch.setattr(SimProcess, "_request", request)
 
 
 @pytest.fixture
@@ -503,6 +528,13 @@ def a_window(r, w):
             elif do == "join":  # Ctrl+J, with one picked too: it says what it needs
                 w.ops.set_picked(r.sample(w.ops.seen(), min(len(w.ops.seen()), r.randint(1, 3))))
                 w.ops.join()
+    elif op == "tab_menu" and r.random() < 0.4:  # the Graph's title row: Add (its menu, closed again), Group
+        if r.random() < 0.5:
+            w.graph_group_btn.click()
+        else:
+            w.graph_add_btn.click()
+            if (m := QApplication.activePopupWidget()) is not None:
+                m.close()
     elif op == "tab_menu":  # the Graph's Tab menu: type to filter, Enter adds the first match
         m = w.node_view.add_menu()
         m.search.setText(r.choice(["rigid", "box", "sol", "zzz", ""]))
@@ -608,6 +640,16 @@ def a_window(r, w):
                 QTest.keyClick(w.viewport, r.choice([Qt.Key_N, Qt.Key_T]))
         elif r.random() < 0.5:
             w.toggle_drawer(r.choice(["Find", "Pattern", "Lens", "Timeline", "Graph"]))
+        elif r.random() < 0.15:  # a second panel beside the open one, and the line between them
+            if r.random() < 0.6:
+                m = w.stage.split_menu(r.choice(list(w.stage.split_btns)))
+                acts = [a for a in m.actions() if a.isEnabled()]
+                if acts:
+                    r.choice(acts).trigger()
+                m.deleteLater()
+            else:
+                w.stage.low_split = r.random()
+                w.stage.place()
         elif r.random() < 0.3:  # F6 / Shift+F6 area cycle, F10 menus (closed again), Ctrl+K toggle, Quick start
             k = r.choice(["f6", "shift_f6", "f10", "palette", "quick"])
             if k in ("f6", "shift_f6"):
@@ -702,7 +744,9 @@ def a_window(r, w):
         if r.random() < 0.7:
             w.act_field_collider.trigger()
         else:  # its shape as water, as a tap or as a drain
-            r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain]).trigger()
+            r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain, *w.field_smoke_menu.actions()]).trigger()
+            if r.random() < 0.15:  # (plays the whole shot)
+                w.effect_at_hits(r.choice(["sparks", "dust"]))
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
@@ -869,6 +913,10 @@ def a_stage_bits(r, w):
     op = r.choice(["frame", "resize", "verb", "search", "keys", "mode"])
     if op == "frame" and hasattr(w, "graph_frame_btn"):
         w.graph_frame_btn.click()
+        w.graph_group_btn.click()
+        w.graph_add_btn.click()
+        if (menu := QApplication.activePopupWidget()) is not None:
+            menu.close()
     elif op == "resize":
         n = r.choice([n for n, d in st.drawers.items() if d.resizable])
         st.resize_drawer(n, None if r.random() < 0.2 else r.randint(-100, 3000))
@@ -965,7 +1013,7 @@ def a_benches(r, w):
     if st is None:
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
-                   "window", "jobs", "render", "light", "flesh", "person"])
+                   "window", "jobs", "render", "view_render", "light", "flesh", "person"])
     if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
@@ -983,6 +1031,11 @@ def a_benches(r, w):
         if p is not None and p.isVisible():
             p.spp_box.setValue(r.randint(1, 256))
             (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+    elif op == "view_render":  # the render window's look and zoom (its keys and layers: tests/app/test_render_view.py)
+        v = getattr(w, "render_view", None)
+        if v is not None:
+            v.view_box.setCurrentIndex(r.randrange(v.view_box.count()))
+            r.choice([v.reset_btn, v.one_btn, v.fit_btn]).click()
     elif op == "light" and r.random() < 0.3:  # a preset from the view that shows the light (the arm's Light button)
         from orrunfx.look import lighting as LT
 
@@ -999,6 +1052,25 @@ def a_benches(r, w):
                 p.preset_buttons[r.choice(list(p.preset_buttons))].click()
             elif k < 0.6:
                 p.findChild(QPushButton, "lightingAdd").click()
+            elif k < 0.65 and p.light_name:  # what is on the lamp, blockers, Solo
+                x = p.extras
+                p.tabs.setCurrentIndex(1)
+                n = r.random()
+                if n < 0.2:
+                    p.solo.button.click()
+                elif n < 0.4:
+                    x.pattern.setCurrentIndex(r.randrange(x.pattern.count() - 1))
+                    x.pattern.activated.emit(x.pattern.currentIndex())
+                elif n < 0.5:
+                    x.add_btn.click()
+                elif n < 0.6 and x.remove_btn.isEnabled():
+                    x.remove_btn.click()
+                elif n < 0.65 and x.portals_btn.isEnabled():
+                    x.portals_btn.click()
+                else:
+                    b = x.boxes[r.choice(list(x.boxes))]
+                    if b.isEnabled():
+                        b.setValue(r.uniform(max(b.minimum(), -5.0), min(b.maximum(), 5.0)))
             elif k < 0.67 and p.night_tab.boxes:  # the Night page: a moon more or less, its settings, the stars
                 t = p.night_tab
                 p.tabs.setCurrentWidget(t)
@@ -1068,10 +1140,19 @@ def a_benches(r, w):
             p.new_name.setText(r.choice(["", "Bo", "Person 1", "é" * 40]))
         elif k < 0.4 and p.outfits.count():
             p.outfits.itemClicked.emit(p.outfits.item(r.randrange(p.outfits.count())))
-        elif k < 0.45:  # a sewn outfit: cut, stopped, taken off (the sewing itself takes minutes without a graphics card)
+        elif k < 0.47:  # a sewn outfit: cut, stopped, taken off (the sewing itself takes minutes without a graphics card)
             p.words.setText(r.choice(["", "a wool tunic", "zzz"]))
             r.choice([p.describe_btn, p.refit_btn, p.strip_btn]).click()
             p.stop_btn.click()
+        elif k < 0.52 and p.armors.count():
+            if r.random() < 0.5:
+                p.armors.itemClicked.emit(p.armors.item(r.randrange(p.armors.count())))
+            elif p.person() is not None and p.person().armor:
+                p.armor_part.setCurrentIndex(r.randrange(p.armor_part.count()))
+                p.armor_part.activated.emit(p.armor_part.currentIndex())
+                box = r.choice([b for b in p.armor_pick.values() if b.isVisibleTo(p)])
+                box.setCurrentIndex(r.randrange(box.count()))
+                box.activated.emit(box.currentIndex())
         elif k < 0.55:
             r.choice(list(p.hair.values())).setValue(r.randint(0, 1000))
         elif k < 0.7:
@@ -1332,7 +1413,10 @@ def a_mpm(r, w):
 
     if importlib.util.find_spec("slangpy") is None:
         return
-    w.add_mpm(r.choice(["sand", "powder_snow", "packed_snow", "mud", "jelly"]))
+    if r.random() < 0.3:
+        w.add_mpm(r.choice([k for k, _word in w.POURS]), pour=True)
+    else:
+        w.add_mpm(r.choice(["sand", "powder_snow", "packed_snow", "mud", "jelly"]))
 
 
 def a_water(r, w):
@@ -1366,6 +1450,16 @@ def a_tap(r, w):
     if importlib.util.find_spec("slangpy") is None:
         return
     w.add_tap(r.choice(list(TAP_PRESETS)))
+
+
+def a_feathers(r, w):
+    """Feathers on the picked shape or a wing of them; with some there, paint or clear a stroke on them."""
+    nodes = w.engine.scene.graph["nodes"]
+    if any(n["type"] == "feather_paint" for n in nodes.values()) and r.random() < 0.5:
+        a = [r.uniform(-1, 1) for _ in range(3)]
+        w._on_groom([a, [v + 0.05 for v in a]], invert=r.random() < 0.5, smooth=r.random() < 0.3)
+    else:
+        w.add_feathers(r.choice(["cover", "wing", "other_wing"]))
 
 
 def a_effect(r, w):
@@ -2003,8 +2097,10 @@ def a_land_draw(r, w):
     if not maps:
         w.terrain_panel.maps.add(r.choice(["Old roads", "Magic", "été"]))
         return
-    step = r.choice(["on", "tool", "card", "card", "shot", "shot", "key", "numbers", "button", "settings", "undo", "plant"])
-    if step == "on":
+    step = r.choice(["on", "tool", "card", "card", "shot", "shot", "key", "numbers", "button", "settings", "undo", "plant", "lay"])
+    if step == "lay" and len(maps) < 6:
+        r.choice(w.terrain_panel.maps.lay_btn.menu().actions()).trigger()
+    elif step == "on":
         pen.set_target(r.choice([*maps, *maps, None]))
         if pen.on() and r.random() < 0.5 and w.edit_mode.mode != "land":
             w.edit_mode.set_mode("land")
@@ -2024,7 +2120,7 @@ def a_land_draw(r, w):
             QTest.mouseDClick(t, Qt.LeftButton, Qt.NoModifier, q1)
     elif step == "key" and w.edit_mode.mode == "land":
         w.viewport.setFocus()
-        QTest.keyClick(w.viewport, r.choice([Qt.Key_B, Qt.Key_L, Qt.Key_O, Qt.Key_V, Qt.Key_E, Qt.Key_X, Qt.Key_P, Qt.Key_Comma, Qt.Key_Period, Qt.Key_Return, Qt.Key_Escape, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Tab]))
+        QTest.keyClick(w.viewport, r.choice([Qt.Key_A, Qt.Key_B, Qt.Key_L, Qt.Key_O, Qt.Key_V, Qt.Key_E, Qt.Key_X, Qt.Key_P, Qt.Key_Comma, Qt.Key_Period, Qt.Key_Return, Qt.Key_Escape, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Tab]))
     elif step == "numbers" and w.land_mode.panel is not None:
         r.choice(list(w.land_mode.panel.bar.boxes.values())).setValue(r.choice([0.0, 0.3, 1.0, 40.0, 1e9]))
     elif step == "button" and w.land_mode.panel is not None:
@@ -2268,7 +2364,7 @@ def a_rig_mode(r, w):
     box = getattr(w, "rig_panel", None)
     if step == "button" and box is not None:
         btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
-                        box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn, box.join_btn,
+                        box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn, box.join_btn, box.parts_btn,
                         *box.tool_buttons.values(), *box.soft_buttons])  # R2a: bone sub-tools; R2b: soft weights
         # R2b's soft weight buttons, by name (the coverage check reads names): lock, smooth, mirror, dual quaternion
         assert set(box.soft_buttons) == {box.lock_btn, box.smooth_btn, box.wmirror_btn, box.dq_btn}
@@ -2305,9 +2401,9 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_join", "act_join_shapes",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_fluid", "act_add_sheet", "act_add_wall", "act_fissure", "act_crack", "act_find_hits", "act_vehicle", "act_suspension", "act_join", "act_join_shapes",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
-    "act_props", "act_handles", "act_handle_next", "act_handle_prev",
+    "act_view_render", "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
 
 
@@ -2730,7 +2826,7 @@ def a_several_objects(r, w):
     from PySide6.QtWidgets import QMenu
 
     o = w.ops
-    op = r.choice(["all", "some", "invert", "grouped", "box", "attach", "detach", "group", "row", "move", "copy", "empty", "pivot"])
+    op = r.choice(["all", "some", "invert", "grouped", "box", "attach", "detach", "group", "row", "move", "copy", "empty", "pivot", "drop", "fold", "new_group"])
     keys = o.seen()
     if op == "all":
         w.act_select_all.trigger()
@@ -2761,6 +2857,19 @@ def a_several_objects(r, w):
         rows = [it for it in w._list_rows() if it.flags() & Qt.ItemIsSelectable]
         for it in r.sample(rows, min(2, len(rows))):
             it.setSelected(not it.isSelected())
+    elif op == "drop":  # rows dragged into a group, out of every group, or a group into another
+        lst, rows = w.outliner, w._list_rows()
+        if rows:
+            lst.setCurrentItem(r.choice(rows))
+            load, to = lst.picked_up(), r.choice(["", *(lst.home(it) for it in rows)])
+            if load is not None and lst.can_drop(load, to):
+                lst.on_drop(load, to, r.random() < 0.3)
+    elif op == "new_group":  # the object list's button
+        w.group_btn.click()
+    elif op == "fold":
+        for it in w._list_rows():
+            if r.random() < 0.3:
+                it.setExpanded(not it.isExpanded())
     elif op == "move" and o.several():
         if o.start(r.choice(["move", "turn", "scale"])):
             r.choice([o.finish, o.cancel])()
@@ -2768,6 +2877,160 @@ def a_several_objects(r, w):
         o.duplicate()
     elif op == "empty" and len(keys) < 12:
         w.act_add_empty.trigger()
+
+
+def _menu_actions(menu):
+    """Every action of a menu that can be pressed, those of its submenus too."""
+    acts, todo = [], [menu]
+    while todo:
+        for a in todo.pop().actions():
+            if a.menu():
+                todo.append(a.menu())
+            elif a.isEnabled() and not a.isSeparator():
+                acts.append(a)
+    return acts
+
+
+def a_motion(r, w):
+    """Many keys at once in Curves, the Clean Up tools, a curve's modifiers, constraints, sounds on the timeline, Sync, and Key All
+    (docs/plans/motion-cleanup.md)."""
+    from PySide6.QtWidgets import QMenu
+
+    from orrunfx.app import clean_panel as CLEAN
+
+    op = r.choice(["keys", "keys", "clean", "modifiers", "constrain", "sound", "sound_menu", "move_sound", "switch", "sync", "key_all",
+                   "group"])
+    nodes = [k for k, n in w.engine.scene.graph["nodes"].items() if n.get("type") == "rigid_box"]
+    ed = w.curves
+    if op in ("keys", "clean", "modifiers"):
+        if not nodes:
+            return
+        k = r.choice(nodes)
+        for comp in r.sample("xyz", 2):  # something to work on, positions a body can have
+            w._graph_edit("set_keyframes", node=k, param="position", component=comp,
+                          keys=[[f, r.uniform(0.2, 0.8), "bezier"] for f in range(0, 50, 7)])  # fmt: skip
+        if k not in w.engine.scene.graph["nodes"]:
+            return
+        w._on_graph_node(k)
+        w._refresh_anim()
+    if op == "keys" and ed.channels:
+        ed.select_all()
+        if ed.rows() and r.random() < 0.5:
+            ed.choose({c: r.sample(i, max(1, len(i) // 2)) for c, i in ed.rows().items() if i})
+        do = r.choice(["grab", "scale", "copy", "duplicate", "delete", "menu"])
+        if do in ("grab", "scale"):
+            QTest.keyClick(ed, Qt.Key_G if do == "grab" else Qt.Key_S)
+            QTest.keyClicks(ed, r.choice(["2", "-3", "0.5", "x4", "y0.1"]))
+            QTest.keyClick(ed, r.choice([Qt.Key_Return, Qt.Key_Escape]))
+        elif do == "copy":
+            ed.copy()
+            w.go_to(r.randint(0, 40))
+            ed.paste()
+        elif do == "duplicate":
+            ed.duplicate()
+            QTest.keyClick(ed, r.choice([Qt.Key_Return, Qt.Key_Escape]))
+        elif do == "delete":
+            ed.delete_chosen()
+        elif rows := {c: i for c, i in ed.rows().items() if i}:
+            c = r.choice(sorted(rows))
+            m = ed.key_menu(c, r.choice(rows[c]))
+            r.choice(_menu_actions(m)).trigger()
+            m.deleteLater()
+    elif op == "clean" and ed.channels:
+        paths = [CLEAN.path_of(ed.node, c) for c in ed.channels]
+        CLEAN.run(w, r.choice([n for n in CLEAN.TOOLS if n != "clean_up"]), paths, r.choice([None, (7.0, 35.0)]), ask=False)
+    elif op == "modifiers":
+        w.modifiers_btn.click()
+        if ed.channels:
+            ed.select_all()
+        w.curve_modifiers.refresh()
+        chan = w.curve_modifiers.channel()
+        if chan:
+            w.curve_modifiers._send(CLEAN.path_of(ed.node, chan), [{"type": t} for t in r.sample(["smooth", "lag", "spring", "noise", "stepped"], r.randint(0, 2))])
+    elif op == "constrain":
+        keys = w.ops.seen()
+        if keys:
+            m = QMenu(w)
+            w.ops.fill_constraints(m, [r.choice(keys)])
+            if acts := _menu_actions(m):
+                r.choice(acts).trigger()
+            m.deleteLater()
+    elif op == "sound" and len(w.engine.scene.sounds) < 4:  # Add Sound opens a file dialog; the path is given here
+        w._sound_edit("add_sound", file=_test_sound(), frame=float(r.randint(-5, 60)))
+    elif op in ("sound_menu", "move_sound") and w.engine.scene.sounds:
+        id_ = r.choice(list(w.engine.scene.sounds))["id"]
+        if op == "move_sound":
+            w.sound.move(id_, r.randint(-20, 20))
+        else:
+            m = w.sound.menu(id_)
+            r.choice(_menu_actions(m)).trigger()
+            m.deleteLater()
+    elif op == "switch":
+        r.choice([w.act_play_audio, w.act_audio_scrub]).trigger()
+        w.go_to(r.randint(0, 48))
+    elif op == "sync":
+        r.choice(list(w.sync_actions.values())).trigger()
+    elif op == "key_all" and w.rig.on and w.rig_panel is not None:
+        w.rig_panel.key_all_btn.click()
+    elif op == "group":
+        w.group_btn.click()
+    for d in w.findChildren(CLEAN.SettingsDialog):  # a tool that asks first: answered
+        r.choice([d.accept, d.reject])()
+        d.deleteLater()
+
+
+def _test_sound():
+    """A quarter second of a tone, made once."""
+    from orrunfx.audio import wav
+
+    p = Path(tempfile.gettempdir()) / f"orrunfx_monkey_{os.getpid()}.wav"
+    if not p.exists():
+        t = np.arange(12000) / 48000
+        wav.write(p, np.repeat(0.2 * np.sin(2 * np.pi * 440 * t)[:, None], 2, 1), 48000, 24)
+    return str(p)
+
+
+def a_placing(r, w):
+    """Ropes, cables and chains, things hung on them, small piles, and reference pictures, by the menus and their questions."""
+    from PySide6.QtCore import QTimer
+
+    from orrunfx.app import placing_ui as P
+
+    o, ui = w.ops, w.placing
+    keys = o.seen()
+    if len(keys) > 14:
+        return
+
+    def answer(tries=40):
+        d = ui.dialog
+        if d is None:
+            return QTimer.singleShot(5, lambda: answer(tries - 1)) if tries else None
+        if "count" in d.form.options:
+            d.form._set("count", r.randint(1, 3))
+        if "seconds" in d.form.options:
+            d.form._set("seconds", 0.3)
+        d.accept() if r.random() < 0.8 else d.reject()
+
+    op = r.choice(["cable", "hang", "settle", "drop", "picture", "background", "sides", "undo"])
+    if op == "cable":
+        r.choice([w.act_add_rope, w.act_add_cable, w.act_add_chain]).trigger()
+    elif op == "undo":
+        w.act_undo.trigger()
+    elif op in ("hang", "settle", "drop"):
+        if keys and r.random() < 0.7:
+            o.set_picked(r.sample(keys, min(len(keys), r.randint(1, 3))))
+        QTimer.singleShot(0, answer)
+        {"hang": w.act_hang, "settle": w.act_settle, "drop": w.act_drop_copies}[op].trigger()
+    else:
+        path = _trace_picture(r)
+        was = P.QFileDialog
+        P.QFileDialog = type("Files", (), {"getOpenFileName": staticmethod(lambda *_a, **_k: (path if r.random() < 0.8 else "", "")),
+                                           "getOpenFileNames": staticmethod(lambda *_a, **_k: ([path] * r.randint(0, 2), ""))})  # fmt: skip
+        try:
+            QTimer.singleShot(0, answer)
+            {"picture": w.act_add_reference, "background": w.act_add_background, "sides": w.act_add_sides}[op].trigger()
+        finally:
+            P.QFileDialog = was
 
 
 def a_menu_action(r, w):
@@ -2780,7 +3043,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_tap, 1), (a_effect, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_tap, 1), (a_effect, 1), (a_feathers, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_land_draw, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
@@ -2790,7 +3053,90 @@ ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
 ACTIONS.append((a_village, 2))  # Village mode (docs/VILLAGES.md)
 ACTIONS.append((a_several_objects, 4))  # Attach, group, select several (docs/ATTACH.md)
+ACTIONS.append((a_motion, 4))  # docs/plans/motion-cleanup.md
+ACTIONS.append((a_placing, 3))  # Piles, reference pictures, cables (docs/PLACING.md)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
+
+
+_PHOTO: list[str] = []
+
+
+def _test_photo() -> str:
+    """A small picture with a sky, a hill and a bright patch, written once per run."""
+    if not _PHOTO:
+        from orrunfx.terrain.images import write_png
+
+        img = np.zeros((120, 160, 3), np.uint8)
+        img[:50], img[50:], img[70:90, 40:90] = (90, 150, 230), (70, 110, 60), (240, 240, 240)
+        _PHOTO.append(str(write_png(Path(tempfile.mkdtemp(prefix="monkey-photo-")) / "photo.png", img)))
+    return _PHOTO[0]
+
+
+def a_match_photo(r, w):
+    """File > Match Photo: open a photo by path (no dialog), then click, drag and zoom both pictures with every tool, trace, lay on the land,
+    solve with any settings, undo, and close, while the rest of the app goes on."""
+    if w.photo_window is None or not w.photo_window.isVisible():
+        w.act_match_photo.trigger()
+    pw = w.photo_window
+    if pw.node() is None:
+        pw.open_photo(_test_photo())
+        return
+    s = r.choice([pw.sheet, pw.sheet, pw.land])
+    op = r.choice(["click", "click", "click", "drag", "drag", "wheel", "tool", "way", "tab", "name", "settings", "solve", "paint", "list", "button", "close"])
+    if op in ("click", "drag", "wheel"):
+        a, b = rand_point(r, s), rand_point(r, s)
+        if op == "click":
+            QTest.mouseClick(s, r.choice([Qt.LeftButton, Qt.LeftButton, Qt.RightButton]), r.choice([Qt.NoModifier, Qt.ShiftModifier]), a)
+        elif op == "drag":
+            button = r.choice([Qt.LeftButton, Qt.MiddleButton])
+            QTest.mousePress(s, button, pos=a)
+            for t in (0.4, 1.0):
+                QTest.mouseMove(s, a + (b - a) * t)
+            QTest.mouseRelease(s, button, pos=b)
+        else:
+            QApplication.sendEvent(s, QWheelEvent(QPointF(a), s.mapToGlobal(QPointF(a)), QPoint(0, 0), QPoint(0, r.choice([-240, 120])),
+                                                  Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+    elif op == "tool":
+        r.choice([*pw.tools.values(), pw.view_btn]).click()
+    elif op == "way":
+        r.choice(list(pw.ways.values())).click()
+    elif op == "tab":
+        pw.tabs.setCurrentIndex(r.randrange(2))
+    elif op == "name":
+        pw.outline_name.setText(r.choice(["Snow", "Shore", "Sky", ""]))
+    elif op == "settings":
+        r.choice([*pw.refine.values(), pw.skyline, pw.around, pw.may_move, pw.front]).click()
+        pw.near.setValue(r.uniform(1, 100))
+        pw.metres.setValue(r.uniform(0.1, 9))
+        pw.weight.setValue(r.uniform(0, 3))
+        pw.soft.setValue(r.uniform(0, 4))
+        pw.close_gaps.setValue(r.uniform(0, 4))
+        pw.reach.setValue(r.uniform(0.02, 0.5))
+        pw.smallest.setValue(r.randrange(200))
+        for box in (pw.along, pw.shore, pw.part, pw.shows, pw.picker):
+            if box.count():
+                box.setCurrentIndex(r.randrange(box.count()))
+                box.activated.emit(box.currentIndex())
+    elif op == "solve":
+        pw.solve_btn.click()
+    elif op == "paint":
+        pw.map_name.setText(r.choice(["", "Snow"]))
+        pw.paint_btn.click()
+    elif op == "list":
+        if pw.cut_btn.menu().actions() and r.random() < 0.5:
+            r.choice(pw.cut_btn.menu().actions()).trigger()
+        if pw.outlines.count():
+            pw.outlines.itemClicked.emit(pw.outlines.item(r.randrange(pw.outlines.count())))
+        if pw.known.count():
+            pw.known.setCurrentRow(r.randrange(pw.known.count()))
+    elif op == "button":
+        names = ["photoForget", "photoClear", "photoNewOutline", "photoRemoveOutline", "photoClicksOver", "photoFit"]
+        r.choice([*(pw.findChild(QPushButton, n) for n in names), pw.photo_undo_btn, pw.photo_redo_btn]).click()
+    elif op == "close":
+        pw.close()
+
+
+ACTIONS.append((a_match_photo, 3))  # Match Photo (docs/PHOTO.md)
 
 
 # -- invariants -------------------------------------------------------------------------------------
@@ -2851,6 +3197,54 @@ def check_consistent(w):
 # GitHub's Windows machines have no Vulkan driver, which every PC the app runs on has: a sim added there can only say so.
 # (ui-stress installs the app's lavapipe on them, which sets this variable, and runs 30 seeds a night with sims)
 NO_VULKAN = sys.platform == "win32" and "GITHUB_ACTIONS" in os.environ and not os.environ.get("ORRUNFX_LAVAPIPE_ICD")
+
+
+def a_everyday(r, w):
+    """Reset, copy, paste and presets on a field, saved views, find and arrange nodes (docs/plans/everyday-interface.md)."""
+    sf = w.setting_fields
+    op = r.choice(["menu", "menu", "ladder", "preset", "view", "view", "find", "tidy", "buttons"])
+    fields = [x for x in sf.fields if x.isVisible()]
+    if op == "menu" and fields:
+        rows = [a for a in sf.menu(r.choice(fields)).actions() if a.isEnabled() and not a.isSeparator()]
+        r.choice(rows).trigger()
+    elif op == "ladder":
+        spins = [x for x in fields if hasattr(x, "ladder")]
+        if spins:
+            s = r.choice(spins)
+            at = s.mapToGlobal(s.rect().center())
+            s.ladder.press(at)
+            s.ladder.open()
+            s.ladder.move(at + QPoint(0, r.randrange(-60, 60)))
+            s.ladder.move(at + QPoint(r.randrange(40, 200), 0))
+            s.ladder.end(keep=r.random() < 0.5)
+    elif op == "preset":
+        nodes = [k for k, n in w.engine.scene.graph["nodes"].items() if n["params"]]
+        if nodes:
+            k = r.choice(nodes)
+            kind = w.engine.scene.graph["nodes"][k]["type"]
+            sf.save_preset(k, kind, f"monkey {r.randrange(10**9)}")
+            m = QMenu()
+            sf.fill_presets(m, k)
+            r.choice([a for a in m.actions() if a.menu() is None and a.text() and not a.text().endswith("…")]).trigger()
+    elif op == "view":
+        if r.random() < 0.5:
+            w.saved_views.save(f"View {r.randrange(4)}")
+        else:
+            r.choice(w.act_views).trigger()
+    elif op == "find":
+        w.node_view.findRequested.emit()
+        w.palette.input.setText(r.choice(["box", "s", "zz"]))
+        QTest.keyClick(w.palette.input, r.choice([Qt.Key.Key_Return, Qt.Key.Key_Escape]))
+        w.palette.hide()
+    elif op == "tidy":
+        w.node_view.tidy()
+    elif op == "buttons" and getattr(w, "stage", None) is not None:
+        r.choice([w.graph_add_btn, w.graph_group_btn, w.group_btn]).click()
+        if (menu := QApplication.activePopupWidget()) is not None:
+            menu.close()
+
+
+ACTIONS.append((a_everyday, 4))
 
 
 def run_monkey(app, w, errors, seed, steps):

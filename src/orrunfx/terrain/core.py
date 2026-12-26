@@ -54,7 +54,7 @@ MACRO_DEFAULTS = {
     "lake_min_cells": 4,
 }
 SHAPE_STAGES = ("detail", "amplify", "strata", "noise", "pattern", "image")
-SURFACE_STAGES = ("climate", "material", "scatter", "cliffs")  # cliffs: 3D, built with the bricks (cliffs.py)
+SURFACE_STAGES = ("climate", "material", "scatter", "cliffs", "snow", "cover")  # cliffs: 3D, built with the bricks (cliffs.py); snow: snow.py
 CHANNEL_AREA = 1.0e5  # m^2: above this a cell is a channel (no hillslope diffusion)
 MATERIALS = ("rock", "scree", "dirt", "grass", "sand", "snow")
 HIDDEN_LAYERS = ("gx", "gy")  # internal layers a raster or sample does not return
@@ -90,7 +90,7 @@ def _k(obj) -> str:
 class Terrain:
     """An immutable terrain recipe (see the module doc)."""
 
-    __slots__ = ("_key", "features", "macro_params", "stages", "world")
+    __slots__ = ("_key", "_snow", "features", "macro_params", "stages", "world")
 
     def __init__(self, world: dict | None = None, macro: dict | None = None, features=(), stages=()):
         w = dict(WORLD_DEFAULTS)
@@ -106,6 +106,7 @@ class Terrain:
         self.features = tuple(copy.deepcopy(f) for f in features)
         self.stages = tuple(copy.deepcopy(s) for s in stages)
         self._key = None
+        self._snow: Any = None  # snow.layers
 
     # -- recipe ---------------------------------------------------------------------------------
     def with_feature(self, f: dict) -> Terrain:
@@ -264,6 +265,13 @@ class Terrain:
         X = (I[None, :] * float(step)) + np.zeros((len(J), 1))
         Y = (J[:, None] * float(step)) + np.zeros((1, len(I)))
         h, layers = self._eval(X, Y, step=float(step))
+        bare, snowy = h, any(s["kind"] == "snow" for s in self.stages)
+        if snowy:
+            from . import snow
+
+            for sn in snow.layers(self):
+                got = sn.lay(X, Y, h, float(step))
+                h = h if got is None else h + got[0]
         st = float(step)
         dzdx = (h[1:-1, 2:] - h[1:-1, :-2]) / (2.0 * st)
         dzdy = (h[2:, 1:-1] - h[:-2, 1:-1]) / (2.0 * st)
@@ -278,6 +286,8 @@ class Terrain:
         out["y"] = Y[1:-1, 1:-1]
         if surface:
             _surface(self, out)
+            if snowy:
+                snow.add(self, out, bare[1:-1, 1:-1], st)
         out.pop("shore", None)
         return out
 
@@ -595,7 +605,29 @@ def _surface(t: Terrain, out: dict) -> None:
     w[..., 5] = snow
     tot = w.sum(-1, keepdims=True)
     w = np.where(tot > 1e-9, w / np.where(tot > 1e-9, tot, 1.0), np.eye(6)[2])
+    for s in t.stages:
+        if s["kind"] == "cover":
+            w = _cover(t, s, out, w)
     out["materials"] = w
+
+
+def _cover(t: Terrain, s: dict, out: dict, w: np.ndarray) -> np.ndarray:
+    """One material where a painted area says so, its edge broken up by noise."""
+    x, y = out["x"], out["y"]
+    v = float(s.get("strength", 1.0)) * np.ones(np.shape(x))
+    for m in (s.get("map"), s.get("mask")):
+        if m:
+            v = v * eval_mask(m, x, y, out, t.extent())
+    rough = float(s.get("rough", 0.5))
+    if rough > 0:
+        n = fbm(x, y, t.seed, max(float(s.get("rough_size", 2.0)), 0.05), 4, salt=83)
+        v = np.clip(v + rough * n * 4.0 * v * (1.0 - v), 0.0, 1.0)
+    steep = float(s.get("holds", 90.0))
+    if steep < 90.0:
+        v = v * smoothstep(steep + 5.0, steep - 5.0, out["slope"])
+    w = w * (1.0 - v)[..., None]
+    w[..., MATERIALS.index(s["material"])] += v
+    return w
 
 
 _RAIN_CACHE: OrderedDict = OrderedDict()

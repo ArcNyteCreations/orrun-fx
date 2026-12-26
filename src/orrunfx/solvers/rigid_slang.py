@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Rigid bodies and breakables on the sims' own GPU device (orrunfx/rigid, Slang on Vulkan): the solver new scenes use.
+"""Rigid bodies and breakables on the sims' own GPU device (orrunfx/rigid, Slang on Vulkan).
 
-The same bodies, bonds, sleep, debris and reports as ``rigid_newton.NewtonRigidSolver``, which older scenes keep
-(``settings.rigid_engine``). Bodies are ordered: rigid boxes first, then the pieces of each breakable in turn.
+Bodies are ordered: rigid boxes first, then the pieces of each breakable in turn.
 Warp arrays appear only where coupled solvers expect them (``colliders``).
 """
 
@@ -151,7 +150,7 @@ class SlangRigidSolver:
                 mid = 0.5 * (np.array(o.position, float) + np.array(boxes[j].position, float))
                 bonds.append(Bond(i, j, mid, np.array([0.0, 0.0, 1.0]), group="weld"))
                 skip.append((i, j, -1))
-        # the longest step: as the Newton solver's, half that where bonds can break (a blow has to travel through the
+        # the longest step: half where bonds can break (a blow has to travel through the
         # pieces before the next bond is tested, or too few bonds break)
         from ..rigid.breaker import BONDS_PER_BODY, Breaker, room_of
 
@@ -279,6 +278,21 @@ class SlangRigidSolver:
             body_flags=_View(flags))  # fmt: skip
         self.state_0 = SimpleNamespace(body_q=_View(self.body_transforms, self._set_q),
                                        body_qd=_View(lambda: core.read("v")[: 6 * core.nb].reshape(-1, 6), self._set_qd))
+
+    def flying(self, name: str, least: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(places, velocities, half the smallest width) of a breakable's pieces that move at ``least`` [m/s] or faster."""
+        bb = next(b for b in self.breakables if b.name == name)
+        ids, r = [bb.first_body + p.index for p in bb.fracture.pieces], [p.hull_vertices for p in bb.fracture.pieces]
+        if self.breaker is not None:
+            for b in range(self.core.made, len(self.core.bodies)):
+                if self.breakables[self.breaker.owner[b]].name == name:
+                    ids.append(b)
+                    r.append(self.breaker.pieces[b].hull_vertices)
+        dead = self.breaker.dead if self.breaker is not None else ()
+        x, v = self.core.read("x").reshape(-1, 3).astype(float), self.core.read("v").reshape(-1, 6)[:, :3].astype(float)
+        on = [k for k, b in enumerate(ids) if b not in dead and np.linalg.norm(v[b]) >= max(least, 1e-6)]
+        at = np.array([ids[k] for k in on], int)
+        return x[at], v[at], np.array([0.5 * float(np.ptp(r[k], axis=0).min()) for k in on])
 
     def _burn_table(self, n: int):
         """Per body: how its material burns (BoxColliders.burn), or None when nothing here can burn."""
@@ -698,7 +712,7 @@ class SlangRigidSolver:
                 batch = ForceBatch(batch.force, batch.torque, wp.array(np.concatenate([batch.added_mass.numpy(), more[:, 0]]), dtype=float, device="cpu"))
         if batch.added_mass is not None:
             # lagged forces on a body much lighter than the fluid it displaces overshoot: give it the inertia of the
-            # fluid it drags along (see rigid_newton._stabilized_wrench); every equilibrium stays where it was
+            # fluid it drags along ; every equilibrium stays where it was
             m, ma = self.core.mass, batch.added_mass.numpy().astype(np.float64)
             w = np.where(ma > 0, m / (m + np.maximum(ma, 0.0)), 1.0)[:, None]
             f = w * f - (1.0 - w) * m[:, None] * np.asarray(self._gravity)

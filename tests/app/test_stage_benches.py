@@ -103,7 +103,8 @@ def test_simulate_pins_the_graph_low_beside_the_whole_sidebar(win, app):
     assert shot_share(lay, room.width(), room.height()) >= SHOT_FLOOR - 0.05  # the bottom arm's own strip aside
     assert not lay.frame.intersects(st.main_l.leg.geometry().translated(st.main_l.pos()))
     arm = st.view_l.arm_rect().toRect().translated(st.view_l.pos())
-    assert not lay.frame.intersects(arm) and room.contains(lay.frame), "clear of the bottom arm and the sidebar"
+    assert arm.contains(lay.frame) and lay.frame.bottom() + 1 == st.strip_y(), "in the raised arm, above its strip"
+    assert room.contains(lay.frame), "clear of the sidebar"
     assert w.outliner.isVisible() and w.params.isVisible()
     d = st.drawers
     assert d["Graph"].is_open and d["Graph"].pinned and _inside(lay.frame, d["Graph"].geometry())

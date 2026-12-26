@@ -96,7 +96,6 @@ def test_inside_corners_get_a_flat_too_and_outside_edges_stay():
 def test_the_compiled_core_and_the_recipe_agree():
     from orrunfx.unified import sdf_native
 
-    pytest.importorskip("orrunfx_core")
     rng = np.random.default_rng(4)
     parts = [make("field_box", {"size": [0.4, 0.3, 0.1]}, "chamfer")[1],
              make("field_box", {"size": [0.4, 0.3, 0.1], "corner_radius": W, "corner_style": "flat"})[1],
@@ -150,16 +149,6 @@ def test_an_offset_or_shell_after_the_bevel_follows_it():
     u = np.random.default_rng(3).uniform([0.0, -0.1, 0.0], [0.045, 0.1, 0.045], (4000, 3))
     p = np.stack([0.2 - u[:, 0], u[:, 1], 0.05 - u[:, 2]], 1)
     assert np.abs(f.distance(p) - own.distance(p))[own.distance(p) < 0].max() < 1e-4
-
-
-def test_an_older_compiled_core_never_reads_a_flat_bevel_as_round(monkeypatch):
-    from orrunfx.core import native
-    from orrunfx.unified import sdf_native
-
-    _, f = make("field_box", {"size": [0.4, 0.3, 0.1], "corner_radius": W, "corner_style": "flat"})
-    had = native.has
-    monkeypatch.setattr(native, "has", lambda name: name != "FIELD_PROGRAM" and had(name))
-    assert sdf_native.compile_model(f) is None and sdf_native.compiled(f) is None
 
 
 @pytest.mark.parametrize("node", [{"kind": "box", "size": [1, 1, 1]}, {"kind": "cylinder", "radius": 1, "height": 1}])

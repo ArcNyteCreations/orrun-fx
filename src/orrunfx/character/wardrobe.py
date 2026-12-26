@@ -830,13 +830,17 @@ class Outfit:
 
     def _clear(self, i: int, x: np.ndarray, world: np.ndarray) -> np.ndarray:
         """Hanging cloth ``i`` out of the legs and arms, what is next to it going along."""
-        piece = self.pieces[i]
-        n = piece.outer
-        rim, spread = self._hanging(i)
         size = np.linalg.norm(self.bind[self.names.index("c_neck"), :3, 3] - self.bind[self.names.index("root"), :3, 3])
         inside = sum(p.loose is not None for p in self.pieces[:i])  # the skirts it hangs over
         room = (0.014 + 0.008 * inside) * size / 0.5
         limbs = [(world[self.names.index(a), :3, 3], world[self.names.index(b), :3, 3], ra, rb) for a, b, ra, rb in self.capsules]
+        return self._push(i, x, limbs, room)
+
+    def _push(self, i: int, x: np.ndarray, limbs: list, room: float) -> np.ndarray:
+        """Hanging cloth ``i`` at ``x``, ``room`` metres off tapered capsules (end, end, radius, radius)."""
+        piece = self.pieces[i]
+        n = piece.outer
+        rim, spread = self._hanging(i)
         x0, y = x[:n], x[:n].copy()
         for turn in range(ROUNDS):
             for p, q, ra, rb in limbs:
@@ -879,6 +883,15 @@ class OutfitPose:
 
     outfit: Outfit
     points: list
+
+    def over(self, limbs: list, room: float) -> OutfitPose:
+        """The same with what hangs lying over ``limbs`` (as ``Outfit._push`` takes them), such as armored legs."""
+        hangs = [p.loose is not None for p in self.outfit.pieces]
+        if not limbs or not any(hangs):
+            return self
+        push = self.outfit._push
+        return OutfitPose(self.outfit, [push(i, np.asarray(x, float), limbs, room * (1 + 0.5 * sum(hangs[:i]))).astype(np.float32) if hangs[i] else x
+                                        for i, x in enumerate(self.points)])  # fmt: skip
 
     def cloth(self, name: str) -> dict[str, dict]:
         """The pieces as the views and the renderer draw cloth (``core.cloth_view``)."""

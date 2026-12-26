@@ -10,6 +10,8 @@ import warp as wp
 from orrunfx.hair.solver import FibreParams, FibreSolver
 from orrunfx.hair.strands import Strands
 
+pytestmark = pytest.mark.usefixtures("vulkan")
+
 wp.config.quiet = True
 
 
@@ -25,7 +27,7 @@ def tuft(S: int = 64, n: int = 12, length: float = 0.05) -> Strands:
 
 
 def solver(sleep: bool, **kw) -> FibreSolver:
-    return FibreSolver(tuft(**kw), FibreParams(sleep=sleep), device="cpu")
+    return FibreSolver(tuft(**kw), FibreParams(sleep=sleep))
 
 
 def test_identical_until_a_fibre_sleeps():
@@ -103,7 +105,7 @@ def test_with_hair_contact_a_moving_neighbour_wakes_sleepers():
     and those wake instead of hanging still in the way."""
     from orrunfx.hair.contact import ContactParams
 
-    s = FibreSolver(tuft(), FibreParams(sleep=True, hair_contact=ContactParams(friction=0.5)), device="cpu")
+    s = FibreSolver(tuft(), FibreParams(sleep=True, hair_contact=ContactParams(friction=0.5)))
     _settle(s, 48)
     before = s.sleeping()
     assert before > 0
@@ -119,8 +121,8 @@ def test_with_hair_contact_a_moving_neighbour_wakes_sleepers():
 def test_cloth_sweeping_through_wakes_sleeping_hair():
     from orrunfx.hair.cloth_contact import ClothContact
 
-    s = FibreSolver(tuft(), FibreParams(sleep=True), device="cpu")
-    s.cloth = ClothContact("cpu")
+    s = FibreSolver(tuft(), FibreParams(sleep=True))
+    s.cloth = ClothContact()
     g = np.linspace(-0.1, 0.3, 9)
     X, Y = np.meshgrid(g, np.linspace(-0.1, 0.1, 5))
     tri = []
@@ -144,16 +146,19 @@ def test_cloth_sweeping_through_wakes_sleeping_hair():
 
 
 def test_a_gust_in_the_gas_wakes_sleeping_hair():
-    from orrunfx.gas.coupling import GasField
-    from orrunfx.gas.solver import GasSettings, GasSolver
+    from types import SimpleNamespace
 
-    gas = GasSolver(GasSettings(lo=(-0.2, -0.2, -0.2), hi=(0.4, 0.2, 0.1), dx=0.05), device="cpu")
-    gas.grid.set_tiles(gas.grid.tiles_in_box((-0.2, -0.2, -0.2), (0.4, 0.2, 0.1)))
+    from orrunfx.gas.settings import Channel, GasSettings
+    from orrunfx.gas.vk import VkGasSolver
+
+    gas = VkGasSolver(GasSettings(lo=(-0.2, -0.2, -0.2), hi=(0.4, 0.2, 0.1), dx=0.05),
+                      [Channel("density")])  # (hair in a gas that carries heat never sleeps)
     g = gas.grid
-    s = FibreSolver(tuft(), FibreParams(sleep=True, air=1.0), device="cpu")
-    s.set_air_field(GasField(g.view, g["u"], g["v"], g["w"]))
+    g.set_tiles(g.tiles_in_box((-0.2, -0.2, -0.2), (0.4, 0.2, 0.1)))
+    s = FibreSolver(tuft(), FibreParams(sleep=True, air=1.0))
+    s.set_air_field(SimpleNamespace(gas=gas))
     _settle(s)
     assert s.sleeping() == s.S  # still air: every fibre sleeps
-    g["v"].fill_(2.0)  # a 2 m/s gust across the fibres
+    g.set_dense("v", np.full(g.shape, 2.0, np.float32))  # a 2 m/s gust across the fibres
     s.step(1 / 24)
     assert s.sleeping() == 0

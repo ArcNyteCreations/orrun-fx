@@ -12,7 +12,7 @@ from orrunfx.scene.scene import GasDomain, GasSource, Scene, Settings
 
 @pytest.fixture(autouse=True)
 def _vulkan(vulkan):
-    """All of these run on the simkit engine."""
+    """All of these run a scene's gas."""
 
 
 def _run(frames=6, sources=None, **dom):
@@ -145,29 +145,3 @@ def test_nodes_saved_before_these_settings_open_with_neutral_ones():
             for p in ADDED_PARAMS[kind]:
                 if p in t.defaults:
                     assert t.defaults[p] == getattr(obj, p)
-
-
-def test_walls_push_as_fast_in_slow_motion_on_the_warp_engine():
-    """A wall's speed is per second of the shot; the gas runs time_scale seconds in one, so it meets the wall faster."""
-    import warp as wp
-
-    from orrunfx.scene.scene import GasDomain, Scene, Settings
-
-    seen = {}
-    for ts in (1.0, 0.5):
-        sc = Scene(settings=Settings(device="cpu"))
-        sc.add(GasDomain("air", lo=(-0.4,) * 3, hi=(0.4,) * 3, voxel_size=0.1, engine="warp", time_scale=ts))
-        sc.add(GasSource("s", center=(0, 0, 0), size=(0.2,) * 3))
-        s = Simulation(sc).solvers["gas"]
-        s.step(1 / 24)
-
-        class Box:
-            count = 1
-            transform = wp.array([wp.transform_identity()], dtype=wp.transform, device="cpu")
-            half_extents = wp.array([wp.vec3(0.15, 0.15, 0.15)], dtype=wp.vec3, device="cpu")
-            velocity = wp.array([wp.spatial_vector(1.0, 0, 0, 0, 0, 0)], dtype=wp.spatial_vector, device="cpu")
-
-        s._colliders = {"b": Box}
-        s._rasterize(s.gas)
-        seen[ts] = max(float(np.abs(s.gas.grid[k].numpy()).max()) for k in ("su", "sv", "sw"))
-    assert seen[0.5] == pytest.approx(2.0 * seen[1.0], rel=1e-5) and seen[1.0] > 0

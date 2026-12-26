@@ -73,6 +73,7 @@ class PropRow(QWidget):
         self.label = QLabel(p.label)
         self.label.setMinimumWidth(88)
         lay.addWidget(self.label)
+        self.said = list(value) if isinstance(value, tuple) else value  # what the setting was last given
         self.editor = self._editor(value)
         lay.addWidget(self.editor, 1)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -80,6 +81,12 @@ class PropRow(QWidget):
 
     def words(self) -> str:
         return f"{self.p.label} {self.p.key} {self.p.section} {self.p.blender}".lower()
+
+    def _tell(self, was, now) -> None:
+        """Typed: pass it on, but not when it is what the setting has."""
+        if now != was or now != self.said:
+            self.said = now
+            self.on_set(self.p.key, now)
 
     def _editor(self, v) -> QWidget:
         p, k = self.p, self.p.kind
@@ -93,7 +100,7 @@ class PropRow(QWidget):
             ib.setRange(int(max(p.lo, -2**31)), int(min(p.hi, 2**31 - 1)))
             ib.setValue(int(v))
             ib.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)  # the painted arrows left no room for the number
-            ib.editingFinished.connect(lambda: self.on_set(p.key, ib.value()) if ib.value() != v else None)
+            ib.editingFinished.connect(lambda: self._tell(v, ib.value()))
             return ib
         if k == "float":
             fb = QDoubleSpinBox()
@@ -102,7 +109,7 @@ class PropRow(QWidget):
             fb.setSingleStep(p.step)
             fb.setValue(float(v))
             fb.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
-            fb.editingFinished.connect(lambda: self.on_set(p.key, fb.value()) if fb.value() != v else None)
+            fb.editingFinished.connect(lambda: self._tell(v, fb.value()))
             return fb
         if k in ("vec3", "bvec3"):
             box = QWidget()
@@ -125,8 +132,7 @@ class PropRow(QWidget):
                     sb.setValue(float(v[i]))
                     sb.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
                     sb.setAccessibleName(f"{p.label} {axis}")
-                    sb.editingFinished.connect(lambda: self.on_set(p.key, [x.value() for x in spins])
-                                               if [x.value() for x in spins] != list(v) else None)
+                    sb.editingFinished.connect(lambda: self._tell(list(v), [x.value() for x in spins]))
                     spins.append(sb)
                     hl.addWidget(sb)
             return box
@@ -144,7 +150,7 @@ class PropRow(QWidget):
             return ce
         te = QLineEdit(str(v))
         te.setMaxLength(p.most)
-        te.editingFinished.connect(lambda: self.on_set(p.key, te.text()) if te.text() != v else None)
+        te.editingFinished.connect(lambda: self._tell(v, te.text()))
         return te
 
     def _colour(self, text: str) -> None:

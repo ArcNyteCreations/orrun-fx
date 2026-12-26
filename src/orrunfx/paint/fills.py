@@ -154,23 +154,11 @@ def text_image(t: dict) -> str:
     return str(out)
 
 
-def _triplanar(img: np.ndarray, q: np.ndarray, w: np.ndarray, slope: tuple[float, float] | None = None,
-               use_native: bool | None = None) -> tuple[np.ndarray, np.ndarray | None]:
+def _triplanar(img: np.ndarray, q: np.ndarray, w: np.ndarray, slope: tuple[float, float] | None = None) -> tuple[np.ndarray, np.ndarray | None]:
     """``img`` (h, w, 4) repeated along each axis at ``q`` (n, 3) (positions in tiles), mixed by ``w`` (n, 3): rgba, and
     with ``slope`` (x, y) how a normal map bends the surface (n, 3). An axis that shows next to nothing is not read."""
-    if native.wants("triplanar_read", use_native):
-        assert native._core is not None
-        return native._core.triplanar_read(np.ascontiguousarray(img, np.float64), np.ascontiguousarray(q, np.float64),
-                                           np.ascontiguousarray(w, np.float64), slope)
-    rgba, bend = np.zeros((len(q), 4)), np.zeros((len(q), 3))
-    for a, (u, v) in enumerate(((1, 2), (0, 2), (0, 1))):
-        on = np.nonzero(w[:, a] > 1e-10)[0]
-        got, _ = sample(img, q[on, u], q[on, v], True)
-        rgba[on] += w[on, a:a + 1] * got
-        if slope is not None:
-            bend[on, u] += w[on, a] * ((got[:, 0] * 2.0 - 1.0) * slope[0])
-            bend[on, v] += w[on, a] * ((got[:, 1] * 2.0 - 1.0) * slope[1])
-    return rgba, bend if slope is not None else None
+    return native.core("triplanar_read").triplanar_read(
+        np.ascontiguousarray(img, np.float64), np.ascontiguousarray(q, np.float64), np.ascontiguousarray(w, np.float64), slope)
 
 
 def evaluate(samples, ch: str, spec: dict) -> tuple[np.ndarray, np.ndarray | None]:

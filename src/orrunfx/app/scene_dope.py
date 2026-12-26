@@ -42,6 +42,7 @@ from .names import DOPE as NAMES
 from .rig_controls import nice, token_for
 from .stage.glass import colour
 from .theme import TOKENS
+from .timeline import label_step, minor_step
 
 ROW_H = 18
 RULER_H = 20  # the sheet's own frame ruler: numbers, ticks and named markers
@@ -482,6 +483,7 @@ class SceneDopeSheet(QWidget):
         self._sprites: dict = {}
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
+        self.fill_clean: Callable[[QMenu], None] = lambda _m: None  # the window adds the Clean Up menu
         self.on_mirror: Callable[[str, float, float], None] = lambda name, frame, to: None  # paste a pose mirrored
 
     # -- mapping: the Timeline's frame span over the keys area (right of the names) --------------------
@@ -705,8 +707,8 @@ class SceneDopeSheet(QWidget):
         """Frame numbers and ticks (a step that keeps numbers about 60 px apart), named markers as flags."""
         p.fillRect(QRectF(0, 0, w, RULER_H), colour(str(TOKENS["dope.ruler"])))
         ppf = self.px_per_frame()
-        step = next((s for s in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000) if s * ppf >= 60), 10000)
-        minor = max(1, step // 5)
+        step = label_step(ppf, getattr(self.ruler, "fps", 24.0))  # numbered like the Timeline over it
+        minor = minor_step(step)
         f = int(lo) - int(lo) % minor
         p.setPen(dim)
         while f <= hi + 1:
@@ -930,6 +932,7 @@ class SceneDopeSheet(QWidget):
         sub = m.addMenu(NAMES["interp"])
         for name in INTERPS:
             sub.addAction(name.capitalize(), lambda i=name: self.set_interp(i))
+        self.fill_clean(m)
         m.addSeparator()
         m.addAction(NAMES["select_all"], self.select_all)
         return m

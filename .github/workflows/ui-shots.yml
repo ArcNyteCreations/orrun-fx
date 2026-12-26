@@ -37,6 +37,9 @@ jobs:
       - uses: ./.github/actions/lock-constraints  # pip installs the versions in uv.lock (B37)
       - name: Install
         run: python -m pip install -e ./packages/splatchar -e ".[dev]"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/NATIVE_CORE.md)
+        env:
+          VPY: python
       - name: Fonts (Rajdhani labels, JetBrains Mono numbers)
         env:
           ORRUNFX_COMPONENTS_HOME: ${{ runner.temp }}/components

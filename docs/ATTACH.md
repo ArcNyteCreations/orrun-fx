@@ -36,11 +36,25 @@ picking something up in the middle of a shot, and Alt+P, "Clear Parent from Fram
   turned or scaled; G, R and S always work.
 - Fields scale evenly with what they are on; a mesh also takes an uneven scale.
 
+To aim at something, travel along a curve, or trail behind what an object is on, add a constraint: [CONSTRAINTS.md](CONSTRAINTS.md).
+
 ## Groups
 
-Ctrl+G puts what is picked in a new group, or in one there is. An object can be in several. Groups are at the end of the list: the eye and the
-picture icon hide a whole group in the view and in renders, a click picks what is in it, and a right-click renames it, colours it, nests
-another one in it or makes clicks in the view pass it by.
+Groups are Blender's collections: they keep the object list tidy. They come first in the list, and an object's row is inside its
+group; what is in none stays under its kind (Shapes, Fluids ...).
+
+| What | How |
+| --- | --- |
+| A new group | Ctrl+G, or the button beside "Find an object": of what is picked, or an empty one |
+| Put something in, move it to another | drag its row onto the group, or onto anything in it |
+| Have it in both | hold Ctrl while dropping |
+| Take it out | drag it outside every group |
+| A group in a group | drag the group's row onto the other one |
+| Hide it, leave it out of renders | its eye and its picture icon |
+| Select all of it | click its row |
+| Rename, color, lock against clicks, delete | double click, or right click |
+
+An object in several groups has its row in the first one and a dimmed one in the others.
 
 ## In a file and in commands
 

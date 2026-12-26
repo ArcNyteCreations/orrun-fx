@@ -59,8 +59,6 @@ def _supported(scene) -> str | None:
 SPECTRAL_MAX_MEAN_DE = 1.0
 FURNACE_MAX_ERR = 0.005
 AGREE_MAX_FLIP = 0.03
-NOISE_MAX_RATIO = 2.0 / 3.0
-SSS_SPLAT_MAX_DE = 2.0
 SKIN_MAX_DE = 1.0  # N1: biophysical skin vs Mitsuba's volumetric path tracer on the same model
 
 

@@ -4,6 +4,7 @@
 import time
 
 import numpy as np
+import pytest
 
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import (
@@ -63,6 +64,7 @@ def test_hanging_curtains_sleep_where_they_hang_and_cost_less():
     check_speed(asleep * 1.5 < awake, f"4 still curtains: {asleep:.2f} s asleep vs {awake:.2f} s awake for 6 frames")
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_collider_moving_nearby_wakes_sleeping_cloth():
     """Boxes at rest let the curtain sleep; one moving far away leaves it asleep; one moving beside it wakes it
     at the next handover."""

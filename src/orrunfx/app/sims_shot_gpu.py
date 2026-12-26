@@ -3,7 +3,8 @@
 cmd input, target=moonhome; app side, as it opens the main window): honey poured on a slab, a dam break with foam, a
 crate in open sea, a gale's sea with whitecaps, a river that falls into a pool with a
 crate, sand poured into water, and docs/plans/taps-and-hoses.md: a tap over a basin, the basin drained, a hose swung over crates,
-a ring-shaped waterfall over a ball. Each is cooked in the app and shot in Lit and as the final render, printed
+a ring-shaped waterfall over a ball; and docs/MPM.md "Pouring": a sand heap, snow falling off a ring onto a ball; and a cloth
+cut by a sword, a blast out of a doorway, a wall that breaks along a drawn line. Each is cooked in the app and shot in Lit and as the final render, printed
 as base64 JPEG lines ("LIQUID_SHOT <name> <part>/<parts> <data>", liquid_shot_gpu.py). ``ORRUNFX_SHOT_ONLY``: names,
 comma separated; ``ORRUNFX_SHOT_COARSE``: cell sizes times this (local tries on lavapipe)."""
 
@@ -74,7 +75,52 @@ def scenes(k: float) -> dict:
             ("liquid_body", "ring_water", dict(flow="inflow", shape="model", model="ring", lo=[-0.19, -0.19, 0.78], hi=[0.19, 0.19, 0.82],
                                                velocity=[0, 0, -0.8], cell=0.0125 * k, foam=1.0))],
             ((0, 0, 0.35), 2.2, 18.0), (10, 36)),
+        "sand_pour": (None, [
+            ("mpm_domain", "box", dict(lo=[-0.6, -0.6, 0], hi=[0.6, 0.6, 1.0], cell=0.0125 * k)),
+            ("mpm_body", "sand", dict(material="sand", flow="inflow", shape="cylinder", lo=[-0.04, -0.04, 0.85], hi=[0.04, 0.04, 0.93],
+                                      speed=-1.2, lasts=2.5))],
+            ((0, 0, 0.35), 2.2, 18.0), (12, 60, 84)),
+        "snow_pour": (None, [
+            ("mpm_domain", "box", dict(lo=[-0.6, -0.6, 0], hi=[0.6, 0.6, 1.2], cell=0.0125 * k)),
+            ("mpm_body", "snow", dict(material="powder_snow", flow="inflow", shape="model", model="ring", lo=[-0.19, -0.19, 0.78],
+                                      hi=[0.19, 0.19, 0.82], litres=12.0, spread=6.0, uneven=0.2, lasts=2.5))],
+            ((0, 0, 0.35), 2.2, 18.0), (12, 60, 84)),
+        "sword_cut": (None, [
+            ("garment", "flag", dict(resolution=0.03 * k, sew_time=0.0, tear=1.0, cut_by="sword", panels=[
+                dict(name="f", outline=[[0, 0], [0.8, 0], [0.8, 0.8], [0, 0.8]], material="cotton", position=[-0.4, 0, 1.0],
+                     rotation=[90, 0, 0])])),
+            ("animated_box", "sword", dict(half_extents=[0.01, 0.4, 0.02], keys=[
+                dict(time=0.0, position=[-0.75, 0, 1.6], rotation=[0, -25, 0]), dict(time=0.3, position=[0.75, 0, 1.25], rotation=[0, -25, 0])]))],
+            ((0, 0, 1.2), 2.4, 8.0), (6, 12, 24)),
+        "door_blast": (None, [], ((1.2, 0, 1.2), 8.0, 10.0), (6, 16, 36)),
+        "drawn_crack": (None, [
+            ("breakable", "wall", dict(position=[0, 0, 1.0], half_extents=[1.2, 0.08, 1.0], material="concrete", pieces=60)),
+            ("rigid_box", "ram", dict(position=[0, -1.6, 1.0], half_extents=[0.15, 0.15, 0.15], density=7800.0, velocity=[0, 6, 1.2]))],
+            ((0, 0, 0.9), 4.6, 12.0), (3, 8, 24)),
     }
+
+
+def _pinned(send) -> None:
+    send("attach", object="flag", where="f:2")
+
+
+def _blast(send) -> None:
+    """An explosion behind a doorway, blown out through it, with trails."""
+    send("create_node", type="field_boolean", name="wall", params={"mode": "subtract"})
+    send("create_node", type="field_box", name="whole", params={"size": [0.2, 4.2, 2.6], "center": [0.6, 0, 1.3]})
+    send("create_node", type="field_box", name="door", params={"size": [0.6, 1.0, 2.0], "center": [0.6, 0, 1.0]})
+    send("connect", source="whole", output="field", target="wall", input="a")
+    send("connect", source="door", output="field", target="wall", input="b")
+    send("set_node_flag", node="wall", flag="display", on=True)
+    send("field_collider", node="wall", name="wall_stops")
+    send("create_pyro", preset="explosion", name="blast", position=[-0.4, 0, 1.0], aim=[1, 0, 0.1], blast=12.0, trails=8)
+
+
+def _crack(send) -> None:
+    """A jagged line across the wall's front, and dust where the ram meets it."""
+    line = ((-1.2, 0.5), (-0.7, 0.8), (-0.35, 0.7), (0.0, 1.05), (0.4, 1.1), (0.75, 1.5), (1.2, 1.6))
+    send("crack_along", name="wall", points=[[x, -0.08, z] for x, z in line], strength=0.2)
+    send("effect_at_hits", kind="dust", of="ram", against="wall", seconds=1.0, most=2)
 
 
 def _banks(send) -> None:
@@ -123,8 +169,8 @@ def _ring(send) -> None:
     send("field_collider", node="ball", name="ball_wall")
 
 
-BEFORE = {"river": _banks, "tap": lambda send: _basin(send, True), "drain": _basin, "ring": _ring}  # what stands there, made first
-AFTER = {"hose": _swing}
+BEFORE = {"river": _banks, "tap": lambda send: _basin(send, True), "drain": _basin, "ring": _ring, "snow_pour": _ring}  # what stands there, made first
+AFTER = {"hose": _swing, "sword_cut": _pinned, "door_blast": _blast, "drawn_crack": _crack}
 
 
 def shot(name: str) -> int:

@@ -13,13 +13,15 @@ from typing import Any
 import math
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPointF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication
 
+from .. import lengths
 from ..core import scene_objects as SO
 from ..core.commands import CommandError
 from .object_pick import BoxPick, Picks
+from .reference_view import ReferencePictures
 
 WORDS = {"move": "Moving", "turn": "Rotating", "scale": "Scaling"}
 KEYS = {Qt.Key.Key_X: 0, Qt.Key.Key_Y: 1, Qt.Key.Key_Z: 2}
@@ -43,7 +45,10 @@ class ObjectOps(QObject, Picks):
         self.win = win
         self._told: tuple | None = None  # the scene in which say_what_passes_through spoke
         self.box = BoxPick(self)
+        self.pictures = ReferencePictures()
         self.many: list[str] = []  # the objects that follow the mouse together, when there are several
+        self.copied_at: QPoint | None = None
+        self.copying = False  # the move under way places a fresh copy
         self.kind: Any = None  # the move, turn or scale that follows the mouse now
         self.travel = False  # the move is to where it goes (Animate to Point), not of the thing itself
 
@@ -100,6 +105,7 @@ class ObjectOps(QObject, Picks):
 
     # -- one-shot edits -------------------------------------------------------------------------------
     def duplicate(self) -> None:
+        self.copied_at = QCursor.pos()  # the copy follows the mouse from here, however long making it takes
         got = self.picked("duplicate it")
         if got is not None and len(self.several()) > 1:
             self.win._graph_edit("duplicate_objects", objects=self.several())
@@ -184,9 +190,9 @@ class ObjectOps(QObject, Picks):
     def moving(self) -> bool:
         return self.kind is not None
 
-    def start(self, kind: str, drag: bool = False, travel: bool = False) -> bool:
+    def start(self, kind: str, drag: bool = False, travel: bool = False, at: QPoint | None = None) -> bool:
         """``drag``: with a tool, the button held; letting go keeps it. Else until a click. ``travel``: a move that
-        becomes a way from here to there, over time."""
+        becomes a way from here to there, over time. ``at``: where the mouse was (on the screen) when it was asked for."""
         if self.moving:
             self.cancel()
         got = self.picked({"move": "move it", "turn": "rotate it", "scale": "scale it"}[kind])
@@ -226,9 +232,10 @@ class ObjectOps(QObject, Picks):
         self.axis: int | None = None
         self.typed = ""
         self.nudge = np.zeros(3)
-        at = v.mapFromGlobal(QCursor.pos())
-        self.at = QPointF(at) if v.rect().contains(at) else QPointF(self._screen(self.pivot)[0] + 80.0, self._screen(self.pivot)[1])
-        self.press = QPointF(self.at)
+        now = v.mapFromGlobal(QCursor.pos())
+        self.at = QPointF(now) if v.rect().contains(now) else QPointF(self._screen(self.pivot)[0] + 80.0, self._screen(self.pivot)[1])
+        asked = v.mapFromGlobal(at) if at is not None else now
+        self.press = QPointF(asked) if v.rect().contains(asked) and v.rect().contains(now) else QPointF(self.at)
         self.turned = 0.0  # added up move by move, so a turn can pass 180 degrees
         self.mods = Qt.KeyboardModifier.NoModifier
         v.setFocus()
@@ -263,6 +270,8 @@ class ObjectOps(QObject, Picks):
         return None if abs(den) < 1e-9 else o + float((self.pivot - o) @ normal) / den * d
 
     def _number(self) -> float | None:
+        if self.kind == "move":
+            return lengths.parse(self.typed)
         try:
             return float(self.typed)
         except ValueError:
@@ -370,11 +379,11 @@ class ObjectOps(QObject, Picks):
                 self.cancel()
                 self.win.notice(str(e), 6000)
                 return
-        kind, key, travel = self.kind, self.key_, self.travel
+        kind, key, travel, copied = self.kind, self.key_, self.travel, self.copying
         self._end()
         if np.allclose(d, 0) and np.allclose(R, np.eye(3)) and np.allclose(s, 1.0):
             self.win._refresh_flags()
-            self.win.notice("Nothing changed", 1500)
+            self.win.notice("Copied, in the same place" if copied else "Nothing changed", 2500 if copied else 1500)
             return
         if travel:
             self._send_off([key], d)
@@ -408,11 +417,11 @@ class ObjectOps(QObject, Picks):
             self.cancel()
             self.win.notice(str(e), 6000)
             return
-        kind, keys, about, travel = self.kind, self.many, self.about, self.travel
+        kind, keys, about, travel, copied = self.kind, self.many, self.about, self.travel, self.copying
         self._end()
         if np.allclose(d, 0) and np.allclose(R, np.eye(3)) and np.allclose(s, 1.0):
             self.win._refresh_flags()
-            self.win.notice("Nothing changed", 1500)
+            self.win.notice("Copied, in the same place" if copied else "Nothing changed", 2500 if copied else 1500)
             return
         if travel:
             self._send_off(keys, d)
@@ -431,7 +440,7 @@ class ObjectOps(QObject, Picks):
         self.win.notice(f"{who} {'are' if self.many else 'is'} back where {'they were' if self.many else 'it was'}", 2000)
 
     def _end(self) -> None:
-        self.kind, self.travel = None, False
+        self.kind, self.travel, self.copying = None, False, False
         self.win._preview_pending = None
         app: Any = QApplication.instance()
         app.removeEventFilter(self)
@@ -484,6 +493,8 @@ class ObjectOps(QObject, Picks):
             return True
         if e.key() in NUDGE:
             return self.kind == "move"
+        if self.kind == "move" and self.typed and e.text() in ("m", "c"):
+            return True  # a unit: 5mm, 5cm
         return bool(e.text()) and e.text() in "0123456789.,-"
 
     def _key(self, e) -> None:
@@ -496,6 +507,8 @@ class ObjectOps(QObject, Picks):
             return
         if k == Qt.Key.Key_Backspace:
             self.typed = self.typed[:-1]
+        elif self.kind == "move" and self.typed and e.text() in ("m", "c") and lengths.begun(self.typed + e.text()):
+            self.typed += e.text()  # the unit of the length typed: 5mm, 5cm
         elif k in KEYS:
             self.axis = None if self.axis == KEYS[k] else KEYS[k]
         elif k in OTHER:

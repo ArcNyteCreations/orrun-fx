@@ -275,6 +275,10 @@ class Kernel:
     group: tuple
 
 
+_PIPELINES: dict[tuple, tuple] = {}  # of the sims' device: (module, its file, entry) -> (name, pipeline, push-constant bytes)
+_PIPELINES_MAX = 2000
+
+
 class Replay:
     """Vulkan replay of recorded compute work on one SlangPy device (see the module docstring)."""
 
@@ -300,14 +304,27 @@ class Replay:
 
     def kernel(self, program, entry: str | None = None) -> Kernel:
         """``program``: a linked spy.ShaderProgram, or a module (``entry`` then names the entry point)."""
-        if entry is not None:
-            program = self.device.link_program([program], [program.entry_point(entry)])
-        params = list(program.layout.parameters)
-        if len(params) > 1:
-            raise ValueError(f"replay kernels take one push-constant struct, got {[p.name for p in params]}")
-        size = int(params[0].type_layout.element_type_layout.size) if params else 0
-        pipe = self.device.create_compute_pipeline(program)
-        k = Kernel(params[0].name if params else "", pipe, int(pipe.native_handle.value), self._layout(size), size,
+        from . import device as sims
+
+        # The sims' own device lasts as long as the process, and so do its pipelines: an edited scene is built again
+        # with new solvers, and without this each of them compiled its kernels anew (without a graphics card a minute
+        # a scene; a driver with a cache on disk still reads and links every one).
+        key = (program.name, str(program.path), entry) if entry is not None and self.device is sims._DEVICE else None
+        made = _PIPELINES.get(key) if key else None
+        if made is None:
+            if entry is not None:
+                program = self.device.link_program([program], [program.entry_point(entry)])
+            params = list(program.layout.parameters)
+            if len(params) > 1:
+                raise ValueError(f"replay kernels take one push-constant struct, got {[p.name for p in params]}")
+            size = int(params[0].type_layout.element_type_layout.size) if params else 0
+            made = (params[0].name if params else "", self.device.create_compute_pipeline(program), size)
+            if key:
+                while len(_PIPELINES) >= _PIPELINES_MAX:  # (expressions a person types make kernels without end)
+                    _PIPELINES.pop(next(iter(_PIPELINES)), None)
+                _PIPELINES[key] = made
+        name, pipe, size = made
+        k = Kernel(name, pipe, int(pipe.native_handle.value), self._layout(size), size,
                    tuple(int(x) for x in pipe.thread_group_size))
         self._kernels.append(k)
         return k

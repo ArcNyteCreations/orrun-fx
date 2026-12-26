@@ -45,12 +45,14 @@ def _closed(x: np.ndarray, start: bool, end: bool) -> np.ndarray:
 
 def of_scene(scene, first: int, last: int, seconds: float) -> tuple[np.ndarray, np.ndarray]:
     """(what is said, the shot's own sound file) in the scene's frames ``first`` to ``last``. The sound file starts with frame 0."""
+    from ..audio.strips import lay_all
     from ..core import render_options as RO
 
     n = X.samples(seconds)
     said, under = np.zeros((n, 2), np.float32), np.zeros((n, 2), np.float32)
     for file, at, volume in shots.lines(scene, range(first, last + 1)):
         X.lay(said, X.read(file) * np.float32(volume), int(round(at * X.RATE)))
+    lay_all(under, scene.sounds, first, float(scene.settings.fps), X.read)
     if file := str(RO.of(scene.render)["video_sound"]).strip().strip('"'):
         X.lay(under, X.read(file, first / float(scene.settings.fps), seconds), 0)
     return said, under

@@ -166,15 +166,6 @@ class PaintLink:
                     raise ValueError(f"set_layer cannot change {k!r}")
                 setattr(ly, k, copy.deepcopy(v))
 
-    def add_mask(self, uid: str, mask: Mask, domain: str = "texels"):
-        other = self.other(domain)
-        self.layer(uid, domain).masks.append(mask)
-        twin = Mask(mask.kind, copy.deepcopy(mask.params), mask.op, mask.lo, mask.hi, mask.contrast, mask.invert,
-                    mask.opacity, mask.enabled)  # fmt: skip
-        if mask.values is not None:
-            twin.values = self.resampler(domain, other)(mask.values)
-        self.layer(uid, other).masks.append(twin)
-
     def push(self, uid: str, src: str = "texels"):
         """Make the other side's copy of a layer match this side (resampled)."""
         dst = self.other(src)

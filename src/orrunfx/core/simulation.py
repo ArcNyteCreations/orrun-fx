@@ -107,25 +107,13 @@ def _cloth_solver(backend: str, substeps: int):
     return ClothSolver(substeps=substeps, backend=backend)
 
 
-def _rigid_solver(scene, substeps: int):
-    """The rigid solver the scene asks for. Without a Vulkan device for the sims, Newton takes the bodies."""
-    engine = getattr(scene.settings, "rigid_engine", "newton")
-    if engine not in ("slang", "newton"):
-        raise ValueError(f"settings.rigid_engine must be 'slang' or 'newton', not {engine!r}")
-    if engine == "slang":
-        from ..simkit.device import sim_device
+def _rigid_solver(substeps: int):
+    """The rigid solver (rigid bodies and breakables). It runs on the sims' Vulkan device and needs one."""
+    from ..simkit.device import need_sim_device
+    from ..solvers.rigid_slang import SlangRigidSolver
 
-        try:
-            sim_device()
-        except Exception as exc:  # noqa: BLE001 - no usable GPU driver, whatever it says
-            log.warning("no Vulkan device for the rigid solver (%s); Newton takes the bodies", str(exc))  # its text: a log that keeps the error keeps the whole old solver
-        else:
-            from ..solvers.rigid_slang import SlangRigidSolver
-
-            return SlangRigidSolver(substeps=substeps)
-    from ..solvers.rigid_newton import NewtonRigidSolver
-
-    return NewtonRigidSolver(substeps=substeps)
+    need_sim_device("Rigid bodies and breakables")
+    return SlangRigidSolver(substeps=substeps)
 
 
 class Simulation:
@@ -171,6 +159,10 @@ class Simulation:
         from ..solvers.sph_fluid import SPHFluidSolver
 
         self.scene = scene
+        if scene.garments or scene.straps:
+            from ..cloth.groups import with_blades
+
+            scene = with_blades(scene)
         self.device = default_device(scene.settings.device)
         solvers = {}
         auto_nedo = auto_unified = False
@@ -186,7 +178,7 @@ class Simulation:
                 # boxes under ~2 cm need the fluid's full step and handover rate, or lagged contact
                 # forces can spin them up (found by the extreme-settings test)
                 rs = max(rs, substeps)
-            solvers["rigid"] = _rigid_solver(scene, rs)
+            solvers["rigid"] = _rigid_solver(rs)
         if scene.fluids:
             solvers["fluid"] = SPHFluidSolver(substeps=substeps)
         if scene.garments or scene.straps or scene.hardware:
@@ -295,6 +287,13 @@ class Simulation:
             if not any(r.source == "rigid" and r.target == "gas" for r in rules) and (
                     gas_named or not getattr(solvers["gas"], "together", False)):  # falling pieces stir their dust
                 rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
+        trailing = {b.name for b in scene.breakables} & {s.attach_to for s in scene.gas_sources}
+        if "gas" in solvers and trailing:
+            smoky: Any = solvers["gas"]
+            solid: Any = solvers.get("rigid")
+            if not hasattr(solid, "flying"):
+                raise ValueError(f"smoke behind the pieces of {min(trailing)!r} needs the Slang rigid engine and a Vulkan device")
+            smoky.pieces = solid.flying
         if "field" in solvers and not any(r.source == "field" for r in rules):
             # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
             for dst in ("fluid", "gas", "cloth"):

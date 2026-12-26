@@ -634,7 +634,6 @@ def recentre_panel(garment, panel: str) -> float:
     return float(lo[1] + hi[1]) / 2
 
 
-
 def transform_panel(garment, panel: str, matrix, about=(0.0, 0.0), offset=(0.0, 0.0)) -> list[str]:
     """Apply a 2x2 matrix to everything drawn in the panel (outline, handles, holes, folds, inner darts)
     about a point, then move it by ``offset``. A mirror (negative determinant) reverses the outline's order
@@ -677,8 +676,3 @@ def transform_panel(garment, panel: str, matrix, about=(0.0, 0.0), offset=(0.0, 
 
 def _fmt(u: float, v: float) -> str:
     return f"{u:.5g},{v:.5g}"
-
-
-def point_ref(panel: str, u: float, v: float) -> str:
-    """A point inside a panel as a garment point ref, "panel@u,v" (pattern metres)."""
-    return f"{panel}@{_fmt(float(u), float(v))}"

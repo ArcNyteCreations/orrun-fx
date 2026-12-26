@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A rigid box starts turned the way its Rotation says: in both rigid solvers, in the picture and in what is picked."""
+"""A rigid box starts turned the way its Rotation says: in the rigid solver, in the picture and in what is picked."""
 
 import json
 
@@ -27,10 +27,8 @@ def _engine(rotation=None, **more) -> Engine:
     return e
 
 
-@pytest.mark.parametrize("solver", ["newton", "slang"])
-def test_the_solver_starts_it_turned_and_it_lands_flat(solver):
+def test_the_solver_starts_it_turned_and_it_lands_flat(vulkan):
     e = _engine([0.0, 40.0, 0.0])
-    e.set_settings(rigid_engine=solver)
     e.step(1)
     q = e.sim.solvers["rigid"].body_transforms()[0]
     assert np.allclose(np.abs(q[3:]), np.abs(Rotation.from_euler("xyz", [0, 40, 0], degrees=True).as_quat()), atol=1e-3)
@@ -39,12 +37,10 @@ def test_the_solver_starts_it_turned_and_it_lands_flat(solver):
     assert 0.08 < z < 0.13, "it tipped over and lies on a long face"
 
 
-@pytest.mark.parametrize("solver", ["newton", "slang"])
-def test_a_welded_pair_keeps_its_shape(solver):
+def test_a_welded_pair_keeps_its_shape(vulkan):
     from orrunfx.core.simulation import Simulation
 
     s = Scene()
-    s.settings.rigid_engine = solver
     s.rigid_boxes = [RigidBox("a", (0.0, 0.0, 2.0), (0.2, 0.1, 0.1), rotation=(0.0, 30.0, 10.0)),
                      RigidBox("b", (0.3, 0.0, 2.1), (0.1, 0.1, 0.1), rotation=(45.0, 0.0, 0.0), weld="a")]
     sim = Simulation(s)

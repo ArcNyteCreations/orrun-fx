@@ -112,25 +112,6 @@ def _smooth(p: np.ndarray, k: int) -> np.ndarray:
     return np.stack([np.convolve(ext[:, i], ker, mode="valid") for i in range(2)], 1)
 
 
-def _dp(p: np.ndarray, tol: float) -> list[int]:
-    """Douglas-Peucker on an open run: indices kept."""
-    keep = [0, len(p) - 1]
-    stack = [(0, len(p) - 1)]
-    while stack:
-        a, b = stack.pop()
-        if b - a < 2:
-            continue
-        ab = p[b] - p[a]
-        n = float(np.hypot(*ab))
-        seg = p[a + 1 : b] - p[a]
-        dist = np.abs(seg[:, 0] * ab[1] - seg[:, 1] * ab[0]) / n if n > 1e-12 else np.hypot(seg[:, 0], seg[:, 1])
-        i = int(np.argmax(dist))
-        if dist[i] > tol:
-            keep.append(a + 1 + i)
-            stack += [(a, a + 1 + i), (a + 1 + i, b)]
-    return sorted(keep)
-
-
 def _corners(p: np.ndarray, tol: float) -> list[int]:
     """Indices of corners on a closed outline: points where it turns sharper than CORNER_DEG over a short
     reach. At least three, spread round the piece, so the outline makes a panel."""

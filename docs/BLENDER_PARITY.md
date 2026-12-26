@@ -139,7 +139,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Text object | Missing | No 3D text. Undecided whether needed. |
 | Metaball | Different | Fields blend shapes with smooth Boolean. Not a gap. |
 | Light: point, sun, spot, area | Partial | `Light` in `look/` (watts, metres, degrees). The Light verb is "not ready yet" and there is no light object in the Lens. Home: Light bench, Data tray. |
-| Light: power, colour, radius or size, spot size and blend, sun angle, specular, shadow, custom distance, nodes | Partial | Basic data exists. Per-light shadow, specular multiplier, IES and light nodes Missing. |
+| Light: power, colour, radius or size, spot size and blend, sun angle, specular, shadow, custom distance, nodes | Partial | Power, colour, temperature, size, spread, spot, IES, pictures and patterns, Cast Shadow, camera visibility, the light's share of diffuse, glossy and transmission, and Portal are there (Lamps panel, [RENDERING.md](RENDERING.md#lamps)). Gels, flaps, blockers and Solo come on top. Missing: node trees on a lamp other than those, Soft Falloff, Custom Distance. |
 | Light probe | Not planned | EEVEE feature. |
 | Camera: focal length, sensor, clip, shift, type | Have | Camera Body and Lens nodes ([CAMERAS.md](CAMERAS.md)). |
 | Camera: depth of field (focus object or distance, f-stop, blades, rotation, ratio) | Have | Focus node. |
@@ -241,7 +241,8 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Particles: emitter | Partial | Particle Source node. |
 | Particles: hair | Have | Hair and groom. |
 | Particles: render as (object, collection, path, halo) | Partial | Copy to Points covers instances. |
-| Particles: children, physics types (newtonian, keyed, boids, fluid) | Missing | Boids Missing. |
+| Particles: boids | Have | Flock (Boids), Boids Fight ([EFFECTS.md](EFFECTS.md#flocks)). |
+| Particles: children, physics types (keyed, fluid) | Missing | |
 | Force fields: wind, vortex, drag, force (point) | Have | Wind, Vortex, Drag, Point Force, Fan nodes. |
 | Force fields: turbulence, magnetic, harmonic, charge, Lennard-Jones, texture, curve guide, boid, smoke flow, fluid flow | Missing | Home: Physics tray, "Add force" list. |
 | Force field falloff (shape, power, min/max distance) | Unverified | |
@@ -514,7 +515,7 @@ Rules for trays:
 | Groom | Brushes, Hair settings | Particle types, children, force fields on hair |
 | Rig | Bones, Weights, Constraints | Bone collections, constraint trays, pose library |
 | Animate | Dope Sheet, Curves, NLA strip view, Drivers | NLA, shape keys, keying sets, onion skin, motion paths |
-| Simulate | Graph (full view), Physics tray, Cache | Force field types, soft body, dynamic paint, boids |
+| Simulate | Graph (full view), Physics tray, Cache | Force field types, soft body, dynamic paint |
 | Paint | Layers, Brush, Masks | Material settings, texture painting tools |
 | Light | Lights list, World, Light tray | Light object data, sky, IES, light linking, gobos |
 | Render | Render settings, Passes, Output, Colour | Passes, AOV, Cryptomatte, view layers, film, DOF |
@@ -535,7 +536,7 @@ is built for shaders: the Graph gets shader nodes as another node group.
 | Missing area | Home | Notes |
 | --- | --- | --- |
 | Universal transform, locks, delta | Transform tray | Needs one pose per object, a core change. |
-| Parenting, collections | Relations tray, Find groups | Format change: a scene-format migration plus an old file in `tests/data/scenes/`. |
+| Parenting, collections | Relations tray, Find groups | Format change: a scene-format migration. |
 | Visibility and ray flags | Visibility tray | Needs Orrun Render support. Pass to Cycles via USD. |
 | Viewport display per object | Viewport display tray | Wire, X-ray and colour view modes come first. |
 | Motion paths | Motion paths tray | Drawn in the shot as cyan data. |
@@ -618,7 +619,7 @@ Reading the counts:
 
 - Check the 9 Unverified rows in the running app and update this page.
 - Pick the universal object (gap 1) as the first UI build: it unblocks the first five trays and needs a format
-  migration, so it should come with an old scene in `tests/data/scenes/` (`SCENE_FORMAT.md`).
+  migration (`SCENE_FORMAT.md`).
 - Keep this page in step with `FEATURE_PARITY.md`. If a row here is Have and that page says Add, fix whichever is wrong.
 - Mockups of the trays should go through the judges before any code, as for the other Stage panels.
 

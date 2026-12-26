@@ -26,7 +26,6 @@ VERSION_STR = ".".join(map(str, VERSION))
 URL = f"https://github.com/ValveSoftware/steam-audio/releases/download/v{VERSION_STR}/steamaudio_{VERSION_STR}.zip"
 SHA256 = "4a0aa5ec1176f38f0b0993a37c2259d9e86f27e22d5e24f83ec4c3cb9a1d5449"  # of the release zip, checked on download
 NUM_BANDS = 3
-BAND_CENTRES = (400.0, 2500.0, 15000.0)  # Hz, Steam Audio's three bands
 BAND_EDGES = (800.0, 8000.0)  # Hz, where one band hands over to the next
 
 # --- types --------------------------------------------------------------------------------------------------------

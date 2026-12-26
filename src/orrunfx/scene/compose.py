@@ -27,7 +27,7 @@ from typing import Any
 
 DELETE = "$delete"
 SEP = ":"  # a referenced thing's name is "<reference>:<its name in the referenced file>"
-COMPOSED = ("graph", "bricks", "settings", "render", "markers", "node_layout")
+COMPOSED = ("graph", "bricks", "settings", "render", "markers", "sounds", "node_layout")
 MAX_DEPTH = 32  # layers and references nested deeper than this are refused (a cycle is refused at once)
 MAX_LAYER_BYTES = 256 * 2**20
 SHARED_TYPES = frozenset({"rigid_solver", "fluid_solver", "gas_solver", "hair_solver", "mpm_solver", "liquid_solver", "force_solver",
@@ -47,12 +47,12 @@ def _key_of(path: tuple, item: dict):
         return (item.get("frame"), item.get("name"))
     if path == ("graph", "links"):
         return (item.get("from"), item.get("out"), item.get("to"), item.get("in"))
-    if path in (("graph", "boxes"), ("graph", "notes")):
+    if path in (("sounds",), ("graph", "boxes"), ("graph", "notes")):
         return item.get("id")
     return None
 
 
-_KEYED = {("bricks",): ("name",), ("markers",): ("frame", "name"), ("graph", "links"): ("from", "out", "to", "in"),
+_KEYED = {("bricks",): ("name",), ("markers",): ("frame", "name"), ("sounds",): ("id",), ("graph", "links"): ("from", "out", "to", "in"),
           ("graph", "boxes"): ("id",), ("graph", "notes"): ("id",)}
 
 
@@ -303,7 +303,7 @@ def _namespace(parts: dict, ref: str) -> dict:
             n["net"] = f"{ref}{SEP}{n['net']}"
         if isinstance(n.get("expr"), dict):
             n["expr"] = {k: _rename_expr(v, renamed, ref) if isinstance(v, str) else v for k, v in n["expr"].items()}
-        if n.get("type") == "liquid_body" and isinstance(n.get("params"), dict):
+        if n.get("type") in ("liquid_body", "mpm_body", "gas_source") and isinstance(n.get("params"), dict):
             p = n["params"]
             p.update({key: rn(p[key]) for key in ("attach_to", "model") if p.get(key) in nodes})
         if n.get("type") == "force" and isinstance(n.get("params"), dict):  # the things it rides on and pulls came along

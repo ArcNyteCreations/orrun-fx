@@ -55,12 +55,6 @@ class Settings:
     # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
     # False in files saved before format 24: there they pass through each other, as saved.
     sims_together: bool = True
-    # rigid bodies and breakables: "slang" (solvers/rigid_slang.py, the sims' own GPU device) or "newton" (Newton's
-    # XPBD on Warp). "newton" in files saved before format 24, whose shots were made with it.
-    rigid_engine: str = "slang"
-    # Hair Objects' fibres: "slang" or "warp", the same method on either (hair/solver.py). "warp" in files saved
-    # before format 24. A machine without a Vulkan device for the sims always takes "warp".
-    hair_engine: str = "slang"
     # the sea's full water places itself round what is in it (flip/patches.py), and water takes the faster pressure solve.
     # False in files saved before format 32: there the Water's box is the piece of sea simulated, as saved.
     open_water: bool = True
@@ -220,6 +214,7 @@ class Breakable:
     rebar_size: float = 0.012  # m, their diameter
     active_from: int = 0  # frame from which it moves; held still before
     spots: str = ""  # weak and strong places (JSON): [{"at": [x, y, z], "radius", "strength", "pieces"}], world, metres
+    cracks: str = ""  # drawn cracks (JSON, destruction/cracks.py): lines in its own coordinates that the pieces' borders follow
     fissure: str = ""  # a crack that runs along a path (JSON, destruction/fissure.py); it then decides the pieces
     # how it moves and meets others (Slang rigid solver; docs/DESTRUCTION.md, "Next to Blender")
     friction: float = -1.0  # below 0: the material's own
@@ -418,7 +413,11 @@ class Garment:
     # grading: the garment's sizes, base first ([] = ungraded), and the one its panels are cut in now
     sizes: list[str] = field(default_factory=list)
     size: str = ""
-    # how a final render draws it (cloth/finish.py, format 50; older files keep the plain sheet): Blender's Solidify
+    # rips and cuts (docs/CLOTH.md "Tearing and cutting", the Unified solver): times the stretch its fabric breaks at (1: as the
+    # real cloth, lower rips sooner, 0: never), and the names of boxes whose long edge cuts it, comma separated
+    tear: float = 0.0
+    cut_by: str = ""
+    # how a final render draws it (cloth/finish.py, format 52; older files keep the plain sheet): Blender's Solidify
     # (thickness [m], 0 = the fabric's own; offset -1 in to 1 out; rim = rolled hems) and Subdivision Surface, and the
     # stitches' thread
     solidify: bool = True
@@ -461,6 +460,8 @@ class Strap:
     group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     path: tuple[Vec3, ...] = ()
     holes: tuple[tuple[float, float], ...] = ()  # (distance from start, size): square holes on the centre line
+    tear: float = 0.0  # as a garment's
+    cut_by: str = ""
 
 
 @dataclass
@@ -741,7 +742,9 @@ class Character:
     hairstyle: dict[str, Any] = field(default_factory=dict)
     # format 40 (docs/plans/outfits-hair-ages.md): the ready outfit worn, as choices (character.wardrobe.settings_of); {}: none
     outfit: dict[str, Any] = field(default_factory=dict)
-    # format 50 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/arm_room.py); 0: as animated
+    # format 51 (docs/plans/plate-armor.md): the plate armor worn over it, as choices (character.armor.settings_of); {}: none
+    armor: dict[str, Any] = field(default_factory=dict)
+    # format 52 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/arm_room.py); 0: as animated
     arm_room: float = 0.0
     fps: float = 24.0
 
@@ -867,12 +870,9 @@ class GasDomain:
     advection: str = "conservative"
     # light of a free colour (docs/EFFECTS.md): {strength, source, colour, colour2}; empty = only the fire's own
     glow: dict = field(default_factory=dict)
-    # which GPU engine runs it: "simkit" (Slang on Vulkan, any GPU) or "warp" (the Warp engine scenes before
-    # format 11 used; kept so they bake as saved, until the off-Warp plan retires it)
-    engine: str = "simkit"
     # subgrid turbulence: "deardorff" mixes heat and smoke into the air the way real turbulent plumes do (eddy
     # viscosity as FDS, NIST SP 1018; Gas Domain version 3's default); "none" = the grid's own mixing only (older
-    # scenes: hot columns rise without spreading). Simkit engine only.
+    # scenes: hot columns rise without spreading)
     subgrid: str = "none"
     # how the smoke is drawn: "soot" (dark, albedo 0.5: the look before Gas Domain version 3) or "smoke" (wood
     # smoke and steam, albedo ~0.9; version 3's default). orrunrender.volume.GAS_LOOKS
@@ -882,14 +882,14 @@ class GasDomain:
     flame_brightness: float = 1.0
     # how fuel burns: "simple" (anywhere hot enough, for as long as there is fuel: fires before Gas Domain version 4)
     # or "oxygen" (only where it meets air, until the air is used up: thin sheets round a dark core, soot that glows by
-    # its real temperature and burns off at the edge; docs/PYRO.md "Burning with oxygen"). Simkit engine only.
+    # its real temperature and burns off at the edge; docs/PYRO.md "Burning with oxygen")
     combustion: str = "simple"
     # the voxels the air and its pressure are solved on: "full" (``voxel_size``) or "fast" (twice that, with smoke,
     # heat and fire still on ``voxel_size`` and small swirls put back; docs/PYRO.md "Fine fire over coarser air")
     air: str = "full"
     # how the air's own motion is carried: "maccormack" (one back-trace a step: swirls and vortex rings fade within
     # a few voxels' travel) or "flow_map" (Leapfrog Flow Maps, Sun et al. 2025: swirls keep their strength, rings
-    # travel; experimental, not a node parameter yet: docs/PYRO.md). Simkit engine only.
+    # travel; experimental, not a node parameter yet: docs/PYRO.md)
     velocity_advection: str = "maccormack"
     # time: the gas lives this many times faster than the shot (0.5 = slow motion); steps never fewer than min_steps
     time_scale: float = 1.0
@@ -911,7 +911,7 @@ class GasDomain:
     @property
     def fire(self) -> str:
         """What the flame channel holds, for whoever draws it: "soot" (ppm, glows by Planck's law) or "flame"."""
-        return "soot" if self.combustion == "oxygen" and self.engine == "simkit" else "flame"
+        return "soot" if self.combustion == "oxygen" else "flame"
 
 
 @dataclass
@@ -924,7 +924,15 @@ class GasSource:
     breaks the emission up with moving Perlin noise so it does not look like a stamped shape.
     ``start``/``end`` are frames (``end`` < 0: forever). ``velocity`` pushes the gas [m/s].
     ``attach_to`` names a rigid or animated box the source rides on (burning wreckage): ``center`` is then
-    an offset in the box's own frame, and the source moves, turns and pushes gas with it.
+    an offset in the box's own frame, and the source moves, turns and pushes gas with it. It can also name a breakable: then every
+    piece of it that flies faster than ``trail_least`` gives off the gas along its way, as far across as ``trail_size`` and the piece allow.
+
+    ``shape`` can also be a "cylinder" (along Z), the field model of the graph node ``model`` stretched to the box ``size``, or
+    "map": where the My Map node ``model`` is painted, inside that box. ``rotation`` (XYZ Euler, degrees) turns it, ``grow`` [m] makes it
+    bigger all round, and with a ``skin`` [m] only a layer that thick under its surface emits (of a map: along its rim).
+    ``speed`` blows along the shape's own Z, fanned out ``spread`` degrees to each side. ``substeps`` places more of a moving
+    source between two steps, so a fast one leaves no gaps. ``trails`` lumps are thrown out at ``start``, round that same Z within
+    ``trail_spread`` degrees, up to ``trail_speed`` fast, and draw smoke behind them for ``trail_time`` seconds.
     """
 
     name: str
@@ -949,6 +957,19 @@ class GasSource:
     inflow_turbulence: float = 0.0
     push_out: float = 0.0  # m/s straight out of the shape's surface, on top of ``velocity``
     ride_push: float = 1.0  # share of the body's own motion it hands the gas (``attach_to``)
+    model: str = ""
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    grow: float = 0.0
+    skin: float = 0.0
+    speed: float = 0.0
+    spread: float = 0.0
+    substeps: int = 0
+    trails: int = 0
+    trail_speed: float = 12.0
+    trail_spread: float = 70.0
+    trail_size: float = 0.12
+    trail_time: float = 1.2
+    trail_least: float = 1.0
     solver: str = "gas"
 
 
@@ -979,12 +1000,19 @@ class MpmDomain:
 @dataclass
 class MpmBody:
     """A body of sand, snow (powder_snow, packed_snow; "snow" is the first, Stomakhin 2013), mud or jelly (MPM
-    Lite, docs/MPM.md) filling a box or the ball inside it. The
+    Lite, docs/MPM.md) filling a box, the ball or the cylinder (along Z) inside it, or the field model of the graph node
+    ``model``, stretched to the box; ``rotation`` (XYZ Euler, degrees) turns it about the box's middle. The
     material's preset gives every value; one set here (not 0) overrides it: ``density`` [kg/m^3],
     ``stiffness`` (Young's modulus) [Pa], ``poisson``, ``friction_angle`` (sand) [degrees], ``yield_stress``
     (mud: shear yield stress) [Pa], ``viscosity`` (mud past yield) [Pa s^n], ``flow_index`` (mud: 1 Bingham,
     < 1 thins as it flows), ``hardening`` (snow: how fast it hardens as it packs). ``seed`` jitters the
-    particles' places so the grains do not line up."""
+    particles' places so the grains do not line up.
+
+    ``flow`` "inflow" pours it out of the shape in place of filling it (mpm/pour.py), from ``start`` [s] for ``lasts`` seconds:
+    ``litres`` a second (0: as much as the shape's opening carries at its speed), at ``velocity`` (the world's axes) plus ``speed``
+    along the shape's own Z plus ``push_out`` away from its surface plus ``inherit`` times the shape's own motion, spread over a
+    cone of ``spread`` degrees, each particle up to ``uneven`` of its speed faster or slower. With no speed at all it falls out.
+    ``anim`` holds the pour's keyframes."""
 
     name: str
     material: str = "sand"
@@ -1002,6 +1030,19 @@ class MpmBody:
     hardening: float = 0.0
     seed: int = 0
     solver: str = "mpm"
+    model: str = ""
+    rotation: Vec3 = (0.0, 0.0, 0.0)
+    flow: str = "body"
+    on: bool = True
+    start: float = 0.0
+    lasts: float = 5.0
+    litres: float = 0.0
+    speed: float = 0.0
+    push_out: float = 0.0
+    inherit: float = 1.0
+    spread: float = 0.0
+    uneven: float = 0.0
+    anim: dict = field(default_factory=dict)
 
 
 LIQUID_SHAPES = ("box", "sphere", "cylinder", "model")
@@ -1383,6 +1424,10 @@ class Scene:
     sim_scene: dict | None = None
     # Timeline markers for shot notes: {"frame": int, "name": str, "note": str}, sorted by frame
     markers: list[dict[str, Any]] = field(default_factory=list)
+    # Sounds on the timeline (format 41, audio/strips.py): {"id", "file", "start", ...}
+    sounds: list[dict[str, Any]] = field(default_factory=list)
+    # Saved views (core/view_commands.py): {"name", "target" [m], "distance" [m], "yaw", "pitch", "fov" (radians)}
+    views: list[dict[str, Any]] = field(default_factory=list)
     # Node editor layout: node id -> [x, y]. View-only; it never changes the simulation.
     node_layout: dict[str, list[float]] = field(default_factory=dict)
     # Brick objects (docs/BRICK_EDITS.md): {"name", "store": "sha256:<hex>"}; the stores are saved next to the
@@ -1407,10 +1452,10 @@ class Scene:
     # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing (older files).
     # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
     anim: dict[str, Any] | None = None
-    # Sewn outfits worn by people (format 50, cloth/worn.py): who wears which pieces, the spec they were cut from, and
+    # Sewn outfits worn by people (format 52, cloth/worn.py): who wears which pieces, the spec they were cut from, and
     # the draped shapes a shot starts with.
     outfits: list[dict] = field(default_factory=list)
-    # The user's own body guides (format 50, cloth/arrange.py): {"name", "character", "start", "end" (joints), "radius",
+    # The user's own body guides (format 52, cloth/arrange.py): {"name", "character", "start", "end" (joints), "radius",
     # "depth", "points"}, a cylinder between two joints that panels are put on, beside the ones every body has.
     body_guides: list[dict] = field(default_factory=list)
 
@@ -1532,6 +1577,8 @@ class Scene:
             coupling=list(data.get("coupling", [])),
             sim_scene=dict(data["sim_scene"]) if data.get("sim_scene") else None,
             markers=[dict(m) for m in data.get("markers", [])],
+            sounds=[dict(x) for x in data.get("sounds") or []],
+            views=[dict(v) if isinstance(v, dict) else v for v in data.get("views", [])],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
             render=render_settings_from_dict(data.get("render") or {}),

@@ -20,11 +20,11 @@ Modeling for it: [SIM_READY_MODELING.md](SIM_READY_MODELING.md).
 
 **The rigid solver** (`rigid/`, `simkit/shaders/rigid.slang`) is augmented vertex block descent (Giles, Diaz and Yuksel
 2025), written from the paper: each body solves its own 6x6 system against its contacts, bonds and joints, colour by
-colour, and the forces that hold (multipliers) carry over from step to step. Results repeat bit for bit. Files saved
-before format 24, and machines without a Vulkan device, use Newton with the glue solve after it, as described under
-"Newton" below (`settings.rigid_engine`: `slang` or `newton`). Loose bodies whose masses are within 10x of each other get
+colour, and the forces that hold (multipliers) carry over from step to step. Results repeat bit for bit. It
+needs a Vulkan device (a graphics driver, or the software one in the Components window). Files saved before format 47 with
+the old Newton engine open on this solver, so simulating such a shot again can move its pieces differently. Loose bodies whose masses are within 10x of each other get
 4 iterations a substep, and 12 substeps a frame instead of 24 while no other sim is in the shot; all others get 8 and 24: a
-heavy body on a light one needs them. 512 loose boxes take 7.7 ms a frame on a 4080, against 5.6 for Newton.
+heavy body on a light one needs them. 512 loose boxes take 7.7 ms a frame on a 4080.
 
 ### 1. Material fracture (`destruction/fracture.py`)
 
@@ -53,7 +53,7 @@ before they break. Broken faces are flagged, so renders give them the material's
 **Collision proxies:** each piece collides as the convex hull of its flat-cut shape, pulled in by 2 mm
 (`padding`) so glued neighbours do not touch. Renders use the detailed pieces.
 
-### 2. Breakable glue (`destruction/glue.py`)
+### 2. Breakable glue (`destruction/bonds.py`, `rigid/bonds.py`)
 
 Touching pieces are glued at their shared facet; pieces resting on the ground or the tank floor are glued
 to it (`anchored`). Each bond locks position and rotation, solved together with the contacts. Bodies are split into
@@ -96,20 +96,6 @@ A bond never pushes harder than it can hold: inside the solve its impulse is cap
 that reaches the cap breaks. Without the cap the substep in which a bond fails would still apply the full,
 too-large force and fling its pieces.
 
-**Newton (`rigid_engine: newton`).** There a bond is an XPBD constraint (Müller et al. 2020) solved right after
-Newton's own rigid step, and its force is `lambda / dt^2`.
-
-**Energy.** Newton's XPBD averages contact corrections over each body's contacts (Jacobi). With few iterations
-that hands energy and momentum to small pieces squeezed between a heavy body and their glued neighbours: a
-concrete wall of 60 pieces hit by a 210 kg block at 9 m/s gained 30 % energy at 8 iterations. Scenes with
-breakables therefore run the rigid solver at 32 iterations (`BREAKABLE_ITERATIONS`); the same hit then ends
-with no more energy than it started with (anchored wall: 8.5 kJ before, at most 8.6 kJ after, falling as pieces
-settle). Unglued boxes in the same hit gain about 7 %, a limit of Newton's contacts that D5 checks again on
-the GPU.
-
-Measured on the CPU (`tests/destruction`): a 1.2 x 0.2 x 1 m concrete wall in 25 pieces stands still under
-its own weight; a 210 kg steel block at 2, 4, 8 and 16 m/s breaks 4, 11, 18 and 48 of its 91 bonds.
-
 ### 3. Constraint networks (`destruction/joints.py`, D2)
 
 A joint says how two parts are held together and how hard they are to pull apart, as in
@@ -150,7 +136,7 @@ fixed; `orrun:fastenerCount`, `orrun:fastenerSpacing`, `orrun:breakForcePerMetre
 (`orrun:form` shell, `orrun:behaviour` ductile) are listed as skipped until the crumple solver (D4). Y-up and
 `metersPerUnit` are handled.
 
-### 4. Debris, dust and sound (`destruction/debris.py`, `destruction/sound.py`, D3)
+### 4. Debris, dust and sound (`rigid/debris.py`, `destruction/sound.py`, D3)
 
 Every glue break throws out small chunks (grit, shards, splinters: too small to be rigid bodies) and dust, from
 the break, with the broken pieces' velocity there plus a burst that grows with how hard the bond was loaded.
@@ -232,6 +218,7 @@ What a shot needs on top of the first break. Every setting below is off in older
 | `breaks`, `max_pieces` | how often a piece may break again where it is hit, and the room kept for the parts |
 | `bend` | how far glue gives, as a share of a piece's size, before it lets go |
 | `rebar`, `rebar_size` | a grid of steel bars inside. They yield, bend and hold chunks to the wall |
+| `cracks` | drawn lines, in its own coordinates: `{"lines": [[[x, y, z], ...]], "strength": 0.4, "size": 0}` |
 | `spots` | weak and strong places: `[{"at": [x, y, z], "radius": 0.2, "strength": 0.3, "pieces": 10}]` |
 | `active_from` | held still until this frame |
 | `fissure` | a crack that runs along a path (below) |
@@ -253,6 +240,25 @@ needs to make the same parts.
 foot lands on) and runs along a curve you can edit to its last point. The front frees glue and pieces as it passes and
 gives each one push; from then on it is only physics. Ground further from the path than `reach` stays held.
 To have something fall in, make the crack wider than it: a solid wider than the crack rests on both edges.
+
+**Cracks where you draw them** (`destruction/cracks.py`). Simulate > Draw a Crack, then drag a line over the solid (X takes
+the last line away); with a Field Spline and a breakable selected it follows the spline. From a script:
+`crack_along("wall", points=[...])`. A line goes straight in from the surface, or round a corner with it. Pairs of piece
+centres mirrored across it put the pieces' borders on it, within about half a small piece, and the glue there holds 0.4 of
+the usual (`strength`), so the line opens first: a steel block at 6 m/s opened all of a line across a concrete wall and 2 %
+of the rest. `size` sets the pieces beside it. Lines are kept in the solid's own coordinates, so they move, turn and scale
+with it. A line has no width and no time: it is a weak place, not a cut. Not together with a fissure.
+
+**Effects where things hit** (`core/hits.py`, `core/hit_nodes.py`). Simulate > Effect Where Things Hit, or
+`effect_at_hits("sparks", of="sword", against="shield")`. The shot is played on a private copy, and points on every thing's
+surface are followed along their way against the other's surface, in four smaller steps a frame, so a blade that crosses a
+post within one frame is caught at its place and moment. It works for things moved by keys, by the simulation, by a
+character and, when named, for any mesh or field node with what it hangs on. *Sparks* is a subnet: a Hits node (a point per
+hit with `frame`, `speed`, `N`, `v`), Burst from Hits inside a simulation, then air, gravity, streaks and glow. *Dust* and
+*Explosion* put a Gas Source at each of the hardest hits. A Hits node also feeds an Energy Surface's Hits, so a force field
+ripples where it is struck. The hits are kept on the node, so every replay and render is the same; after changing the shot
+use Find Hits Again (dust and explosions are made anew instead). Cloth, water and soft bodies are not looked at. The speed of
+a simulated thing is that of the frame before, about 0.2 m/s low for something falling.
 
 **Tearing metal** (`destruction/tear.py`, after Pfaff et al. 2014, written from the paper). Where a sheet is stretched
 near what the metal bears and still pulled, its triangles are split; past it the sheet opens along the edge nearest to
@@ -315,9 +321,8 @@ Known gaps:
 - No generic joint (its own limits and springs on each of six axes); hinges have no spring of their own, only a motor or brake.
 - No collision groups, and no speed for the solid simulation alone.
 - `active_from` holds a solid still until its frame; it cannot take over from keyframes with their speed.
-- Cracks cannot be seeded from painted strokes, particles or child points: `spots` and `impact` place the finer pieces.
+- Cracks follow drawn lines, but cannot be seeded from particles or child points: `spots` and `impact` place the finer pieces.
 - Joints from USD come without their limits.
-- These settings do nothing in scenes from before format 24, which keep the Newton solver.
 
 ## Phases
 

@@ -242,6 +242,7 @@ def test_shards_cover_every_module_once_and_balance():
     ids = list(m["tests"]) + ["tests/e.py::new"]
     sec = pr_tier.module_seconds(ids, m)
     assert sec["tests/d.py::"] == 32 and sec["tests/e.py::"] == pr_tier.UNKNOWN_TEST_S
+    assert pr_tier.module_seconds(ids, m, slow={i for i in ids if "/e.py" in i})["tests/e.py::"] == pr_tier.UNKNOWN_SLOW_S
     plan = pr_tier.shards(sec, 2)
     assert set(plan) == set(sec) and set(plan.values()) == {1, 2}
     load = {k: sum(s for mod, s in sec.items() if plan[mod] == k) for k in (1, 2)}
@@ -284,6 +285,14 @@ def test_plugin_shards_run_every_test_exactly_once(tmp_path):
                              capture_output=True, text=True, cwd=tmp_path, env=env).stdout
         ran += int(out.split(" passed")[0].split()[-1]) if " passed" in out else 0
     assert ran == 10
+
+
+def test_a_test_skipped_when_windows_was_timed_counts_as_on_linux():
+    win = {"tests": {"tests/a.py::x": {"setup": 0.0, "call": 0.01}, "tests/a.py::y": {"call": 30.0}}}
+    linux = {"tests": {"tests/a.py::x": {"setup": 5.0, "call": 70.0}, "tests/a.py::y": {"call": 9.0}, "tests/b.py::z": {"call": 4.0}}}
+    got = pr_tier.at_least(win, linux)["tests"]
+    assert got["tests/a.py::x"] == {"setup": 5.0, "call": 70.0, "teardown": 0.0}
+    assert got["tests/a.py::y"]["call"] == 30.0 and got["tests/b.py::z"]["call"] == 4.0
 
 
 def test_longest_modules_start_first_and_stay_together():

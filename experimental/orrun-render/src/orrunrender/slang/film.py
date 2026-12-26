@@ -19,7 +19,9 @@ import numpy as np
 import slangpy as spy
 
 from .. import matgraph, night
+from ..motion import shutter_of
 from ..scene import used_points
+from ..volume import moves as volume_moves
 from .backend import is_cpu_adapter
 from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas, kept_pipeline, kept_program
 
@@ -60,7 +62,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_lt_link": np.array([[-1, -1, -1, 0]], np.int32), "g_lt_leaf_of": np.zeros(1, np.int32),
         "g_lt_light_of_tri": np.full(1, -1, np.int32), "g_mat_emit": f4, "g_mat_espec": f4,
         "g_mat_info": np.array([[-1, 0, 0, 0]], np.int32), "g_spot_a": np.array([[0, 0, 0, -2.0]], np.float32),
-        "g_spot_b": f4, "g_lamps": lamps,
+        "g_spot_b": f4, "g_lamps": lamps, "g_lx": f4,
         "g_mat_sss": np.array([[0.0, 1.4, 1.0, 0.0]], np.float32), "g_mat_sss_r": np.ones((1, 4), np.float32),
         "g_mat_ska": f4, "g_mat_skb": f4, "g_skin_ta": np.zeros((2, 4), np.float32),
         "g_skin_tb": np.ones((2, 4), np.float32), "g_skin_epi": np.zeros((2, 4), np.float32),
@@ -79,7 +81,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_en_tri": np.zeros((1, 4), np.int32), "g_en_v": f4, "g_en_n": f4, "g_en_p": f4,
         "g_en_s": np.zeros((7, 4), np.float32), "g_en_hit": np.zeros((2, 4), np.float32),
         "g_vol_fx": np.zeros((4, 4), np.float32), "g_vol_glow": np.zeros(1, np.float32),
-        "g_vol_rgb": np.zeros((2, 4), np.float32), "g_vol_lp": np.zeros(1, np.float32), "g_vol_lc": np.zeros(1, np.float32),
+        "g_vol_rgb": np.zeros((2, 4), np.float32), "g_vol_lp": np.zeros(1, np.float32), "g_vol_vel": np.zeros((1, 2), np.uint32), "g_vol_lc": np.zeros(1, np.float32),
         "g_vol_li": np.zeros((1, 2), np.int32),
         "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
         "g_night": np.zeros((9, 4), np.float32), "g_night_star": f4, "g_night_cell": np.zeros(1, np.int32),
@@ -259,6 +261,12 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     r.has_skin = bool((skb[:, 2] > 0).any())  # biophysical (layered) skin: its code costs ~90 registers
 
 
+def _half3(v: np.ndarray) -> np.ndarray:
+    """Three numbers as halves in two words."""
+    h = np.concatenate([v.reshape(-1, 3), np.zeros((v.size // 3, 1), np.float32)], 1).astype(np.float16)
+    return np.ascontiguousarray(h).view(np.uint32).reshape(-1, 2)
+
+
 class RenderAborted(RuntimeError):
     """FilmRenderer.abort said stop during a sliced render."""
 
@@ -284,6 +292,8 @@ def _moves(scene) -> bool:
            for st in getattr(scene, "strands", [])):
         return True
     if any(np.any(g.va) or np.any(g.vb) for g in getattr(scene, "glows", [])):
+        return True
+    if any(volume_moves(v) for v in getattr(scene, "volumes", [])):
         return True
     return any(getattr(m, "vertices_prev", None) is not None or getattr(m, "vertices_next", None) is not None or getattr(m, "copy_move", None) is not None
                for m in scene.meshes)
@@ -345,6 +355,7 @@ class FilmRenderer(SlangRenderer):
         self._fields_fr6(scene, a, stores, us)
         self._motion(scene, arrays, a)
         self._volume(scene, a, us)
+        self._lamp_fx(scene, a)
         self._wet(scene, a)
         self._hole(scene, a)
         self._glow(scene, a)
@@ -438,7 +449,8 @@ class FilmRenderer(SlangRenderer):
         rows = C.table(scene)
         bits = [r[0] for r in rows]
         self.has_catcher = any(b & C.CATCHER for b in bits)
-        self.has_vis = any((b & 63) or r[1] != -1 or r[2] != -1 for b, r in zip(bits, rows, strict=True))
+        self.has_vis = self.has_shares or any((b & (63 | C.NO_SHADOW | C.SHOWN)) or r[1] != -1 or r[2] != -1 for b, r in zip(bits, rows, strict=True))
+        self.has_shown = any(b & C.SHOWN for b in bits)
         self.has_alpha = bool(ctl.transparent or self.has_catcher or any(b & C.HOLDOUT for b in bits))
         self.has_ctl = ctl.limits_paths
         self.controls = ctl
@@ -562,7 +574,7 @@ class FilmRenderer(SlangRenderer):
         # posed bodies: shell vertices between their keys (ShellMap.prev / next sheets), tet maps rebuilt from the rest
         # shell at the path's moment (field.slang tet_map)
         self._sh_keys: dict[int, np.ndarray] = {}
-        sv_rows, rest_rows = [], []
+        sv_rows = []
         for k, shm in enumerate(getattr(self, "shells", [])):
             v0, now = self._sh_v0[k], self._sh_now[k]
             pv, nx = getattr(shm, "prev", None), getattr(shm, "next", None)
@@ -610,14 +622,27 @@ class FilmRenderer(SlangRenderer):
         pad = 1e-6 * float(np.ptp(keys.reshape(-1, 3), axis=0).max() or 1.0)
         return Y.min(1) - pad, Y.max(1) + pad
 
+    has_lamp_fx = has_shares = False
+    n_light_portals = 0
+
+    def _lamp_fx(self, scene, a: dict) -> None:
+        """What is on the lamps and in their way, and the openings that guide the world's light (lampfx.py)."""
+        from .. import lampfx
+
+        a["g_lx"], self.has_lamp_fx, n, self.has_shares = lampfx.table(scene, self._geo.lamp_of, len(scene.materials))
+        self.n_light_portals = n if self.has_env_map and self.env_nee and not getattr(scene, "portals", None) else 0
+
     def _env_map(self, scene, a: dict, lamps) -> None:
         """The HDRI world (scene.EnvMap): texels bottom-up with their sampling density, the marginal and conditional
         CDFs (orrunrender.envmap.distribution), and NEE's chance of picking it: all of it without other lights, half
         with them (pbrt-v4's uniform light sampler between the map and the rest)."""
         em = getattr(scene, "env_map", None)
+        from .. import envmap
+
+        if em is None and getattr(scene, "light_portals", None) and not getattr(scene, "portals", None):
+            em = envmap.of_world(scene)  # portals guide light samples of the world, which only a map has
         if em is None:
             return
-        from .. import envmap
 
         rows = np.ascontiguousarray(em.image[::-1], np.float32)
         h, w = rows.shape[:2]
@@ -867,7 +892,10 @@ class FilmRenderer(SlangRenderer):
         self.vol_white = any(getattr(v, "look", "") in volume_mod.WHITE_LOOKS for v in vols)  # (absorbs nothing)
         if not vols:
             return
-        ts = [t for t in (volume_mod.upload(x, us) for x in vols) if t.n]
+        t_open, _, t_close = shutter_of(scene).moments()
+        longest = max(abs(t_open), abs(t_close)) if self.has_motion else 0.0
+        ts = [t for t in (volume_mod.upload(x, us, longest) for x in vols) if t.n]
+        self.vol_moves = any(t.vel is not None for t in ts)
         self.vol_count, self.vol_glow = max(len(ts), 1), any(t.glow is not None for t in ts)
         v = np.zeros(max(len(ts), 1), VOL_DT)
         fx = np.zeros((4 * len(v), 4), np.float32)
@@ -881,7 +909,7 @@ class FilmRenderer(SlangRenderer):
                 parts[k].append(getattr(t, k).astype(np.float32))
             for k, on in (("temp", t.has_t), ("flame", t.has_f), ("glow", t.glow is not None)):
                 parts[k].append(getattr(t, k).astype(np.float32) if on else np.zeros(n, np.float32))
-            fx[4 * i:4 * i + 4] = ((*t.glow_colour, t.glow_strength), (*t.glow_colour2, 0.0), (cells, 0.0, 0.0, 0.0), (float(t.rgb is not None), t.deep, 0.0, 0.0))
+            fx[4 * i:4 * i + 4] = ((*t.glow_colour, t.glow_strength), (*t.glow_colour2, 0.0), (cells, t_open, t_close - t_open, float(t.vel is not None)), (float(t.rgb is not None), t.deep, 0.0, 0.0))
             cells += len(t.leaf)
             rows += n // 512
             if cells > 1 << 24:
@@ -904,6 +932,9 @@ class FilmRenderer(SlangRenderer):
             a["g_bb_tab"] = np.asarray(ts[0].bb_tab, np.float32).reshape(-1, 4)
             if self.vol_tint:
                 a["g_vol_rgb"] = np.concatenate([t.rgb if t.rgb is not None else np.zeros((2 * len(t.dens), 4), np.float32) for t in ts])
+            if self.vol_moves:
+                a["g_vol_vel"] = np.concatenate([_half3(t.vel) if t.vel is not None else np.zeros((len(t.dens) // 8, 2), np.uint32)
+                                                 for t in ts])
             self._volume_lights(ts, a)
         a["g_vol"], a["g_vol_fx"] = v, fx
 
@@ -1097,7 +1128,7 @@ class FilmRenderer(SlangRenderer):
                 "FEAT_NIGHT": int(getattr(self, "has_night", False)),
                 "FEAT_GLOW": int(getattr(self, "has_glow", False)), "FEAT_ENERGY": int(getattr(self, "has_energy", False)),
                 "FEAT_PORTAL": int(getattr(self, "has_portals", False)),
-                "FEAT_VIS": int(self.has_vis or self.has_catcher), "FEAT_ALPHA": int(self.has_alpha),
+                "FEAT_VIS": int(self.has_vis or self.has_catcher), "FEAT_SHOWN": int(self.has_shown), "FEAT_ALPHA": int(self.has_alpha),
                 "FEAT_CTL": int(self.has_ctl), "FEAT_LINE": int(self.has_lines),
                 "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
                 "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
@@ -1226,17 +1257,22 @@ class FilmRenderer(SlangRenderer):
         gas = bool(getattr(self, "vol_light", False)) and not getattr(self, "has_hole", False) and not getattr(self, "has_portals", False)
         blur = bool(getattr(self, "_mo_copies", None))  # (mesh copies that move over the shutter)
         solid = getattr(self, "_solids", None) is not None
-        if not (hair or shells or sph or vols > 1 or glow or tint or gas or blur or solid) and fields:
+        fx, ways = bool(getattr(self, "has_lamp_fx", False)), int(getattr(self, "n_light_portals", 0))
+        flows = bool(getattr(self, "vol_moves", False))
+        if not (fx or ways or flows or hair or shells or sph or vols > 1 or glow or tint or gas or blur or solid) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}{int(blur)}{int(solid)}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}{int(tint)}{int(gas)}{int(blur)}{int(solid)}"
+            + (f"_x{int(fx)}{ways}{int(flows)}" if fx or ways or flows else ""),
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
             f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n"
             f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n"
             f"export static const bool VOL_TINT = {b[tint]};\nexport static const bool VOL_LIGHT = {b[gas]};\n"
-            f"export static const bool COPY_BLUR = {b[blur]};\nexport static const bool SOLID_BLUR = {b[solid]};\n")
+            f"export static const bool COPY_BLUR = {b[blur]};\nexport static const bool SOLID_BLUR = {b[solid]};\n"
+            + (f"export static const bool LAMP_FX = {b[fx]};\nexport static const int LIGHT_PORTALS = {ways};\n"
+               f"export static const bool VOL_MOVES = {b[flows]};\n" if fx or ways or flows else ""))
 
     # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
     # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.
@@ -1326,8 +1362,37 @@ class FilmRenderer(SlangRenderer):
             "n_samples": int(n), "seed": int(seed), "pix0": 0,
             "pix_n": self.width * self.height, "row_stride": 1, **self._motion_frame(), **self._control_frame(),
             "clamp_direct": float(self.clamp_direct), "clamp_indirect": float(self.clamp_indirect),
-            "adapt_n": 0, "adapt_half": int(self.adaptive_threshold > 0.0),
+            "whole": self._whole(), "adapt_n": 0, "adapt_half": int(self.adaptive_threshold > 0.0),
         }
+
+    # a tile of a larger picture: its samples are then the ones the whole picture takes there (the camera's film has the region)
+    tile = False
+
+    def _whole(self):
+        reg = self.scene.camera.film.region if self.tile and self.scene.camera.film is not None else None
+        return spy.int4(*(int(v) for v in reg or (0, 0, 0, 0)))
+
+    def _sums(self) -> dict:
+        """The buffers that hold what the samples so far add up to."""
+        names = [*(("g_passes", "g_lg") if self.use_passes else ()), *(("g_film_a",) if self.has_alpha else ()),
+                 *(("g_guide",) if self.use_guides else ()), "g_half"]
+        return {"accum": self.accum, **{k: self.bufs[k] for k in names if k in self.bufs}}
+
+    def state(self) -> dict[str, np.ndarray]:
+        """Everything the samples so far add up to: ``resume`` with it goes on as if the render had never stopped."""
+        out = {k: b.to_numpy().view(np.float32).copy() for k, b in self._sums().items()}
+        out["count"] = np.array([self.samples, int(self._adapted)], np.int64)
+        return out
+
+    def resume(self, state) -> bool:
+        """Go on from a ``state``. False, with nothing changed: it is from another picture."""
+        sums = self._sums()
+        if set(state) != {*sums, "count"} or any(state[k].nbytes != b.size for k, b in sums.items()):
+            return False
+        for k, b in sums.items():
+            b.copy_from_numpy(np.ascontiguousarray(state[k]))
+        self.samples, self._adapted = int(state["count"][0]), bool(state["count"][1])
+        return True
 
     def _motion_frame(self) -> dict:
         keys = getattr(self, "_cam_keys", None)
@@ -1647,6 +1712,16 @@ class FilmRenderer(SlangRenderer):
 
     _guides: tuple[np.ndarray, np.ndarray] | None = None
 
+    def denoise_guides(self, spp: int = 16) -> tuple[np.ndarray, np.ndarray]:
+        """What the denoiser looks at beside the picture: (albedo, normal)."""
+        from .aov import denoise_features
+
+        if self.use_guides and self.samples > 0:
+            return self.guides()
+        if self._guides is None:
+            self._guides = denoise_features(self, spp)
+        return self._guides
+
     def denoised(self, space: str = "srgb", quality: str = "high", guide_spp: int = 16,
                  device: str = "default", see: str = "both") -> np.ndarray:
         """The running mean through Open Image Denoise (``orrunrender.oidn``, the ``oidn`` component), guided by
@@ -1654,14 +1729,8 @@ class FilmRenderer(SlangRenderer):
         ``oidn.DenoiseError`` when the library is missing. ``quality``: high (finals), balanced or fast.
         ``see``: which guides it gets: both, albedo or none."""
         from .. import oidn
-        from .aov import denoise_features
 
-        if self.use_guides and self.samples > 0:
-            alb, nrm = self.guides()
-        else:
-            if self._guides is None:
-                self._guides = denoise_features(self, guide_spp)
-            alb, nrm = self._guides
+        alb, nrm = self.denoise_guides(guide_spp)
         out = oidn.denoise(self.image("srgb"), alb if see != "none" else None, nrm if see == "both" else None, hdr=True, quality=quality, device=device)
         return self._space(out.astype(np.float64), space)
 

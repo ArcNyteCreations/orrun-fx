@@ -105,18 +105,6 @@ def bark_look(s: Species, name: str = "bark") -> str:
     return looks.dump(out, name=f"{s.name} {name}")
 
 
-def brick_look(s: Species, name: str = "trunk") -> str:
-    """Bark that was baked onto bricks: their colour, and the glow of deep cracks where that is what the dark tone means."""
-    W = s.wood
-    cd = attr("Cd", 3, "colour")
-    out = looks.Shader([looks.Lobe(V.const((1.0, 1.0, 1.0)), {"base": cd, "roughness": V.const(float(W.rough)), "ior": V.const(1.45), "spec_level": V.const(0.3)})])
-    if W.glow_strength > 0:
-        lum = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]  # noqa: E731
-        dark, light = lum(W.crack), lum(W.old)
-        out.emit = V.to(V.const(tuple(map(float, W.glow))) * float(W.glow_strength) * (1.0 - _smooth(dark, max(0.45 * light + 0.55 * dark, dark + 1e-3), lum((cd.x, cd.y, cd.z)))) * awake(W), 3)
-    return looks.dump(out, name=f"{s.name} {name}")
-
-
 def spore_look(colour, strength: float, name: str = "spore") -> str:
     """A mote: a pale speck that glows as much as its own ``fade`` says (motes.py)."""
     c = V.const(tuple(map(float, colour)))

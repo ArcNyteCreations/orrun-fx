@@ -27,8 +27,6 @@ from pathlib import Path
 
 from .. import __version__
 
-SCENE_SUFFIX = ".orrun"
-
 
 def parse(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="orrunfx", description="orrun-fx simulation and VFX app")
@@ -118,7 +116,7 @@ def self_test(report_path: str) -> int:
                 "gpu": str(wp.get_cuda_device()) if wp.is_cuda_available() else None}
 
     def native_core():
-        """Which geometry kernels run: the compiled core (native/orrunfx-core) or its numpy twins."""
+        """The compiled core (native/orrunfx-core) loads and works."""
         import numpy as np
 
         from ..core import native
@@ -127,11 +125,22 @@ def self_test(report_path: str) -> int:
         assert float(out[0, 0]) == 2.0
         return {"compiled": native.available(), "version": native.version()}
 
-    def simulate():
+    def tank(device: str):
+        """The starter tank; the water alone where no Vulkan driver works (its crate needs one)."""
         from ..core.commands import Engine
+        from ..simkit.device import sim_device
 
         e = Engine()
-        e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cpu")
+        e.new_scene(preset="fluid_tank_gate", spacing=0.1, device=device)
+        try:
+            sim_device()
+        except Exception:  # no usable GPU driver, whatever it says
+            for b in list(e.scene.rigid_boxes):
+                e.remove_object(b.name)
+        return e
+
+    def simulate():
+        e = tank("cpu")
         # the clean-machine test plays a starter scene for longer (ORRUNFX_SELFTEST_FRAMES=60)
         stats = e.step(max(1, int(os.environ.get("ORRUNFX_SELFTEST_FRAMES", "2"))))
         return {"frame": stats["frame"], "objects": len(e.scene.object_names())}
@@ -182,12 +191,9 @@ def self_test(report_path: str) -> int:
         """The same two frames on the GPU, when there is one (the CPU check above always runs)."""
         import warp as wp
 
-        from ..core.commands import Engine
-
         if not wp.is_cuda_available():
             return {"skipped": "no CUDA device"}
-        e = Engine()
-        e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cuda:0")
+        e = tank("cuda:0")
         stats = e.step(2)
         return {"frame": stats["frame"], "device": str(e.sim.device)}
 
@@ -482,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("orrun-fx")
+    if not compiled_core_works():
+        return 1
     preload_native_libraries()
     if args.components:
         from ..components.store import write_settings
@@ -535,6 +543,23 @@ def main(argv: list[str] | None = None) -> int:
     elif start is None:
         offer_first_run(w)  # with the start screen up, its "This PC" card offers setup instead of a second window
     return app.exec()
+
+
+def compiled_core_works() -> bool:
+    """Whether the compiled core loads. Nothing runs without it, so the person is told at the start and the app closes."""
+    from ..core import native
+
+    try:
+        native.core("transform_points")
+        native.core("FIELD_PROGRAM")  # an older core lacks it, and could not read today's fields
+        return True
+    except native.NativeCoreMissing as e:
+        from PySide6.QtWidgets import QMessageBox
+
+        print(e, file=sys.stderr)
+        QMessageBox.critical(None, "A part of the app is missing",
+                             f"The app can't start: its compiled core is missing or too old. Installing the app again puts it back.\n\n{e}")
+        return False
 
 
 def load_prefs():

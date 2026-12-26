@@ -54,7 +54,7 @@ def test_terrain_bench_big_shot_map_card_and_bottom_frame(app, win):
     shot = st.shot_rect()
     assert shot.height() >= 0.60 * st.host.height()
     lay = st.pin_lay()
-    assert lay is not None and lay.frame.left() > st.rail_right()  # the frame starts right of the rail
+    assert lay is not None and lay.frame.left() == st.low_x()  # flush with the bottom arm it grows out of
     assert set(st.pinned_names()) == {"Graph", "Spreadsheet"}  # Build is a page of the sidebar
     assert card.isVisible() and shot.contains(card.geometry())
     assert card.geometry().right() == st.right_x() and card.y() == st.top_y()  # top right of the shot

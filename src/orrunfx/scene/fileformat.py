@@ -7,8 +7,7 @@ migration step from the file's version up to ``FORMAT_VERSION``, in order; a fil
 refused with a clear message instead of being half read. Files saved before versions existed are version 0.
 
 To change the format: bump ``FORMAT_VERSION``, add ``MIGRATIONS[old] = step`` that turns a version ``old``
-dict into a version ``old + 1`` dict (pure data, no imports of app code that may change later), and save
-a file of the old version under ``tests/data/scenes/`` so the corpus test keeps opening it forever.
+dict into a version ``old + 1`` dict (pure data, no imports of app code that may change later).
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 50
+FORMAT_VERSION = 52
 
 
 class FormatError(ValueError):
@@ -254,14 +253,13 @@ def _v22_to_v23(d: dict) -> dict:
 
 def _v23_to_v24(d: dict) -> dict:
     """Format 24: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
-    through each other; those keep doing so. Their rigid bodies and hair stay on the solvers the shot was made with
-    (``settings.rigid_engine``, ``settings.hair_engine``)."""
+    through each other; those keep doing so. Their hair stays on the solver the shot was made with
+    (``settings.hair_engine``)."""
     st = d.setdefault("settings", {}) if d.get("settings") is None else d["settings"]
     if st is None:
         st = d["settings"] = {}
     if isinstance(st, dict):
         st.setdefault("sims_together", False)
-        st.setdefault("rigid_engine", "newton")
         st.setdefault("hair_engine", "warp")
     return d
 
@@ -410,13 +408,44 @@ def _v39_to_v40(d: dict) -> dict:
     return d
 
 
-def _as_is(d: dict) -> dict:
-    """A format number taken by another change; nothing here differs."""
+def _v40_to_v41(d: dict) -> dict:
+    """Format 41: modifiers and extrapolation on node and rig channels (a node's ``curves``), more modifiers and settings on all of
+    them, ``constraints`` in objects' settings, ``sounds`` of the scene (docs/plans/motion-cleanup.md). Older files have none."""
     return d
 
 
-def _v49_to_v50(d: dict) -> dict:
-    """Format 50: ``outfits``, sewn clothes fitted to people made in the app (cloth/worn.py). Older files have none,
+def _v41_to_v42(d: dict) -> dict:
+    """Format 42: painted areas (My Map's ``area`` marks), Terrain Snow and Terrain Cover nodes, and sand, snow and mud of any shape
+    or poured from it (``mpm_bodies[].flow`` and its settings); cloth that tears (``tear`` and ``cut_by`` of garments and straps);
+    gas sources of any shape, aimed and with trails; ``breakables[].cracks``, Hits and Burst from Hits nodes. Older files have none."""
+    return d
+
+
+def _views(d: dict) -> dict:
+    """Format 46: ``views``, saved places to look from (core/view_commands.py). Older files have none."""
+    d.setdefault("views", [])
+    return d
+
+
+def _v44_to_v45(d: dict) -> dict:
+    """Format 45: what a lamp has on it (``lighting.lights[]``: gel, pattern, flaps, photometric file, how much it lights by kind of
+    surface, whether the camera sees it, portal) and ``lighting.blockers``. Older files have none; an older build would leave them out.
+    ``cast_shadow`` does what it says in renders now. Older files stored it while nothing read it: they are lit as they were."""
+    lighting = d.get("lighting")
+    lights = lighting.get("lights") if isinstance(lighting, dict) else None
+    for li in lights if isinstance(lights, list) else ():
+        if isinstance(li, dict) and li.get("cast_shadow") is False:
+            li["cast_shadow"] = True
+    return d
+
+
+def _v50_to_v51(d: dict) -> dict:
+    """Format 51: ``characters[].armor``, the choices of the plate armor a character wears. Older files have none."""
+    return d
+
+
+def _v51_to_v52(d: dict) -> dict:
+    """Format 52: ``outfits``, sewn clothes fitted to people made in the app (cloth/worn.py). Older files have none,
     and hold no one's arms clear of their body (``characters[].arm_room`` 0). Renders draw garments smoothed, with a thickness and their stitches; older files keep the plain sheet they rendered with."""
     for g in _list(d, "garments"):
         g.setdefault("solidify", False)
@@ -427,6 +456,36 @@ def _v49_to_v50(d: dict) -> dict:
 
 # settings that change a render, which format 32 kept and nothing read (scene/object_props.py)
 WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmission", "ray_volume", "ray_shadow", "holdout", "shadow_catcher")
+
+
+def _v46_to_v47(d: dict) -> dict:
+    """Format 47: ``settings.rigid_engine`` and ``settings.hair_engine`` are gone, and the old Newton rigid engine and
+    Warp hair engine with them, and so is ``gas_domains[].engine`` with the Warp gas engine. Every file's rigid bodies,
+    breakables, hair and smoke run on the one solver each has, so a shot made with an old engine can move differently
+    when it is simulated again."""
+    st = d.get("settings")
+    if isinstance(st, dict):
+        st.pop("rigid_engine", None)
+        st.pop("hair_engine", None)
+    # the Warp gas engine had no flame vorticity and no outward push: what was set for them did nothing, and still does
+    domains = [g for g in _list(d, "gas_domains") if isinstance(g, dict)]
+    old = [g for g in domains if g.pop("engine", None) == "warp"]
+    for g in old:
+        g["flame_vorticity"] = 0.0
+    if old and len(old) == len(domains):
+        for g in _list(d, "gas_sources"):
+            if isinstance(g, dict):
+                g["push_out"] = 0.0
+    graph = d.get("graph")
+    nodes = graph.get("nodes") if isinstance(graph, dict) else None
+    nodes = [n for n in nodes.values() if isinstance(n, dict)] if isinstance(nodes, dict) else []
+    airs = [n for n in nodes if n.get("type") in ("gas_domain", "pyro_preset")]
+    old = [n for n in airs if n.get("version") in (1, 2)]
+    for n in (*old, *(n for n in nodes if n.get("type") == "gas_source" and old and len(old) == len(airs))):
+        for key in ("flame_vorticity", "push_out"):
+            if isinstance(n.get("params"), dict) and key in n["params"]:
+                n["params"][key] = 0.0
+    return d
 
 
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
@@ -453,7 +512,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     20: ("character keys become frame channels (same playback)", _v20_to_v21),
     21: ("matched points between bodies (none in older files)", _v21_to_v22),
     22: ("where placed library assets came from (none in older files)", _v22_to_v23),
-    23: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v23_to_v24),
+    23: ("sand, water and smoke pass through each other in older files", _v23_to_v24),
     24: ("weather: clouds, rain, snow, wet ground (none in older files)", _v24_to_v25),
     25: ("simulated muscle, fat and skin (no character of an older file has it)", _v25_to_v26),
     26: ("glare and energy effects (none in older files)", _v26_to_v27),
@@ -470,8 +529,15 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     37: ("a night sky, and moves from here to there (none in older files)", _v37_to_v38),
     38: ("nothing is attached or grouped: older files only noted it", _v38_to_v39),
     39: ("characters' ready outfits (none in older files)", _v39_to_v40),
-    **{v: ("nothing to change", _as_is) for v in range(40, 49)},
-    49: ("sewn outfits on people (none in older files); garments render as the plain sheet they were", _v49_to_v50),
+    40: ("modifiers on every channel, look at and follow path, sounds on the timeline (none in older files)", _v40_to_v41),
+    41: ("painted snow and ground, and sand that pours (none in older files)", _v41_to_v42),
+    **{v: ("nothing: the number was never used", lambda d: d) for v in range(42, 44)},
+    44: ("patterns, gels, flaps and portals on lamps, and blockers (none in older files)", _v44_to_v45),
+    45: ("saved views (none in older files)", _views),
+    46: ("rigid bodies, breakables, hair and smoke each run on their one solver (the old engines are gone)", _v46_to_v47),
+    **{v: ("nothing: the number was never used", lambda d: d) for v in range(47, 50)},
+    50: ("characters' plate armor (none in older files)", _v50_to_v51),
+    51: ("sewn outfits on people (none in older files); garments render as the plain sheet they were", _v51_to_v52),
 }
 
 

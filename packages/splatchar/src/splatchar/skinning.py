@@ -10,7 +10,11 @@ from .skeleton import Skeleton
 
 def world_transforms(sk: Skeleton, local: np.ndarray) -> np.ndarray:
     """World matrices from parent-relative ones (J, 4, 4), column vectors."""
-    out = np.empty_like(np.asarray(local, np.float64))
+    local = np.asarray(local, np.float64)
+    if getattr(sk, "collar", 0.0):
+        local = local.copy()
+        local[:, :3, :3] = sk.settle(local[:, :3, :3])
+    out = np.empty_like(local)
     for i, p in enumerate(sk.parents):
         out[i] = local[i] if p < 0 else out[p] @ local[i]
     return out

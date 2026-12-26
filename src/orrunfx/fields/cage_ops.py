@@ -15,14 +15,9 @@ import numpy as np
 
 from . import cage_features as CF
 from . import features as F
-from .model import FieldError
 
 PROMOTABLE = ("box", "cylinder", "cone", "sphere", "capsule", "torus")
 CAGE_LEVELS = 3
-
-
-class _Err(FieldError):
-    pass
 
 
 def _ce():
@@ -234,11 +229,6 @@ def run(w, op: dict, feat: F.Feature, more: list[F.Feature], v) -> None:
     except CE.CageError as e:
         raise _op_error(str(e)) from None
     _write(w, shape, out)
-
-
-def _sharp(cv, e) -> bool:
-    e = (min(e), max(e))
-    return e in cv.cage.creases
 
 
 def _part_verts(c) -> list[int]:

@@ -12,6 +12,8 @@ import asyncio
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from mcp import Client
+import pytest
+
 from orrunfx_strategies import SIM_RUNNING, command_call, garbage, nasty_text
 
 from orrunfx_testing import examples
@@ -41,6 +43,7 @@ calls = st.one_of(
 )
 
 
+@pytest.mark.usefixtures("vulkan")
 @settings(max_examples=examples(60))
 @given(data=st.data())
 def test_mcp_server_survives_anything(data):

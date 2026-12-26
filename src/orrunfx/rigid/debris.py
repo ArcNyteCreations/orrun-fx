@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Debris chunks and dust for the Slang rigid solver (rb_debris_* in shaders/rigid.slang): the same pools and look as
-destruction/debris.py, stepped with the bodies."""
+"""Debris chunks and dust for the rigid solver (rb_debris_* in shaders/rigid.slang), stepped with the bodies: small
+fragments and dust points thrown out where a bond breaks. They do not push the pieces back."""
 
 from __future__ import annotations
 

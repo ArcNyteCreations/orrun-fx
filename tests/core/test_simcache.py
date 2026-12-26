@@ -160,6 +160,7 @@ def _diff(a: dict, b: dict) -> list[str]:
     return [k for k in a if k not in b or a[k].shape != b[k].shape or not np.array_equal(a[k], b[k], equal_nan=a[k].dtype.kind in "fc")]
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_an_edited_key_resims_from_the_checkpoint_before_it_and_matches_a_fresh_run(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "CHECKPOINT_FRAMES", 10)
     p = tmp_path / "shot.orc"
@@ -181,6 +182,7 @@ def test_an_edited_key_resims_from_the_checkpoint_before_it_and_matches_a_fresh_
     assert np.array_equal(frames[40]["bodies"], ref.sim.solvers["rigid"].body_transforms())
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_second_edit_after_a_carry_on_resumes_again(tmp_path, monkeypatch):
     """The cut drops checkpoints that later ones were deduplicated against: the next checkpoint writes in full."""
     monkeypatch.setattr(C, "CHECKPOINT_FRAMES", 10)
@@ -196,6 +198,7 @@ def test_a_second_edit_after_a_carry_on_resumes_again(tmp_path, monkeypatch):
     assert not _diff(_snap(_run(copy.deepcopy(c), 40)), _snap(e2))
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_an_edit_at_frame_0_starts_over(tmp_path):
     p = tmp_path / "shot.orc"
     r = _run(_pusher_scene(), 12, p)
@@ -206,6 +209,7 @@ def test_an_edit_at_frame_0_starts_over(tmp_path):
     assert S.prepare_resume(p, a, b, FPS) is None and not p.exists()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_checkpoints_get_sparser_when_they_cost_too_much(monkeypatch, tmp_path):
     monkeypatch.setattr(C, "CHECKPOINT_FRAMES", 2)
     monkeypatch.setattr(C, "CHECKPOINT_SHARE", 0.0)  # every checkpoint "costs too much"
@@ -216,6 +220,7 @@ def test_checkpoints_get_sparser_when_they_cost_too_much(monkeypatch, tmp_path):
     assert len(got) >= 3 and (gaps[1:] >= gaps[:-1]).all() and gaps[-1] > 2, got
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_view_freezing_is_not_saved_in_a_checkpoint():
     e = _run(_pusher_scene(), 2)
     arrays, scalars = K.snapshot(e.sim)
@@ -334,6 +339,7 @@ def test_an_expression_reading_a_changed_value_re_sims_from_where_it_differs():
     assert no_reader == 99 and with_reader == 0
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_bake_after_an_edit_says_where_it_carried_on_from(tmp_path, monkeypatch):
     """C2 for the bake: an edited key re-bakes from its checkpoint (resim_from), a frame-0 edit says why it starts over."""
     monkeypatch.setenv("ORRUNFX_CHECKPOINT_FRAMES", "6")
@@ -347,6 +353,23 @@ def test_a_bake_after_an_edit_says_where_it_carried_on_from(tmp_path, monkeypatc
     e.scene.settings.gravity = (0.0, 0.0, -5.0)
     out = e.bake(30, p)
     assert out["status"] == "done" and out["resim_from"] == 0 and "frame 0" in out["resim_reason"]
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_bake_from_the_old_rigid_engine_starts_over(tmp_path, monkeypatch):
+    """Its boxes moved on Newton: carrying on would join two engines' frames in one shot."""
+    monkeypatch.setenv("ORRUNFX_CHECKPOINT_FRAMES", "6")
+    e = Engine()
+    e.scene = _pusher_scene(0.6)
+    p, saved = str(tmp_path / "b.orc"), tmp_path / "b.scene.json"
+    assert e.bake(14, p)["status"] == "done"
+    d = json.loads(saved.read_text())
+    d["format"]["version"] = 46
+    for engine, start in (("slang", False), ("newton", True)):
+        d["settings"]["rigid_engine"] = engine
+        saved.write_text(json.dumps(d))
+        assert S.made_on_old_rigid(saved) is start
+    assert e.bake(14, p)["resim_from"] == 0
 
 
 @pytest.mark.parametrize("material", ["packed_snow", "mud"])

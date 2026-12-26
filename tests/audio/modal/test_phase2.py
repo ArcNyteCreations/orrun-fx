@@ -167,6 +167,7 @@ def drop_scene(material="steel", he=(0.15, 0.015, 0.015)):
     return s
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_floor_gets_its_own_stem_and_can_be_switched_off(tmp_path):
     r = simulate_and_render(drop_scene(), 0.6, tmp_path / "a", {"thing": "steel"}, SoundSettings(**FAST))
     assert set(r["peak_pa"]) == {"thing", "ground"} and r["peak_pa"]["ground"] > 0
@@ -177,6 +178,7 @@ def test_floor_gets_its_own_stem_and_can_be_switched_off(tmp_path):
     assert set(r["peak_pa"]) == {"thing"}
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_resting_on_the_floor_quiets_an_object(tmp_path):
     kw = dict(floor=False, click=False, max_modes=24)
     simulate_and_render(drop_scene(), 1.0, tmp_path / "held", {"thing": "steel"}, SoundSettings(**kw))
@@ -186,6 +188,7 @@ def test_resting_on_the_floor_quiets_an_object(tmp_path):
     assert held["t60"] < 0.5 * free["t60"]
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_wood_knocks_and_steel_rings(tmp_path):
     out = {}
     for mat in ("wood", "steel"):
@@ -196,6 +199,7 @@ def test_wood_knocks_and_steel_rings(tmp_path):
     assert out["wood"]["partials"][0][0] < out["steel"]["partials"][0][0]  # and wood is the lower voice
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_dragging_makes_sound_only_while_it_slides(tmp_path):
     def scene():
         s = Scene(settings=Settings(device="cpu"))
@@ -219,6 +223,7 @@ def test_dragging_makes_sound_only_while_it_slides(tmp_path):
     assert r["peak_pa"]["plate"] < 0.5 * during  # only the plate settling at the start is left
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_room_option_writes_a_wetter_longer_mix(tmp_path):
     r = simulate_and_render(drop_scene(), 0.6, tmp_path, {"thing": "steel"}, SoundSettings(room="workshop", **FAST))
     dry, _ = wav.read(r["files"]["mix"])
@@ -226,6 +231,7 @@ def test_room_option_writes_a_wetter_longer_mix(tmp_path):
     assert len(wet) > len(dry) and np.abs(wet[len(dry) :]).max() > 0
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_render_sound_command_takes_the_new_options(tmp_path):
     from orrunfx.core.commands import CommandError, Engine
 

@@ -99,19 +99,19 @@ first fibre sleeps.
 
 ## Rigid sleeping
 
-`solvers/rigid_sleep.py`. A body is quiet when its speed is under 2 cm/s and 0.1 rad/s at the end of a
+`rigid/sleep.py`. A body is quiet when its speed is under 2 cm/s and 0.1 rad/s at the end of a
 frame and it moved less than that over the frame. Islands are built once a frame from the last contacts,
 unbroken glue bonds, joints and what already sleeps together (connected components). An island where every
-body has been quiet for 0.5 s falls asleep: flagged kinematic, velocity zero. Newton then gives it infinite
-mass in contacts, does not integrate it, and its broad phase (`include_static_kinematic_pairs=False`) drops
-every sleeper-sleeper and sleeper-ground pair, which is where a pile's cost was.
+body has been quiet for 0.5 s falls asleep: flagged as still, velocity zero. The solver then gives it infinite
+mass in contacts, does not move it, and drops every sleeper-sleeper and sleeper-ground pair, which is where a
+pile's cost was.
 
 Wake, every substep on the device: an awake body in contact with a sleeper wakes the sleeper's whole
 island before the solve; a coupled force (water, cloth) that differs from the one it fell asleep under by
 more than a tenth of its weight wakes it too. Glue between two sleepers is not solved and keeps its last
 force reading, so a hanging sign's bolts still report its weight.
 
-| Settled pile, CPU | Awake | Asleep |
+| Settled pile, CPU (measured on the old Newton engine) | Awake | Asleep |
 | --- | ---: | ---: |
 | 128 boxes in two layers, ms a frame | 34.8 | 3.7 |
 | 36 boxes (the `serial` speed test), ms a frame | 8.0 | 1.3 |
@@ -121,8 +121,7 @@ gate (rigid, SPH, gas) runs on the 4090 with every merge to main; its pass 1 tim
 
 Tests (`tests/solvers/test_rigid_sleep.py`): identical while nothing sleeps; a pile sleeps and rests where
 it would awake (2 mm); a dropped box wakes the pile and lands on it (5 mm of the awake run); a coupled force
-wakes a sleeper; a glued wall sleeps whole and still breaks when a slug lands on it; frame graphs replay
-sleeping exactly; reset wakes everything; old files load with sleep off.
+wakes a sleeper; a glued wall sleeps whole and still breaks when a slug lands on it; reset wakes everything; old files load with sleep off.
 
 ## Gas tile index
 
@@ -151,12 +150,12 @@ fine slot and 8 child slots per coarse slot; coarse levels persist and follow th
 instead of being rebuilt. The index buffers stay on the device and a tile change writes only the entries that
 changed (one scatter dispatch), so a change costs the change, not the index. Slots are unchanged (persistent,
 lowest free first, new tiles in domain order), so every field is bit-identical to the box map
-(`python -m orrunfx.gas.index_gate`: field hashes of 8 scenes, every field and coarse level, both engines). The
+(`python -m orrunfx.gas.index_gate`: field hashes of 8 scenes, every field and coarse level). The
 Warp twin probes the hash for every lookup (it is the CPU reference). Index memory: ~190 B per active tile
 (hash 32, neighbours 108, coordinates 12), whatever the distance between fires (test: two campfires 1 km apart
 on a diagonal, < 100 kB; the box map was ~100 MB). Lavapipe, smoke column dx 0.04: 0.164-0.171 s a step before,
 0.155-0.159 s after; building the kernels takes ~0.8 s longer (the hash probe in the advection kernels).
-GPU (MoonHome RTX 4080, slang-render run 50528490588, `gas/index_gate_gpu.py`: branch and main in turn on one
+GPU (MoonHome RTX 4080, slang-render run 50528490588: branch and main in turn on one
 GPU): all 8 gate scenes bit-identical to main. Step times on that Windows PC were too noisy to rank by medians
 (the same build swung 40-470 ms a step between two passes); the fastest step of each pass, main against branch:
 plume column dx 0.04 27.8 / 38.9 ms against 18.2 / 25.0 ms, dx 0.02 47.2 / 450 ms against 27.9 / 355 ms, so the

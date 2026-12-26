@@ -46,7 +46,7 @@ def straight_fibre(n: int, length: float, radius: float = 40e-6, kind_name: str 
 def cantilever(n: int = 49, length: float = 0.03, radius: float = 40e-6) -> dict:
     """A straight hair clamped level at its root sags under gravity; Euler-Bernoulli for the free length
     (the clamp holds the first segment)."""
-    s = FibreSolver(straight_fibre(n, length, radius), FibreParams(hold=0.0, damping=20.0, drag=0.0), device="cpu")
+    s = FibreSolver(straight_fibre(n, length, radius), FibreParams(hold=0.0, damping=20.0, drag=0.0))
     for _ in range(48):
         s.step(1 / FPS)
     tip = -s.points()[0, -1, 2]
@@ -59,7 +59,7 @@ def cantilever(n: int = 49, length: float = 0.03, radius: float = 40e-6) -> dict
 
 def free_swing_energy(seconds: float = 10.0) -> dict:
     """A 10 cm hair released level, no damping, no air: total energy must not grow."""
-    s = FibreSolver(straight_fibre(25, 0.1), FibreParams(hold=0.0, damping=0.0, drag=0.0), device="cpu")
+    s = FibreSolver(straight_fibre(25, 0.1), FibreParams(hold=0.0, damping=0.0, drag=0.0))
     e0 = s.energy()
     hi = e0
     for _ in range(int(seconds * FPS)):
@@ -121,14 +121,16 @@ def speed(guides: int = 20_000, frames: int = 12) -> dict:
     st, body = head_setup(guides)
     s = FibreSolver(st, FibreParams(), body=body)
     s.step(1 / FPS)  # compile
-    import warp as wp
-
-    wp.synchronize()
+    s.points()
     t0 = time.perf_counter()
     for _ in range(frames):
         s.step(1 / FPS)
-    wp.synchronize()
-    return {"device": s.device, "guides": guides, "points": int(s.n), "ms_per_frame": (time.perf_counter() - t0) / frames * 1000}
+    s.points()  # waits for the last step
+    dt = time.perf_counter() - t0
+    from ..core.vulkan_backend import is_cpu_adapter
+    from ..simkit.device import sim_device
+
+    return {"device": "cpu" if is_cpu_adapter(sim_device().info.adapter_name, 0) else "gpu", "guides": guides, "points": int(s.n), "ms_per_frame": dt / frames * 1000}
 
 
 def run(guides: int = 2000, speed_guides: int = 20_000) -> dict:
@@ -146,7 +148,7 @@ def run(guides: int = 2000, speed_guides: int = 20_000) -> dict:
         "keeps out of the head in a 2 g shake": res["shake"]["p1_mm"] >= LIMITS["shake_p99_mm"],
         "no energy gain": res["energy"]["gain"] <= LIMITS["energy_gain"],
     }
-    if sp and sp["device"] == "cuda":
+    if sp and sp["device"] == "gpu":
         res["checks"]["20k guides fast on the GPU"] = sp["ms_per_frame"] <= LIMITS["ms_per_frame_20k_gpu"]
     res["passed"] = all(res["checks"].values())
     return res

@@ -140,7 +140,7 @@ class BrickCommands:
 
         op, blend, strength = self._edit_args(op, blend, strength)
         try:
-            brush = GN.check_brush(brush if isinstance(brush, dict) else {})
+            brush = GN.check_brush(brush if isinstance(brush, dict) else {}, op)
         except (KeyError, TypeError, ValueError) as e:
             raise _err(f"brush: {e}") from None
         g = self.brick_gen(name)
@@ -199,4 +199,3 @@ class BrickCommands:
         self.scene.bricks = [dict(b) for b in self.scene.bricks if b["name"] != name]
         self._trim_undo()  # the step now holds the only copy of the object's pages
         return self.list_bricks()
-

@@ -259,6 +259,37 @@ Targets sheets_over_fs(BgOut i) {
     return t;
 }
 
+// ---------------------------------------------------------------- reference pictures
+struct PictureArgs {
+    Texture2D<float4> image;
+    SamplerState lin;
+    float4 corner[4];  // lower left, lower right, upper right, upper left
+    float4 how;  // x opacity, y 1: behind everything
+};
+ParameterBlock<PictureArgs> PictureIn;
+struct PictureOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+
+[shader("vertex")]
+PictureOut picture_vs(uint vid : SV_VertexID) {
+    const uint at[6] = { 0, 1, 2, 0, 2, 3 };
+    const float2 uv[4] = { float2(0, 1), float2(1, 1), float2(1, 0), float2(0, 0) };
+    PictureOut o;
+    o.pos = mul(F.view_proj, float4(PictureIn.corner[at[vid]].xyz, 1.0));
+    if (PictureIn.how.y > 0.0) o.pos.z = o.pos.w * 0.99999;
+    o.uv = uv[at[vid]];
+    return o;
+}
+
+[shader("fragment")]
+Targets picture_fs(PictureOut i) {
+    Targets t;
+    t.color = PictureIn.image.Sample(PictureIn.lin, i.uv);
+    t.color.a *= PictureIn.how.x;
+    if (t.color.a < 0.004) discard;
+    t.normal = 0.0;
+    return t;
+}
+
 // The outline round the selected object: ``mask`` is that object drawn alone (its normal target: alpha 0 = not there)
 struct OutlineArgs { Texture2D<float4> mask; float4 line; float4 key; float width; float pad; };
 ParameterBlock<OutlineArgs> OutlineIn;

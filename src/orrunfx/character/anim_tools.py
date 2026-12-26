@@ -182,6 +182,8 @@ class AnimTools:
         def _fps_scale(self, kind, obj) -> float: ...
         def _check_character_value(self, path: str, target: str, value: Any) -> None: ...
         def set_keyframes_many(self, edits: list) -> dict: ...
+        def _channel_now(self, kind, target, obj, path) -> Any: ...
+        def _write_channel(self, label: str, kind, owner, target, obj, path, ch) -> None: ...
         _undo: list
 
     # ------------------------------------------------------------------ helpers
@@ -211,7 +213,7 @@ class AnimTools:
         except (KeyError, TypeError, ValueError) as e:
             raise _err(f"{c.name}: {e}") from None
         self._checkpoint(label)
-        for n in ("keys", "channels", "layers", "contacts", "live", "speech", "hairstyle", "outfit", "package"):
+        for n in ("keys", "channels", "layers", "contacts", "live", "speech", "hairstyle", "outfit", "armor", "package"):
             if n in fields:
                 setattr(c, n, getattr(fresh, n))
         self._tools_done(c)
@@ -491,7 +493,7 @@ class AnimTools:
             raise _err("edits: {path: [[frame, value, interpolation], ...]}")
         if blend not in (None, "curves"):
             raise _err("blend: 'curves', or leave it out")
-        nodes, chars = [], {}
+        nodes, chars, others = [], {}, []
         for path, ks in edits.items():
             kind, owner, target, obj = self._anim_owner(path)
             try:
@@ -510,7 +512,7 @@ class AnimTools:
                         self._check_character_value(path, target, K.value(k))
                 chars.setdefault(owner, {})[target] = K.scale_time(ks, self._fps_scale(kind, obj))
             else:
-                raise _err(f"{path}: anim_edit_keys takes node and character channels (rig poses: anim_set_key)")
+                others.append((kind, owner, target, obj, path, ks))
         fresh = {}
         for owner, new in chars.items():
             c = self._find(owner)
@@ -554,7 +556,18 @@ class AnimTools:
             for owner, (chans, how, rest) in fresh.items():
                 self._edit_character_keys(self._find(owner), chans, how, rest)
                 self._tools_done(self._find(owner))
+        for kind, owner, target, obj, path, ks in others:  # rig poses, and channels of the scene itself
+            old = self._channel_now(kind, target, obj, path)
+            ch = None if not ks else dict(old, keys=ks) if isinstance(old, dict) else ks
+            self._write_channel(f"edit keys {path}", kind, owner, target, obj, path, ch)
+        self._merge_steps(last)
         return {"channels": len(edits), "blend": {o: x[1] for o, x in fresh.items()}}
+
+    def _merge_steps(self, last) -> int | None:
+        """What was done since the undo step ``last`` (None: there was none) is one step; its number."""
+        i = 0 if last is None else next((k + 1 for k in range(len(self._undo) - 1, -1, -1) if self._undo[k] is last), len(self._undo))
+        del self._undo[i + 1 :]
+        return i if i < len(self._undo) else None
 
     @staticmethod
     def _edit_character_keys(c, chans: dict, how: str, rest: list[float]) -> None:

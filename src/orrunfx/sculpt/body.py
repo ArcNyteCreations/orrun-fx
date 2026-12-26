@@ -62,7 +62,7 @@ def resized(ch, lengths: dict | None):
             if p == j:
                 local[c][:3, 3] *= s
     out = copy.copy(ch)
-    out.skeleton = Skeleton(list(sk.joints), list(sk.parents), world_transforms(sk, local))
+    out.skeleton = Skeleton(list(sk.joints), list(sk.parents), world_transforms(sk, local), sk.collar)
     specs = []
     for spec in ch.joint_specs:
         s = float(lengths.get(spec.joint, 1.0))
@@ -146,9 +146,6 @@ class BodyState:
     def rotation(self, joint: str, posed: bool = True) -> np.ndarray:
         j = self.ch.skeleton.index(joint)
         return (self.world if posed else self.rest_world)[j][:3, :3]
-
-    def is_rest(self) -> bool:
-        return not self.pose and not self.activations
 
     def key(self) -> str:
         import json
@@ -479,4 +476,3 @@ class SculptedBody:
         return self.state.key() + "|" + "|".join(
             f"{ly.name}:{ly.tissue}:{ly.opacity}:{ly.driver}:" + ",".join(f"{k}={g.digest()}" for k, g in ly.grids.items())
             for ly in self.layers)  # fmt: skip
-

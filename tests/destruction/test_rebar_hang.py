@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 from orrunfx.core.commands import Engine
 from orrunfx.scene.scene import Joint
@@ -44,6 +45,7 @@ def _beam(bonded: bool) -> tuple[float, int]:
     return float((vol * held).sum() / vol.sum()), len(z)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_broken_reinforced_concrete_hangs_on_its_rebar():
     held, pieces = _beam(bonded=True)
     assert pieces >= 12
