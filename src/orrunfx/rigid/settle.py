@@ -17,7 +17,7 @@ import numpy as np
 
 from ..simkit.prims import Kernels, buffer
 from .core import Part, Plane, RigidCore
-from .field_parts import GRID, _hull, _surface, convex_parts
+from .field_parts import GRID, _hull, _surface, convex_parts, sampled
 from .hull import Hull
 
 STEP = 1.0 / 60.0  # [s] a frame of the fall
@@ -25,6 +25,7 @@ CORNERS = 48  # of one convex solid: a finer one falls no better and takes far l
 PARTS = 20  # convex solids a falling thing may be made of
 ROUGH = 0.02  # how far they may bulge out of it, of its size
 FULL = 0.9  # a thing that fills this much of its hull falls as its hull
+TRIED = 400  # points that say where to cut one
 TILE_PARTS = 24  # and one tile of what it falls on
 TILE = 5.0  # a tile of a large thing is this many sizes of what falls on it
 MOST_TILES = 160
@@ -265,10 +266,11 @@ def solids(shape, how: str = "compound", most: int = PARTS) -> list[Hull]:
     """The convex solids that stand for a shape: ``hull`` is one round all of it, which will do for a nearly convex one (an apple with
     the hollow at its stem) as well."""
     try:
-        whole = convex_parts(shape, 1)
+        points = sampled(shape)
+        whole = convex_parts(shape, 1, points=points)
         if how == "hull" or _full(shape, whole[0]) > FULL:
             return [_coarse(h) for h in whole]
-        return [_coarse(h) for h in convex_parts(shape, most, ROUGH)]
+        return [_coarse(h) for h in convex_parts(shape, most, ROUGH, points, TRIED)]
     except ValueError as e:
         raise SettleError(str(e)) from None
 
@@ -324,7 +326,7 @@ def tiles(shape, lo, hi, size: float, room: int, places: tuple[np.ndarray, np.nd
     for k in at:
         lo_k = a + k * step
         try:
-            out += [_coarse(h) for h in convex_parts(_Tile(shape, lo_k, lo_k + step), TILE_PARTS)]
+            out += [_coarse(h) for h in convex_parts(_Tile(shape, lo_k, lo_k + step), TILE_PARTS, tried=TRIED)]
         except ValueError:  # the surface only grazes its corner
             continue
     return out

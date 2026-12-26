@@ -77,15 +77,24 @@ def _hull(points: np.ndarray, corners: int = CORNERS) -> Hull | None:
     return h if h.volume > 0 and np.all(np.isfinite(h.inertia)) else None
 
 
-def convex_parts(f, max_parts: int = MAX_PARTS, tolerance: float = TOLERANCE) -> list[Hull]:
-    """Convex solids that fill the field ``f`` (its ``distance`` and ``bounds``), each about its own ``com``.
-    ``tolerance``: how far one may bulge out of the field, of its size."""
+def sampled(f) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What ``convex_parts`` works on, for asking it more than once about the same field."""
     lo, hi = (np.asarray(x, float) for x in f.bounds())
     size = float(np.max(hi - lo))
     if not np.isfinite(size) or size <= 0:
         raise ValueError("the field is empty or endless: nothing to collide with")
+    return _surface(f, lo, hi, size / GRID)
+
+
+def convex_parts(f, max_parts: int = MAX_PARTS, tolerance: float = TOLERANCE, points: tuple | None = None, tried: int = 1500) -> list[Hull]:
+    """Convex solids that fill the field ``f`` (its ``distance`` and ``bounds``), each about its own ``com``.
+    ``tolerance``: how far one may bulge out of the field, of its size. ``points``: ``sampled(f)``; ``tried``: how many
+    of them a cut is judged by."""
+    points = sampled(f) if points is None else points
+    lo, hi = (np.asarray(x, float) for x in f.bounds())
+    size = float(np.max(hi - lo))
     cell = size / GRID
-    skin, core, out = _surface(f, lo, hi, cell)
+    skin, core, out = points
     whole = _hull(np.concatenate([skin, core]))
     if whole is None:
         raise ValueError("the field has no surface to collide with")
@@ -99,7 +108,7 @@ def convex_parts(f, max_parts: int = MAX_PARTS, tolerance: float = TOLERANCE) ->
             todo.append((err, hull, pts, a, b))
             break
         best = None
-        few = pts[:: max(1, len(pts) // 1500)]
+        few = pts[:: max(1, len(pts) // tried)]
         lo_p, hi_p = pts.min(0), pts.max(0)
         for axis in range(3):
             if hi_p[axis] - lo_p[axis] < 4 * cell:
