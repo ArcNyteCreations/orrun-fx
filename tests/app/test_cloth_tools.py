@@ -254,7 +254,6 @@ def test_size_picker_adds_and_switches_sizes(app, window):
 
 
 def test_hardware_tool_puts_a_field_piece_on_the_cloth(app, window):
-    pytest.importorskip("splatchar")
     from PySide6.QtWidgets import QComboBox
 
     w = window

@@ -48,12 +48,12 @@ the 4090 gate runs listed in each PR.
 | Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
 | Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Solver sleeps once every sheet is still; wakes when a collider comes near | done |
 | Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | done |
-| Muscle rods (splatchar MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | done |
+| Muscle rods (MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | done |
 | Field modeling | Already sparse: 8³ bricks touching the surface | n/a | Nothing to do now | n/a |
 
 ## Muscle sleeping
 
-`splatchar.flesh.muscle_sim.MuscleSim`. When the pose (bone transforms) and the activations are the same as
+`orrunfx.character.core.flesh.muscle_sim.MuscleSim`. When the pose (bone transforms) and the activations are the same as
 last frame and every knot has moved slower than 5 mm/s for 0.25 s, the sim sleeps: `set_pose` and
 `step_frame` return at once and the knots stay where they are. Any pose or activation change wakes it in
 the same call, before the solve. A full body keeps 2-3 mm/s of contact jitter forever, so the speed limit

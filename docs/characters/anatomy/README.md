@@ -6,7 +6,7 @@
 
 ## The field body
 
-Code: `src/splatchar/body.py`, `src/splatchar/fit.py`, organs in `anatomy.py`.
+Code: `src/orrunfx/character/core/body.py`, `src/orrunfx/character/core/fit.py`, organs in `anatomy.py`.
 
 - **Layers.** Inside: bone capsules, organs and muscles, each with its own blend (`PosedBody.inner_sdf`). Outside: every row grown by its fat thickness and all blended with one wide skin blend of 2 cm, so fat fills the hollows between muscles (`PosedBody.sdf`). A round cone grown by t is again a round cone, so `PosedBody.primitives()` hands the GPU the outer rows already grown, plus per-row `fat`, `density` and `softness` for the fat and skin simulation.
 - **Organs** are chains of round cones on a joint. They carry density and softness so the simulation can make a belly jiggle more than a chest. The stand-in has a body wall (pleura, intercostals and peritoneum, which fill between the ribs), lungs, heart, liver and stomach. Organs and ribs have zero fat: they lie inside the body wall and never shape the skin themselves.
@@ -24,7 +24,7 @@ Code: `src/splatchar/body.py`, `src/splatchar/fit.py`, organs in `anatomy.py`.
 
 ## The full human body (Z-Anatomy on MHR)
 
-Code: `src/splatchar/full_body.py`; data `src/splatchar/data/zanatomy_mhr.json` (CC BY-SA 4.0) and `src/splatchar/data/mhr_neutral.json` (Apache-2.0); build scripts in `tools/zanatomy/`.
+Code: `src/orrunfx/character/core/full_body.py`; data `src/orrunfx/character/core/data/zanatomy_mhr.json` (CC BY-SA 4.0) and `src/orrunfx/character/core/data/mhr_neutral.json` (Apache-2.0); build scripts in `tools/zanatomy/`.
 
 `zanatomy_body()` returns a whole human: Meta MHR's 127-joint skeleton and neutral body (LOD 4) as the skeleton and target shape, with every Z-Anatomy bone, muscle and organ inside it.
 
@@ -46,7 +46,7 @@ Status, 11 December 2026: distance-field muscles, the anatomy validator, MCP com
 
 ## Muscles as distance-field clay
 
-Code: `src/splatchar/muscles.py` (numpy reference).
+Code: `src/orrunfx/character/core/muscles.py` (numpy reference).
 
 - **Path.** A muscle runs from its origin, through optional via points, to its insertion. Each point is fixed in a joint's bind frame, so the path follows the skeleton. Via points let a biceps ride over the brachialis and a deltoid wrap the humeral head. Without them, straight lines cut through bone, and the validator says so.
 - **Shape.** The path is cut into 10 round cones (tapered capsules), with radii from the stored profile. Round cones have an exact signed distance (Inigo Quilez's formula).
@@ -57,7 +57,7 @@ Code: `src/splatchar/muscles.py` (numpy reference).
 
 ## The validator
 
-Code: `src/splatchar/anatomy_rules.py`. `validate` runs these rules on every package, and `check_anatomy` runs them alone.
+Code: `src/orrunfx/character/core/anatomy_rules.py`. `validate` runs these rules on every package, and `check_anatomy` runs them alone.
 
 Every rule measures geometry instead of trusting labels. A muscle's action comes from its moment arm: how its path length changes as a joint turns.
 
@@ -87,9 +87,9 @@ Every rule measures geometry instead of trusting labels. A muscle's action comes
 
 ## Data sources and licences
 
-- **Attachments and actions** (`src/splatchar/data/muscle_atlas.json`) are standard anatomical facts written out by us, not copied geometry. Names follow Terminologia Anatomica 2, as listed in Z-Anatomy's `TA2.csv`.
-- **Z-Anatomy** ([models repository](https://github.com/Z-Anatomy/Models-of-human-anatomy)) is CC BY-SA 4.0 and is based on BodyParts3D (CC BY-SA 2.1 Japan). Only two models in it are non-commercial: the inner ear (CC BY-NC-SA 4.0) and the kidney (CC BY-NC 4.0). We exclude both. CC BY-SA 4.0 material may be adapted into GPLv3 work (Creative Commons lists GPLv3 as a compatible licence). The derived data lives in its own file, `src/splatchar/data/zanatomy_mhr.json`, which carries its CC BY-SA 4.0 licence and attribution: "Derived from Z-Anatomy, CC BY-SA 4.0, itself based on BodyParts3D, (c) The Database Center for Life Science, CC BY-SA 2.1 JP. Changes: retargeted to MHR's skeleton and reduced to round-cone chains." Anyone who changes that file must share it under the same licence.
-- **Meta MHR** ([repository](https://github.com/facebookresearch/MHR)) is Apache-2.0. `src/splatchar/data/mhr_neutral.json` holds its neutral body at LOD 4 (points, faces, skin weights) and its skeleton, with the Apache-2.0 notice.
+- **Attachments and actions** (`src/orrunfx/character/core/data/muscle_atlas.json`) are standard anatomical facts written out by us, not copied geometry. Names follow Terminologia Anatomica 2, as listed in Z-Anatomy's `TA2.csv`.
+- **Z-Anatomy** ([models repository](https://github.com/Z-Anatomy/Models-of-human-anatomy)) is CC BY-SA 4.0 and is based on BodyParts3D (CC BY-SA 2.1 Japan). Only two models in it are non-commercial: the inner ear (CC BY-NC-SA 4.0) and the kidney (CC BY-NC 4.0). We exclude both. CC BY-SA 4.0 material may be adapted into GPLv3 work (Creative Commons lists GPLv3 as a compatible licence). The derived data lives in its own file, `src/orrunfx/character/core/data/zanatomy_mhr.json`, which carries its CC BY-SA 4.0 licence and attribution: "Derived from Z-Anatomy, CC BY-SA 4.0, itself based on BodyParts3D, (c) The Database Center for Life Science, CC BY-SA 2.1 JP. Changes: retargeted to MHR's skeleton and reduced to round-cone chains." Anyone who changes that file must share it under the same licence.
+- **Meta MHR** ([repository](https://github.com/facebookresearch/MHR)) is Apache-2.0. `src/orrunfx/character/core/data/mhr_neutral.json` holds its neutral body at LOD 4 (points, faces, skin weights) and its skeleton, with the Apache-2.0 notice.
 - **Range of motion** follows AAOS normal values (Greene and Heckman 1994). **Proportions** follow Drillis and Contini (1966). Both are rounded published numbers.
 - SKEL, SMPL and the other research-licence models are not used.
 

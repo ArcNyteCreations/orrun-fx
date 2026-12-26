@@ -11,7 +11,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
 from orrunfx.core.commands import CommandError, Engine
@@ -23,8 +22,8 @@ WALK = str(DATA / "motion" / "biped_walk.bvh")
 
 @pytest.fixture(scope="module")
 def packages(tmp_path_factory):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     out = {}
     for plan in ("biped", "quadruped"):

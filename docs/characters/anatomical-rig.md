@@ -80,20 +80,20 @@ Memory is the peak of the process (tracemalloc for host, Warp's allocator for de
 
 ### A1. Any skeleton: body plans and automatic muscles
 
-`splatchar.rig.plans` builds a skeleton, joint specs (degrees of freedom, limits, roles) and bone
+`orrunfx.character.core.rig.plans` builds a skeleton, joint specs (degrees of freedom, limits, roles) and bone
 shapes from a **body-plan template**: `biped`, `quadruped`, `hexapod` (six limbs, e.g. four legs and
 two arms), `winged` (biped or quadruped plus wing arms), `serpent`, `centaur`, and a free `custom`
 where limbs are added by spec. Templates take proportions (lengths, girths, number of spine, tail
 and neck segments, digits), so one template makes many species. New joint roles: `tail`, `wing`,
 `digit`, `jaw`, `tentacle`.
 
-`splatchar.rig.automuscle` grows muscles: for every degree of freedom, one or more muscles on each
+`orrunfx.character.core.rig.automuscle` grows muscles: for every degree of freedom, one or more muscles on each
 side of the axis (agonist and antagonist), with origin and insertion on the bones' surfaces, a via
 point over the joint so the moment arm keeps its sign through the range, and a radius from the
 segment's girth. Two-joint muscles (like a biceps or a hamstring) are grown where a template asks
 for them.
 
-Gate A1 (`splatchar.rig.gate`, tests in `packages/splatchar/tests/test_rig_plans.py`):
+Gate A1 (`orrunfx.character.core.rig.gate`, tests in `tests/anatomy/test_rig_plans.py`):
 
 | Check | Threshold | Measured (CPU, Dec 12) |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ checks alone take longer on a full creature, so the time limits above are what w
 room to spare. Skin slide on creature skin is a little behind the human arm (0.63 against 0.6);
 A2 showed that simulated muscles do not change it (see A2).
 
-How it works (`packages/splatchar/src/splatchar/rig/`):
+How it works (`src/orrunfx/character/core/rig/`):
 
 - `plans.py`: templates return a plan as JSON-able data (joints with parent, position, role, kind
   of motion, girth, mirror flag, optional hinge axis and ranges). `build_plan` mirrors the left side,
@@ -133,7 +133,7 @@ How it works (`packages/splatchar/src/splatchar/rig/`):
 
 ### A2. Simulated muscles (the muscle rod solver)
 
-`splatchar.flesh.muscle_sim.MuscleSim`, Warp, CPU and CUDA. Each muscle's round-cone ends
+`orrunfx.character.core.flesh.muscle_sim.MuscleSim`, Warp, CPU and CUDA. Each muscle's round-cone ends
 ("knots") are particles. Per substep:
 
 1. **Inertia.** Free knots keep their velocity. Attachment, tendon and padding knots ride the
@@ -187,7 +187,7 @@ bone, where its ligaments and capsule go taut, and where the muscles on the far 
 stretch, so its limits are coupled (the hip flexes further with the knee bent, because the hamstrings
 go slack) and a ball joint's reach is an irregular cone, not three boxes.
 
-- **Ligaments and capsules as parts.** `splatchar.anatomy.Ligament`: two attachments on two bones
+- **Ligaments and capsules as parts.** `orrunfx.character.core.anatomy.Ligament`: two attachments on two bones
   (joint-local, like muscles), optional via points, a slack length (taut at the end of the range),
   a stiffness, and a kind (`collateral`, `cruciate`, `capsule`, `nuchal`, `wing_web`...). Written in
   anatomy.usda next to muscles. Humans get the main ligaments from the atlas data; creatures get them
@@ -396,7 +396,7 @@ muscles itself (call `grow_ligaments_for` and `fit_two_joint_for`).
 
 ### A3. Activation from motion
 
-`splatchar.rig.activation`: inverse dynamics on the skeleton (segment masses from the field volumes,
+`orrunfx.character.core.rig.activation`: inverse dynamics on the skeleton (segment masses from the field volumes,
 gravity, joint accelerations from the animation, optional contact forces and held weights), then a
 per-frame non-negative least-squares split of each joint torque over the muscles that cross it, using
 their measured moment arms and minimum effort, with optional co-contraction (`brace`) and smoothing.
@@ -517,7 +517,7 @@ Gate A5:
 
 ### A6. Control rig for animators
 
-`splatchar.rig.control` (numpy reference, Warp later if needed): a control rig built from the body
+`orrunfx.character.core.rig.control` (numpy reference, Warp later if needed): a control rig built from the body
 plan. FK controls; analytic two-bone IK with pole; multi-bone IK (FABRIK) for digits and insect legs;
 spline IK for spines, necks, tails and tentacles; foot and paw roll; look-at for heads and eyes;
 IK/FK blend and space switching (world, root, chest, hand). **IK solves inside the joints' anatomical
@@ -622,7 +622,7 @@ channels, settle-after-release, playblast, posed-skin onion ghosts, blend slider
 **Built in A7 part 2** (PR 261): in-betweens blend in degree-of-freedom space and are projected inside the
 limits (scene format 3, `Character.blend`); chain-only IK (human solve 186 -> 23 ms CPU).
 
-**Built in A7 part 3** (splatchar/rig/control.py, core/liveflesh.py, app/scene_dope.py, app/rig_lens.py):
+**Built in A7 part 3** (character/core/rig/control.py, core/liveflesh.py, app/scene_dope.py, app/rig_lens.py):
 
 - True mirror for any skeleton: `control.mirror_map` finds the midplane from the left/right joints
   (`.L/.R`, `l_/r_`, `_l/_r`, `Left/Right`) and, for each degree of freedom, its partner and sign by turning
@@ -644,7 +644,7 @@ limits (scene format 3, `Character.blend`); chain-only IK (human solve 186 -> 23
   device (`ORRUNFX_DEVICE`, else the GPU).
 
 **Built in A7 part 4** (solvers/character.py, character/commands.py, app/scene_dope.py, app/playblast.py,
-core/liveflesh.py, splatchar/rig/drag_gate.py):
+core/liveflesh.py, character/core/rig/drag_gate.py):
 
 - Per-control rows: the Dope Sheet groups the joints into controls (limbs: chains of turning joints that do not
   branch, found on any skeleton by `rig_limbs`, such as "clavicle (left) to hand (left)", which the sheet writes as "Arm (left)"); click a limb's name to
@@ -669,7 +669,7 @@ core/liveflesh.py, splatchar/rig/drag_gate.py):
 - Playblast (Lens button, `MainWindow.playblast`): the shot frame by frame, each character posed by the live
   flesh process at the crowd tier with its activations (or the cooked frames, `source="cache"`), saved as
   numbered PNGs with `playblast.json` under Preferences > File Paths > Renders.
-- Drag gate: `splatchar.rig.drag_gate` times one drag update part by part (IK, reach colours, crowd-tier flesh)
+- Drag gate: `orrunfx.character.core.rig.drag_gate` times one drag update part by part (IK, reach colours, crowd-tier flesh)
   on the full human; `test_drag_update_gate_on_cuda` runs it on the 4090 pod (warns over 16 ms). CPU here: IK 7 ms,
   reach 1.7 ms, flesh 43 ms (full human, 127 joints). Drawing is the viewport's cost and is not in it.
 
@@ -735,10 +735,10 @@ Gate A8 (test clips are generated by our own walking rig, so no outside data is 
 | Root path error versus scaled source | < 1 % |
 | Retarget 1,000 frames to a 150-joint creature, CPU | < 1 s |
 
-**A8 part 1 (built)**: `splatchar.rig.bvh` (our own BVH reader and writer; Y-up centimetre files become metres,
-Z up, facing -Y; End Sites become `<parent>_end` joints), `splatchar.rig.walk` (our own walking rig: any legged
+**A8 part 1 (built)**: `orrunfx.character.core.rig.bvh` (our own BVH reader and writer; Y-up centimetre files become metres,
+Z up, facing -Y; End Sites become `<parent>_end` joints), `orrunfx.character.core.rig.walk` (our own walking rig: any legged
 body walks straight or turning, feet planted by construction; `clip_of` writes it as BVH) and
-`splatchar.rig.retarget`:
+`orrunfx.character.core.rig.retarget`:
 
 - **Limbs from the skeleton, not names**: a limb is a chain of side joints hanging off a centre joint; names (or
   the x sign) only give the side. Chains whose tips rest near the ground are legs, ordered rear to front; the rest
@@ -786,7 +786,7 @@ the file's first animated skeleton unless `prim` names one; the stage's own `met
 states them, sampled once per frame at its frames per second); the A8 part 2 commands stay as they were (no
 follow-through) and read USD too. Reference check: our walk written as BVH (Z up, metres) and as UsdSkel (Y up,
 centimetres, joint paths) gives the same keys (roots within 1 mm, poses within 0.5 degrees; the USD file stores
-float quaternions). **Follow-through** (`splatchar.rig.follow`): tails are found on any skeleton (centre chains
+float quaternions). **Follow-through** (`orrunfx.character.core.rig.follow`): tails are found on any skeleton (centre chains
 of 3+ joints pointing back from the body), and an arm mapped to `follow` (the default for a target's extra arm
 pairs: a winged biped's human arms drive the pair most like them, arm length over leg height, and its wings
 follow) swings after the body. Each chain joint below the base is a point on a damped spring (6 Hz at the base,
@@ -805,20 +805,20 @@ character, the slide after resampling to the scene rate, a root row in the Dope 
 
 ### A9. One body for every solver
 
-`splatchar.rig.body_query.BodyQuery(...).query(points)` returns, for each point: distance,
+`orrunfx.character.core.rig.body_query.BodyQuery(...).query(points)` returns, for each point: distance,
 normal, velocity, layer (skin, fat, muscle, organ, bone) and owner; a Warp function
 `body_query_point` does the same inside other solvers' kernels. Cloth (ZOZO moving colliders,
 docs/characters/in-orrun-fx.md M3), hair strands, the field modeler's colliders (FS4) and destruction
 read it. Velocities come from the rig and the muscle sim, so cloth and hair are pushed by a flexing
 muscle, not only by bones. Until A9, the same field is `BodyField(ch).at_pose(world)` (numpy `sdf`,
-`gradient`, rows from `primitives()`), `splatchar.rig.field_eval.RowField` (Warp, CPU or CUDA), and
-`splatchar.flesh.solver.field_eval` as a Warp function.
+`gradient`, rows from `primitives()`), `orrunfx.character.core.rig.field_eval.RowField` (Warp, CPU or CUDA), and
+`orrunfx.character.core.flesh.solver.field_eval` as a Warp function.
 
 For hair (docs/HAIR.md) A9 also adds:
 
 - `SkinSheet.triangles`: the posed skin as triangles over sheet particles, so follicles stored as
   `root_tri` plus `root_uvw` (the binding skin splats use) ride sliding skin. Posed points per frame
-  come from `splatchar.flesh.pose.pose_skin` / `simulate_skin`.
+  come from `orrunfx.character.core.flesh.pose.pose_skin` / `simulate_skin`.
 - `SkinSheet.regions` (name to particle indices) and a channel `piloerection:<region>` from 0 to 1
   per region (goosebumps, raised fur, quills), keyed in the Dope Sheet like muscle activations (A7)
   and driven by A3 (fear, cold).
@@ -873,9 +873,9 @@ commercial use (no SMPL, SKEL, FLAME, AMASS or non-commercial sets).
 
 | Code | Path |
 | --- | --- |
-| Body plans, automatic muscles, control rig, poses, activation, retargeting | `packages/splatchar/src/splatchar/rig/` |
-| Muscle rod solver, hydrostats, membranes | `packages/splatchar/src/splatchar/flesh/` |
-| Field strokes for anatomy | `src/orrunfx/fields/` (field nodes), `splatchar.model` |
+| Body plans, automatic muscles, control rig, poses, activation, retargeting | `src/orrunfx/character/core/rig/` |
+| Muscle rod solver, hydrostats, membranes | `src/orrunfx/character/core/flesh/` |
+| Field strokes for anatomy | `src/orrunfx/fields/` (field nodes), `orrunfx.fields.core` |
 | Commands | `char_rig_*` (Engine methods in `src/orrunfx/character/commands.py`) |
 | Rig workspace, Pose panel, viewport controls, Dope Sheet, onion skins | `src/orrunfx/app/` |
 

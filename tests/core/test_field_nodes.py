@@ -61,7 +61,7 @@ def test_rotated_box_keeps_its_corners_sharp():
     e.create_node("field_to_mesh", "m", {"resolution": 40})
     e.connect("b", "field", "m", "field")
     g = e.geometry("m")
-    from splatchar.model import sdf
+    from orrunfx.fields.core import sdf
 
     R = sdf.rotation_matrix([0, 0, 17])
     corners = np.array([[x, y, z] for x in (-.5, .5) for y in (-.3, .3) for z in (-.2, .2)]) @ R.T + [.013, .007, .003]
@@ -112,7 +112,7 @@ def test_round_seam_is_a_fillet_of_the_given_radius():
 
 
 def test_narrow_band_mesher_matches_the_dense_one():
-    from splatchar.model.contour import contour
+    from orrunfx.fields.core.contour import contour
 
     a = FieldModel.build("a", {"kind": "box", "size": [1.0, 0.6, 0.4], "transform": {"rotate": [0, 0, 17]}})
     c = FieldModel.build("c", {"kind": "cylinder", "radius": 0.12, "height": 1.0, "transform": {"rotate": [90, 0, 0]}})

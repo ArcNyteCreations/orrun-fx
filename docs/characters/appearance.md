@@ -1,6 +1,8 @@
 # Appearance: relightable material on skin splats (phase 4)
 
-Status: 11 December 2026. Code in `src/splatchar/appearance/`, tests in `tests/appearance/` (CPU) and `tests/gpu/` (gsplat on CUDA).
+> Taken out on 2026-12-26 (owner): fitting splats to pictures and the splat renderer. This page keeps the method and the measurements.
+
+Status: 11 December 2026. Code in `src/orrunfx/character/core/appearance/`, tests in `tests/appearance/` (CPU) and `tests/gpu/` (gsplat on CUDA).
 
 ## The idea
 
@@ -17,7 +19,7 @@ Fitting and rendering only need each splat's posed placement, shape and local fr
 - **Triangle binding** (`SplatSet`): splats ride body-mesh triangles; neighbours share body points; shading normals live in the triangle frame.
 - **Sheet binding** (`SheetSplats`, field-riding skin, the main path): splats ride skin-sheet particles; neighbours share particles; shading normals live in the surfel's own frame (`splatchar:normal` is written for both).
 
-Fitting, rendering, captures and the gate work on sheet-bound skin at rest and posed. A pose on sheet skin goes through the flesh solver (`bindings.posed_nodes`, which calls `splatchar.flesh.pose.pose_skin`): the skin eases into the pose and settles, so slide and fat sag are in the render but jiggle is not. That needs Warp (CPU works, CUDA is fast). `load_captures` solves each distinct pose once and fills `Capture.posed_points` and `posed_normals`; `render_captures` takes a `pose` and records it per capture. Triangle-bound splats still follow linear blend skinning. `densify_for_stretch` works on both bindings; compression wrinkles are triangle-binding only for now.
+Fitting, rendering, captures and the gate work on sheet-bound skin at rest and posed. A pose on sheet skin goes through the flesh solver (`bindings.posed_nodes`, which calls `orrunfx.character.core.flesh.pose.pose_skin`): the skin eases into the pose and settles, so slide and fat sag are in the render but jiggle is not. That needs Warp (CPU works, CUDA is fast). `load_captures` solves each distinct pose once and fills `Capture.posed_points` and `posed_normals`; `render_captures` takes a `pose` and records it per capture. Triangle-bound splats still follow linear blend skinning. `densify_for_stretch` works on both bindings; compression wrinkles are triangle-binding only for now.
 
 ## Getting texture onto the splats
 

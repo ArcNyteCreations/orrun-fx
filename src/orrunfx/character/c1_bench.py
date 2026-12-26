@@ -32,7 +32,7 @@ ORDER = ("melanin", "eumelanin", "blood", "oxygenation", "epidermis_mm", "scatte
 
 
 def founder(melanin: float = 0.05):
-    from splatchar.family import Family, human_species
+    from .core.family import Family, human_species
 
     from .skin_surface import source_from_family
 

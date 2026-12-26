@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compact splats: 32 bytes a splat instead of about 184 (docs/NATIVE_CORE.md "Compact splats").
 
-A splatchar ``SplatSet`` keeps every splat in float64: its binding (triangle, barycentric, offset), local
+a character core ``SplatSet`` keeps every splat in float64: its binding (triangle, barycentric, offset), local
 rotation, scales, opacity, albedo, roughness, specular and a normal, about 184 bytes. That is right for the
 body that owns it, but a town of ten billion splats can't be held that way. ``SplatStore`` keeps world-space
 splats in chunks of CHUNK rows, sorted in Z-order so a chunk is compact in space:
@@ -27,7 +27,7 @@ What it costs in accuracy (``roundtrip_error``; the gate is tests/core/test_spla
 0.3 degrees (about 0.28 worst case), scales within 0.4 % (sigma from 0.12 um to 3 km; 0.8 % below that), albedo within float16's 1 part in 2048,
 opacity within 1/510, positions within half a step of the chunk box (q16) or exact (f32 from float32 input).
 
-The binding format of splatchar stays as it is: ``from_splatset`` poses a SplatSet and packs the result.
+The binding format of the character core stays as it is: ``from_splatset`` poses a SplatSet and packs the result.
 Solvers never read this store; it is what the renderer, the viewport and the stream read.
 """
 
@@ -248,11 +248,11 @@ def from_arrays(arrays: dict) -> SplatStore:
 
 def from_splatset(splats, rest_points, posed_points=None, material=None, shell=None, kind=None, hair=None,
                   positions: str = "f32", chunk: int = CHUNK) -> SplatStore:
-    """Pack a splatchar SplatSet posed on ``posed_points`` (rest pose when None). The SplatSet is not changed:
+    """Pack a character core SplatSet posed on ``posed_points`` (rest pose when None). The SplatSet is not changed:
     its binding stays the character's own format, and this store is a world-space copy for drawing. ``kind``
     defaults to ``splats.extra["kind"]`` (else 0, surface); hair fibres need kind HAIR_KIND and their (n, 5)
     ``hair`` parameters (a "gaussian" SplatSet may be hair or fuzz, so the kernel alone doesn't say)."""
-    from splatchar.splats import pose  # the package that defines SplatSet
+    from ..character.core.splats import pose  # the package that defines SplatSet
 
     rest = np.asarray(rest_points, dtype=np.float64)
     pos, rot, scale, _cov, _stretch = pose(rest, rest if posed_points is None else posed_points, splats)

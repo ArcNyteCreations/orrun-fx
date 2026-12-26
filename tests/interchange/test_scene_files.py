@@ -157,7 +157,6 @@ def test_a_camera_move_never_runs_a_sim_again(engine, tmp_path):
 
 @pytest.mark.parametrize("ext", ["abc", "usda", fbx()])
 def test_a_still_prop_becomes_a_field(engine, tmp_path, monkeypatch, ext):
-    pytest.importorskip("splatchar")
     monkeypatch.setenv("ORRUNFX_IMPORT_CACHE_DIR", str(tmp_path / "cache"))
     d = M.Doc(materials=[M.Material("red", (0.8, 0.05, 0.05))])
     b = shot.box((0.1, 0.1, 0.1))

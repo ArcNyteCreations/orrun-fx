@@ -176,7 +176,7 @@ def _scan_skin_import(ctx, inputs, p):
       summary="Tan, flush, age or shave a scanned skin")  # fmt: skip
 def _skin_adjust(ctx, inputs, p):
     """A copy of the incoming scanned skin with its melanin, blood, thickness, roughness and hair changed."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     from ..character import scan_skin as SS
     from .import_nodes import StoreShape, store_of

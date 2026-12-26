@@ -95,7 +95,7 @@ def _kept(file: str, _stamp: int) -> R.Skin:
 
 @lru_cache(maxsize=64)
 def _wearable(package: str, _stamp: int) -> bool:
-    from splatchar.package import read_character
+    from .core.package import read_character
 
     from .skin_body import is_creator_body
 

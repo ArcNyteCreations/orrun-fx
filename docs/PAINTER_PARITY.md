@@ -7,7 +7,7 @@ commands. It was written from Substance 3D Painter's **public user guide and rel
 end) and the public Blender docs. Every feature is our own code, UI and presets; nothing needs a Substance licence.
 
 The earlier version of this file planned for polygon meshes and splats (`TexelScene`, `PaintScene`). Splats are now
-import and export only, and models are fields, so this version lists what Paint does on fields. The splatchar
+import and export only, and models are fields, so this version lists what Paint does on fields. The
 paint engine still paints character packages; the field painter shares its layer model, masks and smart materials.
 
 Marks: **Built** (in the code, with a test), **Better** (beyond Substance, and how), **Later** (planned, not built),
@@ -59,7 +59,7 @@ export, where the field is remeshed and baked.
 
 | Substance feature | Paint on fields |
 | --- | --- |
-| Smart materials | **Built**: 20 built-ins (splatchar's 10 plus gold, copper patina, chrome, painted plastic, rubber, leather, varnished wood, concrete, chipped paint, glazed ceramic) |
+| Smart materials | **Built**: 20 built-ins (10 of the paint core plus gold, copper patina, chrome, painted plastic, rubber, leather, varnished wood, concrete, chipped paint, glazed ceramic) |
 | User shelf | **Built**: `paint_save_smart` writes JSON to `~/.orrunfx/paint/shelf` (`ORRUNFX_PAINT_SHELF`); the Add menu lists them |
 | Import PBR texture sets (ambientCG, Poly Haven) | **Built**: `paint_material_folder` reads a folder of maps (colour, roughness, metal, normal, height) as a triplanar fill |
 | Asset library | **Built**: search Poly Haven and ambientCG (CC0) and add a material in one step (`paint_library_search`, `paint_library_add`, Add > Free Materials, which opens the [Library](LIBRARY.md)); each lands as a fill layer node with an image node a map. Downloaded only when added, then kept |

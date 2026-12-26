@@ -17,7 +17,7 @@ memory and on disk) and the time of each conversion. Nothing in the app uses it.
 - **Reference objects.** `hard`: a 1 x 0.6 x 0.4 m box with a chamfered 12 cm bore (hard surface). `smooth`:
   two balls blended together (organic). Each is meshed at 256 and 512 cells along its longest side.
 - **What is made.** Quads from the narrow-band mesher (`fields/mesh.py`), split into triangles; one splat per
-  triangle (bound with splatchar `bind`, packed into `SplatStore`);
+  triangle (bound with the character core's `bind`, packed into `SplatStore`);
   1M particles filling the object (a `Geometry` wire with P, v, Cd, pscale, age, id, and a point stream folder);
   20,000 straight 16-point fibres on its surface (`hair.Strands`, `fibre_gaussians`, the store's hair block);
   gas voxels 4 mesh cells wide over its inside (`gas.TileGrid` with every solver field, and a VDB file).
@@ -37,7 +37,7 @@ memory and on disk) and the time of each conversion. Nothing in the app uses it.
 | quads | Geometry wire (P, N float64; int64 topology) | memory | 643,306 quads | 89.0 | 2,021 |
 | triangles | Geometry wire (P float64; int64 topology) | memory | 1,286,307 triangles | 45.0 | 2,043 |
 | triangles | meshstream folder (all LOD levels) | disk | 1,286,307 triangles | 55.8 | 2,532 |
-| splats | splatchar SplatSet (bound, float64) | memory | 1,286,307 splats | 184 | 8,355 |
+| splats | SplatSet (bound, float64) | memory | 1,286,307 splats | 184 | 8,355 |
 | splats | SplatStore (f32 positions) | memory | 1,286,307 splats | 32.0 | 1,453 |
 | splats | SplatStore (q16 positions) | memory | 1,286,307 splats | 26.0 | 1,181 |
 | splats | orrunfx.stream/1 splat folder (all LOD levels) | disk | 1,286,307 splats | 112 | 5,095 |
@@ -62,7 +62,7 @@ per voxel depend on how full the tiles are.
 | quads | triangles | 1,286,612 | 0.562 | 437 |
 | quads | Geometry wire | 643,306 | 0.017 | 26.7 |
 | triangles | meshstream folder | 1,286,307 | 2.028 | 1,576 |
-| triangles | bound splats (splatchar SplatSet) | 1,286,307 | 5.181 | 4,028 |
+| triangles | bound splats (SplatSet) | 1,286,307 | 5.181 | 4,028 |
 | bound splats | world splats (pose) | 1,286,307 | 8.276 | 6,434 |
 | world splats | SplatStore f32 | 1,286,307 | 0.305 | 237 |
 | world splats | SplatStore q16 | 1,286,307 | 0.303 | 235 |
@@ -573,7 +573,7 @@ on one view as geometry.
 - **The U0 target is met**: under 6 us a splat on these 4 CPUs (2.4 to 2.7 us). Per object the gain is larger:
   U0's chain made one splat per triangle (1.29M) through quads, triangles and the SplatStore in 7.9 s (hard) and
   4.0 s (smooth); the view covers the same surface with one splat per cell in 1.75 s and 1.52 s (4.5x and 2.6x
-  faster). Posing went from 6.4 us a splat (splatchar's bound pose) to 0.3 us, and a static object skips it.
+  faster). Posing went from 6.4 us a splat (its bound pose) to 0.3 us, and a static object skips it.
 - Quads from bricks are 2.4 us against 10.9 (hard) and 4.8 us (smooth) for the field mesher on the source: the
   store has already paid for the distance. Particles cost more than U0's rejection fill of the analytic field
   (1.3 us): the reference reader's level-0 reads (2 to 3 us a point, numpy) are the cost, so this is where a
@@ -711,7 +711,7 @@ on one view as geometry.
 - **The U0 target is met**: under 6 us a splat on these 4 CPUs (2.4 to 2.7 us). Per object the gain is larger:
   U0's chain made one splat per triangle (1.29M) through quads, triangles and the SplatStore in 7.9 s (hard) and
   4.0 s (smooth); the view covers the same surface with one splat per cell in 1.75 s and 1.52 s (4.5x and 2.6x
-  faster). Posing went from 6.4 us a splat (splatchar's bound pose) to 0.3 us, and a static object skips it.
+  faster). Posing went from 6.4 us a splat (its bound pose) to 0.3 us, and a static object skips it.
 - Quads from bricks are 2.4 us against 10.9 (hard) and 4.8 us (smooth) for the field mesher on the source: the
   store has already paid for the distance. Particles cost more than U0's rejection fill of the analytic field
   (1.3 us): the reference reader's level-0 reads (2 to 3 us a point, numpy) are the cost, so this is where a

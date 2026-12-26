@@ -153,7 +153,7 @@ def _live_at(c, f: float, lim) -> tuple[np.ndarray, np.ndarray] | None:
 
 def played_pose(c, t: float, lim=None) -> dict[str, np.ndarray]:
     """The pose that plays at ``t`` seconds: keys, live in-betweens, then layers."""
-    from splatchar.rig import control
+    from .core.rig import control
 
     from ..solvers.character import _dof_joint_names, base_pose_at
 
@@ -246,7 +246,7 @@ class Track:
 
 
 def track(lim, frames, fps: float, Q, root) -> Track:
-    from splatchar.rig import fullbody as FB
+    from .core.rig import fullbody as FB
 
     Q, root = np.asarray(Q, float), np.asarray(root, float)
     R, t = lim.world(Q)
@@ -295,7 +295,7 @@ class Foot:
 
 
 def feet(lim) -> list[Foot]:
-    from splatchar.rig import fullbody as FB
+    from .core.rig import fullbody as FB
 
     return [Foot(lim.sk.joints[b.effector], [*b.joints[b.joints.index(b.effector) :]], b.length)
             for b in FB.limbs(lim) if b.kind == "leg"]  # fmt: skip
@@ -450,7 +450,7 @@ def inbetween(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def plant(c, lim, f: float, a, b, q: np.ndarray, root: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The pose (``q``, ``root``) at frame ``f`` with every foot that stands in the same spot at the keys on either side,
     ``a`` and ``b`` (each (frame, q, root)), put back there; contacts marked free are let go."""
-    from splatchar.rig import fullbody as FB
+    from .core.rig import fullbody as FB
 
     ends = track(lim, np.array([a[0], b[0]]), c.fps, np.stack([a[1], b[1]]), np.stack([a[2], b[2]]))
     floor, height = floor_of(lim, ends), float(np.ptp(lim.bind[:, 2, 3])) or 1.0
@@ -471,7 +471,7 @@ def plant(c, lim, f: float, a, b, q: np.ndarray, root: np.ndarray) -> tuple[np.n
 def _solve_span(c, lim, fr, Q, R, said: dict, part: tuple = ()) -> tuple[np.ndarray, np.ndarray]:
     """The poses ``Q`` and path ``R`` with the feet that stand at both ends held or stepping, inside the limits. ``part``:
     (joint, state, start, end) said about some of the frames only."""
-    from splatchar.rig import fullbody as FB
+    from .core.rig import fullbody as FB
 
     ends = track(lim, fr[[0, -1]], c.fps, Q[[0, -1]], R[[0, -1]])
     floor = floor_of(lim, ends)
@@ -611,7 +611,7 @@ def ghost(c, start=None, end=None, lim=None, poses: bool = True) -> Ghost:
 def _calm(g: Ghost, lim) -> None:
     """Even out what the ghost changes from frame to frame on the ground (each frame was worked out by itself, and a
     leg has more than one way to reach its foot), then put the standing feet back on their spots."""
-    from splatchar.rig import fullbody as FB
+    from .core.rig import fullbody as FB
 
     dq, dr = g.q - g.track.q, g.root[:, :3] - g.track.root[:, :3]
     fr = g.track.frames
@@ -639,7 +639,7 @@ def _calm(g: Ghost, lim) -> None:
 def ghost_pose(g: Ghost, n: int, lim, after: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """(q, root) of the ghost at its frame ``n``: the motion's pose with its weight where it would go, the feet kept
     where the motion has them. ``after``: lean on from the ghost's pose a frame earlier, so the frames stay together."""
-    from splatchar.rig import fullbody as FB
+    from .core.rig import fullbody as FB
 
     q, root = g.track.q[n], g.track.root[n].copy()
     if g.off[n] <= TOUCH:
@@ -667,7 +667,7 @@ def ghost_pose(g: Ghost, n: int, lim, after: bool = False) -> tuple[np.ndarray, 
 
 def _balance(lim, tr: Track, stand: dict, a: int, b: int, floor: float, dt: float) -> np.ndarray:
     """(n, 2) how far outside the standing feet the ground's push would have to come from, per frame."""
-    from splatchar.rig import fullbody as FB
+    from .core.rig import fullbody as FB
 
     com = tr.com[a : b + 1]
     n = len(com)
@@ -713,7 +713,7 @@ def _carried(e: np.ndarray, height: np.ndarray, dt: float, before: bool, after: 
 
 def ghost_layer(c, start=None, end=None, weight: float = 1.0, lim=None) -> tuple[dict | None, Ghost]:
     """The ghost as an additive layer over everything else that plays (None: nothing to correct)."""
-    from splatchar.rig import control
+    from .core.rig import control
 
     lim = _limits(c) if lim is None else lim
     under = dataclasses.replace(c, layers=[ly for ly in c.layers if ly["name"] != PHYSICS])

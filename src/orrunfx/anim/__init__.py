@@ -3,7 +3,7 @@
 
 Frames internally (fractional frames allowed), seconds only at the edges. ``evaluate``/``velocity`` are pure
 functions of (store, t); ``dirty_range`` says which frames an edit can change (the shared sim cache re-runs from
-its first frame). Numpy only; never imports splatchar."""
+its first frame). Numpy only; never imports the character core."""
 
 from . import curve, keys
 from .curve import CurveError, ease, sample

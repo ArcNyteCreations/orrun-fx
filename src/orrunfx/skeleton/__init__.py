@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """One skeleton schema for characters and mechanical rigs (docs/plans/rig-foundation.md).
 
-Numpy only; never imports splatchar (tests/core/test_skeleton_layering.py)."""
+Numpy only; never imports the character core (tests/core/test_skeleton_layering.py)."""
 
 from .adapters import from_arrays, from_bvh, from_character, from_rig_spec, from_skeleton, side_of
 from .body import AttachedBody, BodyMesh, attach_to_body, skin_points

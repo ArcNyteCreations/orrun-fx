@@ -185,7 +185,7 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
 def painted(live):
     """The paint a traced field shows (its Field Paint result, one object per stack), or None. A brush stroke keeps
     the shape's bricks, so the bricks alone don't say that the picture changed."""
-    from splatchar.model.recipe import EXTERNALS
+    from ...fields.core.recipe import EXTERNALS
 
     f = getattr(live, "field", None)
     root = getattr(f, "nodes", {}).get(getattr(f, "root", None)) or {}

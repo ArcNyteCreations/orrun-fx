@@ -223,7 +223,7 @@ def serve(inp=None, out=None) -> int:
                 key = key if key is not None else (next(reversed(solvers)) if solvers else None)
                 if key not in solvers:
                     raise RuntimeError("no body built yet")
-                from splatchar.flesh.pose import world_from_spec
+                from ..character.core.flesh.pose import world_from_spec
 
                 solver = solvers[key]
                 _hold(solvers, key, solver)

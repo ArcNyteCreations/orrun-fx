@@ -113,7 +113,7 @@ def frame_of(f: FieldModel, nid: str) -> tuple[np.ndarray, np.ndarray, float]:
     """(R, t, s) taking points in ``nid``'s input frame to the field's world: the transforms of every
     operation above it (a Field Transform after it moves the pattern with the part). Copies (array, mirror,
     radial) carry the pattern of their first copy."""
-    from splatchar.model import sdf
+    from .core import sdf
 
     nodes = f.nodes
     path = _path(nodes, f.root, nid)
@@ -356,7 +356,7 @@ def apply(f: FieldModel, nid: str, kind: str, *, axis=(0.0, 0.0, 0.0), spacing: 
 
 def bar_mesh(f: FieldModel, part: str, sides: int = 16) -> tuple[np.ndarray, np.ndarray]:
     """A rebar or core part as a closed prism mesh in the world (exact: thin bars need no fine meshing)."""
-    from splatchar.model import sdf
+    from .core import sdf
 
     k = f.tags[part]["root"]
     n = f.nodes[k]

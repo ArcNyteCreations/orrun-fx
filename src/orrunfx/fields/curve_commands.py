@@ -184,7 +184,7 @@ class CurveCommands:
     def nurbs_points(self, node: str) -> dict:
         """A Field NURBS Surface's control net: ``points`` [[x, y, z, weight], ...] in rows of ``nv``, its size
         ``nu`` x ``nv``, orders and knots, and whether it closes on itself (then it can be solid)."""
-        from splatchar.model import nurbs as NB
+        from .core import nurbs as NB
 
         s = self._surface(node)
         return {**s, "closed": NB.closes(s)}

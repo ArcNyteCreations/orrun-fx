@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import warp as wp
 
-pytest.importorskip("splatchar.model.gpu")
+pytest.importorskip("orrunfx.fields.core.gpu")
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.fields.collider import FieldVolume, changed_boxes
@@ -29,7 +29,7 @@ SKIN = 0.004  # collision thickness of the parts in these tests [m]
 def exact(f: FieldModel, p: np.ndarray) -> np.ndarray:
     """The field's own distances: the compiled recipe (no culling), or the CPU recipe a few points at a time for
     kinds the program lacks (damage)."""
-    from splatchar.model.gpu import GpuField
+    from orrunfx.fields.core.gpu import GpuField
 
     p = np.asarray(p, np.float64).reshape(-1, 3)
     try:

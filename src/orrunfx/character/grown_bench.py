@@ -16,7 +16,7 @@ Writes ``grown.json`` and labelled whole-hand pictures. Gates:
 - **Knuckles**: in the fist each metacarpal head lifts the skin over it: the soft tissue over the head (along the
   metacarpal, the way a knuckle points in a fist) is 1.5-5 mm, and the valleys between neighbouring knuckles are
   at least 0.8 mm deep on average, as in the shallowest of the four real fists in the USC hand MRI scans
-  (``packages/splatchar/tools/grown_hand/mri/knuckle_valleys.py``: their averages are 0.80-0.90 mm; no real fist
+  (``scripts/anatomy/grown_hand/mri/knuckle_valleys.py``: their averages are 0.80-0.90 mm; no real fist
   has every valley at 1.5 mm).
 - **Fist**: the fingertips reach the palm (pad skin within 1.5 mm of palm skin) and, after C3's contact, no skin is
   left more than 0.05 mm inside other skin.
@@ -45,7 +45,7 @@ TIP_TO_PALM = 0.002
 
 def founder():
     """A family founder's skin source (the one C3's bench poses)."""
-    from splatchar.family import Family, human_species
+    from .core.family import Family, human_species
 
     from .skin_surface import source_from_family
 
@@ -164,7 +164,7 @@ def tips_reach_palm(model: G.GrownHandModel, skin_hand: np.ndarray) -> dict:
 def pictures(out: Path, model, rest_world: np.ndarray, faces, fist_world=None, fist_maps=None, px: int = 360):
     """Labelled clay views of the whole hand: rest palm / back / thumb side, the fist's back / side / front, and
     the posed bones."""
-    from splatchar.preview import rasterize, write_png
+    from .core.preview import rasterize, write_png
 
     ax = model.xf[:3, :3].T  # rows: hand x, y, z in world
     o = model.xf[:3, 3]
@@ -235,7 +235,7 @@ def label_image(img: np.ndarray, text: str, scale: int = 3) -> np.ndarray:
 
 def run(out: Path = OUT, fist: bool = True, shell_map=None) -> dict:
     """The gates and pictures; ``shell_map`` (``orrunrender.shell.ShellMap``) is needed for the fist."""
-    from splatchar.grown import GrownHand
+    from .core.grown import GrownHand
 
     out.mkdir(parents=True, exist_ok=True)
     src = founder()

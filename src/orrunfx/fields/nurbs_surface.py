@@ -2,7 +2,7 @@
 """Edits of a NURBS surface's control net, as Curve mode makes them on a Field NURBS Surface. docs/CURVES.md.
 
 A net is plain JSON: ``points`` [[x, y, z, weight], ...] (nu x nv, v fastest), ``nu``, ``nv``, ``order_u``,
-``order_v``, ``knots_u``, ``knots_v`` (splatchar.model.nurbs). ``edit`` returns a new one."""
+``order_v``, ``knots_u``, ``knots_v`` (orrunfx.fields.core.nurbs). ``edit`` returns a new one."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ OPS = ("move", "weight", "insert")
 
 
 def preset(shape: str, width: float, depth: float, radius: float, minor: float, nu: int, nv: int) -> dict:
-    from splatchar.model import nurbs as NB
+    from .core import nurbs as NB
 
     if shape == "sheet":
         s = NB.sheet(width, depth, nu, nv)
@@ -68,7 +68,7 @@ def edit(s: dict, op: str, sel: list[int], co=None, by=None, weight=None, along:
 
 
 def _insert(out: dict, P: np.ndarray, i: int, along: str) -> np.ndarray:
-    from splatchar.model import nurbs as NB
+    from .core import nurbs as NB
 
     if along not in ("u", "v"):
         raise ValueError("along must be u or v")

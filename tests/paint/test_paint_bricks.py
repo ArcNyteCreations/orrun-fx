@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Paint on bricks P1 (orrunfx.paint): texel samples on the zero set, SDF bakes, the Slang stack against
-splatchar's numpy stack, grooves (brushed / turned marks) and their aniso tiles, named-feature masks, projection,
+the paint core's numpy stack, grooves (brushed / turned marks) and their aniso tiles, named-feature masks, projection,
 and the scene paint commands (one undo step each, paint redone when the shape upstream changes)."""
 
 from pathlib import Path
@@ -65,9 +65,9 @@ def test_sdf_bakes_match_the_splat_bakes_ranges(sphere):
 
 @pytest.mark.parametrize("name", ["painted_metal_worn", "rust", "dust", "skin_base", "brushed_aluminium",
                                   "turned_steel", "milled_aluminium", "weld_bead"])
-def test_slang_stack_matches_splatchar(sphere, name):
-    from splatchar.paint.layers import Layer, Mask
-    from splatchar.paint.smart import smart_material_layers
+def test_slang_stack_matches_the_numpy_stack(sphere, name):
+    from orrunfx.paint.core.layers import Layer, Mask
+    from orrunfx.paint.core.smart import smart_material_layers
 
     from orrunfx.paint import stack as S
 
@@ -89,7 +89,7 @@ def test_slang_stack_matches_splatchar(sphere, name):
 
 
 def test_turned_marks_run_round_the_axis_and_survive_the_tiles(sphere):
-    from splatchar.paint.smart import smart_material_layers
+    from orrunfx.paint.core.smart import smart_material_layers
 
     from orrunfx.paint import stack as S
     from orrunfx.paint.surface import BrickSamples
@@ -203,8 +203,8 @@ def test_engine_mixins_share_no_private_method():
 
 
 def test_bad_grooves_and_paint_values_are_refused(sphere):
-    from splatchar.paint.layers import Layer, Mask
-    from splatchar.paint.noise import groove_spec
+    from orrunfx.paint.core.layers import Layer, Mask
+    from orrunfx.paint.core.noise import groove_spec
 
     from orrunfx.paint import stack as S
 

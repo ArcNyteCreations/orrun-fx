@@ -2,7 +2,7 @@
 """U0: the baseline the unified material field has to beat (docs/UNIFIED_FIELD.md).
 
 One reference object, a field model, is turned into every element kind Orrun FX uses today, with today's own
-code: quads and triangles (the narrow-band mesher), splats (splatchar's bound ``SplatSet`` and the compact
+code: quads and triangles (the narrow-band mesher), splats (the character core's bound ``SplatSet`` and the compact
 ``SplatStore``), particles (a ``Geometry`` wire), strands (``hair.Strands`` and their hair Gaussians), gas
 voxels (the sparse ``TileGrid``) and the streamed folders on disk (``orrunfx.stream/1``, meshstream, VDB).
 For each it records the bytes per element, in memory and on disk, and the seconds each conversion took.
@@ -129,7 +129,7 @@ def measure(obj: str = "hard", resolution: int = 256, particles: int = 1_000_000
     if folder is None:
         with tempfile.TemporaryDirectory(prefix="orrunfx-u0-") as tmp:
             return measure(obj, resolution, particles, fibres, fibre_points, gas_cell, tmp, seed)
-    from splatchar.splats import SplatSet, bind, pose
+    from ..character.core.splats import SplatSet, bind, pose
 
     from ..core import meshstream, native, stream
     from ..core.geometry import Geometry
@@ -185,9 +185,9 @@ def measure(obj: str = "hard", resolution: int = 256, particles: int = 1_000_000
     opacity = np.ones(len(T))
     ss, t = _timed(bind, V, T, cen, rot, scale, opacity, albedo, roughness=np.full(len(T), 0.5),
                    specular=np.full(len(T), 0.5), normal=np.tile([0.0, 0.0, 1.0], (len(T), 1)))
-    rep.conv("triangles", "bound splats (splatchar SplatSet)", t, len(T), "bind, one splat per triangle")
+    rep.conv("triangles", "bound splats (SplatSet)", t, len(T), "bind, one splat per triangle")
     ss_bytes = _arrays_bytes(ss, [k for k in SplatSet.__dataclass_fields__ if k not in ("kernel", "extra")])
-    rep.row("splats", "splatchar SplatSet (bound, float64)", len(ss), ss_bytes, area_cm2=area_cm2, element="splat")
+    rep.row("splats", "SplatSet (bound, float64)", len(ss), ss_bytes, area_cm2=area_cm2, element="splat")
     _, t = _timed(pose, V, V, ss)
     rep.conv("bound splats", "world splats (pose)", t, len(ss), "per frame for skin")
     del ss

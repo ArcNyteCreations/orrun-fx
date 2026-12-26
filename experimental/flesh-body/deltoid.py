@@ -20,7 +20,7 @@ def one(who: str) -> None:
     from orrunfx.flesh.model import TissueSettings
     from orrunfx.flesh.setup import prepare
     from orrunfx.flesh.solver import TissueSolver
-    from splatchar.rig import collar
+    from orrunfx.character.core.rig import collar
 
     collar.ON = False  # raised by hand here, not by the rig
     check.MOVES["raised"] = ("Arms and collarbones raised", (("l_clavicle", (0, -1, 0), COLLAR), ("r_clavicle", (0, 1, 0), COLLAR),
@@ -56,5 +56,5 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         one(sys.argv[1])
     else:
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(arm_check.ROOT / "src"), str(arm_check.ROOT / "packages/splatchar/src")])}
+        env = {**os.environ, "PYTHONPATH": str(arm_check.ROOT / "src")}
         sys.exit(max(p.wait() for p in [subprocess.Popen([sys.executable, __file__, w], env=env) for w in ("woman-straight", "woman")]))

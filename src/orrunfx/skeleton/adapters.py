@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Adapters: every skeleton source onto the one schema, with nothing regenerated or reshaped.
 
-Sources are duck-typed (no splatchar import): anything with ``joints``, ``parents`` and ``bind`` is a skeleton;
-anything with ``skeleton`` and ``joint_specs`` is a character (splatchar ``Character``: Z-Anatomy bone chains,
+Sources are duck-typed (no character core import): anything with ``joints``, ``parents`` and ``bind`` is a skeleton;
+anything with ``skeleton`` and ``joint_specs`` is a character (the character core's ``Character``: Z-Anatomy bone chains,
 muscles with via points, ligaments, organs, joint DOFs with limits). Side comes from the source's own naming
 convention, decided here once and stored as the joint's ``side``:
 
@@ -70,12 +70,12 @@ def from_arrays(joints, parents, bind, convention: str = "auto", name: str = "sk
 
 
 def from_skeleton(sk, convention: str = "auto", name: str = "skeleton", source: str = "") -> Skeleton:
-    """From any object with ``joints``, ``parents`` and ``bind`` (splatchar ``Skeleton``, MHR, Anny, USD)."""
+    """From any object with ``joints``, ``parents`` and ``bind`` (the character core's ``Skeleton``, MHR, Anny, USD)."""
     return from_arrays(sk.joints, sk.parents, sk.bind, convention, name, source)
 
 
 def dof_of_spec(d) -> Dof:
-    """A splatchar ``Dof`` (name, axis, min_deg, max_deg, rest_deg) as a schema Dof (same numbers)."""
+    """a character core ``Dof`` (name, axis, min_deg, max_deg, rest_deg) as a schema Dof (same numbers)."""
     return Dof(d.name, tuple(d.axis), float(d.min_deg), float(d.max_deg), float(getattr(d, "rest_deg", 0.0)))
 
 
@@ -86,7 +86,7 @@ def _collarbones(own: type, share: float, skel: Skeleton, R: np.ndarray) -> np.n
 
 
 def from_character(ch, convention: str = "auto", with_anatomy: bool = True) -> Skeleton:
-    """A splatchar ``Character`` (e.g. ``zanatomy_body()``): its skeleton, joint DOFs and limits, and, with
+    """a character core ``Character`` (e.g. ``zanatomy_body()``): its skeleton, joint DOFs and limits, and, with
     ``with_anatomy``, its bone chains, extra bone segments, muscles (origin, via, insertion), ligaments and organs
     as attachments, every offset copied as stored (bind frame of its joint)."""
     sk = ch.skeleton
@@ -217,7 +217,7 @@ def from_rig_spec(spec: dict, name: str = "rig") -> Skeleton:
 
 
 def from_bvh(clip, convention: str = "bvh") -> Skeleton:
-    """A BVH clip's hierarchy (splatchar ``rig.bvh.Clip``-like: ``names`` (or ``joints``), ``parents``, ``offsets``):
+    """A BVH clip's hierarchy (the character core's ``rig.bvh.Clip``-like: ``names`` (or ``joints``), ``parents``, ``offsets``):
     bind is the offsets accumulated with no rotation (BVH's rest)."""
     names = list(getattr(clip, "names", None) or clip.joints)
     parents = list(clip.parents)

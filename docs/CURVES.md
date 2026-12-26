@@ -1,9 +1,9 @@
 # Curves: Field Splines, sweeps and Curve mode
 
 Built in the modeling build (docs/plans/modeling-build.md, part C). Code: `src/orrunfx/fields/curves.py` (control
-points, handles, evaluation, edits), `splatchar/model/sweep.py` (the swept distance field),
+points, handles, evaluation, edits), `fields/core/sweep.py` (the swept distance field),
 `core/curve_nodes.py`, `fields/curve_commands.py`, `app/draw_modes.py` (Curve mode); NURBS (second round,
-docs/plans/modeling-round-two.md): `splatchar/model/nurbs.py`, `core/nurbs_nodes.py`, `fields/nurbs_surface.py`. Tests:
+docs/plans/modeling-round-two.md): `fields/core/nurbs.py`, `core/nurbs_nodes.py`, `fields/nurbs_surface.py`. Tests:
 `tests/unified/test_field_splines.py`, `tests/unified/test_nurbs.py`, `tests/app/test_modeling_modes.py`.
 
 ## Field Spline

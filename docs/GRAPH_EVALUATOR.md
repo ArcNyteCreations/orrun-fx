@@ -63,7 +63,7 @@ command-line run gets them back instead of cooking again.
   with an asset or a plugin node upstream (their definitions are not in the key, so they could change under it).
 - **Lookup.** The memory cache first; on a miss the evaluator checks disk *while planning*, so a hit also skips
   everything upstream of it. A disk hit counts as reused.
-- **Names.** File name = SHA-1 of the node's content key plus a fingerprint of the code (orrunfx and splatchar
+- **Names.** File name = SHA-1 of the node's content key plus a fingerprint of the code (orrunfx
   sources, the compiled core, numpy version). Editing or updating the code starts fresh files; old ones age out
   of the budget.
 - **Crash safe.** Temporary name, fsync, atomic rename: a file is whole or absent. The header has a CRC and every

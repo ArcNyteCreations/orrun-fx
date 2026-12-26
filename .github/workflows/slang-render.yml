@@ -214,10 +214,10 @@ jobs:
           "$VPY" -m pip install -q -U pip
           "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator pillow  # pillow: the ntc gate reads PNG maps
           if [ "$RUNNER_OS" = "Windows" ]; then "$VPY" -m pip install -q "PySide6-Essentials>=6.8" "pyinstaller>=6.10"; fi
-          if [ "$APP" = "true" ]; then "$VPY" -m pip install -q -e ./packages/splatchar -e .; fi  # real-app scripts
+          if [ "$APP" = "true" ]; then "$VPY" -m pip install -q -e .; fi  # real-app scripts
           # FR7: Cycles (bpy, needs Python 3.13) and Mitsuba 3 references; the U1 prop import reads textures with Qt
           if [ "$FR7" = "true" ]; then "$VPY" -m pip install -q bpy mitsuba "PySide6-Essentials>=6.8"; fi
-          # FR7 finger_grown: the grown hand (splatchar) needs scipy and Warp (its bone meshes); film denoiser (OIDN)
+          # FR7 finger_grown: the grown hand needs scipy and Warp (its bone meshes); film denoiser (OIDN)
           if [ "$FR7" = "true" ]; then
             "$VPY" -m pip install -q scipy "warp-lang==1.20.1"
             PYTHONPATH="$PWD/src" "$VPY" -m orrunfx.components.cli install --missing oidn || echo "oidn install failed (raw shots)"

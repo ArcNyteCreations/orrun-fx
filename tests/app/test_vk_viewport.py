@@ -245,7 +245,6 @@ def test_field_view_traces_bricks_in_every_mode(vk_app):
     bricks (field_store.ray_hit) at the centre pixel, and Wire / X-ray draw it differently."""
     from types import SimpleNamespace
 
-    pytest.importorskip("splatchar")
     from orrunfx.app import field_store as GF
 
     f = _field_engine().field("cut")
@@ -279,7 +278,6 @@ def test_a_high_slope_bound_leaves_no_holes(vk_app):
     high (a filter's is about 20), and the plate behind it was missing."""
     from types import SimpleNamespace
 
-    pytest.importorskip("splatchar")
     from scipy import ndimage
 
     from orrunfx.app import field_store as GF
@@ -319,7 +317,6 @@ def test_outlines_are_clean(vk_app):
     on average; about 4 now)."""
     from types import SimpleNamespace
 
-    pytest.importorskip("splatchar")
     from scipy import ndimage
 
     from orrunfx.app import field_store as GF
@@ -357,7 +354,6 @@ def test_rendered_path_traces_the_displayed_field(vk_app):
     renderer's BrickSet); a still view keeps asking for frames while it converges."""
     from types import SimpleNamespace
 
-    pytest.importorskip("splatchar")
     from orrunfx.app import field_store as GF
     from orrunfx.app import view_modes as VM
 

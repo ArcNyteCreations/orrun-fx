@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The layer stack on brick samples, evaluated by paint.slang's ``ps_stack``.
 
-The stack is splatchar's (``splatchar.paint.layers``: fill and paint layers, blend modes, mask stacks, smart
-materials, same JSON), compiled here into fixed 32-float instructions. ``evaluate_reference`` runs splatchar's own
+The stack is the paint core's (``orrunfx.paint.core.layers``: fill and paint layers, blend modes, mask stacks, smart
+materials, same JSON), compiled here into fixed 32-float instructions. ``evaluate_reference`` runs the paint core's own
 numpy ``evaluate`` on the same samples: the GPU path is checked against it (tests/paint).
 
 Brick paint adds to the stack:
@@ -52,7 +52,7 @@ class Folder:
     name: str = "Folder"
     enabled: bool = True
     opacity: float = 1.0
-    masks: list = field(default_factory=list)  # splatchar Masks
+    masks: list = field(default_factory=list)  # Masks of paint.core
     children: list = field(default_factory=list)  # Layers and Folders, bottom first
     meta: dict = field(default_factory=dict)
     kind: str = "folder"
@@ -330,7 +330,7 @@ class Compiled:
             else:
                 q = [*_v3(p["min"]), *_v3(p["max"]), 0.0, float(p.get("falloff", 0.0)), 1.0]
         elif k == "strokes":
-            from splatchar.paint.layers import stroke_coverage
+            from .core.layers import stroke_coverage
 
             cov = self.s.coverage(p.get("dabs", [])) if hasattr(self.s, "coverage") else \
                 stroke_coverage(self.s.positions, p.get("dabs", []))
@@ -384,7 +384,7 @@ class Compiled:
             self._row([*head, 2, scale, _octaves(self.radius, scale, int(p.get("octaves", 3))),
                        float(p.get("strength", 0.3)), int(p.get("seed", 0))])
         elif "grooves" in spec:
-            from splatchar.paint.noise import groove_spec
+            from .core.noise import groove_spec
 
             s = groove_spec(spec["grooves"])
             g = [PATTERNS.index(s["pattern"]), PROFILES.index(s["profile"]), *s["axis"], *s["feed"], *s["centre"],
@@ -396,7 +396,7 @@ class Compiled:
             rgba = self.projections.get(_pkey(spec["projection"]))
             if rgba is None:
                 raise StackError("a projection fill without its image")
-            from splatchar.paint.colors import srgb_to_acescg
+            from .core.colors import srgb_to_acescg
 
             col = srgb_to_acescg(rgba[:, :3]) if ch == "albedo" else rgba[:, :1].repeat(3, 1)
             self._row([4, CHANNELS.index(ch), BLEND.index(mode), self._put(col), 3, -1.0])
@@ -448,7 +448,7 @@ class Compiled:
 
 def _flat(masks: list) -> list:
     """Layers whose height is what ``masks`` come to."""
-    from splatchar.paint.layers import Layer
+    from .core.layers import Layer
 
     return [Layer(channels={"height": {"value": v}}, blend={"height": "normal"}, masks=m) for v, m in ((0.0, []), (1.0, masks))]
 
@@ -478,12 +478,12 @@ class Calls:
 
     def run(self, samples, ch: str, spec: dict) -> np.ndarray:
         """A plain source laid flat on channel ``ch``."""
-        from splatchar.paint.layers import Layer
+        from .core.layers import Layer
 
         return self._stack(samples, [Layer(channels={ch: spec}, blend={ch: "normal"})], ch)
 
     def masks(self, samples, masks: list) -> np.ndarray:
-        from splatchar.paint.layers import Mask
+        from .core.layers import Mask
 
         from .generators import expand_masks
 
@@ -497,7 +497,7 @@ class Calls:
 
     @staticmethod
     def colour(ch: str, rgba: np.ndarray) -> np.ndarray:
-        from splatchar.paint.colors import srgb_to_acescg
+        from .core.colors import srgb_to_acescg
 
         return srgb_to_acescg(rgba[:, :3]) if ch == "albedo" else rgba[:, :1].repeat(3, 1)
 
@@ -520,10 +520,10 @@ def evaluate(samples, layers: list, features=None, projections=None, strokes=Non
 
 
 def evaluate_reference(samples, layers: list) -> dict[str, np.ndarray]:
-    """splatchar's numpy ``evaluate`` on the same samples (bakes from the same SDF bakes): the GPU's reference.
+    """The paint core's numpy ``evaluate`` on the same samples (bakes from the same SDF bakes): the GPU's reference.
     Folders: the children evaluated over what lies below, mixed back by the folder's opacity x its masks."""
-    from splatchar.paint.layers import evaluate as np_evaluate
-    from splatchar.paint.layers import mask_stack
+    from .core.layers import evaluate as np_evaluate
+    from .core.layers import mask_stack
 
     sc = reference_scene(samples)
     every = flat_layers(layers)
@@ -576,11 +576,11 @@ def _folders(items: list) -> list:
 
 
 def reference_scene(samples):
-    """A splatchar PaintScene of the samples: surfels whose frame is paint.slang's (normal, helper-axis tangent),
+    """a paint core PaintScene of the samples: surfels whose frame is paint.slang's (normal, helper-axis tangent),
     radius = the texel footprint, base = the tiles."""
-    from splatchar.paint.texels import matrix_to_quat
+    from .core.texels import matrix_to_quat
 
-    from splatchar.paint.scene import PaintScene
+    from .core.scene import PaintScene
 
     n = samples.normals
     hp = np.where(np.abs(n[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]])

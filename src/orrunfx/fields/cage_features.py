@@ -2,7 +2,7 @@
 """Named features of a poly cage (Edit mode M2; docs/FIELD_MODELING.md "Feature names", cages).
 
 A cage is a recipe node ``{"kind": "cage", "cage": {verts, faces, creases, weights?, names?, vnames?}, "levels",
-"round"?}`` (``splatchar.model.cage``). Its features use the same spelling as the primitives':
+"round"?}`` (``orrunfx.fields.core.cage``). Its features use the same spelling as the primitives':
 
 - face ``hull.+z``: a cage face by its own name. Names are unique on a cage; a name ``wall#3`` also belongs to the
   group ``wall``, and ``hull.wall`` names the whole group (a promoted cylinder's side keeps the name it had);
@@ -30,7 +30,7 @@ import numpy as np
 from . import features as F
 
 if TYPE_CHECKING:
-    from splatchar.model.cage import Cage
+    from .core.cage import Cage
 
 
 @dataclass
@@ -123,7 +123,7 @@ _LOCK = threading.Lock()
 def _subdivided(text: str, levels: int):
     """(oriented cage, edge map, edges, faces per vertex, subdivided cage, unit normals at its vertices), kept for
     the last few cages: every op on a cage re-reads it several times, and an edit must show in under 200 ms."""
-    from splatchar.model.cage import Cage
+    from .core.cage import Cage
 
     key = (text, levels)
     with _LOCK:
@@ -384,7 +384,7 @@ def edges_of(r, name: str) -> tuple[CageView, list[tuple[int, int]]]:
 
 
 def ring_names(r, name: str) -> list[str]:
-    from splatchar.model.cage_edit import ring
+    from .core.cage_edit import ring
 
     cv, es = edges_of(r, name)
     out = []
@@ -423,7 +423,7 @@ def face_ring_names(r, name: str) -> list[str]:
     cv = view(r, shape)
     fs = cv.faces_named(role)
     f = cv.cage.faces[fs[0]]
-    from splatchar.model.cage_edit import ring
+    from .core.cage_edit import ring
 
     out = []
     for a, b in ring(cv.cage, f[0], f[1]):

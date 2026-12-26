@@ -8,7 +8,6 @@ import time
 import pytest
 from orrunfx_testing import assert_fast
 
-pytest.importorskip("splatchar")
 
 
 @pytest.fixture()

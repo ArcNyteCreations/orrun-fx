@@ -201,7 +201,7 @@ def _with_picture(result):
     if isinstance(result.get("pictures"), list) and result["pictures"]:
         return _with_pictures(result)
     if not (isinstance(result.get("image"), str) and result["image"].lower().endswith(".png")):
-        # tools from other packages (char_render_body, char_render_anatomy...) name their PNG differently
+        # some tools name their PNG differently
         found = next((v for k, v in result.items() if isinstance(v, str) and v.lower().endswith(".png")
                       and k in ("out_png", "png", "path", "render", "preview", "output", "file")), None)  # fmt: skip
         if found is None:

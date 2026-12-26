@@ -27,7 +27,7 @@ RAYS = 24
 
 
 def _children(n: dict) -> list[str]:
-    from splatchar.model.recipe import children_of
+    from ..fields.core.recipe import children_of
 
     return children_of(n)
 
@@ -502,7 +502,7 @@ def posed(f: FieldModel, node_id: str, body: tuple[np.ndarray, np.ndarray], move
         tag["root"] = into.get(tag["root"], tag["root"])
     root = into.get(f.root, f.root)
     nodes[node_id] = {"kind": "union", "children": [root], "transform": _put(B, b)}
-    from splatchar.model.recipe import RecipeError, check_node
+    from ..fields.core.recipe import RecipeError, check_node
 
     try:
         for k in (*new, node_id):

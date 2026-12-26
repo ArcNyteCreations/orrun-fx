@@ -18,7 +18,7 @@ Usage::
     python -m orrunfx.cloud.runpod terminate POD_ID
     python -m orrunfx.cloud.runpod pick --repo OWNER/NAME [--local-label local-gpu] [--kind short|long]
     python -m orrunfx.cloud.runpod pick-gpu [--tier light|heavy] [--est-minutes N] [--approved]
-    python -m orrunfx.cloud.runpod pick-image [--image ghcr.io/arcnytecreations/splatchar-gpu-runner:latest]
+    python -m orrunfx.cloud.runpod pick-image [--image ghcr.io/arcnytecreations/orrun-fx-gpu-runner:latest]
 
 Routing (Tora's rules, docs/CLOUD_GPU.md): only big renders, expected to run
 longer than 30 minutes, wait for the free local 4090 when it is busy. Every
@@ -27,7 +27,7 @@ is idle with nothing queued; otherwise each starts its own 4090 pod at once,
 with no cap on how many run together.
 Faster cards only for jobs that would take over an hour on a 4090. Jobs can also name a
 ``tier``: "light" (the rules above) or "heavy" (an L40S, for big splat fits and long
-character sweeps from packages/splatchar).
+character sweeps).
 
 Environment: ``RUNPOD_API_KEY`` (scope pods:write), and for ``wait-runner``
 ``GH_RUNNER_PAT`` (fine-grained token, repository Administration: read/write).
@@ -502,7 +502,7 @@ def launch_runner(
     start takes about 2.3 minutes with the prebuilt image, so a pod still offline after 5 is
     usually stuck pulling or queued on a busy host (seen 12 December 2026: one took 14 minutes).
     Returns the id of the pod whose runner came online (or of the last one tried).
-    Came with packages/splatchar; ``wait_online_s=0`` keeps the old one-pod behaviour."""
+    Came with the character jobs; ``wait_online_s=0`` keeps the old one-pod behaviour."""
     wait = wait or (lambda pred, t: wait_for(pred, t))
     pod_id = ""
     for attempt in range(retries + 1):

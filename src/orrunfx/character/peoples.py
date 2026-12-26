@@ -69,7 +69,7 @@ def _detail(y) -> dict:
 
 def check(d) -> dict:
     """A people's data, or ValueError saying what is wrong with it."""
-    from splatchar.grown.creator import SLIDERS
+    from .core.grown.creator import SLIDERS
 
     if not isinstance(d, dict) or d.get("version") != 1:
         raise ValueError("not a people file (version 1)")

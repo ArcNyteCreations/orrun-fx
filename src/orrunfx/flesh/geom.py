@@ -30,7 +30,7 @@ def inside(mesh, pts) -> np.ndarray:
 
 def outsides(mesh, pts) -> np.ndarray:
     """How far each point is outside ``mesh``, 0 if it is inside [m]."""
-    from splatchar.bodyrig.mesh import Surface
+    from ..character.core.bodyrig.mesh import Surface
 
     out, bare = np.zeros(len(pts)), ~inside(mesh, pts)
     if bare.any():

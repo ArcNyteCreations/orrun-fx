@@ -6,7 +6,7 @@ one, operation nodes (booleans with fillet and chamfer seams, grooves, shells, m
 Field to Mesh turns it into polygons at the resolution asked for. Every node adds one recipe node named after
 itself, so each face of the mesh can say which node made it (the ``shape`` attribute).
 
-The maths is the character core's field modeler (``splatchar.model``); these nodes only build its recipes.
+The maths is the character core's field modeler (``orrunfx.fields.core``); these nodes only build its recipes.
 """
 
 from __future__ import annotations
@@ -295,7 +295,7 @@ def _euler(M: np.ndarray) -> list[float]:
 
 
 def _rot(deg) -> np.ndarray:
-    from splatchar.model import sdf
+    from ..fields.core import sdf
 
     return sdf.rotation_matrix(deg)
 
@@ -561,7 +561,7 @@ def _cage_from_geometry(ctx, g: Geometry, crease_angle: float):
     """A cage from closed polygons: faces named after the prim's ``shape`` (``hull#12``, so a remeshed field
     keeps its parts as groups) or ``f#k``; creases on edges with both ends in the ``crease`` point group (F6's sharp
     edges) that bend by more than ``crease_angle``. Other edges stay smooth, as a subdivision cage's do."""
-    from splatchar.model import cage_edit as CE
+    from ..fields.core import cage_edit as CE
 
     n = g.count("prim")
     if n == 0:
@@ -616,8 +616,8 @@ def _field_cage(ctx, inputs, p):
     ``field`` to fit the cage to that field's surface."""
     import json
 
-    from splatchar.model import cage_edit as CE
-    from splatchar.model.cage import Cage
+    from ..fields.core import cage_edit as CE
+    from ..fields.core.cage import Cage
 
     g = inputs.get("mesh")
     f = inputs.get("field")
@@ -684,7 +684,7 @@ def _copy_to_points(ctx, inputs, p):
     n = len(P_)
     if n == 0:
         raise GraphError(f"node {ctx.node_id!r}: the points input has no points")
-    from splatchar.model.recipe import MAX_INSTANCES
+    from ..fields.core.recipe import MAX_INSTANCES
 
     if n > MAX_INSTANCES:
         raise GraphError(f"node {ctx.node_id!r}: {n} points is more than {MAX_INSTANCES} copies")
@@ -1266,7 +1266,7 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
 def unpainted(f: FieldModel) -> FieldModel:
     """The field under ``f``'s paint when ``f`` is Field Paint's result (the same surface, and it outlives every brush
     stroke), else ``f``: what a view of the surface alone is made from and kept with."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     while True:
         root = f.nodes[f.root]

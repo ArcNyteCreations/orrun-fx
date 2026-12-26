@@ -67,7 +67,7 @@ jobs:
           uv venv --seed --python 3.13 .venv
           if [ -x .venv/Scripts/python.exe ]; then VPY=$PWD/.venv/Scripts/python.exe; else VPY=$PWD/.venv/bin/python; fi
           "$VPY" -m pip install -q -U pip
-          "$VPY" -m pip install -q -e ./packages/splatchar -e ".[dev]"
+          "$VPY" -m pip install -q -e ".[dev]"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: GPU lock (one GPU job at a time on the PC; waits behind running GPU jobs)

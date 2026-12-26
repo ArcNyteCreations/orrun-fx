@@ -11,9 +11,9 @@ from orrunfx.core.commands import CommandError, Engine
 from orrunfx.fields import features as F
 from orrunfx.fields.model import FieldModel
 
-CE = pytest.importorskip("splatchar.model.cage_edit")
-from splatchar.model.cage import Cage  # noqa: E402
-from splatchar.model.recipe import Recipe  # noqa: E402
+CE = pytest.importorskip("orrunfx.fields.core.cage_edit")
+from orrunfx.fields.core.cage import Cage  # noqa: E402
+from orrunfx.fields.core.recipe import Recipe  # noqa: E402
 
 
 # -- the cage maths ----------------------------------------------------------------------------------------------

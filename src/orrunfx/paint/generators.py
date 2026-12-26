@@ -58,7 +58,7 @@ def settings(gen: dict) -> dict:
 
 
 def expand(mask: dict) -> list[dict]:
-    """A generator mask dict -> P1 mask dicts (splatchar ``Mask`` fields)."""
+    """A generator mask dict -> P1 mask dicts (the paint core's ``Mask`` fields)."""
     gen = mask.get("params", {})
     t = gen.get("type")
     p = settings(gen)

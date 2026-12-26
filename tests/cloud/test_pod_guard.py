@@ -59,8 +59,8 @@ def test_every_pod_workflow_runs_the_guard_before_starting_a_pod():
     root = Path(__file__).resolve().parents[2] / ".github" / "workflows"
     for p in root.glob("*.yml"):
         text = p.read_text(encoding="utf-8")
-        if "runpod start-runner" not in text or p.name.startswith("char-gpu-"):
-            continue  # char-gpu-* are covered by the reaping that every other pod start does
+        if "runpod start-runner" not in text:
+            continue
         assert "orrunfx.cloud.pod_guard" in text, p.name
         assert text.index("orrunfx.cloud.pod_guard") < text.index("runpod start-runner"), p.name
 

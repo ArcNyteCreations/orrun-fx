@@ -9,7 +9,6 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -29,8 +28,8 @@ def app():
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return str(publish(build_plan("biped").character, str(tmp_path_factory.mktemp("biped")), note="biped").path)
 
@@ -162,7 +161,7 @@ def test_keying_fills_the_frames_and_the_slider_keys_a_breakdown(app, window):
     s.setValue(80)
     s.setSliderDown(False)
     s.sliderReleased.emit()
-    wait(app, lambda: len(hero(w).keys) == 3)
+    wait(app, lambda: len(hero(w).keys) == 3 and not w.busy)  # the marks are written after the keys
     marks = {k["f"] for ch in hero(w).channels.values() for k in ch if isinstance(k, dict) and k.get("k")}
     assert marks == {12.0}
     refill(w)

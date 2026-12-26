@@ -289,7 +289,7 @@ def test_cli_pick_gpu(capsys):
 
 
 def test_tiers_pick_4090_for_light_and_an_l40s_for_heavy(capsys):
-    # tier "heavy" came with packages/splatchar (big splat fits); light keeps the 4090 rules
+    # tier "heavy" came with the character jobs (big splat fits); light keeps the 4090 rules
     assert runpod.pick_gpu_for_tier("light").gpu == runpod.DEFAULT_GPU
     assert runpod.pick_gpu_for_tier("light", 90, True).gpu == runpod.FAST_GPU
     assert runpod.pick_gpu_for_tier("heavy").gpu == runpod.HEAVY_GPU

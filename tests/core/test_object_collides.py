@@ -4,7 +4,7 @@
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar.model.gpu")
+pytest.importorskip("orrunfx.fields.core.gpu")
 
 from orrunfx.core import scene_objects as SO
 from orrunfx.core.commands import CommandError, Engine

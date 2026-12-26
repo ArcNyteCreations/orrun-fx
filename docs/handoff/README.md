@@ -32,7 +32,7 @@ Never share the owner's login. You work under your own GitHub and Claude account
 A free, open (GPL-3.0-or-later) Houdini-class simulation and VFX app for a film: Python + NVIDIA Warp solvers
 (rigid, SPH liquid, sparse smoke/fire, VBD and ZOZO cloth, destruction, hair, muscle flesh), a node graph, a Qt
 desktop app with its own "Stage" UI, an MCP server so AI agents can drive it, a Rust compiled core for hot paths
-and huge out-of-core scenes, anatomical characters (`packages/splatchar`), and its own path tracer, Orrun Render
+and huge out-of-core scenes, anatomical characters (`src/orrunfx/character/core`), and its own path tracer, Orrun Render
 (`experimental/orrun-render`, isolated until promoted), which is being built to trace the unified material
 field's bricks directly, real-time and at film quality. Blender is used only for compositing.
 

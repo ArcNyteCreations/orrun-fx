@@ -128,7 +128,7 @@ def test_the_new_tools_never_cook_on_the_mouse(tools):
 
 def test_layer_swatches_look_like_the_paint():
     """Layers store albedo as linear ACEScg; the box showed those numbers as sRGB, far too dark."""
-    from splatchar.paint.colors import srgb_to_acescg
+    from orrunfx.paint.core.colors import srgb_to_acescg
 
     from orrunfx.app.paint_mode import _srgb_chip
 
