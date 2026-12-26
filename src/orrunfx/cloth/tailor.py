@@ -101,7 +101,7 @@ def tops(o: O.Outfit, pieces: list[O.Piece], f: O.Frame, prof: O.Profile, out: O
         b = O.block(o, p, f, *_padding(o, p, out))
         own = 0.0
         if p.sleeves != "none":
-            own = max(*(O.lay_sleeve(p, f, b, s)[1] for s in ("l", "r")), under + O.LAYER_GAP if under else 0.0)
+            own = max(*(O.lay_sleeve(p, f, b, s)[2] for s in ("l", "r")), under + O.LAYER_GAP if under else 0.0)
             if p.cuffs == "turned":
                 own += PLY
         gap = 2 * max(own, under) + 0.02 if max(own, under) else 0.0
@@ -268,8 +268,28 @@ def _hood(o, f, mat, run, z_top: float, panels: list, seams: list, prof, gap: fl
     prof.add(lambda vv: z_top + gap + np.asarray(vv), lambda vv: np.full(np.shape(vv), r_hood), np.linspace(0.0, Hh, 20))
 
 
+def _girth(f, path, t0: float, t1: float) -> float:
+    """How far round a real arm is at its widest between ``t0`` and ``t1`` along it (0: no real arm)."""
+    if path is None or f.skin is None:
+        return 0.0
+    from scipy.spatial import ConvexHull
+
+    most = 0.0
+    for t in np.arange(t0, t1, 0.01):
+        c, on = (np.array([np.interp(a, path[:, 0], path[:, k]) for k in (1, 2, 3)]) for a in (t, t + 0.005))
+        d = (on - c) / np.linalg.norm(on - c)
+        y = f.skin - c
+        y = y[(np.abs(y @ d) < 0.006) & (np.linalg.norm(y, axis=1) < 1.8 * np.interp(t, path[:, 0], path[:, 4]))]
+        if len(y) > 5:
+            u = np.cross(d, (0.0, 1.0, 0.0))
+            u /= np.linalg.norm(u)
+            most = max(most, float(ConvexHull(np.column_stack([y @ u, y @ np.cross(d, u)])).area))
+    return most
+
+
 def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float) -> None:
     tall = O.CUFF * sc
+    arm = max(_girth(f, f.arm_path(side), hem, hem + tall + 0.02) for side, (_, hem) in laid.items()) if p.cuffs == "band" else 0.0
     for side, (r, hem) in laid.items():
         sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
         path = f.arm_path(side)
@@ -284,7 +304,7 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float) -> No
             seams.append(Seam(cuff.name, 0, sleeve.name, 0, reverse=False))
         else:  # a band the sleeve is gathered into
             wrist = 2 * math.pi * float(path[np.argmin(np.abs(path[:, 0] - f.arm_len)), 4]) if path is not None else 8 * f.arm_r * 0.8
-            w = wrist + 0.035
+            w = max(wrist, arm) + 0.035
             q = [(-w / 2, 0.0), (w / 2, 0.0), (w / 2, tall), (-w / 2, tall)]
             d = f.arm_dir[side]
             cuff = Panel(f"cuff_{side}", q, position=_v3(np.asarray(sleeve.position, float) + d * (tall + 0.008)), rotation=sleeve.rotation,

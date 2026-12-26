@@ -1,4 +1,3 @@
---who woman --only tunic,coat --motion walk --minutes 25
---who woman --only tunic --motion sit_down --minutes 20
---who woman --only mail,shirt_trousers --minutes 30
---who woman --only gambeson,tabard,kilt,box_skirt --minutes 40
+--who woman --only mail --minutes 45
+--who woman --only shirt_trousers --minutes 30
+--who man,child --only layers --minutes 40

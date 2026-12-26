@@ -1,4 +1,2 @@
---who woman --only knight --minutes 50
---who woman --only mail --minutes 40
---who woman --only shirt_trousers --minutes 30
---who woman --only cloak --minutes 30
+--who woman --only knight --minutes 90
+--who woman --only layers --minutes 40

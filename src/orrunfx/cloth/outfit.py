@@ -621,6 +621,7 @@ class Block:
     cap_h: float
     wrist: float
     sleeve: float  # length from hem to armpit
+    scale: float = 1.0  # the wearer's height, 1 for 1.75 m
 
     @property
     def tip(self) -> tuple[float, float]:
@@ -678,7 +679,7 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
     if base is not None and p.sleeves == "long":  # the cap's top lies at the shoulder joint; a bent elbow takes up a little
         length = f.arm_len - cap_h + (0.03 - (CUFF if p.cuffs == "band" else 0.0)) * scale
     return Block(h, z_top, W / 2, va, flare * va, inset, drop, neck_half, {"round": 0.09, "v": 0.15, "boat": 0.03}[p.neckline], 0.03,
-                 wc, cap_h, wrist, length)  # fmt: skip
+                 wc, cap_h, wrist, length, scale)  # fmt: skip
 
 
 def wrap_top(b: Block, prof: Profile, gap: float = 0.0) -> tuple[float, Callable, Callable]:
@@ -748,10 +749,10 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     prof.add(z_of, r_of, np.linspace(0.0, h, 60))
 
 
-def lay_sleeve(p: Piece, f: Frame, b: Block, side: str) -> tuple[float, float]:
-    """How far down the arm a sleeve starts, clear of the body (the seams pull it up), and how wide its tube starts: a bent arm fits
-    in, and the hand. On a real arm a long sleeve stays as close as it can: the wider the tube, the wider its seam stands open, and an
-    opening wider than the hand closes behind it."""
+def lay_sleeve(p: Piece, f: Frame, b: Block, side: str) -> tuple[float, float, float]:
+    """How far down the arm a sleeve starts, clear of the body (the seams pull it up), how far it is pushed together along the arm (1: not),
+    and how wide its tube starts: a bent arm fits in. On a real arm a long sleeve starts pushed up, its end short of the hand: a tube
+    as wide as the hand stands far open, and its seam closes round the hand instead of the wrist."""
     j, d = f.joints[side], f.arm_dir[side]
     long = b.sleeve + b.cap_h
     t0, clear = (0.035, 0.008) if p.sleeves == "long" and f.arm_path(side) is not None else (0.09, 0.02)
@@ -759,7 +760,13 @@ def lay_sleeve(p: Piece, f: Frame, b: Block, side: str) -> tuple[float, float]:
         hem_low = j[2] + d[2] * (t0 + long) - b.wc / (2 * math.pi) * math.sqrt(max(1 - d[2] ** 2, 0.0))
         t0 = max(0.03, t0 - max(0.0, f.z_hip + 0.07 - hem_low) / max(-d[2], 0.2))
     below = CUFF + 0.01 if p.cuffs == "band" else 0.0  # the cuff starts past the hem, as wide as the sleeve
-    return t0, max(f.arm_reach(side, t0, t0 + long + below) + clear, b.wc / (2 * math.pi * 0.9))
+    push = 1.0
+    if clear < 0.02:
+        tall = CUFF * b.scale + 0.008 if p.cuffs == "band" else 0.0
+        t0 += 0.02  # pushed up, its widest row would come into the armpit
+        push = min(1.0, max(0.6, (f.arm_len - 0.02 - tall - t0) / long))
+        long, below = push * long, tall
+    return t0, push, max(f.arm_reach(side, t0, t0 + long + below) + clear, b.wc / (2 * math.pi * 0.9))
 
 
 def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, seams: list, least: float = 0.0) -> dict:
@@ -770,21 +777,21 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
     laid = {}
     for side in ("l", "r"):
         j, d = f.joints[side], f.arm_dir[side]
-        t_side, r_s = lay_sleeve(p, f, b, side)
-        r_s = max(r_s, least)
+        t_side, push, r_s = lay_sleeve(p, f, b, side)
+        r_s, end = max(r_s, least), t_side + push * (length + cap_h)
         n = np.array([-d[2], 0.0, d[0]]) if d[0] > 0 else np.array([d[2], 0.0, -d[0]])
         n = (n if n[2] > 0 else -n) / np.linalg.norm(n)  # up and out
         yv = -d
         xv = np.cross(yv, n)
         rot = _frame_matrix(xv, yv, n)
-        pos = j + d * (t_side + length + cap_h) + n * r_s
+        pos = j + d * end + n * r_s
         sleeve = Panel(f"sleeve_{side}", [tuple(map(float, x)) for x in q], position=tuple(map(float, pos)),
                        rotation=rot, wrap_radius=r_s, material=mat)  # fmt: skip
         path = f.arm_path(side)
         if path is not None:
             # on a real arm the tube follows the arm's own line, round the elbow: the row at pattern
-            # height v goes round the arm (t_side + length + cap_h - v) along it from the shoulder
-            sleeve.spine = spine(path, t_side + length + cap_h, t_side)
+            # height v goes round the arm (end - push * v) along it from the shoulder
+            sleeve.spine = spine(path, end, t_side, push)
         panels.append(sleeve)
         seams.append(Seam(f"sleeve_{side}", 1, f"sleeve_{side}", 4))  # underarm
         # cap halves to the front and back armholes of this side
@@ -795,16 +802,17 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
         (front, e_front), (back, e_back) = holes[side]
         seams.append(Seam(f"sleeve_{side}", 2 if to_front else 3, front, e_front))
         seams.append(Seam(f"sleeve_{side}", 3 if to_front else 2, back, e_back))
-        laid[side] = (r_s, t_side + length + cap_h)
+        laid[side] = (r_s, end)
     return laid
 
 
-def spine(path: np.ndarray, hem: float, start: float) -> list[tuple[float, float, float, float]]:
-    """The line a sleeve is rolled round: the row at pattern height v goes round the arm ``hem - v`` along it from the shoulder."""
+def spine(path: np.ndarray, hem: float, start: float, push: float = 1.0) -> list[tuple[float, float, float, float]]:
+    """The line a sleeve is rolled round: the row at pattern height v goes round the arm ``hem - push * v`` along
+    it from the shoulder."""
     along = np.unique(np.concatenate([path[:, 0], [max(start - 0.04, 0.0), min(hem + 0.04, path[-1, 0])]]))
     along = along[(along >= start - 0.04) & (along <= hem + 0.04)]
     at = [np.interp(along, path[:, 0], path[:, k]) for k in (1, 2, 3)]
-    return [(round(float(hem - a), 5), round(float(x), 5), round(float(y), 5), round(float(z), 5)) for a, x, y, z in zip(along, *at, strict=True)]
+    return [(round(float((hem - a) / push), 5), round(float(x), 5), round(float(y), 5), round(float(z), 5)) for a, x, y, z in zip(along, *at, strict=True)]
 
 
 def _collar(o: Outfit, mat: str, f: Frame, neck: dict, r_neck: float, z_top: float, panels: list, seams: list) -> None:

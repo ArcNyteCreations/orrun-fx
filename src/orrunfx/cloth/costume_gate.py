@@ -11,6 +11,7 @@ as a scene in DIR, so it can be opened, played and rendered afterwards.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import subprocess
 import sys
@@ -266,6 +267,21 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
     return {"costume": costume, "who": who, "motion": motion, "shot": shot, "ignored": said.get("ignored", []), "stages": stages, "shows_cm2": round(1e4 * shows, 1), "faults": faults}
 
 
+def _run_for(seconds: float, command: list[str]) -> int | None:
+    """The command's exit code; past ``seconds`` it is stopped, with the solver it started (left running, that blocks every later fit): None."""
+    import psutil
+
+    p = subprocess.Popen(command)
+    try:
+        return p.wait(seconds)
+    except subprocess.TimeoutExpired:
+        for q in [*psutil.Process(p.pid).children(recursive=True), p]:
+            with contextlib.suppress(psutil.NoSuchProcess):
+                q.kill()
+        p.wait()
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("--out", default="")
@@ -290,10 +306,9 @@ def main(argv: list[str] | None = None) -> int:
     for who in a.who.split(","):
         for costume in a.only.split(","):  # each in its own process: one that dies takes no other with it
             t = time.time()
-            try:
-                code = subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--one", "--only", costume, "--who", who, "--out", str(out),
-                                       "--resolution", str(a.resolution), "--motion", a.motion], check=False, timeout=60 * a.minutes).returncode  # fmt: skip
-            except subprocess.TimeoutExpired:
+            code: object = _run_for(60 * a.minutes, [sys.executable, "-m", "orrunfx.cloth.costume_gate", "--one", "--only", costume, "--who", who, "--out", str(out),
+                                                     "--resolution", str(a.resolution), "--motion", a.motion])  # fmt: skip
+            if code is None:
                 code = f"none: over {a.minutes:g} minutes"
             f = out / f"{costume}-{who}{a.motion and '-' + a.motion}.json"
             faults = json.loads(f.read_text(encoding="utf-8"))["faults"] if f.exists() else [f"stopped with code {code}"]
