@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Smoke, fire and other gases on the sims' Vulkan device: the Slang port of orrunfx/gas (Warp), kernel for kernel
-// (gas/ops.py, sources.py, combustion.py, pressure.py, coupling.py, burning.py). The Warp engine stays as the
-// reference twin until the off-Warp plan retires it; docs/PYRO.md describes the method.
+// Smoke, fire and other gases on the sims' Vulkan device: the Slang port of orrunfx/gas (Warp), kernel for kernel.
+// The microsolver nodes still run on the Warp one (gas/ops.py, sources.py, pressure.py); docs/PYRO.md describes the method.
 //
 // Grid: 8^3 voxel tiles (an OpenVDB leaf each); voxel (i, j, k) of slot s sits at s * 512 + (i&7) * 64 + (j&7) * 8
 // + (k&7). A hash of the active tiles' coordinates gives each tile's slot (-1 inactive), and a table of each slot's

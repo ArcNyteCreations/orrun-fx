@@ -107,17 +107,6 @@ def test_inflow_turbulence_stirs_the_air_round_the_source():
         s.close()
 
 
-def test_warp_engine_refuses_the_simkit_only_features():
-    from orrunfx.core.simulation import Simulation
-    from orrunfx.scene.scene import GasDomain, GasSource, Scene
-
-    sc = Scene()
-    sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 0.8), engine="warp", subgrid="deardorff"))
-    sc.add(GasSource("heater", heat_release=5.0))
-    with pytest.raises(ValueError, match="simkit"):
-        Simulation(sc)
-
-
 def test_a_source_too_small_to_cover_a_voxel_pours_nothing():
     """A 2 mm sphere at the corner of 8 voxels (4 cm): no voxel's coverage is above 0."""
     s = _solver()

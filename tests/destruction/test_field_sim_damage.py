@@ -34,6 +34,7 @@ def test_a_dent_holds_the_energy_it_took_at_the_metals_flow_stress():
     assert R2 == 0.5 * R and d2 > d
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_hammer_blow_dents_a_steel_block_where_it_landed():
     e = Engine()
     _part(e, "steel", (0.4, 0.4, 0.15), (0, 0, 0.075))
@@ -53,6 +54,7 @@ def test_a_hammer_blow_dents_a_steel_block_where_it_landed():
     assert f.distance(np.array([[dent["at"][0], dent["at"][1], 0.15 - 0.5 * dent["depth"]]]))[0] > 0  # pushed in
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_fast_slug_goes_through_a_pine_board():
     """A 44 g slug at 95 m/s carries 199 J; shearing a 10 mm plug out of 15 mm pine takes about 127 J."""
     e = Engine()
@@ -68,6 +70,7 @@ def test_a_fast_slug_goes_through_a_pine_board():
     assert a[2] > 0.2075 and b[2] < 0.1925 and np.allclose(a[:2], [0.02, 0.01], atol=2e-3)  # straight through
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_wood_that_burned_is_scorched_from_the_frame_it_lit():
     from orrunfx.scene.scene import GasDomain, GasSource
 

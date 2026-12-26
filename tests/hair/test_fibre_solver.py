@@ -9,6 +9,8 @@ from orrunfx.core.commands import Engine
 from orrunfx.hair import Strands, sim_gate
 from orrunfx.hair.solver import FibreParams, FibreSolver, SdfGrid
 
+pytestmark = pytest.mark.usefixtures("vulkan")
+
 
 @pytest.fixture(scope="module")
 def head():
@@ -26,7 +28,7 @@ def test_stiffer_material_bends_less():
     st = sim_gate.straight_fibre(25, 0.03)
     tips = []
     for scale in (1.0, 4.0):
-        s = FibreSolver(st, FibreParams(hold=0.0, damping=20.0, drag=0.0, youngs_scale=scale), device="cpu")
+        s = FibreSolver(st, FibreParams(hold=0.0, damping=20.0, drag=0.0, youngs_scale=scale))
         for _ in range(48):
             s.step(1 / 24)
         tips.append(-s.points()[0, -1, 2])

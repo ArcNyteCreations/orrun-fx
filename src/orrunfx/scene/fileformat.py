@@ -444,11 +444,32 @@ WAKING = ("show_render", "ray_camera", "ray_diffuse", "ray_glossy", "ray_transmi
 
 
 def _v46_to_v47(d: dict) -> dict:
-    """Format 47: ``settings.rigid_engine`` is gone, and the old Newton engine with it. Every file's rigid bodies and
-    breakables run on the one rigid solver, so a shot made with Newton can move differently when it is simulated again."""
+    """Format 47: ``settings.rigid_engine`` and ``settings.hair_engine`` are gone, and the old Newton rigid engine and
+    Warp hair engine with them, and so is ``gas_domains[].engine`` with the Warp gas engine. Every file's rigid bodies,
+    breakables, hair and smoke run on the one solver each has, so a shot made with an old engine can move differently
+    when it is simulated again."""
     st = d.get("settings")
     if isinstance(st, dict):
         st.pop("rigid_engine", None)
+        st.pop("hair_engine", None)
+    # the Warp gas engine had no flame vorticity and no outward push: what was set for them did nothing, and still does
+    domains = [g for g in _list(d, "gas_domains") if isinstance(g, dict)]
+    old = [g for g in domains if g.pop("engine", None) == "warp"]
+    for g in old:
+        g["flame_vorticity"] = 0.0
+    if old and len(old) == len(domains):
+        for g in _list(d, "gas_sources"):
+            if isinstance(g, dict):
+                g["push_out"] = 0.0
+    graph = d.get("graph")
+    nodes = graph.get("nodes") if isinstance(graph, dict) else None
+    nodes = [n for n in nodes.values() if isinstance(n, dict)] if isinstance(nodes, dict) else []
+    airs = [n for n in nodes if n.get("type") in ("gas_domain", "pyro_preset")]
+    old = [n for n in airs if n.get("version") in (1, 2)]
+    for n in (*old, *(n for n in nodes if n.get("type") == "gas_source" and old and len(old) == len(airs))):
+        for key in ("flame_vorticity", "push_out"):
+            if isinstance(n.get("params"), dict) and key in n["params"]:
+                n["params"][key] = 0.0
     return d
 
 
@@ -498,7 +519,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     **{v: ("nothing: the number is held for a build of the same day", lambda d: d) for v in range(42, 44)},
     44: ("patterns, gels, flaps and portals on lamps, and blockers (none in older files)", _v44_to_v45),
     45: ("saved views (none in older files)", _views),
-    46: ("rigid bodies and breakables all run on the one rigid solver (the old Newton engine is gone)", _v46_to_v47),
+    46: ("rigid bodies, breakables, hair and smoke each run on their one solver (the old engines are gone)", _v46_to_v47),
 }
 
 

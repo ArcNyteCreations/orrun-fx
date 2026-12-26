@@ -7,6 +7,8 @@ import pytest
 from orrunfx.core.commands import Engine
 from orrunfx.core.nodegraph import Graph
 
+pytestmark = pytest.mark.usefixtures("vulkan")
+
 
 def _solver(e, kind):
     return Graph(e.scene.graph).solver_node(kind)

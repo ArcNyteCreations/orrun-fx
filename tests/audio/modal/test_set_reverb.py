@@ -57,6 +57,7 @@ def test_wrong_rate_and_bad_files_are_refused(tmp_path):
         room.room_ir(str(tmp_path / "missing.wav"), RATE)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_render_sound_uses_a_baked_set(tmp_path):
     from orrunfx.core.commands import CommandError, Engine
     from orrunfx.scene.scene import RigidBox, Scene

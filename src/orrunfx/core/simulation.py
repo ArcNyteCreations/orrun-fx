@@ -109,14 +109,10 @@ def _cloth_solver(backend: str, substeps: int):
 
 def _rigid_solver(substeps: int):
     """The rigid solver (rigid bodies and breakables). It runs on the sims' Vulkan device and needs one."""
-    from ..simkit.device import sim_device
+    from ..simkit.device import need_sim_device
     from ..solvers.rigid_slang import SlangRigidSolver
 
-    try:
-        sim_device()
-    except Exception as exc:  # no usable GPU driver, whatever it says
-        raise RuntimeError(f"Rigid bodies and breakables need a Vulkan graphics driver, and none works here ({exc}). "
-                           "Update the graphics driver, or install 'Mesa software Vulkan' in the Components window.") from None
+    need_sim_device("Rigid bodies and breakables")
     return SlangRigidSolver(substeps=substeps)
 
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Gas solver settings shared by both engines (Warp ``gas.solver`` and the Slang simkit ``gas.vk``): channels,
+"""Gas solver settings, shared by the gas engine (``gas.vk``) and the microsolver nodes' Warp solver (``gas.solver``): channels,
 sources and domain settings. No GPU code."""
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ class Source:
     active: bool = True
     seed: int = 0
     attach: str = ""  # body it rides on (the adapter moves it)
-    heat_release: float = 0.0  # kW of heat poured in evenly over the shape (simkit engine), on top of ``values``
-    fire_power: float = 0.0  # kW: fuel poured in evenly over the shape by the heat it gives once burned (simkit engine)
+    heat_release: float = 0.0  # kW of heat poured in evenly over the shape, on top of ``values``
+    fire_power: float = 0.0  # kW: fuel poured in evenly over the shape by the heat it gives once burned
     inflow_turbulence: float = 0.0  # intensity: horizontal velocity noise as a fraction of the source's own speed
     field: Any = None  # gas.shape.Field of a GRID or CAPSULES source
     speed: float = 0.0  # m/s along the shape's own Z, fanned out over a cone ``spread`` degrees from it
@@ -104,17 +104,17 @@ class GasSettings:
     scalar_advection: str = "maccormack"
     courant: float = 0.9
     seed: int = 0
-    # subgrid turbulence (simkit engine): "none" or "deardorff" (eddy viscosity as FDS, NIST SP 1018)
+    # subgrid turbulence: "none" or "deardorff" (eddy viscosity as FDS, NIST SP 1018)
     subgrid: str = "none"
     subgrid_cv: float = 0.1
-    molecular: bool = False  # air's own mixing too, which rules flames a few centimetres across (simkit engine)
-    # heat, fuel, oxygen and smoke on voxels of half ``dx``, the air and its pressure on ``dx`` (simkit engine): fine
+    molecular: bool = False  # air's own mixing too, which rules flames a few centimetres across
+    # heat, fuel, oxygen and smoke on voxels of half ``dx``, the air and its pressure on ``dx``: fine
     # flames for about a quarter of the memory and a fraction of the time of solving it all finely
     split: bool = False
     detail: float = 1.0  # with ``split``: swirls between the two voxel sizes, 1 = as strong as the subgrid energy says
-    light_gas: bool = False  # hot gas weighs less, so pressure pushes it harder (simkit engine): what makes fires puff
+    light_gas: bool = False  # hot gas weighs less, so pressure pushes it harder: what makes fires puff
     prandtl_t: float = 0.5  # turbulent Prandtl / Schmidt number for heat, smoke and fuel
-    # velocity (simkit engine): "maccormack" (one back-trace a step) or "flow_map" (Leapfrog Flow Maps, Sun et al.
+    # velocity: "maccormack" (one back-trace a step) or "flow_map" (Leapfrog Flow Maps, Sun et al.
     # 2025: leapfrog midpoint steps, and every ``flow_map_steps`` steps the velocity is carried from the cycle's
     # start through the whole flow map at once, so swirls and vortex rings keep their strength far longer)
     velocity_advection: str = "maccormack"

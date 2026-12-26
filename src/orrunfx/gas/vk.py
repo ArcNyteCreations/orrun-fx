@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The gas engine on the sims' Vulkan device (``simkit/shaders/gas.slang``): the same solver as ``gas.solver``
-(Warp), step for step and kernel for kernel, so the Warp engine is its reference twin until the off-Warp plan
-retires it (sims/off-warp/PLAN.md phase 2). No Warp in here.
+(Warp), step for step and kernel for kernel. That one runs the microsolver nodes (core/gas_nodes.py) and nothing
+else until the off-Warp plan moves them too (sims/off-warp/PLAN.md). No Warp in here.
 
 Tile bookkeeping is the shared host code (``gas.tiles``). A step is planned on the host as a list of dispatches,
 each with its own argument record in an arena, recorded into one command buffer and submitted. The host reads
@@ -1532,7 +1532,7 @@ class VkBoxes:
 
 
 class VkBurning:
-    """Burning solids (``gas.burning.BurningSolids`` on the sim device): wood that catches from hot gas, chars in
+    """Burning solids (gas/burning.py): wood that catches from hot gas, chars in
     and gives off fuel. State (alight, char depth) stays in numpy between steps (a few floats per solid)."""
 
     def __init__(self, heat: float = 1600.0, ambient: float = 293.15):

@@ -32,7 +32,7 @@ EXACT_ATOMICS = {"orrunfx.core.simulation": "counts non-finite values (an intege
 
 
 def test_every_module_with_order_dependent_atomics_is_listed():
-    """#365: the hair modules were missing, so repeatable runs of hair under cloth still varied on CUDA."""
+    """#365: modules were missing, so repeatable runs still varied on CUDA."""
     import pathlib
     import re
 
@@ -43,19 +43,6 @@ def test_every_module_with_order_dependent_atomics_is_listed():
             found.add(".".join(("orrunfx",) + f.relative_to(src).with_suffix("").parts))
     missing = found - set(determinism.SOLVER_MODULES) - set(EXACT_ATOMICS)
     assert not missing, f"add to core/determinism.py SOLVER_MODULES: {sorted(missing)}"
-
-
-def test_hair_modules_imported_early_still_become_repeatable():
-    import orrunfx.hair.cloth_contact
-    import orrunfx.hair.contact  # noqa: F401
-
-    was = determinism.is_repeatable()
-    try:
-        determinism.use(True)
-        for name in ("orrunfx.hair.cloth_contact", "orrunfx.hair.contact"):
-            assert module_mode(name) == wp.DeterministicMode.RUN_TO_RUN, name
-    finally:
-        determinism.use(was)
 
 
 def test_a_repeatable_scene_after_a_fast_one_is_repeatable_in_newton_too():
@@ -81,6 +68,7 @@ def test_new_scenes_are_fast_and_the_setting_is_checked():
         e.set_settings(repeatable="yes")
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_fast_mode_still_simulates_the_gate_ordering():
     e = Engine()
     e.new_scene(preset="fluid_tank_gate", spacing=0.08, device="cpu")

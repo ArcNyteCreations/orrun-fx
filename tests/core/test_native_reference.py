@@ -21,7 +21,7 @@ EXACT = {
     "transform_points", "unit_rows", "any_out_of_range", "segment_first", "segment_reduce", "segment_reduce_into",
     "chunk_bounds", "morton_order", "morton_codes", "lod_cluster", "lod_select", "unique_pairs", "pack_splats",
     "unpack_splats", "quantize_chunks", "dequantize_chunks", "concat_bytes", "concat_offset_i64", "CacheWriter",
-    "CacheReader", "tile_dilate", "bc7_encode", "bc7_decode", "bc4_encode", "bc4_decode", "triplanar_read",
+    "CacheReader", "tile_dilate", "bc7_encode", "bc7_decode", "bc4_encode", "bc4_decode",
     "chunks with NaN and a box", "lod_select tables", "pack_splats limits", "cache file bytes", "brick edits",
 }
 # Written to agree within rounding only (docs/NATIVE_CORE.md): solvers, eigenvectors, a hierarchy's own order.

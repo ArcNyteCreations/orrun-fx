@@ -201,19 +201,14 @@ def test_hanging_cloth_leans_as_drag_against_weight_says(backend, vulkan):
 
 
 # -- hair ----------------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("engine", ["slang", "warp"])
-def test_hair_feels_a_force_as_it_feels_its_own_wind(engine, vulkan):
+def test_hair_feels_a_force_as_it_feels_its_own_wind(vulkan):
     from orrunfx.hair import sim_gate
     from orrunfx.hair.solver import FibreParams, FibreSolver
 
-    if engine == "slang":
-        from orrunfx.hair.solver_slang import SlangFibreSolver as Solver
-    else:
-        Solver = FibreSolver
     st = sim_gate.straight_fibre(25, 0.06)
 
     def tips(own, force):
-        s = Solver(st, FibreParams(wind=(own, 0.0, 0.0), hold=0.0, drag=0.0, air=1.0), device="cpu")
+        s = FibreSolver(st, FibreParams(wind=(own, 0.0, 0.0), hold=0.0, drag=0.0, air=1.0))
         if force:
             s.set_air_forces(F.ForceField([wind(force)]))
         for _ in range(12):
@@ -510,7 +505,7 @@ def test_moves_and_turns_can_be_left_out(vulkan):
 LIFT = dict(type="push", push=2.0 * G, acts_from="direction")  # up, twice as hard as gravity: things fall upwards
 
 
-@pytest.mark.parametrize("what", ["unified", "vbd", "mpm", "liquid", "hair", "hair warp"])
+@pytest.mark.parametrize("what", ["unified", "vbd", "mpm", "liquid", "hair"])
 def test_every_simulation_is_pushed_and_by_its_weight(what, vulkan):
     """The same push moves cloth, sand, water and hair alike, and one whose weight is a half just carries its weight."""
     from orrunfx.hair import sim_gate
@@ -519,10 +514,7 @@ def test_every_simulation_is_pushed_and_by_its_weight(what, vulkan):
     def rise(weights):
         f = ForceObject("up", weights=weights, **LIFT)
         if what.startswith("hair"):
-            from orrunfx.hair.solver_slang import SlangFibreSolver
-
-            Solver = SlangFibreSolver if what == "hair" else FibreSolver
-            s = Solver(sim_gate.straight_fibre(25, 0.06), FibreParams(gravity=(0, 0, -G), hold=0.0, drag=0.0, air=0.0), device="cpu")
+            s = FibreSolver(sim_gate.straight_fibre(25, 0.06), FibreParams(gravity=(0, 0, -G), hold=0.0, drag=0.0, air=0.0))
             if weights is not None:
                 s.set_air_forces(F.ForceField([f]))
             for _ in range(4):
@@ -592,7 +584,7 @@ def test_grip_says_how_hard_a_wind_holds(vulkan):
 
     tips = []
     for grip in (None, 0.0, 1.0, 3.0):
-        s = SlangFibreSolver(sim_gate.straight_fibre(25, 0.06), FibreParams(hold=0.0, drag=0.0, air=1.0), device="cpu")
+        s = SlangFibreSolver(sim_gate.straight_fibre(25, 0.06), FibreParams(hold=0.0, drag=0.0, air=1.0))
         if grip is not None:
             s.set_air_forces(F.ForceField([wind(0.7, along="z", grip=grip)]))
         for _ in range(6):
@@ -708,26 +700,20 @@ def test_spray_and_sand_in_a_gas_have_their_own_weights(weights, blown, vulkan):
     assert bool(f.weights(int(row))[0] > 0.0) is blown
 
 
-def test_drag_on_smoke_is_the_same_in_every_direction_and_on_both_gas_solvers(vulkan):
+def test_drag_on_smoke_is_the_same_in_every_direction(vulkan):
     from orrunfx.gas.blow import Blow
     from orrunfx.gas.settings import Channel, GasSettings
-    from orrunfx.gas.solver import GasSolver
     from orrunfx.gas.vk import VkGasSolver
 
     field = F.ForceField([ForceObject("d", type="drag", damping=0.0, drag=1.0), ForceObject("p", type="push", push=3.0, acts_from="direction")])
-    ends = {}
-    for Solver in (VkGasSolver, GasSolver):
-        for v in ((4.0, 0.0, 0.0), (4.0 / math.sqrt(2), 4.0 / math.sqrt(2), 0.0)):
-            g = Solver(GasSettings(lo=(0, 0, 0), hi=(1.6, 1.6, 1.6), dx=0.1), [Channel("density")])
-            g.grid.set_tiles(np.argwhere(np.ones((2, 2, 2), bool)))
-            for c, value in zip(("u", "v", "w", "density"), (*v, 1.0), strict=True):
-                g.grid.set_dense(c, np.full((16, 16, 16), value, np.float32))
-            if Solver is VkGasSolver:
-                pl = g.r.plan()
-                Blow(field)(g, pl, 0.1)
-                pl.run()
-            else:
-                Blow(field)(g, 0.1)
-            ends[Solver, v[1] > 0.0] = [g.grid.dense(c)[8, 8, 8] for c in "uvw"]
-            want = np.array([v[0], v[1], 0.3]) / 1.4  # the drag at the end of the step: 1 + 0.1 s * 1 / m * 4 m/s
-            assert np.allclose(ends[Solver, v[1] > 0.0], want, atol=1e-4), (Solver, v, ends)
+    for v in ((4.0, 0.0, 0.0), (4.0 / math.sqrt(2), 4.0 / math.sqrt(2), 0.0)):
+        g = VkGasSolver(GasSettings(lo=(0, 0, 0), hi=(1.6, 1.6, 1.6), dx=0.1), [Channel("density")])
+        g.grid.set_tiles(np.argwhere(np.ones((2, 2, 2), bool)))
+        for c, value in zip(("u", "v", "w", "density"), (*v, 1.0), strict=True):
+            g.grid.set_dense(c, np.full((16, 16, 16), value, np.float32))
+        pl = g.r.plan()
+        Blow(field)(g, pl, 0.1)
+        pl.run()
+        got = [g.grid.dense(c)[8, 8, 8] for c in "uvw"]
+        want = np.array([v[0], v[1], 0.3]) / 1.4  # the drag at the end of the step: 1 + 0.1 s * 1 / m * 4 m/s
+        assert np.allclose(got, want, atol=1e-4), (v, got)

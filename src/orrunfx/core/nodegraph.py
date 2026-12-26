@@ -719,19 +719,19 @@ _DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in 
 _DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in _DOMAIN_PARAMS if f != "sides"}
 
 
-def _gas_domain_from(name: str, p: dict, engine: str = "warp") -> GasDomain:
+def _gas_domain_from(name: str, p: dict) -> GasDomain:
     vals = {k: v for k, v in p.items() if k != "sides"}
     vals.setdefault("advection", "maccormack")  # version 1 nodes have no advection parameter
-    return GasDomain(name, closed=_SIDES[p["sides"]], engine=engine, **vals)
+    return GasDomain(name, closed=_SIDES[p["sides"]], **vals)
 
 
 @node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain",
       params=_DOMAIN_PARAMS, defaults={**_DOMAIN_DEFAULTS, "sides": "ground"},
       summary="A smoke box from {lo:pos} to {hi:pos}, {voxel_size} voxels")
-def _gas_domain(ctx, inputs, p, engine: str = "warp"):
+def _gas_domain(ctx, inputs, p):
     """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory)."""
     _check_box(ctx, p["lo"], p["hi"])
-    d = _gas_domain_from(ctx.node_id, p, engine)
+    d = _gas_domain_from(ctx.node_id, p)
     return {"objects": Bundle(gas_domains=(d,), makers=((ctx.node_id, ctx.node_id),))}
 
 
@@ -752,10 +752,10 @@ def _gas_domain_v2(ctx, inputs, p):
       defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
                 "max_temperature": FLAME_RISE, "look": "smoke"})
 def _gas_domain_v3(ctx, inputs, p):
-    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Runs on the
-    sims' Vulkan device, any GPU (version 2 ran on Warp, NVIDIA or CPU), with Deardorff subgrid turbulence, so
+    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). With
+    Deardorff subgrid turbulence, so
     hot plumes mix and spread as measured ones do (version 2's rose as unmixed columns)."""
-    return _gas_domain(ctx, inputs, p, engine="simkit")
+    return _gas_domain(ctx, inputs, p)
 
 
 AIR_FLAME_RISE = 2250.0  # K above ambient: fuel and air in perfect proportion, before the soot radiates (Gas Domain v4)
@@ -773,7 +773,7 @@ def _gas_domain_v4(ctx, inputs, p):
     """The air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Fuel burns where it meets
     air and stops when the air runs out, and the soot glows by its real temperature (version 3 burned fuel anywhere it
     was hot). Runs on the sims' Vulkan device, any GPU."""
-    return _gas_domain(ctx, inputs, p, engine="simkit")
+    return _gas_domain(ctx, inputs, p)
 
 
 _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]}
@@ -811,7 +811,7 @@ _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.
 @node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
       defaults=_PYRO_DEFAULTS,
       summary="A {preset} at {position:pos}, {scale}× size")
-def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "warp", subgrid: str = "none",
+def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", subgrid: str = "none",
                  max_temperature: float | None = None, look: str = "soot", build=None):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
@@ -819,7 +819,7 @@ def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "w
     from ..gas import presets
 
     dom, sources = (build or presets.build)(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
-    dom = replace(dom, advection=advection, engine=engine, subgrid=subgrid,
+    dom = replace(dom, advection=advection, subgrid=subgrid,
                   max_temperature=dom.max_temperature if max_temperature is None else max_temperature,
                   look=SOOT_PRESETS.get(p["preset"], look))
     if p["attach_to"]:
@@ -844,9 +844,9 @@ def _pyro_preset_v2(ctx, inputs, p):
 def _pyro_preset_v3(ctx, inputs, p):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
-    Gas Source nodes. Runs on the sims' Vulkan device, any GPU (version 2 ran on Warp), with Deardorff subgrid
-    turbulence so smoke mixes into the air as it rises."""
-    return _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
+    Gas Source nodes. With Deardorff subgrid
+    turbulence, so smoke mixes into the air as it rises."""
+    return _pyro_preset(ctx, inputs, p, advection="conservative", subgrid="deardorff",
                         max_temperature=FLAME_RISE, look="smoke")
 
 
@@ -902,7 +902,7 @@ def _pyro_preset_v5(ctx, inputs, p):
     if p["preset"] not in REAL_FIRES:
         out = _pyro_preset_v4(ctx, inputs, p)["objects"]
     else:
-        out = _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
+        out = _pyro_preset(ctx, inputs, p, advection="conservative", subgrid="deardorff",
                            max_temperature=AIR_FLAME_RISE, look="smoke", build=partial(build, real=True))["objects"]
     dom, sources = adjust(out.gas_domains[0], out.gas_sources, **{k: p[k] for k in _PYRO_TWEAKS})
     sources = aimed(sources, p["aim"], p["blast"], p["blast_spread"], p["trails"], p["scale"])
@@ -2400,12 +2400,7 @@ def graph_from_scene(scene: Scene) -> dict:
                                            "viscosity": f.viscosity, "velocity": f.velocity}, [0.0, 0.0])
     for d in scene.gas_domains:
         sides = next((k for k, v in _SIDES.items() if set(v) == set(d.closed)), "ground")
-        nid = g.add_node("gas_domain", d.name, {**{f: getattr(d, f) for f in P.SPECS["gas_domain"]}, "sides": sides},
-                         [0.0, 0.0])
-        if d.engine == "warp":  # a scene from before format 11 keeps its engine: the version 2 node (Warp)
-            keep = node_type("gas_domain", 2).defaults
-            n = g.nodes[nid]
-            n["version"], n["params"] = 2, {k: v for k, v in n["params"].items() if k in keep}
+        g.add_node("gas_domain", d.name, {**{f: getattr(d, f) for f in P.SPECS["gas_domain"]}, "sides": sides}, [0.0, 0.0])
     for src in scene.gas_sources:
         g.add_node("gas_source", src.name, {f: getattr(src, f) for f in P.SPECS["gas_source"]}, [0.0, 0.0])
     for d in getattr(scene, "mpm_domains", []):

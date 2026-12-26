@@ -4039,8 +4039,7 @@ def _gas_dir(cache: Path) -> Path:
 
 
 def _burns(vdb: Path) -> tuple[bool, str]:
-    """Whether a gas VDB holds a flame grid (fire, not only smoke), and what that holds ("soot" or "flame"): as baked,
-    which a PC without Vulkan does with the simpler fire whatever the scene asks for."""
+    """Whether a gas VDB holds a flame grid (fire, not only smoke), and what that holds ("soot" or "flame"), as baked."""
     from ..gas.vdb import read_vdb
 
     try:

@@ -132,6 +132,7 @@ def engine():
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_create_pyro_steps_and_exports_vdb(engine, tmp_path):
     assert {p["name"] for p in engine.list_pyro_presets()} == set(PYRO_PRESETS)
     made = engine.create_pyro(preset="smoke_column", name="smoke", scale=0.25, detail=0.5)
@@ -181,8 +182,8 @@ def test_viewport_preview_shows_smoky_and_hot_voxels(engine):
     engine.create_pyro(preset="campfire", name="fire", scale=0.5, detail=0.5)
     engine.step(frames=10)
     gas = engine.sim.solvers["gas"]
-    vol = gas.volume()  # soot at its own temperature, for the viewport and the renderers (without Vulkan it burns the older way)
-    assert vol["fire"] == ("soot" if gas.oxygen else "flame") and gas.oxygen == gas.vk
+    vol = gas.volume()  # soot at its own temperature, for the viewport and the renderers
+    assert vol["fire"] == "soot" and gas.oxygen
     assert vol["flame"].max() > 0.05 and vol["temperature"].max() > 900.0
     assert vol["flame_brightness"] == engine.scene.gas_domains[0].flame_brightness
     pts, dens, heat = engine.sim.solvers["gas"].preview(max_points=500)

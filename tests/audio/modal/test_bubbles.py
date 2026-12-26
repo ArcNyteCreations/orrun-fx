@@ -127,6 +127,7 @@ def test_dam_break_makes_water_sound_when_the_wave_hits(dam):
     assert r["brightness_hz"]["water"] > 300  # small bubbles: a hiss and patter, not a hum
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_body_plunging_in_makes_a_splash_event_and_a_plop(tmp_path):
     from orrunfx.audio.events import EventList
 

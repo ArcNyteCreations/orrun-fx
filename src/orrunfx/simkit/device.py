@@ -88,6 +88,15 @@ def make_device(luid=None, cache: Path | None = None):
                       compiler_options=opts, **kw)
 
 
+def need_sim_device(what: str):
+    """The sim device, or a refusal a person can act on. ``what`` needs it, in the plural: "Rigid bodies and breakables"."""
+    try:
+        return sim_device()
+    except Exception as exc:  # no usable GPU driver, whatever it says
+        raise RuntimeError(f"{what} need a Vulkan graphics driver, and none works here ({exc}). "
+                           "Update the graphics driver, or install 'Mesa software Vulkan' in the Components window.") from None
+
+
 def sim_device():
     """This process's sim device, made once."""
     global _DEVICE

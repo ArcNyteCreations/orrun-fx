@@ -203,7 +203,7 @@ def test_hair_gets_wet_in_the_simulated_water(vulkan):
     x = seed_box((0, 0, 0), (0.2, 0.2, 0.1), dx / 2)
     c = FlipCore(dx, x, np.zeros_like(x))
     c.set_boxes(tank_boxes((0, 0, 0), (0.2, 0.2, 0.3)))
-    hair = FibreSolver(st, FibreParams(substeps=8, hold=0.2), device="cpu", engine="slang")
+    hair = FibreSolver(st, FibreParams(substeps=8, hold=0.2))
     for _ in range(4):
         c.run(1 / 48)
         hair.set_liquid_field(LiquidSolver.liquid_field(SimpleNamespace(c=c)))

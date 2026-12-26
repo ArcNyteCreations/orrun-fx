@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Slang fibre solver against the Warp one it was ported from: the same fibres, step for step."""
+"""The fibre solver against the Warp one it was ported from, whose answers were saved before it was removed
+(tests/data/hair/engine_answers.npz): the same fibres."""
+
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,14 +13,13 @@ pytest.importorskip("slangpy")
 from orrunfx.coupling.liquid import LiquidField  # noqa: E402
 from orrunfx.hair.cloth_contact import ClothContact  # noqa: E402
 from orrunfx.hair.contact import ContactParams  # noqa: E402
-from orrunfx.hair.solver import FibreParams, FibreSolver, SdfGrid, _has_sim_device  # noqa: E402
+from orrunfx.hair.solver import FibreParams, FibreSolver, SdfGrid  # noqa: E402
 from orrunfx.hair.strands import Strands  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("vulkan")
 
-@pytest.fixture(scope="module", autouse=True)
-def _device():
-    if not _has_sim_device():
-        pytest.skip("no Vulkan device")
+
+WARP = np.load(Path(__file__).parents[1] / "data" / "hair" / "engine_answers.npz")
 
 
 def tuft(k=5, n=12, length=0.06, gap=0.003):
@@ -30,27 +32,26 @@ def tuft(k=5, n=12, length=0.06, gap=0.003):
                    np.full((S, 3), -1, np.int64), np.zeros((S, 3), np.float32), np.arange(S))
 
 
-def both(params, drive=None, frames=8, body=None):
-    out = []
-    for engine in ("warp", "slang"):
-        s = FibreSolver(tuft(), params, body=body, device="cpu", engine=engine)
-        for f in range(frames):
-            if drive is not None:
-                drive(s, f, engine)
-            s.step(1.0 / 24.0)
-        out.append(s)
-    a, b = out
-    moved = np.linalg.norm(a.points() - a._P0, axis=2).max()
-    assert moved > 1e-3, "the test needs fibres that move"
-    return a, b, np.linalg.norm(a.points() - b.points(), axis=2).max()
+def run(params, drive=None, frames=8, body=None):
+    s = FibreSolver(tuft(), params, body=body)
+    for f in range(frames):
+        if drive is not None:
+            drive(s, f)
+        s.step(1.0 / 24.0)
+    return s
 
 
-@pytest.mark.parametrize("params", [
-    FibreParams(wind=(2.0, 1.0, 0.0), hold=0.3), FibreParams(wind=(2.0, 1.0, 0.0), air=1.0, drag=0.0, hold=0.3),
-    FibreParams(wind=(2.0, 1.0, 0.0), hold=0.3, hair_contact=ContactParams(friction=0.3, volume=1000.0))],
-    ids=["wind", "air", "hair on hair"])
-def test_the_same_fibres(params):
-    assert both(params)[2] < 5e-6
+def apart(s, key):
+    """How far the furthest point is from where the Warp solver left it [m]."""
+    assert np.linalg.norm(WARP[key] - s._P0, axis=2).max() > 1e-3, "the test needs fibres that move"
+    return np.linalg.norm(s.points() - WARP[key], axis=2).max()
+
+
+@pytest.mark.parametrize(("key", "params"), [
+    ("wind", FibreParams(wind=(2.0, 1.0, 0.0), hold=0.3)), ("air", FibreParams(wind=(2.0, 1.0, 0.0), air=1.0, drag=0.0, hold=0.3)),
+    ("hair_on_hair", FibreParams(wind=(2.0, 1.0, 0.0), hold=0.3, hair_contact=ContactParams(friction=0.3, volume=1000.0)))])
+def test_the_same_fibres(key, params):
+    assert apart(run(params), key) < 5e-6
 
 
 def test_the_same_on_a_moving_body():
@@ -58,8 +59,8 @@ def test_the_same_on_a_moving_body():
     c, ax = P.min(0) - [0, 0, 0.02], np.linspace(-0.2, 0.2, 41)
     X = np.stack(np.meshgrid(ax, ax, ax, indexing="ij"), -1)
     body = SdfGrid((np.linalg.norm(X - c, axis=-1) - 0.03).astype(np.float32), np.full(3, -0.2), 0.01)
-    turn = lambda s, f, _: s.move_rigidly([0.002 * f, 0, 0], [0, 0, np.sin(0.02 * f), np.cos(0.02 * f)])  # noqa: E731
-    assert both(FibreParams(hold=0.3), turn, body=body)[2] < 5e-4  # contact switches on at a hair's breadth
+    turn = lambda s, f: s.move_rigidly([0.002 * f, 0, 0], [0, 0, np.sin(0.02 * f), np.cos(0.02 * f)])  # noqa: E731
+    assert apart(run(FibreParams(hold=0.3), turn, body=body), "body") < 5e-4  # contact switches on at a hair's breadth
 
 
 def test_the_same_under_cloth():
@@ -77,15 +78,16 @@ def test_the_same_under_cloth():
     push = np.zeros(3)
     push[axis] = -0.05
 
-    def sweep(s, f, engine):
+    def sweep(s, f):
         if s.cloth is None:
-            s.cloth = ClothContact("cpu", engine=engine)
+            s.cloth = ClothContact()
         s.cloth.set_surface(q + push * f / 24.0, np.tile(push, (4, 1)), np.array([[0, 1, 2], [0, 2, 3]]), np.full(2, 1e-3))
 
-    a, b, diff = both(FibreParams(wind=(3.0, 3.0, 3.0), hold=0.3), sweep)
-    assert a.cloth.hits > 0 and abs(a.cloth.hits - b.cloth.hits) <= 0.02 * a.cloth.hits
-    assert diff < 5e-4
-    fa, fb = a.cloth.forces().sum(0), b.cloth.forces().sum(0)
+    s = run(FibreParams(wind=(3.0, 3.0, 3.0), hold=0.3), sweep)
+    hits = float(WARP["cloth_hits"])
+    assert hits > 0 and abs(hits - s.cloth.hits) <= 0.02 * hits
+    assert apart(s, "cloth") < 5e-4
+    fa, fb = WARP["cloth_forces"], s.cloth.forces().sum(0)
     assert np.linalg.norm(fa - fb) < 0.02 * np.linalg.norm(fa)
 
 
@@ -95,17 +97,17 @@ def test_the_same_in_water():
     x = np.random.default_rng(0).uniform(lo, hi, (4000, 3)).astype(np.float32)
     keep = {}
 
-    def soak(s, f, engine):
+    def soak(s, f):
         if f == 0:
-            keep[engine] = pts = wp.array(x, dtype=wp.vec3, device="cpu")
-            keep[engine, "g"] = g = wp.HashGrid(64, 64, 64, device="cpu")
+            keep["x"] = pts = wp.array(x, dtype=wp.vec3, device="cpu")
+            keep["g"] = g = wp.HashGrid(64, 64, 64, device="cpu")
             g.build(pts, 0.02)
             v = wp.array(np.tile(np.float32([0.3, 0.1, 0.0]), (len(x), 1)), dtype=wp.vec3, device="cpu")
             s.set_liquid_field(LiquidField(g.id, pts, v, 0.02, 1000.0 * float(np.prod(hi - lo)) / len(x), 1000.0))
 
-    a, b, diff = both(FibreParams(air=1.0), soak, frames=4)
-    assert np.allclose(a.wet.wetness(a.S, a.n), b.wet.wetness(b.S, b.n), atol=1e-5) and a.wet.wetness(a.S, a.n).max() > 0.9
-    assert diff < 1e-5  # out of the water clumps pull, and a push of 1e-7 m grows to a different clump
+    s = run(FibreParams(air=1.0), soak, frames=4)
+    assert np.allclose(WARP["water_wet"], s.wet.wetness(s.S, s.n), atol=1e-5) and WARP["water_wet"].max() > 0.9
+    assert apart(s, "water") < 1e-5  # out of the water clumps pull, and a push of 1e-7 m grows to a different clump
 
 
 def test_a_rewound_hood_over_hair_runs_again_like_the_first_time():
@@ -119,7 +121,7 @@ def test_a_rewound_hood_over_hair_runs_again_like_the_first_time():
     s.objects = [SimpleNamespace(name="mane", substeps=1)]
     p = FibreParams(hold=0.3)
     s._grooms = {"mane": (tuft(), None)}
-    s.solvers = {"mane": FibreSolver(tuft(), p, device="cpu", engine="slang")}
+    s.solvers = {"mane": FibreSolver(tuft(), p)}
     P = tuft().grid().reshape(-1, 3)
     lo, hi = P.min(0) - 0.05, P.max(0) + 0.05
     z = lo[2] + 0.05 + 0.01  # a sheet across the free ends, rising

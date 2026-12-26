@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 from orrunfx.core.commands import Engine
 from orrunfx.destruction.build import bonds_for, break_up
@@ -61,6 +62,7 @@ def test_glue_across_the_grain_is_a_tenth_for_oak():
     assert all(np.isclose(bd.tension, tensile * bd.area) for bd in bonds_for(t, break_up(t), 0, None))
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_an_oak_post_struck_end_on_splits_along_the_grain_first():
     e = Engine()
     name = _post(e)

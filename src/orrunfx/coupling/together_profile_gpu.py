@@ -223,9 +223,8 @@ c.sweeps = {sweeps}
 c.touch()
 profile(step, 12, 24, lambda: dict(iterations=c.iterations, colours=c.colours))"""))
     detail("rigid", slang, 'sim.solvers["rigid"].core.touch()')
-    for engine in ("slang", "warp"):
-        run("hair", scene(gate.HAIR, "profile(step, 5, 24)"), engine)
-    detail("hair", gate.HAIR, "s.sim.recs.clear()", "slang")
+    run("hair", scene(gate.HAIR, "profile(step, 5, 24)"))
+    detail("hair", gate.HAIR, "s.sim.recs.clear()")
     return 0
 
 

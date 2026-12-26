@@ -59,6 +59,7 @@ def _ram(speed, weld_strength=0.0, seconds=0.5, z=0.8, density=7800.0):
     return sim
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_hit_dents_the_plate_and_the_plate_stops_the_ram():
     sim = _ram(6.0)
     metal, rigid = sim.solvers["metal"], sim.solvers["rigid"]
@@ -71,6 +72,7 @@ def test_hit_dents_the_plate_and_the_plate_stops_the_ram():
     assert abs(v[2]) < 2.0  # the plate took most of its 6 m/s
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_soft_touch_leaves_no_dent():
     """A 4 kg block set down on the plate bends it, but only elastically."""
     sim = _ram(0.0, seconds=0.4, z=0.6 + 0.08 + 0.002, density=1000.0)
@@ -78,6 +80,7 @@ def test_soft_touch_leaves_no_dent():
     assert dent["max_fold"] < 1e-3
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_weak_welds_tear():
     sim = _ram(8.0, weld_strength=2.0e3, seconds=0.4)
     assert sim.solvers["metal"].stats()["welds_broken"] > 0
@@ -85,6 +88,7 @@ def test_weak_welds_tear():
     assert strong.solvers["metal"].stats()["welds_broken"] == 0
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_engine_create_edit_cache(tmp_path):
     e = Engine()
     e.create_object("metal_sheet", "hull", position=[0, 0, 0.6], size=[0.6, 0.6], resolution=0.06)
@@ -106,6 +110,7 @@ def test_engine_create_edit_cache(tmp_path):
     assert "hull" not in e.scene.object_names()
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_dent_makes_a_crumple_sound(tmp_path):
     e = Engine()
@@ -118,6 +123,7 @@ def test_dent_makes_a_crumple_sound(tmp_path):
     assert (tmp_path / "sheet_hull" / "crumple.wav").stat().st_size > 1000
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_still_plate_sleeps_and_a_falling_block_wakes_it_before_it_lands():
     """docs/SPARSE_SOLVERS.md: once every sheet is still the metal solver stops stepping; a block falling from
     far above leaves it asleep until it comes near, then the plate is awake to take the hit."""

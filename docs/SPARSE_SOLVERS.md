@@ -150,7 +150,7 @@ fine slot and 8 child slots per coarse slot; coarse levels persist and follow th
 instead of being rebuilt. The index buffers stay on the device and a tile change writes only the entries that
 changed (one scatter dispatch), so a change costs the change, not the index. Slots are unchanged (persistent,
 lowest free first, new tiles in domain order), so every field is bit-identical to the box map
-(`python -m orrunfx.gas.index_gate`: field hashes of 8 scenes, every field and coarse level, both engines). The
+(`python -m orrunfx.gas.index_gate`: field hashes of 8 scenes, every field and coarse level). The
 Warp twin probes the hash for every lookup (it is the CPU reference). Index memory: ~190 B per active tile
 (hash 32, neighbours 108, coordinates 12), whatever the distance between fires (test: two campfires 1 km apart
 on a diagonal, < 100 kB; the box map was ~100 MB). Lavapipe, smoke column dx 0.04: 0.164-0.171 s a step before,

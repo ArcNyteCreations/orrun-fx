@@ -48,7 +48,7 @@ calls = {
     "sdf_eval loop": lambda: c.sdf_eval('{"root": 0, "nodes": [{"kind": "offset", "child": 0, "amount": 1}]}',
                                         np.zeros((4, 3))),
     "sdf_eval mesh index": lambda: c.sdf_eval('{"root": 0, "nodes": [{"kind": "mesh", "mesh": 0}]}', np.zeros((4, 3)),
-                                              [(np.zeros((3, 3)), np.array([[0, 1, 7]]))]),
+                                              [(np.zeros((3, 3)), np.array([[0, 1, 7]], np.int64))]),
     "brick_build huge grid": lambda: c.brick_build('{"root": 0, "nodes": [{"kind": "sphere", "radius": 1}]}',
                                                    [0.0, 0.0, 0.0], 1.0, 2, 4.0, 1.0, 1.8, True, True, [0, 0, 0],
                                                    [2**19, 2**19, 2**19], 1000),

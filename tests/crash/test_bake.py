@@ -39,6 +39,7 @@ def _same(got, ref) -> None:
         assert np.array_equal(a, b), f"frame {i} differs"
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_bake_matches_the_same_run_in_process(tmp_path, reference):
     e = _engine()
     out = e.bake(END, path=str(tmp_path / "b.orc"))
@@ -49,6 +50,7 @@ def test_bake_matches_the_same_run_in_process(tmp_path, reference):
     assert e.resumed_from == END and e.sim.frame == END + 1
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_crash_in_the_bake_leaves_the_app_up_and_baking_again_carries_on(tmp_path, monkeypatch, reference):
     monkeypatch.setenv("ORRUNFX_CHECKPOINT_SECONDS", "0")  # a checkpoint with every frame
     monkeypatch.setenv("ORRUNFX_TEST_CRASH_AT", "4")  # the worker aborts, like a segfault in a solver
@@ -63,6 +65,7 @@ def test_a_crash_in_the_bake_leaves_the_app_up_and_baking_again_carries_on(tmp_p
     _same(_points(e), reference)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_the_memory_guard_stops_the_bake_with_a_checkpoint(tmp_path, reference):
     e = _engine()
     out = e.bake(END, path=str(tmp_path / "b.orc"), memory_limit_gb=0.01)  # far below what Python itself needs
@@ -101,6 +104,7 @@ def test_the_ram_reserve_can_be_set_from_outside(monkeypatch):
     assert MemoryGuard().reserve == default
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_cancel_stops_the_bake_and_baking_again_carries_on(tmp_path, monkeypatch, reference):
     import threading
 

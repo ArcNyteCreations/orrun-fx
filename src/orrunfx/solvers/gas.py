@@ -9,7 +9,6 @@ on handovers spread evenly through the frame, so frames end with the gas exactly
 from __future__ import annotations
 
 import math
-import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -18,18 +17,15 @@ import numpy as np
 import warp as wp
 from scipy.spatial.transform import Rotation
 
-from ..gas.combustion import Combustion, Turbulence, flame_decay
+from ..gas.combustion import flame_decay
 from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch
-from ..gas.coupling import GasField, k_box_drag, k_rasterize_boxes, k_rasterize_fields
-from ..gas.solver import ADVECTION, SIDES, Channel, GasSettings, GasSolver, Source
-from ..gas.burning import BurningSolids
-from ..gas.settings import VELOCITY_ADVECTION, burning_channels
+from ..gas.coupling import GasField
+from ..gas.settings import ADVECTION, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source, burning_channels
 from ..gas.shape import capsules, extent, of_source, trail
 from ..gas.sources import BOX, CAPSULES, GRID, SPHERE
 from ..coupling.forces import _rotate as _euler
 from ..scene.scene import GasDomain, GasSource, Scene
 
-ENGINES = ("simkit", "warp")
 FIRE_FPS = 96  # fewest steps a second for burning with oxygen
 COMBUSTION = ("simple", "oxygen")
 MODES = {"max": 0, "add": 1, "remove": 2}  # GasSource.mode, as gas.settings.Source has it
@@ -55,16 +51,20 @@ class GasDomainSolver:
         self.substeps = 1  # handovers it is called on; Simulation matches the other solvers' count
         self.splits = 1  # times the scheduler repeats them in a frame, when it says so (set_splits)
         self.max_dt = None
-        self.gas: Any = None  # GasSolver (Warp) or vk.VkGasSolver (simkit): the same API
+        self.gas: Any = None  # vk.VkGasSolver
         self._colliders: dict[str, BoxColliders] = {}
         self._fields: dict[str, FieldColliders] = {}  # field parts (FS4): solid, never pushed
         self._out: dict[str, ForceBatch] = {}
-        self._simbricks: dict = {}  # field colliders as bricks on the sim device (simkit engine), per source
-        self._mirror = None  # the gas copied into Warp arrays for solvers that read it in Warp (cloth, hair)
+        self._simbricks: dict = {}  # field colliders as bricks on the sim device, per source
+        self._mirror = None  # the gas copied into Warp arrays for solvers that read it in Warp (cloth)
         self._dt = 1.0 / 24.0
 
     # -- build ---------------------------------------------------------------
     def build(self, scene: Scene, device: str) -> None:
+        from ..gas import vk
+        from ..simkit.device import need_sim_device
+
+        need_sim_device("Smoke and fire")
         domains = [d for d in scene.gas_domains if d.solver == self.name]
         if len(domains) != 1:
             raise ValueError(f"gas solver {self.name!r} needs exactly one gas domain, found {len(domains)}")
@@ -91,48 +91,17 @@ class GasDomainSolver:
         if dom.combustion not in COMBUSTION:
             raise ValueError(f"gas domain {dom.name!r}: combustion must be one of {', '.join(COMBUSTION)}")
         self.split = False  # the air on voxels twice the size of the gas's (GasDomain.air "fast")
-        self.oxygen = False  # burning with oxygen (gas/vk.py VkOxygenCombustion): set below once the engine is known
+        self.oxygen = False  # burning with oxygen (gas/vk.py VkOxygenCombustion): set below
         channels = [Channel("density", decay=dom.dissipation), Channel("temperature", decay=dom.cooling, threshold=0.5)]
         self.scene_sources: list[GasSource] = [s for s in scene.gas_sources if s.solver == self.name]
         self.burns = any((s.fuel > 0.0 or s.fire_power > 0.0) and s.mode != "remove" for s in self.scene_sources)
-        if dom.engine not in ENGINES:
-            raise ValueError(f"gas domain {dom.name!r}: engine must be one of {', '.join(ENGINES)}")
-        self.vk = dom.engine == "simkit"
-        self.note = ""
-        if self.vk and not _sims_vulkan():
-            # no Vulkan device (a machine without a driver, a hosted CI runner): the Warp engine is simkit's twin
-            # (same results to float rounding), less the simkit-only subgrid model; a heat-release or inflow
-            # turbulence source still needs simkit, so it refuses below
-            self.vk = False
-            lost = [what for what, on in (("subgrid turbulence", st.subgrid != "none"),
-                                          ("flow-map air motion", st.velocity_advection != "maccormack"),
-                                          ("burning with oxygen", self.burns and dom.combustion == "oxygen"),
-                                          ("flame vorticity", self.burns and dom.flame_vorticity > 0.0),
-                                          ("outward push", any(s.push_out for s in self.scene_sources))) if on]
-            if lost:
-                st = replace(st, subgrid="none", velocity_advection="maccormack")
-                self.note = (f"gas domain {dom.name!r}: no Vulkan device, so it runs on the Warp engine without "
-                             + " and ".join(lost))
-            print(f"[orrunfx] {self.note or f'gas domain {dom.name!r}: no Vulkan device, running on the Warp engine'}",
-                  file=sys.stderr)
-        if not self.vk and (st.subgrid != "none" or st.velocity_advection != "maccormack" or any(x.heat_release > 0.0 or x.inflow_turbulence > 0.0
-                                                          for x in self.scene_sources)):
-            raise ValueError(f"gas domain {dom.name!r}: subgrid turbulence, flow-map air motion, heat release and "
-                             "inflow turbulence need "
-                             "the simkit engine (Gas Domain node version 3 or later) and a Vulkan device")
-        if dom.engine == "warp" and ((self.burns and dom.flame_vorticity > 0.0) or any(s.push_out for s in self.scene_sources)):
-            self.note = f"gas domain {dom.name!r}: flame vorticity and outward push need the simkit engine, so they do nothing here"
-            print(f"[orrunfx] {self.note}", file=sys.stderr)
-        if self.vk:
-            from ..gas import vk
         # solids that burn (wood breakables) light from the gas and feed it fuel (gas/burning.py)
         self.burner = None
         if _flammable(scene):
             self.burns = True
-            self.burner = (vk.VkBurning if self.vk else BurningSolids)(heat=dom.heat, ambient=dom.ambient)
-        self.oxygen = self.vk and self.burns and dom.combustion == "oxygen"
-        self.split = (self.vk and dom.air == "fast" and dom.advection == "conservative"
-                      and dom.velocity_advection == "maccormack")
+            self.burner = vk.VkBurning(heat=dom.heat, ambient=dom.ambient)
+        self.oxygen = self.burns and dom.combustion == "oxygen"
+        self.split = (dom.air == "fast" and dom.advection == "conservative" and dom.velocity_advection == "maccormack")
         if self.split:
             st = replace(st, dx=2.0 * dom.voxel_size, split=True)
         if self.oxygen:
@@ -140,7 +109,7 @@ class GasDomainSolver:
             channels = burning_channels(dom.dissipation, dom.cooling)
         elif self.burns:
             channels += [Channel("fuel"), Channel("flame", decay=flame_decay(dom.flame_lifetime))]
-        self.gas = vk.VkGasSolver(st, channels) if self.vk else GasSolver(st, channels, device=device)
+        self.gas = vk.VkGasSolver(st, channels)
         if self.burner is not None:
             self.gas.reactions.append(self.burner)  # its fuel burns in the same step
         if self.oxygen:
@@ -149,7 +118,7 @@ class GasDomainSolver:
                                                             max_temperature=dom.max_temperature,
                                                             expansion=dom.expansion))
         elif self.burns:
-            self.gas.reactions.append((vk.VkCombustion if self.vk else Combustion)(
+            self.gas.reactions.append(vk.VkCombustion(
                 ignition=dom.ignition, burn_rate=dom.burn_rate, heat=dom.heat, max_temperature=dom.max_temperature,
                 soot=dom.soot, expansion=dom.expansion))
         # who each source can ride on: collider index by solver, in the order those solvers build them
@@ -170,9 +139,9 @@ class GasDomainSolver:
         self._was = np.zeros(n, bool)
         self._thrown = np.zeros((n, 7))  # and where it threw its trails from
         self._threw = np.zeros(n, bool)
-        self.gas.colliders.append(self._rasterize_vk if self.vk else self._rasterize)
+        self.gas.colliders.append(self._rasterize)
         if dom.turbulence > 0.0:
-            self.gas.forces.append((vk.VkTurbulence if self.vk else Turbulence)(
+            self.gas.forces.append(vk.VkTurbulence(
                 strength=dom.turbulence, size=dom.turbulence_size, seed=scene.settings.seed))
         # unified cloth pushes the air back (format 20+, settings.cloth_unified): its drag impulses go in here
         self.cloth_push = None
@@ -184,16 +153,16 @@ class GasDomainSolver:
         self.dust = None  # gas.dust.CrackDust when things that break give it dust
         self.blow = None  # gas.blow.Blow when the scene has force objects
         self.mixture = None  # gas.mixture.Mixture when water or MPM material shares the gas's cells
-        # format 24+: smoke and air meet water and MPM material, both ways (the simkit engine only)
+        # format 24+: smoke and air meet water and MPM material, both ways
         self.together = bool(getattr(scene.settings, "sims_together", False))
-        self.mixes = self.vk and self.together
+        self.mixes = self.together
         self.reset()
 
     def set_dust(self, rigid) -> None:
-        """Take the dust of the rigid solver's cracks (gas/dust.py; the simkit engine only)."""
+        """Take the dust of the rigid solver's cracks (gas/dust.py)."""
         from ..gas.dust import CrackDust
 
-        if not self.vk or getattr(rigid, "cracks", None) is None:
+        if getattr(rigid, "cracks", None) is None:
             return
         self.dust = CrackDust(rigid, seed=self.gas.s.seed)
         self.gas.forces.append(self.dust)
@@ -226,8 +195,6 @@ class GasDomainSolver:
         """Couple with a solver whose particles share the gas's cells (Coupler, mode "mixture")."""
         from ..gas.mixture import Mixture
 
-        if not self.vk:
-            return  # the Warp engine (no Vulkan device) has no such kernels, nor do the sims that would share it
         if self.mixture is None:
             self.mixture = Mixture()
             self.mixture.wind = self.blow.field if self.blow is not None else None
@@ -260,7 +227,7 @@ class GasDomainSolver:
                 continue
             out.append(Source(shape=kind, transform=pose, size=size, attach=s.attach_to, field=field, speed=s.speed, spread=s.spread,
                               values={"density": s.density, "temperature": s.temperature,
-                                      # without oxygen burning (no Vulkan) a fire of so many kW is just fuel
+                                      # without oxygen burning a fire of so many kW is just fuel
                                       "fuel": s.fuel if self.oxygen or s.fire_power <= 0.0 else max(s.fuel, 1.0)},
                               fire_power=s.fire_power if self.oxygen else 0.0,
                               velocity=tuple(s.velocity), mode=MODES[s.mode], push_out=s.push_out, noise=s.noise,
@@ -487,27 +454,13 @@ class GasDomainSolver:
     @property
     def _cells(self):
         """The grid smoke, heat and fire live on (finer than the air's with a split)."""
-        return self.gas.cg if self.vk else self.gas.grid
+        return self.gas.cg
 
     def _reach(self) -> float:
         """How far the air may move in a step: cfl voxels of the grid it is solved on."""
         return self.domain.cfl * self.domain.voxel_size * (2.0 if self.split else 1.0)
 
-    def _rasterize(self, gas: GasSolver) -> None:
-        g = gas.grid
-        ts = self.domain.time_scale  # as _rasterize_vk
-        slow = lambda v: v if ts == 1.0 else wp.array(v.numpy() / ts, dtype=v.dtype, device=v.device)  # noqa: E731
-        for cols in self._colliders.values():
-            if cols.count:
-                wp.launch(k_rasterize_boxes, g.threads, [g.view, cols.count, cols.transform, cols.half_extents,
-                                                         slow(cols.velocity), g["solid"], g["su"], g["sv"], g["sw"]],
-                          device=self.device)
-        for fc in self._fields.values():
-            wp.launch(k_rasterize_fields, g.threads, [g.view, fc.count, fc.volumes, fc.transform, slow(fc.velocity), fc.lower,
-                                                      fc.upper, fc.band, g["solid"], g["su"], g["sv"], g["sw"]],
-                      device=self.device)
-
-    def _rasterize_vk(self, gas, pl) -> None:
+    def _rasterize(self, gas, pl) -> None:
         """Boxes and field parts as solids on the sim device (their poses handed over as numpy)."""
         from ..gas.vk import PARTF, VkBoxes
 
@@ -589,40 +542,26 @@ class GasDomainSolver:
         if (g.n_active == 0 and not any(self.domain.wind)) or self.domain.drag <= 0.0:
             out.force.zero_()
             return out
-        if self.vk:
-            from ..gas.vk import VkBoxes
+        from ..gas.vk import VkBoxes
 
-            gs = self.gas
-            rec = VkBoxes.pack(cols.transform.numpy(), cols.half_extents.numpy(), cols.velocity.numpy())
-            mass = cols.mass.numpy() if cols.mass is not None else np.zeros(cols.count, np.float32)
-            outb = gs.r.buffer(0, np.zeros(cols.count * 6, np.float32))
-            pl = gs.r.plan()
-            pl.add("gas_box_drag", cols.count, g.addr, p=(g["u"], g["v"], g["w"], g["temperature"],
-                                                         gs.r.buffer(0, rec), gs.r.buffer(0, np.float32(mass)), outb),
-                   s=(float(self.domain.ambient), float(self._dt), float(self.domain.drag)),
-                   i=(cols.count, int(cols.mass is not None)))
-            pl.run()
-            ft = outb.to_numpy().view(np.float32)[: cols.count * 6].reshape(-1, 6)
-            out.force.assign(np.ascontiguousarray(ft[:, :3]))
-            out.torque.assign(np.ascontiguousarray(ft[:, 3:]))
-            return out
-        mass = cols.mass if cols.mass is not None else wp.zeros(cols.count, dtype=float, device=self.device)
-        wp.launch(k_box_drag, cols.count, [g.view, g["u"], g["v"], g["w"], g["temperature"], float(self.domain.ambient),
-                                           cols.transform, cols.half_extents, cols.velocity, mass,
-                                           int(cols.mass is not None), float(self._dt), float(self.domain.drag),
-                                           out.force, out.torque], device=self.device)
+        gs = self.gas
+        rec = VkBoxes.pack(cols.transform.numpy(), cols.half_extents.numpy(), cols.velocity.numpy())
+        mass = cols.mass.numpy() if cols.mass is not None else np.zeros(cols.count, np.float32)
+        outb = gs.r.buffer(0, np.zeros(cols.count * 6, np.float32))
+        pl = gs.r.plan()
+        pl.add("gas_box_drag", cols.count, g.addr, p=(g["u"], g["v"], g["w"], g["temperature"],
+                                                     gs.r.buffer(0, rec), gs.r.buffer(0, np.float32(mass)), outb),
+               s=(float(self.domain.ambient), float(self._dt), float(self.domain.drag)),
+               i=(cols.count, int(cols.mass is not None)))
+        pl.run()
+        ft = outb.to_numpy().view(np.float32)[: cols.count * 6].reshape(-1, 6)
+        out.force.assign(np.ascontiguousarray(ft[:, :3]))
+        out.torque.assign(np.ascontiguousarray(ft[:, 3:]))
         return out
 
-    def velocity_field(self) -> GasField | None:
-        if self.vk:
-            return self._warp_mirror()
-        g = self.gas.grid
-        temp = g["temperature"] if "temperature" in self.gas.channels else None
-        return GasField(g.view, g["u"], g["v"], g["w"], temp)
-
-    def _warp_mirror(self) -> GasField:
-        """The gas copied into a Warp grid for solvers that still read it in Warp kernels (cloth VBD, hair) until
-        they move to the sim device too (off-Warp plan phases 3 and 5). Copied once per gas step."""
+    def velocity_field(self) -> GasField:
+        """The gas copied into a Warp grid for solvers that still read it in Warp kernels (cloth) until
+        they move to the sim device too (off-Warp plan phase 3). Copied once per gas step."""
         from ..gas.grid import TileGrid
 
         g = self.gas.grid
@@ -729,17 +668,14 @@ class GasDomainSolver:
         return np.nan_to_num(out) * np.float32(self.domain.time_scale)
 
     def nonfinite(self) -> int:
-        return self.gas.nonfinite() if self.vk and self.gas is not None else 0
+        return self.gas.nonfinite() if self.gas is not None else 0
 
     def close(self) -> None:
-        if self.vk and self.gas is not None:
+        if self.gas is not None:
             self.gas.close()
 
     def state_arrays(self) -> list:
-        if self.vk:
-            return []  # not Warp: unstable_solvers reads nonfinite() instead
-        g = self.gas.grid
-        return [g[n] for n in ("u", "v", "w", *self.gas.channels)]
+        return []  # not Warp: unstable_solvers reads nonfinite() instead
 
     def write_vdb(self, path: str | Path) -> Path:
         """This frame's gas as one OpenVDB file: density, temperature (kelvin above ambient), fuel and flame when

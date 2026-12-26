@@ -38,6 +38,7 @@ def test_cloth_gate_check(gate_run, idx):
     assert passed, f"{name}: {detail}"
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_cloth_and_rigid_two_way():
     """A sheet dropped on a rigid crate through the coupler rests on it, and the crate stays put."""
     from orrunfx.core.simulation import Simulation
