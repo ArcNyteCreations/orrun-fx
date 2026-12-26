@@ -419,6 +419,7 @@ def _joined(tk: Takes, w: _Way) -> M.Acting:
         out = M.cat(
             [out[np.arange(0, mid - before)], M.mix(both[0], both[1], k), p[np.arange(before + fade + 1, len(p))]]
         )
+    assert out is not None  # (a way has at least one take)
     return out
 
 
@@ -482,7 +483,7 @@ def hold(b: M.Body, a: M.Acting, was: M.Acting, fps: float) -> M.Acting:
             fix[lo : hi + 1, 2] = flat * (keep + SWIVEL * np.tanh((h - keep) / SWIVEL) - h)
         if runs[0][0] > 0:
             fix[0] = *(was.ball[-1, k, :2] - want[0]), 0.0
-        got = np.flatnonzero(np.isfinite(fix[:, 0]))
+        got = np.flatnonzero(np.isfinite(fix[:, 0])).tolist()
         for x, y in zip(got, got[1:], strict=False):
             if y - x > 1:
                 w = M.smooth(np.arange(1, y - x) / (y - x))[:, None]
