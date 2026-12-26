@@ -27,6 +27,7 @@ EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer fo
 PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
 SCARF = 0.20  # [m] a scarf's height on its slant, for someone 1.75 m tall
 SCARF_ROUND = 1.6  # how far round it is, over the neck
+PINNED = 60.0  # [N/m] how hard each pin of a thrown-back cloak's neckband holds
 GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
 
@@ -527,7 +528,7 @@ def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) 
 def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     """A cloak all round the shoulders, open down the front, gathered into a neckband that a clasp holds shut, with or without a hood. A plain
     cape is the same with less of the front covered, and one that is thrown back hangs from the back of the neckband, behind the arms.
-    Nothing pins it: it hangs from the neck and rests on the shoulders."""
+    Nothing pins it unless it is thrown back: it hangs from the neck and rests on the shoulders."""
     mat = p.material or O.DEFAULT_SHEET["cape"]
     sc = o.body.height / 1.75
     z_hem = max(f.hem_z(p.length if p.length != "waist" else "hip"), 0.03)
@@ -582,6 +583,25 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
                 fasteners=[Fastener("clasp", "stud", "neckband", round(neck / 2 - 0.012, 5), round(tall / 2, 5), p.button_style or "brass_clasp")])  # fmt: skip
     trim(g, p)
     out.garments.append(g)
+    if p.swept and getattr(f, "wearer", None) is not None:
+        _pinned_round_the_neck(g, f, f"{o.name}_torso", m, neck, sc, out)
+
+
+def _pinned_round_the_neck(g: Garment, f, torso: str, m: int, neck: float, sc: float, out) -> None:
+    """Nothing of a cloak that is thrown back lies in front, so it would drag its neckband off the back before the band is shut, and later
+    whenever the wearer bends. The band is drawn round the neck while it is sewn and stays pinned there lightly, as a costumer pins it to
+    the collar beneath."""
+    gm = build_garment(g.panels, g.seams, g.resolution)
+    k = [q.name for q in g.panels].index("neckband")
+    box = next(c for name, c, *_ in f.parts if name == "torso")
+    r = neck / (2 * math.pi)
+    for i in range(m):  # its upper edge; the lower one is sewn to the cloak
+        at = gm.panel_edges[k][m + 1 + i][0]
+        turn = 2 * math.pi * abs(float(gm.rest[at, 0])) / neck  # from the middle of the back
+        x = math.copysign(r * math.sin(turn), float(gm.positions[at, 0]) - f.cx)
+        y = r * math.cos(turn)
+        goal = (f.cx + x - box[0], f.cy + 0.005 * sc + y - box[1], f.z_shoulder + 0.075 * sc + 0.2 * y - box[2])  # a neck leans: lower in front
+        out.attachments.append(Attachment(g.name, f"neckband:{m + 1 + i}:0", torso, stiffness=PINNED, slide_to=tuple(round(v, 5) for v in goal)))
 
 
 def scarf(o, p, f, out) -> None:

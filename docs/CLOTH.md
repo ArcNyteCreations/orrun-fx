@@ -346,7 +346,7 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | `interfacing` (width) | The strip along a closed front that is stiffened from inside, as tailors do it, so the front lies flat: 8 cm unless you say so, 0 for none |
 | `quilt` (channel width), `binding` (a fabric) | Padded channels with their stitches; a tape round every open edge |
 | a cape with `around` and `hood` | A cloak round the shoulders, gathered into a neckband. A plain cape on a person from the app is cut the same way, with less of the front covered |
-| `swept` | Capes: thrown back behind the shoulders, so the arms and what is worn under it stay in view. Words: thrown back, swept back |
+| `swept` | Capes: thrown back behind the shoulders, so the arms and what is worn under it stay in view. Its neckband is pinned lightly round the neck. Words: thrown back, swept back |
 | `colour` | Any piece: [red, green, blue] from 0 to 1, for its cloth or leather. Words before a piece: black, dark brown, charcoal, dark red and so on; "dark mail" darkens the metal |
 
 **With plate armor** ([ARMOR.md](ARMOR.md)) cloaks, capes and scarves go over the plates: they are cut clear of them and rest on them as they

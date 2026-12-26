@@ -363,6 +363,23 @@ def test_a_dressed_outfit_shows_its_seams(people):
     assert [rgb for _, _, rgb in d.threads] == [tuple(plain[0].stitch or g.seams[0].stitch["color"])]
 
 
+def test_a_cloak_thrown_back_is_pinned_round_the_neck(people):
+    """With nothing of it in front, it slid off its wearer's back before its neckband was shut."""
+    for words, swept in (("a wool cloak with a steel clasp", False), ("a wool cloak thrown back behind the shoulders", True)):
+        e = engine_with(people, "Ann")
+        e.dress(words, character="Ann")
+        pins = [a for a in e.scene.attachments if ":" in a.where and a.where.startswith("neckband")]
+        assert (len(pins) > 8) == swept
+    skin, _ = W.at_rest(e.scene.characters[0])
+    at = np.array([a.slide_to for a in pins])
+    assert all(a.target == "Ann" and a.stiffness and a.release is None for a in pins)
+    neck = skin[(np.abs(skin[:, 2] - at[:, 2].mean()) < 0.02) & (np.abs(skin[:, 0]) < 0.1)]
+    mid = at.mean(axis=0)
+    assert 0.05 < np.linalg.norm(at[:, :2] - mid[:2], axis=1).max() < 0.10  # a ring as wide as the band is long
+    assert np.linalg.norm(mid[:2] - 0.5 * (neck.min(axis=0) + neck.max(axis=0))[:2]) < 0.05  # round the neck
+    assert at[np.argmax(at[:, 1]), 2] > at[np.argmin(at[:, 1]), 2]  # lower in front
+
+
 def test_a_knights_cloth(people):
     words = "a mail hauberk to the thigh, a wool tabard to the knee, a leather belt, a long ragged wool cloak with a steel clasp, a wool scarf"
     o, said = parse_outfit(words)

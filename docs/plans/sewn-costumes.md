@@ -141,3 +141,5 @@ Found on the way:
   Every start is now checked point over face and edge over edge, and parted.
 - **Skin through a scarf or hood** at the jaw was made by the drawing itself: skin that gives way to cloth beneath it took a scarf under the jaw for cloth in the cheek and pulled the
   cheek 4 cm in, out through the scarf. Skin now gives way only to cloth that lies over it: on the knight 7.9 cm2 went to 0.
+- **A cloak thrown back** slid to the floor: with no cloth in front, nothing held its neckband until it was sewn shut. The band is now drawn round the neck and pinned there lightly.
+- **A belt laid lower** left its buckle behind, and the solver refused to start. The buckle now moves with it.
