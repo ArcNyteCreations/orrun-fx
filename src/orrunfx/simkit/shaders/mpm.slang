@@ -214,6 +214,16 @@ float cc_y(float p, float q, float p0, float b, float M)
 // time, whenever it is pressed and not breaking (resting debris sinters too).
 float3 cc_return(MpmSim s, uint m, float3 e, inout float2 pl, float dt)
 {
+    // A pour's snow (the kind's half) remembers, as a cohesion below 0, how far it has come apart past its loosest (ln of the volume):
+    // no stress until it has closed up again, as sand's volume correction (Tampubolon 2017). Without it a heap stood as thin as it fell.
+    bool closes = frac(mat_f(s, m, 0)) > 0.25;
+    if (closes && pl.y < 0.0)
+    {
+        float apart = e.x + e.y + e.z - pl.y;
+        if (apart >= 0.0) { pl.y = min(-apart, -1.0e-7); return float3(0.0); }
+        e = e - (e.x + e.y + e.z - apart) / 3.0;  // it touches: only what is past touching presses
+        pl.y = 0.0;
+    }
     float h = cc_stiff(s, m, pl.x);
     float mu = mat_f(s, m, 1) * h, lam = mat_f(s, m, 2) * h;
     float kappa = lam + 2.0 / 3.0 * mu;
@@ -288,9 +298,11 @@ float3 cc_return(MpmSim s, uint m, float3 e, inout float2 pl, float dt)
             out = tr / 3.0 + ed * (min(min(qn, qen), max(M * (p + bn * p0n), 0.0)) / q);
         }
     }
+    float past = pl.x + da - mat_f(s, m, 15);
     pl.x = min(pl.x + da, mat_f(s, m, 15));  // never looser than its loosest (broken snow keeps some cap)
     if (da > 0.0 || dq > 0.0) pl.y = max(pl.y - (max(da, 0.0) + CC_SHEAR_DAMAGE * dq) / mat_f(s, m, 5), 0.0);
     else if (p > 0.0) pl.y = min(pl.y + (1.0 - pl.y) * min(dt * mat_f(s, m, 6), 1.0), 1.0);  // sinters
+    if (closes && past > 0.0 && pl.y <= 0.0) pl.y = -past;
     // the stiffness follows ln J_p: scale the elastic strain so the stress does not jump with it (else packing
     // snow would gain energy from nothing)
     return out * (h / cc_stiff(s, m, pl.x));

@@ -54,8 +54,8 @@ def _mouth(shape, d: np.ndarray, spacing: float) -> tuple[np.ndarray, np.ndarray
     return uv[on], out[on]
 
 
-def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(when (n,), where (n, 3), velocity (n, 3)) of everything pour ``b`` gives, in the order it comes. ``place(t)`` ->
+def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """(when (n,), where (n, 3), velocity (n, 3), how dense beside the material at rest (n,)) of everything pour ``b`` gives, in the order it comes. ``place(t)`` ->
     its numbers at a time (dict of ``b``'s fields), its middle and its rotation matrix."""
     rng = np.random.default_rng(int(b.seed) + 7919)
     T0, T = float(b.start), float(b.lasts)
@@ -67,7 +67,7 @@ def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.n
     seen = [place(t) for t in looks]
     asked = max(litres(q[0]) for q in seen)  # the most it ever gives [m^3/s]
     if not any(q[0].get("on", True) for q in seen):
-        return np.zeros(0), np.zeros((0, 3)), np.zeros((0, 3))
+        return np.zeros(0), np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0)
     v3 = spacing**3
     # how it comes out at each look, in the world: along the shape's own Z, and Velocity on top
     out = np.array([q[2][:, 2] * float(q[0]["speed"]) + np.asarray(q[0]["velocity"], float) for q in seen])
@@ -83,6 +83,7 @@ def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.n
         side = np.cross(N[i], rng.normal(size=(n, 3)))
         side *= (np.sqrt(A[i] * rng.random(n) / math.pi) / np.maximum(np.linalg.norm(side, axis=1), 1e-9))[:, None]
         x, v = P[i] + side, N[i] * speed
+        dense = np.full(n, rate / (area * speed))
     else:
         if fast.max() < 1e-6:
             out, fast = np.tile([0.0, 0.0, -DOWN], (len(seen), 1)), np.full(len(seen), DOWN)
@@ -107,10 +108,12 @@ def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.n
         t, m = t[keep], m[keep]
         order = np.argsort(t, kind="stable")
         t, m = t[order], m[order]
+        dense = np.ones(len(t))
         if asked:  # an even share of the full stream
-            c = np.cumsum(np.minimum(asked / (full * np.interp(t, looks, speeds)), 1.0))
+            dense = np.minimum(asked / (full * np.interp(t, looks, speeds)), 1.0)
+            c = np.cumsum(dense)
             keep = np.floor(c + 1e-9) > np.floor(np.r_[0.0, c[:-1]] + 1e-9)
-            t, m = t[keep], m[keep]
+            t, m, dense = t[keep], m[keep], dense[keep]
         _count(len(t), most, b.name)
         j = uv[m] + (rng.random((len(m), 2)) - 0.5) * spacing
         x = j @ F[:2] + w[m][:, None] * F[2]
@@ -139,9 +142,9 @@ def births(b, shape, spacing: float, fps: float, most: int, place) -> tuple[np.n
         give = np.array([(litres(q[0]) / asked if asked else 1.0) if q[0].get("on", True) else 0.0 for q in seen])[i]
         c = np.cumsum(give)
         keep = np.floor(c + 1e-9) > np.floor(np.r_[0.0, c[:-1]] + 1e-9)
-        t, mid, world, vel = t[keep], mid[keep], world[keep], vel[keep]
+        t, mid, world, vel, dense = t[keep], mid[keep], world[keep], vel[keep], (dense * give)[keep]
     order = np.argsort(t, kind="stable")
-    return t[order], (mid + world)[order], vel[order]
+    return t[order], (mid + world)[order], vel[order], dense[order]
 
 
 def _count(n: float, most: int, name: str) -> int:

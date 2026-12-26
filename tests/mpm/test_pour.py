@@ -14,7 +14,7 @@ def _pour(b, spacing=0.02):
     pytest.importorskip("slangpy")
     from orrunfx.solvers.mpm import pour
 
-    return pour(Scene(), b, spacing)
+    return pour(Scene(), b, spacing)[:3]
 
 
 def test_a_pour_gives_the_litres_asked_for():
@@ -109,7 +109,7 @@ def test_a_model_pours(vulkan):
     assert b.shape == "model" and d.lo[2] == 0.0
     from orrunfx.solvers.mpm import pour
 
-    _, x, _ = pour(e.scene, b, d.cell / 2)
+    _, x, _, _ = pour(e.scene, b, d.cell / 2)
     r = np.hypot(x[:, 0], x[:, 1])
     assert r.min() > 0.08 and r.max() < 0.22  # a ring of sand, open in the middle
     e.step(3)
@@ -191,3 +191,24 @@ def test_a_falling_stream_has_no_gaps(vulkan, material):
     n, _at = np.histogram(z, np.arange(z.min() + 0.02, 1.8, 0.02))
     near = np.array([np.median(n[max(k - 3, 0):k + 4]) for k in range(len(n))])  # (it thins the faster it falls)
     assert z.min() < 1.0 and (n > 0.6 * near).all() and (n < 1.6 * near).all()
+
+
+@pytest.mark.parametrize("material", ["sand", "powder_snow"])
+def test_what_falls_thin_lies_close(vulkan, material):
+    """A thin pour closes up where it lands: the heap is about as dense as the material, not as thin as the stream."""
+    from scipy.spatial import cKDTree
+
+    from orrunfx.core.simulation import Simulation
+
+    s = Scene()
+    s.mpm_domains.append(MpmDomain("d", (-0.3, -0.3, 0), (0.3, 0.3, 0.6), cell=0.04))
+    s.mpm_bodies.append(MpmBody("p", material, "box", flow="inflow", lasts=0.6, litres=20.0, speed=-1.5, lo=(-0.12, -0.12, 0.4), hi=(0.12, 0.12, 0.5)))
+    a = Simulation(s)
+    a.step(32)
+    m = a.solvers["mpm"]
+    i, j = m.ranges["p"]
+    x = m.positions()[i:j]
+    a.close()
+    x = x[np.hypot(x[:, 0], x[:, 1]) < 0.1]
+    near = cKDTree(x).query(x, 5)[0][:, 4]  # the fourth nearest: about 1.0 spacings away in the material at rest
+    assert np.median(near) < 1.15 * 0.02
