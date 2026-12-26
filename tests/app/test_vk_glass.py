@@ -103,7 +103,7 @@ def test_a_change_painted_in_the_canvas_own_pass_is_still_captured(vk_app):
     _settle(vk_app)
     assert vp.chrome.captures == before
     vp.chrome.quiet = True
-    lab.setText("Density 9.99")
+    lab.setText("Density 9.99 up")  # longer: without fonts (Windows, offscreen) every letter is the same box
     lab.repaint()  # changed, and painted in the canvas's own pass
     vp._unquiet()
     _settle(vk_app)
