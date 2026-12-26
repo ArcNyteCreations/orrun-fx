@@ -594,6 +594,7 @@ class ZozoClothSolver:
         zs = app.scene.create()
         self._add_statics(zs)
         self._zobj: dict[str, object] = {}
+        self._anims: list[tuple[object, str, list[tuple[float, float]]]] = []  # (ZOZO object, key, (time, value) keys)
         n_total = 0
 
         for name, box in self.colliders.items():
@@ -629,6 +630,10 @@ class ZozoClothSolver:
                 for ta, tb, x in zip(times[:-1], times[1:], frames[1:], strict=True):
                     for pin, ids in pins:
                         pin.move_to(x[ids], float(ta), float(tb))
+                slides = getattr(self.scene, "body_slides", None)  # a fitting lets cloth slide into place while the body moves
+                if slides is not None:
+                    mu0, until = slides
+                    self._anims.append((o, "friction", [(0.0, mu0), (until, mu0), (until + 0.1, mu)]))
             self._zobj[name] = o
             self.objects[name] = {"kind": "collider", "start": n_total, "count": len(frames[0]), "local": frames[0],
                                   "triangles": tris, "friction": mu}  # fmt: skip
@@ -680,7 +685,6 @@ class ZozoClothSolver:
             if a.path is None and a.object in self.objects and self.objects[a.object]["kind"] in ("garment", "strap"):
                 self._attach(zs, a, sew_time)
 
-        self._anims: list[tuple[object, str, list[tuple[float, float]]]] = []  # (ZOZO object, key, (time, value) keys)
         n_total += self._add_snaps(app, zs, n_total)
 
         self.sew_time = sew_time
@@ -1305,7 +1309,8 @@ class ZozoClothSolver:
                 closing = max(0.05, (gap0 - SNAP_GAP) / SNAP_SPEED)
                 hold = [(0.0, SNAP_OFF), (t0, SNAP_OFF), (t0 + SNAP_RAMP, on)] if t0 > 0 else [(0.0, on)]
                 if sn.release_time is not None and sn.release_time > t0:
-                    hold += [(max(sn.release_time, hold[-1][0] + 1e-4), on), (sn.release_time + SNAP_RAMP, SNAP_OFF)]
+                    # let go down to a millionth: ZOZO works between keys in single precision, where less rounds to 0, which it refuses
+                    hold += [(max(sn.release_time, hold[-1][0] + 1e-4), on), (sn.release_time + SNAP_RAMP, max(SNAP_OFF, 1e-6 * on))]
                 self._anims.append((zo, "young-mod", hold))
                 # ZOZO blends rest shapes by their inverses, which would shut a wide gap almost at once between
                 # two keys; keys a fifth closer each time keep the pace steady

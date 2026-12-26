@@ -164,7 +164,9 @@ def played(e, who: str, frames: int, every: int = 6) -> dict:
             gap[g.name] = max(gap.get(g.name, 0.0), float(cloth.seam_gap(g.name)))
     skin = e.sim.solvers["cloth"].bodies[who][1]  # a shot that starts on the move takes the cloth along
     first = max(0.0, first - float(np.linalg.norm(skin[min(1, len(skin) - 1)] - skin[0], axis=1).max()))
-    return {"frames": frames, "first_mm": round(1e3 * first, 2), "shows_cm2": shows, "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
+    joined = getattr(e.sim.solvers["cloth"], "_snap", {}).values()  # a front that opened during the shot: how far its two edges are apart now
+    apart = [float(np.linalg.norm(e.sim.solvers["cloth"]._x[k["a"]] - e.sim.solvers["cloth"]._x[k["b"]])) for k in joined]
+    return {"frames": frames, "opened_mm": [round(1e3 * v, 1) for v in apart], "first_mm": round(1e3 * first, 2), "shows_cm2": shows, "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
             "gap_mm": {n: round(1e3 * v, 2) for n, v in gap.items()}}  # fmt: skip
 
 
@@ -217,11 +219,16 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
     shot = None
     if motion:
         t = time.time()
+        for g in e.scene.garments:
+            for k in g.closures:
+                e.set_closure(g.name, k["name"], opens=[0.3 * seconds, 0.6 * seconds])
         shot = played(e, who, int(round(seconds * float(e.scene.settings.fps))))
         shot["seconds"] = round(time.time() - t, 1)
         print(costume, who, motion, json.dumps(shot), flush=True)
         if max(shot["shows_cm2"]) > 1e4 * SHOWS:
             faults.append(f"{motion}: {max(shot['shows_cm2'])} cm2 of covered skin shows")
+        if shot["opened_mm"] and max(shot["opened_mm"]) < 5.0:
+            faults.append(f"{motion}: the front was let go but stays shut")
         if shot["first_mm"] > 1.0:
             faults.append(f"{motion}: the first frame is {shot['first_mm']} mm from the kept shape")
         faults += [f"{motion} {n}: seam {v} mm open" for n, v in shot["gap_mm"].items() if v - stages[-1]["pieces"][n]["thick_mm"] > 1e3 * WIDEST_SEAM]

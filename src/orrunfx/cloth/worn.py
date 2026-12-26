@@ -36,6 +36,7 @@ from .closures import as_shut, snap_names
 SETTLE = 0.6  # seconds the sewn outfit hangs on the resting body before it is kept
 MOVE = 1.2  # seconds the body takes from rest to the first pose
 MEET = 0.25  # the last part of the move, in which the body meets the shot's first frame exactly
+SLIP = 0.1  # the skin's friction during the move: gripped at full, the sleeves and shoulders would stay stretched from the arms coming down
 SETTLED = 0.03  # [m/s] cloth slower than this (its 95th percentile) hangs still
 DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches", "quilt", "bindings", "rings")  # of a garment: how renders draw it
 MOST_SETTLE = 1.5  # seconds to wait for that at most
@@ -516,7 +517,7 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
         frames, tris, gives = parted(frames * (1.0 - w) + goal[None] * w, tris, rest_frames[0],
                                room_for([g for g in scene.garments if g.name in r["pieces"]]))
         s = _stage(scene, r, (times, frames, tris, mu), rest)
-        s.body_gives = {c.name: gives}
+        s.body_gives, s.body_slides = {c.name: gives}, (SLIP, float(times[-1]))
         start, gaps = _run(s, times[-1] + SETTLE + MOST_SETTLE,
                            lambda a: tell(half + a * (1.0 - half), "moving into the first pose"), times[-1] + SETTLE)
         if getattr(s, "body_now", None) is not None:

@@ -159,11 +159,12 @@ def test_hung_mail_locks_across_its_rows_and_opens_along_them(turned):
     s.garments.append(Garment("m", [Panel("p", side, position=(0.0, 0.0, 1.0), rotation=turn, material="mail")], [], resolution=0.02, sew_time=0.0))
     gm = build_garment(s.garments[0].panels, [], 0.02)
     e = max(range(4), key=lambda k: gm.positions[gm.panel_edges[0][k], 2].mean())
-    s.attachments.append(Attachment("m", f"p:{e}", None))
+    s.attachments.append(Attachment("m", f"p:{e}", "world"))
     sim = Simulation(s)
     for _ in range(int(s.settings.fps)):
         sim.step()
     x = sim.solvers["cloth"].positions("m")
+    sim.close()
     tall = np.ptp(x[:, 2]) / 0.2
     assert (1.3 < tall < 1.0 * M.states().opens[0] * 1.03) if turned else (0.98 < tall < 1.12)
 
