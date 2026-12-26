@@ -22,10 +22,10 @@ pytest.importorskip("slangpy")
 HERE = Path(__file__).resolve().parent
 
 
-def bench(script: str) -> dict:
+def bench(script: str, timeout: float = 500) -> dict:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "ORRUNFX_VIEWPORT": "software"}
     p = subprocess.run([sys.executable, str(HERE / script)], env=env, capture_output=True, text=True,
-                       timeout=500)  # fmt: skip
+                       timeout=timeout)  # fmt: skip
     line = next((ln for ln in p.stdout.splitlines() if ln.startswith("PAINT ")), None)
     if line is None and "Vulkan" in p.stderr and "device" in p.stderr.lower():
         pytest.skip("no Vulkan device for the paint kernels")

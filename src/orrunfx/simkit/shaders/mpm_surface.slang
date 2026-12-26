@@ -31,7 +31,8 @@ struct SurfArgs
     float* rest;        // surf_rest out: per point, float3 packed, the offset to its place at rest
     HashGrid* wide;     // over the same particles, cell width >= far: tells empty space at a glance
     int loose;          // 1: particles that crowd at will (foam): the inside is not pushed down
-    int pad;
+    int flakes;         // 1: ``size`` holds how big each particle is drawn (snow that came apart as it fell)
+    float* size;        // per particle: its share of r
 };
 
 struct AnisoArgs
@@ -45,6 +46,10 @@ struct AnisoArgs
     float lam;          // smoothing step towards the neighbours' mean (Yu-Turk lambda)
     float kr;           // most stretch: largest / smallest principal spread
     int neps;           // fewer neighbours than this: isotropic
+    int flakes;         // 1: snow that came apart is drawn as flakes and clumps of its own (plast, size)
+    float* plast;       // per particle: its plastic state; .y below 0: how far apart it has come, ln of the volume
+    float* size;        // out: each particle's share of the radius
+    float lone;         // a flake's own kernel radius
     int pad;
 };
 
@@ -75,7 +80,7 @@ float surf_phi(SurfArgs a, float3 p)
 {
     if (lonely(a, p)) return a.far - a.r;  // what the searches below would find, a cell at a time
     HashGridQuery q = hash_grid_query(*a.grid, p, a.reach);
-    float ws = 0.0;
+    float ws = 0.0, rs = 0.0;
     float3 xs = float3(0.0);
     float inv = 1.0 / a.R;
     int j;
@@ -89,12 +94,13 @@ float surf_phi(SurfArgs a, float3 p)
             float w = (1.0 - s2) * (1.0 - s2) * (1.0 - s2);
             ws += w;
             xs += w * xj;
+            if (a.flakes != 0) rs += w * a.size[j];
         }
     }
     float phi;
     if (ws > 0.0)
     {
-        phi = length(p - xs / ws) - a.r;
+        phi = length(p - xs / ws) - (a.flakes != 0 ? a.r * rs / ws : a.r);
         // (not for particles that crowd: they weigh as much well outside their surface, and phi would jump there)
         if (a.loose == 0 && ws > 0.5 * a.rho0)  // maybe deep inside: ask a kernel twice as wide (far less noisy than this one)
         {
@@ -119,7 +125,7 @@ float surf_phi(SurfArgs a, float3 p)
         while (f.next(j))
         {
             float3 xj = float3(a.x[3 * j], a.x[3 * j + 1], a.x[3 * j + 2]);
-            best = min(best, length(p - xj));
+            best = min(best, length(p - xj) + (a.flakes != 0 ? a.r * (1.0 - a.size[j]) : 0.0));
         }
         phi = best - a.r;  // (no particle's kernel reaches p, so the nearest is at least that far: continuous)
     }
@@ -378,7 +384,18 @@ void surf_aniso(uint3 t: SV_DispatchThreadID)
         }
     }
     C /= max(ws, 1e-30);
-    float3 xb = lerp(xi, xw, a.lam);
+    // Snow that came apart as it fell (mpm.slang, the kind's half): from half the density at rest to a quarter it lets go of its
+    // neighbours. Smoothed together with them, a thin sheet of falling snow drew as a web of strands.
+    float free = 0.0;
+    if (a.flakes != 0)
+    {
+        free = smoothstep(0.693, 1.386, -a.plast[2 * i + 1]);
+        uint h = (uint(i) + 1u) * 2654435761u;
+        h = (h ^ (h >> 15)) * 2246822519u;
+        float u = float((h ^ (h >> 13)) & 0xffffu) / 65535.0;
+        a.size[i] = lerp(1.0, 0.45 + 0.75 * u * u, free);  // many small flakes, a few clumps
+    }
+    float3 xb = lerp(xi, xw, a.lam * (1.0 - free));
     a.xbar[3 * i] = xb.x;
     a.xbar[3 * i + 1] = xb.y;
     a.xbar[3 * i + 2] = xb.z;
@@ -392,5 +409,6 @@ void surf_aniso(uint3 t: SV_DispatchThreadID)
         sg /= pow(sg.x * sg.y * sg.z, 1.0 / 3.0);  // the same volume as the round kernel
         G = mul(mul(d.V, float3x3(1.0 / sg.x, 0, 0, 0, 1.0 / sg.y, 0, 0, 0, 1.0 / sg.z)), transpose(d.V)) / a.R;
     }
+    if (free > 0.0) G = G * (1.0 - free) + float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1) * (free / a.lone);
     for (int k = 0; k < 9; k++) a.G[9 * i + k] = G[k / 3][k % 3];
 }

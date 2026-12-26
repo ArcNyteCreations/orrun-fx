@@ -1575,7 +1575,7 @@ def a_handles(r, w):
     QTest.mouseRelease(vp, Qt.LeftButton, pos=rand_point(r, vp))
     if r.random() < 0.3:  # straight at a part, so the drag code runs often
         g = vp.handles[0] if vp.handles else None
-        if g is not None:
+        if g is not None and "parts" in g.desc:  # (a lamp's or a moon's is dragged by the light tools)
             part = r.choice(g.desc["parts"])
             w._on_handle(g, part, {"by": [r.uniform(-0.3, 0.3) for _ in range(3)]} if g.desc["kind"] != "rotate"
                          else {"by": r.uniform(-90, 90)}, r.random() < 0.5)

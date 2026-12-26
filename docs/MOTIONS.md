@@ -9,7 +9,7 @@ In the window all of it is under Person > Moves in the right sidebar (docs/PEOPL
 
 ```python
 e.character_motion("Ann", "wave")                      # from the start of the shot
-e.character_walk_to("Ann", [2, -3])                    # then to a place, with fitted strides
+e.character_walk_to("Ann", [2, -3])                    # then to a place, as recorded people start, walk and stop
 e.character_look_at("Ann", "Well", frame=60)
 e.character_sit_on("Ann", "Bench", seconds=3)          # walks there, turns round, sits down
 e.character_stand_up("Ann")
@@ -28,7 +28,7 @@ can be timed.
 | `character_motion` | a motion from the shelf | `seconds` (loops repeat), `speed`, `mirror`, `reverse`, `blend` seconds from the pose before, `in_place` |
 | `character_pose` | a still pose | `seconds` to get into it, `amount`, `mirror`, `part` whole, upper or lower |
 | `character_walk_to` | to a point, an object or a person | `gait`, `speed`, `via` points, `facing` at the end, `distance` |
-| `character_turn_to` | turn on the spot with small steps | a point, an object, a person or degrees |
+| `character_turn_to` | turn on the spot | a point, an object, a person or degrees |
 | `character_sit_on` | walk there, turn round, sit down, stay | `seconds`, `facing`, `gait` |
 | `character_stand_up` | up from the seat | |
 | `character_look_at` | eyes and head follow a target | see [PEOPLE.md](PEOPLE.md) |
@@ -48,6 +48,11 @@ For a chair made of several objects, name the seat or give a point on top of it.
 
 **Walking.** They go round the object they are sent to. Anything else they would walk through is named in `in_the_way`: add `via`
 points. The ground is level, at the character's own height.
+
+Turning, starting, corners, going back and stopping are put together from recordings of people doing just that, in the gait you ask
+for: the head goes first, the weight moves from foot to foot, and someone sent behind themselves walks out of the turn instead of
+stopping first. A new direction with a `frame` in the middle of a walk goes on from the step they are in. Runners take corners
+wider than walkers and need a few steps to stop. The first use of a gait on a person takes some seconds longer.
 
 **Two people.** A hug or a handshake is one motion for each, placed face to face: 0.4 m apart for `hug`, 0.8 m for `shake_hands`.
 
@@ -79,5 +84,6 @@ several things by itself, motions for animals.
 
 ## Credits
 
-Walks, runs and standing: 100STYLE by Ian Mason, Sebastian Starke and Taku Komura (CC BY 4.0). Most actions: CMU Graphics Lab
+Walks, their turns, and standing: 100STYLE by Ian Mason, Sebastian Starke and Taku Komura (CC BY 4.0). Most actions, running, and
+everyday turning, starting and stopping: CMU Graphics Lab
 Motion Capture Database (free for all uses; the motion data itself may not be resold). `list_character_motions` gives the credit to keep for each.

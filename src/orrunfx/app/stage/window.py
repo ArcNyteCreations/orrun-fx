@@ -1477,7 +1477,8 @@ class StageChrome(QObject):
         """Pin the frame (or the open floating panels, when nothing is pinned yet) to an edge."""
         b = self.bench
         if not b.groups:
-            names = [n for n in getattr(self, "open", []) if n in self.drawers and n != "Map"]
+            # (a sidebar page stays in the sidebar: a frame holds drawers only)
+            names = [n for n in getattr(self, "open", []) if isinstance(self.drawers.get(n), Drawer) and n != "Map"]
             if not names:
                 return
             b.groups, b.active, b.splits = [names], [names[0]], []
