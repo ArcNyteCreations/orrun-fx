@@ -11,7 +11,6 @@ from __future__ import annotations
 from .fitted import Fitted
 
 SM = "orrunfx.character.skin_maps:REGION_LOOK"
-RG = "orrunfx.character.regions"
 
 
 def hand_colour() -> list[Fitted]:
@@ -42,18 +41,4 @@ def hand_colour() -> list[Fitted]:
     ]
 
 
-def nail_size() -> list[Fitted]:
-    """Nail plate shares on the grown founder hand (Jung 2015, scaled by hand length)."""
-    from . import nails as N
-    from .gates import grown_founder
-
-    src, sex, hl = grown_founder()
-    f = N.fit_shares(src, sex, hl)
-    vals = {f"{RG}:{k}": round(v, 3) for k, v in f.items()}
-    return [Fitted("nail_size_jung", "Nail plate visible length and width shares of the grown founder hand fitted to "
-                   "Jung 2015's per-finger means for its sex, scaled by hand length. Gate nail_size.", ["jung_2015"],
-                   "weighted least squares in log size over the five fingers, 3 rounds (the plate centre moves)",
-                   vals, result={"hand_length_mm": round(hl, 1), "sex": sex})]
-
-
-REFITS = {"hand_colour": hand_colour, "nail_size": nail_size}
+REFITS = {"hand_colour": hand_colour}

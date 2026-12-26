@@ -29,7 +29,7 @@ def test_every_pyfunction_body_runs_through_guard():
 
 def test_no_vec_macro_sized_by_a_caller_in_the_kernels_entry_points():
     """``vec![x; n]`` aborts the process when n is huge; caller-sized outputs use ``filled``."""
-    text = (SRC / "lib.rs").read_text(encoding="utf-8") + (SRC / "splats.rs").read_text(encoding="utf-8")
+    text = (SRC / "lib.rs").read_text(encoding="utf-8")
     assert not re.findall(r"vec!\[[^\]]*;\s*n_out", text)
 
 
@@ -41,9 +41,6 @@ calls = {
     "segment_reduce n_out*k overflows": lambda: c.segment_reduce(np.zeros((4, 8)), owner, 2**62, "sum"),
     "segment_reduce bad op": lambda: c.segment_reduce(np.zeros((4, 1)), owner, 4, "mean"),
     "chunk_bounds chunk 0": lambda: c.chunk_bounds(np.zeros((4, 3), np.float32), 0),
-    "unpack_splats ragged": lambda: c.unpack_splats(np.zeros(21, np.uint8), np.zeros(65536, np.float32)),
-    "quantize_chunks chunk 0": lambda: c.quantize_chunks(np.zeros((4, 3), np.float32), np.zeros((1, 3), np.float32),
-                                                         np.ones((1, 3), np.float32), 0),
     "sdf_eval bad program": lambda: c.sdf_eval("{", np.zeros((4, 3))),
     "sdf_eval loop": lambda: c.sdf_eval('{"root": 0, "nodes": [{"kind": "offset", "child": 0, "amount": 1}]}',
                                         np.zeros((4, 3))),
@@ -123,7 +120,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 37, r.stdout
+    assert len(lines) == 35, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 

@@ -1742,15 +1742,6 @@ def export_hair(node: str, path: str, start: int | None = None, end: int | None 
     [group: hair; changes the scene (undoable)]
     """
 
-def export_hair_splats(node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
-    """
-    DEPRECATED since orrun-fx 0.1.0-rc.1, removed in 0.3.0: use export_hair instead. Deprecated (core/api.py DEPRECATED): Orrun Render reads hair as strands now, from the USD curves
-    export_hair writes, and splats are import/export only. A .usda or .usdc path writes those curves (the
-    same as export_hair); a .npz path is refused, since nothing reads hair splats any more.
-
-    [group: hair; changes the scene (undoable)]
-    """
-
 def bake_hair_hull(object: str, path: str, frames: int = 24, subdiv: int = 3) -> dict:
     """
     Run the shot from the start for ``frames`` frames and write a Hair Object's volume as a closed mesh

@@ -747,6 +747,18 @@ def test_a_layer_alone_moves_the_body_for_the_cloth(engine):
     assert moves_until(hero(e)) == 0.0
 
 
+def test_a_modifier_alone_moves_the_body_for_the_cloth(engine):
+    from orrunfx.solvers.character import skin_moves
+
+    e = engine
+    e.pose_key("hero", 0, pose={})
+    assert not skin_moves(hero(e))
+    e.anim_layer("hero", "sway", channels={"root.z": {"keys": [[0, 0.0]], "modifiers": [{"type": "noise"}]}})
+    assert skin_moves(hero(e))
+    e.anim_layer("hero", "sway", mute=True)
+    assert not skin_moves(hero(e))
+
+
 def test_bad_layers_and_spans_are_refused(engine):
     e = engine
     e.pose_key("hero", 0, pose={})

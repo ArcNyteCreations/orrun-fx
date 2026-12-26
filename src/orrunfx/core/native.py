@@ -228,20 +228,6 @@ def mesh_levels(sc, so, inv, pu, chunk: int, depth: int):
                                            np.ascontiguousarray(pu, np.float64), int(chunk), int(depth))
 
 
-def splat_levels(p, scale, rot, color, opacity, material, shell, order, firsts) -> list[tuple]:
-    """Call only through ``lod.splat_levels``, which checks the inputs (``lod.native_splat_levels``). The levels of one splat LOD (compiled): the leaves in LOD order,
-    then per entry of ``firsts`` (each coarse level's node starts, finest first), (center, color, scale, rot,
-    opacity, material, shell).
-    Float inputs must already be float32 (or float16): the caller works others out itself."""
-    f32 = lambda a, w: np.ascontiguousarray(a, np.float32).reshape(-1, w)
-    return list(core("splat_levels").splat_levels(
-        f32(p, 3), f32(scale, 3), f32(rot, 4), f32(color, 3), np.ascontiguousarray(opacity, np.float32).ravel(),
-        np.ascontiguousarray(material, np.int64).ravel(),
-        np.ascontiguousarray(shell, np.int64).ravel(),
-        np.ascontiguousarray(order, np.int64).ravel(),
-        [np.ascontiguousarray(f, np.int64).ravel() for f in firsts]))
-
-
 def unique_pairs(a, b) -> np.ndarray:
     """Each pair (a[i], b[i]) once as (min, max), sorted: np.unique(np.sort(pairs, axis=1), axis=0)."""
     a = np.ascontiguousarray(a, dtype=np.int64).ravel()
@@ -249,83 +235,6 @@ def unique_pairs(a, b) -> np.ndarray:
     if len(a) != len(b):
         raise ValueError("a and b need the same length")
     return core("unique_pairs").unique_pairs(a, b)
-
-
-# -- compact splats (docs/NATIVE_CORE.md "Compact splats") -------------------------------------------------
-# One 20-byte record per splat; positions are stored beside it (float32, or uint16 steps of the chunk's box).
-SPLAT_RECORD = np.dtype([("rot", "<u4"), ("log_scale", "<f2", (3,)), ("albedo", "<f2", (3,)),
-                         ("material", "<u2"), ("opacity", "u1"), ("flags", "u1")])
-_EXP_TABLE: np.ndarray | None = None
-
-
-def _exp_table() -> np.ndarray:
-    """exp of every float16 value, indexed by its bits (float32): decoding a log scale is a lookup."""
-    global _EXP_TABLE
-    if _EXP_TABLE is None:
-        h = np.arange(65536, dtype=np.uint16).view(np.float16).astype(np.float64)
-        with np.errstate(over="ignore", invalid="ignore"):
-            _EXP_TABLE = np.exp(h).astype(np.float32)
-    return _EXP_TABLE
-
-
-def _rows(a, cols: int, n: int, what: str, dtype) -> np.ndarray:
-    a = np.ascontiguousarray(a, dtype=dtype)
-    if a.shape != (n, cols):
-        raise ValueError(f"{what} must be ({n}, {cols}), not {a.shape}")
-    return a
-
-
-def pack_splats(scale, rot, albedo, opacity, material=None, flags=None) -> np.ndarray:
-    """(n,) SPLAT_RECORD array: rotation (wxyz, any length) as smallest-three 32 bits, scales (standard
-    deviations, >= 0) as float16 log (0 stays exactly 0), albedo float16, opacity uint8 of 0..1 (clamped),
-    material uint16 and a flags byte as given."""
-    o = np.ascontiguousarray(opacity, dtype=np.float32).ravel()
-    n = len(o)
-    s = _rows(scale, 3, n, "scale", np.float32)
-    r = _rows(rot, 4, n, "rot", np.float32)
-    a = _rows(albedo, 3, n, "albedo", np.float32)
-    m = np.zeros(n, np.uint16) if material is None else np.asarray(material)
-    if m.shape != (n,) or m.dtype.kind not in "iub" or (len(m) and (m.min() < 0 or m.max() > 65535)):
-        raise ValueError("material must be one index 0..65535 per splat")
-    m = np.ascontiguousarray(m, dtype=np.uint16)
-    f = np.zeros(n, np.uint8) if flags is None else np.ascontiguousarray(flags, dtype=np.uint8)
-    if f.shape != (n,):
-        raise ValueError("one flags byte per splat")
-    return core("pack_splats").pack_splats(s, r, a, o, m, f).view(SPLAT_RECORD)
-
-
-def unpack_splats(records) -> dict:
-    """pack_splats() back: scale, rot (unit wxyz), albedo, opacity (float32), material (uint16), flags."""
-    rec = np.ascontiguousarray(records)
-    if rec.dtype != SPLAT_RECORD:
-        raise ValueError("records must be SPLAT_RECORD")
-    s, r, a, o, m, f = core("unpack_splats").unpack_splats(rec.view(np.uint8).ravel(), _exp_table())
-    return {"scale": s, "rot": r, "albedo": a, "opacity": o, "material": m, "flags": f}
-
-
-def _chunk_boxes(n: int, lo, hi, chunk: int):
-    if chunk < 1:
-        raise ValueError("chunk must be at least 1")
-    k = -(-n // chunk)
-    return _rows(lo, 3, k, "lo", np.float32), _rows(hi, 3, k, "hi", np.float32), k
-
-
-def quantize_chunks(points, lo, hi, chunk: int) -> np.ndarray:
-    """(n, 3) uint16: each position in steps of its chunk's box (rows c*chunk.. are chunk c), the encoding of
-    lod.quantize: rint((p - lo) / max(hi - lo, 1e-9) * 65535), clamped."""
-    p = _points3(points)
-    lo, hi, _ = _chunk_boxes(len(p), lo, hi, chunk)
-    return core("quantize_chunks").quantize_chunks(p, lo, hi, int(chunk))
-
-
-def dequantize_chunks(q, lo, hi, chunk: int) -> np.ndarray:
-    """quantize_chunks() back to (n, 3) float32: lo + q * (hi - lo) / 65535."""
-    q = np.asarray(q)
-    if q.dtype != np.uint16 or q.ndim != 2 or q.shape[1] != 3:
-        raise ValueError("q must be (n, 3) uint16")
-    q = np.ascontiguousarray(q)
-    lo, hi, _ = _chunk_boxes(len(q), lo, hi, chunk)
-    return core("dequantize_chunks").dequantize_chunks(q, lo, hi, int(chunk))
 
 
 # -- concatenation (Geometry.merge) ------------------------------------------------------------------

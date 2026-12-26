@@ -22,8 +22,7 @@ from typing import Any
 
 STATUSES = ("fitted", "measured", "literature", "judged", "unfitted")
 MODULES = ("orrunfx.character.stores", "orrunfx.character.recipe_maps", "orrunfx.character.regions",
-           "orrunfx.character.skin_maps", "orrunfx.character.skin_optics", "orrunfx.character.grown_hand",
-           "orrunfx.character.posing")
+           "orrunfx.character.skin_maps", "orrunfx.character.skin_optics")
 
 
 @dataclass(frozen=True)
@@ -61,8 +60,6 @@ SO = "orrunfx.character.skin_optics"
 ST = "orrunfx.character.stores"
 RM = "orrunfx.character.recipe_maps"
 SM = "orrunfx.character.skin_maps"
-GH = "orrunfx.character.grown_hand"
-PO = "orrunfx.character.posing"
 RG = "orrunfx.character.regions"
 
 _REGION = {  # skin_maps.REGION_LOOK: (status, source, plan, note)
@@ -171,16 +168,6 @@ def catalogue() -> list[Constant]:
            " crease profiles come from the posed scans (D2)"),
         _c(f"{RM}:PALM_CREASES", "judged", "judges", "D2", "drawn; to fit to the MRI and cast palms"),
         _c(f"{SM}:SUN", "judged", "judges"),
-        # grown hand shape and posing (D2 fits these to the USC MRI poses)
-        _c(f"{GH}:FIELD_FADE", "judged", "judges", "D2", "where the MRI skin field fades in across the wrist"),
-        _c(f"{GH}:SEAM", "judged", "judges", "D2", "grown skin easing onto the member's forearm"),
-        _c(f"{GH}:FIST_PRESS", "judged", "judges", "D2"),
-        _c(f"{GH}:FIST_OVERCURL", "judged", "judges", "D2"),
-        _c(f"{GH}:THUMB_LIFT", "judged", "judges", "D2"),
-        _c(f"{PO}:FIST", "judged", "judges", "D2", "fist joint angles; USC pose scans hold a real fist"),
-        _c(f"{PO}:FIST_THUMB", "judged", "judges", "D2"),
-        _c(f"{PO}:FIST_PRESS", "judged", "judges", "D2"),
-        _c(f"{PO}:RELAX_LIMIT", "judged", "judges", "D2", "how far skin squeezes before it slides"),
         *_region_entries(),
         *_dict_entries(),
     ]
@@ -192,11 +179,7 @@ NOT_LOOK = {
     "SIDES", "FINGERS", "HAND_JOINTS", "FOOT_JOINTS", "REGIONS", "CHANNELS", "SURFACE", "SKIN", "NAMES", "RANGES",
     "CELLS", "TILE_R", "SKIN_CODEC", "OVERLAP", "BLEND", "NAIL_BAND", "NAIL_GAP", "MATERIALS", "TISSUE",
     "ALL_PARTS", "RECIPE", "AXES", "TILE_AXES", "PATTERNS", "BONES", "MU_MIN", "REGION_LOOK",
-    # mesh resolution, reaches, solver tolerances and iteration counts of the grown hand and posing sheet
-    "SKIN_LEVELS", "SHEET_LEVELS", "CUT", "OFF_BONE_REACH", "FIT_FIELD_MAX", "FIT_FIELD_SMOOTH", "SHELL_REACH",
-    "CONTACT_REACH", "CREASE_REACH", "JOINT_OF", "SHELL_SUBDIVIDE", "SHELL_IN", "SHELL_OUT", "CONTACT_EPS",
-    "CONTACT_TOL", "CONTACT_ITERS", "CONTACT_SPREAD", "CONTACT_SMOOTH", "CRUMPLE_COS", "RELAX_ITERS",
-    "RELAX_MAX_RINGS",
+    "CREASE_REACH",  # how far from a crease its map looks
 }
 
 # Look values still inline in code: listed so the board never hides them. Each names the phase that moves it.

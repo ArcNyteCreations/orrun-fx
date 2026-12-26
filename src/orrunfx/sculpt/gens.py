@@ -237,8 +237,8 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
            target: Lazy | None = None) -> None:
     """Every dab of a stroke, through its symmetry copies, into ``lg`` (the work generation of ``key`` and the
     base). ``base_fn``: world points -> the field under the layer. ``to_canvas``: optional map of world dab centres
-    into the layer's own space (a body's rest pose). ``on_dab(work, dirty)``: called after each dab with the work
-    generation and the bricks it changed or added (the live viewport's update). ``target``: the distance to the
+    into the layer's own space (a body's rest pose). ``on_dab(work, dirty)``: called after each dab, and after the re-measure,
+    with the work generation and the bricks it changed or added (the live viewport's update). ``target``: the distance to the
     surface the Project brush goes to, on the layer's lattice (without one its strokes change nothing)."""
     from . import ops as OP
 

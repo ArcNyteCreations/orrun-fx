@@ -10,9 +10,9 @@ built and its views are made from it (U2 below); the Field Views node is the onl
 
 ## U0: the baseline (built)
 
-`python -m orrunfx.unified.baseline` (`src/orrunfx/unified/baseline.py`) takes one reference field model and
-turns it into every element kind Orrun FX has today, with today's own code, then records bytes per element (in
-memory and on disk) and the time of each conversion. Nothing in the app uses it.
+The benchmark that took these numbers (2026-12-14) and the splat storage it measured were removed on 2026-12-26; the table
+stays as the record of what the brick store had to beat. Its two reference objects live on in
+`src/orrunfx/unified/baseline.py`.
 
 - **Reference objects.** `hard`: a 1 x 0.6 x 0.4 m box with a chamfered 12 cm bore (hard surface). `smooth`:
   two balls blended together (organic). Each is meshed at 256 and 512 cells along its longest side.
@@ -25,11 +25,8 @@ memory and on disk) and the time of each conversion. Nothing in the app uses it.
 - **Bricks.** The 8x8x8-cell bricks the surface passes through at the mesh's own cell (centre within half a
   brick diagonal of the surface) are what U1 would store for the object. For each surface form, "break even"
   is that form's bytes divided by the bricks (or their voxels): the cost at which a brick store is no bigger.
-- **Gate.** `tests/unified/test_baseline.py` checks the measured sizes against the layouts other docs give by
-  hand (32/26 B SplatStore, 82 B hair Gaussian, 96 B particle, 4 B per gas field) and that
-  every per-area and per-brick number is the row's bytes over the same counts.
 - **Machine.** The numbers below are from a 4-CPU cloud container with no GPU and the compiled core on
-  (2026-12-14). Bytes do not depend on the machine; seconds do. Raw results: `docs/unified/u0/*.json`.
+  (2026-12-14). Bytes do not depend on the machine; seconds do.
 
 ### Bytes per element (hard object, 512 cells, cell 2.25 mm, 28,328 cm2 of surface)
 
@@ -111,15 +108,6 @@ which leaves about 0.5 KB a brick for matter, light and motion. Dense per-voxel 
 other than shape have to live at a coarser rate (per brick or per sub-block), motion only on bricks that move,
 and the distance itself near 1 B a voxel (8-bit within the brick's band). The "physics as compression" test
 (waiting on U0) now has its numbers to beat: the table above.
-
-### Re-running
-
-```text
-python -m orrunfx.unified.baseline --object hard --resolution 512 --out hard-512.json --markdown
-```
-
-`--particles`, `--fibres` and `--gas-cell` change the counts. On the owner's 4090 PC the bytes stay the same and
-the seconds should be re-measured; nothing here uses the GPU yet.
 
 ## Colour test (U1's first gate, measured)
 
@@ -540,7 +528,7 @@ on one view as geometry.
 - **Splats** (`splats`), for export only (owner's decision, Dec 14: splats are import and export only, with no splat viewport, fallback or storage path; the viewport and renderer read bricks): one round surfel per surface point, facing its normal, with the radius (one sigma) of a
   disc of the area the cell holds: a plane crosses `1 + (|n_a| + |n_b|) / |n_max|` cells per column, so a cell
   holds `cell^2 / |n|_1` of it (within 2% of the mesh's area on both objects). Colour from the `colour` tiles
-  (sRGB tiles, linear splats, as FR2 shades); `Splats.store()` packs a `SplatStore`. No mesh in between.
+  (sRGB tiles, linear splats, as FR2 shades); No mesh in between.
 - **Particles** (`particles`): about one point per `spacing` cube (or `count` points), one jittered point per cube
   of a grid at the level whose cell is about the spacing, thinned at random to the density asked for. Cells are
   classified from the top level down by their centre distance (deeper than half a diagonal plus half a cell: wholly
@@ -655,78 +643,3 @@ the meaning of a texel are new. A reader that doesn't know a channel's `encoding
   (`field_tiles.height_normals`). `bc6h` is unsigned, so a negative height needs `f16`. Both read as defaults where
   a store has none (0 emission; opacity 1, coat 1, height 0). Texture export (`unified/texture_export.py`) writes
   them out as maps.
-
-## U2: views from bricks (built)
-
-`src/orrunfx/unified/views.py` makes every element kind Orrun FX uses from a brick store, on demand and thrown
-away after: the store is the object, the views are how other code sees it. `python -m orrunfx.unified.views
---object hard --resolution 512` measures them on U0's objects (raw JSON: `docs/unified/u2/*.json`). The graph's
-**Field Views** node (`core/brick_nodes.py`) samples a field into a store (once per field and resolution) and hands
-on one view as geometry.
-
-- **Surface points** (`surface`): one point per surface cell (a cell whose 8 corners change sign), by dual
-  contouring on the store's own corners. Along a cell edge the store's distance is linear, so the crossings are
-  exact for what it holds; the point fits the crossings' tangent planes (the mesher's truncated solve). In the
-  level-0 sharp-edge cells the point fits the stored planes instead, so edges and corners stay sharp. Normals are
-  the store's gradient by central differences at the cell corners, trilinear at the point (FR0 found central
-  differences 4x better than the trilinear gradient). A brick is read with its 26 neighbours as one 11^3 grid; a
-  neighbour that is not stored holds no surface (U1 keeps every brick a surface cell touches), so it has one sign
-  and only its sign is read, from the coarser level at its centre, and gradients next to it are one-sided.
-- **Quads** (`quads`): one vertex per surface point and one quad per crossing cell edge, wound outwards, each edge
-  owned by the brick of its lower corner, so a mesh is closed and every edge is found once. Same element count
-  as the field mesher on the source at the same cell; `Mesh.triangles()` splits them as Field to Mesh does.
-- **Splats** (`splats`), for export only (owner's decision, Dec 14: splats are import and export only, with no splat viewport, fallback or storage path; the viewport and renderer read bricks): one round surfel per surface point, facing its normal, with the radius (one sigma) of a
-  disc of the area the cell holds: a plane crosses `1 + (|n_a| + |n_b|) / |n_max|` cells per column, so a cell
-  holds `cell^2 / |n|_1` of it (within 2% of the mesh's area on both objects). Colour from the `colour` tiles
-  (sRGB tiles, linear splats, as FR2 shades); `Splats.store()` packs a `SplatStore`. No mesh in between.
-- **Particles** (`particles`): about one point per `spacing` cube (or `count` points), one jittered point per cube
-  of a grid at the level whose cell is about the spacing, thinned at random to the density asked for. Cells are
-  classified from the top level down by their centre distance (deeper than half a diagonal plus half a cell: wholly
-  in or out), so the inside fills without reading the distance; only points in surface cells read level 0.
-- **Strands** (`strands`): roots spread over the surface by area (times a custom channel as density, when named),
-  jittered inside each cell's disc, growing along the normal with an optional droop; a `hair.Strands`.
-- **Posing is a deform view** (agreed with the renderer and the modelling track): the store holds the rest pose,
-  and `Skin` (linear blend skinning from rest and posed bone matrices, weights per point or from a custom channel
-  of the store), `Shell` (a posed tetrahedral skin shell: each point bound once to its rest tet by
-  barycentrics, normals by the tet's deformation gradient; for characters) or
-  `Affine` moves a view after it is made: splats, meshes, particles and strands alike. Static
-  objects never pay for it. **Instances** are the same step: an assembly's view makes each referenced store's
-  view once and places a copy per instance. **Edit layers** are resolved first, so a view never reads them half
-  applied. **Levels:** `level` makes the same view from a coarser level (a quarter of the splats each level).
-  **Regions:** each element carries its brick's Morton key, and `region=(lo, hi)` remakes only the bricks in a
-  box (bit-identical to the same elements of a full view), for remaking what an edit touched.
-
-### Measured (4 CPUs, no GPU, numpy on 4 threads; U0's objects at 512 cells)
-
-| View | Hard (643,306 cells, 6,195 edge cells) | Smooth (643,960 cells) |
-|---|---|---|
-| Splats with colour, packed as SplatStore | 1.75 s, **2.72 us a splat** | 1.52 s, **2.36 us a splat** |
-| Splats without colour | 1.98 us | 1.99 us |
-| Quads | 2.44 us a quad (+0.66 s to triangles) | 2.31 us a quad |
-| Particles (1M) | 2.12 us a particle | 1.56 us |
-| Strands (20,000 x 16 points) | 1.24 s | 1.23 s |
-| Pose (linear blend skin, 8 bones) | 0.30 us a splat | 0.25 us |
-| Splat distance to the source (cells) | 0.007 mean, 0.033 p99 | 0.005 mean, 0.015 p99 |
-| Splat normal against the source | 0.52 deg mean, 15 deg p99 (edge cells) | 0.24 deg mean, 0.76 deg p99 |
-
-- **The U0 target is met**: under 6 us a splat on these 4 CPUs (2.4 to 2.7 us). Per object the gain is larger:
-  U0's chain made one splat per triangle (1.29M) through quads, triangles and the SplatStore in 7.9 s (hard) and
-  4.0 s (smooth); the view covers the same surface with one splat per cell in 1.75 s and 1.52 s (4.5x and 2.6x
-  faster). Posing went from 6.4 us a splat (its bound pose) to 0.3 us, and a static object skips it.
-- Quads from bricks are 2.4 us against 10.9 (hard) and 4.8 us (smooth) for the field mesher on the source: the
-  store has already paid for the distance. Particles cost more than U0's rejection fill of the analytic field
-  (1.3 us): the reference reader's level-0 reads (2 to 3 us a point, numpy) are the cost, so this is where a
-  compiled reader would pay first.
-- Each level down holds a quarter of the splats (161k, 40k, 10k, 2.5k, 574 on the hard object), so a far view
-  costs a quarter as much per level.
-- The hard object's splat normals are off by up to 15 degrees (p99) in edge cells: one surfel cannot face both
-  sides of an edge. The mesh view keeps edges sharp (the vertex sits on the stored planes); splats along an edge
-  would need two per cell, which matters only for export.
-
-### Not in U2
-
-- A compiled or GPU view builder (numpy on threads is the reference; the 1.5x gate applies when one is
-  proposed), splats split along sharp edges, and particles with velocities or ages (U3: solvers write back).
-- Clean, feature-aligned quads (F6) build on these quads and the store's edge planes; they are not the dual
-  contouring mesh. Views at coarser levels round edges narrower than a coarse cell (no edge cells above level 0).
-

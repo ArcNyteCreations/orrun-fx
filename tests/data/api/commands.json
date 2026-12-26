@@ -1244,12 +1244,6 @@
    "path": "required",
    "start": "optional"
   },
-  "export_hair_splats": {
-   "end": "optional",
-   "node": "required",
-   "path": "required",
-   "start": "optional"
-  },
   "export_scene": {
    "end": "optional",
    "path": "required",

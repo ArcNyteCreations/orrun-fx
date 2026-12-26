@@ -211,14 +211,9 @@ Sizes, from a 3,000-hair groom (17 points each): 2.4 MB as `.usda`, 0.65 MB as `
 **Direction (Tora, 12 December 2026):** final frames come from Orrun Render, so H4's Cycles path is a test
 yardstick, not the product. H5 is the product path, built in two parts with the renderer thread.
 
-**H5a, the fibre splat contract (retired by renderer FR8, 14 December 2026).** The File > Export > Hair as Splats
-item is gone and `export_hair_splats` is deprecated (API 1.0 keeps it until 0.3.0: a .usda/.usdc path writes
-the USD curves `export_hair` writes, .npz is refused): Orrun Render now hits hair as strands (round-cone pieces of
-the groom's Catmull-Rom curves, the Huang hair BSDF, vellus on skin fields; experimental/orrun-render README
-"What FR8 adds"), and splats are import and export only. It reads the same USD `export_hair` writes. A scene
-saved with the old hair splats migrates on load (each capsule becomes a straight two-point strand).
-`hair/splats.py` keeps `fibre_gaussians` (one Gaussian per segment, 82 bytes each) only as the size measure in
-the unified-field baseline (U0).
+**H5a, hair in Orrun Render.** Orrun Render hits hair as strands (round-cone pieces of the groom's Catmull-Rom
+curves, the Huang hair BSDF, vellus on skin fields; experimental/orrun-render README "What FR8 adds"). It reads the
+USD curves `export_hair` writes.
 
 **H5b, the hair BSDF in Orrun Render (renderer thread, next renderer phase after N2).** Agreed with the renderer
 thread: hair rows stay in the same Gaussian BVH, but the hit test for a hair row is an analytic ray-capsule

@@ -1092,8 +1092,16 @@ def moves_until(c: Character) -> float:
 
 
 def skin_moves(c: Character) -> bool:
-    """Whether the skin changes during the shot: simulated flesh always may, plain skin only with its keys."""
-    return c.tier == "tissue" or moves_until(c) > 0.0
+    """Whether the skin changes during the shot: simulated flesh always may, plain skin with its keys, or with a
+    channel that goes on without them (a noise modifier, a cycle)."""
+    from ..anim.curve import channel_parts
+
+    if c.tier == "tissue" or moves_until(c) > 0.0:
+        return True
+    chans = list(c.channels.values())
+    for ly in getattr(c, "layers", None) or []:
+        chans += [] if ly.get("mute") else ly["channels"].values()
+    return any(mods or how != "hold" for _ks, how, mods in map(channel_parts, chans))
 
 
 def character_frames(c: Character, fps: float, device: str, after: float = 1.0):

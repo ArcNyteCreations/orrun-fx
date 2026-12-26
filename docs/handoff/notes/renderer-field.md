@@ -264,7 +264,7 @@ doc section "Photoreal humans in extreme close-up" places the work:
 - Open: cubic intersector if memory needs it, fibre-volume LOD for dense far pelts (not needed yet),
   vellus look (pale fibres, specular) to be tuned against the owner's macro photos in FR7.
 
-## C3 changes to FR9/FR6 code (characters thread, branch claude/project-thread-j89yjo) - docs/characters/C3.md
+## C3 changes to FR9/FR6 code (characters thread, branch claude/project-thread-j89yjo)
 - Shell = two prism layers (inner layer -> sheet -> outer layer), 6 tets a triangle; shell vertices (3 v, 3)
   [inner, sheet, outer]. A rest sheet point now maps onto the posed sheet exactly (it landed up to 0.87 mm off in
   a fist with one prism through the thickness). `prism_tets(tris, nv, layers=2)`.
