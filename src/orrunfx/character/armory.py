@@ -206,7 +206,7 @@ class Kit:
     name: str = ""
     p: dict = field(default_factory=dict)
     detail: float = 0.005
-    names: tuple = ()  # every piece of the armor
+    every: dict = field(default_factory=dict)  # every piece of the armor and its settings
     plates: list = field(default_factory=list)
     memo: dict = field(default_factory=dict)
 
@@ -222,6 +222,16 @@ class Kit:
     @property
     def t(self) -> float:
         return self.p["thickness"] * self.k
+
+    @property
+    def names(self) -> tuple:
+        return tuple(self.every)
+
+    def roomiest(self, *kinds: str, side: str = "") -> Kit:
+        """This kit asking for the most room any worn piece of ``kinds`` (on one ``side``) does: what pieces share is
+        measured once, and must fit all of them."""
+        them = [self.p, *(p for n, p in self.every.items() if AR.KIND[n] in kinds and (not side or _side(n) == side))]
+        return replace(self, p={**self.p, **{w: max(p[w] for p in them) for w in ("clearance", "thickness", "edge_size")}})
 
     def make(self, **more) -> Make:
         p, k = self.p, self.k
@@ -493,6 +503,7 @@ def _arm(kit: Kit, s: str) -> dict:
     """The measures of one arm that its pieces share."""
     if f"arm {s}" in kit.memo:
         return kit.memo[f"arm {s}"]
+    kit = kit.roomiest("rerebraces", "couters", "vambraces", side=s)
     f, k = kit.f, kit.k
     sh, el, wr = (f.j_at(f"{s}_{n}") for n in ("uparm", "lowarm", "wrist"))
     away = np.array([1.0 if s == "l" else -1.0, 0.0, 0.0])
@@ -775,6 +786,7 @@ def _glove(kit: Kit, s: str, grow: float) -> Plate | None:
 def _leg(kit: Kit, s: str) -> dict:
     if f"leg {s}" in kit.memo:
         return kit.memo[f"leg {s}"]
+    kit = kit.roomiest("cuisses", "poleyns", "greaves", side=s)
     f, k = kit.f, kit.k
     hip, kn, ank = (f.j_at(f"{s}_{n}") for n in ("upleg", "lowleg", "foot"))
     jt = _joint(f, f"{s}_lowleg", "flexion", unit(hip - kn), unit(ank - kn), FRONT)
@@ -1180,6 +1192,7 @@ def _guard(kit: Kit, sol: Solid, c: np.ndarray, away: np.ndarray, high: float, h
 def _trunk(kit: Kit) -> dict:
     if "trunk" in kit.memo:
         return kit.memo["trunk"]
+    kit = kit.roomiest("cuirass", "fauld", "tassets")
     f, k = kit.f, kit.k
     b, j = f.b, f.j
     waist, neck = b.waist + 0.015 * b.size, j["c_neck"][2]
@@ -2056,17 +2069,19 @@ def dressed(name: str, outfit, armor) -> tuple[dict, np.ndarray | None]:
     return worn | armor.cloth(name), armor.armor.hidden if hidden is None else hidden | armor.armor.hidden
 
 
-def with_room(package: str, armor: dict, outfit: dict, ch, euler: dict) -> dict:
+def with_room(package: str, armor: dict, outfit: dict, ch, euler: dict, made: Armor | None = None) -> dict:
     """A pose ``{joint: [x, y, z] degrees}`` with the arms as far out as the armor needs (``Armor.room``); the same pose
-    when it needs nothing, when that is turned off, or when the armor can't be made (the frame says why)."""
+    when it needs nothing, when that is turned off, or when the armor can't be made (the frame says why). ``made``: the armor,
+    when the caller has it."""
     if not armor or not armor.get("arms_out", True):
         return euler
     from splatchar.flesh.pose import world_from_spec
     from splatchar.model.gesture import _euler_xyz
     from splatchar.skinning import euler_xyz
 
+    a = made
     try:
-        a = make(package, armor, outfit)
+        a = a or make(package, armor, outfit)
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         return euler
     if a is None:
@@ -2084,16 +2099,19 @@ def with_room(package: str, armor: dict, outfit: dict, ch, euler: dict) -> dict:
     return out
 
 
-def under_helm(armor: dict, hairstyle: dict) -> dict:
-    """A person's hair as it shows with this armor on: none on the head under a helm; brows, lashes and beard stay."""
+def under_helm(armor: dict, hairstyle: dict, package: str = "") -> dict:
+    """The hair of ``package``'s person as it shows with this armor on: none on the head under a helm; brows, lashes and beard
+    stay, in the colour they had."""
     from .hairdo import settings_of
+    from .person import spec_of
 
     if not armor or not hairstyle:
         return hairstyle
     helm = AR.settings_of(armor)["pieces"].get("helm")
     if helm is None or helm["style"] == "circlet":
         return hairstyle
-    s = settings_of(hairstyle)
+    spec = spec_of(package) if package else None
+    s = settings_of(hairstyle, spec.age if spec is not None else 0.0)
     return {k: s[k] for k in ("beard", "beard_length", "brows", "melanin", "redness") if k in s}
 
 
@@ -2137,11 +2155,10 @@ def _covered(plates: list, x: np.ndarray, scale: float) -> np.ndarray:
 
 def build(form: Form, settings: dict, only=None) -> list[Plate]:
     """The plates of an armor (``armor.settings_of``) on a body."""
-    kit = Kit(form, detail=settings["detail"], names=tuple(settings["pieces"]))
+    kit = Kit(form, detail=settings["detail"], every=settings["pieces"])
     by_kind: dict[str, list[str]] = {}
     for n in settings["pieces"]:
         by_kind.setdefault(AR.KIND[n], []).append(n)
-    # measures are taken once a limb, with the settings of its piece that asks for the most room
     everything = settings["pieces"]
     for kind in ORDER:
         for name in by_kind.get(kind, []):

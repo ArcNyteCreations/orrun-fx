@@ -107,7 +107,7 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     if plays(c) and (w := weights_at(c, face, t)).any():
         points = np.array(points)
         points[face.ids] += turned(face, face.moves(w), ch.body, ch.skeleton, world).astype(points.dtype)
-    got = hairdo.grow(c.package, under_helm(c.armor, c.hairstyle))
+    got = hairdo.grow(c.package, under_helm(c.armor, c.hairstyle, c.package))
     if got is None:
         return points, None
     head = list(ch.skeleton.joints).index("c_head")
@@ -115,18 +115,19 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     return points, hairdo.Mover(got, ch.skeleton.bind[head], still=True).pose(world[head], points - at, ch.body.points, at).segments()
 
 
-def worn_pose(c: Character, euler: dict) -> dict:
-    """The pose ``euler`` as the character can take it in its armor: with the arms clear of the breastplate."""
+def worn_pose(c: Character, euler: dict, made=None) -> dict:
+    """The pose ``euler`` as the character can take it in its armor (``made``, when it is at hand): with the arms clear of
+    the breastplate."""
     if not c.armor:
         return euler
     from ..character.armory import with_room
 
-    return with_room(c.package, c.armor, c.outfit, load_character(c), euler)
+    return with_room(c.package, c.armor, c.outfit, load_character(c), euler, made)
 
 
-def worn_pose_at(c: Character, t: float) -> dict:
+def worn_pose_at(c: Character, t: float, made=None) -> dict:
     """``pose_at``, as the character can take it in its armor."""
-    return worn_pose(c, pose_at(c, t))
+    return worn_pose(c, pose_at(c, t), made)
 
 
 def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, np.ndarray] | None:
@@ -841,7 +842,7 @@ class CharacterSolver:
         from ..character.armory import under_helm
 
         c = run.obj
-        got = hairdo.grow(c.package, under_helm(c.armor, c.hairstyle)) if run.face is not None else None
+        got = hairdo.grow(c.package, under_helm(c.armor, c.hairstyle, c.package)) if run.face is not None else None
         if got is None:
             return
         run.hair = hairdo.Mover(got, run.ch.skeleton.bind[self._head(run)], self.fps, gravity, self.device)
@@ -934,7 +935,7 @@ class CharacterSolver:
 
         from ..character.face import plays, turned, weights_at
 
-        world = world_from_spec(run.ch, worn_pose_at(run.obj, t))
+        world = world_from_spec(run.ch, worn_pose_at(run.obj, t, run.armor))
         root = root_at(run.obj, t)
         run.world_before = run.world
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)

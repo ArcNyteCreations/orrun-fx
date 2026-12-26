@@ -230,6 +230,12 @@ def test_command_changes_and_undo(scene):
     assert set(scene.list_armors()["armors"]) == set(AR.ARMORS)
 
 
+def character_view_of(scene):
+    from orrunfx.core import character_view
+
+    return character_view.gather(scene)["Man"]
+
+
 def test_saves_and_opens(scene, tmp_path):
     scene.character_armor("Man", "footman", settings={"metal": [0.2, 0.3, 0.4]})
     scene.save_scene(str(tmp_path / "a.orrun"))
@@ -269,6 +275,58 @@ def test_drawn_the_same_live_and_cooked_and_in_exports(scene, tmp_path):
     assert "Man_cuirass" in (tmp_path / "a.usda").read_text()
 
 
+def test_a_bake_plays_back_with_what_is_worn_and_exports_all_its_metals(scene, tmp_path):
+    from orrunfx.core.baked import BakedFrames
+    from orrunfx.core.cache import CacheRecorder
+    from orrunfx.interchange.gather import _paint, _recorded
+
+    scene.character_armor("Man", "footman", settings={"trim": "gold"})
+    scene.step(1)
+    rec = CacheRecorder(tmp_path / "a.cache")
+    rec.record(scene.sim)
+    rec.close()
+    live = character_view_of(scene)["outfit"]
+    got = BakedFrames(tmp_path / "a.cache").snapshot(scene, scene.sim.frame).characters["Man"]["outfit"]
+    assert set(got) == set(live)
+    for n in ("Man.cuirass", "Man.tunic"):
+        a, b = got[n], live[n]
+        assert np.allclose(a["points"], b["points"], atol=1e-6)
+        assert {w: tuple(rgb) for w, rgb in a["colours"].items()} == {w: tuple(rgb) for w, rgb in b["colours"].items()}
+        for (what, fabric, ids), (what2, fabric2, ids2) in zip(a["panels"], b["panels"], strict=True):
+            assert (what, fabric) == (what2, fabric2) and (a["triangles"][ids] == b["triangles"][ids2]).all()
+    a, b = got["Man.cuirass"], live["Man.cuirass"]
+    assert a["rough"] == b["rough"] and a["finish"] == b["finish"] and np.allclose(a["rest"], b["rest"])
+    assert (a["normals"] * b["normals"]).sum(1).min() > 0.99
+    # the tunic under the breastplate is out of the recording, as it is out of the views
+    assert len(got["Man.tunic"]["triangles"]) == sum(len(ids) for _w, _f, ids in live["Man.tunic"]["panels"]) < len(live["Man.tunic"]["triangles"])
+    doc = _recorded(rec, scene.scene)
+    _paint(doc, scene.scene, rec)
+    metals = {m.name: m for m in doc.materials}
+    assert metals["Man.cuirass border"].colour != metals["Man.cuirass"].colour and metals["Man.cuirass"].metallic == 1.0
+    assert metals["Man.cuirass straps"].metallic == 0.0
+
+
+def test_a_pair_is_copied_as_far_as_it_is_worn(scene, monkeypatch):
+    from orrunfx import interchange
+
+    made = []
+    monkeypatch.setattr(interchange, "write", lambda doc, _path: made.append(doc))
+    monkeypatch.setattr(scene, "import_scene", lambda _p, kind, name: {"node": name})
+    scene.character_armor("Man", "footman", without=["left pauldron"])
+    assert list(scene.armor_to_objects("Man", ["pauldrons"])["objects"]) == ["right pauldron"]
+    assert {m.metallic for m in made[0].materials if m.name in ("straps", "glove")} <= {0.0}
+    with pytest.raises(CommandError, match="doesn't wear left pauldron"):
+        scene.armor_to_objects("Man", ["left pauldron"])
+
+
+def test_shared_measures_fit_the_piece_that_needs_most_room():
+    s = AR.settings_of({"armor": "knight", "pieces": {"left vambrace": {"clearance": 0.012}}})
+    kit = AY.Kit(None, "left rerebrace", s["pieces"]["left rerebrace"], every=s["pieces"])  # type: ignore[arg-type]
+    own = s["pieces"]["left rerebrace"]["clearance"]
+    assert kit.roomiest("rerebraces", "vambraces", side="l").p["clearance"] == 0.012 > own
+    assert kit.roomiest("rerebraces", "vambraces", side="r").p["clearance"] == own and kit.p["clearance"] == own
+
+
 def test_arms_keep_clear_and_that_can_be_turned_off(scene):
     from orrunfx.solvers.character import pose_at, worn_pose
 
@@ -296,6 +354,7 @@ def test_a_broken_armor_leaves_the_person_drawn(scene, monkeypatch):
 def test_hair_goes_under_a_helm():
     hair = {"style": "bob", "beard": "full", "melanin": 0.4}
     assert "style" not in AY.under_helm({"armor": "knight"}, hair) and AY.under_helm({"armor": "knight"}, hair)["beard"] == "full"
+    assert "melanin" not in AY.under_helm({"armor": "knight"}, {"beard": "full"})  # its age still says
     assert AY.under_helm({"armor": "knight", "without": ["helm"]}, hair) is hair and AY.under_helm({}, hair) is hair
     assert AY.under_helm({"armor": "knight", "pieces": {"helm": {"style": "circlet"}}}, hair) is hair
 

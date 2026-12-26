@@ -241,8 +241,10 @@ class PersonPanel(QWidget):
 
     @classmethod
     def _words(cls, s: QSlider) -> str:
-        """A slider's value beside it; lengths under 10 cm in millimetres."""
+        """A slider's value beside it; lengths under 10 cm in millimetres, whole numbers as they are."""
         v = cls._value(s)
+        if s.property("whole"):
+            return f"{round(v)}"
         return f"{v * 1000:.1f} mm" if float(s.property("hi")) < 0.1 else f"{v:.2f}"
 
     @staticmethod
@@ -373,11 +375,14 @@ class PersonPanel(QWidget):
             c.activated.connect(lambda _i, k=k, c=c: self._armor_set(k, c.currentData()))
             rowed(k, lambda c=c, text=text, tip=tip: self._row(g, text, c, tip))
         self.armor_num: dict[str, QSlider] = {}
+        self.armor_val: dict[str, QLabel] = {}
+        self._armor_worn: list[dict] = []  # the settings of the pieces shown
         for k, (text, tip) in ARMOR_NUMBERS.items():
             lo, hi = A.LIMITS.get(k, (1, 7))
 
             def make(k=k, text=text, tip=tip, lo=lo, hi=hi) -> None:
-                self.armor_num[k], _ = self._slider(g, text, tip, lo, hi, lambda: self._armor_number(k))
+                self.armor_num[k], self.armor_val[k] = self._slider(g, text, tip, lo, hi, lambda: self._armor_number(k))
+                self.armor_num[k].setProperty("whole", k in A.WHOLE)
 
             rowed(k, make)
         self.armor_box.body_layout.addLayout(g)
@@ -858,6 +863,7 @@ class PersonPanel(QWidget):
         kind = None if part == "all" else A.KIND[A._spread(part)[0]]
         has = set(A.ALL) | (set() if kind is None else set(A.PIECES[kind]))
         full = worn["pieces"][mine[0]] if mine else {}
+        self._armor_worn = [worn["pieces"][n] for n in mine]
         for k, row in self.armor_rows.items():
             for x in row:
                 x.setVisible(k in has)
@@ -872,7 +878,11 @@ class PersonPanel(QWidget):
             lo, hi = A.LAMES[str(kind)] if k == "lames" else A.LIMITS[k]
             s.setProperty("lo", lo)
             s.setProperty("hi", hi)
+            if k in A.WHOLE:  # an arrow key goes to the next number
+                s.setSingleStep(round(TICKS / (hi - lo)))
+                s.setPageStep(s.singleStep())
             self._put(s, full[k])
+            self.armor_val[k].setText(self._words(s))  # (the same place on another scale)
 
     def _arm(self, armor: str) -> None:
         c = self.person()
@@ -887,8 +897,16 @@ class PersonPanel(QWidget):
     def _armor_number(self, k: str) -> None:
         from ..character.armor import WHOLE
 
-        v = self._value(self.armor_num[k])
-        self._armor_set(k, round(v) if k in WHOLE else v)
+        s = self.armor_num[k]
+        v = self._value(s)
+        if k in WHOLE:
+            v = round(v)
+            if all(p.get(k) == v for p in self._armor_worn):  # let go before the next number: back to where it was
+                self._loading = True
+                self._put(s, v)
+                self._loading = False
+                return
+        self._armor_set(k, v)
 
     def _armor_off(self, on: bool) -> None:
         from ..character import armor as A

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QSlider
 
 from orrunfx.app.main_window import MainWindow
 from orrunfx.character import person as P
@@ -156,7 +156,13 @@ def test_every_armor_control_is_one_command(page):
     assert now()["left pauldron"]["size"] == pytest.approx(p._value(p.armor_num["size"]))
     p._put(p.armor_num["lames"], 5)
     go(w)
-    assert now()["left pauldron"]["lames"] == 5
+    assert now()["left pauldron"]["lames"] == 5 and p.armor_val["lames"].text() == "5"
+    p.armor_num["lames"].triggerAction(QSlider.SliderAction.SliderSingleStepAdd)
+    go(w)
+    assert now()["left pauldron"]["lames"] == 6 and p.armor_val["lames"].text() == "6"
+    steps = undo_steps(w)
+    p.armor_num["lames"].setValue(p.armor_num["lames"].value() - 40)  # not as far as the next number
+    assert not p.busy and undo_steps(w) == steps and p.armor_val["lames"].text() == "6"
     change("helm")
     assert not p.armor_on.isChecked() and not p.armor_pick["style"].isEnabled()
     p.armor_on.click()

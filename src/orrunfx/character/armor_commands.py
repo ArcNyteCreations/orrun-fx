@@ -109,20 +109,21 @@ class ArmorCommands:
             raise _err("kind must be geometry or field")
         try:
             made = armory.make(c.package, c.armor, c.outfit)
-            want = [n for p in (pieces or A.settings_of(c.armor)["pieces"]) for n in A._spread(p)]
+            asked = {p: A._spread(p) for p in (pieces or A.settings_of(c.armor)["pieces"])}
         except (OSError, KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
             raise _err(f"can't copy that: {e}") from None
         if made is None:
             raise _err(f"{name} wears no plates")
-        gone = [n for n in want if n not in made.rest]
+        gone = [p for p, them in asked.items() if pieces and not any(n in made.rest for n in them)]
         if gone:
             raise _err(f"{name} doesn't wear {', '.join(gone)}")
+        want = dict.fromkeys(n for them in asked.values() for n in them if n in made.rest)  # (of a pair, the side it wears)
         out = {}
         folder = characters_dir() / "armor"
         folder.mkdir(parents=True, exist_ok=True)
         for n in want:
             points, tris, uses, looks = made.still(n, np.asarray(c.position, float))
-            doc = M.Doc(materials=[M.Material(name=what, colour=tuple(rgb), roughness=r, metallic=float(what != "leather")) for what, rgb, r in looks])
+            doc = M.Doc(materials=[M.Material(name=what, colour=tuple(rgb), roughness=r, metallic=float(what not in ("straps", "glove"))) for what, rgb, r in looks])
             doc.nodes.append(M.Node(name=n.replace(" ", "_"), data=M.Mesh(points, np.full(len(tris), 3), tris.ravel(), material=uses)))
             stem = re.sub(r"[^A-Za-z0-9_-]+", "_", f"{name}_{n}")
             path = folder / f"{stem}.glb"
