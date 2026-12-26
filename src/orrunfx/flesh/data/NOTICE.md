@@ -1,6 +1,6 @@
 # Data files shipped with the flesh simulation
 
-Orrun FX's code is GPL-3.0-or-later. These data files ship inside the package and the app under their own licences, both
+Orrastra's code is GPL-3.0-or-later. These data files ship inside the package and the app under their own licences, both
 compatible with GPL-3.0-or-later and safe for commercial use.
 
 | File | Licence | Source and attribution |

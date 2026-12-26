@@ -1,6 +1,6 @@
 # Paint feature checklist: Substance 3D Painter, with Blender as the floor (fields era)
 
-This maps what Substance 3D Painter does to **Paint**, Orrun FX's texture painter, as built on unified fields
+This maps what Substance 3D Painter does to **Paint**, Orrastra's texture painter, as built on unified fields
 (updated 2026-12-22 with painter phase 2, `docs/plans/painter-2.md`). Paint has no product name of its own:
 it is Paint mode on the Stage (the Paint verb, the mode row's Paint, the glass Paint box) and the `paint_*`
 commands. It was written from Substance 3D Painter's **public user guide and release notes only** (links at the

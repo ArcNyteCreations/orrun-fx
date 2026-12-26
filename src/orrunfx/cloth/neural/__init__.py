@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Orrun Drape: our own small neural network that previews how a garment hangs, in a blink.
+"""Orrastra Drape: our own small neural network that previews how a garment hangs, in a blink.
 
 It is trained only on drapes that our own ZOZO simulations made (``data``), so there is no outside
 model and no licence to track. Training uses PyTorch (``train``, the ``train`` extra, run on the 4090

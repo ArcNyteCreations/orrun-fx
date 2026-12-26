@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Outside tools and models Orrun FX and InsideOut need, listed once in ``components.toml``.
+"""Outside tools and models Orrastra and InsideOut need, listed once in ``components.toml``.
 
 ``orrunfx.exe --components`` (and Help > Components) opens the setup window; ``orrunfx-components`` does the
 same from a terminal. See docs/COMPONENTS.md.

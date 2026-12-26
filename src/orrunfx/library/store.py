@@ -31,6 +31,7 @@ import zipfile
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from ..folders import app_dir
 from . import files as F
 
 FORMAT = "orrun-library-asset"
@@ -55,8 +56,8 @@ def user_root() -> Path:
     if env:
         return Path(env)
     if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "orrun-fx" / "library"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "orrun-fx" / "library"
+        return app_dir(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "library"
+    return app_dir(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "library"
 
 
 def _write(path: Path, data) -> None:
@@ -161,7 +162,7 @@ def check(d) -> dict:
     if not isinstance(d, dict) or d.get("format") != FORMAT:
         raise LibraryError("not a library asset")
     if not isinstance(d.get("format_version"), int) or d["format_version"] > FORMAT_VERSION:
-        raise LibraryError("this asset was saved by a newer Orrun FX; update to open it")
+        raise LibraryError("this asset was saved by a newer Orrastra; update to open it")
     if not isinstance(d.get("id"), str) or not ID.fullmatch(d["id"]):
         raise LibraryError("the asset has no valid id")
     if d.get("kind") not in KINDS:
@@ -624,7 +625,7 @@ def _unpack(z: zipfile.ZipFile, to: Path) -> dict[str, tuple[int, str]]:
         if head["format"] != BUNDLE or not isinstance(listed, dict):
             raise KeyError("format")
         if head["format_version"] > FORMAT_VERSION:
-            raise LibraryError("this bundle was made by a newer Orrun FX; update to open it")
+            raise LibraryError("this bundle was made by a newer Orrastra; update to open it")
         listed: dict[str, tuple[int, str]] = {str(k): (int(v[0]), str(v[1])) for k, v in listed.items()}
     except LibraryError:
         raise

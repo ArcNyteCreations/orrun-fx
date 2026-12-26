@@ -33,6 +33,7 @@ from .. import __version__
 from ..core import progress
 from ..agent import paths as agent_paths
 from ..core.commands import COMMANDS, CommandError, Engine
+from ..folders import app_dir
 
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
 DRAIN_TIMEOUT = 5.0  # s a refused request's body may take to arrive before the connection is just closed
@@ -47,7 +48,7 @@ def discovery_path() -> Path:
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
     else:
         base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
-    return base / "orrun-fx" / "live.json"
+    return app_dir(base) / "live.json"
 
 
 def jsonable(x: Any) -> Any:
@@ -162,7 +163,7 @@ class LiveServer:
         self._thread: threading.Thread | None = None
 
     def info(self) -> dict:
-        return {"app": "orrun-fx", "version": __version__, "pid": os.getpid(), "port": self.port,
+        return {"app": "Orrastra", "version": __version__, "pid": os.getpid(), "port": self.port,
                 "calls": self.calls, "tools": sorted(self.extra)}
 
     def call(self, name: str, args: dict) -> dict:
@@ -238,7 +239,7 @@ class LiveClient:
             except ValueError:
                 return {"ok": False, "error": f"HTTP {e.code}"}
         except (OSError, ValueError) as e:
-            raise CommandError(f"the orrun-fx app stopped answering ({e}); is it still open?") from None
+            raise CommandError(f"the Orrastra app stopped answering ({e}); is it still open?") from None
 
     def info(self, timeout: float = 2.0) -> dict:
         out = self._request("/info", timeout=timeout)
@@ -348,7 +349,7 @@ class AutoEngine:
             if client is not None:
                 self.target = RemoteEngine(client)
             elif mode == "live":
-                raise CommandError("no running orrun-fx app found (open the app, or run with --headless)")
+                raise CommandError("no running Orrastra app found (open the app, or run with --headless)")
         if self.target is None:
             self.target = Engine()
 
@@ -371,7 +372,7 @@ class AutoEngine:
         return call
 
     def live_status(self) -> dict:
-        """Whether you are working on the scene open in the orrun-fx app (live: the artist sees every change,
+        """Whether you are working on the scene open in the Orrastra app (live: the artist sees every change,
         and your edits share their undo history) or on a private headless scene, and whether an app is open."""
         app = find_live(self.path) if not self.live else self.target.client
         out = {"live": self.live, "app_open": app is not None}
@@ -382,16 +383,16 @@ class AutoEngine:
                 out["app_open"] = False
         if not self.live:
             out["hint"] = ("call attach_live to work on the app's scene" if out["app_open"]
-                           else "headless: open the orrun-fx app and call attach_live to share its scene")
+                           else "headless: open the Orrastra app and call attach_live to share its scene")
         return out
 
     def attach_live(self, attach: bool = True) -> dict:
-        """Move this session onto the scene open in the orrun-fx app (attach=true), or back to a private
+        """Move this session onto the scene open in the Orrastra app (attach=true), or back to a private
         headless scene (attach=false). Work done headless is not copied: save_scene / load_scene to bring it."""
         if attach and not self.live:
             client = find_live(self.path)
             if client is None:
-                raise CommandError("no running orrun-fx app found; open it first (its Agent panel shows the link)")
+                raise CommandError("no running Orrastra app found; open it first (its Agent panel shows the link)")
             self.target = RemoteEngine(client)
         elif not attach and self.live:
             self.target = Engine()

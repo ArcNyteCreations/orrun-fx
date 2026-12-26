@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from orrunfx.core import spill
+from orrunfx.folders import app_dir
 
 
 @pytest.fixture
@@ -81,7 +82,7 @@ def test_ram_arrays_not_yet_written_count_as_used(monkeypatch):
 
 def test_default_spill_folder_is_not_tmp(monkeypatch):
     monkeypatch.delenv("ORRUNFX_SPILL_DIR", raising=False)
-    assert spill.spill_dir().parts[-2:] == ("orrun-fx", "spill")  # the user's cache folder, like the node cache
+    assert spill.spill_dir().parts[-2:] == (app_dir(".").name, "spill")  # the user's cache folder, like the node cache
 
 
 def test_full_spill_disk_is_a_clear_error(forced, monkeypatch):

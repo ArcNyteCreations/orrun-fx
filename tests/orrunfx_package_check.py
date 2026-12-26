@@ -64,7 +64,7 @@ def validate_stage(stage: Usd.Stage) -> list[Issue]:
 
     proxy = stage.GetPrimAtPath(rp.AppendPath(f"{C.GEO}/{C.BODY}{C.PROXY_SUFFIX}"))
     if not proxy or not proxy.GetAttribute(f"{C.IO}:collider").Get():
-        warn("no_proxy", rp, f"no {C.BODY}{C.PROXY_SUFFIX} tagged {C.IO}:collider; Orrun FX cannot collide with it")
+        warn("no_proxy", rp, f"no {C.BODY}{C.PROXY_SUFFIX} tagged {C.IO}:collider; Orrastra cannot collide with it")
 
     # skeleton and skinning
     skel_prim = stage.GetPrimAtPath(rp.AppendPath(C.SKEL))

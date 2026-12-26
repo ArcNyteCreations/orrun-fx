@@ -127,7 +127,7 @@ def load(folder: str | Path, h: str):
     if not isinstance(man, dict) or man.get("format") != MANIFEST or man.get("hash") != h:
         raise ValueError(f"{mp.name} is not the manifest of brick store {h[:19]}...")
     if man.get("version") not in READS:
-        raise ValueError(f"{mp.name}: brick store version {man.get('version')!r}; update Orrun FX to open it")
+        raise ValueError(f"{mp.name}: brick store version {man.get('version')!r}; update Orrastra to open it")
     levels = []
     try:
         for chunks in man["levels"]:

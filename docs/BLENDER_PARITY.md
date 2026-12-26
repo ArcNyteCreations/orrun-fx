@@ -1,15 +1,15 @@
-# Blender parity map: what Orrun FX has, lacks and where the rest would live
+# Blender parity map: what Orrastra has, lacks and where the rest would live
 
 Date: 2026-12-20. Status: working inventory, not a roadmap commitment.
 
 ## 1. Purpose, sources and legend
 
-The owner wants Orrun FX to reach feature parity with Blender over time. This page is the honest list: what Blender
-offers, what Orrun FX already has, what it lacks, and where each missing piece would sit in the Orrun FX UI.
+The owner wants Orrastra to reach feature parity with Blender over time. This page is the honest list: what Blender
+offers, what Orrastra already has, what it lacks, and where each missing piece would sit in the Orrastra UI.
 
-**Rule from the owner: do not copy Blender exactly.** Each missing feature gets an Orrun FX home that fits the Stage
+**Rule from the owner: do not copy Blender exactly.** Each missing feature gets an Orrastra home that fits the Stage
 look (two glass Ls, edit box beside the object, Lens with tabbed trays, panels pinned to one edge, one bench per verb).
-Where Orrun FX does the same job in a different way, the row says "Different" and does not count as a gap.
+Where Orrastra does the same job in a different way, the row says "Different" and does not count as a gap.
 
 Sources:
 
@@ -18,7 +18,7 @@ Sources:
   sparse on 2026-12-20. File contents were treated as data.
 - Cycles panels live in the Cycles add-on, which is not in `bl_ui`. The Cycles rows below come from the shared RNA
   names and from memory of the add-on, so treat those rows as lower confidence.
-- Orrun FX side: `src/orrunfx/core/params.py`, `core/commands.py`, `api.pyi`, `app/main_window.py` (Lens `PANELS`),
+- Orrastra side: `src/orrunfx/core/params.py`, `core/commands.py`, `api.pyi`, `app/main_window.py` (Lens `PANELS`),
   `app/stage/window.py` (verbs), `app/stage/bench.py`, and the feature docs in `docs/`.
 - `docs/FEATURE_PARITY.md` is the older checklist (Houdini, Nuke, Blender by feature). This page is per-property and
   per-panel, and covers the Blender side only. It does not replace that page.
@@ -30,15 +30,15 @@ the verb as "not ready yet" (Sculpt, Rig, Paint, Light in `stage/window.py`), th
 | --- | --- |
 | Have | Works in the app or the command API today. |
 | Partial | Some of it works, or it works for some object kinds only. The note says what is missing. |
-| Missing | Nothing found. The note names the Orrun FX home. |
-| Different | Orrun FX does the same job with another concept (fields, bricks, nodes). Not a gap. |
+| Missing | Nothing found. The note names the Orrastra home. |
+| Different | Orrastra does the same job with another concept (fields, bricks, nodes). Not a gap. |
 | Field needed | A polygon-only feature in Blender that does a real job (not a repair). Owner rule (2026-12-20): it needs a unified-field equivalent, so it is a gap to build. The note proposes the field form. |
 | Not needed | Exists in Blender only to repair polygon problems (normals, splits, cleanup). Owner 2026-12-20: we do not copy these; fields get their own health tools instead (section 7). |
 | Not planned | Out of scope, with the reason. |
 | Undecided | Might be out of scope. The owner has not said, so this page does not guess. |
 | Unverified | Could not confirm either way from the repo. Needs a check in the running app. |
 
-Orrun FX words used below:
+Orrastra words used below:
 
 - **Field model**: a solid described as a signed distance field in bricks. It is not a mesh. Mesh output (Field to
   Mesh, Quad Remesh, USD, Blender) is for export and for other tools.
@@ -53,13 +53,13 @@ Orrun FX words used below:
 Blender panels: Transform, Delta Transform, Relations, Collections, Instancing, Motion Paths, Visibility, Viewport
 Display, Line Art, Shading, Light Linking, Custom Properties.
 
-Orrun FX today has no single "object" with a universal transform. Each object kind (rigid_box, breakable, liquid_body,
+Orrastra today has no single "object" with a universal transform. Each object kind (rigid_box, breakable, liquid_body,
 garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). The Lens shows them as sections
 (Transform, Material, Fracture...). There is no multi-select yet (UI_DESIGN, "Many selected").
 
 ### 2.1 Transform and relations
 
-| Blender property | Blender panel | Status | Orrun FX note and home |
+| Blender property | Blender panel | Status | Orrastra note and home |
 | --- | --- | --- | --- |
 | Location | Transform | Partial | `position` on most kinds, `center` on gas sources, `lo`/`hi` on domains. Not one field for all kinds. Home: Transform tray. |
 | Rotation (Euler XYZ) | Transform | Partial | `rotation` exists on breakable and metal_sheet only. Home: Transform tray. |
@@ -70,7 +70,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Delta location, rotation, scale | Delta Transform | Missing | Low value without a universal transform. Home: Transform tray, collapsed group. |
 | Parent | Relations | Partial | Weld on rigid boxes, `attach_to` on gas sources, rig bodies and joints, composition references. No general parent. Home: Relations tray. |
 | Parent type (object, bone, vertex, vertices) | Relations | Partial | Rig bones and hard bind bind parts to bones. Vertex parenting: Field needed (parent to a surface point of a field, tracked through its deformation). Home: Relations tray. |
-| Parent inverse matrix | Parent Inverse Transform | Missing | Follows from parenting. Hidden in Orrun FX; the app keeps world position on parenting. |
+| Parent inverse matrix | Parent Inverse Transform | Missing | Follows from parenting. Hidden in Orrastra; the app keeps world position on parenting. |
 | Tracking axis, up axis | Relations | Different | Rig `aim` joint does this. Home: Constraints tray. |
 | Pass index | Relations | Missing | Needed for render passes and masks. Home: Relations tray. |
 | Camera lock parent | Relations | Missing | Home: Relations tray. |
@@ -82,7 +82,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 
 ### 2.2 Instancing, motion paths, custom properties
 
-| Blender property | Blender panel | Status | Orrun FX note and home |
+| Blender property | Blender panel | Status | Orrastra note and home |
 | --- | --- | --- | --- |
 | Instancing: none, vertices, faces | Instancing | Different | Array, Radial Array, Copy to Points, Scatter, Field Copy to Points nodes. Home: Instancing tray as shortcuts that make those nodes. |
 | Instancing: collection | Instancing | Missing | Needs collections. Composition references are the nearest thing. |
@@ -93,7 +93,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 
 ### 2.3 Visibility
 
-| Blender property | Blender panel | Status | Orrun FX note and home |
+| Blender property | Blender panel | Status | Orrastra note and home |
 | --- | --- | --- | --- |
 | Selectable | Visibility | Missing | Home: Visibility tray, and an eye and lock column in Find. |
 | Surface picking | Visibility | Missing | Home: Visibility tray. |
@@ -102,7 +102,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Ray visibility: camera | Visibility | Have | Visibility tray. |
 | Ray visibility: diffuse, glossy, transmission, volume scatter | Visibility | Have | Visibility tray; not for loose grains, points and gas. |
 | Ray visibility: shadow | Visibility | Missing | Home: Visibility tray. |
-| Ray visibility: raycast (EEVEE) | Visibility | Not planned | EEVEE is not an Orrun FX renderer. |
+| Ray visibility: raycast (EEVEE) | Visibility | Not planned | EEVEE is not an Orrastra renderer. |
 | Holdout | Visibility | Missing | Needed for compositing in Blender. Home: Visibility tray. |
 | Shadow catcher | Visibility | Missing | Cycles object setting. Home: Visibility tray. |
 | Light probe visibility (volume, sphere, plane) | Visibility | Not planned | EEVEE feature. |
@@ -110,7 +110,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 
 ### 2.4 Viewport display
 
-| Blender property | Blender panel | Status | Orrun FX note and home |
+| Blender property | Blender panel | Status | Orrastra note and home |
 | --- | --- | --- | --- |
 | Show name | Viewport Display | Partial | The edit box and hover box show the name beside the object. Always-on labels: Missing. Home: Viewport display tray. |
 | Show axes | Viewport Display | Missing | Handles show on selection. Home: Viewport display tray. |
@@ -126,7 +126,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 
 ### 3.1 Object data by type (Blender Data tab)
 
-| Blender type | Status | Orrun FX note and home |
+| Blender type | Status | Orrastra note and home |
 | --- | --- | --- |
 | Mesh: vertex groups | Different | Groups exist on geometry nodes (point, vertex, prim groups, `docs/GEOMETRY.md`). Fields use named shape parts. Home: Data tray. |
 | Mesh: shape keys | Missing | No blend shapes on objects. Characters have sliders and muscle keys. Home: Data tray (Animate bench). |
@@ -158,11 +158,11 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 
 ### 3.2 Modifiers (every Blender modifier type)
 
-Orrun FX has no per-object modifier stack. The Graph does the job: nodes on a wire, not a list on an object. The
+Orrastra has no per-object modifier stack. The Graph does the job: nodes on a wire, not a list on an object. The
 proposed Nodes/Modifiers tray (section 5) would show the chain of nodes that feeds the selected object as a short
 list, so an artist can add "Mirror" to an object without opening the Graph.
 
-| Blender modifier | Status | Orrun FX equivalent |
+| Blender modifier | Status | Orrastra equivalent |
 | --- | --- | --- |
 | Armature | Have | Rig bind (`rig_bind`, `rig_bind_auto`), soft weights. |
 | Array | Have | Field Array, Array node. |
@@ -222,7 +222,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 
 ### 3.3 Physics
 
-| Blender area | Status | Orrun FX note and home |
+| Blender area | Status | Orrastra note and home |
 | --- | --- | --- |
 | Rigid body: active and passive | Have | `rigid_box` with density, velocity. Solver `rigid`. Home: Physics tray. |
 | Rigid body: collision shapes (box, sphere, capsule, cylinder, cone, convex hull, mesh) | Partial | Boxes; any mesh as a Breakable in one piece (its convex hull) or many (hollows kept). No exact sphere, capsule, cylinder or cone. |
@@ -255,10 +255,10 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 
 ### 3.4 Constraints (every Blender constraint type)
 
-Orrun FX has constraints in three places: rig joints (hinge, ball, pin, aim, IK, gear, driver), welds and `attach`,
+Orrastra has constraints in three places: rig joints (hinge, ball, pin, aim, IK, gear, driver), welds and `attach`,
 and relation wires in the Graph (coupling). There is no general "constraint on any object" stack.
 
-| Blender constraint | Status | Orrun FX equivalent |
+| Blender constraint | Status | Orrastra equivalent |
 | --- | --- | --- |
 | Action | Missing | |
 | Armature | Different | Bind to bones. |
@@ -283,7 +283,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ### 3.5 Materials, shader nodes and textures
 
-| Blender area | Status | Orrun FX note and home |
+| Blender area | Status | Orrastra note and home |
 | --- | --- | --- |
 | Principled BSDF (base colour, roughness, metallic, IOR, subsurface, transmission, coat, sheen, emission) | Have | `look.Material` uses Blender's input names. OpenPBR in `look/openpbr.py`. Home: Materials tray. |
 | Skin: subsurface, specular, coat, sheen, thin film on a character | Have | Skin nodes ([SKIN.md](characters/SKIN.md)); Blender has no tone, freckle or mole controls. Missing: anisotropic rotation, subsurface anisotropy. |
@@ -303,12 +303,12 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ### 3.6 World, render, output, view layer and scene
 
-| Blender setting | Status | Orrun FX note and home |
+| Blender setting | Status | Orrastra note and home |
 | --- | --- | --- |
 | World: colour or sky, HDRI | Have | `look.World` const, gradient, hdri. Home: Light bench. |
 | World: Nishita or Hosek sky, sun position, atmosphere | Missing | Atmosphere and star nodes are planned (`ROADMAP.md`). |
 | World: volume, mist, ambient occlusion | Missing | |
-| Render engine choice | Different | Orrun Render, Cycles via Blender export, Lit viewport. Not EEVEE. |
+| Render engine choice | Different | Orrastra Render, Cycles via Blender export, Lit viewport. Not EEVEE. |
 | Samples (render, viewport), denoise | Have | `spp`, `denoise` in `RenderSettings`. |
 | Adaptive sampling (noise threshold, min samples, time limit) | Have | Same fields. |
 | Light paths (max bounces) | Have | `max_bounces`, and per-type bounces, caustics and clamps in Render Settings > All settings. |
@@ -335,7 +335,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ### 4.1 3D view modes
 
-| Blender mode | Status | Orrun FX note and home |
+| Blender mode | Status | Orrastra note and home |
 | --- | --- | --- |
 | Object mode | Have | Select, move, add, delete, outliner (Find). Multi-select Missing. |
 | Edit mode (mesh) | Different | Edit mode on fields, with an opt-in poly cage (`EDIT_MODE.md`). Model bench. |
@@ -351,7 +351,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ### 4.2 3D view tools (toolbar)
 
-| Blender tool or feature | Status | Orrun FX note and home |
+| Blender tool or feature | Status | Orrastra note and home |
 | --- | --- | --- |
 | Select box, circle, lasso, tweak | Partial | Click select. Box, lasso and multi-select Missing. Shelf tool row on Model. |
 | Move, Rotate, Scale, Transform gizmos | Have | Handles (`HANDLES.md`): move, box, radius, scale, rotate, vector. |
@@ -362,7 +362,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Snapping (increment, vertex, edge, face), pivot, orientation | Partial | Snap pie in Edit mode (increment, vertex, edge, face) and pivot pie. Scene-wide snapping and orientations Unverified. |
 | Proportional editing | Have | `O`, falloffs (Edit mode). |
 | View navigation (orbit, pan, zoom, fly, walk, frame selected, local view) | Partial | Orbit, pan, zoom, frame. Fly, walk and local view Unverified. |
-| Shading modes (wire, solid, material preview, rendered) | Partial | Solid (MatCap), Lit, Debug today. Wire, X-ray, Heatmap, Color planned. Rendered after Orrun Render is promoted. |
+| Shading modes (wire, solid, material preview, rendered) | Partial | Solid (MatCap), Lit, Debug today. Wire, X-ray, Heatmap, Color planned. Rendered after Orrastra Render is promoted. |
 | Overlays (grid, floor, outlines, statistics, face orientation, normals) | Partial | Overlay toggles in the view legs. Normals and face orientation Missing. |
 | Gizmo toggles | Partial | |
 | Clipping region, view-through camera, camera to view | Partial | Camera in the bottom arm. Details Unverified. |
@@ -370,7 +370,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ### 4.3 Edit-mode tools (against Blender's mesh edit toolbar)
 
-| Blender tool | Status | Orrun FX note |
+| Blender tool | Status | Orrastra note |
 | --- | --- | --- |
 | Extrude (region, manifold, individual, to cursor) | Partial | Extrude on faces. Individual and to-cursor Missing. |
 | Inset | Have | I |
@@ -391,7 +391,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ### 4.4 Sculpt tools
 
-| Blender brush or tool | Status | Orrun FX note |
+| Blender brush or tool | Status | Orrastra note |
 | --- | --- | --- |
 | Draw, Clay, Clay Strips, Layer, Inflate, Crease, Smooth, Flatten, Pinch | Have | `sculpt/brushes.py`. |
 | Grab, Elastic Grab, Snake Hook | Have | |
@@ -413,7 +413,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ### 4.5 Animation, node, data and file editors
 
-| Blender editor or feature | Status | Orrun FX note and home |
+| Blender editor or feature | Status | Orrastra note and home |
 | --- | --- | --- |
 | Timeline: play, scrub, markers, range | Have | Timeline drawer, mini ruler, `add_marker`. |
 | Dope Sheet | Partial | Dope Sheet for characters' keys. Keys on every number parameter live in Curves. Object-level channels Partial. |
@@ -426,7 +426,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Motion tracking (movie clip editor) | Undecided | |
 | Geometry nodes editor | Have | Graph. Missing node groups listed below. |
 | Shader editor | Have | The same Graph: material nodes on `value` and `shader` wires ([VALUES.md](VALUES.md)). |
-| Compositor | Not planned | Scope rule (12 Dec 2026): compositing stays in Blender; Orrun FX hands it clean renders. |
+| Compositor | Not planned | Scope rule (12 Dec 2026): compositing stays in Blender; Orrastra hands it clean renders. |
 | Texture nodes | Have | Texture nodes on `value` wires. |
 | Node features: groups, frames, reroutes, sockets, wrangler | Have | Subnets, assets, network boxes, sticky notes, wire dots (`NODE_GRAPH.md`). |
 | Outliner (hierarchy, collections, filters, drag to parent) | Partial | Find page of the Lens, search. No hierarchy. |
@@ -447,7 +447,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ### 4.6 Geometry-node categories (Blender node menu)
 
-| Blender category | Status | Orrun FX note |
+| Blender category | Status | Orrastra note |
 | --- | --- | --- |
 | Attribute (store, capture, statistics, domain size) | Partial | Attribute Create, Randomize, Promote, Delete. |
 | Input (constants, scene time, object info, collection info, bounding box) | Partial | Object nodes. Info nodes Missing. |
@@ -467,7 +467,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ## 5. How the UI expands
 
-Rule: fit features to Orrun FX, do not copy Blender. The Stage look stays: the shot first, two glass Ls, an edit box
+Rule: fit features to Orrastra, do not copy Blender. The Stage look stays: the shot first, two glass Ls, an edit box
 beside the object, the Lens on request. New features arrive as trays, benches and nodes, never as a Blender-style
 properties editor with 20 icon tabs.
 
@@ -531,13 +531,13 @@ Shader graphs, modifier-like chains and driver networks are node work. They open
 drawer at full size) with the same node editor. The Lens tray shows a summary and a button. No second node editor
 is built for shaders: the Graph gets shader nodes as another node group.
 
-### 5.4 Missing area to Orrun FX home
+### 5.4 Missing area to Orrastra home
 
 | Missing area | Home | Notes |
 | --- | --- | --- |
 | Universal transform, locks, delta | Transform tray | Needs one pose per object, a core change. |
 | Parenting, collections | Relations tray, Find groups | Format change: a scene-format migration. |
-| Visibility and ray flags | Visibility tray | Needs Orrun Render support. Pass to Cycles via USD. |
+| Visibility and ray flags | Visibility tray | Needs Orrastra Render support. Pass to Cycles via USD. |
 | Viewport display per object | Viewport display tray | Wire, X-ray and colour view modes come first. |
 | Motion paths | Motion paths tray | Drawn in the shot as cyan data. |
 | Custom properties | Custom props tray | Reuses promoted parameters. |
@@ -587,7 +587,7 @@ Missing) or "Not needed" (custom normals, Edge Split, Normal Edit, Weighted Norm
 
 Reading the counts:
 
-- Most of Blender's per-object settings (section 2) are Missing. The cause is one fact: Orrun FX has no universal
+- Most of Blender's per-object settings (section 2) are Missing. The cause is one fact: Orrastra has no universal
   object with a transform, parent, collection and visibility. Each solver kind has its own parameters.
 - Physics, sculpting, hair, cloth and fields are strong: many rows are Have, and several go beyond Blender.
 - Modifiers are mostly Different or Missing because the Graph replaces the stack. The missing ones that matter are

@@ -24,7 +24,7 @@ EPS = 1e-9  # motion smaller than this is the file's own rounding
 def _core():
     core = native._core
     if core is None or not hasattr(core, "fbx_scene"):
-        raise InterchangeError("reading FBX needs the compiled core (native/orrunfx-core); reinstall Orrun FX")
+        raise InterchangeError("reading FBX needs the compiled core (native/orrunfx-core); reinstall Orrastra")
     return core
 
 

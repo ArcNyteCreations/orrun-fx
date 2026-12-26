@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""BVH motion capture: our own reader and writer (anatomical rig A8, orrun-fx docs/characters/anatomical-rig.md).
+"""BVH motion capture: our own reader and writer (anatomical rig A8, Orrastra docs/characters/anatomical-rig.md).
 
 A BVH file is a joint tree (``OFFSET`` from the parent, ``CHANNELS`` per joint, ``End Site`` tips) and one line of
 channel values per frame. Rotations apply in the order the channels are listed (``Zrotation Xrotation

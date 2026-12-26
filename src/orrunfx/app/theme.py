@@ -4,7 +4,7 @@
 The look follows Blender's default theme (GPL-2.0-or-later, Blender Authors),
 release/datafiles/userdef/userdef_default_theme.c at commit
 065ab41fcccc5451775000235a745af0d48f4cb2. Each value notes the theme field it
-comes from; values marked "orrun-fx" are our own, mostly where Blender's
+comes from; values marked "Orrastra" are our own, mostly where Blender's
 value fails our WCAG contrast checks. Every colour, size and timing in the
 app comes from TOKENS so the UI can be re-themed in one place
 (see docs/UI_DESIGN.md).
@@ -26,19 +26,19 @@ TOKENS = {
     "bg.tool": "#282828",  # wcol_toolbar_item.inner
     "bg.tab": "#1d1d1d",  # wcol_tab.inner (inactive workspace tab)
     "bg.tab.active": "#303030",  # wcol_tab.inner_sel
-    "bg.hover": "#3a3a3a",  # list row hover (orrun-fx)
-    "bg.card": "#262626",  # orrun-fx: dialogs drawn over the window (start screen)
+    "bg.hover": "#3a3a3a",  # list row hover (Orrastra)
+    "bg.card": "#262626",  # Orrastra: dialogs drawn over the window (start screen)
     "border": "#3d3d3d",  # wcol_*.outline
-    "border.strong": "#545454",  # orrun-fx: outline on raised surfaces
+    "border.strong": "#545454",  # Orrastra: outline on raised surfaces
     "border.focus": "#4772b3",  # wcol_*.inner_sel
     "area.outline": "rgba(255, 255, 255, 0.06)",  # tui.editor_outline
     # text
     "text": "#e6e6e6",  # wcol_*.text
     "text.hi": "#ffffff",  # wcol_*.text_sel
-    "text.dim": "#c2c2c2",  # orrun-fx: secondary labels
-    "text.faint": "#a8a8a8",  # orrun-fx: hints (Blender's #989898 is below 4.5:1 on panels)
-    "text.link": "#8fb3ff",  # orrun-fx: links (the accent is too dark for text on dark panels)
-    "text.disabled": "#7a7a7a",  # orrun-fx: disabled controls (WCAG exempts them)
+    "text.dim": "#c2c2c2",  # Orrastra: secondary labels
+    "text.faint": "#a8a8a8",  # Orrastra: hints (Blender's #989898 is below 4.5:1 on panels)
+    "text.link": "#8fb3ff",  # Orrastra: links (the accent is too dark for text on dark panels)
+    "text.disabled": "#7a7a7a",  # Orrastra: disabled controls (WCAG exempts them)
     # selection
     "accent": "#4772b3",  # wcol_*.inner_sel: selection, focus, toggled buttons, playhead
     # the scene Dope Sheet (scene_dope.py): axis channels, keys, holds, the box and the dimmed out-of-range frames
@@ -50,7 +50,7 @@ TOKENS = {
     "dope.box.edge": "rgba(255, 255, 255, 0.63)", "dope.box.fill": "rgba(255, 255, 255, 0.08)",
     "dope.ruler": "rgba(0, 0, 0, 0.24)",
     "accent.soft": "rgba(71, 114, 179, 0.45)",  # outliner selected row
-    "accent.fill": "#4772b3",  # orrun-fx: backgrounds of pressed, checked and selected items (white text sits on it)
+    "accent.fill": "#4772b3",  # Orrastra: backgrounds of pressed, checked and selected items (white text sits on it)
     "active": "#ffa028",  # space_view3d.active: the active object
     "select": "#ed5700",  # space_view3d.select: other selected objects
     # semantic state colours only
@@ -63,11 +63,11 @@ TOKENS = {
     "solver.fluid": "#4cc2ff",
     "solver.cloth": "#f2b36b",
     "solver.anim": "#b8c4d6",
-    "state.stale": "#a8a8a8",  # orrun-fx (Stage): stale or frozen, drawn as a hollow diamond
+    "state.stale": "#a8a8a8",  # Orrastra (Stage): stale or frozen, drawn as a hollow diamond
     "state.asleep": "#a8a8a8",  # a sleeping sim, drawn as a hollow circle
     "state.live": "#ff5a36",  # the red dot: only the Rendered view and a live render
     "state.agent": "#9fb8ff",  # an AI agent is acting
-    # character pipelines (orrun-fx): the Poly and Splat workspaces, their tabs, output cards and outliner rows
+    # character pipelines (Orrastra): the Poly and Splat workspaces, their tabs, output cards and outliner rows
     "pipe.poly": "#5fd4b4",
     "pipe.splat": "#f59ac8",
     "pipe.poly.soft": "rgba(95, 212, 180, 0.10)",
@@ -76,7 +76,7 @@ TOKENS = {
     "flesh.bones": "#e6dcc4",
     "flesh.fat": "#f0d48c",
     "flesh.breasts": "#f0c98c",
-    "char.clay": "#c9bcb1",  # orrun-fx: a character's posed mesh in the viewport (neutral sculpting clay)
+    "char.clay": "#c9bcb1",  # Orrastra: a character's posed mesh in the viewport (neutral sculpting clay)
     "solver.gas": "#ff9f5a",
     # viewport (space_view3d)
     "vp.top": "#3d3d3d",  # .back
@@ -741,7 +741,7 @@ FACTORY = CLASSIC  # the tokens as shipped; every theme starts from these
 
 # Theme presets: token overrides over FACTORY (THEMES above holds classic and stage). Each must pass CONTRAST_PAIRS.
 THEMES.update({
-    "high_contrast": {  # orrun-fx: black surfaces, white text, bright outlines and a yellow focus ring
+    "high_contrast": {  # Orrastra: black surfaces, white text, bright outlines and a yellow focus ring
         "bg.app": "#000000", "bg.header": "#0d0d0d", "bg.panel": "#121212", "bg.raised": "#1e1e1e",
         "bg.input": "#000000", "bg.button": "#3a3a3a", "bg.button.hover": "#4d4d4d", "bg.tool": "#0d0d0d",
         "bg.tab": "#000000", "bg.tab.active": "#1e1e1e", "bg.hover": "#2a2a2a", "bg.card": "#0d0d0d",

@@ -2,7 +2,7 @@
 """MCP server: every command of the command API becomes an MCP tool.
 
 Run with ``python -m orrunfx.mcp`` (stdio transport), then add it to an MCP
-client such as Claude Desktop. When the orrun-fx app is open, the tools run inside it,
+client such as Claude Desktop. When the Orrastra app is open, the tools run inside it,
 on the scene the artist is looking at (see :mod:`orrunfx.mcp.live`); otherwise they run
 on a private headless scene.
 """
@@ -31,7 +31,7 @@ LIVE_TOOLS = ("live_status", "attach_live")
 CODE_TOOLS = ("search_api", "api_docs", "run_script", "undo")
 
 CODE_INSTRUCTIONS = (
-    "orrun-fx 3D/simulation app, code mode. Its 360 commands are Python functions you call inside run_script "
+    "Orrastra 3D/simulation app, code mode. Its 360 commands are Python functions you call inside run_script "
     "(a sandboxed script; one undo step for the artist; all-or-nothing). Find commands with search_api(query) and "
     "read their stubs with api_docs(names) before using them. Look at your work: look(scene_image()) in a script "
     "returns the picture. To make something visible: create a node (field_sphere, field_box...) and set its display "
@@ -40,7 +40,7 @@ CODE_INSTRUCTIONS = (
 )
 
 INSTRUCTIONS = (
-    "orrun-fx simulation engine. Build a scene (new_scene with a preset, or set_tank + "
+    "Orrastra simulation engine. Build a scene (new_scene with a preset, or set_tank + "
     "create_object + set_coupling), then step frames and read get_scene_stats. "
     "The scene is cooked from a node graph: describe_node_types lists the nodes, describe_graph shows the graph, "
     "and create_node / connect / set_node_param build procedural setups (for example rigid_box -> array -> "
@@ -71,7 +71,7 @@ def create_server(engine: Engine | None = None, groups: list[str] | None = None,
         names = [n for n in COMMANDS if n in allowed]
     else:
         names = list(COMMANDS)
-    server = MCPServer(name="orrun-fx", instructions=CODE_INSTRUCTIONS if code_mode else INSTRUCTIONS,
+    server = MCPServer(name="orrastra", instructions=CODE_INSTRUCTIONS if code_mode else INSTRUCTIONS,
                        version=__version__)
     lock = threading.Lock()  # the SDK runs tools on worker threads; the engine takes one command at a time
     for name in names:
@@ -83,18 +83,18 @@ def create_server(engine: Engine | None = None, groups: list[str] | None = None,
         if method is not None:
             server.add_tool(_wrap(method, lock), name=name, description=inspect.getdoc(method) or name)
 
-    @server.resource("orrunfx://skill", name="orrun-fx skill", mime_type="text/markdown",
-                     description="How to drive orrun-fx well: units, the node graph, rules, recipes, and a full "
+    @server.resource("orrunfx://skill", name="Orrastra skill", mime_type="text/markdown",
+                     description="How to drive Orrastra well: units, the node graph, rules, recipes, and a full "
                                  "reference of every tool and node. Read this first.")
     def skill() -> str:
         return code_skill_md() if code_mode else skill_md()
 
-    @server.resource("orrunfx://reference", name="orrun-fx reference", mime_type="text/markdown",
+    @server.resource("orrunfx://reference", name="Orrastra reference", mime_type="text/markdown",
                      description="Every tool and node type with parameters, limits and defaults.")
     def ref() -> str:
         return reference()
 
-    @server.prompt(name="orrun_fx_guide", description="Start a session with the orrun-fx agent guide loaded.")
+    @server.prompt(name="orrastra_guide", description="Start a session with the Orrastra agent guide loaded.")
     def guide_prompt() -> str:
         return code_skill_md() if code_mode else skill_md()
 
@@ -241,7 +241,7 @@ def _with_pictures(result: dict):
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="orrunfx-mcp", description="orrun-fx MCP server (stdio)")
+    p = argparse.ArgumentParser(prog="orrunfx-mcp", description="Orrastra MCP server (stdio)")
     p.add_argument("--groups", help=f"comma-separated tool groups to load, from {', '.join(GROUPS)}; default all")
     p.add_argument("--code-mode", action="store_true",
                    help="serve only search_api, api_docs, run_script and undo: the agent drives the app by scripts")
@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> None:
         p.exit(2, f"orrunfx-mcp: {e}\n")
     import sys
 
-    print(f"orrunfx-mcp: {'live: sharing the open orrun-fx app' if engine.live else 'headless scene'}",
+    print(f"orrunfx-mcp: {'live: sharing the open Orrastra app' if engine.live else 'headless scene'}",
           file=sys.stderr)  # stdout is the MCP channel
     if a.code_mode:
         from ..core.script_commands import monty_available

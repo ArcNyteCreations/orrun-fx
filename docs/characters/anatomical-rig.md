@@ -53,7 +53,7 @@ that. Our bets:
 
 Blender does not understand this rig (simulated muscle rods, activation from motion, field rows), and
 it does not need to. Bodies, creature anatomy and hard-surface parts are made from fields **inside
-Orrun FX** (A5 and docs/FIELD_MODELING.md), animation is keyed here (A7), and nothing is sculpted in
+Orrastra** (A5 and docs/FIELD_MODELING.md), animation is keyed here (A7), and nothing is sculpted in
 Blender and imported. Blender (or any other tool) only receives **baked USD**: joints and their
 animation, the posed skin as a mesh cache, surfels as points. That keeps render and layout open to
 outside tools without making them the place where characters are built or animated.
@@ -559,10 +559,10 @@ Gate A6:
 | UI monkey test covers every Rig action | pass |
 | Screenshots after merge | attached |
 
-### A7. Animate inside Orrun FX
+### A7. Animate inside Orrastra
 
 Blender cannot read this rig: at best it gets the bones and a baked mesh, so an animator there works
-blind to the flesh. So keyframe animation happens **in Orrun FX**, on the control rig, with the
+blind to the flesh. So keyframe animation happens **in Orrastra**, on the control rig, with the
 muscles and skin live while posing. This builds on the Houdini core's keyframes, expressions and
 Curves editor (docs/ANIMATION.md), it does not start a second animation system.
 
@@ -591,7 +591,7 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
   channel in the Dope Sheet and Curves editor, so an artist can key a clench by hand.
 - **Playblast**: play the shot at the chosen tier (crowd tier = no sim, real time) and write a
   flipbook.
-- **Out of Orrun FX**: USD export of baked results (UsdSkel joints and animation, the posed skin as a
+- **Out of Orrastra**: USD export of baked results (UsdSkel joints and animation, the posed skin as a
   mesh cache, surfels as points, muscle rows as a cache for our own tools). Blender and other tools
   read the bake; the rig itself stays here.
 

@@ -43,4 +43,4 @@ def test_the_lint_catches_each_rule(tmp_path):
     )
     r = L.scan_file(bad)
     assert len(r["colour"]) == 2 and len(r["spacing"]) == 1 and len(r["type"]) == 2 and len(r["wording"]) == 1
-    assert L._title_case_problem("Save Scene As…") is None and L._title_case_problem("About orrun-fx") is None
+    assert L._title_case_problem("Save Scene As…") is None and L._title_case_problem("About Orrastra") is None

@@ -19,7 +19,7 @@ A **species** lists a character's traits and how heritable each is. A human (MHR
 
 **Skin is stored as melanin, Lab is derived** (family format `splatchar-family/2`). The renderer's skin model
 takes melanin, its eumelanin share, blood, oxygenation, epidermis thickness and scatter
-(`orrunfx.character.skin_optics`, the same tables and two-layer model as Orrun Render's `skin.py`, closed form);
+(`orrunfx.character.skin_optics`, the same tables and two-layer model as Orrastra Render's `skin.py`, closed form);
 a member's skin colour is computed from those, never stored. `skin_tone` is kept as an **eyedropper**: pass a
 Lab value where a trait is expected (`add_founder(..., skin_tone=(L, a, b))`, `set_control`, `set_signature`)
 and it is fitted to the nearest melanin pair (lightness within about 2.5; old art Lab picks can be 4 to 8 dE
