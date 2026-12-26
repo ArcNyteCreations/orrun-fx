@@ -1297,6 +1297,7 @@ class ZozoClothSolver:
             zo.param.set("density", SNAP_DENSITY).set("model", "stvk").set("young-mod", SNAP_OFF).set("friction", 0.0)
             zo.param.set("poiss-rat", SNAP_POISSON).set("bend", 0.0)
             zo.param.set("allow-inter-object-intersection", 1.0)  # a constraint, not a thing: nothing touches it
+            zo.param.set("allow-self-intersection", 1.0)  # shut, its own edges are nearer to each other than two things may be
             targets = [sn.a] if sn.a == sn.b else [sn.a, sn.b]
             last = len(targets) - 1
             trio = [ia, ia2, ia3]
@@ -1309,8 +1310,11 @@ class ZozoClothSolver:
                 closing = max(0.05, (gap0 - SNAP_GAP) / SNAP_SPEED)
                 hold = [(0.0, SNAP_OFF), (t0, SNAP_OFF), (t0 + SNAP_RAMP, on)] if t0 > 0 else [(0.0, on)]
                 if sn.release_time is not None and sn.release_time > t0:
-                    # let go down to a millionth: ZOZO works between keys in single precision, where less rounds to 0, which it refuses
-                    hold += [(max(sn.release_time, hold[-1][0] + 1e-4), on), (sn.release_time + SNAP_RAMP, max(SNAP_OFF, 1e-6 * on))]
+                    hold += [(max(sn.release_time, hold[-1][0] + 1e-4), on)]
+                    # let go in steps of at most a millionth: ZOZO works between keys in single precision, where a longer fall rounds to
+                    # the zero stiffness it refuses
+                    steps = max(1, math.ceil(math.log(on / SNAP_OFF, 1e6))) if on > SNAP_OFF else 1
+                    hold += [(sn.release_time + SNAP_RAMP * k / steps, on * (SNAP_OFF / on) ** (k / steps)) for k in range(1, steps + 1)]
                 self._anims.append((zo, "young-mod", hold))
                 # ZOZO blends rest shapes by their inverses, which would shut a wide gap almost at once between
                 # two keys; keys a fifth closer each time keep the pace steady

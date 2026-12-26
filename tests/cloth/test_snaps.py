@@ -96,8 +96,9 @@ def test_the_vbd_backend_says_snaps_need_zozo():
 @needs_zozo
 @pytest.mark.zozo
 @pytest.mark.slow
-def test_a_timed_snap_shuts_holds_and_lets_go():
-    sim = Simulation(pair(Snap("clasp", "left", "end", "right", "end", engage_time=0.5, release_time=1.25)))
+@pytest.mark.parametrize("stiffness", [2000.0, 60000.0])  # (a firm one, let go, must not reach the zero stiffness that ZOZO refuses)
+def test_a_timed_snap_shuts_holds_and_lets_go(stiffness):
+    sim = Simulation(pair(Snap("clasp", "left", "end", "right", "end", engage_time=0.5, release_time=1.25, stiffness=stiffness)))
     try:
         c = sim.solvers["cloth"]
         sim.step(8)  # 1/3 s: still open
@@ -113,6 +114,36 @@ def test_a_timed_snap_shuts_holds_and_lets_go():
         assert st["gap"] > 0.02
     finally:
         sim.close()
+
+
+@needs_zozo
+@pytest.mark.zozo
+@pytest.mark.slow
+def test_a_buttoned_front_is_free_to_move_and_opens(monkeypatch):
+    """The shot starts with the front shut, its halves a millimetre apart: there a snap's own edges must not jam on each other."""
+    from orrunfx.cloth import worn
+
+    e = Engine()
+    e.scene.settings.cloth_backend = "zozo"
+    e.dress(outfit={"name": "o", "resolution": 0.05, "pieces": [{"kind": "top", "name": "coat", "material": "wool", "opening": "front", "closure": "buttons",
+                                                                 "length": "hip", "sleeves": "none"}]})  # fmt: skip
+    g = e.scene.garments[0]
+    e.step(int((g.sew_time + 0.2) * 24))
+    sewn = np.array(e.sim.solvers["cloth"].positions(g.name))
+    e.sim.close()
+    e.reset()
+    monkeypatch.setattr(worn, "starts", lambda scene: {g.name: {"points": sewn}})
+    e.set_closure(g.name, opens=[0.2, 0.3])
+    e.scene.garments[0].pressure = 1.0  # pushed from inside, so that it swings open
+    try:
+        e.step(4)
+        c = e.sim.solvers["cloth"]
+        assert np.abs(c.positions(g.name) - sewn).max() > 0.005
+        assert max(c.snap_state(n.name)["gap"] for n in e.scene.snaps) < 0.004
+        e.step(14)
+        assert max(c.snap_state(n.name)["gap"] for n in e.scene.snaps) > 0.03
+    finally:
+        e.sim.close()
 
 
 @needs_zozo
