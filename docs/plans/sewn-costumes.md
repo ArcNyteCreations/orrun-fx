@@ -38,6 +38,9 @@ Arc's knight picture (2026-12-25, 6:33 PM Pacific, sent to the armor thread). Th
   fingers and thigh (hands meet cloth as mittens; the skin hidden under base clothes is left out), and the body cutting through itself on the way (held there).
 - **Skin that gives.** The skin under a hem gives as one with the hem's own thickness, a hip gives to a hand from any side, and how far skin gives changes
   by at most 5 mm a frame: a 23 mm jump in the armpit stopped the solver.
+- **The drawn skin gives way too** (`cloth/tuck.py`). The solver's soft body let the cloth in, but the body drawn over it did not: skin showed through the tunic at
+  the armpits and under the hands (228 cm2 seen from an average side). Skin the outfit covers is now drawn just beneath the cloth, at most 4 cm back: 3 cm2 left,
+  deep in the creases. So the check below is what one sees, not the depth in a crease, where cloth and skin still mix.
 - **One garment at a time.** The first run of nine costumes refused every layered outfit: sewn all at once, shirt, trousers and sleeves start through each other.
   Fit Outfit now sews from the skin out, each garment over the ones that already hang. An outfit of several layers is therefore always fitted, never sewn in the shot.
 - **Pleats** rest folded in bending only. Their size is the flat cloth's: a fold that opens towards the hem had squeezed 160 triangles flat.
@@ -56,7 +59,8 @@ clothes at rest for cutting plates clear of them; `armory.colliders(character, t
 | Check | Limit |
 | --- | --- |
 | Seams shut after fitting, on a woman, a man, a child of 9 and an elder of 75 | widest gap under 12 mm |
-| Cloth inside the body, at rest and through a walk and a sit | no point deeper than 5 mm |
+| Cloth inside the body at rest | no point deeper than 5 mm |
+| Covered skin that shows through the cloth, posed and through a walk and a sit | under 4 cm2 from an average side |
 | Fabric stretch, 99th percentile | under 5 % (belt 10 %) |
 | A shot starts dressed: first frame against the kept shape | under 1 mm |
 | Final render: stitches and thickness | pixels of the thread's colour appear; a cut edge is as wide as the fabric |

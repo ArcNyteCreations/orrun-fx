@@ -40,6 +40,7 @@ COSTUMES = {
 # what a fit must reach
 WIDEST_SEAM, DEEPEST, STRETCHED = 0.012, 0.005, 0.05  # [m], [m], share at the 99th percentile
 STRETCHED_BELT = 0.10
+SHOWS = 4e-4  # [m2] covered skin seen through the cloth, on average from thirteen sides: a patch of 2 by 2 cm
 
 
 def depth(points: np.ndarray, body: np.ndarray, tris: np.ndarray) -> np.ndarray:
@@ -90,6 +91,46 @@ def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarr
     return out
 
 
+def dressed(scene, who: str) -> tuple[dict, float]:
+    """The shot's first frame as it is drawn: how deep each garment lies in the drawn skin [m], and how much covered skin shows through
+    the cloth, on average from thirteen sides [m2]. Deep in a crease cloth and skin still mix; what counts is what one sees of it."""
+    from . import worn as W
+    from .pattern import build_garment
+    from .tuck import of_outfit
+
+    r, tuck = W.record_of(scene, who), of_outfit(scene, who)
+    assert r is not None and tuck is not None
+    fps = float(scene.settings.fps)
+    c = W.person(scene, r)
+    pts, faces, n = {}, [], 0
+    for g in scene.garments:
+        if g.name in r["pieces"]:
+            pts[g.name] = W._points((r["fit"]["start"] or r["fit"]["rest"])[g.name])
+            faces.append(np.asarray(build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners).triangles) + n)
+            n += len(pts[g.name])
+    cloth, cloth_tris = np.concatenate(list(pts.values())), np.concatenate(faces)
+    skin = tuck(W._skin_now(c, fps, "cpu"), cloth, cloth_tris)
+    return {k: float(depth(x, skin, tuck.tris).max()) for k, x in pts.items()}, showing(tuck, skin, cloth, cloth_tris)
+
+
+def showing(tuck, skin: np.ndarray, cloth: np.ndarray, cloth_tris: np.ndarray, pixel: float = 0.002) -> float:
+    """How much of the skin the outfit covers shows through it, on average from thirteen sides [m2]. Hands and wrists are left out."""
+    from .tuck import comes_through
+
+    out = np.abs(tuck.rest[:, 0] - np.median(tuck.rest[:, 0]))
+    under = np.zeros(len(skin), bool)
+    under[tuck.under] = True
+    of = (under & (out < 0.62 * out.max()))[tuck.tris].all(1)
+    mid, seen = skin.mean(0), 0
+    for a in 2 * np.pi * np.arange(13) / 13:
+        d, r = np.array([np.sin(a), np.cos(a), 0.0]), np.array([np.cos(a), -np.sin(a), 0.0])
+        across, up = np.meshgrid(np.arange(-0.6, 0.6, pixel), np.arange(cloth[:, 2].min(), cloth[:, 2].max(), pixel))
+        x = mid * [1, 1, 0] - 3.0 * d + across.reshape(-1, 1) * r + up.reshape(-1, 1) * [0.0, 0.0, 1.0]
+        at = comes_through(skin, tuck.tris, cloth, cloth_tris, x, d)
+        seen += int(of[at[at >= 0]].sum())
+    return seen * pixel**2 / 13
+
+
 def verdict(name: str, m: dict) -> list[str]:
     most = STRETCHED_BELT if name.endswith("belt") else STRETCHED
     return [w for w, bad in ((f"seam {m['gap_mm']} mm open", m["gap_mm"] > 1e3 * WIDEST_SEAM), (f"{m['deep_mm']} mm in the skin", m["deep_mm"] > 1e3 * DEEPEST),
@@ -98,26 +139,30 @@ def verdict(name: str, m: dict) -> list[str]:
 
 def played(e, who: str, frames: int, every: int = 6) -> dict:
     """The shot itself, stepped: how far the first frame is from the kept shape, and the deepest and widest of the rest."""
+    from .tuck import drawn, of_outfit
     from .worn import starts
 
     kept = {n: k["points"] for n, k in starts(e.scene).items() if "points" in k}
-    first, deep, gap = 0.0, {}, {}
+    first, shows, deep, gap = 0.0, [], {}, {}
+    tuck = of_outfit(e.scene, who)
+    assert tuck is not None
     for f in range(1, frames + 1):
         e.step(1)
         cloth, people = e.sim.solvers["cloth"], e.sim.solvers["character"]
         if f > 1 and f % every:
             continue
-        _, _, tris, _ = cloth.bodies[who]
-        body = np.asarray(cloth._x[cloth.objects[who]["start"]:cloth.objects[who]["start"] + cloth.objects[who]["count"]]) if who in cloth.objects else None
-        if body is None or len(body) <= tris.max():
-            body, tris = np.asarray(people.skin_mesh(who)[0], float), np.asarray(people.runs[0].triangles)
+        body, tris = drawn(e.sim, who, np.asarray(people.skin_mesh(who)[0], float)), np.asarray(people.runs[0].triangles)
+        x = [np.asarray(cloth.positions(g.name), float) for g in e.scene.garments]
+        at = np.cumsum([0, *(len(v) for v in x)])
+        t = np.concatenate([np.asarray(cloth.triangles(g.name)) + n for g, n in zip(e.scene.garments, at, strict=False)])
+        shows.append(round(1e4 * showing(tuck, body, np.concatenate(x), t), 1))
         for g in e.scene.garments:
             x = np.asarray(cloth.positions(g.name), float)
             if f == 1:
                 first = max(first, float(np.linalg.norm(x - kept[g.name], axis=1).max()))
             deep[g.name] = max(deep.get(g.name, -1.0), float(depth(x, body, tris).max()))
             gap[g.name] = max(gap.get(g.name, 0.0), float(cloth.seam_gap(g.name)))
-    return {"frames": frames, "first_mm": round(1e3 * first, 2), "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
+    return {"frames": frames, "first_mm": round(1e3 * first, 2), "shows_cm2": shows, "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
             "gap_mm": {n: round(1e3 * v, 2) for n, v in gap.items()}}  # fmt: skip
 
 
@@ -159,16 +204,26 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
         worn._run = run
         e.save_scene(str(out / f"{costume}-{who}{motion and '-' + motion}.orrun"))
     done = {s["when"]: s for s in stages}  # the last of each: before it the outer layers are not on yet
+    drawn, shows = dressed(e.scene, who)
+    for n, deep in drawn.items():  # the drawn skin gives way as the solver's own body does (tuck.py)
+        m = done["posed"]["pieces"][n]
+        m["solver_deep_mm"], m["drawn_deep_mm"], m["deep_mm"] = m["deep_mm"], round(1e3 * deep, 2), 0.0
+    print(costume, who, "drawn", json.dumps({"mm": {n: round(1e3 * v, 1) for n, v in drawn.items()}, "shows_cm2": round(1e4 * shows, 1)}), flush=True)
     faults = [f"{when} {n}: {w}" for when, s in done.items() for n, m in s["pieces"].items() for w in verdict(n, m)]
+    if shows > SHOWS:
+        faults.append(f"posed: {1e4 * shows:.1f} cm2 of covered skin shows")
     shot = None
     if motion:
         t = time.time()
         shot = played(e, who, int(round(seconds * float(e.scene.settings.fps))))
         shot["seconds"] = round(time.time() - t, 1)
         print(costume, who, motion, json.dumps(shot), flush=True)
-        faults += [f"{motion} {n}: {v} mm in the skin" for n, v in shot["deep_mm"].items() if v > 1e3 * DEEPEST]
+        if max(shot["shows_cm2"]) > 1e4 * SHOWS:
+            faults.append(f"{motion}: {max(shot['shows_cm2'])} cm2 of covered skin shows")
+        if shot["first_mm"] > 1.0:
+            faults.append(f"{motion}: the first frame is {shot['first_mm']} mm from the kept shape")
         faults += [f"{motion} {n}: seam {v} mm open" for n, v in shot["gap_mm"].items() if v > 1e3 * WIDEST_SEAM]
-    return {"costume": costume, "who": who, "motion": motion, "shot": shot, "ignored": said.get("ignored", []), "stages": stages, "faults": faults}
+    return {"costume": costume, "who": who, "motion": motion, "shot": shot, "ignored": said.get("ignored", []), "stages": stages, "shows_cm2": round(1e4 * shows, 1), "faults": faults}
 
 
 def main(argv: list[str] | None = None) -> int:

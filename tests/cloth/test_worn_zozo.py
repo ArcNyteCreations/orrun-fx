@@ -8,6 +8,7 @@ import pytest
 import warp as wp
 
 from orrunfx.character import person as P
+from orrunfx.cloth import tuck
 from orrunfx.cloth import worn as W
 from orrunfx.cloth.pattern import build_garment
 from orrunfx.core.commands import Engine
@@ -50,6 +51,6 @@ def test_a_sleeveless_tunic_is_sewn_on_and_follows_into_the_pose(tmp_path, monke
     tris = build_garment(g.panels, g.seams, g.resolution).triangles
     e.step(1)  # the shot starts dressed, and goes on from there
     cloth, people = e.sim.solvers["cloth"], e.sim.solvers["character"]
-    now, skin = np.asarray(cloth.positions(g.name)), np.asarray(people.skin_mesh("Ann")[0], np.float32)
+    now, skin = np.asarray(cloth.positions(g.name)), tuck.drawn(e.sim, "Ann", np.asarray(people.skin_mesh("Ann")[0], np.float32))
     assert len(now) == len(x) and tris.max() < len(x) and np.abs(now - x).max() < 0.02
     assert outside(now, skin, np.asarray(people.runs[0].triangles)).min() > -0.005

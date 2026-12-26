@@ -139,8 +139,10 @@ class CacheRecorder:
             f["points"] = sim.solvers["fluid"].positions().copy()
         worn: dict = {}
         if "character" in sim.solvers:
+            from ..cloth.tuck import drawn
+
             ch = sim.solvers["character"]
-            f["skins"] = {r.obj.name: ch.skin_mesh(r.obj.name)[0].astype(np.float32) for r in ch.runs}
+            f["skins"] = {r.obj.name: drawn(sim, r.obj.name, ch.skin_mesh(r.obj.name)[0]).astype(np.float32) for r in ch.runs}
             if hasattr(ch, "joints"):  # the skeleton, for the USD bake's UsdSkel animation
                 f["joints"] = {r.obj.name: ch.joints(r.obj.name).astype(np.float32) for r in ch.runs}
             self.faces = {r.obj.name: ch.skin_faces(r.obj.name) for r in ch.runs}

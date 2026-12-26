@@ -299,6 +299,36 @@ def room_for(garments) -> float:
     return max([ROOM, *(0.7 * float(g.resolution) for g in garments)])
 
 
+def _neighbours(n: int, tris: np.ndarray, over: np.ndarray):
+    """Which points are joined by an edge, or lie on each other (:func:`layers`), as a matrix of ones."""
+    from scipy.sparse import coo_matrix
+
+    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]], over])
+    near = coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(n, n)).tocsr()
+    near.sum_duplicates()
+    near.data[:] = 1.0
+    return near
+
+
+def easing(rest: np.ndarray, tris: np.ndarray, over: np.ndarray):
+    """A function that spreads how far each point gives over the skin around it, falling off by ``SLOPE``: no steps."""
+    near = _neighbours(len(rest), tris, over)
+    at, to = np.repeat(np.arange(len(rest)), np.diff(near.indptr)), near.indices
+    fall = SLOPE * np.linalg.norm(rest[at] - rest[to], axis=1)
+    has = np.flatnonzero(np.diff(near.indptr))
+
+    def eased(d: np.ndarray) -> np.ndarray:
+        for _ in range(60):
+            new = d.copy()
+            new[has] = np.maximum(d[has], np.maximum.reduceat(d[to] - fall, near.indptr[has]))
+            if np.array_equal(new, d):
+                break
+            d = new
+        return d
+
+    return eased
+
+
 def parted(
     frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float = ROOM
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -309,8 +339,6 @@ def parted(
     cloth between them would still be caught, so that little patch, always out of sight, is left open. And the points (V,) that are
     drawn back at some time: there the solver lets the flesh give (``FLESH``), so a bunched sleeve can push for more. Hands come
     back in :func:`mittens`, whose points follow the skin's."""
-    from scipy.sparse import coo_matrix
-
     skin = len(rest)
     frames, tris, rest = mittens(frames, tris, rest)
     tris = outermost(rest, tris)
@@ -324,27 +352,9 @@ def parted(
     base[base > 0.5 * room] = np.inf  # always inside: the lining of the mouth, the backs of the eyes
     base[thin] = np.inf  # hands closing hold no cloth, and drawn in they would turn inside out
     most = np.minimum(0.3 * thick, 0.5 * (room + DEEPEST))
-    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]], over])
-    near = coo_matrix(
-        (np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(len(rest),) * 2
-    ).tocsr()
-    near.data[:] = 1.0
-    near.sum_duplicates()
-    near.data[:] = 1.0
-    at, to = np.repeat(np.arange(len(rest)), np.diff(near.indptr)), near.indices
-    fall = SLOPE * np.linalg.norm(rest[at] - rest[to], axis=1)
+    near = _neighbours(len(rest), tris, over)
     count = np.maximum(np.diff(near.indptr), 1)[:, None]
-    has = np.flatnonzero(np.diff(near.indptr))
-
-    def eased(d: np.ndarray) -> np.ndarray:
-        for _ in range(60):
-            new = d.copy()
-            new[has] = np.maximum(d[has], np.maximum.reduceat(d[to] - fall, near.indptr[has]))
-            if np.array_equal(new, d):
-                break
-            d = new
-        return d
-
+    eased = easing(rest, tris, over)
     hands = [t for t in _hands(tris, skin) if len(t)]
     n0 = _normals(rest, tris)
     # what each hand may come to rest on: not its own arm, which reaches into it

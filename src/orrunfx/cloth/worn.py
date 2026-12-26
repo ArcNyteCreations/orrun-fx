@@ -465,6 +465,15 @@ def resting(c, fps: float, device: str) -> np.ndarray:
     return character_frames(_alone(c, []), fps, device)[1][0]
 
 
+def at_rest(c) -> tuple[np.ndarray, np.ndarray]:
+    """A person's skin at rest from their own place, and its triangles: what :func:`worn` lies on."""
+    from ..core.character_view import triangulate_faces
+    from ..solvers.character import load_character
+
+    body = load_character(c).body
+    return np.asarray(body.points, float), triangulate_faces(body.face_counts, body.face_indices)
+
+
 def worn(scene, character: str) -> tuple[np.ndarray, np.ndarray, list[str]] | None:
     """The fitted outfit on a person at rest, for what is made to go over it (plates, straps): points in metres from the
     person's own place, triangles, and the layers' names from the skin out. None before the outfit is fitted."""
