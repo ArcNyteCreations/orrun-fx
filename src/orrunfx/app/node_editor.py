@@ -360,11 +360,6 @@ class NodeItem(QGraphicsItem):
         vs = sc.views() if sc is not None else ()
         return vs[0] if vs else None
 
-    def set_lod(self, lod: str) -> None:
-        if lod != self.lod:
-            self.lod = lod
-            self.relayout()
-
     def set_status(self, status: dict) -> None:
         self.status = status or {}
         self._tip_stale = True

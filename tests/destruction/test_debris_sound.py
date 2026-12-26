@@ -17,6 +17,7 @@ def _wall(material="concrete", debris=1.0, dust=1.0, pieces=20, speed=9.0):
     return s
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_breaks_throw_debris_and_dust_that_land_and_settle():
     sim = Simulation(_wall())
     r = sim.solvers["rigid"]
@@ -37,6 +38,7 @@ def test_breaks_throw_debris_and_dust_that_land_and_settle():
     assert r.stats()["debris"] == {"chunks": 0, "resting": 0, "dust": 0}
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_debris_follows_the_material_and_its_settings():
     glass = Simulation(_wall("glass"))
     glass.step(2)
@@ -49,6 +51,7 @@ def test_debris_follows_the_material_and_its_settings():
     assert r.stats()["debris"]["chunks"] == 6 * len(r.glue.break_events())
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_debris_is_the_same_every_run():
     # contacts sum with atomics, so on a GPU only repeatable mode (the cache/render setting) gives bit-equal runs
     sa, sb = _wall(), _wall()
@@ -60,6 +63,7 @@ def test_debris_is_the_same_every_run():
     assert np.allclose(xa, xb)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_debris_and_dust_go_into_the_cache(tmp_path):
     pytest.importorskip("pxr")
     e = Engine()
@@ -78,6 +82,7 @@ def test_debris_and_dust_go_into_the_cache(tmp_path):
     assert len(UsdGeom.Points(st.GetPrimAtPath("/World/breakDust")).GetPointsAttr().Get(6)) > 0
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_a_breaking_wall_makes_sound_from_its_pieces(tmp_path):
     e = Engine()
@@ -93,18 +98,3 @@ def test_a_breaking_wall_makes_sound_from_its_pieces(tmp_path):
     assert (tmp_path / "mix.wav").exists()
     with pytest.raises(CommandError, match="seconds"):
         e.destruction_sound(0)
-
-
-def test_chunks_of_the_warp_pool_know_what_they_came_off():
-    from orrunfx.core.simulation import Simulation
-    from orrunfx.destruction.cuts import rubble
-    from orrunfx.scene.scene import Breakable, RigidBox, Scene
-
-    s = Scene()
-    s.settings.rigid_engine = "newton"
-    s.breakables += [Breakable("quiet", (5, 0, 0.5), (0.3, 0.05, 0.5), pieces=4), Breakable("hit", (0, 0, 0.5), (0.3, 0.05, 0.5), pieces=12, strength=0.2)]
-    s.rigid_boxes.append(RigidBox("ball", (0, -0.3, 0.5), (0.08,) * 3, density=7000.0, velocity=(0.0, 15.0, 0.0)))
-    sim = Simulation(s)
-    sim.step(3)
-    kind = rubble(sim.solvers["rigid"])[0]["kind"]
-    assert len(kind) and (kind == 1).all()

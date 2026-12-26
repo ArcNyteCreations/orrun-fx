@@ -36,6 +36,7 @@ def size(path):
     return img.width(), img.height()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_scene_image_names_what_it_shows(engine, tmp_path):
     out = engine.scene_image(width=800, path=str(tmp_path / "a.png"))
     assert size(out["image"]) == (800, 500) and out["image"] == str((tmp_path / "a.png").resolve())
@@ -44,6 +45,7 @@ def test_scene_image_names_what_it_shows(engine, tmp_path):
     assert engine.get_history()["undo"] == ["new scene (fluid_tank_gate)"]  # looking changes nothing
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_every_view_and_the_size_limits(engine):
     for view in ("persp", "front", "side", "top"):
         assert f"{view} view" in engine.scene_image(view=view, width=200)["caption"]
@@ -55,6 +57,7 @@ def test_every_view_and_the_size_limits(engine):
         engine.scene_image(width=10)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_contact_sheet_runs_the_frames_and_labels_them(engine):
     out = engine.contact_sheet(frames=6, shots=4, width=600)
     assert out["frames_shown"] == [0, 2, 4, 6] and engine.sim.frame == 6
@@ -65,6 +68,7 @@ def test_contact_sheet_runs_the_frames_and_labels_them(engine):
         engine.contact_sheet(frames=4, shots=0)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_compare_says_how_much_changed(engine, tmp_path):
     a = engine.scene_image(width=400, path=str(tmp_path / "a.png"))["image"]
     same = engine.compare_images(a, a, width=900)
@@ -84,6 +88,7 @@ def test_graph_image(engine):
     assert "8 nodes" in out["caption"] and size(out["image"])[0] == 1000
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_capture_view_without_the_app_says_so(engine):
     out = engine.capture_view(width=300)
     assert out["source"] == "offscreen" and out["caption"].startswith("no app open")
@@ -98,6 +103,7 @@ def test_cloth_is_drawn(tmp_path):
     assert {"strap_left", "strap_right"} <= set(out["labelled"])
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_the_agent_gets_the_picture_over_mcp():
     async def run():
         async with Client(create_server()) as c:
@@ -113,6 +119,7 @@ def test_the_agent_gets_the_picture_over_mcp():
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_characters_are_drawn_and_named():
     pytest.importorskip("pxr")
     from pathlib import Path
@@ -125,6 +132,7 @@ def test_characters_are_drawn_and_named():
     assert "1 character" in out["caption"] and "leaning" in out["labelled"] and not out["warnings"]
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_pictures_from_other_packages_are_attached_too(tmp_path):
     """char_* tools (splatchar) write PNGs under their own key names; the agent still sees them."""
     from orrunfx.mcp.server import _with_picture

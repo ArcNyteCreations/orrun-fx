@@ -16,50 +16,29 @@ binding system.
 
 ## Rules
 
-- **Every kernel has a numpy twin** in `orrunfx/core/native.py`, and both give the same bits: the same
-  operations in the same order, with no fused multiply-add (Rust never contracts `a * b + c` on its own).
-  `tests/core/test_native.py` compares them with `np.array_equal`.
-- **Twin tiers.** `native.TWINS` lists every kernel, the wrapper that runs it and its tier:
-  - *same bits* (the rule above): the twin is the fallback and the reference. All kernels but the few below.
-  - *within rounding*: the twin is a fallback that agrees to float rounding, not bit for bit, and its test
-    says what "close" means. `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
-    below) and `sdf_eval` (field programs: the recipe rotates with a BLAS matmul and sums with einsum, whose
-    order depends on the CPU, so no fixed order gives its bits; "Brick core" below) and `cliff_cut` (terrain cliffs: the twin turns points with a BLAS
-    matmul and mixes 32-bit grid values into 64-bit sums a whole array at a time; they agree to 1e-6 m). A new kernel joins this tier only when same bits would cost its speed, and says why here.
-  Twins run only where `native.twins_allowed()`: in tests (pytest loaded, or `ORRUNFX_ALLOW_TWINS=1`, which
-  tests/conftest.py sets for the worker processes a test starts) or when `ORRUNFX_NATIVE=0` asks for them.
-  Anywhere else a missing or too-old wheel raises `NativeCoreMissing` at the first kernel call (owner 2026-12-21:
-  no silent 10x-slow fallback outside tests; a hand-made render venv without the wheel cost hours).
-- **Python reaches a kernel only through its wrapper**, which decides with `native.wants(name, use_native)`
-  (`has(name)` by default), so an older wheel without a new kernel runs the twin (in tests) or raises
-  `NativeCoreMissing` (elsewhere), not an AttributeError.
-  `tests/core/test_native_twins.py` checks that every `_core.<name>` in the source is in `TWINS`, that the
-  type stub `native/orrunfx-core/orrunfx_core.pyi` names it, and that each wrapper still answers under a core
-  missing that one kernel.
-- **Tests work without the build; the app does not.** `native.available()` is false when the wheel is missing, and
-  `ORRUNFX_NATIVE=0` forces the twins. A Windows venv gets the prebuilt wheel from release
-  `core-wheel-<git tree hash of native/orrunfx-core>` (`pip install` the `.whl`). Every CI job that runs the app's tests installs
-  the wheel and sets `ORRUNFX_REQUIRE_NATIVE=1` (owner 2026-12-25: no testing of the fallback). Until wheels are
-  published for every platform (B50: abi3 wheels for manylinux and macOS arm64), source and pip installs run
-  the twins, 2 to 30x slower for LOD and splat work, and without stdlib zstd (Python 3.13) the frame cache
-  writes raw. So no feature may require the core, except the ones under "Compiled only"; build it with
-  `maturin develop` (below) for full speed.
-- **CI and render jobs require the core.** The test jobs and the GPU, look, render and character jobs get it from
-  `.github/actions/native-core` right after their install step (it downloads the prebuilt wheel that
-  `core-wheel-windows.yml` publishes per core source tree, else builds; the Obelisk PC has no Rust), which also sets `ORRUNFX_REQUIRE_NATIVE=1`: with
-  that flag a missing wheel is an `ImportError`, not a silent numpy fallback (a head scan ran 10-20 minutes that
-  way). `ORRUNFX_NATIVE=0` is the explicit opt-out. `tests/cloud/test_native_core_required.py` fails a workflow that
-  installs the app without the action unless it is on its `TWINS_ON_PURPOSE` list . Heavy loops
-  that still have no kernel: docs/audit/NATIVE_AUDIT.md.
-- **Compiled only** (owner decision 2026-12-15): Sculpt mode's brushes (`SculptStroke`, `sculpt_correction`,
-  `sculpt_correction_stats`, `sculpt_changed`; docs/SCULPT_MODE.md "On bricks") have no numpy twin. They are
-  listed in `native.COMPILED_ONLY`; without the core the mode says so and does not open, the commands refuse
-  with a readable error. The same goes for `fbx_scene` (ufbx, the FBX reader; docs/INTERCHANGE.md): every other format
-  works without the core. Without it `tests/sculpt`, `tests/app/test_sculpt_mode.py` and the FBX tests skip.
-- **A kernel earns its place with a number.** It must be at least 1.5x faster than its numpy twin on
-  1M elements (`test_phase1_gate_native_beats_numpy`; the limit fails only nightly, like every speed limit).
-  If plain numpy is as fast, keep only numpy. A new kernel adds its case to `native/orrunfx-core/bench/kernels.py`
-  and passes `--gate 1.5`; the script reprints the table below (rerun it rather than copying numbers by hand).
+- **The core is required, and it is the only version of its loops** (owner, 2026-12-25: the slow numpy copies are
+  gone, from the app and from the tests). Without the wheel, or with one too old to have a kernel, the first call
+  raises `NativeCoreMissing`, which says how to install it; the app's window says so at the start. Importing
+  `orrunfx.core.native` works without the wheel, for tools that need no kernel. A Windows venv gets the prebuilt wheel
+  from release `core-wheel-<git tree hash of native/orrunfx-core>` (`pip install` the `.whl`); elsewhere build it with
+  `maturin develop` (below). The Windows installer carries it, and its build fails without it.
+- **Python reaches a kernel only through `native.core("<kernel>")`**, in a wrapper that checks and shapes the input.
+  Numpy code stays where the core can't do the job: small concatenations (as quick in numpy), splat levels of
+  float64 or non-RGB inputs, fields the core has no program for (a sculpted layer), arbitrary Python distances.
+- **Every kernel has saved answers.** `tests/data/native/reference.npz` holds what the numpy copies answered before
+  they were removed, on the calls of `tests/core/native_cases.py`; `tests/core/test_native_reference.py` compares, and
+  checks that the wheel, the type stub `native/orrunfx-core/orrunfx_core.pyi`, the app and the calls name the same
+  kernels. Most answers are the same bits. `splat_levels`, field programs (`sdf_eval`), `tile_lsq`, mesh queries and
+  `cliff_cut` agree within rounding, because the order of their sums differed.
+- **A new kernel** comes with a check against a formula or a second method, a call in `native_cases.py` with its
+  answer saved from the checked version, the stub entry, and a case in `native/orrunfx-core/bench/kernels.py`. It must
+  earn its place: write the loop only when plain numpy is measured to be too slow.
+- **CI and render jobs** build the core with `.github/actions/native-core` right after their install step (it downloads
+  the prebuilt Windows wheel that `core-wheel-windows.yml` publishes per core source tree, else builds; the Obelisk PC
+  has no Rust). `tests/cloud/test_native_core_required.py` fails a workflow that installs the app without the action
+  and is not on its list of exceptions. Heavy loops that still have no kernel: docs/audit/NATIVE_AUDIT.md.
+- Sculpt mode's brushes and `fbx_scene` (ufbx, the FBX reader; docs/INTERCHANGE.md) refuse with their own readable
+  error when the core is missing.
 - **Release the GIL for long loops** (`py.detach`). Then the UI thread keeps drawing while geometry cooks.
 - **Check input and raise `ValueError`.** Never panic across the boundary: every `#[pyfunction]` body runs
   through `guard` (a panic becomes ValueError; pyo3's PanicException is a BaseException that `except
@@ -113,7 +92,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 
 ## Kernels
 
-| Kernel | Used by | 1M elements: Rust vs numpy twin |
+| Kernel | Used by | 1M elements: Rust vs the numpy copy it replaced |
 | --- | --- | ---: |
 | `transform_points` (optional mask) | Transform Geometry (P, v, N) | 3.9 vs 33.7 ms |
 | `unit_rows` (optional mask, in place) | Transform Geometry normals | 2.1 vs 30.4 ms |
@@ -131,7 +110,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `lod_select` (one camera, budget 200k; 10B-element tables) | `PointLOD.select`, `MeshLOD.select` | points (152,588 chunks) 6 vs 380 ms; meshes (610,352 chunks) 14 vs 3,020 ms |
 | `mesh_levels` (2M triangles, one bucket) | `meshstream.bucket_levels` vertex clustering | 0.28 vs 2.7 s (whole bucket 1.2 vs 3.4 s) |
 | `unique_pairs` (6M edges of a 2M-triangle mesh) | viewport wires (`geo_overlay.prim_edges`) | prim_edges 0.6 vs 4.7 s |
-| `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD, `stream.build_splats`) | 0.17 vs 2.8 s |
+| `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD) | 0.17 vs 2.8 s |
 | `brick_build` (hard object, 256 cells) | `BrickStore.from_field` / `from_distance` | 117 vs 643 ms |
 | `brick_edges` (hard object, 256 cells) | `bricks.find_edges` (twin sampling through `sdf_eval`) | 406 vs 1281 ms |
 | `tile_lsq` (1M samples, 30 CG steps) | `colour_quality.Tiles.fit` (`BrickStore.bake_tiles`) | 0.94 vs 4.0 s |
@@ -153,7 +132,8 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `triplanar_read` (1M texels, a 2048 px image on 3 axes) | `paint.fills._triplanar` (images and library materials on painted objects) | 97 vs 1687 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
-this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`
+the compiled times again, with a single-thread column and the machine and its load (the numpy times are from before the
+copies were removed; its first run, Dec 13: `pack_splats`
 35 ms, against the 33 ms above and 89 ms seen by a judge on a loaded machine). The promote numbers use a quad
 mesh's vertex-to-point owners (sum) or shuffled owners (min).
 
@@ -170,8 +150,6 @@ frame cache file (`src/orrunfx/core/framecache.py`, Rust side `native/orrunfx-co
 - **Arrays in parts of 64K rows**, byte-shuffled and compressed with zstd level 1 in parallel (about 2x
   smaller for float positions). Native speed on 4M points: writes 1.4 GB/s, reads 2.2 GB/s. Reading one
   frame reads only that frame, so a recording never has to fit in RAM.
-- **Same format from Python.** The numpy twin reads and writes the same files (zstd from the standard
-  library on Python 3.14 and up; before that it writes raw parts and can't read zstd parts).
 - **Where it goes:** `start_recording(path)`, or with autosave on, next to the autosave as `<name>.orc`.
   `Engine.recover` reattaches it, so `export_cache` works after a crash and recording continues.
 - **Full disk:** recording stops with `recording_error` in the scene stats; the sim keeps running and every
@@ -353,23 +331,6 @@ Measured (4-CPU cloud container, uniform points, spill forced): 20M points 6.9 s
 `PointLOD.build`; 50M points 18.3 s with peak extra RAM 3.6 GB (four 8M buckets in flight) for a 1.2 GB
 float64 source on disk; select + gather of a 200k-point view 4 ms.
 
-### Streamed splats
-
-`stream.build_splats(points, scale, rot, color, opacity, material, shell, kind)` builds `SplatLOD`'s levels out
-of core, bucket by bucket as `stream.build` (buckets of 2M splats; any input may be a spilled map). Each bucket is a
-`PointLOD` with radius 3 sigma plus `lod.splat_levels` (the same rules as `SplatLOD`, exact over each node's
-leaves). The folder is an `orrunfx.stream/1` folder with meta `kind: "splats"` and, per level, beside `P`/`R`:
-`L{l}.center.f32` (3, the opacity x area weighted centre the covariance is about; `P` is the plain mean that
-`R` bounds), `L{l}.scale.f32` (3, sigma), `L{l}.rot.f32` (4, wxyz), `L{l}.opacity.f32`, `L{l}.Cd.f16` (weighted
-albedo), `L{l}.material.i32`, `L{l}.shell.u8`; each is in meta `attrs` with its width and dtype. Hair splats
-(kind 3) never merge with the surface: they are a second stream in `hair/` (root meta `hair: "hair"`); the root
-`meta.json` is written last, so it commits both. With no surface splats the root has `n: 0` and empty files.
-`stream.open_splats(folder)` maps one (`.surface`, `.hair`: PointLODs whose level `attrs` are those files;
-`SplatStream.gather(selection)` gives `SplatLOD.gather`'s dict); `stream.make_splats(...)` goes through the LOD
-cache. A set that fits one bucket gives `SplatLOD`'s nodes and attributes exactly (tests/core/test_splatstream.py).
-Measured (4 CPUs, random splats): 10M splats 5.6-5.9 s with 1.7-2.1 GB peak extra RAM using the compiled
-`splat_levels` (numpy twin: 21 s, 4.2 GB). RAM is constant in n: ~300 B per splat of a bucket (900 B with the
-twin), four buckets in flight at most, fewer when RAM is short.
 
 ### Brick stores (the unified field, U1)
 
@@ -394,8 +355,8 @@ gate as every kernel.
 ### Splat levels
 
 `lod.splat_levels` runs in the compiled core (`splatlod.rs`) when every float input is float32 or float16 and the
-albedo is (n, 3) (`lod.native_splat_levels`: what `SplatLOD` and the stream pass; other inputs take the numpy
-twin, and the stream sizes its workers for the twin's RAM then). It reads the splats once, through the LOD
+albedo is (n, 3) (`lod.native_splat_levels`: what `SplatLOD` and the stream pass; other inputs go through
+numpy, and the stream sizes its workers for numpy's RAM then). It reads the splats once, through the LOD
 order, for the finest coarse level; each coarser level is a union of finer nodes (Morton prefixes), so its
 weight, centre, albedo and covariance come from its children (parallel-axis rule: C = sum W_c (C_c + d_c
 d_c^T) / W with d_c the child's centre minus the node's). A level that is not such a union reads the leaves.
@@ -403,8 +364,8 @@ Coverage opacity and the majority material/shell depend on the node's own area a
 slim per-leaf arrays (a x area, material, shell: 24 B a splat) once per level. Nodes run in parallel with the
 GIL released; nothing is (n, 3, 3).
 
-It is not bit for bit the twin: sums run in another order and the 3x3 eigen solve is Jacobi, not LAPACK. The
-tolerance (tests/core/test_native_splatlod.py): centre and albedo within 1e-6 relative, opacity within 1e-6,
+It is not bit for bit the numpy path: sums run in another order and the 3x3 eigen solve is Jacobi, not LAPACK. The
+tolerance (tests/core/test_native_reference.py): centre and albedo within 1e-6 relative, opacity within 1e-6,
 scales within 1e-5 of the node's largest, the Gaussian (R diag(s^2) R^T) within 1e-5 of the largest variance
 (axes may differ in sign, or anywhere in a plane of equal scales: the same Gaussian), material and shell
 exact (ties go to the smaller value in both); NaN opacity or shape stays NaN, as in the twin. On random sets the float32 outputs came out equal to the twin's
@@ -489,10 +450,6 @@ point (about one scale in 2^40).
 - **Frame cache:** `CacheRecorder.record` writes each character's store as `splats/<name>/<block>.<array>`
   (records as (n, 20) uint8). `cache.read_splats(path, frame, name)` reads one back as a SplatStore, without
   the character core.
-- **Orrun Render:** `splatstore.save(store, path)` writes an uncompressed `.npz` (format `orrunfx.splats/1`,
-  the same arrays). `orrunrender.splatfile.load_splats(path)` decodes it with numpy into Gaussians, so the
-  renderer still imports nothing from Orrun FX; its test checks the decode against a file this package wrote.
-  Reading the records straight inside the renderer's kernels is the renderer's own later step.
 
 ## Copy-on-write geometry
 
@@ -542,8 +499,7 @@ stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
   or NURBS surface through it from 512 points up, so picks and sculpting on them are as quick as the bake.
 - `brick_build`: `BrickStore.from_distance` for a program (or a mesh): same bits as the numpy loop sampling
   the same program in the same batches. Also builds from an exact triangle-mesh distance (`meshsdf`: BVH,
-  angle-weighted pseudonormal sign; same bits as the brute-force numpy twin). Without the core, meshes over
-  `meshsdf.TWIN_MAX` triangles use Warp's BVH (`materials.exact_mesh_distance`).
+  angle-weighted pseudonormal sign; checked against a brute-force search over every triangle).
 - `brick_edges`: the sharp-edge pass (`find_edges`) for a program or mesh: same bits as the numpy code sampling
   the same program through `sdf_eval`. The numpy side keeps every sum in a fixed order for this (`_dot3`,
   `_seq_sum`, Cramer's rule in `_solve3` for the corner point), and the Rust side follows numpy's NaN and tie

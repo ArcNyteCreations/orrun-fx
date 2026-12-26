@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Breakable constraints between rigid pieces as plain data, for either rigid solver: the kinds and how a bond breaks
-are described in destruction/glue.py (Warp) and simkit/shaders/rigid.slang (Slang)."""
+"""Breakable constraints between rigid pieces as plain data: ``rigid/bonds.py`` builds them into device arrays and
+``simkit/shaders/rigid.slang`` solves them. Every one ties a point on body ``a`` to a point on body ``b`` (-1: the world).
+
+* ``glue`` (also weld, bolt, nail): locks position and rotation.
+* ``hinge``: locks position and the two directions across its axis; free about the axis.
+* ``ball``: locks position only.
+* ``spring``: position held by a spring of ``stiffness`` N/m, rotation free.
+* ``slider`` and ``piston``: free along the axis; a piston may turn about it too."""
 
 from __future__ import annotations
 
@@ -16,7 +22,7 @@ UNBREAKABLE = 1.0e30
 
 @dataclass
 class Bond:
-    """One constraint, in world coordinates at rest (built into device arrays by GlueNetwork)."""
+    """One constraint, in world coordinates at rest (built into device arrays by rigid/bonds.py)."""
 
     a: int
     b: int  # -1: the world

@@ -253,7 +253,3 @@ def rasterise(samples, strokes: list, dab_map=None, below=None, start=None) -> t
             painted[c][at] = (painted[c][at] * old + val * add) / div
             alpha[c][at] = new
     return painted, alpha
-
-
-def count_dabs(strokes: list) -> int:
-    return int(sum(len(dabs_of(s)) for s in strokes))

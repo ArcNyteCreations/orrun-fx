@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from orrunfx.core.commands import Engine
 from orrunfx.destruction.materials import STRUCTURAL
 from orrunfx.scene.scene import Breakable, GasDomain, GasSource
@@ -29,6 +31,7 @@ def test_wood_has_its_real_charring_rate():
     assert STRUCTURAL["stone"].char_rate == 0.0 and STRUCTURAL["steel"].char_rate == 0.0
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_pine_plank_catches_from_a_match_and_keeps_burning():
     """The match goes out at frame 8; the plank caught from it burns on (flame keeps coming), the stone beside
     it never lights, and a concrete plank in the same place leaves no flame once the match is out."""

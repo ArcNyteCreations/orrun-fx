@@ -30,11 +30,13 @@ def built(e, **kw):
     return sc, {m.name: sc.materials[m.material] for m in sc.meshes}, notes
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_nothing_set_adds_nothing(engine):
     sc, mats, _ = built(engine)
     assert mats["crate"] is mats["other"] and all(m.seen is None for m in sc.materials)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_hidden_in_renders_or_in_the_view(engine):
     engine.set_object_props("crate", {"show_render": False})
     engine.set_object_props("other", {"show_viewport": False})
@@ -42,6 +44,7 @@ def test_hidden_in_renders_or_in_the_view(engine):
     assert "crate" in built(engine, view=True)[1] and "other" not in built(engine, view=True)[1]
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize(("key", "attr"), list(OS.RAYS.items()))
 def test_each_ray_setting_reaches_that_object_only(engine, key, attr):
     was = attr not in ("holdout", "catcher")
@@ -50,6 +53,7 @@ def test_each_ray_setting_reaches_that_object_only(engine, key, attr):
     assert getattr(mats["crate"].seen, attr) is (not was) and mats["other"].seen is None
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_light_linking_names_lamps(engine):
     engine.apply_light_preset(name="portrait")
     names = [la.name for la in built(engine)[0].lamps]
@@ -63,6 +67,7 @@ def test_light_linking_names_lamps(engine):
     assert any("no lamp named 'nobody'" in n for n in built(engine)[2])
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_blur_can_be_off_for_one_object(engine):
     engine.step(2)
     a = snapshot(engine, full=True)
@@ -76,6 +81,7 @@ def test_blur_can_be_off_for_one_object(engine):
     assert m["crate"].vertices_prev is None and m["other"].vertices_prev is not None and not any("crate" in n for n in notes)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_held_frames_keep_the_pose(engine):
     engine.set_object_props("crate", {"held_frames": 3})
     engine.build()
@@ -89,6 +95,7 @@ def test_held_frames_keep_the_pose(engine):
     assert not np.allclose(snaps[4].bodies[0], snaps[3].bodies[0])  # and the simulation is untouched
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_final_render_holds_them_too(engine, tmp_path, monkeypatch):
     engine.set_object_props("crate", {"held_frames": 3})
     seen = {}

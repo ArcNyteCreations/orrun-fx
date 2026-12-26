@@ -138,7 +138,7 @@ class SkinSurface:
 # -- exact distance to the skin -------------------------------------------------------------------------------------
 class MeshDistance:
     """Exact signed distance to a closed triangle mesh, with the closest face and barycentrics (the compiled core's
-    BVH, numpy twin without it: ``unified.meshquery``; sign from the angle-weighted pseudo-normal, exact for a
+    BVH: ``unified.meshquery``; sign from the angle-weighted pseudo-normal, exact for a
     closed manifold). Callable as ``distance(p) -> (m,)``."""
 
     def __init__(self, points: np.ndarray, faces: np.ndarray):
@@ -298,10 +298,6 @@ class CharacterSource:
         w = self.joint(f"{side}_wrist")
         s = np.sign((thumb - w) @ ax[2]) or 1.0
         return ax[2] * s
-
-    def head_frame(self):
-        """Rest head frame: x left, y back (MHR's -Y is front), z up, at the head joint."""
-        return self.joint("c_head"), np.eye(3)
 
 
 def _unit(v) -> np.ndarray:

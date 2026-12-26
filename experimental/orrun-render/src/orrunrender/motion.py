@@ -31,7 +31,6 @@ from dataclasses import dataclass
 import numpy as np
 
 KEYS = 3  # keys over the shutter: open, middle, close (the middle is the frame for a centred shutter)
-KEY_F4 = 5  # float4 rows a transform key takes on the GPU: translation, quaternion, stretch rows
 
 
 class Shutter(float):

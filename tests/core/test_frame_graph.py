@@ -15,17 +15,18 @@ from orrunfx.core.simulation import Simulation
 from orrunfx.scene.presets import fluid_tank_gate
 
 
-def _sim(graphs: bool, repeatable: bool = False) -> Simulation:
+def _sim(graphs: bool, repeatable: bool = False, boxes: bool = False) -> Simulation:
     scene = fluid_tank_gate(spacing=0.12, device="cpu")
     scene.settings.repeatable = repeatable
-    scene.settings.rigid_engine = "newton"  # only the Warp solver is recorded as a graph
+    if not boxes:
+        scene.rigid_boxes.clear()  # the water alone: a frame with the Vulkan rigid solver in it is not one Warp graph
     sim = Simulation(scene)
     sim.scheduler.graphs = graphs and sim.scheduler.graphs
     return sim
 
 
 def _state(sim):
-    return sim.solvers["rigid"].body_transforms().copy(), sim.solvers["fluid"].positions().copy()
+    return (sim.solvers["fluid"].positions().copy(),)
 
 
 @pytest.mark.parametrize("repeatable", [False, True])
@@ -50,12 +51,6 @@ def test_reset_records_again():
     fresh.step(4)
     for a, b in zip(_state(fresh), _state(reused)):
         np.testing.assert_array_equal(a, b)
-
-
-def test_odd_rigid_substeps_step_directly():
-    scene = fluid_tank_gate(spacing=0.12, device="cpu")
-    sim = Simulation(scene, rigid_substeps=3)
-    assert not sim.scheduler.graphs  # an odd number of state swaps would replay on the wrong buffers
 
 
 # -- scheduler logic with fake solvers ------------------------------------------------
@@ -192,8 +187,8 @@ def test_coupler_reuses_its_sum_buffers():
     np.testing.assert_allclose(got[1].force.numpy(), [[1, 0, 3]])
 
 
-def test_fluid_reactions_reuse_their_buffers():
-    sim = _sim(False)
+def test_fluid_reactions_reuse_their_buffers(vulkan):
+    sim = _sim(False, boxes=True)
     sim.step(1)
     fluid = sim.solvers["fluid"]
     fluid.step(1e-4)

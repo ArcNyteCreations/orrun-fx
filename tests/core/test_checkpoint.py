@@ -42,11 +42,13 @@ def _preset(name: str):
     return make
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("name", ["fluid_tank_gate", "cloth_gate", "destruction_gate"])
 def test_presets_resume_bit_identical(name):
     _check_resume(_preset(name), 3, 3)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_gas_with_rigid_bodies_resumes_bit_identical():
     """Gas tiles grow between frames: the restored sim takes the saved tile layout, not its own."""
     def make():
@@ -68,6 +70,7 @@ def test_gas_with_rigid_bodies_resumes_bit_identical():
     assert len(gas.grid.active_tiles()) > before and not gas.budget_hit, "the test needs tiles that wake after the resume"
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_sleeping_pile_resumes_with_its_sleep_state():
     """Checkpointed while asleep and woken after: sleep counters, islands and kinematic flags come back."""
     def make():
@@ -83,12 +86,14 @@ def test_sleeping_pile_resumes_with_its_sleep_state():
     _check_resume(make, 20, 20)  # the late box lands and wakes its neighbour after the checkpoint
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_checkpoint_of_another_scene_is_refused():
     arrays, scalars = K.snapshot(_preset("fluid_tank_gate")())
     with pytest.raises(K.CheckpointError):
         K.resume(_preset("cloth_gate")(), arrays, scalars)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_solver_out_of_process_is_not_checkpointed():
     sim = _preset("fluid_tank_gate")()
     sim.solvers["fluid"].checkpointable = False
@@ -97,6 +102,7 @@ def test_a_solver_out_of_process_is_not_checkpointed():
         K.snapshot(sim)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_checkpoints_in_the_frame_cache_write_unchanged_arrays_once(tmp_path):
     from orrunfx.core.framecache import open_reader, open_writer
 
@@ -117,6 +123,7 @@ def test_checkpoints_in_the_frame_cache_write_unchanged_arrays_once(tmp_path):
     assert fresh.frame == 1
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_recovered_engine_carries_on_from_its_last_checkpoint(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "CHECKPOINT_SECONDS", 0.0)  # a checkpoint with every frame
     auto = tmp_path / "autosave.json"

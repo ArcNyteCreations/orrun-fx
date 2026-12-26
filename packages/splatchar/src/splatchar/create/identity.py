@@ -44,9 +44,6 @@ class IdentityBasis:
     def size(self) -> int:
         return len(self.modes)
 
-    def block_of(self, k: int) -> str:
-        return next(n for n, (a, b) in self.blocks.items() if a <= k < b)
-
     def indices(self, blocks) -> np.ndarray:
         """Coefficient indices of the named blocks (all of them for None)."""
         names = list(self.blocks) if blocks is None else [blocks] if isinstance(blocks, str) else list(blocks)

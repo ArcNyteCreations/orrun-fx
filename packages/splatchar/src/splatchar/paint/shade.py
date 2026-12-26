@@ -17,8 +17,6 @@ import numpy as np
 from ..appearance.lighting import Lighting
 from ..appearance.shading import shading_terms
 
-LIGHTINGS = ("studio", "sunset", "overcast", "flat")
-
 
 def lighting(spec="studio", rotate_deg: float = 0.0, intensity: float = 1.0) -> Lighting:
     """A preset name or a Lighting spec dict, optionally turned about Z and scaled."""

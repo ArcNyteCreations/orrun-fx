@@ -76,56 +76,12 @@ class Sheets:
         return got[..., 0], got[..., 1], got[..., 2], got[..., 3], got[..., 4:]
 
 
-def beside(P, T, N, X, wide, cup, L, j, q, use_native: bool | None = None) -> np.ndarray:
+def beside(P, T, N, X, wide, cup, L, j, q) -> np.ndarray:
     """Points ``q`` (m * n, 3), n in a row for each sheet ``j`` (m,): (m * n, 7) rows of station, x, height over the sheet, how far
-    outside it, normal there. Compiled when the core is there; this twin does the same sums in the same order."""
-    if native.wants("feather_beside", use_native):
-        core = native._core
-        assert core is not None
-        f = [np.ascontiguousarray(a, np.float64) for a in (P, T, N, X, wide, cup, L)]
-        return core.feather_beside(*f, np.ascontiguousarray(j, np.int64), np.ascontiguousarray(q, np.float64))
-    K = P.shape[1]
-    each = len(q) // max(len(j), 1)
-    out = np.empty((len(q), 7))
-    for a in range(0, len(j), 512):
-        jj = np.repeat(j[a : a + 512], each)
-        out[a * each : (a + 512) * each] = _beside(P, T, N, X, wide, cup, L, jj, q[a * each : (a + 512) * each], K)
-    return out
+    outside it, normal there."""
+    f = [np.ascontiguousarray(a, np.float64) for a in (P, T, N, X, wide, cup, L)]
+    return native.core("feather_beside").feather_beside(*f, np.ascontiguousarray(j, np.int64), np.ascontiguousarray(q, np.float64))
 
-
-def _beside(P, T, N, X, wide, cup, L, j, q, K) -> np.ndarray:
-    def dot(a, b):
-        return a[..., 0] * b[..., 0] + a[..., 1] * b[..., 1] + a[..., 2] * b[..., 2]
-
-    def mix(A, c, w):
-        v = A[j, c] * (1.0 - w)[:, None] + A[j, c + 1] * w[:, None]
-        return v / np.maximum(np.sqrt(dot(v, v)), EPS)[:, None]
-
-    d = q[:, None] - P[j]
-    k = dot(d, d).argmin(1)
-    ahead = dot(q - P[j, k], T[j, k]) >= 0.0
-    c = np.minimum(np.where(ahead, k, np.maximum(k - 1, 0)), K - 2)
-    e, d = P[j, c + 1] - P[j, c], q - P[j, c]
-    s = c + dot(d, e) / np.maximum(dot(e, e), EPS)
-    s = np.where((c > 0) & (s < c), c, np.where((c < K - 2) & (s > c + 1.0), c + 1.0, s))
-    # the sheet turns and twists along the shaft, so the place straight over a point is not quite where the shaft is nearest
-    for turn in range(3):
-        c = np.minimum(np.maximum(s, 0.0).astype(np.int64), K - 2)
-        w = np.minimum(np.maximum(s - c, 0.0), 1.0)
-        a = P[j, c]
-        e = P[j, c + 1] - a
-        l2 = np.maximum(dot(e, e), EPS)
-        n, side = mix(N, c, w), mix(X, c, w)
-        r = q - a - w[:, None] * e
-        x, z = dot(r, side), dot(r, n)
-        if turn < 2:
-            wider = np.maximum(dot(e, e) + x * dot(X[j, c + 1] - X[j, c], e), 0.25 * l2)
-            s = c + w + dot(r - x[:, None] * side - z[:, None] * n, e) / wider
-    past = (np.maximum(-s, 0.0) + np.maximum(s - (K - 1.0), 0.0)) * np.sqrt(l2)
-    h = (x > 0.0).astype(int)
-    reach = wide[j, h, c] * (1.0 - w) + wide[j, h, c + 1] * w
-    m = np.minimum(np.abs(x), reach)
-    return np.column_stack([c + w, x, z + cup[j] * (m * m) / L[j], np.maximum(np.abs(x) - reach, 0.0) + past, n])
 
 
 # -- order ---------------------------------------------------------------------------------------------------------------------------

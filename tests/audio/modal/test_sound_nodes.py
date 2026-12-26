@@ -92,6 +92,7 @@ def test_scene_round_trip_keeps_the_tag_and_old_graphs_still_load():
         G.Graph({"nodes": {"a": {"type": "array", "params": {"count": 3}, "pos": [0, 0]}}, "links": []}).validate()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_render_uses_the_tag(tmp_path):
     s = Scene(rigid_boxes=[RigidBox("pane", (0, 0, 0.3), (0.2, 0.15, 0.006), 2600.0, sound_material="glass")])
     r = Engine(s).render_sound(0.5, str(tmp_path), floor=False, max_modes=8)

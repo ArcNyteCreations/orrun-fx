@@ -64,7 +64,6 @@ def test_fillet_round_a_post_is_the_exact_arc():
     assert f.recipe().lipschitz() < 4  # no steps inside (the view marches by it)
 
 
-@pytest.mark.skipif(not native.has("FIELD_PROGRAM"), reason="orrunfx_core (compiled core) not installed")
 def test_the_compiled_core_reads_whole_bands_the_same():
     from orrunfx.unified import sdf_native
 
@@ -77,6 +76,19 @@ def test_the_compiled_core_reads_whole_bands_the_same():
         assert sdf_native.compile_model(f) is not None
         assert np.abs(sdf_native.distance(f)(p) - f.distance(p)).max() < 1e-9
         e.delete_node("flt")
+
+
+def test_a_core_too_old_for_todays_fields_is_said(monkeypatch):
+    from types import SimpleNamespace
+
+    from orrunfx.unified import sdf_native
+
+    e = Engine()
+    _plates(e)
+    old = SimpleNamespace(sdf_eval=native.core("sdf_eval").sdf_eval)  # has the kernel, not today's kinds of field
+    monkeypatch.setattr(native, "_core", old)
+    with pytest.raises(native.NativeCoreMissing, match="too old"):
+        sdf_native.distance(e.field("corner"))
 
 
 def test_round_rounds_outside_corners_only():

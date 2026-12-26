@@ -1,7 +1,6 @@
-# The compiled core for every job that runs the app (docs/plans/native-core-in-ci.md). Without it orrunfx.core.native runs
-# the numpy twins, 2-30x slower and mostly one core (the real-head scan import took 10-30 minutes that way).
+# The compiled core for every job that runs the app (docs/plans/native-core-in-ci.md); the app does not run without it.
 # Run it right after the step that installs the app and sets VPY. It installs orrunfx_core into $VPY and sets
-# ORRUNFX_REQUIRE_NATIVE=1 so a missing core fails the job instead of falling back.
+# ORRUNFX_REQUIRE_NATIVE=1 so a missing core fails the job at its start.
 # Where from: first the prebuilt wheel of release core-wheel-<tree hash of native/orrunfx-core> (built for
 # Windows and Linux by core-wheel-windows.yml; the Obelisk PC has no Rust and nobody installs it by hand), else
 # built here with Rust.

@@ -223,7 +223,7 @@ def test_hair_brows_and_lashes_follow_the_head_and_lids(girl):
     ch = read_character(girl[0])
     rest = np.asarray(ch.body.points, float)
     bind = ch.skeleton.bind[list(ch.skeleton.joints).index("c_head")]
-    mover = H.Mover(h, bind, 24.0, (0, 0, -9.81), "cpu")
+    mover = H.Mover(h, bind, 24.0, (0, 0, -9.81))
     mover.start(bind)
     still = mover.pose(bind, rest, rest, np.zeros(3))
     assert np.abs(still.face - h.face).max() < 1e-6

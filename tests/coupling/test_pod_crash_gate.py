@@ -22,6 +22,7 @@ def hull():
     return P.run_hull(COARSE, "cpu", log=lambda *a: None)
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_hull_and_liquid_pass(hull):
     checks = P.check_hull(COARSE, hull)
@@ -228,6 +229,7 @@ def test_pass_2_takes_the_glass_as_a_mesh_collider(tmp_path):
     assert not any(b.name.startswith("canopy_front") for b in s.animated_boxes)
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_the_canopy_shatters_into_glued_shards(hull):
     shards = [n for n in hull["names"] if "/" in n]
@@ -250,6 +252,7 @@ def test_the_pyro_starts_when_the_pod_lands():
     assert not P.hull_scene(P.Shot(pyro=False)).gas_domains
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_dust_and_fire_in_the_crash(tmp_path):
     shot = P.Shot(seconds=1.5, spacing=0.03, gas_voxel=0.16)

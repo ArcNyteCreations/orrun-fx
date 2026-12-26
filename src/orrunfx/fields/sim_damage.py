@@ -91,7 +91,7 @@ def damage_from_sim(scene, parts: dict[str, str], seconds: float, field_of=None)
         frames.append(r.body_transforms().copy())
         cuts.append(cuts_of(r))
         vel.append(r.state_0.body_qd.numpy()[:, :3].copy() if r.model.body_count else np.zeros((0, 3)))
-        if burner is not None and "rigid" in burner.sets:  # either gas engine (Warp or simkit)
+        if burner is not None and "rigid" in burner.sets:
             a, ch = burner.alight("rigid"), burner.char("rigid")
             for b in np.flatnonzero(a):
                 first = lit.get(int(b), (f, 0.0))[0]

@@ -381,16 +381,6 @@ class CreatePanel(QWidget):
         """skin: character_skin(name), or {"error": why} for a body the skin nodes don't dress; peoples: list_peoples()["peoples"]."""
         self.skin.set_skin(self.name, skin, peoples)
 
-    def update_values(self, values: dict[str, float]) -> None:
-        """Move sliders to new values (after a preset, reroll or undo) without emitting edits."""
-        self.updating = True
-        try:
-            for sid, v in values.items():
-                if sid in self.rows and not self.rows[sid].slider.isSliderDown():
-                    self.rows[sid].slider.setValue(round(v * STEPS))
-        finally:
-            self.updating = False
-
     def set_batch(self, summaries: list[dict]) -> None:
         self.batch_list.clear()
         for s in summaries:

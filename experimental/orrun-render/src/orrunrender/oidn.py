@@ -129,13 +129,6 @@ def _device(kind: str) -> int:
         return _devices[kind]
 
 
-def device_name(kind: str = "default") -> str:
-    """The device type OIDN picked: cpu, sycl, cuda, hip or metal."""
-    lib = _load()
-    t = lib.oidnGetDeviceInt(_device(kind), b"type") if lib is not None else 0
-    return {v: k for k, v in _DEVICE_TYPES.items()}.get(t, "unknown")
-
-
 def denoise(color: np.ndarray, albedo: np.ndarray | None = None, normal: np.ndarray | None = None, *,
             hdr: bool = True, quality: str = "high", clean_aux: bool = False, device: str = "default") -> np.ndarray:
     """The ``RT`` filter on ``color`` (h, w, 3), linear radiance when ``hdr``. ``albedo`` (0-1) and ``normal``

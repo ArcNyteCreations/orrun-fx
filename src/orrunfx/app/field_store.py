@@ -29,7 +29,6 @@ MAX_INDEX = 1 << 25  # texels of the level index (4 bytes each)
 MAX_SLOTS = 1 << 21  # bricks in one atlas (729 bytes each)
 MAX_EDGE_TEX = 4096  # width of the edge textures
 GRID_LINES = 16  # Wire's brick-grid lines across the object
-TEXTURE_SETS = 6  # stores whose textures stay on the GPU at once (the displayed field, templates, the last bakes)
 
 
 # ---------------------------------------------------------------- baking and packing (CPU)

@@ -19,7 +19,6 @@ SUB = 8  # spring steps a frame
 SHAKES = {"handheld_still": "closeup", "handheld_gentle": "wedding", "handheld_restless": "zeek", "walking": "walk", "running": "run",
           "searching": "investigation", "car": "car_window", "rough_road": "bike_on_gravel", "spaceship": "spaceship"}  # fmt: skip
 SHAKE_FPS = 24.0
-FULL_FOV = math.radians(39.6)  # a 50 mm lens on full frame: what the recorded shakes look right at
 
 
 def smooth(x):

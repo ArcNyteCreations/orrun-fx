@@ -522,10 +522,6 @@ def value_at(ch, t: float):
     return sample(ch, t)[0]
 
 
-def rate_at(ch, t: float):
-    return sample(ch, t)[1]
-
-
 def _hash01(i: int, seed: int) -> float:
     x = (int(i) * 0x9E3779B97F4A7C15 + int(seed) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
     x ^= x >> 30

@@ -108,6 +108,7 @@ def test_swap_keeps_name_wires_and_shared_settings(e):
     assert r["dropped_wires"] == ["g.geometry → bl.geometry"]
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_wire_dots_boxes_notes_and_layout_keep_the_simulation(e):
     e.build()
     sim = e.sim

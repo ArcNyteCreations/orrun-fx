@@ -370,11 +370,8 @@ def test_a_cage_is_viewed_through_bricks_like_any_field_and_keeps_its_creases_sh
 def test_the_core_builds_a_cage_from_its_subdivided_mesh_like_the_recipe():
     """Bricks are built in the compiled core: a cage compiles to a "mesh" node (exact BVH distance, pseudonormal
     sign) beside the program, round as an offset, and matches the recipe's own distance."""
-    from orrunfx.core import native
     from orrunfx.unified import sdf_native
 
-    if not native.wants("sdf_eval", None):
-        pytest.skip("compiled core not built")
     e = _caged()
     n = e.field_edit_op("hull_edit", "extrude", "hull.+x", 0.02)["node"]
     for f in (e.field(n), e.field("hull_edit")):
@@ -384,5 +381,5 @@ def test_the_core_builds_a_cage_from_its_subdivided_mesh_like_the_recipe():
         assert prog is not None and len(meshes) == 1
         lo, hi = (np.asarray(v, np.float64) for v in f.bounds())
         q = np.random.default_rng(2).uniform(lo - 0.02, hi + 0.02, (20000, 3))
-        got = sdf_native.distance(f, prog, None, meshes)(q)
+        got = sdf_native.distance(f, prog, meshes)(q)
         np.testing.assert_allclose(got, f.distance(q), atol=1e-9)

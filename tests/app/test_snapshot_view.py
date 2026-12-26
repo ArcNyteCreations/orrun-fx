@@ -33,6 +33,7 @@ def test_over_the_cap_every_kth_particle_is_drawn_the_same_ones_each_frame():
     assert S.fluid_view(X[:0], V[:0], cap=100)[0].shape == (0, 3)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_snapshot_says_how_many_particles_there_are(monkeypatch):
     e = Engine()
     e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")

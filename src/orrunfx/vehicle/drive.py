@@ -21,7 +21,6 @@ from .solve import UP, Car, Lead, Order, Tow, Train, quat_z, turned
 MODES = ("follow path", "simulate")
 SETTLE = 1.0  # s it stands before the shot, so that it starts at rest on its springs
 MOST_DRIFT = math.radians(38.0)
-PATH_CELL = 0.02  # of the wheelbase: how finely the path is read
 KEYED = ("speed", "offset", "steer", "steer_blend", "brake", "hand_brake", "motor", "drift", "overshoot", "banking", "grip",
          "wheel_spin", "stick", "move", "turn")  # fmt: skip
 

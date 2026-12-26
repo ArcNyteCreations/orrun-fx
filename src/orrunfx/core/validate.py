@@ -104,8 +104,6 @@ def particle_estimate(fluid) -> int:
     return n
 
 
-RIGID_ENGINES = ("slang", "newton")
-HAIR_ENGINES = ("slang", "warp")
 
 
 def check_engine_settings(values: dict) -> None:
@@ -116,9 +114,6 @@ def check_engine_settings(values: dict) -> None:
     for f in fields(Settings):
         if isinstance(f.default, bool) and f.name in values and not isinstance(values[f.name], bool):
             raise ValueError(f"{f.name} is true or false")
-    for name, engines in (("rigid_engine", RIGID_ENGINES), ("hair_engine", HAIR_ENGINES)):
-        if name in values:
-            check_choice(values[name], engines, name.replace("_", " "))
 
 
 def validate_scene(scene, known: set | None = None) -> None:

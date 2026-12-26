@@ -307,7 +307,6 @@ THEME = {"name": "classic", "appearance": "dark"}
 # by the scene. Dark is the look. Light swaps the stage (the empty studio behind the shot and the ink drawn
 # straight on it) and, in Stage, the glass (LIGHT_GLASS). frost_alpha keeps text on either glass at 4.5:1.
 # "system" follows the computer's dark/light setting.
-APPEARANCES = ("dark", "light", "system")
 STAGE_INK = {"vp.tank": "text.dim", "vp.tank.back": "text.faint", "vp.label": "text.dim", "vp.cursor": "text",
              "vp.poly": "pipe.poly", "vp.splat": "pipe.splat", "vp.wire": "text.dim"}
 LIGHT_STAGE = {

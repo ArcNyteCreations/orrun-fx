@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from . import nodegraph as G
 
 SETTING_COMMANDS = ("reset_params", "list_setting_presets", "save_setting_preset", "apply_setting_preset", "delete_setting_preset")
-SETTING_READS = ("list_setting_presets",)
 PRESET_FORMAT = 1
 LIGHTING = "lighting"  # the kind of a preset that holds a shot's lights, world and exposure
 # where a thing is and what it is joined to: a preset keeps the ones of the thing it is put on

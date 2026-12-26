@@ -845,7 +845,7 @@ class CharacterSolver:
         got = hairdo.grow(c.package, under_helm(c.armor, c.hairstyle, c.package)) if run.face is not None else None
         if got is None:
             return
-        run.hair = hairdo.Mover(got, run.ch.skeleton.bind[self._head(run)], self.fps, gravity, self.device)
+        run.hair = hairdo.Mover(got, run.ch.skeleton.bind[self._head(run)], self.fps, gravity)
         run.hair.start(run.world[self._head(run)])
 
     @staticmethod

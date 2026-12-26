@@ -19,6 +19,7 @@ def gate_run(tmp_path_factory):
     return engine, stats, usd
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("idx", range(7))
 def test_gate_check(gate_run, idx):
     engine, stats, _ = gate_run
@@ -26,6 +27,7 @@ def test_gate_check(gate_run, idx):
     assert passed, f"{name}: {detail}"
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_cache_written(gate_run):
     *_, usd = gate_run
     text = usd.read_text(encoding="utf-8")
@@ -35,6 +37,7 @@ def test_cache_written(gate_run):
 DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("device", DEVICES)
 def test_repeatable(device):
     from orrunfx.core.commands import Engine

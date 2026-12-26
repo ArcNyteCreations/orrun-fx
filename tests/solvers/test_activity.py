@@ -5,6 +5,7 @@ docs/SPARSE_SOLVERS.md "View- and influence-driven activation")."""
 import time
 
 import numpy as np
+import pytest
 import warp as wp
 from orrunfx_testing import check_speed
 
@@ -64,6 +65,7 @@ def xs(sim, village):
     return q[:3, :3].copy() if village == "a" else q[3:, :3].copy()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_off_screen_island_freezes_and_carries_on_when_seen():
     sim, ref = Simulation(villages()), Simulation(villages())
     assert sim.set_views([AT_A])
@@ -83,6 +85,7 @@ def test_off_screen_island_freezes_and_carries_on_when_seen():
     assert sim.stats()["rigid"]["frozen"]["bodies"] == 3  # now A waits
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_no_views_and_repeatable_runs_change_nothing():
     a, b = Simulation(villages()), Simulation(villages(repeatable=True))
     assert b.set_views([AT_A]) is False
@@ -105,6 +108,7 @@ def fire_far_away() -> Scene:
     return s
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_fire_out_of_view_freezes_and_saves_its_time():
     sim, ref = Simulation(fire_far_away()), Simulation(fire_far_away())
     for s in (sim, ref):

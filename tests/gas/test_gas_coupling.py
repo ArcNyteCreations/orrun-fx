@@ -6,22 +6,33 @@ import pytest
 import warp as wp
 
 from orrunfx.core.simulation import Simulation
-from orrunfx.gas.coupling import k_box_drag, k_rasterize_boxes
-from orrunfx.gas.solver import GasSettings, GasSolver
+from orrunfx.coupling.interfaces import BoxColliders
 from orrunfx.scene.scene import (AnimatedBox, Attachment, GasDomain, GasSource, Keyframe, RigidBox, Scene, Settings,
                                  Strap, Tank)
 
 wp.config.quiet = True
+pytestmark = pytest.mark.usefixtures("vulkan")
+
+
+def _box_in_gas(half, velocity=(0.0,) * 6):
+    """A scene's gas (0.8 m of still air, every tile awake) with one box in the middle of it."""
+    sc = Scene(settings=Settings(device="cpu"))
+    sc.add(GasDomain("air", lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), voxel_size=0.05, closed=()))
+    s = Simulation(sc).solvers["gas"]
+    g = s.gas.grid
+    g.set_tiles(np.ones(g.tiles_shape, bool))
+    s.set_colliders("b", BoxColliders(1, wp.array([wp.transform(wp.vec3(0.4, 0.4, 0.4), wp.quat_identity())], dtype=wp.transform),
+                                      wp.array([wp.vec3(half, half, half)], dtype=wp.vec3),
+                                      wp.array([wp.spatial_vector(*velocity)], dtype=wp.spatial_vector),
+                                      wp.zeros(1, dtype=wp.int32)))
+    return s, g
 
 
 def test_rasterized_box_is_solid_and_moves_its_faces():
-    s = GasSolver(GasSettings(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=0.05), device="cpu")
-    g = s.grid
-    g.set_tiles(np.ones(g.tiles_shape, bool))
-    xf = wp.array([wp.transform(wp.vec3(0.4, 0.4, 0.4), wp.quat_identity())], dtype=wp.transform)
-    half = wp.array([wp.vec3(0.1, 0.1, 0.1)], dtype=wp.vec3)
-    qd = wp.array([wp.spatial_vector(1.0, 0.0, -2.0, 0.0, 0.0, 0.0)], dtype=wp.spatial_vector)
-    wp.launch(k_rasterize_boxes, g.threads, [g.view, 1, xf, half, qd, g["solid"], g["su"], g["sv"], g["sw"]])
+    s, g = _box_in_gas(0.1, (1.0, 0.0, -2.0, 0.0, 0.0, 0.0))
+    pl = s.gas.r.plan()
+    s._rasterize(s.gas, pl)
+    pl.run()
     solid = g.dense("solid")
     assert solid.sum() == 4 ** 3  # 0.2 m cube = 4 voxels a side
     assert solid[8, 8, 8] == 1.0 and solid[3, 3, 3] == 0.0
@@ -31,20 +42,12 @@ def test_rasterized_box_is_solid_and_moves_its_faces():
 
 
 def test_drag_follows_relative_wind_and_air_density():
-    s = GasSolver(GasSettings(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=0.05), device="cpu")
-    g = s.grid
-    g.set_tiles(np.ones(g.tiles_shape, bool))
+    s, g = _box_in_gas(0.05)
     g.set_dense("u", np.full(g.shape, 5.0, np.float32))  # 5 m/s wind along +x
-    xf = wp.array([wp.transform(wp.vec3(0.4, 0.4, 0.4), wp.quat_identity())], dtype=wp.transform)
-    half = wp.array([wp.vec3(0.05, 0.05, 0.05)], dtype=wp.vec3)
-    qd = wp.zeros(1, dtype=wp.spatial_vector)
-    f, t = wp.zeros(1, dtype=wp.vec3), wp.zeros(1, dtype=wp.vec3)
 
     def drag(temp):
         g.set_dense("temperature", np.full(g.shape, temp, np.float32))
-        wp.launch(k_box_drag, 1, [g.view, g["u"], g["v"], g["w"], g["temperature"], 293.15, xf, half, qd,
-                                  wp.zeros(1, dtype=float), 0, 0.01, 1.0, f, t])
-        return f.numpy()[0].copy()
+        return s.reaction_forces("b").force.numpy()[0].copy()
 
     cold = drag(0.0)
     assert cold[0] == pytest.approx(0.5 * 1.2 * 1.05 * 0.01 * 25.0, rel=1e-3)  # 1/2 rho Cd A v^2

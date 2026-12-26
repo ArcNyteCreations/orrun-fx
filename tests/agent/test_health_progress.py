@@ -7,6 +7,8 @@ import asyncio
 
 from mcp import Client
 
+import pytest
+
 from orrunfx.core import progress
 from orrunfx.core.commands import Engine
 from orrunfx.mcp import live
@@ -24,6 +26,7 @@ def test_not_built_says_so():
     assert e.sim_health()["verdict"] == "not built"
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_good_run_is_ok_and_has_numbers():
     e = gate()
     e.step(6)
@@ -33,6 +36,7 @@ def test_a_good_run_is_ok_and_has_numbers():
     assert set(h["solvers"]["rigid"]["bodies"]) == {"light", "neutral", "heavy"}
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_body_through_the_floor_is_a_problem_with_a_hint():
     e = gate()
     e.step(1)
@@ -46,6 +50,7 @@ def test_a_body_through_the_floor_is_a_problem_with_a_hint():
     assert hit and hit[0]["hint"]
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_leaked_fluid_is_a_problem():
     e = gate()
     e.step(1)
@@ -57,6 +62,7 @@ def test_leaked_fluid_is_a_problem():
     assert any("leaked" in i["what"] for i in h["issues"]) and h["verdict"] == "problem"
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_step_reports_progress_per_frame():
     e = gate()
     seen = []
@@ -69,6 +75,7 @@ def test_step_reports_progress_per_frame():
     assert [s[:2] for s in seen] == [(1, 3), (2, 3), (3, 3)] and "contact sheet" in seen[-1][2]
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_mcp_clients_get_progress_notifications_and_no_ctx_argument():
     got = []
 
@@ -113,6 +120,7 @@ def test_live_calls_pass_the_apps_progress_on(tmp_path):
         s.stop()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_boxes_that_start_inside_each_other_are_a_problem():
     e = gate()
     e.translate_object("heavy", [-0.33, 0.0, 0.0])  # heavy now starts inside neutral

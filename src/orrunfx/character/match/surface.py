@@ -10,10 +10,9 @@ import numpy as np
 
 def query(V: np.ndarray, F: np.ndarray):
     """Closest points and rays on a mesh, on the CPU: the same answer on every PC, and the GPU stays free."""
-    from ...core import native
     from ...unified.meshquery import MeshQuery
 
-    return MeshQuery(V, F, engine_="core" if native.wants("MeshBvh") else "numpy")
+    return MeshQuery(V, F, engine_="core")
 
 
 def edges_of(F: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

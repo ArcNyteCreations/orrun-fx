@@ -31,6 +31,7 @@ def rendered(tmp_path_factory):
     return out, report
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_files_and_report(rendered):
     out, report = rendered
     names = {p.name for p in out.iterdir()}
@@ -41,6 +42,7 @@ def test_files_and_report(rendered):
     assert rate == 48_000 and x.shape[1] == 1 and np.all(np.isfinite(x))
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_sound_starts_at_the_impact_and_rings_at_the_bars_pitch(rendered):
     out, report = rendered
     ev = EventList.from_json(out / "events.json")
@@ -59,6 +61,7 @@ def test_sound_starts_at_the_impact_and_rings_at_the_bars_pitch(rendered):
     assert 0.01 < report["peak_pa"]["bar"] < 2000.0
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_listener_adds_distance_delay_and_falloff(tmp_path, rendered):
     out, report = rendered
     e = Engine(bar_scene())
@@ -122,6 +125,7 @@ def test_pcm_stems_share_one_gain(tmp_path):
     assert gain == 1.0
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_sound_gate_cli(tmp_path, capsys):
     from orrunfx.audio.modal import gate
 

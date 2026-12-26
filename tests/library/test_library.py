@@ -143,6 +143,7 @@ def test_every_built_in_item_can_be_looked_up_and_has_its_words():
         assert i["name"] and i["about"]
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_an_object_stands_at_the_point_with_its_solver_keys_and_modifiers():
     e = Engine()
     crate(e)

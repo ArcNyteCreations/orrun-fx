@@ -27,6 +27,7 @@ def engine():
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_nothing_set_draws_nothing(engine):
     s = snapshot(engine)
     assert MK.marks(engine.scene, s) == [] and MK.labels(engine.scene, s) == [] and MK.in_front(engine.scene, s) == []
@@ -39,6 +40,7 @@ def test_bounds_hold_the_shape(shape):
     assert len(p) % 2 == 0 and np.isfinite(p).all() and np.isclose(np.abs(p[:, 2]).max(), 0.9)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_each_display_setting(engine):
     s = snapshot(engine)
     n = lambda **p: len(MK.marks(engine.scene, s)) if engine.set_object_props("crate", p) else 0  # noqa: E731
@@ -55,6 +57,7 @@ def test_each_display_setting(engine):
     assert name == "crate" and len(tris) == 12 and MK.colour_of(engine.scene, "crate") == (1.0, 0.0, 0.0)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_motion_path_follows_the_recorded_frames(engine):
     frames = {}
     for f in range(8):

@@ -138,6 +138,7 @@ def test_discard_and_nothing_to_offer(app, tmp_path):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_clean_exit_deletes_this_sessions_frames_and_nothing_else(app, tmp_path):
     from orrunfx.app.main_window import MainWindow
 
@@ -159,6 +160,7 @@ def test_a_clean_exit_deletes_this_sessions_frames_and_nothing_else(app, tmp_pat
     assert other.exists() and len(R.leftovers(tmp_path)) == 1  # a crashed session can still carry on from its bake
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_clean_exit_keeps_a_cache_the_user_named(app, tmp_path):
     from orrunfx.app.main_window import MainWindow
 
@@ -214,6 +216,7 @@ def _baked_and_saved(folder, scene, app, process=False):
     return w
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("process", [False, True])
 def test_a_saved_scenes_bake_is_there_when_it_is_opened_again(app, tmp_path, process):
     auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
@@ -237,6 +240,7 @@ def test_a_saved_scenes_bake_is_there_when_it_is_opened_again(app, tmp_path, pro
     assert R.kept_file(scene, auto).with_suffix(".orc").exists()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_bake_the_saved_file_no_longer_matches_is_deleted_on_close(app, tmp_path):
     auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
     w = _baked_and_saved(auto, scene, app)
@@ -247,6 +251,7 @@ def test_a_bake_the_saved_file_no_longer_matches_is_deleted_on_close(app, tmp_pa
     assert not list(auto.glob("*.orc"))
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_unsaved_edits_do_not_cost_the_saved_scene_its_bake(app, tmp_path):
     auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
     w = _baked_and_saved(auto, scene, app)
@@ -255,6 +260,7 @@ def test_unsaved_edits_do_not_cost_the_saved_scene_its_bake(app, tmp_path):
     assert R.kept_file(scene, auto).with_suffix(".orc").exists()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_scene_that_cannot_be_opened_leaves_the_open_one_its_bake(app, tmp_path):
     auto, scene, bad = tmp_path / "autosave", tmp_path / "shot.orrun", tmp_path / "bad.orrun"
     bad.write_text("not json")
@@ -265,6 +271,7 @@ def test_a_scene_that_cannot_be_opened_leaves_the_open_one_its_bake(app, tmp_pat
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_kept_bakes_go_with_their_scene_file(app, tmp_path):
     auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
     _baked_and_saved(auto, scene, app).close()
@@ -312,6 +319,7 @@ def test_an_edit_still_waiting_counts_as_unsaved(app, tmp_path):
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("answer", ["discard", "recover"])
 def test_a_crash_with_a_saved_scenes_bake_open_does_not_lose_it(app, tmp_path, answer):
     auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
@@ -339,6 +347,7 @@ def test_a_crash_with_a_saved_scenes_bake_open_does_not_lose_it(app, tmp_path, a
     w.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_script_that_starts_another_scene_keeps_the_bake(app, tmp_path):
     auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
     w = _baked_and_saved(auto, scene, app)
@@ -347,6 +356,7 @@ def test_a_script_that_starts_another_scene_keeps_the_bake(app, tmp_path):
     assert R.kept_file(scene, auto).with_suffix(".orc").exists()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_building_the_sim_in_the_app_keeps_a_restored_bake(app, tmp_path):
     auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
     _baked_and_saved(auto, scene, app, process=True).close()

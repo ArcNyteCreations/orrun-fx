@@ -187,12 +187,6 @@ def region(render, w: int, h: int) -> tuple[int, int, int, int] | None:
     return None if (x0, y0, x1, y1) == (0, 0, w, h) else (x0, y0, min(x1, w) - x0, min(y1, h) - y0)
 
 
-def scene_frame(render, f: float) -> float:
-    """The scene's frame that output frame ``f`` shows (time stretching)."""
-    g = of(render)
-    return f if g["time_old"] == g["time_new"] else f * g["time_old"] / g["time_new"]
-
-
 def frame_pairs(render, frames: list[int]) -> list[tuple[int, int]]:
     """[(the file's number, the scene's frame)] for playing the scene frames ``frames`` with every-so-many and stretching."""
     g = of(render)

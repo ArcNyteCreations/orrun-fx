@@ -1,5 +1,7 @@
 # Plan: no silent numpy fallbacks in CI and render jobs (2026-12-18)
 
+**Superseded 2026-12-25** by [remove-numpy-fallback.md](remove-numpy-fallback.md): the numpy twins and their switches are gone.
+
 **Why.** `orrunfx.core.native` falls back to numpy twins when the `orrunfx_core` wheel is not installed. The GPU and
 render jobs (`slang-render.yml` and others) install the app with `pip install -e .` and never build the Rust core, so
 the real-head check's scan imports (`part_store`, `bake`) ran on numpy, mostly one core, 10-20 minutes each. Nothing

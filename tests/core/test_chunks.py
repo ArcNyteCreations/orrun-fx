@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import time
 
 import numpy as np
 import pytest
@@ -11,43 +10,34 @@ import warp as wp
 
 from orrunfx.core import chunks as K
 from orrunfx.core import native
-from orrunfx_testing import check_speed
 
 wp.config.quiet = True
-NATIVE = [False, True] if native.available() else [False]
 
 
 def cloud(n=200_000, seed=0):
     return np.random.default_rng(seed).normal(size=(n, 3)).astype(np.float32)
 
 
-@pytest.mark.parametrize("use_native", NATIVE)
-def test_chunk_bounds_match_plain_maths(use_native):
+def test_chunk_bounds_match_plain_maths():
     p = cloud(10_000)
-    lo, hi = native.chunk_bounds(p, 4096, use_native=use_native)
+    lo, hi = native.chunk_bounds(p, 4096)
     assert lo.shape == (3, 3)
     for c in range(3):
         np.testing.assert_array_equal(lo[c], p[c * 4096:(c + 1) * 4096].min(axis=0))
         np.testing.assert_array_equal(hi[c], p[c * 4096:(c + 1) * 4096].max(axis=0))
 
 
-@pytest.mark.skipif(not native.available(), reason="compiled core not installed")
-def test_kernels_give_the_same_bits_as_their_twins():
+def test_a_nan_marks_its_own_chunk_only():
     p = cloud()
-    p[7, 1] = np.nan  # a NaN makes that chunk's bounds NaN on that axis, both ways
-    for a, b in zip(native.chunk_bounds(p, 65536, True), native.chunk_bounds(p, 65536, False), strict=True):
-        assert np.array_equal(a, b, equal_nan=True)
-    assert np.isnan(native.chunk_bounds(p, 65536, True)[0][0, 1])
-    assert np.array_equal(native.morton_order(p, use_native=True), native.morton_order(p, use_native=False))
-    box = ([-1, -1, -1], [1, 1, 1])  # points outside the box clamp to its faces
-    assert np.array_equal(native.morton_order(p, *box, use_native=True), native.morton_order(p, *box, use_native=False))
-    assert len(native.chunk_bounds(np.zeros((0, 3), np.float32), 8, True)[0]) == 0
+    p[7, 1] = np.nan
+    lo, hi = native.chunk_bounds(p, 65536)
+    assert np.argwhere(np.isnan(lo)).tolist() == np.argwhere(np.isnan(hi)).tolist() == [[0, 1]]
+    assert len(native.chunk_bounds(np.zeros((0, 3), np.float32), 8)[0]) == 0
 
 
-@pytest.mark.parametrize("use_native", NATIVE)
-def test_morton_order_makes_chunks_compact(use_native):
+def test_morton_order_makes_chunks_compact():
     p = np.random.default_rng(3).random((4096 * 64, 3), dtype=np.float32)  # a cube, cut into 64 chunks
-    order = native.morton_order(p, use_native=use_native)
+    order = native.morton_order(p)
     assert sorted(order.tolist()) == list(range(len(p)))
     before = np.prod(np.subtract(*native.chunk_bounds(p, 4096)[::-1]), axis=1)
     after = np.prod(np.subtract(*native.chunk_bounds(p[order], 4096)[::-1]), axis=1)
@@ -157,21 +147,3 @@ def test_plan_memory_says_when_a_job_cannot_fit(tmp_path):
     assert ok["fits"] and ok["ram"] and ok["vram"] is None
     too_big = K.plan_memory(1 << 62, spill_dir=tmp_path)
     assert not too_big["fits"] and "free disk" in too_big["reason"]
-
-
-def test_phase2_gate_chunk_kernels_beat_numpy():
-    if not native.available():
-        pytest.skip("compiled core not installed")
-    p = cloud(2_000_000)
-    for name, call in (("chunk_bounds", lambda u: native.chunk_bounds(p, K.CHUNK, use_native=u)),
-                       ("morton_order", lambda u: native.morton_order(p, use_native=u))):
-        best = {}
-        for u in (True, False):
-            ts = []
-            for _ in range(3):
-                t = time.perf_counter()
-                call(u)
-                ts.append(time.perf_counter() - t)
-            best[u] = min(ts)
-        check_speed(best[False] / best[True] >= 1.5,
-                    f"{name}: compiled {best[True] * 1e3:.1f} ms vs numpy {best[False] * 1e3:.1f} ms (gate 1.5x)")

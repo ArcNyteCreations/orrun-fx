@@ -3616,7 +3616,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             # an edit keeps the frames before the first one it changes (core/simcache.py): the bake carries on from
             # the newest checkpoint before it; another scene's frames, or an edit at frame 0, start over
             try:
-                old = Scene.load(scene_file) if scene_file.exists() else None
+                old = Scene.load(scene_file) if scene_file.exists() and not simcache.made_on_old_rigid(scene_file) else None
             except (OSError, ValueError, KeyError, TypeError):
                 old = None
             kept = simcache.prepare_resume(p, old, self.scene, self.scene.settings.fps)
@@ -4040,8 +4040,7 @@ def _gas_dir(cache: Path) -> Path:
 
 
 def _burns(vdb: Path) -> tuple[bool, str]:
-    """Whether a gas VDB holds a flame grid (fire, not only smoke), and what that holds ("soot" or "flame"): as baked,
-    which a PC without Vulkan does with the simpler fire whatever the scene asks for."""
+    """Whether a gas VDB holds a flame grid (fire, not only smoke), and what that holds ("soot" or "flame"), as baked."""
     from ..gas.vdb import read_vdb
 
     try:

@@ -136,7 +136,7 @@ def calls(w, name):
 
 
 @pytest.fixture
-def window(app):
+def window(app, vulkan):
     w = MainWindow(end_frame=12, engine=FakeCreateEngine())
     w.resize(1500, 950)
     w.show()
@@ -306,6 +306,7 @@ def test_panel_without_character_shows_empty_state(app):
     assert STEPS == 100 and Qt.Horizontal  # sliders are in hundredths of a sigma
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_the_skin_page_sets_the_nodes(app, tmp_path, monkeypatch):
     """Creator > Skin on the real engine: sliders, swatches, colours and peoples land on the character's skin nodes, each one
     undo step, and the page follows undo and changes made in the graph."""

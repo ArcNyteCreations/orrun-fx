@@ -17,6 +17,7 @@ from orrunfx.scene.scene import Attachment, FluidBlock, Garment, Panel, Scene, S
 wp.config.quiet = True
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_policy_falls_back_to_freeze_and_rejects_unknown_names():
     sim = Simulation(fire_far_away())
     sim.set_views([AT_A], policies={"rigid": "catch_up", "gas": "proxy"})
@@ -31,6 +32,7 @@ def test_policy_falls_back_to_freeze_and_rejects_unknown_names():
     assert Activity({}).policy.__doc__
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_policies_without_views_change_nothing():
     a, b = Simulation(fire_far_away()), Simulation(fire_far_away())
     b.set_views([AT_A], policies={"gas": "proxy"})
@@ -41,6 +43,7 @@ def test_policies_without_views_change_nothing():
     np.testing.assert_array_equal(a.solvers["rigid"].body_transforms(), b.solvers["rigid"].body_transforms())
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_fire_out_of_view_runs_as_a_cheap_proxy():
     sim, ref = Simulation(fire_far_away()), Simulation(fire_far_away())
     for s in (sim, ref):
@@ -68,6 +71,7 @@ def test_a_fire_out_of_view_runs_as_a_cheap_proxy():
     assert abs(g.gas.time - ref.solvers["gas"].gas.time) < 1e-6  # time of skipped proxy frames caught up
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_fire_out_of_view_catches_up_once_seen():
     sim = Simulation(fire_far_away())
     sim.step(4)
@@ -93,6 +97,7 @@ def pond_far_away() -> Scene:
     return s
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_liquid_out_of_view_freezes_and_catches_up():
     sim = Simulation(pond_far_away())
     f = sim.solvers["fluid"]
@@ -160,6 +165,7 @@ def hair_far_away(x: float):
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_hair_out_of_view_freezes_and_catches_up():
     e, ref = hair_far_away(100.0), hair_far_away(100.0)
     e.step(1)
