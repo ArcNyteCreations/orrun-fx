@@ -103,6 +103,7 @@ class BakedFrames:
         for name, x in _worn(engine.scene, f.get("cloth", {}), cloth_faces, parts, still).items():
             if (c := s.characters.get(x["of"])) is not None:
                 c.setdefault("outfit", {})[name] = x
+                s.cloth[name] = x
         return s
 
 
