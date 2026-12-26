@@ -37,10 +37,11 @@ SKIN = 2500  # points of a surface that are looked at for gaps and overlaps
 SHELL = 0.002  # half the thickness of a sheet that shuts nothing in, of its size
 MOST_SHELL = 0.001  # [m]
 _ROUND = [np.array(w, float) * r for r, k in ((1.2, (1, 3)), (2.2, (1,))) for w in np.ndindex(3, 3, 3) for w in [np.array(w) - 1] if np.abs(w).sum() in k]
+SWEEPS = 256  # solids that one group of threads solves together: many contacts among few things take a long row of dispatches otherwise
 LOOK = 15  # frames between two looks at whether they lie still
 SLOW = 0.01  # of its size: what lies still has moved less than this since the last look, and
 CREEP = 0.002  # [m] less than this
-CALM = ((1.0, 0.9), (3.0, 0.7), (5.0, 0.4))  # [s] from then on slow things keep only this share of their speed in a frame
+CALM = ((1.0, 0.9), (2.5, 0.7), (4.0, 0.4))  # [s] from then on slow things keep only this share of their speed in a frame
 TOUCH = 1e-4  # [m] gaps smaller than this are none
 OVERLAP = 1e-4
 DEEP = 0.03  # of its size: what is deeper inside something than this is raised out of it before the fall
@@ -531,6 +532,7 @@ def fall(things: list[Thing], statics: list, *, gravity: float = 9.81, density: 
     rim = np.array([max(np.linalg.norm(local[i], axis=1).max() for i in ids) for ids in groups])[np.repeat(np.arange(len(groups)), [len(g) for g in groups])]
 
     core.whole = whole = Whole(core, bodies, groups, rim)
+    core.sweeps = n <= SWEEPS
     core.break_rounds = 1  # (the holds never let go, so there is nothing to solve again)
 
     def poses() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -724,7 +726,7 @@ def settle(things: list[Thing], still: list, *, plane: float | None = 0.0, shape
                 room = max(1, room - len(hulls) // 4)
             under += [Part(h, h.com, friction=how.get("friction", 0.5), bounce=how.get("bounce", 0.0)) for h in hulls]
         bottom = -math.inf if plane is not None else min([s.lo[2] for _i, s in near] or [lo[2]]) - 4.0 * float(sizes.max())
-        last = grow == 8.0
+        last = grow == 8.0 or (len(near) == len(still) and not any(s.size > TILE * small or s.land for _i, s in near))  # (nothing is cut off)
 
         def here(p, q, where=round_each, bottom=bottom, last=last):
             if p[:, 2].min() < bottom:
