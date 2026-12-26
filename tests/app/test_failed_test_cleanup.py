@@ -15,6 +15,13 @@ pytest.importorskip("PySide6")
 APP_CONFTEST = Path(__file__).with_name("conftest.py")
 
 
+def _env() -> dict[str, str]:
+    """This run's environment without its own settings; the copied conftest imports helpers that lie beside tests/app."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ORRUNFX_") and k != "PYTEST_ADDOPTS"}
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (str(APP_CONFTEST.parents[1]), env.get("PYTHONPATH", "")) if p)
+    return env
+
+
 def test_a_failed_tests_widgets_are_freed_in_its_own_teardown(tmp_path):
     (tmp_path / "conftest.py").write_text(APP_CONFTEST.read_text())
     (tmp_path / "test_two.py").write_text(
@@ -38,7 +45,7 @@ def test_a_failed_tests_widgets_are_freed_in_its_own_teardown(tmp_path):
         "    assert False\n\n"
         "def test_next_sees_it_freed_in_the_failed_tests_teardown():\n"
         "    assert alive_after_teardown == [False]\n")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("ORRUNFX_") and k != "PYTEST_ADDOPTS"}
+    env = _env()
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
                           "-p", "no:rerunfailures", "test_two.py"], capture_output=True, text=True,
@@ -76,7 +83,7 @@ def test_closed_windows_are_taken_apart_on_the_gui_thread(tmp_path):
         "def test_they_went_on_this_thread():\n"
         "    stop.set()\n"
         "    assert freed_here == [True] * 5\n")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("ORRUNFX_") and k != "PYTEST_ADDOPTS"}
+    env = _env()
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
                           "-p", "no:rerunfailures", "test_two.py"], capture_output=True, text=True,
@@ -88,7 +95,7 @@ def test_a_worker_never_collects_a_window_the_test_dropped(tmp_path):
     """The window is garbage before the clean-up starts, and a worker is allocating (a segfault on PR 699)."""
     (tmp_path / "conftest.py").write_text(
         APP_CONFTEST.read_text()
-        + "\n\ndef pytest_sessionfinish():\n    assert gc.isenabled(), 'collection stays off after the app tests'\n")
+        + "\n\ndef pytest_sessionfinish():\n    import gc\n\n    assert gc.isenabled(), 'collection stays off after the app tests'\n")
     (tmp_path / "test_two.py").write_text(
         "import gc, threading, time\n"
         "from PySide6.QtWidgets import QApplication, QWidget\n"
@@ -113,7 +120,7 @@ def test_a_worker_never_collects_a_window_the_test_dropped(tmp_path):
         "def test_they_went_on_this_thread():\n"
         "    stop.set()\n"
         "    assert freed_here == [True] * 5\n")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("ORRUNFX_") and k != "PYTEST_ADDOPTS"}
+    env = _env()
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
                           "-p", "no:rerunfailures", "test_two.py"], capture_output=True, text=True,

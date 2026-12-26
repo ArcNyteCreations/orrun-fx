@@ -221,6 +221,8 @@ def find_mask(rgba: np.ndarray, threshold: float = 0.0, shadow: bool = True) -> 
         m = rgba[..., 3] > (threshold or 0.5)
     else:
         d, _back, noise, cut = _apart(rgba, shadow)
+        if d.max() < 0.01:  # one flat colour: what is left is rounding, which differs between machines
+            raise TraceError("no feather stands out from the background; try a picture with a plain backdrop, or change Threshold")
         m = d > (threshold or min(max(noise, 0.05), 0.35 * cut))
         if not threshold:  # a pale quill or tip counts where it hangs on to what clearly stands out, the soft rim doesn't
             sure = d > max(cut, noise)

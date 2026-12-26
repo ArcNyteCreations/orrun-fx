@@ -100,10 +100,11 @@ def blackbody_table() -> np.ndarray:
 gas_grids = volume_grids  # the snapshot's gas volume as orrunrender.volume grids (render/orrun.py)
 
 
-def _looks(viewport) -> tuple:
+def _looks(viewport) -> frozenset:
+    """Every object's look, for a scene key (a set: those are compared by what is in them, all else by which object it is)."""
     from ...core.scene_objects import looks
 
-    return looks(getattr(getattr(viewport, "scene", None), "graph", None))
+    return frozenset(looks(getattr(getattr(viewport, "scene", None), "graph", None)))
 
 
 def _window(viewport):

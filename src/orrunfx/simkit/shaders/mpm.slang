@@ -101,6 +101,8 @@ void st9(float* p, int i, float3x3 m)
 }
 
 static const uint GONE = 0x80000000u;  // mat bit: the particle left the grid (fell past kill_z)
+static const uint WAIT_ONE = 0x1000u;  // with GONE: how many more substeps it stays out, in the bits over the material's slot
+static const uint WAITS = 0x7FFFF000u;
 
 // hash entry of block b, -1 when no particle claimed it this substep
 int find_entry(MpmSim s, int3 b) { return find_key(s.hkey, s.hmask, s.hmask + 1, b); }
@@ -649,7 +651,15 @@ void mpm_g2p(uint3 t: SV_DispatchThreadID)
 {
     MpmSim s = *pc.s;
     int i = int(t.x) + pc.off;
-    if (i >= s.n || (s.mat[i] & GONE) != 0u) return;
+    if (i >= s.n) return;
+    uint wait = s.mat[i];
+    if ((wait & GONE) != 0u)
+    {
+        if ((wait & WAITS) == 0u) return;
+        wait -= WAIT_ONE;  // a pour's particle whose moment in this call is still to come
+        s.mat[i] = (wait & WAITS) != 0u ? wait : wait & ~GONE;
+        return;
+    }
     float dt = pc.dt;
     float3 x = ld3(s.x, i);
     float3 g = (x - origin(s)) * s.inv_dx;

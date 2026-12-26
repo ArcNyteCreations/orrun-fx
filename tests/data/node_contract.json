@@ -9783,6 +9783,37 @@
    ]
   }
  },
+ "transform_geometry@2": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "group": "",
+   "pivot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotate": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "translate": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
  "uv_tangent@1": {
   "inputs": [
    "uv"
