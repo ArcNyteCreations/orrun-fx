@@ -57,6 +57,7 @@ async def call(client, name, args):
     return r.structured_content.get("result", r.structured_content) if r.structured_content else None
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_every_recipe_in_the_guide_runs_through_mcp():
     async def run():
         async with Client(create_server()) as c:
@@ -92,6 +93,7 @@ def test_errors_reach_the_agent_with_the_reason():
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_agent_runs_the_gate_through_mcp_alone():
     """The end-to-end check each release runs with Claude and Hermes, here with an in-process client."""
 

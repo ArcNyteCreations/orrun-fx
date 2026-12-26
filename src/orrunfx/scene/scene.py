@@ -55,12 +55,6 @@ class Settings:
     # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
     # False in files saved before format 24: there they pass through each other, as saved.
     sims_together: bool = True
-    # rigid bodies and breakables: "slang" (solvers/rigid_slang.py, the sims' own GPU device) or "newton" (Newton's
-    # XPBD on Warp). "newton" in files saved before format 24, whose shots were made with it.
-    rigid_engine: str = "slang"
-    # Hair Objects' fibres: "slang" or "warp", the same method on either (hair/solver.py). "warp" in files saved
-    # before format 24. A machine without a Vulkan device for the sims always takes "warp".
-    hair_engine: str = "slang"
     # the sea's full water places itself round what is in it (flip/patches.py), and water takes the faster pressure solve.
     # False in files saved before format 32: there the Water's box is the piece of sea simulated, as saved.
     open_water: bool = True
@@ -852,12 +846,9 @@ class GasDomain:
     advection: str = "conservative"
     # light of a free colour (docs/EFFECTS.md): {strength, source, colour, colour2}; empty = only the fire's own
     glow: dict = field(default_factory=dict)
-    # which GPU engine runs it: "simkit" (Slang on Vulkan, any GPU) or "warp" (the Warp engine scenes before
-    # format 11 used; kept so they bake as saved, until the off-Warp plan retires it)
-    engine: str = "simkit"
     # subgrid turbulence: "deardorff" mixes heat and smoke into the air the way real turbulent plumes do (eddy
     # viscosity as FDS, NIST SP 1018; Gas Domain version 3's default); "none" = the grid's own mixing only (older
-    # scenes: hot columns rise without spreading). Simkit engine only.
+    # scenes: hot columns rise without spreading)
     subgrid: str = "none"
     # how the smoke is drawn: "soot" (dark, albedo 0.5: the look before Gas Domain version 3) or "smoke" (wood
     # smoke and steam, albedo ~0.9; version 3's default). orrunrender.volume.GAS_LOOKS
@@ -867,14 +858,14 @@ class GasDomain:
     flame_brightness: float = 1.0
     # how fuel burns: "simple" (anywhere hot enough, for as long as there is fuel: fires before Gas Domain version 4)
     # or "oxygen" (only where it meets air, until the air is used up: thin sheets round a dark core, soot that glows by
-    # its real temperature and burns off at the edge; docs/PYRO.md "Burning with oxygen"). Simkit engine only.
+    # its real temperature and burns off at the edge; docs/PYRO.md "Burning with oxygen")
     combustion: str = "simple"
     # the voxels the air and its pressure are solved on: "full" (``voxel_size``) or "fast" (twice that, with smoke,
     # heat and fire still on ``voxel_size`` and small swirls put back; docs/PYRO.md "Fine fire over coarser air")
     air: str = "full"
     # how the air's own motion is carried: "maccormack" (one back-trace a step: swirls and vortex rings fade within
     # a few voxels' travel) or "flow_map" (Leapfrog Flow Maps, Sun et al. 2025: swirls keep their strength, rings
-    # travel; experimental, not a node parameter yet: docs/PYRO.md). Simkit engine only.
+    # travel; experimental, not a node parameter yet: docs/PYRO.md)
     velocity_advection: str = "maccormack"
     # time: the gas lives this many times faster than the shot (0.5 = slow motion); steps never fewer than min_steps
     time_scale: float = 1.0
@@ -896,7 +887,7 @@ class GasDomain:
     @property
     def fire(self) -> str:
         """What the flame channel holds, for whoever draws it: "soot" (ppm, glows by Planck's law) or "flame"."""
-        return "soot" if self.combustion == "oxygen" and self.engine == "simkit" else "flame"
+        return "soot" if self.combustion == "oxygen" else "flame"
 
 
 @dataclass

@@ -38,7 +38,6 @@ from ..anim import curve as _C
 from ..anim import keys as _K
 
 INTERPOLATIONS = ("constant", "linear", "smooth", "ease")  # the classic four (menus); bezier + easings: anim.keys
-ALL_INTERPOLATIONS = _K.ALL_INTERPS
 MAX_KEYS = _K.MAX_KEYS
 MAX_EXPR = 2000
 AXES = "xyz"

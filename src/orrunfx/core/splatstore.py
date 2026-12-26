@@ -202,12 +202,11 @@ def from_surfels(centres, normals, radii, albedo, opacity=None, positions: str =
 
 
 # -- plain arrays: the frame cache and the store file ----------------------------------------------------------
-FORMAT = "orrunfx.splats/1"
 _BLOCKS = ("surface", "hair")
 
 
 def to_arrays(store: SplatStore) -> dict[str, np.ndarray]:
-    """The store as named plain arrays (records as (n, 20) uint8), for the frame cache and ``save``.
+    """The store as named plain arrays (records as (n, 20) uint8), for the frame cache.
     The order map is a conversion aid and is left out, so a store read back draws in stored order."""
     out: dict[str, np.ndarray] = {"chunk": np.array([store.blocks()[0].chunk if store.blocks() else CHUNK], np.int64)}
     for name in _BLOCKS:
@@ -245,21 +244,6 @@ def from_arrays(arrays: dict) -> SplatStore:
             raise ValueError(f"{name} block: hair parameters and records differ in length")
         blocks[name] = b
     return SplatStore(blocks["surface"], blocks["hair"])
-
-
-def save(store: SplatStore, path) -> None:
-    """Write the store as an uncompressed .npz (format "orrunfx.splats/1"): what Orrun Render's
-    ``orrunrender.splatfile`` reads, without importing Orrun FX."""
-    from ..scene.scene import atomic_savez
-
-    atomic_savez(path, {"format": np.array(FORMAT), **to_arrays(store)})
-
-
-def load(path) -> SplatStore:
-    with np.load(path, allow_pickle=False) as z:
-        if "format" not in z.files or str(z["format"]) != FORMAT:
-            raise ValueError(f"{path}: not a splat store (format {FORMAT})")
-        return from_arrays({k: z[k] for k in z.files if k != "format"})
 
 
 def from_splatset(splats, rest_points, posed_points=None, material=None, shell=None, kind=None, hair=None,

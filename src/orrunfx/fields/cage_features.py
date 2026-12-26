@@ -187,11 +187,6 @@ def view(r, shape: str) -> CageView:
     return cv
 
 
-def is_cage(r, shape: str) -> bool:
-    n = r.nodes.get(shape)
-    return n is not None and n.get("kind") == "cage"
-
-
 def _loop_pts(cv: CageView, f: int) -> np.ndarray:
     fv = cv.cage.faces[f]
     pts = []

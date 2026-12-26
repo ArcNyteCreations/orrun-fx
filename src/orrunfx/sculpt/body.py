@@ -147,9 +147,6 @@ class BodyState:
         j = self.ch.skeleton.index(joint)
         return (self.world if posed else self.rest_world)[j][:3, :3]
 
-    def is_rest(self) -> bool:
-        return not self.pose and not self.activations
-
     def key(self) -> str:
         import json
 
@@ -479,4 +476,3 @@ class SculptedBody:
         return self.state.key() + "|" + "|".join(
             f"{ly.name}:{ly.tissue}:{ly.opacity}:{ly.driver}:" + ",".join(f"{k}={g.digest()}" for k, g in ly.grids.items())
             for ly in self.layers)  # fmt: skip
-

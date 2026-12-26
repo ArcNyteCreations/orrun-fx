@@ -53,6 +53,7 @@ def test_a_camera_deleted_meanwhile_is_a_plain_error(e):
         camera_at(e.scene, 0, out)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_moving_a_camera_keeps_the_simulation(e):
     e.create_object("rigid_box", "crate", position=[0, 0, 1], half_extents=[0.2, 0.2, 0.2])
     ids = chain(e)
@@ -151,6 +152,7 @@ def test_a_crash_shakes_later_and_softer_far_away(e):
     assert 10 <= a <= 12 and b - a == pytest.approx(12, abs=1) and small == pytest.approx(big * 0.5 ** (50 / 20), rel=0.35)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_blows_come_from_the_simulation(e):
     e.create_object("rigid_box", "crate", position=[0, 0, 1.5], half_extents=[0.25, 0.25, 0.25])
     m = M.Motion(e.scene)

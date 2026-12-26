@@ -38,6 +38,7 @@ def _node(d, name):
     return next(i for i, n in enumerate(d.nodes) if n.name == name)
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("ext", ["usdc", "abc", "glb", fbx()])
 def test_a_recorded_sim_goes_out_as_it_was_recorded(engine, tmp_path, ext):
     _sim(engine)
@@ -81,6 +82,7 @@ def test_recorded_cloth_goes_out_as_it_was_recorded(engine, tmp_path, ext):
             assert max(cKDTree(a).query(b)[0].max(), cKDTree(b).query(a)[0].max()) < 1e-5
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_only_some_frames_and_plain_refusals(engine, tmp_path):
     _sim(engine)
     out = engine.export_scene(str(tmp_path / "s.abc"), start=1, end=3)
@@ -137,6 +139,7 @@ def test_the_camera_goes_out_as_it_came_in(engine, tmp_path):
     assert np.allclose(np.asarray(ca.focal) / ca.width, np.asarray(cb.focal) / cb.width, rtol=1e-6)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_camera_move_never_runs_a_sim_again(engine, tmp_path):
     _sim(engine, 2)
     before, sim = simcache.sim_key(engine.scene), engine.sim
@@ -187,6 +190,7 @@ def test_names_scale_offset_and_speed_of_file_geometry(engine, tmp_path):
         engine.geometry(n, frame=1.0)
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("ext", ["usdc", "abc"])
 def test_one_recorded_frame_keeps_its_number(engine, tmp_path, ext):
     _sim(engine, 3)
@@ -218,6 +222,7 @@ def test_sizes_of_points_go_out():
     assert np.allclose(gather.shapes_of(g, [])["dots"].widths, [0.02, 0.04, 0.06])
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_keying_the_camera_by_hand_never_runs_a_sim_again(engine):
     _sim(engine, 2)
     sim = engine.sim

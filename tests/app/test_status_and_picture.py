@@ -9,7 +9,10 @@ from dataclasses import replace
 
 from test_object_ops import app, settle, w  # noqa: F401 - fixtures
 
+import pytest
 
+
+@pytest.mark.usefixtures("vulkan")
 def test_an_edit_keeps_the_water_on_screen(app, w):
     w.load_preset("fluid_tank_gate")
     settle(app, w)

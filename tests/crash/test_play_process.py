@@ -31,6 +31,7 @@ def _worker():
     return e, w, frames, crashes
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_play_matches_in_process_and_an_edit_starts_again_in_the_same_process():
     e, w, frames, _ = _worker()
     ref = Engine()
@@ -58,6 +59,7 @@ def test_play_matches_in_process_and_an_edit_starts_again_in_the_same_process():
         w.shutdown()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_crash_in_play_is_reported_and_play_carries_on(monkeypatch):
     monkeypatch.setenv("ORRUNFX_CHECKPOINT_SECONDS", "0")
     monkeypatch.setenv("ORRUNFX_TEST_CRASH_AT", "3")
@@ -74,6 +76,7 @@ def test_a_crash_in_play_is_reported_and_play_carries_on(monkeypatch):
         w.shutdown()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_refused_edit_keeps_the_play_process():
     e, w, frames, _ = _worker()
     try:
@@ -87,6 +90,7 @@ def test_a_refused_edit_keeps_the_play_process():
         w.shutdown()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_an_edited_key_carries_play_on_from_the_checkpoint_before_it(monkeypatch):
     """C4 (docs/plans/sims-cache-boxless.md): play keeps the frames before the first one an edit changes and carries
     on from the newest checkpoint before it; its frames equal a fresh run of the edited scene."""

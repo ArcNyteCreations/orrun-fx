@@ -352,6 +352,7 @@ def test_forces_and_boxes_ride():
     assert np.allclose(s.rotation, [-90, 0, 0], atol=1e-4)  # in the tilted box's frame, so that it still blows up
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_on_a_falling_box():
     e, _, b = two()
     e.create_object("rigid_box", "crate", position=[0.5, 0, 2], half_extents=[0.1] * 3)

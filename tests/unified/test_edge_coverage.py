@@ -14,7 +14,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from orrunfx.core import native
 from orrunfx.unified import bricks as B
 
 CELL = 0.01
@@ -202,39 +201,3 @@ def test_every_knife_pocket_crease_cell_has_planes(on_grid):
         _check(st, dist, creases, skip=saddles)
     ep = st.levels[0].edge_planes
     assert ((ep[:, 0] & 4) > 0).sum() > 100 and ((ep[:, 0] & 4) == 0).sum() > 100  # concave and convex
-
-
-@pytest.mark.skipif(not native.has("brick_edges"), reason="orrunfx_core (compiled core) not installed")
-def test_compiled_core_borrows_the_same_planes():
-    """``brick_edges`` (Rust) has the bits of ``find_edges`` sampling the same program, pass 3 included, on a
-    knifed block whose creases sit near cell faces."""
-    from splatchar.model.recipe import Recipe
-
-    from orrunfx.unified import sdf_native as S
-
-    nodes = {
-        "bx": {"kind": "box", "size": [0.3, 0.24, 0.2], "transform": {"translate": [0.0013, 0.001, 0.0011]}},
-        "cut": {"kind": "box", "size": [0.12, 0.1, 0.2], "transform": {"rotate": [0, 0, 2],
-                                                                       "translate": [0.0207, 0.0103, 0.0802]}},
-        "kn": {"kind": "subtract", "children": ["bx", "cut"]},
-    }
-    m = Recipe(name="kn", nodes=nodes, root="kn")
-    a = B.BrickStore.from_field(m, CELL)
-    twin = B.BrickStore.from_distance(S.distance(m), m.bounds(), CELL, lipschitz=m.lipschitz(), use_native=False)
-    assert np.array_equal(a.levels[0].edge_cell, twin.levels[0].edge_cell)
-    assert np.array_equal(a.levels[0].edge_planes, twin.levels[0].edge_planes)
-    # and pass 3 ran: some records are borrowed (the twin without it has fewer)
-    calls = []
-    orig = B._borrow_planes
-
-    def spy(*args, **kw):
-        out = orig(*args, **kw)
-        calls.append(len(out[0]))
-        return out
-
-    B._borrow_planes = spy
-    try:
-        B.BrickStore.from_distance(S.distance(m), m.bounds(), CELL, lipschitz=m.lipschitz(), use_native=False)
-    finally:
-        B._borrow_planes = orig
-    assert calls and calls[0] > 10

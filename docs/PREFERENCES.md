@@ -69,7 +69,6 @@ A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 | Viewport | Anti-Aliasing Samples | `viewport.msaa` | 8 | 0, 2, 4, 8, 16 | live |
 | Viewport | Supersampling | `viewport.supersample` | True |  | live |
 | Viewport | Shadow Resolution | `viewport.shadow_size` | 4096 | 1024, 2048, 4096, 8192 | live |
-| Viewport | Vertical Sync | `viewport.vsync` | True |  | next start |
 | Viewport | Shading at Start | `viewport.start_shading` | last | last, solid, lit, debug | live |
 | Viewport | Field of View | `viewport.fov` | 40.0 | 10–120 ° | live |
 | Viewport | Show Grid | `viewport.grid` | True |  | live |

@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .inherit import inherit_discrete, inherit_value, normalise_weights, trait_rng
+from .inherit import inherit_discrete, inherit_value, trait_rng
 from .species import Species, height_of, human_species
 
 FORMAT = "splatchar-family/2"
@@ -624,7 +624,3 @@ class Family:
             "order": self.order(),
             "members": [self.summary(mid) for mid in self.order()],
         }
-
-    def weights_of(self, mid: str) -> list[float]:
-        m = self.members[mid]
-        return normalise_weights(m.weights).tolist() if m.parents else []

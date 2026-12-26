@@ -60,7 +60,7 @@ Out: flexing arms, bushings, chains, gears, breaking parts, building detailed pa
 
 ## Results (2026-12-25)
 
-Tests: `tests/vehicle/test_suspension.py`, `test_commands.py`, `tests/app/test_vehicle_ui.py`.
+Tests: `tests/vehicle/test_suspension.py`, `test_vehicle_commands.py`, `tests/app/test_vehicle_ui.py`.
 
 | # | Measured |
 |---|---|

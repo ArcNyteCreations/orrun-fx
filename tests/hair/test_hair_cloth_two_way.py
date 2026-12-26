@@ -5,11 +5,14 @@ so a garment rests on the hair instead of pushing through it to the skin."""
 import logging
 
 import numpy as np
+import pytest
 
 from orrunfx.coupling.coupler import Coupler, CouplingMode, CouplingRule
 from orrunfx.hair import Strands
 from orrunfx.hair.cloth_contact import GAP, ClothContact
 from orrunfx.hair.solver import FibreParams, FibreSolver
+
+pytestmark = pytest.mark.usefixtures("vulkan")
 
 R = 4e-5
 
@@ -41,8 +44,8 @@ def _sheet(z: float, size=0.4, cells=20):
 def test_hair_resting_on_cloth_hands_it_its_weight():
     """Gate: soft fibres lying on a still sheet press on it with the weight of their free points (the roots
     hold the rest), straight down, on the points under them."""
-    s = FibreSolver(_lying(), FibreParams(hold=0.0, youngs_scale=1e-3), device="cpu")
-    s.cloth = ClothContact("cpu")
+    s = FibreSolver(_lying(), FibreParams(hold=0.0, youngs_scale=1e-3))
+    s.cloth = ClothContact()
     th = 1e-3
     pts, tri = _sheet(-(0.5 * th + R + GAP))
     for _ in range(24):
@@ -59,8 +62,8 @@ def test_hair_resting_on_cloth_hands_it_its_weight():
 
 
 def test_no_contact_no_force():
-    s = FibreSolver(_lying(), FibreParams(hold=1.0), device="cpu")
-    s.cloth = ClothContact("cpu")
+    s = FibreSolver(_lying(), FibreParams(hold=1.0))
+    s.cloth = ClothContact()
     pts, tri = _sheet(-0.3)
     s.cloth.set_surface(pts, np.zeros_like(pts), tri, np.full(len(tri), 1e-3))
     s.step(1 / 24)

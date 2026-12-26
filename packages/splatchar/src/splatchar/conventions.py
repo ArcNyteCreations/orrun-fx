@@ -13,7 +13,6 @@ FORMAT_VERSION = "0.2"
 READABLE_FORMAT_VERSIONS = ("0.1", "0.2")
 
 METERS_PER_UNIT = 1.0
-UP_AXIS = "Z"
 FRONT = (0.0, -1.0, 0.0)  # the character looks down -Y
 LEFT = (1.0, 0.0, 0.0)  # the character's left hand is on +X
 REST_POSE = "A-pose"  # Anny's rest pose: arms down about 45 degrees, feet on Z = 0
@@ -22,7 +21,6 @@ TIME_CODES_PER_SECOND = 24.0
 # Layers of a package, weakest first. The root layer sublayers them strongest first.
 LAYERS = ("geo", "rig", "anatomy", "splats", "looks")
 BINARY_LAYERS = {"splats": "usdc"}  # v0.2: written as binary crate files
-REQUIRED_LAYERS = ("geo", "rig")
 
 # Prim layout under the root /<Name> (a SkelRoot)
 GEO = "Geo"
@@ -72,7 +70,6 @@ ROUGHNESS = "primvars:splatchar:roughness"  # float, 0..1
 SPECULAR = "primvars:splatchar:specular"  # float, 0..1 (F0 scale, 0.5 = 4% skin default)
 NORMAL = "primvars:splatchar:normal"  # float3, unit, in the triangle frame
 MELANIN = "primvars:splatchar:melanin"  # float, InsideOut's layered skin model
-HEMOGLOBIN = "primvars:splatchar:hemoglobin"  # float
 
 # Body model the package was built from. The file is always metres, Z up, -Y front,
 # A-pose; a model with other units or axes (MHR is centimetres, Y up) is converted on load.

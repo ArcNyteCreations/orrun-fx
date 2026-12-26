@@ -14,12 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
-from orrunfx.core import native
-
 SRC = Path(__file__).resolve().parents[2] / "native" / "orrunfx-core" / "src"
-needs_native = pytest.mark.skipif(not native.available(), reason="orrunfx_core (compiled core) not installed")
 
 
 def test_every_pyfunction_body_runs_through_guard():
@@ -53,7 +48,7 @@ calls = {
     "sdf_eval loop": lambda: c.sdf_eval('{"root": 0, "nodes": [{"kind": "offset", "child": 0, "amount": 1}]}',
                                         np.zeros((4, 3))),
     "sdf_eval mesh index": lambda: c.sdf_eval('{"root": 0, "nodes": [{"kind": "mesh", "mesh": 0}]}', np.zeros((4, 3)),
-                                              [(np.zeros((3, 3)), np.array([[0, 1, 7]]))]),
+                                              [(np.zeros((3, 3)), np.array([[0, 1, 7]], np.int64))]),
     "brick_build huge grid": lambda: c.brick_build('{"root": 0, "nodes": [{"kind": "sphere", "radius": 1}]}',
                                                    [0.0, 0.0, 0.0], 1.0, 2, 4.0, 1.0, 1.8, True, True, [0, 0, 0],
                                                    [2**19, 2**19, 2**19], 1000),
@@ -82,13 +77,13 @@ calls = {
     "bc7_decode other mode": lambda: c.bc7_decode(np.zeros((1, 16), np.uint8)),
     "bc4_encode shape": lambda: c.bc4_encode(np.zeros((2, 15), np.float32)),
     "winding_inside face out of range": lambda: c.winding_inside(np.zeros((1, 3)), np.zeros((3, 3)),
-                                                                 np.array([[0, 1, 3]])),
-    "voxel_fill negative face": lambda: c.voxel_fill(np.zeros((3, 3)), np.array([[0, 1, -1]]), [0.0] * 3, [1.0] * 3,
+                                                                 np.array([[0, 1, 3]], np.int64)),
+    "voxel_fill negative face": lambda: c.voxel_fill(np.zeros((3, 3)), np.array([[0, 1, -1]], np.int64), [0.0] * 3, [1.0] * 3,
                                                      [1, 1, 1]),
-    "voxel_fill huge grid": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]]), [0.0] * 3, [1.0] * 3, [2**40, 1, 1]),
-    "voxel_fill grid overflows": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]]), [0.0] * 3, [1.0] * 3,
+    "voxel_fill huge grid": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]], np.int64), [0.0] * 3, [1.0] * 3, [2**40, 1, 1]),
+    "voxel_fill grid overflows": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]], np.int64), [0.0] * 3, [1.0] * 3,
                                                       [2**40, 2**40, 1]),
-    "voxel_fill flat cells": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]]), [0.0] * 3, [1.0, 0.0, 1.0],
+    "voxel_fill flat cells": lambda: c.voxel_fill(np.eye(3), np.array([[0, 1, 2]], np.int64), [0.0] * 3, [1.0, 0.0, 1.0],
                                                   [1, 1, 1]),
     "quad_positions neighbour out of range": lambda: c.quad_positions(
         *(np.zeros((1, 3)) for _ in range(4)), np.ones(1), np.zeros(1, np.uint8), np.array([0, 1]), np.array([5]),
@@ -124,7 +119,6 @@ for name, call in calls.items():
 """
 
 
-@needs_native
 def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"

@@ -77,8 +77,9 @@ parameter. Gate `python -m orrunfx.hair.gate`, on a head and on a four-legged cr
 
 ### H2: fibre solver
 
-Built (`hair/solver.py`, node **Fibre Solver**; kernels in `simkit/shaders/hair.slang`). Without a Vulkan device the
-same solver runs on Warp (`hair/solver_warp.py`), and `tests/hair/test_hair_engines.py` holds the two together. One
+Built (`hair/solver.py`, node **Fibre Solver**; kernels in `simkit/shaders/hair.slang`). It needs
+a Vulkan driver, and the app says so where there is none. `tests/hair/test_hair_engines.py` holds it to the answers of
+the Warp solver it was ported from, saved before that one was removed. One
 GPU thread runs one fibre. Each substep it
 predicts with gravity and air drag toward the wind, then makes a few banded solves of that fibre's
 whole implicit system: inertia, bending, style hold, stretch and body contact. The matrix is the same
@@ -299,7 +300,7 @@ within 2°; vanes are within 5° of flat at rest.
 
 **H7a, hair touching hair (built).** The Fibre Solver has three new parameters: **Hair friction**, **Hair
 volume** and **Hair squash**. At their defaults (0, 0, 0.25) they are off, and old files behave as before
-(`ADDED_PARAMS`). They run a grid pass after every substep (`hair/contact.py`, `HairGrid`). Hair-on-hair contact
+(`ADDED_PARAMS`). They run a grid pass after every substep (`hair/contact.py`, `SlangHairGrid`). Hair-on-hair contact
 is a crowd effect, so it is done on a grid, not pair by pair. Petrovic et al. 2005 and McAdams et al. 2009 are
 background for the approach only.
 

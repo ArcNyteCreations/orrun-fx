@@ -17,6 +17,8 @@ from orrunfx.hair.solver import (
     FibreSolver,
 )
 
+pytestmark = pytest.mark.usefixtures("vulkan")
+
 
 def _straight(kind: str, S: int = 3, n: int = 9, length: float = 0.02, normal=(0.0, 0.0, 1.0)) -> Strands:
     P = np.zeros((S, n, 3))
@@ -51,8 +53,7 @@ def test_a_falling_fibre_settles_at_its_real_terminal_speed(kind):
     fibre falling broadside never bends, and a fibre with no root at all leaves the float32 banded solve badly
     conditioned in its free drift, which never happens to rooted hair.)"""
     st = _straight(kind)
-    s = FibreSolver(st, FibreParams(air=1.0, drag=0.0, hold=0.0, damping=0.0, substeps=8, youngs_scale=1e-3),
-                    device="cpu")
+    s = FibreSolver(st, FibreParams(air=1.0, drag=0.0, hold=0.0, damping=0.0, substeps=8, youngs_scale=1e-3))
     m = s.mass.numpy()
     m[m == 0] = m[m > 0].min()  # let the roots go: the whole fibre falls freely
     s.mass.assign(m)
@@ -70,8 +71,7 @@ def test_a_feather_falls_slowly_face_on_and_fast_edge_on(face_on):
     shape each substep, so this holds however the feather turns."""
     k = KINDS["feather"]
     st = _straight("feather", normal=(0.0, 0.0, 1.0) if face_on else (0.0, 1.0, 0.0))
-    s = FibreSolver(st, FibreParams(air=1.0, drag=0.0, hold=0.0, damping=0.0, substeps=8, youngs_scale=1e-3),
-                    device="cpu")
+    s = FibreSolver(st, FibreParams(air=1.0, drag=0.0, hold=0.0, damping=0.0, substeps=8, youngs_scale=1e-3))
     seg = 0.02 / 8
     length = np.tile(np.r_[seg / 2, np.full(7, seg), seg / 2], 3)
     m = k.density * np.pi * k.radius_root**2 * length  # free every point, each with its true mass
@@ -87,8 +87,8 @@ def test_a_feather_falls_slowly_face_on_and_fast_edge_on(face_on):
 
 def test_air_off_is_the_old_solver():
     st = _straight("hair")
-    a = FibreSolver(st, FibreParams(wind=(2.0, 0, 0)), device="cpu")
-    b = FibreSolver(st, FibreParams(wind=(2.0, 0, 0), air=0.0), device="cpu")
+    a = FibreSolver(st, FibreParams(wind=(2.0, 0, 0)))
+    b = FibreSolver(st, FibreParams(wind=(2.0, 0, 0), air=0.0))
     for _ in range(6):
         a.step(1 / 24)
         b.step(1 / 24)
@@ -205,7 +205,7 @@ def test_far_from_the_origin_hair_moves_as_at_the_origin():
     far = Strands(st.points + np.float32([1000.0, -1000.0, 200.0]), st.counts, st.width, st.normal, st.kind,
                   st.root_tri, st.root_uvw, st.ids)
     p = FibreParams(hold=0.2, air=1.0, drag=0.0, wind=(0.0, 2.0, 0.0))
-    a, b = FibreSolver(st, p, device="cpu"), FibreSolver(far, p, device="cpu")
+    a, b = FibreSolver(st, p), FibreSolver(far, p)
     for _ in range(24):
         a.step(1 / 24)
         b.step(1 / 24)

@@ -139,12 +139,6 @@ def xyz_to(img_xyz: np.ndarray, space: str = "srgb") -> np.ndarray:
     return (img_xyz @ m.T).astype(np.float32)
 
 
-def spectrum_to_srgb(lam: np.ndarray, values: np.ndarray) -> np.ndarray:
-    """Linear sRGB of an emission spectrum sampled on the 1 nm table grid (for tests and checks)."""
-    _, xyz, _ = tables()
-    return (np.asarray(values) @ xyz) @ XYZ_TO_SRGB.T
-
-
 def blackbody_srgb(temperature: float, luminance: float) -> np.ndarray:
     """Linear sRGB of a blackbody normalised to the given luminance (its RGB-render stand-in)."""
     lam, xyz, _ = tables()

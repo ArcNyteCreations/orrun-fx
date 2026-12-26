@@ -26,7 +26,7 @@ def wait(app, cond, timeout=120):
 
 
 @pytest.fixture
-def window(app):
+def window(app, vulkan):
     w = MainWindow(end_frame=48)
     w.resize(1400, 900)
     w.show()

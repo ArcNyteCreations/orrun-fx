@@ -29,6 +29,7 @@ def run(scene: Scene, frames: int, bvh: bool, monkeypatch) -> tuple[np.ndarray, 
     return sim.solvers["fluid"].x.numpy(), sim.solvers["rigid"].body_transforms()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_boxes_bit_identical_with_and_without_the_bvh(monkeypatch):
     s = boxes_scene(25)
     s.settings.sleep = False
@@ -38,6 +39,7 @@ def test_boxes_bit_identical_with_and_without_the_bvh(monkeypatch):
     np.testing.assert_array_equal(a[1], b[1])
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_fracture_pieces_bit_identical_with_and_without_the_bvh(monkeypatch):
     """Convex pieces with sharp corners: the bounds must hold their whole grown shape, not just r past them."""
     s = Scene(settings=Settings(device="cpu", sleep=False), tank=Tank((0, 0, 0), (1.2, 0.6, 1.0)))
@@ -70,6 +72,7 @@ def test_padded_radius_holds_every_point_a_particle_counts_as_inside():
     assert inside.any() and np.linalg.norm(q[inside], axis=1).max() <= R
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.serial
 def test_far_colliders_cost_little(monkeypatch):
     """Speed gate: 400 boxes, nearly all far from the water."""

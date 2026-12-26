@@ -17,9 +17,8 @@ Per substep:
 Bending is a compliant XPBD constraint on the second difference of three points against the groomed
 shape's (expressed in a frame carried down the fibre), with compliance l^3 / (E I): the stiffness of
 a real rod of the fibre's radius and Young's modulus, so a straight fibre sags like Euler-Bernoulli
-says (the gate checks it). The method runs on two engines: solver_slang.py (Vulkan, shaders/hair.slang) and
-solver_warp.py (where there is no Vulkan device, and the reference the tests compare with). Bodies are signed distance grids that move rigidly; the anatomical rig's
-deforming body query replaces them when it lands (docs/HAIR.md, H2 and coordination).
+says (the gate checks it). It runs on the sims' Vulkan device: solver_slang.py and shaders/hair.slang.
+Bodies are signed distance grids that move rigidly; the anatomical rig's deforming body query replaces them when it lands (docs/HAIR.md, H2 and coordination).
 """
 
 from __future__ import annotations
@@ -110,52 +109,21 @@ class FibreParams:
     quiet_time: float = 0.5  # s still before a fibre sleeps
 
 
-def engine_class(engine: str | None = None):
-    """The solver class of an engine: "slang" (the sims' Vulkan device), "warp", or None for the first that runs here."""
-    if engine is None:
-        engine = "slang" if _has_sim_device() else "warp"
-    if engine == "slang":
-        from .solver_slang import SlangFibreSolver
-
-        return SlangFibreSolver
-    if engine != "warp":
-        raise ValueError(f"hair engine must be 'slang' or 'warp', not {engine!r}")
-    from .solver_warp import WarpFibreSolver
-
-    return WarpFibreSolver
-
-
-def _has_sim_device() -> bool:
-    from ..simkit.device import sim_device
-
-    try:
-        sim_device()
-    except Exception as exc:  # noqa: BLE001 - no usable GPU driver, whatever it says
-        log.warning("no Vulkan device for the hair (%s); Warp takes it", exc)
-        return False
-    return True
-
-
 class FibreSolver:
     """Simulates fibres (a ``Strands`` with the same point count per fibre). Roots follow ``set_roots``;
-    the body follows ``set_body``. This class holds what every engine shares; making one gives the solver of the
-    engine asked for (``engine_class``)."""
+    the body follows ``set_body``. This class holds the fibres and what is said of them; making one gives the
+    solver that steps them (solver_slang.py), which needs a Vulkan device."""
 
     ckpt_borrowed = ("air_field", "liquid", "air_forces")  # the gas and the water of other solvers (core/checkpoint.py)
 
-    def __new__(cls, *args, engine: str | None = None, **kw):
-        return super().__new__(engine_class(engine) if cls is FibreSolver else cls)
+    def __new__(cls, *args, **kw):
+        if cls is FibreSolver:
+            from .solver_slang import SlangFibreSolver as cls  # noqa: N813
+        return super().__new__(cls)
 
-    # what an engine provides: arrays with numpy(), assign() and shape (width 0 = int32, 1 float, 3 vec3, 4 quat)
+    # what the solver provides: arrays with numpy(), assign() and shape (width 0 = int32, 1 float, 3 vec3, 4 quat)
     def _arr(self, data, width: int):
         raise NotImplementedError
-
-    @staticmethod
-    def _device() -> str:
-        """The Warp device beside the solver (its own on the Warp engine; where fields from Warp solvers live)."""
-        import warp as wp
-
-        return "cuda" if wp.get_cuda_device_count() else "cpu"
 
     def _zeros(self, count: int, width: int):
         return self._arr(np.zeros((count, width) if width > 1 else count), width)
@@ -166,14 +134,12 @@ class FibreSolver:
     def _make_grid(self, params, radius, seg):
         raise NotImplementedError
 
-    def __init__(self, strands: Strands, params: FibreParams | None = None, body: SdfGrid | None = None,
-                 device: str | None = None, engine: str | None = None):
+    def __init__(self, strands: Strands, params: FibreParams | None = None, body: SdfGrid | None = None):
         self.p = params or FibreParams()
         n = strands.uniform()
         if n is None or n < 3:
             raise ValueError("the fibre solver needs every fibre to have the same number of points (at least 3)")
         self.n, self.S = n, len(strands)
-        self.device = device or self._device()
         P = strands.grid().astype(np.float64)
         seg = np.linalg.norm(P[:, 1:] - P[:, :-1], axis=2)  # (S, n-1)
         rad = strands.width.reshape(self.S, n).astype(np.float64)
@@ -249,7 +215,7 @@ class FibreSolver:
         self._rest_vn = self._arr(self._vane_frame(P, self._rest_N, n0).reshape(-1, 3), 3)
         self.air_forces: Any = None  # the scene's force objects (coupling.forces.ForceField), set by set_air_forces
         self.force_row = 0  # and its row of weights there
-        self.air_field = None  # a gas solver's moving air (gas.coupling.GasField), set by set_air_field
+        self.air_field = None  # the gas solver whose moving air it feels, set by set_air_field
         self.cloth = None  # a cloth mesh the fibres stay clear of (hair/cloth_contact.ClothContact)
         self.heat = None  # fibre temperature and char in hot gas (hair/heat.Heat), made on the first hot field
         self.liquid = None  # water the fibres get wet in (coupling.liquid.LiquidField), set by set_liquid_field
@@ -343,8 +309,8 @@ class FibreSolver:
         self.body_rot = np.asarray(rot_xyzw, float)
 
     def set_air_field(self, field) -> None:
-        """Feel a gas solver's moving air (smoke, a blast, wind in a gas domain): a ``gas.coupling.GasField``
-        on this solver's device, or None for still air (plus ``params.wind``)."""
+        """Feel a gas solver's moving air (smoke, a blast, wind in a gas domain): the
+        ``solvers.gas.GasDomainSolver``, or None for still air (plus ``params.wind``)."""
         self.air_field = field
 
     def set_air_forces(self, field, name: str = "") -> None:

@@ -58,7 +58,7 @@ MAX_PASSES = 100_000  # a for-each or repeat zone runs at most this many passes 
 MAX_BAKE_FRAMES = 100_000
 MAX_SIM_FRAMES = 20_000  # frames one cook of a simulation zone may run to catch up
 OVER = ("piece", "point", "primitive", "object", "copy")
-_I_RE = re.compile(r"\bI\b")
+
 
 
 @dataclass(frozen=True)
@@ -241,14 +241,6 @@ def _end_deps(run: G._Run, end: str) -> list[str]:
     if begin_of(run, end) is None:  # not paired: reads its wires, and its cook says what is missing
         return [e["from"] for s in run.g.type_of(end).inputs for e in run.incoming(end, s.name)]
     return _plan(run, end)[1]
-
-
-def _uses_i(run: G._Run, steps: list[str]) -> bool:
-    key = ("uses_i", tuple(steps))
-    got = run.memo.get(key)
-    if got is None:
-        got = run.memo[key] = any(_I_RE.search(t) for k in steps for t in run.g.nodes[k].get("expr", {}).values())
-    return got
 
 
 def identity(run: G._Run, end: str) -> str:

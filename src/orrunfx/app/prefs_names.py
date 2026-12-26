@@ -77,7 +77,6 @@ NAMES: dict[str, str] = {
     "choice.viewport.textures.full": "Full",
     "choice.viewport.textures.neural": "Neural (Low Memory)",
     "setting.viewport.texture_budget": "Texture Memory Budget",
-    "setting.viewport.vsync": "Vertical Sync",
     "setting.viewport.start_shading": "Shading at Start",
     "choice.viewport.start_shading.last": "Last Used",
     "choice.viewport.start_shading.solid": "Solid",
@@ -171,7 +170,6 @@ TIPS: dict[str, str] = {
     "setting.viewport.textures": "Rendered: auto keeps full textures until the budget, then compresses the biggest "
                                  "props neurally (baked in the background); neural compresses every textured prop",
     "setting.viewport.texture_budget": "GPU memory surface textures may take before Auto compresses them",
-    "setting.viewport.vsync": "Show whole frames only, never a torn one (may cap the frame rate at the screen's)",
     "setting.viewport.start_shading": "The viewport shading the app opens with",
     "setting.viewport.fov": "Field of view of the viewport camera (40° is about a 50 mm lens on full frame)",
     "setting.viewport.grid": "Draw the floor grid in the viewport",

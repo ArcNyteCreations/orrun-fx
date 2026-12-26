@@ -334,12 +334,6 @@ def pack_rgb(c: np.ndarray) -> np.ndarray:
     return (r | (g << np.uint32(11)) | (b << np.uint32(22))).ravel()
 
 
-def unpack_rgb(u: np.ndarray) -> np.ndarray:
-    u = np.asarray(u, np.uint32)
-    q = np.stack([(u & 2047) / 2047.0, ((u >> 11) & 2047) / 2047.0, (u >> 22) / 1023.0], -1)
-    return 4.0 * q * q
-
-
 # -- the moons' surfaces ------------------------------------------------------------------------------------------------
 def _slopes(height: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Slope east and north of a height map in radii."""

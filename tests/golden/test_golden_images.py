@@ -168,6 +168,7 @@ def test_view_mode_still_frame(app, request, mode):
 
 
 # -- reference shots: simulation + render --------------------------------------------------------------
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 @pytest.mark.parametrize("preset, frames", [("fluid_tank_gate", 24), ("heavy_splash", 12), ("dam_break", 18)])
 def test_reference_shot(app, request, preset, frames):

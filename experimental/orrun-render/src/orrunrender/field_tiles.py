@@ -43,7 +43,6 @@ DIRS = 6
 AXES = ((1, 2), (0, 2), (0, 1))  # in-tile axes (u, v) of each facing axis
 NEIGHBOURS = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if x or y or z],
                       np.int64)
-BLOCK_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8, "bc6h": 16, "f16": 96, "r32f": 64}
 CODEC_WIDTH = {"bc7": 3, "bc5": 2, "bc4": 1, "bc6h": 3, "f16": 3, "r32f": 1}
 # FR6: physical values as floats (BC6H_UF16, plain f16 in 4x4 blocks, one float32 a texel)
 FLOAT_CODECS = ("bc6h", "f16", "r32f")

@@ -594,7 +594,7 @@ def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
     return out
 
 
-def _sim_cook(ctx, inputs, p, v2: bool, engine: str | None = "warp"):
+def _sim_cook(ctx, inputs, p, v2: bool):
     from .solver import FibreParams, FibreSolver, SdfGrid
 
     fib = _need(inputs, ctx, "fibres")
@@ -631,7 +631,7 @@ def _sim_cook(ctx, inputs, p, v2: bool, engine: str | None = "warp"):
             pad = 0.1 * size + 4 * vox
             grid = SdfGrid.from_surface(MeshSurface(body.P, tris), lo - pad, hi + pad, vox)
             rest = body.P.copy()
-        state = _SimState(key, FibreSolver(st, params, body=grid, engine=engine), rest, start)
+        state = _SimState(key, FibreSolver(st, params, body=grid), rest, start)
         if v2:
             state.skin_n = _root_skin_normals(st, body, ctx)
         _SIM_CACHE[ctx.node_id] = state
@@ -743,9 +743,9 @@ def _hair_sim_v3(ctx, inputs, p):
       outputs=[Socket("fibres", "geometry")], time_dependent=True, version=4,
       upgrade=dict, params=_V3_PARAMS, defaults=_V3_DEFAULTS)
 def _hair_sim_v4(ctx, inputs, p):
-    """As version 3, on the sims' own GPU device (Vulkan) where there is one. The same method: fibres end within half a
-    millimetre of version 3's, but not on the same bits."""
-    return _sim_cook(ctx, inputs, p, v2=True, engine=None)
+    """As version 3. It was the first on the sims' own GPU device (Vulkan); every version runs there now (scene format 47),
+    and versions 1 to 3 end within half a millimetre of where they did."""
+    return _sim_cook(ctx, inputs, p, v2=True)
 
 
 @node("hair_scales", "Scale Layering", "hair", "hair",

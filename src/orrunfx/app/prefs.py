@@ -146,7 +146,6 @@ SETTINGS: tuple[Setting, ...] = (
     S("viewport.msaa", "viewport", "choice", 8, choices=(0, 2, 4, 8, 16), group="quality"),
     S("viewport.supersample", "viewport", "bool", True, group="quality"),
     S("viewport.shadow_size", "viewport", "choice", 4096, choices=(1024, 2048, 4096, 8192), group="quality"),
-    S("viewport.vsync", "viewport", "bool", True, restart=True, group="quality"),
     S("viewport.textures", "viewport", "choice", "auto", choices=("auto", "full", "neural"), group="quality"),
     S("viewport.texture_budget", "viewport", "int", 2048, 64, 65536, 64, "MB", group="quality"),
     S("viewport.film_preview", "viewport", "bool", True, group="quality"),
@@ -286,9 +285,6 @@ class Preferences:
 
     def __getitem__(self, key: str) -> Any:
         return self.get(key)
-
-    def is_default(self, key: str) -> bool:
-        return key not in self.values
 
     def set(self, key: str, value: Any) -> bool:
         """Change a setting (checked and clamped); True when it changed. Watchers run, then the store saves if

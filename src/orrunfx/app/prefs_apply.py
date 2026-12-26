@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What each preference does: one applier per key, run at start and again whenever the value changes.
 
-``before_app(prefs)`` sets what must be in place before Qt or the maths libraries start (vsync, threads, the
+``before_app(prefs)`` sets what must be in place before Qt or the maths libraries start (threads, the
 components folder, the compute device); ``attach(window, prefs)`` wires the rest to a MainWindow and applies every
 value at once. tests/app/test_prefs.py checks that every setting in prefs.SETTINGS has an applier here, so no
 setting is ever a placeholder.
@@ -101,7 +101,6 @@ class Link:
             "viewport.supersample": self._supersample,
             "viewport.textures": self._textures, "viewport.texture_budget": self._textures,
             "viewport.film_preview": self._film_preview,
-            "viewport.vsync": lambda v: None,  # before_app: needs a new GL context
             "viewport.start_shading": self._start_shading, "viewport.fov": self._fov,
             "viewport.grid": lambda v: window.viewport.set_display("grid", v),
             "viewport.solid_light": self._solid, "viewport.matcap": self._solid, "viewport.matcap_tint": self._solid,

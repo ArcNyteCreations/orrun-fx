@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Breakable bonds for the Slang rigid solver: the same ``Bond`` list the Newton one takes (destruction/glue.py),
+"""Breakable bonds for the rigid solver: a list of ``Bond`` (destruction/bonds.py)
 as the arrays shaders/rigid.slang reads."""
 
 from __future__ import annotations

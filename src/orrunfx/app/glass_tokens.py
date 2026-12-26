@@ -24,10 +24,8 @@ import re
 CUT = 10  # the one top-left corner cut of a panel ("chamfer" token); buttons use CUT_SMALL
 CUT_SMALL = 6
 RIM_PX = 1.0  # the lit 1 px rim line (Qt and GPU)
-BEVEL_PX = 6.0  # the glass band inside the rim ("rim.width")
 REFRACT_PX = 3.0  # refraction only inside this rim band (2-4 px, judges)
 REFRACT_SHIFT = 1.5  # px of backdrop shift at the very edge of the band
-ROW_PX = 24  # row height ("size.row"); click targets stay MIN_TARGET (32)
 
 # --- blur and the luminance probe --------------------------------------------------------------------------------
 BLUR_SCALE = 2  # the blur runs at half resolution
@@ -36,20 +34,15 @@ BLUR_OFFSET = 1.0
 PROBE_SMOOTH = 0.15  # per-frame moving-average weight of a panel's backdrop luminance
 PROBE_STEPS = 8  # the smoothed luminance is quantised to this many steps (no shimmer)
 BED_ALPHA = (0.70, 0.92)  # text-bed opacity over the darkest / brightest backdrop
-GLASS_MAX_LUMA = 0.18  # the frosted body is clamped grey below this luminance: glass never turns light (dark mode)
 
 # --- light (the rim reads the scene's key light; this is the fallback when the scene has none) ---------------------
 LIGHT_DIR = (-0.6, -0.8)  # screen space, from the top left
-GLINT_PX = 14.0  # one static glint where the top-left cut meets the top rim; never moves
 
 # --- text --------------------------------------------------------------------------------------------------------
 ATLAS_PX = 1024  # glyph atlas page size (R8)
 SDF_MIN_PX = 18  # larger (or rotated) text is drawn from the SDF atlas; smaller from hinted bitmaps
 SDF_SPREAD = 6  # px of distance stored around an SDF glyph
 SDF_BASE_PX = 48  # SDF glyphs are rasterised at this size, then scaled
-FONT_LABEL = "font.label"  # token names of the two families (Rajdhani labels, JetBrains Mono numbers)
-FONT_VALUE = "font.readout"
-CARET_BLINK = False  # the caret never blinks (owner: no idle motion)
 
 # --- obsidian (bible v3 section 3, owner 2026-12-20: black volcanic glass, not a blue-grey gradient) ---------------
 # the dark appearance only; the Light appearance keeps its pale frost. Same numbers in the Qt painter (stage.glass)

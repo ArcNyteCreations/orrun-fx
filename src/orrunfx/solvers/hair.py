@@ -32,7 +32,7 @@ VIEW_FUR = 60_000  # fur fibres the viewport shows per Hair Object (an even pick
 class HairSolver:
     offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
     ckpt_borrowed = ("_field", "_forces")  # (core/checkpoint.py)
-    samples_gas = False  # takes a gas solver itself as its field (coupling/coupler.py)
+    samples_gas = True  # takes a gas solver itself as its field (coupling/coupler.py)
 
     def __init__(self, name: str = "hair"):
         self.name = name
@@ -49,9 +49,6 @@ class HairSolver:
         from ..hair.solver import FibreParams, FibreSolver
 
         self.device = device
-        engine = getattr(scene.settings, "hair_engine", "warp")
-        if engine not in ("slang", "warp"):
-            raise ValueError(f"settings.hair_engine must be 'slang' or 'warp', not {engine!r}")
         self.together = bool(getattr(scene.settings, "sims_together", False))
         self.fps = scene.settings.fps
         self.gravity = tuple(scene.settings.gravity)
@@ -70,9 +67,7 @@ class HairSolver:
             p = FibreParams(gravity=self.gravity, wind=tuple(h.wind), drag=0.0, air=float(h.air),
                             damping=float(h.damping), hold=float(h.hold), youngs_scale=float(h.stiffness),
                             substeps=1, hair_contact=hc if hc.on else None)
-            self.solvers[h.name] = FibreSolver(got[0], p, body=got[1], device=device,
-                                               engine=None if engine == "slang" else engine)
-        self.samples_gas = any(hasattr(s, "sim") for s in self.solvers.values())
+            self.solvers[h.name] = FibreSolver(got[0], p, body=got[1])
         for h in self.objects:  # bind any fur now, not on the first viewport frame
             self.fur(h.name, shown=0)
         self._calls = 0
@@ -162,15 +157,12 @@ class HairSolver:
         return self.missed
 
     def reset(self) -> None:
-        from ..hair.cloth_contact import WarpClothContact
+        from ..hair.solver import FibreSolver
 
         for h in self.objects:
-            s = self.solvers[h.name]
             fibres, body = self._grooms[h.name][:2]
-            self.solvers[h.name] = type(s)(fibres, s.p, body=body, device=self.device)
-            # Warp's cloth contact stands alone; the Slang one is made of the old solver's buffers, so the next
-            # handover makes a new one, as in a fresh build
-            self.solvers[h.name].cloth = s.cloth if isinstance(s.cloth, WarpClothContact) else None
+            # (its cloth contact was made of the old solver's buffers: the next handover makes a new one, as in a fresh build)
+            self.solvers[h.name] = FibreSolver(fibres, self.solvers[h.name].p, body=body)
         self._calls = 0
         self._acc = 0.0
         self._activity_reset()
@@ -200,7 +192,7 @@ class HairSolver:
 
         for s in self.solvers.values():
             if s.cloth is None:
-                s.cloth = ClothContact(self.device, engine="slang" if hasattr(s, "sim") else "warp")
+                s.cloth = ClothContact()
             s.cloth.set_surface(*surface)
 
     def surface_forces(self, source: str) -> np.ndarray | None:
@@ -341,8 +333,8 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
     if hair is None or not getattr(hair, "together", False) or any(r.target == "hair" for r in rules):
         return []
     out = [{"source": k, "target": "hair", "mode": "field"} for k in ("gas", "fluid") if k in solvers]
-    if "liquid" in solvers and all(hasattr(s, "sim") for s in hair.solvers.values()):
-        out.append({"source": "liquid", "target": "hair", "mode": "field"})  # read on the GPU, by the Slang fibres only
+    if "liquid" in solvers:
+        out.append({"source": "liquid", "target": "hair", "mode": "field"})
     if hasattr(solvers.get("cloth"), "surface"):
         out.append({"source": "cloth", "target": "hair", "mode": "lagged"})
     return out

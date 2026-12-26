@@ -197,12 +197,6 @@ def measure(obj: str = "hard", resolution: int = 256, particles: int = 1_000_000
         rep.row("splats", f"SplatStore ({pos} positions)", len(st), st.nbytes, area_cm2=area_cm2,
                 element="splat")
     del st
-    sp_dir = folder / "splats"
-    _, t = _timed(stream.build_splats, cen.astype(np.float32), scale.astype(np.float32), rot.astype(np.float32),
-                  albedo.astype(np.float32), opacity.astype(np.float32), folder=sp_dir, _open=False)
-    rep.conv("world splats", "splat stream folder", t, len(cen), "orrunfx.stream/1, all LOD levels")
-    rep.row("splats", "orrunfx.stream/1 splat folder (all LOD levels)", len(cen), folder_bytes(sp_dir), "disk",
-            area_cm2=area_cm2, element="splat")
 
     # field -> particles: a Geometry wire as particle sims hand it on
     P, t = _timed(_inside_points, f, particles, rng)

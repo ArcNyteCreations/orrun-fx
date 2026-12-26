@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from orrunfx.core.commands import Engine
 
@@ -40,6 +41,7 @@ def test_a_spring_steel_blade_is_as_stiff_as_beam_theory_says():
     assert 0.005 < peak < 0.014, ys
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_blade_through_its_wooden_grip_stays_put():
     """The tang sits inside the grip and the blade runs through the guard: the shell must not fight the wooden
     pieces it starts inside (they are joined, not colliding)."""
@@ -53,6 +55,7 @@ def test_a_blade_through_its_wooden_grip_stays_put():
     assert moved < 0.002, moved
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_solid_bounces_off_a_steel_shell_without_gaining_speed():
     """A 1.8 kg block hits a 3 mm steel plate (a mesh shell, edges welded) at 4 m/s. The block moves inside
     the shell's small steps, so it may leave slower than it came, never faster. With the reaction handed
@@ -79,6 +82,7 @@ def test_a_solid_bounces_off_a_steel_shell_without_gaining_speed():
     assert np.isfinite(x).all() and x[:, 1].min() > -0.02, x[:, 1].min()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_dropped_sword_falls_as_one_piece():
     """No vise: the wooden grip and guard fall and the blade, held by its tang in the grip, falls with them
     (before, its held points stayed put in the air, and the grip and guard pieces, modeled a few millimetres

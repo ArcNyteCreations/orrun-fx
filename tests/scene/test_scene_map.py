@@ -64,6 +64,7 @@ def test_shown_frame_positions_win_over_start_poses():
     np.testing.assert_allclose(p.lo, [10, 10, 10])
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_stepped_sim_moves_the_proxies():
     e = Engine()
     e.new_scene("fluid_tank_gate")

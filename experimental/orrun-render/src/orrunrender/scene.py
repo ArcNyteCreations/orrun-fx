@@ -237,7 +237,7 @@ class Gaussians:
     # writer's orrun:shell; 0 = two-sided. Surfels with subsurface are always one-sided.
     shell: np.ndarray | None = None
     # S2: (k,) rows per chunk, in order (sum = n); each chunk gets its own BVH in the renderer, under a top-level
-    # BVH over the chunks. None = one chunk. Streamed sets pass their Z-order chunks (orrunrender.streamed).
+    # BVH over the chunks. None = one chunk.
     chunks: np.ndarray | None = None
 
     def __post_init__(self) -> None:

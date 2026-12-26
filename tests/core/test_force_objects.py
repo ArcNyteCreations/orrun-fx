@@ -31,6 +31,7 @@ def test_every_preset_is_made_moved_saved_and_undone(preset, tmp_path):
     assert e.scene.to_dict()["forces"] == before["forces"] == []
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_keyframes_travel_with_the_force_into_the_simulation():
     e = Engine()
     e.create_force("wind", "w")
@@ -194,6 +195,7 @@ def test_a_force_alone_in_a_scene_plays(preset):
     assert e.sim.frame == 2
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("change", [{"type": "magnet"}, {"solids": False}])
 def test_solids_that_feel_no_force_move_as_without_it(change):
     ends = []

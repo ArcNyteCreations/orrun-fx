@@ -316,7 +316,7 @@ tests/core/test_field_collider.py).
 - **Liquid** (`k_field_push`): particles kept `radius + thickness` out, leaving with the part's velocity and a
   Coulomb slide. **Moulds:** a part with a `temperature` takes heat from liquid within half a spacing of its
   skin at the fluid's wall contact coefficient (`contact`), as the tank walls do, so poured metal sets against
-  a field mould. **Smoke** (`k_rasterize_fields`): cells whose centre is inside are solid, faces take the part's
+  a field mould. **Smoke** (`gas_rasterize_fields`): cells whose centre is inside are solid, faces take the part's
   velocity. **Cloth** (`k_field_push_free`): every free vertex is pushed out to its own radius + thickness after
   each substep.
 - Measured (4-core CPU container): a 200-cutter slab sampled at 3 mm; water resting on it never goes inside by

@@ -7,6 +7,7 @@ everywhere, or the scene is refused with a CommandError. Never a crash, never Na
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from orrunfx_strategies import in_range
@@ -43,6 +44,7 @@ def scenes(draw):
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 @settings(max_examples=examples(8))
 @given(scenes())
 def test_random_scenes_run_clean(e):

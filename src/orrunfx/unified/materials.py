@@ -31,7 +31,6 @@ from pathlib import Path
 
 import numpy as np
 
-from ..core import native
 from . import blocks as BC
 from . import colour as C
 from .colour_quality import DIRS, Tiles, _psnr, raster
@@ -413,20 +412,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-
 # -- a textured prop as brick stores -------------------------------------------------------------------------------
-def exact_mesh_distance(part: C.Part):
-    """The signed distance to a triangle mesh (welded): the closest point on its triangles through a BVH
-    (``meshquery``: the compiled core, numpy twin without it; the sign from the angle-weighted pseudo-normal there,
-    exact for a closed mesh; an open one gets the side it faces). Replaces :func:`mesh_distance`'s nearest surface
-    sample, whose error of up to a quarter cell rippled the normals (Orrun Render FR3: the close-up "weave")."""
-    from . import meshsdf
-    from .meshquery import MeshQuery
-
-    V, T = meshsdf.weld(part.points, part.tris)
-    return MeshQuery(V, T)
-
-
 def mesh_distance(part: C.Part, spacing: float, seed: int = 0):
     """An approximate signed distance to a triangle mesh: the nearest of dense surface samples (``spacing`` apart,
     so within about ``spacing / 2``), signed by that sample's face normal. Open or double-sided meshes get the
@@ -546,11 +532,10 @@ def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.n
     return ((np.clip(out, -1, 1) + 1) * 127.5).astype(np.float32)
 
 
-def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0, use_native: bool | None = None,
+def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0,
                edges: float | None = None):
-    """One mesh as a brick store from the exact mesh distance (``meshsdf``): built by the compiled core, or
-    without it by the numpy twin (same bits) for small meshes and the mesh query's twin (:func:`exact_mesh_distance`)
-    for big ones. ``edges`` as in ``BrickStore.from_distance`` (None: no sharp-edge cells)."""
+    """One mesh as a brick store from the exact mesh distance (``meshsdf``). ``edges`` as in
+    ``BrickStore.from_distance`` (None: no sharp-edge cells)."""
     from . import bricks as B
     from . import meshsdf
 
@@ -558,16 +543,9 @@ def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0, use_nat
     V, T = meshsdf.weld(part.points, part.tris)
     if not len(T):  # every triangle collapsed when welded: the sampled distance, as before
         return B.BrickStore.from_distance(mesh_distance(part, cell / 2, seed=seed), (lo, hi), cell, name=name,
-                                          edges=None, use_native=use_native)
-    if native.wants("brick_build", use_native):
-        dist = meshsdf.distance(part.points, part.tris, use_native=use_native)[0] if edges is not None else None
-        return B.BrickStore.from_distance(dist, (lo, hi), cell, name=name, edges=edges, program=meshsdf.program(0),
-                                          meshes=[(V, T)], use_native=use_native)
-    if len(part.tris) <= meshsdf.TWIN_MAX:
-        dist = meshsdf.distance(part.points, part.tris, use_native=use_native)[0]
-    else:
-        dist = exact_mesh_distance(part)
-    return B.BrickStore.from_distance(dist, (lo, hi), cell, name=name, edges=edges, use_native=use_native)
+                                          edges=None)
+    dist = meshsdf.distance(part.points, part.tris)[0] if edges is not None else None
+    return B.BrickStore.from_distance(dist, (lo, hi), cell, name=name, edges=edges, program=meshsdf.program(0), meshes=[(V, T)])
 
 
 def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: int = 2, r: int = 8,
@@ -575,7 +553,7 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
     """Each mesh of a prop as its own brick store (its own tiles: what kept Flight Helmet 3.4 dB better), placed
     in one assembly store by identity instances. The brick cell is chosen so an r x r tile's texel is ``step``
     texture texels; colour (BC7, sRGB), roughness + metal (BC5), occlusion (BC4) and normals (BC5) are baked from
-    the textures by least squares. The shape is the exact distance to the triangles (:func:`exact_mesh_distance`);
+    the textures by least squares. The shape is the exact distance to the triangles (``meshsdf.distance``);
     ``edges`` (degrees, None for off) stores sharp-edge planes. Normals are stored in ``normal_frame``
     (:func:`facing_normals`; "normal-axis" by default, which a renderer reads without the surface normal)."""
     from . import bricks as B

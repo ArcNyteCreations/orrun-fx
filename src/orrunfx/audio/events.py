@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Sound events from simulation contacts.
 
-A :class:`ContactRecorder` attached to a rigid solver writes one record per
-touching contact per substep into device buffers with a Warp kernel (no host
-reads inside the step, so CUDA frame graphs still work) and drains them after
-each frame. :func:`events_from_records` turns the records into
-:class:`SoundEvent` s:
+A :class:`ContactRecorder` attached to the rigid solver keeps one record per
+touching contact per substep, read back from the solver's contact list, and
+hands them out after each frame. :func:`events_from_records` turns the
+records into :class:`SoundEvent` s:
 
 * ``impact``  contact begins, or a sustained contact is hit again, with a
   closing speed above ``impact_speed``. Impulse is summed over ``merge_time``.
@@ -18,7 +17,7 @@ export to CSV and REAPER marker CSV.
 
 Body impulses come from the change of momentum across the substep, minus
 gravity and the applied (fluid) force, so they are the contact impulses the
-solver actually applied, whatever solver it is. A body touching two things in
+solver actually applied. A body touching two things in
 one substep gives each contact the projection of its one impulse on that
 contact's normal.
 """
@@ -31,10 +30,8 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import numpy as np
-import warp as wp
 
 KINDS = ("impact", "slide", "roll", "splash", "cloth")
-STATIC = -1
 
 
 @dataclass
@@ -141,113 +138,11 @@ class EventList:
                     w.writerow([f"M{i}", name, f"{e.time:.6f}", "", ""])
 
 
-# -- device recording --------------------------------------------------------------
+# -- recording ---------------------------------------------------------------------
 
-
-@wp.kernel
-def _copy_qd(src: wp.array[wp.spatial_vector], dst: wp.array[wp.spatial_vector]):
-    i = wp.tid()
-    dst[i] = src[i]
-
-
-@wp.func
-def _point_velocity(qd: wp.spatial_vector, com: wp.vec3, p: wp.vec3) -> wp.vec3:
-    v = wp.vec3(qd[0], qd[1], qd[2])
-    w = wp.vec3(qd[3], qd[4], qd[5])
-    return v + wp.cross(w, p - com)
-
-
-@wp.func
-def _emit(
-    body: int, other: int, p: wp.vec3, n_into: wp.vec3, step: int,
-    body_q: wp.array[wp.transform], qd_prev: wp.array[wp.spatial_vector], qd_now: wp.array[wp.spatial_vector],
-    body_com: wp.array[wp.vec3], body_mass: wp.array[float], force: wp.array[wp.spatial_vector],
-    gravity: wp.vec3, dt: float, cap: int, counter: wp.array[int],
-    r_step: wp.array[int], r_body: wp.array[int], r_other: wp.array[int], r_point: wp.array[wp.vec3],
-    r_normal: wp.array[wp.vec3], r_impulse: wp.array[wp.vec3], r_vrel: wp.array[wp.vec3],
-    r_vrel_after: wp.array[wp.vec3], r_q: wp.array[wp.transform], r_q_other: wp.array[wp.transform],
-    r_vcom: wp.array[wp.vec3],
-):  # fmt: skip
-    slot = wp.atomic_add(counter, 0, 1)
-    if slot >= cap:
-        return
-    q = body_q[body]
-    com = wp.transform_point(q, body_com[body])
-    v_prev = _point_velocity(qd_prev[body], com, p)
-    v_now = _point_velocity(qd_now[body], com, p)
-    q_other = wp.transform_identity()
-    if other >= 0:
-        q_other = body_q[other]
-        com_o = wp.transform_point(q_other, body_com[other])
-        v_prev = v_prev - _point_velocity(qd_prev[other], com_o, p)
-        v_now = v_now - _point_velocity(qd_now[other], com_o, p)
-    m = body_mass[body]
-    f = force[body]
-    dv = wp.vec3(qd_now[body][0] - qd_prev[body][0], qd_now[body][1] - qd_prev[body][1], qd_now[body][2] - qd_prev[body][2])
-    ext = gravity * dt
-    if m > 0.0:
-        ext = ext + wp.vec3(f[0], f[1], f[2]) * (dt / m)
-    r_step[slot] = step
-    r_body[slot] = body
-    r_other[slot] = other
-    r_point[slot] = p
-    r_normal[slot] = n_into
-    r_impulse[slot] = (dv - ext) * m
-    r_vrel[slot] = v_prev
-    r_vrel_after[slot] = v_now
-    r_q[slot] = q
-    r_q_other[slot] = q_other
-    r_vcom[slot] = wp.vec3(qd_now[body][0], qd_now[body][1], qd_now[body][2])
-
-
-@wp.kernel
-def _record(
-    count: wp.array[int], shape0: wp.array[int], shape1: wp.array[int], point0: wp.array[wp.vec3],
-    point1: wp.array[wp.vec3], normal: wp.array[wp.vec3], margin0: wp.array[float], margin1: wp.array[float],
-    shape_body: wp.array[int], body_q: wp.array[wp.transform], qd_prev: wp.array[wp.spatial_vector],
-    qd_now: wp.array[wp.spatial_vector], body_com: wp.array[wp.vec3], body_mass: wp.array[float],
-    force: wp.array[wp.spatial_vector], gravity: wp.vec3, dt: float, touch_tol: float, step_counter: wp.array[int],
-    cap: int, counter: wp.array[int],
-    r_step: wp.array[int], r_body: wp.array[int], r_other: wp.array[int], r_point: wp.array[wp.vec3],
-    r_normal: wp.array[wp.vec3], r_impulse: wp.array[wp.vec3], r_vrel: wp.array[wp.vec3],
-    r_vrel_after: wp.array[wp.vec3], r_q: wp.array[wp.transform], r_q_other: wp.array[wp.transform],
-    r_vcom: wp.array[wp.vec3],
-):  # fmt: skip
-    c = wp.tid()
-    if c >= count[0]:
-        return
-    s0, s1 = shape0[c], shape1[c]
-    if s0 < 0 or s1 < 0:
-        return
-    b0, b1 = shape_body[s0], shape_body[s1]
-    p0 = point0[c]
-    p1 = point1[c]
-    if b0 >= 0:
-        p0 = wp.transform_point(body_q[b0], p0)
-    if b1 >= 0:
-        p1 = wp.transform_point(body_q[b1], p1)
-    n = normal[c]
-    gap = wp.dot(p1 - p0, n) - margin0[c] - margin1[c]
-    if gap > touch_tol:
-        return  # speculative contact, not touching yet
-    p = (p0 + n * margin0[c] + p1 - n * margin1[c]) * 0.5
-    step = step_counter[0]
-    if b0 >= 0:
-        _emit(b0, b1, p, -n, step, body_q, qd_prev, qd_now, body_com, body_mass, force, gravity, dt, cap, counter,
-              r_step, r_body, r_other, r_point, r_normal, r_impulse, r_vrel, r_vrel_after, r_q, r_q_other, r_vcom)  # fmt: skip
-    if b1 >= 0:
-        _emit(b1, b0, p, n, step, body_q, qd_prev, qd_now, body_com, body_mass, force, gravity, dt, cap, counter,
-              r_step, r_body, r_other, r_point, r_normal, r_impulse, r_vrel, r_vrel_after, r_q, r_q_other, r_vcom)  # fmt: skip
-
-
-@wp.kernel
-def _tick(step_counter: wp.array[int]):
-    step_counter[0] = step_counter[0] + 1
-
-
-_FIELDS = (("step", wp.int32), ("body", wp.int32), ("other", wp.int32), ("point", wp.vec3), ("normal", wp.vec3),
-           ("impulse", wp.vec3), ("vrel", wp.vec3), ("vrel_after", wp.vec3), ("q", wp.transform),
-           ("q_other", wp.transform), ("vcom", wp.vec3))  # fmt: skip
+# name and width of a record's columns: 0 = one whole number a row
+_FIELDS = (("step", 0), ("body", 0), ("other", 0), ("point", 3), ("normal", 3), ("impulse", 3), ("vrel", 3),
+           ("vrel_after", 3), ("q", 7), ("q_other", 7), ("vcom", 3))
 
 
 @dataclass
@@ -269,10 +164,7 @@ class Records:
 
     @classmethod
     def empty(cls, dt: float = 0.0) -> "Records":
-        z = {n: np.zeros((0,) if t is wp.int32 else (0, 7 if t is wp.transform else 3)) for n, t in _FIELDS}
-        for n, t in _FIELDS:
-            if t is wp.int32:
-                z[n] = z[n].astype(np.int64)
+        z = {n: np.zeros((0, w)) if w else np.zeros(0, np.int64) for n, w in _FIELDS}
         return cls(dt, **z)
 
     def __len__(self) -> int:
@@ -292,7 +184,7 @@ def _spin(q: np.ndarray, v: np.ndarray) -> np.ndarray:
 
 
 class _HostRecords:
-    """The contact records of ``_record`` made on the host from the Slang rigid solver's contact list."""
+    """Contact records made on the host from the rigid solver's contact list, one substep at a time."""
 
     def __init__(self, solver, capacity: int, touch_tol: float):
         self.s, self.capacity, self.tol = solver, capacity, touch_tol
@@ -357,9 +249,9 @@ class _HostRecords:
 
 
 class ContactRecorder:
-    """Records touching contacts of a rigid solver (solvers/rigid_newton.py or rigid_slang.py) every substep.
+    """Records touching contacts of the rigid solver (solvers/rigid_slang.py) every substep.
 
-    ``attach`` wraps the solver's ``step``; call ``drain`` after each frame (outside any capture).
+    ``attach`` wraps the solver's ``step``; call ``drain`` after each frame.
     ``capacity`` bounds records held between drains; extra ones are counted in ``dropped``.
     """
 
@@ -377,90 +269,40 @@ class ContactRecorder:
         s = self.solver
         if s.model is None:
             raise RuntimeError("build the solver before attaching a contact recorder")
-        if hasattr(s, "core"):  # the Slang solver: its contacts are read back and recorded here
-            self._host = _HostRecords(s, self.capacity, self.touch_tol)
-            self._orig_step, many = s.step, s.step_many
-            self._advance = lambda dt: many(dt, 1)
-            s.step, s.step_many = self._step, self._steps_one_by_one
-            return self
-        dev = s.device
-        self._bufs = {n: wp.zeros(self.capacity, dtype=t, device=dev) for n, t in _FIELDS}
-        self._counter = wp.zeros(1, dtype=wp.int32, device=dev)
-        self._steps = wp.zeros(1, dtype=wp.int32, device=dev)
-        self._qd_prev = wp.zeros(max(1, s.model.body_count), dtype=wp.spatial_vector, device=dev)
-        self._gravity = wp.vec3(*np.asarray(s.model.gravity.numpy()).reshape(-1, 3)[0]) if hasattr(s.model.gravity, "numpy") else wp.vec3(s.model.gravity)  # noqa: E501
-        self._orig_step = s.step
-        s.step = self._step
+        self._host = _HostRecords(s, self.capacity, self.touch_tol)
+        self._orig_step, many = s.step, s.step_many
+        self._advance = lambda dt: many(dt, 1)
+        s.step, s.step_many = self._step, self._steps_one_by_one
         return self
 
     def detach(self) -> None:
         if self._orig_step is not None:
             self.solver.step = self._orig_step
             self._orig_step = None
-            if self._host is not None:
-                del self.solver.step_many  # the class's own again
+            del self.solver.step_many  # the class's own again
 
     def _steps_one_by_one(self, dt: float, n: int) -> None:
-        for _ in range(n):  # (the frame clock hands the Slang solver many substeps at once)
+        for _ in range(n):  # (the frame clock hands the solver many substeps at once)
             self._step(dt)
 
     def _step(self, dt: float) -> None:
-        s = self.solver
-        n = s.model.body_count
         if self._dt is None:
             self._dt = float(dt)
         elif abs(self._dt - dt) > 1e-12:
             raise ValueError("the contact recorder needs a fixed substep")
-        if self._host is not None:
-            self._host.step(self._advance, float(dt))
-            return
-        if n:
-            wp.launch(_copy_qd, n, [s.state_0.body_qd, self._qd_prev], device=s.device)
-        self._orig_step(dt)
-        if n:
-            c = s.contacts
-            b = self._bufs
-            wp.launch(
-                _record, c.rigid_contact_max,
-                [c.rigid_contact_count, c.rigid_contact_shape0, c.rigid_contact_shape1, c.rigid_contact_point0,
-                 c.rigid_contact_point1, c.rigid_contact_normal, c.rigid_contact_margin0, c.rigid_contact_margin1,
-                 s.model.shape_body, s.state_0.body_q, self._qd_prev, s.state_0.body_qd, s.model.body_com,
-                 s.model.body_mass, s._wrench, self._gravity, float(dt), float(self.touch_tol), self._steps,
-                 self.capacity, self._counter, *[b[name] for name, _ in _FIELDS]],
-                device=s.device,
-            )  # fmt: skip
-        wp.launch(_tick, 1, [self._steps], device=s.device)
+        self._host.step(self._advance, float(dt))
 
     def drain(self) -> Records:
-        """Move records from the device into ``self.records``; returns the new ones."""
-        if self._host is not None:
-            new, lost = self._host.drain()
-            self.dropped += lost
-            self.records = self.records.concat(new)
-            return new
-        k = int(self._counter.numpy()[0])
-        if k > self.capacity:
-            self.dropped += k - self.capacity
-            k = self.capacity
-        if k == 0:
-            return Records.empty(self._dt or 0.0)
-        new = Records(self._dt or 0.0, **{n: self._bufs[n].numpy()[:k].astype(np.int64 if t is wp.int32 else np.float64)
-                                          for n, t in _FIELDS})  # fmt: skip
-        order = np.lexsort((new.other, new.body, new.step))
-        new = Records(new.dt, **{n: getattr(new, n)[order] for n, _ in _FIELDS})
-        self._counter.zero_()
+        """Move the records since the last drain into ``self.records``; returns the new ones."""
+        new, lost = self._host.drain()
+        self.dropped += lost
         self.records = self.records.concat(new)
         return new
 
     def reset(self) -> None:
         self.records = Records.empty(self._dt or 0.0)
         self.dropped = 0
-        if self._host is not None:
-            self._host.reset()
-            return
-        self._counter.zero_()
-        self._steps.zero_()
-        self.dropped = 0
+        self._host.reset()
 
 
 # -- records -> events ------------------------------------------------------------------

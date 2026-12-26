@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""One brick layout for every reader (docs/BRICK_LAYOUT.md): the numpy, Rust and Warp readers of the runtime
+"""One brick layout for every reader (docs/BRICK_LAYOUT.md): the readers of the runtime
 index answer tests/data/unified/brick-layout/expected.npz the same, and agree with the stored Morton keys.
 
 Regenerate the vectors only when the layout changes on purpose: ``python -m orrunfx.unified.layout
@@ -12,12 +12,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from orrunfx.core import native
 from orrunfx.unified import bricks as B
 from orrunfx.unified import layout as LY
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "unified"
-needs_native = pytest.mark.skipif(not native.has("brick_find"), reason="orrunfx_core (compiled core) not installed")
 
 
 @pytest.fixture(scope="module")
@@ -36,13 +34,8 @@ def _check(got: dict, want: dict):
         assert np.array_equal(np.asarray(got[k]), want[k]), k
 
 
-def test_numpy_reader_matches_the_golden_vectors(store, want):
-    _check(LY.golden(store, use_native=False), want)
-
-
-@needs_native
-def test_rust_reader_matches_the_golden_vectors(store, want):
-    _check(LY.golden(store, use_native=True), want)
+def test_reader_matches_the_golden_vectors(store, want):
+    _check(LY.golden(store), want)
 
 
 def test_the_walk_finds_what_the_sorted_keys_find(store, want):
@@ -73,19 +66,19 @@ def test_edge_records_name_the_stored_cells(store, want):
     assert np.array_equal(rec[len(ec):] != LY.NONE, has)
 
 
-def test_apron_is_the_numpy_apron(store, want):
-    assert np.array_equal(want["apron0"], store.apron(0, use_native=False))
+def test_apron_is_the_golden_apron(store, want):
+    assert np.array_equal(want["apron0"], store.apron(0))
 
 
 def test_the_index_refuses_orphans():
     c0 = np.array([[0, 0, 0], [9, 9, 9]], np.int32)
     c1 = np.array([[0, 0, 0]], np.int32)
     with pytest.raises(ValueError):
-        LY.build_np([c0, c1], [0, 0, 0], [1, 1, 1], np.zeros(0, np.uint32))
+        LY.build([c0, c1], [0, 0, 0], [1, 1, 1], np.zeros(0, np.uint32))
 
 
 def test_index_memory_is_small(store):
-    ix = LY.index(store, use_native=False)
+    ix = LY.index(store)
     n0 = len(store.levels[0])
     # child tables (32 B per brick above level 0) and edge slots: well under the 512 B of shape per brick
     assert ix.nbytes() / n0 < 64

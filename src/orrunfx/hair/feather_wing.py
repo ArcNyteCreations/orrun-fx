@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .feather import EPS, even_shafts, squared, tangents, unit
+from .feather import EPS, squared, tangents, unit
 
 
 @dataclass(frozen=True)
@@ -161,8 +161,3 @@ def follow(P: np.ndarray, N: np.ndarray, rest: tuple[np.ndarray, np.ndarray], no
     Q = root[:, None] + np.concatenate([np.zeros((len(P), 1, 3)), np.cumsum(step, 1)], 1)
     n = np.concatenate([before[:, :1], 0.5 * (before[:, 1:] + after[:, :-1]), after[:, -1:]], 1)
     return Q, squared(n, tangents(Q))
-
-
-def at_stations(P: np.ndarray, N: np.ndarray, K: int) -> tuple[np.ndarray, np.ndarray]:
-    Q, M, _ = even_shafts(P, N, K)
-    return Q, M

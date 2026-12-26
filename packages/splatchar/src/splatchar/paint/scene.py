@@ -41,12 +41,6 @@ def quat_to_matrix(q: np.ndarray) -> np.ndarray:
     )
 
 
-def channel_width(name: str, values: np.ndarray | None = None) -> int:
-    if name in CORE_CHANNELS:
-        return CORE_CHANNELS[name]
-    return 1 if values is None or np.ndim(values) == 1 else int(np.shape(values)[1])
-
-
 @dataclass
 class PaintScene:
     """Splats to paint. Everything is in the rest pose, world space, metres."""

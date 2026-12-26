@@ -42,6 +42,7 @@ def _same(snaps, ref, start=0) -> None:
 
 
 # reserve=0: on a runner short of memory the guard would stop a run before its last frame
+@pytest.mark.usefixtures("vulkan")
 def test_frames_match_the_same_run_in_process(reference, monkeypatch):
     monkeypatch.setenv("ORRUNFX_LIVESIM_INLINE", "0")  # every array through shared memory, as in big scenes
     seen = []
@@ -54,6 +55,7 @@ def test_frames_match_the_same_run_in_process(reference, monkeypatch):
         assert sim.reset().frame == 0
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_solver_crash_leaves_the_app_up_and_a_restart_carries_on(tmp_path, monkeypatch, reference):
     monkeypatch.setenv("ORRUNFX_TEST_CRASH_AT", "3")  # the process aborts, like a segfault in a solver
     e = _engine()
@@ -72,6 +74,7 @@ def test_a_solver_crash_leaves_the_app_up_and_a_restart_carries_on(tmp_path, mon
         sim.close()
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_refused_request_keeps_the_process(tmp_path):
     with SimProcess(_engine().scene, reserve=0) as sim:
         with pytest.raises(SimError, match="no_such_command"):
@@ -79,6 +82,7 @@ def test_a_refused_request_keeps_the_process(tmp_path):
         assert sim.alive and len(sim.step(1)) == 1
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_another_scene_loads_into_the_same_process(tmp_path, reference):
     """An edit while playing loads the edited scene into the running process instead of starting a new one, which
     took seconds per edit (ui-stress seeds 32200, 32217, December 2026). A refused scene leaves the process up with
@@ -102,6 +106,7 @@ def test_another_scene_loads_into_the_same_process(tmp_path, reference):
         assert sim.load(_engine().scene).frame == 0 and sim.proc.pid == pid
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_the_memory_guard_stops_play_after_a_checkpoint(tmp_path):
     with SimProcess(_engine().scene, cache=tmp_path / "m.orc", rss_limit=1, reserve=0) as sim:  # any use is over 1 byte
         snaps = sim.step(4)

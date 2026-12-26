@@ -8,8 +8,7 @@ would be silently not undoable.
 
 ## Generations
 
-A **generation** (`orrunfx_core.BrickGen`, numpy twin `orrunfx.unified.gen.BrickGen`, same bits; `gen.new_gen`
-picks one) is one immutable version of a store's shape:
+A **generation** (`orrunfx_core.BrickGen`, made by `gen.new_gen`) is one immutable version of a store's shape:
 
 - the store's grid (origin, cell, band, levels, dense top `top0`/`top`, lipschitz, edge angle);
 - per level, a **page table**: the sorted list of chunks, a chunk holding the bricks whose Morton key shares
@@ -17,7 +16,7 @@ picks one) is one immutable version of a store's shape:
 - a page is the brick's 512 u8 distances, then at level 0 its sharp-edge records (u16 local cell + the 10 plane
   bytes of `L0.edge_planes`).
 
-Pages and chunks are immutable and ref-counted (`Arc` in Rust, plain references in the twin). An edit **forks
+Pages and chunks are immutable and ref-counted (`Arc`). An edit **forks
 the page table**: the new generation copies the chunk list (pointers), rebuilds only the chunks that hold a brick
 it changed, and inside them shares every page it did not change. Nothing is written in place, so a generation can
 be held by the undo stack, a save in progress and the GPU uploader at once.
@@ -90,9 +89,9 @@ object's name and the reason. The autosave writes its stores beside the recovery
 
 ## Tests
 
-`tests/unified/test_brick_gen.py` (shapes against analytic CSG, sculpt height, sharing, hashes, the chunk store,
-compiled against twin on seven edits), `tests/core/test_brick_objects.py` (undo and redo, refusals, undo memory,
-save and load, older versions, crash recovery, format 8), `tests/core/test_native_twins.py` (`BrickGen`).
+`tests/unified/test_brick_gen.py` (shapes against analytic CSG, sculpt height, sharing, hashes, the chunk store,), `tests/core/test_brick_objects.py` (undo and redo, refusals, undo memory,
+save and load, older versions, crash recovery, format 8), `tests/core/test_native_reference.py` (saved
+hashes of seven edits on two shapes).
 
 ## Cost (agent hours)
 

@@ -12,7 +12,7 @@ Reference readers, each checked against `tests/data/unified/brick-layout/expecte
 
 | Reader | Where |
 |---|---|
-| numpy | `orrunfx.unified.layout` (`BrickIndex.find`, `edge_record`, `build_np`) |
+| numpy | `orrunfx.unified.layout` (`BrickIndex.find`, `edge_record`; built by the Rust core) |
 | Rust | `native/orrunfx-core/src/bricks.rs` (`index`, `Index::find`, `Index::edge_record`) |
 | Slang | `experimental/orrun-render/src/orrunrender/slang/field.slang` (`ix_find`, `ix_edge_record`) |
 | GLSL | to do in the viewport (the code below; check it against the same vectors) |
