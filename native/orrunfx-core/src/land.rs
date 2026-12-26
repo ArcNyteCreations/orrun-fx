@@ -120,7 +120,10 @@ pub fn land_noise<'py>(
                 norm += amp;
                 amp *= gain;
                 // every octave is turned (by a 3-4-5 triangle's angle), so no direction adds up
-                (x, y) = (lacunarity * (0.8 * x - 0.6 * y), lacunarity * (0.6 * x + 0.8 * y));
+                (x, y) = (
+                    lacunarity * (0.8 * x - 0.6 * y),
+                    lacunarity * (0.6 * x + 0.8 * y),
+                );
             }
             total / norm
         };
@@ -172,7 +175,13 @@ pub fn land_layers<'py>(
                             let ys = [y0.saturating_sub(1), y0, y0 + 1, (y0 + 2).min(ny - 1)];
                             let mut r = [0.0; 4];
                             for (r, &yy) in r.iter_mut().zip(&ys) {
-                                *r = catmull(a[[yy, xs[0]]], a[[yy, xs[1]]], a[[yy, xs[2]]], a[[yy, xs[3]]], tx);
+                                *r = catmull(
+                                    a[[yy, xs[0]]],
+                                    a[[yy, xs[1]]],
+                                    a[[yy, xs[2]]],
+                                    a[[yy, xs[3]]],
+                                    tx,
+                                );
                             }
                             catmull(r[0], r[1], r[2], r[3], ty)
                         } else {
@@ -193,14 +202,17 @@ pub fn land_layers<'py>(
 fn catmull(p0: f64, p1: f64, p2: f64, p3: f64, t: f64) -> f64 {
     p1 + 0.5
         * t
-        * (p2 - p0
-            + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
+        * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
 }
 
 /// One LZW-packed block of a TIFF file, unpacked (TIFF 6.0 section 13: codes of 9 to 12 bits, high bit first). `most`: the bytes
 /// it may give; a damaged block gives what could be read before the damage.
 #[pyfunction]
-pub fn tiff_lzw<'py>(py: Python<'py>, data: &[u8], most: usize) -> PyResult<Bound<'py, PyArray1<u8>>> {
+pub fn tiff_lzw<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    most: usize,
+) -> PyResult<Bound<'py, PyArray1<u8>>> {
     guard("tiff_lzw", || {
         if most > 1 << 30 {
             return Err(PyValueError::new_err("tiff_lzw: a block over 1 GB"));

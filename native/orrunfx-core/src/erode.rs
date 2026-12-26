@@ -124,7 +124,12 @@ struct Shared(Vec<AtomicU64>);
 
 impl Shared {
     fn new(n: usize, v: f64) -> Self {
-        Shared((0..n).into_par_iter().map(|_| AtomicU64::new(v.to_bits())).collect())
+        Shared(
+            (0..n)
+                .into_par_iter()
+                .map(|_| AtomicU64::new(v.to_bits()))
+                .collect(),
+        )
     }
     fn of(v: &[f64]) -> Self {
         Shared(v.par_iter().map(|v| AtomicU64::new(v.to_bits())).collect())
@@ -133,7 +138,10 @@ impl Shared {
         self.0[i].store(v.to_bits(), Relaxed);
     }
     fn done(self) -> Vec<f64> {
-        self.0.into_par_iter().map(|v| f64::from_bits(v.into_inner())).collect()
+        self.0
+            .into_par_iter()
+            .map(|v| f64::from_bits(v.into_inner()))
+            .collect()
     }
 }
 
@@ -226,7 +234,8 @@ impl Erosion {
                             // each way down is a little easier or harder than it looks (after Fairfield and Leymarie
                             // 1991): what bias the eight neighbours leave averages out along a valley
                             let u = hash(i as u32, j as u32, 0x1B56_C4E9) as f64 / 4294967296.0;
-                            let s = drop / d * (1.0 - wander * if ox != 0 && oy != 0 { u * DIAG } else { u });
+                            let s = drop / d
+                                * (1.0 - wander * if ox != 0 && oy != 0 { u * DIAG } else { u });
                             if s > best {
                                 (best, to, far) = (s, j, d);
                             }
@@ -305,7 +314,11 @@ impl Erosion {
             // a river's cells lie together, after its own end
             for (k, (&c, &to)) in t.cells.iter().zip(&t.to).enumerate() {
                 if k as u32 == to {
-                    now = if fixed[c as usize] { 0 } else { *next.next().unwrap_or(&0) };
+                    now = if fixed[c as usize] {
+                        0
+                    } else {
+                        *next.next().unwrap_or(&0)
+                    };
                 }
                 name[c as usize].store(now, Relaxed);
             }
@@ -804,7 +817,11 @@ impl Erosion {
             e.h0 = e.h.clone();
             e.ground = ground;
             e.uplift = e.at_points(&raster(&uplift, ny, nx, "uplift")?);
-            e.soil = e.at_points(&raster(&soil, ny, nx, "soil")?).iter().map(|v| v.max(0.0)).collect();
+            e.soil = e
+                .at_points(&raster(&soil, ny, nx, "soil")?)
+                .iter()
+                .map(|v| v.max(0.0))
+                .collect();
             e.kmul = e
                 .at_points(&raster(&softness, ny, nx, "softness")?)
                 .iter()
@@ -873,13 +890,65 @@ impl Erosion {
     }
 
     /// Lay level valley floors (see `floors`).
-    fn valley_floors(&mut self, py: Python<'_>, depth: f64, least: f64, reach: f64) -> PyResult<()> {
+    fn valley_floors(
+        &mut self,
+        py: Python<'_>,
+        depth: f64,
+        least: f64,
+        reach: f64,
+    ) -> PyResult<()> {
         guard("Erosion.valley_floors", || {
-            if !(depth >= 0.0 && depth.is_finite() && least > 0.0 && least.is_finite() && reach > 0.0 && reach.is_finite()) {
-                return Err(PyValueError::new_err("Erosion.valley_floors: depth must be 0 or more, least and reach over 0"));
+            if !(depth >= 0.0
+                && depth.is_finite()
+                && least > 0.0
+                && least.is_finite()
+                && reach > 0.0
+                && reach.is_finite())
+            {
+                return Err(PyValueError::new_err(
+                    "Erosion.valley_floors: depth must be 0 or more, least and reach over 0",
+                ));
             }
             py.detach(|| self.floors(depth, least, reach));
             Ok(())
+        })
+    }
+
+    /// The rivers of the last `result`: every point that drains `least` square metres or more as (x, y in samples, area drained,
+    /// the row of the point it runs to, or -1), each after the one it runs to.
+    fn channels<'py>(&self, py: Python<'py>, least: f64) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        guard("Erosion.channels", || {
+            if least.is_nan() || least <= 0.0 {
+                return Err(PyValueError::new_err(
+                    "Erosion.channels: least must be over 0",
+                ));
+            }
+            let mut out: Vec<f64> = Vec::new();
+            let mut row = Vec::new();
+            for t in &self.trees {
+                row.clear();
+                row.resize(t.cells.len(), -1.0);
+                for (k, (&c, &to)) in t.cells.iter().zip(&t.to).enumerate() {
+                    let c = c as usize;
+                    if self.area[c] >= least {
+                        row[k] = (out.len() / 4) as f64;
+                        let to = if to as usize == k {
+                            -1.0
+                        } else {
+                            row[to as usize]
+                        };
+                        let (x, y) = ((c % self.nx) as f64, (c / self.nx) as f64);
+                        out.extend([
+                            x + self.px[c] as f64,
+                            y + self.py[c] as f64,
+                            self.area[c],
+                            to,
+                        ]);
+                    }
+                }
+            }
+            let n = out.len() / 4;
+            out.into_pyarray(py).reshape([n, 4])
         })
     }
 

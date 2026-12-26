@@ -1,0 +1,249 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Rivers, the sea, shaping by hand, survey files, and the commands the Terrain page works with (docs/TERRAIN.md)."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from orrunfx.core import nodegraph as G
+from orrunfx.core import progress, terrain_unfold
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.terrain import geotiff, places, rivers
+from orrunfx.terrain.core import Terrain
+from orrunfx.terrain.geotiff import Survey, SurveyError
+from orrunfx.terrain.presets import names, preset
+
+LAND = Terrain({"seed": 4, "size": 129, "cell": 16.0}, {"steps": 10, "uplift": 0.2})
+WAY = [[-700.0, -200.0], [0.0, 150.0], [700.0, -100.0]]
+
+
+def _grid(t: Terrain, cell: float = 8.0) -> dict:
+    n = int(1000 / cell)
+    return t.raster(-n, -n, 2 * n + 1, 2 * n + 1, cell)
+
+
+# -- rivers ------------------------------------------------------------------------------------------------
+def _river(**kw) -> tuple[Terrain, dict]:
+    s = {"kind": "river", "points": "; ".join(f"{x} {y}" for x, y in WAY), "width": 24.0, "seed": 3, **kw}
+    return LAND.with_stage(s), s
+
+
+def test_a_drawn_river_only_falls_and_has_water_in_its_bed():
+    t, s = _river(depth=3.0)
+    land = LAND.solve()
+    main = rivers.lay_out("test", s, land, t.extent(), lambda x, y: LAND.height(x, y))[0]
+    assert (np.diff(main.level) <= 1e-9).all()
+    P = main.path.points
+    P, lv = P[len(P) // 10 : -len(P) // 10], main.level[len(P) // 10 : -len(P) // 10]
+    got = t.sample(P[:, 0], P[:, 1])
+    assert np.isfinite(got["water"]).mean() > 0.98
+    np.testing.assert_allclose(got["water"], lv, atol=0.05)
+    deep = got["water"] - got["height"]
+    assert 1.0 < np.median(deep) < 6.0
+
+
+def test_bends_grow_with_the_setting_and_cut_off_bends_stay_as_lakes():
+    line = np.stack([np.linspace(-4000, 4000, 400), np.zeros(400)], -1)
+    long = []
+    for bends in (0.0, 0.4, 1.0):
+        P, old = rivers.wander(line, 30.0, bends, 1, 500.0)
+        long.append(np.linalg.norm(np.diff(P, axis=0), axis=1).sum() / 8000.0)
+        assert np.abs(P[:, 1]).max() < 800.0  # it keeps to the line it was given
+        assert np.allclose(P[[0, -1]], line[[0, -1]], atol=60.0)
+    assert long[0] == pytest.approx(1.0) and long[1] > 1.05 and long[2] > max(long[1], 1.4)
+    assert old and all(0.0 <= age <= 1.0 for _, age in old)
+
+
+def test_the_lands_own_rivers_follow_its_water():
+    s = {"kind": "river", "source": "land", "count": 3, "least": 0.2, "width": 20.0}
+    base = preset("hills").draft()
+    t, land = base.with_stage(s), base.solve()
+    own = rivers.lay_out("own", s, land, t.extent(), lambda x, y: base.height(x, y))
+    assert 1 <= len(own) <= 3
+    P = own[0].path.points
+    i, j = ((P[:, k] - o) / land.cell for k, o in ((0, land.x0), (1, land.y0)))
+    near = [land.log_area[max(int(b) - 2, 0) : int(b) + 3, max(int(a) - 2, 0) : int(a) + 3].max() for a, b in zip(i, j, strict=True)]
+    assert np.median(near) > np.percentile(land.log_area, 95)
+
+
+# -- the sea -----------------------------------------------------------------------------------------------
+def test_the_sea_has_cliffs_beaches_and_a_floor_that_deepens():
+    line = "-1100 0; -400 120; 300 -100; 1100 60"
+    t = LAND.with_stage({"kind": "sea", "coast": line, "level": 40.0, "cliffs": 60.0, "beach": 45.0, "ragged": 0.5})
+    r = _grid(t)
+    wet = np.isfinite(r["water"])
+    assert 0.2 < wet.mean() < 0.8
+    np.testing.assert_allclose(r["water"][wet], 40.0)
+    assert (r["height"][wet] < 40.0).all() and (r["height"][~wet] >= 40.0 - 0.2).all()
+    Y = r["y"]
+    assert wet[Y < -500].mean() > 0.95 and wet[Y > 500].mean() < 0.05  # land on the line's left
+    turned = _grid(LAND.with_stage({"kind": "sea", "coast": line, "level": 40.0, "flip": True}))
+    assert np.isfinite(turned["water"])[Y > 500].mean() > 0.95
+    deep = [40.0 - np.median(r["height"][wet & (Y < a) & (Y > a - 100)]) for a in (-350, -550, -750)]
+    assert deep[0] < deep[1] < deep[2]
+
+
+# -- by hand -----------------------------------------------------------------------------------------------
+def test_brushes_do_what_they_say_and_only_there():
+    def shaped(*marks) -> np.ndarray:
+        return _grid(LAND.with_stage({"kind": "sculpt", "strokes": json.dumps(marks)}))["height"]
+
+    r = _grid(LAND)
+    h, away = r["height"], np.hypot(r["x"] - 100, r["y"] + 50)
+    spot = {"points": [[100.0, -50.0]], "size": 200.0, "soft": 0.5}
+    up, down = shaped({**spot, "tool": "raise", "strength": 30.0}), shaped({**spot, "tool": "lower", "strength": 30.0})
+    core = away < 90
+    np.testing.assert_allclose((up - h)[core], 30.0, atol=0.2)
+    np.testing.assert_allclose((down - h)[core], -30.0, atol=0.2)
+    assert np.abs((up - h)[away > 235]).max() < 1e-3
+    flat, soft = shaped({**spot, "tool": "flatten", "strength": 1.0}), shaped({**spot, "tool": "smooth", "strength": 1.0})
+    assert np.ptp(flat[core]) < 0.05 * np.ptp(h[core]) + 0.05
+    rough = lambda a: np.abs(np.diff(a, 2, axis=0))[core[1:-1]].mean()  # noqa: E731
+    assert rough(soft) < 0.7 * rough(h)
+
+
+# -- survey files ------------------------------------------------------------------------------------------
+def _hills(n=240, step=10.0) -> np.ndarray:
+    y, x = np.mgrid[0:n, 0:n] * step
+    return 1500.0 + 200.0 * np.sin(x / 300.0) * np.cos(y / 410.0) + 0.05 * x
+
+
+def test_a_survey_file_comes_back_at_true_size(tmp_path):
+    h = _hills()
+    f = Survey.open(geotiff.write(tmp_path / "a.tif", h, 10.0))
+    assert f.size() == pytest.approx((2400.0, 2400.0), rel=0.01) and f.step() == pytest.approx(10.0)
+    got, step = f.land(None, 1000.0)
+    n = len(got)
+    assert step * (n - 1) == pytest.approx(1000.0)
+    mid = (h.shape[0] - 1) / 2
+    y, x = np.mgrid[0:n, 0:n] * step + mid * 10.0 - 500.0
+    np.testing.assert_allclose(got, 1500.0 + 200.0 * np.sin(x / 300.0) * np.cos(y / 410.0) + 0.05 * x, atol=0.05)
+    PIL = pytest.importorskip("PIL.Image")  # another reader, of files we did not write: packed and in the plain way
+    a = np.asarray(PIL.open(tmp_path / "a.tif"))
+    np.testing.assert_allclose(a[::-1], h, atol=1e-3)
+    (tmp_path / "bad.tif").write_bytes(b"not a survey")
+    with pytest.raises(SurveyError):
+        Survey.open(tmp_path / "bad.tif")
+
+
+@pytest.mark.parametrize("text", ["48.75, -113.64", "48.75 N 113.64 W", "48°45'0\"N 113°38'24\"W", "113.64 W 48.75 N"])
+def test_places_are_read_the_way_maps_write_them(text):
+    assert places.parse(text) == pytest.approx((48.75, -113.64))
+    assert places.tile_of(48.75, -113.64) == "n49w114"
+
+
+def test_a_place_is_fetched_once_and_the_server_is_asked_for_parts_only(tmp_path, monkeypatch):
+    file = geotiff.write(tmp_path / "tile.tif", _hills(), 10.0).read_bytes()
+    monkeypatch.setattr(places, "folder", lambda: tmp_path / "kept")
+    asked = []
+
+    def opener(url):
+        asked.append(url)
+        return lambda at, n: file[at : at + n]
+
+    # the file is in metres: ask for its own middle
+    monkeypatch.setattr(Survey, "land", lambda self, at, wide, step=0.0, _land=Survey.land: _land(self, None, wide, step))
+    p = places.fetch(48.75, -113.64, 1000.0, opener)
+    assert len(asked) == 1 and "n49w114" in asked[0]
+    assert Survey.open(p).size()[0] == pytest.approx(1000.0, rel=0.02)
+    assert places.fetch(48.75, -113.64, 1000.0, opener) == p and len(asked) == 1
+    with pytest.raises(SurveyError):
+        places.fetch(48.75, -113.64, 1e6, opener)
+
+
+# -- the Terrain page's commands -----------------------------------------------------------------------------
+def _start() -> Engine:
+    e = Engine()
+    e.terrain_start("hills", build=False)
+    return e
+
+
+def _shown(e: Engine) -> Terrain:
+    return e._terrain(None)[1]
+
+
+@pytest.mark.parametrize("name", names())
+def test_a_landform_laid_out_as_nodes_is_the_same_land(name):
+    t, e, got = preset(name), Engine(), {}
+    e._edit("start", lambda g: got.update(r=terrain_unfold.put(g, t)))
+    u = G.Graph(e.scene.graph).evaluate(got["r"][1])["terrain"]
+    assert u.recipe()["world"] == t.recipe()["world"]
+    small = [Terrain({**q.world, "size": 65, "cell": t.cell * 16}, q.macro_params, q.features, q.stages).raster(-12, -12, 24, 24, t.cell * 16) for q in (t, u)]
+    for k, v in small[0].items():
+        np.testing.assert_allclose(v, small[1][k], atol=1e-6, err_msg=k)
+
+
+def test_every_stroke_is_one_undo_step_and_lands_where_it_was_drawn():
+    e = _start()
+    for tool in ("raise", "smooth", "river", "range", "valley", "coast", "rock", "snow"):
+        before = json.dumps(e.scene.graph, sort_keys=True)
+        key = _shown(e).key()
+        got = e.terrain_draw(tool, WAY, 150.0)
+        assert got["node"] in e.scene.graph["nodes"], tool
+        assert _shown(e).key() != key, tool
+        e.undo()
+        assert json.dumps(e.scene.graph, sort_keys=True) == before, tool
+        e.redo()
+    with pytest.raises(CommandError, match="beside the land"):
+        e.terrain_draw("raise", [[1e6, 1e6]], 100.0)
+    with pytest.raises(CommandError, match="tool is one of"):
+        e.terrain_draw("shovel", WAY, 100.0)
+
+
+def test_strokes_gather_on_one_node():
+    e = _start()
+    a = e.terrain_draw("raise", WAY, 100.0)["node"]
+    n = len(e.scene.graph["nodes"])
+    assert e.terrain_draw("lower", [[0, 0]], 80.0)["node"] == a and len(e.scene.graph["nodes"]) == n
+
+
+def test_parts_are_added_and_taken_away_and_the_rest_goes_on():
+    from orrunfx.core.terrain_commands import ADDS
+
+    e = _start()
+    for what in ADDS:
+        before, key = json.dumps(e.scene.graph, sort_keys=True), _shown(e).key()
+        node = e.terrain_add(what)["node"]
+        if json.dumps(e.scene.graph, sort_keys=True) == before:
+            continue  # the landform has it already
+        e.undo()
+        assert json.dumps(e.scene.graph, sort_keys=True) == before, what
+        e.redo()
+        if what == "water":
+            e.undo()
+            continue
+        e.terrain_remove(node)
+        assert _shown(e).key() == key, what
+    with pytest.raises(CommandError):
+        e.terrain_remove("nothing")
+
+
+def test_starting_again_keeps_what_was_shaped_by_hand(tmp_path):
+    e = _start()
+    node = e.terrain_draw("raise", WAY, 150.0)["node"]
+    e.terrain_start("mesas", build=False)
+    assert node in e.scene.graph["nodes"] and any(s["kind"] == "sculpt" for s in _shown(e).stages)
+    e.terrain_start(path=str(geotiff.write(tmp_path / "a.tif", _hills(), 10.0)), wide=1500.0, build=False)
+    t = _shown(e)
+    x0, _, x1, _ = t.extent()
+    assert x1 - x0 == pytest.approx(1500.0, rel=0.02)
+    with pytest.raises(CommandError):
+        e.terrain_start("no such land")
+    with pytest.raises(CommandError):
+        e.terrain_start()
+
+
+def test_a_long_work_out_can_be_stopped():
+    calls = []
+
+    def stop() -> bool:
+        calls.append(1)
+        return len(calls) > 3
+
+    t = Terrain({"seed": 77, "size": 513, "cell": 16.0}, {"steps": 60})
+    with pytest.raises(progress.Stopped), progress.reporting(lambda *a: None, stop):
+        t.solve()
+    assert not t.solved()

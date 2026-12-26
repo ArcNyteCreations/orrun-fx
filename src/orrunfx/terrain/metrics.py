@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Terrain statistics used as measured gates (docs/plans/terrain.md, acceptance 4-5).
-
-The same numbers are computed for real DEMs (``scripts/terrain/dem_stats.py``, results committed in
-``tests/terrain/dem_stats.json``) and for generated terrain, so "looks eroded" becomes "falls inside the bands
-real landscapes fall in": slope distribution, hypsometric integral, drainage density and the concavity index of
+"""Terrain statistics: the same numbers for surveyed land and for ours (``scripts/terrain/preset_sheet.py`` puts them side by side),
+so "looks eroded" becomes "falls where real landscapes do": slope distribution, hypsometric integral, drainage density and the concavity index of
 the slope-area relation (Flint's law, S ~ A^-theta).
 """
 

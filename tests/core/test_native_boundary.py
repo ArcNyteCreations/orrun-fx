@@ -105,6 +105,15 @@ calls = {
                                                       np.ones(2), np.array([0, 1], np.int64), np.zeros((3, 3))),
     "triplanar_read weights": lambda: c.triplanar_read(np.zeros((2, 2, 4)), np.zeros((3, 3)), np.zeros((2, 3))),
     "triplanar_read no image": lambda: c.triplanar_read(np.zeros((0, 2, 4)), np.zeros((3, 3)), np.zeros((3, 3))),
+    "land_noise lengths": lambda: c.land_noise(np.zeros(2), np.zeros(1), 0, 3, 2.0, 0.5, 0, False),
+    "land_noise octaves": lambda: c.land_noise(np.zeros(2), np.zeros(2), 0, 0, 2.0, 0.5, 0, False),
+    "land_layers kinds": lambda: c.land_layers(np.zeros((2, 3, 3)), [True], np.zeros(1), np.zeros(1)),
+    "land_layers one row": lambda: c.land_layers(np.zeros((1, 1, 3)), [True], np.zeros(1), np.zeros(1)),
+    "tiff_lzw size": lambda: c.tiff_lzw(b"", 1 << 40),
+    "Erosion shapes": lambda: c.Erosion(np.zeros((8, 8)), 1.0, *(np.zeros((8, 7)) for _ in range(3)), np.zeros((8, 8), bool), np.zeros((8, 8)), 1),
+    "Erosion not a number": lambda: c.Erosion(np.full((8, 8), np.nan), 1.0, *(np.zeros((8, 8)) for _ in range(3)), np.zeros((8, 8), bool),
+                                              np.zeros((8, 8)), 1),
+    "Erosion cell": lambda: c.Erosion(np.zeros((8, 8)), 0.0, *(np.zeros((8, 8)) for _ in range(3)), np.zeros((8, 8), bool), np.zeros((8, 8)), 1),
     "quad_positions falling offsets": lambda: c.quad_positions(
         *(np.zeros((2, 3)) for _ in range(4)), np.ones(2), np.zeros(2, np.uint8), np.array([0, 2, 1], np.int64), np.array([1], np.int64),
         np.ones(1), np.array([0, 1], np.int64), np.array([0, 2], np.int64), 1),
@@ -123,7 +132,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 37, r.stdout
+    assert len(lines) == 45, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 

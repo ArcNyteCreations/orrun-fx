@@ -1,23 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Terrain generator gates (docs/plans/terrain.md, Acceptance). CPU only; small worlds so the suite stays quick."""
+"""The terrain recipe: the same bits in every tile, its stages, materials, scatter, bricks and export (docs/TERRAIN.md). The erosion has its
+own tests (test_erosion.py). Small worlds, so the suite stays quick."""
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
 
-from orrunfx.terrain import detail
-from orrunfx.terrain import macro as M
+from orrunfx.terrain import core
 from orrunfx.terrain.core import MATERIALS, Terrain
 from orrunfx.terrain.fmath import fatan2, fcos, fexp, flog, fsin
-from orrunfx.terrain.metrics import spectrum_band_power, stats
-from orrunfx.terrain.presets import PRESETS, preset
+from orrunfx.terrain.metrics import spectrum_band_power
 from orrunfx.terrain.scatter import scatter
-
-DEM = json.loads((Path(__file__).parent / "dem_stats.json").read_text())
 
 
 def _small(seed=5, size=64, **macro) -> Terrain:
@@ -25,8 +21,8 @@ def _small(seed=5, size=64, **macro) -> Terrain:
 
 
 def _full(t: Terrain) -> Terrain:
-    for s in ({"kind": "detail", "cell": 3.75}, {"kind": "amplify", "wavelength": 60.0, "amplitude": 4.0},
-              {"kind": "strata"}, {"kind": "noise"}, {"kind": "climate", "snow_line": 150.0}, {"kind": "material"}):
+    for s in ({"kind": "erode", "cell": 7.5, "years": 2e4, "steps": 6}, {"kind": "amplify", "wavelength": 60.0, "amplitude": 4.0},
+              {"kind": "strata"}, {"kind": "pattern"}, {"kind": "climate", "snow_line": 150.0}, {"kind": "material"}):
         t = t.with_stage(s)
     return t
 
@@ -53,132 +49,35 @@ def test_point_values_do_not_depend_on_the_array_they_are_in():
     assert np.array_equal(one, many)
 
 
-# -- gate 1: seams -------------------------------------------------------------------------------------------------
+# -- seams -------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("step", [3.75, 7.5])
 def test_adjacent_tiles_are_bit_exact(step):
     t = _full(_small())
     big = t.raster(-40, -30, 81, 61, step)
-    detail._CACHE.clear()
+    core._SOLVED.clear()
     a = t.raster(-40, -30, 41, 61, step)
     b = t.raster(0, -30, 41, 61, step)
     c = t.raster(-40, 0, 81, 31, step)
-    for k in ("height", "slope", "materials", "water", "snow", "area", "eroded", "debris"):
+    for k in ("height", "slope", "materials", "water", "snow", "area", "wear", "soil"):
         assert np.array_equal(a[k][:, -1], b[k][:, 0], equal_nan=True), k
         assert np.array_equal(np.concatenate([a[k], b[k][:, 1:]], 1), big[k], equal_nan=True), k
         assert np.array_equal(c[k], big[k][30:], equal_nan=True), k
 
 
-# -- gate 2: determinism ---------------------------------------------------------------------------------------------
+# -- determinism ---------------------------------------------------------------------------------------------
 def test_same_recipe_same_bits_other_seed_differs():
     a, b = _small(seed=3), _small(seed=3)
     assert a.key() == b.key()
     M_a = a.solve().height
-    from orrunfx.terrain import core
-
-    core._MACRO_CACHE.clear()
+    core._SOLVED.clear()
     assert np.array_equal(M_a, b.solve().height)
     assert not np.array_equal(M_a, _small(seed=4).solve().height)
 
 
-# -- gate 3: drainage and lakes --------------------------------------------------------------------------------------
-def test_every_cell_drains_to_the_border_and_area_is_conserved():
-    t = _small(size=96)
-    r = t.solve()
-    h = r.height
-    route = M.route(h, r.cell)
-    root = M.roots(route.rcv)
-    border = M.border_mask(h.shape).ravel()
-    assert border[root].all()
-    a = M.accumulate(route.rcv, route.groups, np.full(h.size, r.cell ** 2))
-    assert np.isclose(a[border].sum(), h.size * r.cell ** 2)
-
-
-def _priority_flood(h):
-    """Cell-by-cell priority flood (Barnes et al. 2014), the plain oracle for the basin-graph version."""
-    import heapq
-
-    ny, nx = h.shape
-    out = np.full(h.shape, np.inf)
-    heap = []
-    for j in range(ny):
-        for i in range(nx):
-            if j in (0, ny - 1) or i in (0, nx - 1):
-                out[j, i] = h[j, i]
-                heap.append((h[j, i], j, i))
-    heapq.heapify(heap)
-    while heap:
-        v, j, i = heapq.heappop(heap)
-        for dj in (-1, 0, 1):
-            for di in (-1, 0, 1):
-                jj, ii = j + dj, i + di
-                if 0 <= jj < ny and 0 <= ii < nx and out[jj, ii] == np.inf:
-                    out[jj, ii] = max(h[jj, ii], v)
-                    heapq.heappush(heap, (out[jj, ii], jj, ii))
-    return out
-
-
-def test_lakes_sit_at_their_spill_level():
-    rng = np.random.default_rng(2)
-    h = rng.random((40, 40)) * 5 + 50.0
-    h[0, :] = h[-1, :] = h[:, 0] = h[:, -1] = 40.0
-    h[10:16, 10:16] = 20.0  # a pit ringed by higher ground
-    h[13, 16:30] = 52.0
-    r = M.route(h, 10.0)
-    filled = _priority_flood(h)
-    assert r.lake[12, 12]
-    # every lake cell's level is the cell-level flood's water height, and no lake cell is above its level
-    assert np.allclose(r.level[r.lake], filled[r.lake])
-    assert np.all(h[r.lake] < r.level[r.lake])
-    assert np.array_equal(r.lake, filled > h)
-    assert M.border_mask(h.shape).ravel()[M.roots(r.rcv)].all()
-
-
-def test_outlets_cut_down_and_lakes_drain_over_time():
-    t = _small(size=64, years=4e6, steps=60)
-    r = t.solve()
-    assert np.isfinite(r.water).sum() < 0.1 * r.water.size
-
-
-# -- gate 4-5: erosion against real landscapes -------------------------------------------------------------------------
-@pytest.mark.parametrize("name", [n for n, p in PRESETS.items() if p["matches"]])
-def test_preset_statistics_fall_in_real_landscape_bands(name):
-    real = DEM["regions"][PRESETS[name]["matches"]]
-    t = preset(name)
-    r = t.solve()
-    s = stats(r.height, r.cell)
-    assert abs(s["slope_median"] - real["slope_median"]) <= 0.35 * real["slope_median"], s
-    assert abs(s["slope_p90"] - real["slope_p90"]) <= 0.35 * real["slope_p90"], s
-    # Flint's law: theta is mostly 0.3-0.6 and seen up to about 1 (Whipple 2004); the real tiles read 0.22-0.35
-    assert 0.2 <= s["concavity"] <= 0.8, s
-    assert 0.2 <= s["hypsometric"] <= 0.7, s  # the real tiles span 0.25-0.65
-    assert 0.5 * real["drainage_density"] <= s["drainage_density"] <= 2.0 * real["drainage_density"], s
-    # a 5-8 km world without glaciers holds less relief than a 13 km alpine tile: within a factor of 4
-    assert real["relief"] / 4.0 <= s["relief"] <= real["relief"] * 2.0, s
-
-
-def test_erosion_moves_the_landscape_toward_real_statistics():
-    raw = _small(size=96, years=1e3, steps=1, levels=1, thermal_iterations=0).solve()
-    eroded = _small(size=96).solve()
-    a, b = stats(raw.height, raw.cell), stats(eroded.height, eroded.cell)
-    assert b["drainage_density"] > 0.0
-    assert 0.2 <= b["concavity"] <= 0.8 and not (0.2 <= a["concavity"] <= 0.8 and a["relief"] > b["relief"])
-
-
-def test_scale_aware():
-    """The same landscape at 30 m and 60 m macro cells keeps its relief and slope character."""
-    macro = dict(PRESETS["hills"]["macro"])
-    a = Terrain({"seed": 2, "size": 160, "cell": 30.0}, macro).solve()
-    b = Terrain({"seed": 2, "size": 81, "cell": 60.0}, macro).solve()
-    sa, sb = stats(a.height, a.cell), stats(b.height, b.cell)
-    assert abs(sa["relief"] - sb["relief"]) <= 0.25 * sa["relief"], (sa, sb)
-    # coarser grids read gentler slopes on real DEMs too; the band allows that
-    assert 0.5 * sa["slope_median"] <= sb["slope_median"] <= 1.1 * sa["slope_median"], (sa, sb)
-
-
-# -- gate 6: constraints ---------------------------------------------------------------------------------------------
+# -- constraints ---------------------------------------------------------------------------------------------
 def test_river_guide_becomes_the_valley_floor():
     pts = "-800 -300; 0 150; 900 -100"
-    t = _small(size=72).with_feature({"kind": "spline", "spline": "river", "points": pts, "width": 90.0,
+    t = Terrain({"seed": 5, "size": 72, "cell": 30.0}, {}).with_feature({"kind": "spline", "spline": "river", "points": pts, "width": 90.0,
                                       "soft": 60.0, "depth": 10.0, "grade": 0.004})
     r = t.solve()
     from orrunfx.terrain.shapes import parse_points, densify
@@ -186,9 +85,11 @@ def test_river_guide_becomes_the_valley_floor():
     line = densify(parse_points(pts), 10.0)[5:-5]
     gx, gy = r.grid_xy(line[:, 0], line[:, 1])
     ix, iy = np.round(gx).astype(int), np.round(gy).astype(int)
-    on = r.area[iy, ix]
-    assert np.median(on) > np.percentile(r.area, 95)
-    side = r.height[np.clip(iy + 6, 0, 71), ix]
+    here = (ix >= 0) & (ix < r.height.shape[1]) & (iy >= 0) & (iy < r.height.shape[0] - 6)
+    ix, iy = ix[here], iy[here]
+    on = r.log_area[iy, ix]
+    assert np.median(on) > np.percentile(r.log_area, 95)
+    side = r.height[iy + 6, ix]
     assert np.mean(r.height[iy, ix] < side) > 0.8
 
 
@@ -199,17 +100,17 @@ def test_ridge_rises_pins_hold_strength_zero_does_nothing():
     hb, hr = base.solve().height, ridge.solve().height
     mid = slice(28, 36)
     assert hr[mid, 20:44].mean() > hb[mid, 20:44].mean() + 50.0
-    pin = base.with_feature({"kind": "shape", "shape": "mesa", "center": (0.0, 0.0), "radius": 400.0,
-                             "height": 150.0, "mode": "pin", "strength": 0.8})
-    r = pin.solve()
-    top = r.height[30:34, 30:34] - r.ground0[30:34, 30:34]
-    assert np.abs(top).max() < 25.0
+    bare = Terrain({"seed": 5, "size": 64, "cell": 30.0}, {"uplift": 0.0})
+    mesa = {"kind": "shape", "shape": "mesa", "center": (0.0, 0.0), "radius": 400.0, "height": 150.0, "strength": 0.8}
+    stamp, pin = (bare.with_feature({**mesa, "mode": m}).solve() for m in ("stamp", "pin"))
+    top = np.s_[36:44, 36:44]  # hard rock stays while the land wears down
+    assert pin.wear[top].mean() < 0.5 * stamp.wear[top].mean()
     zero = base.with_feature({"kind": "spline", "spline": "ridge", "points": "-600 0; 600 0", "width": 150.0,
                               "height": 200.0, "strength": 0.0})
     assert np.allclose(zero.solve().height, hb)
 
 
-# -- gate 7: phasor ------------------------------------------------------------------------------------------------
+# -- phasor ------------------------------------------------------------------------------------------------
 def test_ravines_add_band_energy_keep_the_mean_and_run_downhill():
     t = _small(size=64)
     amp = t.with_stage({"kind": "amplify", "wavelength": 40.0, "amplitude": 5.0, "octaves": 1})
@@ -229,7 +130,7 @@ def test_ravines_add_band_energy_keep_the_mean_and_run_downhill():
     assert np.mean(cos) < 0.5  # the pattern varies across the slope, so the ravines run along it
 
 
-# -- gate 8: materials -----------------------------------------------------------------------------------------------
+# -- materials -----------------------------------------------------------------------------------------------
 def test_material_weights_sum_to_one_snow_above_line_rock_on_steep():
     t = _full(_small())
     R = t.raster(-60, -60, 120, 120, 4.0)
@@ -237,7 +138,7 @@ def test_material_weights_sum_to_one_snow_above_line_rock_on_steep():
     assert w.shape[-1] == len(MATERIALS)
     assert np.allclose(w.sum(-1), 1.0)
     # the snow line: put it at the median height with a narrow blend, so both sides of it are well filled
-    base = _small().with_stage({"kind": "detail", "cell": 3.75})
+    base = _small()
     line = float(np.median(base.raster(-60, -60, 120, 120, 4.0, surface=False)["height"]))
     S = base.with_stage({"kind": "climate", "snow_line": line, "snow_blend": 10.0}).with_stage({"kind": "material"})
     Q = S.raster(-60, -60, 120, 120, 4.0)
@@ -253,7 +154,7 @@ def test_material_weights_sum_to_one_snow_above_line_rock_on_steep():
         assert np.mean(rock[steep] > 0.5) > 0.8
 
 
-# -- gate 9: scatter -------------------------------------------------------------------------------------------------
+# -- scatter -------------------------------------------------------------------------------------------------
 def test_scatter_is_the_same_from_any_split_and_follows_its_mask():
     t = _full(_small()).with_stage({"kind": "scatter", "spacing": 12.0, "density": 1.0, "material": "rock"})
     full = scatter(t, (-300, -300, 300, 300))
@@ -280,7 +181,7 @@ def test_scatter_is_the_same_from_any_split_and_follows_its_mask():
     assert np.allclose(np.linalg.norm(q, axis=1), 1.0)
 
 
-# -- gate 10: bricks -------------------------------------------------------------------------------------------------
+# -- bricks -------------------------------------------------------------------------------------------------
 def test_bricks_hold_the_surface_materials_and_budget():
     from orrunfx.terrain.bricks import FLOW, SPLAT, HeightTile, to_bricks
 
@@ -305,7 +206,7 @@ def test_bricks_hold_the_surface_materials_and_budget():
     assert np.abs(tile.decode() - R["height"]).max() <= tile.error + 1e-9
 
 
-# -- gate 11: export -------------------------------------------------------------------------------------------------
+# -- export -------------------------------------------------------------------------------------------------
 def test_export_tiles_share_edges_and_round_trip(tmp_path):
     from orrunfx.terrain.export import export_tiles, read_exr
 
@@ -348,49 +249,6 @@ def test_exr_opens_in_openexr(tmp_path):
     write_exr(tmp_path / "h.exr", {"height": a, "splat.rock": a * 2})
     with OpenEXR.File(str(tmp_path / "h.exr")) as f:
         assert np.array_equal(f.channels()["height"].pixels, a)
-
-
-# -- gate 12: speed --------------------------------------------------------------------------------------------------
-def test_speed_macro_and_fine_tile():
-    import time
-
-    from orrunfx_testing import assert_fast
-
-    t = Terrain({"seed": 11, "size": 256})
-    t0 = time.perf_counter()
-    t.solve()
-    assert_fast(time.perf_counter() - t0, 20.0, "terrain macro 256^2 solve")
-    ft = t.with_stage({"kind": "detail", "cell": 3.75}).with_stage({"kind": "amplify", "wavelength": 60.0,
-                                                                    "amplitude": 3.0})
-    t0 = time.perf_counter()
-    ft.raster(0, 0, 256, 256, 3.75)
-    assert_fast(time.perf_counter() - t0, 3.0, "terrain fine tile 256^2 with detail erosion")
-
-
-def test_presets_all_build():
-    for name in PRESETS:
-        t = preset(name)
-        R = t.raster(-16, -16, 32, 32, t.cell)
-        assert np.isfinite(R["height"]).all(), name
-
-
-def test_hillslope_creep_stays_bounded_for_any_step():
-    """A huge creep step (Time 1e9 yr, one step, 1 m cells) must not run for ever: implicit sub-steps past a cap,
-    and it still smooths without overshooting."""
-    rng = np.random.default_rng(2)
-    h = rng.normal(0.0, 10.0, (64, 64))
-    fixed = np.zeros_like(h, bool)
-    fixed[0, :] = True
-    import time
-
-    from orrunfx_testing import assert_fast
-
-    t0 = time.perf_counter()
-    out = M.diffuse(h, 1.0, 1e9, 1.0, fixed)
-    assert_fast(time.perf_counter() - t0, 5.0, "a huge creep step")
-    assert np.isfinite(out).all() and out.std() < 0.5 * h.std()
-    assert out.max() <= h.max() + 1e-9 and out.min() >= h.min() - 1e-9
-    assert np.array_equal(out[0], h[0])
 
 
 def test_mask_images_read_back_through_qt(tmp_path):

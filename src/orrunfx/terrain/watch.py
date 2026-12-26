@@ -142,6 +142,7 @@ class TerrainWatch:
             with self._lock:
                 if q.key == self._key:
                     self.preview = q
+            progress.check()
         return self.make(t)
 
 

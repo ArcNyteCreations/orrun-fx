@@ -12,7 +12,8 @@ from orrunfx.core.commands import CommandError, Engine
 from orrunfx.terrain.core import Terrain
 
 TERRAIN_NODES = {"terrain_macro", "terrain_preset", "terrain_shape", "terrain_spline", "terrain_mask",
-                 "terrain_detail", "terrain_amplify", "terrain_strata", "terrain_noise", "terrain_climate",
+                 "terrain_erode", "terrain_river", "terrain_sea", "terrain_sculpt", "terrain_place", "terrain_colour", "terrain_cover",
+                 "terrain_water", "terrain_amplify", "terrain_strata", "terrain_noise", "terrain_climate",
                  "terrain_material", "terrain_scatter", "terrain_to_field"}
 
 
@@ -33,7 +34,7 @@ def _chain(e: Engine) -> None:
     e.connect("river", "feature", "macro", "features")
     e.connect("cone", "feature", "macro", "features")
     prev = "macro"
-    for typ, nid in (("terrain_detail", "detail"), ("terrain_amplify", "amp"), ("terrain_strata", "strata"),
+    for typ, nid in (("terrain_erode", "worn"), ("terrain_amplify", "amp"), ("terrain_strata", "strata"),
                      ("terrain_noise", "noise"), ("terrain_climate", "climate"), ("terrain_material", "mat"),
                      ("terrain_scatter", "rocks")):
         e.create_node(typ, nid, {})
@@ -50,7 +51,7 @@ def test_a_full_chain_cooks_into_a_field():
     out = G.Graph(e.scene.graph).evaluate("rocks")
     t = out["terrain"]
     assert isinstance(t, Terrain)
-    assert [s["kind"] for s in t.stages] == ["detail", "amplify", "strata", "pattern", "climate", "material", "scatter"]
+    assert [s["kind"] for s in t.stages] == ["erode", "amplify", "strata", "pattern", "climate", "material", "scatter"]
     assert {f["kind"] for f in t.features} == {"spline", "shape"}
     assert t.stages[2]["mask"]["source"] == "slope"
     f = G.Graph(e.scene.graph).evaluate("build")["field"]
@@ -66,7 +67,7 @@ def test_preset_node_and_bad_wiring_say_why():
     e = Engine()
     e.create_node("terrain_preset", "p", {"preset": "hills"})
     t = G.Graph(e.scene.graph).evaluate("p")["terrain"]
-    assert t.world["size"] == 160
+    assert t.world["size"] == 1025
     e.create_node("terrain_amplify", "a", {})
     with pytest.raises((G.GraphError, CommandError), match="nothing is wired"):
         G.Graph(e.scene.graph).evaluate("a")
@@ -160,7 +161,8 @@ def test_terrain_watch_runs_one_worker_and_sees_bypass():
     w.wait(60)
     while w.busy():
         w.wait(60)
-    assert len(made) == 2 and w.current() is not None and w.current().key == made[-1]
+    # the first look that was under way, then the newest land: its first look and itself
+    assert len(made) == 3 and w.current() is not None and w.current().key == made[-1]
     e.create_node("terrain_noise", "rough", {})
     e.connect("macro", "terrain", "rough", "terrain")
     before = signature(e.scene.graph)

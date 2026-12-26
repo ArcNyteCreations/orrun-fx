@@ -138,8 +138,9 @@ def place(t, s: dict, ground):
     h = np.ascontiguousarray(h)
     one, none = np.ones_like(h), np.zeros_like(h)
     # nothing is worn: no steps, only the way down for its water
-    out = native.core("Erosion").Erosion(h, cell, none, one, one, np.zeros(h.shape, bool), none, t.seed).result()
-    return E.Solved(x0, y0, cell, h, out[1], E._lakes(out[2], h, cell, 1.5), none, _loose(h, cell), h)
+    water = native.core("Erosion").Erosion(h, cell, none, one, one, np.zeros(h.shape, bool), none, t.seed)
+    out = water.result()
+    return E.Solved(x0, y0, cell, h, out[1], E._lakes(out[2], h, cell, 1.5), none, _loose(h, cell), h, water.channels(E.CHANNEL))
 
 
 def _loose(h: np.ndarray, cell: float) -> np.ndarray:

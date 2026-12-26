@@ -59,6 +59,7 @@ START: dict[str, Any] = {
 }
 STAGE: dict[str, Any] = {**ROCK, "years": 1.0e5, "steps": 16, "cell": 0.0}  # cell 0: the land's own
 MARGIN = 0.125  # of the land's width, on every side
+CHANNEL = 5.0e4  # m^2 a stream drains to be kept in ``Solved.channels``
 COARSEST = 160  # cells across the first level
 DRAFT = 280  # cells across a draft
 MOST = 4097  # cells across, margin not counted
@@ -78,6 +79,7 @@ class Solved:
     wear: np.ndarray  # m of rock taken away
     soil: np.ndarray  # m of loose ground laid down
     before: np.ndarray  # the ground it began with
+    channels: np.ndarray  # its rivers, a row a point: x, y (samples), m^2 drained, the row it runs to (-1: out)
     grids: dict = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
@@ -89,7 +91,10 @@ class Solved:
         level = _spread(np.where(np.isfinite(self.lake), self.lake, -1e9), _SHORE)
         from scipy.ndimage import distance_transform_edt
 
-        wet = (level > self.height) | (self.log_area > np.log(3.0e5))
+        wet = level > self.height
+        big = self.channels[self.channels[:, 2] > 3.0e5]
+        i, j = (np.clip(np.rint(big[:, k]).astype(int), 0, n - 1) for k, n in ((0, wet.shape[1]), (1, wet.shape[0])))
+        wet[j, i] = True
         away = distance_transform_edt(~wet) * self.cell if wet.any() else np.full(self.height.shape, 1e6)
         self.grids = {"to_water": away, "gx": gx, "gy": gy, "curvature": laplacian(sm, self.cell),
                       "water": np.where(level > -1e8, level, self.height - 1000.0)}
@@ -191,7 +196,7 @@ def _run(h, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, 
         e.valley_floors(float(p["floors"]), 3.0e5, 5.0e6)
     out = e.result()
     work.tell(level, 3)
-    return out
+    return [*out, e.channels(CHANNEL)] if last else out
 
 
 def _lakes(level: np.ndarray, h: np.ndarray, cell: float, least: float) -> np.ndarray:
@@ -227,7 +232,7 @@ def _steer(t: Terrain, X, Y, cell, h):
             if mode == "pin":  # harder rock: the land round it wears, it stays
                 R = float(f["radius"]) * 1.05
                 cx, cy = f.get("center", (0.0, 0.0))[:2]
-                soft *= 1.0 - 0.98 * much * smoothstep(R * 1.25, R, np.hypot(X - cx, Y - cy))
+                soft *= 0.01 ** (much * smoothstep(R * 1.25, R, np.hypot(X - cx, Y - cy)))
         elif k == "spline" and f["spline"] in ("ridge", "river"):
             path = Path(spline_poly(f, max(cell * 0.5, 1.0)))
             width, edge = float(f.get("width", 200.0)), float(f.get("soft", 300.0))
@@ -279,7 +284,7 @@ def begin(t: Terrain) -> Solved:
         years = float(p["years"]) * (1.0 if k == 0 else 0.25)
         out = _run(h, c, p, rise, soft * rock, rain, soil, t.seed + k, steps[k], years, work, k, k == len(sizes) - 1)
         h, soil, wear = out[0], out[4], wear + out[3]
-    return Solved(x0, y0, c, h, out[1], _lakes(out[2], h, c, float(p["lake_min_depth"])), wear, soil, first)
+    return Solved(x0, y0, c, h, out[1], _lakes(out[2], h, c, float(p["lake_min_depth"])), wear, soil, first, out[5])
 
 
 def _finer(a: np.ndarray, n: int, cubic: bool = True) -> np.ndarray:
@@ -300,4 +305,4 @@ def erode(t: Terrain, stage: dict, ground) -> Solved:
     work = _Work([n * n], [steps], "Eroding the land")
     rock, rain = _ground(p, t.seed + 7, X, Y, h)
     out = _run(h, cell, p, np.zeros_like(h), rock, rain, np.maximum(lay["soil"], 0.0), t.seed + 101, steps, float(p["years"]), work, 0, True)
-    return Solved(x0, y0, cell, out[0], out[1], _lakes(out[2], out[0], cell, float(p["lake_min_depth"])), np.maximum(lay["wear"], 0.0) + out[3], out[4], h)
+    return Solved(x0, y0, cell, out[0], out[1], _lakes(out[2], out[0], cell, float(p["lake_min_depth"])), np.maximum(lay["wear"], 0.0) + out[3], out[4], h, out[5])

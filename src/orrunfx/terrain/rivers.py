@@ -190,45 +190,30 @@ def found(solved, extent, count: int, least_km2: float) -> list[tuple[np.ndarray
     """The land's own rivers, largest first: (points downstream, m^2 drained at each)."""
     from scipy.ndimage import gaussian_filter1d
 
-    a = solved.log_area
-    ny, nx = a.shape
-    c = solved.cell
-    i0, j0 = int((extent[0] - solved.x0) / c), int((extent[1] - solved.y0) / c)
-    lo, taken = np.log(max(least_km2, 1e-3) * 1e6), np.zeros(a.shape, bool)
-    from scipy.ndimage import maximum_filter
-
-    top = (a == maximum_filter(a, 3)) & (a > lo)
-    out = []
-    ends = np.argwhere(top[1:-1, 1:-1]) + 1
-    ends = ends[np.argsort(-a[ends[:, 0], ends[:, 1]])]
-    for y, x in ends[:4000]:
+    net = solved.channels
+    area, to = net[:, 2], net[:, 3].astype(int)
+    P = np.stack([solved.x0 + net[:, 0] * solved.cell, solved.y0 + net[:, 1] * solved.cell], -1)
+    main = np.full(len(net), -1)  # what brings each point the most water
+    up = np.argsort(area, kind="stable")
+    up = up[to[up] >= 0]
+    main[to[up]] = up  # the largest comes last and stays
+    least = max(least_km2 * 1e6, 1.0)
+    mouths = np.flatnonzero((area >= least) & ((to < 0) | (main[np.maximum(to, 0)] != np.arange(len(net)))))
+    x0, y0, x1, y1 = extent
+    out: list[tuple[np.ndarray, np.ndarray]] = []
+    for k in mouths[np.argsort(-area[mouths], kind="stable")]:
         if len(out) >= count:
             break
-        if taken[y, x]:
+        way = [int(to[k])] if to[k] >= 0 else []  # a side river runs into the one it joins
+        while k >= 0 and area[k] >= least:
+            way.append(int(k))
+            k = main[k]
+        Q = P[way[::-1]]
+        on = (Q[:, 0] >= x0) & (Q[:, 0] <= x1) & (Q[:, 1] >= y0) & (Q[:, 1] <= y1)
+        if on.sum() < 12:
             continue
-        way, here = [(y, x)], a[y, x]
-        while True:  # upstream: the neighbour that brings the most
-            ys, xs = slice(max(y - 1, 0), y + 2), slice(max(x - 1, 0), x + 2)
-            b = np.where((a[ys, xs] < here - 1e-9) & ~taken[ys, xs], a[ys, xs], -np.inf)
-            k = int(np.argmax(b))
-            if not np.isfinite(b.flat[k]) or b.flat[k] < lo:
-                break
-            y, x = ys.start + k // b.shape[1], xs.start + k % b.shape[1]
-            if b.flat[k] < here - 1.6 and len(way) > 3 and b.flat[k] < lo + 0.7:
-                break
-            here = a[y, x]
-            way.append((y, x))
-            if y in (0, ny - 1) or x in (0, nx - 1):
-                break
-        W = np.asarray(way[::-1], float)
-        r = 5
-        for yy, xx in way:
-            taken[max(yy - r, 0) : yy + r + 1, max(xx - r, 0) : xx + r + 1] = True
-        if len(W) * c < 12 * c or not ((W[:, 1] >= i0) & (W[:, 1] <= nx - i0) & (W[:, 0] >= j0) & (W[:, 0] <= ny - j0)).any():
-            continue
-        P = np.stack([solved.x0 + W[:, 1] * c, solved.y0 + W[:, 0] * c], -1)
-        A = np.exp(np.maximum.accumulate(a[W[:, 0].astype(int), W[:, 1].astype(int)]))
-        out.append((gaussian_filter1d(P, 2.0, axis=0, mode="nearest"), A))
+        A = np.minimum(area[way[::-1]], area[way[1 if len(way) > 1 and to[way[1]] == way[0] else 0]])
+        out.append((gaussian_filter1d(Q, 4.0, axis=0, mode="nearest"), A))
     return out
 
 
@@ -285,17 +270,21 @@ def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0) ->
         gx0, gy0, gc, gz = r.floor
         z = bicubic(gz, np.clip((np.asarray(x, np.float64) - gx0) / gc, 0.0, gz.shape[1] - 1.0), np.clip((np.asarray(y, np.float64) - gy0) / gc, 0.0, gz.shape[0] - 1.0))
         stands = float(np.tan(np.radians(float(s["slope"]))))
-        d, _at = r.valley.near(x, y, 1.3 * wide + max(soft, float(np.max(h - z, initial=0.0)) / (0.6 * stands)))
+        own = s["source"] != "drawn"  # a river the erosion made has worn its valley's sides already
+        d, _at = r.valley.near(x, y, 1.3 * wide + (soft if own else max(soft, float(np.max(h - z, initial=0.0)) / (0.6 * stands))))
         edge = wide * (0.25 * fbm(x, y, int(s["seed"]), max(14.0 * w, 60.0), 2, salt=223)) if wide > 0 else 0.0
         on = smoothstep(wide + soft, wide, np.where(np.isfinite(d), d - edge, np.inf)) * strength
         old = 0.35 * bank * fbm(x, y, int(s["seed"]), max(1.8 * w, 6.0), 3, salt=227)  # swells and swales of former beds
-        # a hill it cuts into keeps a side that stands, however high the hill is; low ground runs into the floor
-        away = np.where(np.isfinite(d), np.maximum(d - edge - wide, 0.0), 1e9)
-        steep = stands * (1.0 + 0.45 * fbm(x, y, int(s["seed"]), max(24.0 * w, 200.0), 2, salt=233))
-        wall = z + steep * away * away / (away + 0.3 * soft)
-        k = 0.12 * soft * stands  # worn round where the old slope begins
-        t = np.clip(0.5 + 0.5 * (h - wall) / k, 0.0, 1.0)
-        h = np.where(h > z, h + strength * (np.maximum(np.minimum(h - (h - wall) * t - k * t * (1.0 - t), h), z) - h), h + on * (z - h)) + on * old
+        cut = h + on * (z - h)
+        if not own:
+            # a hill it cuts into keeps a side that stands, however high the hill is; low ground runs into the floor
+            away = np.where(np.isfinite(d), np.maximum(d - edge - wide, 0.0), 1e9)
+            steep = stands * (1.0 + 0.45 * fbm(x, y, int(s["seed"]), max(24.0 * w, 200.0), 2, salt=233))
+            wall = z + steep * away * away / (away + 0.3 * soft)
+            k = 0.12 * soft * stands  # worn round where the old slope begins
+            t = np.clip(0.5 + 0.5 * (h - wall) / k, 0.0, 1.0)
+            cut = np.where(h > z, h + strength * (np.maximum(np.minimum(h - (h - wall) * t - k * t * (1.0 - t), h), z) - h), cut)
+        h = cut + on * old
         for k in ("water", "shore"):  # the lakes there were on it are drained
             if k in layers:
                 layers[k] = np.where(on > 0.3, -np.inf, layers[k])
