@@ -20,4 +20,8 @@ code = 0
 for line in (HERE / "cases.txt").read_text(encoding="utf-8").splitlines():
     if line.strip():
         code |= subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--out", str(out), *line.split()], env=env, check=False).returncode
+show = [out / f"{c}-woman.orrun" for c in ("coat", "gambeson", "tabard", "cloak", "layers", "mail")]
+show = [str(f) for f in show if f.exists()]
+if show:
+    code |= subprocess.run([sys.executable, str(HERE / "pictures.py"), *show], env={**env, "ORRUNFX_SHOT_DIR": str(out)}, check=False).returncode
 raise SystemExit(code)
