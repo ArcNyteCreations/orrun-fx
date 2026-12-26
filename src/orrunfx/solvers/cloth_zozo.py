@@ -175,11 +175,14 @@ def _let_mail_rest(frontend) -> None:
         limit = obj.param.get("strain-limit") if keys is not None and len(keys) == 1 and "strain-limit" in obj.param.key_list() else 0.0
         if not limit:
             return check(name, obj)
+        mapped = obj._param_spatial.pop("strain-limit", None)
         obj.param.set("strain-limit", 0.0)
         try:
             return check(name, obj)
         finally:
             obj.param.set("strain-limit", limit)
+            if mapped is not None:
+                obj._param_spatial["strain-limit"] = mapped
 
     Scene._check_rest_vert_anim = staticmethod(still_rest)
 
@@ -240,6 +243,21 @@ def frame_mesh(half_extents, bar: float, slots: int = 1, prong: float = 0.0) -> 
         n = np.cross(v[b] - v[a], v[c] - v[a])
         faces.append([a, b, c] if np.dot(n, v[opp] - v[a]) < 0 else [a, c, b])
     return v, np.array(faces), t
+
+
+def strain(x: np.ndarray, rest: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """The most each triangle of ``x`` is stretched in any direction against ``rest``: 0 at its own size."""
+
+    def edges(p):
+        return p[tris[:, 1]] - p[tris[:, 0]], p[tris[:, 2]] - p[tris[:, 0]]
+
+    a, b = edges(np.asarray(rest, float))
+    u = a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-12)
+    w = b - (b * u).sum(1, keepdims=True) * u
+    w /= np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-12)
+    flat = np.stack([np.stack([(a * u).sum(1), (b * u).sum(1)], -1), np.stack([(a * w).sum(1), (b * w).sum(1)], -1)], 1)
+    now = np.stack(edges(np.asarray(x, float)), -1)
+    return np.linalg.svd(now @ np.linalg.inv(flat), compute_uv=False)[:, 0] - 1.0
 
 
 def _solid(frames: np.ndarray, tris: np.ndarray) -> np.ndarray:
@@ -528,6 +546,7 @@ class ZozoClothSolver:
         self.hardware = [replace(h, **self.starts[h.name]) if h.name in self.starts else h for h in self.hardware]
         # mesh bodies (character proxies): read once, posed at every time code of their shot
         self.bodies = {m.name: body_frames(m) for m in scene.mesh_colliders if m.solver == self.name}
+        self.used: dict[str, np.ndarray] = {}  # which of a character's points are in the simulation
         self.gives: dict[str, np.ndarray] = {}  # which of a body's points are soft flesh (skin_folds.parted)
         if "character" in sources:  # characters' simulated skin, the whole shot ahead (rule character -> cloth)
             from .character import character_frames
@@ -537,14 +556,21 @@ class ZozoClothSolver:
             for c in scene.characters:
                 times, frames, tris, mu = given[c.name] if c.name in given else character_frames(c, self.fps, device)
                 if c.name not in given and (on := {n for r in scene.outfits if r["character"] == c.name and r["fit"] for n in r["pieces"]}):
-                    from ..cloth.worn import resting  # the same room in the folds as the outfit was fitted with
+                    from ..cloth import worn  # the same room in the folds as the outfit was fitted with
                     from .skin_folds import parted, room_for
 
-                    frames, tris, self.gives[c.name] = parted(frames, tris, resting(c, self.fps, device), room_for([g for g in scene.garments if g.name in on]))
+                    rest = worn.resting(c, self.fps, device)
+                    raw = worn.gloved_body(frames[0], tris, rest)[0]
+                    frames, tris, gives = parted(frames, tris, rest, room_for([g for g in scene.garments if g.name in on]))
+                    for r in scene.outfits:
+                        if r["character"] == c.name and r["fit"]:
+                            frames, tris, gives = worn.body_start(scene, r, c, times, raw, frames, tris, gives)
+                    self.gives[c.name] = gives
                 tris = _solid(frames, tris)
                 frames, tris, used = _met(frames, tris)
                 if c.name in self.gives:
                     self.gives[c.name] = self.gives[c.name][used]
+                self.used[c.name] = used
                 self.bodies[c.name] = (times, frames, tris, mu)
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order
@@ -879,8 +905,20 @@ class ZozoClothSolver:
         if any(f.lock for f in fabrics):
             if not all(f.lock == fabrics[0].lock for f in fabrics):
                 raise ValueError("mail and cloth can't share one garment: cut the mail as a piece of its own")
-            o.param.set("strain-limit", float(fabrics[0].lock))
+            o.param.set("strain-limit", float(fabrics[0].lock))  # (eased in _add_garment where it starts past that)
         o.param.set("contact-gap", min(1.0e-3, 0.25 * h))
+
+    @staticmethod
+    def _ease_lock(o, lock: float, x: np.ndarray, rest: np.ndarray, tris: np.ndarray) -> None:
+        """Mail laid out for sewing is pulled past its lock here and there, and ZOZO can take no step from there: let those places
+        stretch as far as they start and a little more. The next stage of a fit starts from the shape it settled in, with the lock whole."""
+        over = strain(x, rest, tris) * 1.1 + 0.01
+        if over.max() <= lock:
+            return
+        want = np.full(len(x), lock)
+        np.maximum.at(want, tris.ravel(), np.repeat(np.maximum(over, lock), 3))
+        top = float(want.max())
+        o.set_param_spatial("strain-limit", (want - lock) / (top - lock), top)
 
     def _stacked_garments(self, garments: list[Garment]) -> dict:
         """Each garment meshed and placed, higher layers pushed out clear of the lower ones."""
@@ -975,6 +1013,7 @@ class ZozoClothSolver:
                                    for i, (p, f) in enumerate(zip(g.panels, fabrics, strict=True))])  # fmt: skip
             cut = flat
             self._laid.add(g.name)
+            self._ease_lock(o, fabrics[0].lock, np.asarray(gm.positions), flat, np.asarray(gm.triangles))
         self._rest[g.name] = (cut, flat)
         if any(getattr(p, "rings", None) or getattr(p, "spine", None) or getattr(p, "path", None) for p in g.panels):
             self._laid.add(g.name)

@@ -182,3 +182,30 @@ def test_a_final_render_gets_every_ring_and_a_tunics_thread():
     assert rings and sum(len(m.copies) for m in rings) > 5000  # a ring for about every 50 mm2 of mail
     assert not any(m.name.startswith("k_mail") and m.copies is None for m in scene.meshes)  # the sheet under them isn't drawn
     assert any(m.name.startswith("k_shirt.thread") for m in scene.meshes)
+
+
+def test_mail_laid_out_past_its_lock_may_start_there():
+    """Only where the start is stretched does the lock ease; everywhere else the rings lock as they do."""
+    from orrunfx.solvers.cloth_zozo import ZozoClothSolver, strain
+
+    x, y = np.meshgrid(np.arange(6) * 0.1, np.arange(6) * 0.1)
+    rest = np.stack([x.ravel(), y.ravel(), 0 * x.ravel()], 1)
+    i = (np.arange(5)[:, None] * 6 + np.arange(5)).ravel()
+    tris = np.concatenate([np.stack([i, i + 1, i + 7], 1), np.stack([i, i + 7, i + 6], 1)])
+    at = rest * [1.0, 1.0, 1.0]
+    at[rest[:, 0] > 0.45, 0] += 0.05  # the last column of triangles is pulled out by half
+    s = strain(at, rest, tris)
+    assert s.max() == pytest.approx(0.5, abs=1e-6) and (np.abs(s) < 1e-9).sum() == 40
+
+    class Sheet:
+        def set_param_spatial(self, key, w, top):
+            self.got = key, np.asarray(w), top
+
+    o = Sheet()
+    ZozoClothSolver._ease_lock(o, 0.05, at, rest, tris)
+    key, w, top = o.got
+    limit = 0.05 + w[tris].mean(1) * (top - 0.05)
+    assert key == "strain-limit" and (limit > s).all() and limit[s < 1e-9].min() == pytest.approx(0.05)
+    calm = Sheet()
+    ZozoClothSolver._ease_lock(calm, 0.05, rest, rest, tris)
+    assert not hasattr(calm, "got")

@@ -43,6 +43,9 @@ Arc's knight picture (2026-12-25, 6:33 PM Pacific, sent to the armor thread). Th
   deep in the creases. So the check below is what one sees, not the depth in a crease, where cloth and skin still mix.
 - **One garment at a time.** The first run of nine costumes refused every layered outfit: sewn all at once, shirt, trousers and sleeves start through each other.
   Fit Outfit now sews from the skin out, each garment over the ones that already hang. An outfit of several layers is therefore always fitted, never sewn in the shot.
+- **A shot starts on the body its fit ended on.** The coat's shot was refused: 690 crossings, because its body had none of the give the cloth had pressed in. A fit keeps
+  that give now (about 130 KB), and the shot's body goes over to its own within half a second. Limit for the first frame: 99 % of the cloth, since a free hem still swings.
+- **Mail starts past its lock** where it is laid out over other clothes; there, and only there, the lock eases until the next stage of the fit.
 - **Pleats** rest folded in bending only. Their size is the flat cloth's: a fold that opens towards the hem had squeezed 160 triangles flat.
 - **Old scenes and the numpy fallback** are not tested (Arc, 2026-12-25): "we dont need to test old scenes, and we need to stop testing the fallback".
 - **Stopping a fitting** is a button in the app, not a command for agents: their calls wait in line behind the fitting.
@@ -62,7 +65,7 @@ clothes at rest for cutting plates clear of them; `armory.colliders(character, t
 | Cloth inside the body at rest | no point deeper than 5 mm |
 | Covered skin that shows through the cloth, posed and through a walk and a sit | under 4 cm2 from an average side |
 | Fabric stretch, 99th percentile | under 5 % (belt 10 %) |
-| A shot starts dressed: first frame against the kept shape | under 1 mm |
+| A shot starts dressed: first frame against the kept shape | 99 % of the cloth under 1 mm |
 | Final render: stitches and thickness | pixels of the thread's colour appear; a cut edge is as wide as the fabric |
 | Each new piece of step 5 | sews shut, saves, loads, goes on a second body |
 | Mail rings at rest | each passes through its four neighbours, none cross |

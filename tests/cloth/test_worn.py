@@ -266,3 +266,39 @@ def test_layers_go_on_one_at_a_time(engine, still):
     for s, before in zip(still[1:], steps, strict=False):  # what is on already starts as it hung
         assert set(W.starts(s)) == before
     assert W.state(engine.scene, r) == "fitted" and set(r["fit"]["rest"]) == set(r["pieces"])
+
+
+def test_a_shot_starts_on_the_body_its_fit_ended_on(engine, still):
+    """What the cloth pressed in is kept, turned and moved with the person, and given back over the shot's first half second."""
+    tunic(engine)
+    engine.fit_outfit("Ann")
+    engine.set_param("Ann", "keys", [PoseKey(0.0, {"l_uparm": (0.0, 40.0, 0.0)})])
+    c, r = engine.scene.characters[0], engine.scene.outfits[0]
+    r["fit"]["pose"] = W.first_pose(c)
+    rest, faces = W.at_rest(c)
+    skin, base = W.gloved_body(rest, faces, rest)
+    used, new = np.unique(base[40:], return_inverse=True)  # the fit left 40 triangles out
+    now = skin[used].copy()
+    now[100:300] += [0.0, 0.01, 0.0]
+    r["fit"]["flesh"] = W._flesh(skin, base, used, now, new.reshape(-1, 3))
+    W.check_outfits(engine.scene)
+    times, frames = np.arange(25) / 24.0, np.repeat(skin[None], 25, 0)
+    out, tris, soft = W.body_start(engine.scene, r, c, times, skin, frames, base, np.zeros(len(skin), bool))
+    assert np.abs(out[0][used] - now).max() < 1e-6 and np.abs(out[-1] - skin).max() < 1e-9
+    assert len(tris) == len(base) - 40 and set(np.flatnonzero(soft)) == set(used[100:300])
+    assert np.abs(np.diff(out, axis=0)).max() < 0.002  # no jump on the way
+    r["fit"]["flesh"]["by"] = "AAAA"
+    with pytest.raises(ValueError, match="damaged"):
+        W.check_outfits(engine.scene)
+
+
+def test_a_buckle_is_kept_where_it_hung():
+    from types import SimpleNamespace as O
+
+    from orrunfx.cloth.pattern import euler_matrix
+
+    turn = [0.0, 0.0, np.sqrt(0.5), np.sqrt(0.5)]  # a quarter turn about z
+    cloth = O(hardware_transform=lambda n: np.array([0.1, 0.2, 1.0, *turn]), used={})
+    got = W._take(O(solvers={"cloth": cloth}), O(garments=[], straps=[], hardware=[O(name="buckle")], characters=[]))["buckle"]
+    assert got["position"] == [0.1, 0.2, 1.0]
+    assert np.allclose(euler_matrix(got["rotation"]), [[0, -1, 0], [1, 0, 0], [0, 0, 1]], atol=1e-4)

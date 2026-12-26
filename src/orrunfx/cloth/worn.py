@@ -9,7 +9,8 @@ pose with the cloth on it. The two draped shapes are kept with the scene, and a 
 
     {"name": outfit, "character": person, "at": where they stood when dressed, "spec": the outfit spec,
      "pieces": [object names],
-     "fit": {} or {"key": what was sewn, "rest": {piece: start}, "pose": {joint: degrees}, "start": {piece: start}}}
+     "fit": {} or {"key": what was sewn, "rest": {piece: start}, "pose": {joint: degrees}, "start": {piece: start},
+              "flesh": how the body was pressed in then, only with a pose}}
 
 A start is ``{"points": base64 of (N, 3) float32}`` for cloth and ``{"position", "rotation"}`` for a buckle, in metres
 from the person's own place (their ``position``, before the shot's travel), so moving a person keeps their fit.
@@ -73,6 +74,9 @@ def check_outfits(scene) -> None:
         seen.add(r["name"])
         if not isinstance(r["pieces"], list) or not isinstance(r["spec"], dict) or not isinstance(r["fit"], dict):
             raise ValueError(f"outfit {r['name']!r}: pieces is a list, spec and fit are tables")
+        if (kept := r["fit"].get("flesh")) is not None:
+            if not isinstance(kept, dict) or set(kept) != {"at", "by", "open"} or len(_ints(kept["at"])) != len(_points({"points": kept["by"]})):
+                raise ValueError(f"outfit {r['name']!r}: the kept shape of the body is damaged; fit it again")
         for part in ("rest", "start"):
             for n, s in (r["fit"].get(part) or {}).items():
                 if "points" in s:
@@ -370,16 +374,73 @@ def move_panel(p, by) -> None:
 
 def _take(sim, s) -> dict[str, dict]:
     from ..cloth.pattern import euler_from_matrix
+    from ..core.attach import quat_matrix
 
     cloth = sim.solvers["cloth"]
     out: dict[str, dict] = {}
     for o in (*s.garments, *s.straps):
         out[o.name] = _pack(cloth.positions(o.name))
     for h in s.hardware:
-        m = np.asarray(cloth.hardware_transform(h.name), float)
-        out[h.name] = {"position": [round(float(v), 6) for v in m[:3, 3]],
-                       "rotation": [round(float(v), 4) for v in euler_from_matrix(m[:3, :3])]}  # fmt: skip
+        at = np.asarray(cloth.hardware_transform(h.name), float)  # x, y, z and a quaternion
+        out[h.name] = {"position": [round(float(v), 6) for v in at[:3]],
+                       "rotation": [round(float(v), 4) for v in euler_from_matrix(quat_matrix(at[3:]))]}  # fmt: skip
+    for c in s.characters:
+        if c.name in cloth.used:
+            s.body_now = (cloth.used[c.name], np.array(cloth.positions(c.name), float), np.asarray(cloth.bodies[c.name][2]))
     return out
+
+
+# -- flesh ----------------------------------------------------------------------------------------------------------
+FADE = 0.5  # seconds in which a shot's body goes over from the give its fit ended with to its own
+
+
+def _flesh(skin: np.ndarray, base: np.ndarray, used: np.ndarray, now: np.ndarray, tris: np.ndarray) -> dict:
+    """What a fit has to keep of the body it ended on: how far its points were pressed from the ``skin`` (V, 3) of that pose, and which of
+    the ``base`` triangles it left out in the creases. Without it the shot's body would start through the cloth."""
+    by = now - skin[used]
+    moved = np.linalg.norm(by, axis=1) > 1e-5
+    kept = np.unique(_keys(used[tris], len(skin)))
+    left = base[~np.isin(_keys(base, len(skin)), kept)]
+    return {"at": _pack_ints(used[moved]), "by": _pack(by[moved])["points"], "open": _pack_ints(left)}
+
+
+def _keys(tris: np.ndarray, n: int) -> np.ndarray:
+    """One number per triangle, whichever corner it starts at."""
+    t = np.sort(np.asarray(tris, np.int64), axis=1)
+    return (t[:, 0] * n + t[:, 1]) * n + t[:, 2]
+
+
+def _pack_ints(x: np.ndarray) -> str:
+    return base64.b64encode(np.asarray(x, "<i4").tobytes()).decode("ascii")
+
+
+def _ints(s: str) -> np.ndarray:
+    try:
+        return np.frombuffer(base64.b64decode(s, validate=True), "<i4").astype(int)
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"a kept outfit shape is damaged ({e}); fit it again") from None
+
+
+def body_start(scene, r: dict, c, times: np.ndarray, raw: np.ndarray, frames: np.ndarray, tris: np.ndarray, gives: np.ndarray):
+    """A shot's body ``(frames, tris, gives)`` starting as the fit left it, pressed in where the cloth lies, and going over to its own give
+    from there. ``raw``: (V, 3) the first frame's skin before any give."""
+    from ..solvers.character import root_at, root_matrix
+
+    kept = r["fit"].get("flesh")
+    if not kept or state(scene, r) != "fitted" or not first_pose(c):
+        return frames, tris, gives
+    at, by, left = _ints(kept["at"]), _points({"points": kept["by"]}), _ints(kept["open"]).reshape(-1, 3)
+    n = frames.shape[1]
+    if len(at) != len(by) or (len(at) and at.max() >= n) or (len(left) and left.max() >= n):
+        raise ValueError(f"{r['name']!r} was fitted to another body: run Fit Outfit again")
+    start = np.array(raw, float)
+    start[at] += by @ root_matrix(root_at(c, 0.0))[:3, :3].T
+    over = start - frames[0]
+    k = np.clip(1.0 - np.asarray(times, float) / FADE, 0.0, 1.0)
+    frames = frames + over[None] * (k * k * (3.0 - 2.0 * k))[:, None, None]
+    soft = np.array(gives, bool)
+    soft[np.linalg.norm(over, axis=1) > 1e-4] = True
+    return frames, tris[~np.isin(_keys(tris, n), _keys(left, n))], soft
 
 
 def _run(s, seconds: float, tell: Callable[[float], Any], still_after: float | None = None) -> tuple[dict, dict]:
@@ -443,19 +504,32 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
             last = k + 1 == len(steps)
             rest, gaps = _run(s, sew + SETTLE + (MOST_SETTLE if last else 0.0),
                               lambda a, k=k: tell((k + a) / len(steps) * half, "sewing it on"), sew + SETTLE if last else None)  # fmt: skip
-    start = rest
+    start, flesh = rest, None
     if pose:
         times, frames, tris, mu = character_frames(
             _alone(c, [PoseKey(0.0, {}), PoseKey(MOVE, {j: (v[0], v[1], v[2]) for j, v in pose.items()})]), fps, device, after=MEET)
         goal = _skin_now(c, fps, device)
         w = np.clip((times - MOVE) / max(times[-1] - MOVE, 1e-6), 0.0, 1.0)[:, None, None]
+        tris0 = tris
         frames, tris, gives = parted(frames * (1.0 - w) + goal[None] * w, tris, rest_frames[0],
                                room_for([g for g in scene.garments if g.name in r["pieces"]]))
         s = _stage(scene, r, (times, frames, tris, mu), rest)
         s.body_gives = {c.name: gives}
         start, gaps = _run(s, times[-1] + SETTLE + MOST_SETTLE,
                            lambda a: tell(half + a * (1.0 - half), "moving into the first pose"), times[-1] + SETTLE)
-    return {"key": key, "rest": rest, "pose": pose, "start": start, "gaps": {k: round(v, 5) for k, v in gaps.items()}}
+        if getattr(s, "body_now", None) is not None:
+            skin, base = gloved_body(goal, tris0, rest_frames[0])
+            flesh = _flesh(skin, base, *s.body_now)
+    done = {"key": key, "rest": rest, "pose": pose, "start": start, "gaps": {k: round(v, 5) for k, v in gaps.items()}}
+    return done if flesh is None else {**done, "flesh": flesh}
+
+
+def gloved_body(skin: np.ndarray, tris: np.ndarray, rest: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """One frame of a person's skin with mittens, and the triangles cloth can meet, before any skin gives way."""
+    from ..solvers.skin_folds import mittens, outermost
+
+    frames, tris, rest = mittens(np.asarray(skin)[None], tris, rest)
+    return np.asarray(frames[0], float), outermost(rest, tris)
 
 
 def resting(c, fps: float, device: str) -> np.ndarray:

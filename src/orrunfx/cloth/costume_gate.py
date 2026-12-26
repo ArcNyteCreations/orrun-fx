@@ -159,7 +159,7 @@ def played(e, who: str, frames: int, every: int = 6) -> dict:
         for g in e.scene.garments:
             x = np.asarray(cloth.positions(g.name), float)
             if f == 1:
-                first = max(first, float(np.linalg.norm(x - kept[g.name], axis=1).max()))
+                first = max(first, float(np.percentile(np.linalg.norm(x - kept[g.name], axis=1), 99)))  # (a free hem still swings a little)
             deep[g.name] = max(deep.get(g.name, -1.0), float(depth(x, body, tris).max()))
             gap[g.name] = max(gap.get(g.name, 0.0), float(cloth.seam_gap(g.name)))
     return {"frames": frames, "first_mm": round(1e3 * first, 2), "shows_cm2": shows, "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
