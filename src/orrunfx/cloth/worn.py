@@ -398,7 +398,7 @@ def _flesh(skin: np.ndarray, base: np.ndarray, used: np.ndarray, now: np.ndarray
     """What a fit has to keep of the body it ended on: how far its points were pressed from the ``skin`` (V, 3) of that pose, and which of
     the ``base`` triangles it left out in the creases. Without it the shot's body would start through the cloth."""
     by = now - skin[used]
-    moved = np.linalg.norm(by, axis=1) > 1e-5
+    moved = np.linalg.norm(by, axis=1) > 1e-6
     kept = np.unique(_keys(used[tris], len(skin)))
     left = base[~np.isin(_keys(base, len(skin)), kept)]
     return {"at": _pack_ints(used[moved]), "by": _pack(by[moved])["points"], "open": _pack_ints(left)}
@@ -425,6 +425,7 @@ def body_start(scene, r: dict, c, times: np.ndarray, raw: np.ndarray, frames: np
     """A shot's body ``(frames, tris, gives)`` starting as the fit left it, pressed in where the cloth lies, and going over to its own give
     from there. ``raw``: (V, 3) the first frame's skin before any give."""
     from ..solvers.character import root_at, root_matrix
+    from ..solvers.skin_folds import folded_over
 
     kept = r["fit"].get("flesh")
     if not kept or state(scene, r) != "fitted" or not first_pose(c):
@@ -440,7 +441,8 @@ def body_start(scene, r: dict, c, times: np.ndarray, raw: np.ndarray, frames: np
     frames = frames + over[None] * (k * k * (3.0 - 2.0 * k))[:, None, None]
     soft = np.array(gives, bool)
     soft[np.linalg.norm(over, axis=1) > 1e-4] = True
-    return frames, tris[~np.isin(_keys(tris, n), _keys(left, n))], soft
+    tris = tris[~np.isin(_keys(tris, n), _keys(left, n))]
+    return frames, tris[~folded_over(frames[0], tris, soft)], soft  # pressed skin may lie folded on itself, always under the cloth
 
 
 def _run(s, seconds: float, tell: Callable[[float], Any], still_after: float | None = None) -> tuple[dict, dict]:

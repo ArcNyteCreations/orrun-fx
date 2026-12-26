@@ -152,6 +152,46 @@ def _crossing(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), tris: wp.array(dtype=
             out[j] = 1
 
 
+@wp.kernel
+def _folding(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), tris: wp.array(dtype=wp.vec3i), some: wp.array(dtype=wp.int32),
+             out: wp.array(dtype=wp.int32)):  # fmt: skip
+    i = some[wp.tid()]
+    t = tris[i]
+    m = x[t[0]]
+    a, b, c = x[t[0]] - m, x[t[1]] - m, x[t[2]] - m
+    room = wp.vec3(1.0e-5)
+    query = wp.mesh_query_aabb(mesh, wp.min(a, wp.min(b, c)) + m - room, wp.max(a, wp.max(b, c)) + m + room)
+    j = int(0)
+    while wp.mesh_query_aabb_next(query, j):
+        o = tris[j]
+        if i == j:
+            continue
+        d, e, f = x[o[0]] - m, x[o[1]] - m, x[o[2]] - m
+        for k in range(3):
+            p, q = t[k], t[(k + 1) % 3]
+            if p != o[0] and p != o[1] and p != o[2] and q != o[0] and q != o[1] and q != o[2] and _cuts(x[p] - m, x[q] - m, d, e, f):
+                out[i] = 1
+                out[j] = 1
+            p, q = o[k], o[(k + 1) % 3]
+            if p != t[0] and p != t[1] and p != t[2] and q != t[0] and q != t[1] and q != t[2] and _cuts(x[p] - m, x[q] - m, a, b, c):
+                out[i] = 1
+                out[j] = 1
+
+
+def folded_over(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
+    """Which triangles (T,) an edge goes through that is not their own, one of the two touching ``near`` (V,): also a triangle folded onto
+    the one beside it, which :func:`_crossed` lets pass. The solver starts from no such shape."""
+    some = np.flatnonzero(near[tris].any(1))
+    if not len(some):
+        return np.zeros(len(tris), bool)
+    p = wp.array(np.asarray(x, np.float32), dtype=wp.vec3, device="cpu")
+    mesh = wp.Mesh(p, wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))  # ty: ignore[invalid-argument-type]
+    out = wp.zeros(len(tris), dtype=wp.int32, device="cpu")
+    wp.launch(_folding, dim=len(some), inputs=[mesh.id, p, wp.array(tris.astype(np.int32), dtype=wp.vec3i, device="cpu"),
+              wp.array(some.astype(np.int32), dtype=wp.int32, device="cpu"), out], device="cpu")  # fmt: skip
+    return out.numpy() > 0
+
+
 def _crossed(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
     """The points of triangles that cut through another triangle, one of the two touching ``near`` (V,)."""
     some = np.flatnonzero(near[tris].any(1))

@@ -148,3 +148,13 @@ def test_skin_gives_steadily():
     out = F._steady(gave)
     assert not out[:, 0].any() and (out[8:, 1] >= 0.02).all()
     assert np.abs(np.diff(out, axis=0)).max() <= F.PACE + 1e-9
+
+
+def test_a_triangle_folded_onto_its_neighbour_is_found():
+    """Two triangles share a corner; an edge of one goes through the other. A flat fan and an open fold are fine."""
+    x = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0.5, 0.2, 0.3], [0.5, 0.2, -0.3], [2.0, 0, 0], [2.0, 1.0, 0.0]], float)
+    tris = np.array([[0, 1, 2], [0, 3, 4], [1, 5, 6]])
+    near = np.ones(len(x), bool)
+    assert F.folded_over(x, tris, near).tolist() == [True, True, False]
+    assert not F.folded_over(x + [0, 0, 1.0] * (np.arange(7) == 4)[:, None], tris, near).any()
+    assert not F.folded_over(x, tris, np.arange(7) > 4).any()  # only where it was asked
