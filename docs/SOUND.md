@@ -93,7 +93,7 @@ third as long as steel.
 
 ## Liquids (phase 3)
 
-Water sounds come from bubbles. Each frame, `bubbles.BubbleRecorder` scores every SPH particle near
+Water sounds come from bubbles. The Water (FLIP, `bubbles.WaterRecorder`) and the older particle fluid both make them, at the same rate per unit of surface. Each frame, `bubbles.BubbleRecorder` scores every SPH particle near
 the free surface for trapped air (a GPU kernel on the fluid's hash grid: how much neighbours move
 towards each other, how fast, and how close to the surface). Particles past the thresholds spawn
 bubbles whose radii follow the Deane-Stokes split (r^-1.5 below 1 mm, r^-10/3 above). An object that

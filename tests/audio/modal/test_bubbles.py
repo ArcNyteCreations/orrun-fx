@@ -11,6 +11,7 @@ from orrunfx.audio.modal import bubbles as B
 from orrunfx.audio.modal import reference
 from orrunfx.audio.modal.render import SoundSettings, simulate_and_render
 from orrunfx.scene import presets
+from orrunfx.scene.scene import LiquidBody
 
 RATE = 48_000
 DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
@@ -141,3 +142,53 @@ def test_body_plunging_in_makes_a_splash_event_and_a_plop(tmp_path):
     r2 = simulate_and_render(presets.heavy_splash(spacing=0.06, device="cpu"), 0.8, tmp_path / "dry", None,
                              SoundSettings(max_modes=16, liquid=False))  # fmt: skip
     assert "water" not in r2["peak_pa"] and r2["bubbles"] == 0
+
+
+# -- the Water (FLIP) --------------------------------------------------------------------------------------------------
+def _water(scene):
+    """The scene with its fluid block as Water."""
+    f = scene.fluids.pop()
+    scene.liquid_bodies.append(LiquidBody("water", lo=f.lo, hi=f.hi, cell=0.05))
+    return scene
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_water_that_breaks_sounds_and_still_water_does_not(tmp_path):
+    r = simulate_and_render(_water(presets.dam_break(device="cpu")), 1.2, tmp_path / "dam", None, SoundSettings())
+    assert r["bubbles"] > 100 and r["peak_pa"]["water"] > 0 and r["brightness_hz"]["water"] > 300
+    b = B.Bubbles.from_dict(json.loads((tmp_path / "dam" / "bubbles.json").read_text()))
+    assert (b.time < 0.15).sum() < 0.1 * len(b)
+    calm = presets.dam_break(device="cpu")
+    calm.fluids[0].hi = (1.6, 0.5, 0.2)
+    r = simulate_and_render(_water(calm), 0.5, tmp_path / "calm", None, SoundSettings())
+    assert r["bubbles"] == 0
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_block_thrown_into_water_plops_once(tmp_path):
+    from orrunfx.audio.events import EventList
+
+    r = simulate_and_render(_water(presets.heavy_splash(device="cpu")), 0.8, tmp_path, None, SoundSettings(max_modes=16))
+    ev = EventList.from_json(tmp_path / "events.json").of_kind("splash")
+    assert r["splashes"] == len(ev) == 1
+    assert (ev[0].a, ev[0].b) == ("block", "water") and ev[0].normal_speed > 1.0 and 0.05 < ev[0].time < 0.4
+    assert B.Bubbles.from_dict(json.loads((tmp_path / "bubbles.json").read_text())).radius.max() > 0.01  # the cavity
+
+
+def test_the_water_level_under_a_body():
+    """Spray over it doesn't count, and the hole it makes going in doesn't take it out of the water."""
+    pool = np.stack(np.meshgrid(*[np.arange(0.05, 1, 0.05)] * 2, [0.1, 0.15, 0.2], indexing="ij"), -1).reshape(-1, 3)
+    pool = pool[np.abs(pool[:, :2] - 0.5).max(1) > 0.12]
+    spray = np.array([[0.5, 0.5, 0.8]] * 9)
+
+    class Water:
+        particle_radius = staticmethod(lambda: 0.025)
+        positions = staticmethod(lambda: np.concatenate([pool, spray]))
+        velocities = staticmethod(lambda: np.zeros((len(pool) + 9, 3)))
+        flags = staticmethod(lambda: np.r_[np.zeros(len(pool), int), np.ones(9, int)])
+
+    r = B.WaterRecorder(Water())
+    r.record(0.1, 0.1)
+    assert r.top(np.array([0.5, 0.5, 0.1]), 0.1, False) == -np.inf
+    assert r.top(np.array([0.5, 0.5, 0.1]), 0.1, True) == pytest.approx(0.225)
+    assert r.top(np.array([0.2, 0.2, 0.3]), 0.1, False) == pytest.approx(0.225)

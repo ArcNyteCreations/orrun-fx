@@ -88,8 +88,9 @@ class SoundCommands:
             raise CommandError("materials maps box names to acoustic material names")
         if listener is not None:
             _arg(V.check_vec, listener, "listener", 3)
-        if not self.scene.rigid_boxes and not self.scene.fluids:
-            raise CommandError("the scene has no rigid boxes or fluid to make sound")
+        now = self.scene
+        if not (now.rigid_boxes or now.fluids or now.liquid_bodies):
+            raise CommandError("the scene has no rigid boxes or water to make sound")
         unknown = sorted(set(materials or {}) - {b.name for b in self.scene.rigid_boxes})
         if unknown:
             raise CommandError(f"materials name objects that are not rigid boxes: {unknown}")

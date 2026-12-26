@@ -573,54 +573,20 @@ def events_from_motion(scene: BakedScene, cfg: MotionSettings | None = None) -> 
 # liquids
 # ---------------------------------------------------------------------------------------------
 
-REFERENCE_SPACING = 0.04  # m: the particle spacing the bubble rate is set for (Orrun FX's own fluid default)
-
-
-class _Particles:
-    """One frame of baked liquid, shaped like the SPH solver as far as :class:`.bubbles.BubbleRecorder` reads it."""
-
-    def __init__(self, spacing: float, extent: np.ndarray, device: str):
-        import warp as wp
-
-        wp.init()
-        self.h, self.device = 2.0 * spacing, device
-        dims = [int(np.clip(np.ceil(e / self.h), 8, 128)) for e in extent]
-        self.grid = wp.HashGrid(*dims, device=device)
-        self.n, self.x, self.v = 0, None, None
-
-    def set(self, x: np.ndarray, v: np.ndarray):
-        import warp as wp
-
-        self.n = len(x)
-        self.x = wp.array(x.astype(np.float32), dtype=wp.vec3, device=self.device)
-        self.v = wp.array(v.astype(np.float32), dtype=wp.vec3, device=self.device)
-
-
-def _liquid_top(x: np.ndarray, lo: np.ndarray, hi: np.ndarray, spacing: float) -> float | None:
-    """Height of the liquid under an object's footprint (None if there is hardly any there)."""
-    m = (x[:, 0] >= lo[0]) & (x[:, 0] <= hi[0]) & (x[:, 1] >= lo[1]) & (x[:, 1] <= hi[1])
-    if m.sum() < 5:
-        return None
-    return float(np.percentile(x[m, 2], 95)) + 0.5 * spacing
-
-
 def liquid_sound(scene: BakedScene, seed: int = 0, device: str = "cpu", splash_speed: float = 0.2):
     """Bubbles of the baked liquid, plus a plop and a splash event for each object plunging in.
 
     Returns ``(bubbles, splash events)``. Times are seconds from the bake's first frame.
     """
-    from .bubbles import BubbleRecorder, Bubbles, EntrainmentSettings, entry_bubbles
+    from .bubbles import BubbleRecorder, Bubbles, Particles, entrainment_at, entry_bubbles, liquid_top
 
     q = scene.liquid
     if q is None or q.counts.max(initial=0) == 0:
         return Bubbles(), []
     sp = q.measured_spacing()
-    cfg = EntrainmentSettings(seed=seed)
-    # air is caught at the surface, in a layer about one particle deep: keep bubbles per unit of surface the same
-    # whatever the particle size (rate per particle ~ spacing^2). Finer liquids still resolve more folding.
-    cfg.rate *= (sp / REFERENCE_SPACING) ** 2
+    cfg = entrainment_at(sp, seed)
     ext = np.ptp(q.x, axis=0) + 4 * sp
-    parts = _Particles(sp, ext, device)
+    parts = Particles(sp, ext, device)
     rec = None
     dt = 1.0 / scene.fps
     for k in range(1, scene.frames):
@@ -642,7 +608,7 @@ def liquid_sound(scene: BakedScene, seed: int = 0, device: str = "cpu", splash_s
         for k in range(scene.frames):
             w = o.world(k)
             lo, hi = w.min(0), w.max(0)
-            top = _liquid_top(q.frame(k)[0], lo, hi, sp)
+            top = liquid_top(q.frame(k)[0], lo, hi, sp)
             inside = bool(top is not None and lo[2] < top)
             if was_in is False and inside:
                 w0 = o.world(k - 1)
