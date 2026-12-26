@@ -26,6 +26,10 @@ def _surface(f, lo: np.ndarray, hi: np.ndarray, cell: float) -> tuple[np.ndarray
     grid = start + np.asarray(steps, float).reshape(-1, 3) * cell
     d = np.asarray(f.distance(grid), float)
     p = grid[(d > 0) & (d < 1.8 * cell)]
+    known = getattr(f, "on_surface", None)
+    if known is not None and len(p):  # a shape that can say where its surface is needs no search
+        p = known(p, cell)
+        return p, grid[d <= 0], np.column_stack([grid[d > 0], d[d > 0]])
     e = 1e-3 * cell
     for _ in range(4):
         if not len(p):

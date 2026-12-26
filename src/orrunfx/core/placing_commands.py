@@ -439,7 +439,7 @@ class PlacingCommands:
                 return S.FieldShape(f)
             geo = I.real(self.geometry(node, frame=frame))
             tris, _ = geo.triangles()
-            return S.MeshShape(np.asarray(geo.P, float), tris) if len(tris) else None
+            return S.mesh_shape(np.asarray(geo.P, float), tris) if len(tris) else None
         except S.SettleError:
             return None
 
@@ -482,7 +482,7 @@ class PlacingCommands:
                 shapes.append(S.BoxShape(M[:3, 3], M[:3, :3], b.half_extents))
         for m in self.scene.mesh_colliders:
             if m.name not in away and len(m.points):
-                shapes.append(S.MeshShape(np.asarray(m.points, float) + np.asarray(m.position, float), np.asarray(m.triangles, int)))
+                shapes.append(S.mesh_shape(np.asarray(m.points, float) + np.asarray(m.position, float), np.asarray(m.triangles, int)))
         return shapes
 
     def _settled(self, things: list, keys: list[str], frame: float, how: dict, path: bool):

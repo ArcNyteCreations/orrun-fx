@@ -7,8 +7,10 @@ overlaps on the real surfaces."""
 
 from __future__ import annotations
 
+import hashlib
 import math
 import struct
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -75,6 +77,7 @@ class MeshShape:
         self.land = bool((n == 1).any() and area[up[:, 2] > 0].sum() > 0.98 * area.sum())
         self.shell = 0.0 if self.land else min(SHELL * self.size, MOST_SHELL)
         self._cells: tuple | None = None
+        self.made: dict = {}  # solids and tiles cut from it so far
 
     def bounds(self):
         return self.lo, self.hi
@@ -137,6 +140,15 @@ class MeshShape:
 
     distance = signed
 
+    def on_surface(self, p: np.ndarray, _cell: float, more: float = 0.0) -> np.ndarray:
+        """The nearest places of the surface to points outside it, ``more`` further out."""
+        at = self.mesh.closest(p)[0]
+        far = self.shell + more
+        if far > 0.0:
+            way = p - at
+            at = at + way * (far / np.maximum(np.linalg.norm(way, axis=1), 1e-12))[:, None]
+        return at
+
     def skin(self, count: int = SKIN) -> np.ndarray:
         """Points spread over the surface, its corners first."""
         a, b, c = (self.P[self.T[:, k]] for k in range(3))
@@ -148,6 +160,66 @@ class MeshShape:
         f = np.minimum(np.searchsorted(np.cumsum(area), rng.random(m) * area.sum()), len(area) - 1)
         s, t = np.sqrt(rng.random(m)), rng.random(m)
         return np.concatenate([V, (1 - s)[:, None] * a[f] + (s * (1 - t))[:, None] * b[f] + (s * t)[:, None] * c[f]])
+
+
+class Placed:
+    """A mesh that was met before, turned and shifted by ``M``: what was worked out about it then still holds."""
+
+    land = False
+
+    def __init__(self, base: MeshShape, M: np.ndarray, P: np.ndarray, T: np.ndarray):
+        self.base, self.R, self.t = base, M[:3, :3], M[:3, 3]
+        used = P[np.unique(T)]
+        self.lo, self.hi = used.min(0), used.max(0)
+        self.size = float((self.hi - self.lo).max())
+
+    @property
+    def shell(self) -> float:
+        return self.base.shell
+
+    def bounds(self):
+        return self.lo, self.hi
+
+    def signed(self, p) -> np.ndarray:
+        return self.base.signed((np.asarray(p, float) - self.t) @ self.R)
+
+    distance = signed
+
+    def on_surface(self, p: np.ndarray, cell: float, more: float = 0.0) -> np.ndarray:
+        return self.base.on_surface((p - self.t) @ self.R, cell, more) @ self.R.T + self.t
+
+    def skin(self, count: int = SKIN) -> np.ndarray:
+        return self.base.skin(count) @ self.R.T + self.t
+
+    def parts(self, hulls: list[Hull]) -> list[Hull]:
+        R = self.R
+        return [replace(h, verts=h.verts @ R.T, planes=np.column_stack([h.planes[:, :3] @ R.T, h.planes[:, 3]]), com=R @ h.com + self.t,
+                        inertia=R @ h.inertia @ R.T) for h in hulls]  # fmt: skip
+
+
+_met: OrderedDict[tuple, tuple[np.ndarray, MeshShape]] = OrderedDict()
+MET_FACES = 2_000_000  # faces of all the meshes that are remembered
+
+
+def mesh_shape(P: np.ndarray, T: np.ndarray) -> MeshShape | Placed:
+    """The shape of a mesh. One met before (a copy, or the same thing somewhere else) is not worked out again."""
+    P, T = np.asarray(P, float), np.asarray(T, np.int64)
+    key = (len(P), hashlib.blake2b(np.ascontiguousarray(T).tobytes(), digest_size=16).digest())
+    known = _met.get(key)
+    if known is not None and len(T):
+        was, base = known
+        _met.move_to_end(key)
+        if np.array_equal(was, P):
+            return base
+        few = slice(None, None, max(1, len(P) // 5000))
+        M = _pose(was[few], P[few]) if np.all(np.isfinite(P)) else np.full((4, 4), np.nan)
+        if not base.land and np.abs(was @ M[:3, :3].T + M[:3, 3] - P).max() < 1e-6 * max(base.size, 1e-3 * float(np.abs(P).max())):
+            return Placed(base, M, P, T)
+    shape = MeshShape(P, T)
+    _met[key] = (P.copy(), shape)
+    while len(_met) > 1 and sum(len(s.T) for _p, s in _met.values()) > MET_FACES:
+        _met.popitem(last=False)
+    return shape
 
 
 class FieldShape:
@@ -210,6 +282,8 @@ class _Tile:
     def __init__(self, shape, lo, hi):
         self.shape, self.lo, self.hi = shape, np.asarray(lo, float), np.asarray(hi, float)
         self.more = 0.005 * float((self.hi - self.lo).max()) if shape.shell else 0.0  # a thin sheet would be fallen through
+        if hasattr(shape, "on_surface"):
+            self.on_surface = self._on_surface
 
     def bounds(self):
         return self.lo, self.hi
@@ -217,6 +291,18 @@ class _Tile:
     def distance(self, p) -> np.ndarray:
         q = np.abs(p - 0.5 * (self.lo + self.hi)) - 0.5 * (self.hi - self.lo)
         return np.maximum(self.shape.signed(p) - self.more, q.max(1))
+
+    def _on_surface(self, p: np.ndarray, cell: float) -> np.ndarray:
+        a = self.shape.on_surface(p, cell, self.more)
+        off = np.abs(a - np.clip(a, self.lo, self.hi)).max(1)
+        rim = np.clip(a[(off > 0) & (off < 2 * cell)], self.lo, self.hi)  # where the surface leaves the box
+        if len(rim):
+            rim = self.shape.on_surface(rim, cell, self.more) if not self.more else rim
+            rim = rim[np.abs(rim - np.clip(rim, self.lo, self.hi)).max(1) < 0.05 * cell]
+        side = np.clip(p, self.lo, self.hi)
+        side = side[np.any(side != p, axis=1)]
+        side = side[self.shape.signed(side) <= self.more] if len(side) else side
+        return np.concatenate([a[off <= 0], rim, side])
 
 
 @dataclass
@@ -267,6 +353,15 @@ class Fallen:
 def solids(shape, how: str = "compound", most: int = PARTS) -> list[Hull]:
     """The convex solids that stand for a shape: ``hull`` is one round all of it, which will do for a nearly convex one (an apple with
     the hollow at its stem) as well."""
+    if isinstance(shape, Placed):
+        return shape.parts(solids(shape.base, how, most))
+    made = shape.made if isinstance(shape, MeshShape) else {}
+    if (how, most) not in made:
+        made[how, most] = _solids(shape, how, most)
+    return list(made[how, most])
+
+
+def _solids(shape, how: str, most: int) -> list[Hull]:
     try:
         points = sampled(shape)
         whole = convex_parts(shape, 1, points=points)
@@ -299,18 +394,19 @@ def _coarse(h: Hull) -> Hull:
 def tiles(shape, lo, hi, size: float, room: int, places: tuple[np.ndarray, np.ndarray] | None = None) -> list[Hull]:
     """The part of a large still shape in the box ``lo`` to ``hi``, cut into tiles of ``size`` so that each is as fine as what falls
     on it needs. ``places`` (low and high corners [x, y]): only the tiles that meet one of these."""
+    size = 2.0 ** (round(4.0 * math.log2(size)) / 4.0)  # (a few sizes and one grid to a shape, so that tiles can be kept for the next time)
     deep = np.array([0.0, 0.0, size if shape.land else 0.0])
-    a, b = np.maximum(lo, shape.lo - deep), np.minimum(hi, shape.hi)
-    if np.any(b <= a):
+    if np.any(np.minimum(hi, shape.hi) <= np.maximum(lo, shape.lo - deep)):
         return []
-    thick = np.maximum(b - a, 0.05 * size)  # (a flat sheet has no height)
-    mid = 0.5 * (a + b)
-    a, b = mid - 0.5 * thick, mid + 0.5 * thick
-    n = np.maximum(np.ceil((b - a) / size).astype(int), 1)
+    thick = np.maximum(shape.hi - shape.lo + deep, 0.05 * size)  # (a flat sheet has no height)
+    a = 0.5 * (shape.lo - deep + shape.hi) - 0.5 * thick
+    n = np.maximum(np.ceil(thick / size).astype(int), 1)
+    step = thick / n
+    first = np.clip(np.floor((np.maximum(lo, a) - a) / step).astype(int), 0, n - 1)
+    n = np.clip(np.ceil((np.minimum(hi, a + thick) - a) / step).astype(int), first + 1, n) - first
     if n.prod() > 200_000:
         raise SettleError("the things are spread too far apart for their size: settle fewer at a time")
-    at = np.moveaxis(np.indices(n), 0, -1).reshape(-1, 3)
-    step = (b - a) / n
+    at = np.moveaxis(np.indices(n), 0, -1).reshape(-1, 3) + first
     c = a + (at + 0.5) * step
     if places is not None:
         half = 0.5 * step[:2]
@@ -324,13 +420,19 @@ def tiles(shape, lo, hi, size: float, room: int, places: tuple[np.ndarray, np.nd
     at = at[np.abs(shape.signed(c)) <= reach]  # those the surface passes through
     if len(at) > room:
         raise SettleError("the things are spread too far apart for their size: settle fewer at a time")
+    made = shape.made if isinstance(shape, MeshShape) else {}
+    if len(made) > 20 * ALL_TILES:
+        made.clear()
     out = []
     for k in at:
-        lo_k = a + k * step
-        try:
-            out += [_coarse(h) for h in convex_parts(_Tile(shape, lo_k, lo_k + step), TILE_PARTS, tried=TRIED)]
-        except ValueError:  # the surface only grazes its corner
-            continue
+        key = (size, *k.tolist())
+        if key not in made:
+            lo_k = a + k * step
+            try:
+                made[key] = [_coarse(h) for h in convex_parts(_Tile(shape, lo_k, lo_k + step), TILE_PARTS, tried=TRIED)]
+            except ValueError:  # the surface only grazes its corner
+                made[key] = []
+        out += made[key]
     return out
 
 
