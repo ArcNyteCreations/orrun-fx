@@ -9,7 +9,6 @@ long each took to show, first as a quick look and then sharp. Pictures go to the
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 
