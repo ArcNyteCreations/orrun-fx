@@ -9,7 +9,7 @@ Build 3 of the Houdini gap overview: any shape, any painted area. The snow is fi
 2. **Ground materials.** The same areas can be rock, scree, dirt, grass or sand.
 3. **Pouring.** Sand, snow and mud start from any model and can keep pouring, with their own friction.
 4. **Smoke.** Smoke and fire start from any model; explosions have a direction and trails.
-5. **Breaking.** Cracks follow a drawn line; a hit starts sparks, dust or a splash.
+5. **Breaking.** Cracks follow a drawn line; a hit starts sparks, dust or an explosion (not a splash: water makes its own where a thing falls in).
 6. **Tearing.** Cloth rips under a pull and is cut by a blade (added 2026-12-25, from Arc's note on the overview: combat scenes).
 
 ## One form for a painted area
