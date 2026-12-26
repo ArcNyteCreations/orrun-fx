@@ -66,8 +66,8 @@ def main() -> dict:
                 raise RuntimeError(f"nothing after {t} s: {views[-3:]}")
             time.sleep(0.001)
 
-    def rested():
-        until(lambda: w.geo_jobs.idle and not w._paint_idle.isActive() and not look().endswith("-quick"))
+    def rested(t=120):
+        until(lambda: w.geo_jobs.idle and not w._paint_idle.isActive() and not look().endswith("-quick"), t)
 
     def change(f, *a, **k):
         views.clear()
@@ -77,7 +77,7 @@ def main() -> dict:
         w._refresh_flags()
 
     w._refresh_flags()
-    rested()
+    rested(300)  # the first cook builds its kernels: over two minutes on a busy Windows test machine
     out = {}
     change(e.paint_fill_region, "box", point=[0.0, 0.0, 0.1], by="flat", color=[0.8, 0.1, 0.1])
     rested()
