@@ -547,5 +547,7 @@ def test_a_dressed_scene_keeps_each_pieces_colour_as_the_objects_look():
 
 
 def test_only_a_plain_cape_is_thrown_back():
+    hooded = parse_outfit("a wool cloak with a hood thrown back")[0].pieces[0]
+    assert hooded.hood and not hooded.swept  # it is the hood that lies back
     with pytest.raises(OutfitError, match="thrown back"):
         validate(Outfit(pieces=[Piece("cape", around=True, hood=True, swept=True)]))

@@ -220,7 +220,7 @@ def _made(piece: Piece, words: list[str], head: str | None) -> list[str]:
     if piece.kind == "skirt" and take("pleat", "pleats", "pleated"):
         piece.pleats = "box" if take("box") else "knife"
         take("knife")
-    if piece.kind == "cape" and has & BACK_WORDS:
+    if piece.kind == "cape" and has & BACK_WORDS and not has & {"hood", "hooded"}:  # (then it is the hood that is thrown back)
         piece.swept = True
         take(*BACK_WORDS, "back", "behind", "shoulder", "shoulders", "arms")
     if piece.kind == "cape" and has & {"clasp", "clasped"}:
