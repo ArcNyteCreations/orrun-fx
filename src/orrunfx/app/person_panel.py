@@ -928,6 +928,8 @@ class PersonPanel(QWidget):
         mine = name == self.busy
         if mine:
             self.busy = ""
+            if name == "fit_outfit":
+                self.win.engine.cancel_fit(False)  # a stop pressed as it ended is not meant for the next one
             if name == "new_person" and self.name is None:
                 self.name = result["name"]
             if name in ACT_EDITS and result.get("in_the_way"):

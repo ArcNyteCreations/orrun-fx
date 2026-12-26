@@ -56,12 +56,26 @@ def depth(points: np.ndarray, body: np.ndarray, tris: np.ndarray) -> np.ndarray:
     return out
 
 
+def stretched(g, gm, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The edges (E, 2) of a garment's cloth, and how much longer than cut each one is (a share)."""
+    from . import materials
+
+    t, opens = np.asarray(gm.triangles), np.array([(f.open_weft, f.open_warp) for f in (materials.sheet(p.material) for p in g.panels)])
+    rest = np.asarray(gm.rest) * opens[np.asarray(gm.vertex_panel)]  # mail is stretched only once its rings are open
+    e = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0)
+    long = np.linalg.norm(rest[e[:, 0]] - rest[e[:, 1]], axis=1)
+    return e, np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1) / np.maximum(long, 1e-9) - 1.0
+
+
+def most_stretch(piece: str) -> float:
+    return STRETCHED_BELT if piece.endswith("belt") else STRETCHED
+
+
 def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarray, gives: np.ndarray | None = None) -> dict:
     """``gives``: the skin that was let go where the pose closes on itself (skin_folds.parted). Cloth held there lies between
     two skins, out of sight, and is counted apart (``fold_mm``)."""
     from scipy.spatial import KDTree
 
-    from . import materials
     from .pattern import build_garment
     from .worn import _points
 
@@ -73,13 +87,9 @@ def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarr
     near = KDTree(body)
     for g in garments:
         gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
-        x, t, rest = _points(shapes[g.name]), np.asarray(gm.triangles), np.asarray(gm.rest)
-        opens = np.array([(f.open_weft, f.open_warp) for f in (materials.sheet(p.material) for p in g.panels)])
-        rest = rest * opens[np.asarray(gm.vertex_panel)]  # mail is stretched only once its rings are open
+        x = _points(shapes[g.name])
         deep, held = depth(x, body, tris), fold[near.query(x)[1]]
-        e = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0)
-        long = np.linalg.norm(rest[e[:, 0]] - rest[e[:, 1]], axis=1)
-        stretch = np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1) / np.maximum(long, 1e-9) - 1.0
+        e, stretch = stretched(g, gm, x)
         out[g.name] = {"points": len(x), "gap_mm": round(1e3 * gaps.get(g.name, 0.0), 2), "thick_mm": round(2e3 * g.contact_offset, 2), "deep_mm": round(1e3 * float(deep[~held].max(initial=-1.0)), 2),
                        "fold_mm": round(1e3 * float(deep[held].max(initial=0.0)), 2),
                        "stretch": [round(100 * float(q), 2) for q in np.percentile(stretch, [50, 99, 100])]}  # fmt: skip
@@ -132,18 +142,21 @@ def showing(tuck, skin: np.ndarray, cloth: np.ndarray, cloth_tris: np.ndarray, p
 
 
 def verdict(name: str, m: dict) -> list[str]:
-    most = STRETCHED_BELT if name.endswith("belt") else STRETCHED
+    most = most_stretch(name)
     return [w for w, bad in ((f"seam {m['gap_mm']} mm open", m["gap_mm"] - m["thick_mm"] > 1e3 * WIDEST_SEAM), (f"{m['deep_mm']} mm in the skin", m["deep_mm"] > 1e3 * DEEPEST),
                              (f"stretched {m['stretch'][1]} %", m["stretch"][1] > 100 * most)) if bad]  # fmt: skip
 
 
 def played(e, who: str, frames: int, every: int = 6) -> dict:
     """The shot itself, stepped: how much further than the body the cloth is from the kept shape after a frame, and the deepest and widest of the rest."""
+    from .pattern import build_garment
     from .tuck import drawn, of_outfit
     from .worn import starts
 
     kept = {n: k["points"] for n, k in starts(e.scene).items() if "points" in k}
     first, shows, deep, gap = 0.0, [], {}, {}
+    cut = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in e.scene.garments}
+    pulled: dict[str, list[float]] = {n: [] for n in cut}  # each looked at frame's 99th percentile
     tuck = of_outfit(e.scene, who)
     assert tuck is not None
     for f in range(1, frames + 1):
@@ -161,12 +174,13 @@ def played(e, who: str, frames: int, every: int = 6) -> dict:
             if f == 1:
                 first = max(first, float(np.percentile(np.linalg.norm(x - kept[g.name], axis=1), 99)))  # (a free hem still swings a little)
             deep[g.name] = max(deep.get(g.name, -1.0), float(depth(x, body, tris).max()))
+            pulled[g.name].append(round(100 * float(np.percentile(stretched(g, cut[g.name], x)[1], 99)), 2))
             gap[g.name] = max(gap.get(g.name, 0.0), float(cloth.seam_gap(g.name)))
     skin = e.sim.solvers["cloth"].bodies[who][1]  # a shot that starts on the move takes the cloth along
     first = max(0.0, first - float(np.linalg.norm(skin[min(1, len(skin) - 1)] - skin[0], axis=1).max()))
     joined = getattr(e.sim.solvers["cloth"], "_snap", {}).values()  # a front that opened during the shot: how far its two edges are apart now
     apart = [float(np.linalg.norm(e.sim.solvers["cloth"]._x[k["a"]] - e.sim.solvers["cloth"]._x[k["b"]])) for k in joined]
-    return {"frames": frames, "opened_mm": [round(1e3 * v, 1) for v in apart], "first_mm": round(1e3 * first, 2), "shows_cm2": shows, "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
+    return {"frames": frames, "opened_mm": [round(1e3 * v, 1) for v in apart], "first_mm": round(1e3 * first, 2), "shows_cm2": shows, "stretch": pulled, "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
             "gap_mm": {n: round(1e3 * v, 2) for n, v in gap.items()}}  # fmt: skip
 
 
@@ -208,7 +222,7 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
         e.fit_outfit(who)
     finally:
         worn._run = run
-        e.save_scene(str(out / f"{costume}-{who}{motion and '-' + motion}.orrun"))
+        e.save_scene(kept_at := str(out / f"{costume}-{who}{motion and '-' + motion}.orrun"))
     done = {s["when"]: s for s in stages}  # the last of each: before it the outer layers are not on yet
     drawn, shows = dressed(e.scene, who)
     for n, deep in drawn.items():  # the drawn skin gives way as the solver's own body does (tuck.py)
@@ -218,6 +232,10 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
     faults = [f"{when} {n}: {w}" for when, s in done.items() for n, m in s["pieces"].items() for w in verdict(n, m)]
     if shows > SHOWS:
         faults.append(f"posed: {1e4 * shows:.1f} cm2 of covered skin shows")
+    again = Engine()
+    again.load_scene(kept_at)
+    if [w["state"] for w in again.list_worn()] != ["fitted"]:
+        faults.append("saved and opened again, it is no longer fitted")
     shot = None
     if motion:
         t = time.time()
@@ -233,6 +251,7 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
             faults.append(f"{motion}: the front was let go but stays shut")
         if shot["first_mm"] > 1.0:
             faults.append(f"{motion}: the first frame is {shot['first_mm']} mm from the kept shape")
+        faults += [f"{motion} {n}: stretched {max(v)} %" for n, v in shot["stretch"].items() if max(v) > 100 * most_stretch(n)]
         faults += [f"{motion} {n}: seam {v} mm open" for n, v in shot["gap_mm"].items() if v - stages[-1]["pieces"][n]["thick_mm"] > 1e3 * WIDEST_SEAM]
     return {"costume": costume, "who": who, "motion": motion, "shot": shot, "ignored": said.get("ignored", []), "stages": stages, "shows_cm2": round(1e4 * shows, 1), "faults": faults}
 

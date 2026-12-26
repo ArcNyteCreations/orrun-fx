@@ -80,7 +80,7 @@ clothes at rest for cutting plates clear of them; `armory.colliders(character, t
 | Final render: stitches and thickness | pixels of the thread's colour appear; a cut edge is as wide as the fabric |
 | Each new piece of step 5 | sews shut, saves, loads, goes on a second body |
 | Mail rings at rest | each passes through its four neighbours, none cross |
-| Mail sheet | gives more across than along; compared with published measurements of 4-in-1 mail where there are any |
+| Mail sheet | gives more across than along; the slopes it opens by follow from the rings' own sizes, since we have no published measurement of 4-in-1 mail to compare with |
 
 Pictures come from the real app. Under 18 the base layer stays on, as everywhere.
 

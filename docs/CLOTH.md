@@ -315,7 +315,8 @@ Z up, metres, a `SkelRoot` with a UsdSkel skeleton, and a collision proxy at `/<
   the panel says so, and a simulation asks for Fit Outfit instead of starting from a wrong shape.
 - Moving the person or giving them another place to walk from needs no new fitting. Walks, poses and lines after the first frame never do.
 - Waistbands, belts and cloaks hang from the person's own skin, not from boxes.
-- `list_worn` says who wears what and whether it is fitted, `take_off_outfit` removes it, `cancel_fit` stops a run and keeps the old shape.
+- `list_worn` says who wears what and whether it is fitted, `take_off_outfit` removes it. Stop fitting in the person panel ends a run and keeps the old shape.
+- Changing the person's age or build cuts the outfit again for the new body; fit it again after that.
 - **Guides**: `arrangement_points(character)` lists the points of a person a pattern piece can be put on (`arrange_panel`, or a click in the
   3D view while arranging). `add_body_guide` adds your own between two joints, for a tail, a bag strap or a thick coat.
 
@@ -335,7 +336,7 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 
 | Setting | What it makes |
 | --- | --- |
-| several `top` pieces with a `name` each | Layers, up to four: shirt, gambeson, coat. They sew at once, each sleeve starting round the one under it. `layer` changes the order |
+| several `top` pieces with a `name` each | Layers, up to four: shirt, gambeson, coat. Each goes on over those under it, from the skin out. `layer` changes the order |
 | `opening: front`, `closure`: buttons, zipper, clasp, none | Coats, doublets, jackets. `closed_to` says how far down; `buttons` how many; `button_style` which |
 | `sides: open` | A tabard: front and back joined at the shoulders |
 | `hem: ragged` | Tops, plain skirts and capes: the hem is torn into tatters, short ones and a few long rips, the same way every time. Words: ragged, torn, tattered, frayed |

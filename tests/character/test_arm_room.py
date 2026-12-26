@@ -68,6 +68,11 @@ def test_clothes_set_it_and_a_person_can_turn_it_off(e):
     one = c.arm_room
     e.dress("a linen shirt, a wool coat", character="Ann")
     assert e.scene.characters[0].arm_room > one
+    e.dress("a wool tunic", character="Ann")
+    assert e.scene.characters[0].arm_room == one  # lighter clothes need less
+    e.set_param("Ann", "arm_room", 0.05)
+    e.dress("a linen shirt, a wool coat", character="Ann")
+    assert e.scene.characters[0].arm_room == 0.05  # chosen by hand
     e.set_param("Ann", "arm_room", 0.0)
     e.dress("a wool tunic", character="Ann")
     assert e.scene.characters[0].arm_room == 0.0

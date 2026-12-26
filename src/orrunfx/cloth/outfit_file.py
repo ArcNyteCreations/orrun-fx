@@ -22,7 +22,7 @@ from ..scene.scene import Garment, Scene, atomic_write_text, garment_from_dict
 FORMAT = "orrunfx outfit"
 VERSION = 1
 SUFFIX = ".outfit.json"
-OWN = ("format", "version", "outfit", "garments", "edited", "body")
+OWN = ("format", "version", "outfit", "garments", "edited", "removed", "body")
 SAME = 0.004  # [m] bodies whose measures differ less are the same size
 MEASURES = ("height", "chest", "waist", "hips")
 LOOK = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches", "quilt", "rings", "contact_offset", "pressure")
@@ -56,11 +56,13 @@ def outfit_data(scene: Scene, r: dict) -> dict:
         as_data[n] = json.loads(json.dumps(asdict(moved), default=list))
     shift(list(fresh.values()), [], [], set(fresh), -np.asarray(next(x for x in trial.outfits if x["name"] == r["name"])["at"], float))
     edited = [n for n, g in as_data.items() if n not in fresh or _cut(g) != _cut(json.loads(json.dumps(asdict(fresh[n]), default=list)))]
-    gone = [n for n in fresh if n in {f"{r['name']}_{x.removeprefix(r['name'] + '_')}" for x in r["pieces"]} and n not in now]
+    drafted = next(x for x in trial.outfits if x["name"] == r["name"])
+    gone = [n for n in drafted["pieces"] if n not in drafted["joined"] and n not in scene.object_names()]  # taken away by hand
     spec = {k: v for k, v in r["spec"].items() if k not in ("character", "name")}
     return {"format": FORMAT, "version": VERSION, "outfit": spec, "body": {k: spec["body"][k] for k in MEASURES},
             "garments": {n.removeprefix(f"{r['name']}_"): g for n, g in as_data.items()},
-            "edited": sorted(n.removeprefix(f"{r['name']}_") for n in [*edited, *gone])}  # fmt: skip
+            "edited": sorted(n.removeprefix(f"{r['name']}_") for n in edited),
+            "removed": sorted(n.removeprefix(f"{r['name']}_") for n in gone)}  # fmt: skip
 
 
 def save(scene: Scene, r: dict, path: Path) -> dict:
@@ -87,7 +89,7 @@ def read(path: Path) -> dict:
         raise ValueError(f"{path.name} is not an outfit file")
     if not isinstance(d.get("version"), int) or d["version"] > VERSION:
         raise ValueError(f"{path.name} was saved by a newer Orrun FX; update to open it")
-    if not isinstance(d.get("garments", {}), dict) or not isinstance(d.get("edited", []), list):
+    if not isinstance(d.get("garments", {}), dict) or not isinstance(d.get("edited", []), list) or not isinstance(d.get("removed", []), list):
         raise ValueError(f"{path.name} is damaged: its garments cannot be read")
     return d
 
@@ -119,7 +121,15 @@ def put_on(scene: Scene, data: dict, character: str, name: str = "") -> dict:
     notes = out["notes"]
     body = out["outfit"]["body"]
     same = all(abs(float(body[k]) - float(data.get("body", {}).get(k, -1.0))) < SAME for k in MEASURES)
-    at = next(x for x in scene.outfits if x["name"] == o.name)["at"]
+    r = next(x for x in scene.outfits if x["name"] == o.name)
+    at = r["at"]
+    for n in (f"{o.name}_{piece}" for piece in data.get("removed", [])):
+        if n in r["pieces"] and n in scene.object_names():
+            scene.remove(n)
+            r["pieces"].remove(n)
+            scene.attachments = [a for a in scene.attachments if n not in (a.object, a.target)]
+            for k in ("garments", "straps", "hardware"):
+                out[k] = [x for x in out[k] if x != n]
     edited = set(data.get("edited", []))
     here = {g.name.removeprefix(f"{o.name}_"): g for g in scene.garments if g.name in out["garments"]}
     for piece, d in data.get("garments", {}).items():

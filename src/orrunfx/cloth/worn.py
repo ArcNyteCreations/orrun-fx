@@ -127,9 +127,9 @@ def join(scene, character: str, garment: str) -> dict:
             if other is not r:
                 other["pieces"] = [p for p in other["pieces"] if p != garment]
                 other["joined"] = [p for p in other.get("joined", []) if p != garment]
-        first = not r["pieces"]
+        room = room_worn(scene, character)
         r["pieces"].append(garment)
-        make_room(scene, character, first)
+        make_room(scene, character, room)
         r["joined"] = [*r.get("joined", []), garment]  # placed by hand: no settings make it, so dressing anew keeps it
         tidy(scene)
     if not any(x["source"] == "character" and x["target"] == "cloth" for x in scene.coupling):
@@ -137,15 +137,20 @@ def join(scene, character: str, garment: str) -> dict:
     return r
 
 
-def make_room(scene, character: str, first: bool) -> None:
-    """Hold a person's arms as far out as what they wear needs. ``first``: they wore nothing sewn until now; later the setting is
-    only kept up with their clothes, and stays off when somebody turned it off."""
+def room_worn(scene, character: str) -> float | None:
+    """The arm room what a person wears now needs [m]; None when they wear nothing sewn."""
     from ..character.arm_room import needed
 
-    c = next(c for c in scene.characters if c.name == character)
     on = {n for r in scene.outfits if r["character"] == character for n in r["pieces"]}
-    if first or c.arm_room:
-        c.arm_room = max(c.arm_room, needed([g for g in scene.garments if g.name in on]))
+    return needed([g for g in scene.garments if g.name in on]) if on else None
+
+
+def make_room(scene, character: str, was: float | None) -> None:
+    """Hold a person's arms as far out as what they wear needs. ``was``: :func:`room_worn` before it changed. A room somebody chose
+    themselves, or turned off, stays."""
+    c = next(c for c in scene.characters if c.name == character)
+    if was is None or abs(c.arm_room - was) < 1e-6:
+        c.arm_room = room_worn(scene, character) or 0.0
 
 
 def follow(scene, r: dict) -> None:

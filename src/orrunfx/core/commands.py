@@ -1554,7 +1554,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         shot starts, "pose" (sewn, but the shot starts in another pose now) or "new" (not fitted since it was cut)."""
         from ..cloth.worn import state
 
-        return [{"name": r["name"], "character": r["character"], "pieces": list(r["pieces"]), "outfit": r["spec"],
+        return [{"name": r["name"], "character": r["character"], "pieces": [n for n in r["pieces"] if n in self.scene.object_names()], "outfit": r["spec"],
                  "state": state(self.scene, r), "seam_gaps": dict(r["fit"].get("gaps", {}))} for r in self.scene.outfits]
 
     _fit_stop = False
@@ -1571,7 +1571,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if r is None:
             names = ", ".join(x["name"] for x in self.scene.outfits) or "none yet"
             raise CommandError(f"no sewn outfit called {name!r} (there are: {names})")
-        self._fit_stop = False
 
         def tell(share: float, words: str) -> bool:
             progress.report(int(share * 100), 100, words)
@@ -1585,6 +1584,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             return {"name": r["name"], "status": "cancelled"}
         except (ValueError, RuntimeError, ImportError) as e:
             raise CommandError(f"could not fit {r['name']!r}: {e}") from None
+        finally:
+            self._fit_stop = False
         progress.report(100, 100, "")
         self._checkpoint(f"fit {r['name']}")
         now = worn.record_of(self.scene, r["name"])
@@ -1647,9 +1648,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._invalidate()
         return summary
 
-    def cancel_fit(self) -> bool:
-        """Stop a running fit_outfit after the frame it is on (safe from any thread). The outfit stays as it was."""
-        self._fit_stop = True
+    def cancel_fit(self, stop: bool = True) -> bool:
+        """Stop a fit_outfit that runs, after the frame it is on, or that still waits in line (safe from any thread). The outfit stays
+        as it was. ``stop`` False takes a stop back."""
+        self._fit_stop = bool(stop)
         return True
 
     @_guarded(mutates=True)

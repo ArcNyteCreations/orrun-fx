@@ -1427,7 +1427,7 @@ def _onto(who, boxes: list[AnimatedBox], b: Built) -> None:
 def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
     """Add the mannequin (or, on a real character, its hidden anchors) and the outfit to ``scene``."""
     from .tailor import topstitch
-    from .worn import make_room
+    from .worn import make_room, room_worn
     from .worn import shift as move_pieces
 
     f = character_frame(scene, o)
@@ -1447,6 +1447,7 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
             b.notes.append(f"{who.name!r} also wears the ready outfit {who.outfit.get('outfit', '')!r}, which is not simulated and shows through; "
                            "take it off with character_outfit(outfit=\"none\")")  # fmt: skip
     was = [r for r in scene.outfits if r["name"] == o.name or (who is not None and r["character"] == who.name)]
+    room = room_worn(scene, who.name) if who is not None else None
     joined = [n for r in was for n in r.get("joined", []) if n in r["pieces"] and n in scene.object_names()]  # placed by hand
     old = [n for r in was for n in r["pieces"] if n in scene.object_names() and n not in joined] if was else owned(scene, o.name)
     if old and not replace:
@@ -1473,7 +1474,7 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
             b.notes.append(f"{', '.join(joined)}: placed by hand, so kept with the new outfit")
         scene.outfits.append({"name": o.name, "character": who.name, "at": [float(v) for v in who.position], "spec": o.to_dict(),
                               "pieces": [*(x.name for x in new), *joined], "joined": joined, "fit": {}})
-        make_room(scene, who.name, not was)
+        make_room(scene, who.name, room)
     return {
         "outfit": o.to_dict(),
         "body": [x.name for x in boxes],

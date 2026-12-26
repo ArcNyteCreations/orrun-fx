@@ -176,6 +176,41 @@ def test_cancelled_fitting_changes_nothing(engine, still, monkeypatch):
     assert engine.list_worn()[0]["state"] == "new" and len(engine.get_history()["undo"]) == steps
 
 
+def test_a_stop_pressed_before_the_fitting_starts_counts(engine, still):
+    tunic(engine)
+    engine.cancel_fit()
+    assert engine.fit_outfit("Ann")["status"] == "cancelled"
+    assert engine.fit_outfit("Ann")["status"] == "done"  # and only for that one
+
+
+def test_a_piece_taken_away_stays_away_in_an_outfit_file(engine, tmp_path):
+    engine.dress("a wool tunic, a cape", character="Ann")
+    cape = next(g.name for g in engine.scene.garments if "cape" in g.name)
+    engine.delete_object(cape)
+    assert cape not in engine.list_worn()[0]["pieces"]
+    engine.save_outfit("Ann", str(tmp_path / "a.outfit.json"))
+    engine.take_off_outfit("Ann")
+    engine.load_outfit(str(tmp_path / "a.outfit.json"), "Ann")
+    assert [g.name for g in engine.scene.garments] == ["Ann_outfit_top"]
+    assert engine.list_worn()[0]["pieces"] == ["Ann_outfit_top"] and not any(cape in (a.object, a.target) for a in engine.scene.attachments)
+
+
+def test_a_changed_body_gets_its_clothes_cut_again(engine, monkeypatch, tmp_path):
+    from orrunfx.character import dressing
+    from orrunfx.character import person as P
+
+    tunic(engine)
+    before = [p.outline for p in engine.scene.garments[0].panels]
+    monkeypatch.setattr(dressing, "characters_dir", lambda: tmp_path)
+    got = engine.change_person("Ann", age=9, look=False)
+    assert P.spec_of(got["package"]).age == 9
+    g = engine.scene.garments[0]
+    assert max(v for _u, v in g.panels[0].outline) < 0.95 * max(v for _u, v in before[0])
+    assert engine.list_worn()[0]["state"] == "new"
+    engine.undo()  # one step: the body and the clothes
+    assert [p.outline for p in engine.scene.garments[0].panels] == before
+
+
 def test_removing_the_person_or_the_pieces(engine):
     tunic(engine)
     engine.take_off_outfit("Ann")

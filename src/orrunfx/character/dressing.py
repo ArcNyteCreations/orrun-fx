@@ -167,10 +167,12 @@ class DressCommands:
                       height_m: float | None = None, face: dict | None = None, tone: float | None = None, eyes: str = "",
                       skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:  # fmt: skip
         """Make person ``name`` older, younger, heavier or otherwise different: ``age`` in years or by name (``list_ages``), the
-        other choices as ``new_person`` takes them; what isn't given stays, the shirt's and shorts' colours included. A new body is made; the outfit is cut to it, and hair,
+        other choices as ``new_person`` takes them; what isn't given stays, the shirt's and shorts' colours included. A new body is made; the outfit, ready made or sewn, is cut to it (then call
+        fit_outfit for a sewn one), and hair,
         animation, face and lines are kept, with the steps of a walk scaled to the new legs. A height given before is kept
         only while the age stays. A beard goes when they get too young for one. About 15 s, and one to three minutes more
         for the look. One undo step."""
+        from ..cloth.outfit_file import outfit_data, put_on
         from . import person as P
         from .hairdo import BEARD_AGE
 
@@ -206,8 +208,16 @@ class DressCommands:
             hair.pop("beard_length", None)
         layers = [{**ly, "channels": _rescaled(ly["channels"], k)} for ly in c.layers]
         keys = [replace(x, root=(*(k * v for v in x.root[:3]), x.root[3])) if x.root is not None else x for x in c.keys]
+        sewn = next((r for r in self.scene.outfits if r["character"] == name and r["spec"]), None)
+        clothes = None if sewn is None else outfit_data(self.scene, sewn)
         self._tools_write(f"{name} changed", c, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
-        return {"name": name, "package": package, "age": spec.age, "sex": spec.sex, "base_layer": spec.base_layer,
+        notes: list[str] = []
+        if sewn is not None and clothes is not None:  # what they wear is cut again for the new body, and has to be fitted to it
+            try:
+                notes = put_on(self.scene, clothes, name, sewn["name"])["notes"]
+            except ValueError as e:
+                notes = [f"the sewn outfit could not be cut for the new body ({e}); dress them again"]
+        return {"name": name, "package": package, "age": spec.age, **({"outfit_notes": notes} if sewn is not None else {}), "sex": spec.sex, "base_layer": spec.base_layer,
                 **{q: report[q] for q in ("height_m", "points", "look") if q in report}}  # fmt: skip
 
 
