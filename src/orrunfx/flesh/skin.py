@@ -11,6 +11,8 @@ import scipy.sparse as sp
 from scipy.spatial import KDTree
 
 
+WIDE = 3  # how many times more smoothing what the flesh adds gets in a crease than the skin's own folds
+LUMP = (0.001, 0.004)  # [m] what sticks out of the smoothed addition by less is the flesh's shape; by more, a crumple
 LONGEST = 2.5  # times its own length an edge of the shown skin may be pulled
 
 
@@ -161,6 +163,25 @@ class Relax:
         w = self._smooth(w, self.steps // 4 + 1)  # the ground round a fold takes part, so the smoothing has no edge
         w = amount * np.minimum(2 * w, 1)
         shift *= (w * w * (3 - 2 * w))[:, None]
+        return moved + (shift + self._hold(p + shift))[self.weld]
+
+    def settle(self, moved, plain, amount: float = 1.0):
+        """The skin the simulation ``moved``, without the crumples of its coarse pieces. ``plain``: the rig's own skin in the same
+        pose. In a sharp crease (elbow, knee, armpit) the pieces buckle, and smoothing what they show only rounds the crumples into
+        lumps. What flesh adds to the plain skin, the bulge and the flattening, is broad: so there it is smoothed as an addition, wide,
+        and laid on the plain skin, itself smoothed where the rig folds it. Elsewhere the simulation's skin is untouched."""
+        moved, plain = np.asarray(moved, float), np.asarray(plain, float)
+        if amount <= 0:
+            return moved
+        base = self(plain)[self.first]
+        d = moved[self.first] - base
+        shift = self._smooth(d, self.steps * WIDE) - d
+        w = np.clip((np.linalg.norm(shift, axis=1) - LUMP[0]) / (LUMP[1] - LUMP[0]), 0, 1)
+        if not (w > 0).any():
+            return moved
+        w = np.minimum(2 * self._smooth(w, self.steps), 1)  # the ground round a crumple takes part
+        shift *= (amount * w * w * (3 - 2 * w))[:, None]
+        p = moved[self.first]
         return moved + (shift + self._hold(p + shift))[self.weld]
 
     def _hold(self, p, rounds: int = 100) -> np.ndarray:

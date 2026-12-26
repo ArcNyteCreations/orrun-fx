@@ -150,3 +150,39 @@ def test_the_simulated_bones_follow_every_control(ann):
         was = world()[names.index(joint)]
         do()
         assert np.abs(world()[names.index(joint)] - was).max() > 0.01, joint
+
+
+def test_a_fist_is_tight_with_the_thumb_outside(ann):
+    """Nothing left to hold: fingertips in the palm, fingers side by side, the thumb's pad across the index and middle fingers."""
+    from orrunfx.character import fist as F
+
+    ann.pose_hand("Ann", "l", "Fist")
+    lim, q = state(ann)
+    h = F.Hand(lim, "l")
+    p = h.posed(q)[0][0]
+    n, part = h.normals(p), h.part
+    skin = lambda *which: F.Skin(p[np.isin(part, which)], n[np.isin(part, which)])  # noqa: E731
+    palm = skin("palm")
+    for f in C.FINGERS:
+        off = palm.off(p[part == f"{f}3"])
+        assert -0.012 < off.min() < 0.0, f"{f}: its tip presses the palm, {1000 * off.min():.1f} mm"
+    for a, b in (("index2", "middle2"), ("middle2", "ring2"), ("ring2", "pinky2")):
+        assert skin(b).off(p[part == a]).min() < 0.003, f"a gap between {a} and {b}"
+    on = skin("index2", "middle2", "index3", "middle3")
+    off = on.off(p[part == "thumb3"])
+    assert -0.006 < off.min() < 0.001, "the thumb presses on the fingers and does not sink in"
+    t = h.posed(q)[2][0]
+    at = lambda j: t[lim.sk.index(f"l_{j}")]  # noqa: E731
+    up = F._unit(sum(at(f"{f}1") for f in C.FINGERS))  # from the wrist to the knuckles
+    out = F._unit(np.cross(at("index1") - at("pinky1"), up))  # the way the palm faces
+    out = out if out @ (at("index2") - at("index1")) > 0 else -out
+    assert np.median(off) > 0.002 and np.quantile(off, 0.9) > 0.007, "the thumb lies outside the fingers, not under them"
+    # its nail looks out of the fist and up to the knuckles, and it got there without turning further than a thumb can
+    tip = at("thumb_null") - at("thumb3")
+    bend = q.copy()
+    bend[h.index("thumb3", "flexion")] += 2.0
+    pad = h.posed(bend)[2][0][lim.sk.index("l_thumb_null")] - at("thumb_null")
+    nail = -F._unit(pad - F._unit(tip) * (pad @ F._unit(tip)))
+    assert nail @ out > 0.3 and nail @ up > 0.3, (nail @ out, nail @ up)
+    roll = [q[h.index(j, "opposition")] for j in ("thumb1", "thumb2")]
+    assert -5.01 <= roll[0] <= 12.01 and -7.01 <= roll[1] <= 15.01

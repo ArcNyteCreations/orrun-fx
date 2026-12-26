@@ -343,3 +343,9 @@ Found where the skin stands 15 to 25 mm in front of the thighs below the pubic b
 part as a breast without a size setting. Neither free body nor the atlas has them, so the only shape tested is a plain swelling
 put on the free woman's skin (400 ml with the fat over the pubic bone, 10 mm pieces, hip region, 8.6 cm at 2.7 Hz): 7.0 cm of travel
 bare and 2.3 cm in firm support, nothing inside out. No measured travel was found to compare with.
+
+**Lumps in sharp creases (2026-12-26).** Arc still saw folds at a bent elbow and knee. In a sharp crease the simulated pieces buckle by a
+few millimetres, and smoothing the shown skin only rounded the buckles into lumps. The skin now keeps the rig's own smooth skin there and
+adds the flesh's change to it (the bulge, the flattening) smoothed about 25 mm wide (`Relax.settle`). It works only where the skin sticks
+out of that by over 1 mm, so a muscle's shape elsewhere is untouched. New sharp folds went from 18 to 13 mm at an elbow bent 125 degrees and from
+16 to 0 mm at a knee bent 120 (app-made woman, Final).

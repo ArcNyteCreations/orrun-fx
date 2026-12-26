@@ -38,7 +38,9 @@ class ControlCommands:
 
         def _tools_on(self, name: str) -> Any: ...
         def _tools_state(self, c, lim, f: float) -> Any: ...
-        def _tools_key(self, label: str, c, lim, frame: float, q, root, breakdown: bool = False, live: bool = False, **fields) -> int: ...
+        def _tools_key(
+            self, label: str, c, lim, frame: float, q, root, breakdown: bool = False, live: bool = False, **fields
+        ) -> int: ...
         def _tools_write(self, label: str, c, **fields) -> None: ...
 
     # -- reads ----------------------------------------------------------------------------------------------------
@@ -67,7 +69,9 @@ class ControlCommands:
                 "hand_shapes": list(CT.SHAPES), "travels": {k: RS.way_at(c.rig, k, f) for k in RS.limbs(lim)}, "limits": c.limits, "rig": c.rig}  # fmt: skip
 
     # -- posing ---------------------------------------------------------------------------------------------------
-    def pose_joint(self, name: str, joint: str, angles: dict, frame: float = 0.0, order: str = "", live: bool = False) -> dict[str, Any]:
+    def pose_joint(
+        self, name: str, joint: str, angles: dict, frame: float = 0.0, order: str = "", live: bool = False
+    ) -> dict[str, Any]:
         """Turn one ``joint`` of character ``name`` at ``frame`` and key the pose. ``angles`` are {degree of freedom: degrees}, as
         list_controls names them; what is left out stays. Or {"X", "Y", "Z": degrees} for a joint that turns every way (hips, back,
         neck, head, shoulders, hips' joints), applied in ``order`` (default the rig's own, else "XYZ") about its parent's axes at
@@ -87,7 +91,9 @@ class ControlCommands:
             if o not in CT.ORDERS:
                 raise _err(f"order: one of {', '.join(CT.ORDERS)}, got {o!r}")
             now = CT.read_xyz(lim, q, joint, o)
-            q = CT.set_xyz(lim, q, joint, [_number(a, angles.get(a, now[i]), -1e5, 1e5) for i, a in enumerate("XYZ")], o)
+            q = CT.set_xyz(
+                lim, q, joint, [_number(a, angles.get(a, now[i]), -1e5, 1e5) for i, a in enumerate("XYZ")], o
+            )
         else:
             for d, x in angles.items():
                 if d not in have:

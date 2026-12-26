@@ -18,12 +18,11 @@ import numpy as np
 
 FINGERS = ("index", "middle", "ring", "pinky")
 BOTH = lambda d: {f"{s}_{j}": v for s in "lr" for j, v in d.items()}  # noqa: E731
-FIST = {f"{f}{i}": {"flexion": a} for f in FINGERS for i, a in ((1, 85), (2, 95), (3, 60))} | {"thumb1": {"flexion": 25}, "thumb2": {"flexion": 40}, "thumb3": {"flexion": 40}}
 POSES = {
     "squat": BOTH({"upleg": {"flexion": 105}, "lowleg": {"flexion": 120}, "talocrural": {"dorsiflexion": 20}}),
     "elbow": BOTH({"lowarm": {"flexion": 125}}),
     "raised": BOTH({"uparm": {"abduction": 110}}),
-    "fist": BOTH({"lowarm": {"flexion": 80, "pronation": 20}, **FIST}),
+    "fist": BOTH({"lowarm": {"flexion": 80, "pronation": 20}}),  # and each hand's own tight fist (character/fist.py)
 }
 # pose -> (name, what is looked at (joints, their middle), from where (body faces -Y, its left is +X), how wide [m])
 VIEWS = {
@@ -41,6 +40,18 @@ def euler_pose(ch, dofs: dict) -> dict:
 
     lim = JointLimits(ch, ligaments=[], muscles=False, bones=False, soft_tissue=False)
     return control.euler_of(lim, lim.vector(dofs))
+
+
+def with_fists(ch) -> dict:
+    """The fist pose with both hands shut as this body's own hands shut."""
+    from orrunfx.character.core.rig.limits import JointLimits
+    from orrunfx.character.fist import closed
+
+    lim, out = JointLimits(ch, ligaments=[], muscles=False, bones=False, soft_tissue=False), {j: dict(d) for j, d in POSES["fist"].items()}
+    for s in "lr":
+        for (j, d), x in closed(lim, s).items():
+            out.setdefault(j, {})[d] = x
+    return out
 
 
 def covered(rest, W, names, bind) -> np.ndarray:
@@ -150,6 +161,7 @@ def main() -> None:
     ch = read_character(a.package)
     names, bind = list(ch.skeleton.joints), np.asarray(ch.skeleton.bind, float)
     solver, numbers = None, {}
+    POSES["fist"] = with_fists(ch)
     for p in a.poses.split(","):
         world = world_from_spec(ch, euler_pose(ch, POSES[p]))
         kept = out / f"{p}.npz"

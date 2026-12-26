@@ -16,10 +16,15 @@ import numpy as np
 SIDES = {"l": "Left", "r": "Right"}
 FINGERS = ("index", "middle", "ring", "pinky")
 JOINTS = {
-    "root": "Hips", "c_spine0": "Lower back", "c_spine1": "Middle back", "c_spine2": "Upper back", "c_spine3": "Chest", "c_neck": "Neck", "c_head": "Head", "c_jaw": "Jaw",
+    "root": "Hips", "hips": "Hips", "pelvis": "Hips", "c_spine0": "Lower back", "c_spine1": "Middle back", "c_spine2": "Upper back", "c_spine3": "Chest", "c_neck": "Neck", "c_head": "Head", "c_jaw": "Jaw",
     "clavicle": "collarbone", "uparm": "shoulder", "lowarm": "elbow", "wrist": "hand", "upleg": "hip", "lowleg": "knee", "talocrural": "foot", "subtalar": "foot, sideways", "ball": "toes",
     "thumb1": "thumb, base", "thumb2": "thumb, middle", "thumb3": "thumb, tip",
     **{f"{f}{k}": f"{'little' if f == 'pinky' else f} finger, {w}" for f in FINGERS for k, w in (("1", "base"), ("2", "middle"), ("3", "tip"))},
+    # the ready creatures' joints (character/core/rig/plans.py)
+    "waist": "Waist", "torso": "Middle of the back", "upperchest": "Upper chest", "prothorax": "Front of the chest", "upperarm": "shoulder", "lowerarm": "elbow", "thigh": "hip", "shin": "knee", "foot": "foot", "toe": "toes",
+    "scapula": "shoulder blade", "shoulder": "front shoulder", "elbow": "front elbow", "carpus": "front wrist", "forepaw": "front paw", "hip": "back hip", "stifle": "back knee", "hock": "back heel", "hindpaw": "back paw",
+    "wingroot": "wing, root", "wing": "wing, shoulder", "wingfore": "wing, elbow", "winghand": "wing, wrist",
+    **{f"{b}_{w}": f"{said} leg, {part}" for w, said in (("front", "front"), ("mid", "middle"), ("hind", "back")) for b, part in (("coxa", "root"), ("femur", "hip"), ("tibia", "knee"), ("tarsus", "foot"))},
 }  # fmt: skip
 # degree of freedom -> (its name, what the low end is, what the high end is); a joint's own words come first
 TURNS = {
@@ -30,10 +35,10 @@ TURNS = {
     "lowarm.flexion": ("Bend", "straight", "bent"), "pronation": ("Turn the palm", "up", "down"), "wrist.flexion": ("Bend", "back", "to the palm"),
     "radial_deviation": ("Sideways", "little finger", "thumb"), "upleg.flexion": ("Swing", "back", "forward"), "upleg.abduction": ("Out sideways", "in", "out"),
     "dorsiflexion": ("Tip the foot", "down", "up"), "inversion": ("Roll the sole", "out", "in"), "ball.flexion": ("Curl", "up", "down"), "spread": ("Spread", "together", "apart"),
-    "thumb1.abduction": ("Away from the palm", "in", "out"), "flexion": ("Bend", "back", "forward"), "abduction": ("Out sideways", "in", "out"),
+    "thumb1.abduction": ("Away from the palm", "in", "out"), "thumb1.flexion": ("Across the palm", "out", "across"), "opposition": ("Roll", "nail to the back", "nail to the front"), "flexion": ("Bend", "back", "forward"), "abduction": ("Out sideways", "in", "out"),
 }  # fmt: skip
 GROUPS = ("Body", "Head", "Left arm", "Left hand", "Right arm", "Right hand", "Left leg", "Right leg", "Tail", "Wings", "Other")
-HIDDEN = re.compile(r"twist|_proc|_null|teeth|tongue|_world")  # joints that only carry skin: nobody poses these by hand
+HIDDEN = re.compile(r"twist|_proc|_null|teeth|tongue|_world|_end\b")  # joints that only carry skin: nobody poses these by hand
 
 
 def bare(joint: str) -> tuple[str, str]:
@@ -67,17 +72,17 @@ def group(joint: str) -> str:
     at = SIDES.get(side, "")
     if name.startswith((*FINGERS, "thumb")):
         return f"{at} hand" if at else "Other"
-    if re.match(r"clavicle|uparm|lowarm|wrist|humerus|shoulder|elbow|hand|fore", name):
+    if "wing" in name:
+        return "Wings"
+    if re.match(r"clavicle|uparm|upperarm|lowarm|lowerarm|wrist|humerus|scapula|shoulder|elbow|carpus|hand|fore", name):
         return f"{at} arm" if at else "Other"
-    if re.match(r"upleg|lowleg|talocrural|subtalar|ball|foot|hip|knee|hock|ankle|femur|tibia|hind|toe|paw|hoof", name):
+    if re.match(r"upleg|lowleg|thigh|shin|talocrural|subtalar|ball|foot|hip|knee|stifle|hock|ankle|coxa|femur|tibia|tarsus|hind|toe|paw|hoof", name):
         return f"{at} leg" if at else "Other"
     if "tail" in name:
         return "Tail"
-    if "wing" in name:
-        return "Wings"
     if re.search(r"neck|head|jaw|eye|ear", name):
         return "Head"
-    if re.search(r"root|spine|pelvis|chest|hips|back|thorax", name):
+    if re.search(r"root|spine|pelvis|chest|hips|back|thorax|waist|torso|body", name):
         return "Body"
     return "Other"
 
@@ -111,11 +116,11 @@ def controls(lim) -> list[Control]:
         g = group(name)
         if short in ("subtalar",):  # its angle is on the foot's card
             continue
-        if name in ("root", "c_spine3", "c_head") or (g == "Body" and not side and up < 0):
-            shape, size = "body", {"root": 0.21, "c_spine3": 0.2, "c_head": 0.15}.get(name, 0.15)
-        elif g.endswith("hand") or short in ("clavicle", "ball") or g == "Tail" or name in ("c_jaw",):
+        if name in ("root", "c_spine3", "c_head", "head", "chest") or (g == "Body" and not side and up < 0):
+            shape, size = "body", {"root": 0.21, "c_spine3": 0.2, "chest": 0.2, "c_head": 0.15, "head": 0.15}.get(name, 0.15)
+        elif g.endswith("hand") or short in ("clavicle", "ball") or g == "Tail" or name in ("c_jaw", "jaw"):
             shape, size = "dot", 0.018 if g.endswith("hand") else 0.03
-        elif short in ("wrist", "talocrural") or not below:
+        elif short in ("wrist", "talocrural", "hand", "foot", "forepaw", "hindpaw") or not below:
             shape, size = "box", 0.075
         else:
             shape, size = "ring", 0.06 if g == "Body" or name == "c_neck" else 0.08
@@ -253,9 +258,7 @@ def set_xyz(lim, q, joint: str, angles, order: str = "XYZ") -> np.ndarray:
 
 
 # -- hands ---------------------------------------------------------------------------------------------------------
-CURL = {"1": 80.0, "2": 98.0, "3": 65.0}  # a closed fist's finger angles
-OPEN = {"1": -8.0, "2": 0.0, "3": 0.0}
-THUMB = {"flexion": {"1": (0.0, 28.0), "2": (0.0, 42.0), "3": (0.0, 55.0)}, "abduction": {"1": (0.0, 14.0)}}
+OPEN = -8.0  # a flat hand's knuckles
 SHAPES = {  # per finger curl (thumb, index, middle, ring, little), then spread
     "Relaxed": ((0.12, 0.18, 0.24, 0.3, 0.34), 0.1), "Flat": ((0.0, 0.0, 0.0, 0.0, 0.0), 0.0), "Spread": ((0.0, 0.0, 0.0, 0.0, 0.0), 1.0),
     "Fist": ((1.0, 1.0, 1.0, 1.0, 1.0), 0.0), "Point": ((0.85, 0.0, 1.0, 1.0, 1.0), 0.0), "Grip": ((0.6, 0.62, 0.66, 0.7, 0.74), 0.0),
@@ -269,45 +272,58 @@ def has_hand(lim, side: str) -> bool:
     return (f"{side}_index1", "flexion") in lim._index
 
 
+def _finger(lim, side: str, f: str) -> tuple[list[int], np.ndarray, np.ndarray]:
+    """(places in ``q``, open angles, angles in this body's own tight fist) of a finger or the thumb, its spread left out."""
+    from .fist import closed
+
+    shut = closed(lim, side)
+    ks = [k for k, (j, d) in enumerate(lim.dofs) if j.startswith(f"{side}_{f}") and d != "spread"]
+    names = [lim.dofs[k] for k in ks]
+    flat = np.array([OPEN if f != "thumb" and j.endswith("1") else 0.0 for j, _d in names])
+    return ks, flat, np.array([shut[n] for n in names])
+
+
+def _fan(lim, side: str) -> list[tuple[int, str, float, float]]:
+    """[(place in ``q``, finger, degrees apart in a full spread, degrees in a tight fist)]."""
+    from .fist import closed
+
+    shut, out = closed(lim, side), []
+    for f in FINGERS:
+        k = lim._index.get((f"{side}_{f}1", "spread"))
+        if k is not None:
+            out.append((k, f, FAN.get(f, 0.0) * float(lim.box_hi[k]), shut[f"{side}_{f}1", "spread"]))
+    return out
+
+
 def read_hand(lim, q, side: str) -> dict:
     """{"curl": {finger: 0..1}, "spread": 0..1} of a hand as it is."""
     q = np.asarray(q, float)
     curl = {}
     for f in HAND:
-        parts = []
-        for k in "123":
-            i = lim._index.get((f"{side}_{f}{k}", "flexion"))
-            if i is not None:
-                lo, hi = THUMB["flexion"][k] if f == "thumb" else (OPEN[k], CURL[k])
-                parts.append((q[i] - lo) / (hi - lo))
-        curl[f] = float(np.mean(parts)) if parts else 0.0
-    at = [(lim._index.get((f"{side}_{f}1", "spread")), x) for f, x in FAN.items()]
-    spread = [q[i] / (x * float(lim.box_hi[i])) for i, x in at if i is not None]
+        ks, flat, shut = _finger(lim, side, f)
+        way = shut - flat
+        curl[f] = float((q[ks] - flat) @ way / max(way @ way, 1e-9))
+    spread = [(q[k] - shut * np.clip(curl[f], 0, 1)) / (wide - shut * np.clip(curl[f], 0, 1)) for k, f, wide, shut in _fan(lim, side) if wide]
     return {"curl": curl, "spread": float(np.mean(spread)) if spread else 0.0}
 
 
 def set_hand(lim, q, side: str, curl=None, spread: float | None = None) -> np.ndarray:
-    """``q`` with a hand's fingers curled (0 flat to 1 a fist; one number, or {finger: number}) and spread (0 to 1)."""
+    """``q`` with a hand's fingers curled (0 flat to 1 this body's tight fist; one number, or {finger: number}) and spread (0 to 1)."""
     q = np.array(q, float)
+    was = read_hand(lim, q, side)
+    now = dict(was["curl"])
     if curl is not None:
-        for f, x in (curl if isinstance(curl, dict) else dict.fromkeys(HAND, curl)).items():
-            for k in "123":
-                i = lim._index.get((f"{side}_{f}{k}", "flexion"))
-                if i is not None:
-                    lo, hi = THUMB["flexion"][k] if f == "thumb" else (OPEN[k], CURL[k])
-                    q[i] = lo + x * (hi - lo)
-            i = lim._index.get((f"{side}_{f}1", "abduction"))
-            if i is not None:
-                lo, hi = THUMB["abduction"]["1"]
-                q[i] = lo + x * (hi - lo)
-    if spread is not None:
-        for f, x in FAN.items():
-            i = lim._index.get((f"{side}_{f}1", "spread"))
-            if i is not None:
-                q[i] = spread * x * float(lim.box_hi[i])
-        i = lim._index.get((f"{side}_thumb1", "abduction"))
-        if i is not None and curl is None:
-            q[i] = max(q[i], 0.6 * spread * float(lim.box_hi[i]))
+        now.update(curl if isinstance(curl, dict) else dict.fromkeys(HAND, curl))
+        for f in curl if isinstance(curl, dict) else HAND:
+            ks, flat, shut = _finger(lim, side, f)
+            q[ks] = flat + now[f] * (shut - flat)
+    apart = was["spread"] if spread is None else spread
+    for k, f, wide, shut in _fan(lim, side):  # closing, the fingers draw together
+        near = shut * np.clip(now[f], 0, 1)
+        q[k] = near + apart * (wide - near) if wide else near
+    i = lim._index.get((f"{side}_thumb1", "flexion"))
+    if i is not None and curl is None and spread is not None:
+        q[i] = min(q[i], 0.8 * spread * float(lim.box_lo[i]))  # the thumb goes out to its side
     return q
 
 

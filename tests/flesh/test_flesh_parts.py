@@ -258,6 +258,23 @@ def test_smoothing_a_sharp_fold_does_not_tear_it():
     assert shown(p, f, relax(q))["shown_torn"] > 20  # what it did before
 
 
+def test_a_crumple_goes_and_the_bulge_stays():
+    """The pieces buckle in a sharp crease. Their crumple must go from the skin, the flesh's broad bulge and the ground far away not."""
+    p, f = _plate(0, 0.3, 0.004, 0.0)
+    mid = p.mean(0)
+    far = np.linalg.norm((p - mid)[:, :2], axis=1)
+    bulge = 0.01 * np.exp(-((far / 0.09) ** 2))
+    crumple = 0.007 * np.sin(p[:, 0] * 520) * np.sin(p[:, 1] * 520) * np.clip((0.05 - far) / 0.02, 0, 1)
+    moved = p + np.stack([0 * bulge, 0 * bulge, bulge + crumple], 1)
+    relax = Relax(p, f, reach=0.015)
+    out = relax.settle(moved, p)
+    off = np.abs(out[:, 2] - p[:, 2] - bulge)
+    assert np.abs(crumple).max() > 0.006 and off.max() < 0.002
+    away = (far > 0.1) & (far < 0.14)
+    assert np.abs(out - moved)[away].max() < 1e-4
+    assert np.array_equal(relax.settle(moved, p, 0.0), moved)
+
+
 def test_a_bent_shin_rolls_on_the_thigh_bone(body):
     from orrunfx.flesh.pose import _end, _roller, rot
     from orrunfx.flesh.tissue import inside, sample

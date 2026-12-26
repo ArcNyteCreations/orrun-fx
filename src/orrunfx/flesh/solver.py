@@ -207,7 +207,7 @@ class TissueSolver:
             raise RuntimeError("the flesh simulation broke down (values out of range); try more substeps")
         self.nodes = x
         p = skinned(self.rest, self.W, self.world @ self.inv)
-        p = self.relax(self.bind(x, p), self.model.settings.smooth)
+        p = self.relax.settle(self.bind(x, p), p, self.model.settings.smooth)
         R = self._root
         self.x = p @ R[:3, :3].T + R[:3, 3]
 

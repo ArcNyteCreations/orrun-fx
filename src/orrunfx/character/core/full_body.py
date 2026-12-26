@@ -79,6 +79,8 @@ def _mirror_axis(a: np.ndarray) -> np.ndarray:
 # which way each finger spreads (1: to the thumb's side), and how far in and out, degrees
 SPREAD = {"index": (1.0, (-10, 20)), "middle": (1.0, (-10, 10)), "ring": (-1.0, (-10, 15)), "pinky": (-1.0, (-10, 35))}
 
+THUMB_PAD = np.radians(65)  # how far the thumb's pad is turned from the way the palm faces, toward the fingers: from MHR's own nail and pad
+
 
 def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[str, np.ndarray, float, float, float]]]]:
     """{left joint: (role, [(dof, world axis, min, max, rest)])} at MHR's rest pose.
@@ -135,7 +137,7 @@ def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[st
         "ball": ("toe", [("flexion", np.cross(toe, -UP), -50, 35, 0)]),
     }
     for f in ("index", "middle", "ring", "pinky"):
-        for k, (lo, hi) in zip("123", ((-25, 85), (0, 100), (0, 75)), strict=True):
+        for k, (lo, hi) in zip("123", ((-25, 92), (0, 112), (0, 85)), strict=True):
             nxt = {"1": "2", "2": "3", "3": "_null"}[k]
             seg = _unit(p[f"{f}{nxt}"] - p[f"{f}{k}"])
             dofs = [("flexion", np.cross(seg, palm), lo, hi, 0)]
@@ -143,12 +145,19 @@ def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[st
                 way, (near, far) = SPREAD[f]
                 dofs.append(("spread", np.cross(seg, way * across), near, far, 0))
             out[f"{f}{k}"] = ("finger", dofs)
-    for k, (lo, hi) in zip("123", ((-15, 45), (-5, 55), (-10, 75)), strict=True):
+    # The thumb lies turned to the hand: its base swings across the palm and away from it, and its two outer joints bend to its own
+    # pad, square to the nail. Ranges: Cooney et al. 1981 (base 53 across, 42 away, 17 round its length; middle joint 56 and 22).
+    for k in "123":
         nxt = {"1": "2", "2": "3", "3": "_null"}[k]
         seg = _unit(p[f"thumb{nxt}"] - p[f"thumb{k}"])
-        dofs = [("flexion", np.cross(seg, palm), lo, hi, 0)]
         if k == "1":
-            dofs.append(("abduction", np.cross(seg, across), -10, 45, 0))
+            dofs = [("flexion", np.cross(seg, -across), -18, 35, 0), ("abduction", np.cross(seg, palm), -10, 32, 0), ("opposition", seg, -5, 12, 0)]
+        else:
+            flat = _unit(palm - seg * (palm @ seg))
+            pad = np.cos(THUMB_PAD) * flat + np.sin(THUMB_PAD) * np.cross(seg, flat)
+            dofs = [("flexion", np.cross(seg, pad), *((-5, 60) if k == "2" else (-10, 80)), 0)]
+            if k == "2":
+                dofs.append(("opposition", seg, -7, 15, 0))
         out[f"thumb{k}"] = ("finger", dofs)
     return out
 
