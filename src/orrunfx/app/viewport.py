@@ -1710,7 +1710,7 @@ class ViewportControls(ViewPanes):
         fd = self.field_drag
         x0, y0 = fd["press"]
         dx, dy = e.position().x() - x0, e.position().y() - y0
-        unit = fd["dist"] * 2.0 * math.tan(0.5 * self.camera.fov) / max(1, self.height())
+        unit = fd["dist"] * 2.0 * math.tan(0.5 * self.camera.fov) / max(1, self.view_height())
         fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
         fd["cursor"] = (e.position().x(), e.position().y())
         if fd["kind"] == "panel":  # a panel line: the stroke's rays, one every few pixels

@@ -69,6 +69,8 @@ class ViewHead(QObject):
             self.right.add(b)
             self.shades[key] = b
         self.ball.set_size(76)
+        self.ball.on_axis = lambda axis, sign: chrome.steer(id_, lambda: chrome.on_axis(axis, sign))
+        self.ball.on_orbit = lambda dx, dy: chrome.steer(id_, lambda: chrome.host.nav_drag("orbit", dx, dy))
         self.parts = (self.left, self.right, self.ball)
         for w in (*self.parts, *self.shades.values(), self.kind, self.name):
             w.installEventFilter(chrome)
@@ -105,7 +107,7 @@ class AreaGrip(QWidget):
         self.chrome, self.path, self.way = chrome, path, "x"
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setToolTip("Drag to resize; right-click to split, join or swap")
-        self._down = False
+        self._down = self._moved = False
 
     def set_way(self, way: str) -> None:
         self.way = way
@@ -115,20 +117,21 @@ class AreaGrip(QWidget):
         return QPointF(self.pos()) + e.position()
 
     def mousePressEvent(self, e) -> None:
-        self._down = e.button() == Qt.MouseButton.LeftButton
+        self._down, self._moved = e.button() == Qt.MouseButton.LeftButton, False
         if e.button() == Qt.MouseButton.RightButton:
             self.chrome.border_menu(self.path, self._at(e)).popup(e.globalPosition().toPoint())
         e.accept()
 
     def mouseMoveEvent(self, e) -> None:
         if self._down:
+            self._moved = True
             at = self._at(e)
             self.chrome.resize(self.path, (at.x() if self.way == "x" else at.y()) - GAP / 2)
 
     def mouseReleaseEvent(self, _e) -> None:
-        if self._down:
-            self._down = False
+        if self._down and self._moved:
             self.chrome.changed()
+        self._down = False
 
     def mouseDoubleClickEvent(self, _e) -> None:
         self.chrome.even(self.path)
@@ -257,6 +260,8 @@ class AreaChrome(QObject):
         self.on_change: Callable[[], None] | None = None  # the person changed the layout
         self.on_born: Callable[[list[int]], None] | None = None  # new views were made
         self.on_shade: Callable[[str], None] | None = None  # the live view's shading was picked
+        self.on_axis: Callable[[str, int], None] = lambda _axis, _sign: None  # look along an axis, in the live view
+        self.on_apply: Callable[[], None] | None = None  # the same areas, shown another way
         self.look_for: Callable[[Any], dict] = lambda leaf: leaf.look  # how a new view starts
         self.fill_view: Callable[[QMenu, int], None] | None = None  # the menu of a view's name
         self.kinds: Callable[[], list[str]] = lambda: []  # the editors there are now
@@ -429,10 +434,10 @@ class AreaChrome(QObject):
         self.changed()
 
     def split(self, i: int, way: str, share: float = 0.5, before: bool = False, kind: str | None = None) -> int | None:
-        self.full = None
         if not self.areas.fits(i, way, self.room()):
             self.notice("This area is too small to split")
             return None
+        self.full = None
         if self.whole():
             self.host.set_view_lift((0, 0))  # its camera without what the lift for the Ls adds
         self.keep_looks()
@@ -443,10 +448,10 @@ class AreaChrome(QObject):
         return new.id
 
     def close(self, i: int) -> bool:
-        self.full = None
         self.keep_looks()
         ok = self.areas.close(i)
         if ok:
+            self.full = None
             self.changed()
         return ok
 
@@ -475,23 +480,31 @@ class AreaChrome(QObject):
             return self.split(i, "x", 0.6, kind=kind) is not None
         ok = self.areas.show(i, kind)
         if ok:
+            if self.full == i and kind != VIEW and (there := self.areas.showing(kind)) is not None:
+                self.full = there.id  # the two changed places: what was picked is what fills the room
             self.changed()
         return ok
 
     def fill(self, i: int | None) -> None:
         """One area takes the room, or (None) all are back."""
         self.full = i if i is not None and self.full != i and not self.whole() else None
-        self.changed()
+        self.on_apply() if self.on_apply is not None else self.stage.place()
 
     def shade(self, i: int, key: str) -> None:
         self.host.activate(i)
         if self.on_shade is not None:
             self.on_shade(key)
 
+    def steer(self, i: int, do: Callable[[], None]) -> None:
+        """Something done to view ``i``."""
+        self.host.activate(i)
+        do()
+
     def keep_looks(self) -> None:
         """Note where each view looks from, so a copy or a workspace that comes back has it."""
+        there = {v.id: v for v in (*self.host.view_list, *self.host.views_away)}
         for n in self.areas.views():
-            v = self.host.view(n.id)
+            v = there.get(n.id)
             if v is not None:
                 n.look = {**({"start": n.look["start"]} if "start" in n.look else {}), **self.host.look_of(v)}
 

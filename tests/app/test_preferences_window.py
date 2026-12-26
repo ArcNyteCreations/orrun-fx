@@ -142,6 +142,22 @@ def test_an_editors_key_moves_and_the_old_one_goes_quiet(app, w):
     w.ops.cancel()
 
 
+def test_a_cloth_tools_key_moves_too(app, w):
+    was = w.workspace
+    w.set_workspace("Cloth")
+    w.prefs.set("keymap.overrides", {rid("Pin Tool", "viewport.cloth"): "J"})
+    try:
+        assert w.key_context(w.viewport) == "viewport.cloth"
+        QTest.keyClick(w.viewport, Qt.Key.Key_P)
+        assert getattr(w, "cloth_tool", None) != "cloth_pin"
+        QTest.keyClick(w.viewport, Qt.Key.Key_J)
+        assert w.cloth_tool == "cloth_pin"
+    finally:
+        w.prefs.reset("keymap.overrides")
+        w.set_tool("select")
+        w.set_workspace(was)
+
+
 def test_two_editor_keys_swap(app, w):
     r, s = rid("Rotate", "viewport"), rid("Scale", "viewport")
     assert KM.override_problems({r: "S", s: "R"}) == []

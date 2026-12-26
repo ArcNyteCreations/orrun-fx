@@ -1493,7 +1493,6 @@ def a_cameras(r, w):
     """Cameras (docs/CAMERAS.md): add a ready shot, look through one, move it with the view, lock it, change what the view shows,
     open the panel, switch an object's display settings."""
     from orrunfx.camera.shots import SHOTS
-    from orrunfx.core.view_options import PANES
 
     step = r.choice(["shot", "look", "look", "view", "lock", "panel", "options", "object"])
     names = list(w.camera_view.cameras())
@@ -1509,7 +1508,7 @@ def a_cameras(r, w):
         w.toggle_drawer("Cameras", r.random() < 0.6)
     elif step == "options":
         w.send("set_view_settings", settings=r.choice([{"thirds": True}, {"safe": True}, {"sharp": r.choice(["off", "highlight", "blur"])},
-                                                       {"crop": "2.39"}, {"panes": r.choice(PANES)}]))
+                                                       {"crop": "2.39"}]))
     elif step == "object":
         found = w.engine.scene.object_names()
         if found:

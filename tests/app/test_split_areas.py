@@ -256,6 +256,50 @@ def test_one_area_fills_the_room_and_comes_back(win, app):
     assert w.stage.drawers["Graph"].geometry() == QRect(*c.room())
 
 
+def test_a_filled_room_survives_what_is_done_in_it(win, app):
+    w, lay, c, v = win, win.area_layouts, win.stage.split, win.viewport
+    a, b = _split(w, app)
+    v.activate(a)
+    turned = v.camera.yaw, v.camera.pitch
+    v.activate(b)
+    w.set_view("top")
+    v.settle()
+    lay.own.clear()
+    c.fill(b)
+    assert not lay.own, "nothing in the layout changed"
+    assert c.split(b, "x", 0.5) is not None and c.full is None
+    room = c.room
+    c.fill(b)
+    c.room = lambda: (0, 0, 200, 200)  # too small to split
+    try:
+        assert c.split(b, "x") is None and c.full == b
+    finally:
+        c.room = room
+    w._stage_verb("Model")
+    _go(app)
+    assert c.whole() and (v.camera.yaw, v.camera.pitch) == turned, "the main view came along, not the one that filled the room"
+    w._stage_verb("Layout")
+    _go(app)
+    c.show(b, "Graph")
+    c.fill(a)
+    c.show(a, "Graph")  # it is open in the other area: the two change places
+    _go(app)
+    assert c.shown() == {c.areas.showing("Graph").id: c.room()} and w.stage.drawers["Graph"].is_open
+
+
+def test_a_small_headers_ball_turns_its_own_view(win, app):
+    w, c, v = win, win.stage.split, win.viewport
+    a, b = _split(w, app)
+    v.activate(a)
+    yaw = v.camera.yaw
+    c.heads[b].ball.on_axis("Z", 1)
+    v.settle()
+    assert v.view_now.id == b and w.area_layouts.word() == "Top" and v.view(a).camera.yaw == yaw
+    at = v.camera.yaw
+    c.heads[b].ball.on_orbit(40, 0)
+    assert v.camera.yaw != at
+
+
 def test_quad_view_shows_three_sides_and_goes_back(win, app):
     w, c, v = win, win.stage.split, win.viewport
     a, b = _split(w, app)
@@ -302,9 +346,10 @@ def test_a_layout_is_kept_between_sessions_without_its_places(win, app, tmp_path
         w.viewport.activate(b)
         c.fill_view(m := c._menu("t"), b)
         next(x for x in m.actions() if x.text() == "Front").trigger()
-        lay.changed()
+        c.heads[b].shades["wire"].click()
         saved = Areas.from_json(str(w.settings.value("stage/areas/Layout")))
         assert [n.look.get("start") for n in saved.views()] == ["persp", "front"] and "target" not in saved.views()[1].look
+        assert saved.views()[1].look["shading"] == "wire"
         lay.kept.clear()
         lay.own.clear()
         again = lay._for("Layout")

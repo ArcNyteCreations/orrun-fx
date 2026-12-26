@@ -54,8 +54,10 @@ class AreaLayouts:
         self.quad: Areas | None = None
         c = self.chrome = win.stage.split
         c.on_change = self.changed
+        c.on_apply = self.apply
+        c.on_axis = win._look_along
         c.on_born = self.born
-        c.on_shade = win.set_shading
+        c.on_shade = lambda key: (win.set_shading(key), self.looks_changed())
         c.fill_view = self.fill_view
         c.kinds = self.kinds
         c.notice = lambda t: win.notice(t, 4000)
@@ -120,10 +122,18 @@ class AreaLayouts:
         c = self.chrome
         if areas is c.areas:
             return
+        if c.full is not None:  # every view is there again before the main one is taken along
+            c.full = None
+            c.tell_views()
         c.keep_looks()
-        c.full = None
         self.view.keep_main(areas.views()[0].id if main is None else main)
         c.areas = areas
+
+    def looks_changed(self) -> None:
+        """A view got another side or shading: kept with the layout."""
+        if self.verb is not None and not self.chrome.whole() and self.quad is None:
+            self.own.add(self.verb)
+            self.save()
 
     def width_changed(self) -> None:
         """Over or under the width that has room for several areas: layouts nobody touched follow."""
@@ -152,7 +162,7 @@ class AreaLayouts:
 
     # -- the person changes one ------------------------------------------------------------------------------------------------
     def changed(self) -> None:
-        if self.verb is not None and self.quad is None and self.chrome.full is None:
+        if self.verb is not None and self.quad is None:
             self.own.add(self.verb)
             self.save()
         self.apply()
@@ -160,7 +170,7 @@ class AreaLayouts:
     def save(self) -> None:
         """Keep the layout, and how each view starts: its side and shading, never a place in a scene that may be another one."""
         s, verb = self.win.settings, self.verb
-        if s is None or verb is None:
+        if s is None or verb is None or self.quad is not None:
             return
         self.chrome.keep_looks()
         plain = Areas.from_json(self.chrome.areas.to_json(), tuple(self.chrome.areas.editors()))
@@ -316,6 +326,7 @@ class AreaLayouts:
             leaf = self.chrome.areas.leaf(i)
             if leaf is not None:
                 leaf.look.pop("start", None)
+            self.looks_changed()
             self.chrome.sync(self.word)
 
         def side(key: str) -> None:
@@ -323,6 +334,7 @@ class AreaLayouts:
             leaf = self.chrome.areas.leaf(i)
             if leaf is not None:
                 leaf.look["start"] = key
+            self.looks_changed()
 
         now = self.word()
         group = QActionGroup(m)

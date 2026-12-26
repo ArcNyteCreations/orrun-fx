@@ -58,9 +58,14 @@ def test_lamps_are_in_the_list_renamed_switched_and_deleted(app, w):
     w.loose.rename(key, "Rim")
     settle(app, w)
     assert w.loose.picked() == AT.LIGHT + "Rim" and w.loose.row(AT.LIGHT + "Rim").text(0) == "Rim" and w.loose.row(key) is None
+    other = lamp(app, w)
+    w.loose.pick(AT.LIGHT + "Rim")
+    w.loose.rename(AT.LIGHT + "Rim", w.loose.name(other))  # taken: nothing changes, and the picked lamp stays picked
+    settle(app, w)
+    assert w.loose.picked() == AT.LIGHT + "Rim" and w.loose.lamp(other) is not None
     w.delete_selected()
     settle(app, w)
-    assert "Rim" not in [x["name"] for x in w.loose.lamps()] and w.loose.picked() is None
+    assert w.loose.lamp(other) is not None and "Rim" not in [x["name"] for x in w.loose.lamps()] and w.loose.picked() is None
     w.ops.set_picked([a])
     assert w.ops.several() == [a], "the shapes are untouched"
 

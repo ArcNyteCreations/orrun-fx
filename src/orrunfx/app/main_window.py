@@ -3076,6 +3076,11 @@ class MainWindow(QMainWindow):
         """The editor of the keymap a widget is; None for the rest (fields, lists, buttons)."""
         if w is self.viewport:
             mode = self.edit_mode.mode
+            if mode == "object" and not self.rig.name:
+                if self.viewport.tool == "groom":
+                    return "viewport.groom"
+                if self.workspace == "Cloth" or getattr(self, "cloth_tool", None):
+                    return "viewport.cloth"
             return "viewport." + ("pose" if self.rig.name else {"object": "model"}.get(mode, mode))
         for own, context in ((self.node_view, "node_editor"), (self.curves, "graph_editor"), (self.pattern, "pattern")):
             if w is own:

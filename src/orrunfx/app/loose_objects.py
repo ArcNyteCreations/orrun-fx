@@ -217,6 +217,9 @@ class LooseObjects:
         if not to or to == self.name(key):
             return
         if is_lamp(key):
+            if any(x["name"] == to for x in self.lamps()):
+                self.win.notice(f"There is already a light named {to}", 5000)
+                return
             self.win.send("set_light", name=self.name(key), rename=to)
             self.renamed(key, AT.LIGHT + to)
         else:
