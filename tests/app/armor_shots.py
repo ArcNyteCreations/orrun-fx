@@ -16,7 +16,8 @@ import tempfile
 import time
 from pathlib import Path
 
-SHOTS = "paladin:close knight elven dark_lord::walk@0.6 dwarven fluted_knight royal_guard crusader page"
+SHOTS = "wandering_knight::stand_proud@1 wandering_knight:close paladin:close knight elven dark_lord::walk@0.6 dwarven fluted_knight royal_guard crusader page"
+CLOTHES = {"wandering_knight": ("villager", {"tunic": "charcoal", "tunic skirt": "charcoal", "trousers": "black", "boots": "black", "belt": "black"})}
 
 
 def main(out: Path) -> int:
@@ -37,7 +38,8 @@ def main(out: Path) -> int:
 
     def scene(e, name: str, finish: str, motion: str) -> None:
         e.create_object("character", "Man", package=man, tier="far", output="mesh")
-        e.character_outfit("Man", "villager")
+        outfit, colours = CLOTHES.get(name, ("villager", None))
+        e.character_outfit("Man", outfit, colours=colours)
         e.character_armor("Man", name.replace("_", " "), settings={"finish": finish} if finish else None)
         if motion:
             e.character_motion("Man", motion.split("@")[0], seconds=3)

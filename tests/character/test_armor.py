@@ -189,6 +189,47 @@ def test_hinges_never_cut_themselves(knight, man):
         assert turn > 0.8 * (hi - lo - 12.0), "the limb did turn"
 
 
+@pytest.mark.parametrize("name", ["knight", "crusader"])
+def test_a_gauntlets_cuff_follows_the_forearm(man, name):
+    """Over a loose sleeve too: a funnel little wider than the forearm's plate, close about the wrist."""
+    a = AY.make(man, {"armor": name}, {"outfit": "villager"})
+    of = {n: a.bind[i][:3, 3] for i, n in enumerate(a.names)}
+    wrist, d = of["l_wrist"], of["l_lowarm"] - of["l_wrist"]
+    d = d / np.linalg.norm(d)
+
+    def reach(group):
+        q = np.concatenate([p.solid.points for p in a.plates if p.group == group]) - wrist
+        s = q @ d
+        return s, np.linalg.norm(q - s[:, None] * d, axis=1)
+
+    s, r = reach("l cuff")
+    vs, vr = reach("l forearm")
+    under = vr[vs < s.max()].max()
+    assert r.max() < 1.35 * under
+    assert r[s < s.min() + 0.005].max() < 0.055 and np.percentile(r[s < s.min() + 0.25 * np.ptp(s)], 99) < 0.62 * r.max()
+
+
+def test_an_emblem_lies_on_the_breast_in_the_borders_metal(man):
+    plain = AY.make(man, {"armor": "wandering knight", "pieces": {"cuirass": {"emblem": "none"}}})
+    for shape in ("star", "cross", "diamond"):
+        a = AY.make(man, {"armor": "wandering knight", "pieces": {"cuirass": {"emblem": shape, "emblem_size": 1.0}}})
+        new = {n: x for n, x in a.rest.items() if n == "cuirass"}["cuirass"]
+        x = new[~np.isin(np.round(new, 6).view("f4,f4,f4"), np.round(plain.rest["cuirass"], 6).view("f4,f4,f4"))[:, 0]]
+        assert len(x) > 100, shape
+        assert abs(x[:, 0].mean()) < 0.004 and np.ptp(x[:, 2]) == pytest.approx(0.104 * a.scale, rel=0.12), shape
+        assert x[:, 1].max() < a.bind[a.names.index("c_neck")][1, 3], shape  # in front
+
+
+def test_plates_and_borders_can_be_leather(man):
+    s = AR.settings_of({"armor": "wandering knight"})["pieces"]
+    from orrunfx.character import plates as PL
+
+    assert AY.look_of(s["left vambrace"], PL.METAL)[:2] == ("leather", AR.LEATHERS["brown"])
+    assert AY.look_of(s["cuirass"], PL.TRIM)[:2] == ("leather", AR.LEATHERS["black"])
+    assert AY.look_of(s["cuirass"], PL.METAL)[0] == AY.look_of(s["cuirass"], PL.RIVET)[0] == "armor_worn"
+    assert AY.look_of(s["left vambrace"], PL.RIVET)[0] == "armor_worn"  # rivets are metal
+
+
 def test_left_and_right_can_differ_and_pieces_can_go(man):
     a = AY.make(man, {"armor": "shoulder guard"})
     assert "left pauldron" in a.pieces and "right pauldron" not in a.pieces and "cuirass" not in a.pieces

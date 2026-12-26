@@ -41,7 +41,7 @@ class ArmorCommands:
 
         return {"armors": {n: {"about": a["about"], "pieces": list(A.settings_of({"armor": n})["pieces"])} for n, a in A.ARMORS.items()},
                 "metals": {n: list(m[0]) for n, m in A.METALS.items()}, "leathers": {n: list(c) for n, c in A.LEATHERS.items()},
-                "finishes": list(A.FINISHES), "edges": list(A.EDGES), "helms": list(A.HELMS), "settings": dict(A.ALL),
+                "finishes": list(A.FINISHES), "edges": list(A.EDGES), "helms": list(A.HELMS), "emblems": list(A.EMBLEMS), "settings": dict(A.ALL),
                 "pieces": {p: dict(v) for p, v in A.PIECES.items()}, "names": A.names(),
                 "limits": {k: list(v) for k, v in A.LIMITS.items()}, "lames": {k: list(v) for k, v in A.LAMES.items()}}  # fmt: skip
 
@@ -50,7 +50,7 @@ class ArmorCommands:
         """Put plate armor on character ``name``: a ready ``armor`` (``list_armors``; "none" takes it off; "" keeps the one worn
         and changes that). ``settings`` go over every piece, such as {"metal": "bronze", "trim": "gold", "points": 0.8};
         ``pieces`` over some, a pair or one side: {"pauldrons": {"size": 1.4}, "left pauldron": {"spikes": 3}, "helm": {"style":
-        "barbute"}}; a metal is a name or three numbers from 0 to 1. ``without`` leaves pieces out, such as ["helm"]
+        "barbute"}}; a metal is a name, "leather" or three numbers from 0 to 1. ``without`` leaves pieces out, such as ["helm"]
         ([] wears them all). ``over``: metres left for padding or mail under it; ``detail``: metres between a plate's
         points; ``arms_out``: false lets the arms hang as animated, though plates may then cut. The plates are cut to
         this body, slide at the joints and keep clear of each other. Works on any character with our own skeleton. What

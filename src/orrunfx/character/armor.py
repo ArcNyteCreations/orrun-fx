@@ -23,7 +23,8 @@ METALS: dict[str, tuple[tuple[float, float, float], float]] = {
 FINISHES = {"polished": (0.0, 0.0, 0.10), "satin": (0.16, 0.0, 0.15), "hammered": (0.10, 1.0, 0.25), "worn": (0.18, 0.25, 1.0)}
 LEATHERS = {"brown": (0.30, 0.18, 0.11), "dark brown": (0.17, 0.10, 0.07), "black": (0.07, 0.065, 0.06), "tan": (0.52, 0.34, 0.20),
             "red": (0.36, 0.08, 0.07), "white": (0.78, 0.74, 0.66)}  # fmt: skip
-HELMS = ("great helm", "close helm", "barbute", "sallet", "open", "circlet")
+EMBLEMS = ("none", "star", "cross", "diamond")
+HELMS = ("great helm", "cross helm", "close helm", "barbute", "sallet", "open", "circlet")
 SIDES = ("left", "right")
 
 # settings every piece has
@@ -33,7 +34,7 @@ ALL: dict = {"metal": "steel", "finish": "satin", "trim": "none", "trim_width": 
 PIECES: dict[str, dict] = {
     "helm": {"style": "close helm", "visor": 0.0, "crest": 0.0, "horns": 0.0, "wings": 0.0, "tail": 0.3, "beak": 0.4, "spikes": 0},
     "gorget": {"height": 0.6, "mantle": 0.6, "lames": 3},
-    "cuirass": {"waist": 0.5, "belly": 0.35},
+    "cuirass": {"waist": 0.5, "belly": 0.35, "emblem": "none", "emblem_size": 1.0},
     "fauld": {"lames": 4, "length": 0.6, "flare": 0.35},
     "tassets": {"length": 0.55, "lames": 4, "flare": 0.3},
     "pauldrons": {"size": 1.0, "lames": 4, "wing": 0.4, "guard": 0.0, "spikes": 0},
@@ -51,7 +52,7 @@ LIMITS = {"trim_width": (0.003, 0.03), "edge_size": (0.0012, 0.006), "thickness"
           "keel": (0.0, 1.0), "flutes": (0, 12), "points": (0.0, 1.0), "visor": (0.0, 1.0), "crest": (0.0, 1.0), "horns": (0.0, 1.0), "wings": (0.0, 1.0),
           "tail": (0.0, 1.0), "beak": (0.0, 1.0), "spikes": (0, 5), "height": (0.0, 1.0), "mantle": (0.2, 1.0), "waist": (0.0, 1.0), "belly": (0.0, 1.0),
           "length": (0.1, 1.0), "flare": (0.0, 1.0), "size": (0.7, 2.0), "wing": (0.0, 1.0), "guard": (0.0, 1.0), "cuff": (0.2, 1.0), "fingers": (0, 1),
-          "wrap": (0.4, 1.0), "toe": (0.0, 1.0)}  # fmt: skip
+          "wrap": (0.4, 1.0), "toe": (0.0, 1.0), "emblem_size": (0.5, 1.6)}  # fmt: skip
 LAMES = {"gorget": (1, 4), "fauld": (1, 6), "tassets": (1, 6), "pauldrons": (3, 6), "couters": (5, 7), "poleyns": (5, 7), "sabatons": (3, 5)}
 WHOLE = ("flutes", "spikes", "fingers", "lames")
 SETTINGS = ("armor", "all", "pieces", "without", "over", "detail", "arms_out")
@@ -88,6 +89,13 @@ ARMORS: dict[str, dict] = {
                  "pieces": {"helm": {"style": "great helm"}, "cuirass": {"belly": 0.1}}},
     "royal guard": {"about": "gold with crimson borders and a tall crest", "all": {"metal": "gold", "finish": "polished", "trim": "crimson", "trim_width": 0.012, "keel": 0.3, "leather": "red"},
                     "pieces": {"helm": {"style": "barbute", "crest": 1.0}, "pauldrons": {"size": 1.2, "wing": 0.6}}},
+    "wandering knight": {"about": "worn steel over cloth or mail: closed helm with a cross, breastplate with a star, leather borders and bracers",
+                         "all": {"metal": "steel", "finish": "worn", "trim": "leather", "trim_width": 0.011, "leather": "black"},
+                         "pieces": {"helm": {"style": "cross helm", "trim": "none", "keel": 0.6}, "cuirass": {"emblem": "star", "emblem_size": 1.35, "belly": 0.0, "waist": 0.95, "keel": 0.2},
+                                    "pauldrons": {"size": 1.45, "wing": 0.45, "lames": 4, "trim_width": 0.018},
+                                    "vambraces": {"metal": "leather", "trim": "none", "leather": "brown", "thickness": 0.003},
+                                    "gauntlets": {"metal": "leather", "trim": "none", "leather": "brown", "fingers": 0, "cuff": 0.45, "flare": 0.3, "thickness": 0.003}},
+                         "without": ["gorget", "fauld", "tassets", "rerebraces", "couters", "cuisses", "poleyns", "greaves", "sabatons"]},
     "shoulder guard": {"about": "one large pauldron and its arm, for a light fighter", "all": {"metal": "dark steel", "trim": "brass", "trim_width": 0.009, "finish": "worn"},
                        "pieces": {"left pauldron": {"size": 1.3, "guard": 0.6, "wing": 0.5}},
                        "without": ["helm", "gorget", "cuirass", "fauld", "tassets", "right pauldron", "right rerebrace", "right couter", "right vambrace",
@@ -156,13 +164,13 @@ def check(where: str, kind: str, full: dict) -> dict:
     out = dict(full)
     for k, v in full.items():
         if k in ("metal", "trim", "leather"):
-            if k == "trim" and v == "none":
+            if v == "leather" and k != "leather" or k == "trim" and v == "none":
                 continue
             leather_of(v) if k == "leather" else metal_of(v)
             if not isinstance(v, str):
                 out[k] = list(_rgb(v))
-        elif k in ("finish", "edge", "style"):
-            what = {"finish": FINISHES, "edge": EDGES, "style": HELMS}[k]
+        elif k in ("finish", "edge", "style", "emblem"):
+            what = {"finish": FINISHES, "edge": EDGES, "style": HELMS, "emblem": EMBLEMS}[k]
             if v not in what:
                 raise ValueError(f"{where}: {k} must be one of {', '.join(what)}")
         else:
