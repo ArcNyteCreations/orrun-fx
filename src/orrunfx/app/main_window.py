@@ -11453,8 +11453,8 @@ class MainWindow(QMainWindow):
 
     def _ask_recovery(self, text: str, newer: Path | None = None) -> str:
         box = QMessageBox(QMessageBox.Question, "Recover Scene", text, parent=self)
-        file = box.addButton(f"Open {newer.name}", QMessageBox.AcceptRole) if newer is not None else None
-        rec = box.addButton("Recover Older Autosave" if file is not None else "Recover", QMessageBox.AcceptRole)
+        file = box.addButton(f"Open {newer.name}", QMessageBox.ButtonRole.AcceptRole) if newer is not None else None
+        rec = box.addButton("Recover Older Autosave" if file is not None else "Recover", QMessageBox.ButtonRole.AcceptRole)
         dis = box.addButton("Discard", QMessageBox.DestructiveRole)
         box.addButton("Decide Later", QMessageBox.RejectRole)
         box.setDefaultButton(file or rec)

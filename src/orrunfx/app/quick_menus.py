@@ -34,7 +34,7 @@ def leaves(menu: QMenu, under: str = "") -> Iterator[tuple[QAction, str]]:
             continue
         if sub is None:
             yield a, under
-        elif a.isEnabled():
+        elif isinstance(sub, QMenu) and a.isEnabled():
             sub.aboutToShow.emit()
             name = re.split(r"\t| {3}", a.text())[0]  # without the count some rows end with
             yield from leaves(sub, f"{under} › {name}" if under else name)
@@ -62,7 +62,7 @@ class QuickMenu(QObject):
             return
         self._watched.add(menu)
         menu.installEventFilter(self)
-        menu.aboutToShow.connect(lambda: [self._watch(a.menu()) for a in menu.actions() if a.menu() is not None])
+        menu.aboutToShow.connect(lambda: [self._watch(m) for a in menu.actions() if isinstance(m := a.menu(), QMenu)])
 
     def _show_keys(self) -> None:
         self._hide_keys()

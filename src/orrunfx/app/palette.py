@@ -170,7 +170,7 @@ class CommandPalette(QFrame):
         self.input.setPlaceholderText(hint or self.HINT)
         if not self.isVisible():
             self._came_from = QApplication.focusWidget()
-        p = self.parentWidget()
+        p = self.parentWidget() or self
         w = min(560, p.width() - 40)
         x, y = (p.width() - w) // 2, 64
         if at is not None:
