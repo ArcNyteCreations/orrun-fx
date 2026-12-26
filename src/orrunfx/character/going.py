@@ -27,6 +27,7 @@ ONE_SIDED = ("limp", "walk_with_stick")  # not the same mirrored
 STRANGE = 5  # moments of the other kind of takes (own, or everybody's) looked at from each one
 NEXT = 14  # moments to go over to that are looked at from each one
 CMU_HIPS = 0.10  # leg lengths: the hip joints of that skeleton are so far too far forward (its people stand with the ankles 15 cm behind them)
+SWIVEL = np.radians(8.0)  # a foot flat on the floor turns by about this much at most, either way
 APART = 0.21  # leg lengths between the balls of the feet of someone at rest, at the least
 TOES = -0.12  # sine of how far they may point in
 BEAM = 1500  # ways followed at a time
@@ -445,10 +446,13 @@ def _spread(a: M.Acting, xy: np.ndarray, yaw: float) -> M.Acting:
     return a
 
 
-def hold(a: M.Acting, was: M.Acting, leg: float, fps: float) -> M.Acting:
+def hold(b: M.Body, a: M.Acting, was: M.Acting, fps: float) -> M.Acting:
     """Feet that stay where they stand: each stretch a foot stands gets one place, the one it is at when it starts from
-    ``was``, else where it stood on average; what that moves goes over in the air."""
-    F = len(a)
+    ``was``, else where it stood on average; what that moves goes over in the air. The same for where it points: a flat foot
+    hardly turns on the floor, one with the heel up may."""
+    F, leg = len(a), b.leg
+    up = np.degrees(np.abs(np.arcsin(np.clip(a.foot[..., 2], -1, 1)) - b.pitch))
+    points = np.unwrap(M._heading(a.foot), axis=0)
     side = np.array([np.cos(a.yaw[-1]), np.sin(a.yaw[-1])])
     more = max(
         APART * leg - float((a.ball[-1, 0, :2] - a.ball[-1, 1, :2]) @ side), 0.0
@@ -464,22 +468,28 @@ def hold(a: M.Acting, was: M.Acting, leg: float, fps: float) -> M.Acting:
         a.down[:, k] = False
         if not runs:
             continue
-        fix = np.full((F, 2), np.nan)
+        fix = np.full((F, 3), np.nan)
         for lo, hi in runs:
             a.down[lo : hi + 1, k] = True
             place = was.ball[-1, k, :2] if lo == 0 else np.median(want[lo : hi + 1], axis=0)
             if hi == F - 1 and came[k]:
                 place = place + (1 - 2 * k) * more / max(sum(came), 1) * side
-            fix[lo : hi + 1] = place - want[lo : hi + 1]
+            fix[lo : hi + 1, :2] = place - want[lo : hi + 1]
+            h = points[lo : hi + 1, k]
+            flat = 1.0 - M.smooth((up[lo : hi + 1, k] - 6.0) / 16.0)
+            # it starts from how it stands, comes to rest as it will stand, and else keeps how it points on average
+            keep = h[0] if lo == 0 else h[-1] if hi == F - 1 else np.average(h, weights=flat + 1e-3)
+            fix[lo : hi + 1, 2] = flat * (keep + SWIVEL * np.tanh((h - keep) / SWIVEL) - h)
         if runs[0][0] > 0:
-            fix[0] = was.ball[-1, k, :2] - want[0]
+            fix[0] = *(was.ball[-1, k, :2] - want[0]), 0.0
         got = np.flatnonzero(np.isfinite(fix[:, 0]))
         for x, y in zip(got, got[1:], strict=False):
             if y - x > 1:
                 w = M.smooth(np.arange(1, y - x) / (y - x))[:, None]
                 fix[x + 1 : y] = (1 - w) * fix[x] + w * fix[y]
         fix[got[-1] :] = fix[got[-1]]
-        a.ball[:, k, :2] = want + fix
+        a.ball[:, k, :2] = want + fix[:, :2]
+        a.foot[:, k] = np.einsum("fab,fb->fa", M.rz(fix[:, 2]), a.foot[:, k])
     return a
 
 
@@ -537,7 +547,7 @@ def go(
             v = v + left.reshape(-1, *([1] * (v.ndim - 1))) * (getattr(was, n)[-1] - v[0])
             setattr(a, n, v if n == "pel" else M._unit(v))
     a.ball[..., 2] = was.ball[-1, :, 2] + M.smooth(t / 0.3)[:, None] * (a.ball[..., 2] - was.ball[-1, :, 2])
-    return hips_follow(b, hold(a, was[-1], b.leg, fps), fps)
+    return hips_follow(b, hold(b, a, was[-1], fps), fps)
 
 
 def hips_follow(b: M.Body, a: M.Acting, fps: float) -> M.Acting:

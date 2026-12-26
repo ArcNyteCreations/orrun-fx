@@ -9,7 +9,7 @@ In the window all of it is under Person > Moves in the right sidebar (docs/PEOPL
 
 ```python
 e.character_motion("Ann", "wave")                      # from the start of the shot
-e.character_walk_to("Ann", [2, -3])                    # then to a place, with fitted strides
+e.character_walk_to("Ann", [2, -3])                    # then to a place, as recorded people start, walk and stop
 e.character_look_at("Ann", "Well", frame=60)
 e.character_sit_on("Ann", "Bench", seconds=3)          # walks there, turns round, sits down
 e.character_stand_up("Ann")

@@ -245,21 +245,29 @@ def _heads(b, a, fps=30.0):
     return deg(got.yaw), deg(M._heading(got.head_on)), got, down
 
 
+def _swivel(b, got, down):
+    """The most a foot turns, in degrees, in one stretch of standing flat on the floor."""
+    way = np.degrees(np.unwrap(M._heading(got.foot), axis=0))
+    flat = np.degrees(np.abs(np.arcsin(np.clip(got.foot[..., 2], -1, 1)) - b.pitch)) < 6.0
+    return max(np.ptp(way[lo : hi + 1, k]) for k in (0, 1) for lo, hi in M._runs(down[:, k] & flat[:, k]))
+
+
 @pytest.mark.parametrize("who", list(PEOPLE))
 def test_turning_on_the_spot_is_how_people_turn(package, who):
     b = M.body(rig_limits(package(who)))
     was = M.stand_at(b, "stand", (0.0, 0.0), 0.0)
-    for turn, least, most in ((90, 0.8, 2.6), (180, 1.4, 4.0), (-135, 1.2, 3.6)):
+    for turn, least, most in ((90, 0.8, 2.2), (180, 1.5, 3.5), (-135, 1.2, 3.0)):
         a = M.step_over(b, was, (0.0, 0.0), math.radians(turn), 30.0)
         assert least < len(a) / 30.0 < most, turn
         assert abs(math.degrees(M.wrap(a.yaw[-1] - math.radians(turn)))) < 1.0
         hips, head, got, down = _heads(b, a)
-        assert ((head - hips) * np.sign(hips[-1] - hips[0])).max() > 6.0, turn  # the head goes first
+        assert ((head - hips) * np.sign(hips[-1] - hips[0])).max() > 10.0, turn  # the head goes first
         assert np.linalg.norm(got.pel[:, :2], axis=1).max() > 0.02  # the weight goes from foot to foot
         for k in (0, 1):
             for lo, hi in M._runs(down[:, k]):
                 p = got.ball[lo : hi + 1, k, :2]
                 assert np.linalg.norm(p - np.median(p, axis=0), axis=1).max() < SLIP
+        assert _swivel(b, got, down) < 30.0, turn
         side = np.array([math.cos(a.yaw[-1]), math.sin(a.yaw[-1])])
         assert (got.ball[-1, 0, :2] - got.ball[-1, 1, :2]) @ side > 0.17 * b.leg  # not one foot against the other
 
@@ -270,6 +278,9 @@ def test_going_back_goes_out_of_the_turn(package, gait):
     was = M.stand_at(b, "stand", (0.0, 0.0), 0.0)
     far = 8.0 if gait == "run" else 3.0
     a = M.walk(b, was, np.array([[0.0, far]]), None, 30.0, gait)
+    for w in (a, M.walk(b, was, np.array([[1.5, -far]]), math.pi / 2, 30.0, gait)):
+        _hips, _head, got, down = _heads(b, w)
+        assert _swivel(b, got, down) < 30.0
     v = np.linalg.norm(np.diff(a.pel[:, :2], axis=0), axis=1) * 30.0
     on = np.linalg.norm(a.pel[:, :2] - a.pel[-1, :2], axis=1)
     way = v[np.flatnonzero(v > 0.25)[0] : np.flatnonzero(on > 0.4)[-1]]
