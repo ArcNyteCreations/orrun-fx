@@ -51,7 +51,7 @@ def cache_dir() -> Path:
 def source_of(ch, levels: int = 3) -> CharacterSource:
     """A character package's body as the skin tools take it. The creator's bodies have the human species' triangles, so
     its masks (lips, ears, nose) are theirs; another body goes without."""
-    from splatchar.family.species import human_species
+    from .core.family.species import human_species
 
     b, sk, sp = ch.body, ch.skeleton, human_species()
     faces = np.asarray(b.face_indices, np.int64).reshape(-1, 3)
@@ -63,7 +63,7 @@ def source_of(ch, levels: int = 3) -> CharacterSource:
 
 def is_creator_body(ch) -> bool:
     """A body this look can be made for: grown in the creator, on the human species' skin."""
-    from splatchar.family.species import human_species
+    from .core.family.species import human_species
 
     b = ch.body
     return len(b.face_indices) == 3 * len(human_species().faces) and np.array_equal(
@@ -140,7 +140,7 @@ def open_lids(src):
 @lru_cache(maxsize=1)
 def reference() -> R.Reference:
     """Where marks may go, on the species' own body: the same for every creator character."""
-    from splatchar.family.species import human_species
+    from .core.family.species import human_species
 
     sp = human_species()
     rig: Any = sp.rig
@@ -186,7 +186,7 @@ class SkinBody:
     """One body, ready to wear skins."""
 
     def __init__(self, package: str | Path, detail_mm: float = DETAIL_MM):
-        from splatchar.package import read_character
+        from .core.package import read_character
 
         self.ch = read_character(str(package))
         if not is_creator_body(self.ch):
@@ -439,7 +439,7 @@ def body(package: str, detail_mm: float = DETAIL_MM) -> SkinBody:
 @lru_cache(maxsize=16)
 def _vertex_points(package: str, _stamp: int) -> tuple[CharacterSource, R.Points]:
     """The mesh's own points, for the live view's colours."""
-    from splatchar.package import read_character
+    from .core.package import read_character
 
     from .stores import _vertex_probe
 

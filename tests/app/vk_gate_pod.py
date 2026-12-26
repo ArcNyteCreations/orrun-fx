@@ -22,7 +22,7 @@ def install(root: Path) -> None:
         subprocess.call(pre + apt + ["update", "-q"])
         subprocess.call(pre + apt + ["install", "-y", "-q", "libegl1", "libgl1", "libxkbcommon0", "libfontconfig1",
                                      "libdbus-1-3"])
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-e", "./packages/splatchar", "-e", ".",
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-e", ".",
                            "-e", "experimental/orrun-render"], cwd=root)
 
 

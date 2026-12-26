@@ -14,9 +14,9 @@ from collections import Counter
 
 import numpy as np
 
-from splatchar.anatomy_rules import check_character, moment_arm
-from splatchar.muscles import pose_world
-from splatchar.rig.plans import build_plan
+from orrunfx.character.core.anatomy_rules import check_character, moment_arm
+from orrunfx.character.core.muscles import pose_world
+from orrunfx.character.core.rig.plans import build_plan
 
 THRESHOLDS = {
     "max_errors": 0,
@@ -119,8 +119,8 @@ def limb_flesh(
     ``move_s``, stop dead, hold; measure the skin over ``region_joints``."""
     import warp as wp
 
-    from splatchar.flesh.gate import edge_strain
-    from splatchar.flesh.solver import FleshSettings, FleshSolver, glued, mesh_edges
+    from orrunfx.character.core.flesh.gate import edge_strain
+    from orrunfx.character.core.flesh.solver import FleshSettings, FleshSolver, glued, mesh_edges
 
     th = {**FLESH_THRESHOLDS, **(thresholds or {})}
     moves = moves or {"shoulder.L": {"flex": 35.0}, "elbow.L": {"flex": 45.0}}

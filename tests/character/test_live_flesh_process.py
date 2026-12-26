@@ -8,15 +8,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 
 from orrunfx.core.liveflesh import FleshProcess, body_key
 
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return str(publish(build_plan("biped").character, str(tmp_path_factory.mktemp("biped")), note="biped").path)
 

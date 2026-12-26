@@ -189,7 +189,6 @@ def test_hair_out_of_view_freezes_and_catches_up():
 
 @pytest.fixture(scope="module")
 def arm(tmp_path_factory):
-    pytest.importorskip("splatchar")
     pytest.importorskip("pxr")
     from orrunfx_stub_arm import stub_arm_package
 

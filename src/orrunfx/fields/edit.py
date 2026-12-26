@@ -14,7 +14,7 @@ its row is marked ``needs_cage`` and the edit is refused until the user converts
 turns a primitive into a clean, fully creased cage with the same surface: ``fields.cage_ops``). A knife on a flat
 face stays a field edit: the cut-out region becomes a prism of its own whose cap can be pushed, extruded, inset or
 bevelled like any face. Ops on a cage's faces, edges and corners are Blender's box-modelling
-verbs (``splatchar.model.cage_edit``); ``with`` lists an op's other features (a region extrude, the second face of
+verbs (``orrunfx.fields.core.cage_edit``); ``with`` lists an op's other features (a region extrude, the second face of
 a bridge), ``path`` a knife's points.
 
 Op dicts (JSON in the node's ``ops`` parameter)::
@@ -63,13 +63,13 @@ class NeedsCage(OpError):
 
 
 def _sdf():
-    from splatchar.model import sdf
+    from .core import sdf
 
     return sdf
 
 
 def _euler(R: np.ndarray) -> list[float]:
-    from splatchar.model.gesture import _euler_xyz
+    from .core.gesture import _euler_xyz
 
     return _euler_xyz(R)
 
@@ -184,7 +184,7 @@ def _check_cage(op: dict, kind: str, k: str, v, i: int) -> None:
                 raise FieldError(f"op {i + 1}: with names {kx}s, but the target is a {k}: one op takes one kind")
     fo = op.get("falloff")
     if fo is not None:
-        from splatchar.model.cage_edit import FALLOFFS
+        from .core.cage_edit import FALLOFFS
 
         if not isinstance(fo, dict) or not _num(fo.get("radius", 0.0)) or float(fo.get("radius", 0.0)) < 0 \
                 or fo.get("curve", "smooth") not in FALLOFFS:  # fmt: skip
@@ -280,7 +280,7 @@ class _Work:
     """The upstream recipe, edited one op at a time; nodes are replaced, never changed in place."""
 
     def __init__(self, nodes: dict, root: str):
-        from splatchar.model.recipe import Recipe
+        from .core.recipe import Recipe
 
         self.r = Recipe(name=root, nodes=dict(nodes), root=root)
         self.rename: dict[str, str] = {}
@@ -296,7 +296,7 @@ class _Work:
         return copy.deepcopy(self.r.nodes[k])
 
     def put(self, k: str, n: dict, new: bool = False) -> None:
-        from splatchar.model.recipe import RecipeError, check_node
+        from .core.recipe import RecipeError, check_node
 
         if new and k in self.r.nodes:
             raise OpError(f"{k} is already in the field (two ops with one id?)")
@@ -317,7 +317,7 @@ class _Work:
         self.r.root = f"{opid}/join"
 
     def parent_of(self, shape: str) -> tuple[str | None, str]:
-        from splatchar.model.gesture import _path
+        from .core.gesture import _path
 
         try:
             path = _path(self.r, shape)
@@ -882,7 +882,7 @@ def _loopcut(w: _Work, feat: F.Feature, opid: str, count: int, slide: float) -> 
 
 
 def _rip(w: _Work, feat: F.Feature) -> None:
-    from splatchar.model.gesture import _path
+    from .core.gesture import _path
 
     a, b = (r["shape"] for r in feat.refs)
     if a == b:
@@ -980,7 +980,7 @@ def apply(f: FieldModel, ops: list[dict], node_id: str, frame: float = 0.0, roll
                 row["needs_cage"] = True
     nodes = w.r.nodes
     root = {"kind": "union", "children": [w.r.root]}
-    from splatchar.model.recipe import RecipeError, check_node
+    from .core.recipe import RecipeError, check_node
 
     try:
         check_node(node_id, root, nodes)

@@ -4174,10 +4174,6 @@ def _check_materials(obj) -> None:
 
         body_frames(obj)  # reads the USD now, so a bad file or prim is reported here, not at build
     elif isinstance(obj, Character):
-        from ..character import available
-
-        if not available():
-            raise ValueError("characters need the character core: pip install ./packages/splatchar")
         V.check_character(obj)
         from ..solvers.character import check_character
 

@@ -10,7 +10,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
 from orrunfx_testing import fbx
@@ -25,11 +24,11 @@ def clips(tmp_path_factory):
     """Our biped's turning walk as a BVH file and as a USD file (Y up, centimetres), and a USD file whose skeleton
     has no animation."""
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdSkel
-    from splatchar.rig import build_plan
-    from splatchar.rig.bvh import Y_UP, write_bvh
-    from splatchar.rig.limits import JointLimits
+    from orrunfx.character.core.rig import build_plan
+    from orrunfx.character.core.rig.bvh import Y_UP, write_bvh
+    from orrunfx.character.core.rig.limits import JointLimits
     from orrunfx_walk import clip_of, walk
-    from splatchar.skeleton import joint_paths
+    from orrunfx.character.core.skeleton import joint_paths
 
     d = tmp_path_factory.mktemp("usdmotion")
     lim = JointLimits(build_plan("biped").character)
@@ -91,8 +90,8 @@ def clips(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def packages(tmp_path_factory):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return {p: str(publish(build_plan(p).character, str(tmp_path_factory.mktemp(p)), note=p).path)
             for p in ("biped", "quadruped", "winged")}  # fmt: skip
@@ -213,7 +212,7 @@ def test_usd_import_matches_the_same_walk_from_bvh(packages, clips):
 def test_tail_follows_through_and_stays_in_limits(packages, clips):
     """A quadruped under the human walk: with follow-through its tail swings off where the body would carry it
     (the keyed tail without it), every pose still allowed; follow 0 leaves the tail as keyed."""
-    from splatchar.rig.limits import JointLimits  # noqa: F401 - the package is there
+    from orrunfx.character.core.rig.limits import JointLimits  # noqa: F401 - the package is there
 
     from orrunfx.solvers.character import rig_limits
 
@@ -260,7 +259,7 @@ def test_old_bvh_commands_keep_their_behaviour(packages, clips):
 def test_batched_key_work_matches_one_at_a_time(packages):
     """The batched Euler <-> degrees of freedom and limit checks (what makes a long import quick) give what the
     one-pose functions give."""
-    from splatchar.rig import control
+    from orrunfx.character.core.rig import control
 
     from orrunfx.solvers.character import rig_limits
 

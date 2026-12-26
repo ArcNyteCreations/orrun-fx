@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 import warp as wp
 
-pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
 from orrunfx_stub_arm import stub_arm_package  # noqa: E402

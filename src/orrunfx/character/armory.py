@@ -105,7 +105,7 @@ class Form:
     """What plates go round: the body and what is worn on it, each point with the part of the body it belongs to."""
 
     def __init__(self, package: str, worn=None, over: float = 0.0):
-        from splatchar.package import read_character
+        from .core.package import read_character
 
         from . import wardrobe as WD
 
@@ -2191,9 +2191,9 @@ def with_room(package: str, armor: dict, outfit: dict, ch, euler: dict, made: Ar
     when the caller has it."""
     if not armor or not armor.get("arms_out", True):
         return euler
-    from splatchar.flesh.pose import world_from_spec
-    from splatchar.model.gesture import _euler_xyz
-    from splatchar.skinning import euler_xyz
+    from .core.flesh.pose import world_from_spec
+    from ..fields.core.gesture import _euler_xyz
+    from .core.skinning import euler_xyz
 
     a = made
     try:
@@ -2349,7 +2349,7 @@ def _press(points: np.ndarray, tris: np.ndarray, how) -> np.ndarray:
 
 @lru_cache(maxsize=6)
 def _make(package: str, stamp: int, settings: str, outfit: str) -> Armor:
-    from splatchar.package import read_character
+    from .core.package import read_character
 
     from . import wardrobe as WD
 
@@ -2382,7 +2382,7 @@ def _make(package: str, stamp: int, settings: str, outfit: str) -> Armor:
 def colliders(character, times) -> tuple[np.ndarray, np.ndarray]:
     """What cloth worn over the armor rests on: the plates' outside at every one of ``times`` (seconds), as (points (K, N, 3)
     in the world, triangles (T, 3)). The same points at every time; empty when the character wears no armor."""
-    from splatchar.flesh.pose import world_from_spec
+    from .core.flesh.pose import world_from_spec
 
     from ..solvers.character import load_character, root_at, root_matrix, worn_pose_at
 

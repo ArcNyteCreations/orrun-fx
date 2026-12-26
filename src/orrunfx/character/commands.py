@@ -64,7 +64,7 @@ class CharacterCommands:
         """The pose character ``name`` holds at ``time`` (s), exactly as it plays: the keys blended smoothly,
         held before the first key and after the last (none: rest). Answers it per joint degree of freedom
         ({joint: {dof: degrees}}), as the keys' XYZ Euler, and whether a key sits exactly at ``time``."""
-        from splatchar.rig import control
+        from .core.rig import control
 
         from ..solvers.character import pose_at
 
@@ -190,7 +190,7 @@ class CharacterCommands:
         """Character ``name``'s pose keys for a Dope Sheet: per key its time (s), the joints it turns and the
         room left at its tightest joint (0 = at a limit, 1 = plenty), with that joint's name and cause in plain
         words; and ``joints``, every joint any key turns, in skeleton order."""
-        from splatchar.rig import control
+        from .core.rig import control
 
         obj = self._rig_character(name)
         c = self._find(name)
@@ -279,7 +279,7 @@ class CharacterCommands:
         """Copy character ``name``'s key at ``time`` (s) to ``to`` (s), replacing a key already there; ``mirror``
         pastes it mirrored (left and right swapped, a lean or twist of the spine turned the other way), kept
         inside the body's limits. ``joints`` copies only those joints' part (blend "channels"). One undo step."""
-        from splatchar.rig import control
+        from .core.rig import control
 
         from ..core.commands import CommandError
 
@@ -560,7 +560,7 @@ class CharacterCommands:
         """Save the pose character ``name`` holds at ``time`` (s) in its body's pose library as ``pose_name``
         (replaces a pose of that name); ``pose`` ({joint: {dof: degrees}}) saves that
         pose instead. The library is a file beside the package, so every shot with that body has it; not undo."""
-        from splatchar.rig import control
+        from .core.rig import control
 
         from ..core.commands import CommandError
 
@@ -589,7 +589,7 @@ class CharacterCommands:
         toward the library pose (1: the pose itself). ``source``: another character whose body's library to
         read (a pose made on one body, put on another: joints of the same name take its angles, the rest keep
         theirs, and the result is kept inside this body's limits). One undo step."""
-        from splatchar.rig import control
+        from .core.rig import control
 
         from ..core.commands import CommandError
 
@@ -655,7 +655,7 @@ def _key_pose(lim, q, whole: bool) -> dict[str, list[float]]:
 
 def _key_poses(lim, Q, whole: bool) -> list[dict[str, list[float]]]:
     """``_key_pose`` of many DOF vectors (N, D) at once."""
-    from splatchar.rig import control
+    from .core.rig import control
 
     from ..solvers.character import _dof_joint_names
 
@@ -675,7 +675,7 @@ def _key_reach(lim, pose: dict) -> dict:
     part, and a refresh asks again for every key that did not change)."""
     from collections import OrderedDict
 
-    from splatchar.rig import control
+    from .core.rig import control
 
     from ..solvers.character import pose_dofs
 
@@ -700,7 +700,7 @@ def _warm_key_reach(lim, poses: list[dict]) -> None:
     (one Gauss-Newton per joint for all keys) and their limits (one batched check)."""
     from collections import OrderedDict
 
-    from splatchar.rig import control
+    from .core.rig import control
 
     from ..solvers.character import warm_pose_dofs
 
@@ -749,7 +749,7 @@ def rig_limbs(lim) -> list[tuple[str, list[str]]]:
     for j in range(J):  # skeleton order: parents first
         if j in has:
             groups.setdefault(top(j), []).append(j)
-    from splatchar.rig.control import _nice
+    from .core.rig.control import _nice
 
     out = []
     for js in groups.values():

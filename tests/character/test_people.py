@@ -253,7 +253,7 @@ def test_hair_settings_are_checked(scene):
 
 
 def test_hair_brows_and_lashes_follow_the_head_and_lids(girl):
-    from splatchar.package import read_character
+    from orrunfx.character.core.package import read_character
 
     h = H.grow(girl[0], {"style": "bob", "count": 2000})
     ch = read_character(girl[0])

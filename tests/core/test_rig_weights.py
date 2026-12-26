@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from splatchar.model import skin as SK
+from orrunfx.fields.core import skin as SK
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.rig import bones as BN

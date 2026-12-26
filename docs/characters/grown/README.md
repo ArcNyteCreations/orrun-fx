@@ -29,9 +29,9 @@ published twin-study heritabilities (TwinsUK DXA bone lengths, Belgian twins), i
 | MakeHuman base mesh hand (MPFB2) | CC0 | Topology of the internal posing cage only (its shape comes from the skin field) |
 | 2D:4D digit ratio | Published means (Manning; Paul et al. 2006 for heritability 0.66) | Reference values |
 
-The bones are bundled in `packages/splatchar/src/splatchar/data/grown_hand_bones.npz` and the skin field in
+The bones are bundled in `src/orrunfx/character/core/data/grown_hand_bones.npz` and the skin field in
 `grown_hand_skin_field.npz`, with licence rows in that folder's NOTICE.md. They are built by
-`packages/splatchar/tools/grown_hand/` (the skin field by `tools/grown_hand/mri/`, see its README). Scans are
+`scripts/anatomy/grown_hand/` (the skin field by `tools/grown_hand/mri/`, see its README). Scans are
 build-time inputs: no scan and no mesh of a scan ships.
 
 ## How a hand grows (`splatchar.grown.hand`)
@@ -85,7 +85,7 @@ skin after C3's relax and FR9 shell.
 | Fist | Each fingertip pad within 1.5 mm of the palm, and no more than 0.05 mm of skin left inside other skin, checked again on the whole closed skin with a 2 cm search |
 
 Results and labelled whole-hand pictures go to `docs/characters/grown/grown.json`, `rest_hand.png` and
-`fist_hand.png`. Tests: `tests/character/test_grown_hand.py` and `packages/splatchar/tests/test_grown_hand_bones.py`.
+`fist_hand.png`. Tests: `tests/character/test_grown_hand.py` and `tests/anatomy/test_grown_hand_bones.py`.
 
 ## The creator (owner's choice, 2026-12-15)
 
@@ -116,5 +116,5 @@ Plan and acceptance: [docs/plans/grown-skeleton-p2.md](../../plans/grown-skeleto
   traits) is saved in its package and re-derived on every edit. The app's Create area runs these commands
   (`orrunfx.character.creator_commands`): a slider drag previews the grown skeleton's skin at once, the release
   builds and publishes the body (about 2 s) as one undo step.
-- **Gates** (`packages/splatchar/tests/test_grown_skeleton.py`, CPU): population vs ANSUR II, proportions,
+- **Gates** (`tests/anatomy/test_grown_skeleton.py`, CPU): population vs ANSUR II, proportions,
   stature, heredity, published joint ranges and muscle attachments at size extremes, the hand, sliders, presets.

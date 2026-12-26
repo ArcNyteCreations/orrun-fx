@@ -1,7 +1,7 @@
 # Fat and skin (phase 3)
 
 A layer of fat and skin that slides over the muscles and jiggles, written in Warp
-(`src/splatchar/flesh/`). It runs on CUDA and on CPU, so CI tests it without a GPU.
+(`src/orrunfx/character/core/flesh/`). It runs on CUDA and on CPU, so CI tests it without a GPU.
 
 ## How it works
 
@@ -26,7 +26,7 @@ Normals blend the field's rows over at least `normal_blend` (1 cm), so they turn
 where muscles, tendons and bones meet; the distance itself is exactly the muscle field's.
 
 Springs are natural frequencies in hertz, so they do not depend on mass, substeps
-or frame rate. Defaults are in `FleshSettings` (`splatchar flesh-settings`).
+or frame rate. Defaults are in `FleshSettings`.
 
 The output is posed body points; `splats.pose(rest, simulated_points, splats)` puts the
 surfels on them, so splats slide and jiggle with the skin. `slide_offsets()` gives how
@@ -35,10 +35,10 @@ far each point slid, for phase 4's wrinkle and stretch maps.
 ## The field
 
 By default (`surface="body"`) the skin rides the outer surface of phase 2's field body,
-`splatchar.body.BodyField`: bones, organs and muscles with each row grown by its fat and
+`orrunfx.character.core.body.BodyField`: bones, organs and muscles with each row grown by its fat and
 blended with a wide `skin_k`, so fat fills the hollows between muscles and the skin is the
 field's zero set. `surface="muscle"` rides bones and muscles only. Both come from
-phase 2's `splatchar.muscles.MuscleField`. Its `PosedField.primitives()` gives
+phase 2's `orrunfx.character.core.muscles.MuscleField`. Its `PosedField.primitives()` gives
 round-cone rows `a, b, ra, rb, k` folded in row order with a polynomial smooth minimum;
 the Warp kernel evaluates exactly those rows (exact round-cone distance, analytic
 gradient), and `flesh/field.py` is its numpy reference, tested against `PosedField.sdf`.
@@ -59,10 +59,10 @@ Building the sheet's rest depths and normals also runs in Warp.
 
 ## Posed skin for rendering and export
 
-`splatchar.flesh.pose` hides the solver for callers that only want positions:
+`orrunfx.character.core.flesh.pose` hides the solver for callers that only want positions:
 
 ```python
-from splatchar.flesh.pose import pose_skin, simulate_skin
+from orrunfx.character.core.flesh.pose import pose_skin, simulate_skin
 
 skin = pose_skin(ch, {"lowerarm01.L": [90, 0, 0]})  # settled: slide and sag, no jiggle
 view = make_view_fn(rest_points_of(ch), ch.sheet)(skin.points, skin.normals, ch.splats)
@@ -88,7 +88,7 @@ skin sheet, otherwise `ch.body.points`.
 | `far` | plain linear blend skinning, no field (`mode="lbs"`) | far crowds |
 
 In the `crowd` tier, skin inside a fold (inside of the elbow, back of the knee, armpit, closed palm) moves with the
-skin around it (`fill_folds`, `splatchar/flesh/folds.py`). There two limbs' muscles press into each other and the field
+skin around it (`fill_folds`, `character/core/flesh/folds.py`). There two limbs' muscles press into each other and the field
 alone threw single spots 20 to 50 mm. Movement of up to 4 mm is kept as the field gives it; past 10 mm, or where the
 field's normal has turned away from the skin's, it is solved from the trusted skin nearby. It costs about 5 ms a pose on
 a 13,718-point body (CPU). The simulated tiers (`hero`, `background`) do not use it.
@@ -133,14 +133,14 @@ modeling thread's neck plug on the full body through a neck turn.
 
 ## GPU state
 
-Until 2026-12-26 every GPU workflow logged `python -m splatchar.cloud.gpu_state` before and after its work
+Until 2026-12-26 every GPU workflow logged `python -m orrunfx.character.core.cloud.gpu_state` before and after its work
 (other compute processes, utilisation, SM clock against its maximum, temperature, power,
 throttle reasons) as annotations, and `tune_flesh` and the frame benchmark mark each timed
 run `gpu_quiet`. A run that shares the card is flagged, not trusted.
 
 ## Gate
 
-`splatchar run-flesh-gate` (also an MCP tool): the stub arm flexes the elbow 110
+`orrunfx.character.core.flesh.gate.run_gate`: the stub arm flexes the elbow 110
 degrees and swings the shoulder 35 degrees in 0.35 s, then stops dead and holds.
 
 | Check | Measure | Threshold | Stub arm, CPU |
@@ -190,9 +190,9 @@ artifact.
 ## Meshless skin sheet
 
 `FleshSolver.build(character, sheet=SkinSheet)` runs on phase 1's meshless sheet
-(`splatchar.sheet`): its own particles, kNN neighbour edges, anchor skin weights, fat depth
+(`orrunfx.character.core.sheet`): its own particles, kNN neighbour edges, anchor skin weights, fat depth
 and pinned flags; the character supplies only the skeleton and the field. `normals()` gives
-each particle's blended normal for the surfels. `splatchar run-flesh-gate --sheet-spacing 0.01`
+each particle's blended normal for the surfels. `run_gate(sheet_spacing=0.01)`
 runs the gate on a sheet seeded over the stub arm (1.4k particles; passes).
 
 ## RTX 4090 numbers (RunPod, December 2026)

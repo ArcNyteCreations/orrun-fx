@@ -9,7 +9,6 @@ import json
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
 from orrunfx_stub_arm import stub_arm_package  # noqa: E402
@@ -190,9 +189,9 @@ def test_surfels_ride_the_simulated_skin(tmp_path):
 def test_a_skin_sheet_character_still_gives_a_mesh(tmp_path):
     """Meshless skin (sheet particles): skin_mesh carries the body mesh with the sheet, so the cache and
     colliders always get triangles on the body's own topology."""
-    from splatchar.package import publish
-    from splatchar.sheet import seed_sheet
-    from splatchar.stub import stub_arm
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.sheet import seed_sheet
+    from orrunfx.character.core.stub import stub_arm
 
     from orrunfx.scene.usd_character import triangulate
 

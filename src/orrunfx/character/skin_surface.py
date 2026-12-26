@@ -308,7 +308,7 @@ def _unit(v) -> np.ndarray:
 def source_from_family(fam, mid: str, levels: int = 3) -> CharacterSource:
     """A family member as a C1 source: its rest body (traits and sliders applied), its refitted joints and the
     species' skin weights and region masks, and its resolved traits."""
-    from splatchar.family.export import refit_joints
+    from .core.family.export import refit_joints
 
     sp = fam.species
     if sp.rig is None:

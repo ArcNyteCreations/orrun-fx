@@ -29,10 +29,9 @@ def drawn(e, key, frame):
 
 @pytest.fixture(scope="module")
 def hero(tmp_path_factory):
-    pytest.importorskip("splatchar")
     pytest.importorskip("pxr")
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return str(publish(build_plan("biped").character, str(tmp_path_factory.mktemp("biped")), note="biped").path)
 

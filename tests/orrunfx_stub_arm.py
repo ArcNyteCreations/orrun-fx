@@ -8,7 +8,7 @@ from pathlib import Path
 
 def stub_arm_package(folder: str | Path, name: str = "Arm") -> str:
     """Write the arm into ``folder`` and return its package's path."""
-    from splatchar.package import publish
-    from splatchar.stub import stub_arm
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.stub import stub_arm
 
     return str(publish(stub_arm(name), str(folder), note="stub arm").path)

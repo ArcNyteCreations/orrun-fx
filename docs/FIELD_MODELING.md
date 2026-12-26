@@ -11,7 +11,7 @@ viewport and Spreadsheet. F2 to F8 (F8 is sculpting) and the field-in-simulation
 
 ## Where we start from
 
-The field maths already exists in the character core: `splatchar.model` ([characters/field-modeling.md](characters/field-modeling.md)),
+The field maths already exists in the character core: `orrunfx.fields.core` ([characters/field-modeling.md](characters/field-modeling.md)),
 built and tested in the character project and moved into this repo. It has exact primitives, booleans with sharp,
 smooth, round (fillet) and chamfer seams, grooves, shells, offsets, mirrors, arrays, radial arrays, surface patterns,
 2D profiles (extrude, revolve), polygon cages, edge bevels that follow their faces, gestures (pull, bevel, cut,
@@ -20,7 +20,7 @@ loop cut on the picture), owner tracking ("which shape made this pixel"), a dens
 listed what was missing: no node graph or app UI, a dense mesher that runs out of memory on fine detail, and
 nothing for simulation.
 
-Orrun FX does not rewrite any of that. The field nodes build `splatchar.model` recipes, and this work adds what
+Orrun FX does not rewrite any of that. The field nodes build `orrunfx.fields.core` recipes, and this work adds what
 the reality check found missing.
 
 Code: `orrunfx/fields/model.py` (`FieldModel`, the value on a field wire), `orrunfx/fields/mesh.py` (narrow-band
@@ -86,7 +86,7 @@ would need over 60 million samples near the surface is refused with a message.
 | Decision | Why |
 | --- | --- |
 | Memory is a design limit, not an afterthought: the wire holds only the formula (kilobytes), meshing is narrow-band and chunked, previews are small and cached once per change. | Artists should never think about resolution while modeling, and a hero mesh must not need a workstation's RAM. Each phase's gate includes a memory number. |
-| Build on `splatchar.model` instead of a second field engine. | It is tested (blind agent test, Blender head-to-head, 4090 benchmark). One engine means characters, hardware and props share every fix. |
+| Build on `orrunfx.fields.core` instead of a second field engine. | It is tested (blind agent test, Blender head-to-head, 4090 benchmark). One engine means characters, hardware and props share every fix. |
 | The wire carries the recipe; recipe node ids are graph node names. | Graph names are unique, so merging upstream recipes is safe, and the names are what `shape` shows on the mesh. |
 | Field Transform wraps its input in a one-child union carrying the transform. | The recipe already supports transforms on operations (the GPU path too), so nothing new in the maths. |
 | Only uniform scale. | Non-uniform scale breaks the distance property that meshing, offsets and shells rely on; use a shape's own sizes. |
@@ -202,7 +202,7 @@ Fields can change during a shot in ways polygons cannot. Two rules keep memory s
 Order: FS1 and FS2 come right after F3 (they need its materials), the rest after F4.
 Tora chose (Dec 13) to build the F4 viewport tools before FS2.
 
-**FS2 (built so far): melting.** The thin band is `splatchar.model.band.BandStore`: a distance correction in
+**FS2 (built so far): melting.** The thin band is `orrunfx.fields.core.band.BandStore`: a distance correction in
 8 x 8 x 8 vertex tiles (7 cells each, border vertices shared and kept equal), 0 outside every tile, read through a
 `band` recipe node over the exact formula. `fields/melt.py` moves the surface in at the speed the heat can melt
 the part, v = q / (rho (c (T_melt - T_start) + L)), as a level set (d_t = v |grad d|, the jet heating each face by
@@ -529,7 +529,7 @@ live number, so there is nothing to repair. The scope:
   after the shown part (Ctrl K).
 - **Single-edge bevels** (built): `field_bevel_edge` and the Bevel Edge tool round or chamfer one straight edge
   only, held in a new Field Edge Bevel node. An edge between box faces or cylinder caps keeps following them
-  when the shapes change (splatchar's edge cutter). Any other edge is frozen in place, as a sliver cut inside
+  when the shapes change (the edge cutter). Any other edge is frozen in place, as a sliver cut inside
   a box along the edge.
 - **Panel lines** (built): `field_panel_line` and the Panel Line tool cut a groove that follows a stroke
   from point to point, or that runs right round the part, square to the stroke (Loop). The groove is a Field
@@ -608,11 +608,11 @@ Plan and acceptance: docs/plans/modeling-build.md. Every op below keeps the fiel
 `seam` on Field Boolean: sharp, round, chamfer, smooth (as before) and the hg_sdf modes **columns** (round flutes
 along the seam), **stairs** (flat steps), **pipe** (a tube along the seam), **engrave** (a V cut), **groove** (a
 channel) and **tongue** (a raised rib); `radius` sizes them, `steps` (default 4) counts columns and stairs. numpy
-(`splatchar/model/sdf.py`), Warp and the Rust core agree within 1e-5 m (`tests/unified/test_combine_modes.py`).
+(`fields/core/sdf.py`), Warp and the Rust core agree within 1e-5 m (`tests/unified/test_combine_modes.py`).
 
 ### Deforms
 
-Recipe kind `deform` (`splatchar/model/deform.py`); the field is evaluated through the inverse map and divided by the
+Recipe kind `deform` (`fields/core/deform.py`); the field is evaluated through the inverse map and divided by the
 local stretch, so it stays a bound. Nodes (`core/deform_nodes.py`):
 
 | Node | What it does |

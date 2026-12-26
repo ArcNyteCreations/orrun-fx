@@ -80,18 +80,18 @@ def _seg_dist(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def _falloff(t: np.ndarray, hardness: float) -> np.ndarray:
-    from splatchar.paint.brush import falloff
+    from ..paint.core.brush import falloff
 
     return falloff(t, hardness)
 
 
 class Weights:
-    """The weights of one rig's soft parts on one rest field. ``grid``: the ``splatchar.model.skin.WeightGrid``
+    """The weights of one rig's soft parts on one rest field. ``grid``: the ``orrunfx.fields.core.skin.WeightGrid``
     the posed field reads; ``centres`` (n, 3) the inside cells and ``W`` (n, bones) their weights."""
 
     def __init__(self, f: FieldModel, rig: dict):
         from scipy import ndimage
-        from splatchar.model.skin import WeightGrid
+        from ..fields.core.skin import WeightGrid
 
         st = settings(rig)
         bk = _base_key(f, rig)

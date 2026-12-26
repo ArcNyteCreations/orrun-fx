@@ -16,9 +16,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from splatchar.rig import control
-from splatchar.rig.bvh import Clip, Motion
-from splatchar.rig.retarget import _dof_chain, _rz, limbs_of, pelvis_drop, pelvis_of
+from orrunfx.character.core.rig import control
+from orrunfx.character.core.rig.bvh import Clip, Motion
+from orrunfx.character.core.rig.retarget import _dof_chain, _rz, limbs_of, pelvis_drop, pelvis_of
 
 
 @dataclass

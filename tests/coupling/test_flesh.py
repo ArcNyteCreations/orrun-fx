@@ -8,7 +8,6 @@ import copy
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("slangpy")
 pytest.importorskip("newton")
 pytest.importorskip("pxr")
@@ -66,8 +65,8 @@ def test_flesh_run_by_substeps_is_the_flesh_run_by_frames(package, sheet, monkey
         load = C.load_character
 
         def with_sheet(c):
-            from splatchar.muscles import triangles
-            from splatchar.sheet import seed_sheet
+            from orrunfx.character.core.muscles import triangles
+            from orrunfx.character.core.sheet import seed_sheet
 
             ch = copy.copy(load(c))  # the loader keeps its own for later scenes
             ch.sheet = seed_sheet(ch.body.points, triangles(ch.body), 0.01, ch.body.joint_indices, ch.body.joint_weights)

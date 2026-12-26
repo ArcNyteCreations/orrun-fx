@@ -8,7 +8,7 @@ joint: offsets stay in the joint's bind frame, so nothing is regenerated or resh
 never written: the result holds the very same bytes (gate G5/M5).
 
 Skin weights: the body's own (per vertex, up to 8) remapped onto template joint indices through ``joint_map``.
-A body with neither skeleton nor weights gets both from its own shape first (``splatchar.bodyrig.rig_mesh``, plan
+A body with neither skeleton nor weights gets both from its own shape first (``orrunfx.character.core.bodyrig.rig_mesh``, plan
 docs/plans/import-body-rig.md) and comes here with ``joint_frames`` and ``joint_sizes`` as well. This module checks a
 posed result (``mesh_volume``, ``edge_stretch``, ``inside``, over the poses in ``OWNER_JOINT_TEST``).
 """

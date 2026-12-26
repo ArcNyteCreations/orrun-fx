@@ -38,7 +38,7 @@ def _err(msg: str):
 def held_joints(c, lim, f: float, q, root) -> list[str]:
     """What a drag at character frame ``f`` holds unless told otherwise: the feet that stand (none in mid-jump), and what
     pose_pin says."""
-    from splatchar.rig import fullbody as FB
+    from .core.rig import fullbody as FB
 
     from .motion import feet_down
 
@@ -229,7 +229,7 @@ class AnimTools:
                    **fields) -> int:  # fmt: skip
         """Key the whole pose ``q`` and ``root`` (as they should play) at character frame ``frame``, as a breakdown
         when asked; ``live`` makes the frames to the keys on either side live."""
-        from splatchar.rig import control
+        from .core.rig import control
 
         from ..anim.layers import check_spans
         from ..scene.scene import PoseKey
@@ -275,7 +275,7 @@ class AnimTools:
     def _tools_pins(self, c, lim, f: float, q, root, pins):
         """The pins of a drag, in the skeleton's frame: named joints where they are, or the planted feet; and what the
         animator holds at this frame."""
-        from splatchar.rig import fullbody as FB
+        from .core.rig import fullbody as FB
 
         names: dict[str, np.ndarray | None] = {}
         if pins is None:
@@ -314,7 +314,7 @@ class AnimTools:
         it can and the pins hold. ``key`` False only answers the pose; ``live`` also makes the frames to the keys on
         either side live (anim_inbetween). Answers the distance left (m), how far a pin
         moved (m), the pose, the root and what was held. One undo step."""
-        from splatchar.rig import fullbody as FB
+        from .core.rig import fullbody as FB
 
         from .motion import turn
 

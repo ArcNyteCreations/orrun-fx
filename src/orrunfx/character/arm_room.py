@@ -30,7 +30,8 @@ def _joined(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Rotation vectors: ``b`` and then ``a``."""
     from scipy.spatial.transform import Rotation
 
-    return (Rotation.from_rotvec(a) * Rotation.from_rotvec(b)).as_rotvec()
+    both = Rotation.from_rotvec(a).as_matrix() @ Rotation.from_rotvec(b).as_matrix()
+    return Rotation.from_matrix(both).as_rotvec()
 
 
 class _Skin:
@@ -101,7 +102,7 @@ class ArmRoom:
         self.low = []  # per arm, which of its points go with the forearm and hand
         for s, k in zip(SIDES, self.arms, strict=True):
             low = names.index(f"{s}_lowarm")
-            self.low.append((k.W * np.array([self._under(low, j) for j in k.joints])).sum(1) > 0.5)
+            self.low.append((k.W * np.array([self._under(low, int(j)) for j in k.joints])).sum(1) > 0.5)
         self.elbow = [names.index(f"{s}_lowarm") for s in SIDES]
         self.wrist = [names.index(f"{s}_wrist") for s in SIDES]
         self.shoulder = [names.index(f"{s}_uparm") for s in SIDES]

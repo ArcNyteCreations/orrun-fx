@@ -5,7 +5,7 @@ A motion here is an ``Acting``: per frame, what each part of the person does and
 hips are, which way they face, the lean of the trunk, the directions of upper arms, forearms and hands, where the ball of
 each foot is and whether it stands. ``carry`` makes one from a captured clip in the measures of the character's own body,
 ``now`` reads one off the pose a character is in, ``join``, ``walk``, ``turn`` and ``sit`` make new ones, and ``fit`` turns
-it into poses inside the body's joint limits (``splatchar.rig.control.solve_frames``). Metres, Z up, facing -Y, in the
+it into poses inside the body's joint limits (``orrunfx.character.core.rig.control.solve_frames``). Metres, Z up, facing -Y, in the
 character's own space (its ``position`` not counted). Left is index 0."""
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def rz(a) -> np.ndarray:
 
 def _least_turn(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """(F, 3, 3) the least turns taking directions ``a`` to ``b``."""
-    from splatchar.rig.retarget import _turn_many
+    from .core.rig.retarget import _turn_many
 
     return _turn_many(a, b)
 
@@ -918,8 +918,8 @@ def fit(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(poses (F, D) degrees, roots (F, 4) x, y, z, yaw in degrees, which feet stand (F, 2)) of the character doing ``a``. ``first``: (the pose it is in
     before, frames over which what is left of it goes)."""
-    from splatchar.rig.control import Goal, solve_frames
-    from splatchar.rig.retarget import pelvis_drop
+    from .core.rig.control import Goal, solve_frames
+    from .core.rig.retarget import pelvis_drop
 
     lim, F, ix = b.lim, len(a), b.ix
     G = lambda j, chain, weight=1.0, offset=(0.0, 0.0, 0.0): Goal(

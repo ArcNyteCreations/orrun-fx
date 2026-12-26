@@ -6,7 +6,7 @@ block further from the surface than its own half diagonal (times the field's Lip
 cell margin) cannot hold any surface and is skipped. Only the corners of the remaining blocks are sampled,
 so the cost follows the surface area, not the volume: 400 cells across costs about what a dense 100 did.
 
-Inside the band it is the same dual contouring as ``splatchar.model.contour`` (Ju et al. 2002): every grid
+Inside the band it is the same dual contouring as ``orrunfx.fields.core.contour`` (Ju et al. 2002): every grid
 edge whose ends change sign gets its crossing by bisection on the exact field and its normal from the
 field's gradient; each cell with crossings gets the point that best fits its tangent planes (truncated SVD,
 biased to the mass point, kept inside the cell), so corners and edges stay sharp at any angle to the grid.

@@ -642,7 +642,7 @@ class HairObject:
 
 @dataclass
 class Character:
-    """An anatomical character (packages/splatchar): bones, muscles, fat and sliding skin, simulated by the
+    """An anatomical character (``orrunfx.character.core``): bones, muscles, fat and sliding skin, simulated by the
     character solver as it moves through ``keys``.
 
     ``package`` is the character package's root USD layer (made by new_person, new_character

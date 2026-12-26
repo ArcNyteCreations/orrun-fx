@@ -68,7 +68,7 @@ pythonpath = ["src"]
 # A test still running after 570 s prints every thread's stack (faulthandler writes to the real stderr, so it
 # reaches the CI log even from an xdist worker, where pytest-timeout's own dump at 600 s is lost with the worker)
 faulthandler_timeout = 570
-norecursedirs = ["mutants", ".*", "build", "dist", "*.egg-info", "node_modules", "packages", "experimental"]  # packages/* and experimental/* run their own suites (char-ci, renderer-tests)
+norecursedirs = ["mutants", ".*", "build", "dist", "*.egg-info", "node_modules", "experimental"]  # experimental/* runs its own suite (renderer-tests)
 markers = [
   "slow: runs a simulation for several seconds (deselect with -m 'not slow')",
   "nightly: heavy test (soak, huge scene, long fuzz, AI agent); runs with --nightly",
@@ -84,10 +84,10 @@ markers = [
 
 [tool.ruff]
 # Lint gate (backlog B41): tests.yml's Linux 3.13 job runs `ruff check src tests packaging`.
-# packages/ and experimental/ have their own settings and CI.
+# experimental/ has its own settings and CI.
 target-version = "py311"
 line-length = 120
-extend-exclude = ["packages", "experimental", "mutants"]
+extend-exclude = ["experimental", "mutants"]
 
 [tool.ruff.lint]
 # pyflakes (undefined names, unused imports), syntax errors, and bugbear's likely-bug checks
@@ -111,12 +111,9 @@ replace-imports-with-any = ["pxr", "pxr.**", "slangpy", "slangpy.**", "orrunrend
 invalid-type-form = "ignore"
 
 [tool.uv.workspace]
-# packages/splatchar: anatomical characters (body field, skin and fat sim, splats), imported with its
-# history from ToraEch/Anatomical-splat-character. The app starts depending on it in phase M2
-# (docs/characters/orrun-fx-merge-plan.md); until then it is tested on its own by char-ci.
 # experimental/orrun-render: Orrun Render (the Slang/Vulkan renderer, orrunrender.slang), which the
 # Vulkan viewport and render_picture use; frozen into orrunfx.exe when installed (packaging/orrunfx.spec).
-members = ["packages/splatchar", "experimental/orrun-render"]
+members = ["experimental/orrun-render"]
 
 [tool.coverage.report]
 # Warp kernels and device functions are compiled, never run as Python, so coverage cannot see them;

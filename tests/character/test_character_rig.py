@@ -6,7 +6,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("pxr")
 
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
@@ -14,8 +13,8 @@ from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return str(publish(build_plan("biped").character, str(tmp_path_factory.mktemp("biped")), note="biped").path)
 
@@ -25,8 +24,8 @@ def test_key_a_solved_pose_and_read_it_back(package):
     e.new_scene()
     e.create_object("character", "arm", package=package)
     assert e.get_object("arm")["keys"] == []
-    from splatchar.package import read_character
-    from splatchar.rig.limits import JointLimits
+    from orrunfx.character.core.package import read_character
+    from orrunfx.character.core.rig.limits import JointLimits
 
     lim = JointLimits(read_character(package))
     q = np.zeros(lim.D)

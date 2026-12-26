@@ -288,7 +288,7 @@ def _no_curve() -> dict[str, Any]:
 
 def _turn(rotation) -> np.ndarray:
     """A node's Rotation (degrees about x, y, z) as a matrix, as its field turns."""
-    from splatchar.model.sdf import rotation_matrix
+    from ..fields.core.sdf import rotation_matrix
 
     return np.asarray(rotation_matrix([float(v) for v in rotation]), float)
 

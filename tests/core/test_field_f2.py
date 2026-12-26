@@ -136,7 +136,7 @@ def test_copy_to_points_puts_a_sized_copy_on_every_point():
 
 
 def test_scatter_is_exact_near_copies_and_never_overestimates_far():
-    from splatchar.model.recipe import Recipe
+    from orrunfx.fields.core.recipe import Recipe
 
     rng = np.random.default_rng(0)
     pos = rng.uniform(-1, 1, (300, 3))
@@ -155,7 +155,7 @@ def test_scatter_is_exact_near_copies_and_never_overestimates_far():
     r2 = Recipe()
     r2.nodes = {"b": {"kind": "box", "size": [0.06, 0.04, 0.02]}}
     r2.root = "b"
-    from splatchar.model import sdf
+    from orrunfx.fields.core import sdf
 
     best = np.full(len(p), np.inf)
     for t in inst:

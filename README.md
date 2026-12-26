@@ -41,7 +41,7 @@ orrun-fx is an original work. It is built from published papers, public document
 - [Moving shots between tools](docs/INTERCHANGE.md): USD, Alembic, glTF and FBX in and out, and rendering without the app
 - [UI design](docs/UI_DESIGN.md): goals and standards for the interface
 - [Cloth engine](docs/CLOTH.md): garments from sewing patterns, straps, hardware and the phase-2 cloth gate
-- [Characters](docs/characters/orrun-fx-merge-plan.md): inside-out anatomical characters (packages/splatchar), polygon and splat outputs on one core
+- [Characters](docs/characters/orrun-fx-merge-plan.md): inside-out anatomical characters (`src/orrunfx/character/core`), polygon and splat outputs on one core
 - [Sim-ready modeling](docs/SIM_READY_MODELING.md): modeling houses, mechanisms and props in Blender with physical materials, thickness and joints for destruction
 
 ## Layout
@@ -55,8 +55,6 @@ src/orrunfx/
   mcp/        MCP server exposing the command API
   app/        standalone Qt 6 application (UI, node editor, viewport)
 tests/        unit tests and coupling regression shots
-packages/
-  splatchar/  anatomical characters: body field, skin and fat sim, implants, splats (own tests, char-* CI)
 ```
 
 ## Quick start

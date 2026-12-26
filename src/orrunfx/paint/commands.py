@@ -66,7 +66,7 @@ def _check_layer(d) -> dict:
 
 
 def _check_mask(m) -> dict:
-    from splatchar.paint.layers import Mask
+    from .core.layers import Mask
 
     from .generators import expand
     from .graph import plain_mask
@@ -119,7 +119,7 @@ def _get(stack: list, index) -> tuple[list, int]:
 
 
 def _srgb(color, what: str = "color") -> list[float]:
-    from splatchar.paint.colors import srgb_to_acescg
+    from .core.colors import srgb_to_acescg
 
     c = _vec3(color, what)
     if not all(0.0 <= v <= 1.0 for v in c):

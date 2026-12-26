@@ -465,7 +465,7 @@ class PaintPanel(GlassFrame):
         return m
 
     def _acescg(self) -> list:
-        from splatchar.paint.colors import srgb_to_acescg
+        from ..paint.core.colors import srgb_to_acescg
 
         import numpy as np
 

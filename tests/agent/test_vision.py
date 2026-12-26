@@ -134,7 +134,7 @@ def test_characters_are_drawn_and_named():
 
 @pytest.mark.usefixtures("vulkan")
 def test_pictures_from_other_packages_are_attached_too(tmp_path):
-    """char_* tools (splatchar) write PNGs under their own key names; the agent still sees them."""
+    """char_* tools (the character core) write PNGs under their own key names; the agent still sees them."""
     from orrunfx.mcp.server import _with_picture
 
     png = tmp_path / "body.png"

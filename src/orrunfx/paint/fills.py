@@ -251,7 +251,7 @@ def _tangent_normal(rgba: np.ndarray, spec: dict) -> np.ndarray:
 
 
 def _channel(ch: str, rgba: np.ndarray, spec: dict) -> np.ndarray:
-    from splatchar.paint.colors import srgb_to_acescg
+    from .core.colors import srgb_to_acescg
 
     if ch == "albedo":
         return srgb_to_acescg(np.clip(rgba[:, :3], 0, 1))

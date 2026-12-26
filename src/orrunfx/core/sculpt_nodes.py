@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Sculpt nodes (M3, docs/SCULPT_MODE.md): Character Body and Sculpt Layer.
 
-Character Body puts a character's field body (bones, muscles, organs, fat and skin, ``splatchar.body``) on a field
+Character Body puts a character's field body (bones, muscles, organs, fat and skin, ``orrunfx.character.core.body``) on a field
 wire, posed, flexed and with its bones' lengths changed. Sculpt Layer holds one layer of Sculpt mode's strokes: on a
 plain field they become a correction the field reads; on a Character Body each stroke lands on the layer's tissue and
 rides that tissue's frames when the body moves. A chain of Sculpt Layer nodes is the layer stack.
@@ -29,11 +29,11 @@ TEMPLATE_HELP = ("arm: a left arm with biceps and triceps (quick to try); full_b
 def template(name: str):
     """The character behind a Character Body template (made once)."""
     if name == "arm":
-        from splatchar.stub import stub_arm
+        from ..character.core.stub import stub_arm
 
         return stub_arm("SculptArm", splats=False)
     if name == "full_body":
-        from splatchar.full_body import zanatomy_body
+        from ..character.core.full_body import zanatomy_body
 
         return zanatomy_body("SculptBody")
     raise GraphError(f"unknown body template {name!r}; one of {', '.join(TEMPLATES)}")
@@ -70,14 +70,14 @@ class BodyShape:
         """The registered shape for this content: a live twin when there is one (the ref names the content), else
         this one. Replacing a twin would leave the fields holding it without a shape once this one's fields go, as
         the registry holds shapes only weakly; the caller keeps the result alive until a field holds it."""
-        from splatchar.model.recipe import EXTERNALS
+        from ..fields.core.recipe import EXTERNALS
 
         return EXTERNALS.setdefault(self.ref, self)
 
 
 def body_of(f: FieldModel):
     """The sculpted body a field is, or None when it is not a Character Body (or one a Sculpt Layer made)."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     n = f.nodes[f.root]
     if n.get("kind") != "external":

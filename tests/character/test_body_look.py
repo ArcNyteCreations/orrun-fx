@@ -314,7 +314,7 @@ def test_gltf_maps_with_other_coordinates_are_noted():
 
 
 def test_rig_is_the_same_with_and_without_the_look(files, tmp_path):
-    from splatchar.package import read_character
+    from orrunfx.character.core.package import read_character
 
     got = [read_character(I.import_package(files["obj"], "p", tmp_path / str(k), look=k, skin_mm=SKIN_MM)[0])
            for k in (False, True)]  # fmt: skip
@@ -334,7 +334,7 @@ def test_command_brings_the_look_into_the_scene(files, tmp_path, monkeypatch):
     r = e.import_body(str(files["obj"]), name="someone", tier="far", skin_mm=SKIN_MM)
     assert r["look"]["parts"] == ["skin (skin)", "Buttons (part)", "Tearline (clear)"]
     v, f = T.makehuman("woman")
-    from splatchar.package import read_character
+    from orrunfx.character.core.package import read_character
 
     ch = read_character(r["package"])
     assert np.abs(ch.body.points - v).max() < 1e-6 and (np.asarray(ch.body.face_indices).reshape(-1, 3) == f).all()  # T1

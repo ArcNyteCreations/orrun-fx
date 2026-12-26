@@ -10,13 +10,13 @@ from __future__ import annotations
 import numpy as np
 from pxr import Usd, UsdGeom, UsdSkel, UsdVol
 
-from splatchar import conventions as C
-from splatchar.anatomy import PROFILES
-from splatchar.issues import Issue
-from splatchar.package import read_sheet, read_splats, sheet_rest_world
-from splatchar.sheet import SheetSplats
-from splatchar.skeleton import anny_joint_names
-from splatchar.splats import rest_world
+from orrunfx.character.core import conventions as C
+from orrunfx.character.core.anatomy import PROFILES
+from orrunfx.character.core.issues import Issue
+from orrunfx.character.core.package import read_sheet, read_splats, sheet_rest_world
+from orrunfx.character.core.sheet import SheetSplats
+from orrunfx.character.core.skeleton import anny_joint_names
+from orrunfx.character.core.splats import rest_world
 
 
 def validate_stage(stage: Usd.Stage) -> list[Issue]:
@@ -147,8 +147,8 @@ def validate_stage(stage: Usd.Stage) -> list[Issue]:
 
     # anatomy rules (structural for every body, population data for humans)
     if not any(i.severity == "error" for i in out):
-        from splatchar.anatomy_rules import check_character
-        from splatchar.package import read_character
+        from orrunfx.character.core.anatomy_rules import check_character
+        from orrunfx.character.core.package import read_character
 
         try:
             ch = read_character(stage)
