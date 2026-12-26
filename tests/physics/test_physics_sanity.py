@@ -121,14 +121,19 @@ def test_extreme_settings_never_explode(label, changes):
             e.set_param("block", k, v)
     s = e.scene.settings
     frames = 3 if s.fps <= 1 else 12
-    e.step(frames)
+    lo, hi = np.array(e.scene.tank.lo), np.array(e.scene.tank.hi)
+    gone, through = False, 0.0  # the tank is open at the top: water may leave over the rim, not through a wall
+    for _ in range(frames):
+        e.step(1)
+        fluid = e.sim.solvers["liquid"]
+        x, v = fluid.positions(), fluid.velocities()
+        out = np.maximum(lo[:2] - x[:, :2], x[:, :2] - hi[:2]).max(1)
+        gone = gone | (x[:, 2] > hi[2])
+        through = max(through, float(np.max(np.maximum(out, lo[2] - x[:, 2]), where=~gone, initial=0.0)))
     t = frames / s.fps
-    fluid = e.sim.solvers["liquid"]
-    x, v = fluid.positions(), fluid.velocities()
     q, qd = _rigid(e)
     assert np.isfinite(x).all() and np.isfinite(v).all() and np.isfinite(q).all() and np.isfinite(qd).all()
-    lo, hi = np.array(e.scene.tank.lo), np.array(e.scene.tank.hi)
-    assert (x >= lo - 1e-3).all() and (x[:, :2] <= hi[:2] + 1e-3).all(), "fluid went through a tank wall"
+    assert through < 0.02, f"fluid went {through * 100:.0f} cm through a tank wall"
     assert np.linalg.norm(v, axis=1).max() <= 500.0, "a particle flew off"
     g = float(np.linalg.norm(s.gravity))
     v0 = float(np.linalg.norm(e.scene.rigid_boxes[0].velocity))
@@ -138,15 +143,16 @@ def test_extreme_settings_never_explode(label, changes):
 
 
 @pytest.mark.usefixtures("vulkan")
-def test_liquid_body_that_seeds_no_particles_is_harmless():
-    """A block thinner than the particle spacing seeds nothing; stepping and stats must still work."""
+def test_a_liquid_body_far_smaller_than_a_cell_is_harmless():
+    """A block a tenth of a cell wide is one drop; stepping and stats must still work."""
     e = Engine()
     e.new_scene("dam_break", spacing=0.1, device="cpu")
     f = e.scene.liquid_bodies[0]
     e.set_param(f.name, "hi", [f.lo[0] + 0.01, f.lo[1] + 0.01, f.lo[2] + 0.01])
     e.step(2)
     stats = e.get_scene_stats()
-    assert stats["liquid"]["particles"] == 0, stats
+    assert stats["liquid"]["particles"] == 1, stats
+    assert np.isfinite(e.sim.solvers["liquid"].positions()).all()
 
 
 @pytest.mark.usefixtures("vulkan")

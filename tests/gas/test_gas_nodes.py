@@ -14,8 +14,10 @@ def test_a_node_gives_what_it_gave(case):
     with np.load(ANSWERS) as want:
         assert len(got["voxel"]) == want[f"{case}|count"]
         for name, a in got.items():
-            b = want[f"{case}|{name}"]  # every fifth voxel, to keep the file small
-            assert np.abs(a[::5] - b).max() <= 5e-5 * np.abs(b).max() + 1e-6, name
+            a, b = a[::5], want[f"{case}|{name}"]  # every fifth voxel, to keep the file small
+            if name == "pressure":  # in a closed box it is known up to a constant, which differs between machines
+                a, b = a - a.mean(), b - b.mean()
+            assert np.abs(a - b).max() <= 5e-5 * np.abs(b).max() + 1e-6, name
 
 
 def test_a_node_says_it_needs_a_driver(monkeypatch):

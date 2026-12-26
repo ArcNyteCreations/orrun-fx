@@ -94,6 +94,7 @@ def test_water_poured_on_the_arm_stays_outside_the_skin(package):
     for _ in range(12):
         e.step(1)
         x = sim.solvers["liquid"].positions()
+        x = x[(x[:, 0] > 0.2) & (x[:, 0] < 0.73)]  # beside the arm: past its open ends there is no inside
         d = signed_distance(sim.solvers["character"], x)
         assert d.min() > -0.002, d.min()  # nothing leaks into the arm
         hit |= bool((d < 0.02).any())

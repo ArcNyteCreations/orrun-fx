@@ -2370,7 +2370,8 @@ void push_out(FlipSim s, inout float3 x, inout float3 v)
 {
     float pad = 0.1 * s.dx;
     if (s.has_ground != 0 && x.z < s.ground_z + pad) push_from(x, v, s.ground_z + pad - x.z, float3(0, 0, 1), float3(0.0));
-    for (int pass = 0; pass < 2 && s.n_box > 0; pass++)  // twice: out of the floor can be into a wall's corner
+    for (int pass = 0; pass < 3 && s.n_box > 0; pass++)  // again: out of the floor can be into a wall's corner; the last time out of
+                                                         // what stands still only: a heavy box on the floor pushes nothing through it
     {
         float3 q0 = x;
         BvhQuery q = bvh_query_aabb(*s.box_bvh, q0, q0);
@@ -2378,6 +2379,7 @@ void push_out(FlipSim s, inout float3 x, inout float3 v)
         while (q.next(k))
         {
             int o = k * BOX;
+            if (pass == 2 && s.boxes[o + 19] > 0.5) continue;
             float3 c = float3(s.boxes[o], s.boxes[o + 1], s.boxes[o + 2]);
             float4 qr = float4(s.boxes[o + 3], s.boxes[o + 4], s.boxes[o + 5], s.boxes[o + 6]);
             float4 sd = box_sdf(s, k, quat_inv_rot(qr, x - c));
@@ -2391,7 +2393,7 @@ void push_out(FlipSim s, inout float3 x, inout float3 v)
     }
     for (int it = 0; it < 2; it++)  // field parts and meshes: the nearest surface
     {
-        SolidHit h = solid_at(s, x, pad, false);
+        SolidHit h = solid_at(s, x, pad, true);
         if (!h.hit || h.box >= 0 || (s.has_ground != 0 && x.z < s.ground_z + pad + 1.0e-6)) break;
         push_from(x, v, h.depth, h.n, h.vel);
     }

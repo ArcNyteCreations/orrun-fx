@@ -5,7 +5,8 @@ docs/LIQUID.md), on the sims' Vulkan device.
 There is no domain box: the grid follows the water. What holds it is colliders: the tank (five static boxes), the
 ground plane (z = 0, when a body asks for it and there is no tank), and the coupled solvers' colliders:
 - rigid -> liquid, lagged: boxes and fracture pieces are walls the water pushes back (buoyancy, splashes, a crate
-  carried along), its pressure summed per body over the handover and handed back as forces;
+  carried along), its pressure summed per body over the handover and handed back as forces, with the water a light
+  body has to move along (``_added_mass``: foam floats instead of being thrown out);
 - mpm -> liquid, both ways ("mixture" rule, files of format 24 and newer): sand, snow, mud and jelly share the
   water's cells (coupling/sediment.py: drag, one pressure, buoyancy, displacement);
 - anim -> liquid, field -> liquid, character -> liquid, one way: animated boxes, field parts (as bricks) and
@@ -19,6 +20,8 @@ from __future__ import annotations
 
 import io
 import math
+from dataclasses import fields
+from numbers import Real
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -33,6 +36,7 @@ MAX_CELLS_PER_BODY = 200_000_000
 SLEEP_SPEED = 0.1  # of sqrt(g dx): an RMS speed under this counts as at rest
 SLEEP_AFTER = 1.0  # seconds at rest before the water sleeps
 SLEEP_CHECK = 0.25  # seconds between rest checks (each reads the velocities back)
+ADDED = 0.7  # a cube that speeds up in water takes along this share of its volume of it; a plate, of its area to the 3/2
 MAX_HOLD = 1.0 / 60.0  # longest step between handovers of the water's forces [s]
 SPRAY = "::spray"  # surface_stores' key of a body's spray droplets: its name and this
 FOAM = "::foam"  # and of its foam and bubbles
@@ -101,6 +105,7 @@ class _Handover:
         self.dt = 0.0
         self.pushed = None
         self.last_forces: dict = {}  # the forces of the last step, held between steps
+        self.went: dict = {}  # source -> how fast its boxes went in the last step (their added mass)
         self.surface_key = None
         self.surface_maker = None  # orrunfx.mpm.surface.ParticleSurface over the water's particles (not spray)
         self.spray_maker = None  # and one over the spray droplets
@@ -419,7 +424,7 @@ class LiquidSolver:
         self._last_boxes = None
         self._acc = 0.0  # handover time not yet stepped
         self._given = 0.0  # of which the force objects have acted for already
-        self._t.last_forces, self._t.dt, self._t.pushed, self._t.surface_key = {}, 0.0, None, None  # nothing old
+        self._t.last_forces, self._t.went, self._t.dt, self._t.pushed, self._t.surface_key = {}, {}, 0.0, None, None  # nothing old
         self._since_check = 0.0
         self.steps = 0
         self._t.dt = 0.0
@@ -432,7 +437,8 @@ class LiquidSolver:
         out: dict[str, Any] = {"dt": np.float64(t.dt)}
         out |= {f"box/{s}/{i}": a for s, rec in t.boxes.items() for i, a in enumerate(rec)}
         for s, f in t.last_forces.items():
-            out |= {f"force/{s}": f.force.numpy(), f"torque/{s}": f.torque.numpy()}
+            out |= {f"force/{s}": f.force.numpy(), f"torque/{s}": f.torque.numpy(), f"added/{s}": cast(Any, f.added_mass).numpy()}
+        out |= {f"went/{s}": v for s, v in t.went.items()}
         out |= {k: v for k, v in (("pushed", t.pushed), ("sheet_j", t.sheet_j)) if v is not None}
         if t.last_sheet is not None:
             out |= {f"last_sheet/{i}": v for i, v in enumerate(t.last_sheet)}
@@ -452,7 +458,8 @@ class LiquidSolver:
         t.boxes = {s: tuple(got[f"box/{s}/{i}"] for i in range(2)) for s in {k.split("/")[1] for k in got if k.startswith("box/")}}
         for s in (k[6:] for k in got if k.startswith("force/")):
             f, tq = (cast(Any, wp.array)(got[f"{kind}/{s}"], dtype=wp.vec3, device=self.device) for kind in ("force", "torque"))
-            t.last_forces[s] = ForceBatch(f, tq)
+            t.last_forces[s] = ForceBatch(f, tq, wp.array(got[f"added/{s}"], dtype=float, device=self.device))
+        t.went = {k[5:]: v for k, v in got.items() if k.startswith("went/")}
         t.pushed, t.sheet_j = True if "pushed" in got else None, got.get("sheet_j")
         if "last_sheet/0" in got:
             t.last_sheet = (float(got["last_sheet/0"]), float(got["last_sheet/1"]), got["last_sheet/2"], got["last_sheet/3"])
@@ -998,12 +1005,42 @@ class LiquidSolver:
         tq = np.zeros((n, 3), np.float32)
         np.add.at(f, body, imp[src, :3] / self._t.dt)
         np.add.at(tq, body, imp[src, 3:] / self._t.dt)
+        added = self._added_mass(source, rec[0], body, imp[src, :3], f)
         if self.open:
             for k, force, torque in self._adrift(*rec):
                 f[body[k]] += force
                 tq[body[k]] += torque
-        out = ForceBatch(wp.array(f, dtype=wp.vec3, device=self.device), wp.array(tq, dtype=wp.vec3, device=self.device))
+        out = ForceBatch(wp.array(f, dtype=wp.vec3, device=self.device), wp.array(tq, dtype=wp.vec3, device=self.device),
+                         wp.array(added, dtype=float, device=self.device))  # fmt: skip
         self._t.last_forces[source] = out
+        return out
+
+    def _added_mass(self, source: str, b: np.ndarray, body: np.ndarray, imp: np.ndarray, f: np.ndarray) -> np.ndarray:
+        """[kg] water that has to move along with each body the water touches. The water meets a body as a wall that goes
+        its own way, so the push it gives is the one for the speed the body had: a body lighter than the water it drives
+        would be thrown out (foam dropped in a pool, at 60 m/s). With this inertia it isn't. The push already holds what
+        the water took at the body's present acceleration, so ``f`` gets that back: nearly all of it from a few hundred
+        kg/m^3 up, next to none for foam, whose bobbing it would drive (it comes a step late)."""
+        v = b[:, 10:13].astype(np.float64)
+        was = self._t.went.get(source)
+        self._t.went[source] = v
+        side = 2.0 * b[:, 7:10].astype(np.float64)
+        faces = np.stack([side[:, 1] * side[:, 2], side[:, 2] * side[:, 0], side[:, 0] * side[:, 1]], 1)
+        m = ADDED * self.c.density * (faces**1.5).mean(1) * (imp != 0.0).any(1)
+        out = np.zeros(len(f), np.float32)
+        np.add.at(out, body, m)
+        if was is not None and len(was) == len(v):
+            own = b[:, 21].astype(np.float64) ** 2
+            np.add.at(f, body, (m * own / np.maximum(own + (0.2 * m) ** 2, 1e-12))[:, None] * (v - was) / self._t.dt)
+        # What floats is lifted by the water line it had two steps ago (its place is a step old when the water moves, and
+        # the push is held for one more), and a lift that comes late makes it bob higher and higher: so the lift is moved
+        # on by how far it rose or sank since.
+        whole = self.c.density * max(-float(self.c.gravity[2]), 0.0) * side.prod(1)  # the lift when all of it is under
+        if whole.any():
+            under = np.divide(imp[:, 2] / self._t.dt, whole, out=np.zeros(len(whole)), where=whole != 0.0)
+            tall = 2.0 * _half_sizes(b[:, 3:7], b[:, 7:10])[:, 2]
+            breaks = np.where(under > 0.0, np.clip(5.0 * (1.0 - under), 0.0, 1.0), 0.0)  # only what breaks the surface
+            np.add.at(f, (body, 2), -2.0 * self._t.dt * breaks * whole / tall * v[:, 2])
         return out
 
     # -- the water's surface -----------------------------------------------------------------------------------------
@@ -1250,24 +1287,33 @@ def _check_hot(b: LiquidBody) -> None:
         raise ValueError(f"water {b.name!r}: a sea or river cannot be hot")
 
 
+def _check_kinds(b: LiquidBody) -> None:
+    """Every value is of its field's kind (a file changed by hand can hold anything), and the numbers are finite."""
+    finite = lambda v: isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)  # noqa: E731
+    row = lambda v, n: isinstance(v, (list, tuple, np.ndarray)) and len(v) == n and all(finite(k) for k in v)  # noqa: E731
+    if not isinstance(b.drops, (list, tuple, np.ndarray)) or not all(row(r, 5) for r in b.drops):
+        raise ValueError(f"water {b.name!r}: drops must be rows of five finite numbers (time, x, y, z, kg)")
+    for f in fields(LiquidBody):
+        v, kind = getattr(b, f.name), f.type if isinstance(f.type, str) else f.type.__name__
+        if kind == "Vec3" and not row(v, 3):
+            raise ValueError(f"water {b.name!r}: {f.name} must be three finite numbers")
+        if kind in ("float", "int") and not finite(v):
+            raise ValueError(f"water {b.name!r}: {f.name} must be a finite number")
+        if kind == "bool" and not (isinstance(v, (bool, np.bool_)) or v == 0 or v == 1):
+            raise ValueError(f"water {b.name!r}: {f.name} must be on or off")
+        if kind == "str" and not isinstance(v, str) or kind == "dict" and not isinstance(v, dict):
+            raise ValueError(f"water {b.name!r}: {f.name} must be {'text' if kind == 'str' else 'a table'}")
+
+
 def check_scene(scene: Scene) -> None:
     """Refuse water the solver could not build, before anything is allocated (validate_scene calls it)."""
     from ..core.validate import MAX_PARTICLES
 
     total: dict[str, int] = {}
     for b in scene.liquid_bodies:
+        _check_kinds(b)
         if b.shape not in LIQUID_SHAPES:
             raise ValueError(f"water {b.name!r}: shape {b.shape!r} (one of {', '.join(LIQUID_SHAPES)})")
-        if any(not math.isfinite(v) for v in (*b.lo, *b.hi, *b.velocity, b.cell, b.density, b.flip, b.kill_height,
-                                         b.viscosity, b.tension, b.contact_angle,
-                                         b.foam, b.foam_life, b.ocean_wind, b.ocean_fetch,
-                                         b.ocean_direction, b.ocean_depth, b.ocean_extent, b.ocean_reach,
-                                         b.whitecaps, b.flow_rate, b.roughness, b.map_cell, b.ocean_height, b.ocean_chop,
-                                         b.ocean_shortest, b.ocean_alignment, b.ocean_against, b.ocean_peak, b.foam_speed,
-                                         b.foam_rise, b.foam_most, b.step_cells, b.most_steps, b.surface_radius,
-                                         b.surface_smooth, b.surface_detail, *b.rotation, b.litres, b.speed, b.push_out,
-                                         b.inherit, b.spread, b.grow, b.least_steps)):
-            raise ValueError(f"water {b.name!r}: box, velocity and values must be finite")
         if not b.cell > 0:
             raise ValueError(f"water {b.name!r}: cell must be more than 0")
         if not b.density > 0:

@@ -548,7 +548,7 @@ class MpmSolver:
 
 
 def _box_records(c) -> tuple[np.ndarray, np.ndarray]:
-    """BoxColliders as the core's box records (+ their planes), with each collider's body index at [20]."""
+    """BoxColliders as the core's box records (+ their planes), with each collider's body index at [20] and its mass at [21]."""
     n = int(c.count)
     q = c.transform.numpy().reshape(n, 7)
     h = c.half_extents.numpy().reshape(n, 3)
@@ -560,7 +560,7 @@ def _box_records(c) -> tuple[np.ndarray, np.ndarray]:
     out[:, 16] = 0.5
     mass = c.mass.numpy().reshape(n) if c.mass is not None else np.zeros(n)
     out[:, 19] = (mass > 0).astype(np.float32)  # immovable colliders take nothing back
-    out[:, 20] = body
+    out[:, 20], out[:, 21] = body, mass
     planes = np.zeros((0, 4), np.float32)
     if c.planes is not None and c.plane_range is not None:
         planes = c.planes.numpy().reshape(-1, 4).astype(np.float32)

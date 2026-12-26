@@ -7,7 +7,7 @@ viewport pick the one shown; the choice is remembered per node type.
 | Kind | Looks like | Parts | Nodes |
 | --- | --- | --- | --- |
 | Move | red, green and blue arrows, plane squares, a white centre | x, y, z, xy, xz, yz, center | Rigid Box, Transform, Grid, Box, Sphere, Line, Transform Geometry (and its pivot) |
-| Box | a yellow box with a dot on each face | -x ... +z, center | Tank, Fluid Block, Group Create (corners); Rigid Box, Grid, Box (centre and size: faces grow both sides) |
+| Box | a yellow box with a dot on each face | -x ... +z, center | Tank, Group Create (corners); Rigid Box, Grid, Box (centre and size: faces grow both sides) |
 | Radius | a ring and six dots | radius | Sphere |
 | Scale | axis lines ending in cubes, a centre for even scaling | x, y, z, uniform | Transform Geometry |
 | Rotate | three rings, one per angle | x, y, z | Transform Geometry |
