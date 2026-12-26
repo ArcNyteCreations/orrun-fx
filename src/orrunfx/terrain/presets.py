@@ -70,6 +70,7 @@ _HIGH = {"uplift": 0.65, "erodibility": 0.11, "m": 0.65, "years": 5.0e6, "base_r
 _LOW = {"uplift": 0.14, "erodibility": 0.085, "m": 0.65, "years": 3.0e6, "base_relief": 120.0, "base_scale": 4000.0, "uplift_scale": 2600.0,
         "talus": 33.0, "diffusion": 0.02, "gravel": 0.4, "rock_variation": 0.2, "steps": 40}
 _FLAT = {"uplift": 0.0, "years": 2.0e5, "base_relief": 14.0, "base_scale": 3000.0, "steps": 16, "talus": 33.0, "diffusion": 0.01, "erodibility": 0.5, "gravel": 0.5}
+_DRY = {"lake_min_depth": 1000.0}  # no water stands in its hollows
 # a high plain of level rock beds, cut from its edges
 _BEDS = {"lake_min_depth": 8.0, "uplift": 0.0, "erodibility": 1.0, "m": 0.5, "years": 1.6e5, "base_relief": 16.0, "talus": 31.0, "cliff": 76.0, "beds": 70.0,
          "bed_contrast": 1.0, "dip": 0.004, "diffusion": 0.001, "gravel": 0.6, "steps": 50}
@@ -118,15 +119,15 @@ _add("karst_towers", "Karst towers", "Steep limestone towers standing out of a g
          ((-1500, -1850), 330.0, 260.0), ((1350, 1900), 300.0, 270.0), ((-700, 2050), 240.0, 210.0), ((2150, -1850), 280.0, 240.0), ((-250, -650), 150.0, 150.0))],
      [_river("-2560 -900; -1500 -450; -500 250; 600 280; 1200 200; 2560 500", width=55.0, floor=150.0, side=120.0, bends=0.25, bank=1.0, depth=3.0),
       _cliffs("limestone", 5.0, 48.0, ledges=0.7), _mat({"rock": "limestone"}, rock_slope=50.0, grass=1.5), _colour("forest", grass=(1.5, 1.7, 1.2), rock=(8.0, 7.6, 7.0), scree=(7.0, 6.8, 6.4)), _rocks(12.0, 0.25, 0.4, 1.8)])
-_add("dune_sea", "Dune sea", "Endless wind-blown dunes with sharp crests and small ripples.", (513, 7.5), {**_FLAT, "base_relief": 30.0}, [],
+_add("dune_sea", "Dune sea", "Endless wind-blown dunes with sharp crests and small ripples.", (513, 7.5), {**_FLAT, **_DRY, "base_relief": 30.0}, [],
      [_p("dunes", 26.0, 300.0, stretch=(1.0, 2.2), angle=20.0, distortion=0.15), _p("dunes", 2.6, 42.0, stretch=(1.0, 2.0), angle=38.0, seed=3),
       _p("ripples", 0.035, 0.45, angle=20.0, distortion=0.3), _mat({"dirt": "sand", "scree": "sand", "grass": "sand", "rock": "sand"}, sand=1.0, grass=0.0, rock_slope=60.0, dry=True),
       _colour("red sand", rock=(1.15, 1.1, 1.0), scree=(1.2, 1.2, 1.2))], (36.97, -110.05))
 _add("stony_desert", "Stony desert", "A flat desert floor covered in stones, with dry washes and low rock ledges.", (1025, 4.0),
-     {**_BEDS, "beds": 9.0, "years": 1.2e5, "base_relief": 110.0, "base_scale": 1800.0, "erodibility": 2.0}, [],
+     {**_BEDS, **_DRY, "beds": 9.0, "years": 1.2e5, "base_relief": 110.0, "base_scale": 1800.0, "erodibility": 2.0}, [],
      [_cliffs("sandstone", 1.6, 34.0), _mat(_RED, grass=0.25, rock_slope=26.0, dry=True), _colour("red rock"), _rocks(1.6, 0.5, 0.05, 0.5)], (38.43, -109.83))
 _add("badlands", "Badlands", "Soft layered clay cut into a maze of gullies and fins.", (1025, 3.0),
-     {**_LOW, "uplift": 0.0, "erodibility": 4.0, "m": 0.42, "years": 2.6e4, "base_relief": 12.0, "talus": 46.0, "cliff": 56.0, "beds": 11.0, "bed_contrast": 0.55, "diffusion": 0.0005,
+     {**_LOW, **_DRY, "uplift": 0.0, "erodibility": 4.0, "m": 0.42, "years": 2.6e4, "base_relief": 12.0, "talus": 46.0, "cliff": 56.0, "beds": 11.0, "bed_contrast": 0.55, "diffusion": 0.0005,
       "gravel": 0.5, "floors": 1.0, "rock_variation": 0.0, "steps": 50},
      [_shape("plateau", (300.0, 500.0), 1500.0, 110.0, edge=0.25, ragged=1.1)],
      [_ravines(16.0, 1.6), {"kind": "strata", "spacing": 5.0, "amount": 0.4, "sharpness": 3.0, "warp": 1.0}, _mat({"rock": "tuff", "scree": "tuff"}, grass=0.8, rock_slope=20.0, dry=True), _colour("badlands")],
@@ -142,27 +143,27 @@ _add("monument_buttes", "Monument buttes", "Lone sandstone buttes and spires ove
      [_shape("mesas", (0.0, 0.0), 4600.0, 300.0, cover=0.4, edge=0.0)],
      [_cliffs("sandstone", 14.0, 46.0), _p("dunes", 1.6, 55.0, stretch=(1.0, 2.0)), _mat(_RED, grass=0.15, rock_slope=32.0, dry=True), _colour("red sand"), _rocks(10.0, 0.25, 0.3, 1.8)], (36.98, -110.09))
 _add("salt_flat", "Salt flat", "A dead-level pan of cracked crust with bare ranges at its edge.", _NORMAL,
-     {**_FLAT, "base_relief": 1.0, "uplift": 0.0, "years": 4.0e5, "steps": 40, "gravel": 0.8, "talus": 34.0, "erodibility": 0.8},
+     {**_FLAT, **_DRY, "base_relief": 1.0, "uplift": 0.0, "years": 4.0e5, "steps": 40, "gravel": 0.8, "talus": 34.0, "erodibility": 0.8},
      [_range("-4600 3300; -1200 3000; 1800 3500; 4600 3000", 620.0, 300.0, 1100.0), _range("3500 -4600; 3300 -2400; 4200 -300", 420.0, 200.0, 800.0)],
      [_p("fbm", 0.035, 2.6, basis="crackle", octaves=1, distortion=0.25), _mat({"dirt": "marble", "sand": "marble", "grass": "marble"}, grass=0.0, dry=True), _colour("dunes", dirt=(1.8, 1.8, 2.0), sand=(1.3, 1.35, 1.5), rock=(0.6, 0.55, 0.55), scree=(0.7, 0.66, 0.65))], (40.76, -113.88))
-_add("shield_volcano", "Shield volcano", "A broad, low volcano of dark lava with a wide crater.", (1025, 9.0), {**_FLAT, "years": 3.0e4},
+_add("shield_volcano", "Shield volcano", "A broad, low volcano of dark lava with a wide crater.", (1025, 9.0), {**_FLAT, **_DRY, "years": 3.0e4},
      [_shape("volcano", (0.0, 0.0), 4600.0, 620.0, caldera=0.2, ragged=0.25)],
      [_p("ridged_multi", 5.0, 70.0, octaves=6, stretch=(1.0, 1.6)), _cliffs("basalt", 3.0, 40.0),
       _mat({"rock": "basalt", "scree": "basalt", "dirt": "basalt"}, grass=0.25, sand=0.0, rock_slope=24.0, dry=True), _colour("lava"), _rocks(6.0, 0.35, 0.2, 1.4)], (19.47, -155.59))
-_add("lava_field", "Lava field", "Broken, ropy black lava, new and bare.", (513, 5.0), {**_FLAT, "years": 1.0e4}, [],
+_add("lava_field", "Lava field", "Broken, ropy black lava, new and bare.", (513, 5.0), {**_FLAT, **_DRY, "years": 1.0e4}, [],
      [_p("hybrid", 7.0, 90.0, octaves=6, dimension=0.8), _p("marble", 0.5, 7.0, octaves=4, distortion=1.0, sharp=2.0),
       _cliffs("basalt", 1.5, 34.0), _mat({"rock": "basalt", "scree": "basalt", "dirt": "basalt", "sand": "basalt"}, grass=0.1, dry=True), _colour("lava"), _rocks(3.0, 0.4, 0.15, 0.9)], (43.44, -113.55))
 _add("impact_crater", "Impact crater", "A fresh crater with a raised rim, gullied walls and thrown-out blocks.", (1025, 5.0),
-     {**_FLAT, "years": 4.0e3, "steps": 12, "gravel": 0.0, "lake_fill": 0.0, "lake_min_depth": 1000.0, "talus": 38.0, "beds": 40.0, "bed_contrast": 0.6, "cliff": 55.0},
+     {**_FLAT, "years": 4.0e3, "steps": 12, "gravel": 0.0, "lake_fill": 0.0, **_DRY, "talus": 38.0, "beds": 40.0, "bed_contrast": 0.6, "cliff": 55.0},
      [_shape("crater", (0.0, 0.0), 900.0, 230.0, ragged=0.16)],
      [_cliffs("gneiss", 4.0, 40.0), _mat(grass=0.2, dry=True), _colour("canyon"), _rocks(9.0, 0.4, 0.3, 2.6)], (35.03, -111.02))
-_add("moon", "Moon surface", "Grey dust with craters of every size.", (769, 5.0), {**_FLAT, "years": 0.0, "steps": 1},
+_add("moon", "Moon surface", "Grey dust with craters of every size.", (769, 5.0), {**_FLAT, **_DRY, "years": 0.0, "steps": 1},
      [_shape("crater", c, r, 0.2 * r, ragged=0.12) for c, r in (((-700.0, 500.0), 420.0), ((500.0, -300.0), 260.0), ((900.0, 900.0), 330.0), ((-300.0, -900.0), 180.0),
                                                    ((100.0, 300.0), 110.0), ((-1100.0, -300.0), 140.0), ((600.0, 400.0), 80.0), ((-200.0, -200.0), 60.0))],
      [_p("fbm", 4.0, 150.0, octaves=6, dimension=1.2), _p("fbm", 0.8, 14.0, basis="voronoi_f1", octaves=3, highest=0.25),
       _mat({"dirt": "grey rock", "grass": "grey rock", "sand": "grey rock"}, grass=0.0, sand=0.0, dry=True), _colour("as scanned", dirt=(0.33, 0.38, 0.46), rock=(0.42, 0.48, 0.58), scree=(0.6, 0.66, 0.76)),
       _rocks(5.0, 0.3, 0.1, 0.9)])
-_add("mars_plain", "Mars plain", "Rusty dust, low dunes, an old crater and a worn mesa.", _NORMAL, {**_BEDS, "years": 5.0e4, "beds": 40.0, "base_relief": 40.0},
+_add("mars_plain", "Mars plain", "Rusty dust, low dunes, an old crater and a worn mesa.", _NORMAL, {**_BEDS, **_DRY, "years": 5.0e4, "beds": 40.0, "base_relief": 40.0},
      [_shape("crater", (1500.0, 1000.0), 900.0, 150.0, ragged=0.2), _shape("mesa", (-1700.0, 1100.0), 900.0, 170.0, edge=0.2, ragged=0.8)],
      [_p("dunes", 0.9, 26.0, stretch=(1.0, 1.8)), _cliffs("sandstone", 3.0, 38.0), _mat({"rock": "sandstone", "dirt": "sand", "grass": "sand"}, grass=0.0, dry=True),
       _colour("red sand", dirt=(0.95, 0.75, 1.0), sand=(0.95, 0.78, 1.0), scree=(0.8, 0.65, 0.9), rock=(0.65, 0.55, 0.8)), _rocks(2.2, 0.45, 0.06, 0.6)])
@@ -181,7 +182,7 @@ _add("fjord", "Fjord", "A deep arm of the sea between sheer walls, with side val
      [{"kind": "spline", "spline": "river", "points": "-6500 0; -2500 900; 1200 -500; 6500 300", "width": 900.0, "soft": 700.0, "depth": 900.0, "grade": 0.002}],
      [{"kind": "sea", "level": -330.0, "cliffs": 10.0, "beach": 20.0, "shelf": 0.5, "deepest": 250.0}, _ravines(90.0, 5.0), _cliffs("gneiss", 7.0, 46.0),
       _climate(1100.0, 260.0), _mat(rock_slope=56.0, grass_line=350.0, grass=1.3), _colour("rockies")], (59.90, -149.62))
-_add("rocky_highlands", "Rocky highlands", "Heather hills with granite tors, boulder fields and small lakes.", (1025, 6.0), {**_LOW, "uplift": 0.35, "erodibility": 0.16, "base_relief": 160.0, "lake_fill": 0.05, "years": 1.2e6}, [],
+_add("rocky_highlands", "Rocky highlands", "Heather hills with granite tors and boulder fields.", (1025, 6.0), {**_LOW, "uplift": 0.35, "erodibility": 0.16, "base_relief": 160.0, "lake_fill": 0.05, "years": 1.2e6}, [],
      [_p("hybrid", 7.0, 180.0, octaves=6), _cliffs("granite", 3.0, 36.0), _mat({"rock": "granite"}, rock_slope=34.0), _colour("coast", grass=(2.4, 1.7, 1.2)), _rocks(5.0, 0.4, 0.3, 1.7)])
 _add("river_plain", "River plain", "Level grassland with a winding river, old bends beside it and gravel banks.", _NORMAL, {**_FLAT, "base_relief": 60.0, "base_scale": 5000.0, "years": 5.0e5, "lake_min_depth": 100.0},
      [], [_river("-3900 -200; -1700 500; 900 -500; 3900 200", width=60.0, floor=1500.0, side=700.0, bends=0.65, bank=1.6, depth=3.0, seed=3),
@@ -189,7 +190,7 @@ _add("river_plain", "River plain", "Level grassland with a winding river, old be
 _add("forest_floor", "Forest hills", "Soft wooded hills with mossy ground, streams and half-buried rocks.", (1025, 3.0), {**_LOW, "uplift": 0.3, "erodibility": 0.25, "m": 0.6, "base_relief": 60.0, "uplift_scale": 1500.0, "diffusion": 0.25}, [],
      [_river(source="land", width=9.0, depth=0.6, bank=0.5, least=0.4, count=5), _p("billow", 0.9, 22.0, octaves=4), _mat({"rock": "moss", "dirt": "grass"}, rock_slope=38.0, grass=1.6),
       _colour("forest", grass=(1.3, 1.35, 1.0)), _rocks(4.0, 0.35, 0.2, 1.3)], (35.60, -83.50))
-_add("slate_quarry", "Slate quarry", "Cut benches in dark slate.", (513, 3.75), {**_FLAT, "years": 0.0, "steps": 1},
+_add("slate_quarry", "Slate quarry", "Cut benches in dark slate.", (513, 3.75), {**_FLAT, **_DRY, "years": 0.0, "steps": 1},
      [_shape("crater", (0.0, 0.0), 560.0, 180.0, ragged=0.3)],
      [{"kind": "strata", "spacing": 14.0, "amount": 0.95, "sharpness": 12.0, "warp": 1.0}, _cliffs("slate", 3.0, 38.0),
       _mat({"rock": "slate", "scree": "slate", "dirt": "slate"}, grass=0.3, rock_slope=36.0, dry=True), _rocks(4.0, 0.4, 0.2, 1.3)])
@@ -201,11 +202,15 @@ def names() -> tuple[str, ...]:
 
 def rocks_of(name: str) -> str | None:
     """The rock preset (rocks/presets.py) that suits what this terrain scatters, or None when it scatters nothing."""
-    st = PRESETS[name]["stages"]
-    if not any(s["kind"] == "scatter" for s in st):
+    return rocks_for(PRESETS[name]["stages"])
+
+
+def rocks_for(stages) -> str | None:
+    """The rock preset that suits a land with these ``stages``, or None when no loose rock lies on it."""
+    if not any(s["kind"] in ("scatter", "cliffs") for s in stages):
         return None
-    rock = next((s["rock"] for s in st if s["kind"] == "cliffs"), None) or next(
-        ((s.get("surfaces") or {}).get("rock") for s in st if s["kind"] == "material"), None)
+    rock = next((s["rock"] for s in stages if s["kind"] == "cliffs"), None) or next(
+        ((s.get("surfaces") or {}).get("rock") for s in stages if s["kind"] == "material"), None)
     return {"granite": "granite_boulder", "limestone": "limestone_boulder", "sandstone": "sandstone_boulder", "basalt": "basalt_boulder",
             "slate": "scree_stone", "gneiss": "gneiss_boulder", "tuff": "tuff_boulder", "moss": "mossy_boulder"}.get(rock or "", "granite_boulder")
 

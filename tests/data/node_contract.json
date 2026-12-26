@@ -8776,6 +8776,7 @@
    "ratio": 3.0,
    "roughness": 0.8,
    "sharpness": 2.0,
+   "uneven": 0.8,
    "wavelength": 90.0
   }
  },
@@ -8813,6 +8814,47 @@
    "wind": 270.0
   }
  },
+ "terrain_colour@1": {
+  "inputs": [
+   "terrain"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "dirt": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "grass": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "palette": "rockies",
+   "rock": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "sand": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "scree": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "snow": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
  "terrain_cover@1": {
   "inputs": [
    "terrain",
@@ -8830,7 +8872,7 @@
    "strength": 1.0
   }
  },
- "terrain_detail@1": {
+ "terrain_erode@1": {
   "inputs": [
    "terrain",
    "mask"
@@ -8839,11 +8881,27 @@
    "terrain"
   ],
   "params": {
-   "cell": 3.75,
+   "bed_contrast": 1.0,
+   "beds": 0.0,
+   "cell": 0.0,
+   "cliff": 60.0,
+   "diffusion": 0.005,
+   "dip": 0.01,
+   "dip_direction": 20.0,
    "erodibility": 1.0,
-   "iterations": 8,
-   "talus": 40.0,
-   "years": 20000.0
+   "floors": 0.0,
+   "gravel": 0.35,
+   "lake_fill": 0.25,
+   "lake_min_depth": 1.0,
+   "m": 0.4,
+   "rain_shadow": 0.0,
+   "rain_variation": 0.0,
+   "rest": 0.05,
+   "rock_variation": 0.0,
+   "steps": 16,
+   "talus": 36.0,
+   "wind": 270.0,
+   "years": 100000.0
   }
  },
  "terrain_image@1": {
@@ -8881,19 +8939,32 @@
   ],
   "params": {
    "base_relief": 120.0,
-   "cell": 30.0,
+   "base_scale": 6000.0,
+   "bed_contrast": 1.0,
+   "beds": 0.0,
+   "cell": 7.5,
+   "cliff": 60.0,
    "diffusion": 0.005,
+   "dip": 0.01,
+   "dip_direction": 20.0,
    "erodibility": 1.0,
-   "levels": 3,
+   "floors": 0.0,
+   "gravel": 0.35,
+   "lake_fill": 0.25,
+   "lake_min_depth": 1.0,
    "m": 0.4,
+   "rain_shadow": 0.0,
+   "rain_variation": 0.0,
+   "rest": 0.05,
+   "rock_variation": 0.0,
    "seed": 1,
-   "size": 256,
+   "size": 1025,
    "steps": 60,
-   "talus": 38.0,
-   "thermal_iterations": 20,
+   "talus": 36.0,
    "uplift": 1.0,
    "uplift_scale": 4000.0,
    "uplift_variation": 0.8,
+   "wind": 270.0,
    "years": 2000000.0
   }
  },
@@ -8925,28 +8996,20 @@
    "terrain"
   ],
   "params": {
+   "dirt_is": "auto",
+   "dry": false,
    "grass": 1.0,
+   "grass_is": "auto",
    "grass_line": 1900.0,
+   "rock_is": "auto",
    "rock_slope": 32.0,
-   "sand": 1.0
+   "sand": 1.0,
+   "sand_is": "auto",
+   "scree_is": "auto",
+   "snow_is": "auto"
   }
  },
  "terrain_noise@1": {
-  "inputs": [
-   "terrain",
-   "mask"
-  ],
-  "outputs": [
-   "terrain"
-  ],
-  "params": {
-   "amplitude": 1.0,
-   "octaves": 4,
-   "scale": 30.0,
-   "type": "fbm"
-  }
- },
- "terrain_noise@2": {
   "inputs": [
    "terrain",
    "mask"
@@ -8991,6 +9054,28 @@
    "type": "fbm"
   }
  },
+ "terrain_place@1": {
+  "inputs": [
+   "terrain",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "edge": 0.0,
+   "lift": 0.0,
+   "path": "",
+   "place": "",
+   "upright": 1.0,
+   "wide": 0.0
+  }
+ },
  "terrain_preset@1": {
   "inputs": [
    "features"
@@ -9001,6 +9086,32 @@
   "params": {
    "preset": "alpine",
    "seed": 1
+  }
+ },
+ "terrain_river@1": {
+  "inputs": [
+   "terrain",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "bank": 1.2,
+   "bends": 0.6,
+   "count": 6,
+   "depth": 2.5,
+   "floor": 260.0,
+   "least": 2.0,
+   "mouth": 1.0,
+   "old_bends": true,
+   "points": "",
+   "seed": 1,
+   "side": 220.0,
+   "slope": 28.0,
+   "source": "drawn",
+   "water": true,
+   "width": 30.0
   }
  },
  "terrain_scatter@1": {
@@ -9023,6 +9134,40 @@
    "spacing": 8.0
   }
  },
+ "terrain_sculpt@1": {
+  "inputs": [
+   "terrain",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "amount": 1.0,
+   "strokes": ""
+  }
+ },
+ "terrain_sea@1": {
+  "inputs": [
+   "terrain",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "beach": 45.0,
+   "cliffs": 60.0,
+   "coast": "",
+   "deepest": 60.0,
+   "flip": false,
+   "level": 0.0,
+   "ragged": 0.5,
+   "seed": 1,
+   "shelf": 0.09,
+   "steep": 72.0
+  }
+ },
  "terrain_shape@1": {
   "inputs": [],
   "outputs": [
@@ -9035,27 +9180,7 @@
     0.0,
     0.0
    ],
-   "edge": 0.1,
-   "gain": 2.0,
-   "height": 800.0,
-   "mode": "stamp",
-   "radius": 1500.0,
-   "shape": "volcano",
-   "strength": 0.5
-  }
- },
- "terrain_shape@2": {
-  "inputs": [],
-  "outputs": [
-   "feature"
-  ],
-  "params": {
-   "caldera": 0.15,
-   "center": [
-    0.0,
-    0.0,
-    0.0
-   ],
+   "cover": 0.35,
    "edge": 0.1,
    "gain": 2.0,
    "height": 800.0,
@@ -9191,6 +9316,17 @@
    "stones": 1.0,
    "texture_size": 1.0,
    "tint": 0.35
+  }
+ },
+ "terrain_water@1": {
+  "inputs": [
+   "terrain"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "cell": 0.0
   }
  },
  "tex_blend@1": {

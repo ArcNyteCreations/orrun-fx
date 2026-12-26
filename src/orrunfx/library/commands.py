@@ -303,34 +303,8 @@ class LibraryCommands:
         return r["name"], {"nodes": made, **_plain_ground()}
 
     def _place_terrain(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
-        r = SRC.lookup(f"terrain:{key}")
-        from ..terrain import presets as TP
-
-        made: list[str] = []
-
-        def change(g):
-            t = g.add_node("terrain_preset", g.unique_id(key), {"preset": key})
-            x, y = g.nodes[t]["pos"]
-            f = g.add_node("terrain_to_field", g.unique_id(f"{key}_field"), {"near": 0.0625, "radius": 5.0},
-                           pos=[x + 220.0, y])  # quick to stand there; Build and the node make it finer
-            g.connect(t, "terrain", f, "terrain")
-            made.extend((t, f))
-            last = f
-            kind = TP.rocks_of(key)
-            if kind:  # the preset scatters rocks: a few different ones of its own stone
-                k = g.add_node("rock_preset", g.unique_id(f"{key}_rocks"), {"preset": kind, "count": 4, "variants": 4, "detail": 1.0},
-                               pos=[x, y + 160.0])
-                g.connect(k, "field", f, "rocks")
-                made.append(k)
-            if pos is not None and any(pos):
-                m = g.add_node("field_transform", g.unique_id(f"{key}_place"), {"translate": pos}, pos=[x + 440.0, y])
-                g.connect(f, "field", m, "field")
-                made.append(m)
-                last = m
-            g.data["display"] = last
-
-        self._edit(f"add {key}", change)
-        return r["name"], {"nodes": made, **_plain_ground()}
+        """A landform, laid as the Terrain page lays it: all of it, round the middle of the world."""
+        return SRC.lookup(f"terrain:{key}")["name"], {**self.terrain_start(preset=key), **_plain_ground()}
 
     def _place_plant(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         """One plant, standing at ``pos``."""

@@ -33,7 +33,7 @@ listed, no code was copied.
 
 | Blender | Ours | |
 |---|---|---|
-| Subdivisions, mesh size | *Macro cells*, *Far detail*, *Tile size* | Have |
+| Subdivisions, mesh size | *Cells across*, *Far detail*, *Tile size* | Have |
 | Random seed, noise offset X/Y, size X/Y, noise size | *Seed*, *Move*, *Stretch*, *Size*, and *Turn* | Have |
 | Offset Z, size Z (another slice of 3D noise) | *Seed* | Other way |
 | Noise types: multi fractal, ridged, hybrid, hetero terrain, fBm, turbulence | *Pattern* multifractal, ridged_multi, hybrid, hetero, fbm, turbulence | Have |
@@ -63,12 +63,53 @@ listed, no code was copied.
 
 | Blender | Ours | |
 |---|---|---|
-| Iterations, river, avalanche and diffuse iterations | *Time*, *Steps*, *Passes*, *Thermal passes* | Have |
-| Rain on plains, rain amount, rain variance, rain map | *Terrain Climate* (rain shadow), Terrain Mask on *erodibility* | Other way |
-| Soil solubility, fluvial erosion rate, slope dependence | *Erodibility*, *Area exponent m* | Other way |
-| Deposition rate, carrying capacity, evaporation | scree under steep ground; lakes fill | Not yet: rivers that lay down sand and gravel |
-| Diffusion (Kd, amount), avalanche angle (Kt, amount) | *Hillslope creep*, *Talus angle* | Have |
-| Output groups: water, flow, scour, deposit, avalanche | flow, lakes, slope, scree weight | Have, except scour |
+| Iterations, river, avalanche and diffuse iterations | *Age* in millions of years, *Steps* | Have |
+| Rain on plains, rain amount, rain variance, rain map | *Uneven rain*, *Rain shadow* and *Rain blows toward*; a Terrain Mask on where rock is softer | Have; the amount goes with *Rock softness*, which does the same thing |
+| Soil solubility, fluvial erosion rate, slope dependence | *Rock softness*, *Big rivers cut more* | Have |
+| Deposition rate, carrying capacity, evaporation | *Gravel*, *Gravel rests on* (the slope it needs), *Valley floors*, *Lakes fill up* | Better: fans and level valley floors in metres |
+| Diffusion (Kd, amount), avalanche angle (Kt, amount) | *Round hilltops*, *Slopes slide from* | Have |
+| Output groups: water, flow, scour, deposit, avalanche | *Terrain Mask*: water, flow, wear, deposit, slope, curvature, sun; the scree weight | Better |
+| | hard and soft rock beds with a tilt, a quick look first, progress and Cancel, no trace of the grid | Better |
+
+## Shaping land by hand (Sculpt Mode on a grid)
+
+Blender has no brush for land; people sculpt a dense mesh. This is what its brushes give there, and ours on the Terrain page.
+Any field model, land included, can also be opened in our own Sculpt Mode ([SCULPT_MODE.md](SCULPT_MODE.md)).
+
+| Blender | Ours | |
+|---|---|---|
+| Draw, and Draw with Ctrl | *Raise*, *Lower* | Better: *Strength* is metres |
+| Smooth, Flatten | *Smooth*, *Flatten* | Have |
+| Fill, Scrape, Plateau | *Flatten* both cuts and fills | Not yet: only one of the two |
+| Clay strips, Crease, Pinch, Layer, Grab | *Range* and *Valley* lines for ridges and cuts | Other way; Sculpt Mode has the brushes |
+| Radius in view or scene units, F to drag it | *Size* in metres, **[** and **]** | Have in scene units |
+| Strength, falloff curve, hardness | *Strength*, *Soft* | Not yet: a curve of your own on land |
+| Pen pressure on radius and strength | | Not yet on land |
+| Brush texture, stroke spacing, jitter | Terrain Noise under a drawn map | Other way |
+| Symmetry | | Not needed on land |
+| Mask, face sets | a drawn map or Terrain Mask in a stage's *mask* | Other way |
+| Undo by stroke | the same; and strokes stay editable when the land under them changes | Better |
+| No erosion after sculpting | *Add > Erosion* wears what you shaped | Better |
+
+## Rivers, lakes, coasts
+
+| Blender | Ours | |
+|---|---|---|
+| none for land; a curve and a Shrinkwrap or geometry nodes made by hand | *River*: width, wider at its end, depth, bends, old bends, floor, banks, water | Better |
+| Ocean modifier on a plane at sea level | *Coast* and *Terrain Sea* shape the shore; Terrain Water gives the surface; a moving sea is Add > Ocean ([LIQUID.md](LIQUID.md)) | Better |
+
+## Importing real land
+
+Blender itself has none; its community add-on BlenderGIS does (GPL: read for its settings only).
+
+| BlenderGIS | Ours | |
+|---|---|---|
+| Get elevation (SRTM through OpenTopography, needs a key) | *Get this place*: about 10 m survey, no key | Better in the United States; Not yet: other countries without a file |
+| GeoTIFF import: as a grid, or as a displacement texture | *Open a survey file* | Have |
+| Fill nodata, subset | gaps are filled; *Place* and *Width* choose a piece | Have |
+| Coordinate systems, georeferenced scene | UTM and geographic files are laid flat round the middle of the piece | Other way: the scene does not keep a map position |
+| Basemap photos on the ground | *Terrain Colour* from aerial photos of ten kinds of land; own pictures through Terrain Image and maps | Not yet: the place's own photo draped over it |
+| Shapefile and OpenStreetMap import | | Not yet |
 
 ## Rock Generator
 
@@ -99,5 +140,6 @@ listed, no code was copied.
 ## Gaps, together
 
 Light scattered through snow;
-vector displacement maps; displacing along an axis other than the surface's own; whole planets; rivers that lay
-down sediment; a scour map as an output; Midlevel on *Field Texture Displace*; skewing the spread of random rock sizes.
+vector displacement maps; displacing along an axis other than the surface's own; whole planets;
+fill-only and scrape-only brushes, a falloff curve and pen pressure on land; real places outside the United States without a file; a real place's
+own aerial photo on it; shapefile and OpenStreetMap import; Midlevel on *Field Texture Displace*; skewing the spread of random rock sizes.

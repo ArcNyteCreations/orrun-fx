@@ -247,3 +247,33 @@ def test_a_long_work_out_can_be_stopped():
     with pytest.raises(progress.Stopped), progress.reporting(lambda *a: None, stop):
         t.solve()
     assert not t.solved()
+
+
+def test_water_comes_with_the_land_that_has_it():
+    e = Engine()
+
+    def pools():
+        return [k for k, n in e.scene.graph["nodes"].items() if n["type"] == "terrain_water"]
+
+    e.terrain_start("sea_cliffs", build=False)
+    assert len(pools()) == 1 and e.effect_outputs()
+    e.terrain_start("dune_sea", build=False)  # a dry land: the water goes, its look with it
+    assert not pools() and not e.effect_outputs()
+    assert not [k for k in e.scene.graph["nodes"] if k.startswith("water_")]
+    e.terrain_draw("river", [[-800, 0], [0, 100], [900, 50]], size=30)
+    e.terrain_draw("river", [[-800, 500], [0, 600], [900, 550]], size=30)
+    assert len(pools()) == 1
+    assert e.terrain_add("water")["node"] == pools()[0]
+    e.undo()
+    e.undo()
+    assert not pools()  # with the stroke that brought it
+
+
+def test_fine_ground_brings_loose_rocks_of_the_lands_own_stone():
+    e = Engine()
+    land = e.terrain_start("stony_desert")
+    rocks = lambda: [ln["from"] for ln in e.scene.graph["links"] if ln["to"] == land["build"] and ln["in"] == "rocks"]  # noqa: E731
+    assert not rocks()  # too small to see on the whole land
+    e.terrain_build(size=256.0, cell=2.0, fine=0.05)
+    e.terrain_build(size=256.0, cell=2.0, fine=0.05)
+    assert len(rocks()) == 1 and e.scene.graph["nodes"][rocks()[0]]["params"]["preset"] == "sandstone_boulder"

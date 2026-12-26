@@ -27,7 +27,7 @@ def terrain_nodes(graph: dict) -> dict:
 def shown_node(graph: dict) -> str | None:
     """The node whose terrain the board shows: what feeds a To Field Model node, else the last terrain node no
     other terrain node reads (the end of a chain). None without terrain nodes."""
-    nodes = terrain_nodes(graph)
+    nodes = {k: n for k, n in terrain_nodes(graph).items() if n["type"] != "terrain_water"}  # (what lies on a land is not one)
     if not nodes:
         return None
     links = [ln for ln in (graph or {}).get("links", []) if ln.get("from") in nodes and ln.get("to") in nodes]

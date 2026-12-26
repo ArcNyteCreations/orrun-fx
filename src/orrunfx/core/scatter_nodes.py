@@ -286,7 +286,7 @@ def _attr_name(s: str) -> str:
     return "_" + out if out[0].isdigit() else out
 
 
-@geo_node("own_map_mask", "Map to Terrain Mask", options={"use": pick("Drives", ("strength", "uplift", "erodibility"), "strength", "strength: whatever stage it is wired to; the others steer a Terrain Macro"),
+@geo_node("own_map_mask", "Map to Terrain Mask", options={"use": pick("Drives", ("strength", "uplift", "erodibility"), "strength", "strength: whatever stage it is wired to; the others steer a Terrain Land"),
           "invert": flag("Turn round")}, geos=(MAP,), outs=(Socket("feature", "terrain_feature"),), category="scatter", cls="terrain", summary="Your map steers the terrain")  # fmt: skip
 def _map_mask(G, S, p, ctx):
     """Lets your map steer the terrain itself: where a stage works, where land rises, where rock is soft."""

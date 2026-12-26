@@ -131,10 +131,6 @@ class Hand:
         if page.hand_btns[tool].isChecked():
             page.hand_btns[tool].click()
 
-    def add(self, word: str) -> None:
-        act = next(a for a in self.page.add_menu.actions() if a.text().startswith(word))
-        self.timed(f"add {word.lower()}", act.trigger)
-
 
 def _between(a, b, n: int) -> list:
     return [(a[0] + (b[0] - a[0]) * k / (n - 1), a[1] + (b[1] - a[1]) * k / (n - 1)) for k in range(n)]
@@ -159,7 +155,6 @@ def close_up(h: Hand) -> None:
 def rivers(h: Hand) -> None:
     h.pick("hills")
     h.stroke("river", [(-3200, 1500), (-1500, 400), (300, 300), (1800, -900), (3200, -1400)], 45.0, under_way="3_river_drawing")
-    h.add("Water")
     h.light()
     h.look((-900.0, -2300.0, 1100.0), (300.0, 200.0, 100.0), 45.0)
     h.shot("3_river")

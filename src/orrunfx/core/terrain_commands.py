@@ -28,7 +28,7 @@ SCULPT = ("raise", "lower", "smooth", "flatten")
 LINES = ("river", "range", "valley", "coast")
 ADDS = {"sea": "terrain_sea", "erosion": "terrain_erode", "ravines": "terrain_amplify", "rock layers": "terrain_strata", "rivers": "terrain_river", "snow line": "terrain_climate",
         "colours": "terrain_colour", "cliffs": "terrain_cliffs", "pattern": "terrain_noise", "water": "terrain_water"}
-ONCE = ("sea", "snow line", "colours")
+ONCE = ("sea", "snow line", "colours", "water")
 KEPT = ("terrain_sculpt", "terrain_cover", "terrain_snow")  # work of the hand: it stays when another land is laid under it
 
 
@@ -104,6 +104,36 @@ def _water(g, end: str, settings: dict) -> dict:
         g.connect(ids[a], out, ids[b], into)
     g.connect(end, "terrain", ids["surface"], "terrain")
     return {"node": ids["surface"], "shown": ids["shown"]}
+
+
+def _water_of(g) -> str | None:
+    """The node that makes the shown land's water surface."""
+    at = set(chain(g))
+    return next((ln["to"] for ln in g.links if ln["from"] in at and g.nodes[ln["to"]]["type"] == "terrain_water"), None)
+
+
+def _drain(g, surface: str) -> None:
+    """Take a water surface away, with the look only it wears."""
+    gone = {surface}
+    while True:
+        more = {ln["to"] for ln in g.links if ln["from"] in gone} - gone
+        more |= {k for k in g.nodes if k not in gone and (to := [ln["to"] for ln in g.links if ln["from"] == k])
+                 and all(b in gone for b in to) and not str(g.nodes[k]["type"]).startswith("terrain_")}
+        if not more:
+            break
+        gone |= more
+    for k in gone:
+        g.remove_node(k)
+
+
+def _wet(t) -> bool:
+    """Whether water lies on land ``t``: a sea, a river, or lakes worth seeing (from a quick look at it)."""
+    if any(s["kind"] in ("sea", "river") for s in t.stages):
+        return True
+    x0, y0, x1, y1 = t.extent()
+    step = max(1, math.ceil((x1 - x0) / 256.0))
+    level = t.draft().raster(math.ceil(x0 / step), math.ceil(y0 / step), int((x1 - x0) / step), int((y1 - y0) / step), step, surface=False)["water"]
+    return bool(np.isfinite(level).mean() > 5e-4)
 
 
 class TerrainCommands:
@@ -189,7 +219,7 @@ class TerrainCommands:
         """Bake a size x size metre tile of the terrain round center (x, y) into a field model with bricks of
         ``cell`` metres (the Build panel's Tile size and Far detail), and display it. Makes a Terrain To Field Model
         node named terrain_build fed by the terrain, or updates it. ``fine`` (metres, 0: off) builds the ground down to that
-        cell round ``at`` (x, y; default the centre), or with ``follow_camera`` along the shot camera's whole way (a Follow
+        cell round ``at`` (x, y; default the centre), with loose rocks of the land's own stone, or with ``follow_camera`` along the shot camera's whole way (a Follow
         Camera node, which then keeps up with the camera by itself); ``follow_view`` builds it where the app's view stops too.
         ``channels`` is for scripts that still build the
         first version of the node. One undo step."""
@@ -201,7 +231,7 @@ class TerrainCommands:
             raise CommandError("cell must be 0.05..64 m")
         if float(size) / float(cell) > 8192:
             raise CommandError(f"{size:g} m at {cell:g} m is over 8192 cells across: raise the cell or build less")
-        nid, _t = self._terrain(node)
+        nid, t = self._terrain(node)
         c = [float(v) for v in (center or (0.0, 0.0))][:2] + [0.0]
         if not (float(fine) == 0.0 or 0.002 <= float(fine) <= 10.0):
             raise CommandError("fine must be 0 (off) or 0.002..10 m")
@@ -210,6 +240,9 @@ class TerrainCommands:
         params = {"size": float(size), "cell": float(cell), "center": c, "hero": float(fine) > 0, "at": spot}
         if fine:
             params["near"] = float(fine)
+        from ..terrain.presets import rocks_for
+
+        stones = rocks_for(t.stages) if fine else None  # too small to see on coarse ground
 
         def change(g):
             if BUILD_NODE in g.nodes and g.nodes[BUILD_NODE]["type"] != "terrain_to_field":
@@ -240,6 +273,10 @@ class TerrainCommands:
                     feeds = FOLLOW_NODE
                 if g.nodes[feeds]["type"] == "follow_camera":
                     g.set_param(feeds, "live", bool(follow_view))
+            if stones and not any(ln["to"] == BUILD_NODE and ln["in"] == "rocks" for ln in g.links):
+                pos = g.nodes[BUILD_NODE].get("pos", [0.0, 0.0])
+                k = g.add_node("rock_preset", g.unique_id("loose_rocks"), {"preset": stones, "count": 4, "variants": 4, "detail": 1.0}, pos=[pos[0] - 220.0, pos[1] + 280.0])
+                g.connect(k, "field", BUILD_NODE, "rocks")
             g.set_flag(BUILD_NODE, "display", True)
 
         self._edit(f"build terrain {size:g} m at {cell:g} m", change)
@@ -323,9 +360,11 @@ class TerrainCommands:
             except (SurveyError, OSError, ValueError) as e:
                 raise CommandError(str(e)) from None
         out: dict = {}
+        wet = not preset or _wet(TP.preset(preset, int(seed)))  # (a survey's lakes and rivers are found in it)
 
         def change(g):
             old = chain(g)
+            pool = _water_of(g)
             pos = g.nodes[old[0]].get("pos", [0.0, 0.0]) if old else [0.0, -400.0]
             end = old[-1] if old else None
             readers = [dict(ln) for ln in g.links if ln["from"] == end and ln["out"] == "terrain"] if end else []
@@ -355,11 +394,15 @@ class TerrainCommands:
             for k in kept:
                 g.connect(last, "terrain", k, "terrain")
                 last = k
+            if pool is not None and not wet:
+                _drain(g, pool)
             for ln in readers:
                 if ln["to"] in g.nodes and ln["to"] not in kept:
                     for was in [q for q in g.links if q["to"] == ln["to"] and q["in"] == ln["in"]]:
                         g.disconnect(was["from"], was["out"], ln["to"], ln["in"])
                     g.connect(last, "terrain", ln["to"], ln["in"])
+            if wet and pool is None:
+                _water(g, last, {})
             if shown:
                 g.set_flag(last, "display", True)
             out.update(first=first, terrain=last, size=size)
@@ -468,6 +511,8 @@ class TerrainCommands:
 
         def change(g):
             out["node"] = (sculpt if tool in SCULPT else line if tool in LINES else paint)(g)
+            if tool in ("river", "coast") and _water_of(g) is None:
+                _water(g, chain(g)[-1], {})
 
         self._edit({"raise": "raise the land", "lower": "lower the land", "smooth": "smooth the land", "flatten": "flatten the land"}.get(tool, f"draw a {tool}" if tool in LINES else f"paint {tool}"), change)
         return out
@@ -483,6 +528,8 @@ class TerrainCommands:
             raise CommandError(f"what is one of {', '.join(ADDS)}, not {what!r}")
         end, t = self._terrain(None)
         have = next((k for k in reversed(chain(G.Graph(self.scene.graph))) if self.scene.graph["nodes"][k]["type"] == ADDS[what]), None)
+        if what == "water":
+            have = _water_of(G.Graph(self.scene.graph))
         if have is not None and what in ONCE:  # a second sea would lie in the first
             if settings:
                 self._edit(f"change the {what}", lambda g: [g.set_param(have, k, v) for k, v in settings.items()])
@@ -503,6 +550,8 @@ class TerrainCommands:
             if what != "water":
                 out["node"] = g.add_node(ADDS[what], g.unique_id(what.replace(" ", "_")), {**p, **(settings or {})}, pos=_beside(g, end))
                 _after(g, end, out["node"])
+                if what in ("sea", "rivers") and _water_of(g) is None:
+                    _water(g, chain(g)[-1], {})
                 return
             out.update(_water(g, end, settings or {}))
 
