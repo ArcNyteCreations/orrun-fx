@@ -721,6 +721,7 @@ class ViewportControls:
                     mesh, look = c["mesh"], chars[n].get("look")
                     tris = mesh["triangles"] if look is None else look.live(mesh["triangles"])
                     chars[n]["mesh"] = {**mesh, "triangles": shown_triangles(tris, c["outfit"][1])}
+                    chars[n]["hidden"] = c["outfit"][1]
         return {n: c for n, c in chars.items() if n not in self.unseen}
 
     def hair_lines(self) -> list:

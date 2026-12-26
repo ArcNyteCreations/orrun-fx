@@ -23,6 +23,7 @@ from .limits import index32
 # (character.skin_look.SkinLook); "look_error" says why one could not be drawn.
 # One that wears a ready outfit has "outfit" (its pieces as cloth_view's entries) and "hidden" ((P,) points under it), or
 # "outfit_error" (why it can't wear it). Armor (character.armory) is drawn the same way and is in "outfit" too; "armor_error".
+# One with a stone hide has "hide" (character.hide_make.Worn: its stones and marble), or "hide_error".
 # A person with hair, brows or lashes has "hair" (character.hairdo.HairPose).
 
 
@@ -88,6 +89,18 @@ def _dress(entry: dict, name: str, solver) -> None:
         entry["hidden"] = hidden
         tris, look = entry["mesh"]["triangles"], entry.get("look")
         entry["mesh"]["triangles"] = shown_triangles(tris if look is None else look.live(tris), hidden)
+
+
+def _grow(entry: dict, c) -> None:
+    """The stones and the marble of the character's hide."""
+    if not getattr(c, "hide", None) or entry["mesh"] is None:
+        return
+    from ..character import hide_make
+
+    try:
+        entry["hide"] = hide_make.worn(c.package, c.hide)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+        entry["hide_error"] = str(e) or type(e).__name__
 
 
 def outfits(characters: dict[str, dict]) -> dict[str, dict]:
@@ -167,6 +180,7 @@ def gather(engine) -> dict[str, dict]:
                 _dress(entry, c.name, solver)
             except Exception:  # noqa: BLE001 - an outfit that can't be posed isn't drawn
                 pass
+            _grow(entry, c)
             try:
                 entry["hair"] = solver.hair(c.name) if hasattr(solver, "hair") else None
             except Exception:  # noqa: BLE001 - hair that can't be posed isn't drawn

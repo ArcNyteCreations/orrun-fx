@@ -637,13 +637,40 @@ def _characters(b: _Builder) -> None:
             b.notes.append(f"{name}: drawn without the outfit ({c['outfit_error']})")
         if c.get("armor_error"):
             b.notes.append(f"{name}: drawn without the armor ({c['armor_error']})")
-        m = c.get("mesh")
+        if c.get("hide_error"):
+            b.notes.append(f"{name}: drawn without its stones ({c['hide_error']})")
+        m, hide = c.get("mesh"), c.get("hide")
         if m and len(m["triangles"]):
-            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden")):
+            if hide is not None and hide.stones is not None:
+                _stones(b, name, hide, m["points"], c.get("hidden"))
+            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden"), hide):
                 continue
             if c.get("look_error"):
                 b.notes.append(f"{name}: drawn without its own look ({c['look_error']})")
+            if hide is not None and hide.marbled:  # a body without a skin of its own: the marble on its mesh
+                mat = b.sc.add_material(name=f"{name}.marble")
+                b.mesh(name, m["points"], m["triangles"], mat, look=hide.look_text(), attrs=hide.look_attrs(m["points"], m["triangles"]))
+                continue
             b.mesh(name, m["points"], m["triangles"], b.material(CHARACTER_MATERIAL))
+
+
+def _stones(b: _Builder, name: str, hide, points, hidden=None) -> None:
+    """A character's stones (``character.hide_make.Worn``): one resting field model, each stone of it carried as one piece."""
+    from orrunrender.principled import Principled
+    from orrunrender.shell import ShellMap
+
+    store = hide.stones.field()
+    shell = hide.stones.posed_shell(points, ShellMap, hide.stones.bare(hidden))
+    if not len(shell.tets):
+        return
+    b.worn.append(store)
+    if store.drawn is None:
+        store.drawn = brickset_from_store(store, tiles=True)
+    m = hide.stones.material()
+    mat = b.sc.add_material(albedo=(0.5, 0.5, 0.5), name=f"{name}.stones", subsurface=m["subsurface"], subsurface_radius=m["radius"],
+                            bsdf=Principled(**m["bsdf"]))
+    b.sc.add_field(f"{name}.stones"[:NAME_LIMIT], store.drawn, material=mat, shell=shell)
+    b._grow(shell.posed_shell)
 
 
 def _character_bricks(b: _Builder, name: str, bricks: dict) -> None:
@@ -670,7 +697,7 @@ def is_scan_skin(store) -> bool:
 EYE = ("eye", "iris", "sclera")
 
 
-def _worn_skin(b: _Builder, name: str, look, points, hidden=None) -> bool:
+def _worn_skin(b: _Builder, name: str, look, points, hidden=None, hide=None) -> bool:
     """A creator character in its skin (``character.skin_look.SkinLook``): the baked rest store posed by a shell."""
     from orrunrender.principled import Principled
     from orrunrender.shell import ShellMap
@@ -683,6 +710,10 @@ def _worn_skin(b: _Builder, name: str, look, points, hidden=None) -> bool:
         return False
     b.worn.append(store)  # sets go by the store's id, which a store let go of would give away
     m = look.material()
+    if hide is not None and hide.marbled:
+        store = hide.painted(store, f"{look.package}:{look._key()}:{look.on.seed}:{look.on.detail_mm}")
+        b.worn.append(store)
+        m["skin"] = {**m["skin"], **hide.walk(), "pigment": 0.0, "exact": True}
     mat = b.sc.add_material(albedo=(1.0, 1.0, 1.0), subsurface=1.0, skin=SkinParams(**m["skin"]), name=f"{name}.skin",
                             bsdf=Principled(**m["bsdf"]))
     key = (id(store), True)
@@ -709,7 +740,7 @@ def _worn_skin(b: _Builder, name: str, look, points, hidden=None) -> bool:
     return True
 
 
-def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
+def _character_look(b: _Builder, name: str, look, points, hidden=None, hide=None) -> bool:
     """An imported body in its file's own look (``character.body_look.BodyLook``): each part's rest store posed by a
     shell over the posed skin. False (and a note) when the look can't be read: the plain body is drawn."""
     from orrunrender.principled import Principled
@@ -719,7 +750,7 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
     from ..character.skin_look import SkinLook
 
     if isinstance(look, SkinLook):
-        return _worn_skin(b, name, look, points, hidden)
+        return _worn_skin(b, name, look, points, hidden, hide)
     try:
         parts = look.posed_parts(points, ShellMap, hidden)
     except (OSError, ValueError, KeyError) as e:
@@ -736,7 +767,12 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
             b.mesh(f"{name}.{part}", pts, np.arange(len(pts)).reshape(-1, 3), b.material("cotton", colour=store), normals=normals)
             continue
         if kind == "skin":  # a weak coat: a body lit by one hard lamp looked like plastic under the scans' stronger one
-            mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(exact=part in look.exact), name=f"{name}.{part}",
+            exact, walk, bare = part in look.exact, {}, store
+            if hide is not None and hide.marbled:
+                store = hide.painted(store, f"{look.folder}:{part}", exact)
+                b.worn.append(store)
+                exact, walk = True, hide.walk()
+            mat = b.sc.add_material(albedo=(0.8, 0.6, 0.5), subsurface=1.0, skin=SkinParams(exact=exact, **walk), name=f"{name}.{part}",
                                     bsdf=Principled(roughness=0.55, ior=1.44, coat_weight=0.0 if part in look.bare_shine else 0.05, coat_roughness=0.5,
                                                     coat_ior=1.44))
         else:  # an eye is wet; without a cornea in the file it gets the shine itself, behind one it lies in fluid and has none
@@ -751,7 +787,7 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None) -> bool:
             b.sets[key] = store.drawn
         b.sc.add_field(f"{name}.{j}.{part}"[:NAME_LIMIT], b.sets[key], material=mat, shell=shell)
         if kind == "skin":
-            _scan_hair(b, store, np.eye(4), shell, brows=not brows)
+            _scan_hair(b, bare, np.eye(4), shell, brows=not brows)
         b._grow(shell.posed_shell)
     return True
 

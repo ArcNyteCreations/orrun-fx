@@ -1,0 +1,51 @@
+# Stone hide: patterns read from a picture, real stones on skin, marble skin (one PR)
+
+Arc 2026-12-26, for the Abrako of the film (Fintro): match the stones of a picture; stones in strips along arms and legs with
+the undersides soft; skin like translucent marble with very faint veins painted in; not too heavy for one character.
+
+## Goal
+
+1. **Import Pattern.** Open a picture, circle the patterned part, and every stone in it is outlined. Join, split, add and
+   remove by click. The pattern keeps each stone's outline, size, length, direction and colours, and the width of the gaps.
+2. **Stone hide.** A character wears a pattern: *grown* over areas of the body, or *copied* from the picture onto the same
+   places of the face. The stones are real shape.
+3. **Marble skin.** Mineral bands and very faint veins in the skin's own pigment, on every kind of body.
+
+## How a stone sits on a body
+
+- Kept in the scene as names and numbers (`Character.hide`), like plate armor; laid out again from them, always the same.
+- A stone is a middle on the skin, a frame, an outline (radii round the middle), a height and colours. Copying, growing and
+  changes by hand all end in this one form.
+- All stones of a body are **one field model** in the rest pose. Each stone stands in a prism of its own (its cell between
+  its neighbours); a pose moves each prism as one rigid piece fitted to the skin under it. So a stone never bends, the skin
+  between them takes the stretch, and the skin itself is not baked again. Every kind of body works the same.
+- Growing: sizes, lengths and colours are drawn from the picture's stones; the cells even out (weighted Voronoi cells with
+  Lloyd steps) until each has its size. The gap is the picture's own.
+- Agate: bands through the stone's volume in its own two or three colours.
+
+## Blender's settings beside ours
+
+Blender has no such tool. The nearest is geometry nodes: *Distribute Points on Faces* (density, distance min, seed, density
+mask), *Instance on Points* (instance, pick, rotation, scale), and *Voronoi Texture* (scale, randomness, smoothness, distance).
+Ours: size, size spread, gap, length, direction, randomness, seed, area with a soft edge, height, roundness of outline and of
+the top, and single stones moved, scaled, turned or removed. Not ours: any object as the instance (the scatter nodes do that).
+
+## Out of scope
+
+Fintro's body, his face and dressing him (after the owner's look at a patch); acting; stones on cloth; growing scales by a
+simulation of folding; new skin optics for the veins.
+
+## Acceptance
+
+1. **Reading:** on a drawn picture with known stones, at least 95 % found, outlines within 8 % of their area. On the reference
+   picture a person needs few fixes (counted, reported).
+2. **Growing:** the median size, the spread of sizes, the median length to width and the gap within 10 % of the pattern's.
+3. **Rigid:** with elbow and knee fully bent every stone keeps its shape to a micrometre, and no stone stands off the skin or
+   sinks in it by more than its own thickness.
+4. **Apart:** no two stones cut each other, at rest or bent.
+5. **Weight:** a whole body with stones on its strips has at most 25 % more blocks than its bare skin.
+6. **Soft parts:** no stone on the front of the neck, the belly, or the undersides of arms and legs with the ready areas.
+7. **Copying:** stones land on the face within 5 % of the head's height of where the picture shows them, both sides.
+8. **Same again:** the same settings give the same stones; undo, saving and opening keep them.
+9. **Look:** a stone and marble patch, lit from the front and from behind, and a whole arm bent, rendered by the app. Arc sees them.
+10. **Fresh check** of the branch against this list.

@@ -675,6 +675,8 @@ class Character:
     outfit: dict[str, Any] = field(default_factory=dict)
     # format 51 (docs/plans/plate-armor.md): the plate armor worn over it, as choices (character.armor.settings_of); {}: none
     armor: dict[str, Any] = field(default_factory=dict)
+    # format 58 (docs/plans/stone-hide.md): stones grown on the skin and marble in it, as choices (character.hide.settings_of); {}: none
+    hide: dict[str, Any] = field(default_factory=dict)
     fps: float = 24.0
 
     def __post_init__(self) -> None:

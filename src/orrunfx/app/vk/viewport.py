@@ -734,8 +734,17 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             if look is not None and self._own_colours("character", name):  # its file's colours, solid parts only
                 tris = look.live(tris)
                 own = {"rgb": look.rgb, "tint": (*_rgb("active"), 0.25 if name == self.selected else 0.0)}
+            hide = c.get("hide")
+            if hide is not None and hide.marbled and self._own_colours("character", name):
+                own = {"rgb": hide.skin_rgb(own.get("rgb")), "tint": (*_rgb("active"), 0.25 if name == self.selected else 0.0)}
             self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
                        **own, **self._film_material("clay"), base=self._colour(base, "character", name, selected=name == self.selected))
+            if hide is not None and hide.stones is not None:
+                pts, tris, rgb = hide.tops(pts, c.get("hidden"))
+                if len(tris):
+                    own = {"rgb": rgb, "tint": (*_rgb("active"), 0.25 if name == self.selected else 0.0)} if self._own_colours("character", name) else {}
+                    self._mesh(pts, self._vertex_normals("stones:" + name, pts, tris), tris, thermal=("character:" + name, pts), **own,
+                               **self._film_material("clay"), base=self._colour(base, "character", name, selected=name == self.selected))
 
     def _draw_flesh(self) -> None:
         """What lies under the skin of the characters the Flesh panel looks into, and the part being edited lit up."""

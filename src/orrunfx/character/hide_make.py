@@ -1,0 +1,482 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A character's stones laid out on its resting body and kept (docs/plans/stone-hide.md): ``make`` gives the same ones for
+the same choices, ``Hide.field`` their field model, baked once and kept on disk."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import threading
+import zipfile
+from dataclasses import dataclass, fields, replace
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from . import hide as H
+from . import pattern as P
+from . import stone_field as F
+from . import stones as S
+
+VERSION = 1  # of the kept field models: raise it when a stone's shape or colours are worked out another way
+FINEST, COARSEST = 0.0005, 0.0016  # m, cells by the stones' size
+CELLS = 6.0  # of them across a usual stone's half width
+MOST = 20000  # stones on one body
+
+_lock = threading.RLock()
+
+
+def cache_dir() -> Path:
+    from .skin_body import cache_dir as skins
+
+    return skins().with_name("hides")
+
+
+@dataclass
+class Hide:
+    """The stones of one body."""
+
+    full: dict  # hide.settings_of
+    carried: F.Carried
+    cell: float
+    key: str
+    tris: np.ndarray
+
+    def __post_init__(self):
+        self._field: Any = None
+        self._shell: Any = None
+        self._mesh: tuple | None = None
+        self._rgb: np.ndarray | None = None
+
+    def __reduce__(self):  # a playing scene's frames cross to the app one by one: without what is baked
+        return Hide, (self.full, self.carried, self.cell, self.key, self.tris)
+
+    @property
+    def stones(self) -> S.Stones:
+        return self.carried.stones
+
+    def field(self):
+        """The stones' field model in the rest pose, baked the first time."""
+        with _lock:
+            if self._field is None:
+                self._field = _kept(self.key, lambda: F.bake(self.stones, self.cell, self.full["full"], self.full["agate"], self.full["band"]))
+            return self._field
+
+    def material(self) -> dict:
+        """The renderer's settings: polished stone that light goes a little way into."""
+        g, c = self.full["gloss"], self.full["clear"]
+        return {"subsurface": 0.15 + 0.75 * c, "radius": tuple(c * x for x in (0.0050, 0.0030, 0.0018)) if c > 0 else (1e-5,) * 3,
+                "bsdf": {"roughness": 0.62 - 0.48 * g, "ior": 1.54, "coat_weight": 0.35 * g, "coat_roughness": 0.12 - 0.08 * g, "coat_ior": 1.5}}  # fmt: skip
+
+    def posed_shell(self, posed: np.ndarray, shell_map, bare: np.ndarray | None = None):
+        """The shell (``orrunrender.shell.ShellMap``) that carries the field to the skin points ``posed``. ``bare``: which stones are drawn."""
+        import copy
+
+        with _lock:
+            if self._shell is None:
+                q = F.prisms(self.stones)
+                self._shell = shell_map(q["rest"], q["tris"], q["h_in"], q["h_out"], q["normals"], name="stones")
+        sh = copy.copy(self._shell)
+        turn, at = self.carried.moves(posed)
+        k = np.repeat(np.arange(len(self.stones)), F.CORNERS + 1)
+        sh.pose(np.einsum("mij,mj->mi", turn[k], sh.rest - self.stones.centre[k]) + at[k], np.einsum("mij,mj->mi", turn[k], sh.rest_normals))
+        if bare is not None and not bare.all():
+            sh.keep_tets(np.repeat(bare, len(sh.tets) // len(bare)))
+        sh.trims = True
+        return sh
+
+    def bare(self, hidden: np.ndarray | None) -> np.ndarray | None:
+        """Which stones are not under clothes; ``hidden``: (V,) skin points that are."""
+        return None if hidden is None else ~np.asarray(hidden, bool)[self.carried.face].all(1)
+
+    def mesh(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """(points of the resting tops, triangles, which stone each is of, linear colours) for the live views."""
+        if self._mesh is None:
+            p, t, k = F.solid_mesh(self.stones, 3)
+            q = F.local(self.stones, k, p)
+            self._mesh = p, t, k, F.agate(self.stones, k, q, 0.6 * self.full["agate"], self.full["band"])
+        return self._mesh
+
+    @property
+    def rgb(self) -> np.ndarray:
+        """(points of ``mesh``, 3) uint8 sRGB."""
+        if self._rgb is None:
+            from .marble import _to_srgb
+
+            self._rgb = np.round(255 * _to_srgb(self.mesh()[3])).astype(np.uint8)
+        return self._rgb
+
+    def palette(self, most: int = 12) -> tuple[dict, dict]:
+        """The stones sorted into a few colours, for files that keep one a material: ({part: (material, sRGB, roughness)}, {part: triangles of ``mesh``})."""
+        from scipy.cluster.vq import kmeans2
+
+        from .marble import _to_srgb
+
+        c = self.stones.colour[:, 0]
+        k = min(most, len(np.unique(c.round(3), axis=0)))
+        mid, of = kmeans2(c, k, seed=1, minit="++")
+        tri = of[self.mesh()[2][self.mesh()[1][:, 0]]]
+        used = [j for j in range(k) if (tri == j).any()]
+        rough = self.material()["bsdf"]["roughness"]
+        looks = {f"stone {n + 1}": ("granite", tuple(float(x) for x in _to_srgb(mid[j])), rough) for n, j in enumerate(used)}
+        return {"": next(iter(looks.values())), **looks}, {f"stone {n + 1}": np.nonzero(tri == j)[0] for n, j in enumerate(used)}
+
+    def posed_mesh(self, posed: np.ndarray, bare: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """(points, triangles) of the tops with the skin at ``posed``."""
+        p, t, k, _c = self.mesh()
+        turn, at = self.carried.moves(posed)
+        return np.einsum("mij,mj->mi", turn[k], p - self.stones.centre[k]) + at[k], t if bare is None else t[bare[k[t[:, 0]]]]
+
+
+@dataclass
+class Worn:
+    """What a character's ``hide`` puts on it, as the views and the renders draw it."""
+
+    stones: Hide | None
+    package: str
+    marble: dict  # hide.MARBLE's settings
+    seed: int
+
+    def __post_init__(self):
+        self._tops: tuple | None = None
+
+    def __reduce__(self):
+        return Worn, (self.stones, self.package, self.marble, self.seed)
+
+    @property
+    def marbled(self) -> bool:
+        return self.marble["amount"] > 0
+
+    def tops(self, points: np.ndarray, hidden: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(points, triangles, sRGB colours (uint8)) of the stones over the skin ``points``, for the live views."""
+        assert self.stones is not None
+        if self._tops is None or self._tops[0] is not points or self._tops[1] is not hidden:
+            p, t = self.stones.posed_mesh(points, self.stones.bare(hidden))
+            self._tops = points, hidden, (p.astype(np.float32), np.ascontiguousarray(t, np.uint32), self.stones.rgb)
+        return self._tops[2]
+
+    def _rest(self) -> np.ndarray:
+        return _body(self.package, Path(self.package).stat().st_mtime_ns).points
+
+    def skin_rgb(self, rgb: np.ndarray | None) -> np.ndarray:
+        """The marble on the skin's points for the live views, over the colours they had."""
+        return _live_marble(self.package, Path(self.package).stat().st_mtime_ns, json.dumps(self.marble), self.seed,
+                            None if rgb is None else np.ascontiguousarray(rgb, np.uint8).tobytes())  # fmt: skip
+
+    def walk(self) -> dict:
+        """How light goes through the marble: the renderer's skin settings."""
+        return {"scatter": float(1.6 * 0.3 ** self.marble["clear"]), "melanin": 0.02, "blood": 0.008}
+
+    def painted(self, store, name: str, exact: bool = False):
+        """A skin's store with the marble on it. ``name``: which skin that is, to keep it on disk."""
+        from . import marble
+
+        key = hashlib.sha256(f"{name}:{marble.key(self.marble, self.seed)}:{store.folder and Path(store.folder).stat().st_mtime_ns}".encode()).hexdigest()[:24]
+        with _lock:
+            if key not in _painted:
+                while len(_painted) >= 4:
+                    _painted.pop(next(iter(_painted)))
+                _painted[key] = _kept("m" + key, lambda: marble.painted(store, self.marble, self.seed, exact))
+            return _painted[key]
+
+    def look_text(self) -> str:
+        """The look of marble on a plain mesh."""
+        from ..core import looks as L
+        from ..core import values as V
+
+        far = 0.012 * (0.2 + self.marble["clear"])
+        return L.dump(L.Shader([L.Lobe(V.const((1.0, 1.0, 1.0)), {"base": V.attr("tint", 3), "sss": V.const(1.0), "radius": V.const((far, 0.55 * far, 0.35 * far)),
+                                                                   "roughness": V.const(0.42), "ior": V.const(1.45)})]))  # fmt: skip
+
+    def look_attrs(self, points: np.ndarray, tris: np.ndarray) -> dict[str, np.ndarray]:
+        from ..core.character_view import vertex_normals
+        from .marble import _to_linear
+
+        return {"N": vertex_normals(points, tris), "tint": _to_linear(self.skin_rgb(None) / 255.0).astype(np.float32)}
+
+
+_painted: dict[str, Any] = {}
+KEEP_BYTES = 6e9  # of kept field models on disk
+
+
+@lru_cache(maxsize=16)
+def _live_marble(package: str, stamp: int, said: str, seed: int, rgb: bytes | None) -> np.ndarray:
+    from . import marble
+
+    rest = _body(package, stamp).points
+    under = np.full((len(rest), 3), 180, np.uint8) if rgb is None else np.frombuffer(rgb, np.uint8).reshape(-1, 3)
+    return marble.vertex_colours(rest, under, json.loads(said), seed)
+
+
+def worn(package: str, hide: dict) -> Worn | None:
+    """All that ``Character.hide`` puts on a character; None for nothing. ValueError when this body can't wear it."""
+    full = H.settings_of(hide)
+    if not full:
+        return None
+    stones = make(package, hide)
+    if stones is None and full["marble"]["amount"] <= 0:
+        return None
+    return _worn(stones, str(package), json.dumps(full["marble"]), full["seed"])
+
+
+_last: dict[tuple, Worn] = {}
+
+
+def _worn(stones: Hide | None, package: str, marble: str, seed: int) -> Worn:
+    k = (id(stones), package, marble, seed)
+    got = _last.get(k)
+    if got is None or got.stones is not stones:
+        while len(_last) >= 32:
+            _last.pop(next(iter(_last)), None)
+        got = _last[k] = Worn(stones, package, json.loads(marble), seed)
+    return got
+
+
+def _kept(key: str, bake):
+    """A field model from the kept ones, or baked and kept."""
+    from ..unified import bricks as B
+    from .skin_body import _prune
+
+    d = cache_dir() / key
+    try:
+        st = B.open_store(d)
+        os.utime(d)
+        return st
+    except (OSError, ValueError, KeyError):
+        st = bake()
+    tmp = d.with_name(f"{d.name}.{os.getpid()}.tmp")
+    try:
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        B.save(st, tmp)
+        shutil.rmtree(d, ignore_errors=True)
+        os.replace(tmp, d)
+        _prune(cache_dir(), 4, room=KEEP_BYTES)
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)  # nowhere to keep it: made again next time
+    return st
+
+
+def cell_for(s: S.Stones, detail: float) -> float:
+    return detail or float(np.clip(np.sqrt(np.median(s.area) / np.pi) / CELLS, FINEST, COARSEST))
+
+
+def lay(body: H.Body, full: dict, pat: dict) -> S.Stones:
+    """The stones ``full`` (``hide.settings_of``) asks for."""
+    from scipy.spatial import KDTree
+
+    kinds = P.kinds(pat)
+    copied = S.Stones.none()
+    if full["copies"]:
+        from .hide_copy import copied as copy_
+
+        copied = copy_(body, pat, full["copies"], full["seed"])
+    grown = S.Stones.none()
+    if full["areas"]:
+        copied, grown = _grown(body, full, pat, kinds, copied)
+    out = S.Stones.joined([copied, grown])
+    if not len(out):
+        return out
+    out = _by_hand(body, out, full["edits"])
+    if not len(out):
+        return out
+    r = np.sqrt(out.area / np.pi)
+    around, nn, _t, _w = S.spread(body.points, body.tris, min(4e-6, max(float(np.median(r)) ** 2 / 6, 1.5e-6)), 2)
+    tree = KDTree(around)
+    out.bend = S.bends(out.centre, out.frame, r, tree, around)
+    return out
+
+
+def _grown(body: H.Body, full: dict, pat: dict, kinds: S.Kinds, copied: S.Stones) -> tuple[S.Stones, S.Stones]:
+    """(what was copied, its rims kept off the rest; the stones of the areas)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import KDTree
+
+    from .skin_surface import MeshDistance
+
+    names = list(full["areas"])
+    on = lambda t, w: lambda v: np.einsum("nk,nk->n", w, v[body.tris[t]])  # noqa: E731
+    # where they lie at all is found on a coarse spread first: the whole body as fine as a finger's stones need is too much
+    rough, n0, t0, w0 = S.spread(body.points, body.tris, 1e-5, 1)
+    area = H.places(body, full, rough, n0, on(t0, w0))[0]
+    if not (area >= 0).any():
+        return copied, S.Stones.none()
+    rough = rough[area >= 0]
+    # parts of the body that don't touch are laid side by side
+    pairs = KDTree(rough).query_pairs(0.025, output_type="ndarray")
+    count, part = connected_components(coo_matrix((np.ones(len(pairs)), pairs.T), (len(rough), len(rough))), directed=False)
+    order = np.lexsort([[rough[part == k].mean(0)[i].round(3) for k in range(count)] for i in range(3)])
+    part = np.argsort(order)[part]
+    middle = body.points[body.tris].mean(1)
+    reach = 0.01 + np.linalg.norm(body.points[body.tris[:, 0]] - middle, axis=1)
+    far, near = KDTree(rough).query(middle)
+    there = far < reach
+    fine = float(np.median(kinds.size)) * min((full["areas"][x]["size"] * 0.5 * (1 + full["areas"][x]["small_edge"])) ** 2 for x in names) / S.PER_STONE
+    skins = []
+    mesh = MeshDistance(body.points, body.tris)
+    for k in range(count):
+        sub = np.nonzero(there & (part[near] == k))[0]
+        if not len(sub):
+            continue
+        p, _n, t, w = S.spread(body.points, body.tris[sub], fine, full["seed"] + k)
+        n = _smooth_normals(body, sub[t], w)
+        area, way, size, _in = H.places(body, full, p, n, on(sub[t], w))
+        # fewer points where the stones are large
+        share = np.clip(fine / (np.median(kinds.size) * size**2 / S.PER_STONE), 0, 1)
+        ok = (area >= 0) & (np.random.default_rng(full["seed"] + k).random(len(p)) < share)
+        ok[ok] &= ~_covered(body, mesh, p[ok], n[ok])
+        if ok.sum() > 8:
+            skins.append(S.Skin(p[ok], n[ok], way[ok], size[ok], area[ok], fine / share[ok]))
+    about = sum(float((x.each / x.size**2).sum()) for x in skins) / float(np.mean(kinds.size))
+    if about > MOST:
+        raise ValueError(f"that is about {about:,.0f} stones and {MOST:,} is the most: make them larger, or grow them on fewer places")
+    every = [full["areas"][x] for x in names]
+    gap = pat["gap"] * pat["across"] * float(np.mean([a["gap"] for a in every]))
+    even = float(np.mean([a["even"] for a in every]))
+    held = [KDTree(x.p).query(copied.centre, distance_upper_bound=0.08)[0] < 0.08 if len(copied) else np.zeros(0, bool) for x in skins]
+
+    def one(i: int) -> S.Stones:
+        fixed = copied.take(held[i]) if held[i].any() else None
+        return S.grow(skins[i], kinds, gap, full["corner"], even, full["seed"] + 100 * i, fixed)
+
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        got = list(pool.map(one, range(len(skins))))
+    if len(copied):
+        copied = copied.take(slice(None))
+        for h, g in zip(held, got, strict=True):
+            m = int(h.sum())
+            copied.cell[h] = np.minimum(copied.cell[h], g.cell[:m])
+            copied.outline[h] = np.minimum(copied.outline[h], g.outline[:m])
+        got = [g.take(slice(int(h.sum()), None)) for h, g in zip(held, got, strict=True)]
+    out = S.Stones.joined(got)
+    cover, high = (np.array([a[k] for a in every]) for k in ("cover", "height"))
+    out = out.take(np.random.default_rng(full["seed"] + 1).random(len(out)) < cover[out.layer])
+    out.height = high[out.layer] * np.sqrt(out.area / np.pi)
+    return copied, out
+
+
+def _covered(body: H.Body, mesh, p, n) -> np.ndarray:
+    """Which skin points lie just under more of the body's own mesh, such as a shirt that is part of it."""
+    if not len(p):
+        return np.zeros(0, bool)
+    _t, f, _w = mesh.ray(p + 5e-4 * n, n, 0.015)
+    f = np.asarray(f)
+    q = body.points[body.tris[np.maximum(f, 0)]]
+    return (f >= 0) & (np.einsum("ij,ij->i", np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), n) > 0)
+
+
+def _smooth_normals(body: H.Body, t, w) -> np.ndarray:
+    q = body.points[body.tris]
+    fn = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+    vn = np.stack([np.bincount(body.tris.ravel(), np.repeat(fn[:, k], 3), len(body.points)) for k in range(3)], 1)
+    vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-30)
+    n = np.einsum("nk,nkc->nc", w, vn[body.tris[t]])
+    return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
+
+
+def _by_hand(body: H.Body, s: S.Stones, edits: list[dict]) -> S.Stones:
+    """Single stones changed. Each edit means the stone nearest to its place as the stones were laid."""
+    if not edits or not len(s):
+        return s
+    from scipy.spatial import KDTree
+
+    from .skin_surface import MeshDistance
+
+    s = s.take(slice(None))
+    s = replace(s, **{k: getattr(s, k).copy() for k in ("centre", "frame", "outline", "cell", "height", "colour")})
+    far, who = KDTree(s.centre).query(np.array([e["at"] for e in edits], float))
+    keep = np.ones(len(s), bool)
+    moved = False
+    for e, d, k in zip(edits, far, who, strict=True):
+        if d > 2 * s.outline[k].max():
+            continue  # that stone is no longer there
+        if e["do"] == "remove":
+            keep[k] = False
+            continue
+        s.outline[k] *= e.get("size", 1.0)
+        s.height[k] *= e.get("height", 1.0) * e.get("size", 1.0)
+        if "turn" in e:
+            s.outline[k] = S.turned(s.outline[k][None], np.radians(e["turn"]))[0]
+        if "colour" in e:
+            c = np.asarray(e["colour"], float)
+            lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+            s.colour[k] *= lin / np.maximum(s.colour[k, 0], 1e-3)
+            s.colour[k] = np.clip(s.colour[k], 0, 1)
+        if "move" in e:
+            s.centre[k] += np.asarray(e["move"], float) @ s.frame[k, :2]
+        moved = True
+    if moved:
+        dist = MeshDistance(body.points, body.tris)
+        p, f, b = dist.closest(s.centre)
+        n = _smooth_normals(body, f, np.asarray(b, float))
+        s.centre = np.asarray(p, float)
+        s.frame = S.frames(n, s.frame[:, 0])
+    s = s.take(keep)
+    if moved and len(s):  # a stone made larger pushes its neighbours' rims in, not through them
+        asp = np.ones(len(s))
+        cell, _line = S.cells(s.centre, s.frame, asp, 2.2 * s.area, s.area, 0.0)
+        s.cell = np.minimum(np.maximum(s.cell, 1.06 * s.outline), cell)
+        s.outline = np.minimum(s.outline, 0.97 * s.cell)
+    return s
+
+
+def make(package: str, hide: dict) -> Hide | None:
+    """The hide of a character's package, or None for one without stones. ValueError when this body can't wear it."""
+    full = H.settings_of(hide)
+    if not full or not (full["areas"] or full["copies"]):
+        return None
+    return _make(str(package), Path(package).stat().st_mtime_ns, json.dumps(full, sort_keys=False), P.stamp(full["pattern"]))
+
+
+@lru_cache(maxsize=4)
+def _body(package: str, _stamp: int) -> H.Body:
+    from .core.package import read_character
+
+    return H.Body.of(read_character(package))
+
+
+def _laid(file: Path) -> S.Stones | None:
+    try:
+        with np.load(file) as z:
+            return S.Stones(**{f.name: z[f.name] for f in fields(S.Stones)})
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+        return None
+
+
+def _keep_laid(file: Path, s: S.Stones) -> None:
+    tmp = file.with_name(f"{file.stem}.{os.getpid()}.tmp.npz")
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(tmp, **{f.name: getattr(s, f.name) for f in fields(S.Stones)})
+        os.replace(tmp, file)
+        old = sorted(file.parent.glob("laid-*.npz"), key=lambda f: f.stat().st_mtime)
+        for f in old[:-60]:
+            f.unlink(missing_ok=True)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+
+
+@lru_cache(maxsize=16)
+def _make(package: str, stamp: int, said: str, pattern: str) -> Hide | None:
+    full = json.loads(said)
+    body = _body(package, stamp)
+    said_ = json.dumps([VERSION, package, stamp, {k: v for k, v in full.items() if k not in ("marble", "gloss", "clear", "agate", "band", "detail")}, pattern])
+    file = cache_dir() / f"laid-{hashlib.sha256(said_.encode()).hexdigest()[:24]}.npz"
+    s = _laid(file)
+    if s is None:
+        s = lay(body, full, P.find(full["pattern"]))
+        _keep_laid(file, s)
+    if not len(s):
+        return None
+    cell = cell_for(s, full["detail"])
+    h = hashlib.sha256(json.dumps([VERSION, cell, full["full"], full["agate"], full["band"]]).encode())
+    for a in (s.centre, s.frame, s.outline, s.height, s.bend, s.colour, s.seed):
+        h.update(np.ascontiguousarray(a, "<f8").tobytes())
+    return Hide(full, F.Carried.on(s, body.points, body.tris), cell, h.hexdigest()[:24], body.tris)

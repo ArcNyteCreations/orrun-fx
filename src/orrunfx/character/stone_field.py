@@ -1,0 +1,311 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The stones of a hide as one field model in the rest pose, and the prisms that carry them (docs/plans/stone-hide.md).
+
+Every stone stands in a prism over its own cell. A pose moves each prism as one stiff piece with the skin under it, so what
+is drawn is the rest stone, turned and moved and nothing else."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from .stones import AROUND, SIDES, Stones, radius_at
+
+CORNERS = 16  # sides of a prism
+ROOM = 0.0004  # m of the prism over and under the stone
+FULL = 2.6  # how full a stone's profile is: 2 an ellipsoid, more a pebble with a flatter top
+TEXELS = 8  # across a tile
+SLIDES = 24  # rounds of moving stones off each other in a bent pose
+CLOSE = 4  # stones looked at for a point
+
+
+def sag(s: Stones, k: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    a, b, c = s.bend[k].T
+    return 0.5 * a * x * x + b * x * y + 0.5 * c * y * y
+
+
+def _tilt(s: Stones, k: np.ndarray) -> np.ndarray:
+    """(m, 2): no two tops are level: how much higher a stone is to one side, a radius."""
+    a = (s.seed[k] % 6283) * 1e-3
+    return 0.22 * np.stack([np.cos(a), np.sin(a)], -1) * ((s.seed[k] // 6283) % 100 / 100.0)[:, None]
+
+
+def local(s: Stones, k: np.ndarray, p: np.ndarray) -> np.ndarray:
+    return np.einsum("mij,mj->mi", s.frame[k], p - s.centre[k])
+
+
+def _solid(s: Stones, k: np.ndarray, q: np.ndarray, full: float) -> np.ndarray:
+    """Signed distance of local points ``q`` to stones ``k``, right near the surface."""
+    x, y, z = q.T
+    r = np.maximum(np.hypot(x, y), 1e-9)
+    R = radius_at(s.outline[k], x, y)
+    e = 0.02
+    c, sn = np.cos(e), np.sin(e)
+    dR = (radius_at(s.outline[k], c * x - sn * y, sn * x + c * y) - R) / e
+    rho = r / R
+    z = z - sag(s, k, x, y)
+    t = _tilt(s, k)
+    up = s.height[k] * (1 + np.clip((t[:, 0] * x + t[:, 1] * y) / R, -0.4, 0.4))
+    h = np.where(z > 0, up, s.deep[k])
+    u = np.abs(z) / h
+    v = np.maximum((rho**full + u**full) ** (1 / full), 1e-9)
+    gr = (rho / v) ** (full - 1)
+    gz = (u / v) ** (full - 1) / h
+    a, b, c2 = s.bend[k].T
+    slope = (a * x + b * y) ** 2 + (b * x + c2 * y) ** 2
+    size = np.sqrt((gr / R) ** 2 * (1 + (dR / R) ** 2) + gz * gz * (1 + slope))
+    return np.maximum((v - 1) / np.maximum(size, 1e-9), -np.minimum(s.deep[k], s.height[k]))
+
+
+class Distance:
+    """The stones as a signed distance, callable on points (m, 3) of the rest space."""
+
+    def __init__(self, s: Stones, full: float = FULL):
+        from scipy.spatial import KDTree
+
+        self.s, self.full = s, full
+        self.wide = float(np.hypot(s.outline.max(1), s.height + np.abs(s.bend).sum(1) * s.outline.max(1) ** 2).max())
+        self.tree = KDTree(s.centre)
+
+    def nearest(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(distance, which stone)."""
+        k = min(CLOSE, len(self.s))
+        far, at = self.tree.query(p, k, workers=-1)
+        far, at = far.reshape(len(p), k), at.reshape(len(p), k)
+        d = far[:, 0] - self.wide  # no stone reaches further than that from its middle
+        who = at[:, 0].copy()
+        near = np.nonzero(d < 0.5 * self.wide)[0]
+        best = np.full(len(near), np.inf)
+        for j in range(k):
+            got = _solid(self.s, at[near, j], local(self.s, at[near, j], p[near]), self.full)
+            less = got < best
+            best[less] = got[less]
+            who[near[less]] = at[near[less], j]
+        d[near] = best
+        return d, who
+
+    def __call__(self, p: np.ndarray) -> np.ndarray:
+        return self.nearest(np.asarray(p, float))[0]
+
+
+# -- colours ----------------------------------------------------------------------------------------------------------
+def agate(s: Stones, k: np.ndarray, q: np.ndarray, bands: float, scale: float) -> np.ndarray:
+    """Linear colours of local points ``q`` of stones ``k``: bands that run through the stone, thin lines beside them.
+    ``bands``: 0 plain stones, 1 as strong as the colours allow; ``scale``: metres from band to band."""
+    n = len(s)
+    v = np.stack([np.random.default_rng(int(x)).random(16) for x in s.seed]) if n else np.zeros((0, 16))
+    turn, lean = 2 * np.pi * v[:, 0], 0.15 + 0.6 * v[:, 1]
+    axis = np.stack([np.cos(turn) * np.cos(lean), np.sin(turn) * np.cos(lean), np.sin(lean)], 1)
+    side = np.stack([-np.sin(turn), np.cos(turn), 0 * turn], 1)
+    w = v[k]
+    a = np.einsum("mi,mi->m", q, axis[k]) / scale
+    b = np.einsum("mi,mi->m", q, side[k]) / scale
+    tau = 2 * np.pi
+    a = a + (0.2 + 0.5 * w[:, 2]) * np.sin(tau * (0.21 * b + w[:, 3])) + 0.12 * np.sin(tau * (0.63 * b + 0.3 * a + w[:, 4]))
+    wide = np.sin(tau * (0.5 * a + w[:, 5])) + 0.6 * np.sin(tau * (1.13 * a + w[:, 6])) + 0.3 * np.sin(tau * (2.3 * a + w[:, 7]))
+    thin = np.sin(tau * (1.7 * a + w[:, 8])) * np.sin(tau * (0.37 * a + w[:, 9]))
+    m = np.clip(0.5 + 0.75 * (wide + 1.3 * (w[:, 10] - 0.65)), 0, 1)
+    line = np.exp(-((1 - np.abs(thin)) / 0.05) ** 2)
+    c = s.colour[k]
+    out = c[:, 0] + (bands * m * m * (3 - 2 * m))[:, None] * (c[:, 1] - c[:, 0])
+    out = out + (0.8 * bands * line)[:, None] * (c[:, 2] - out)
+    cloud = 1 + 0.12 * np.sin(tau * (0.11 * a + 0.17 * b + w[:, 11])) * bands
+    return np.clip(out * cloud[:, None], 0, 1)
+
+
+def _skin_of(s: Stones, step: float, full: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Points all over the stones' tops, about ``step`` apart: (which stone, local points, local normals)."""
+    n = np.maximum(np.ceil(s.outline.max(1) / step).astype(int), 3)
+    ks, us = [], []
+    for m in np.unique(n):
+        them = np.nonzero(n == m)[0]
+        g = (np.arange(-m, m + 1)) / m
+        x, y = (a.ravel() for a in np.meshgrid(g, g))
+        x, y = x[x * x + y * y <= 1.0], y[x * x + y * y <= 1.0]
+        ks.append(np.repeat(them, len(x)))
+        us.append(np.tile(np.stack([x, y], 1), (len(them), 1)))
+    k, u = np.concatenate(ks), np.concatenate(us)
+    r = np.hypot(u[:, 0], u[:, 1])
+    r2 = r * (1 + 0.35 * r * (1 - r))  # closer together near the rim, where the side falls away
+    at = np.pi * 0.5 * r2
+    # along the profile by its angle, so that steep sides get their share
+    ce, se = np.maximum(np.sin(at), 0), np.maximum(np.cos(at), 0)
+    size = (ce**full + se**full) ** (-1 / full)
+    rho, up = ce * size, se * size
+    d = u / np.maximum(r, 1e-9)[:, None]
+    R = radius_at(s.outline[k], d[:, 0], d[:, 1])
+    x, y = d[:, 0] * rho * R, d[:, 1] * rho * R
+    t = _tilt(s, k)
+    top = s.height[k] * (1 + np.clip((t[:, 0] * x + t[:, 1] * y) / R, -0.4, 0.4))
+    q = np.stack([x, y, sag(s, k, x, y) + up * top], 1)
+    n = np.stack([d[:, 0] * rho ** (full - 1) / R, d[:, 1] * rho ** (full - 1) / R, up ** (full - 1) / top], 1)
+    return k, q, n / np.linalg.norm(n, axis=1, keepdims=True)
+
+
+def _srgb(x: np.ndarray) -> np.ndarray:
+    x = np.clip(x, 0, 1)
+    return 255.0 * np.where(x <= 0.0031308, 12.92 * x, 1.055 * x ** (1 / 2.4) - 0.055)
+
+
+def bake(s: Stones, cell: float, full: float = FULL, bands: float = 1.0, scale: float = 0.004):
+    """The stones as a brick store in the body's rest space, with their colours."""
+    from ..unified import bricks as B
+
+    d = Distance(s, full)
+    pad = d.wide + 2 * cell
+    st = B.BrickStore.from_distance(d, (s.centre.min(0) - pad, s.centre.max(0) + pad), cell, edges=None, name="stones", dense_top=False)
+    k, q, n = _skin_of(s, 0.5 * B.BRICK * cell / TEXELS, full)
+    p = np.einsum("mji,mj->mi", s.frame[k], q) + s.centre[k]
+    n = np.einsum("mji,mj->mi", s.frame[k], n)
+    a = np.abs(n).argmax(1)
+    facing = 2 * a + (n[np.arange(len(n)), a] < 0)
+    mean = _srgb((s.colour[:, 0] * s.area[:, None]).sum(0) / s.area.sum())
+    st.bake_tiles(B.TileChannel("colour", "bc7", TEXELS, "srgb", tuple(float(x) for x in mean)), p, facing, _srgb(agate(s, k, q, bands, scale)))
+    return st
+
+
+# -- carrying them ----------------------------------------------------------------------------------------------------
+@dataclass
+class Carried:
+    """Stones held by a body's skin points: each is moved as one piece."""
+
+    stones: Stones
+    ids: np.ndarray  # (n, k) skin points a stone turns with
+    share: np.ndarray  # (n, k)
+    face: np.ndarray  # (n, 3) the skin points its middle lies between
+    bary: np.ndarray  # (n, 3)
+    rest: np.ndarray  # (V, 3)
+
+    def __post_init__(self):
+        self._pairs: tuple | None = None
+        self._ring = np.zeros((0, 0, 3))
+
+    def __reduce__(self):
+        return Carried, (self.stones, self.ids, self.share, self.face, self.bary, self.rest)
+
+    @classmethod
+    def on(cls, s: Stones, rest: np.ndarray, tris: np.ndarray, near: int = 14) -> Carried:
+        from scipy.spatial import KDTree
+
+        from .skin_surface import MeshDistance
+
+        rest = np.asarray(rest, float)
+        used = np.unique(tris)
+        fn = np.cross(rest[tris[:, 1]] - rest[tris[:, 0]], rest[tris[:, 2]] - rest[tris[:, 0]])
+        vn = np.stack([np.bincount(tris.ravel(), np.repeat(fn[:, i], 3), len(rest)) for i in range(3)], 1)[used]
+        vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-30)
+        k = min(near, len(used))
+        far, at = KDTree(rest[used]).query(s.centre, k)
+        same = np.einsum("nki,ni->nk", vn[at], s.frame[:, 2]) > 0.1
+        size = np.maximum(np.sqrt(s.area / np.pi), far[:, min(5, k - 1)])
+        w = np.exp(-0.5 * (far / size[:, None]) ** 2) * np.where(same, 1, 1e-6)
+        _p, f, b = MeshDistance(rest, tris).closest(s.centre)
+        return cls(s, used[at], w / w.sum(1, keepdims=True), np.asarray(tris)[f], np.asarray(b, float), rest)
+
+    def moves(self, posed: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(turns (n, 3, 3), where each middle is now) with the skin at ``posed``."""
+        a, b = self.rest[self.ids], np.asarray(posed, float)[self.ids]
+        a = a - np.einsum("nk,nki->ni", self.share, a)[:, None]
+        b = b - np.einsum("nk,nki->ni", self.share, b)[:, None]
+        u, _s, vt = np.linalg.svd(np.einsum("nk,nki,nkj->nij", self.share, b, a))
+        u[:, :, 2] *= np.sign(np.linalg.det(u @ vt))[:, None]
+        foot = np.einsum("nk,nki->ni", self.bary, np.asarray(posed, float)[self.face] - self.rest[self.face])
+        turn = u @ vt
+        return turn, self._apart(turn, self.stones.centre + foot)
+
+    def _apart(self, turn: np.ndarray, at: np.ndarray) -> np.ndarray:
+        """The middles moved so that stones the bent skin brings together slide along it instead of into each other."""
+        i, j, room = self._beside()
+        if not len(i):
+            return at
+        ring = np.einsum("nij,nkj->nki", turn, self._ring)
+        up = np.einsum("nij,nj->ni", turn, self.stones.frame[:, 2])
+        most = 0.6 * np.sqrt(self.stones.area / np.pi)
+        n, start = len(at), at
+        push = np.zeros(len(i))
+        for _ in range(SLIDES):
+            d = at[j] - at[i]
+            far = np.linalg.norm(d, axis=1)
+            d = d / np.maximum(far, 1e-12)[:, None]
+            push = np.einsum("nki,ni->nk", ring[i], d).max(1) + np.einsum("nki,ni->nk", ring[j], -d).max(1) + room - far
+            on = push > 1e-6
+            if not on.any():
+                break
+            a, b, step = i[on], j[on], (0.5 * push[on])[:, None] * d[on]
+            many = np.maximum(np.bincount(a, minlength=n) + np.bincount(b, minlength=n), 1)[:, None]
+            move = np.stack([np.bincount(b, step[:, k], n) - np.bincount(a, step[:, k], n) for k in range(3)], 1) * 1.5 / many**0.7
+            move -= np.einsum("ni,ni->n", move, up)[:, None] * up  # along the skin
+            off = at + move - start
+            size = np.linalg.norm(off, axis=1)
+            at = start + off * np.minimum(1, most / np.maximum(size, 1e-12))[:, None]
+        return at
+
+    def _beside(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(pairs of stones next to each other, the room kept between the two): a third of what they had, at most."""
+        if self._pairs is None:
+            from scipy.spatial import KDTree
+
+            s = self.stones
+            a, z = AROUND[::2], np.zeros(len(AROUND) // 2)
+            foot = np.concatenate([a, z[:, None]], 1)[None] * s.outline[:, ::2, None]
+            top = np.concatenate([0.8 * a[None] * s.outline[:, ::2, None], np.broadcast_to(0.75 * s.height[:, None, None], (len(s), len(a), 1))], 2)
+            self._ring = np.einsum("nji,nkj->nki", s.frame, np.concatenate([foot, top], 1))
+            wide = s.outline.max(1)
+            k = min(16, len(s))
+            far, at = (x.reshape(len(s), k) for x in KDTree(s.centre).query(s.centre, k))
+            i = np.repeat(np.arange(len(s)), k)
+            j, far = at.ravel(), far.ravel()
+            near = (i < j) & (far < 1.6 * (wide[i] + wide[j]))
+            i, j, far = i[near], j[near], far[near]
+            d = (s.centre[j] - s.centre[i]) / np.maximum(far, 1e-12)[:, None]
+            had = far - np.einsum("nki,ni->nk", self._ring[i], d).max(1) - np.einsum("nki,ni->nk", self._ring[j], -d).max(1)
+            self._pairs = i, j, np.minimum(had, 0.33 * np.maximum(had, 0))
+        return self._pairs
+
+    def posed(self, posed: np.ndarray) -> Stones:
+        turn, at = self.moves(posed)
+        return replace(self.stones, centre=at, frame=np.einsum("nij,nkj->nki", turn, self.stones.frame))
+
+
+def prisms(s: Stones) -> dict:
+    """The rest shell the stones are drawn through: ``rest``, ``tris``, ``normals``, ``h_in``, ``h_out`` (``orrunrender.shell.ShellMap``)."""
+    n, c = len(s), CORNERS
+    step = SIDES // c
+    ang = np.arange(0, SIDES, step)
+    # a cell's borders are straight, so its corner points hold all but its own corners, where no stone reaches
+    xy = AROUND[ang][None] * s.cell[:, ang, None]
+    xy = np.concatenate([np.zeros((n, 1, 2)), xy], 1).reshape(-1, 2)
+    k = np.repeat(np.arange(n), c + 1)
+    z = sag(s, k, xy[:, 0], xy[:, 1])
+    slack = 0.3 * np.abs(z.reshape(n, -1)).max(1)[k] + ROOM
+    q = np.concatenate([xy, z[:, None]], 1)
+    rest = np.einsum("mji,mj->mi", s.frame[k], q) + s.centre[k]
+    i = np.arange(c)
+    fan = np.stack([0 * i, 1 + i, 1 + (i + 1) % c], 1)
+    tris = (fan[None] + (np.arange(n) * (c + 1))[:, None, None]).reshape(-1, 3)
+    return {"rest": rest, "tris": tris, "normals": s.frame[k, 2], "h_in": s.deep[k] + slack, "h_out": 1.25 * s.height[k] + slack}
+
+
+def solid_mesh(s: Stones, rings: int = 4) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The stones' tops as a light mesh for the live views: (points, triangles, which stone each point is of)."""
+    n, c = len(s), SIDES // 2
+    a = AROUND[::2]
+    t = np.linspace(0, 1, rings + 1)[1:] * np.pi / 2
+    size = (np.sin(t) ** FULL + np.cos(t).clip(0) ** FULL) ** (-1 / FULL)
+    rho, up = np.sin(t) * size, np.cos(t).clip(0) * size
+    x = (a[None, None, :, 0] * rho[None, :, None] * s.outline[:, None, ::2]).reshape(n, -1)
+    y = (a[None, None, :, 1] * rho[None, :, None] * s.outline[:, None, ::2]).reshape(n, -1)
+    z = (up[None, :, None] * s.height[:, None, None] * np.ones((1, 1, c))).reshape(n, -1)
+    x, y = np.c_[np.zeros(n), x], np.c_[np.zeros(n), y]
+    z = np.c_[s.height, z]
+    k = np.repeat(np.arange(n), 1 + rings * c)
+    q = np.stack([x.ravel(), y.ravel(), z.ravel()], 1)
+    q[:, 2] += sag(s, k, q[:, 0], q[:, 1])
+    i, j = np.arange(c), (np.arange(c) + 1) % c
+    tris = [np.stack([0 * i, 1 + i, 1 + j], 1)]
+    for r in range(rings - 1):
+        p0, p1 = 1 + r * c, 1 + (r + 1) * c
+        tris += [np.stack([p0 + i, p1 + i, p1 + j], 1), np.stack([p0 + i, p1 + j, p0 + j], 1)]
+    one = np.concatenate(tris)
+    return np.einsum("mji,mj->mi", s.frame[k], q) + s.centre[k], (one[None] + (np.arange(n) * (1 + rings * c))[:, None, None]).reshape(-1, 3), k

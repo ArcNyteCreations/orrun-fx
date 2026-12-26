@@ -164,7 +164,12 @@ def _paint(doc: Doc, scene, rec=None) -> None:
     named |= {f"{c.name}_skin": "skin" for c in getattr(scene, "characters", [])}
     worn = outfit_pieces(scene)
     named |= {k: k for k in worn}
-    parts = getattr(rec, "cloth_parts", {})
+    parts = dict(getattr(rec, "cloth_parts", {}))
+    from ..core.cache import stones_of
+
+    for name, (_who, hide) in stones_of(scene).items():  # files that keep no colour a point get the stones sorted by theirs
+        named[name] = name
+        worn[name], parts[name] = hide.palette()
     by_ident = {_ident(k): v for k, v in named.items()}
     known: dict[str, int] = {}
     for i, n in enumerate(doc.nodes):

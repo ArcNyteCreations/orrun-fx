@@ -13,9 +13,10 @@ from typing import TYPE_CHECKING, Any
 
 from .armor_commands import ARMOR_EDITS, ARMOR_READS, ArmorCommands
 from .creator_commands import characters_dir
+from .hide_commands import HIDE_EDITS, HIDE_READS, PATTERN_FILES, HideCommands
 
-DRESS_READS = ("list_outfits", "list_ages", *ARMOR_READS)
-DRESS_EDITS = ("character_outfit", "character_facial_hair", "change_person", *ARMOR_EDITS)
+DRESS_READS = ("list_outfits", "list_ages", *ARMOR_READS, *HIDE_READS, *PATTERN_FILES)  # (a pattern is a file of its own: the scene is never touched)
+DRESS_EDITS = ("character_outfit", "character_facial_hair", "change_person", *ARMOR_EDITS, *HIDE_EDITS)
 
 
 def _err(msg: str):
@@ -56,7 +57,7 @@ def _rescaled(channels: dict, k: float) -> dict:
     return out
 
 
-class DressCommands(ArmorCommands):
+class DressCommands(ArmorCommands, HideCommands):
     """Mixed into the Engine (through ``PerformCommands``)."""
 
     if TYPE_CHECKING:
