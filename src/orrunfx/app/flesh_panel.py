@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -134,10 +135,18 @@ class FleshPanel(QWidget):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 4, 4, 8)
         lay.setSpacing(8)
+        self.when_on: list[QWidget] = []  # what only means something while the muscles are switched on
         for make in (self._layer_rows, self._part_rows, self._feel_rows, self._test_rows):
+            box = QWidget()
+            rows = QVBoxLayout(box)
+            rows.setContentsMargins(0, 0, 0, 0)
+            rows.setSpacing(8)
             if make != self._layer_rows:
-                lay.addWidget(_line())
-            make(lay)
+                rows.addWidget(_line())
+            make(rows)
+            lay.addWidget(box)
+            if make in (self._feel_rows, self._test_rows):
+                self.when_on.append(box)
         lay.addStretch(1)
         self.reload()
 
@@ -160,9 +169,7 @@ class FleshPanel(QWidget):
         self.final_btn.setChecked(True)
         row.addStretch(1)
         self.pose_btn = _button("Pose", "Go to posing: drag hands, feet and joints; the muscles follow when the shot is baked", self.pose)
-        self.remove_btn = _button("Switch off", "Back to the plain skin; the fitted bones and muscles are kept for next time", lambda: self._send("flesh_remove"))
         row.addWidget(self.pose_btn)
-        row.addWidget(self.remove_btn)
         lay.addLayout(row)
 
     def _layer_rows(self, lay) -> None:
@@ -172,7 +179,7 @@ class FleshPanel(QWidget):
         row.setSpacing(4)
         self.layers: dict[str, QPushButton] = {}
         for k, label, tip in (("skin", "Skin", "The body as it is seen"), ("fat", "Fat", "The fat under the skin"), ("breasts", "Soft", "Soft parts: breasts, and male genitals when the mesh has them"),
-                              ("muscles", "Muscles", "Every muscle; click one to see what it does"), ("bones", "Bones", "The skeleton; click a bone to pose with it")):
+                              ("muscles", "Muscle", "Every muscle; click one to see what it does"), ("bones", "Bone", "The skeleton; click a bone to pose with it")):
             b = self.layers[k] = QPushButton(label)
             b.setCheckable(True)
             b.setChecked(k == "skin")
@@ -181,7 +188,7 @@ class FleshPanel(QWidget):
             b.clicked.connect(lambda _=False, k=k: self._peel(k))
             b.toggled.connect(self.show_layers)
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            b.setStyleSheet("padding-left: 4px; padding-right: 4px;")
+            b.setStyleSheet("padding-left: 2px; padding-right: 2px; min-width: 0px;")
             row.addWidget(b)
         lay.addLayout(row)
 
@@ -229,13 +236,13 @@ class FleshPanel(QWidget):
     def _part_rows(self, lay) -> None:
         lay.addWidget(_head("One muscle or bone"))
         self.part_box = QComboBox()
-        self.part_box.addItem("Click one in the view, or pick here", None)
+        self.part_box.addItem("Click one, or pick here", None)
         for n in [*SOFT, *sorted(OWN, key=plain)]:
             self.part_box.addItem(plain(n), n)
         self.part_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.part_box.setMinimumContentsLength(16)
         self.part_box.setAccessibleName("One muscle")
-        self.part_box.activated.connect(lambda i: self.pick(self.part_box.itemData(i)))
+        self.part_box.activated.connect(lambda i: (self.pick(self.part_box.itemData(i)), self.face_part()))
         lay.addWidget(self.part_box)
         self.part_about = _faint()
         lay.addWidget(self.part_about)
@@ -319,7 +326,13 @@ class FleshPanel(QWidget):
             lay.addLayout(under)
             self.tests[m] = (dot, what, see, fix, run)
         self.bake_btn = _button("Bake the shot", "Work the whole shot out with muscles, fat and skin, like any other simulation", lambda: self.win.bake())
-        lay.addWidget(self.bake_btn)
+        self.remove_btn = _button("Switch off", "Back to the plain skin; the fitted bones and muscles are kept for next time", lambda: self._send("flesh_remove"))
+        end = QHBoxLayout()
+        end.addWidget(self.bake_btn)
+        end.addStretch(1)
+        end.addWidget(self.remove_btn)
+        lay.addSpacing(8)
+        lay.addLayout(end)
 
     # -- state ----------------------------------------------------------------------------------------------------
     def _character(self) -> str | None:
@@ -368,12 +381,13 @@ class FleshPanel(QWidget):
         self._loading = True
         try:
             can = idle and bool(d) and not d.get("refusal")
+            fitted = bool(d.get("fitted"))
             if on and d["quality"] in ("draft", "final") and self.sender() not in (self.draft_btn, self.final_btn):
                 (self.final_btn if d["quality"] == "final" else self.draft_btn).setChecked(True)
             self.step = "setup" if not on or not d["built"] or d["quality"] != self.quality() else "test" if len(found) < len(MOVES) else "bake"
             if on and d["quality"] == "custom" and d["built"] and self.sender() not in (self.draft_btn, self.final_btn):
                 self.step = "test" if len(found) < len(MOVES) else "bake"
-            self.setup_btn.setText({"setup": "Put in muscles" if not on else "Put them in again" if not d["built"] else f"Change to {'best' if self.quality() == 'final' else 'quick'}",
+            self.setup_btn.setText({"setup": "Switch the muscles on" if not on and fitted else "Put in muscles" if not on else "Put them in again" if not d["built"] else f"Change to {'best' if self.quality() == 'final' else 'quick'}",
                                     "test": "Try the test poses", "bake": "Bake the shot"}[self.step])
             self.setup_btn.setEnabled(can)
             for b in (self.draft_btn, self.final_btn):
@@ -385,7 +399,8 @@ class FleshPanel(QWidget):
             self.pose_btn.setVisible(bool(d))
             self.remove_btn.setVisible(on)
             self.remove_btn.setEnabled(idle and on)
-            fitted = bool(d.get("fitted"))
+            for w in self.when_on:
+                w.setVisible(on)
             for k in UNDER_SKIN:
                 self.layers[k].setEnabled(fitted)
                 if not fitted:
@@ -495,11 +510,30 @@ class FleshPanel(QWidget):
                     self.layers[k].setChecked(want)
         self._show()
 
+    def face_part(self) -> None:
+        """Turn the view to the side of the body the picked part lies on, near enough to see it."""
+        a, layers = next(iter(self._held.values()), None), self.win.viewport.flesh_layers.get(self.name, {})
+        got = a.part_tris(self.part) if a is not None and self.part else None
+        if got is None or got[0] not in layers:
+            return
+        pts, cam = layers[got[0]][0], self.win.viewport.camera
+        own = pts[np.unique(got[1])]
+        mid, lo, hi = own.mean(0), own.min(0), own.max(0)
+        near = pts[np.abs(pts[:, 2] - mid[2]) < 0.03]  # the limb or trunk at that height, on that side
+        near = near[np.linalg.norm(near[:, :2] - mid[:2], axis=1) < 0.12]
+        out = (mid - (near.mean(0) if len(near) else pts.mean(0)))[:2]
+        if np.linalg.norm(out) < 0.004:
+            out = np.array([0.0, -1.0])
+        cam.yaw, cam.pitch = float(np.arctan2(-out[1], -out[0])), np.radians(8.0)
+        room = np.maximum(hi - lo, 0.2) / 2
+        cam.frame(mid - room, mid + room)
+        self.win.viewport.update()
+
     def clicked(self, o, d) -> bool:
         """A click in the view with the skin off: the part under it, or none."""
         a = next(iter(self._held.values()), None)
         layers = self.win.viewport.flesh_layers.get(self.name, {})
-        if a is None or self.name in self.win.viewport.hidden or layers.get("skin", True) or not self.info.get("on"):
+        if a is None or self.name in self.win.viewport.hidden or layers.get("skin", True) or not self.info.get("fitted"):
             return False
         from .picking import ray_triangle_hit
 

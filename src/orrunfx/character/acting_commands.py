@@ -108,15 +108,14 @@ class ActingCommands:
         # layers go on playing on top of new keys, except the posture that belongs to the keys before
         bare = dataclasses.replace(c, layers=[x for x in c.layers if x["name"] == POSTURE])
         root = root_at(bare, t)
-        x, y, _z, yaw = root or (0.0, 0.0, 0.0, 0.0)
-        start = np.array([x, y]) + (M.rz(math.radians(yaw)) @ b.pelvis)[:2]
+        yaw = root[3] if root else 0.0
+        q = np.asarray(pose_dofs(lim, pose_at(bare, t, lim)), float).reshape(-1) if times else np.zeros(lim.D)
+        was = M.now(b, q, root)
+        start = np.round(was.pel[0, :2], 4)  # to a tenth of a millimetre: keys are rounded, and put on again it must not creep
         fresh = not times or (clean and min(times) >= t - 1e-6)
         if fresh:
             was = M.stand_at(b, "stand", start, math.radians(yaw))
             q = np.zeros(lim.D)
-        else:
-            q = np.asarray(pose_dofs(lim, pose_at(bare, t, lim)), float).reshape(-1)
-            was = M.now(b, q, root)
         return _Mover(c, lim, b, fps, t, fresh, q, was, start)
 
     def _move(self, m: _Mover, a: M.Acting, label: str, release: bool = False) -> dict[str, Any]:

@@ -765,17 +765,22 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         """What lies under the skin of the characters the Flesh panel looks into, and the part being edited lit up."""
         for name, layers in self.flesh_layers.items():
             lit = layers.get("part", (None, None, None))
-            for k in ("bones", "muscles", "breasts", "fat", "tested"):
-                if name in self.undrawn or k not in layers:
+            only = self._alone is not None and lit[0] == "muscles"  # the line of what is selected goes round the picked muscle
+            for k in ("bones", "breasts", "fat", "tested", "muscles"):
+                if name in self.undrawn or k not in layers or (only and k != "muscles"):
                     continue
                 pts, tris = layers[k]
                 nrm, base = self._vertex_normals(f"flesh:{k}:{name}", pts, tris), _rgb("char.clay" if k == "tested" else f"flesh.{k}")
+                see = {}
+                if k == lit[0]:
+                    tris = lit[2]
+                    if k == "muscles":  # a deep one is seen through those over it
+                        see = {"veil": 0.75, "state": State(blend=True, depth_write=False, cull="back", normals=False)}
+                if len(tris) and not only:
+                    self._mesh(pts, nrm, tris, base=base, **see, **self._film_material("clay"))
                 if k == lit[0]:
                     self._mesh(pts, nrm, lit[1], base=tuple(0.35 * b + 0.65 * a for b, a in zip(base, _rgb("active"), strict=True)),
                                **self._film_material("clay"))
-                    tris = lit[2]
-                if len(tris):
-                    self._mesh(pts, nrm, tris, base=base, **self._film_material("clay"))
 
     def _draw_ghosts(self) -> None:
         ghosts = getattr(self, "live_ghosts", None)

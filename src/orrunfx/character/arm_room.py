@@ -180,7 +180,7 @@ def steady(v: np.ndarray, fps: float) -> np.ndarray:
     """The turns (F, 3) without jumps from frame to frame, held a little before and after they are asked for."""
     if len(v) < 3 or not v.any():
         return v
-    n = max(1, round(0.07 * fps))
+    n = max(1, round(0.10 * fps))
 
     def hull(x):
         return gaussian_filter1d(
