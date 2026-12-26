@@ -235,7 +235,7 @@ def _two_way_reason(scene, g: Group) -> str:
     for other, r in two_way:
         objs = {"rigid": [x.name for x in scene.rigid_boxes], "hair": [x.name for x in getattr(scene, "hair", [])],
                 "field": [x.name for x in getattr(scene, "field_colliders", []) or []],
-                "gas": [x.name for x in scene.gas_domains], "fluid": [x.name for x in scene.fluids],
+                "gas": [x.name for x in scene.gas_domains],
                 "mpm": [x.name for x in getattr(scene, "mpm_bodies", [])]}.get(other, [])
         if not objs or any(o not in b for o in objs):
             return f"coupled to {other} (place unknown)"

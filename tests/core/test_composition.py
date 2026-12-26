@@ -80,7 +80,7 @@ def test_sublayer_override_is_sparse_and_follows_the_layer(tmp_path):
     assert out["layers"] == [str(tmp_path / "base.orrun")]
     b = _boxes(again)
     assert b["heavy"].density == 2500.0 and b["neutral"].density == 1111.0 and "light" not in b
-    assert again.scene.fluids  # the layer's water came through
+    assert again.scene.liquid_bodies  # the layer's water came through
 
 
 def test_a_layer_loop_and_a_missing_layer_are_refused(tmp_path):
@@ -333,7 +333,7 @@ def test_scene_held_parts_survive_a_layer_save(tmp_path):
     again = Engine()
     again.load_scene(str(tmp_path / "shot.orrun"))
     after = {k: v for k, v in again.scene.to_dict().items() if k in before}
-    assert after == before and again.scene.coupling == coupling and again.scene.fluids
+    assert after == before and again.scene.coupling == coupling and again.scene.liquid_bodies
 
 
 def test_deletes_wait_for_their_target_and_placement_ids_are_reserved(tmp_path):

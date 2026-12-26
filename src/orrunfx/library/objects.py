@@ -25,7 +25,7 @@ from .store import LibraryError
 
 # A placed node's own position settings (others are moved by a Transform node after them, or can't be moved).
 MOVES = {"rigid_box": ("position",), "breakable": ("position", "impact"), "pyro_preset": ("position",), "gas_source": ("center",), "force": ("position",),
-         **{k: ("lo", "hi") for k in ("fluid_block", "tank", "gas_domain", "mpm_domain", "mpm_body", "liquid_body")}}
+         **{k: ("lo", "hi") for k in ("tank", "gas_domain", "mpm_domain", "mpm_body", "liquid_body")}}
 MOVER = {"field": ("field_transform", "field"), "geometry": ("transform_geometry", "geometry")}
 SPLIT = "."  # a preset's parts are named after it: campfire.fire
 

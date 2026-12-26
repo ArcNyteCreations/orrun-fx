@@ -12,7 +12,7 @@ from test_activity import AT_A, AT_B, fire_far_away, villages
 
 from orrunfx.core.activity import Activity
 from orrunfx.core.simulation import Simulation
-from orrunfx.scene.scene import Attachment, FluidBlock, Garment, Panel, Scene, Settings, Tank
+from orrunfx.scene.scene import Attachment, LiquidBody, Garment, Panel, Scene, Settings, Tank
 
 wp.config.quiet = True
 
@@ -93,25 +93,25 @@ def pond_far_away() -> Scene:
     """Falling boxes in village A, a block of water in a tank in village B."""
     s = villages()
     s.tank = Tank((99.5, -0.5, 0.0), (100.5, 0.5, 1.0))
-    s.fluids.append(FluidBlock("water", (99.5, -0.5, 0.0), (99.9, 0.5, 0.4), spacing=0.05))
+    s.liquid_bodies.append(LiquidBody("water", lo=(99.5, -0.5, 0.0), hi=(99.9, 0.5, 0.4), cell=0.05))
     return s
 
 
 @pytest.mark.usefixtures("vulkan")
 def test_liquid_out_of_view_freezes_and_catches_up():
     sim = Simulation(pond_far_away())
-    f = sim.solvers["fluid"]
+    f = sim.solvers["liquid"]
     sim.step(1)
-    sim.set_views([AT_A], policies={"fluid": "catch_up"})
+    sim.set_views([AT_A], policies={"liquid": "catch_up"})
     sim.step(1)
-    x0 = f.x.numpy().copy()
+    x0 = f.positions().copy()
     sim.step(3)
-    np.testing.assert_array_equal(f.x.numpy(), x0)  # the dam waits
-    assert f.frozen and f.missed == pytest.approx(3 / 24) and sim.stats()["fluid"]["frozen"]
+    np.testing.assert_array_equal(f.positions(), x0)  # the dam waits
+    assert f.frozen and f.missed == pytest.approx(3 / 24) and sim.stats()["liquid"]["frozen"]
     sim.set_views([AT_B])
     sim.step(1)
     assert not f.frozen and f.missed == 0.0 and f.catch_up_steps > 0
-    assert np.isfinite(f.x.numpy()).all() and f.x.numpy()[:, 0].max() > x0[:, 0].max() + 0.02  # it broke
+    assert np.isfinite(f.positions()).all() and f.positions()[:, 0].max() > x0[:, 0].max() + 0.02  # it broke
 
 
 def two_curtains() -> Scene:

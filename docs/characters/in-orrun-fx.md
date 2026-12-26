@@ -98,7 +98,7 @@ other solvers as `MeshColliders` (`orrunfx.coupling.interfaces`). Coupling rules
 
 | Rule | Mode | Effect |
 | --- | --- | --- |
-| `character -> fluid` | one_way | SPH particles stay outside the skin and leave it with its velocity, with friction |
+| `character -> liquid` | one_way | Water stays outside the skin and leaves it with its velocity, with friction |
 | `rigid -> character` | lagged | boxes land and rest on the skin: the character takes the boxes and hands back contact forces (springs and dampers at 26 points per box, Coulomb friction) |
 | `character -> cloth` | one_way | ZOZO gets the character's skin through the whole shot ahead of time (last key plus a second); VBD takes a character that holds still |
 

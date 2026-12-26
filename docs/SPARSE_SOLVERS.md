@@ -25,8 +25,7 @@ Three tools, in the order to reach for them:
   results with sleeping on or off (CPU, and GPU in repeatable mode). Each PR has a test for it.
 - **Wake before it matters.** Waking runs on the device, inside the frame, before the solve that needs
   the part (rigid: right after collision detection). Deciding to sleep runs on the host once a frame,
-  between frames (`end_frame`, called by the scheduler outside any recorded frame graph), so frame graphs
-  keep working.
+  between frames (`end_frame`, called by the scheduler).
 - **A sleeper keeps what it reads out.** Joint and glue forces, stats and caches keep the values they had
   when the part fell asleep.
 - **Measured gate.** Each PR shows speed and memory on a busy scene, before and after, with
@@ -180,25 +179,6 @@ multigrid level count follows the larger of the nominal box and the tiles' own e
 the levels it had. Gates in tests/gas/test_open_domain.py; an open domain whose smoke stays inside the old box
 gives the old boxed result bit for bit on both engines (index_gate scenes run on main and the branch).
 
-## SPH colliders
-
-`solvers/sph_fluid.py`. With 8 or more colliders, their bounds go into a `wp.Bvh` refit every substep, and each
-particle walks only the colliders whose bounds hold it, lowest index first (`_next_collider`), which is the
-order of the old loop over all of them, so results are bit-identical (tests compare both paths on boxes and on
-glass shards). The bounds must hold every point a particle counts as touching: for a fracture piece that is
-its hull with every face moved out by the particle radius, whose sharp corners reach much further than the
-radius (`padded_radius`; a plain radius pad was not exact).
-
-| 3,240 particles, CPU, fluid steps per frame | Before | After |
-| --- | ---: | ---: |
-| 1 box | 148 ms | 148 ms |
-| 100 boxes away from the water | 246 ms | 154 ms |
-| 400 boxes away from the water | 450 ms | 163 ms |
-
-Left for later: the hash grid's table is sized by the tank (one cell per smoothing length per axis), which only
-matters for town-sized tanks; it waits for the compiled core's particle chunks (sorted by cell) so the neighbour
-search and the collider walk can both use chunk bounds.
-
 ## View- and influence-driven activation (living town)
 
 Tora (Dec 12): in a whole town, simulations should use the GPU only when they are in view, or when they
@@ -263,7 +243,7 @@ village B; the camera on village A. **466 ms a frame with every region running, 
 
 ### Policies and more regions (Dec 13, second step)
 
-`Simulation.set_views(views, policies={"gas": "proxy", "fluid": "catch_up"})` picks a policy per solver
+`Simulation.set_views(views, policies={"gas": "proxy", "liquid": "catch_up"})` picks a policy per solver
 (`Activity.policies`; they stay until changed, `always=` is per call). A solver lists what it can do in
 `offscreen_policies`; anything else falls back to `freeze`, which stays the default everywhere until the
 proxies are judged against full runs on real shots.
@@ -272,13 +252,12 @@ proxies are judged against full runs on real shots.
 | --- | --- | --- |
 | rigid | busy islands | freeze |
 | gas | one per domain | freeze, catch_up, proxy |
-| SPH liquid | one per tank (particle chunks come with the compiled core's store) | freeze, catch_up |
+| Water | one: one pressure solve (never the sea or a river) | freeze, catch_up |
 | VBD cloth | one per garment or strap (none while sewing) | freeze |
 | hair | one per hair object | freeze, catch_up |
 | characters | one per character | freeze, catch_up |
 
-- **catch_up**: frozen the same way, the missed time is counted between frames (a replayed frame graph runs
-  no Python), and once relevant the solver runs it at its own stable step, at most `catch_up_frames` (4)
+- **catch_up**: frozen the same way, the missed time is counted, and once relevant the solver runs it at its own stable step, at most `catch_up_frames` (4)
   missed frames per shown frame, between frames, with colliders and sources as they are now. The liquid
   drops the reaction pushes of caught-up time (the bodies did not step through it). `stats()["activity"]`
   shows `catching_up` seconds. Not "big steps", as first planned: every solver here has a stability limit.
@@ -290,7 +269,6 @@ proxies are judged against full runs on real shots.
   (as at frame 0), a look-ahead before it is seen. catch_up runs the missed flesh frames instead.
 - **cloth**: a frozen piece's vertices are inactive (like sleep) with its velocity kept aside; frozen pieces
   never count as still, so they never fall asleep while frozen.
-- A solver whose frame changes (the liquid freezes or thaws) makes the scheduler record its frame graph again.
 
 Tests: `tests/solvers/test_activity_policies.py` (each policy and region kind, fall-back, no views = no
 change).

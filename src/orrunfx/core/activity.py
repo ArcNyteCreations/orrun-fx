@@ -137,13 +137,11 @@ class Activity:
             self._all_relevant()
         return self.on
 
-    def _all_relevant(self) -> bool:
-        changed = False
+    def _all_relevant(self) -> None:
         for name, s in self.solvers.items():
             if hasattr(s, "set_relevance") and self.last.get(name) is not None:
-                changed |= bool(s.set_relevance(None, self.policy(name)))
+                s.set_relevance(None, self.policy(name))
         self.last = {}
-        return changed
 
     def _catch_up(self, frame_dt: float) -> None:
         budget = self.catch_up_frames * frame_dt
@@ -151,22 +149,21 @@ class Activity:
             if getattr(s, "missed", 0.0) > 0.0 and hasattr(s, "catch_up"):
                 s.catch_up(budget)
 
-    def update(self, frame_dt: float = 1.0 / 24.0) -> bool:
+    def update(self, frame_dt: float = 1.0 / 24.0) -> None:
         """Once a frame, between frames (host): new relevance for every region, handed to the solvers, then
-        catch-up for solvers that are relevant again. Returns whether a solver changed what its frame runs (a
-        recorded frame graph is stale then)."""
+        catch-up for solvers that are relevant again."""
         if not self.on:
-            changed = self._all_relevant() if self.last else False
+            if self.last:
+                self._all_relevant()
             self._catch_up(frame_dt)
-            return changed
-        changed = False
+            return
         parts = []
         for name, s in self.solvers.items():
             if not hasattr(s, "regions"):
                 continue
             if self.policy(name) == "always":
                 if self.last.pop(name, None) is not None:
-                    changed |= bool(s.set_relevance(None, "always"))
+                    s.set_relevance(None, "always")
                 continue
             r = s.regions()
             if len(r):
@@ -180,10 +177,9 @@ class Activity:
             for name, r in parts:
                 levels = rel[k : k + len(r)]
                 k += len(r)
-                changed |= bool(self.solvers[name].set_relevance(levels, self.policy(name)))
+                self.solvers[name].set_relevance(levels, self.policy(name))
                 self.last[name] = levels
         self._catch_up(frame_dt)
-        return changed
 
     def stats(self) -> dict:
         out = {"views": len(self.views), "on": self.on}

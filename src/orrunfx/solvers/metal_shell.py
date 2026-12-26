@@ -198,9 +198,6 @@ class MetalSheetSolver:
             return  # nothing moves; the last reactions stand (reaction_forces reads per step count)
         self.core.step(dt)
 
-    def graph_safe(self) -> bool:
-        return False  # colour lists and weld bookkeeping live on the host
-
     # -- coupling -------------------------------------------------------------------------------------
     def set_colliders(self, source: str, colliders: BoxColliders) -> None:
         """Boxes from every source are pushed together; reactions are split back per source."""

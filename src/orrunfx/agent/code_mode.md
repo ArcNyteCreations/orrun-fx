@@ -101,11 +101,10 @@ look(scene_image(view="front"), "after 48 frames")
 ```python
 new_scene()
 set_tank(lo=[0, 0, 0], hi=[1.6, 0.6, 1.0])
-create_object("fluid_block", name="water", lo=[0, 0, 0], hi=[1.6, 0.6, 0.4], spacing=0.08)
+create_object("liquid_body", name="water", lo=[0, 0, 0], hi=[1.6, 0.6, 0.4], cell=0.08)
 for i, density in enumerate([300, 600, 900, 1200, 1500]):
     create_object("rigid_box", name=f"box{i}", position=[0.2 + 0.3 * i, 0.3, 0.7],
                   half_extents=[0.06, 0.06, 0.06], density=density)
-set_coupling(source="rigid", target="fluid", mode="lagged")
 look(scene_image(view="front"))
 ```
 

@@ -5,6 +5,24 @@ from __future__ import annotations
 
 import gc
 
+import numpy as np
+
+
+def pool(scene, top: float = 0.2, speed: float = 2.0) -> dict:
+    """A still, made-up pool in the scene's tank, as a Snapshot's fields: the Water's surface and its flow (0 to ``speed`` m/s
+    along x). Needs Vulkan (the ``vulkan`` fixture)."""
+    from orrunfx.core.flow_cells import cells_of
+    from orrunfx.mpm.surface import points_store
+
+    gap = 0.03
+    lo, hi = np.array(scene.tank.lo) + 0.5 * gap, np.array(scene.tank.hi) - 0.5 * gap
+    hi[2] = lo[2] + top
+    x = np.stack(np.meshgrid(*[np.arange(lo[i], hi[i], gap) for i in range(3)], indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
+    v = np.zeros_like(x)
+    v[:, 0] = np.linspace(0, speed, len(x))
+    name = scene.liquid_bodies[0].name
+    return {"liquid_surfaces": {name: points_store(x, gap, name)}, "flows": {name: cells_of(x, v, 0.1)}}
+
 
 def free_windows_made_here():
     """Fixture body: close and delete every top-level window made between the setup and the teardown."""

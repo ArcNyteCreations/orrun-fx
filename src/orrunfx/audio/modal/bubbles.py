@@ -121,7 +121,7 @@ class EntrainmentSettings:
     rate: float = 4000.0  # bubbles per second per particle at full trapped-air and energy scores
     ta_min: float = 3.0  # m/s of folding motion below which no air is caught
     ta_max: float = 20.0
-    ke_min: float = 0.5  # J/kg (v^2/2): water slower than 1 m/s does not trap air (and SPH settling stays silent)
+    ke_min: float = 0.5  # J/kg (v^2/2): water slower than 1 m/s does not trap air (and a settling pool stays silent)
     ke_max: float = 8.0
     surface_fraction: float = 0.75  # a particle with fewer neighbours than this fraction of the interior is at the surface
     excitation: float = 0.01  # initial wall displacement as a fraction of the radius (Longuet-Higgins: ~0.01)

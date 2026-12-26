@@ -8,27 +8,13 @@ fixed (the order they were registered) so runs are repeatable.
 
 Solvers with ``substeps = 0`` are driven by time instead (keyframed
 colliders): before each interval they get ``advance_to(t)``.
-
-Frame graphs: a frame is hundreds of small kernel launches (about 2,300 for
-the gate scene), and on a fast GPU launching them from Python costs more than
-running them. When every solver says its frame can be replayed
-(``graph_safe()``), the second frame is recorded once as a Warp graph and
-every later frame replays it with one launch. The first frame always runs
-directly: it compiles kernels and lets solvers create their buffers. If
-recording fails, the run rewinds to the start, steps that frame again
-directly and stays direct.
 """
 
 from __future__ import annotations
 
-import logging
 import math
 
-import warp as wp
-
 from .coupler import Coupler
-
-log = logging.getLogger(__name__)
 
 MIN_SYNC_FPS = 24.0  # coupling handovers never happen less often than at 24 fps
 
@@ -40,7 +26,6 @@ class Scheduler:
         coupler: Coupler,
         fps: float,
         sync_steps: int | None = None,
-        graphs: bool = False,
         handovers: int = 0,
     ):
         """``handovers``: the fewest sync steps a frame (0: as the solvers' substeps give)."""
@@ -65,16 +50,7 @@ class Scheduler:
                 tell(self.frame_splits())
         self.frame = 0
         self.time = 0.0
-        self.graphs = bool(graphs) and self.can_graph()
         self.activity = None
-        self.graph = None  # the recorded frame, once there is one
-        self.graph_frames = 0  # frames run by replaying it (for stats and tests)
-
-    def can_graph(self) -> bool:
-        """Every solver steps by substeps (no keyframed time) and can replay a recorded frame."""
-        if self.timed:
-            return False
-        return all(getattr(s, "graph_safe", lambda: False)() for s in self.solvers.values())
 
     @property
     def frame_dt(self) -> float:
@@ -97,48 +73,13 @@ class Scheduler:
         return n
 
     def step_frame(self) -> None:
-        if not self.graphs or self.frame == 0:
-            self._run_frame()
-        elif self.graph is None and not self._record():
-            pass  # _record stepped the frame directly
-        else:
-            wp.capture_launch(self.graph)
-            self._advance_clock()
-            self.graph_frames += 1
-        self._end_frame()
-
-    def _end_frame(self) -> None:
-        """Host work between frames, never recorded into a graph: solvers put still parts to sleep here
-        (docs/SPARSE_SOLVERS.md). Waking happens inside the frame, on the device."""
-        for s in self.solvers.values():
+        self._run_frame()
+        for s in self.solvers.values():  # between frames: solvers put still parts to sleep (docs/SPARSE_SOLVERS.md)
             end = getattr(s, "end_frame", None)
-            if end is not None and end(self.frame_dt):
-                self.graph = None  # the solver's frame changed (particles born): record it again
-        if self.activity is not None and self.activity.update(self.frame_dt):
-            # off-screen regions froze or thawed (core/activity.py; a no-op without views): a solver's frame now
-            # runs other kernels, so record the frame again
-            self.graph = None
-
-    def _record(self) -> bool:
-        """Record one frame as a graph. On failure rewind, redo the frame directly and stop using graphs."""
-        frame, t = self.frame, self.time
-        try:
-            with wp.ScopedCapture() as capture:
-                self._run_frame()
-        except Exception as exc:  # noqa: BLE001 - any failure means "run this scene directly"
-            log.warning("frame graph not available (%s); stepping directly", exc)
-            self.graphs = False
-            target = frame + 1
-            self.reset()
-            while self.frame < target:
-                self._run_frame()
-                if self.frame < target:  # host work between frames (births, sleep); step_frame ends the last
-                    self._end_frame()
-            return False
-        # recording ran the Python side of the frame but no kernels: put the clock back, replay does both
-        self.frame, self.time = frame, t
-        self.graph = capture.graph
-        return True
+            if end is not None:
+                end(self.frame_dt)
+        if self.activity is not None:
+            self.activity.update(self.frame_dt)
 
     def _advance_clock(self) -> None:
         syncs = self.sync_steps * self.frame_splits()
@@ -186,6 +127,5 @@ class Scheduler:
     def reset(self) -> None:
         for s in self.solvers.values():
             s.reset()
-        self.graph = None  # reset gives solvers new state buffers; record again after the first frame
         self.frame = 0
         self.time = 0.0

@@ -14,6 +14,7 @@ def module_mode(name):
     return wp.get_module_options(sys.modules[name])["deterministic"]
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("repeatable", [False, True])
 def test_setting_reaches_every_solver(repeatable):
     e = Engine()
@@ -23,7 +24,7 @@ def test_setting_reaches_every_solver(repeatable):
     e.step(1)
     want = wp.DeterministicMode.RUN_TO_RUN if repeatable else wp.DeterministicMode.NOT_GUARANTEED
     assert determinism.is_repeatable() is repeatable and wp.config.deterministic == want
-    assert module_mode("orrunfx.solvers.sph_fluid") == want
+    assert module_mode("orrunfx.coupling.coupler") == want
 
 
 # Modules whose atomics are exact in any order (integer counts); everything else with atomic_add/atomic_sub must

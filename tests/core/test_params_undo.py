@@ -34,7 +34,7 @@ def test_fluid_corners_must_stay_ordered(engine):
     with pytest.raises(CommandError, match="above lo"):
         engine.set_param("water", "hi", [1.2, 0.6, 0.0])
     with pytest.raises(CommandError, match="above lo"):
-        engine.create_object("fluid_block", "bad", lo=[0, 0, 0], hi=[0.1, -0.1, 0.1])
+        engine.create_object("liquid_body", "bad", lo=[0, 0, 0], hi=[0.1, -0.1, 0.1])
     with pytest.raises(CommandError, match="above lo"):
         engine.set_tank([0, 0, 0], [1, 1, 0])
 
@@ -60,7 +60,7 @@ def test_describe_params_is_json(engine):
     json.dumps(d)  # no infinities
     assert d["rigid_box"]["density"]["unit"] == "kg/m³"
     assert d["rigid_box"]["position"]["min"] == -10_000.0  # +-10 km: float32 keeps cm precision
-    assert list(engine.describe_params("fluid_block")) == ["fluid_block"]
+    assert list(engine.describe_params("liquid_body")) == ["liquid_body"]
     with pytest.raises(CommandError):
         engine.describe_params("cloth")
 

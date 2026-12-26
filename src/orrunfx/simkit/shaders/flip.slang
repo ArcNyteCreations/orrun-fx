@@ -3203,6 +3203,11 @@ void ft_fill(uint3 t: SV_DispatchThreadID)
     st3(s.v, i, v);
     for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
     s.flag[i] = LIQUID;
+    if (s.has_heat != 0)  // (what left through a drain here may have been cold, or set)
+    {
+        s.heat->p[2 * i] = s.heat->start;
+        s.heat->p[2 * i + 1] = -1.0;
+    }
 }
 
 void tap_source(FlipSim s, float3 x, int by)

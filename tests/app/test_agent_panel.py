@@ -45,7 +45,7 @@ def agent(app, fn):
 
 
 @pytest.fixture
-def window(app, tmp_path, vulkan):
+def window(app, tmp_path, undrawn_water):
     w = MainWindow(end_frame=48)
     w.show()
     w.load_preset("fluid_tank_gate", spacing=0.08, device="cpu")

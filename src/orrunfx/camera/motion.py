@@ -117,8 +117,6 @@ def centres(scene, snap) -> dict[str, np.ndarray]:
         first = sum(1 for x in getattr(scene, "rigid_boxes", ()) if x.solver == "rigid")
         if len(breaks) == 1 and len(b) > first:
             put(breaks[0].name, b[first:])
-    if getattr(snap, "points", None) is not None and len(getattr(scene, "fluids", ())) == 1:
-        put(scene.fluids[0].name, snap.points)
     for name, c in (getattr(snap, "characters", None) or {}).items():
         if c.get("mesh") is not None:
             put(name, c["mesh"]["points"])

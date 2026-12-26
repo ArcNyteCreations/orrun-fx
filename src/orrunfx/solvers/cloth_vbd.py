@@ -890,16 +890,16 @@ class ClothSolver:
         self._region_names = names
         return Regions(np.array(lo, float), np.array(hi, float), np.array(sp))
 
-    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+    def set_relevance(self, levels, policy: str = "freeze") -> None:
         """Freeze dormant pieces (vertices inactive, velocity kept aside) and thaw relevant ones. None thaws all."""
         if self._flags0 is None:
-            return False
+            return
         names = getattr(self, "_region_names", [])
         want = set() if levels is None else {n for n, lv in zip(names, levels, strict=True) if int(lv) == 0}
         want |= {n for n in self.frozen if n not in names and levels is not None}  # not listed: stays as it was
         self.frozen_frames += len(want)
         if want == set(self.frozen):
-            return False
+            return
         v = self.state_0.particle_qd.numpy()
         flags = self.model.particle_flags.numpy()
         for n in want - set(self.frozen):
@@ -913,7 +913,6 @@ class ClothSolver:
             self._quiet[n] = 0.0
         self.model.particle_flags.assign(self._hold_frozen(flags))
         self.state_0.particle_qd.assign(v)
-        return True
 
     @property
     def sewing(self) -> bool:

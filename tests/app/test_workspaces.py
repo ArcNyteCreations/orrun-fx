@@ -39,7 +39,7 @@ def make(app, settings=None):
 
 
 @pytest.fixture
-def window(app, vulkan):
+def window(app, undrawn_water):
     w = make(app)
     yield w
     w.close()

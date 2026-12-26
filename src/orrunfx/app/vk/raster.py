@@ -49,7 +49,7 @@ class State:
     depth_func: str = "less"
 
 
-FILM_PROGRAMS = frozenset({"sky", "ground", "lit", "depth", "glass", "sphere_shadow", "fluid_depth", "tonemap",
+FILM_PROGRAMS = frozenset({"sky", "ground", "lit", "depth", "glass", "sphere_shadow", "tonemap",
                            "field", "sphere_lit", "falling", "haze"})
 OPAQUE = State()
 OVERLAY = State(blend=True, depth_write=False, normals=False)
@@ -112,7 +112,6 @@ class Raster:
                 "lit": ("film.slang", "film_mesh_vs", "lit_fs"), "depth": ("film.slang", "film_mesh_vs", "depth_fs"),
                 "glass": ("film.slang", "film_mesh_vs", "glass_fs"),
                 "sphere_shadow": ("film.slang", "film_sphere_vs", "sphere_shadow_fs"),
-                "fluid_depth": ("film.slang", "film_sphere_vs", "fluid_depth_fs"),
                 "sphere_lit": ("film.slang", "film_sphere_vs", "sphere_lit_fs"),
                 "tonemap": ("film.slang", "film_full_vs", "tonemap_fs"), "night": ("night_view.slang", "night_vs", "night_fs"),
                 "falling": ("film.slang", "falling_vs", "falling_fs"), "haze": ("film.slang", "film_full_vs", "haze_fs"),
@@ -611,7 +610,6 @@ def film_block_defaults(spy, shadow_map, shadow_cmp, wet_map) -> dict:
     return {"light_vp": eye4, "inv_view_proj": eye4, "inv_view": eye4, "inv_proj": eye4,
             "zenith": spy.float4(*g), "horizon": spy.float4(*g), "ground": spy.float4(*g),
             "key_dir": spy.float4(0.35, -0.5, 0.8, 0.0), "key_col": spy.float4(3.0, 3.0, 3.0, 0.0),
-            "absorb": spy.float4(6.0, 2.2, 1.2, 0.0), "scatter": spy.float4(0.06, 0.22, 0.3, 0.0),
             "ground_centre": spy.float4(0, 0, 0, 1), "ground_albedo": spy.float4(0.5, 0.5, 0.5, 0.0),
             "proj_xy": spy.float4(1, 1, 0, 0), "shadow_texel": 0.0, "shadow_offset": 0.0, "rough": 0.5,
             "metallic": 0.0, "linear_base": 0.0, "exposure": 1.0, "fade": 10.0, "ss": 1, "fxaa": 0, "has_shadow": 0,

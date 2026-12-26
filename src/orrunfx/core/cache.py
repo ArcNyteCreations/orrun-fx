@@ -7,7 +7,7 @@ one it keeps frames in memory, as before.
 
 The export goes through OpenUSD (usd-core, core/usd_out.py): arrays are handed over as packed numpy data and
 OpenUSD's C++ writes the file. Blender, Houdini and usdview all open it. Rigid bodies become animated Cube
-xforms, the fluid becomes an animated Points prim, a character's simulated skin an animated
+xforms, the water becomes an animated Points prim, a character's simulated skin an animated
 Mesh on its body mesh's topology.
 """
 
@@ -135,8 +135,9 @@ class CacheRecorder:
                 c, f["dust"], _ = rub
                 f["debris"] = (c["x"], c["r"])
                 f["chunks"] = {k: c[k] for k in ("v", "q", "kind", "id")}
-        if "fluid" in sim.solvers:
-            f["points"] = sim.solvers["fluid"].positions().copy()
+        if "liquid" in sim.solvers:  # (a sea or river has full water only here and there)
+            water = sim.solvers["liquid"]
+            f["points"] = water.positions()[water.flags() < 2]
         worn: dict = {}
         if "character" in sim.solvers:
             ch = sim.solvers["character"]
@@ -261,7 +262,7 @@ class CacheRecorder:
             w.attr(t, "xformOpOrder", "uniform token[]", ["xformOp:translate", "xformOp:scale"])
         boxes = [b for b in scene.rigid_boxes if b.solver == "rigid"]
         # names of fixed prims are kept free, and each later group avoids every name already written
-        idents = _unique_idents(_FIXED + [b.name for b in boxes] + [f.name for f in scene.fluids[:1]])[len(_FIXED):]
+        idents = _unique_idents(_FIXED + [b.name for b in boxes] + [b.name for b in scene.liquid_bodies[:1]])[len(_FIXED):]
 
         def taken() -> list[str]:
             return list(dict.fromkeys(_FIXED + idents + w.children("/World")))
@@ -282,7 +283,7 @@ class CacheRecorder:
         if any("points" in f for f in self.frames):
             fl = w.prim(f"/World/{idents[len(boxes)]}", "Points")
             w.attr(fl, "points", "point3f[]", samples=[(f["frame"], f["points"]) for f in self.frames])
-            w.attr(fl, "widths", "float[]", [scene.fluids[0].spacing])
+            w.attr(fl, "widths", "float[]", [0.5 * min(b.cell for b in scene.liquid_bodies)])
             w.attr(fl, "widths:interpolation", "uniform token", "constant")
         names = list(dict.fromkeys(n for f in self.frames for n in f.get("skins", {})))
         used = taken()

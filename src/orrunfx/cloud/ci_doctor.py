@@ -62,13 +62,13 @@ from typing import Any, Callable, Iterable
 from . import nightly
 
 GITHUB_API = "https://api.github.com"
-# Workflows the doctor looks after. sound-reference and look-test are long by design and started by hand.
+# Workflows the doctor looks after. sound-reference is long by design and started by hand.
 WATCHED = ("tests", "windows-app", "ui-stress", "gpu-tests", "components", "gpu-image", "mutation")
 RETRYABLE = ("tests", "windows-app", "ui-stress", "gpu-tests", "components", "gpu-image",
              "pyro-look", "pod-crash-gate", "renderer-bench", "neural-cloth")
 # Workflows whose runner label includes the attempt number (a fresh pod per attempt): re-run them whole,
 # or the test job would wait for a pod that the skipped start job never made.
-RERUN_WHOLE = ("gpu-tests", "look-test", "pyro-look", "pod-crash-gate", "renderer-bench", "neural-cloth")
+RERUN_WHOLE = ("gpu-tests", "pyro-look", "pod-crash-gate", "renderer-bench", "neural-cloth")
 OVERDUE_FACTOR = 2.5
 OVERDUE_MIN_EXTRA = 20.0  # minutes over the median before a job counts as stuck
 OVERDUE_DEFAULT = 90.0  # minutes, for a job with no successful history yet
@@ -90,7 +90,7 @@ LOCAL_GPU_LABEL = "local-gpu"
 PC_RENDER_LABEL = "gpu-render"
 LOCAL_QUEUE_MAX_MIN = 25.0  # minutes a job may wait for an idle Obelisk before it moves to a pod
 # Workflows whose start job picks Obelisk or a pod again when re-run (orrunfx.cloud.runpod pick).
-# Long look renders (look-test, pyro-look, pod-crash-gate) are left out on purpose: they may be set to wait for the
+# Long look renders (pyro-look, pod-crash-gate) are left out on purpose: they may be set to wait for the
 # PC, and on a pod they would bill for hours.
 REROUTABLE = ("gpu-tests", "slang-render", "renderer-bench", "neural-cloth")
 REROUTE_BUDGET_S = 240.0  # seconds a tick may spend cancelling and re-running stuck GPU runs

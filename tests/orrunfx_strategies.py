@@ -129,11 +129,11 @@ def _arg(engine: Engine, cmd: str, arg: str, so_far: dict) -> st.SearchStrategy:
             return param_value(kind, param)
         return garbage
     if arg in ("lo", "hi"):
-        return param_value("fluid_block", arg)
+        return param_value("liquid_body", arg)
     if arg == "offset":
         return st.one_of(st.lists(st.floats(-0.5, 0.5), min_size=3, max_size=3), st.lists(nasty_floats, max_size=4), garbage)
     if arg in ("source", "target"):
-        return st.one_of(st.sampled_from(["rigid", "fluid"]), garbage)
+        return st.one_of(st.sampled_from(["rigid", "liquid"]), garbage)
     if arg == "mode":
         return st.one_of(st.sampled_from(["one_way", "lagged", "strong"]), garbage)
     if arg == "frame":
@@ -156,7 +156,7 @@ def assert_scene_valid(engine: Engine) -> None:
     assert json.dumps(back.to_dict()) == json.dumps(json.loads(text)), "save -> load is not identical"
     names = engine.scene.object_names()
     assert len(names) == len(set(names)), "duplicate object names"
-    for kind, objs in (("rigid_box", engine.scene.rigid_boxes), ("fluid_block", engine.scene.fluids)):
+    for kind, objs in (("rigid_box", engine.scene.rigid_boxes), ("liquid_body", engine.scene.liquid_bodies)):
         for o in objs:
             assert isinstance(o.name, str)
             for f, spec in P.SPECS[kind].items():
@@ -164,7 +164,7 @@ def assert_scene_valid(engine: Engine) -> None:
                 if isinstance(v, bool) and set(spec.choices or ()) == {"on", "off"}:  # an on/off choice is stored as a bool
                     v = "on" if v else "off"
                 spec.check(f, v)
-            if kind == "fluid_block":
+            if kind == "liquid_body":
                 assert all(a < b for a, b in zip(o.lo, o.hi, strict=True))
     s = engine.scene.settings
     P.SPECS["settings"]["fps"].check("fps", s.fps)

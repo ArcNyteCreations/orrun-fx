@@ -3,21 +3,22 @@ import numpy as np
 import pytest
 
 from orrunfx.core.cache import CacheRecorder, _ident
-from orrunfx.scene.scene import FluidBlock, RigidBox, Scene
+from orrunfx.scene.scene import LiquidBody, RigidBox, Scene
 
 
 class FakeSim:
     def __init__(self, scene):
         self.scene, self.frame = scene, 0
         rigid = type("R", (), {"body_transforms": lambda s: np.array([[1, 2, 3 + self.frame, 0, 0, 0, 1]], np.float32)})()
-        fluid = type("F", (), {"positions": lambda s: np.full((4, 3), float(self.frame), np.float32)})()
-        self.solvers = {"rigid": rigid, "fluid": fluid}
+        fluid = type("F", (), {"positions": lambda s: np.full((4, 3), float(self.frame), np.float32),
+                                "flags": lambda s: np.zeros(4, np.uint32)})()
+        self.solvers = {"rigid": rigid, "liquid": fluid}
 
 
 def scene():
     s = Scene()
     s.rigid_boxes.append(RigidBox("crate 1", (0, 0, 0), (0.1, 0.2, 0.3)))
-    s.fluids.append(FluidBlock("water", (0, 0, 0), (1, 1, 1)))
+    s.liquid_bodies.append(LiquidBody("water", lo=(0, 0, 0), hi=(1, 1, 1)))
     return s
 
 

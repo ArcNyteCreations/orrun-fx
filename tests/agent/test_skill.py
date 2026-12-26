@@ -74,7 +74,7 @@ def test_every_recipe_in_the_guide_runs_through_mcp():
             return {n["id"] for n in graph["nodes"]}
 
     ids = asyncio.run(run())
-    assert {"crate", "row", "rigid_solver", "fluid_solver", "output"} <= ids
+    assert {"crate", "row", "rigid_solver", "liquid_solver", "output"} <= ids
     assert len(recipe_calls()) >= 15
 
 

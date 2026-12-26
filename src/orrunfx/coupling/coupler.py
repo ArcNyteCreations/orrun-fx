@@ -52,7 +52,7 @@ class CouplingMode(str, Enum):
 @dataclass(frozen=True)
 class CouplingRule:
     source: str  # solver providing colliders (e.g. "rigid")
-    target: str  # solver receiving them (e.g. "fluid")
+    target: str  # solver receiving them (e.g. "liquid")
     mode: CouplingMode = CouplingMode.LAGGED
 
     @classmethod

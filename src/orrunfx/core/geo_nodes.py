@@ -9,6 +9,7 @@ nodegraph.py, so cooking stays cached, repeatable and driveable by an agent.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -162,7 +163,20 @@ def _line(ctx, inputs, p):
       outputs=[GEO_OUT],
       summary="One point for each object")
 def _objects_to_points(ctx, inputs, p):
-    """One point per rigid box or fluid on the wire, with its settings as attributes (name, kind, density, v,
+    """One point per rigid box on the wire, with its settings as attributes (name, kind, density, v,
+    scale = half size), so attribute and group nodes can read and change them. Copy to Points turns them back
+    into objects."""
+    b: Bundle | None = inputs["objects"]
+    if b is None:
+        raise GraphError(f"node {ctx.node_id!r}: nothing is wired into 'objects'")
+    return {"geometry": bundle_to_geometry(replace(b, liquid_bodies=()))}
+
+
+@node("objects_to_points", "Objects to Points", "geometry", "geometry", inputs=[Socket("objects", "objects")],
+      outputs=[GEO_OUT], version=2, upgrade=dict,
+      summary="One point for each object")
+def _objects_to_points_v2(ctx, inputs, p):
+    """One point per rigid box or body of water on the wire, with its settings as attributes (name, kind, density, v,
     scale = half size), so attribute and group nodes can read and change them. Copy to Points turns them back
     into objects."""
     b: Bundle | None = inputs["objects"]
@@ -176,15 +190,16 @@ def bundle_to_geometry(b: Bundle | None) -> Geometry:
     Nothing on the wire (a node whose input was just deleted or bypassed) is an empty geometry."""
     if b is None:
         return Geometry.from_points(np.zeros((0, 3)))
-    objs = [*b.rigid_boxes, *b.fluids]
+    waters = [w for w in b.liquid_bodies if w.flow != "drops"]
+    objs = [*b.rigid_boxes, *waters]
     pos, scale, vel, dens, names, kinds, snd = [], [], [], [], [], [], []
     for o in b.rigid_boxes:
         pos.append(o.position), scale.append(o.half_extents), vel.append(o.velocity), dens.append(o.density)
         names.append(o.name), kinds.append("rigid_box"), snd.append(o.sound_material)
-    for f in b.fluids:
+    for f in waters:
         lo, hi = np.asarray(f.lo), np.asarray(f.hi)
         pos.append((lo + hi) / 2), scale.append((hi - lo) / 2), vel.append((0.0, 0.0, 0.0)), dens.append(f.density)
-        names.append(f.name), kinds.append("fluid_block"), snd.append("")
+        names.append(f.name), kinds.append("liquid_body"), snd.append("")
     g = Geometry.from_points(np.asarray(pos, dtype=float).reshape(-1, 3))
     if objs:
         g.set_attrib("point", "scale", np.asarray(scale, dtype=float))
@@ -195,7 +210,7 @@ def bundle_to_geometry(b: Bundle | None) -> Geometry:
         g.set_attrib("point", "sound_material", snd, type="string")
         turns = [tuple(o.rotation) for o in b.rigid_boxes]
         if any(any(t) for t in turns):  # (only where a box is turned: other scenes' points stay as they were)
-            g.set_attrib("point", "rotation", np.array(turns + [(0.0, 0.0, 0.0)] * len(b.fluids), dtype=float))
+            g.set_attrib("point", "rotation", np.array(turns + [(0.0, 0.0, 0.0)] * len(waters), dtype=float))
     return g
 
 

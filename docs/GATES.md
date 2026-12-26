@@ -16,14 +16,14 @@ to the pod's bed, is thrown around inside. Source: `src/orrunfx/gates/pod_crash.
 
 It runs in two passes, because the ZOZO cloth solver takes keyframed colliders only:
 
-1. **Hull and cryo liquid:** Newton rigid bodies and SPH, coupled two-way through the coupler. The pod is a bed
+1. **Hull and cryo liquid:** rigid bodies and Water, coupled two-way through the coupler. The pod is a bed
    with two-piece side walls, nose and tail caps and a two-piece glass canopy resting on it. Nothing joins
    the pieces: in free fall nothing pushes them apart, and the impact throws them off. Each canopy pane is a
    glass `Breakable` (destruction): pre-fractured into about 16 shards glued together (annealed strength,
    x0.1), which fly as a pane and shatter where the crash loads the glue. A gas domain over the crash site (pyro) adds
    dust thrown up under the skidding bed and a fire in the wreck's nose (its power cell) that pours smoke; the
    sources ride on the bed, and the pieces push the gas aside. The pod is full of cryo
-   liquid (which starts moving with the pod: `FluidBlock.velocity`). The hull breaks apart but does not
+   liquid (which starts moving with the pod: `LiquidBody.velocity`). The hull breaks apart but does not
    crumple.
 2. **Pilot, suit and straps (ZOZO):** the pilot is the InsideOut base body (`gates/data/pilot_body.npz`, the
    Anny/MakeHuman collision proxy, Apache-2.0 and CC0), carried by a USD shot whose root transform rides the

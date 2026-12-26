@@ -39,7 +39,7 @@ def test_newer_commit_cancels_older_run(path):
 
 
 # Owned by other threads and still cancelling running push runs; remove a name when fixed.
-MAIN_CANCEL_TODO = {"look-test.yml"}
+MAIN_CANCEL_TODO: set[str] = set()
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)

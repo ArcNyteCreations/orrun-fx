@@ -9,6 +9,8 @@ import pytest
 pytest.importorskip("slangpy")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from orrunfx_windows import pool  # noqa: E402
+
 from orrunfx.app.vk.geometry import look_at, perspective  # noqa: E402
 
 
@@ -73,14 +75,15 @@ def test_renders_scene_and_any_size_off_screen(vk_app):
     from orrunfx.scene.presets import fluid_tank_gate
 
     vp = _view()
-    vp.set_scene(fluid_tank_gate())
+    scene = fluid_tank_gate()
+    scene.rigid_boxes.clear()
+    vp.set_scene(scene)
     vp.set_shading("solid")
-    vp.set_snapshot(Snapshot(0, 0.0, points=np.array([[0.6, 0.3, 0.2]], np.float32),
-                             speeds=np.zeros(1, np.float32)))
+    vp.set_snapshot(Snapshot(0, 0.0, **pool(scene, top=0.9)))
     img = vp.render_to_image()
     assert vp.error is None and img.width() == round(400 * vp.devicePixelRatioF())
     a = _rgb(img)
-    c = a[a.shape[0] // 2, a.shape[1] // 2]  # the centre particle in the fluid colour, not the backdrop
+    c = a[a.shape[0] // 2, a.shape[1] // 2]  # the middle of the water in its colour, not the backdrop
     assert c[2] > 120 and c[2] > c[0]
     small = vp.render_to_image(160, 90)  # thumbnails, playblast, agents: any size, no window needed
     assert (small.width(), small.height()) == (160, 90)
@@ -103,7 +106,7 @@ def test_renders_character_mesh_and_surfels_side_by_side(vk_app):
     sf = _store(n * 0.2 + np.float32([0, 0, 1.0]), n, 0.03, (0.9, 0.3, 0.2))
     vp = _view(size=(600, 300))
     vp.set_shading("solid")
-    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
     vp.character_show = "compare"
     vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": c, "triangles": tris},
                                                         "surfels": sf, "source": "core"}}))
@@ -139,7 +142,7 @@ def test_splat_records_decode_on_the_gpu(vk_app, positions):
     store = _store(centres, None, 0, (0.9, 0.1, 0.1), positions, rot=rots, scale=scales)
     vp = _view(size=(300, 300))
     vp.set_shading("solid")
-    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
     vp.character_show = "surfels"
     vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": None, "surfels": store, "source": "core"}}))
     vp.set_view("front")
@@ -155,16 +158,16 @@ def test_splat_records_decode_on_the_gpu(vk_app, positions):
 
 
 def _fluid_view(shading):
+    from orrunfx.app import view_modes as VM
     from orrunfx.app.worker import Snapshot
     from orrunfx.scene.presets import fluid_tank_gate
 
     vp = _view(size=(480, 320))
     scene = fluid_tank_gate()
     vp.set_scene(scene)
-    lo, hi = np.array(scene.tank.lo), np.array(scene.tank.hi)
-    g = np.stack(np.meshgrid(*[np.linspace(lo[i] + 0.05, (hi[i] - 0.05) if i < 2 else lo[2] + 0.2, 14)
-                               for i in range(3)], indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
-    vp.set_snapshot(Snapshot(0, 0.0, points=g, speeds=np.linspace(0, 2, len(g)).astype(np.float32)))
+    snap = Snapshot(0, 0.0, **pool(scene))
+    snap.points, snap.points_size = VM.water_dots(snap)  # (a hot liquid's: Debug shows them)
+    vp.set_snapshot(snap)
     vp.set_shading(shading)
     return vp, _rgb(vp.render_to_image(480, 320)).astype(float)
 
@@ -250,7 +253,7 @@ def test_field_view_traces_bricks_in_every_mode(vk_app):
         pytest.skip("field nodes need the character core")
     live = GF.live_field("cut", f, fine=False)
     vp = _view(size=(320, 240))
-    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
     vp.show_grid = False
     vp.overlay_field = live
     vp.camera.target = np.array([0.0, 0.0, 0.5])
@@ -297,7 +300,7 @@ def test_a_high_slope_bound_leaves_no_holes(vk_app):
         live.packed = {**live.packed, "lip": lip}
         live.lip = lip
         vp = _view(size=(320, 240))
-        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
         vp.show_grid = False
         vp.overlay_field = live
         vp.camera.target = np.array([0.0, 0.0, 0.05])
@@ -331,7 +334,7 @@ def test_outlines_are_clean(vk_app):
 
     def shot(k):
         vp = _view(size=(320 * k, 240 * k))
-        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
         vp.show_grid = False
         vp.overlay_field = live
         vp.camera.target = np.zeros(3)
@@ -368,7 +371,7 @@ def test_rendered_path_traces_the_displayed_field(vk_app):
     VM.register_renderer(None)
     vp = _view(size=(160, 120))
     assert register() and VM.renderer() is not None  # make_viewport registers Rendered for the Vulkan view
-    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
     vp.overlay_field = live
     vp.camera.target = np.array([0.0, 0.0, 0.5])
     vp.camera.distance = 2.2
@@ -440,7 +443,7 @@ def test_heatmap_temperature_colours_a_box_per_vertex(vk_app):
     from orrunfx.app.worker import Snapshot
 
     box = SimpleNamespace(name="crate", position=(0.0, 0.0, 0.5), half_extents=(0.4, 0.4, 0.4), solver="rigid")
-    scene = SimpleNamespace(tank=None, rigid_boxes=[box], fluids=[])
+    scene = SimpleNamespace(tank=None, rigid_boxes=[box], liquid_bodies=[])
     bodies = np.array([[0.0, 0.0, 0.5, 0, 0, 0, 1.0]], np.float32)
     pts = TH.box_samples(bodies[0][:3], bodies[0][3:], box.half_extents)
     kelvin = (TH.AMBIENT + 600.0 * np.clip((pts[:, 0] + 0.4) / 0.8, 0, 1)).astype(np.float32)  # hot at +x
@@ -487,7 +490,7 @@ def test_character_shows_its_files_colours(vk_app):
     rgb[[2, 5]] = 40, 40, 200
     look = SimpleNamespace(rgb=rgb, live=lambda t: t[:4])
     vp = _view(size=(400, 300))
-    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
     vp.character_show = "mesh"
     vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": pts, "triangles": tris}, "surfels": None,
                                                         "source": "core", "look": look}}))
@@ -618,7 +621,7 @@ def test_window_sheets_are_smooth_and_hidden_by_what_stands_in_front(vk_app, mod
 
     vp = _view(size=(400, 300))
     try:
-        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
         vp.set_shading(mode)
         vp.camera.yaw, vp.camera.pitch, vp.camera.distance = -np.pi / 2 + 0.25, 0.12, 4.0
         vp.camera.target = np.array([0.0, 0.0, 0.5])
@@ -646,7 +649,7 @@ def test_window_sheets_over_rendereds_moving_frames_are_hidden_by_what_the_rays_
 
     vp = _view(size=(400, 300))
     try:
-        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
         vp.set_shading("solid")
         vp.camera.yaw, vp.camera.pitch, vp.camera.distance = -np.pi / 2, 0.0, 4.0
         vp.camera.target = np.array([0.0, 0.0, 0.5])
@@ -675,7 +678,7 @@ def test_window_sheets_sit_right_in_every_view_beside(vk_app):
 
     vp = _view(size=(600, 400))
     try:
-        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+        vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
         vp.set_shading("solid")
         vp.camera.yaw, vp.camera.pitch, vp.camera.distance = -np.pi / 2, 0.0, 4.0
         vp.camera.target = np.array([0.0, 0.0, 0.5])

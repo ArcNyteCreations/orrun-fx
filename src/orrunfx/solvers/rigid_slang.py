@@ -604,9 +604,6 @@ class SlangRigidSolver:
             self.colliders()
             self._mirrored = True
 
-    def graph_safe(self) -> bool:
-        return False  # not Warp work: a recorded Warp graph would leave it out
-
     # -- reports -------------------------------------------------------------------------------------------
     def stats(self) -> dict:
         q = self.body_transforms()

@@ -135,14 +135,14 @@ def test_tens_of_millions_of_particles_on_gpu(millions):
     e = Engine()
     e.set_settings(device=dev)
     e.set_tank([0, 0, 0], [4.0, 2.0, 1.0])
-    e.create_object("fluid_block", "water", lo=[0, 0, 0], hi=[4.0, 2.0, 0.5], spacing=max(spacing, 0.005))
+    e.create_object("liquid_body", "water", lo=[0, 0, 0], hi=[4.0, 2.0, 0.5], cell=max(2 * spacing, 0.01))
     free0 = wp.get_device(dev).free_memory
     t_build = _timed(e.build)
-    n = e.get_scene_stats()["fluid"]["particles"]
+    n = e.get_scene_stats()["liquid"]["particles"]
     t_frame = _timed(e.step, 1)
-    stats = e.get_scene_stats()["fluid"]
+    stats = e.get_scene_stats()["liquid"]
     used_gb = (free0 - wp.get_device(dev).free_memory) / 2**30
     print(f"{n:,} particles: build {t_build:.1f} s, {t_frame:.1f} s/frame, {used_gb:.1f} GB GPU memory")
     assert n >= 0.8 * millions * 1e6
-    assert np.isfinite(stats["mean_density"]) and abs(stats["mean_density"] - 1000) / 1000 < 0.1
+    assert np.isfinite(stats["max_speed"]) and stats["gone"] == 0
     assert e.sim.unstable_solvers() == []

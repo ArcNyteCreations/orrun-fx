@@ -64,10 +64,10 @@ class EditingSession(RuleBasedStateMachine):
         self._edit(self.e.create_object, "rigid_box", name, position=pos, half_extents=he, density=density)
 
     @rule(name=NAMES, lo=VEC, size=st.lists(st.floats(0.05, 1), min_size=3, max_size=3),
-          spacing=st.floats(0.05, 0.2))
-    def add_fluid(self, name, lo, size, spacing):
+          cell=st.floats(0.05, 0.2))
+    def add_water(self, name, lo, size, cell):
         hi = [a + b for a, b in zip(lo, size, strict=True)]
-        self._edit(self.e.create_object, "fluid_block", name, lo=lo, hi=hi, spacing=spacing)
+        self._edit(self.e.create_object, "liquid_body", name, lo=lo, hi=hi, cell=cell)
 
     @precondition(lambda self: self.e.scene.object_names())
     @rule(data=st.data())
@@ -96,7 +96,7 @@ class EditingSession(RuleBasedStateMachine):
     def settings(self, fps, g, seed):
         self._edit(self.e.set_settings, fps=fps, gravity=g, seed=seed)
 
-    @rule(src=st.sampled_from(["rigid", "fluid"]), dst=st.sampled_from(["rigid", "fluid"]),
+    @rule(src=st.sampled_from(["rigid", "liquid"]), dst=st.sampled_from(["rigid", "liquid"]),
           mode=st.sampled_from(["one_way", "lagged", "strong"]), remove=st.booleans())
     def couple(self, src, dst, mode, remove):
         self._edit(self.e.remove_coupling if remove else self.e.set_coupling, src, dst, *(() if remove else (mode,)))

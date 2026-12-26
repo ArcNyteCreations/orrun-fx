@@ -356,6 +356,6 @@ One pull request per finished phase.
 - Glue snaps unless `bend` is above 0.
 - Metal sheets rip only with `tear` above 0. Torn flaps meet solids at their corners, and sheets do not hit each other or
   themselves yet; a torn sheet's USD has no velocities. Sheet parts
-  in a sim-ready USD are still skipped on import. The metal solver runs on the host's step loop (no frame graph).
+  in a sim-ready USD are still skipped on import.
 - Joints are made to the nearest solid; picking the two parts in the viewport comes later.
 - A weld across a whole face is laid along the face's longest direction (a seam), not round its edge.

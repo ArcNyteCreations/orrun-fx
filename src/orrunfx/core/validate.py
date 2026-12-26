@@ -17,7 +17,7 @@ from typing import Any
 
 from . import params as P
 
-SOLVERS = ("rigid", "fluid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather", "force")
+SOLVERS = ("rigid", "liquid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather", "force")
 CHARACTER_TIERS = ("hero", "background", "crowd", "far", "tissue")  # splatchar FleshSettings.preset levels; tissue = orrunfx.flesh
 CLOTH_BACKENDS = ("auto", "vbd", "zozo", "nedo")
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
@@ -76,8 +76,8 @@ def check_vec(value: Any, what: str, n: int = 3) -> tuple[float, ...]:
 
 
 def check_box(lo: Any, hi: Any, what: str) -> None:
-    P.validate("fluid_block", "lo", lo)
-    P.validate("fluid_block", "hi", hi)
+    P.validate("liquid_body", "lo", lo)
+    P.validate("liquid_body", "hi", hi)
     if any(a >= b for a, b in zip(lo, hi, strict=True)):
         raise ValueError(f"{what}: hi {list(hi)} must be above lo {list(lo)} on every axis")
 
@@ -96,16 +96,6 @@ def _on_off(v) -> str:
     return "on" if v else "off"
 
 
-def particle_estimate(fluid) -> int:
-    """Particles a fluid block will be filled with (same lattice as the SPH solver)."""
-    n = 1
-    for a, b in zip(fluid.lo, fluid.hi, strict=True):
-        n *= max(0, math.floor((b - a - fluid.spacing) / fluid.spacing + 1e-9) + 1)
-    return n
-
-
-
-
 def check_engine_settings(values: dict) -> None:
     """The settings among ``values`` that are on or off, or name an engine (every on/off one, so a new one is checked
     too)."""
@@ -121,7 +111,7 @@ def validate_scene(scene, known: set | None = None) -> None:
 
     ``known`` caches objects already checked (by their values), so revalidating a
     10k-object scene after one edit only checks the object that changed."""
-    from ..scene.scene import FluidBlock, RigidBox
+    from ..scene.scene import RigidBox
 
     s = scene.settings
     P.validate("settings", "fps", s.fps)
@@ -146,62 +136,31 @@ def validate_scene(scene, known: set | None = None) -> None:
     if scene.tank is not None:
         check_box(scene.tank.lo, scene.tank.hi, "tank")
     seen: set[str] = set()
-    for objs, cls, kind in ((scene.rigid_boxes, RigidBox, "rigid_box"), (scene.fluids, FluidBlock, "fluid_block")):
-        for o in objs:
-            if not isinstance(o, cls):
-                raise ValueError(f"{kind} entry is not a {cls.__name__}")
-            if not isinstance(o.name, str):
-                check_name(o.name)  # raises
-            if o.name in seen:
-                raise ValueError(f"object {o.name!r} appears twice")
-            seen.add(o.name)
-            key = None
-            if known is not None:
-                key = (cls, *vars(o).values())
-                try:
-                    if key in known:
-                        continue
-                except TypeError:  # unhashable junk inside: check it the slow way
-                    key = None
-            check_name(o.name)
-            if kind == "fluid_block":  # poured rows from a file: (t, x, y, z, mass) numbers each, or none
-                rows = getattr(o, "emit", ())
-                if not isinstance(rows, (list, tuple)) or any(
-                        not isinstance(r, (list, tuple)) or len(r) != 5
-                        or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-                                   for v in r) for r in rows):
-                    raise ValueError(f"fluid {o.name!r}: emit must be a list of [t, x, y, z, mass] rows")
-            spec = "fluid_emitter" if getattr(o, "emit", ()) else kind  # poured liquid has its own limits
-            vals = {f.name: getattr(o, f.name) for f in fields(o) if f.name in P.SPECS[spec]}
-            if "asleep" in vals:
-                vals["asleep"] = _on_off(o.asleep)
-            check_object_params(spec, vals)
-            check_choice(o.solver, SOLVERS, "solver")
-            if kind == "fluid_block":
-                check_box(o.lo, o.hi, f"fluid {o.name!r}")
-                if getattr(o, "material", "none") not in ("", "none") and o.temperature > 0:
-                    from ..destruction.materials import structural
-
-                    melt = structural(o.material).melting_point
-                    if o.temperature < melt:
-                        raise ValueError(f"fluid {o.name!r} starts at {o.temperature:g} K, below {o.material}'s "
-                                         f"melting point ({melt:g} K): it would be solid, not liquid")
-                # poured liquid: about its mass over one particle's (a particle holds ~ density x spacing^3)
-                emit = getattr(o, "emit", ())
-                if not isinstance(emit, (list, tuple)):
-                    raise ValueError(f"fluid {o.name!r}: emit must be a list of rows (time, x, y, z, mass)")
-                for r in emit:
-                    check_vec(r, f"fluid {o.name!r} emit row", 5)
-                    check_number(r[4], f"fluid {o.name!r} emit mass", 0.0, 1e9)
-                poured = sum(r[4] for r in emit) / (o.density * o.spacing ** 3)
-                n = particle_estimate(o) + math.ceil(poured)
-                if n > MAX_PARTICLES:
-                    raise ValueError(f"fluid {o.name!r} would have ~{n:,} particles; the limit is {MAX_PARTICLES:,}"
-                                     " (raise spacing or shrink the block)")
-            if key is not None:
-                if len(known) > 200_000:
-                    known.clear()
-                known.add(key)
+    for o in scene.rigid_boxes:
+        if not isinstance(o, RigidBox):
+            raise ValueError("rigid_box entry is not a RigidBox")
+        if not isinstance(o.name, str):
+            check_name(o.name)  # raises
+        if o.name in seen:
+            raise ValueError(f"object {o.name!r} appears twice")
+        seen.add(o.name)
+        key = None
+        if known is not None:
+            key = (RigidBox, *vars(o).values())
+            try:
+                if key in known:
+                    continue
+            except TypeError:  # unhashable junk inside: check it the slow way
+                key = None
+        check_name(o.name)
+        vals = {f.name: getattr(o, f.name) for f in fields(o) if f.name in P.SPECS["rigid_box"]}
+        vals["asleep"] = _on_off(o.asleep)
+        check_object_params("rigid_box", vals)
+        check_choice(o.solver, SOLVERS, "solver")
+        if known is not None and key is not None:
+            if len(known) > 200_000:
+                known.clear()
+            known.add(key)
     for b in getattr(scene, "breakables", []):
         check_name(b.name)
         if b.name in seen:
@@ -288,8 +247,8 @@ def validate_scene(scene, known: set | None = None) -> None:
         check_choice(r["mode"], COUPLING_MODES, "coupling mode")
         if r["source"] == r["target"]:
             raise ValueError("a solver cannot be coupled to itself")
-        if r["source"] == "field" and (r["target"] not in ("fluid", "gas", "cloth") or r["mode"] != "one_way"):
-            raise ValueError("field colliders push fluid, gas and cloth, one way")
+        if r["source"] == "field" and (r["target"] not in ("liquid", "gas", "cloth") or r["mode"] != "one_way"):
+            raise ValueError("field colliders push water, gas and cloth, one way")
     frames = set()
     for m in scene.markers:
         if not isinstance(m, dict) or set(m) != {"frame", "name", "note"}:
@@ -451,7 +410,7 @@ def _check_finite(v, what: str, depth: int = 0) -> None:
 
 __all__ = [
     "CLOTH_BACKENDS", "COUPLING_MODES", "MAX_STEP_FRAMES", "SOLVERS", "check_box", "check_choice", "check_device", "check_int",
-    "check_name", "check_object_params", "check_vec", "is_number", "particle_estimate", "validate_scene",
+    "check_name", "check_object_params", "check_vec", "is_number", "validate_scene",
 ]  # fmt: skip
 
 

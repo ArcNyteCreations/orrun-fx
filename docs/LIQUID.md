@@ -2,7 +2,7 @@
 
 Water that splashes, pours and floats things, simulated on the sims' GPU kit (simkit: Slang on Vulkan) and drawn as
 a surface: refracting, and tinted by depth in film renders. Phase L1 of [plans/sims-liquid.md](plans/sims-liquid.md).
-The older particle fluid (SPH, `solvers/sph_fluid.py`, the Fluid Block node) stays for old scenes.
+It is the only liquid: the older particle fluid (SPH) is gone, and scenes made with it open with Water in its place (format 52).
 
 ## Using it
 
@@ -73,6 +73,23 @@ the waves stay round and the steps have no limit.
 - Both are off at 0: no memory, no work, and the same result bit for bit as before they existed.
 - Limits: a wall that cuts through cells grips up to 9 % off (1 % on the grid); a drop needs 6 cells a radius, and at
   that size its period is 9 % long and a 60 degree contact angle settles nearer 45.
+
+## Liquids that harden
+
+With **Hardens as** (a metal, or ice for water) and a **Temperature** over its melting point, the liquid is hot
+(`src/orrunfx/flip/heat.py`). Every particle carries its heat; the heat spreads through the liquid by conduction, leaves
+its surface into the air by convection and radiation, and goes into the floor, the tank's walls, rigid bodies and moulds
+it touches by contact (W/(m^2 K)). At the melting point it gives up its latent heat before it gets colder, so metal
+waits there while it sets. It thickens on the way, and what has set stays where it is and is a wall to the liquid behind.
+
+- **Liquid From Points** (`liquid_points`) turns points with mass and birth into liquid that falls in drop by drop: metal
+  that Field Melt melts (`field_pour`). The drops come in to a particle of their mass.
+- `field_harden_from_sim` turns what has set into a solid part of the same mass, and a **Field Collider** with a
+  temperature is a mould.
+- One Liquid Solver holds one liquid, so metal and water cannot share a scene. Set metal does not melt again, and what it
+  touches does not warm up. Water that hardens never sleeps.
+- Checked against theory (tests/flip/test_heat.py): conduction follows Fourier and loses nothing; a thin pool of
+  aluminium on a cold floor sets when the energy balance says; a run goes on from a checkpoint bit for bit.
 
 ## Ocean
 

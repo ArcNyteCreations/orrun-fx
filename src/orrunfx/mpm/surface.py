@@ -323,8 +323,8 @@ class _Points:
 
 def points_store(points: np.ndarray, spacing: float, name: str = "", aniso: bool = True, dev=None):
     """The surface of a particle liquid (or any particle set), ``spacing`` apart, as a brick store: the same
-    Zhu and Bridson surface on the sims' GPU as an MPM body's (``ParticleSurface``), over plain points (the SPH
-    fluid's positions from a frame). None for no points."""
+    Zhu and Bridson surface on the sims' GPU as an MPM body's (``ParticleSurface``), over plain points. None for no
+    points."""
     p = np.asarray(points, np.float32).reshape(-1, 3)
     if not len(p):
         return None

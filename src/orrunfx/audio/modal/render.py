@@ -268,21 +268,17 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
         M.acoustic(m)  # unknown names fail before the sim runs
     sim = Simulation(scene, substeps=substeps)
     rigid = sim.solvers.get("rigid")
-    fluid, water_now = sim.solvers.get("fluid"), sim.solvers.get("liquid")
-    if rigid is None and fluid is None and water_now is None:
+    water_now = sim.solvers.get("liquid")
+    if rigid is None and water_now is None:
         raise ValueError("the scene has no rigid bodies or water to make sound")
-    water_name = scene.fluids[0].name if fluid is not None else scene.liquid_bodies[0].name if water_now is not None else ""
+    water_name = scene.liquid_bodies[0].name if water_now is not None else ""
     rec = ContactRecorder(rigid).attach() if rigid is not None else None
     bub = None
-    if fluid is not None and s.liquid:
-        from .bubbles import BubbleRecorder, EntrainmentSettings
-
-        bub = BubbleRecorder(fluid, EntrainmentSettings(seed=scene.settings.seed))
-    elif water_now is not None and s.liquid:
+    if water_now is not None and s.liquid:
         from .bubbles import WaterRecorder
 
         bub = WaterRecorder(water_now, scene.settings.seed, sim.device)
-    entries = []  # (time, body index, position, speed) of bodies plunging into the fluid
+    entries = []  # (time, body index, position, speed) of bodies plunging into the water
     frames = int(round(seconds * scene.settings.fps))
     dt_frame = 1.0 / scene.settings.fps
     prev_q = rigid.body_transforms().copy() if (rigid is not None and bub is not None) else None
@@ -296,9 +292,8 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
             bub.record(t_now, dt_frame)
             if prev_q is not None:
                 q = rigid.body_transforms()
-                level = fluid.stats()["surface_height"] if fluid is not None else None
                 for i, b in enumerate(scene.rigid_boxes):
-                    surf = level if level is not None else bub.top(q[i, :3], min(b.half_extents), bool(inside[i]))
+                    surf = bub.top(q[i, :3], min(b.half_extents), bool(inside[i]))
                     bottom = q[i, 2] - b.half_extents[2]
                     was = inside[i]
                     inside[i] = bottom < surf

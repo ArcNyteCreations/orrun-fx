@@ -32,7 +32,7 @@ box size + acoustic material --> tet mesh --> FEM (Warp) --> modes (cached) --+
 | Tet mesh | `audio/modal/tetmesh.py` | Boxes exactly; closed triangle meshes by voxels. Kuhn split, so the mesh is conforming. |
 | FEM | `audio/modal/fem.py` | Quadratic 10-node tets (default) with consistent mass: element stiffness is a Warp kernel, assembly is SciPy. Linear tets are kept but lock badly on thin parts. |
 | Modes | `audio/modal/model.py` | Shift-invert Lanczos for the lowest audible modes; rigid modes dropped; shapes mass-normalised; results cached on disk (`ORRUNFX_MODAL_CACHE`, default `~/.cache/orrunfx/modal`). |
-| Events | `audio/events.py` | One record per touching contact per substep, written on the device (frame graphs keep working), drained per frame, grouped into `impact`, `slide` and `roll` events with both objects, both materials, position, normal, impulse, normal and slip speeds, duration. Shared with the foley tools. |
+| Events | `audio/events.py` | One record per touching contact per substep, written on the device, drained per frame, grouped into `impact`, `slide` and `roll` events with both objects, both materials, position, normal, impulse, normal and slip speeds, duration. Shared with the foley tools. |
 | Synthesis | `audio/modal/synth.py` | Each mode is an exact damped two-pole resonator, one Warp thread per mode; hits start at their sub-sample time. Hertz contact time low-passes soft hits. Radiation: monopole plus dipole far field, capped by the piston limit. |
 | Output | `audio/modal/render.py`, `audio/wav.py` | One stem per box plus `mix.wav`. 32-bit float in pascals at 1 m, or 24/16-bit with one shared gain (loudest peak at -1 dBFS) recorded in `report.json`. Optional listener position for distance falloff and delay. |
 
@@ -93,7 +93,7 @@ third as long as steel.
 
 ## Liquids (phase 3)
 
-Water sounds come from bubbles. The Water (FLIP, `bubbles.WaterRecorder`) and the older particle fluid both make them, at the same rate per unit of surface. Each frame, `bubbles.BubbleRecorder` scores every SPH particle near
+Water sounds come from bubbles. Each frame, `bubbles.WaterRecorder` takes the Water's particles, one to a small cell, and `bubbles.BubbleRecorder` scores every one near
 the free surface for trapped air (a GPU kernel on the fluid's hash grid: how much neighbours move
 towards each other, how fast, and how close to the surface). Particles past the thresholds spawn
 bubbles whose radii follow the Deane-Stokes split (r^-1.5 below 1 mm, r^-10/3 above). An object that

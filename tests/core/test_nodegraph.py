@@ -13,8 +13,8 @@ from orrunfx.scene.scene import Scene
 
 def sim_part(scene):
     d = scene.to_dict()
-    out = {k: d[k] for k in ("tank", "rigid_boxes", "fluids")}
-    # the graph makes rigid and fluid solvers; cloth and animated colliders are not graph nodes yet
+    out = {k: d[k] for k in ("tank", "rigid_boxes", "liquid_bodies")}
+    # the graph makes rigid and water solvers; cloth and animated colliders are not graph nodes yet
     out["coupling"] = [r for r in d["coupling"] if r["source"] in G.SOLVER_KINDS and r["target"] in G.SOLVER_KINDS]
     return out
 
@@ -88,7 +88,7 @@ def test_loops_are_refused_but_two_way_coupling_is_fine():
     with pytest.raises(G.GraphError, match="itself"):
         g.connect("t1", "objects", "t1", "objects")
     g.add_node("rigid_solver", "rs")
-    g.add_node("fluid_solver", "fs")
+    g.add_node("liquid_solver", "fs")
     g.connect("rs", "coupled out", "fs", "coupled in")
     g.connect("fs", "coupled out", "rs", "coupled in", "one_way")  # relation wires may point both ways
     g.validate()
@@ -199,8 +199,8 @@ def test_randomize_is_repeatable_and_per_object():
 
 def test_unwired_nodes_do_nothing_and_missing_inputs_explain_themselves():
     g = build()
-    g.add_node("fluid_block", "loose")
-    assert g.cook().fluids == []
+    g.add_node("liquid_body", "loose")
+    assert g.cook().liquid_bodies == []
     g.add_node("transform", "t")
     g.connect("t", "objects", "rs", "objects")
     with pytest.raises(G.GraphError, match="'t': nothing is wired into 'objects'"):
@@ -209,10 +209,10 @@ def test_unwired_nodes_do_nothing_and_missing_inputs_explain_themselves():
 
 def test_solvers_take_their_own_kind_and_warn_about_the_rest():
     g = build()
-    g.add_node("fluid_block", "water")
+    g.add_node("liquid_body", "water")
     g.connect("water", "objects", "rs", "objects")
     r = g.cook()
-    assert r.fluids == [] and "ignores 1 object(s)" in r.warnings[0] and "water" in r.warnings[0]
+    assert r.liquid_bodies == [] and "ignores 1 object(s)" in r.warnings[0] and "water" in r.warnings[0]
 
 
 def test_assembly_limits_are_clear_errors():
@@ -354,12 +354,12 @@ def test_layout_edits_keep_the_simulation(engine):
 
 
 def test_coupling_commands_draw_and_remove_wires(engine):
-    assert engine.remove_coupling("rigid", "fluid") == []
+    engine.set_coupling("liquid", "rigid", "one_way")
+    engine.set_coupling("liquid", "rigid", "lagged")  # same pair: the mode changes
+    assert engine.scene.coupling == [{"source": "liquid", "target": "rigid", "mode": "lagged"}]
+    assert engine.remove_coupling("liquid", "rigid") == []
     with pytest.raises(CommandError, match="no coupling"):
-        engine.remove_coupling("rigid", "fluid")
-    engine.set_coupling("fluid", "rigid", "one_way")
-    engine.set_coupling("fluid", "rigid", "lagged")  # same pair: the mode changes
-    assert engine.scene.coupling == [{"source": "fluid", "target": "rigid", "mode": "lagged"}]
+        engine.remove_coupling("liquid", "rigid")
     with pytest.raises(CommandError, match="unknown solver"):
         engine.set_coupling("smoke", "rigid")
 
@@ -406,10 +406,10 @@ def test_procedural_scene_simulates(engine):
 
 
 def test_create_object_rewires_a_solver_cut_off_from_the_output(engine):
-    engine.disconnect("fluid_solver", "state", "output", "solvers")
-    assert engine.scene.fluids == []
-    engine.create_object("fluid_block", "puddle", lo=[0.0, 0.0, 0.0], hi=[0.2, 0.2, 0.1])
-    assert [f.name for f in engine.scene.fluids] == ["water", "puddle"]
+    engine.disconnect("liquid_solver", "state", "output", "solvers")
+    assert engine.scene.liquid_bodies == []
+    engine.create_object("liquid_body", "puddle", lo=[0.0, 0.0, 0.0], hi=[0.2, 0.2, 0.1])
+    assert [f.name for f in engine.scene.liquid_bodies] == ["water", "puddle"]
 
 
 def test_create_object_never_half_succeeds(engine):

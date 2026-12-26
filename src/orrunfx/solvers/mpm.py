@@ -398,9 +398,6 @@ class MpmSolver:
         self.time += dt
         self.frame_calls += 1
 
-    def graph_safe(self) -> bool:
-        return False  # its work runs on the Slang device, not in a Warp graph
-
     # -- coupling out -----------------------------------------------------------------------------------------------
     def reaction_forces(self, source: str):
         """Forces and torques (about each body's centre) the material gave the bodies of ``source`` over the last

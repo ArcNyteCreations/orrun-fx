@@ -40,7 +40,7 @@ def size(path):
 def test_scene_image_names_what_it_shows(engine, tmp_path):
     out = engine.scene_image(width=800, path=str(tmp_path / "a.png"))
     assert size(out["image"]) == (800, 500) and out["image"] == str((tmp_path / "a.png").resolve())
-    assert "frame 0" in out["caption"] and "3 rigid" in out["caption"] and "fluid particles" in out["caption"]
+    assert "frame 0" in out["caption"] and "3 rigid" in out["caption"] and "water particles" in out["caption"]
     assert {"light", "neutral", "heavy", "water"} <= set(out["labelled"])
     assert engine.get_history()["undo"] == ["new scene (fluid_tank_gate)"]  # looking changes nothing
 

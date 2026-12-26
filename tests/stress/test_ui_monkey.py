@@ -3151,7 +3151,7 @@ def check_consistent(w):
         return
     fresh = G.Graph(graph).cook()
     assert [b.name for b in fresh.rigid_boxes] == [b.name for b in scene.rigid_boxes]
-    assert [f.name for f in fresh.fluids] == [f.name for f in scene.fluids]
+    assert [f.name for f in fresh.liquid_bodies] == [f.name for f in scene.liquid_bodies]
     assert [b.name for b in fresh.breakables] == [b.name for b in scene.breakables if b.shape == "box"]
     assert [g.name for g in fresh.gas_sources] == [g.name for g in scene.gas_sources]
 

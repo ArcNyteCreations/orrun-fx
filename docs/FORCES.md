@@ -102,7 +102,7 @@ From the Blender manual's list of force field types and settings.
 - Bend does not act on smoke.
 - A name in Weights or Also pulls that matches no object is ignored without a warning.
 
-Falling rain and snow (they have the weather's wind), flesh, metal sheets and the old SPH fluid do not feel forces yet.
+Falling rain and snow (they have the weather's wind), flesh and metal sheets do not feel forces yet.
 
 ## Checks (`tests/coupling/test_forces.py`)
 

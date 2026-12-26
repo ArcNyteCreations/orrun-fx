@@ -3,7 +3,7 @@
 
 A bake runs in its own process and writes each frame to the scene's cache file (core/cache.py). ``BakedFrames``
 reads one back as a :class:`~orrunfx.core.snapshot.Snapshot`, so a baked scene plays and scrubs without
-simulating it again. The cache holds rigid bodies, debris, fluid particles, characters, metal sheets and cloth;
+simulating it again. The cache holds rigid bodies, debris, water, characters, metal sheets and cloth;
 ``not_kept`` names what a scene simulates that it does not hold."""
 
 from __future__ import annotations
@@ -11,11 +11,9 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
-
 from . import character_view, cloth_view
 from .cache import STATIC_FRAME, _unflatten, _unflatten_statics, read_splats
-from .snapshot import VIEW_POINTS, Snapshot
+from .snapshot import Snapshot
 
 
 class _Skins:
@@ -84,11 +82,6 @@ class BakedFrames:
         skin_faces, sheet_faces, cloth_faces = self._statics
         f = _unflatten(frame, {n: r.read_array(frame, n) for n in r.names(frame) if not n.startswith(("ckpt/", "splats/"))})
         s = Snapshot(frame, frame / self.fps, bodies=f.get("bodies"))
-        if "points" in f:
-            p = f["points"]
-            s.points_total = len(p)
-            s.points = p[:: max(1, -(-len(p) // VIEW_POINTS))].astype(np.float32)
-            s.speeds = np.zeros(len(s.points), np.float32)
         if "debris" in f:
             x, rad = f["debris"]
             s.debris, s.debris_size, s.dust = x, float(rad.mean()) if len(rad) else 0.0, f.get("dust")

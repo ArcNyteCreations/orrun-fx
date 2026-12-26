@@ -22,6 +22,7 @@ from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx_testing import assert_fast, wait_until  # noqa: E402
+from orrunfx_windows import pool  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -202,7 +203,7 @@ def vk_app(app):
 
 
 def _tank_view(size=(64, 48)):
-    """'Floating boxes' with a block of water particles shown, in Solid."""
+    """'Floating boxes' with a pool of water shown, in Solid."""
     from orrunfx.app.vk.viewport import VulkanViewport
     from orrunfx.app.worker import Snapshot
     from orrunfx.scene.presets import fluid_tank_gate
@@ -212,10 +213,7 @@ def _tank_view(size=(64, 48)):
     vp.show()
     scene = fluid_tank_gate()
     vp.set_scene(scene)
-    lo, hi = np.array(scene.tank.lo), np.array(scene.tank.hi)
-    g = np.stack(np.meshgrid(*[np.linspace(lo[i] + 0.05, (hi[i] - 0.05) if i < 2 else lo[2] + 0.2, 14)
-                               for i in range(3)], indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
-    vp.set_snapshot(Snapshot(0, 0.0, points=g, speeds=np.linspace(0, 2, len(g)).astype(np.float32)))
+    vp.set_snapshot(Snapshot(0, 0.0, **pool(scene)))
     vp.set_shading("solid")
     return vp
 

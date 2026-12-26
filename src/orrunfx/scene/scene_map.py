@@ -12,7 +12,7 @@ drawing is in ``render/scene_map_draw.py``.
 Find filters (``parse_query``) are the same text in the Find page and the map:
 
 - bare words match the object's name (any part, any case);
-- ``type:<kind>`` its kind (``rigid_box``, ``fluid_block``... or a short word: rigid, fluid, gas, cloth, debris...);
+- ``type:<kind>`` its kind (``rigid_box``, ``liquid_body``... or a short word: rigid, water, gas, cloth, debris...);
 - ``near:<name>`` within 10 m of that object's box, ``near:<name>,<metres>`` within that distance;
 - ``above:<metres>`` / ``below:<metres>``: the box reaches above / below that height.
 
@@ -30,13 +30,13 @@ import numpy as np
 MAX_BRICK_POINTS = 4096  # per brick object: the finest level with at most this many bricks
 NEAR_DEFAULT = 10.0  # metres for near:<name> with no distance
 POINT_SIZE = 0.05  # m: a proxy for an object that is only a point (a character before its body exists)
-VOLUME_KINDS = ("fluid_block", "gas_domain", "mpm_domain", "weather")  # boxes things sit inside: picked only when nothing else is
+VOLUME_KINDS = ("liquid_body", "gas_domain", "mpm_domain", "weather")  # boxes things sit inside: picked only when nothing else is
 _BOX = np.array([[i & 1, (i >> 1) & 1, (i >> 2) & 1] for i in range(8)], float)  # unit-cube corners, x fastest
 
 # short words for type: (a word matches every kind it lists; a full kind name always matches itself)
 TYPE_WORDS = {
-    "rigid": ("rigid_box",), "box": ("rigid_box", "animated_box"), "fluid": ("fluid_block",),
-    "water": ("fluid_block",), "liquid": ("fluid_block",), "gas": ("gas_domain", "gas_source"),
+    "rigid": ("rigid_box",), "box": ("rigid_box", "animated_box"), "fluid": ("liquid_body",),
+    "water": ("liquid_body",), "liquid": ("liquid_body",), "gas": ("gas_domain", "gas_source"),
     "smoke": ("gas_domain", "gas_source"), "fire": ("gas_source",), "mpm": ("mpm_domain", "mpm_body"),
     "sand": ("mpm_body",), "snow": ("mpm_body",), "cloth": ("garment", "strap"), "garment": ("garment",),
     "debris": ("breakable",), "breakable": ("breakable",), "metal": ("metal_sheet",), "sheet": ("metal_sheet",),

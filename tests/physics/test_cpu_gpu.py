@@ -51,18 +51,16 @@ def test_fluid_shots_agree(gpu, preset):
     frames = 48
     c, g = _run(preset, "cpu", frames), _run(preset, gpu, frames)
     sc, sg = c.get_scene_stats(), g.get_scene_stats()
-    assert sc["fluid"]["particles"] == sg["fluid"]["particles"]
-    assert abs(sc["fluid"]["mean_density"] - sg["fluid"]["mean_density"]) / sc["fluid"]["mean_density"] < 0.01
-    assert abs(sc["fluid"]["surface_height"] - sg["fluid"]["surface_height"]) < 0.02
+    assert sc["liquid"]["particles"] == sg["liquid"]["particles"]
     for name, body in sc.get("rigid", {}).get("bodies", {}).items():
         d = np.linalg.norm(np.subtract(body["position"], sg["rigid"]["bodies"][name]["position"]))
         assert d < 0.03, f"{name} ends {d * 100:.1f} cm apart on CPU and GPU"
-    xc, xg = c.sim.solvers["fluid"].positions(), g.sim.solvers["fluid"].positions()
+    xc, xg = c.sim.solvers["liquid"].positions(), g.sim.solvers["liquid"].positions()
     assert abs(np.median(xc[:, 2]) - np.median(xg[:, 2])) < 0.02
 
 
 def test_gpu_runs_repeat_bit_for_bit(gpu):
     """Repeatable mode (for caches and renders) must give identical runs; fast mode (the default) need not."""
     a, b = _run("heavy_splash", gpu, 12, True), _run("heavy_splash", gpu, 12, True)
-    assert np.array_equal(a.sim.solvers["fluid"].positions(), b.sim.solvers["fluid"].positions())
+    assert np.array_equal(a.sim.solvers["liquid"].positions(), b.sim.solvers["liquid"].positions())
     assert np.array_equal(a.sim.solvers["rigid"].body_transforms(), b.sim.solvers["rigid"].body_transforms())

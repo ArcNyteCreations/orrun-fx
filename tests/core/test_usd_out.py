@@ -10,7 +10,7 @@ from pxr import Sdf, Usd, UsdGeom
 
 from orrunfx.core.cache import CacheRecorder
 from orrunfx.core.usd_out import UsdOut
-from orrunfx.scene.scene import FluidBlock, RigidBox, Scene
+from orrunfx.scene.scene import LiquidBody, RigidBox, Scene
 
 N = 200_000  # the point count the judges measured (263 ms a frame as Python text before)
 
@@ -19,14 +19,15 @@ class BigSim:
     def __init__(self):
         self.scene = Scene()
         self.scene.rigid_boxes.append(RigidBox("crate", (0, 0, 0), (0.1, 0.2, 0.3)))
-        self.scene.fluids.append(FluidBlock("water", (0, 0, 0), (1, 1, 1)))
+        self.scene.liquid_bodies.append(LiquidBody("water", lo=(0, 0, 0), hi=(1, 1, 1)))
         self.frame = 0
         rng = np.random.default_rng(7)
         self.pts = [rng.random((N, 3), np.float32) * 123.456 for _ in range(3)]
         me = self
         rigid = type("R", (), {"body_transforms": lambda s: np.array([[123.456789, 2, 3, 0, 0, 0.6, 0.8]], np.float32)})()
-        fluid = type("F", (), {"positions": lambda s: me.pts[me.frame]})()
-        self.solvers = {"rigid": rigid, "fluid": fluid}
+        fluid = type("F", (), {"positions": lambda s: me.pts[me.frame],
+                                "flags": lambda s: np.zeros(len(me.pts[me.frame]), np.uint32)})()
+        self.solvers = {"rigid": rigid, "liquid": fluid}
 
 
 @pytest.fixture(scope="module")
@@ -123,7 +124,7 @@ def test_scene_names_never_take_fixed_prims(tmp_path):
     sim.solvers["rigid"].body_transforms = lambda: np.array([[0, 0, 0, 0, 0, 0, 1]] * 2, np.float32)
     sim.solvers["rigid"].debris = type("D", (), {"chunks": lambda _: (np.zeros((2, 3), np.float32), np.ones(2), np.zeros((2, 3), np.float32)),
                                                  "dust": lambda _: (np.zeros((3, 3), np.float32), np.zeros(3, np.float32))})()
-    del sim.solvers["fluid"]
+    del sim.solvers["liquid"]
     rec.record(sim)
     rec.write_usda(tmp_path / "n.usda", s)
     stage = Usd.Stage.Open(str(tmp_path / "n.usda"))

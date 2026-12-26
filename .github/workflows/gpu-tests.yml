@@ -1,4 +1,4 @@
-# GPU tests never wait for the local RTX 4090 (only big renders do, see look-test.yml):
+# GPU tests never wait for the local RTX 4090 (only big renders do, see pod-crash-gate.yml):
 # 1. If the self-hosted runner labelled "local-gpu" (Tora's PC) is idle and no
 #    other job is queued for it, the tests run there for free.
 # 2. Otherwise this run starts its own short-lived RunPod 4090 pod (a one-job

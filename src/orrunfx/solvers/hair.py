@@ -127,13 +127,12 @@ class HairSolver:
             sp.append(float(np.linalg.norm(s.velocities().reshape(-1, 3), axis=1).max(initial=0.0)))
         return Regions(np.array(lo), np.array(hi), np.array(sp))
 
-    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+    def set_relevance(self, levels, policy: str = "freeze") -> None:
         names = list(self.solvers)
         self.frozen = set() if levels is None else {n for n, lv in zip(names, levels, strict=True) if int(lv) == 0}
         self._policy = policy
         if policy != "catch_up":
             self._missed = {}
-        return False  # never part of a frame graph (graph_safe is False)
 
     def catch_up(self, budget: float) -> float:
         """Objects relevant again after catch_up: up to ``budget`` seconds of their missed time, at the step
@@ -178,7 +177,7 @@ class HairSolver:
         self._forces = field
 
     def set_liquid_field(self, source: str, liquid) -> None:
-        """Get wet in a particle liquid (coupling rule fluid -> hair, mode "field"): soak, float and be carried
+        """Get wet in the water (coupling rule liquid -> hair, mode "field"): soak, float and be carried
         under water, come out heavy and clumped, dry in ``dry_time`` (hair/wet.py)."""
         for h in self.objects:
             s = self.solvers[h.name]
@@ -235,9 +234,6 @@ class HairSolver:
             self._hull_last[h.name] = (s.time, pts)
             out[h.name] = (pts, vel)
         return out
-
-    def graph_safe(self) -> bool:
-        return False  # steps on some handovers only (host-side counting)
 
     # -- read-out ------------------------------------------------------------------
     def points(self, name: str) -> np.ndarray:
@@ -332,7 +328,7 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
     hair = solvers.get("hair")
     if hair is None or not getattr(hair, "together", False) or any(r.target == "hair" for r in rules):
         return []
-    out = [{"source": k, "target": "hair", "mode": "field"} for k in ("gas", "fluid") if k in solvers]
+    out = [{"source": k, "target": "hair", "mode": "field"} for k in ("gas",) if k in solvers]
     if "liquid" in solvers:
         out.append({"source": "liquid", "target": "hair", "mode": "field"})
     if hasattr(solvers.get("cloth"), "surface"):

@@ -136,7 +136,7 @@ def calls(w, name):
 
 
 @pytest.fixture
-def window(app, vulkan):
+def window(app, undrawn_water):
     w = MainWindow(end_frame=12, engine=FakeCreateEngine())
     w.resize(1500, 950)
     w.show()

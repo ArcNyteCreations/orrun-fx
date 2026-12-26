@@ -53,7 +53,8 @@ def test_heat_values_and_range_come_from_the_frame():
     from orrunfx.app.snapshot import Snapshot
 
     speeds = np.r_[np.linspace(0, 2, 99), 50.0]  # one runaway particle
-    snap = Snapshot(0, 0.0, points=np.zeros((100, 3)), speeds=speeds, gas_points=np.zeros((4, 3)),
+    flow = {"cell": 0.1, "cells": np.arange(300).reshape(100, 3), "velocity": np.c_[speeds, np.zeros((100, 2))]}
+    snap = Snapshot(0, 0.0, liquid_surfaces={"water": None}, flows={"water": flow, "sand": flow}, gas_points=np.zeros((4, 3)),
                     gas_density=np.array([0.1, 0.2, 0.3, 0.4]), gas_heat=np.array([0, 0.5, 1, 1]))
     v = VM.heat_values(snap, "speed")
     assert set(v) == {"particles"}

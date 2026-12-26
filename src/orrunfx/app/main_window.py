@@ -259,7 +259,7 @@ SHADINGS = (("wire", "shading_wire", "Wire", "Edges only: mesh edges, particles 
             ("heatmap", "mod_vertex_weight", "Heatmap",
              "Colour by one quantity (speed, heat, smoke) on a colour-blind-safe scale"),
             ("color", "color", "Color", "Flat colour per object or per solver: touching objects tell apart"),
-            ("debug", "particles", "Debug", "Solver view: fluid as particles coloured by speed"),
+            ("debug", "particles", "Debug", "Solver view: a hot liquid and sand as particles"),
             ("lit", "shading_rendered", "Lit",
              "Film look: soft shadows, liquid surfaces, glass and AgX colour, as a shot would be lit"))  # fmt: skip
 # Orrun Render's real-time path tracing: shown only once the renderer registers (view_modes.register_renderer,
@@ -309,7 +309,6 @@ PANELS = {
     "rigid_box": (("Transform", ("position", "rotation", "half_extents")), ("Rigid Body", ("density", "velocity")),
                   ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
                   ("Sound", ("sound_material",))),
-    "fluid_block": (("Domain", ("lo", "hi")), ("Fluid", ("spacing", "density", "viscosity"))),
     "breakable": (("Transform", ("position", "rotation", "half_extents")),
                   ("Material", ("material", "density", "velocity")),
                   ("Motion", ("bounce", "friction", "spin", "move_damping", "turn_damping", "asleep")),
@@ -372,7 +371,7 @@ PANELS = {
     "garment": (("Sewing", ("resolution", "sew_time")), ("Layers", ("layer", "contact_offset")), ("Tearing", ("tear", "cut_by")),
                 ("Shrinkage", ("shrink_weft", "shrink_warp")), ("Pressure", ("pressure",))),
 }
-OBJECT_NODES = ("rigid_box", "fluid_block", "breakable")  # node types that make an object
+OBJECT_NODES = ("rigid_box", "breakable", "liquid_body")  # node types that make an object
 
 
 class KeyButton(QWidget):
@@ -1084,8 +1083,6 @@ class MainWindow(QMainWindow):
         self.act_add_river = A("River", self.add_river, None, "mod_fluidsim",
                                tip="A spring whose water runs downhill over the ground and what stands on it, falls, "
                                    "floods and carries things; set its flow, or make it rain or a lake, in its settings")
-        self.act_add_fluid = A("Fluid Block", lambda: self.add_object("fluid_block"), None, "matfluid",
-                               tip="A block of the older particle fluid (SPH) in the tank")
         self.add_node_menu = QMenu("Node")
         self.add_node_menu.setIcon(icon("nodetree"))
         self.add_node_menu.aboutToShow.connect(self._fill_add_node_menu)
@@ -1176,7 +1173,7 @@ class MainWindow(QMainWindow):
         self.add_image_menu, self.add_cable_menu = self.placing.add_menus(A)
         self.act_settle, self.act_drop_copies, self.act_hang = self.placing.object_actions(A)
         self.add_menu = menu("Add", [self.add_shape_menu, self.add_light_menu, self.act_add_person, self.act_add_empty, self.add_image_menu, self.add_cable_menu, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
-                                     self.act_add_fluid, self.act_add_cloth, self.act_add_sheet,
+                                     self.act_add_cloth, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_feather_menu, self.add_window_menu, None, self.add_node_menu, None,
                                      self.act_import_scene, self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
@@ -3115,8 +3112,6 @@ class MainWindow(QMainWindow):
             self._frame_after = name  # the first thing in the shot: bring it into view once it lands
         self.send("create_object", kind="rigid_box", name=name, position=position, half_extents=[half] * 3,
                   density=800.0)
-        if self.engine.scene.fluids and not any(r["source"] == "rigid" for r in self.engine.scene.coupling):
-            self.send("set_coupling", source="rigid", target="fluid", mode="lagged")
         self._select_after = name
         self._scene_changed(target)
 
@@ -3398,6 +3393,9 @@ class MainWindow(QMainWindow):
         return (lo, hi) if np.all(np.isfinite([lo, hi])) else None
 
     def add_object(self, kind: str) -> None:
+        if kind == "liquid_body":
+            self.add_water()
+            return
         if kind == "rigid_box":
             tank = self.engine.scene.tank
             if tank is not None:
@@ -3446,17 +3444,7 @@ class MainWindow(QMainWindow):
             self._select_after = name
             self._scene_changed(target)
             return
-        name = self._new_name("fluid")
-        tank = self.engine.scene.tank
-        lo = list(tank.lo) if tank is not None else [0.0, 0.0, 0.0]
-        spacing = self.engine.scene.fluids[0].spacing if self.engine.scene.fluids else self.preset_spacing
-        target = self.slider.value()
-        self.cancel_cook()
-        self.stop()
-        self.send("create_object", kind="fluid_block", name=name, lo=lo,
-                  hi=[lo[0] + 0.3, lo[1] + 0.3, lo[2] + 0.3], spacing=spacing)
-        self._select_after = name
-        self._scene_changed(target)
+        raise ValueError(f"nothing adds a {kind!r}")
 
     def add_water(self) -> None:
         """Water (the FLIP liquid): a column a third of the tank long and half its height against its -x wall (it
@@ -5529,7 +5517,6 @@ class MainWindow(QMainWindow):
             Entry("Join the picked shapes", "Object", self.ops.join, "Ctrl+J"),
             Entry("Insert keyframe", "Object", self.ops.key, "I", hint="Key the picked object's location, rotation and scale at this frame"),
             Entry("Add rigid box node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
-            Entry("Add fluid block node", "Node", lambda: self.add_object("fluid_block"), "Tab"),
             Entry("Add breakable wall node", "Node", lambda: self.add_object("breakable"), "Tab"),
             Entry("Add metal sheet", "Object", lambda: self.add_object("metal_sheet")),
             Entry("Add person", "Add", lambda: self.show_person(new=True), hint="A dressed person of any age"),
@@ -5540,7 +5527,7 @@ class MainWindow(QMainWindow):
                 (4, "Change a person's face or give them a line", "Expressions, blinking and speech"))],
             Entry("Add cloth sheet", "Object", lambda: self.add_object("garment"), hint="A square of cloth that falls and drapes over what collides"),
             *[Entry(f"Add {t['label'].lower()} node", "Node", lambda k=k: self.add_node(k), "Tab", hint=str(t.get("help") or "").split("\n")[0][:140])
-              for k, t in (self.node_view.node_types or {}).items() if not k.startswith("__") and k not in ("rigid_box", "fluid_block", "breakable")],
+              for k, t in (self.node_view.node_types or {}).items() if not k.startswith("__") and k not in ("rigid_box", "breakable")],
             Entry("Frame all nodes", "Node", self.node_view.frame_all, "Home"),
             *[Entry(f"Add {p.replace('_', ' ')} (smoke and fire)", "Add", lambda p=p: self.add_pyro(p),
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
@@ -6632,14 +6619,12 @@ class MainWindow(QMainWindow):
         if was is None:
             return snap
         keep: list[str] = []
-        if scene.fluids and snap.points is None:
-            keep += ["points", "speeds", "points_total"]
         if scene.gas_domains and snap.gas_volume is None and snap.gas_points is None:
             keep += ["gas_points", "gas_density", "gas_heat", "gas_voxel", "gas_volume"]
         if scene.mpm_bodies and not snap.mpm:
             keep += ["mpm", "mpm_radius", "mpm_surfaces", "mpm_grains", "flows"]
         if getattr(scene, "liquid_bodies", None) and not snap.liquid_surfaces:
-            keep += ["liquid_surfaces", "flows"]
+            keep += ["liquid_surfaces", "flows", "points", "points_size", "temps"]
         return replace(snap, **{k: getattr(was, k) for k in keep})
 
     def _scrub(self, frame: int) -> None:
@@ -6664,7 +6649,7 @@ class MainWindow(QMainWindow):
         st = snap.stats
         device = st.get("device", "cpu")
         self.device_badge.setText(device.upper().replace("CUDA:0", "RTX · CUDA"))
-        fluid = st.get("fluid", {})
+        water = st.get("liquid", {})
         n = len(self.engine.scene.rigid_boxes)
         parts = [f"{n} rigid {'body' if n == 1 else 'bodies'}"]
         brk = st.get("rigid", {}).get("breakables", {})
@@ -6677,12 +6662,8 @@ class MainWindow(QMainWindow):
         if sheets:
             dented = sum(1 for d in sheets.values() if d["max_fold"] > 0)
             parts.append(f"{len(sheets)} metal {'sheet' if len(sheets) == 1 else 'sheets'}, {dented} dented")
-        if fluid:
-            parts.append(f"{fluid['particles']:,} particles")
-            if snap.points is not None and snap.points_total > len(snap.points):  # thinned for the view (B19)
-                parts.append(f"{len(snap.points):,} drawn")
-            if fluid["mean_density"] > 0:  # not computed until the first step
-                parts.append(f"mean density {fluid['mean_density']:.0f} kg/m³")
+        if water:
+            parts.append(f"{water['particles']:,} water particles")
         if snap.step_ms:
             parts.append(f"{snap.step_ms:.0f} ms / frame")
         self.status_left.setText("   ·   ".join(parts))
@@ -6739,8 +6720,6 @@ class MainWindow(QMainWindow):
             group("Rigid Bodies", [b.name for b in scene.rigid_boxes], "rigid")
         if scene.breakables:
             group("Breakables", [b.name for b in scene.breakables], "rigid")
-        if scene.fluids:
-            group("Fluids", [f.name for f in scene.fluids], "fluid")
         if scene.metal_sheets:
             group("Metal Sheets", [m.name for m in scene.metal_sheets], "metal")
         cloth = [o.name for o in (*scene.garments, *scene.straps, *scene.hardware, *scene.snaps)]
@@ -6825,7 +6804,7 @@ class MainWindow(QMainWindow):
         self._refresh_anim()
         self._refresh_flags()
         self.slider.lanes = [(s, f"solver.{s}") for s, objs in (("rigid", [*scene.rigid_boxes, *scene.breakables]),
-                                                                ("fluid", scene.fluids)) if objs]
+                                                                ("fluid", scene.liquid_bodies)) if objs]
         self.slider.fps = scene.settings.fps
         self.slider.update()
         self._show_rate()
@@ -7479,7 +7458,7 @@ class MainWindow(QMainWindow):
         self.shelf = SH.Shelf(self.viewport)
         self.shelf.setStyleSheet(SH.stylesheet())
         SH.apply_actions(self.shelf, {
-            "box": lambda: self.add_object("rigid_box"), "fluid": lambda: self.add_object("fluid_block"),
+            "box": lambda: self.add_object("rigid_box"), "fluid": self.add_water,
             "character": lambda: self.import_character(), "marker": lambda: self.add_marker(),
             "play": self.toggle_play, "reset": self.reset, "cook": lambda: self.cook_to(self.slider.range_out),
             "cancel": self.cancel_cook, "solid": lambda: self.set_shading("solid"),
@@ -9240,7 +9219,7 @@ class MainWindow(QMainWindow):
         # the object itself follows the mouse, not just the handle (as the move tool's ghost does): a whole
         # move shifts the drawn object by what the handle moved
         sc = self.engine.scene
-        drawn = {b.name for b in sc.rigid_boxes} | {f.name for f in sc.fluids}
+        drawn = {b.name for b in sc.rigid_boxes}
         if gizmo.node in drawn and (spec.kind == "move" or part == "center"):
             import numpy as np
 
@@ -10013,11 +9992,10 @@ class MainWindow(QMainWindow):
                 f"<span style='color:{TOKENS['text.faint']}'>folds</span>&nbsp;&nbsp;&nbsp;&nbsp;"
                 f"{d['max_fold']:.2f} rad sharpest, {d['bend_energy']:.0f} J into bending"
             )
-        elif name in [f.name for f in self.engine.scene.fluids] and snap.stats.get("fluid"):
-            f = snap.stats["fluid"]
+        elif name in [b.name for b in self.engine.scene.liquid_bodies] and snap.stats.get("liquid"):
+            f = snap.stats["liquid"]
             self.live_label.setText(
-                f"<span style='color:{TOKENS['text.faint']}'>particles</span>&nbsp;&nbsp;{f['particles']:,}<br>"
-                f"<span style='color:{TOKENS['text.faint']}'>surface</span>&nbsp;&nbsp;&nbsp;&nbsp;{f['surface_height']:.3f} m"
+                f"<span style='color:{TOKENS['text.faint']}'>particles</span>&nbsp;&nbsp;{f['particles']:,}"
             )
 
     # -- activity log -----------------------------------------------------------------------

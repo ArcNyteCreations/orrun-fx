@@ -47,7 +47,7 @@ def prop(tmp_path, monkeypatch):
     vp.resize(160, 120)
     vp.show()
     assert register()
-    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
     vp.show_grid = False
     vp.overlay_field = live
     vp.camera.target = np.array([0.0, 0.0, 0.0])

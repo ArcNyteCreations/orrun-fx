@@ -15,11 +15,11 @@ import pytest
 import warp as wp
 
 from orrunfx.core.commands import Engine
+from orrunfx.core.simulation import Simulation
 from orrunfx.gas.settings import GasSettings
 from orrunfx.gas.tiles import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
-from orrunfx.scene.scene import Attachment, FluidBlock, Scene, Settings, Strap, Tank
+from orrunfx.scene.scene import Attachment, LiquidBody, Scene, Settings, Strap, Tank
 from orrunfx.solvers.cloth_vbd import ClothSolver
-from orrunfx.solvers.sph_fluid import SPHFluidSolver
 
 wp.config.quiet = True
 G = 9.81
@@ -47,33 +47,28 @@ def test_rigid_energy_and_rest_hold_over_480_frames():
     assert np.isfinite(q).all()
 
 
-def test_sph_dam_break_keeps_mass_and_never_gains_energy():
+@pytest.mark.usefixtures("vulkan")
+def test_dam_break_keeps_mass_and_never_gains_energy():
     """A flowing dam break, not a still pool: 4 s of splashing, then the settled pool has the block's volume."""
     s = Scene(settings=Settings(device="cpu"), tank=Tank((0, 0, 0), (1.0, 0.3, 0.6)))
-    s.fluids.append(FluidBlock("water", (0, 0, 0), (0.3, 0.3, 0.4), spacing=0.04))
-    f = SPHFluidSolver(substeps=1)
-    f.build(s, "cpu")
-    n0 = f.n
+    s.liquid_bodies.append(LiquidBody("water", lo=(0, 0, 0), hi=(0.32, 0.3, 0.4), cell=0.04))
+    sim = Simulation(s)
+    f = sim.solvers["liquid"]
+    n0 = len(f.positions())
 
     def energy():
-        x, v = f.positions(), f.v.numpy()
-        return f.mass * (0.5 * float((v**2).sum()) + G * float(x[:, 2].sum()))
+        return f.particle_mass() * (0.5 * float((f.velocities() ** 2).sum()) + G * float(f.positions()[:, 2].sum()))
 
-    e0, t, k = energy(), 0.0, 0
-    while t < 4.0:
-        dt = f.max_dt
-        f.step(dt)
-        t, k = t + dt, k + 1
-        if k % 50 == 0:
-            assert energy() <= e0 * 1.01, f"t={t:.2f} s: energy grew by {energy() / e0 - 1:.1%}"
-    x, v, rho = f.positions(), f.v.numpy(), f.rho.numpy()
-    assert f.n == n0 and np.isfinite(x).all(), "particles were lost or blew up"
+    e0 = energy()
+    for k in range(96):
+        sim.step(1)
+        assert energy() <= e0 * 1.01, f"frame {k}: energy grew by {energy() / e0 - 1:.1%}"
+    x, v = f.positions(), f.velocities()
+    assert len(x) == n0 and np.isfinite(x).all(), "particles were lost or blew up"
     assert np.linalg.norm(v, axis=1).max() < 1.0, "the pool never settled"
-    # each particle stands for one spacing^3 cell of the block; spread over the 1.0 x 0.3 m floor that is the
-    # pool's depth (about 0.105 m), and a uniform pool's mean particle height is half of it (measured: 2% under)
-    depth = n0 * 0.04**3 / (1.0 * 0.3)
+    # the block's volume over the 1.0 x 0.3 m floor is the pool's depth, and its mean particle height half of it
+    depth = n0 * f.particle_mass() / 1000.0 / (1.0 * 0.3)
     assert float(x[:, 2].mean()) == pytest.approx(depth / 2, rel=0.08), "the settled pool lost or gained volume"
-    assert float(rho.mean()) / f.rho0 == pytest.approx(1.0, abs=0.06), "density drifted from rest density"
 
 
 _ALL = LO_X | HI_X | LO_Y | HI_Y | LO_Z | HI_Z

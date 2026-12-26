@@ -1,5 +1,5 @@
 # Phase-2 gate shot: the cryo pod crash (docs/ROADMAP.md, docs/GATES.md). Simulates the hull and cryo liquid
-# (rigid + SPH) and the strapped-in pilot's suit (ZOZO) on an RTX 4090, renders the shot in Blender Cycles and
+# (rigid bodies + Water) and the strapped-in pilot's suit (ZOZO) on an RTX 4090, renders the shot in Blender Cycles and
 # uploads the frames, a movie and the gate report. Runs on the free local RTX 4090 when it is idle; when it is
 # busy a render expected to take over 30 minutes (input render_minutes) waits for it, a shorter one starts its
 # own RunPod 4090 pod at once. Runs nightly (waiting for the local 4090), on pushes that touch the gate's code,

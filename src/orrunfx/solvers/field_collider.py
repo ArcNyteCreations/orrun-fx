@@ -23,12 +23,9 @@ from .animated import _quat_from_euler, sample, velocity
 
 
 def contact_reach(scene: Scene) -> float:
-    """How far outside a part's skin its consumers look [m]: a fluid particle's radius plus the half spacing a
-    mould heats over (one spacing), a cloth vertex's radius (taken as 1 cm). The stored band must reach past it,
-    or a lookup there reads "clear" with no normal."""
-    spacing = max((f.spacing for f in scene.fluids), default=0.0)
-    cloth = 0.01 if (scene.garments or scene.straps) else 0.0
-    return max(spacing, cloth)
+    """How far outside a part's skin its consumers look [m]: a cloth vertex's radius (taken as 1 cm). The stored band must
+    reach past it, or a lookup there reads "clear" with no normal."""
+    return 0.01 if (scene.garments or scene.straps) else 0.0
 
 
 def collider_field(scene: Scene, c: FieldCollider, frame: float, cache: dict):

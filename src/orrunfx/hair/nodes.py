@@ -816,8 +816,8 @@ def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
                                       help="How many real hairs each simulated guide stands for: what the hair "
                                            "pushes on other solvers (a hood resting on it) is that many hairs' worth"),
               "dry_time": ParamSpec("Drying time", "s", 0.0, 1e5, 0.0, 3600.0, 10.0, 0,
-                                    help="How long wet hair takes to dry in air after a fluid solver soaks it "
-                                         "(couple the fluid solver into the hair solver with a field wire); 0 never dries"),
+                                    help="How long wet hair takes to dry in air after water soaks it "
+                                         "(couple the liquid solver into the hair solver with a field wire); 0 never dries"),
               "fur": ParamSpec("Fur fibres", "", 0, MAX_FUR, 0, 2_000_000, 1000, 0, integer=True,
                                help="Film-density fibres made from the simulated guides every frame (needs the "
                                     "skin wired into body); the viewport shows an even pick of them; 0 = guides only"),

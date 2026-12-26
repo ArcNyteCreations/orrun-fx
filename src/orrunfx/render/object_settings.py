@@ -161,8 +161,8 @@ def hold(snap, scene, at):
             now = now.copy()
             now[rows] = old.bodies[rows]
             new["bodies"] = now
-        if any(x.name == name for x in getattr(scene, "fluids", ())) and old.points is not None:
-            new |= {"points": old.points, "speeds": old.speeds, "points_total": old.points_total}
+        if any(x.name == name and x.hot for x in getattr(scene, "liquid_bodies", ())) and old.points is not None:
+            new |= {"points": old.points, "temps": old.temps, "points_size": old.points_size}
     return replace(snap, **new) if new else snap
 
 

@@ -164,4 +164,4 @@ def test_pressing_needs_the_unified_cloth(package):
     e = Engine()
     assert {"source": "character", "target": "cloth", "mode": "lagged"} in e.set_coupling("character", "cloth", "lagged")
     with pytest.raises(CommandError, match="one_way"):
-        e.set_coupling("character", "fluid", "lagged")
+        e.set_coupling("character", "liquid", "lagged")

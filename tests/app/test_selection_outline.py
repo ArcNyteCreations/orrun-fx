@@ -114,7 +114,7 @@ def pick(app, w, name):
 @pytest.mark.parametrize("what", ["water", "bounds"])
 def test_what_has_no_surface_to_line_keeps_its_brackets(app, w, what):
     w.send("new_scene")
-    kind = "fluid_block" if what == "water" else "rigid_box"
+    kind = "liquid_body" if what == "water" else "rigid_box"
     w.send("create_object", name="thing", kind=kind)
     if what == "bounds":
         w.send("set_object_props", name="thing", values={"display_as": "BOUNDS"})
@@ -147,7 +147,7 @@ def test_pictures_have_no_line(app, w):
 
 def test_several_are_outlined_and_only_water_keeps_its_brackets(app, w):
     w.send("new_scene")
-    w.send("create_object", name="water", kind="fluid_block")
+    w.send("create_object", name="water", kind="liquid_body")
     w.send("create_object", name="crate", kind="rigid_box", position=[3.0, 0.0, 1.0])
     w.send("add_shape", type="field_sphere", name="Ball", params={"center": [-3.0, 0.0, 1.0]})
     rest(app, w)

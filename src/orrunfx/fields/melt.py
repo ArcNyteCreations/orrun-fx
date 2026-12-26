@@ -16,7 +16,7 @@ through a ``band`` recipe node, so the exact formula underneath stays as it was.
 Every bit of volume the band takes away is counted (each band vertex owns one cell, the solid share of a
 vertex is a linear ramp across one cell of distance) and leaves as liquid drops of the same mass, released where
 it melted once a drop's worth has gathered. The drops carry position, mass and the melt's temperature, ready for
-the fluid solver to pick up.
+the liquid solver to pick up.
 """
 
 from __future__ import annotations
@@ -316,7 +316,7 @@ def melt_at(f: FieldModel, heat: list, material, frame: float, fps: float, cell:
     """The band store and the drops so far at ``frame``: the heat is run one frame at a time and the latest
     frame is kept, so playing forward costs one frame's melt per frame. Runs with another ``tag`` keep their
     own latest frame (the whole shot's liquid next to the frame on screen). ``gather``: part-drops wait for
-    the next frame (whole drops for the fluid solver) instead of leaving at the end of every frame."""
+    the next frame (whole drops for the liquid solver) instead of leaving at the end of every frame."""
     key = (tag, gather, f.key(), _heat_key(heat), cell, material.name, start_temperature, fps)
     want = int(np.floor(frame + 1e-9))
     s = _SEQ.get(key)

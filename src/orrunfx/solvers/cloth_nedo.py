@@ -537,8 +537,9 @@ class NedoClothSolver(ClothSolver):
 
         return Regions.empty()
 
-    def set_relevance(self, levels, policy: str = "freeze") -> bool:
-        return super().set_relevance(levels, policy) if self.fallback is not None else False
+    def set_relevance(self, levels, policy: str = "freeze") -> None:
+        if self.fallback is not None:
+            super().set_relevance(levels, policy)
 
     def reset(self) -> None:
         super().reset()
