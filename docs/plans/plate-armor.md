@@ -64,3 +64,14 @@ Read from Blender 5.3.1 (`bpy`). Blender has no armor tool; these are the parts 
 - **P6** a scene with armor saves, opens, undoes; older scenes open unchanged.
 - **P7** a final render shows metal, border and leather; every button in the page is pressed by the UI test.
 - **P8** a fresh check against this file; pictures from the real app for Arc.
+
+## Results (2026-12-25, before joining)
+- **P2** plate edges that cut another plate at rest: knight 0.01 %, the other ready armors 0.01 to 0.17 %. Heaviest: helm against gorget on a heavy
+  body in the wide armors (dwarven, crusader).
+- **P3** elbow, knee and index finger lames never cut each other over the joint's whole range.
+- **P4** knight, 58 poses taken from the 74 motions: 0.12 % of edges in the middle pose, 0.40 % at the 95th percentile, 0.505 % in the worst (a punch),
+  so the worst is a hair over the limit of 0.5 %. Past about 75 degrees of elbow bend (102 at the knee) the limb's own plates meet (docs/ARMOR.md).
+- **P5** closed, outward, no zero-area triangles; only the leather gloves are open, at the wrist, on purpose.
+- **P6** saves, opens and undoes. Opening older scenes isn't tested, on Arc's word (2026-12-25).
+- **P7** final renders show metal, border and leather; `test_every_armor_control_is_one_command` presses every control of the page.
+- A knight is 406,000 triangles with points 10 mm apart and 790,000 at the usual 5 mm.
