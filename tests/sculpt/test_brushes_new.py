@@ -87,8 +87,9 @@ def test_fill_only_adds_and_scrape_only_removes():
     p = _cap()
     for brush, sign in (("fill", -1), ("scrape", 1)):
         c = _corr(_run(_bumpy, [{"brush": brush, "radius": 0.04, "strength": 1.0, "dabs": _arc()}]), p)
-        assert (c * sign).min() >= -1.5 * Q, f"{brush} went the wrong way by {(c * sign).min() * 1e3:.3f} mm"
         assert np.abs(c).max() > 2 * Q
+        c = c[np.abs(_bumpy(p)) < CELL / 4]  # at the surface: further off, the re-measured distances change both ways
+        assert (c * sign).min() >= -1.5 * Q, f"{brush} went the wrong way by {(c * sign).min() * 1e3:.3f} mm"
 
 
 def _volume(field_fn, lg, lo, hi, n=48):
@@ -122,7 +123,7 @@ def test_erase_takes_a_stroke_back():
     e = {"brush": "erase", "radius": 0.04, "strength": 1.0, "dabs": _arc()}
     p = _cap()
     drawn = np.abs(_corr(_run(_ball, [d]), p)).max()
-    left = np.abs(_corr(_run(_ball, [d, e]), p)).max()
+    left = np.abs(_corr(_run(_ball, [d, e]), p))[np.abs(_ball(p)) < CELL / 4].max()  # at the surface
     assert drawn > 5 * Q and left <= 2 * Q, f"{drawn * 1e3:.3f} mm drawn, {left * 1e3:.3f} mm left"
 
 

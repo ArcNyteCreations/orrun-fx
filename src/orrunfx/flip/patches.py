@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .ocean import CATCH_UP, G, LAYER, LEVELS, Ocean, OceanTank, in_chunks
+from .ocean import CATCH_UP, G, LAYER, LEVELS, Ocean, in_chunks, sampler
 
 ENTRIES = ("fo_tick", "fo_spare", "fo_want", "fo_place", "fo_fill", "fo_have")
 CELLS = 8  # cells a tile is wide (or a multiple, over a coarse height map)
@@ -72,12 +72,12 @@ class Sea:
         eta, vel = tables
         bufs["eta"].copy_from_numpy(eta.view(np.uint8).ravel())
         bufs["vel"].copy_from_numpy(vel.view(np.uint8).ravel())
-        self.read = OceanTank.sampler(self.ocean, time, deep, tables=tables)
+        self.read = sampler(self.ocean, time, deep, tables=tables)
         return float(sum(np.sqrt((v[0] ** 2).sum(-1)).max() for v in vel))
 
     def look(self, time: float):
         """surface(xy) at any time."""
-        read = OceanTank.sampler(self.ocean, time, 1.0)
+        read = sampler(self.ocean, time, 1.0)
         return lambda xy: self.level + read(np.column_stack([xy, np.zeros(len(xy))]), True)
 
     def seen(self, time: float):
@@ -468,11 +468,11 @@ class Patches:
         o = getattr(s, "ocean", None)
         sizes = ([q.size for q in o.patches] + [1.0] * 3)[:3] if o is not None else [1.0] * 3
         z = c._dummy
-        raw = struct.pack("<9Q4i14f2i5Q4i4f4i", *[b.get(k, z).device_address for k in (
+        raw = struct.pack("<9Q4i8f2i5Q4i4f4i", *[b.get(k, z).device_address for k in (
             "eta", "vel", "spare", "spare_sum", "want", "want_sum", "place", "cells", "count")],
             o.n if o is not None else 0, len(o.patches) if o is not None else 0, LEVELS, 8 * cells, *sizes,
-            0.0, 0.0, 0.0, 0.0, 0.0, float(s.level or 0.0), self.deep, o.depth if o is not None else 0.0, self.width,
-            self.rate, 0.0, int(self._open_floor()), 1,
+            float(s.level or 0.0), self.deep, o.depth if o is not None else 0.0, self.width,
+            self.rate, int(self._open_floor()), 0,
             *[b.get(k, z).device_address for k in ("tiles", "have", "flow", "map", "mapw")],
             int(self.at[0]), int(self.at[1]), *self.floor.shape, self.size, *(s.corner if s.is_map else (0.0, 0.0)),
             s.cell if s.is_map else 1.0, *(s.shape if s.is_map else (2, 2)), int(s.is_map), self._places)

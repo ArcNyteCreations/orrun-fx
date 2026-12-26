@@ -19,14 +19,13 @@ ROOT = Path(__file__).resolve().parents[2]
 # Answers that are the same bits everywhere: whole numbers, or sums and products of the inputs in a fixed order.
 EXACT = {
     "transform_points", "unit_rows", "any_out_of_range", "segment_first", "segment_reduce", "segment_reduce_into",
-    "chunk_bounds", "morton_order", "morton_codes", "lod_cluster", "lod_select", "unique_pairs", "pack_splats",
-    "unpack_splats", "quantize_chunks", "dequantize_chunks", "concat_bytes", "concat_offset_i64", "CacheWriter",
+    "chunk_bounds", "morton_order", "morton_codes", "lod_cluster", "lod_select", "unique_pairs",
+    "concat_bytes", "concat_offset_i64", "CacheWriter",
     "CacheReader", "tile_dilate", "bc7_encode", "bc7_decode", "bc4_encode", "bc4_decode",
-    "land_noise", "land_layers", "tiff_lzw", "chunks with NaN and a box", "lod_select tables", "pack_splats limits", "cache file bytes", "brick edits",
+    "land_noise", "land_layers", "tiff_lzw", "chunks with NaN and a box", "lod_select tables", "cache file bytes", "brick edits",
 }
 # Written to agree within rounding only (docs/NATIVE_CORE.md): solvers, eigenvectors, a hierarchy's own order.
-ROUNDED = {"splat_levels", "sdf_eval", "SdfProgram", "tile_lsq", "winding_inside", "cliff_cut", "ground_heights",
-           "splat_levels shapes"}
+ROUNDED = {"sdf_eval", "SdfProgram", "tile_lsq", "winding_inside", "cliff_cut", "ground_heights"}
 # The others have the same bits on one machine, but their inputs use sines, whose last bit depends on the machine.
 
 

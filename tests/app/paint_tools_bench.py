@@ -133,7 +133,6 @@ def main() -> dict:
     next(a for a in fm.menu().actions() if a.text() == "Blur").trigger()
     B.wait(w)
     out["kinds"] = sorted({r["kind"] for r in pm.rows})
-    out["data_layers"] = pm.data_layers
     # the node behind a layer
     f = next((r for r in pm.rows if r["kind"] == "filter"), None)
     if f is None:

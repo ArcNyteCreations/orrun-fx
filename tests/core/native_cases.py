@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from orrunfx.core import framecache, lod, meshstream, native
+from orrunfx.core import framecache, meshstream, native
 
 REFERENCE = Path(__file__).resolve().parents[1] / "data" / "native" / "reference.npz"
 
@@ -40,15 +40,6 @@ def _mesh():
     box = (P.min(0).astype(np.float64), P.max(0).astype(np.float64))
     _, levels, err, _, _, _ = meshstream.bucket_levels(C, P, box, 256)
     return [x for lv in levels for x in lv] + [err]
-
-
-def _splat_levels():
-    at = {"scale": SCALE, "rot": ROT, "color": ALB, "opacity": OPA,
-          "material": OWNER.astype(np.int32) % 3, "shell": np.zeros(300, np.uint8)}
-    pl = lod.PointLOD.build(P32, lod.splat_radius(SCALE), 64)
-    # rot and scale agree as Gaussians, not as numbers (axes up to sign): the "splat levels" cases below compare those
-    keys = ("center", "color", "opacity", "material", "shell")
-    return [lv[k] for lv in lod.splat_levels(pl, P32, at) for k in keys]
 
 
 def _cache(tmp: Path):
@@ -415,13 +406,7 @@ CALLS = {
     "lod_cluster": lambda t: list(native.lod_cluster(P32, OPA, np.array([0, 50, 120, 299]))),
     "lod_select": lambda t: _lod_select(),
     "mesh_levels": lambda t: _mesh(),
-    "splat_levels": lambda t: _splat_levels(),
     "unique_pairs": lambda t: native.unique_pairs(OWNER, OWNER[::-1]),
-    "pack_splats": lambda t: native.pack_splats(SCALE, ROT, ALB, OPA),
-    "unpack_splats": lambda t: list(native.unpack_splats(native.pack_splats(SCALE, ROT, ALB, OPA)).values()),
-    "quantize_chunks": lambda t: native.quantize_chunks(P32, P32.min(0)[None], P32.max(0)[None], 300),
-    "dequantize_chunks": lambda t: native.dequantize_chunks(
-        native.quantize_chunks(P32, P32.min(0)[None], P32.max(0)[None], 300), P32.min(0)[None], P32.max(0)[None], 300),
     "concat_bytes": lambda t: native.concat([P32, P32[:5], P32[:0]]),
     "concat_offset_i64": lambda t: native.concat_offset([OWNER, OWNER[:9]], [0, 300]),
     "CacheWriter": _cache,
@@ -507,78 +492,6 @@ def _more_mesh_levels():
     C = np.concatenate([np.stack([i, i + 1, i + c + 1], 1), np.stack([i, i + c + 1, i + c], 1)]).astype(np.int64)
     a = meshstream.bucket_levels(C, P, (P.min(0).astype(np.float64), P.max(0).astype(np.float64)), 512)
     return [a[0], a[2], *(x for lv in a[1] for x in lv)]
-
-
-def splats(n, seed=0, mat_range=5, flat=False):
-    g = np.random.default_rng(seed)
-    p = (g.random((n, 3)) * 10).astype(np.float32)
-    s = (g.random((n, 3)) * 0.02 + 1e-4).astype(np.float32)
-    if flat:
-        s[:, 2] = 1e-6
-    return p, {
-        "scale": s,
-        "rot": g.normal(size=(n, 4)).astype(np.float32),
-        "color": g.random((n, 3)).astype(np.float16),
-        "opacity": g.random(n).astype(np.float32),
-        "material": g.integers(0, mat_range, n).astype(np.int32),
-        "shell": g.integers(0, 3, n).astype(np.uint8),
-    }
-
-
-def _gaussians(levels):
-    """The coarse levels as Gaussians relative to their size: axes are only defined up to order and sign."""
-    out = []
-    for d in levels[1:]:
-        s = d["scale"].astype(np.float64)
-        big = np.maximum(s.max(axis=1), 1e-12)
-        R = lod._matrix_from_quat(d["rot"].astype(np.float64))
-        out += [d[k] for k in ("center", "color", "opacity", "material", "shell")]
-        out += [np.sort(s, 1) / big[:, None], np.einsum("nij,nj,nkj->nik", R, s * s, R) / big[:, None, None] ** 2, big]
-    return out
-
-
-class _Lv:
-    def __init__(self, first, m, n):
-        self.first, self.R = first, np.zeros(m, np.float32)
-        self.count = None if first is None else np.diff(np.append(first, n))
-
-    def __len__(self):
-        return len(self.R)
-
-
-class _Lod:
-    def __init__(self, order, firsts, n):
-        self.order = order
-        self.levels = [_Lv(None, n, n)] + [_Lv(np.asarray(f, np.int64), len(f), n) for f in firsts]
-
-
-def _more_splat_levels():
-    out = []
-    for n, chunk, flat in ((1, 4096, False), (40, 4096, False), (3000, 1024, True)):
-        p, at = splats(n, seed=n, flat=flat)
-        out += _gaussians(lod.splat_levels(lod.PointLOD.build(p, lod.splat_radius(at["scale"]), chunk), p, at))
-    p, at = splats(3000, seed=3, mat_range=2)
-    p[:700] = p[0]  # many splats on one spot
-    at["scale"][700:1300] = 0.01  # round splats: repeated eigenvalues, any axes
-    at["opacity"][1300:1800] = 0.0  # transparent ones still get a shape
-    at["scale"][1800:2100] = 0.0  # zero-sized
-    at["material"][2100:] = np.arange(900) * 1_000_003 - 10**9  # a range too wide for a table: sorted path
-    out += _gaussians(lod.splat_levels(lod.PointLOD.build(p, lod.splat_radius(at["scale"]), 1024), p, at))
-    p, at = splats(1000, seed=9)
-    firsts = [np.arange(0, 1000, 10), np.arange(0, 1000, 15), [0, 333, 500], [0]]  # 15 cuts through 10s: leaves
-    return out + _gaussians(lod.splat_levels(_Lod(np.random.default_rng(1).permutation(1000), firsts, 1000), p, at))
-
-
-def _more_pack():
-    g = np.random.default_rng(3)
-    n = 3000
-    s = (g.random((n, 3)) * 0.05 + 1e-6).astype(np.float32)
-    s[::3, 2] = 0.0  # surfels
-    s[1:6:2, 0] = [1.2e-7, 2900.0, 1e-3]  # the ends of the documented range
-    c = g.uniform(-0.02, 3.0, (n, 3)).astype(np.float32)
-    o = g.uniform(-0.2, 1.2, n).astype(np.float32)  # clamped
-    a = native.pack_splats(s, g.normal(size=(n, 4)).astype(np.float32), c, o, g.integers(0, 65536, n), g.integers(0, 256, n))
-    return [a, *native.unpack_splats(a).values()]
 
 
 def _cache_bytes():
@@ -706,8 +619,6 @@ MORE = {
     "chunks with NaN and a box": _more_chunks,
     "lod_select tables": _more_select,
     "mesh_levels wavy": _more_mesh_levels,
-    "splat_levels shapes": _more_splat_levels,
-    "pack_splats limits": _more_pack,
     "cache file bytes": _cache_bytes,
     "brick_edges cases": _more_edges,
     "mesh distance": _mesh_distance,

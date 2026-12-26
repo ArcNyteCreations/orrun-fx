@@ -508,7 +508,7 @@ def objects_by_keys(r, w):
 
 
 def a_window(r, w):
-    op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
+    op = r.choice(["resize", "workspace", "workspace_key", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
                    "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
@@ -794,8 +794,6 @@ def a_window(r, w):
             if r.random() < 0.2:
                 w.bevel_every_edge(r.choice(["chamfer", "round", "chamfer_inside", "fillet"]))
             w.set_tool("select")
-    elif op == "show":  # mesh, surfels or compare, in any workspace
-        w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "prop":  # File > Import Textured Prop with a small textured glTF (no dialog: the path is given)
         w.import_prop(str(_test_prop()))
     elif op == "scene_file":  # File > Import Scene File: a moving box and a camera (no dialog: the path is given)
@@ -1607,7 +1605,7 @@ def a_handles(r, w):
     QTest.mouseRelease(vp, Qt.LeftButton, pos=rand_point(r, vp))
     if r.random() < 0.3:  # straight at a part, so the drag code runs often
         g = vp.handles[0] if vp.handles else None
-        if g is not None:
+        if g is not None and "parts" in g.desc:  # (a lamp's or a moon's is dragged by the light tools)
             part = r.choice(g.desc["parts"])
             w._on_handle(g, part, {"by": [r.uniform(-0.3, 0.3) for _ in range(3)]} if g.desc["kind"] != "rotate"
                          else {"by": r.uniform(-90, 90)}, r.random() < 0.5)
@@ -1662,7 +1660,7 @@ def a_pose(r, w):
 
 def a_late_results(r, w):
     """Ask a worker for something, then make the answer stale before it lands (issue 388's pattern): pose with the
-    live flesh and at once turn the tool off, move the selection or switch the flesh off; or toggle a flag and
+    live skin and at once turn the tool off, move the selection or switch the skin off; or toggle a flag and
     scrub at once so a geometry job is overtaken. A result must land on the GUI thread or be dropped, never
     reach what is gone (app/ui_results.py; ORRUNFX_CHECK_THREADS raises on a delivery off the GUI thread)."""
     from PySide6.QtWidgets import QApplication
@@ -1701,7 +1699,7 @@ def a_late_results(r, w):
 
 def a_dope(r, w):
     """Animate a character (A7): Dope Sheet key moves, copies, mirrored pastes and deletes, several keys moved,
-    stretched and deleted at once, onion skins, live flesh, the pose library (blended, and other bodies'); a limb's
+    stretched and deleted at once, onion skins, live skin, the pose library (blended, and other bodies'); a limb's
     keys on their own, muscle channels (Lens, Dope Sheet, effort from motion), skin ghosts and playblasts."""
     chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
     if not chars:
@@ -1850,22 +1848,6 @@ def a_metal_sheet(r, w):
         w.delete_selected()
     else:
         w.add_object("metal_sheet")
-
-
-def a_upgrade(r, w):
-    """Press Upgrade on a node of an older version, when the scene has one (old scenes from the corpus)."""
-    from PySide6.QtWidgets import QToolButton
-
-    old = [k for k, n in w.engine.scene.graph["nodes"].items()
-           if n.get("version", 1) < G.NODE_TYPES[n["type"]].version]
-    if not old:
-        return
-    k = r.choice(old)
-    w._on_graph_node(k)
-    for b in w.params.findChildren(QToolButton):
-        if b.objectName() == "upgradeButton" and b.isVisible():
-            b.click()
-            break
 
 
 def a_assets(r, w):
@@ -2338,7 +2320,7 @@ def a_paint_mode(r, w):
             f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 2)))
         else:
             btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(), box.tip_btn,
-                    box.fill_btn, box.back_btn, box.nodes_btn, box.see_btn,
+                    box.fill_btn, box.back_btn, box.see_btn,
                     *box.rows.findChildren(QToolButton)]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             if shown:
@@ -3068,7 +3050,7 @@ ACTIONS = [
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_assets, 3),
     (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_tap, 1), (a_effect, 1), (a_feathers, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_land_draw, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
@@ -3422,7 +3404,7 @@ def test_every_window_added_filled_in_and_undone(app, window, errors):
 
 
 def test_late_worker_results_never_reach_what_is_gone(app, window, errors):
-    """Issue 388's pattern as a burst: live flesh and geometry jobs overtaken by the tool turning off, the selection
+    """Issue 388's pattern as a burst: live skin and geometry jobs overtaken by the tool turning off, the selection
     moving and scrubbing, again and again, with the character imported (a_late_results)."""
     if not HAVE_USD:
         pytest.skip("the test character is a USD package")

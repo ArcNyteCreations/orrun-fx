@@ -36,11 +36,8 @@ SLAB = np.abs(Q[:, 2]) - 0.01
 
 
 def test_a_plain_outline_is_the_same_shape_as_before():
-    from orrunfx.core.nodegraph import NODE_TYPES
-
     e = Engine()
     e.create_node("field_outline", "c", {"shape": "ngon", "sides": 5, "size": [0.08, 0.08, 0.02], "corner_radius": 0.002})
-    assert NODE_TYPES["field_outline"].version == 2
     r = e.field("c").recipe().nodes
     assert list(r) == ["c"] and r["c"]["kind"] == "profile" and r["c"]["round"] == 0.002
 
