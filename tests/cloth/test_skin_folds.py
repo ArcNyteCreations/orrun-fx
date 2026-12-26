@@ -139,3 +139,12 @@ def test_a_hem_moves_with_the_skin_under_it():
     e = F.layers(rest, np.concatenate([tt, np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]) + len(top)]), F.LAYER)
     lo, hi = e.min(1), e.max(1)
     assert len(set(hi)) > 60 and (hi >= len(top)).all() and (np.abs(rest[lo, 2]) < 1e-9).all()  # the face under it, not the far side
+
+
+def test_skin_gives_steadily():
+    gave = np.zeros((12, 2))
+    gave[4, 0] = 0.023  # a ray that found something in one frame only
+    gave[8:, 1] = 0.02
+    out = F._steady(gave)
+    assert not out[:, 0].any() and (out[8:, 1] >= 0.02).all()
+    assert np.abs(np.diff(out, axis=0)).max() <= F.PACE + 1e-9

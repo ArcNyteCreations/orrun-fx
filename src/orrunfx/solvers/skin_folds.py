@@ -16,11 +16,13 @@ ROOM = 0.012  # [m] kept between two skins that close on each other: a sleeve an
 DEEPEST = 0.05  # [m] skins further into each other than this are left: that is a pose to fix, not a fold
 NEXT = 0.03  # [m] surfaces this close at rest are layers of one skin
 LAYER = 0.015  # [m] separate pieces of skin this close at rest, facing the same way, move together
+OWN = 0.15  # [m] skin this near a hand at rest belongs to its arm
+PACE = 0.005  # [m] skin gives this much more or less from one frame to the next, at most
 FLAKE = 24  # fewer triangles than this on their own are no skin
 HANDS = 0.78  # at rest the arms stand out from the body: this far out along their reach and on is hand
 THIN = 0.035  # [m] parts thinner than this keep their shape
 CUFF = 0.03  # the arm reaches this much further into its mitten, so nothing slips in between
-BETWEEN = 10  # places on the way from one frame to the next where crossing skin is looked for
+BETWEEN = 20  # places on the way from one frame to the next where crossing skin is looked for
 ROUNDS = 2
 EVEN = 12  # rounds of evening out the direction
 FLESH = 2.0e5  # [Pa/m] how hard soft flesh pushes back: about 8 kPa stiff and 4 cm deep
@@ -157,7 +159,7 @@ def _crossed(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
     if not len(some):
         return hit
     p = wp.array(np.asarray(x, np.float32), dtype=wp.vec3, device="cpu")
-    mesh = wp.Mesh(p, wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))
+    mesh = wp.Mesh(p, wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))  # ty: ignore[invalid-argument-type]
     out = wp.zeros(len(tris), dtype=wp.int32, device="cpu")
     wp.launch(_crossing, dim=len(some), inputs=[mesh.id, p, wp.array(tris.astype(np.int32), dtype=wp.vec3i, device="cpu"),
               wp.array(some.astype(np.int32), dtype=wp.int32, device="cpu"), out], device="cpu")  # fmt: skip
@@ -262,6 +264,19 @@ def outermost(rest: np.ndarray, tris: np.ndarray) -> np.ndarray:
     return tris[~under[tris].all(1)]
 
 
+def _steady(gave: np.ndarray) -> np.ndarray:
+    """How far the skin gives in each frame (K, V), without what shows in one frame only, and coming and going no faster than ``PACE``."""
+    if len(gave) > 2:
+        gave = np.concatenate([gave[:1], np.median([gave[:-2], gave[1:-1], gave[2:]], axis=0), gave[-1:]])
+        gave[-1] = np.minimum(gave[-1], gave[-2] + PACE)
+    gave = gave.copy()
+    for k in range(1, len(gave)):
+        gave[k] = np.maximum(gave[k], gave[k - 1] - PACE)
+    for k in range(len(gave) - 2, 0, -1):  # the first frame is where the cloth lies already
+        gave[k] = np.maximum(gave[k], gave[k + 1] - PACE)
+    return gave
+
+
 def _whole(tris: np.ndarray, n: int) -> np.ndarray:
     """Without the loose flakes that leaving triangles out has cut off: a flake covers nothing and catches cloth."""
     from scipy.sparse import coo_matrix
@@ -331,17 +346,19 @@ def parted(
         return d
 
     hands = [t for t in _hands(tris, skin) if len(t)]
-    body = (np.arange(len(rest)) < skin) & (out_x < (HANDS - 2 * CUFF) * out_x.max())
+    n0 = _normals(rest, tris)
+    # what each hand may come to rest on: not its own arm, which reaches into it
+    meets = [~thin & (_cast(_near, rest, n0, t, OWN) > 0.99 * OWN) for t in hands]
 
     def wanted(x: np.ndarray, n: np.ndarray) -> np.ndarray:
         d = np.maximum(_give(x, n, tris, room, thin, rest) - base, 0.0)
-        for t in hands:  # a hand comes from any side, and it won't give
-            d = np.where(body & ~thin, np.maximum(d, room - _cast(_near, x, n, t, room)), d)
+        for t, on in zip(hands, meets, strict=True):  # a hand comes from any side, and it won't give
+            d = np.where(on, np.maximum(d, room - _cast(_near, x, n, t, room)), d)
         return d
 
     out = np.array(frames, float)
-    caught, moved = np.zeros(len(rest)), np.zeros(len(rest))
-    for x in out:
+    ways, gave = np.zeros(out.shape, np.float32), np.zeros(out.shape[:2], np.float32)
+    for x, w, g in zip(out.copy(), ways, gave, strict=True):
         n, given = _normals(x, tris), np.zeros(len(x))
         way = n  # drawn back along the lie of the skin, not of each wrinkle in the crease
         for _ in range(EVEN):
@@ -354,8 +371,12 @@ def parted(
             d = np.minimum(eased(np.minimum(d, np.maximum(most - given, 0.0))), np.maximum(most - given, 0.0))
             x -= way * d[:, None]
             given += d
-        moved = np.maximum(moved, given)
-        if given.any():
+        w[:], g[:] = way, given
+    gave = _steady(gave)
+    out -= ways * gave[:, :, None]
+    caught, moved = np.zeros(len(rest)), gave.max(0)
+    for x, g in zip(out, gave, strict=True):
+        if g.any():
             caught = np.maximum(caught, wanted(x, _normals(x, tris)))
     shut = (caught > 0.3 * room).astype(float)
     for _ in range(2):
@@ -369,5 +390,7 @@ def parted(
         if soft.any() and np.abs(y - x).max() > 1e-5:
             for u in range(1, BETWEEN + 1):
                 held |= _crossed(x + (y - x) * (u / BETWEEN), kept, soft & ~held)
-    soft &= ~(held | (near @ held.astype(float) > 0))  # and the skin right beside it
+    for _ in range(2):  # and the skin right beside it
+        held = held | (near @ held.astype(float) > 0)
+    soft &= ~held
     return out.astype(np.asarray(frames).dtype), kept, soft
