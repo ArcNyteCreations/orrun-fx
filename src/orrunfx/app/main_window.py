@@ -978,6 +978,7 @@ class MainWindow(QMainWindow):
         self.act_undo = A("Undo", self.undo, QKeySequence.Undo, "loop_back")
         self.act_redo = A("Redo", self.redo, "Ctrl+Shift+Z", "loop_forwards")
         A("Redo", self.redo, "Ctrl+Y")
+        self.act_preferences = A("Preferences…", self.show_preferences, "Ctrl+,", "options", tip="Every setting of the app, and its keys")
         self.act_search = A("Search…", self.open_palette, "Ctrl+K", "viewzoom")
         A("Search…", self.open_palette, "F3")  # Blender's key for the same search
         self.act_play = A("Play / Pause", self.toggle_play, Qt.Key_Space, "play")
@@ -1216,7 +1217,8 @@ class MainWindow(QMainWindow):
         self.act_travel = A("Animate to Point", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
                             tip="Click where it should end up: it travels there over time, along a path you can bend, with no keys to set")
         self.act_rename = A("Rename", self.rename_selected, None, "greasepencil", tip="Type a new name in the list  (F2)")
-        self.act_key = A("Insert Keyframe", lambda: self.ops.key(), None, "keyframe_hlt", tip="Key its location, rotation and scale at this frame  (I)")
+        self.act_key = A("Insert Keyframe", lambda: self.ops.key(self.prefs.get("anim.key_channels")), None, "keyframe_hlt",
+                         tip="Key it at this frame: its location, rotation and scale, or what Preferences > Animation says  (I)")
         def filled(word, art, fill):
             m = QMenu(word)
             m.setIcon(icon(art))
@@ -1513,7 +1515,7 @@ class MainWindow(QMainWindow):
                                        None, self.act_new_character,
                                        self.act_import_scene, self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
                                        self.act_match_points, self.act_match_photo, None, self.act_quit])
-        menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
+        menu("Edit", [self.act_undo, self.act_redo, None, self.act_search, None, self.act_preferences])
         self._build_scene_menus(menu)
         self.preset_actions: dict[str, QAction] = {}
         group = QActionGroup(self)
@@ -2717,6 +2719,7 @@ class MainWindow(QMainWindow):
         self.viewport.on_move = self._on_move
         # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
         self.viewport.on_view_key = self._view_key
+        self.viewport.orbit_about = self._middle_of_picked
         self.viewport.on_box = self._start_box
         self.viewport.on_context = self.menus.view
         self.viewport.loose_at, self.viewport.on_pick_loose = self.loose.at, self.loose.pick
@@ -3040,11 +3043,49 @@ class MainWindow(QMainWindow):
         """What is picked fills the view; everything when nothing is."""
         keys, key = self.ops.several(), self.loose.picked()
         if key is not None and (at := self.loose.place(key)) is not None:
-            if self.viewport.camera.frame(at - 1.0, at + 1.0):
-                self.viewport._framed()
+            with self.viewport.glide():
+                if self.viewport.camera.frame(at - 1.0, at + 1.0):
+                    self.viewport._framed()
             self.viewport.update()
         elif not keys or not self.viewport.frame_object(*keys):
             self.frame_all()
+
+    def _middle_of_picked(self):
+        """What Orbit Around Selection turns about; None with nothing picked."""
+        import numpy as np
+
+        if (key := self.loose.picked()) is not None:
+            return self.loose.place(key)
+        got = [p for k in self.ops.several() if (p := self.viewport.object_corners(k)) is not None]
+        if not got:
+            return None
+        pts = np.concatenate(got)
+        return 0.5 * (pts.min(0) + pts.max(0))
+
+    def key_context(self, w: QWidget) -> str | None:
+        """The editor of the keymap a widget is; None for the rest (fields, lists, buttons)."""
+        if w is self.viewport:
+            mode = self.edit_mode.mode
+            return "viewport." + ("pose" if self.rig.name else {"object": "model"}.get(mode, mode))
+        for own, context in ((self.node_view, "node_editor"), (self.curves, "graph_editor"), (self.pattern, "pattern")):
+            if w is own:
+                return context
+        return {"MapCanvas": "scene_map", "MapPanel": "scene_map", "SceneDopeSheet": "timeline"}.get(type(w).__name__)
+
+    def show_preferences(self, section: str = "") -> None:
+        """Edit > Preferences (Ctrl+,): one window, open beside the work."""
+        from .preferences_window import PreferencesWindow
+
+        w = self.preferences
+        if w is None or not w.isVisible():
+            if w is not None:
+                w.deleteLater()
+            w = self.preferences = PreferencesWindow(self, self.prefs)
+            w.show()
+        if section:  # (a menu row passes False)
+            w.open_section(section)
+        w.raise_()
+        w.activateWindow()
 
     def hide_others(self) -> list[str]:
         """Shift+H: hide what is not selected. Returns what it hid."""
@@ -4594,15 +4635,14 @@ class MainWindow(QMainWindow):
         six common keys did nothing at all)."""
         from . import keymap as KM
 
-        mode = self.edit_mode.mode
-        context = "viewport." + ("pose" if self.rig.name else {"object": "model"}.get(mode, mode))
+        context = self.key_context(self.viewport)
         text = QKeySequence(e.keyCombination()).toString()
         k = KM.lookup(context, text) if text and context in KM.CONTEXTS else None
         if k is None or k.status != "planned":
             super().keyPressEvent(e)
             return
         there = next((o for o in KM.KEYMAP if o.context == "viewport.edit" and o.status == "live" and o.keys == k.keys), None)
-        if there is not None and mode == "object":
+        if there is not None and self.edit_mode.mode == "object":
             self.notice(f"{k.action} ({text}) works in Edit mode: select a shape and press Tab first", 5000)
         else:
             self.notice(f"{k.action} ({text}) is not in the app yet", 4000)
@@ -5642,7 +5682,7 @@ class MainWindow(QMainWindow):
                   hint="Animate it without keys: pick where it goes and how many seconds it takes (move from here to there, tween, travel, fly, slide)"),
             Entry("Rename object", "Object", self.rename_selected, "F2"),
             Entry("Join the picked shapes", "Object", self.ops.join, "Ctrl+J"),
-            Entry("Insert keyframe", "Object", self.ops.key, "I", hint="Key the picked object's location, rotation and scale at this frame"),
+            Entry("Insert keyframe", "Object", self.act_key.trigger, "I", hint="Key the picked object's location, rotation and scale at this frame"),
             Entry("Add rigid box node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
             Entry("Add breakable wall node", "Node", lambda: self.add_object("breakable"), "Tab"),
             Entry("Add metal sheet", "Object", lambda: self.add_object("metal_sheet")),
@@ -7323,6 +7363,8 @@ class MainWindow(QMainWindow):
             self._frame_first()
         if self.stage is not None and self.stage.side_page() is None:
             self.toggle_drawer("Lens", True)
+        if name != "duplicate_object" and self.prefs.get("edit.enter_edit") and self.edit_mode.mode == "object":
+            self.edit_mode.set_mode("edit")
 
     def _frame_first(self) -> None:
         """Bring the first shape of a scene into view, once the view has it."""
@@ -10424,7 +10466,7 @@ class MainWindow(QMainWindow):
                 self.stage.add_view_menu(word, menu, tip)
             self.stage.show_btn.clicked.connect(lambda: self._overlay_menu().popup(QCursor.pos()))
             nav, ball = self.stage.nav_buttons, self.stage.axis_ball
-            nav["zoom"].on_drag = lambda _dx, dy: self.viewport.nav_drag("zoom", 0, dy)
+            nav["zoom"].on_drag = lambda dx, dy: self.viewport.nav_drag("zoom", dx, dy)
             nav["pan"].on_drag = lambda dx, dy: self.viewport.nav_drag("pan", dx, dy)
             nav["frame"].clicked.connect(self.frame_all)
             ball.on_orbit = lambda dx, dy: self.viewport.nav_drag("orbit", dx, dy)
@@ -10581,9 +10623,23 @@ class MainWindow(QMainWindow):
         self._stage_sync()
         self._update_undo_buttons()
 
+    def _as_numpad(self, e) -> bool:
+        """Preferences > Navigation > Emulate Numpad: a number above the letters does what the number pad's does."""
+        if (not self.prefs.get("nav.emulate_numpad") or not Qt.Key.Key_0 <= e.key() <= Qt.Key.Key_9 or self.edit_mode.mode != "object"
+                or self.rig.name or e.modifiers() not in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ControlModifier)):
+            return False
+        ctrl = "Ctrl+" if e.modifiers() else ""
+        want = QKeySequence(f"{ctrl}Num+{e.key() - Qt.Key.Key_0}")
+        act = next((a for a in self.actions() if want in a.shortcuts()), None)
+        if act is not None:
+            act.trigger()
+        return act is not None
+
     def _view_key(self, e) -> bool:
         """A plain key over the shot (keymap context "viewport"). True: done, or answered with the reason it can't."""
         plain = e.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
+        if self._as_numpad(e):
+            return True
         if e.key() == Qt.Key.Key_N and plain:
             self.toggle_drawer("Side")
         elif e.key() == Qt.Key.Key_T and plain and self.stage is not None:
@@ -10595,7 +10651,7 @@ class MainWindow(QMainWindow):
         elif e.key() == Qt.Key.Key_S and plain:
             self.ops.start("scale")
         elif e.key() == Qt.Key.Key_I and plain:
-            self.ops.key()
+            self.act_key.trigger()
         elif e.key() == Qt.Key.Key_F and plain:
             self.frame_selected()
         elif e.modifiers() == Qt.KeyboardModifier.AltModifier and e.key() in (Qt.Key.Key_G, Qt.Key.Key_R, Qt.Key.Key_S):
@@ -11281,11 +11337,12 @@ class MainWindow(QMainWindow):
         for b in self.view_buttons.values():
             b.setChecked(False)
         views.setExclusive(True)
-        if axis == "z":
-            cam.yaw, cam.pitch = math.radians(90.0), math.radians(85.9) * sign
-        else:
-            cam.yaw = math.radians({("x", 1): 180.0, ("x", -1): 0.0, ("y", 1): -90.0, ("y", -1): 90.0}[(axis, sign)])
-            cam.pitch = 0.0
+        with self.viewport.glide():
+            if axis == "z":
+                cam.yaw, cam.pitch = math.radians(90.0), math.radians(85.9) * sign
+            else:
+                cam.yaw = math.radians({("x", 1): 180.0, ("x", -1): 0.0, ("y", 1): -90.0, ("y", -1): 90.0}[(axis, sign)])
+                cam.pitch = 0.0
         self.viewport.update()
         self._stage_sync()
 
@@ -11307,6 +11364,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_handles)
         return m
 
+    preferences = None  # the open Preferences window
     ask_to_save = False  # the app turns it on (app/__main__.py); a test's window closes without a question
     _close_when_saved = False
     _saving = False  # Ctrl+S was pressed and the file is not written yet
@@ -11320,7 +11378,7 @@ class MainWindow(QMainWindow):
     def _may_close(self, ask=None) -> bool:
         """Ask about unsaved changes before closing. True: close now. Save closes once the file is written.
         ``ask() -> "save" | "discard" | "cancel"`` replaces the dialog in tests."""
-        if not self.ask_to_save or not self.unsaved():
+        if not self.ask_to_save or not self.prefs.get("save.prompt") or not self.unsaved():
             return True
         choice = (ask or self._ask_save)()
         if choice == "save":

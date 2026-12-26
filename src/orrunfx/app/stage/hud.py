@@ -189,6 +189,11 @@ class AxisBall(QWidget):
         self._from: QPoint | None = None
         self._moved = False
 
+    def set_size(self, px: int) -> None:
+        self.SIZE = int(px)
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.update()
+
     def set_basis(self, fwd, right, up) -> None:
         if not (np.allclose(fwd, self.fwd) and np.allclose(right, self.right) and np.allclose(up, self.up)):
             self.fwd, self.right, self.up = (np.array(v, float) for v in (fwd, right, up))

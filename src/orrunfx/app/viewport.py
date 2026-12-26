@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import math
 import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-from PySide6.QtCore import QEvent, QLineF, QObject, QPointF, QRectF, Qt
+from PySide6.QtCore import QEasingCurve, QEvent, QLineF, QObject, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QMouseEvent, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QLabel, QWidget
 
@@ -46,7 +47,9 @@ _LIGHT = np.array([0.35, -0.5, 0.8]) / np.linalg.norm([0.35, -0.5, 0.8])
 ORBIT_STEP = 0.008  # radians per pixel of mouse at orbit speed 1
 PAN_STEP = 0.0015  # camera distances per pixel at pan speed 1
 ZOOM_STEP = 0.9  # distance factor per wheel notch at zoom speed 1
-NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": True, "auto_depth": True, "alt_orbit": True}
+NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": True, "auto_depth": True, "alt_orbit": True,
+       "orbit_selection": False, "zoom_axis": "vertical"}
+DRAG_START = 5  # px the mouse moves with a button held before it is a drag (Preferences > Editing > Drag Threshold)
 HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
 
@@ -120,6 +123,17 @@ class OrbitCamera:
         "side": (180.0, 0.0),  # looking along -X
         "top": (90.0, 85.9),  # just under the pitch limit
     }
+
+    def pose_now(self) -> tuple:
+        """Where it is: angle, tilt, distance and what it turns about."""
+        return self._key()
+
+    def put_between(self, a: tuple, b: tuple, t: float) -> None:
+        """Between two poses: the short way round, and the distance by its factor, so near and far go at one pace."""
+        turn = (b[0] - a[0] + math.pi) % (2 * math.pi) - math.pi
+        self.yaw, self.pitch = (b[0], b[1]) if t >= 1.0 else (a[0] + turn * t, a[1] + (b[1] - a[1]) * t)
+        self.distance = b[2] if t >= 1.0 else a[2] * (b[2] / a[2]) ** t
+        self.target = np.asarray(a[3:], float) * (1.0 - t) + np.asarray(b[3:], float) * t
 
     def set_view(self, name: str) -> None:
         yaw, pitch = self.VIEWS[name]
@@ -301,6 +315,9 @@ class ViewportControls:
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.away: frozenset[str] = frozenset()  # what Local View (Numpad /) leaves out: the view's own, never the scene's
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
+        self.glide_ms = 0  # how long the view takes to a new angle; 0 = at once
+        self._gliding, self._glide_anim, self._glide_to = False, None, None
+        self.orbit_about = None  # () -> the middle of what is picked, or None (Preferences > Navigation > Orbit Around Selection)
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
         # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
         self.arrange_points: list[dict] = []
@@ -821,8 +838,9 @@ class ViewportControls:
             rb = SC.bounds(self.shader_spheres())
             b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
         if b is not None:
-            if self.camera.frame(*b):
-                self._framed()
+            with self.glide():
+                if self.camera.frame(*b):
+                    self._framed()
         self.update()
 
     def _fit_room(self) -> None:
@@ -900,8 +918,9 @@ class ViewportControls:
     def set_view(self, name: str) -> None:
         if self.looking_through():
             self.leave_camera()
-        self.camera.set_view(name)
-        self.frame_all()
+        with self.glide():
+            self.camera.set_view(name)
+            self.frame_all()
 
     def set_view_lift(self, px: float | tuple[float, float], animate: bool = False) -> None:
         """Lift the shot by ``px`` screen pixels (0: back where it was) by panning the camera along its up axis.
@@ -910,6 +929,7 @@ class ViewportControls:
         stays visible above the drawer, and returns when it closes). The pan is kept as a world vector, so closing
         takes back exactly what opening added, even if the user orbited in between; the camera moves at no other
         time. ``animate`` eases it over the drawer's slide (off for Reduce motion and tests)."""
+        self.settle()
         cam = self.free_camera if self.looking_through() else self.camera  # a shot's camera stays: its frame makes room instead
         h = max(1, self.height())
         s = 0.5 * h / math.tan(0.5 * cam.fov)  # px per unit of view-plane offset at depth 1 (as in project())
@@ -1022,6 +1042,7 @@ class ViewportControls:
     def nav_drag(self, kind: str, dx: float, dy: float) -> None:
         """Turn, slide or zoom the view by a drag of (dx, dy) px: the mouse in the view, or its round buttons. Looking
         through a camera, an orbit leaves it and a pan or zoom moves the picture, unless the camera is locked to the view."""
+        self.settle()
         if self.looking_through():
             if self.lock_camera:
                 self._move_shot(lambda c: self._navigate(c, kind, dx, dy))
@@ -1030,7 +1051,7 @@ class ViewportControls:
                 self.leave_camera()
             elif kind == "zoom":
                 if self.on_view_zoom:
-                    self.on_view_zoom(ZOOM_STEP ** (dy / 40.0 * self.nav["zoom"]))
+                    self.on_view_zoom(ZOOM_STEP ** (self._zoom_px(dx, dy) / 40.0 * self.nav["zoom"]))
                 return
             else:  # a pan slides the picture in the view, as in Blender
                 if self.on_view_pan:
@@ -1063,16 +1084,75 @@ class ViewportControls:
             self.on_camera_moved(shot, orbit, final)
         self.update()
 
+    def _zoom_px(self, dx: float, dy: float) -> float:
+        """How far a zoom drag went, down as positive: up or to the right goes closer (Preferences > Navigation > Zoom Axis)."""
+        return -dx if self.nav["zoom_axis"] == "horizontal" else dy
+
+    @contextmanager
+    def glide(self):
+        """What moves the view inside this is seen as a short move instead of a jump (Preferences > Navigation > Smooth View)."""
+        self.settle()
+        cam = self.camera
+        if self._gliding or self.glide_ms <= 0 or not isinstance(cam, OrbitCamera):
+            yield
+            return
+        was = cam.pose_now()
+        self._gliding = True
+        try:
+            yield
+        finally:
+            self._gliding = False
+        to = cam.pose_now()
+        if cam is not self.camera or to == was:
+            return
+        anim = self._glide_anim = QVariantAnimation(cast(QWidget, self))
+        anim.setDuration(int(self.glide_ms))
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._glide_to = (cam, to)
+        last = [was]
+
+        def step(t) -> None:
+            if self._glide_anim is not anim:
+                return
+            if cam.pose_now() != last[0]:  # something else moved the view: that wins
+                self._glide_anim = self._glide_to = None
+                anim.stop()
+                anim.deleteLater()
+                return
+            cam.put_between(was, to, float(t))
+            last[0] = cam.pose_now()
+            cast(QWidget, self).update()
+
+        cam.put_between(was, to, 0.0)
+        last[0] = cam.pose_now()
+        anim.valueChanged.connect(step)
+        anim.finished.connect(lambda: self.settle() if self._glide_anim is anim else None)
+        anim.start()
+
+    def settle(self) -> None:
+        """End a glide at once, where it was going."""
+        anim, to = self._glide_anim, self._glide_to
+        self._glide_anim = self._glide_to = None
+        if to is not None:
+            to[0].put_between(to[1], to[1], 1.0)
+        if anim is not None:
+            anim.stop()
+            anim.deleteLater()
+
     def _navigate(self, camera, kind: str, dx: float, dy: float) -> None:
         if kind == "orbit":
             k = ORBIT_STEP * self.nav["orbit"]
             yaw, pitch = camera.yaw - dx * k, min(1.5, max(-1.5, camera.pitch + dy * k))  # under the floor too, as in Blender
-            if self._pivot is not None and camera is self.camera:
-                camera.turn_about(self._pivot, yaw, pitch)
+            about = self.orbit_about() if self.nav["orbit_selection"] and self.orbit_about is not None else None
+            about = self._pivot if about is None else about
+            if about is not None and camera is self.camera:
+                camera.turn_about(about, yaw, pitch)
             else:
                 camera.yaw, camera.pitch = yaw, pitch
         elif kind == "zoom":
-            camera.distance *= ZOOM_STEP ** (-dy / 40.0 * self.nav["zoom"])
+            camera.distance *= ZOOM_STEP ** (-self._zoom_px(dx, dy) / 40.0 * self.nav["zoom"])
         else:
             _, r, u = camera.basis()
             k = camera.distance * PAN_STEP * self.nav["pan"]
@@ -1082,6 +1162,7 @@ class ViewportControls:
 
     def zoom_wheel(self, e) -> None:
         """Wheel zoom: speed, direction and zoom-to-mouse from Preferences > Navigation."""
+        self.settle()
         notches = e.angleDelta().y() / 120.0
         if self.nav["invert_zoom"]:
             notches = -notches
@@ -1231,13 +1312,13 @@ class ViewportControls:
 
     def mouseMoveEvent(self, e):
         if self._menu_press is not None:
-            if (e.position() - self._menu_press).manhattanLength() <= 4:
+            if (e.position() - self._menu_press).manhattanLength() < DRAG_START:
                 return  # still a click: nothing moves
             self._menu_press = None  # a right drag pans
         if self._box_press is not None and self.on_box is not None:
             if not e.buttons() & Qt.MouseButton.LeftButton:
                 self._box_press = None
-            elif (e.position() - self._box_press).manhattanLength() > 6:
+            elif (e.position() - self._box_press).manhattanLength() >= DRAG_START:
                 at, self._box_press = self._box_press, None
                 self.on_box(at)
                 return
@@ -2018,8 +2099,9 @@ class ViewportControls:
         if not got:
             return False
         pts = np.concatenate(got)
-        if self.camera.frame(pts.min(0), pts.max(0)):
-            self._framed()
+        with self.glide():
+            if self.camera.frame(pts.min(0), pts.max(0)):
+                self._framed()
         cast(QWidget, self).update()
         return True
 

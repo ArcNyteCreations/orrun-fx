@@ -1079,10 +1079,21 @@ class StageChrome(QObject):
         self._camera = text
         self._say()
 
+    show_name = show_info = show_nav = True  # Preferences > Interface > In the View
+
+    def set_view_extras(self, name: bool, info: bool, nav: bool, ball_px: int) -> None:
+        """What the view shows of itself: its name, the frame and selection, the axis ball and its buttons, and the ball's size."""
+        self.show_name, self.show_info, self.show_nav = name, info, nav
+        self.axis_ball.set_size(ball_px)
+        self._say()
+        self.place()
+
     def _say(self) -> None:
         """The view's two or three lines: the view, the frame and what is selected, and the mode's own words."""
         scene = self.scene_label.toolTip()
-        lines = [self._camera, f"({self._frame}) {scene}" + (f" | {self._selection}" if self._selection else "")]
+        lines = [self._camera] if self.show_name else []
+        if self.show_info:
+            lines.append(f"({self._frame}) {scene}" + (f" | {self._selection}" if self._selection else ""))
         if self._mode_words:
             lines.append(self._mode_words)
         if self._status_cut:  # too long for its place under the sidebar: the view says it whole
@@ -1904,7 +1915,7 @@ class StageChrome(QObject):
         self.view_text.resize(self.view_text.sizeHint())
         self.view_text.move(x0 + 5, y + MIN_TARGET + 2)
         left_card = any(DRAWERS[n][0] == "left" for n in self.open) or bool(self.full)
-        self.view_text.setVisible(not left_card)
+        self.view_text.setVisible(not left_card and bool(self.view_text.text()))
         yy = y + MIN_TARGET + 4
         if self._heat_on:
             self.heat_scale.resize(self.heat_scale.sizeHint())
@@ -1913,7 +1924,7 @@ class StageChrome(QObject):
         card = max(0, self.corner_card)  # the map in the corner: the axis ball moves under it
         yy += card + (MARGIN if card else 0)
         floor = self.free_floor()
-        nav = not self.full and yy + self.axis_ball.height() <= floor
+        nav = self.show_nav and not self.full and yy + self.axis_ball.height() <= floor
         self.axis_ball.setVisible(nav)
         self.axis_ball.move(x1 - self.axis_ball.width(), yy)
         yy += self.axis_ball.height() + 6

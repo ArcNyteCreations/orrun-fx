@@ -12,6 +12,7 @@ wins there and the window key still works everywhere else.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 # editor contexts, most general first; a dotted name refines its parent (viewport.sculpt is inside viewport)
@@ -93,7 +94,7 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "Ctrl+7", "Cloth Workspace", owner="Cloth"),
     K("window", "Ctrl+8", "Animate Workspace", owner="Animate"),
     K("window", "Ctrl+9", "Groom Workspace", owner="Groom"),
-    K("window", "Ctrl+,", "Preferences…", "Ctrl+,", status="planned"),
+    K("window", "Ctrl+,", "Preferences…", "Ctrl+,"),
     K("window", "F1", "Help for This", "=", "F1"),
     # -- the 3D viewport --------------------------------------------------------------------------------------
     K("viewport", "F", "Frame Selected", "Numpad .", "F"),
@@ -285,7 +286,7 @@ KEYMAP: tuple[Key, ...] = (
     K("node_editor", "Ctrl+G", "Make Subnet", "=", "Shift+C", owner="Node networks"),
     K("node_editor", "Shift+C", "Make Subnet", "Ctrl+G", "=", owner="Node networks"),
     K("node_editor", "U", "Up a Level", "Tab (exit group)", "U", owner="Node networks"),
-    K("node_editor", "Enter", "Into Subnet or Asset", "Tab (enter group)", "I / Enter", owner="Node networks"),
+    K("node_editor", "Return", "Into Subnet or Asset", "Tab (enter group)", "I / Enter", owner="Node networks"),
     K("node_editor", "I", "Info Card (hold)", "", "Middle-click (info)", owner="Node networks"),
     K("node_editor", "P", "Node Preview", "", "", owner="Node networks"),
     K("node_editor", "E", "Edit Asset in Place", "", "Allow Editing of Contents", owner="Node networks"),
@@ -362,15 +363,23 @@ def clashes(keymap: tuple[Key, ...] = KEYMAP) -> list[str]:
     return out
 
 
+_GESTURE = re.compile(r"[Cc]lick|Drag|Wheel|LMB|RMB|MMB| / |, ")
+
+
+def key_text(qt: str) -> str:
+    """Qt's words for a pressed key as this table writes them: Enter and Return are one key."""
+    return re.sub(r"(^|(?<!Num)\+)Enter$", r"\1Return", qt)
+
+
 # -- user overrides (Preferences > Keymap): one row's key changed, stored as "context|action|factory keys" -> keys --
 def row_id(k: Key) -> str:
     return f"{k.context}|{k.action}|{k.keys}"
 
 
 def rebindable(k: Key) -> bool:
-    """Rows the user can rebind today: live window shortcuts (QActions). Editor keys inside one editor are read in
-    its own key handler and stay fixed until that editor reads the map."""
-    return k.status == "live" and k.context == "window"
+    """Rows the user can rebind: every live key press. What the mouse does, two presses in a row and the search box's own
+    keys stay as they are. The window's keys are QActions; an editor's are turned back into its factory keys by own_keys.py."""
+    return k.status == "live" and k.context != "palette" and not _GESTURE.search(k.keys)
 
 
 def with_overrides(overrides: dict[str, str], keymap: tuple[Key, ...] = KEYMAP) -> tuple[Key, ...]:
@@ -386,12 +395,25 @@ def with_overrides(overrides: dict[str, str], keymap: tuple[Key, ...] = KEYMAP) 
     return tuple(out)
 
 
+def taken_by(rid: str, overrides: dict[str, str], keymap: tuple[Key, ...] = KEYMAP) -> Key | None:
+    """Which other action has the key a set of overrides gives row ``rid``, where both would answer: in the same editor, or one
+    of them everywhere. A narrower editor's own key (Edit Mode's R under the view's) is not in the way: it goes first there."""
+    keys, me = overrides[rid], next(k for k in keymap if row_id(k) == rid)
+    for o in keymap:
+        if (keys and overrides.get(row_id(o), o.keys) == keys and o.action != me.action and o.status == "live" and o.context != "palette"
+                and (o.context == me.context or "window" in (o.context, me.context))):
+            return o
+    return None
+
+
 def override_problems(overrides: dict[str, str], keymap: tuple[Key, ...] = KEYMAP) -> list[str]:
-    """Why a set of overrides can't be used: rows that don't exist or can't be rebound, and the clashes it makes."""
+    """Why a set of overrides can't be used: rows that don't exist or can't be rebound, and keys two actions would share."""
     ids = {row_id(k): k for k in keymap}
-    bad = [f"{rid}: no such row" if rid not in ids else f"{rid}: this key can't be changed yet"
+    bad = [f"{rid}: no such row" if rid not in ids else f"{rid}: this key can't be changed"
            for rid in overrides if rid not in ids or not rebindable(ids[rid])]
-    return bad + clashes(with_overrides(overrides, keymap))
+    if bad:
+        return bad
+    return [f"{overrides[rid]} is already {o.action}" for rid in overrides if (o := taken_by(rid, overrides, keymap)) is not None]
 
 
 def as_markdown(keymap: tuple[Key, ...] = KEYMAP) -> str:

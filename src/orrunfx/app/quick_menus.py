@@ -15,6 +15,7 @@ from . import keymap as KM
 from .palette import Entry
 
 _TIP_KEY = re.compile(r"\(([^()]+)\)$")
+OWN_KEYS: dict[str, str] = {}  # a view key the app came with -> the user's ("": none); set by prefs_apply.py
 _KEYS = {k.keys for k in KM.KEYMAP if k.status == "live"}
 
 
@@ -23,7 +24,9 @@ def tip_key(a: QAction) -> str:
     if not a.shortcut().isEmpty():
         return ""
     m = _TIP_KEY.search(a.toolTip().strip())
-    return m.group(1) if m and m.group(1).replace("Numpad ", "Num+") in _KEYS else ""
+    if m is None or m.group(1).replace("Numpad ", "Num+") not in _KEYS:
+        return ""
+    return OWN_KEYS.get(m.group(1), m.group(1))
 
 
 def leaves(menu: QMenu, under: str = "") -> Iterator[tuple[QAction, str]]:

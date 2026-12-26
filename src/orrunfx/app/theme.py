@@ -652,6 +652,10 @@ QToolButton:disabled {{ color: {t["text.disabled"]}; }}
 QPushButton[role="main"] {{ background: {t["button.main"]}; color: {t["button.main.ink"]}; font-weight: 600; }}
 QPushButton[role="danger"] {{ background: {t["button.danger"]}; color: {t["button.danger.ink"]}; font-weight: 600; }}
 QPushButton[role="main"]:disabled, QPushButton[role="danger"]:disabled {{ background: {t["bg.button"]}; color: {t["text.disabled"]}; }}
+QLabel#prefHead {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; padding-bottom: 2px; }}
+QLabel#prefGroup {{ color: {t["text.dim"]}; font-weight: 600; padding-top: 10px; }}
+QLabel#prefNote, QLabel#prefSaid {{ color: {t["text.dim"]}; }}
+QLabel#prefKey {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; background: {t["bg.input"]}; border-radius: {r}px; }}
 QLabel#menuTitle {{ font-weight: 600; color: {t["text.hi"]}; background: transparent; }}
 QLabel#dialogTitle {{ font-weight: 600; color: {t["text.hi"]}; }}
 QLabel#dialogWords {{ color: {t["text"]}; }}
