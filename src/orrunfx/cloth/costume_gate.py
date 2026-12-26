@@ -195,6 +195,8 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
     def kept(s, *a):
         t = time.time()
         shapes, gaps = run(s, *a)
+        worn_now: dict = {n: worn._points(k) for n, k in shapes.items() if "points" in k}
+        np.savez_compressed(out / f"{costume}-{who}-worn.npz", **worn_now)  # should a later piece fail
         c = s.characters[0]
         _, frames, tris, _ = s.body_frames[c.name]
         stages.append({"when": "posed" if len(frames) > 1 else "at rest", "pieces": measure(s.garments, shapes, gaps, frames[-1], tris, getattr(s, "body_gives", {}).get(c.name)), "seconds": round(time.time() - t, 1)})

@@ -108,6 +108,7 @@ class Piece:
     pleat_count: int | None = None  # on each of the front and the back; default by the waist
     quilt: float = 0.0  # tops: width of the quilting's channels [m] (a gambeson); 0 = none
     binding: str | None = None  # sheet material that binds the open edges
+    interfacing: float | None = None  # how wide its closed front is stiffened from inside [m]; default 8 cm, 0 = none
     hem: str = "straight"  # tops, skirts and capes: straight, or ragged (torn into tatters)
     around: bool = False  # capes: all round the shoulders and closed at the neck (a cloak), not pinned to the back
 
@@ -195,6 +196,8 @@ def outfit_schema() -> dict:
             "pleat_count": {"type": ["integer", "null"], "minimum": 2, "maximum": 30, "description": "on the front, and again on the back"},
             "quilt": {"type": "number", "minimum": 0.0, "maximum": 0.1, "description": "tops: width of the quilted channels in metres (a gambeson about 0.035)"},
             "binding": {"enum": [*sheets, None], "description": "material that binds the open edges"},
+            "interfacing": {"type": ["number", "null"], "minimum": 0.0, "maximum": 0.3,
+                            "description": "width in metres stiffened along a front that closes, so that it lies flat; default 0.08, 0 = none"},
             "hem": {"enum": list(HEMS), "description": "tops, skirts and capes: ragged = torn into tatters"},
             "around": {"type": "boolean", "description": "capes: a cloak all round the shoulders, clasped at the neck"},
             "hood": {"type": "boolean", "description": "tops and capes that go around; not with a collar"},
@@ -277,6 +280,8 @@ def _construction(p: Piece) -> None:
             raise OutfitError(f"{what}: {k} is a whole number from {lo} to {hi}")
     if not (p.quilt == 0 or 0.015 <= p.quilt <= 0.1):
         raise OutfitError(f"{what}: quilting channels are 0.015 to 0.1 m wide (0 = none)")
+    if p.interfacing is not None and not 0 <= p.interfacing <= 0.3:
+        raise OutfitError(f"{what}: interfacing is 0 to 0.3 m wide (0 = none)")
     if p.binding is not None and (p.binding not in mats.SHEETS or mats.SHEETS[p.binding].lock):
         raise OutfitError(f"{what}: unknown binding material {p.binding!r}; choose from {sorted(mats.SHEETS)}")
     if p.button_style is not None and p.button_style not in button_styles():

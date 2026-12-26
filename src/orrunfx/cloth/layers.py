@@ -23,6 +23,9 @@ from scipy.spatial import cKDTree
 
 LAYER_CLEARANCE = 4.0e-3  # clearance between a layer and the one under it at the start [m]
 SAME_SIDE = 0.7  # cosine: a lower layer counts where its direction from the body is this close to ours
+BAND = 0.2  # a piece no taller than this that goes all round the body is a belt or sash [m]
+BESIDE = 0.08  # cloth further out than this from where a belt starts hangs beside it [m]
+OUT_STEP, MOST_STEPS = 0.006, 40  # over cloth that is draped already: how far a piece moves out where it still cuts through, and how often [m]
 SPREAD_DISTANCE = 0.06  # a push fades out over this much cloth around it [m]
 
 
@@ -105,7 +108,7 @@ def stack_layers(
 
     ``sheets``: one dict per garment with ``name``, ``positions`` (N, 3), ``triangles`` (M, 3),
     ``layers`` (N,) the layer of each vertex, ``resolution`` (edge length) and ``offset`` (its contact
-    offset). ``obstacles``: (points, triangles) of the bodies the garments are worn on.
+    offset), and ``worn`` true for one that lies as it was draped: it counts for those over it and stays put. ``obstacles``: (points, triangles) of the bodies the garments are worn on.
     Returns the largest push given to each garment [m].
     """
     moved = {s["name"]: 0.0 for s in sheets}
@@ -138,7 +141,7 @@ def stack_layers(
         reach = 1.5 * max(np.concatenate(lower_h).max(), max(float(s["resolution"]) for s in sheets))
         for s, inf in zip(sheets, info, strict=True):
             sel = np.flatnonzero(inf["layers"] == lv)
-            if not len(sel):
+            if not len(sel) or s.get("worn"):
                 continue
             x = np.asarray(s["positions"], float)
             b = _anchors(x[sel], obstacles, axis)
@@ -173,6 +176,82 @@ def stack_layers(
             s["positions"][...] = x
             moved[s["name"]] = max(moved[s["name"]], float(push.max()))
     return moved
+
+
+def _wrap(sheet: dict, worn: Sequence[dict]) -> float:
+    """Widen a belt or sash that lies round the body until it goes round the folds under it, as if pulled tight over them. The same step out
+    for all of it in one direction, so it stays a flat band. Returns the widest step [m]."""
+    from scipy.spatial import ConvexHull
+
+    x = np.asarray(sheet["positions"], float)
+    low, high = x[:, 2].min() - 0.02, x[:, 2].max() + 0.02
+    mid = 0.5 * (x[:, :2].min(axis=0) + x[:, :2].max(axis=0))
+    turn = np.linspace(-np.pi, np.pi, 361)
+
+    def polar(p):
+        return np.arctan2(p[:, 1] - mid[1], p[:, 0] - mid[0]), np.linalg.norm(p[:, :2] - mid, axis=1)
+
+    angle, far = polar(x)
+    near = np.array([far[np.abs((angle - t + np.pi) % (2 * np.pi) - np.pi) < 0.2].min(initial=np.inf) for t in turn])  # its inner side
+    if high - low > BAND or not np.isfinite(near).all():
+        return 0.0
+    under = []
+    for w in worn:
+        p, t = np.asarray(w["positions"], float), np.asarray(w["triangles"], int)
+        under += [p, p[t].mean(axis=1), 0.5 * (p[t[:, 0]] + p[t[:, 1]]), 0.5 * (p[t[:, 1]] + p[t[:, 2]]), 0.5 * (p[t[:, 2]] + p[t[:, 0]])]
+    u = np.concatenate(under)
+    u = u[(u[:, 2] > low) & (u[:, 2] < high)]
+    a, r = polar(u)
+    u = u[r < np.interp(a, turn, near) + BESIDE]  # (sleeves hang beside a belt, not under it)
+    if len(u) < 3:
+        return 0.0
+    corners = u[ConvexHull(u[:, :2]).vertices, :2]
+    ring = np.stack([corners, np.roll(corners, -1, axis=0)], 1)
+    ray = np.column_stack([np.cos(turn), np.sin(turn)])
+    along = ring[:, 1] - ring[:, 0]
+    across = np.column_stack([along[:, 1], -along[:, 0]])  # the hull's sides face out; a ray from inside leaves by the nearest of them
+    speed = ray @ across.T
+    reach = ((ring[:, 0] - mid) * across).sum(1)[None] / np.where(speed > 1e-12, speed, np.nan)
+    step = np.maximum(np.nanmin(reach, axis=1) + 1.5 * LAYER_CLEARANCE + float(sheet["offset"]) - near, 0.0)
+    step = np.interp(angle, turn, step)
+    x[:, :2] += step[:, None] * np.column_stack([np.cos(angle), np.sin(angle)])
+    sheet["positions"][...] = x
+    return float(step.max())
+
+
+def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.ndarray]] = ()) -> dict[str, float]:
+    """:func:`stack_layers`, with more room until nothing new goes through what is worn already: draped cloth stands out in folds, and a flat
+    piece laid over their points can still cut through a fold between them. Returns the push given to each garment [m]."""
+    worn = [s for s in sheets if s.get("worn")]
+    if len(worn) in (0, len(sheets)):
+        return stack_layers(sheets, obstacles) if not worn else {s["name"]: 0.0 for s in sheets}
+    bands = {s["name"]: _wrap(s, worn) for s in sheets if not s.get("worn")}
+    pushed = {**stack_layers([s for s in sheets if not bands.get(s["name"])], obstacles), **{n: v for n, v in bands.items() if v}}
+    from ..solvers.skin_folds import folded_over
+
+    at = np.cumsum([0, *(len(s["positions"]) for s in sheets)])
+    tris = np.concatenate([np.asarray(s["triangles"], np.int64) + n for s, n in zip(sheets, at, strict=False)])
+    new = np.concatenate([np.full(len(s["positions"]), not s.get("worn")) for s in sheets])
+    axis = np.concatenate([s["positions"] for s in sheets]).mean(axis=0)
+    webs = [None if s.get("worn") else _neighbours(s["triangles"], len(s["positions"])) for s in sheets]
+    for _ in range(MOST_STEPS):
+        cut = folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new)
+        if not cut.any():
+            break
+        hit = np.bincount(tris[cut].ravel(), minlength=at[-1]) > 0
+        for s, web, a in zip(sheets, webs, at, strict=False):
+            here = hit[a : a + len(s["positions"])]
+            if web is None or not here.any():
+                continue
+            rings = max(int(np.ceil(SPREAD_DISTANCE / float(s["resolution"]))), 1)
+            push = need = OUT_STEP * here
+            for _ in range(rings):
+                push = np.maximum(need, 0.05 ** (1.0 / rings) * (web @ push))
+            x = np.asarray(s["positions"], float)
+            out = x - _anchors(x, obstacles, axis)
+            s["positions"][...] = x + push[:, None] * out / np.maximum(np.linalg.norm(out, axis=1), 1e-12)[:, None]
+            pushed[s["name"]] += OUT_STEP
+    return pushed
 
 
 def vertex_layers(garment, vertex_panel: np.ndarray) -> np.ndarray:

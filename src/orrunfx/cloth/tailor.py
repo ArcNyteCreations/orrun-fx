@@ -22,6 +22,7 @@ BUTTON_RES = 0.03  # a buttoned front is meshed at least this finely, or the lin
 LAP = 0.02  # a buttoned front reaches this far past the middle [m]
 TATTER = 0.09  # how wide a tatter of a torn hem is, about [m]
 AJAR = 0.012  # an open front's edges start this far either side of it
+COLLAR = 5.0  # how many times stiffer than its fabric a collar is, as it is sewn double with interfacing between
 PLY = 0.007  # between two plies of one garment as they start (a lapped front, a pocket, a turned cuff)
 
 
@@ -214,6 +215,7 @@ def _collar(o, p, f, mat, run, r_neck: float, z_top: float, panels: list, seams:
     r = max(r_neck, L / (2 * math.pi * 0.93))
     z = z_top + 0.015 + hc
     panels.append(O._wrap_panel("collar", outline, mat, f, False, r, None, hc, z))
+    panels[-1].stiffness = COLLAR
     for j, (pn, e, _, along) in enumerate(run):
         seams.append(Seam("collar", j, pn, e, reverse=not along))
     if p.collar == "shirt":
@@ -221,6 +223,7 @@ def _collar(o, p, f, mat, run, r_neck: float, z_top: float, panels: list, seams:
         wide = 1.12 * L
         fall = [(-wide / 2, 0.0), (wide / 2, 0.0), (Lt / 2, hf), (-Lt / 2, hf)]
         panels.append(O._wrap_panel("collar_fall", fall, mat, f, False, max(r + PLY, wide / (2 * math.pi * 0.95)), None, hf, z + 0.002))
+        panels[-1].stiffness = COLLAR
         seams.append(Seam("collar_fall", 2, "collar", len(run) + 1, reverse=False))
 
 
@@ -500,6 +503,8 @@ def trim(g: Garment, p) -> None:
         g.quilt = {"spacing": float(p.quilt), "pattern": "channels"}
         g.subdivisions = 3
         g.contact_offset = max(g.contact_offset, 0.003)
+    if g.closures:
+        g.interfacing = 0.08 if p.interfacing is None else float(p.interfacing)
     if p.binding:
         g.bindings = [{"panel": q, "edge": e, "width": 0.012, "material": p.binding} for q, e in free_edges(g)]
 

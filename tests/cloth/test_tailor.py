@@ -377,3 +377,23 @@ def test_a_knights_cloth(people):
 def test_scarves_and_torn_hems_refuse_what_they_cant_do(pieces):
     with pytest.raises(OutfitError):
         Outfit.from_dict({"pieces": pieces})
+
+
+def test_a_coats_front_is_interfaced(people):
+    """The strip beside the buttons is stiffened, from neck to hem and on both halves, and nothing else of the fronts; 0 takes it out."""
+    from orrunfx.cloth.closures import interfaced
+
+    e = engine_with(people, "Ann")
+    e.dress(outfit={"name": "o", "resolution": 0.03, "pieces": [COAT]}, character="Ann")
+    g = e.scene.garments[0]
+    gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+    assert g.interfacing == 0.08 and next(p for p in g.panels if p.name.startswith("collar")).stiffness > 1
+    strip, name = interfaced(g, gm), np.array([p.name for p in g.panels])[np.asarray(gm.vertex_panel)]
+    for side in ("front_l", "front_r"):
+        u = np.abs(np.asarray(gm.rest)[name == side, 0])
+        assert np.array_equal(strip[name == side], u < 0.08)
+    assert not strip[(name != "front_l") & (name != "front_r")].any()
+    e.dress(outfit={"name": "o", "resolution": 0.03, "pieces": [{**COAT, "interfacing": 0.0}]}, character="Ann")
+    assert e.scene.garments[0].interfacing == 0.0
+    with pytest.raises(OutfitError, match="interfacing"):
+        Outfit.from_dict({"pieces": [{**COAT, "interfacing": 0.5}]})

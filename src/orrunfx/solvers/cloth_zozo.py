@@ -49,7 +49,8 @@ from ..cloth import materials as mats
 from ..cloth.hardware import volume as hardware_volume
 from ..cloth.pattern import check_path
 from ..cloth.stitching import seam_rest
-from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
+from ..cloth.closures import interfaced
+from ..cloth.layers import box_obstacle, check_layers, lay_over, vertex_layers
 from ..cloth.pattern import build_garment, euler_matrix, folded_rest, lay_strap, place, strap_length, strip_mesh
 from ..cloth.worn import wearer_of
 from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, MeshCollider, Scene, Snap, Strap
@@ -73,6 +74,8 @@ SNAP_OFF = 1.0e-6  # young-mod of an open snap: no force to speak of
 SNAP_ARM = 0.004  # m: the least length of the two arms a snap holds on to its first half's cloth with
 SNAP_ARM_MAX = 0.05  # m: the most
 SNAP_POISSON = 0.25
+INTERFACED = 25.0  # how many times stiffer against bending cloth is with a tailor's interfacing behind it (suiting on hair canvas)
+AT_HAND = 0.05  # m: hardware nearer than this to cloth that is being put on goes where that cloth goes
 SNAP_RAMP = 0.02  # s over which a snap's hold comes on or lets go
 # ZOZO "pressure" per pascal: a free sheet under ZOZO pressure p accelerates at p / (3 x its areal density),
 # measured on silk and denim without air drag, so a pressure in pascals is passed three times over
@@ -614,7 +617,7 @@ class ZozoClothSolver:
         for name, (times, frames, tris, mu) in self.bodies.items():
             app.asset.add.tri(name, frames[0], tris)
             o = zs.add(name)
-            o.param.set("friction", mu)
+            o.param.set("friction", mu).set("allow-self-intersection", 1.0)  # skin may pass skin, as a pose has it; cloth still stops at both
             soft = self.gives.get(name)
             if len(times) > 1 and soft is not None and soft.any():
                 from .skin_folds import FLESH, SKIN
@@ -640,7 +643,9 @@ class ZozoClothSolver:
             self.order.append((name, len(frames[0])))
             n_total += len(frames[0])
 
-        for h in self.hardware:
+        garments = [replace(g, sew_time=0.0) if g.name in self.starts else g for g in scene.garments if g.solver == self.name]
+        meshes = self._stacked_garments(garments)
+        for h in self._carried(garments, meshes):
             v, f, t = hardware_mesh(h)
             mat = np.eye(4)
             mat[:3, :3] = euler_matrix(h.rotation)
@@ -672,8 +677,6 @@ class ZozoClothSolver:
         self._shrinking: dict[str, tuple[float, float]] = {}
         self._rest: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # garment: (flat as cut, flat as worn)
         self._laid: set[str] = set()  # garments that start in a shape other than rolled flat cloth
-        garments = [replace(g, sew_time=0.0) if g.name in self.starts else g for g in scene.garments if g.solver == self.name]
-        meshes = self._stacked_garments(garments)
         for g in garments:
             n_total += self._add_garment(app, zs, g, n_total, meshes[g.name])
             sew_time = max(sew_time, g.sew_time)
@@ -925,7 +928,7 @@ class ZozoClothSolver:
         o.set_param_spatial("strain-limit", (want - lock) / (top - lock), top)
 
     def _stacked_garments(self, garments: list[Garment]) -> dict:
-        """Each garment meshed and placed, higher layers pushed out clear of the lower ones."""
+        """Each garment meshed and placed, higher layers pushed out clear of the lower ones, and what is put on now clear of what is worn."""
         check_layers(garments)
         meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
         for g in garments:
@@ -936,10 +939,26 @@ class ZozoClothSolver:
             m = self._pose_matrix(box, 0.0)
             obstacles.append(box_obstacle(m[:3, 3], box.half_extents, m[:3, :3]))
         sheets = [{"name": g.name, "positions": meshes[g.name].positions, "triangles": meshes[g.name].triangles,
-                   "layers": vertex_layers(g, meshes[g.name].vertex_panel), "resolution": g.resolution,
-                   "offset": g.contact_offset} for g in garments if g.name not in self.starts]  # fmt: skip
-        self.layer_push = stack_layers(sheets, obstacles)
+                   "layers": vertex_layers(g, meshes[g.name].vertex_panel) + 10 * (g.name not in self.starts), "resolution": g.resolution,
+                   "offset": g.contact_offset, "worn": g.name in self.starts} for g in garments]  # fmt: skip
+        self.layer_push = lay_over(sheets, obstacles)
         return meshes
+
+    def _carried(self, garments: list[Garment], meshes: dict) -> list:
+        """The hardware, with what is put on now moved along with the cloth it lies at: a belt laid out wider takes its buckle with it."""
+        moved = [g for g in garments if g.name not in self.starts and self.layer_push.get(g.name, 0.0) > 0]
+        if not self.starts or not moved:
+            return self.hardware
+        cut = np.concatenate([build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners).positions for g in moved])
+        by = np.concatenate([meshes[g.name].positions for g in moved]) - cut
+        out = []
+        for h in self.hardware:
+            if h.name not in self.starts and not h.keys:
+                far = np.linalg.norm(cut - np.asarray(h.position, float), axis=1)
+                if far.min() < AT_HAND:
+                    h = replace(h, position=tuple((np.asarray(h.position, float) + by[far < far.min() + 0.01].mean(axis=0)).tolist()))
+            out.append(h)
+        return out
 
     def _worn_start(self, name: str, count: int) -> np.ndarray:
         """A fitted piece as it was draped. (Its fitting ended on the very skin the shot starts with, so it lies clear of it.)"""
@@ -992,6 +1011,10 @@ class ZozoClothSolver:
         o = zs.add(g.name)
         # a fabric per panel: parameters that differ are mapped across the panels
         panels = [(f, gm.vertex_panel == i) for i, f in enumerate(fabrics)]
+        if g.interfacing and not mail:
+            faced = interfaced(g, gm)
+            panels += [(replace(f, name=f"{f.name}, interfaced", bend=f.bend * INTERFACED), at & faced) for f, at in panels if (at & faced).any()]
+            fabrics = [f for f, _ in panels]
         self._sheet_params(o, fabrics[0], g.resolution, panels if len({f.name for f in fabrics}) > 1 else None)
         stitched = max(stitch_stiffness(f) for f in fabrics)
         if wearer_of(self.scene, g.name) is not None:  # a real body's shoulders and armpits pull seams that a box's never load

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import copy
 
+import numpy as np
+
 from ..scene.scene import Garment, Scene, Snap
 
 KINDS = ("buttons", "zipper")
@@ -82,6 +84,33 @@ def after_edit(g: Garment, snaps: list[Snap]) -> tuple[list[Snap], list[str]]:
                 set_times(s, g.name, c["name"], c.get("opens"), c.get("closes"), c.get("first", "top"))
         snaps = s.snaps
     return snaps, warns
+
+
+def interfaced(g: Garment, gm) -> np.ndarray:
+    """Which points (N,) of the built garment lie in the strips that interfacing stiffens: ``g.interfacing`` wide, on both sides of each
+    closure's line, from the neck to the hem."""
+    out = np.zeros(len(gm.vertex_panel), bool)
+    index = {p.name: i for i, p in enumerate(g.panels)}
+    lines: dict[str, list] = {}
+    for c in g.closures:
+        if c["kind"] == "buttons":
+            for f in g.fasteners:
+                if f.name in c["fasteners"]:
+                    lines.setdefault(f.panel, []).append((f.u, f.v))
+                    if f.to:
+                        lines.setdefault(f.to[0], []).append((f.to[1], f.to[2]))
+        else:
+            for side in ("a", "b"):
+                lines.setdefault(c[side], []).extend(map(tuple, gm.rest[gm.panel_edges[index[c[side]]][c[f"{side}_edge"]]]))
+    for name, at in lines.items():
+        p = np.asarray(at, float)
+        if name not in index or len(p) < 2:
+            continue
+        way = p[np.argmax(p[:, 1])] - p[np.argmin(p[:, 1])]
+        way /= max(float(np.linalg.norm(way)), 1e-9)
+        off = np.asarray(gm.rest) - p.mean(axis=0)
+        out |= (np.asarray(gm.vertex_panel) == index[name]) & (np.abs(off[:, 0] * way[1] - off[:, 1] * way[0]) < g.interfacing)
+    return out
 
 
 def snap_names(g: Garment) -> set[str]:

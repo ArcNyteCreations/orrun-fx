@@ -434,6 +434,8 @@ class Garment:
     # what closes it (cloth/closures.py): [{"name", "kind": buttons ("fasteners": names) or zipper ("a", "a_edge", "b", "b_edge"),
     # "opens", "closes": [from, to] seconds or None, "first": the end that opens first}]
     closures: list[dict] = field(default_factory=list)
+    # how wide a strip along its closures is stiffened from inside, as tailors do with interfacing [m] (0 = none)
+    interfacing: float = 0.0
     # the rings of a mail garment (cloth/mail.py): {"inner", "wire"} [m]; None = the ordinary ring
     rings: dict | None = None
 

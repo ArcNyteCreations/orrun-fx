@@ -334,3 +334,30 @@ def test_zozo_silk_lies_flush_on_a_lumpy_bodysuit_and_onto_the_skin_through_its_
     assert d_suit[in_hole].min() > 0.01
     assert np.median(d_skin[in_hole]) < np.median(r_over[on_suit]) - 0.0015, (np.median(d_skin[in_hole]), np.median(r_over[on_suit]))
     assert d_skin[mid].min() > 0.0005, "never through the skin"
+
+
+def test_a_belt_goes_round_the_folds_of_draped_cloth():
+    """The coat hangs in deep folds; a belt cut to the body starts inside them. It is laid round them, flat, and the coat stays put."""
+    from orrunfx.cloth.layers import lay_over
+    from orrunfx.solvers.skin_folds import folded_over
+
+    coat, ct, ang = tube(0.17)
+    coat[:, :2] *= (1.0 + 0.2 * np.sin(9 * ang))[:, None]
+    arm, at, _ = tube(0.05, centre=(0.33, 0.0))  # a sleeve beside it
+    belt, bt, turn = tube(0.18, 1.08, 1.12, h=0.013)
+    body = tube(0.14)[:2]
+    was = coat.copy()
+    sheets = [dict(name=n, positions=x, triangles=t, layers=np.full(len(x), k), resolution=0.02, offset=0.0, worn=n != "belt")
+              for k, (n, x, t) in enumerate((("coat", coat, ct), ("sleeve", arm, at), ("belt", belt, bt)))]  # fmt: skip
+
+    def cut():
+        n = np.cumsum([0, len(coat), len(arm)])
+        near = np.arange(len(coat) + len(arm) + len(belt)) >= n[2]
+        return folded_over(np.concatenate([coat, arm, belt]), np.concatenate([ct, at + n[1], bt + n[2]]), near).any()
+
+    assert cut()
+    push = lay_over(sheets, [body])
+    assert not cut() and np.array_equal(coat, was) and 0.02 < push["belt"] < 0.05
+    far = np.linalg.norm(belt[:, :2], axis=1)
+    assert far.max() < 0.23  # round the folds, not round the sleeve
+    assert np.ptp(far[np.abs(turn - turn[5]) < 1e-9]) < 1e-6  # its two edges stay one above the other

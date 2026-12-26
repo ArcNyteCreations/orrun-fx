@@ -26,9 +26,11 @@ for left in (2, 1, 0):  # the download fails now and then
 where = got.stdout.strip().splitlines()[-1]
 env = {**os.environ, "ORRUNFX_ZOZO_ROOT": where, "PYTHONUTF8": "1"}
 code = 0
-for i, line in enumerate(x for x in (HERE / "cases.txt").read_text(encoding="utf-8").splitlines() if x.strip()):
+shown: set = set()
+for line in (x for x in (HERE / "cases.txt").read_text(encoding="utf-8").splitlines() if x.strip()):
     code |= subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--out", str(out), *line.split()], env=env, check=False).returncode
-    if i == 0:  # pictures before the other people: a run that is cut short still brings them back
-        show = [out / f"{c}-woman.orrun" for c in ("coat", "gambeson", "tabard", "cloak", "layers", "mail", "knight")]
-        code |= subprocess.run([sys.executable, str(HERE / "pictures.py"), *(str(f) for f in show if f.exists())], env={**env, "ORRUNFX_SHOT_DIR": str(out)}, check=False).returncode
+    fresh = [f for f in sorted(out.glob("*.orrun")) if f not in shown]  # pictures after every line: a run that is cut short still brings them back
+    shown.update(fresh)
+    fresh = [f for f in fresh if "could not fit" not in f.with_suffix(".json").read_text(encoding="utf-8")]
+    code |= subprocess.run([sys.executable, str(HERE / "pictures.py"), *map(str, fresh)], env={**env, "ORRUNFX_SHOT_DIR": str(out)}, check=False).returncode
 raise SystemExit(code)
