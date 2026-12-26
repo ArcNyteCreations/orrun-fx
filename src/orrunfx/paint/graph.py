@@ -169,7 +169,7 @@ def _defaults(name: str) -> dict:
 def mask_node(m: dict) -> tuple[str, dict]:
     """(node type, settings) that make mask ``m``; Mask Data for what has no settings of its own."""
     m = plain_mask(m)
-    if m.get("values", 0) is None:  # splatchar writes the field out when it is empty
+    if m.get("values", 0) is None:  # the paint core writes the field out when it is empty
         del m["values"]
     try:
         return _mask_node(m)

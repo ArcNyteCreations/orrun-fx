@@ -222,7 +222,7 @@ def test_a_hatch_rigged_by_hand_with_commands_and_undo():
     mid = e.rig_report(out["pose"], 13)["values"]["lid"]
     assert -90.0 < mid < 0.0
     lid = e.field(out["pose"], frame=1).recipe()
-    R = __import__("splatchar.model.sdf", fromlist=["x"]).rotation_matrix(lid.nodes["lid"]["transform"]["rotate"])
+    R = __import__("orrunfx.fields.core.sdf", fromlist=["x"]).rotation_matrix(lid.nodes["lid"]["transform"]["rotate"])
     assert np.allclose(R @ [1, 0, 0], [0, 0, 1], atol=1e-9), "the lid stands up at 90°"
     e.rig_clear(out["pose"], "rotation")
     assert e.rig_report(out["pose"], 1)["values"]["lid"] == 0.0

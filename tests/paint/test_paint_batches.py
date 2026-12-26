@@ -428,7 +428,7 @@ def test_the_kernels_read_nothing_past_their_lists():
 
 def test_images_read_ahead_are_the_ones_the_fills_read(tmp_path):
     """Two maps read side by side are what one read gives, and a missing file is still the fill's to report."""
-    from splatchar.paint.layers import Layer
+    from orrunfx.paint.core.layers import Layer
 
     from orrunfx.paint import fills
     from orrunfx.paint.surface import read_image

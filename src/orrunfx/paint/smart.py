@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Smart materials and the shelf.
 
-Built-ins: splatchar's ten (brushed and machined metals, worn paint, rust, dust, dirt, skin) plus ten made for
+Built-ins: the paint core's ten (brushed and machined metals, worn paint, rust, dust, dirt, skin) plus ten made for
 fields here, built from fills and generators (paint.generators), so their wear follows the shape. All are our own
 recipes (no Substance assets). The **shelf** is a folder of the person's own smart materials and smart masks
 (``~/.orrunfx/paint/shelf``, or ``ORRUNFX_PAINT_SHELF``), saved from any layers or masks with ``paint_save_smart``;
@@ -21,7 +21,7 @@ SHELF_FORMAT = "orrunfx-paint-shelf"
 
 
 def _c(*srgb) -> list:
-    from splatchar.paint.colors import srgb_to_acescg
+    from .core.colors import srgb_to_acescg
 
     return [round(float(v), 5) for v in srgb_to_acescg([list(srgb)])[0]]
 
@@ -109,8 +109,8 @@ def _fix(layers: list) -> list:
 
 
 def builtin_names() -> dict[str, str]:
-    """Every built-in smart material and its one line (splatchar's and ours)."""
-    from splatchar.paint.smart import SMART_MATERIALS
+    """Every built-in smart material and its one line (the paint core's and ours)."""
+    from .core.smart import SMART_MATERIALS
 
     out = {k: v[0] for k, v in SMART_MATERIALS.items()}
     out.update({k: v[0] for k, v in _builtins().items()})
@@ -166,7 +166,7 @@ def shelf_masks(name: str) -> list:
 
 
 def material_layers(name: str) -> list[dict]:
-    """A smart material's layers as stack dicts: one of ours, a shelf item, or splatchar's built-ins."""
+    """A smart material's layers as stack dicts: one of ours, a shelf item, or the paint core's built-ins."""
     ours = _builtins()
     if name in ours:
         return _fix(ours[name][1])
@@ -179,8 +179,8 @@ def material_layers(name: str) -> list[dict]:
         if data.get("kind") != "material":
             raise ValueError(f"{name!r} on the shelf is a smart mask: add it with paint_add_mask")
         return list(data.get("layers", []))
-    from splatchar.paint.layers import layers_to_json
-    from splatchar.paint.smart import smart_material_layers
+    from .core.layers import layers_to_json
+    from .core.smart import smart_material_layers
 
     stack, arrays = layers_to_json(smart_material_layers(str(name)))
     if arrays:

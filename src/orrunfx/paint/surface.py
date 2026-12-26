@@ -2,7 +2,7 @@
 """Brick tile texels as paint samples (P1): every level-0 tile texel of every brick facing is one sample, found on
 the GPU (paint.slang ``ps_surface``): the point where the field's zero set crosses the texel's line along the facing
 axis, the field normal there and the texel's footprint. Bakes (curvature, cavity, AO, thickness) are read off the
-SDF on the GPU too (``ps_bakes``), in the ranges splatchar's bakes give, so smart materials carry over unchanged.
+SDF on the GPU too (``ps_bakes``), in the ranges the paint core's bakes give, so smart materials carry over unchanged.
 
 A field made of several stores (an import's parts, placed by matrices) is one sample set: positions and normals
 in world space, so noise and masks run across the parts as across one object."""
@@ -25,7 +25,7 @@ AXES = ((1, 2), (0, 2), (0, 1))  # in-tile axes of each facing axis (unified.col
 
 
 def hemisphere(k: int) -> np.ndarray:
-    """k cosine-weighted directions about +z (splatchar.paint.bake._hemisphere)."""
+    """k cosine-weighted directions about +z (orrunfx.paint.core.bake._hemisphere)."""
     i = np.arange(k) + 0.5
     r = np.sqrt(i / k)
     phi = i * np.pi * (3 - np.sqrt(5))
@@ -359,7 +359,7 @@ class BrickSamples:
 
     def coverage(self, dabs) -> np.ndarray:
         """A brush stroke's coverage per sample (paint.slang ``ps_dabs``): dabs [x, y, z, radius, hardness,
-        flow, tip, seed] (the last two may be left out: a round tip) in world metres, as ``splatchar.paint.layers.stroke_coverage``."""
+        flow, tip, seed] (the last two may be left out: a round tip) in world metres, as ``orrunfx.paint.core.layers.stroke_coverage``."""
         out = np.zeros(len(self))
         at, cov = self.covered(dabs)
         out[at] = cov
@@ -468,13 +468,13 @@ class BrickSamples:
     # -- tiles in and out ------------------------------------------------------------------------------------------
     def base(self) -> dict[str, np.ndarray]:
         """The stack's bottom: the stores' own tiles (colour, roughness + metal, normals, anisotropy), else
-        mid grey, roughness 0.5, the field normal. Albedo in linear ACEScg as splatchar keeps it. Read once."""
+        mid grey, roughness 0.5, the field normal. Albedo in linear ACEScg as the paint core keeps it. Read once."""
         if self._base is None:
             self._base = {c: np.asarray(v, np.float32) for c, v in self._read_base().items()}  # (what the GPU reads)
         return dict(self._base)
 
     def _read_base(self) -> dict[str, np.ndarray]:
-        from splatchar.paint.colors import srgb_to_acescg
+        from .core.colors import srgb_to_acescg
 
         cols, rough, metal, nrm, tan, an, emi, msk = [], [], [], [], [], [], [], []
         for pt, nw in zip(self.parts, np.split(self.normals, self.offsets()[1:-1]), strict=True):
@@ -664,7 +664,7 @@ def _stored(pt: Part, f: np.ndarray, ch: dict[str, np.ndarray], keep=(), every: 
     """(tile channel, stored texels (t, r*r, 3)) of the stack's result on the tiles of a part whose facings are ``f``.
     The channels not every surface needs come only where painted, in the part's own store or in ``keep``; with ``every``
     all come, each with whether it was asked for."""
-    from splatchar.paint.colors import acescg_to_srgb
+    from .core.colors import acescg_to_srgb
 
     r2 = pt.r * pt.r
     t, k = len(f), len(f) * r2

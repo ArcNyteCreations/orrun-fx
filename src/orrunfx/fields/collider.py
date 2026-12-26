@@ -6,7 +6,7 @@ tiles within a narrow band of the surface and every tile inside the part. Solver
 there with one trilinear lookup per point (``coupling.field_sdf``), so no mesh is ever made, and a part with 200
 cutters costs a solver what a box costs.
 
-The volume is filled on the device by the recipe's compiled program (``splatchar.model.gpu``) where it can be;
+The volume is filled on the device by the recipe's compiled program (``orrunfx.fields.core.gpu``) where it can be;
 recipes the program does not cover (damage, thin bands, cages) are filled from the CPU recipe tile by tile.
 When the part changes during a shot, ``FieldVolume.update`` refills only what changed where it can tell (new or
 removed damage edits: a bullet hole refills the few tiles round it), and everything otherwise.
@@ -18,8 +18,8 @@ import time
 
 import numpy as np
 import warp as wp
-from splatchar.model.gpu import field as _program_distance
-from splatchar.model.gpu import vecP
+from .core.gpu import field as _program_distance
+from .core.gpu import vecP
 
 from ..coupling.field_sdf import field_query
 from .model import FieldError, FieldModel
@@ -52,7 +52,7 @@ def _store_values(vol: wp.uint64, ijk: wp.array[wp.vec3i], d: wp.array[float], c
 
 def _program(f: FieldModel):
     """The recipe's compiled GPU program, or None where it holds kinds only the CPU recipe knows."""
-    from splatchar.model import gpu
+    from .core import gpu
 
     try:
         return gpu.compile_recipe(f.recipe())

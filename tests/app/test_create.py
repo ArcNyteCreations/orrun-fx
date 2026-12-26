@@ -155,7 +155,6 @@ def test_character_workspace_is_first_in_the_group():
 def test_real_engine_grows_a_character_end_to_end(app, tmp_path, monkeypatch):
     """The real engine (grown characters, docs/plans/grown-skeleton-p2.md): new character, a live slider drag shows
     the grown skeleton's preview at once, the release builds and publishes it as one undo step, undo restores."""
-    pytest.importorskip("splatchar")
     monkeypatch.setenv("ORRUNFX_CHARACTER_DIR", str(tmp_path / "characters"))
     w = MainWindow(end_frame=12)
     w.resize(1500, 950)
@@ -310,7 +309,6 @@ def test_panel_without_character_shows_empty_state(app):
 def test_the_skin_page_sets_the_nodes(app, tmp_path, monkeypatch):
     """Creator > Skin on the real engine: sliders, swatches, colours and peoples land on the character's skin nodes, each one
     undo step, and the page follows undo and changes made in the graph."""
-    pytest.importorskip("splatchar")
     monkeypatch.setenv("ORRUNFX_CHARACTER_DIR", str(tmp_path / "characters"))
     monkeypatch.setenv("ORRUNFX_PEOPLES_DIR", str(tmp_path / "peoples"))
     from PySide6.QtGui import QColor

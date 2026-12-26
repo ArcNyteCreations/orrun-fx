@@ -2,7 +2,7 @@
 """Grid filters on a field (node Field Filter) and the field health measure.
 
 A filter samples the field on a grid aligned to the band lattice, changes the grid and stores the difference as a
-thin-band correction (splatchar ``band`` kind, 8^3 tiles near the surface), so the result is a field again and
+thin-band correction (the field core's ``band`` kind, 8^3 tiles near the surface), so the result is a field again and
 the filter re-runs when its input changes. Filters:
 
 - fillet: rounds every inside (concave) corner to the radius and leaves outside corners alone: a morphological
@@ -128,7 +128,7 @@ def apply(f, kind: str, cell: float, radius: float = 0.0, steps: int = 4) -> tup
 
 def to_band(i0: np.ndarray, base: np.ndarray, out: np.ndarray, cell: float, reach: float):
     """A BandStore holding out - base on the tiles near either surface, faded to 0 at ``reach``."""
-    from splatchar.model.band import SPAN, TILE, BandStore
+    from .core.band import SPAN, TILE, BandStore
 
     corr = out - base
     fade = np.clip((reach - np.minimum(np.abs(base), np.abs(out))) / (2 * cell), 0.0, 1.0)
@@ -272,7 +272,7 @@ def rounded(f, kind: str, cell: float, radius: float):
     radius. Its cells are half ``cell``, kept only where the surface changed; everywhere else the field itself is
     read, so other corners stay exactly as sharp as they are."""
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
-    from splatchar.model.band import SPAN, TILE, BandStore
+    from .core.band import SPAN, TILE, BandStore
 
     s = 1.0 if kind == "fillet" else -1.0
     i0, d = grid(f, cell, max(radius, 0.0) * 2 + 8 * cell)

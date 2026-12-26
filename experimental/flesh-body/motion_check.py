@@ -112,7 +112,7 @@ def main(short: bool = False) -> None:
         one(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]))
         return
     keep = tempfile.TemporaryDirectory(prefix="orrun-motion-")
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "ORRUNFX_CHARACTER_DIR": keep.name, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "packages/splatchar/src")])}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "ORRUNFX_CHARACTER_DIR": keep.name, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": str(ROOT / "src")}
     failed, results = [], []
     for who in BODIES:
         for shot in ("walk", "run") if short else SHOTS:

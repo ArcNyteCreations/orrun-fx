@@ -96,7 +96,7 @@ def _poses(ch):
 @pytest.mark.parametrize("who", ["Kid", "Man"])
 def test_every_outfit_fits_and_moves(people, who):
     """No cloth inside skin that is drawn: at rest none to speak of, posed under half a percent."""
-    from splatchar.package import read_character
+    from orrunfx.character.core.package import read_character
 
     package = people[who]
     ch = read_character(package)
@@ -204,7 +204,7 @@ def test_styles_stay_out_of_the_head_and_off_the_eyes(people, style):
 
 
 def test_long_hair_stays_off_the_shoulders_when_the_head_turns(people):
-    from splatchar.package import read_character
+    from orrunfx.character.core.package import read_character
 
     package = people["Man"]
     ch = read_character(package)

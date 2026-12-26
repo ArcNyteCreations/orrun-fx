@@ -25,7 +25,7 @@ def _engine():
 
 def _full(v):
     """A stack with every default written out, for comparing what is said two ways."""
-    from splatchar.paint.noise import groove_spec
+    from orrunfx.paint.core.noise import groove_spec
 
     from orrunfx.paint.generators import settings
 
@@ -268,7 +268,7 @@ def samples(vk):
 
 
 def _tex(samples, spec, ch="emission"):
-    from splatchar.paint.layers import Layer
+    from orrunfx.paint.core.layers import Layer
 
     from orrunfx.paint.stack import evaluate
 
@@ -276,7 +276,7 @@ def _tex(samples, spec, ch="emission"):
 
 
 def _noise(p, scale, seed=0, octaves=4):
-    from splatchar.paint.noise import fbm
+    from orrunfx.paint.core.noise import fbm
 
     return fbm(p, scale, octaves, 0.5, seed)
 
@@ -315,7 +315,7 @@ def test_n1_texture_nodes_match_their_numpy_reference(samples):
 
 
 def test_a_texture_drives_a_mask(samples):
-    from splatchar.paint.layers import Layer, Mask
+    from orrunfx.paint.core.layers import Layer, Mask
 
     from orrunfx.paint.stack import evaluate
 

@@ -114,13 +114,13 @@ def rename(name: str, table: dict) -> str:
 
 # -- the recipe ------------------------------------------------------------------------------------
 def _gesture():
-    from splatchar.model import gesture
+    from .core import gesture
 
     return gesture
 
 
 def _sdf():
-    from splatchar.model import sdf
+    from .core import sdf
 
     return sdf
 
@@ -301,7 +301,7 @@ def corner(r, name: str) -> Feature:
 
 
 def part(r, name: str) -> Feature:
-    from splatchar.model.recipe import SHAPES
+    from .core.recipe import SHAPES
 
     n = r.nodes.get(name)
     if n is None:

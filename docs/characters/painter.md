@@ -1,6 +1,8 @@
 # Splat Painter: Substance-style texturing for splats
 
-Status: 12 December 2026, prototype. Engine in `src/splatchar/paint/` (numpy only), Blender add-on in `blender/splat_painter/`, commands `paint_*` on the CLI and MCP server.
+> Taken out on 2026-12-26 (owner): the Blender add-on and the `paint_*` commands. This page keeps the method and the measurements.
+
+Status: 12 December 2026, prototype. Engine in `src/orrunfx/paint/core/` (numpy only), Blender add-on in `blender/splat_painter/`, commands `paint_*` on the CLI and MCP server.
 
 ## Why splats need their own painter
 
@@ -86,7 +88,7 @@ character package (USD) --paint_new--> project.splatpaint.npz <--> Blender add-o
                                  paint_apply -> new package version   |  paint_export_ply -> .ply
 ```
 
-The engine is plain numpy so the same code runs in Blender's bundled Python, in CI and on the MCP server. The add-on zip carries its own copy of `src/splatchar/paint` (minus `commands.py`). Blender has no USD Python module (`pxr`) in its add-on environment, which is why the add-on talks to packages through the project file and the commands, not directly.
+The engine is plain numpy so the same code runs in Blender's bundled Python, in CI and on the MCP server. The add-on zip carries its own copy of `src/orrunfx/paint/core` (minus `commands.py`). Blender has no USD Python module (`pxr`) in its add-on environment, which is why the add-on talks to packages through the project file and the commands, not directly.
 
 ## The Blender add-on
 
@@ -120,7 +122,7 @@ An AI agent drives the same thing two ways: through `splatchar-mcp` (the `paint_
 
 ### Where the painter should live
 
-The engine and every action are in core (`splatchar.paint`, a command for each), so the front end is replaceable. Blender stays the artist front end for now: its native splats render the paint, and it already has viewport, camera, undo and file handling. What Blender cannot give: GPU brushes past a few hundred thousand splats in Python, our own renderer in the viewport (it shades only through `radiance:base`), and live multi-user sessions. If those become blockers, the next front end is Orrastra (characters are moving there; it already hosts Warp and a viewport) using the same commands; a standalone collaborative web painter is possible later because the project file plus commands are already a clean server API. The renderer itself (film-quality skin, shadows, SSS) is owned by the core renderer work, and the painter previews through it rather than having its own.
+The engine and every action are in core (`orrunfx.paint.core`, a command for each), so the front end is replaceable. Blender stays the artist front end for now: its native splats render the paint, and it already has viewport, camera, undo and file handling. What Blender cannot give: GPU brushes past a few hundred thousand splats in Python, our own renderer in the viewport (it shades only through `radiance:base`), and live multi-user sessions. If those become blockers, the next front end is Orrastra (characters are moving there; it already hosts Warp and a viewport) using the same commands; a standalone collaborative web painter is possible later because the project file plus commands are already a clean server API. The renderer itself (film-quality skin, shadows, SSS) is owned by the core renderer work, and the painter previews through it rather than having its own.
 
 ## Free tools only
 

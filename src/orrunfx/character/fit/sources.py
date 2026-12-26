@@ -34,7 +34,7 @@ SOURCES = {s.key: s for s in (
            "data/nist_skin_forearm.npz: the 100 subjects' average spectra, 400-700 nm every 5 nm"),
     Source("usc_hand_mri", "USC Hand MRI dataset, 4 adults x 12 poses (Wang, Matcuk, Barbic 2020)", "CC-BY-4.0",
            "https://viterbi-web.usc.edu/~jbarbic/hand-mri-dataset/", "fit",
-           "grown hand skin field and bones (packages/splatchar/tools/grown_hand/mri)"),
+           "grown hand skin field and bones (scripts/anatomy/grown_hand/mri)"),
     Source("smithsonian_casts", "Smithsonian 3D life casts of hands (Lincoln and others)", "CC0-1.0",
            "", "validation"),
     Source("commons_photos", "Three Wikimedia Commons skin photos (fingertip macro, skin close-up, back of hand)",

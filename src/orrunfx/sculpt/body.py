@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Sculpting a character's field body on its tissues (M3).
 
-The body is ``splatchar.body``'s field: bones, organs and muscles folded into an inner field, grown by fat into the
+The body is ``orrunfx.character.core.body``'s field: bones, organs and muscles folded into an inner field, grown by fat into the
 skin. A sculpt layer on a body names the tissue it lands on:
 
 ========  ============================================  ======================================================
@@ -50,8 +50,8 @@ def resized(ch, lengths: dict | None):
     children: they and everything under them move out along it)."""
     if not lengths:
         return ch
-    from splatchar.skeleton import Skeleton
-    from splatchar.skinning import world_transforms
+    from ..character.core.skeleton import Skeleton
+    from ..character.core.skinning import world_transforms
 
     sk = ch.skeleton
     local = sk.rest_local().copy()
@@ -87,7 +87,7 @@ def resized(ch, lengths: dict | None):
 
 def pose_world(sk, pose: dict | None) -> np.ndarray:
     """World joint matrices for {joint: [x, y, z] degrees} (joint-local XYZ Euler, relative to the rest pose)."""
-    from splatchar.skinning import euler_xyz, rotate_about_joint, world_transforms
+    from ..character.core.skinning import euler_xyz, rotate_about_joint, world_transforms
 
     rots = {j: euler_xyz(v) for j, v in (pose or {}).items() if j in sk.joints}
     return world_transforms(sk, rotate_about_joint(sk, rots))
@@ -98,7 +98,7 @@ def joint_angle(state: BodyState, joint: str) -> float:
     v = (state.pose or {}).get(joint)
     if v is None:
         return 0.0
-    from splatchar.skinning import euler_xyz
+    from ..character.core.skinning import euler_xyz
 
     R = euler_xyz(v)
     return float(np.degrees(np.arccos(np.clip((np.trace(R) - 1.0) / 2.0, -1.0, 1.0))))
@@ -108,7 +108,7 @@ class BodyState:
     """A character's field body with its bone lengths, pose and muscle activations applied."""
 
     def __init__(self, ch, lengths: dict | None = None, pose: dict | None = None, activations: dict | None = None):
-        from splatchar.body import BodyField
+        from ..character.core.body import BodyField
 
         self.template = ch
         self.lengths = dict(lengths or {})
@@ -326,7 +326,7 @@ def tissue_gate(state: BodyState, tissue: str, bone: str | None = None, posed: b
                          & ((np.maximum(pf.a, pf.b) + rmax[:, None]) >= lo).all(1))[0]  # fmt: skip
         if not len(sel):
             return np.zeros(len(p))
-        from splatchar.muscles import round_cone_rows
+        from ..character.core.muscles import round_cone_rows
 
         d = round_cone_rows(p, pf.a[sel], pf.b[sel], pf.ra[sel], pf.rb[sel])
         own = np.asarray([pf.owner[i] for i in sel], object)[np.argmin(d, axis=1)]

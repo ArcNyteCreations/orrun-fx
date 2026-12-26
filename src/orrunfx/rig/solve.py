@@ -39,13 +39,13 @@ def rot(axis, deg: float) -> np.ndarray:
 
 
 def euler(deg_xyz) -> np.ndarray:
-    from splatchar.model import sdf
+    from ..fields.core import sdf
 
     return sdf.rotation_matrix(deg_xyz)
 
 
 def to_euler(R: np.ndarray) -> list[float]:
-    from splatchar.model.gesture import _euler_xyz
+    from ..fields.core.gesture import _euler_xyz
 
     return _euler_xyz(R)
 

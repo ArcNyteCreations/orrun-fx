@@ -5,7 +5,7 @@ A field has no fixed texel grid (a re-bake, an edit upstream or another ``detail
 layer keeps what was painted, not the texels it landed on: each stroke is its dabs (``[x, y, z, radius, hardness,
 flow]``, world metres, or rest space on a Character Body), the channel values it lays down, and how (erase, brush
 tip, mirror planes). The cook turns the strokes into per-texel values and alpha (``rasterise``), stroke by stroke,
-each stroke one coat (its dabs keep the most coverage, as ``splatchar.paint.layers.stroke_coverage``):
+each stroke one coat (its dabs keep the most coverage, as ``orrunfx.paint.core.layers.stroke_coverage``):
 
 - paint: the stroke laid *over* the paint so far, ``alpha' = alpha + coverage * (1 - alpha)`` and
   ``value' = (value * alpha * (1 - coverage) + stroke value * coverage) / alpha'`` (faint old paint counts faintly);

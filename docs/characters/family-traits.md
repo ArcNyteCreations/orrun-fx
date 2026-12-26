@@ -1,7 +1,9 @@
 # Family traits
 
+> Taken out on 2026-12-26 (owner): the `family_*` commands. This page keeps the method and the measurements.
+
 Build relatives from parent characters so the audience reads them as one family. Code:
-`packages/splatchar/src/splatchar/family/` (numpy only). Commands: `family_*` (CLI `splatchar family-...`, the
+`src/orrunfx/character/core/family/` (numpy only). Commands: `family_*` (CLI `splatchar family-...`, the
 same names as MCP tools, and the family-tree tab in the app).
 
 ## How it works
@@ -17,13 +19,13 @@ A **species** lists a character's traits and how heritable each is. A human (MHR
 
 **Skin is stored as melanin, Lab is derived** (family format `splatchar-family/2`). The renderer's skin model
 takes melanin, its eumelanin share, blood, oxygenation, epidermis thickness and scatter
-(`splatchar.family.skin_optics`, the same tables and two-layer model as Orrastra Render's `skin.py`, closed form);
+(`orrunfx.character.skin_optics`, the same tables and two-layer model as Orrastra Render's `skin.py`, closed form);
 a member's skin colour is computed from those, never stored. `skin_tone` is kept as an **eyedropper**: pass a
 Lab value where a trait is expected (`add_founder(..., skin_tone=(L, a, b))`, `set_control`, `set_signature`)
 and it is fitted to the nearest melanin pair (lightness within about 2.5; old art Lab picks can be 4 to 8 dE
 away in hue, because real skin with this optics is more yellow than many painted tones). Format 1 files load
 through `migrate_v1`, which converts every stored skin tone the same way (an old file is in
-`packages/splatchar/tests/data/family_v1/`). C1 bakes the six values per skin texel into brick stores
+`tests/anatomy/data/family_v1/`). C1 bakes the six values per skin texel into brick stores
 (docs/characters/C1.md).
 
 Every layer is measured on the body scaled to the species' base height, so a tall parent and a short parent
@@ -107,7 +109,7 @@ Any species works from a `species.json` file (`family/species.py`, `load_species
   regions; `weight`, `fitness` and `frailty` push the body along its normals.
 - `display_colour`: the colour trait the contact sheet uses.
 
-`packages/splatchar/examples/species/crested/species.json` is a worked example: a tall humanoid with a
+`tests/data/species/crested/species.json` is a worked example: a tall humanoid with a
 bony crest, ear fins and an eye mask, with plate-layout seeds, crown shapes, eye-mask patterns, skin and plate
 colours and bioluminescence as heritable traits, and all five sliders.
 
@@ -120,13 +122,13 @@ For the app's Body, Face and Family panels (`family/edit.py`):
   changes. On a founder every relative who inherited the region follows; on anyone else it becomes an override.
   Edits act on the neutral adult, so age, sex and health still apply on top.
 - `family_presets()` and `family_apply_preset(path, member, preset, amount=1)`: named sets of region edits
-  and sliders in `src/splatchar/data/family_presets.json` (strong jaw, button nose, wide-set eyes, athlete,
+  and sliders in `src/orrunfx/character/core/data/family_presets.json` (strong jaw, button nose, wide-set eyes, athlete,
   frail, ...). Standalone characters use the creation sliders on MHR coefficients instead (`create_*`).
 - `family_batch(path, count, seed, parents, ranges, prefix)`: background characters, as siblings of the given
   parents or as unrelated founders drawn from the species' variation, with sliders drawn from `ranges`
   (`{"height": [1.6, 1.9], "age": [20, 60], "sex": "either"}`). Member i gets seed `seed + i`; names never
   collide.
-- `splatchar.family.edit.member_mesh(path, member)` returns numpy points and faces for a live viewport. Faces
+- `orrunfx.character.core.family.edit.member_mesh(path, member)` returns numpy points and faces for a live viewport. Faces
   never change; loaded families and species are cached per process (about 10 ms cached, 60 ms after an
   edit on LOD 4). `family_member_mesh` is the JSON version.
 

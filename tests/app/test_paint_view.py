@@ -5,7 +5,6 @@ a brush stroke sends only what it changed, and Solid and Material show the paint
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 
 from orrunfx.app import paint_view as PV  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402

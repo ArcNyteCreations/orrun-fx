@@ -38,7 +38,7 @@ def _tones() -> np.ndarray:
 
 def dress(v: np.ndarray, f: np.ndarray):
     """(material of each triangle, names) : "Head", "Torso_Skin", "Buttons", "Tearline"."""
-    from splatchar.bodyrig.mesh import components
+    from orrunfx.character.core.bodyrig.mesh import components
 
     c = components(f, len(v))[f[:, 0]]
     area = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)

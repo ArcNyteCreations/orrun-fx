@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """One character's tissue, stepped a frame at a time: the character solver's "tissue" tier (docs/plans/flesh-sim.md).
 
-It answers like ``splatchar.flesh.solver.FleshSolver``: ``set_pose`` says where the rig is at the end of the frame,
+It answers like ``orrunfx.character.core.flesh.solver.FleshSolver``: ``set_pose`` says where the rig is at the end of the frame,
 ``step_frame`` gets there, ``points`` is the character's own skin. Skin the tissue does not reach (head, hands, feet)
 follows the rig as usual."""
 
@@ -29,7 +29,7 @@ RAMP = 12  # frames to reach a first pose that is not the rest pose
 
 class TissueSolver:
     def __init__(self, model: TissueModel, ch, fps: float = 24.0, floor: float | None = None, boxes=None, gravity=GRAVITY):
-        """``ch``: the splatchar character the tissue was made for. ``floor``: how high the ground lies in its world [m].
+        """``ch``: the character the tissue was made for. ``floor``: how high the ground lies in its world [m].
         ``boxes`` (n, 10): centre, turn (xyzw) and half size of the solid boxes that may touch it, where the shot starts."""
         self.gravity = tuple(float(g) for g in gravity)
         self.floor, self.first_boxes = floor, np.zeros((0, 10)) if boxes is None else np.asarray(boxes, float).reshape(-1, 10)

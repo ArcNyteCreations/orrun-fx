@@ -19,27 +19,25 @@ class FieldError(ValueError):
 
 
 def _recipe_mod():
-    try:
-        from splatchar.model import recipe
-    except ImportError as e:  # pragma: no cover - the app and CI always install it
-        raise FieldError("field nodes need the character core: pip install ./packages/splatchar") from e
+    from .core import recipe
+
     return recipe
 
 
 def _band_store(sid: str):
-    from splatchar.model.band import STORES
+    from .core.band import STORES
 
     return STORES.get(sid)
 
 
 def _external(ref: str):
-    from splatchar.model.recipe import EXTERNALS
+    from .core.recipe import EXTERNALS
 
     return EXTERNALS.get(ref)
 
 
 def _skin_store(sid: str):
-    from splatchar.model.skin import STORES
+    from .core.skin import STORES
 
     return STORES.get(sid)
 

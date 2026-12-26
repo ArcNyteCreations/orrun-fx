@@ -79,7 +79,7 @@ def surface(ch, package: str, log=None) -> tuple:
     who = spec_of(package) if package else None
     if who is None or not who.base_layer:
         return np.asarray(ch.body.points, float), triangles(ch), np.asarray(ch.body.joint_indices), np.asarray(ch.body.joint_weights, float), None
-    from splatchar.bodyrig import rig_mesh
+    from ..character.core.bodyrig import rig_mesh
 
     if log:
         log("Measuring the body")

@@ -4,7 +4,6 @@
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 
 from orrunfx.core.commands import Engine
 from orrunfx.fields import cutter as CT

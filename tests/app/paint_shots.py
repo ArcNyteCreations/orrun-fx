@@ -11,7 +11,7 @@ The real app window (Stage layout, 1920 x 1080) builds two scenes through the sa
   its own textures.
 
 Gates (``PAINT_GATE {json}``, exit 1 on a failure): the helmet painted the same as UV texels and as bricks (a stack
-with no bakes, evaluated by splatchar on the mesh's closest points and normals vs the Slang stack on the brick
+with no bakes, evaluated by the paint core on the mesh's closest points and normals vs the Slang stack on the brick
 texels: median colour difference <= 2/255, 95th percentile <= 12/255); the marks change the picture (brushed vs
 the same block with anisotropy 0); the helmet's paint time on the GPU. Pictures: one review sheet as ``VK_SHOT``.
 """
@@ -100,10 +100,10 @@ def helmet_scene(e, node: str) -> tuple[str, float]:
 
 
 def uv_vs_bricks(e, node: str) -> dict:
-    """A bake-free stack on the helmet: Slang on its brick texels vs splatchar on the mesh's closest points."""
-    from splatchar.model.recipe import EXTERNALS
-    from splatchar.paint.layers import Layer, Mask, evaluate
-    from splatchar.paint.scene import PaintScene
+    """A bake-free stack on the helmet: Slang on its brick texels vs the paint core on the mesh's closest points."""
+    from orrunfx.fields.core.recipe import EXTERNALS
+    from orrunfx.paint.core.layers import Layer, Mask, evaluate
+    from orrunfx.paint.core.scene import PaintScene
 
     from orrunfx.core.import_nodes import store_instances, textured_parts
     from orrunfx.paint import stack as S
@@ -132,7 +132,7 @@ def uv_vs_bricks(e, node: str) -> dict:
     fn *= np.sign((fn * s.normals).sum(1, keepdims=True) + 1e-12)  # open mesh: the side the field's normal faces
     sc = S.reference_scene(s)
     sc.positions = cl
-    from splatchar.paint.texels import matrix_to_quat
+    from orrunfx.paint.core.texels import matrix_to_quat
 
     hp = np.where(np.abs(fn[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]])
     t = np.cross(hp, fn)
@@ -141,7 +141,7 @@ def uv_vs_bricks(e, node: str) -> dict:
     sc = PaintScene(sc.positions, sc.rotations, sc.scales, sc.opacity, base=sc.base)
     sc.layers = layers
     m = evaluate(sc)["albedo"]
-    from splatchar.paint.colors import acescg_to_srgb
+    from orrunfx.paint.core.colors import acescg_to_srgb
 
     d = np.abs(acescg_to_srgb(g) - acescg_to_srgb(m)).max(1) * 255.0
     return {"texels": len(s), "gpu_stack_s": round(gpu_s, 3), "median_255": round(float(np.median(d)), 2),

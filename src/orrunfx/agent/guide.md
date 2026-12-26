@@ -119,10 +119,9 @@ Rigid boxes ring with physically based impact sound (modal synthesis from their 
 
 ## Characters
 
-Anatomical characters are built from the inside out: a skeleton (Meta's MHR), bones, muscles and fat as a signed-distance field, and skin that slides over it with fat jiggle. Two kinds of tools:
+Anatomical characters are built from the inside out: a skeleton (Meta's MHR), bones, muscles and fat as a signed-distance field, and skin that slides over it with fat jiggle. `new_person`, `new_character` and `import_body` make one and put it in the scene; its files are a character package (a versioned USD folder in metres, Z up, A-pose).
 
-- **Package tools** (`char_*`, groups `char_body`, `char_look`, `char_model`) make and edit character packages: versioned USD folders in metres, Z up, A-pose. `char_create_stub_character(out_dir="...")` makes a small test arm in a second; `char_create_mhr_character(out_dir="...")` the full body (it needs the MHR assets). Call `char_validate(path=...)` after every change and fix what it reports. `char_list_commands` describes them all. Look tools that fit or render splats need torch and gsplat; without them they say so.
-- **In the scene**: `create_object(kind="character", name="hero", params={"package": path, "keys": [{"time": 0.0, "pose": {}}, {"time": 1.0, "pose": {"lowerarm01.L": [0, 0, 70]}}]})` puts a package in the scene. Keys pose the skeleton with joint-local XYZ Euler degrees on top of the rest pose and blend smoothly; the skin and fat follow. `tier` is hero (full sim), background, crowd or far. After `step`, `char_skin(name="hero")` reports the skin (frame, bounds, slide); `export_cache` writes it as an animated mesh.
+- **In the scene**: `create_object(kind="character", name="hero", params={"package": path, "keys": [{"time": 0.0, "pose": {}}, {"time": 1.0, "pose": {"lowerarm01.L": [0, 0, 70]}}]})` puts a package made before in the scene. Keys pose the skeleton with joint-local XYZ Euler degrees on top of the rest pose and blend smoothly; the skin and fat follow. `tier` is hero (full sim), background, crowd or far. After `step`, `char_skin(name="hero")` reports the skin (frame, bounds, slide); `export_cache` writes it as an animated mesh.
 - Characters are one way for now: cloth, rigid bodies and fluids do not push them.
 
 ## Recipes

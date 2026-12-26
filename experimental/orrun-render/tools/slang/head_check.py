@@ -7,7 +7,7 @@ maps, no eyes or hair, front of the head only.
 
 Two skins, same light and cameras:
 - ``bio``: layered biophysical skin, melanin / eumelanin / blood fitted per surface sample to the scan's colour map
-  (``splatchar.family.skin_optics`` Lab, lightness weighted down: the map holds some baked shading), written as
+  (``orrunfx.character.skin_optics`` Lab, lightness weighted down: the map holds some baked shading), written as
   ``skin_epi`` / ``skin_derm`` f16 tiles; no colour tiles.
 - ``scan``: the scan's colour tiles as albedo with a random-walk subsurface (skin radii), the texture-artist way.
 
@@ -524,7 +524,7 @@ def skin_grid():
     away from the default costs like colour error. Melanin, eumelanin share, blood (up to lip levels), oxygenation,
     epidermis thickness (lips 0.01-0.03 mm) and dermis scatter."""
     import numpy as np
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     d = SO.Skin()
     axes = (
@@ -542,7 +542,7 @@ def skin_grid():
 
 def srgb_to_lab(rgb255):
     import numpy as np
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     lin = _lin(rgb255)
     M709 = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
@@ -566,7 +566,7 @@ def skin_fit(rgb255, log=print, grid=None, pts=None, mouth=None):
     get a thin one."""
     import numpy as np
     from scipy.spatial import cKDTree
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     P, feat = grid if grid is not None else skin_grid()
     tree = cKDTree(feat)
@@ -935,7 +935,6 @@ def main() -> None:
     sys.path[:0] = [
         str(ROOT / "src"),
         str(ROOT / "experimental/orrun-render/src"),
-        str(ROOT / "packages/splatchar/src"),
     ]
     import numpy as np
     from PIL import Image
@@ -949,7 +948,7 @@ def main() -> None:
     from orrunrender.scene import Camera, Scene
     from orrunrender.skin import SkinParams
     from orrunrender.slang.film import FilmRenderer
-    from splatchar.preview import write_png
+    from orrunfx.character.core.preview import write_png
 
     OUT.mkdir(parents=True, exist_ok=True)
     if not local and ASSET in ("lee", "refs"):

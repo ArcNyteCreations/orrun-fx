@@ -10,7 +10,7 @@ so it rides the skin and never swims.
 What moves the sheet, in order:
 
 1. **The rig and the flesh.** Joint world matrices (``hand_pose`` makes a fist; any rig pose works) drive the
-   member's XPBD fat-and-skin solver (``splatchar.flesh``, settled at the pose) on the member mesh. ``solver="lbs"``
+   member's XPBD fat-and-skin solver (``orrunfx.character.core.flesh``, settled at the pose) on the member mesh. ``solver="lbs"``
    is the solver's own skinning-only mode (no field), for poses where flesh doesn't matter.
 2. **The smooth skin.** The posed member vertices go through the same interpolating Loop surface C1 bakes the
    stores from (``SkinSurface.moved``), here ``SHEET_LEVELS`` deep: about 1.1 mm triangles on the hands, 2 mm on
@@ -194,7 +194,7 @@ class CharacterPose:
     """A member's posing sheet and its shell. Build with :meth:`build`; pose with :meth:`pose`."""
 
     src: CharacterSource
-    character: Any  # splatchar.package.Character of the member (skeleton, body = the member mesh)
+    character: Any  # orrunfx.character.core.package.Character of the member (skeleton, body = the member mesh)
     surface: SkinSurface
     keep: np.ndarray  # sheet vertices of the whole surface the (cropped) shell uses
     tris: np.ndarray  # the shell sheet's triangles (indices into ``keep``)
@@ -220,7 +220,7 @@ class CharacterPose:
     ):
         """The member's skin sheet (its interpolating Loop surface ``levels`` deep) and the FR9 shell over it.
         ``region``: (lo, hi) world box; the shell keeps the triangles with a corner inside it (default: all).
-        ``character``: the member's ``splatchar`` Character (skeleton and flesh); default from ``src``.
+        ``character``: the member's Character (skeleton and flesh); default from ``src``.
         ``shell_map``: the shell class (``orrunrender.shell.ShellMap``); the caller passes it because nothing in
         ``orrunfx`` may import the isolated renderer (tests/test_layering.py)."""
         ShellMap = _shell_class(shell_map)
@@ -242,16 +242,16 @@ class CharacterPose:
         ch = self.character
         if ch is None:
             raise ValueError(
-                "this pose has no Character: build it with character= (splatchar.family.export.member_character)"
+                "this pose has no Character: build it with character= (orrunfx.character.core.family.export.member_character)"
             )
         if solver == "lbs":
-            from splatchar.skinning import lbs
+            from .core.skinning import lbs
 
             b = ch.body
             return lbs(b.points, ch.skeleton, b.joint_indices, b.joint_weights, world), {"solver": "lbs"}
         if solver != "flesh":
             raise ValueError(f"solver {solver!r}: flesh or lbs")
-        from splatchar.flesh.pose import pose_skin
+        from .core.flesh.pose import pose_skin
 
         r = pose_skin(ch, world, device=device or "cpu")
         return np.asarray(r.points, np.float64), {
@@ -729,7 +729,7 @@ def relax_sheet(
 def tip_press(src: CharacterSource, character, surface: SkinSurface, world: np.ndarray, finger: str, side="l") -> float:
     """How deep (m) a finger's last segment sinks into other skin at ``world``: the member mesh skinned, through
     the smooth skin surface (what the stores show)."""
-    from splatchar.skinning import lbs
+    from .core.skinning import lbs
 
     b = character.body
     sk = character.skeleton

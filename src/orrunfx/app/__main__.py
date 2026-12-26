@@ -211,15 +211,11 @@ def self_test(report_path: str) -> int:
         return {"frame": stats["frame"], "device": str(e.sim.device)}
 
     def character():
-        """The character core (packages/splatchar) builds the stub arm and steps its skin and fat sim
-        two frames on the CPU. Skipped when the core is not installed (the app starts needing it in M2)."""
-        import importlib.util
-
-        if importlib.util.find_spec("splatchar") is None:
-            return {"skipped": "splatchar is not installed"}
+        """The character core builds the stub arm and steps its skin and fat sim two frames on the CPU."""
         import numpy as np
-        from splatchar.flesh.solver import FleshSettings, FleshSolver
-        from splatchar.stub import stub_arm
+
+        from ..character.core.flesh.solver import FleshSettings, FleshSolver
+        from ..character.core.stub import stub_arm
 
         ch = stub_arm(splats=False)
         sol = FleshSolver(FleshSettings())

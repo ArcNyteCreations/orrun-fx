@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 pytest.importorskip("scipy")
-pytest.importorskip("splatchar")
 
 from orrunrender.bench import relief_fit as RF  # noqa: E402
 from orrunrender.bench import skin_patch as SP  # noqa: E402

@@ -465,7 +465,7 @@ class FieldCommands:
             raise _err(str(e)) from None
         drops = out["drops"]
         m = drops.attrib("point", "mass") if drops.count("point") else np.zeros(0)
-        from splatchar.model.band import STORES
+        from .core.band import STORES
 
         f = out["field"]
         sid = f.recipe().nodes[f.root].get("band") if f.recipe().nodes[f.root]["kind"] == "band" else None

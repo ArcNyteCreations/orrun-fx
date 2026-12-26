@@ -1,34 +1,16 @@
-# Characters inside Orrun FX
+# Characters inside Orrastra
 
-How the character core (`packages/splatchar`) plugs into the app, its scene, its solvers and its MCP
+How the character core (`src/orrunfx/character/core`) plugs into the app, its scene, its solvers and its MCP
 server. Phases M0, M2 and M3 of [the merge plan](orrun-fx-merge-plan.md).
 
-## Core and extras (M0)
+## Where the code is
 
-The app imports only splatchar's light core (`splatchar.core.CORE_MODULES`): numpy, Warp and OpenUSD,
-nothing else. Every other module keeps torch, gsplat, scipy, mcp and Pillow inside the functions that
-use them; `packages/splatchar/tests/test_core_split.py` checks this with those packages blocked. The
-Windows app freezes the core as `.py` files (Warp compiles kernels from source), and its self-test
-builds the stub arm and runs two frames of its skin and fat sim on the CPU.
+`orrunfx.character.core` holds the body: skeleton, joint limits and posing, muscles, fat and skin, packages, body
+sliders. `orrunfx.fields.core` is the field modeler and `orrunfx.paint.core` the paint layers. They came from the
+separate package `splatchar`, which is gone since 2026-12-26. The app's self-test builds the stub arm and runs two
+frames of its skin and fat sim on the CPU.
 
-Pod images come from one recipe, `docker/gpu-runner/Dockerfile`: `orrun-fx-gpu-runner` (target
-`orrunfx`) and `splatchar-gpu-runner` (target `splatchar`, the same image plus torch, gsplat and the MHR
-assets). See [../CLOUD_GPU.md](../CLOUD_GPU.md#prebuilt-pod-image-fast-boot).
-
-## Commands and MCP (M2)
-
-Every splatchar command is also an Orrun FX command and MCP tool named `char_<name>`, with the same
-arguments and documentation, in three tool groups:
-
-| Group | What |
-| --- | --- |
-| `char_body` | build and fit bodies, anatomy checks, muscles, joints, flesh settings and gates, `char_skin` |
-| `char_look` | appearance fitting, captures, relight checks, the Splat Painter |
-| `char_model` | field modeling: cages, exact field operations, mesh and surfel export |
-
-An agent drives the body, its look, cloth and the rest of the scene through one connection. Errors an
-agent can fix come back with their reason; a look tool that needs torch or gsplat where they are not
-installed says so.
+The commands for a character in the scene are the `char_body` group ([`character/commands.py`](../../src/orrunfx/character/commands.py)).
 
 ## The character in the scene (M2)
 
@@ -39,7 +21,7 @@ output="mesh")` adds an `orrunfx.scene.scene.Character`:
 - `keys`: `[{time, pose: {joint: [x, y, z] degrees}}]`, joint-local XYZ Euler on top of the rest pose,
   blended smoothly; none = rest pose.
 - `tier`: `hero` (full sim), `background` (fewer substeps), `crowd` (skinned field, no dynamics) or
-  `far` (plain skinning): splatchar's `FleshSettings.preset` levels. `flesh` overrides single settings.
+  `far` (plain skinning): `FleshSettings.preset` levels. `flesh` overrides single settings.
 - `output`: the final look, `mesh` or `surfels`. Both stay available.
 
 ### A finished body mesh as a character
@@ -87,7 +69,7 @@ also advanced at each frame's end so a cached frame holds that frame's skin. Res
 
 For a skin-sheet character (meshless skin, MHR with `binding="sheet"`) `skin_mesh` skins the body mesh
 and moves each vertex by its nearest sheet particles' offset from their skinned anchors. The Poly
-track's mesh carried by the sheet (`splatchar.polymesh`) replaces that when it lands.
+track's mesh carried by the sheet (`orrunfx.character.core.polymesh`) replaces that when it lands.
 
 `export_cache` writes each character's skin as an animated USD Mesh (`customData orrunfx = "character"`).
 

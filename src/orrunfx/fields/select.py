@@ -44,7 +44,7 @@ def pick(f: FieldModel, origin, direction, mode: str = "face") -> F.Feature:
 
 
 def _face_at(r, shape: str, n: dict, p: np.ndarray) -> F.Feature:
-    from splatchar.model.gesture import _shape_normal
+    from .core.gesture import _shape_normal
 
     _, off = F.placement(r, shape)
     ns = _shape_normal(r, shape, p, off)
@@ -78,7 +78,7 @@ def _seg_dist(p: np.ndarray, feat: F.Feature) -> float:
 
 def _edge_at(r, shape: str, p: np.ndarray) -> F.Feature:
     """The nearest edge: the shape's own edges, or the seam where it meets another shape's flat face."""
-    from splatchar.model import gesture as G
+    from .core import gesture as G
 
     own = [e for e in F.shape_features(r, shape) if e.kind == "edge" and F.visible(r, e)]
     best = min(own, key=lambda e: _seg_dist(p, e), default=None)

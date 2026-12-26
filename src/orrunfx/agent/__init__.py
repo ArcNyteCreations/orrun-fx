@@ -159,7 +159,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "story": ("story_new", "story_open", "story_save", "story_info", "story_options", "story_add", "story_text", "story_sound", "story_subtitle", "story_read_subtitles",
               "story_set", "story_change", "story_exchange", "story_move", "story_split", "story_duplicate", "story_remove", "story_undo", "story_redo",
               "story_picture", "story_export"),
-    # anatomical characters (packages/splatchar): body, look (appearance, painting) and field modeling
+    # anatomical characters
     **CHAR_GROUPS,
 }  # fmt: skip
 

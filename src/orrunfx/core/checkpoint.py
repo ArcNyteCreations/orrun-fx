@@ -26,7 +26,7 @@ from warp._src.codegen import StructInstance
 PREFIX = "ckpt/"
 MAX_DEPTH = 8
 _SCALARS = (bool, int, float, str, type(None))
-_WALK_MODULES = ("orrunfx.", "newton.", "splatchar.")
+_WALK_MODULES = ("orrunfx.", "newton.")
 _SKIP_MODULES = ("orrunfx.scene",  # the scene is saved by itself; solvers only point at it
                  "orrunfx.simkit")  # Vulkan handles and recordings (state is copied out by before_checkpoint)
 

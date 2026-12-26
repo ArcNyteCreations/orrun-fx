@@ -14,7 +14,6 @@ from orrunfx.character.fit import fitted, gates
 from orrunfx.character.fit.optimize import cmaes
 from orrunfx.character.fit.sources import SOURCES, USES
 
-pytest.importorskip("splatchar")
 
 
 def test_least_squares_recovers_a_known_spectrum_model():

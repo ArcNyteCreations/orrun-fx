@@ -124,7 +124,7 @@ class Correction:
 
 
 class GenBand:
-    """A layer's weighted corrections as a recipe ``band`` store (``splatchar.model.band``: sample, slope)."""
+    """A layer's weighted corrections as a recipe ``band`` store (``orrunfx.fields.core.band``: sample, slope)."""
 
     def __init__(self, parts: list[tuple[Correction, float]]):
         self.parts = [(c, float(w)) for c, w in parts if w != 0 and not c.empty()]
@@ -160,7 +160,7 @@ class GenBand:
         return "gband-" + h.hexdigest()[:20]
 
     def register(self) -> str:
-        from splatchar.model.band import STORES
+        from ..fields.core.band import STORES
 
         sid = self.digest()
         STORES[sid] = cast("Any", self)  # duck-typed as a BandStore (sample, slope, reach)

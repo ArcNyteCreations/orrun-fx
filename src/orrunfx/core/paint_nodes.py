@@ -69,7 +69,7 @@ def _field_paint2(ctx, inputs, p):
 
 def _paint(ctx, f, p, stack: str) -> dict:
     """``f`` with the layers of ``stack`` (JSON) painted on it."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     from ..paint import node as PN
     from ..paint import quick

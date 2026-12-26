@@ -156,7 +156,7 @@ leak through trilinear reads.
 `normalize`. After each stroke the other unlocked bones are rescaled so the weights sum to one; locked bones keep
 theirs. `transfer` copies weights from a base mesh's points (nearest four, within three cells).
 
-**Deform.** Posing wraps each soft part in a `skin` recipe node (splatchar `model/skin.py`): a point is pulled
+**Deform.** Posing wraps each soft part in a `skin` recipe node (`fields/core/skin.py`): a point is pulled
 back to rest by Newton steps from each nearby bone's rigid inverse, and the child is evaluated there. LBS or
 dual quaternions (DQ keeps a twisted limb round; LBS pinches it). The result is not an exact distance: the Pose
 node reports `soft.lipschitz` and `soft.folded`, and the marcher steps by the bound. `SkinStore.deform` is the
