@@ -79,3 +79,10 @@ def _drop_locals(tb) -> None:
 def pytest_configure(config):
     config.addinivalue_line("markers", "shipped_defaults: an app test that keeps the shipped sim-process and "
                             "geometry-thread defaults (see _in_process_defaults)")
+
+
+@pytest.fixture
+def software_view(monkeypatch):
+    """Windows made in this test draw with the simple software view. (Set while the test runs, never when a file is
+    imported: that reached every other test of the process, whose windows then had no Vulkan view.)"""
+    monkeypatch.setenv("ORRUNFX_VIEWPORT", "software")

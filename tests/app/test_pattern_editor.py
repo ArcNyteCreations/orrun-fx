@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("ORRUNFX_VIEWPORT", "software")
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -30,7 +29,7 @@ def settle(app, w, timeout=60):
 
 
 @pytest.fixture
-def window(app):
+def window(app, software_view):
     e = Engine()
     e.new_scene("cloth_gate")
     w = MainWindow(engine=e, end_frame=24)
@@ -200,7 +199,7 @@ def test_tool_keys_mirror_and_undo(app, window):
     assert [p.name for p in garment(w).panels] == ["front", "back"]
 
 
-def test_new_garment_from_an_empty_scene(app):
+def test_new_garment_from_an_empty_scene(app, software_view):
     w = MainWindow(end_frame=24)
     w.resize(1600, 900)
     w.show()
