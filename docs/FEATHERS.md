@@ -55,15 +55,22 @@ on the feathers overrides that, and `layer` comes before both (Feathers Between 
 Roots and lengths stay. Where a coat runs together from all sides (the lowest point of a ball), feathers lie in a heap that no order makes flat. Those are left
 partly in each other, nothing is laid on them, and `crowded` on them says how deep (m). Comb the flow so that they run past each other, or thin them there with Feather Paint.
 
-## View and final render
+## The picture
 
-The view makes a share of the barbs (*Shown in view*, 0.2), each wider so that nothing shows through. The final render makes all of them. *Make* gives curves for
-other programs, or one plain sheet for each feather. The Solid view shows one mean colour; Rendered and the final show the real ones. The material is a Principled BSDF with
-light coming through; a look or material nodes after Feather Strands replace it.
+*Make: texture* (the first value) makes each feather one bent sheet that wears a picture: colours, and an alpha channel for the gaps
+between barbs, the frayed rim and the down. The alpha is soft, so light and shadow pass through in part. The shaft is a tube of its own.
 
-Up close each barb is a thin stem with a comb of side fibres (barbules), and there is air between them where they have let go of each other. *Gaps* says how
-worn a feather is: at 0 the vane is closed and its rim clean, 0.5 is a worn feather, above 1 it is ragged. *Barbules per mm* says how fine the comb is. The gaps
-let light and shadow through in renders; the quick views draw barbs whole.
+- **Drawn types** get three different pictures each, so a coat doesn't repeat. *Texture size* is the pixels along the feather, *Splits* how
+  often the vane parts, *Gaps* how far barbs have let go of each other: 0 is a closed new feather, above 1 a ragged one.
+- **Trace Feather** uses the photo itself: cut out of its backdrop and laid straight. Splits and Gaps don't change a photo.
+- Pictures are kept in the app's cache folder (`feathers`) and drawn again when they are missing; the first time takes some seconds a type.
+- A feather that blends two types wears the picture of the stronger one.
+
+The Solid and Lit views show one mean colour for each feather; Rendered and the final show the picture. The material is a Principled BSDF with light coming
+through; a look or material nodes after Feather Strands replace it.
+
+Other choices of *Make*: **ribbons** gives every barb as a strip (the view makes a share of them, *Shown in view*, each wider; the final all),
+with side fibres as fine as *Barbules per mm*; **curves** is for other programs; **sheets** is one plain sheet for each feather.
 
 ## Limits
 
