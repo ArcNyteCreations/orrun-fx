@@ -630,6 +630,9 @@ class Block:
         return (self.va + self.hw * self.va / self.fh) if self.fh > 1e-6 else None
 
 
+CUFF = 0.07  # how tall a cuff is, on a person 1.75 m tall [m]
+
+
 def block(o: Outfit, p: Piece, f: Frame) -> Block:
     W = o.body.chest / 2 + FITS[p.fit]
     z_top = f.z_shoulder + 0.04
@@ -669,6 +672,8 @@ def block(o: Outfit, p: Piece, f: Frame) -> Block:
         raise OutfitError(f"top: length {p.length!r} is too short for the armholes")
     flare = p.flare if p.flare is not None else {"waist": 0.0, "hip": 0.0, "thigh": 0.03, "knee": 0.08, "calf": 0.12, "ankle": 0.15}[p.length or "hip"]
     length = {"none": 0.0, "short": 0.16 * scale, "elbow": 0.30 * scale, "long": f.arm_len - 0.20}[p.sleeves]
+    if base is not None and p.sleeves == "long":  # the cap's top lies at the shoulder joint; a bent elbow takes up a little
+        length = f.arm_len - cap_h + (0.03 - (CUFF if p.cuffs == "band" else 0.0)) * scale
     return Block(h, z_top, W / 2, va, flare * va, inset, drop, neck_half, {"round": 0.09, "v": 0.15, "boat": 0.03}[p.neckline], 0.03,
                  wc, cap_h, wrist, length)  # fmt: skip
 

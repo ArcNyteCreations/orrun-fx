@@ -253,7 +253,7 @@ def _hood(o, f, mat, run, z_top: float, panels: list, seams: list, prof, gap: fl
 
 
 def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float) -> None:
-    tall = 0.07 * sc
+    tall = O.CUFF * sc
     for side, (r, hem) in laid.items():
         sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
         path = f.arm_path(side)
