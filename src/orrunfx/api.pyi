@@ -3731,7 +3731,7 @@ def character_walk_to(name: str, target: list | str, frame: float | None = None,
 
 def character_turn_to(name: str, target: float | list | str, frame: float | None = None) -> dict[str, Any]:
     """
-    Person ``name`` turns on the spot with small steps to face ``target``: a point [x, y], an object, a person, or
+    Person ``name`` turns on the spot, as people were recorded doing it, to face ``target``: a point [x, y], an object, a person, or
     degrees (0 looks along -Y, 90 along +X), from ``frame`` (None: when their motion so far ends). Keys after
     ``frame`` are replaced. One undo step.
 
