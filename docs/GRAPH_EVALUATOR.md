@@ -78,8 +78,8 @@ command-line run gets them back instead of cooking again.
   of the same node at the same frame replaces it, so dragging a slider writes only where it stops. At exit,
   waiting values get up to 5 s.
 
-Where: `ORRUNFX_NODE_CACHE_DIR`, else `%LOCALAPPDATA%\orrun-fx\nodes` (Windows), `~/Library/Caches/orrun-fx/nodes`
-(macOS), `$XDG_CACHE_HOME/orrun-fx/nodes` or `~/.cache/orrun-fx/nodes` (Linux). `ORRUNFX_NODE_CACHE=0` turns it
+Where: `ORRUNFX_NODE_CACHE_DIR`, else `%LOCALAPPDATA%\Orrastra\nodes` (Windows), `~/Library/Caches/orrastra/nodes`
+(macOS), `$XDG_CACHE_HOME/orrastra/nodes` or `~/.cache/orrastra/nodes` (Linux). `ORRUNFX_NODE_CACHE=0` turns it
 off. MCP / commands: `node_cache_info`, `clear_node_cache`. Command line: `--node-cache DIR`, `--no-node-cache`.
 Tests run with it off (conftest) unless `ORRUNFX_NODE_CACHE=1`; `tests/core/test_nodecache.py` covers it.
 
@@ -111,7 +111,7 @@ rows (4 `ChunkTable` chunks, so spans line up with chunks) and the spans run on 
 - **Same bits.** Each span writes only its rows of a preallocated output with the one-piece arithmetic, so the
   answer does not depend on the thread count. `tests/core/test_rows.py` cooks 15 node cases (with and without
   the Rust core) one piece, span by span on one thread, and on 4 threads, and compares bytes; the outputs were
-  also checked against the code before this change. No node changed behaviour, so no node versions.
+  also checked against the code before this change. No node changed behaviour.
 - **Small temporaries.** numpy temporaries are one span long. Attribute Randomize (vector) on 10M points peaked at
   1.05 GB extra before, 0.35-0.41 GB now (0.24 GB of that is the output itself).
 - **Where it is used:** Attribute Randomize, Group Create (bounding box on points/vertices, random), Attribute
@@ -152,7 +152,7 @@ downstream (numpy, the Rust core, the disk node cache, pickling) sees a plain `n
   every output span by span into spill: Scatter v2 goes to 2^31 - 1 points (Warp's per-array cap). Too much for
   RAM and disk fails cleanly in spill.
 - **Containers.** Free RAM is capped by the cgroup limit, and big RAM arrays handed out but not yet written count
-  as used. The default spill folder is the user's cache folder (`.../orrun-fx/spill`), never `/tmp`, which is
+  as used. The default spill folder is the user's cache folder (`.../orrastra/spill`), never `/tmp`, which is
   RAM-backed tmpfs on many Linux systems. Without `posix_fallocate` (macOS) zeros are written up front.
 
 Also on row spans now (same bits as before, `tests/core/test_rows.py` with and without the Rust core, and with
@@ -164,8 +164,7 @@ every array forced to disk):
   threads. Prims to points and anything to detail: one pass over the elements, span after span, folding into
   the output in element order with the new `segment_reduce_into` (Rust, numpy twin `ufunc.at`), so the gathered
   values are one span long. Detail to elements fills span by span.
-- **Scatter version 2** (new nodes get it; version 1 is unchanged and old scenes keep it, corpus file
-  `format2-scatter-v1.orrun`). Up to 2^31 - 1 points (v1: 5 million). Each block of 65,536 points has its own
+- **Scatter** makes up to 2^31 - 1 points. Each block of 65,536 points has its own
   random stream (seed, block number) and picks triangles by area with a binary search in the running area, so
   the points depend only on the seed and the faces, never on threads or span size. Outputs go through spill.
 - **Copy to Points** is not on spans: it makes at most 20,000 rigid bodies (Python objects for the rigid

@@ -26,7 +26,7 @@ def through(c, pose, side):
     """How far [m] the lower arm's skin is inside the body's flank (negative: clear by that much), by the posed skin itself."""
     from scipy.spatial import KDTree
 
-    from orrunfx.character.core.flesh.pose import world_from_spec
+    from orrunfx.character.core.skinning import world_from_spec
 
     a = arm_room._arms(c.package)
     w = np.asarray(world_from_spec(load_character(c), pose), float)

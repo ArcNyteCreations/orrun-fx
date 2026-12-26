@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Follow-through for tails and wings (anatomical rig A8 part 3, orrun-fx docs/characters/anatomical-rig.md).
+"""Follow-through for tails and wings (anatomical rig A8 part 3, Orrastra docs/characters/anatomical-rig.md).
 
 A retargeted clip drives legs and arms; a tail, or a wing the clip has nothing for, would otherwise ride along as
 rigidly as a stick. Here such a chain swings after the body: overlapping action, as an animator would key it.

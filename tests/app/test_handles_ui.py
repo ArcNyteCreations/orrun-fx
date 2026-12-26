@@ -51,7 +51,7 @@ def window(app):
 
 def screen_of(w, point):
     vp = w.viewport
-    x0, vw = vp.view_at(1)
+    x0, vw = vp.view_span()
     p, _ = vp.camera.project(np.asarray([point], float), vw, vp.height())
     return QPoint(int(round(p[0][0] + x0)), int(round(p[0][1])))
 

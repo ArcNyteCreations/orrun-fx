@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..folders import app_dir
+
 PREFS_VERSION = 1
 MARK = "orrunfx_prefs"  # the key that says a JSON file is ours
 
@@ -218,13 +220,13 @@ MIGRATIONS: dict[int, Callable[[dict], dict]] = {}
 
 
 def default_path() -> Path:
-    """ORRUNFX_PREFS, else %APPDATA%\\orrun-fx\\prefs.json on Windows, else $XDG_CONFIG_HOME/orrun-fx/prefs.json."""
+    """ORRUNFX_PREFS, else %APPDATA%\\Orrastra\\prefs.json on Windows, else $XDG_CONFIG_HOME/orrastra/prefs.json."""
     if os.environ.get("ORRUNFX_PREFS"):
         return Path(os.environ["ORRUNFX_PREFS"])
     if sys.platform == "win32" and os.environ.get("APPDATA"):
-        return Path(os.environ["APPDATA"]) / "orrun-fx" / "prefs.json"
+        return app_dir(os.environ["APPDATA"]) / "prefs.json"
     base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "orrun-fx" / "prefs.json"
+    return app_dir(base) / "prefs.json"
 
 
 def default_folder(key: str) -> Path:
@@ -379,14 +381,14 @@ class Preferences:
             rep.skipped.append(f"{src.name}: cannot be read ({str(e)[:120]})")
             return rep
         if not isinstance(doc, dict) or doc.get(MARK) != 1 or not isinstance(doc.get("values"), dict):
-            rep.skipped.append(f"{src.name}: not an Orrun FX preferences file")
+            rep.skipped.append(f"{src.name}: not an Orrastra preferences file")
             return rep
         values = doc["values"]
         version = doc.get("version")
         if not isinstance(version, int) or version < 1:
             version = 1
         if version > PREFS_VERSION:
-            rep.skipped.append(f"{src.name} is from a newer Orrun FX (preferences version {version}); "
+            rep.skipped.append(f"{src.name} is from a newer Orrastra (preferences version {version}); "
                                "settings this version knows are taken")
         while version < PREFS_VERSION:
             rep.migrated_from = rep.migrated_from or version

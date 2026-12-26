@@ -46,6 +46,12 @@ def _points():
     return p[p[:, 2] > 0.04]
 
 
+@pytest.fixture
+def as_the_dabs_left_it(monkeypatch):
+    """The reference kernel has no re-measure at a stroke's end, so the compiled one is compared before its own."""
+    monkeypatch.setattr(GS, "_remeasure", lambda s, base_fn: None)
+
+
 def _both(d: dict, mask_first: dict | None = None):
     """The correction the old kernel and the compiled one make at the test points."""
     st = Stroke.from_dict(d)
@@ -73,7 +79,7 @@ CASES = [{"brush": b} for b in BRUSHES if b != "mask"] + [
 
 
 @pytest.mark.parametrize("extra", CASES, ids=lambda d: "-".join(f"{v}" for v in d.values())[:40])
-def test_compiled_brushes_match_the_numpy_kernel(extra):
+def test_compiled_brushes_match_the_numpy_kernel(extra, as_the_dabs_left_it):
     d = {"radius": 0.03, "strength": 0.8, "dabs": _arc()}
     d.update(extra)
     old, new = _both(d)
@@ -86,7 +92,7 @@ def test_compiled_brushes_match_the_numpy_kernel(extra):
     assert err.mean() <= 0.1 * Q, f"{extra}: {err.mean() * 1e3:.4f} mm off on average"
 
 
-def test_the_mask_protects_on_bricks_as_on_grids():
+def test_the_mask_protects_on_bricks_as_on_grids(as_the_dabs_left_it):
     m = {"brush": "mask", "radius": 0.02, "strength": 1.0, "dabs": [[0.0, 0.0, R, 1.0]]}
     old, new = _both({"brush": "draw", "radius": 0.03, "strength": 0.8, "dabs": _arc()}, mask_first=m)
     assert np.abs(old - new).max() <= 1.2 * Q
@@ -102,7 +108,7 @@ def test_a_stroke_shares_every_page_it_does_not_change_and_reports_each_dab():
     st = Stroke.from_dict({"brush": "inflate", "radius": 0.01, "strength": 0.5,
                            "dabs": [[0.0, 0.0, R, 1.0], [0.004, 0.0, R, 1.0]]})  # fmt: skip
     GS.replay(lg, None, st, _ball, on_dab=lambda w, dirty: seen.append((w, dirty)))
-    assert len(seen) == 2
+    assert len(seen) == 3, "each dab, then the re-measure at the stroke's end"
     after = lg.works[None]
     changed = sculpt_changed(after, before)
     assert 0 < len(changed) < before.count(0) // 2, "a small dab rewrites only the bricks it reaches"

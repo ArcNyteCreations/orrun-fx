@@ -191,8 +191,6 @@ class Link:
                 self.w.setStyleSheet(T.stylesheet())
             self.w.show_mouse_hints(getattr(self.w, "hint_area", "viewport"))
             self.w.viewport.update()
-            if hasattr(self.w.viewport, "update_compare_labels"):
-                self.w.viewport.update_compare_labels()  # their colours live in the labels' HTML
 
     def _unhook_scheme(self, *_):
         if self._scheme_hook is not None:
@@ -247,7 +245,7 @@ class Link:
 
     def _textures(self, _v=None) -> None:
         set_t = getattr(self.w.viewport, "set_textures", None)
-        if set_t is not None:  # the Vulkan view's Rendered mode (Orrun Render's surface tiles)
+        if set_t is not None:  # the Vulkan view's Rendered mode (Orrastra Render's surface tiles)
             set_t(self.prefs.get("viewport.textures"), int(self.prefs.get("viewport.texture_budget")) << 20)
 
     def _film_preview(self, on: bool) -> None:

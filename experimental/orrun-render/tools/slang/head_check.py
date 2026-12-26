@@ -255,7 +255,7 @@ def fetch_refs() -> None:
         base = path.rsplit("/", 1)[1]
         url = f"https://upload.wikimedia.org/wikipedia/commons/thumb/{path}/1280px-{base}"  # a standard thumb size
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "OrrunFX-look-check/0.1 (skin render test)"})
+            req = urllib.request.Request(url, headers={"User-Agent": "Orrastra-look-check/0.1 (skin render test)"})
             p = OUT / f"{name}.jpg"
             p.write_bytes(urllib.request.urlopen(req, timeout=120).read())
             im = Image.open(p).convert("RGB")
@@ -283,7 +283,7 @@ def fetch_marcus(dst: Path) -> Path:
     dst.mkdir(parents=True, exist_ok=True)
     z = dst / "marcus.zip"
     if not z.exists():
-        req = urllib.request.Request(MARCUS_ZIP, headers={"User-Agent": "Mozilla/5.0 (OrrunFX render test)"})
+        req = urllib.request.Request(MARCUS_ZIP, headers={"User-Agent": "Mozilla/5.0 (Orrastra render test)"})
         with urllib.request.urlopen(req, timeout=600) as r, open(z, "wb") as fh:
             shutil.copyfileobj(r, fh, 1 << 22)
     with zipfile.ZipFile(z) as zf:

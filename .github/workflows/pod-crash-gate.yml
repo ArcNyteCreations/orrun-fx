@@ -203,7 +203,7 @@ jobs:
             --shot out/shot --out out/shot/renders --samples "$SAMPLES" --res 1920x1080 --frames "$FRAMES" \
             $([[ "$FRAMES" =~ [-a-z] ]] && echo --movie) \
             $([ "$NIGHT" = "true" ] && echo --night) 2>&1 \
-            | grep "orrun-fx\|Error\|error" | tail -n 120
+            | grep "Orrastra\|Error\|error" | tail -n 120
           ls out/shot/renders | head
       - name: Previews into the log
         run: '"$VPY" -m orrunfx.gates.contact_sheet out/shot/renders --print-base64'

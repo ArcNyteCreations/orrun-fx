@@ -50,6 +50,7 @@ from typing import Any
 
 import numpy as np
 
+from ..folders import app_dir
 from .geometry import CLASSES, GROUP_CLASSES, Geometry, _CowDict, _own
 
 MAGIC = b"ORNC\x00\x01\r\n"  # format 1; the \r\n catches a file mangled by a text-mode copy
@@ -321,7 +322,7 @@ def default_dir() -> Path:
         base = Path.home() / "Library" / "Caches"
     else:
         base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "orrun-fx" / "nodes"
+    return app_dir(base) / "nodes"
 
 
 def enabled() -> bool:
@@ -425,7 +426,7 @@ class NodeCache:
         with self._lock:
             if stem in self._index or stem in self._pending:
                 return stem in self._index
-            stale = time.monotonic() - self._scanned > self.rescan_seconds
+            stale = time.monotonic() - self._scanned >= self.rescan_seconds
         if stale:
             self._scan()
             with self._lock:

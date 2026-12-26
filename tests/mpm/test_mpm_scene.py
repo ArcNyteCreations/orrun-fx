@@ -63,7 +63,7 @@ def test_mpm_resumes_bit_identical_from_a_checkpoint(vulkan):
     def make():
         s = Scene()
         s.mpm_domains.append(MpmDomain("dom", (-0.3, -0.3, 0.0), (0.3, 0.3, 0.6), cell=0.05))
-        s.mpm_bodies.append(MpmBody("snow", "snow", "box", (-0.2, -0.2, 0.0), (0.2, 0.2, 0.15)))
+        s.mpm_bodies.append(MpmBody("snow", "packed_snow", "box", (-0.2, -0.2, 0.0), (0.2, 0.2, 0.15)))
         s.mpm_bodies.append(MpmBody("mud", "mud", "sphere", (-0.1, -0.1, 0.25), (0.1, 0.1, 0.45)))
         s.rigid_boxes.append(RigidBox("crate", (0.15, 0.1, 0.35), (0.05, 0.05, 0.05), 500.0))
         return Simulation(s)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Orrun FX compiled core: CPU geometry kernels for the node graph (docs/NATIVE_CORE.md).
+//! Orrastra compiled core: CPU geometry kernels for the node graph (docs/NATIVE_CORE.md).
 //!
 //! Rules every kernel keeps:
 //! - It has a numpy twin in `orrunfx.core.native` that gives the SAME bits: same operations in the same
@@ -38,8 +38,6 @@ mod quadfield;
 mod sculpt;
 mod sdf;
 mod solidmesh;
-mod splatlod;
-mod splats;
 mod tiles;
 mod warp;
 
@@ -433,11 +431,6 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lodsel::lod_select, m)?)?;
     m.add_function(wrap_pyfunction!(lodsel::mesh_levels, m)?)?;
     m.add_function(wrap_pyfunction!(lodsel::unique_pairs, m)?)?;
-    m.add_function(wrap_pyfunction!(splatlod::splat_levels, m)?)?;
-    m.add_function(wrap_pyfunction!(splats::pack_splats, m)?)?;
-    m.add_function(wrap_pyfunction!(splats::unpack_splats, m)?)?;
-    m.add_function(wrap_pyfunction!(splats::quantize_chunks, m)?)?;
-    m.add_function(wrap_pyfunction!(splats::dequantize_chunks, m)?)?;
     m.add_function(wrap_pyfunction!(concat::concat_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_build, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::sdf_eval, m)?)?;

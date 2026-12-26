@@ -12,7 +12,7 @@ the same: the scene is built into the same Newton model (particles, flat rest sh
 springs, pins, colliders, hair volume shells) and ``positions``, ``surface``, ``stats``, ``max_stretch`` read the
 same state. Dressing (sewing) stays on VBD; NeDO takes over when the seams are closed, one step every ``STRIDE``
 substeps. NeDO runs in its own Python environment (the ``nedo`` component: PyTorch, Triton and the pinned NeDO
-tree), as a subprocess (``nedo_worker.py``), so Orrun FX carries no PyTorch.
+tree), as a subprocess (``nedo_worker.py``), so Orrastra carries no PyTorch.
 
 VBD takes over, with the reason in ``stats()["nedo"]["fallback"]`` and in ``sim_health``, when the scene has
 something NeDO cannot do (``scene_refusal``: hardware, snaps, drags and timed pins, springy attachments, laced

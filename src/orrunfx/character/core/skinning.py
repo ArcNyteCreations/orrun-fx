@@ -53,3 +53,48 @@ def euler_xyz(deg) -> np.ndarray:
     """3x3 rotation from joint-local XYZ Euler angles in degrees (applied x, then y, then z)."""
     ax, ay, az = np.radians(np.asarray(deg, np.float64))
     return axis_angle([0, 0, 1], az) @ axis_angle([0, 1, 0], ay) @ axis_angle([1, 0, 0], ax)
+
+
+def world_from_spec(ch, pose_spec: dict | None, amount: float = 1.0) -> np.ndarray:
+    """Joint world matrices for ``{joint: [x, y, z] degrees}``, scaled by ``amount`` (0 = rest)."""
+    sk = ch.skeleton
+    spec = pose_spec or {}
+    local = rotate_about_joint(sk, {j: euler_xyz(np.asarray(d, np.float64) * amount) for j, d in spec.items()})
+    return world_transforms(sk, local)
+
+
+class PlainSkin:
+    """A character's skin carried by its skeleton, with nothing simulated on top (linear blend skinning).
+
+    The character solver drives it as it drives simulated flesh (``orrunfx.flesh.solver.TissueSolver``): ``set_pose``
+    says where the joints are at the end of the frame, ``step_frame`` goes there."""
+
+    def __init__(self, ch, fps: float = 24.0):
+        self.body, self.skeleton, self.fps = ch.body, ch.skeleton, float(fps)
+        self._rest = np.asarray(ch.body.points, np.float64)
+        self._world: np.ndarray | None = None
+        self._now = self._rest
+        self._before: np.ndarray | None = None  # the frame before's points; None before the first frame
+        self._started = False
+
+    def set_pose(self, world: np.ndarray, activation: dict | None = None) -> None:
+        self._world = np.asarray(world, np.float64)
+
+    def step_frame(self) -> None:
+        b, was = self.body, self._now
+        if self._world is not None and b.joint_indices is not None:
+            self._now = lbs(self._rest, self.skeleton, b.joint_indices, b.joint_weights, self._world)
+        self._before, self._started = was if self._started else self._now, True
+
+    def points(self) -> np.ndarray:
+        return self._now
+
+    def velocities(self) -> np.ndarray:
+        """Metres a second over the last frame; none on the first."""
+        return np.zeros_like(self._now) if self._before is None else (self._now - self._before) * self.fps
+
+    def reset(self) -> None:
+        self._now, self._before, self._started = self._rest, None, False
+
+    def stats(self) -> dict:
+        return {"particles": len(self._now), "max_slide_m": 0.0, "kinetic_energy": 0.0}

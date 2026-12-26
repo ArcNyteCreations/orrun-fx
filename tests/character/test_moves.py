@@ -34,7 +34,7 @@ def package(tmp_path_factory):
 @pytest.fixture
 def scene(package):
     e = Engine()
-    e.create_object("character", "Ann", package=package("girl"), tier="far", output="mesh", position=[1.0, 0.5, 0.0])
+    e.create_object("character", "Ann", package=package("girl"), tier="far", position=[1.0, 0.5, 0.0])
     return e
 
 
@@ -76,6 +76,7 @@ def test_everything_asked_for_is_on_the_shelf_with_its_credit():
 
 def test_the_data_is_small():
     assert 0 < sum(f.stat().st_size for f in (P.DATA.parent / "motions").glob("shelf.*")) < 3e6
+    assert 0 < (P.DATA.parent / "motions" / "going.npz").stat().st_size < 3e6
 
 
 @pytest.mark.parametrize("who", list(PEOPLE))
@@ -205,12 +206,12 @@ def test_a_body_that_is_not_a_person(scene, monkeypatch):
 @pytest.mark.parametrize("who", list(PEOPLE))
 def test_walk_to_arrives_and_faces(package, who):
     e = Engine()
-    e.create_object("character", "Ann", package=package(who), tier="far", output="mesh", position=[1.0, 0.5, 0.0])
+    e.create_object("character", "Ann", package=package(who), tier="far", position=[1.0, 0.5, 0.0])
     got = e.character_walk_to("Ann", [-1.0, 1.5], facing=[-1.0, -4.0])
     Q, a, b = played(e)
     assert np.linalg.norm(a.pel[-1, :2] - [-1.0, 1.5]) < 0.03
     assert abs(math.degrees(M.wrap(a.yaw[-1]))) < 3.0
-    assert got["feet_off_mm"] < 10 and slips(a, b) < SLIP
+    assert got["feet_off_mm"] < 10 and slips(a, b) < SLIP and "mocap.cs.cmu.edu" in got["credit"]
     assert a.ball[..., 2].min() > b.ball_z - 0.01
     assert np.asarray(b.lim.allowed(Q)).all()
 
@@ -236,6 +237,89 @@ def test_every_way_of_walking_starts_and_stops_with_planted_feet(package, gait):
         assert np.linalg.norm(a.pel[-1, :2] - to) < 1e-3
 
 
+def _heads(b, a, fps=30.0):
+    """(hips, head) as they turn, degrees, of the character itself."""
+    Q, root, down = M.fit(b, a, fps)
+    got = M.cat([M.now(b, q, r) for q, r in zip(Q, root, strict=True)])
+    deg = lambda x: np.degrees(np.unwrap(x))  # noqa: E731
+    return deg(got.yaw), deg(M._heading(got.head_on)), got, down
+
+
+def _swivel(b, got, down):
+    """The most a foot turns, in degrees, in one stretch of standing flat on the floor."""
+    way = np.degrees(np.unwrap(M._heading(got.foot), axis=0))
+    flat = np.degrees(np.abs(np.arcsin(np.clip(got.foot[..., 2], -1, 1)) - b.pitch)) < 6.0
+    return max(np.ptp(way[lo : hi + 1, k]) for k in (0, 1) for lo, hi in M._runs(down[:, k] & flat[:, k]))
+
+
+@pytest.mark.parametrize("who", list(PEOPLE))
+def test_turning_on_the_spot_is_how_people_turn(package, who):
+    b = M.body(rig_limits(package(who)))
+    was = M.stand_at(b, "stand", (0.0, 0.0), 0.0)
+    for turn, least, most in ((90, 0.8, 2.2), (180, 1.5, 3.5), (-135, 1.2, 3.0)):
+        a = M.step_over(b, was, (0.0, 0.0), math.radians(turn), 30.0)
+        assert least < len(a) / 30.0 < most, turn
+        assert abs(math.degrees(M.wrap(a.yaw[-1] - math.radians(turn)))) < 1.0
+        hips, head, got, down = _heads(b, a)
+        assert ((head - hips) * np.sign(hips[-1] - hips[0])).max() > 10.0, turn  # the head goes first
+        assert np.linalg.norm(got.pel[:, :2], axis=1).max() > 0.02  # the weight goes from foot to foot
+        for k in (0, 1):
+            for lo, hi in M._runs(down[:, k]):
+                p = got.ball[lo : hi + 1, k, :2]
+                assert np.linalg.norm(p - np.median(p, axis=0), axis=1).max() < SLIP
+        assert _swivel(b, got, down) < 30.0, turn
+        side = np.array([math.cos(a.yaw[-1]), math.sin(a.yaw[-1])])
+        assert (got.ball[-1, 0, :2] - got.ball[-1, 1, :2]) @ side > 0.17 * b.leg  # not one foot against the other
+
+
+@pytest.mark.parametrize("gait", ["walk", "walk_angry", "zombie", "run"])
+def test_going_back_goes_out_of_the_turn(package, gait):
+    b = M.body(rig_limits(package("man")))
+    was = M.stand_at(b, "stand", (0.0, 0.0), 0.0)
+    far = 8.0 if gait == "run" else 3.0
+    a = M.walk(b, was, np.array([[0.0, far]]), None, 30.0, gait)
+    for w in (a, M.walk(b, was, np.array([[1.5, -far]]), math.pi / 2, 30.0, gait)):
+        _hips, _head, got, down = _heads(b, w)
+        assert _swivel(b, got, down) < 30.0
+    v = np.linalg.norm(np.diff(a.pel[:, :2], axis=0), axis=1) * 30.0
+    on = np.linalg.norm(a.pel[:, :2] - a.pel[-1, :2], axis=1)
+    way = v[np.flatnonzero(v > 0.25)[0] : np.flatnonzero(on > 0.4)[-1]]
+    assert max((hi - lo + 1 for lo, hi in M._runs(way < 0.08)), default=0) < 12  # nobody stops and stands on the way
+    assert np.linalg.norm(a.pel[-1, :2] - [0.0, far]) < 1e-3
+    assert len(a) / 30.0 < (8.0 if gait == "run" else 13.0 if gait == "zombie" else 8.0)
+
+
+def test_short_ways_fast_ones_and_turns_in_mid_run_keep_their_feet(package):
+    b = M.body(rig_limits(package("man")))
+    was = M.stand_at(b, "stand", (0.0, 0.0), 0.0)
+    back = M.walk(b, was, np.array([[0.0, 0.8]]), None, 30.0)
+    assert abs(abs(math.degrees(M.wrap(back.yaw[-1]))) - 180.0) < 3.0  # they turn to where they go, however near
+    via = M.walk(b, was, np.array([[0.3, 0.4], [0.6, 0.0]]), None, 30.0)
+    assert via.pel[:, 1].max() > 0.15
+    run = M.walk(b, was, np.array([[0.0, -9.0]]), None, 24.0, "run", 2.0)
+    mid = M.walk(b, was, np.array([[0.0, -9.0]]), None, 30.0, "run")[np.arange(60, 63)]
+    turn = M.step_over(b, mid, mid.pel[-1, :2] + [0.0, -2.0], math.pi / 2, 30.0)
+    for a, fps in ((run, 24.0), (turn, 30.0), (M.walk(b, was, np.array([[0.9, 0.0]]), 0.0, 30.0), 30.0)):
+        assert a.down.any(0).all()
+        Q, root, down = M.fit(b, a, fps)
+        got = M.cat([M.now(b, q, r) for q, r in zip(Q, root, strict=True)])
+        for k in (0, 1):
+            for lo, hi in M._runs(down[:, k]):
+                p = got.ball[lo : hi + 1, k, :2]
+                assert np.linalg.norm(p - np.median(p, axis=0), axis=1).max() < SLIP
+
+
+def test_a_new_direction_in_mid_walk_goes_on_from_the_step(scene):
+    scene.character_walk_to("Ann", [1.0, -4.0])
+    scene.character_walk_to("Ann", [3.0, -2.5], frame=48)
+    Q, a, b = played(scene)
+    fps = scene.scene.settings.fps
+    v = np.linalg.norm(np.diff(a.pel[:, :2], axis=0), axis=1) * fps
+    assert v[40:60].min() > 0.25  # they don't stop for it
+    assert np.linalg.norm(np.diff(a.ball, axis=0), axis=2).max() < 0.35
+    assert slips(a, b) < SLIP and np.linalg.norm(a.pel[-1, :2] - [3.0, -2.5]) < 0.03
+
+
 def test_facing_is_from_where_they_stop_and_the_short_way(scene):
     got = scene.character_walk_to("Ann", [1.0, -4.0], distance=2.0, facing=[1.0, -3.0])
     assert got["at"] == pytest.approx([1.0, -2.0], abs=0.03) and abs(got["facing"]) < 3
@@ -246,7 +330,7 @@ def test_facing_is_from_where_they_stop_and_the_short_way(scene):
 
 
 def test_who_and_what_they_would_walk_through(scene, package):
-    scene.create_object("character", "Bob", package=package("girl"), tier="far", output="mesh", position=[1.0, -1.5, 0.0])
+    scene.create_object("character", "Bob", package=package("girl"), tier="far", position=[1.0, -1.5, 0.0])
     scene.create_object("rigid_box", "Wall", half_extents=[1.0, 0.02, 1.0], position=[1.0, -3.0, 1.0])
     assert scene.character_walk_to("Ann", [1.0, -5.0], gait="run")["in_the_way"] == ["Bob", "Wall"]
 
@@ -255,19 +339,21 @@ def test_by_way_of_the_far_side_they_go_round_too(scene):
     scene.create_object("rigid_box", "Crate", half_extents=[0.4, 0.4, 0.4], position=[1.0, -1.5, 0.4])
     scene.character_walk_to("Ann", "Crate", via=[[1.0, -3.0]])
     _Q, a, _b = played(scene)
-    assert not places.inside(places.hull(np.array([[0.6, -1.9], [1.4, -1.9], [1.4, -1.1], [0.6, -1.1]])), a.pel[:, :2]).any()
+    assert not places.inside(
+        places.hull(np.array([[0.6, -1.9], [1.4, -1.9], [1.4, -1.1], [0.6, -1.1]])), a.pel[:, :2]
+    ).any()
 
 
 def test_up_from_a_high_stool(package):
     e = Engine()
-    e.create_object("character", "Ann", package=package("man"), tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package("man"), tier="far")
     e.create_object("rigid_box", "Stool", half_extents=[0.2, 0.2, 0.39], position=[0.0, -1.5, 0.39])
     e.character_sit_on("Ann", "Stool", seconds=0.5)
     assert e.character_stand_up("Ann")["feet_off_mm"] < 10
 
 
 def test_walk_up_to_a_person(scene, package):
-    scene.create_object("character", "Bob", package=package("man"), tier="far", output="mesh", position=[1.0, -3.0, 0.0])
+    scene.create_object("character", "Bob", package=package("man"), tier="far", position=[1.0, -3.0, 0.0])
     got = scene.character_walk_to("Ann", "Bob", distance=0.8)
     assert abs(got["at"][1] + 2.2) < 0.03 and abs(got["facing"]) < 3
 
@@ -309,7 +395,7 @@ def test_sit_on_a_chair_and_up_again(scene, turn):
 @pytest.mark.parametrize("who", ["man", "old"])
 def test_adults_sit_down_all_the_way(package, who):
     e = Engine()
-    e.create_object("character", "Ann", package=package(who), tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package(who), tier="far")
     e.create_object("rigid_box", "Box", half_extents=[0.3, 0.3, 0.225], position=[0.0, -1.5, 0.225])
     e.character_sit_on("Ann", "Box", seconds=0.5)
     _Q, a, b = played(e)
@@ -380,7 +466,10 @@ def test_the_list_s_own_shapes_can_be_walked_to_sat_on_and_looked_at(scene, type
 
 
 def rolling(e, name="Cart", start=(4.0, -1.5), end=(-2.0, -1.5), seconds=2.0):
-    keys = [{"time": t, "position": [*p, 0.225], "rotation": [0, 0, r]} for t, p, r in ((0.0, start, 0.0), (seconds, end, 90.0))]
+    keys = [
+        {"time": t, "position": [*p, 0.225], "rotation": [0, 0, r]}
+        for t, p, r in ((0.0, start, 0.0), (seconds, end, 90.0))
+    ]
     e.create_object("animated_box", name, half_extents=[0.4, 0.3, 0.225], keys=keys)
 
 
@@ -416,7 +505,9 @@ def test_moving_things_are_in_the_way_only_when_they_meet(scene):
     _Q, a, _b = played(scene)
     meets = int(np.argmax(a.pel[:, 1] < -1.5)) / scene.scene.settings.fps  # when she is where it crosses
     assert walk["in_the_way"] == []
-    rolling(scene, "Early", (1.0, -1.5), (9.0, -1.5), 0.8 * meets)  # stands in her way when she starts, gone when she comes
+    rolling(
+        scene, "Early", (1.0, -1.5), (9.0, -1.5), 0.8 * meets
+    )  # stands in her way when she starts, gone when she comes
     rolling(scene, "Hits", (1.0 + 3 * meets, -1.5), (1.0 - 3 * meets, -1.5), 2 * meets)  # never there at either end
     assert scene.character_walk_to("Ann", [1.0, -4.0], frame=0)["in_the_way"] == ["Hits"]
 

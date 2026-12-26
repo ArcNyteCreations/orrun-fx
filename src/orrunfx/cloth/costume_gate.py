@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .tuck import depth
+
 PEOPLE = {"woman": (30, "female"), "man": (40, "male"), "child": (9, "male"), "elder": (75, "male")}
 COSTUMES = {
     "tunic": "a wool tunic with long sleeves",
@@ -44,19 +46,6 @@ BOOTS = ("knight",)  # these wear a pair of boots with it, from the ready outfit
 WIDEST_SEAM, DEEPEST, STRETCHED = 0.012, 0.005, 0.05  # (seam: past the cloth's own thickness, as padded edges lie side by side) [m], [m], share at the 99th percentile
 STRETCHED_BELT = 0.10
 SHOWS = 4e-4  # [m2] covered skin seen through the cloth, on average from thirteen sides: a patch of 2 by 2 cm
-
-
-def depth(points: np.ndarray, body: np.ndarray, tris: np.ndarray) -> np.ndarray:
-    """How deep each point lies inside the closed body (negative: how far outside)."""
-    from ..character.posing import _warp_mesh, inside_other_skin
-
-    out = np.zeros(len(points))
-    from scipy.spatial import KDTree
-
-    d = KDTree(np.concatenate([body, body[tris].mean(1)])).query(points)[0]
-    inside = np.asarray(inside_other_skin(body, tris, at=points, normals=np.zeros_like(points), mesh=_warp_mesh(body, tris)), bool)
-    out[:] = np.where(inside, d, -d)
-    return out
 
 
 def stretched(g, gm, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

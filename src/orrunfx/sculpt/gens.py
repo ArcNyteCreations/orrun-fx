@@ -38,7 +38,7 @@ def _core():
 
     core = native._core
     if core is None or not hasattr(core, "SculptStroke"):
-        raise StrokeError("sculpting needs the compiled core (native/orrunfx-core); reinstall Orrun FX")
+        raise StrokeError("sculpting needs the compiled core (native/orrunfx-core); reinstall Orrastra")
     return core
 
 
@@ -56,7 +56,7 @@ def empty_gen(cell: float, near, band: float = BAND) -> object:
 class Correction:
     """One keyed grid of a layer: work - base, read trilinearly on the layer's lattice (0 where they agree).
 
-    A ``measured`` layer's work holds true distances to the moved surface (every stroke of it has ``remeasure``), so
+    A ``measured`` layer's work holds true distances to the moved surface (every stroke ends re-measured), so
     given the field under it (``child``) ``sample`` answers the change to that work's own distance instead of adding
     the two pages' difference to a distance measured from the old surface."""
 
@@ -237,8 +237,8 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
            target: Lazy | None = None) -> None:
     """Every dab of a stroke, through its symmetry copies, into ``lg`` (the work generation of ``key`` and the
     base). ``base_fn``: world points -> the field under the layer. ``to_canvas``: optional map of world dab centres
-    into the layer's own space (a body's rest pose). ``on_dab(work, dirty)``: called after each dab with the work
-    generation and the bricks it changed or added (the live viewport's update). ``target``: the distance to the
+    into the layer's own space (a body's rest pose). ``on_dab(work, dirty)``: called after each dab, and after the re-measure,
+    with the work generation and the bricks it changed or added (the live viewport's update). ``target``: the distance to the
     surface the Project brush goes to, on the layer's lattice (without one its strokes change nothing)."""
     from . import ops as OP
 
@@ -249,7 +249,7 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
         return
     core = _core()
     if st.brush != "mask":
-        lg.measured = st.remeasure and lg.measured is not False
+        lg.measured = True
     params = st.to_dict()
     params.pop("dabs", None)
     maps = copies(st)
@@ -270,18 +270,17 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
             if len(pts) > 1:
                 _dab(s, lg, key, st, base_fn, gate, pts[0], float(st.dabs[-1, 3]), pts[-1] - pts[0])
         else:
-            # the hand's own moves (an older stroke's: sculpt.rs)
-            pull = st.brush == "snake_hook" and st.remeasure and not st.old_pull
+            pull = st.brush == "snake_hook"  # the hand's own moves
             for j, (p, pr) in enumerate(zip(pts, st.dabs[:, 3], strict=True)):
                 _dab(s, lg, key, st, base_fn, gate, p, float(pr), p - pts[j - 1] if pull and j else None, target)
                 if on_dab is not None:
                     w, lg.base, dirty = s.commit()
                     lg.works[key] = w
                     on_dab(w, dirty)
-        if st.remeasure and st.brush != "mask":
+        if st.brush != "mask":
             _remeasure(s, base_fn)
         w, lg.base, dirty = s.commit()
-        if on_dab is not None and st.remeasure:
+        if on_dab is not None:
             on_dab(w, dirty)
         if st.brush != "mask":
             lg.works[key] = w

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Anatomical rig A8 parts 2 and 3 in the window: the Pose Lens's Motion capture rows (read a BVH or USD file,
-edit the limb mapping and follow-through, Import from the playhead) and the Pose tool's controls and live flesh following the keys' root track."""
+edit the limb mapping and follow-through, Import from the playhead) and the Pose tool's controls and live skin following the keys' root track."""
 
 import os
 from pathlib import Path
@@ -115,7 +115,7 @@ def test_pose_tool_follows_the_walk(app, window):
     root = root_at(w.engine.scene.find("dog"), end / 24)
     pos = np.array(list(w.rig.positions.values()))
     assert np.linalg.norm(pos[:, :2].mean(0) - np.asarray(root[:2])) < 0.6 and np.hypot(*root[:2]) > 0.5
-    # the live flesh is posed on the travelled body (checked before the drag below, whose key edit rebuilds the scene)
+    # the live skin is posed on the travelled body (checked before the drag below, whose key edit rebuilds the scene)
 
     def placed():
         if "dog" not in (getattr(w.viewport, "live_characters", None) or {}):

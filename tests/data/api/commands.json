@@ -1,5 +1,5 @@
 {
- "api": "1.47",
+ "api": "1.50",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1254,12 +1254,6 @@
    "path": "required",
    "start": "optional"
   },
-  "export_hair_splats": {
-   "end": "optional",
-   "node": "required",
-   "path": "required",
-   "start": "optional"
-  },
   "export_scene": {
    "end": "optional",
    "path": "required",
@@ -2127,7 +2121,6 @@
   "new_character": {
    "age": "optional",
    "name": "required",
-   "output": "optional",
    "people": "optional",
    "position": "optional",
    "preset": "optional",
@@ -2445,9 +2438,6 @@
    "u": "required",
    "v": "required",
    "value": "optional"
-  },
-  "paint_to_nodes": {
-   "node": "required"
   },
   "panel_modes": {
    "edges": "optional",
@@ -3098,9 +3088,6 @@
    "node": "required",
    "op": "required"
   },
-  "sculpt_remeasure": {
-   "layer": "required"
-  },
   "sculpt_stroke": {
    "driver": "optional",
    "layer": "optional",
@@ -3134,8 +3121,7 @@
   },
   "set_character_outputs": {
    "name": "required",
-   "output": "optional",
-   "tier": "optional"
+   "tier": "required"
   },
   "set_character_skin": {
    "frame": "optional",

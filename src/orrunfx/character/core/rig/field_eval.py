@@ -14,7 +14,44 @@ from __future__ import annotations
 import numpy as np
 import warp as wp
 
-from ..flesh.solver import round_cone
+
+@wp.func
+def unit_or(v: wp.vec3, fallback: wp.vec3):
+    n = wp.length(v)
+    if n > 1.0e-12:
+        return v / n
+    return fallback
+
+
+@wp.func
+def round_cone(p: wp.vec3, a: wp.vec3, b: wp.vec3, ra: float, rb: float):
+    """Exact round-cone distance and its unit gradient (matches muscles.round_cone_sdf)."""
+    ba = b - a
+    l2 = wp.dot(ba, ba)
+    rr = ra - rb
+    a2 = l2 - rr * rr
+    pa = p - a
+    up = wp.vec3(0.0, 0.0, 1.0)
+    if l2 < 1.0e-16 or a2 <= 1.0e-16:
+        if ra >= rb:
+            return wp.length(pa) - ra, unit_or(pa, up)
+        return wp.length(p - b) - rb, unit_or(p - b, up)
+    il2 = 1.0 / l2
+    y = wp.dot(pa, ba)
+    z = y - l2
+    q = pa * l2 - ba * y
+    x2 = wp.dot(q, q)
+    y2 = y * y * l2
+    z2 = z * z * l2
+    k = wp.sign(rr) * rr * rr * x2
+    if wp.sign(z) * a2 * z2 > k:
+        return wp.sqrt(x2 + z2) * il2 - rb, unit_or(p - b, up)
+    if wp.sign(y) * a2 * y2 < k:
+        return wp.sqrt(x2 + y2) * il2 - ra, unit_or(pa, up)
+    ln = wp.sqrt(l2)
+    d = (wp.sqrt(x2 * a2 * il2) + y * rr) * il2 - ra
+    g = unit_or(q, up) * (wp.sqrt(a2) / ln) + ba * (rr / l2)
+    return d, g
 
 
 @wp.kernel

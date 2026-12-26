@@ -6,7 +6,7 @@ release from GitHub into ``~/.orrunfx/steamaudio``, and ``ORRUNFX_PHONON`` can p
 elsewhere. Only the calls the acoustics baker needs are bound, and the struct layouts follow
 ``phonon.h`` of the pinned version exactly (checked by ``tests/audio/test_steam.py``).
 
-Coordinates: Orrun FX is Z up, X right, Y forward. Steam Audio is Y up, X right, -Z forward, so a point
+Coordinates: Orrastra is Z up, X right, Y forward. Steam Audio is Y up, X right, -Z forward, so a point
 (x, y, z) here is (x, z, -y) there (a rotation, so triangle winding is kept).
 """
 
@@ -328,12 +328,12 @@ def check(err: int, what: str) -> None:
 
 
 def to_steam(p) -> Vec3:
-    """An Orrun FX (Z up) point or direction as a Steam Audio (Y up, -Z ahead) vector."""
+    """An Orrastra (Z up) point or direction as a Steam Audio (Y up, -Z ahead) vector."""
     return Vec3(float(p[0]), float(p[2]), -float(p[1]))
 
 
 def coord_space(origin, ahead, up) -> CoordSpace:
-    """A Steam Audio frame from an Orrun FX origin, forward and up vector (made orthonormal here)."""
+    """A Steam Audio frame from an Orrastra origin, forward and up vector (made orthonormal here)."""
     import numpy as np
 
     a = np.asarray(ahead, float)

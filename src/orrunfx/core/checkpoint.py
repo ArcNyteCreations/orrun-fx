@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Solver checkpoints: save a running simulation's whole state and carry on from it later, bit for bit.
 
-A checkpoint walks the simulation's objects (the scheduler, the coupler and every solver, and the Orrun FX
+A checkpoint walks the simulation's objects (the scheduler, the coupler and every solver, and the Orrastra
 and Newton objects they hold) and keeps every Warp array, numpy array and plain number it finds, by its
 attribute path ("solvers/rigid/state_0/body_q"). Restoring walks a freshly built simulation of the same scene
 the same way and writes the saved values back: arrays are copied into the existing buffers (recorded frame
@@ -97,7 +97,7 @@ def snapshot(sim) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     """(arrays, scalars) of the simulation's whole state, by path."""
     bad = supports(sim)
     if bad:
-        raise CheckpointError(f"the {', '.join(bad)} solver keeps its state outside Orrun FX")
+        raise CheckpointError(f"the {', '.join(bad)} solver keeps its state outside Orrastra")
     arrays: dict[str, np.ndarray] = {}
     scalars: dict[str, Any] = {}
 

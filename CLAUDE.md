@@ -1,7 +1,10 @@
 # Notes for contributors and coding agents
 
+- **The app is called Orrastra** (formerly Orrun FX). Use that name in everything people see. Code names stay: `orrunfx`,
+  `orrunrender`, `ORRUNFX_*`, `.orrun`, "orrun:" labels in files, the repo. Orrun alone is the story world. Folders in the
+  user's profile come from `orrunfx/folders.py`, never a written-out name.
 - **Outside tools and models are listed in `src/orrunfx/components/components.toml`.** When a change makes
-  Orrun FX download, install or depend on something outside this repo (a solver, a native library, an AI
+  Orrastra download, install or depend on something outside this repo (a solver, a native library, an AI
   model, a release asset), add or update its entry in the same change, plus its row in
   `docs/COMPONENTS.md`. The installer, the setup window (per-tool progress bars) and
   `orrunfx-components` all read that list. `pytest tests/components` fails when a module downloads
@@ -15,8 +18,9 @@
   time assert. **One owner per shared failure:** if a failure isn't from your change, check the open
   `ci-broken` and `flaky` issues before fixing it. If one is assigned, wait or rebase; if none, open one, assign
   yourself, and fix it in its own small PR, so parallel PRs don't fix the same bug three times.
-- **Never change a shipped node's behaviour or the scene format in place.** Add a node version or a format
-  migration instead (docs/SCENE_FORMAT.md). Write no tests for scenes saved by older versions (owner 2026-12-25).
+- **Hold nothing for old saves until the release candidate (owner 2026-12-26).** Change nodes and the scene format in
+  place and bump `FORMAT_VERSION`; write no migrations, no second node versions and no tests for older scenes
+  (docs/SCENE_FORMAT.md). When something replaces code, the old code and its tests go in the same PR: no stand-ins.
 - **Tests run on the compiled core only** (docs/NATIVE_CORE.md). Write none for the numpy fallback (owner 2026-12-25).
 - **Don't merge main into your branch just to catch up.** Main doesn't require branches to be up to date, so a
   catch-up merge only re-runs the whole suite on main's changes (2026-12-12 audit: 29% of PR test time).

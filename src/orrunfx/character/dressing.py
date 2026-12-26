@@ -213,7 +213,7 @@ class DressCommands(ArmorCommands):
         clothes = None if sewn is None else outfit_data(self.scene, sewn)
         off: dict[str, Any] = {}
         if spec.age < P.ADULT and c.tier == "tissue":  # simulated flesh is for grown-ups: back to what they had before it
-            off = {"tier": "far", "flesh": {}, "activation": c.activation, **c.flesh.get("before", {})}
+            off = {"tier": "far", "activation": c.activation, **c.flesh.get("before", {}), "flesh": {}}
         self._tools_write(f"{name} changed", c, **off, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
         notes: list[str] = []
         if sewn is not None and clothes is not None:  # what they wear is cut again for the new body, and has to be fitted to it

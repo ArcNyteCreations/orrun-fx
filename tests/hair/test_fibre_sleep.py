@@ -84,17 +84,6 @@ def test_wind_wakes_every_fibre():
     assert (a.points()[:, -1, 0] > tip[:, 0]).all()
 
 
-@pytest.mark.parametrize("version", [1, 2, 3])
-def test_fibre_solver_node_versions(version):
-    import orrunfx.hair.nodes  # noqa: F401
-    from orrunfx.core import nodegraph as G
-
-    t = G.NODE_VERSIONS["hair_sim"][version]
-    assert ("sleep" in t.defaults) == (version == 3)
-    if version == 3:
-        assert t.defaults["sleep"] is True and t.upgrade({"start": 0})["sleep"] is True
-
-
 def _settle(s, frames=36):
     for _ in range(frames):
         s.step(1 / 24)

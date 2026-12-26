@@ -46,8 +46,7 @@ from .theme import TOKENS
 
 # What "I mostly work with…" means: the label, and the workspace the app then opens in.
 FOCUS = (("fx", "Effects", "Layout", None),
-         ("poly", "Poly characters", "Poly", "pipe.poly"),
-         ("splat", "Splat characters", "Splat", "pipe.splat"),
+         ("poly", "Characters", "Poly", "pipe.poly"),
          ("all", "All of it", "Layout", None))  # fmt: skip
 MAX_RECENT = 6
 PLACE_SIZE = (84, 56)  # a place's picture, pixels
@@ -181,14 +180,7 @@ class _Banner(QWidget):
         f.setWeight(f.Weight.Bold)
         p.setFont(f)
         p.setPen(QColor(TOKENS["text.hi"]))
-        p.drawText(QRectF(28, h - 86, w, 44), Qt.AlignLeft | Qt.AlignVCenter, "orrun")
-        fm = p.fontMetrics()
-        x = 28 + fm.horizontalAdvance("orrun")
-        p.setPen(QColor(TOKENS["text.tertiary" if _stage() else "active"]))
-        p.drawText(QRectF(x, h - 86, w, 44), Qt.AlignLeft | Qt.AlignVCenter, "·")
-        x += fm.horizontalAdvance("·")
-        p.setPen(QColor(TOKENS["text.hi"]))
-        p.drawText(QRectF(x, h - 86, w, 44), Qt.AlignLeft | Qt.AlignVCenter, "fx")
+        p.drawText(QRectF(28, h - 86, w, 44), Qt.AlignLeft | Qt.AlignVCenter, "Orrastra")
         f.setPixelSize(13)
         f.setWeight(f.Weight.Normal)
         p.setFont(f)
@@ -353,7 +345,7 @@ class StartScreen(QWidget):
             c = QPushButton(label)
             c.setObjectName("chip")
             c.setCheckable(True)
-            c.setChecked(key == (focus or "fx"))
+            c.setChecked(key == (focus if focus in {k for k, *_ in FOCUS} else "fx"))
             if token:
                 c.setProperty("pipeline", token.split(".")[1])
             c.setCursor(Qt.PointingHandCursor)
@@ -515,8 +507,7 @@ QToolButton#recentTile:hover {{ border-color: {accent}; }}
 QPushButton#chip {{ padding: 6px 12px; border-radius: 14px; background: {raised}; border: none; }}
 QPushButton#chip:checked {{ background: {accent}; color: {hi}; }}
 QPushButton#chip[pipeline="poly"] {{ color: {poly}; }}
-QPushButton#chip[pipeline="splat"] {{ color: {splat}; }}
-QPushButton#chip[pipeline="poly"]:checked, QPushButton#chip[pipeline="splat"]:checked {{ color: {hi}; }}
+QPushButton#chip[pipeline="poly"]:checked {{ color: {hi}; }}
 QPushButton#link {{ border: none; background: transparent; color: {link}; padding: 0 2px; }}
 QPushButton#startItem:focus, QPushButton#startPrimary:focus, QPushButton#chip:focus, QPushButton#link:focus,
 QToolButton#recentTile:focus, QPushButton:focus {{ outline: none; border: 2px solid {focus}; }}
@@ -526,7 +517,7 @@ QToolButton#recentTile:focus, QPushButton:focus {{ outline: none; border: 2px so
 def stylesheet(t: dict = TOKENS) -> str:
     out = STYLE.format(bg=t["bg.card"], border=t["border.strong"], line=t["border"], faint=t["text.faint"],
                        hover=t["bg.hover"], accent=t["accent"], accent_hover="#5582c4", hi=t["text.hi"],
-                       panel=t["bg.panel"], raised=t["bg.raised"], poly=t["pipe.poly"], splat=t["pipe.splat"],
+                       panel=t["bg.panel"], raised=t["bg.raised"], poly=t["pipe.poly"],
                        link=t["text.link"], focus=t["text.hi"])  # fmt: skip
     if _stage():
         out += STAGE_STYLE.format(fill=t["latch.fill"], hi=t["text.hi"], hover=t["bg.hover"],

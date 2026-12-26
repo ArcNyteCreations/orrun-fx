@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Orrun FX Sound: physically based sound for Blender rigid-body and liquid simulations.
+"""Orrastra Sound: physically based sound for Blender rigid-body and liquid simulations.
 
 Install this file as a Blender add-on (Edit > Preferences > Add-ons > Install from Disk). It needs
-Orrun FX installed in a normal Python (set its path in the add-on preferences, or ORRUNFX_PYTHON):
+Orrastra installed in a normal Python (set its path in the add-on preferences, or ORRUNFX_PYTHON):
 the sound engine runs there, not inside Blender.
 
-In the 3D view's sidebar (N) under **Orrun Sound**:
+In the 3D view's sidebar (N) under **Orrastra Sound**:
 
-1. Give objects a sound material (Object properties > Orrun Sound, or the ``orrun:sound_material``
+1. Give objects a sound material (Object properties > Orrastra Sound, or the ``orrun:sound_material``
    custom property the sim-ready tags use). Sheet-metal parts are ``shell`` with a thickness.
 2. **Bake Sound** steps the rigid-body simulation over the frame range, writes a sound bake (meshes and
-   motion), runs the Orrun FX engine on it, and places one speaker per sounding object, parented to it,
+   motion), runs the Orrastra engine on it, and places one speaker per sounding object, parented to it,
    with its stem starting at the first frame. Or it puts the mix in the Video Sequencer.
 3. Liquids: a Mantaflow liquid domain that keeps its FLIP particles (the domain's use_flip_particles),
    or any object with a particle system tagged ``orrun:liquid``, is read as water: splashing
@@ -32,11 +32,11 @@ import numpy as np
 from bpy.props import EnumProperty, FloatProperty, StringProperty
 
 bl_info = {
-    "name": "Orrun FX Sound",
-    "author": "Orrun FX",
+    "name": "Orrastra Sound",
+    "author": "Orrastra",
     "version": (0, 1, 0),
     "blender": (4, 2, 0),
-    "location": "View3D > Sidebar > Orrun Sound",
+    "location": "View3D > Sidebar > Orrastra Sound",
     "description": "Physically based sound for rigid-body and liquid simulations (modal synthesis, bubbles)",
     "category": "Physics",
 }
@@ -45,7 +45,8 @@ FORMAT = "orrunfx-sound-bake-1"
 # keep in step with orrunfx.audio.modal.materials (a test checks)
 MATERIALS = ("auto", "ceramic", "glass", "wood", "plastic", "iron", "polycarbonate", "steel", "brass", "aluminium",
              "titanium", "concrete", "stone", "leather", "rubber")  # fmt: skip
-COLLECTION = "Orrun Sound"
+COLLECTION = "Orrastra Sound"
+OLD_COLLECTION = "Orrun Sound"  # its name in .blend files from before 2026-12-26: still used where it exists
 
 
 # -- reading the scene ------------------------------------------------------------------------
@@ -226,7 +227,7 @@ def bake(scene, path: str | os.PathLike, frame_start: int | None = None, frame_e
 
 
 def engine_python() -> str:
-    """The Python that has Orrun FX: add-on preference, then ORRUNFX_PYTHON, then python on PATH."""
+    """The Python that has Orrastra: add-on preference, then ORRUNFX_PYTHON, then python on PATH."""
     try:
         prefs = bpy.context.preferences.addons[__name__].preferences
         if prefs.python:
@@ -238,14 +239,14 @@ def engine_python() -> str:
 
 def render(bake_path, out_dir, room: str = "", python: str | None = None, max_modes: int = 64,
            timeout: float = 3600) -> dict:  # fmt: skip
-    """Run the Orrun FX sound engine on a bake; returns its report."""
+    """Run the Orrastra sound engine on a bake; returns its report."""
     cmd = [python or engine_python(), "-m", "orrunfx.audio.modal.bridge", str(bake_path), "--out", str(out_dir),
            "--max-modes", str(int(max_modes))]  # fmt: skip
     if room:
         cmd += ["--room", room]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
-        raise RuntimeError(f"the Orrun FX sound engine failed: {r.stderr.strip()[-2000:] or r.stdout.strip()[-2000:]}")
+        raise RuntimeError(f"the Orrastra sound engine failed: {r.stderr.strip()[-2000:] or r.stdout.strip()[-2000:]}")
     report = Path(out_dir) / "report.json"  # stdout also carries Warp's start-up lines
     return json.loads(report.read_text(encoding="utf-8"))
 
@@ -253,8 +254,12 @@ def render(bake_path, out_dir, room: str = "", python: str | None = None, max_mo
 # -- placing the sound ---------------------------------------------------------------------------
 
 
+def _existing():
+    return bpy.data.collections.get(OLD_COLLECTION) or bpy.data.collections.get(COLLECTION)
+
+
 def _collection(scene):
-    col = bpy.data.collections.get(COLLECTION)
+    col = _existing()
     if col is None:
         col = bpy.data.collections.new(COLLECTION)
     if col.name not in scene.collection.children:
@@ -265,7 +270,7 @@ def _collection(scene):
 def clear(scene) -> int:
     """Remove the speakers and sequencer strips this add-on made."""
     n = 0
-    col = bpy.data.collections.get(COLLECTION)
+    col = _existing()
     if col is not None:
         for ob in list(col.objects):
             data = ob.data
@@ -295,7 +300,7 @@ def place(scene, out_dir, placement: str = "speakers") -> list[str]:
         if mix.is_file():
             used = {s.channel for s in ed.strips}
             channel = next(c for c in range(1, 129) if c not in used)
-            s = ed.strips.new_sound("Orrun sound", str(mix), channel, start)
+            s = ed.strips.new_sound("Orrastra sound", str(mix), channel, start)
             s["orrun_sound"] = True
             made.append(s.name)
         return made
@@ -335,15 +340,15 @@ def place(scene, out_dir, placement: str = "speakers") -> list[str]:
 
 class ORRUNFX_AddonPreferences(bpy.types.AddonPreferences):
     bl_idname = __name__
-    python: StringProperty(name="Orrun FX Python", subtype="FILE_PATH",
-                           description="The Python executable that has Orrun FX installed (its .venv)")  # type: ignore  # fmt: skip
+    python: StringProperty(name="Orrastra Python", subtype="FILE_PATH",
+                           description="The Python executable that has Orrastra installed (its .venv)")  # type: ignore  # fmt: skip
 
     def draw(self, context):
         self.layout.prop(self, "python")
 
 
 class ORRUNFX_OT_bake_sound(bpy.types.Operator):
-    """Bake the rigid-body motion, render its sound with Orrun FX and place it in the scene"""
+    """Bake the rigid-body motion, render its sound with Orrastra and place it in the scene"""
 
     bl_idname = "orrunfx.bake_sound"
     bl_label = "Bake Sound"
@@ -365,7 +370,7 @@ class ORRUNFX_OT_bake_sound(bpy.types.Operator):
 
 
 class ORRUNFX_OT_clear_sound(bpy.types.Operator):
-    """Remove the speakers and strips Orrun FX Sound made"""
+    """Remove the speakers and strips Orrastra Sound made"""
 
     bl_idname = "orrunfx.clear_sound"
     bl_label = "Clear Sound"
@@ -376,10 +381,10 @@ class ORRUNFX_OT_clear_sound(bpy.types.Operator):
 
 
 class ORRUNFX_PT_sound(bpy.types.Panel):
-    bl_label = "Orrun Sound"
+    bl_label = "Orrastra Sound"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Orrun Sound"
+    bl_category = "Orrastra Sound"
 
     def draw(self, context):
         sc, lay = context.scene, self.layout
@@ -417,7 +422,7 @@ def register():
     T.Scene.orrun_sound_dir = StringProperty(name="Folder", subtype="DIR_PATH", default="//sound/")
     T.Scene.orrun_sound_room = StringProperty(name="Room", default="",
                                               description="booth, room, workshop, hangar, or a baked impulse-response "
-                                              ".wav (Orrun FX acoustics_bake); empty for dry")  # fmt: skip
+                                              ".wav (Orrastra acoustics_bake); empty for dry")  # fmt: skip
     T.Scene.orrun_sound_placement = EnumProperty(name="Place", items=[("speakers", "Speakers", "One 3D speaker per object"),
                                                  ("sequencer", "Sequencer", "The mix in the Video Sequencer")])  # fmt: skip
 

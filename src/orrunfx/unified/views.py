@@ -12,8 +12,7 @@ made from it on demand, at any level of detail, for a whole store or one region 
 * ``quads(store, level)``: the dual contouring mesh of those points, one quad per crossing cell edge, wound
   outwards; the same mesh ``fields.mesh.mesh_field`` makes from a field model, read from bricks instead.
 * ``splats(store, level)``: one surfel per surface cell, sized to the surface area the cell holds
-  (``cell^2 / |n|_1`` for a plane), coloured from the store's ``colour`` tiles, packed as a ``SplatStore``. No
-  mesh in between: this is the view U0 timed against "field to quads, triangles, SplatStore".
+  (``cell^2 / |n|_1`` for a plane), coloured from the store's ``colour`` tiles. No mesh in between.
 * ``particles(store, spacing)``: points filling the inside on a jittered grid; whole top-level cells that are
   inside are filled without reading the distance, only cells near the surface are tested.
 * ``strands(store, count, length)``: fibres grown from roots spread over the surface by area (or by a custom
@@ -28,7 +27,7 @@ referenced store's view once and place it by every instance transform.
 Edit layers are applied first (``BrickStore.resolve``); a view never reads half-applied layers. Each element
 carries the Morton key of the brick that made it (``brick``), so a caller can remake one region after an edit
 (``region=(lo, hi)``) and splice it in. Nothing in the app reads these yet except the ``Field Views`` node.
-``python -m orrunfx.unified.views`` measures them against U0's chain (``--help``).
+``python -m orrunfx.unified.views`` times them (``--help``).
 """
 
 from __future__ import annotations
@@ -440,13 +439,6 @@ class Splats:
     def area(self) -> float:
         return float(np.pi * np.square(self.radius.astype(np.float64)).sum())
 
-    def store(self, positions: str = "f32"):
-        """Pack as the compact ``core.splatstore.SplatStore`` the viewport and the stream take."""
-        from ..core.splatstore import from_surfels
-
-        op = np.ones(len(self.P), np.float32) if self.opacity is None else self.opacity
-        return from_surfels(self.P, self.N, self.radius, self.colour, op, positions=positions)
-
 
 def _colour(st: B.BrickStore, P: np.ndarray, N: np.ndarray, lv: int, channel: str = "colour") -> np.ndarray:
     if channel not in st.tile_channels and channel not in st.voxel_channels:
@@ -824,8 +816,8 @@ def _timed(fn, *a, **kw):
 
 def measure(obj: str = "hard", resolution: int = 512, repeat: int = 3, particles_n: int = 1_000_000,
             fibres: int = 20_000, log=print) -> dict:
-    """Time every view of U0's reference object built as bricks (``budget``'s store, with colour tiles), against
-    U0's chain on the same object (``docs/unified/u0``), and check the views against the source field."""
+    """Time every view of a reference object built as bricks (``budget``'s store, with colour tiles), and check the
+    views against the source field."""
     from .baseline import reference_field
     from .budget import procedural, surface_samples
 
@@ -851,13 +843,11 @@ def measure(obj: str = "hard", resolution: int = 512, repeat: int = 3, particles
 
     sp, t = best(splats, st)
     _, t_nocol = best(splats, st, colour=None)
-    ss, t_pack = best(sp.store)
     out["splats"] = {"count": len(sp), "seconds": t, "us_per_splat": 1e6 * t / len(sp),
-                     "us_per_splat_no_colour": 1e6 * t_nocol / len(sp), "pack_seconds": t_pack,
-                     "us_per_splat_with_pack": 1e6 * (t + t_pack) / len(sp), "store_bytes": int(ss.nbytes),
+                     "us_per_splat_no_colour": 1e6 * t_nocol / len(sp),
                      "area_m2": sp.area()}
     log(f"  splats: {len(sp):,} in {t:.2f} s = {1e6 * t / len(sp):.2f} us a splat "
-        f"({1e6 * (t + t_pack) / len(sp):.2f} with SplatStore packing; no colour {1e6 * t_nocol / len(sp):.2f})")
+        f"(no colour {1e6 * t_nocol / len(sp):.2f})")
     d = model.distance(sp.P)
     nt = model.gradient(sp.P)
     nt /= np.linalg.norm(nt, axis=1, keepdims=True)
@@ -894,15 +884,6 @@ def measure(obj: str = "hard", resolution: int = 512, repeat: int = 3, particles
     for lv in range(1, len(st.levels)):
         s2, t = best(splats, st, lv)
         out.setdefault("levels", []).append({"level": lv, "splats": len(s2), "seconds": t})
-    u0 = Path(__file__).resolve().parents[3] / "docs" / "unified" / "u0" / f"{obj}-{resolution}.json"
-    if u0.exists():
-        base = json.loads(u0.read_text())
-        conv = {(c["from"], c["to"]): c for c in base["conversions"]}
-        chain = (conv[("field", "quads")]["seconds"] + conv[("quads", "triangles")]["seconds"]
-                 + conv[("world splats", "SplatStore f32")]["seconds"])
-        out["u0_chain"] = {"splats": base["triangles"], "seconds": chain,
-                           "us_per_splat": 1e6 * chain / base["triangles"],
-                           "pose_us_per_splat": conv[("bound splats", "world splats (pose)")]["ns_per_element"] / 1e3}
     return out
 
 

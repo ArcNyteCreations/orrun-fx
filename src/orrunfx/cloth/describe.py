@@ -168,7 +168,8 @@ def _colour(words: list[str], piece: Piece) -> list[str]:
         look = LIBRARY.get(mats.sheet(cloth).look or cloth)
         own = (0.6, 0.55, 0.48) if look is None else look.display_rgb()
     share = SHADES[names[i]]
-    piece.colour = tuple(round(v * share if share < 1 else 0.5 * (1.0 + v), 4) for v in own)
+    r, g, b = (round(v * share if share < 1 else 0.5 * (1.0 + v), 4) for v in own)
+    piece.colour = (r, g, b)
     return used
 
 

@@ -1,6 +1,6 @@
 # Physical sound engine
 
-Orrun FX turns its own simulations into sound: every rigid-body hit rings with the pitch, timbre, loudness and
+Orrastra turns its own simulations into sound: every rigid-body hit rings with the pitch, timbre, loudness and
 timing that its shape, size, material and impact speed give it. Design and plan: the
 [physical sound engine doc](https://claude.ai/artifact/8qxtN4HwM9yh4A5bav3ADc). Code: `src/orrunfx/audio/`.
 All dependencies are free and open (Warp, NumPy, SciPy); the core does not import the Qt app, so a Blender
@@ -88,7 +88,7 @@ third as long as steel.
   the reference-recording fit and the final ear-tuning phase set them.
 - A body touching two things in one substep splits its momentum change by contact normal.
 - Radiation is a far-field estimate, not precomputed acoustic transfer (KleinPAT is patented: do not copy it).
-- No fracture bursts yet: Orrun FX has no fracture solver to drive them. They land with destruction.
+- No fracture bursts yet: Orrastra has no fracture solver to drive them. They land with destruction.
 - Mode cache is `.npz` files by content hash; moving it into USD comes with the Blender bridge.
 
 ## Liquids (phase 3)
@@ -159,9 +159,9 @@ ambisonics if the impulse response is. It must be baked at 48 kHz.
 The same engine makes sound for Blender rigid-body simulations.
 
 - **Add-on:** `src/orrunfx/audio/modal/blender/orrunfx_sound.py` (bpy and NumPy only, Blender 4.2 or
-  later). Install it from Edit > Preferences > Add-ons > Install from Disk, and set **Orrun FX
-  Python** in its preferences to the Python that has Orrun FX (or set `ORRUNFX_PYTHON`).
-- **Sound materials:** Object properties in the sidebar's **Orrun Sound** tab, or the sim-ready tags
+  later). Install it from Edit > Preferences > Add-ons > Install from Disk, and set **Orrastra
+  Python** in its preferences to the Python that has Orrastra (or set `ORRUNFX_PYTHON`).
+- **Sound materials:** Object properties in the sidebar's **Orrastra Sound** tab, or the sim-ready tags
   `orrun:sound_material` / `orrun:preset`. Sheet-metal parts are **Sheet** (or `orrun:form = shell`)
   with a thickness, taken from a Solidify modifier when not set. Untagged objects are steel when they
   move and concrete when they don't.
@@ -172,7 +172,7 @@ The same engine makes sound for Blender rigid-body simulations.
   computes modes (solids are voxelised into at most 512 quadratic-tet cells, sheets use the shell
   solver) and writes stems, a mix, events and `report.json` like `render_sound`.
 - **Placing:** one speaker per sounding object, parented to it, its sound strip starting on the first
-  baked frame (collection "Orrun Sound"), or the mix in the Video Sequencer. **Clear Sound** removes
+  baked frame (collection "Orrastra Sound"), or the mix in the Video Sequencer. **Clear Sound** removes
   them. The film sound assembly reads the same `report.json`.
 
 The engine side runs without Blender too: `python -m orrunfx.audio.modal.bridge BAKE --out DIR
@@ -180,7 +180,7 @@ The engine side runs without Blender too: `python -m orrunfx.audio.modal.bridge 
 
 **Liquids.** A Mantaflow liquid domain keeps its FLIP particles in a particle system of type FLIP;
 the add-on bakes those (or any particle system on an object tagged `orrun:liquid`) frame by frame.
-The engine scores them for trapped air exactly like Orrun FX's own fluids (phase 3) and gives the
+The engine scores them for trapped air exactly like Orrastra's own fluids (phase 3) and gives the
 liquid its own stem, named after the domain. The bubble rate is set per unit of water surface, so
 coarse and fine liquids make a similar amount of sound (within 2x in the tests; finer liquids
 resolve more folding). Rigid bodies plunging in make a plop (a cavity bubble a third of their size

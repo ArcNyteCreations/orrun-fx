@@ -26,7 +26,7 @@ def test_cli_and_scene_writer_say_the_same(capsys, tmp_path):
     from orrunfx.scene import fileformat
 
     assert main(["--version"]) == 0
-    assert capsys.readouterr().out.strip() == f"orrun-fx {orrunfx.__version__}"
+    assert capsys.readouterr().out.strip() == f"Orrastra {orrunfx.__version__}"
     assert fileformat.header(orrunfx.__version__)["app"] == orrunfx.__version__
     from orrunfx.scene.scene import Scene
 

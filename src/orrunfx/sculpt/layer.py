@@ -75,9 +75,8 @@ def parse(text) -> Spec:
 
 
 def measured(spec: Spec) -> bool | None:
-    """Whether every stroke that moves the surface ends re-measured (None: no such stroke yet)."""
-    s = [st.remeasure for st in spec.strokes if isinstance(st, Stroke) and st.brush != "mask"]
-    return all(s) if s else None
+    """True once a stroke has moved the surface: each ends re-measured (None: no such stroke yet)."""
+    return any(isinstance(st, Stroke) and st.brush != "mask" for st in spec.strokes) or None
 
 
 def auto_cell(lo, hi, target: str = "surface") -> float:

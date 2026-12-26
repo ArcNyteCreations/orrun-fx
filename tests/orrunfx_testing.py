@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 
 FUZZ_SCALE = float(os.environ.get("ORRUNFX_FUZZ_SCALE", "1"))
 
@@ -102,6 +103,29 @@ def on_device(device: str) -> str:
 # runner may need more, so they scale with ORRUNFX_WAIT_SCALE. UI tests wait through here instead of copying a
 # `time.time() < end` loop (tests/test_wait_loops.py rejects new copies).
 WAIT_SCALE = float(os.environ.get("ORRUNFX_WAIT_SCALE", "1"))
+
+
+@contextmanager
+def renderer_source():
+    """Orrun Render's source on the import path, for its parts that need numpy alone, where it isn't installed.
+
+    Its modules go away again: one left behind makes the renderer count as installed for every later test of that
+    worker, and the Rendered view's tests then compile its shaders on the processor for over 20 minutes (12-26 nightly)."""
+    import sys
+    from importlib.util import find_spec
+    from pathlib import Path
+
+    if find_spec("orrunrender") is not None:
+        yield
+        return
+    src = str(Path(__file__).parents[1] / "experimental" / "orrun-render" / "src")
+    sys.path.insert(0, src)
+    try:
+        yield
+    finally:
+        sys.path.remove(src)
+        for name in [m for m in sys.modules if m.partition(".")[0] == "orrunrender"]:
+            del sys.modules[name]
 
 
 def wait_until(cond, timeout: float = 300, *, pump=None, step: float = 0.01, what: str = "") -> None:

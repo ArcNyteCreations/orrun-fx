@@ -48,14 +48,14 @@ but never run code on it.
 A plain CUDA pod spends ~14 paid minutes before a job starts (about 8 to boot, install system
 packages and register the runner, about 6 to pip-install Warp, Newton and Qt). The prebuilt images
 have the GitHub runner, all Python dependencies (in `/opt/venv`) and Blender already inside, so a
-job only checks out the code and installs Orrun FX itself (`pip install --no-deps -e .`, seconds).
+job only checks out the code and installs Orrastra itself (`pip install --no-deps -e .`, seconds).
 
 One recipe, `docker/gpu-runner/Dockerfile`, builds the image (CUDA runtime,
 system packages, runner, Blender):
 
 | Image | Target | Adds | Used by |
 | --- | --- | --- | --- |
-| `ghcr.io/arcnytecreations/orrun-fx-gpu-runner` | `orrunfx` | Orrun FX's runtime and dev dependencies | `gpu-tests`, renders |
+| `ghcr.io/arcnytecreations/orrun-fx-gpu-runner` | `orrunfx` | Orrastra's runtime and dev dependencies | `gpu-tests`, renders |
 
 - Built by the `gpu-image` workflow whenever `pyproject.toml`
   or `docker/gpu-runner/` changes on main, and weekly (keeps
@@ -67,7 +67,7 @@ system packages, runner, Blender):
 - **One-time step:** a package starts private and RunPod can't pull it. After the move to the
   ArcNyteCreations org (2026-12-14) the image is a new org package, so this is needed again.
   Make it public once: GitHub, the ArcNyteCreations org, Packages, the package, Package settings,
-  Change visibility, Public. It only holds open-source third-party software, no Orrun FX code.
+  Change visibility, Public. It only holds open-source third-party software, no Orrastra code.
 
 ## Local runners (Tora's PCs, Windows)
 
@@ -116,7 +116,7 @@ script lives in `C:\Program Files\orrun-fx-runners`, which only administrators c
 Both run as Windows services (`packaging/runners/setup-runner-services.ps1`, started by
 double-clicking `Set up PC runners.cmd` and accepting the admin prompt). They:
 
-**Fork pull requests never run on the PC.** orrun-fx is public, and a fork's pull request brings its own
+**Fork pull requests never run on the PC.** Orrastra is public, and a fork's pull request brings its own
 workflow files, so it could ask for the PC's runner labels. Three layers stop it: the repository requires
 approval before any outside contributor's workflow runs; workflows only route same-repo work to the PC; and,
 the one no pull request can change, each runner's job hook (`packaging/runners/job-guard.ps1`, installed in

@@ -89,7 +89,7 @@ def test_export_simulates_to_the_range(tmp_path):
         np.testing.assert_allclose(pa, pb, atol=1e-6)
 
 
-@pytest.mark.skipif(not VULKAN, reason="needs Orrun Render and a Vulkan device")
+@pytest.mark.skipif(not VULKAN, reason="needs Orrastra Render and a Vulkan device")
 def test_render_is_render_final(tmp_path):
     from PIL import Image
 
@@ -115,7 +115,7 @@ def test_render_is_render_final(tmp_path):
     assert (np.asarray(Image.open(tmp_path / "cli_03.png")) == pics[2]).all()
 
 
-@pytest.mark.skipif(not VULKAN, reason="needs Orrun Render and a Vulkan device")
+@pytest.mark.skipif(not VULKAN, reason="needs Orrastra Render and a Vulkan device")
 def test_a_frame_that_fails_is_code_1(tmp_path):
     out, _ = run("render", tmp_path / "none.orrun", "--frames", "1", code=1)
     assert "none.orrun" in out["error"]
@@ -131,7 +131,7 @@ def test_a_frame_that_fails_is_code_1(tmp_path):
     assert "set.usda" in out["error"], out
 
 
-@pytest.mark.skipif(not VULKAN, reason="needs Orrun Render and a Vulkan device")
+@pytest.mark.skipif(not VULKAN, reason="needs Orrastra Render and a Vulkan device")
 def test_a_picture_without_its_node_is_rendered_again(tmp_path):
     write(shot.make(), tmp_path / "set.usda")
     e = Engine()

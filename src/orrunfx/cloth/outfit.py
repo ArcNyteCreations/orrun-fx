@@ -229,7 +229,7 @@ def outfit_schema() -> dict:
     }  # fmt: skip
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "Orrun FX outfit",
+        "title": "Orrastra outfit",
         "description": "One of each garment kind at most, but up to four tops, each with its own name; trousers and a skirt not together.",
         "type": "object",
         "additionalProperties": False,

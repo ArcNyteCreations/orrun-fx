@@ -127,9 +127,9 @@ jobs:
             echo "::warning::Could not list the change's files (GitHub API); running every job."
             printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
-          # experimental/ (Orrun Render) has its own renderer-* workflows and nothing imports it.
+          # experimental/ (Orrastra Render) has its own renderer-* workflows and nothing imports it.
           if [ -n "$files" ] && ! echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE|^experimental/|^\.github/workflows/renderer-)'; then
-            echo "code=false" >> "$GITHUB_OUTPUT"; echo "::notice::Docs-only or experimental-only change: Orrun FX tests skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"; echo "::notice::Docs-only or experimental-only change: Orrastra tests skipped."
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
           fi
@@ -863,7 +863,7 @@ jobs:
           git init -q zozo
           git -C zozo fetch -q --depth 1 https://github.com/st-tech/ppf-contact-solver.git "$ZOZO_COMMIT"
           git -C zozo checkout -q FETCH_HEAD
-          # Orrun FX's own ZOZO build: upstream plus our patches (zozo-release.yml ships the same)
+          # Orrastra's own ZOZO build: upstream plus our patches (zozo-release.yml ships the same)
           for p in packaging/zozo/*.patch; do git -C zozo apply --whitespace=nowarn "$GITHUB_WORKSPACE/$p"; done
       - name: Cache ZOZO build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

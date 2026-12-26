@@ -137,7 +137,7 @@ def with_room(package: str, ch, euler: dict, gap: float) -> dict:
     """A pose ``{joint: [x, y, z] degrees}`` with the arms ``gap`` metres clear of the body; the same pose when they are."""
     if gap <= 0.0:
         return euler
-    from .core.flesh.pose import world_from_spec
+    from .core.skinning import world_from_spec
     from ..fields.core.gesture import _euler_xyz
     from .core.skinning import euler_xyz
 

@@ -1,10 +1,10 @@
-# orrun-fx agent guide
+# Orrastra agent guide
 
-orrun-fx is a GPU simulation engine for film VFX with a node graph on top. You drive it through its MCP tools; anything an artist can do in the app, you can do here. This guide says how to work with it well. The reference at the end lists every tool and node, generated from the code, so it is always current.
+Orrastra is a GPU simulation engine for film VFX with a node graph on top. You drive it through its MCP tools; anything an artist can do in the app, you can do here. This guide says how to work with it well. The reference at the end lists every tool and node, generated from the code, so it is always current.
 
 ## Working with the artist
 
-When the orrun-fx app is open you work on **the scene the artist is looking at**: they watch each change land,
+When the Orrastra app is open you work on **the scene the artist is looking at**: they watch each change land,
 see your calls in their Agent panel, and can undo any of your edits (they show as "Agent: …" in their
 history). The `live_status` tool says whether you are live or on a private headless scene; `attach_live` moves
 you onto the app's scene. So:
@@ -82,7 +82,7 @@ Two ways to build, and you can mix them:
 4. **Viewport tools**: `set_node_flag` (display, bypass, template), `get_node_status` (which node is broken, which change over time), `get_handles` and `move_handle` (drag a gizmo as an artist would; animated values get a keyframe).
 5. **Assets**: `create_asset` packages nodes as one reusable node with promoted parameters (saved to the asset library), `explode_asset` unpacks one to edit it, `list_assets`, `describe_asset`, `install_asset` (load a .orrunasset file), `save_asset`.
 6. **Subnets** (one graph, grouped): `create_subnet(nodes, label)` puts nodes in a network of their own, `describe_subnet(net)` shows one level as the editor does, `promote_param(net, "node.param")` shows an inner setting on the subnet, `explode_subnet` unpacks. Assets open in place with `edit_asset(node)` and close with `finish_asset_edit(net, save=True)` (the next version, for that node only). `node_help(type)` is the help card (with an example network).
-7. **Versions**: nodes keep the version they were made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
+7. **Versions**: a node made from your own asset keeps the version it was made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
 
 ## Rules that save time
 
@@ -584,5 +584,5 @@ wood burned (`write=False` only reports them).
   deprecated tools. Within one API major version a tool keeps its name and every argument; new tools and new
   optional arguments come in minor versions.
 - A tool on its way out still works for at least two minor app releases. Its description starts with
-  `DEPRECATED since orrun-fx X, removed in Y: use Z instead`, and the reference lists it under "Deprecated tools".
+  `DEPRECATED since Orrastra X, removed in Y: use Z instead`, and the reference lists it under "Deprecated tools".
   Switch to the replacement when you see it; scripts that check `api_info()["deprecated"]` can do so ahead of time.

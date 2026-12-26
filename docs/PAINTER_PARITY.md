@@ -1,6 +1,6 @@
 # Paint feature checklist: Substance 3D Painter, with Blender as the floor (fields era)
 
-This maps what Substance 3D Painter does to **Paint**, Orrun FX's texture painter, as built on unified fields
+This maps what Substance 3D Painter does to **Paint**, Orrastra's texture painter, as built on unified fields
 (updated 2026-12-22 with painter phase 2, `docs/plans/painter-2.md`). Paint has no product name of its own:
 it is Paint mode on the Stage (the Paint verb, the mode row's Paint, the glass Paint box) and the `paint_*`
 commands. It was written from Substance 3D Painter's **public user guide and release notes only** (links at the
@@ -37,7 +37,7 @@ export, where the field is remeshed and baked.
 | Fill layers | **Built**: per-channel sources: constant, noise, grooves (machined marks), projection, triplanar / planar / cylindrical images, text |
 | Folders with their own masks | **Built**: `kind: "folder"`, up to 4 deep; the children composite, then the folder blends by its opacity x its masks (shader ops 6/7) |
 | Blend modes per channel, opacity | **Built**: normal, multiply, add, subtract, screen, overlay, detail per channel; layer and folder opacity |
-| Everything as nodes | **Better**: every layer, folder, mask, generator, texture and filter is a node wired into Field Paint; the Paint box and the `paint_*` commands edit those nodes (`paint/graph.py`). `paint_to_nodes` turns an older scene's layers into nodes with the same look |
+| Everything as nodes | **Better**: every layer, folder, mask, generator, texture and filter is a node wired into Field Paint; the Paint box and the `paint_*` commands edit those nodes (`paint/graph.py`). |
 | Duplicate layer | **Built**: `paint_duplicate_layer` |
 | Filter layers | **Built**: blur, sharpen, warp, levels, hue on everything below, kept editable (`paint/filters.py`) |
 | Instance layers, anchor points | In part: one mask or texture node can feed several layers. **Later**: a layer read by layers above it |

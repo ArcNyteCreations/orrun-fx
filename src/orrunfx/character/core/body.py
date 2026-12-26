@@ -5,8 +5,7 @@ The inner field (``muscles.MuscleField``) folds bones, organs and muscles togeth
 with each part's own blend. The outer field is the body's surface. Every row is
 grown by its owner's fat thickness (a round cone offset outward is again a round
 cone), and all rows are folded with one wide skin blend, so fat fills the hollows
-between muscles the way subcutaneous fat does. Splats ride on the outer surface
-through the simulated skin sheet; no mesh is needed.
+between muscles the way subcutaneous fat does.
 
 Everything here is the numpy reference. Rows that cannot change the result are
 culled exactly (the polynomial smooth minimum returns the plain minimum once two
@@ -122,10 +121,6 @@ class PosedBody:
             p -= self.sdf(p)[:, None] * self.gradient(p)
         return p
 
-    def fat_depth(self, points: np.ndarray) -> np.ndarray:
-        """Distance from the skin inward to muscle, organ or bone at each point."""
-        return self.inner_sdf(points) - self.sdf(points)
-
     def bounds(self, pad: float = 0.01) -> tuple[np.ndarray, np.ndarray]:
         f = self.inner
         r = np.maximum(f.ra, f.rb) + self.fat
@@ -170,9 +165,8 @@ class BodyField:
         organ = self._organs.get(owner)
         return float(getattr(organ, name)) if organ else muscle
 
-    def at_pose(self, world=None, activations=None, knots=None) -> PosedBody:
-        """``knots``: simulated muscle knots (see :meth:`MuscleField.at_pose`)."""
-        f = self.field.at_pose(world, activations, knots)
+    def at_pose(self, world=None, activations=None) -> PosedBody:
+        f = self.field.at_pose(world, activations)
         fl = self.fat_layer
         # per-row fat, density and softness do not depend on the pose: worked out once
         # (like MuscleField, the field reads the anatomy at its first pose; edit it -> new field)

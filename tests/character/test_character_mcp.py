@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Phase M2 gate: an agent builds, poses and caches a character through Orrun FX's MCP server alone."""
+"""Phase M2 gate: an agent builds, poses and caches a character through Orrastra's MCP server alone."""
 
 from __future__ import annotations
 
@@ -132,87 +132,18 @@ def test_character_alone_steps_and_resets(tmp_path):
     assert e.char_skin("a")["frame"] == 0
 
 
-def test_surfels_ride_the_simulated_skin(tmp_path):
+def test_the_skin_follows_the_pose_and_the_place(tmp_path):
     e = Engine()
     arm = stub_arm_package(tmp_path)
     e.new_scene()
     e.set_settings(device="cpu")
-    e.create_object("character", "a", package=arm, position=[1.0, 0.0, 0.0], output="surfels",
+    e.create_object("character", "a", package=arm, position=[1.0, 0.0, 0.0],
                     keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}])
     e.build()
     solver = e.sim.solvers["character"]
-    rest = solver.surfels("a")
-    splats = len(rest["centres"])
-    assert splats > 100
+    rest = solver.skin_mesh("a")[0].copy()
+    assert rest[:, 0].min() > 0.9  # position moved the whole character 1 m along x
     e.step(8)
-    posed = solver.surfels("a")
-    st = solver.stats()["characters"]["a"]
-    assert st["surfels"] == splats == len(posed["centres"]) and st["triangles"] > 0 and st["output"] == "surfels"
-    assert posed["radii"].shape == (splats, 2) and posed["albedo"].shape == (splats, 3)
-    assert np.allclose(np.linalg.norm(posed["normals"], axis=1), 1.0, atol=1e-6)
-    moved = np.linalg.norm(posed["centres"] - rest["centres"], axis=1)
+    moved = np.linalg.norm(solver.skin_mesh("a")[0] - rest, axis=1)
     assert moved.max() > 0.05 and np.median(moved) < moved.max()  # the forearm moved, the upper arm less
-
-    # the compact store the viewport, frame cache and renderer read, checked against the float path above
-    from orrunfx.app.character_view import surfel_arrays
-    from orrunfx.core.cache import CacheRecorder, read_splats
-
-    store = solver.splat_store("a")
-    assert len(store) == splats and store.bytes_per_splat == 32
-    d = surfel_arrays(store)
-    order = store.surface.order  # stored (Z) order -> the solver's rows
-    np.testing.assert_array_equal(d["centres"], posed["centres"][order].astype(np.float32))
-    cos = np.einsum("ij,ij->i", d["normals"], posed["normals"][order])
-    assert np.degrees(np.arccos(np.clip(cos, -1, 1))).max() < 0.3
-    np.testing.assert_allclose(d["radii"], posed["radii"][order].mean(axis=1), rtol=4e-3)
-    np.testing.assert_allclose(d["albedo"], posed["albedo"][order], rtol=1e-3, atol=1e-4)
-    assert np.array_equal(solver.splat_store("a").surface.order, order)  # one Z-order, kept frame to frame
-    rec = CacheRecorder(tmp_path / "rec.orc")
-    rec.record(e.sim)
-    rec.close()
-    back = read_splats(tmp_path / "rec.orc", e.sim.frame, "a")
-    assert back is not None and len(back) == len(store)
-    assert back.surface.records.tobytes() == store.surface.records.tobytes()
-    np.testing.assert_array_equal(back.surface.positions, store.surface.positions)
-    assert "splats" not in rec.frames[0]  # frame dicts read from disk leave them out (USD export never uses them)
-    e2 = Engine()  # a fresh solver (as after a crash and resume) stores the splats in the same rows
-    e2.new_scene()
-    e2.set_settings(device="cpu")
-    e2.create_object("character", "a", package=arm, position=[1.0, 0.0, 0.0], output="surfels")
-    e2.build()
-    e2.step(3)
-    assert np.array_equal(e2.sim.solvers["character"].splat_store("a").surface.order, order)
-    skin, _ = solver.skin("a")
-    assert skin[:, 0].min() > 0.9  # position moved the whole character 1 m along x
-
-
-def test_a_skin_sheet_character_still_gives_a_mesh(tmp_path):
-    """Meshless skin (sheet particles): skin_mesh carries the body mesh with the sheet, so the cache and
-    colliders always get triangles on the body's own topology."""
-    from orrunfx.character.core.package import publish
-    from orrunfx.character.core.sheet import seed_sheet
-    from orrunfx.character.core.stub import stub_arm
-
-    from orrunfx.scene.usd_character import triangulate
-
-    ch = stub_arm("SheetArm", splats=False)
-    tris = triangulate(ch.body.face_counts, ch.body.face_indices)
-    ch.sheet = seed_sheet(ch.body.points, tris, 0.01, ch.body.joint_indices, ch.body.joint_weights)
-    path = str(publish(ch, str(tmp_path)).path)
-    e = Engine()
-    e.new_scene()
-    e.set_settings(device="cpu")
-    e.create_object("character", "s", package=path,
-                    keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}])
-    e.build()
-    solver = e.sim.solvers["character"]
-    rest, t = solver.skin_mesh("s")
-    assert len(rest) == len(ch.body.points) and t.shape[1] == 3
-    assert np.abs(rest - ch.body.points).max() < 2e-3  # at rest the carried mesh sits on the body
-    e.start_recording()
-    e.step(8)
-    posed, _ = solver.skin_mesh("s")
-    assert np.linalg.norm(posed - rest, axis=1).max() > 0.05
-    info = e.char_skin("s")
-    assert info["particles"] == len(ch.sheet) and info["points"] == len(ch.body.points)
-    assert e.export_cache(path=str(tmp_path / "c.usda"))["frames"] == 9
+    assert solver.stats()["characters"]["a"]["triangles"] > 0

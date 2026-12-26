@@ -68,7 +68,7 @@ def out_path(path: str | os.PathLike | None, stem: str) -> Path:
     else:
         with _lock:
             n = next(_counter)
-        p = Path(tempfile.gettempdir()) / "orrun-fx-images" / f"{stem}-{os.getpid()}-{n:04d}.png"
+        p = Path(tempfile.gettempdir()) / "orrastra-images" / f"{stem}-{os.getpid()}-{n:04d}.png"
     p.parent.mkdir(parents=True, exist_ok=True)
     return p.resolve()
 

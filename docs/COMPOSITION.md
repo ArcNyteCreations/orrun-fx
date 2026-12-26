@@ -7,7 +7,7 @@ file and a lighting file stacked as **layers**, props brought in by **reference*
 
 Decided 2026-12-18 (rc.1 blocker, judge round `judges/2026-12-18/roadmap`): the USD core subset now, layers,
 references, payloads, sparse overrides and time samples. Variants, inherits, specializes and relocates are left
-for later: each is a new key, added by a normal format migration, and breaks no file written now.
+for later: each is a new key.
 
 Code: `scene/compose.py` (merge, diff, composing a stack; plain data), `scene/compose_commands.py` (commands, MCP
 group `compose`), `scene/usd_layers.py` (USD export), `unified/genstore.py` (brick manifest summaries).
@@ -90,10 +90,10 @@ the autosave and `describe_scene` hold the composed result); saving writes paths
 
 ## USD mapping
 
-`export_usd_layers(folder)` writes each Orrun layer file as one `.usda` with the same arcs, and the result composes
+`export_usd_layers(folder)` writes each Orrastra layer file as one `.usda` with the same arcs, and the result composes
 in any USD tool the way the scene composes here (checked with OpenUSD in `tests/core/test_composition.py`).
 
-| Orrun | USD |
+| Orrastra | USD |
 |---|---|
 | layer file | layer (`.usda`), `defaultPrim` `/World`, Z up, metres, `timeCodesPerSecond` = scene fps |
 | `sublayers` | `subLayers`, same order (strongest first) |
@@ -106,8 +106,8 @@ in any USD tool the way the scene composes here (checked with OpenUSD in `tests/
 | brick object, `frames` | prim with `asset orrun:store` (the store's manifest), timeSamples for a sequence |
 | unloaded payload | open the stage with `LoadNone` |
 
-The mapping is for interchange and for reading Orrun shots in USD tools. Not yet: UsdVol/NanoVDB export of brick
-stores as SDF volumes, reading USD layers back as Orrun layers, and Orrun's merging of shared solver nodes (in USD
+The mapping is for interchange and for reading Orrastra shots in USD tools. Not yet: UsdVol/NanoVDB export of brick
+stores as SDF volumes, reading USD layers back as Orrastra layers, and Orrastra's merging of shared solver nodes (in USD
 each reference keeps its own copy).
 
 ## Out-of-core hooks
@@ -126,11 +126,6 @@ after rc.1, once the town bench measures the need; [BRICK_LAYOUT.md](BRICK_LAYOU
   yet is NONE to a reader, which reads the coarser level there; the layout's invariant (every brick below the top
   has its parent) makes that the right shape, only coarser.
 - **Payloads** keep whole sets out of memory at the scene level.
-
-## Old files
-
-Files before format 13 have no `compose` block: each is one flat layer and opens as it did. Migrations from now on also run on layer files, which are
-sparse: a step must only touch keys that are there.
 
 ## What's next (not in this phase)
 

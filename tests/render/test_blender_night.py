@@ -7,14 +7,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from orrunfx_testing import renderer_source
+
 from orrunfx.look import Look, Moon, Night
 from orrunfx.render import blender
 
 
 @pytest.fixture(autouse=True)
-def _renderer(monkeypatch):
+def _renderer():
     """The Blender job installs only the app: the night's maths is plain numpy, so its source is enough."""
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "experimental" / "orrun-render" / "src"))
+    with renderer_source():
+        yield
 
 
 def _look(tmp_path):

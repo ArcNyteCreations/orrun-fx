@@ -160,7 +160,6 @@ def scene_mark(path, samples: bool = False, inside: tuple = ()) -> str:
     data = {**data, "format": (data.get("format") or {}).get("version") if isinstance(data.get("format"), dict) else None}
     if isinstance(data.get("render"), dict):
         data["render"] = {k: v for k, v in data["render"].items() if k not in _OWN or (samples and k == "spp")}
-    data.pop("node_layout", None)
     h = hashlib.sha256(json.dumps(data, sort_keys=True).encode())
     for s in sorted({s for s in _strings(data) if "." in s and len(s) < 1000 and "\n" not in s and "\0" not in s}):
         if s.lower().endswith(_NOT_SEEN):

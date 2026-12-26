@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from orrunfx.core import spill
+from orrunfx.folders import app_dir
 
 
 @pytest.fixture
@@ -81,7 +82,7 @@ def test_ram_arrays_not_yet_written_count_as_used(monkeypatch):
 
 def test_default_spill_folder_is_not_tmp(monkeypatch):
     monkeypatch.delenv("ORRUNFX_SPILL_DIR", raising=False)
-    assert spill.spill_dir().parts[-2:] == ("orrun-fx", "spill")  # the user's cache folder, like the node cache
+    assert spill.spill_dir().parts[-2:] == (app_dir(".").name, "spill")  # the user's cache folder, like the node cache
 
 
 def test_full_spill_disk_is_a_clear_error(forced, monkeypatch):
@@ -105,7 +106,7 @@ def test_a_node_bigger_than_its_ram_share(tmp_path):
                     return int(line.split()[1]) * 1024
         rng = np.random.default_rng(0)
         g = Geometry.from_polys(rng.random((400, 3)), rng.integers(0, 400, (300, 4)))
-        sc, tr = G.node_type("scatter", 2), G.NODE_TYPES["transform_geometry"]
+        sc, tr = G.NODE_TYPES["scatter"], G.NODE_TYPES["transform_geometry"]
         def cook():
             out = sc.cook(G.Ctx("s"), {"geometry": g}, dict(sc.defaults, count=6_000_000, seed=2))["geometry"]
             return tr.cook(G.Ctx("t"), {"geometry": out}, dict(tr.defaults, rotate=(10, 0, 0)))["geometry"]

@@ -3,7 +3,7 @@
 
 A result from a background thread must run its UI code on the GUI thread, only while the window that asked
 for it is alive, and only if nothing newer of the same kind was asked for since. Hand-rolled bridges got
-this wrong once already: ``RigControls`` is not a QObject, so Qt could not tie the live flesh's callback to
+this wrong once already: ``RigControls`` is not a QObject, so Qt could not tie the live skin's callback to
 the window's lifetime, and a pose that finished during teardown ran on a closed window (an access
 violation on Windows that took the app and the user's work with it).
 

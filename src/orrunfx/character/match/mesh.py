@@ -199,7 +199,7 @@ def write_obj(path: str | Path, body: BodyMesh, source_dir: str | Path | None = 
     path = Path(path)
     if path.exists():
         raise FileExistsError(f"{path.name} already exists")
-    lines = ["# Orrun FX match transfer"]
+    lines = ["# Orrastra match transfer"]
     for lib in body.mtllib:
         p = Path(source_dir) / lib if source_dir and Path(source_dir).resolve() != path.parent.resolve() else Path(lib)
         lines.append(f"mtllib {p.as_posix()}")

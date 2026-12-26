@@ -64,11 +64,12 @@ RIG: dict[str, Any] = {  # posing a character on the body (rig_controls, rig_len
     "room": "room",
     "onion": "Onion skins",
     "onion_tip": "Show the poses of the keys before (cyan) and after (magenta) this frame: faint bones, and the "
-                 "posed skin when Live flesh is on",
+                 "posed skin when Live skin is on",
     "onion_count": "Keys each side",
     "onion_count_tip": "How many keys before and after this frame the onion skins show",
     "muscles": "Muscles",
-    "muscle_pick_tip": "A muscle of the joint picked last (or of the whole body): key its activation by hand",
+    "muscle_pick_tip": "A muscle of the joint picked last (or of the whole body): key its activation by hand. "
+                       "It shows on a body with simulated flesh (Flesh > Set up flesh)",
     "muscle_value": "Activation",
     "muscle_value_tip": "How hard the muscle works at this frame: 0 relaxed, 100 % fully on (a clench)",
     "muscle_key": "Key muscle",
@@ -78,9 +79,8 @@ RIG: dict[str, Any] = {  # posing a character on the body (rig_controls, rig_len
                        "hold their values and the others make up the difference",
     "playblast": "Playblast",
     "playblast_tip": "Play the shot frame by frame with the posed skin (no sim) and save it as numbered pictures",
-    "flesh": "Live flesh",
-    "flesh_tip": "Show the body's muscles, fat and skin following the pose while you drag (no cook needed)",
-    "flesh_wait": "Live flesh is getting ready…",
+    "flesh": "Live skin",
+    "flesh_tip": "Show the body's skin following the pose while you drag (no cook needed)",
     "library": "Pose library",
     "save_pose": "Save pose",
     "save_pose_tip": "Save this frame's pose in the body's pose library under the name typed",
@@ -181,7 +181,7 @@ EXPORT = {  # File > Export (app/export.py)
     "scene_tip": "The shot over the play range for another tool: baked frames, the displayed node, characters, "
                  "materials and the render camera with its movement. glTF and FBX get characters on a moving skeleton",
     "cache": "Cache (USD)…",
-    "cache_tip": "The baked frames as one USD file for Blender, Houdini or Orrun Render: rigid bodies, fluid, "
+    "cache_tip": "The baked frames as one USD file for Blender, Houdini or Orrastra Render: rigid bodies, fluid, "
                  "characters' skin and cloth, animated",
     "cache_hero": "Cache for Close-ups (USD)…",
     "cache_hero_tip": "The baked frames with each garment's thick shell (hems, seam ridges, pattern UVs) and fabric "
@@ -194,7 +194,7 @@ EXPORT = {  # File > Export (app/export.py)
                    "folder for Blender (orrunfx-blender), Houdini or any renderer. Written by the bake, so the "
                    "scene here is not stepped",
     "hair": "Hair (USD)…",
-    "hair_tip": "The selected hair node's fibres as USD curves for Orrun Render; a simulated groom writes the play range",
+    "hair_tip": "The selected hair node's fibres as USD curves for Orrastra Render; a simulated groom writes the play range",
     "textured": "Textured Mesh (glTF, USD, MaterialX)…",
     "textured_tip": "The displayed field as clean quads with UVs and its surface textures baked to maps (colour, "
                     "roughness/metal, normal, emission, opacity, coat, height): one glTF, a USD file and an OpenPBR "

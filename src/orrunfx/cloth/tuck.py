@@ -70,14 +70,35 @@ def comes_through(skin: np.ndarray, tris: np.ndarray, cloth: np.ndarray, cloth_t
     return out.numpy()
 
 
+@wp.kernel
+def _inside(body: wp.uint64, x: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.float32)):
+    i = wp.tid()
+    q = wp.mesh_query_point_sign_winding_number(body, x[i], 1.0, 2.0, 0.5)
+    out[i] = -1.0
+    if q.result and q.sign < 0.0:  # ty: ignore[missing-attribute]
+        out[i] = 1.0
+
+
+def depth(points: np.ndarray, body: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """How deep each point lies inside the closed body (negative: how far outside)."""
+    from scipy.spatial import KDTree
+
+    if not len(points):
+        return np.zeros(0)
+    d = KDTree(np.concatenate([body, body[tris].mean(1)])).query(points)[0]
+    mesh = wp.Mesh(points=wp.array(body.astype(np.float32), dtype=wp.vec3, device="cpu"),
+                   indices=wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"), support_winding_number=True)  # fmt: skip
+    out = wp.zeros(len(points), dtype=wp.float32, device="cpu")
+    wp.launch(_inside, dim=len(points), device="cpu", outputs=[out], inputs=[mesh.id, wp.array(points.astype(np.float32), dtype=wp.vec3, device="cpu")])
+    return d * out.numpy()
+
+
 def _beneath(x: np.ndarray, tris: np.ndarray, n: np.ndarray, d: np.ndarray) -> np.ndarray:
     """``d`` without what no cloth over the point asks for. Straight beneath a cheek there is a scarf too, under the jaw, and beneath
     one side of a wrist the sleeve on its other side: such cloth lies outside the body, or just under other skin, which gives way to it."""
     deep = np.flatnonzero(d > GRAZES)
     if not len(deep):
         return d
-    from .costume_gate import depth
-
     far = d[deep] - UNDER
     out = d.copy()
     out[deep[far > ASLANT * depth(x[deep] - n[deep] * far[:, None], x, tris) + 0.5 * GRAZES]] = 0.0

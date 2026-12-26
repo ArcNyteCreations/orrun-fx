@@ -485,7 +485,7 @@ def arm_body(sk: Skeleton, muscles: list[Muscle], specs: list[JointSpec], segs: 
     return Body(points, counts, idx, ji, jw, fat_thickness=fat)
 
 
-def anatomy_arm(name: str = "AnatomyArm", splats: bool = True) -> Character:
+def anatomy_arm(name: str = "AnatomyArm") -> Character:
     """The anatomy stand-in character: chest, scapula, arm, fourteen muscles, joint limits."""
     sk = arm_skeleton()
     specs = arm_joint_specs()
@@ -504,34 +504,6 @@ def anatomy_arm(name: str = "AnatomyArm", splats: bool = True) -> Character:
         organs=arm_organs(),
         fat_layer=arm_fat(),
     )
-    if splats:
-        from orrunfx.character.core.muscles import triangles
-        from orrunfx.character.core.splats import bind
-
-        tris = triangles(body)
-        p = body.points[tris]
-        centre = p.mean(1)
-        e1 = p[:, 1] - p[:, 0]
-        n = np.cross(e1, p[:, 2] - p[:, 0])
-        area = 0.5 * np.linalg.norm(n, axis=1)
-        keep = area > 1e-9
-        tris, centre, area = tris[keep], centre[keep], area[keep]
-        size = np.sqrt(area) * 0.6
-        k = len(tris)
-        from orrunfx.character.core.splats import matrix_to_quat, triangle_frames
-
-        R, _ = triangle_frames(body.points, tris)
-        ch.splats = bind(
-            body.points,
-            tris,
-            centre + 0.0005 * R[:, :, 2],
-            matrix_to_quat(R),
-            np.stack([size, size, np.zeros(k)], 1),
-            np.full(k, 0.95),
-            np.tile([0.56, 0.38, 0.30], (k, 1)),
-            roughness=np.full(k, 0.45),
-            specular=np.full(k, 0.5),
-        )
     return ch
 
 

@@ -133,7 +133,7 @@ class Simulation:
 
     def _build_auto_unified(self, s, scene: Scene, substeps: int):
         """Build the unified cloth "auto" picked; if its build finds something it can't take yet (a collider kind,
-        a body mesh), VBD takes the scene, as in files before format 20."""
+        a body mesh), VBD takes the scene."""
         try:
             s.build(scene, self.device)
             return s
@@ -258,10 +258,10 @@ class Simulation:
             else:
                 s.build(crack_dust.with_domain(scene) if name == "gas" else scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
-        if any(r.source == "character" and r.target == "cloth" for r in rules) and any(c.tier == "tissue" for c in scene.characters):
+        if any(r.source == "character" and r.target == "cloth" for r in rules):
             cloth = solvers["cloth"]
             for part in getattr(cloth, "parts", {"": cloth}).values():
-                if hasattr(part, "press_on"):  # the cloth presses into the simulated flesh, frame by frame
+                if hasattr(part, "press_on"):  # the cloth meets skins that move, frame by frame
                     part.press_on(solvers["character"])
         if any(c.tier == "tissue" for c in scene.characters):
             flesh: Any = solvers["character"]
@@ -273,15 +273,14 @@ class Simulation:
                 if src in solvers:
                     rules.append(CouplingRule.from_dict({"source": src, "target": "metal", "mode": mode}))
         if getattr(solvers.get("gas"), "burner", None) is not None and "rigid" in solvers and not any(
-                r.source == "rigid" and r.target == "gas" for r in rules) and (gas_named or not getattr(solvers["gas"], "together", False)):
+                r.source == "rigid" and r.target == "gas" for r in rules) and gas_named:
             # wood that can burn has to be seen by the fire (and stirs the smoke) unless the scene says otherwise
             # (where sims act on each other the gas's default rules below give it both ways)
             rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         if "gas" in solvers and "rigid" in solvers and crack_dust.wanted(scene):
             air: Any = solvers["gas"]
             air.set_dust(solvers["rigid"])
-            if not any(r.source == "rigid" and r.target == "gas" for r in rules) and (
-                    gas_named or not getattr(solvers["gas"], "together", False)):  # falling pieces stir their dust
+            if gas_named and not any(r.source == "rigid" and r.target == "gas" for r in rules):  # falling pieces stir their dust
                 rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         trailing = {b.name for b in scene.breakables} & {s.attach_to for s in scene.gas_sources}
         if "gas" in solvers and trailing:

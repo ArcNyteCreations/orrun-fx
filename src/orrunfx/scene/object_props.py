@@ -2,13 +2,13 @@
 """Every object's small settings (bible v3 section 6, plan B6): the property schema the Lens draws its trays from.
 
 Blender keeps dozens of per-object settings (relations, collections, instancing, motion paths, visibility and ray
-visibility, viewport display, delta transforms, locks, custom properties). Orrun FX gives each a home, fitted to our
+visibility, viewport display, delta transforms, locks, custom properties). Orrastra gives each a home, fitted to our
 UI rather than copied (owner 2026-12-20): one schema, grouped in TRAYS that the Lens shows as tabs, so nothing is
 hand-built and nothing is left without a home. ``blender`` names the RNA property each one answers, which keeps
 docs/BLENDER_OBJECT_PROPS.md (the inventory diff) honest.
 
 Storage: ``graph["props"][object name] = {key: value}``, only values that differ from the default (absent = the
-default), so scenes saved before format 17 load unchanged and a scene that changes nothing stores nothing. Custom
+default), so a scene that changes nothing stores nothing. Custom
 properties live under the ``custom`` key as {name: number | text}. What
 acts on each is named in ``effect``: renders (render/object_settings.py), the viewport, or nothing yet ("stored").
 """

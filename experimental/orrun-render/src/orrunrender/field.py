@@ -1,7 +1,7 @@
-"""FR0: the unified material field as Orrun Render reads it, and the CPU reference that later phases test against.
+"""FR0: the unified material field as Orrastra Render reads it, and the CPU reference that later phases test against.
 
 The unified field (``docs/UNIFIED_FIELD.md``) keeps one object as a sparse tree of 8x8x8-cell bricks. The U1 brick
-store writes them as an ``orrunfx.stream/1`` folder of raw arrays; Orrun Render reads those arrays with numpy and
+store writes them as an ``orrunfx.stream/1`` folder of raw arrays; Orrastra Render reads those arrays with numpy and
 never imports ``orrunfx``. Until the U1 reader lands (phase FR3), :class:`BrickSet` holds exactly the arrays that
 contract names, and :func:`from_sdf` builds one from any distance function (the U0 objects, an analytic sphere).
 

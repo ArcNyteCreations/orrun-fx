@@ -1,4 +1,4 @@
-"""Scene description shared by Orrun Render and the Cycles benchmark.
+"""Scene description shared by Orrastra Render and the Cycles benchmark.
 
 A scene is plain numpy data, so the same object can be handed to our renderer and to the Cycles
 exporter in ``orrunrender.bench.cycles``: both render exactly the same geometry, materials, lights and

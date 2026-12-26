@@ -91,7 +91,7 @@ def read(path: Path) -> dict:
     if not isinstance(d, dict) or d.get("format") != FORMAT or not isinstance(d.get("outfit"), dict):
         raise ValueError(f"{path.name} is not an outfit file")
     if not isinstance(d.get("version"), int) or d["version"] > VERSION:
-        raise ValueError(f"{path.name} was saved by a newer Orrun FX; update to open it")
+        raise ValueError(f"{path.name} was saved by a newer Orrastra; update to open it")
     if not isinstance(d.get("garments", {}), dict) or not isinstance(d.get("edited", []), list) or not isinstance(d.get("removed", []), list) or not isinstance(d.get("settings", {}), dict):
         raise ValueError(f"{path.name} is damaged: its garments cannot be read")
     return d

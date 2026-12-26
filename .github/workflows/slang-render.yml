@@ -217,9 +217,8 @@ jobs:
           if [ "$APP" = "true" ]; then "$VPY" -m pip install -q -e .; fi  # real-app scripts
           # FR7: Cycles (bpy, needs Python 3.13) and Mitsuba 3 references; the U1 prop import reads textures with Qt
           if [ "$FR7" = "true" ]; then "$VPY" -m pip install -q bpy mitsuba "PySide6-Essentials>=6.8"; fi
-          # FR7 finger_grown: the grown hand needs scipy and Warp (its bone meshes); film denoiser (OIDN)
+          # FR7: the film denoiser (OIDN)
           if [ "$FR7" = "true" ]; then
-            "$VPY" -m pip install -q scipy "warp-lang==1.20.1"
             PYTHONPATH="$PWD/src" "$VPY" -m orrunfx.components.cli install --missing oidn || echo "oidn install failed (raw shots)"
           fi
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
@@ -368,7 +367,7 @@ jobs:
           gh release upload look-tests -R "$REPO" --clobber stills/*
           args=$(cd stills && for f in *.png; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done; true)
           python -m orrunfx.cloud.look_judge post --repo "$REPO" --name fr7 --sha "${{ github.sha }}" --run "$RUN" \
-            --note "Orrun Render (orrun) beside its reference of the same shot (cycles / mitsuba): skin, vellus hair, props. The numbers are in the run's report; the owner's blind A/B page is the release asset fr7-$RUN-blind-ab.html" $args
+            --note "Orrastra Render (orrun) beside its reference of the same shot (cycles / mitsuba): skin, vellus hair, props. The numbers are in the run's report; the owner's blind A/B page is the release asset fr7-$RUN-blind-ab.html" $args
 
   cleanup:
     needs: [start, measure]

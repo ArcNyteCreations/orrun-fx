@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Final renders with Orrun Render: a scene as the viewport shows it, read into an ``orrunrender`` Scene.
+"""Final renders with Orrastra Render: a scene as the viewport shows it, read into an ``orrunrender`` Scene.
 
-:class:`Shot` is one frame of what there is to render, as plain data (no Qt): the Orrun FX scene, a ``Snapshot`` of
+:class:`Shot` is one frame of what there is to render, as plain data (no Qt): the Orrastra scene, a ``Snapshot`` of
 the frame (``core/snapshot.py``: rigid transforms, cloth, characters, sheets, fluid points, MPM surfaces, hair), the
 Look, the camera, what is hidden, the displayed fields and geometry, and the frame's baked smoke (a VDB). The Vulkan
 viewport makes one from what it shows (Rendered and Render Image); ``shot_from_engine`` makes one headless from the
@@ -684,8 +684,6 @@ def _characters(b: _Builder) -> None:
             if c.get("look_error"):
                 b.notes.append(f"{name}: drawn without its own look ({c['look_error']})")
             b.mesh(name, m["points"], m["triangles"], b.material(CHARACTER_MATERIAL))
-        elif c.get("surfels") is not None:
-            b.notes.append(f"{name}: surfels only (splats are import/export only); not rendered")
 
 
 def _character_bricks(b: _Builder, name: str, bricks: dict) -> None:

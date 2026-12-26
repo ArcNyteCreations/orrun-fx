@@ -1,6 +1,6 @@
 # Upgrade path after 1.0
 
-How Orrun FX keeps up as the technology under it changes, without breaking artists' scenes. It is written before 1.0 on purpose: several of these rules need hooks in the code now, and they cost far more to add later.
+How Orrastra keeps up as the technology under it changes, without breaking artists' scenes. It is written before 1.0 on purpose: several of these rules need hooks in the code now, and they cost far more to add later.
 
 ## What will change under us
 
@@ -16,6 +16,8 @@ How Orrun FX keeps up as the technology under it changes, without breaking artis
 | Agent protocol | MCP 2.x | The MCP spec keeps growing (images, streaming, tasks) | The server reports its version; tools are added, never silently changed (see "Promises") |
 
 ## Promises to artists
+
+**These start with the first release.** Until then nobody uses the app, so nothing is held for old saves: nodes and the scene format change in place, and older scenes are refused ([SCENE_FORMAT.md](SCENE_FORMAT.md), owner 2026-12-26).
 
 These are the rules that let people trust a 1.0.
 

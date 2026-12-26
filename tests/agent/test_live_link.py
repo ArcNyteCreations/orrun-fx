@@ -54,7 +54,7 @@ def test_discovery_file_is_private_and_removed_on_stop(tmp_path):
 def test_commands_run_on_the_apps_engine(served, tmp_path):
     s, engine, calls = served
     c = live.find_live(tmp_path / "live.json")
-    assert c is not None and c.info()["app"] == "orrun-fx"
+    assert c is not None and c.info()["app"] == "Orrastra"
     c.call("new_scene", {"preset": "fluid_tank_gate", "spacing": 0.1})
     assert "heavy" in engine.scene.object_names() and calls == ["new_scene"]
     assert engine.get_history()["undo"][-1].startswith("Agent: new scene")
@@ -121,7 +121,7 @@ def test_no_app_means_headless(tmp_path):
     assert live.find_live(tmp_path / "stale.json") is None
     e = live.AutoEngine("auto", path=tmp_path / "missing.json")
     assert not e.live and e.live_status()["app_open"] is False
-    with pytest.raises(CommandError, match="no running orrun-fx app"):
+    with pytest.raises(CommandError, match="no running Orrastra app"):
         live.AutoEngine("live", path=tmp_path / "missing.json")
 
 
@@ -150,7 +150,7 @@ def test_mcp_tools_reach_the_app_and_attach_later(tmp_path):
             names = {t.name for t in (await c.list_tools()).tools}
             assert {"live_status", "attach_live", "new_scene"} <= names
             r = await c.call_tool("attach_live", {})
-            assert r.is_error and "no running orrun-fx app" in r.content[0].text
+            assert r.is_error and "no running Orrastra app" in r.content[0].text
             server = live.LiveServer(dispatch, path=path).start()
             try:
                 r = await c.call_tool("attach_live", {})

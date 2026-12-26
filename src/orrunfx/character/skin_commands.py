@@ -208,7 +208,6 @@ class SkinCommands:
     def _own_skin(self, name: str) -> str:
         """The Character Skin node only this character wears; one it shares is copied for it, looking the same."""
         from ..core.nets import KEY
-        from ..core.nodegraph import NODE_TYPES, node_type
         from . import skin_recipe as R
         from .skin_nodes import KINDS, OUTPUT, own_seed
 
@@ -245,8 +244,6 @@ class SkinCommands:
                     p["seed"] = own_seed(p["seed"], name)
                 if n["type"] == OUTPUT:
                     p |= {"character": name, "each": False}
-                for v in range(n.get("version", 1) + 1, NODE_TYPES[n["type"]].version + 1):  # the copy is of the newest version
-                    p = (node_type(n["type"], v).upgrade or dict)(p)
                 x, y = n["pos"]
                 new[k] = g.add_node(n["type"], g.unique_id(f"{node_name(name)}_{n['type']}"), p, [x + 40.0, y + 90.0])
                 for f in ("anim", "expr", "curves", "flags", KEY):
@@ -299,8 +296,6 @@ class SkinCommands:
                     g.connect(e["from"], e["out"], node, "skin")
                     g.connect(node, "skin", out, "skin")
                     chain.insert(1, node)
-                if set(params) - set(g.nodes[node]["params"]):  # a setting that came with a later version
-                    g.upgrade_node(node)
                 for k, v in params.items():
                     by = "an expression" if any(c.partition(".")[0] == k for c in g.nodes[node].get("expr") or {}) else (
                         "a wire" if any(e["to"] == node and e["in"] == k for e in g.links) else "")  # fmt: skip

@@ -1,20 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The NeDO cloth worker: runs NeDO (github.com/zhojyu/nedo, Apache-2.0) in its own Python environment.
 
-NeDO is a learned cloth optimizer on PyTorch and Triton. Orrun FX does not carry PyTorch, so, like the film-audio
+NeDO is a learned cloth optimizer on PyTorch and Triton. Orrastra does not carry PyTorch, so, like the film-audio
 tools (``components/python_tool.py``), NeDO gets a private environment (the ``nedo`` component) and runs there as a
 subprocess. ``cloth_nedo.NedoClothSolver`` starts this file with that environment's Python and talks to it over
 stdin/stdout:
 
 * ``hello``: versions and the GPU (a check that the environment works);
 * ``setup``: the cloth (flat rest shape, triangles, masses, pins, stitches, per-edge bending, one material) and
-  the colliders' triangles, in Orrun FX's frame (Z up);
+  the colliders' triangles, in Orrastra's frame (Z up);
 * ``step``: positions and velocities (external forces already added as a velocity kick), collider vertices and
   pin targets now; answers the positions and velocities one implicit step of ``h`` later;
 * ``close``.
 
 Each message is a 4-byte little-endian header length, a JSON header (with ``arrays``: name, dtype, shape) and the
-arrays' raw bytes. Everything above ``main`` is plain Python and numpy, so Orrun FX imports this module for the
+arrays' raw bytes. Everything above ``main`` is plain Python and numpy, so Orrastra imports this module for the
 codec and the mapping helpers, and the CPU tests check them without PyTorch.
 
 NeDO is Y-up with gravity along -y: positions turn (x, y, z) -> (x, z, -y) going in (a proper rotation).
@@ -68,7 +68,7 @@ def read_msg(stream) -> tuple[dict, dict]:
 
 # -- frames and mapping (numpy, checked on the CPU) ------------------------------------------------------------------
 def to_n(p: np.ndarray) -> np.ndarray:
-    """Orrun FX's Z-up frame to NeDO's Y-up frame (a rotation about x)."""
+    """Orrastra's Z-up frame to NeDO's Y-up frame (a rotation about x)."""
     p = np.asarray(p)
     return np.stack((p[..., 0], p[..., 2], -p[..., 1]), -1)
 
@@ -181,7 +181,7 @@ class Session:
         s, state = self.solver, self.state
         x, v = a["x"].astype(np.float32), a["v"].astype(np.float32)
         changed = False
-        # Orrun FX may have moved the cloth since the last step (a reset, a checkpoint, a force's velocity kick):
+        # Orrastra may have moved the cloth since the last step (a reset, a checkpoint, a force's velocity kick):
         # load what it sent; a resident CUDA graph keeps its own copy, so it reloads too
         if not np.array_equal(x, self.last_x):
             state.positions = torch.tensor(to_n(x), **f32).contiguous()

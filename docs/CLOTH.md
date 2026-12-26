@@ -14,27 +14,24 @@ half of phase 2) comes later.
 | `nedo` | Fast previews of soft garments in the app | NeDO (NVIDIA's learned cloth optimizer, `zhojyu/nedo`, Apache-2.0) in VBD's step: 8-15x faster per frame than VBD on a 4090, no layer or self pass-through. Soft sheets only, not repeatable; VBD takes over by itself for the rest (see "NeDO" below). CUDA, its own Python environment (the `nedo` component). |
 | `auto` (default) | | In the app's live view (fast runs, CUDA, NeDO installed) `nedo` when the scene suits it; otherwise, and always for repeatable runs, bakes, gates and tests, `zozo` when it is installed and no simulated rigid body is coupled into the cloth, else `vbd`. |
 
-**One solver per contact group (format 18).** Garments, straps and hardware that can touch (an attachment, the same
+**One solver per contact group.** Garments, straps and hardware that can touch (an attachment, the same
 `group` name, or placement bounds within 15 cm) form a *contact group*, and each group runs on one solver. Under `auto`:
 a group that needs two-way coupling (rigid hardware riding on it, or a rigid body, hair, field or gas that can reach
 it) runs on VBD (tier name **Fast**); every other group runs on ZOZO (**Hero**), all of them in ONE ZOZO scene; NeDO
 (**Preview**) takes soft groups in the app's live view. Props and hardware never move into ZOZO by default: rigid
 contact on cloth costs about 100x more per frame there (probe, 4090). Pin an item with `set_param(name, "pin", "zozo")`;
 its whole group follows (two different pins in one group: the first wins and `cloth_plan` says so). The scene-wide
-`cloth_backend` still works: when not `auto` it pins every group. Files older than format 18 keep the scene-wide
-setting exactly (`settings.cloth_groups` false). `cloth_plan()` and `get_object(...)["cloth_solver"]` show
+`cloth_backend` still works: when not `auto` it pins every group. `cloth_plan()` and `get_object(...)["cloth_solver"]` show
 "Auto -> Hero" with the one-line reason; an unavailable pick says why and offers the nearest option. Groups on different
 solvers that sit near each other are ordered heavier first (`cloth_plan()["handover"]`); a solver that cannot take
 a moving cloth mesh as a collider yet is listed under `stats()["cloth"]["handover"]["not_applied"]`. Code:
 `cloth/groups.py` (plan), `solvers/cloth_groups.py` (several solvers behind the name `cloth`).
 
-**Unified (format 20).** In files of format 20 and newer (`settings.cloth_unified`) the groups `auto` gave the Fast tier
-go to the unified solver instead, when it takes everything in the group (`cloth_unified.scene_refusal`: not yet
+**Unified.** The groups `auto` gives the Fast tier go to the unified solver instead, when it takes everything in the group (`cloth_unified.scene_refusal`: not yet
 hardware moved by keys, drags and releases, springy attachments, cloth resting on hair; those groups stay on VBD
 and say why). Rigid hardware rides on it (`solid/rigid.py`). A free piece the cloth is attached to (a buckle on a
 strap's end, a charm, a weight) is solved together with the cloth: its attached points are points of the piece, so
-the strap feels the piece's true weight and swing, whatever it weighs. "auto" gives such groups to this solver in
-files of format 29 and newer (`settings.cloth_unified_hung`); older files keep VBD for them. A loose piece the strap
+the strap feels the piece's true weight and swing, whatever it weighs. "auto" gives such groups to this solver. A loose piece the strap
 only runs through takes its own implicit step after the cloth's. Strap points on a buckle bar also check points
 along their edges, so a 4 mm bar cannot slip between points a centimetre apart. Hero groups stay on ZOZO until the unified solver is trusted (`groups.UNIFIED_HERO`,
 after two green nightlies of the side-by-side runner, `experimental/unified-solver/side_by_side.py`). It builds the
@@ -52,14 +49,14 @@ Plan and gates: [plans/unified-solid-solver.md](plans/unified-solid-solver.md); 
 
 **What still needs VBD.** Hardware moved by keys; drags, releases and springy attachments; cloth resting on hair;
 free hardware hanging on cloth in a group with a modeled piece (`shape="mesh"`), or on
-points something else holds too; files saved before formats 18, 20 and 28, which keep the solver they were made with; NeDO's sewing and its fallback;
+points something else holds too; NeDO's sewing and its fallback;
 machines with no Vulkan device, and a unified solver that fails to build. The unified solver also builds its scene
 with VBD's code (`UnifiedClothSolver` extends `cloth_vbd.ClothSolver`).
 
 Pick one for the whole scene with `set_settings(cloth_backend=...)` over MCP, `Scene.settings.cloth_backend`, or
 `python -m orrunfx.cloth.gate --backend zozo`.
 
-**Orrun FX's own ZOZO build.** Orrun FX ships ZOZO with its own patches (`packaging/zozo/*.patch`), which add
+**Orrastra's own ZOZO build.** Orrastra ships ZOZO with its own patches (`packaging/zozo/*.patch`), which add
 buckling (Marvelous Designer's buckling ratio) to shell bending: `SheetMaterial.buckle_ratio` (share of the
 bending stiffness kept, 1 = off) and `buckle_curvature` (1/m, past which a fold softens). The force is exact; the
 Hessian is scaled by the same secant ratio, so it stays PSD and Newton converges to the buckled shape. Upstream
@@ -77,7 +74,7 @@ admin rights needed). From source (Linux, or any OS for the CPU backend): clone 
 `pip install -e ".[zozo]"` for the Python packages its frontend imports, and set `ORRUNFX_ZOZO_ROOT` to the ZOZO
 folder (and `CARGO_TARGET_DIR` to the build, for a source build). CI builds the CPU backend from a pinned commit and
 runs the ZOZO tests (`-m zozo`). A packaged release carries a `.ppf-selfcontained` marker that makes ZOZO refuse
-every write outside its own folder, for the whole Python process; Orrun FX deletes it when it installs or loads ZOZO,
+every write outside its own folder, for the whole Python process; Orrastra deletes it when it installs or loads ZOZO,
 so caches and renders can go anywhere.
 
 ## NeDO: fast previews of soft garments
@@ -119,7 +116,7 @@ stitches, and its bending rest shape is the flat pattern. Sewing runs without gr
 and strap ends are held on hardware with ties (exact, no stiffness). Keyframed colliders and anything riveted to them
 follow pin scripts sampled from their keys. Materials map as `density` = areal density, `young-mod` = stretch /
 density with the StVK membrane, and `bend` = 1.2e5 x D / density (calibrated against the elastica). ZOZO runs as a
-separate process held between frames; Orrun FX advances it one frame at a time and reads the vertices back.
+separate process held between frames; Orrastra advances it one frame at a time and reads the vertices back.
 
 ## What works
 
@@ -629,7 +626,7 @@ Edge numbers matter: inserting or deleting a corner renumbers the edges after it
 pins ("panel:edge"), tacks and snaps all follow. A point reference "panel:edge:k" keeps its k (the k-th meshed point
 along the edge), so after a split it may move along the cloth; the command warns when that happens.
 
-## Instant preview: Orrun Drape
+## Instant preview: Orrastra Drape
 
 Our own small drape network, trained on our ZOZO sims, previews a garment in well under a second;
 ZOZO still makes the final cloth. See [NEURAL_CLOTH.md](NEURAL_CLOTH.md).
