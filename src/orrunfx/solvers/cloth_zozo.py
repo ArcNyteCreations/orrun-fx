@@ -280,6 +280,13 @@ def body_frames(m: MeshCollider) -> tuple[np.ndarray, np.ndarray, np.ndarray, fl
     return times, frames + np.asarray(m.position, float), tris, float(m.friction)
 
 
+def _met(frames: np.ndarray, tris: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``frames`` (K, N, 3) with only the points that triangles use, those triangles, and which points (M,) they are.
+    A point without a triangle still stops cloth: skin hidden under clothes, or a finger inside its mitten."""
+    used, new = np.unique(tris, return_inverse=True)
+    return frames[:, used], new.reshape(-1, 3), used
+
+
 def _corner_weights(x: np.ndarray, verts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Indices of a piece's eight outer corners and the trilinear weights that place each point of x
     among them (exact for any point: the corners span the piece's box)."""
@@ -535,9 +542,9 @@ class ZozoClothSolver:
 
                     frames, tris, self.gives[c.name] = parted(frames, tris, resting(c, self.fps, device), room_for([g for g in scene.garments if g.name in on]))
                 tris = _solid(frames, tris)
-                if len(times) == 1:  # a still body is a static mesh, which may hold no point without a triangle
-                    used, tris = np.unique(tris, return_inverse=True)
-                    frames, tris = frames[:, used], tris.reshape(-1, 3)
+                frames, tris, used = _met(frames, tris)
+                if c.name in self.gives:
+                    self.gives[c.name] = self.gives[c.name][used]
                 self.bodies[c.name] = (times, frames, tris, mu)
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order

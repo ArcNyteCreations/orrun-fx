@@ -29,8 +29,9 @@ Mail as a fabric: a heavy sheet that gives easily one way and locks, measured fr
 pattern's own coordinates, drawn as copies. Shirt, coif, skirt.
 
 ## What changed on the way
-- **The fitting body.** Three things stopped the solver when the arms came down, each cured in `solvers/skin_folds.py`: skin closing on the sleeve in the
-  armpit (drawn back), skin that could not give (held by springs there), and cloth caught between fingers and thigh (hands meet cloth as mittens).
+- **The fitting body.** Four things stopped the solver when the arms came down, each cured in `solvers/skin_folds.py`: skin closing on the sleeve in the
+  armpit (drawn back), skin that could not give (held by springs there), cloth caught between
+  fingers and thigh (hands meet cloth as mittens; the skin hidden under base clothes is left out), and the body cutting through itself on the way (held there).
 - **Old scenes and the numpy fallback** are not tested (Arc, 2026-12-25): "we dont need to test old scenes, and we need to stop testing the fallback".
 - **Stopping a fitting** is a button in the app, not a command for agents: their calls wait in line behind the fitting.
 
@@ -88,6 +89,12 @@ From Blender 5.3.1 (`bpy`). Have, part or lack; the lacks are listed at the end 
 | Solidify: Even Thickness, Clamp | this build: always on |
 | Solidify: Material Offset, Crease, groups | lack for cloth |
 | Shrinkwrap, Surface Deform | not needed: the clothes are simulated on the body |
+
+What happens to the lacks: they are gaps against Blender and stay open after this build. None is needed to fit or play a costume.
+- **Internal Springs, Pressure by Custom Volume and Fluid Density** hold up closed, blown-up shapes (cushions, balloons). A garment's pressure covers puffed sleeves.
+- **Separate tension, compression and shear stiffness, painted stiffness**: the solver takes one stiffness per fabric; the grain and the panels cover woven cloth.
+- **Voxel Cell Size, Target Density and Strength** belong to Blender's grid method for self collision, which this solver replaces with true contact.
+- **Solidify's Material Offset, Crease and groups** for cloth: linings of another colour come closest to being wanted, so that is the first to add.
 
 ## Results
 Filled in as steps finish.
