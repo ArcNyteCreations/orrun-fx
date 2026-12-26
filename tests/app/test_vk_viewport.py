@@ -146,6 +146,7 @@ def test_splat_records_decode_on_the_gpu(vk_app, positions):
     vp.character_show = "surfels"
     vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": None, "surfels": store, "source": "core"}}))
     vp.set_view("front")
+    vp.show_grid = False
     vp.camera.target = np.array([0.0, 0.0, 1.0])
     vp.camera.distance = 3.0
     a = _rgb(vp.render_to_image(300, 300))
@@ -455,6 +456,7 @@ def test_heatmap_temperature_colours_a_box_per_vertex(vk_app):
         vp.set_shading("heatmap")
         vp.set_heat("temperature")
         vp.set_view("front")
+        vp.show_grid = False
         vp.camera.target = np.array([0.0, 0.0, 0.5])
         vp.camera.distance = 3.0
         a = _rgb(vp.render_to_image(320, 240))

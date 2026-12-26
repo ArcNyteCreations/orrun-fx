@@ -1281,12 +1281,13 @@ class MainWindow(QMainWindow):
             ("left", "Left", "Ctrl+Num+3", "axis_side", lambda: self._look_along("x", -1)),
             ("top", "Top", "Num+7", "axis_top", lambda: self.set_view("top")),
             ("bottom", "Bottom", "Ctrl+Num+7", "axis_top", lambda: self._look_along("z", -1)))}
+        self.act_ortho = A("Perspective/Orthographic", self.toggle_ortho, "Num+5", "view_ortho", tip="With or without perspective  (Numpad 5)")
         self.act_frame_selected = A("Frame Selected", self.frame_selected, "Num+.", "zoom_all", tip="Bring what is selected into view  (F)")
         self.act_local_view = A("Local View", self.toggle_local_view, "Num+/", "hide_off", tip="Only what is selected, and back  (Numpad /)")
         # with Num Lock off the number pad sends End, Page Down, Home and Delete: still the view keys, never Delete
         for a, off in ((self.view_actions["front"], "Num+End"), (self.view_actions["back"], "Ctrl+Num+End"),
                        (self.view_actions["side"], "Num+PgDown"), (self.view_actions["left"], "Ctrl+Num+PgDown"),
-                       (self.view_actions["top"], "Num+Home"), (self.view_actions["bottom"], "Ctrl+Num+Home"), (self.act_frame_selected, "Num+Del")):
+                       (self.view_actions["top"], "Num+Home"), (self.view_actions["bottom"], "Ctrl+Num+Home"), (self.act_frame_selected, "Num+Del"), (self.act_ortho, "Num+Clear")):
             A(a.text(), a.trigger, off)
         self.quick_add, self.quick_object, self.quick_select = (QuickMenu(m, self._menu_search) for m in (self.add_menu, self.object_menu, self.select_menu))
         self.view_menu.aboutToShow.connect(self._fill_view_menu)
@@ -1428,7 +1429,7 @@ class MainWindow(QMainWindow):
     def _fill_view_menu(self) -> None:
         m = self.view_menu
         m.clear()
-        m.addActions(list(self.view_actions.values()))
+        m.addActions([*self.view_actions.values(), self.act_ortho])
         m.addSeparator()
         m.addActions([self.act_frame, self.act_frame_selected, self.act_local_view])
         m.addSeparator()
@@ -3385,7 +3386,7 @@ class MainWindow(QMainWindow):
 
         if self.pending or self.play_timer.isActive() or not live(self.engine.scene):
             return
-        cam = self.viewport.camera
+        cam = self.viewport.camera.lens_view()
         at = cam._key()
         was, rested, asked = self._follow_seen
         self._follow_seen = (at, rested + 1 if at == was else 0, asked)
@@ -4869,6 +4870,10 @@ class MainWindow(QMainWindow):
         self.viewport.set_view(name)
         self.view_buttons[name].setChecked(True)
 
+    def toggle_ortho(self) -> None:
+        self.viewport.toggle_ortho()
+        self._stage_sync()
+
     def frame_all(self) -> None:
         self.viewport.frame_all()
 
@@ -5117,7 +5122,7 @@ class MainWindow(QMainWindow):
         if isinstance(self.selected, str) and self.selected and self._in_scene_map(self.selected):
             args["subject"] = self.selected
         if not getattr(self.engine.scene.render, "camera", None):
-            args["eye"] = [float(x) for x in self.viewport.camera.eye()]
+            args["eye"] = [float(x) for x in self.viewport.camera.lens_view().eye()]
         self.send_args("apply_light_preset", args)
         if self.viewport.shading not in self.LIGHT_VIEWS:
             self.set_shading("lit")
@@ -11298,10 +11303,13 @@ class MainWindow(QMainWindow):
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
         with self.viewport.as_pane(self.area_layouts.main_view()):  # the header is the main view's
-            fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
+            fov = getattr(getattr(self.viewport, "camera", None), "angle", None)  # vertical, on 36 x 24 film
             name = str(getattr(self.viewport.camera, "name", "") or "") if self.viewport.looking_through() else ""
             local = " (Local)" if self.viewport.away else ""
             lens = f"{self._view_word()}{local} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective"
+            if self.viewport.camera.ortho:
+                side = self._view_word()
+                lens = f"{'User ' if side == 'Orthographic' else side + ' '}Orthographic{local}"
         self.area_layouts.sync()
         self.stage.set_camera((name if len(name) < 25 else name[:23] + "…") or lens)
         self._outline()
@@ -11381,7 +11389,7 @@ class MainWindow(QMainWindow):
         for i, (back, front) in enumerate((("Right", "Left"), ("Back", "Front"), ("Top", "Bottom"))):
             if abs(f[i]) > 0.997:
                 return back if f[i] < 0 else front
-        return "Perspective"
+        return "Orthographic" if self.viewport.camera.ortho else "Perspective"
 
     def _look_along(self, axis: str, sign: int) -> None:
         """A click on the axis ball: look at the scene from that end of the axis, as in Blender."""
@@ -11395,10 +11403,11 @@ class MainWindow(QMainWindow):
         views.setExclusive(True)
         with self.viewport.glide():
             if axis == "z":
-                cam.yaw, cam.pitch = math.radians(90.0), math.radians(85.9) * sign
+                cam.yaw, cam.pitch = math.radians(90.0), math.radians(90.0) * sign
             else:
                 cam.yaw = math.radians({("x", 1): 180.0, ("x", -1): 0.0, ("y", 1): -90.0, ("y", -1): 90.0}[(axis, sign)])
                 cam.pitch = 0.0
+            cam.to_axis(self.viewport.nav["auto_perspective"])
         self.viewport.update()
         self._stage_sync()
 

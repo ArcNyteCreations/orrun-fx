@@ -19,7 +19,7 @@ from .icons import icon
 KEY = "stage/areas/"
 SIDES = (("persp", "Perspective"), ("front", "Front"), ("back", "Back"), ("left", "Left"), ("side", "Right"), ("top", "Top"),
          ("bottom", "Bottom"))
-TURNS = {"back": (-90.0, 0.0), "left": (0.0, 0.0), "bottom": (90.0, -85.9)}  # yaw and pitch of the sides the camera has no word for
+TURNS = {"back": (-90.0, 0.0), "left": (0.0, 0.0), "bottom": (90.0, -90.0)}  # yaw and pitch of the sides the camera has no word for
 
 
 def default_areas(verb: str) -> Areas:
@@ -243,6 +243,7 @@ class AreaLayouts:
                 return
             v.view_now.wants, how = "shot", "front"
         cam = v.camera
+        cam.ortho = cam.on_axis = False
         box = v.scene_bounds()
         if how == "close":
             cam.set_view("front")
@@ -253,6 +254,9 @@ class AreaLayouts:
             cam.yaw, cam.pitch = np.radians(TURNS[how][0]), np.radians(TURNS[how][1])
         elif how in cam.VIEWS and how != "persp":
             cam.set_view(how)
+        if how in TURNS or how in ("front", "side", "top"):
+            cam.to_axis(v.nav["auto_perspective"] or self.quad is not None)  # (Quad View's sides always are)
+            cam.before = False
         if box is not None:
             cam.frame(*box)
             v._fit_room()

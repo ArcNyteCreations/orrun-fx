@@ -11,6 +11,7 @@ F frames the scene.
 
 from __future__ import annotations
 
+import copy
 import math
 import time
 from contextlib import contextmanager
@@ -49,7 +50,7 @@ ORBIT_STEP = 0.008  # radians per pixel of mouse at orbit speed 1
 PAN_STEP = 0.0015  # camera distances per pixel at pan speed 1
 ZOOM_STEP = 0.9  # distance factor per wheel notch at zoom speed 1
 NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": True, "auto_depth": True, "alt_orbit": True,
-       "orbit_selection": False, "zoom_axis": "vertical"}
+       "orbit_selection": False, "auto_perspective": True, "zoom_axis": "vertical"}
 DRAG_START = 5  # px the mouse moves with a button held before it is a drag (Preferences > Editing > Drag Threshold)
 HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
@@ -76,20 +77,70 @@ class OrbitCamera:
         self.yaw = math.radians(58.0)  # front-left three-quarter view
         self.pitch = math.radians(24.0)
         self.distance = 2.5
-        self.fov = math.radians(40.0)
+        self.angle = math.radians(40.0)
+
+    # Orthographic: ``project``, ``ray`` and the drawn picture are exactly parallel. What asks only for a place and an angle
+    # (highlights, how fine a tree is drawn) gets an eye FAR_EYE times further off with a lens as much narrower, which
+    # sees the same picture at the target.
+    FAR_EYE = 250.0
+    DEEP = 50.0  # view distances the picture reaches before and behind the target
+    ortho = False
+    on_axis = False  # a front, side or top view that Auto Perspective made orthographic
+    before = False  # what it was before that
+
+    @property
+    def fov(self) -> float:
+        return 2.0 * math.atan(math.tan(0.5 * self.angle) / self.FAR_EYE) if self.ortho else self.angle
+
+    @fov.setter
+    def fov(self, v: float) -> None:
+        self.angle = v
+
+    def back(self) -> float:
+        """How far off the eye is."""
+        return self.distance * (self.FAR_EYE if self.ortho else 1.0)
+
+    def lens_view(self) -> OrbitCamera:
+        """This view through a lens: itself, or what an orthographic view turns into."""
+        if not self.ortho:
+            return self
+        out = copy.copy(self)
+        out.ortho = False
+        return out
+
+    def wide(self, h: float) -> float:
+        """Pixels a metre is at the target, in a view ``h`` pixels high."""
+        return 0.5 * h / (math.tan(0.5 * self.angle) * self.distance)
+
+    def side(self) -> int | None:
+        """The axis an orthographic view looks straight along (0 X, 1 Y, 2 Z)."""
+        f = np.abs(self.basis()[0])
+        return int(f.argmax()) if self.ortho and f.max() > 1.0 - 1e-6 else None
+
+    def to_axis(self, auto: bool) -> None:
+        """It was turned to a front, side or top view: orthographic, with Auto Perspective on."""
+        if auto:
+            if not self.on_axis:
+                self.before = self.ortho
+            self.ortho = self.on_axis = True
+
+    def off_axis(self) -> None:
+        """It is turned away again."""
+        if self.on_axis:
+            self.ortho, self.on_axis = self.before, False
 
     def _key(self) -> tuple:
         return (self.yaw, self.pitch, self.distance, *np.asarray(self.target, float).tolist())
 
     def eye(self) -> np.ndarray:
-        key = self._key()
+        key = (self.ortho, *self._key())
         memo = self.__dict__.get("_eye")
         if memo is not None and memo[0] == key:
             return memo[1].copy()
         cp = math.cos(self.pitch)
         # view direction: positive pitch looks down at the scene from above
         d = np.array([cp * math.cos(self.yaw), cp * math.sin(self.yaw), -math.sin(self.pitch)])
-        e = self.target - d * self.distance
+        e = self.target - d * self.back()
         self._eye = (key, e.copy())
         return e
 
@@ -99,10 +150,9 @@ class OrbitCamera:
         memo = self.__dict__.get("_basis")
         if memo is not None and memo[0] == key:
             return tuple(v.copy() for v in memo[1])
-        f = self.target - self.eye()
-        f /= np.linalg.norm(f)
-        r = np.cross(f, [0.0, 0.0, 1.0])
-        r /= np.linalg.norm(r)
+        cy, sy, cp, sp = math.cos(self.yaw), math.sin(self.yaw), math.cos(self.pitch), math.sin(self.pitch)
+        f = np.array([cp * cy, cp * sy, -sp])
+        r = np.array([sy, -cy, 0.0])  # level, straight down too
         u = np.cross(r, f)
         self._basis = (key, (f.copy(), r.copy(), u.copy()))
         return f, r, u
@@ -112,6 +162,9 @@ class OrbitCamera:
         f, r, u = self.basis()
         rel = np.atleast_2d(p) - self.eye()
         z = rel @ f
+        if self.ortho:
+            k = self.wide(h)
+            return np.stack([w * 0.5 + (rel @ r) * k, h * 0.5 - (rel @ u) * k], 1), z
         zc = np.maximum(z, 1e-4)
         s = 0.5 * h / math.tan(0.5 * self.fov)
         sx = w * 0.5 + (rel @ r) / zc * s
@@ -122,7 +175,7 @@ class OrbitCamera:
         "persp": (58.0, 24.0),
         "front": (90.0, 0.0),  # looking along +Y
         "side": (180.0, 0.0),  # looking along -X
-        "top": (90.0, 85.9),  # just under the pitch limit
+        "top": (90.0, 90.0),
     }
 
     def pose_now(self) -> tuple:
@@ -143,6 +196,9 @@ class OrbitCamera:
     def ray(self, x: float, y: float, w: int, h: int):
         """Camera ray through a pixel: (origin, unit direction). Inverse of project()."""
         f, r, u = self.basis()
+        if self.ortho:
+            k = self.wide(h)
+            return self.target - f * self.distance * self.DEEP + ((x - w * 0.5) * r + (h * 0.5 - y) * u) / k, f
         s = 0.5 * h / math.tan(0.5 * self.fov)
         d = f + ((x - w * 0.5) / s) * r + ((h * 0.5 - y) / s) * u
         return self.eye(), d / np.linalg.norm(d)
@@ -151,17 +207,19 @@ class OrbitCamera:
         """Keep the picture, and turn, slide and zoom by point ``p``'s distance from now on (Blender's Auto Depth)."""
         e, (f, _r, _u) = self.eye(), self.basis()
         depth = float((np.asarray(p, float) - e) @ f)
-        if np.isfinite(depth) and depth > 1e-4:
+        if self.ortho:
+            if np.isfinite(depth):  # its distance is how much it shows: that stays
+                self.target = e + f * depth
+        elif np.isfinite(depth) and depth > 1e-4:
             self.target, self.distance = e + f * depth, depth
 
     def turn_about(self, p, yaw: float, pitch: float) -> None:
         """Turn to ``yaw`` and ``pitch`` round point ``p``, which stays where it is on the screen."""
-        rel, was = np.asarray(p, float) - self.eye(), self.basis()
+        rel, was = np.asarray(p, float) - self.target, self.basis()
         at = [float(rel @ v) for v in was]
         self.yaw, self.pitch = yaw, pitch
         now = self.basis()
-        eye = np.asarray(p, float) - sum(a * v for a, v in zip(at, now, strict=True))
-        self.target = eye + now[0] * self.distance
+        self.target = np.asarray(p, float) - sum(a * v for a, v in zip(at, now, strict=True))
 
     MIN_FRAME_RADIUS = 0.05  # framing a single point (zero-size bounds) still leaves the camera 5 cm of room
 
@@ -172,7 +230,7 @@ class OrbitCamera:
             return False  # nothing sensible to frame: keep the view
         self.target = (lo + hi) / 2
         radius = max(float(np.linalg.norm(hi - lo)) / 2, self.MIN_FRAME_RADIUS)
-        self.distance = radius / math.sin(0.5 * self.fov) * 1.05  # never 0: pan and zoom divide by it
+        self.distance = radius / math.sin(0.5 * self.angle) * 1.05  # never 0: pan and zoom divide by it
         return True
 
 
@@ -571,7 +629,7 @@ class ViewportControls(ViewPanes):
 
     def view_aim(self, ratio: float) -> dict:
         """{eye, target, fov (degrees)} of a camera that sees what a render of the free view takes: turned to its middle."""
-        cam = self.free_camera if self.looking_through() else self.camera
+        cam = (self.free_camera if self.looking_through() else self.camera).lens_view()
         _x, _y, W, H = self.view_rect()
         x, y, w, h = self.view_picture(ratio)
         eye, d = cam.ray(x + 0.5 * w, y + 0.5 * h, W, H)
@@ -839,6 +897,8 @@ class ViewportControls(ViewPanes):
 
     def floor_seen(self) -> bool:
         """Whether the view draws the floor: not from under it, where it would hide the whole scene (Front view, framed high)."""
+        if getattr(self.camera, "ortho", False) and self.camera.side() in (0, 1):
+            return False  # edge on
         return self.shows_floor() and float(self.camera.eye()[2]) > self.ground_height()
 
     def ground_height(self) -> float:
@@ -897,7 +957,19 @@ class ViewportControls(ViewPanes):
             self.leave_camera()
         with self.glide():
             self.camera.set_view(name)
+            if name == "persp":
+                self.camera.ortho = self.camera.on_axis = False
+            else:
+                self.camera.to_axis(self.nav["auto_perspective"])
             self.frame_all()
+
+    def toggle_ortho(self) -> None:
+        """Between perspective and orthographic (Blender's Numpad 5)."""
+        if self.looking_through():
+            self.leave_camera()
+        self.settle()
+        self.camera.ortho, self.camera.on_axis = not self.camera.ortho, False
+        self.update()
 
     def set_view_lift(self, px: float | tuple[float, float], animate: bool = False) -> None:
         """Lift the shot by ``px`` screen pixels (0: back where it was) by panning the camera along its up axis.
@@ -909,7 +981,7 @@ class ViewportControls(ViewPanes):
         self.settle()
         cam = self.free_camera if self.looking_through() else self.camera  # a shot's camera stays: its frame makes room instead
         h = max(1, self.height())
-        s = 0.5 * h / math.tan(0.5 * cam.fov)  # px per unit of view-plane offset at depth 1 (as in project())
+        s = 0.5 * h / math.tan(0.5 * cam.angle)  # px per unit of view-plane offset at depth 1 (as in project())
         _, r, u = cam.basis()
         # a pinned bench frame (Stage with benches) moves the subject sideways and up into what the shot keeps:
         # px may be (dx, dy), screen px to move the subject by (y down); a plain number lifts it by that many px
@@ -1044,7 +1116,7 @@ class ViewportControls(ViewPanes):
         if not self.nav["auto_depth"] or self.looking_through() or not isinstance(self.camera, OrbitCamera):
             return
         at = self.surface_at(pos)
-        if at is not None and np.linalg.norm(np.asarray(at) - self.camera.eye()) < self.FAR * self.camera.distance:
+        if at is not None and np.linalg.norm(np.asarray(at) - self.camera.lens_view().eye()) < self.FAR * self.camera.distance:
             self.camera.aim_at(at)
             self._pivot = np.asarray(at, float)
 
@@ -1120,6 +1192,7 @@ class ViewportControls(ViewPanes):
         if kind == "orbit":
             k = ORBIT_STEP * self.nav["orbit"]
             yaw, pitch = camera.yaw - dx * k, min(1.5, max(-1.5, camera.pitch + dy * k))  # under the floor too, as in Blender
+            camera.off_axis()
             about = self.orbit_about() if self.nav["orbit_selection"] and self.orbit_about is not None else None
             about = self._pivot if about is None else about
             if about is not None and camera is self.camera:
@@ -1132,7 +1205,7 @@ class ViewportControls(ViewPanes):
             _, r, u = camera.basis()
             k = camera.distance * PAN_STEP * self.nav["pan"]
             if self._pivot is not None and camera is self.camera:  # what was grabbed goes with the mouse
-                k = camera.distance * 2.0 * math.tan(0.5 * camera.fov) / max(1, self.view_height()) * self.nav["pan"]
+                k = camera.distance * 2.0 * math.tan(0.5 * camera.angle) / max(1, self.view_height()) * self.nav["pan"]
             camera.target = camera.target + (-dx * r + dy * u) * k
 
     def zoom_wheel(self, e) -> None:
@@ -1154,7 +1227,7 @@ class ViewportControls(ViewPanes):
             self._pivot = None
             o, d = self._ray(e.position())
             f = self.camera.basis()[0]
-            depth = self.camera.distance / max(float(d @ f), 1e-3)
+            depth = float((self.camera.target - o) @ f) / max(float(d @ f), 1e-3)
             p = o + d * depth
             self.camera.target = p + (self.camera.target - p) * factor
         self.camera.distance *= factor
@@ -1710,7 +1783,8 @@ class ViewportControls(ViewPanes):
         fd = self.field_drag
         x0, y0 = fd["press"]
         dx, dy = e.position().x() - x0, e.position().y() - y0
-        unit = fd["dist"] * 2.0 * math.tan(0.5 * self.camera.fov) / max(1, self.view_height())
+        cam = self.camera
+        unit = (cam.distance if cam.ortho else fd["dist"]) * 2.0 * math.tan(0.5 * cam.angle) / max(1, self.view_height())
         fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
         fd["cursor"] = (e.position().x(), e.position().y())
         if fd["kind"] == "panel":  # a panel line: the stroke's rays, one every few pixels

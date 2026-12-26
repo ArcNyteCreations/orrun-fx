@@ -250,7 +250,7 @@ float4 ground_fs(GridOut i) : SV_Target0 {
         c = shade_snow(G.snow_col.rgb, G.snow_col.w, 0.018, float3(0.3), 0.0, N, V, L, G.key_col.rgb, sh);
     float g = max(grid_lines(i.world.xy, 0.1) * 0.35, grid_lines(i.world.xy, 0.5)) * G.ground_albedo.w;
     c = lerp(c, float3(0.5, 0.5, 0.52), g * 0.18);
-    float d = length(i.world.xy - F.eye.xy);
+    float d = length(i.world.xy - (F.eye.w > 0.0 ? G.ground_centre.xy : F.eye.xy));
     float f = 1.0 - exp(-pow(d / G.fade, 2.0));
     c = lerp(c, sky(normalize(i.world - F.eye.xyz)), clamp(f, 0.0, 1.0));
     return float4(c, 1.0);

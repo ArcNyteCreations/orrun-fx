@@ -261,7 +261,7 @@ class GasVolumePass:
             cur = spy.ShaderCursor(cp.bind_pipeline(k.pipeline))
             self._block(cur, L, key_col, sky, {
                 "depth": depth, "dst": dst, "inv_view_proj": spy.float4x4(np.asarray(inv_view_proj, np.float32)),
-                "eye": spy.float4(*map(float, eye), 0.0), "view": spy.int4(x0, y0, w, h),
+                "eye": spy.float4(*map(float, eye), float(np.allclose(inv_view_proj[3, :3], 0.0, atol=1e-12))), "view": spy.int4(x0, y0, w, h),
                 "mode": 0 if linear else 1, "flash_col": spy.float4(*glow, 0.0),
                 "misc": spy.float4(self.info.medium[0], self.info.ambient, 1.0 if self.software else STEP_VOXELS,
                                    float(frame % 64))}, ground=ground, shadow=share)

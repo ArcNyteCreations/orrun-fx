@@ -16,18 +16,11 @@ import os
 import numpy as np
 
 from ...weather.falling import view_cone
-from .geometry import look_at
+from .geometry import look_at, ortho
 from .raster import State, film_block_defaults, vk_proj
 
 # viewport-only settings (linear light, before AgX); the widget's film_look holds msaa / shadow / supersample
 SUPERSAMPLE_MAX_PX = 2560 * 1440
-
-
-def ortho(l: float, r: float, b: float, t: float, n: float, f: float) -> np.ndarray:
-    m = np.eye(4)
-    m[0, 0], m[1, 1], m[2, 2] = 2 / (r - l), 2 / (t - b), -2 / (f - n)
-    m[0, 3], m[1, 3], m[2, 3] = -(r + l) / (r - l), -(t + b) / (t - b), -(f + n) / (f - n)
-    return m
 
 
 def shadow_offset(radius: float, shadow_n: int) -> float:
@@ -188,7 +181,7 @@ class FilmPass:
             "inv_proj": spy.float4x4(np.linalg.inv(vk_p).astype(np.float32)),
             "zenith": f4(*zen, 0), "horizon": f4(*hor, 0), "ground": f4(*gnd, 0),
             "key_dir": f4(*L, 0), "key_col": f4(*self.key_col(), 0),
-            "ground_centre": f4(float(eye[0]), float(eye[1]), float(view_widget.ground_height()),
+            "ground_centre": f4(*(float(v) for v in (cam.target if cam.ortho else eye)[:2]), float(view_widget.ground_height()),
                                 max(6.0, cam.distance * 6)),
             "ground_albedo": f4(*floor.base_color, 1.0 if view_widget.show_grid else 0.0),
             "proj_xy": f4(float(proj[0, 0]), float(proj[1, 1]), 1.0 / W, 1.0 / H),

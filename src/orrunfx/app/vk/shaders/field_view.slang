@@ -544,6 +544,10 @@ float depth_of(float3 x) {
 DepthTargets field_fs(BoxOut i) {
     DepthTargets t;
     float3 o = F.eye.xyz, d = normalize(i.wpos - F.eye.xyz);
+    if (F.eye.w > 0.0) {
+        d = -F.view[2].xyz;
+        o = i.wpos - d * dot(i.wpos - o, d);
+    }
     if (V.ortho != 0) {
         d = normalize(V.ortho_dir.xyz);
         o = i.wpos - d * dot(V.hi.xyz - V.lo.xyz, float3(1.0)) * 2.0;

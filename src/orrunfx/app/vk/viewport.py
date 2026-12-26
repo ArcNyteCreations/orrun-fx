@@ -18,6 +18,7 @@ Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking
 
 from __future__ import annotations
 
+import math
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -40,7 +41,7 @@ from ...solvers.weather import owner
 from ...weather.falling import view_cone
 from ..view_panes import HEAD
 from ..viewport import OrbitCamera, ViewportControls, quat_to_matrix
-from .geometry import CUBE_EDGES, cube, look_at, perspective
+from .geometry import CUBE_EDGES, cube, look_at, ortho, perspective
 from .raster import OPAQUE, State, make_targets
 
 if TYPE_CHECKING:
@@ -294,11 +295,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye = cam.eye()
         near, far = max(cam.distance * 0.01, 1e-3), cam.distance * 50
         far = max(far, 1.1 * self.weather_view.far(eye))  # (clouds are kilometres off)
+        if cam.ortho:
+            near, far = cam.back() - cam.DEEP * cam.distance, max(cam.back() + cam.DEEP * cam.distance, far)
+            tall = cam.distance * math.tan(0.5 * cam.angle)
+            return eye, look_at(eye, cam.target, tuple(cam.basis()[2])), ortho(-tall * w / h, tall * w / h, -tall, tall, near, far), near, far
         shot = hasattr(cam, "off_centre")  # a scene's camera (app/shot_view.py): it leans, and its picture may sit off the middle
         ox, oy = cam.off_centre(w, h) if shot else (0.0, 0.0)
         proj = perspective(cam.fov, w / h, near, far)
         proj[0, 2], proj[1, 2] = -ox, -oy
-        return eye, look_at(eye, cam.target, tuple(cam.basis()[2])) if shot else look_at(eye, cam.target), proj, near, far
+        return eye, look_at(eye, cam.target, tuple(cam.basis()[2])), proj, near, far
 
     def _solid_fx(self, enc, x0: int, w: int, h: int) -> None:
         """Solid's cavity and outline (shaders/solid_fx.slang) over this view's opaque scene: the raster pass is
@@ -322,14 +327,17 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             kernel = self._fx_kernel = (self.device.create_compute_kernel(prog), prog)
         enc.blit(tmp, col)
         cam = self.camera
+        near, far, flat = max(cam.distance * 0.01, 1e-3), cam.distance * 50, 0.0
+        if cam.ortho:
+            near, far = (v - cam.back() for v in self._camera(w, h)[3:])
+            flat = float(cam.distance)
         with enc.begin_compute_pass() as cp:
             cur = spy.ShaderCursor(cp.bind_pipeline(kernel[0].pipeline))
             x = cur["X"]
             for k, v in {"color": col, "normal": nrm, "depth": dep, "dst": tmp, "view": spy.int4(x0, self.pane_y, w, h),
                          "outline_color": spy.float4(*_rgb("vp.outline"), 0.85),
-                         "px": float(getattr(self, "_frame_scale", 1.0)), "near": max(cam.distance * 0.01, 1e-3),
-                         "far": cam.distance * 50, "cavity": int(bool(self.cavity)), "ridge": float(self.cavity_ridge),
-                         "valley": float(self.cavity_valley), "outline": int(bool(self.outline)), "pad": 0.0}.items():
+                         "px": float(getattr(self, "_frame_scale", 1.0)), "near": near, "far": far, "cavity": int(bool(self.cavity)), "ridge": float(self.cavity_ridge),
+                         "valley": float(self.cavity_valley), "outline": int(bool(self.outline)), "flat": flat}.items():
                 x[k] = v
             cp.dispatch([w, h, 1])
         enc.blit(col, tmp)
@@ -476,7 +484,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R, cam = self.raster, self.camera
         if self.show_grid and not self.shows_sea():
             R.grid(cam.target, max(4.0, cam.distance * 4), _rgb("vp.grid"), _rgb("vp.grid.major"),
-                   max(1.5, cam.distance * 1.2))
+                   max(1.5, cam.distance * 1.2), cam.side(), cam.basis()[0] * cam.distance * (cam.DEEP - 5.0),
+                   10.0 ** math.floor(math.log10(max(cam.distance, 1e-4) * 0.08)) if cam.ortho else 0.1)
 
     def _paint_overlays(self, vp, eye, w, h):
         """Tank, selection, wires and handles: blended on top, depth-tested against the opaque scene (the grid is
@@ -1029,7 +1038,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye, view, proj = self._camera(w, h)[:3]
         lit = self._film is not None
         basis = (-view[2, :3], view[0, :3], view[1, :3])
-        if O.refresh_copies(m, eye, basis, 2.0 * np.arctan(1.0 / abs(proj[1, 1])), w / h, h, outside=0.1 if lit else 0.0,
+        if O.refresh_copies(m, eye, basis, self.camera.fov if self.camera.ortho else 2.0 * np.arctan(1.0 / abs(proj[1, 1])), w / h, h, outside=0.1 if lit else 0.0,
                             wait=getattr(self, "_picture", False)):
             self.update()  # (a better choice for this camera is on its way)
         display = _rgb("geo.display")

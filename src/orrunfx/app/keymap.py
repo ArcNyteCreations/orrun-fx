@@ -104,12 +104,13 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "Ctrl+Num+1", "Back View", "="),
     K("window", "Num+3", "Right View", "="),
     K("window", "Ctrl+Num+3", "Left View", "="),
+    K("window", "Num+5", "Perspective/Orthographic", "="),
     K("window", "Num+7", "Top View", "="),
     K("window", "Ctrl+Num+7", "Bottom View", "="),
     # the same number pad keys with Num Lock off
     *[K("window", keys, word, "=") for keys, word in (
         ("Num+End", "Front View"), ("Ctrl+Num+End", "Back View"), ("Num+PgDown", "Right View"), ("Ctrl+Num+PgDown", "Left View"), ("Num+Home", "Top View"),
-        ("Ctrl+Num+Home", "Bottom View"), ("Num+Del", "Frame Selected"))],
+        ("Ctrl+Num+Home", "Bottom View"), ("Num+Del", "Frame Selected"), ("Num+Clear", "Perspective/Orthographic"))],
     K("viewport", "Right-click", "Object Menu (Add Menu on nothing)", "="),
     K("viewport", "Alt+G", "Clear Location", "="),
     K("viewport", "Alt+R", "Clear Rotation", "="),

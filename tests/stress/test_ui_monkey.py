@@ -513,7 +513,7 @@ def _areas(w, r) -> None:
     i = r.choice(ids)
     r.choice([lambda: c.split(i, r.choice("xy"), r.random(), r.random() < 0.5), lambda: c.close(i),
               lambda: c.swap(i, r.choice(ids)), lambda: c.show(i, r.choice(["view", *c.kinds()])), lay.fill, lay.toggle_quad,
-              lay.reset, lambda: w.viewport.activate(i), lambda: c.resize("", r.uniform(0, 1500)),
+              lay.reset, w.toggle_ortho, lambda: w.set_view(r.choice(["front", "side", "top"])), lambda: w.viewport.activate(i), lambda: c.resize("", r.uniform(0, 1500)),
               lambda: c.kind_menu(i), lambda: c.view_menu(i) if i in c.heads else None])()
 
 

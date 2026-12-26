@@ -13,7 +13,7 @@ struct Frame {
     float4x4 view;
     float4x4 proj;
     float4x4 view_rot;  // the view's rotation (3x3 in a 4x4): view-space normals
-    float4 eye;  // xyz
+    float4 eye;  // xyz; w 1: orthographic
     float4 light;  // xyz: the studio light's direction
     float4 viewport;  // xy: target size in pixels, zw: 1/size
     int lighting;  // Solid: 0 Studio, 1 MatCap, 2 Flat
@@ -118,7 +118,9 @@ struct GridOut { float4 pos : SV_Position; float3 world : TEXCOORD0; };
 GridOut grid_vs(uint vid : SV_VertexID) {
     const float2 c[6] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(-1, 1), float2(1, -1), float2(1, 1) };
     GridOut o;
-    o.world = float3(D.centre.xy + c[vid] * D.extra.x, 0.0);
+    float2 q = c[vid] * D.extra.x;
+    int side = int(D.extra.z);  // 1 across X, 2 across Y: it faces a side or front view
+    o.world = side == 0 ? float3(D.centre.xy + q, 0.0) : side == 1 ? D.centre.xyz + float3(0.0, q) : D.centre.xyz + float3(q.x, 0.0, q.y);
     o.pos = mul(F.view_proj, float4(o.world, 1.0));
     return o;
 }
@@ -131,15 +133,20 @@ float grid_lines(float2 p, float step) {
 
 [shader("fragment")]
 Targets grid_fs(GridOut i) {
-    float a1 = grid_lines(i.world.xy, 0.1);
-    float a2 = grid_lines(i.world.xy, 0.5);
-    float d = length(i.world.xy - F.eye.xy);
+    int side = int(D.extra.z);
+    float2 at = side == 0 ? i.world.xy : side == 1 ? i.world.yz : i.world.xz;
+    float2 mid = side == 1 ? D.centre.yz : side == 2 ? D.centre.xz : F.eye.w > 0.0 ? D.centre.xy : F.eye.xy;
+    float a1 = grid_lines(at, D.extra.w);
+    float a2 = grid_lines(at, D.extra.w * 5.0);
+    float d = length(at - mid);
     float f = exp(-pow(d / D.extra.y, 2.0));
     float3 c = lerp(D.tint.rgb, D.foam.rgb, a2);
     float a = max(a1 * 0.55, a2) * f;
-    float2 ax = abs(i.world.xy) / max(fwidth(i.world.xy), float2(1e-6));
-    if (ax.y < 1.0) { c = float3(0.85, 0.32, 0.38); a = max(a, (1.0 - ax.y) * f); }
-    if (ax.x < 1.0) { c = float3(0.26, 0.78, 0.55); a = max(a, (1.0 - ax.x) * f); }
+    float2 ax = abs(at) / max(fwidth(at), float2(1e-6));
+    float3 across = side == 1 ? float3(0.26, 0.78, 0.55) : float3(0.85, 0.32, 0.38);
+    float3 along = side == 0 ? float3(0.26, 0.78, 0.55) : float3(0.30, 0.52, 0.95);
+    if (ax.y < 1.0) { c = across; a = max(a, (1.0 - ax.y) * f); }
+    if (ax.x < 1.0) { c = along; a = max(a, (1.0 - ax.x) * f); }
     if (a < 0.01) discard;
     Targets t;
     t.color = float4(c, a);

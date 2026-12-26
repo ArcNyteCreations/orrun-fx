@@ -26,7 +26,7 @@ class SavedViews:
         vp = self.win.viewport
         c = vp.camera.orbit() if vp.looking_through() else vp.camera
         return {"target": [float(v) for v in np.asarray(c.target, float)], "distance": float(c.distance), "yaw": float(c.yaw),
-                "pitch": float(c.pitch), "fov": float(c.fov)}
+                "pitch": float(c.pitch), "fov": float(c.angle), "ortho": bool(c.ortho)}
 
     def _free_name(self) -> str:
         names = {v["name"] for v in self.views()}
@@ -55,6 +55,7 @@ class SavedViews:
         c = vp.camera
         c.target, c.distance = np.asarray(v["target"], float), float(v["distance"])
         c.yaw, c.pitch, c.fov = float(v["yaw"]), float(v["pitch"]), float(v["fov"])
+        c.ortho, c.on_axis = bool(v.get("ortho")), False
         vp.update()
         self.win.notice(v["name"], 1500)
         return True

@@ -85,6 +85,10 @@ round of bots and judges on the whole app, and replaces the sideways words, the 
     it for even halves, right-click it for Split, Join and Swap. The Window menu has the same, Toggle Quad View (Ctrl+Alt+Q) and Reset Areas.
   - Every view has a camera, a shading and a camera to look through of its own. **The view under the mouse is the live one**: tools, keys and
     menus work in it, and it has the lighter outline. A tool that holds the mouse stays in its view until it is done.
+  - **Orthographic views** (`OrbitCamera.ortho`): front, side and top views have no perspective, and turning the view brings it back
+    (Preferences > Navigation > Auto Perspective). Numpad 5 switches by hand. In a front or side view the grid faces you, behind everything.
+    `project`, `ray` and the drawn picture are exactly parallel; use them, or `wide()` for pixels a metre. `eye()` and `fov` then
+    give a far eye with a narrow lens, for what only needs a place to look from; `lens_view()` is the same view with perspective.
   - The first view wears the full header. The others have a short one: picker, which view it is, four shadings, axis ball.
   - Ctrl+Space fills the room with the area under the mouse, and again brings all back. With one view it folds the panels away.
   - One view alone fills the window under the glass, and is lifted for an open panel. With several, each has its own room and none is lifted.
