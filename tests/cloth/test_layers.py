@@ -391,21 +391,25 @@ def test_a_refused_start_says_what_runs_through_what():
     assert said.startswith("shirt runs through belt (2 triangles) at (") and "scarf runs" not in said and "itself" not in said
 
 
-def test_two_sides_of_one_garment_pushed_together_are_parted_again():
+def test_one_garment_never_starts_nearer_to_itself_than_it_is_thick():
     """What moves out over an armpit can come nearer to itself than it is thick, and no solver starts from that."""
-    from orrunfx.cloth.layers import CLOSE, _neighbours, _part
+    from orrunfx.cloth.layers import CLOSE, _part
 
     a = np.array([[0, 0, 0], [0.03, 0, 0], [0, 0.03, 0]], float)
-    laid = np.concatenate([a, a + (0, 0, 0.02)])
     tris = np.array([[0, 1, 2], [3, 4, 5]])
-    x = laid.copy()
-    x[3:, 2] = 0.004
-    sheet = {"positions": x, "triangles": tris, "offset": 0.003}
-    assert _part(sheet, _neighbours(tris, 6), laid)
-    assert not _part(sheet, _neighbours(tris, 6), laid)
-    assert np.linalg.norm(x[3:] - x[:3], axis=1).min() > 0.006 + 0.9 * CLOSE
-    as_cut = {"positions": laid[:3] * 0.1, "triangles": tris[:1], "offset": 0.003}  # cut this close: left alone
-    assert not _part(as_cut, _neighbours(tris[:1], 3), laid[:3] * 0.1)
+    for over in ((0.0, 0.0, 0.004), (0.008, 0.007, 0.002)):  # points over points, and a corner over a face
+        x = np.concatenate([a, a + over])
+        sheet = {"positions": x, "triangles": tris, "offset": 0.003}
+        assert _part(sheet)
+        assert any(not _part(sheet) for _ in range(20))
+        assert np.ptp(x[:, 2]) > 0.006 + 0.9 * CLOSE
+    # cut into pieces finer than it is thick, and pushed together a little: back to as far apart as in the pattern, no further
+    strip = np.array([[0, 0, 0], [0.03, 0, 0], [0, 0.0064, 0], [0.03, 0.0064, 0]], float)
+    y = strip * (1.0, 0.9, 1.0)
+    sheet = {"positions": y, "triangles": np.array([[0, 1, 1 + 1], [1, 3, 2]]), "offset": 0.003, "rest": strip}
+    for _ in range(20):
+        _part(sheet)
+    assert 0.0062 < np.ptp(y[:, 1]) < 0.0066
 
 
 def test_a_belt_passes_under_a_sleeve_that_hangs_in_its_way():

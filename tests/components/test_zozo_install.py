@@ -44,3 +44,17 @@ def test_a_file_with_the_published_hash_installs(tmp_path, monkeypatch):
     _serve(monkeypatch, data, hashlib.sha256(data).hexdigest())
     root = cloth_zozo.install(str(tmp_path), tag="zozo-test")
     assert root.endswith("zozo") and (tmp_path / ".orrunfx-zozo").read_text().endswith(".zip")
+
+
+def test_the_pinned_release_is_fetched_without_asking_githubs_api(tmp_path, monkeypatch):
+    """GitHub answers 403 to an address that asks its API too often; the list already names the pinned files."""
+    asked = []
+
+    def urlopen(req, timeout=None):
+        asked.append(req.full_url)
+        return io.BytesIO(_zip())
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    with pytest.raises(fetch.DownloadError, match="nothing was unpacked"):  # the pinned hash still holds
+        cloth_zozo.install(str(tmp_path))
+    assert len(asked) == 1 and "/releases/download/zozo-" in asked[0] and "api.github.com" not in asked[0]

@@ -955,6 +955,7 @@ class ZozoClothSolver:
             m = self._pose_matrix(box, 0.0)
             obstacles.append(box_obstacle(m[:3, 3], box.half_extents, m[:3, :3]))
         sheets = [{"name": g.name, "positions": meshes[g.name].positions, "triangles": meshes[g.name].triangles,
+                   "rest": np.column_stack([meshes[g.name].rest, 1e3 * np.asarray(meshes[g.name].vertex_panel)]),  # (panels far from each other)
                    "layers": vertex_layers(g, meshes[g.name].vertex_panel) + 10 * (g.name not in self.starts), "resolution": g.resolution,
                    "offset": g.contact_offset, "worn": g.name in self.starts} for g in garments]  # fmt: skip
         self.layer_push = lay_over(sheets, obstacles)
@@ -1711,6 +1712,9 @@ def install(dest: str, tag: str = "", token: str | None = None) -> str:
                     if not x["draft"] and x["tag_name"].startswith(RELEASE_TAG_PREFIX)]  # fmt: skip
         releases += [x for x in listed(f"{UPSTREAM_RELEASES}?per_page=50")
                      if not x["draft"] and not x["tag_name"].startswith("addon")]  # fmt: skip
+    elif tag == comp.tag and comp.asset_sha256:  # the list names its files: GitHub's API, which refuses an address that asks often, isn't needed
+        base = f"https://github.com/{comp.repo}/releases/download/{tag}"
+        releases = [{"tag_name": tag, "assets": [{"name": n, "browser_download_url": f"{base}/{n}"} for n in comp.asset_sha256]}]
     else:
         base = RELEASES if tag.startswith(RELEASE_TAG_PREFIX) else UPSTREAM_RELEASES
         releases = [listed(f"{base}/tags/{tag}")]
