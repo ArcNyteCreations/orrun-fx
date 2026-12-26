@@ -443,3 +443,16 @@ def test_names_and_bindings_reach_every_kind_of_piece(engine):
         assert g.name == f"o_{piece['name']}" and bool(g.bindings) == ("binding" in piece)
     with pytest.raises(CommandError, match="belt takes no name"):
         engine.dress(outfit={"name": "o", "pieces": [{"kind": "belt", "name": "sash"}]}, character="Ann")
+
+
+def test_a_fit_is_kept_when_the_project_folder_moves():
+    from orrunfx.core.commands import Engine
+    from orrunfx.scene.scene import Character
+
+    e = Engine()
+    r = {"name": "o", "character": "Ann", "at": [0.0, 0.0, 0.0], "spec": {}, "pieces": [], "fit": {}}
+    keys = []
+    for at in ("/film/people/ann_v001/ann.usda", "D:\\work\\people\\ann_v001\\ann.usda", "/film/people/ann_v002/ann.usda"):
+        e.scene.characters = [Character("Ann", package=at)]
+        keys.append(W.key_of(e.scene, r))
+    assert keys[0] == keys[1] != keys[2]

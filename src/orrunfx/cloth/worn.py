@@ -229,7 +229,8 @@ def key_of(scene, r: dict) -> str:
 
     c = person(scene, r)
     pieces = set(r["pieces"])
-    what = {"body": c.package if c else "", "pieces": [cut(o) for o in _objects(scene, r)],
+    body = "/".join(c.package.replace("\\", "/").split("/")[-2:]) if c else ""  # its version and name: a project folder may move
+    what = {"body": body, "pieces": [cut(o) for o in _objects(scene, r)],
             "ties": [asdict(a) for a in ties(scene, r, pieces)],
             **({"armor": c.armor} if c and over_armor(scene, r) else {})}
     return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode()).hexdigest()[:24]
