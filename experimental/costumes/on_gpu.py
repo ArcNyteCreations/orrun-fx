@@ -17,11 +17,9 @@ where = subprocess.run([sys.executable, "-m", "orrunfx.solvers.cloth_zozo", "ins
                        check=True, capture_output=True, text=True).stdout.strip().splitlines()[-1]  # fmt: skip
 env = {**os.environ, "ORRUNFX_ZOZO_ROOT": where, "PYTHONUTF8": "1"}
 code = 0
-for line in (HERE / "cases.txt").read_text(encoding="utf-8").splitlines():
-    if line.strip():
-        code |= subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--out", str(out), *line.split()], env=env, check=False).returncode
-show = [out / f"{c}-woman.orrun" for c in ("coat", "gambeson", "tabard", "cloak", "layers", "mail")]
-show = [str(f) for f in show if f.exists()]
-if show:
-    code |= subprocess.run([sys.executable, str(HERE / "pictures.py"), *show], env={**env, "ORRUNFX_SHOT_DIR": str(out)}, check=False).returncode
+for i, line in enumerate(x for x in (HERE / "cases.txt").read_text(encoding="utf-8").splitlines() if x.strip()):
+    code |= subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--out", str(out), *line.split()], env=env, check=False).returncode
+    if i == 0:  # pictures before the other people: a run that is cut short still brings them back
+        show = [out / f"{c}-woman.orrun" for c in ("coat", "gambeson", "tabard", "cloak", "layers", "mail")]
+        code |= subprocess.run([sys.executable, str(HERE / "pictures.py"), *(str(f) for f in show if f.exists())], env={**env, "ORRUNFX_SHOT_DIR": str(out)}, check=False).returncode
 raise SystemExit(code)

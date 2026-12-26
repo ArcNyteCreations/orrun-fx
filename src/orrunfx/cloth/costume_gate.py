@@ -134,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", default=",".join(COSTUMES))
     ap.add_argument("--who", default="woman")
     ap.add_argument("--resolution", type=float, default=0.03)
+    ap.add_argument("--minutes", type=float, default=60.0, help="stop a fit that takes longer")
     ap.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     out = Path(a.out or tempfile.mkdtemp(prefix="costumes"))
@@ -150,8 +151,11 @@ def main(argv: list[str] | None = None) -> int:
     for who in a.who.split(","):
         for costume in a.only.split(","):  # each in its own process: one that dies takes no other with it
             t = time.time()
-            code = subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--one", "--only", costume, "--who", who, "--out", str(out),
-                                   "--resolution", str(a.resolution)], check=False).returncode  # fmt: skip
+            try:
+                code = subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--one", "--only", costume, "--who", who, "--out", str(out),
+                                       "--resolution", str(a.resolution)], check=False, timeout=60 * a.minutes).returncode  # fmt: skip
+            except subprocess.TimeoutExpired:
+                code = f"none: over {a.minutes:g} minutes"
             f = out / f"{costume}-{who}.json"
             faults = json.loads(f.read_text(encoding="utf-8"))["faults"] if f.exists() else [f"stopped with code {code}"]
             bad += bool(faults)

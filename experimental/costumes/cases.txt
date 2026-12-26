@@ -1,2 +1,2 @@
---who woman
---who man,child,elder --only tunic,layers,cloak,mail
+--who woman --minutes 12
+--who man,child,elder --only tunic,layers,cloak,mail --minutes 12

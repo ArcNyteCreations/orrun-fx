@@ -61,7 +61,7 @@ def picture(scene: str) -> int:
 
 
 def main() -> int:
-    if sys.argv[1] == "--one":
+    if sys.argv[1:2] == ["--one"]:
         return picture(sys.argv[2])
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     if sys.platform == "win32":
