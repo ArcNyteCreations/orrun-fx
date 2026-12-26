@@ -24,6 +24,7 @@ ACT_EDITS = ("character_motion", "character_pose", "character_walk_to", "charact
 ACT_COMMANDS = ACT_READS + ACT_EDITS
 SETTLE = 8  # frames over which what the fitting can't take over from the pose before goes
 PERSONAL = 0.9  # metres between two people who walk up to each other
+MOVING = 0.25  # metres a second the hips go at least when someone is on the move, not standing
 CLEAR = 0.45  # metres kept from an object walked up to
 
 
@@ -40,6 +41,7 @@ class _Mover:
     q: np.ndarray
     was: M.Acting
     start: np.ndarray  # (x, y) of the hips
+    came: M.Acting  # ``was``, and if they are on the move the two frames before it
 
 
 def _nice(x) -> list[float]:
@@ -118,7 +120,13 @@ class ActingCommands:
             q = np.asarray(pose_dofs(lim, pose_at(bare, t, lim)), float).reshape(-1)
             q = np.clip(q, lim.range_lo, lim.range_hi)
             was = M.now(b, q, root)
-        return _Mover(c, lim, b, fps, t, fresh, q, was, start)
+        came = was
+        if not fresh and t - 2 / fps >= min(times) - 1e-6:
+            before = [M.now(b, pose_dofs(lim, pose_at(bare, x, lim)), root_at(bare, x)) for x in (t - 2 / fps, t - 1 / fps)]
+            if np.linalg.norm(was.pel[0, :2] - before[0].pel[0, :2]) * fps / 2 > MOVING:
+                came = M.cat([*before, was])
+                came.yaw = np.unwrap(came.yaw)
+        return _Mover(c, lim, b, fps, t, fresh, q, was, start, came)
 
     def _move(self, m: _Mover, a: M.Acting, label: str, release: bool = False) -> dict[str, Any]:
         """Fit ``a`` to the body and write it as keys from the mover's frame; what was there after it goes."""
@@ -396,7 +404,7 @@ class ActingCommands:
                     1.0, _number("distance", distance, 0.0, 100.0) / max(float(np.linalg.norm(d)), 1e-9)
                 )
             yaw = self._facing(m, facing, spot)
-        a = M.walk(m.body, m.was, np.array([*way, spot]), yaw, m.fps, gait, k)
+        a = M.walk(m.body, m.came, np.array([*way, spot]), yaw, m.fps, gait, k)
         skip = {name, *([target] if isinstance(target, str) else [])}
         met = self._in_the_way(m, a, skip)  # (before the edit, which drops what was simulated)
         out = self._move(m, a, f"{name} goes to {target if isinstance(target, str) else 'a place'}", release=True)
@@ -465,7 +473,7 @@ class ActingCommands:
         if yaw is None:
             raise _err("the target is where they stand; there is nothing to turn to")
         y0 = float(m.was.yaw[0])
-        a = M.step_over(m.body, m.was, m.was.pel[0, :2], y0 + M.wrap(yaw - y0), m.fps)
+        a = M.step_over(m.body, m.came, m.was.pel[0, :2], y0 + M.wrap(yaw - y0), m.fps)
         return self._move(m, a, f"{name} turns", release=True)
 
     def character_sit_on(self, name: str, seat: list | str, frame: float | None = None, seconds: float = 2.0,
@@ -513,17 +521,15 @@ class ActingCommands:
         stand = M.seat_spot(b, spot, yaw)
         parts, was = [], m.was
         try:
+            y0 = float(was.yaw[0])
             if np.linalg.norm(stand - here) > 0.35 * b.leg:
-                front = stand + 0.3 * b.leg * fwd
+                front = stand + 0.2 * b.leg * fwd
                 if foot is not None:
                     way = places.around(here, front, foot, 0.25)
-                parts.append(M.walk(b, was, np.array([*way, front]), None, m.fps, gait))
-                was = parts[-1][-1]
-            y0 = float(was.yaw[0])
-            yaw = y0 + M.wrap(yaw - y0)
-            if np.linalg.norm(stand - was.pel[0, :2]) > 0.03 or abs(yaw - y0) > 0.08:
-                parts.append(M.step_over(b, was, stand, yaw, m.fps))
-                was = parts[-1][-1]
+                parts.append(M.walk(b, m.came, np.array([*way, front]), yaw, m.fps, gait, spot=stand))
+            elif np.linalg.norm(stand - was.pel[0, :2]) > 0.03 or abs(M.wrap(yaw - y0)) > 0.08:
+                parts.append(M.step_over(b, was, stand, y0 + M.wrap(yaw - y0), m.fps))
+            was = parts[-1][-1] if parts else was
             parts.append(M.sit(b, was, spot, m.fps))
             sat = sum(len(p) - 1 for p in parts)
             if stay:
