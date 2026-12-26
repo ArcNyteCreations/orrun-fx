@@ -413,3 +413,15 @@ def test_a_coats_front_is_interfaced(people):
     assert e.scene.garments[0].interfacing == 0.0
     with pytest.raises(OutfitError, match="interfacing"):
         Outfit.from_dict({"pieces": [{**COAT, "interfacing": 0.5}]})
+
+
+def test_a_coat_is_cut_wider_for_what_is_under_it(people):
+    e = engine_with(people, "Ann")
+
+    def coat(under):
+        e.dress(outfit={"pieces": [*under, {**COAT, "name": "coat"}]}, character="Ann")
+        g = next(g for g in e.scene.garments if g.name.endswith("_coat"))
+        return {p.name: np.ptp(np.asarray(p.outline), axis=0)[0] for p in g.panels}
+
+    alone, over = coat([]), coat([{"kind": "top", "name": "gambeson", "quilt": 0.04, "material": "canvas", "sleeves": "long"}])
+    assert 0.02 < over["back"] - alone["back"] < 0.08 and 0.03 < over["sleeve_l"] - alone["sleeve_l"] < 0.12

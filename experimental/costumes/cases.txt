@@ -1,3 +1,1 @@
---who woman --only knight --minutes 45
---who woman --only cloak,layers --minutes 40
---who woman --only jacket --minutes 25
+--who woman --only knight --minutes 50

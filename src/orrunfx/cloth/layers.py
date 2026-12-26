@@ -235,6 +235,37 @@ def _wrap(sheet: dict, worn: Sequence[dict]) -> float:
     return float(step.max())
 
 
+CLOSE = 1.5e-3  # solvers keep two sheets a millimetre apart, and start from nothing closer [m]
+
+
+def _too_close(sheets: Sequence[dict], at: np.ndarray) -> np.ndarray:
+    """Which points (of all sheets, ``at``: where each begins) of what is put on now lie closer to what is worn than the solver can start from."""
+    from scipy.spatial import KDTree
+
+    close = np.zeros(at[-1], bool)
+    for s, a in zip(sheets, at, strict=False):
+        if s.get("worn"):
+            continue
+        x, t = np.asarray(s["positions"], float), np.asarray(s["triangles"], np.int64)
+        for w in (w for w in sheets if w.get("worn")):
+            y, u = np.asarray(w["positions"], float), np.asarray(w["triangles"], np.int64)
+            need = float(s["offset"]) + float(w["offset"]) + CLOSE
+            for (p, tp, q, tq), mine in (((x, t, y, u), True), ((y, u, x, t), False)):  # points and the middles of edges against triangles
+                e = np.unique(np.sort(np.concatenate([tp[:, [0, 1]], tp[:, [1, 2]], tp[:, [2, 0]]]), axis=1), axis=0)
+                spots, ends = np.concatenate([p, 0.5 * (p[e[:, 0]] + p[e[:, 1]])]), np.concatenate([np.repeat(np.arange(len(p))[:, None], 2, 1), e])
+                size = float(np.linalg.norm(q[tq] - q[tq].mean(1, keepdims=True), axis=2).max())
+                some = np.flatnonzero(KDTree(q).query(spots, distance_upper_bound=2.0 * size + need)[0] < np.inf)
+                if not len(some):
+                    continue
+                on = closest_on_triangles(spots[some], q, tq)
+                bad = np.linalg.norm(spots[some] - on, axis=1) < need
+                if mine:
+                    close[a + ends[some[bad]].ravel()] = True
+                elif bad.any():
+                    close[a + KDTree(x).query(on[bad], k=3)[1].ravel()] = True
+    return close
+
+
 def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.ndarray]] = ()) -> dict[str, float]:
     """:func:`stack_layers`, with more room until nothing new goes through what is worn already: draped cloth stands out in folds, and a flat
     piece laid over their points can still cut through a fold between them. Returns the push given to each garment [m]."""
@@ -252,9 +283,11 @@ def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.nd
     webs = [None if s.get("worn") else _neighbours(s["triangles"], len(s["positions"])) for s in sheets]
     for _ in range(MOST_STEPS):
         cut = folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new)
-        if not cut.any():
-            break
         hit = np.bincount(tris[cut].ravel(), minlength=at[-1]) > 0
+        if not cut.any():
+            hit = _too_close(sheets, at)
+            if not hit.any():
+                break
         for s, web, a in zip(sheets, webs, at, strict=False):
             here = hit[a : a + len(s["positions"])]
             if web is None or not here.any():

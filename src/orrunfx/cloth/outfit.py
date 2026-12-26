@@ -633,8 +633,9 @@ class Block:
 CUFF = 0.07  # how tall a cuff is, on a person 1.75 m tall [m]
 
 
-def block(o: Outfit, p: Piece, f: Frame) -> Block:
-    W = o.body.chest / 2 + FITS[p.fit]
+def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -> Block:
+    """``trunk``, ``arm``: how thick the tops worn under this one are there [m]; it is cut that much wider, as a coat is for a jacket."""
+    W = o.body.chest / 2 + FITS[p.fit] + math.pi * trunk
     z_top = f.z_shoulder + 0.04
     z_hem = f.hem_z(p.length or "hip")
     # the length is measured down the front from the shoulder seam, which ends up on top of the
@@ -644,11 +645,11 @@ def block(o: Outfit, p: Piece, f: Frame) -> Block:
     neck_half = {"round": 0.08, "v": 0.08, "boat": 0.12}[p.neckline] * o.body.height / 1.75
     base = f.neck_base()
     if base is not None:  # the opening clears the neck where it meets the shoulders, or the whole garment hangs from it
-        neck_half = max(neck_half, base + (0.022 if p.collar == "none" else 0.034))  # a collar has to go round the neck's foot, closed
+        neck_half = max(neck_half, base + (0.022 if p.collar == "none" else 0.034) + trunk)  # a collar has to go round the neck's foot, closed
     sleeves = p.sleeves != "none"
     # shoulder point: with sleeves just past the body's edge, so the cap sits on the arm; without, just
     # inside it, so the shoulder seam does not catch on the arm while it closes
-    shoulder_x = f.torso[0] + ((0.035 if base is None else 0.045) if sleeves else -0.012)
+    shoulder_x = f.torso[0] + ((0.035 if base is None else 0.045) if sleeves else -0.012) + trunk
     inset = max(0.02, W / 2 - shoulder_x)
     # the shoulder seam slopes as the shoulders do: cut squarer, it hangs from the shoulder's tip and stands open at the neck
     drop, high, low = 0.03, f.shoulder_top(neck_half), f.shoulder_top(W / 2 - inset)
@@ -656,12 +657,12 @@ def block(o: Outfit, p: Piece, f: Frame) -> Block:
         drop = min(max(high - low, 0.03), 0.12)
     # sleeve cut first: the armhole is drafted to take the sleeve cap
     arm_perim = 8 * f.arm_r
-    wc = arm_perim * {"fitted": 1.2, "regular": 1.3, "loose": 1.5}[p.sleeve_fit or p.fit]
+    wc = arm_perim * {"fitted": 1.2, "regular": 1.3, "loose": 1.5}[p.sleeve_fit or p.fit] + 2 * math.pi * arm
     cap_h = 0.08
     wrist = wc * (0.85 if p.sleeves == "long" else 0.97)
     scale = o.body.height / 1.75
     if base is not None:  # a real shoulder: the armhole goes round it with room to move, and the sleeve's cap is cut to the armhole
-        half = (ARMHOLE * o.body.chest + ARMHOLE_EASE[p.fit] * scale) / 2
+        half = (ARMHOLE * o.body.chest + ARMHOLE_EASE[p.fit] * scale) / 2 + math.pi * max(trunk, arm)
         cap_h = min(max(math.sqrt(max(half * half - wc * wc / 4, 0.0)), cap_h), 0.13 * scale)
         wc = max(wc, 2 * math.sqrt(half * half - cap_h * cap_h))
     cap = math.hypot(wc / 2, cap_h)

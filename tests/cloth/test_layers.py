@@ -362,3 +362,15 @@ def test_a_belt_goes_round_the_folds_of_draped_cloth(beside):
     far = np.linalg.norm(belt[:, :2], axis=1)
     assert far.max() < 0.23  # round the folds, not round the sleeve
     assert np.ptp(far[np.abs(turn - turn[5]) < 1e-9]) < 1e-6  # its two edges stay one above the other
+
+
+def test_a_belt_is_laid_no_closer_than_the_solver_starts_from():
+    """Clear of the coat, but nearer than the coat's own thickness: it moves out until there is room."""
+    from orrunfx.cloth.layers import CLOSE, closest_on_triangles, lay_over
+
+    coat, ct, _ = tube(0.17)
+    belt, bt, _ = tube(0.172, 1.0, 1.25, h=0.013)  # (taller than a band, so it is not wrapped)
+    sheets = [dict(name=n, positions=x, triangles=t, layers=np.full(len(x), k), resolution=0.02, offset=0.003 * (n == "coat"), worn=n == "coat")
+              for k, (n, x, t) in enumerate((("coat", coat, ct), ("belt", belt, bt)))]  # fmt: skip
+    lay_over(sheets, [])
+    assert np.linalg.norm(belt - closest_on_triangles(belt, coat, ct), axis=1).min() >= 0.003 + CLOSE - 1e-9

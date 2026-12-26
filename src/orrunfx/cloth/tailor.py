@@ -78,10 +78,25 @@ def belted(f: O.Frame, prof: O.Profile, out: O.Built) -> None:
         prof.add(lambda vv, z=z, half=half: z - half + np.asarray(vv), lambda vv, r=r: np.full(np.shape(vv), r), np.linspace(0.0, 2 * half, 5))
 
 
+def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
+    """How thick the tops already made are, one on the other, round the trunk and round the arms [m]. A person's only: a mannequin's outfits
+    keep the cut they always had."""
+    if not o.character:
+        return 0.0, 0.0
+    made, trunk, arm = {g.name for g in out.garments}, 0.0, 0.0
+    for q in o.pieces:
+        if q is p or q.kind != "top" or f"{o.name}_{q.name or 'top'}" not in made:
+            continue
+        thick = 0.012 if q.quilt else 0.008 if (q.material or "").startswith("mail") else mats.sheet(q.material or O.DEFAULT_SHEET["top"]).thickness + 0.002  # (and its folds)
+        trunk += thick
+        arm += thick if q.sleeves != "none" and q.sides != "open" else 0.0
+    return trunk, arm
+
+
 def tops(o: O.Outfit, pieces: list[O.Piece], f: O.Frame, prof: O.Profile, out: O.Built, under: float = 0.0) -> float:
     """Tops, inner ones first. ``under``: the radius of the widest sleeve already there. Returns the widest now."""
     for p in pieces:
-        b = O.block(o, p, f)
+        b = O.block(o, p, f, *_padding(o, p, out))
         own = 0.0
         if p.sleeves != "none":
             reach = max(f.arm_reach(s, 0.05, 0.05 + b.sleeve + b.cap_h) for s in ("l", "r"))

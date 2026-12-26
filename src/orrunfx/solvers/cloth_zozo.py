@@ -739,7 +739,12 @@ class ZozoClothSolver:
             for zo, key, keys in self._anims:
                 ts, vs = zip(*keys, strict=True)
                 zo.set_param_anim(key, np.interp(times, ts, vs).tolist())
-        fixed = zs.build()
+        try:
+            fixed = zs.build()
+        except (RuntimeError, ValueError) as e:
+            if "too close" not in str(e) and "self-intersection" not in str(e):
+                raise
+            raise RuntimeError(f"{e} Nearest to each other: {self._nearest_pairs(garments, meshes)}") from None
         ses = app.session.create(fixed)
         g = list(scene.settings.gravity)
         frames = int(math.ceil(self.max_seconds * self.fps)) + 1
@@ -954,6 +959,24 @@ class ZozoClothSolver:
                    "offset": g.contact_offset, "worn": g.name in self.starts} for g in garments]  # fmt: skip
         self.layer_push = lay_over(sheets, obstacles)
         return meshes
+
+    def _nearest_pairs(self, garments: list[Garment], meshes: dict) -> str:
+        """Which things start nearest to each other, and where: what to look at when the solver refuses a start."""
+        from ..cloth.layers import closest_on_triangles
+
+        things = [(g.name, np.asarray(meshes[g.name].positions, float), np.asarray(meshes[g.name].triangles), g.contact_offset) for g in garments]
+        for h in self._carried(garments, meshes):
+            v, f, _ = hardware_mesh(h)
+            things.append((h.name, v @ euler_matrix(h.rotation).T + np.asarray(h.position, float), np.asarray(f, int), 0.0))
+        skins = [(n, np.asarray(b[1][0], float), np.asarray(b[2]), 0.0) for n, b in self.bodies.items()]
+        found = []
+        for i, (n, x, _t, off) in enumerate(things):
+            for j, (m, y, u, off2) in enumerate([*things, *skins]):
+                if i != j and len(u):
+                    d = np.linalg.norm(x - closest_on_triangles(x, y, u), axis=1) - off - off2
+                    k = int(np.argmin(d))
+                    found.append((float(d[k]), f"{n} and {m} {1e3 * d[k]:.1f} mm at ({x[k][0]:.2f}, {x[k][1]:.2f}, {x[k][2]:.2f})"))
+        return "; ".join(w for _, w in sorted(found)[:4])
 
     def _carried(self, garments: list[Garment], meshes: dict) -> list:
         """The hardware, with what is put on now moved along with the cloth it lies at: a belt laid out wider takes its buckle with it."""
