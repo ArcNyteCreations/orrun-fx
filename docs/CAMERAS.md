@@ -158,6 +158,7 @@ and colour settings below, so it looks like the final.
 | Cameras: 3D: depth point plane | `stereo_plane` | As it says | off | Convergence Plane |
 | Cameras: 3D: what both eyes see | `stereo_volume` | As it says | off | Convergence Volume |
 | Cameras: 3D: look with | `eye` | middle, left, right, red cyan glasses | middle | Stereo 3D eye |
+| Lamps: Show lamps | `lamps` | Draws every lamp where it stands; a click picks it | on | Extras |
 | Picture: Picture | `picture` | A file, a numbered sequence (name_####.png) or a video: a storyboard or real footage to match | empty | Background Images |
 | Picture: In front | `picture_front` | As it says | off | Depth |
 | Picture: Strength | `picture_strength` | As it says | 0.5 | Opacity |
