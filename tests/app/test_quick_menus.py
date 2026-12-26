@@ -2,9 +2,14 @@
 # ruff: noqa: F811 (the fixtures `app` and `w` are imported)
 """Fewer clicks: the right-click menu in the view, typing to search a menu, keys shown in the menus, Blender's view and clear keys."""
 
+import os
+import sys
+from pathlib import Path
+
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea, QTabWidget
 from orrunfx.app.main_window import STAGE_DRAWERS
@@ -13,8 +18,20 @@ from test_object_ops import add, app, at, key, middle, settle, w  # noqa: F401 -
 from test_several_objects import two
 
 
+@pytest.fixture()
+def letters(app):
+    """Windows' own letters: its test machines run Qt with no fonts, and every letter is then a box twice as wide."""
+    folder = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Fonts"
+    names = ("segoeui.ttf", "segoeuib.ttf", "consola.ttf") if sys.platform == "win32" else ()
+    ids = [QFontDatabase.addApplicationFont(str(folder / n)) for n in names]
+    yield
+    for i in ids:
+        if i >= 0:
+            QFontDatabase.removeApplicationFont(i)
+
+
 @pytest.fixture(autouse=True)
-def no_menu_left(w):
+def no_menu_left(letters, w):  # the letters first: a window measures its words as it is made
     yield
     while (m := QApplication.activePopupWidget()) is not None:
         m.close()
