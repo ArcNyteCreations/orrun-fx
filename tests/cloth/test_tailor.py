@@ -382,9 +382,15 @@ def test_a_knights_cloth(people):
     assert len(q.outline) > 60 and len(build(cloak).triangles) > 1000
     x = build(scarf).positions
     others = np.concatenate([build(g).positions for n, g in made[0].items() if n != "scarf"])
-    r = np.hypot(*(others[:, :2] - x[:, :2].mean(0)).T)
-    near = np.abs(r - 0.15) < 0.03
-    assert x[:, 2].min() > others[near, 2].max()  # it starts above everything it will lie on
+    tall = e.scene.outfits[0]["spec"]["body"]["height"]
+    assert 0.78 * tall < x[:, 2].min() < x[:, 2].max() < 0.96 * tall  # on the shoulders, below the eyes: round the head it caught on the face
+    assert others[:, 2].max() > x[:, 2].max()  # though the cloak is laid out higher: they are sewn on one after the other
+    assert scarf.shrink_weft < 0.9  # cut wide enough for the chin, it draws in round the neck
+    e.dress(words.replace("cloak", "cloak thrown back"), character="Ann")
+    back = next(g for g in e.scene.garments if g.name.endswith("_cape"))
+    y = build(back).positions[np.asarray(build(back).vertex_panel) == 0]
+    chest = np.concatenate([build(g).positions for g in e.scene.garments if g.name.endswith("_hauberk")])
+    assert y[:, 1].min() > np.median(chest[:, 1])  # behind the arms, the front free
 
 
 @pytest.mark.parametrize("pieces", [

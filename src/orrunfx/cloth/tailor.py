@@ -25,6 +25,8 @@ AJAR = 0.012  # an open front's edges start this far either side of it
 COLLAR = 5.0  # how many times stiffer than its fabric a collar is, as it is sewn double with interfacing between
 EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
 PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
+SCARF = 0.20  # [m] a scarf's height on its slant, for someone 1.75 m tall
+SCARF_ROUND = 1.6  # how far round it is, over the neck
 GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
 
@@ -524,7 +526,7 @@ def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) 
 
 def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     """A cloak all round the shoulders, open down the front, gathered into a neckband that a clasp holds shut, with or without a hood. A plain
-    cape is the same with less of the front covered.
+    cape is the same with less of the front covered, and one that is thrown back hangs from the back of the neckband, behind the arms.
     Nothing pins it: it hangs from the neck and rests on the shoulders."""
     mat = p.material or O.DEFAULT_SHEET["cape"]
     sc = o.body.height / 1.75
@@ -555,12 +557,12 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
             z_top = max(z_top, float(np.max(z[near] + (r[near] + 0.02 - r_top) / math.tan(lean))))
     slant = (z_top - z_hem) / math.cos(lean)
     slant = min(slant, (f.z_shoulder - z_hem) + 0.16 * sc)  # as long as it will hang, not as far as the cone reaches
-    rho_t, half = r_top / k, math.radians(140.0 if p.around else 110.0)
+    rho_t, half = r_top / k, math.radians(78.0 if p.swept else 140.0 if p.around else 110.0)
     rho_b = rho_t + slant
     phi = k * half
-    m = 16
-    hem = [(rho_b * math.sin(a), rho_b - rho_b * math.cos(a)) for a in np.linspace(-phi, phi, m + 1)]
-    top = [(rho_t * math.sin(a), rho_b - rho_t * math.cos(a)) for a in np.linspace(phi, -phi, m + 1)]
+    m, held = 16, 8 if p.swept else 16  # the neckband's edges, and how many of them, about the middle of the back, hold the cloak
+    hem = [(rho_b * math.sin(a), rho_b - rho_b * math.cos(a)) for a in np.linspace(-phi, phi, held + 1)]
+    top = [(rho_t * math.sin(a), rho_b - rho_t * math.cos(a)) for a in np.linspace(phi, -phi, held + 1)]
     body = O._wrap_panel("cloak", hem + top, mat, f, False, k * rho_b, rho_b, slant, z_top)
     panels, seams = [body], []
     # the neckband: as long as the neck, the cloak's top gathered into it
@@ -570,8 +572,8 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     r_band = max(r_top, neck / (2 * math.pi * 0.93))
     panels.append(O._wrap_panel("neckband", band, mat, f, False, r_band, None, tall, z_top + 0.012 + tall))
     panels[-1].stiffness = 3.0
-    for i in range(m):  # the cloak's top runs from +u to -u, the band's lower edge from -u to +u
-        seams.append(Seam("neckband", i, "cloak", m + 1 + (m - 1 - i), reverse=True))
+    for i in range(held):  # the cloak's top runs from +u to -u, the band's lower edge from -u to +u
+        seams.append(Seam("neckband", (m - held) // 2 + i, "cloak", held + 1 + (held - 1 - i), reverse=True))
     tacks = [Tack(f"neckband:{m}:0", f"neckband:{2 * m + 1}:-1"), Tack(f"neckband:{m}:-1", f"neckband:{2 * m + 1}:0")]
     if p.hood:
         # the band's upper edge runs from the wearer's right to their left; the hood's run the other way
@@ -583,22 +585,34 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
 
 
 def scarf(o, p, f, out) -> None:
-    """A wide tube of cloth round the neck, taller than the neck is long, so that it falls in folds on the shoulders."""
+    """A band of cloth all round, far taller than the neck is long, so that it lies on the shoulders and bunches up in folds. It starts wide
+    enough for the chin and draws in round the neck while it falls: cut that wide, it would slide off the shoulders like a poncho."""
     sc = o.body.height / 1.75
-    tall = 0.30 * sc
     skin = f.skin if f.skin is not None else np.zeros((0, 3))
     x = np.concatenate([skin, *(build_garment(g.panels, g.seams, g.resolution).positions for g in out.garments)])
     r = np.hypot(x[:, 0] - f.cx, x[:, 1] - f.cy)
-    z_low = f.z_shoulder + 0.03 * sc  # it starts round the head and drops from there
-    head = skin[:, 2] > z_low + 0.08 * sc
-    R = max(0.13 * sc, float(np.max(r[: len(skin)][head & (r[: len(skin)] < 0.25 * sc)], initial=0.0)) + 0.02)
-    z_low = max(z_low, float(np.max(x[(r > R - 0.02) & (r < R + 0.02), 2], initial=z_low)) + 0.012)
-    w = 0.49 * math.pi * R
-    outline = [(-w, 0.0), (w, 0.0), (w, tall), (-w, tall)]
+    lean = math.radians(32.0)  # of the cone from upright
+    k, slant = math.sin(lean), SCARF * sc
+    chin = (skin[:, 2] > f.z_shoulder + 0.06 * sc) & (skin[:, 2] < f.z_shoulder + 0.22 * sc) & (r[: len(skin)] < 0.25 * sc)
+    r_top = max(0.10 * sc, float(np.max(r[: len(skin)][chin], initial=0.0)) + 0.02)
+    # as low as it clears the shoulders and what is worn on them; a person's clothes are sewn on one by one, a mannequin's all at once, a cloak's tall start too
+    r_low = r_top + slant * k
+    near = ((x[:, 2] < f.z_shoulder + 0.08 * sc) | (getattr(f, "wearer", None) is None)) & (r > r_top - 0.03) & (r < r_low + 0.03)
+    z_top = f.z_shoulder + slant * math.cos(lean)
+    if near.any():
+        z_top = max(z_top, float(np.max(x[near, 2] + (np.clip(r[near], r_top, r_low) + 0.02 - r_top) / math.tan(lean))) + 0.012)
+    neck = 2 * math.pi * (f.neck_base() or 0.06 * sc)
+    rho_t = r_top / k
+    rho_b = rho_t + slant
+    phi, m = k * 0.49 * math.pi, 8
+    hem = [(rho_b * math.sin(a), rho_b - rho_b * math.cos(a)) for a in np.linspace(-phi, phi, m + 1)]
+    top = [(rho_t * math.sin(a), rho_b - rho_t * math.cos(a)) for a in np.linspace(phi, -phi, m + 1)]
     mat = p.material or O.DEFAULT_SHEET["scarf"]
-    panels = [O._wrap_panel(n, outline, mat, f, n == "front", R, None, tall, z_low + tall) for n in ("front", "back")]
-    g = Garment(f"{o.name}_{p.name or 'scarf'}", panels, [Seam("front", 1, "back", 3), Seam("front", 3, "back", 1)], resolution=min(o.resolution, 0.03),
-                sew_time=0.5)  # fmt: skip
+    panels = [O._wrap_panel(n, hem + top, mat, f, n == "front", k * rho_b, rho_b, slant, z_top) for n in ("front", "back")]
+    side = {"right": m, "left": 2 * m + 1}
+    g = Garment(f"{o.name}_{p.name or 'scarf'}", panels, [Seam("front", side["right"], "back", side["left"]), Seam("front", side["left"], "back", side["right"])],
+                resolution=min(o.resolution, 0.02), sew_time=0.5)  # fmt: skip
+    g.shrink_weft = min(1.0, SCARF_ROUND * neck / (2 * math.pi * r_top))
     O._orient(g.panels, g.seams)
     trim(g, p)
     out.garments.append(g)
@@ -617,9 +631,9 @@ def trim(g: Garment, p) -> None:
         g.bindings = [{"panel": q, "edge": e, "width": 0.012, "material": p.binding} for q, e in free_edges(g)]
 
 
-def topstitch(g: Garment) -> None:
+def topstitch(g: Garment, colour=None) -> None:
     """The thread along each seam, a shade darker than its fabric. Leather is sewn with a heavy one; linked rings with none."""
-    from ..look import LIBRARY
+    from ..look import LIBRARY, srgb_to_linear
 
     material = {q.name: q.material for q in g.panels}
     zips = {(c["a"], c["a_edge"]) for c in g.closures if c["kind"] == "zipper"}
@@ -627,7 +641,7 @@ def topstitch(g: Garment) -> None:
         m = mats.sheet(material[s.a])
         if s.stitch is None and not m.lock and (s.a, s.a_edge) not in zips:
             look = LIBRARY.get(m.look or material[s.a])
-            rgb = look.base_color if look is not None else (0.5, 0.45, 0.38)
+            rgb = [srgb_to_linear(float(v)) for v in colour] if colour is not None else look.base_color if look is not None else (0.5, 0.45, 0.38)
             s.stitch = {"style": "heavy_thread" if material[s.a] == "leather" else "thread", "color": [round(0.6 * float(v), 4) for v in rgb]}
 
 

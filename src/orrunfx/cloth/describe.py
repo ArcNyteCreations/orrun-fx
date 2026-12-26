@@ -16,7 +16,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .outfit import MOST_TOPS, Item, Outfit, Piece, validate
+from ..character.outfits import COLOURS
+from .outfit import DEFAULT_SHEET, MOST_TOPS, Item, Outfit, Piece, validate
 
 # garment word -> (kind, defaults)
 GARMENTS: dict[str, tuple[str, dict]] = {
@@ -110,6 +111,10 @@ BUTTON_STYLES = {"horn": "horn_button", "wood": "wood_button", "wooden": "wood_b
 COUNTS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12}
 MADE_WORDS = {"button", "buttons", "buttoned", "toggle", "toggles", "zip", "zipper", "zipped", "pocket", "pockets", "cuff", "cuffs", "cuffed",
               "binding", "bound", "trim", "trimmed", "edged", "edging", "quilted", "quilting", "padded", "clasp", "clasped"}  # fmt: skip
+COLOUR_WORDS = {"gray": "grey", "crimson": "red", "scarlet": "red", "burgundy": "wine", "maroon": "wine", "tan": "sand", "beige": "sand", "ivory": "cream",
+                "violet": "purple", "yellow": "mustard"}  # fmt: skip
+SHADES = {"dark": 0.35, "darker": 0.35, "light": 1.0, "pale": 1.0}
+BACK_WORDS = {"thrown", "swept"}
 RISE_WORDS = {"high": "high", "highwaisted": "high", "low": "low", "lowrise": "low", "hipster": "low", "mid": "mid"}
 LOWER = ("skirt", "pants")
 STOP = {
@@ -135,6 +140,36 @@ def _clauses(text: str) -> list[list[str]]:
     text = re.sub(r"\b(edged|bound|trimmed) (?:with|in) ([\w -]+?)\s*(?=[,;.]|\b(?:and|with|plus|over|under)\b|$)", r", \2 binding, ", text.lower())
     parts = re.split(r",|;|\.|\band\b|\bwith\b|\bplus\b|\bover\b|\bunder\b", text.lower())
     return [w for w in (_words(p) for p in parts) if w]
+
+
+def _colour(words: list[str], piece: Piece) -> list[str]:
+    """The colour a piece is said to be: a colour, two words of one ("dark brown"), or a darker or lighter shade of it or of its cloth. The words used."""
+    from ..look import LIBRARY
+    from . import materials as mats
+
+    names = [COLOUR_WORDS.get(w, w) for w in words]
+    i = next((i for i, n in enumerate(names) if n in COLOURS or n in SHADES), None)
+    if i is None:
+        return []
+    pair = " ".join(names[i : i + 2])
+    if pair in COLOURS:
+        piece.colour = COLOURS[pair]
+        return words[i : i + 2]
+    if names[i] in COLOURS:
+        piece.colour = COLOURS[names[i]]
+        return [words[i]]
+    used, own = [words[i]], None
+    if i + 1 < len(names) and names[i + 1] in COLOURS:
+        used, own = words[i : i + 2], COLOURS[names[i + 1]]
+    if own is None:
+        if names[i] == "light":  # a light linen shirt: how heavy it is
+            return []
+        cloth = next((SHEET_WORDS[w] for w in words if w in SHEET_WORDS), None) or piece.material or DEFAULT_SHEET[piece.kind]
+        look = LIBRARY.get(mats.sheet(cloth).look or cloth)
+        own = (0.6, 0.55, 0.48) if look is None else look.display_rgb()
+    share = SHADES[names[i]]
+    piece.colour = tuple(round(v * share if share < 1 else 0.5 * (1.0 + v), 4) for v in own)
+    return used
 
 
 SHIRTS = ("shirt", "blouse", "coat", "jacket")  # their collar folds over; elsewhere it stands
@@ -185,6 +220,9 @@ def _made(piece: Piece, words: list[str], head: str | None) -> list[str]:
     if piece.kind == "skirt" and take("pleat", "pleats", "pleated"):
         piece.pleats = "box" if take("box") else "knife"
         take("knife")
+    if piece.kind == "cape" and has & BACK_WORDS:
+        piece.swept = True
+        take(*BACK_WORDS, "back", "behind", "shoulder", "shoulders", "arms")
     if piece.kind == "cape" and has & {"clasp", "clasped"}:
         piece.around = True
         take("clasp", "clasped")
@@ -276,6 +314,8 @@ def parse_outfit(text: str, name: str = "character") -> tuple[Outfit, dict]:
             ignored += [w for w in words if w not in STOP]
             continue
         made = _made(piece, words, head)
+        if head or all(w in STOP or w in COLOURS or w in COLOUR_WORDS or w in SHADES for w in words):  # "with light stitching" is not the shirt's colour
+            made += _colour(words, piece)
         used += made
         for i, w in enumerate(words):
             nxt = words[i + 1] if i + 1 < len(words) else ""

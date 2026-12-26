@@ -36,8 +36,10 @@ COSTUMES = {
     "cloak": "a linen tunic and an ankle length hooded wool cloak with a brass clasp",
     "layers": "a linen shirt, a quilted canvas gambeson, a leather belt with a brass buckle and an open wool coat",
     "mail": "a quilted canvas gambeson, a mail hauberk, a leather belt with a brass buckle and a mail coif",
-    "knight": "a quilted canvas gambeson, a mail hauberk to the thigh, a wool tabard to the knee, a leather belt, a long ragged wool cloak with a steel clasp, a wool scarf",
+    "knight": "black wool trousers, a dark brown quilted canvas gambeson, a dark mail hauberk to the thigh, a charcoal wool tabard to the knee, a dark brown leather belt with a brass buckle, "
+              "a long ragged black wool cloak thrown back behind the shoulders with a steel clasp, a dark grey wool scarf",
 }
+BOOTS = ("knight",)  # these wear a pair of boots with it, from the ready outfits
 # what a fit must reach
 WIDEST_SEAM, DEEPEST, STRETCHED = 0.012, 0.005, 0.05  # (seam: past the cloth's own thickness, as padded edges lie side by side) [m], [m], share at the 99th percentile
 STRETCHED_BELT = 0.10
@@ -208,6 +210,8 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
     package = note.read_text(encoding="utf-8")
     e = Engine()
     e.create_object("character", who, package=package, tier="far")
+    if costume in BOOTS:
+        e.character_outfit(who, outfit="winter coat", without=["trousers", "coat", "coat skirt", "scarf"], pieces={"boots": {"top": 0.12}})
     said = e.dress(COSTUMES[costume], character=who, resolution=resolution)
     if motion:
         e.character_motion(who, motion, frame=0, seconds=seconds)

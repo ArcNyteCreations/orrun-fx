@@ -111,6 +111,8 @@ class Piece:
     interfacing: float | None = None  # how wide its closed front is stiffened from inside [m]; default 8 cm, 0 = none
     hem: str = "straight"  # tops, skirts and capes: straight, or ragged (torn into tatters)
     around: bool = False  # capes: all round the shoulders and closed at the neck (a cloak), not pinned to the back
+    swept: bool = False  # capes: thrown back, so that it hangs behind the arms and leaves the front free
+    colour: tuple[float, float, float] | None = None  # sRGB, 0 to 1; default the material's own
 
     def __post_init__(self) -> None:
         if self.length is None:
@@ -200,6 +202,9 @@ def outfit_schema() -> dict:
                             "description": "width in metres stiffened along a front that closes, so that it lies flat; default 0.08, 0 = none"},
             "hem": {"enum": list(HEMS), "description": "tops, skirts and capes: ragged = torn into tatters"},
             "around": {"type": "boolean", "description": "capes: a cloak all round the shoulders, clasped at the neck"},
+            "swept": {"type": "boolean", "description": "capes: thrown back behind the arms, leaving the front free"},
+            "colour": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0.0, "maximum": 1.0}, "minItems": 3, "maxItems": 3,
+                       "description": "red, green, blue, 0 to 1 (sRGB); default the material's own"},
             "hood": {"type": "boolean", "description": "tops and capes that go around; not with a collar"},
             "rise": {"enum": [*RISES, None], "description": "skirts and trousers: where the waistband sits"},
             "flare": {"type": ["number", "null"], "minimum": 0.0, "maximum": 0.6,
@@ -269,6 +274,12 @@ def _construction(p: Piece) -> None:
         raise OutfitError(f"{what}: a ragged hem is for tops, plain skirts and capes")
     if p.around and p.kind != "cape":
         raise OutfitError(f"{what}: only a cape goes around")
+    if p.swept and (p.kind != "cape" or p.hood):
+        raise OutfitError(f"{what}: only a cape without a hood is thrown back")
+    if p.colour is not None:
+        if not (isinstance(p.colour, (list, tuple)) and len(p.colour) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in p.colour)):
+            raise OutfitError(f"{what}: colour is [red, green, blue], each from 0 to 1")
+        p.colour = (float(p.colour[0]), float(p.colour[1]), float(p.colour[2]))
     if p.kind == "belt" and (p.name or p.binding):
         raise OutfitError(f"{what}: a belt takes no name and no binding")
     if p.closure != "none" and p.opening == "none":
@@ -1473,6 +1484,18 @@ def _onto(who, boxes: list[AnimatedBox], b: Built) -> None:
             a.target = who.name
 
 
+def _coloured(scene: Scene, o: Outfit, made: set[str]) -> None:
+    """Each piece in its colour, as the object's look, where it can be changed like anything else's."""
+    from ..core import scene_objects as SO
+
+    looks = {f"{o.name}_{p.name or p.kind}": None if p.colour is None else {"colour": list(p.colour)} for p in o.pieces}
+    graph = dict(scene.graph or {"nodes": {}, "links": []})
+    for name in made & set(looks):
+        SO.put(graph, name, look=looks[name])
+    if graph != (scene.graph or {"nodes": {}, "links": []}):
+        scene.graph = graph
+
+
 def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
     """Add the mannequin (or, on a real character, its hidden anchors) and the outfit to ``scene``."""
     from .tailor import topstitch
@@ -1490,9 +1513,13 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
     if who is not None:
         _onto(who, boxes, b)
         boxes = []
+        colours = {f"{o.name}_{p.name or p.kind}": p.colour for p in o.pieces}
         for g in b.garments:
-            topstitch(g)
-        if who.outfit:
+            topstitch(g, colours.get(g.name))
+        from ..character.outfits import OUTFITS
+
+        ready = set(OUTFITS.get(who.outfit.get("outfit", ""), {}).get("pieces", {})) - set(who.outfit.get("without", []))
+        if ready - {"boots", "shoes"}:  # (shoes go with sewn clothes)
             b.notes.append(f"{who.name!r} also wears the ready outfit {who.outfit.get('outfit', '')!r}, which is not simulated and shows through; "
                            "take it off with character_outfit(outfit=\"none\")")  # fmt: skip
     other = next((r["character"] for r in scene.outfits if r["name"] == o.name and (who is None or r["character"] != who.name)), None)
@@ -1516,6 +1543,7 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
             raise OutfitError(f"object {obj.name!r} already exists")
         scene.add(obj)
     scene.attachments += b.attachments
+    _coloured(scene, o, {g.name for g in b.garments})
     source = "anim" if who is None else "character"
     if not any(r["source"] == source and r["target"] == "cloth" for r in scene.coupling):
         scene.coupling.append({"source": source, "target": "cloth", "mode": "one_way"})
