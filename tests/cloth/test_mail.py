@@ -156,7 +156,7 @@ def test_hung_mail_locks_across_its_rows_and_opens_along_them(turned):
     s.settings.cloth_backend = "zozo"
     side = [(0, 0), (0.2, 0), (0.2, 0.2), (0, 0.2)]
     turn = (90.0, 0.0, 0.0) if not turned else (90.0, 90.0, 0.0)
-    s.garments.append(Garment("m", [Panel("p", side, position=(0.0, 0.0, 1.0), rotation=turn, material="mail")], [], resolution=0.02, sew_time=0.0, solver="zozo"))
+    s.garments.append(Garment("m", [Panel("p", side, position=(0.0, 0.0, 1.0), rotation=turn, material="mail")], [], resolution=0.02, sew_time=0.0))
     gm = build_garment(s.garments[0].panels, [], 0.02)
     e = max(range(4), key=lambda k: gm.positions[gm.panel_edges[0][k], 2].mean())
     s.attachments.append(Attachment("m", f"p:{e}", None))
