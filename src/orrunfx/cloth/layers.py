@@ -256,7 +256,7 @@ def _girded(sheet: dict, worn: Sequence[dict]) -> float:
         if best is not None and step + 0.3 * down >= best[0]:
             continue
         if not folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new).any() and not _too_close(sheets, at).any():
-            best = (step + 0.3 * down, step, np.array(sheet["positions"], float))  # the tightest: wide enough to go round the arm too is no belt
+            best = (step + 0.3 * down, max(step, float(down)), np.array(sheet["positions"], float))  # the tightest: wide enough to go round the arm too is no belt
     if best is not None:
         sheet["positions"][...] = best[2]
         return best[1]

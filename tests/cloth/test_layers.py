@@ -423,4 +423,5 @@ def test_a_belt_passes_under_a_sleeve_that_hangs_in_its_way():
               for k, (n, x, t) in enumerate((("coat", coat, ct), ("sleeve", arm, at), ("belt", belt, bt)))]  # fmt: skip
     push = lay_over(sheets, [])
     assert belt[:, 2].max() < 1.05 and belt[:, 2].min() > 0.95
-    assert np.linalg.norm(belt[:, :2], axis=1).max() < 0.19 and push["belt"] < 0.02
+    assert np.linalg.norm(belt[:, :2], axis=1).max() < 0.19
+    assert push["belt"] >= 1.08 - belt[:, 2].min() - 1e-9  # what it carries goes down with it: a buckle left behind is run through
