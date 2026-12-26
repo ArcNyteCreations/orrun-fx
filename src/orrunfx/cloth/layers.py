@@ -266,6 +266,28 @@ def _too_close(sheets: Sequence[dict], at: np.ndarray) -> np.ndarray:
     return close
 
 
+def _part(sheet: dict, web, laid: np.ndarray) -> bool:
+    """Move points of one garment apart that were pushed closer together than it is thick (an armpit's two sides, both pushed out), where
+    ``laid`` had them further apart. Whether there were any."""
+    from scipy.spatial import cKDTree
+
+    x, need = np.asarray(sheet["positions"], float), 2.0 * float(sheet["offset"]) + CLOSE
+    pairs = cKDTree(x).query_pairs(need, output_type="ndarray")
+    if len(pairs):
+        i, j = pairs.T
+        d, d0 = np.linalg.norm(x[i] - x[j], axis=1), np.linalg.norm(laid[i] - laid[j], axis=1)
+        keep = (np.asarray(web[i, j]).ravel() == 0) & (d < 0.99 * d0)
+        i, j, d = i[keep], j[keep], d[keep]
+    if not len(pairs) or not len(i):
+        return False
+    along = np.where(d[:, None] > 1e-6, x[i] - x[j], laid[i] - laid[j])
+    by = 0.55 * (need - d)[:, None] * along / np.maximum(np.linalg.norm(along, axis=1), 1e-12)[:, None]
+    np.add.at(x, i, by)
+    np.add.at(x, j, -by)
+    sheet["positions"][...] = x
+    return True
+
+
 def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.ndarray]] = ()) -> dict[str, float]:
     """:func:`stack_layers`, with more room until nothing new goes through what is worn already: draped cloth stands out in folds, and a flat
     piece laid over their points can still cut through a fold between them. Returns the push given to each garment [m]."""
@@ -281,12 +303,13 @@ def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.nd
     new = np.concatenate([np.full(len(s["positions"]), not s.get("worn")) for s in sheets])
     axis = np.concatenate([s["positions"] for s in sheets]).mean(axis=0)
     webs = [None if s.get("worn") else _neighbours(s["triangles"], len(s["positions"])) for s in sheets]
+    laid = [np.array(s["positions"], float) for s in sheets]
     for _ in range(MOST_STEPS):
         cut = folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new)
         hit = np.bincount(tris[cut].ravel(), minlength=at[-1]) > 0
         if not cut.any():
             hit = _too_close(sheets, at)
-            if not hit.any():
+            if not hit.any() and not any([web is not None and _part(s, web, x0) for s, web, x0 in zip(sheets, webs, laid, strict=True)]):
                 break
         for s, web, a in zip(sheets, webs, at, strict=False):
             here = hit[a : a + len(s["positions"])]

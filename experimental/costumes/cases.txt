@@ -1,2 +1,2 @@
---who woman --only knight --minutes 90
---who woman --only layers --minutes 40
+--who woman --only knight --minutes 100
+--who woman --only tabard --minutes 30
