@@ -590,6 +590,7 @@ def _sheets(b: _Builder) -> None:
 
 
 def _cloth(b: _Builder) -> None:
+    from ..cloth.finish import slab
     from ..cloth.materials import sheet
 
     cloth = getattr(b.shot.snap, "cloth", None) or {}
@@ -607,7 +608,10 @@ def _cloth(b: _Builder) -> None:
                 own = (c.get("colours") or {}).get(panel)  # a ready outfit's, as picked (sRGB)
                 own = None if own is None else _linear(own)
                 mat = b.object_material(name, fabric or "cotton", colour=own)
-                b.mesh(f"{name}.{panel}" if panel else name, c["points"], tris[ids],
+                pts, faces = c["points"], tris[ids]
+                if c.get("kind") == "strap":
+                    pts, faces = slab(pts, faces, sheet(fabric or "leather").thickness)
+                b.mesh(f"{name}.{panel}" if panel else name, pts, faces,
                        b.material(fabric or "cotton", colour=own) if mat is None else mat)
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
@@ -629,8 +633,8 @@ def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
             b.mesh(f"{name}.{p.name}", d.points, d.triangles[ids], b.material(p.material or "cotton") if own is None else own)
     for j, (pts, tris, rgb) in enumerate(d.threads):
         b.mesh(f"{name}.thread{j}", pts, tris, b.material("cotton", colour=rgb))
-    for j, (pts, tris, rgb) in enumerate(d.fasteners):
-        b.mesh(f"{name}.fastener{j}", pts, tris, b.material("plastic", colour=rgb))
+    for j, (pts, tris, rgb, look) in enumerate(d.fasteners):
+        b.mesh(f"{name}.fastener{j}", pts, tris, b.material(look) if look in ("brass", "steel", "copper") else b.material("plastic", colour=rgb))
     for nm, pts, tris, material in d.trims:
         b.mesh(f"{name}.{nm}", pts, tris, b.material(material))
     for nm, pts, tris, metal, at in d.rings:

@@ -84,3 +84,12 @@ def test_stitches_go_with_a_cloth_that_is_moved_out():
     out = F.finished(dataclasses.replace(g, solid_offset=1.0), x)
     for (p, _, _), (q, _, _) in zip(out.threads, F.finished(g, x).threads, strict=True):
         assert np.hypot(p[:, 0], p[:, 1]).mean() - np.hypot(q[:, 0], q[:, 1]).mean() == pytest.approx(0.005, rel=0.25)
+
+
+def test_a_strap_has_its_thickness():
+    n = 5
+    u, v = (q.ravel() for q in np.meshgrid(np.linspace(0, 0.4, n), np.linspace(0, 0.03, n), indexing="ij"))
+    i = np.arange(n * n).reshape(n, n)
+    q = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4)
+    p, t = F.slab(np.column_stack([u, v, 0 * u]), np.concatenate([q[:, :3], q[:, [0, 2, 3]]]), 0.003)
+    assert volume(p, t) == pytest.approx(0.4 * 0.03 * 0.003, rel=1e-6)  # closed, facing out

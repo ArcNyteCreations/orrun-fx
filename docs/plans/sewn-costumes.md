@@ -13,7 +13,7 @@ Tried first: `dress` with an app-made person fails with "no mesh body in the sce
 (woman, man, child, elder: arms, legs, waist and shoulders found), so the missing part is the way in.
 1. `dress` takes a character of the scene. Patterns are cut to the body at rest (arms out), whatever the first frame's pose is.
 2. **Fitting run.** The clothes are sewn on the resting body, settle, and are then carried to the shot's first pose. What comes out is kept with
-   the garment (`Garment.worn`), so a shot starts dressed at its first frame. The run goes on in the background with progress and can be stopped.
+   the scene (`Scene.outfits`), so a shot starts dressed at its first frame. The run goes on in the background with progress and can be stopped.
    If the pattern, the body or the first pose changes, the kept shape no longer counts and the app says so.
 3. Waistbands, belts and cloaks are held by the character itself, not by boxes, so a changed animation never leaves them behind.
 4. Guides on the body: the points a pattern piece can be clicked onto, read from the resting body, plus guides of your own (a tail, a bag).
@@ -28,12 +28,18 @@ pleats, buttons and zippers that open and close at a time, bound edges, a hooded
 Mail as a fabric: a heavy sheet that gives easily one way and locks, measured from the link geometry, with real rings (4-in-1) placed by the
 pattern's own coordinates, drawn as copies. Shirt, coif, skirt.
 
+## What changed on the way
+- **The fitting body.** Three things stopped the solver when the arms came down, each cured in `solvers/skin_folds.py`: skin closing on the sleeve in the
+  armpit (drawn back), skin that could not give (held by springs there), and cloth caught between fingers and thigh (hands meet cloth as mittens).
+- **Old scenes and the numpy fallback** are not tested (Arc, 2026-12-25): "we dont need to test old scenes, and we need to stop testing the fallback".
+- **Stopping a fitting** is a button in the app, not a command for agents: their calls wait in line behind the fitting.
+
 ## Out of scope
 Plates and their joints ("Build plate armor for characters"), scales, fur trim, embroidery, tooled leather, pictures to patterns, tearing
 ("Build painted snow and pourable materials").
 
 ## Agreed with the armor thread
-`Character.armor` is theirs. Layers from the skin out: base layer, shirt and hose, gambeson, mail, plates, then tabard and cloak. `cloth/outfit.py worn()` gives the
+`Character.armor` is theirs. Layers from the skin out: base layer, shirt and hose, gambeson, mail, plates, then tabard and cloak. `cloth/worn.py worn()` gives the
 clothes at rest for cutting plates clear of them; `armory.colliders(character, times)` gives plates for cloth to rest on. An outfit file keeps their "armor" key untouched.
 
 ## Checks
@@ -43,7 +49,6 @@ clothes at rest for cutting plates clear of them; `armory.colliders(character, t
 | Cloth inside the body, at rest and through a walk and a sit | no point deeper than 5 mm |
 | Fabric stretch, 99th percentile | under 5 % (belt 10 %) |
 | A shot starts dressed: first frame against the kept shape | under 1 mm |
-| A scene saved before format 50 | opens and renders as it did |
 | Final render: stitches and thickness | pixels of the thread's colour appear; a cut edge is as wide as the fabric |
 | Each new piece of step 5 | sews shut, saves, loads, goes on a second body |
 | Mail rings at rest | each passes through its four neighbours, none cross |

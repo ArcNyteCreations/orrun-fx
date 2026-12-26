@@ -203,7 +203,7 @@ class Drawn:
     panel: np.ndarray  # (T,) panel of each triangle
     uv: np.ndarray  # (P, 2) pattern coordinates [m]
     threads: list  # [(points, triangles, linear rgb)]
-    fasteners: list  # [(points, triangles, linear rgb)]
+    fasteners: list  # [(points, triangles, linear rgb, metal or other look)]
     trims: list = field(default_factory=list)  # bound edges and zippers: [(name, points, triangles, material)]
     rings: list = field(default_factory=list)  # mail: [(name, one ring's points, its triangles, metal, (k, 3, 4) one matrix for each ring)]
 
@@ -237,7 +237,7 @@ def finished(g, x: np.ndarray) -> Drawn:
             for loose, fr in zip(tr.loose(p), tr.frays, strict=True):
                 by.setdefault(tuple(fr.style.color), []).extend((c, fr.style.diameter) for c in loose)
             thread = [(*threads(cs), rgb) for rgb, cs in by.items()]
-        metal = [(v, t, fp.style.color) for (v, t), fp in zip(tr.meshes(p), tr.fasteners, strict=True)]
+        metal = [(v, t, fp.style.color, fp.style.metal) for (v, t), fp in zip(tr.meshes(p), tr.fasteners, strict=True)]
     up, sewn, extra = _tailored(g, f.mesh, p, key, levels)
     thread += sewn
     if any(sheet_of(q.material).lock for q in g.panels):  # linked rings: the sheet that carried them isn't drawn
@@ -319,6 +319,22 @@ def solid(g, mesh, p: np.ndarray, puff: np.ndarray | None = None) -> tuple[np.nd
     rim = np.unique(boundary_edges(mesh.triangles).ravel())  # as hero_shell lays its points: both faces, then a ring at each edge point
     ring = (len(sh.points) - 2 * len(p)) // max(len(rim), 1)
     return sh.points, tris, panel, np.concatenate([mesh.rest, mesh.rest, np.repeat(mesh.rest[rim], ring, axis=0)])
+
+
+def slab(p: np.ndarray, tris: np.ndarray, thickness: float) -> tuple[np.ndarray, np.ndarray]:
+    """A strip of cloth or leather with its thickness: both faces and the cut edges between them."""
+    p, tris = np.asarray(p, float), np.asarray(tris, np.int64)
+    n = vertex_normals(p, tris) * 0.5 * thickness
+    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+    key = np.sort(e, axis=1)
+    _, back, count = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    a, b = e[count[back.ravel()] == 1].T
+    m = len(p)
+    # the walls have points of their own, so the edge stays crisp
+    walls = np.concatenate([(p + n)[a], (p + n)[b], (p - n)[a], (p - n)[b]])
+    i, k = np.arange(len(a)) + 2 * m, len(a)
+    side = np.concatenate([np.stack([i, i + 2 * k, i + 3 * k], 1), np.stack([i, i + 3 * k, i + k], 1)])
+    return np.concatenate([p + n, p - n, walls]), np.concatenate([tris, tris[:, ::-1] + m, side])
 
 
 def threads(curves, sides: int = THREAD_SIDES) -> tuple[np.ndarray, np.ndarray]:
