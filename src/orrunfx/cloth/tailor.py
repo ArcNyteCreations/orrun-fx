@@ -9,15 +9,18 @@ sleeve starts as a tube round the shirt's, so what is under stays under.
 from __future__ import annotations
 
 import math
+import zlib
 
 import numpy as np
 
 from ..scene.scene import Attachment, Fastener, Garment, Panel, Seam, Tack
 from . import materials as mats
 from . import outfit as O
+from .pattern import build_garment, place
 
 BUTTON_RES = 0.03  # a buttoned front is meshed at least this finely, or the line its buttons sit on is lost [m]
 LAP = 0.02  # a buttoned front reaches this far past the middle [m]
+TATTER = 0.09  # how wide a tatter of a torn hem is, about [m]
 AJAR = 0.012  # an open front's edges start this far either side of it
 PLY = 0.007  # between two plies of one garment as they start (a lapped front, a pocket, a turned cuff)
 
@@ -423,8 +426,6 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     if skin is not None:
         reach.append((skin[:, 2], np.hypot(skin[:, 0] - f.cx, skin[:, 1] - f.cy)))
     for g in out.garments:
-        from .pattern import build_garment
-
         x = build_garment(g.panels, g.seams, g.resolution).positions
         r = np.hypot(x[:, 0] - f.cx, x[:, 1] - f.cy)
         if any(q.name == "neckband" for q in g.panels):  # a coif: this goes round its hood, over its shoulders
@@ -470,6 +471,28 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     out.garments.append(g)
 
 
+def scarf(o, p, f, out) -> None:
+    """A wide tube of cloth round the neck, taller than the neck is long, so that it falls in folds on the shoulders."""
+    sc = o.body.height / 1.75
+    tall = 0.30 * sc
+    skin = f.skin if f.skin is not None else np.zeros((0, 3))
+    x = np.concatenate([skin, *(build_garment(g.panels, g.seams, g.resolution).positions for g in out.garments)])
+    r = np.hypot(x[:, 0] - f.cx, x[:, 1] - f.cy)
+    z_low = f.z_shoulder + 0.03 * sc  # it starts round the head and drops from there
+    head = skin[:, 2] > z_low + 0.08 * sc
+    R = max(0.13 * sc, float(np.max(r[: len(skin)][head & (r[: len(skin)] < 0.25 * sc)], initial=0.0)) + 0.02)
+    z_low = max(z_low, float(np.max(x[(r > R - 0.02) & (r < R + 0.02), 2], initial=z_low)) + 0.012)
+    w = 0.49 * math.pi * R
+    outline = [(-w, 0.0), (w, 0.0), (w, tall), (-w, tall)]
+    mat = p.material or O.DEFAULT_SHEET["scarf"]
+    panels = [O._wrap_panel(n, outline, mat, f, n == "front", R, None, tall, z_low + tall) for n in ("front", "back")]
+    g = Garment(f"{o.name}_{p.name or 'scarf'}", panels, [Seam("front", 1, "back", 3), Seam("front", 3, "back", 1)], resolution=min(o.resolution, 0.03),
+                sew_time=0.5)  # fmt: skip
+    O._orient(g.panels, g.seams)
+    trim(g, p)
+    out.garments.append(g)
+
+
 # -- finishing touches ------------------------------------------------------------------------------------------------
 def trim(g: Garment, p) -> None:
     """Quilting, bound edges and how the garment is drawn."""
@@ -493,6 +516,45 @@ def topstitch(g: Garment) -> None:
             look = LIBRARY.get(m.look or material[s.a])
             rgb = look.base_color if look is not None else (0.5, 0.45, 0.38)
             s.stitch = {"style": "heavy_thread" if material[s.a] == "leather" else "thread", "color": [round(0.6 * float(v), 4) for v in rgb]}
+
+
+def ragged(g: Garment, attachments: list) -> None:
+    """Tear the lowest edges into tatters: many short ones and here and there a long rip. The same garment always tears the same way."""
+    from . import edit
+
+    built = build_garment(g.panels, g.seams, g.resolution)
+    low, tall = float(built.positions[:, 2].min()), float(np.ptp(built.positions[:, 2]))
+    rng = np.random.default_rng(zlib.crc32(g.name.encode()))
+    for q in g.panels:
+        if q.name == "neckband":
+            continue
+        free = sorted((e for n, e in free_edges(g) if n == q.name), reverse=True)  # from the last, so the numbers before it stand
+        for e in free:
+            a, b = (np.asarray(q.outline[(e + k) % len(q.outline)], float) for k in (0, 1))
+            ends = place(np.array([a, b]), q.position, q.rotation, q.wrap_radius, q.cone_apex)
+            size = float(np.linalg.norm(b - a))
+            if ends[:, 2].max() > low + 0.25 * tall or abs(ends[0, 2] - ends[1, 2]) > 0.5 * size:
+                continue
+            n = 2 * max(1, round(size / TATTER))  # in and out, the ends where they were
+            inward = np.array([a[1] - b[1], b[0] - a[0]]) / size * (1.0 if _area(q.outline) > 0 else -1.0)
+            for k in range(n - 1, 0, -1):  # split off the end piece by piece
+                edit.insert_point(g, q.name, e, k / (k + 1), attachments, [])
+            line = list(q.outline)
+            for k in range(1, n, 2):
+                deep = float(rng.uniform(0.02, 0.06) if rng.random() < 0.7 else rng.uniform(0.10, 0.22))
+                if k in (1, n - 1):  # beside the corner a long rip would cut the next edge
+                    deep = min(deep, 0.03)
+                at = a + (b - a) * ((k + float(rng.uniform(-0.3, 0.3))) / n) + inward * min(deep, 0.35 * tall)
+                line[e + k] = (float(at[0]), float(at[1]))
+            for k in range(2, n, 2):
+                at = a + (b - a) * (k / n) + inward * float(rng.uniform(0.0, 0.03))
+                line[e + k] = (float(at[0]), float(at[1]))
+            q.outline = line
+
+
+def _area(outline) -> float:
+    x, y = np.asarray(outline, float).T
+    return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
 
 
 def free_edges(g: Garment) -> list[tuple[str, int]]:

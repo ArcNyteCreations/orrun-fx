@@ -63,6 +63,8 @@ GARMENTS: dict[str, tuple[str, dict]] = {
     "byrnie": ("top", {"length": "hip", "sleeves": "short", "material": "mail"}),
     "chausses": ("pants", {"material": "mail"}),
     "coif": ("cape", {"name": "coif", "length": "shoulder", "material": "mail", "around": True, "hood": True}),
+    "scarf": ("scarf", {}),
+    "snood": ("scarf", {}),
     "belt": ("belt", {}),
     "girdle": ("belt", {}),
     "sash": ("belt", {"material": "silk", "buckle": None}),
@@ -96,9 +98,10 @@ FIT_WORDS = {
 NECK_WORDS = {"v": "v", "vneck": "v", "round": "round", "crew": "round", "scoop": "round", "boat": "boat", "bateau": "boat", "wide": "boat"}
 SIDE_WORDS = {"left": "left", "right": "right", "front": "front", "back": "back"}
 UNSUPPORTED = {
-    "hat", "boots", "shoes", "sandals", "gloves", "scarf", "armor", "armour", "necklace", "helmet", "mask", "socks",
+    "hat", "boots", "shoes", "sandals", "gloves", "armor", "armour", "necklace", "helmet", "mask", "socks",
     "apron", "harness", "backpack", "bandolier",
 }  # fmt: skip
+HEM_WORDS = {"ragged", "torn", "tattered", "tatters", "frayed", "shredded"}
 HOOD_WORDS = {"hood", "hooded", "cowl"}
 COLLAR_WORDS = {"collar", "collared", "mandarin", "nehru", "band"}
 OPEN_WORDS = {"open", "unbuttoned", "unzipped"}
@@ -281,6 +284,9 @@ def parse_outfit(text: str, name: str = "character") -> tuple[Outfit, dict]:
             if w in UNSUPPORTED:
                 ignored.append(w)
                 notes.append(f"{w}: not supported yet")
+            elif w in HEM_WORDS and piece.kind in ("top", "skirt", "cape"):
+                piece.hem = "ragged"
+                used.append(w)
             elif w in HOOD_WORDS:
                 if piece.kind == "cape" or (piece.kind == "top" and piece.collar == "none"):
                     piece.around = piece.kind == "cape"  # a hooded cloak goes all round

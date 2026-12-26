@@ -28,6 +28,10 @@ pleats, buttons and zippers that open and close at a time, bound edges, a hooded
 Mail as a fabric: a heavy sheet that gives easily one way and locks, measured from the link geometry, with real rings (4-in-1) placed by the
 pattern's own coordinates, drawn as copies. Shirt, coif, skirt.
 
+## The target look
+Arc's knight picture (2026-12-25, 6:33 PM Pacific, sent to the armor thread). The sewn parts are one of the measured costumes (`knight` in
+`cloth/costume_gate.py`): gambeson, mail hauberk, front panel, belt, a long cloak with a ragged hem, and a scarf at the neck.
+
 ## What changed on the way
 - **The fitting body.** Four things stopped the solver when the arms came down, each cured in `solvers/skin_folds.py`: skin closing on the sleeve in the
   armpit (drawn back), skin that could not give (held by springs there), cloth caught between

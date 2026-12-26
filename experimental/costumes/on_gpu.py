@@ -20,6 +20,6 @@ code = 0
 for i, line in enumerate(x for x in (HERE / "cases.txt").read_text(encoding="utf-8").splitlines() if x.strip()):
     code |= subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--out", str(out), *line.split()], env=env, check=False).returncode
     if i == 0:  # pictures before the other people: a run that is cut short still brings them back
-        show = [out / f"{c}-woman.orrun" for c in ("coat", "gambeson", "tabard", "cloak", "layers", "mail")]
+        show = [out / f"{c}-woman.orrun" for c in ("coat", "gambeson", "tabard", "cloak", "layers", "mail", "knight")]
         code |= subprocess.run([sys.executable, str(HERE / "pictures.py"), *(str(f) for f in show if f.exists())], env={**env, "ORRUNFX_SHOT_DIR": str(out)}, check=False).returncode
 raise SystemExit(code)

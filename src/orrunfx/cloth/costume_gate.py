@@ -35,6 +35,7 @@ COSTUMES = {
     "cloak": "a linen tunic and an ankle length hooded wool cloak with a brass clasp",
     "layers": "a linen shirt, a quilted canvas gambeson, a leather belt with a brass buckle and an open wool coat",
     "mail": "a quilted canvas gambeson, a mail hauberk, a leather belt with a brass buckle and a mail coif",
+    "knight": "a quilted canvas gambeson, a mail hauberk to the thigh, a wool tabard to the knee, a leather belt, a long ragged wool cloak with a steel clasp, a wool scarf",
 }
 # what a fit must reach
 WIDEST_SEAM, DEEPEST, STRETCHED = 0.012, 0.005, 0.05  # [m], [m], share at the 99th percentile

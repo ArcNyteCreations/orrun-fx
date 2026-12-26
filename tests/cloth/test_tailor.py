@@ -343,3 +343,37 @@ def test_a_dressed_outfit_shows_its_seams(people):
     assert len(plain) == 1 and plain[0].a_edge == g.closures[0]["a_edge"]  # all but the zipper
     d = finished(g, build(g).positions)
     assert [rgb for _, _, rgb in d.threads] == [tuple(plain[0].stitch or g.seams[0].stitch["color"])]
+
+
+def test_a_knights_cloth(people):
+    words = "a mail hauberk to the thigh, a wool tabard to the knee, a leather belt, a long ragged wool cloak with a steel clasp, a wool scarf"
+    o, said = parse_outfit(words)
+    assert said["ignored"] == [] and [p.hem for p in o.pieces if p.kind == "cape"] == ["ragged"]
+    made = []
+    for _ in range(2):
+        e = engine_with(people, "Ann")
+        e.dress(words, character="Ann")
+        made.append({g.name.split("_")[-1]: g for g in e.scene.garments})
+    cloak, scarf = made[0]["cape"], made[0]["scarf"]
+    assert [q.outline for q in cloak.panels] == [q.outline for q in made[1]["cape"].panels]  # it tears the same way every time
+    q = cloak.panels[0]
+    for s in cloak.seams:  # the neckband still sits on the top edge, each part as long as the one it was cut for
+        assert s.b == "cloak"
+        a, b = (np.asarray(q.outline[(s.b_edge + k) % len(q.outline)]) for k in (0, 1))
+        assert 0.02 < np.linalg.norm(b - a) < 0.08
+    assert len(q.outline) > 60 and len(build(cloak).triangles) > 1000
+    x = build(scarf).positions
+    others = np.concatenate([build(g).positions for n, g in made[0].items() if n != "scarf"])
+    r = np.hypot(*(others[:, :2] - x[:, :2].mean(0)).T)
+    near = np.abs(r - 0.15) < 0.03
+    assert x[:, 2].min() > others[near, 2].max()  # it starts above everything it will lie on
+
+
+@pytest.mark.parametrize("pieces", [
+    [{"kind": "scarf"}, {"kind": "top", "hood": True}],
+    [{"kind": "skirt", "pleats": "knife", "hem": "ragged"}],
+    [{"kind": "belt", "hem": "ragged"}],
+])  # fmt: skip
+def test_scarves_and_torn_hems_refuse_what_they_cant_do(pieces):
+    with pytest.raises(OutfitError):
+        Outfit.from_dict({"pieces": pieces})

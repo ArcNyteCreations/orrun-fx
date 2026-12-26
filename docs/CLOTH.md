@@ -338,6 +338,8 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | several `top` pieces with a `name` each | Layers, up to four: shirt, gambeson, coat. They sew at once, each sleeve starting round the one under it. `layer` changes the order |
 | `opening: front`, `closure`: buttons, zipper, clasp, none | Coats, doublets, jackets. `closed_to` says how far down; `buttons` how many; `button_style` which |
 | `sides: open` | A tabard: front and back joined at the shoulders |
+| `hem: ragged` | Tops, plain skirts and capes: the hem is torn into tatters, short ones and a few long rips, the same way every time. Words: ragged, torn, tattered, frayed |
+| kind `scarf` | A wide tube round the neck that falls in folds on the shoulders, over a cloak too; not with a hood. Words: scarf, snood |
 | `collar: stand` or `shirt`, `cuffs: band` or `turned`, `pockets` | Collars, cuffs, patch pockets |
 | `pleats: knife` or `box` on a skirt | A kilt, a box-pleated skirt. The pleats start already folded |
 | `quilt` (channel width), `binding` (a fabric) | Padded channels with their stitches; a tape round every open edge |

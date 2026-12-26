@@ -38,12 +38,13 @@ SLEEVES = ("none", "short", "elbow", "long")
 NECKLINES = ("round", "v", "boat")
 FITS = {"fitted": 0.06, "regular": 0.10, "loose": 0.16}
 ITEM_KINDS = ("pouch", "sheath", "canteen")
-GARMENT_KINDS = ("top", "skirt", "pants", "cape", "belt")
+GARMENT_KINDS = ("top", "skirt", "pants", "cape", "belt", "scarf")
 COLLARS = ("none", "stand", "shirt")
 OPENINGS = ("none", "front")
 CLOSURES = ("none", "buttons", "zipper", "clasp")
 CUFFS = ("none", "band", "turned")
 PLEATS = ("none", "knife", "box")
+HEMS = ("straight", "ragged")
 MOST_TOPS = 4
 RISES = {"low": 0.03, "mid": 0.06, "high": 0.10}  # waistband height above the hips
 DEFAULT_LENGTH = {"pants": "ankle"}  # everything else defaults to hip length
@@ -80,7 +81,7 @@ class Item:
 class Piece:
     """One garment. Fields that do not apply to a kind are ignored."""
 
-    kind: str  # top, skirt, pants, cape or belt
+    kind: str  # top, skirt, pants, cape, belt or scarf
     material: str | None = None  # sheet material; default per kind
     length: str | None = None  # one of LENGTHS (tops, skirts, trousers, capes); default per kind
     sleeves: str = "long"  # tops
@@ -107,6 +108,7 @@ class Piece:
     pleat_count: int | None = None  # on each of the front and the back; default by the waist
     quilt: float = 0.0  # tops: width of the quilting's channels [m] (a gambeson); 0 = none
     binding: str | None = None  # sheet material that binds the open edges
+    hem: str = "straight"  # tops, skirts and capes: straight, or ragged (torn into tatters)
     around: bool = False  # capes: all round the shoulders and closed at the neck (a cloak), not pinned to the back
 
     def __post_init__(self) -> None:
@@ -193,6 +195,7 @@ def outfit_schema() -> dict:
             "pleat_count": {"type": ["integer", "null"], "minimum": 2, "maximum": 30, "description": "on the front, and again on the back"},
             "quilt": {"type": "number", "minimum": 0.0, "maximum": 0.1, "description": "tops: width of the quilted channels in metres (a gambeson about 0.035)"},
             "binding": {"enum": [*sheets, None], "description": "material that binds the open edges"},
+            "hem": {"enum": list(HEMS), "description": "tops, skirts and capes: ragged = torn into tatters"},
             "around": {"type": "boolean", "description": "capes: a cloak all round the shoulders, clasped at the neck"},
             "hood": {"type": "boolean", "description": "tops and capes that go around; not with a collar"},
             "rise": {"enum": [*RISES, None], "description": "skirts and trousers: where the waistband sits"},
@@ -240,7 +243,7 @@ def _only(d: dict, cls, what: str) -> None:
         raise OutfitError(f"{what}: unknown field(s) {extra}; allowed: {sorted(allowed)}")
 
 
-DEFAULT_SHEET = {"top": "linen", "skirt": "wool", "pants": "cotton", "cape": "wool", "belt": "leather"}
+DEFAULT_SHEET = {"top": "linen", "skirt": "wool", "pants": "cotton", "cape": "wool", "belt": "leather", "scarf": "wool"}
 DEFAULT_RIGID = {"pouch": "leather", "sheath": "leather", "canteen": "aluminium"}
 
 
@@ -250,7 +253,7 @@ def _construction(p: Piece) -> None:
     if p.name is not None and not (p.name.replace("_", "").isalnum() and p.name.islower()):
         raise OutfitError(f"piece name {p.name!r}: small letters, digits and underscores")
     for k, v, known in (("opening", p.opening, OPENINGS), ("closure", p.closure, CLOSURES), ("closed_to", p.closed_to, ("waist", "hem")),
-                        ("sides", p.sides, ("sewn", "open")), ("cuffs", p.cuffs, CUFFS), ("pleats", p.pleats, PLEATS)):  # fmt: skip
+                        ("sides", p.sides, ("sewn", "open")), ("cuffs", p.cuffs, CUFFS), ("pleats", p.pleats, PLEATS), ("hem", p.hem, HEMS)):  # fmt: skip
         if v not in known:
             raise OutfitError(f"{what}: {k} must be one of {list(known)}")
     if p.kind != "top" and (p.opening != "none" or p.closure != "none" or p.sides != "sewn" or p.cuffs != "none" or p.pockets or p.quilt):
@@ -259,6 +262,8 @@ def _construction(p: Piece) -> None:
         raise OutfitError(f"{what}: pleats are for skirts")
     if p.pleats != "none" and p.flare:
         raise OutfitError(f"{what}: a pleated skirt widens by its pleats opening; leave flare out")
+    if p.hem == "ragged" and (p.kind not in ("top", "skirt", "cape") or p.pleats != "none"):
+        raise OutfitError(f"{what}: a ragged hem is for tops, plain skirts and capes")
     if p.around and p.kind != "cape":
         raise OutfitError(f"{what}: only a cape goes around")
     if p.closure != "none" and p.opening == "none":
@@ -342,6 +347,8 @@ def validate(o: Outfit) -> None:
             continue  # a coif under a cloak
         if kinds.count(k) > (MOST_TOPS if k == "top" else 1):
             raise OutfitError(f"at most {MOST_TOPS} tops in one outfit" if k == "top" else f"one {k} per outfit")
+    if "scarf" in kinds and any(p.hood for p in o.pieces):
+        raise OutfitError("a scarf and a hood both go round the neck; pick one")
     called = [p.name or p.kind for p in o.pieces]
     if len(set(called)) != len(called):
         raise OutfitError("two pieces have the same name: give each top its own (shirt, gambeson, coat)")
@@ -1275,7 +1282,7 @@ def _item(o: Outfit, it: Item, i: int, ang: float, R: float, z_belt_lo: float, b
     out.attachments += [Attachment(strap, "start", ring), Attachment(strap, "end", name)]
 
 
-ORDER = {"pants": 0, "skirt": 0, "top": 1, "belt": 2, "cape": 3}
+ORDER = {"pants": 0, "skirt": 0, "top": 1, "belt": 2, "cape": 3, "scarf": 4}
 
 
 def build(o: Outfit, f: Frame | None = None) -> tuple[list[AnimatedBox], Built]:
@@ -1311,6 +1318,11 @@ def build(o: Outfit, f: Frame | None = None) -> tuple[list[AnimatedBox], Built]:
             tailor.cloak(o, p, f, prof, out, f.skin)
         else:
             _cape(o, p, f, prof, out, f"{o.name}_torso")
+    for p in o.pieces:
+        if p.kind == "scarf":  # over everything
+            tailor.scarf(o, p, f, out)
+        elif p.hem == "ragged":
+            tailor.ragged(next(g for g in out.garments if g.name == f"{o.name}_{p.name or p.kind}"), out.attachments)
     for g in out.garments:
         if any(mats.SHEETS[q.material].lock for q in g.panels):
             g.contact_offset = max(g.contact_offset, 0.003)  # rings stand out of the sheet
