@@ -534,7 +534,11 @@ class ZozoClothSolver:
                     from .skin_folds import parted, room_for
 
                     frames, tris, self.gives[c.name] = parted(frames, tris, resting(c, self.fps, device), room_for([g for g in scene.garments if g.name in on]))
-                self.bodies[c.name] = (times, frames, _solid(frames, tris), mu)
+                tris = _solid(frames, tris)
+                if len(times) == 1:  # a still body is a static mesh, which may hold no point without a triangle
+                    used, tris = np.unique(tris, return_inverse=True)
+                    frames, tris = frames[:, used], tris.reshape(-1, 3)
+                self.bodies[c.name] = (times, frames, tris, mu)
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order
         self.attachment_records: list[tuple] = []
