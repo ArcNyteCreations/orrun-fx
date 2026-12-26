@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import macro as M
+from ..core import native
 
 CHANNEL_AREA = 1.0e5  # m^2 drained before a cell counts as a channel (0.1 km^2)
 
@@ -27,16 +27,18 @@ def stats(h: np.ndarray, dx: float, channel_area: float = CHANNEL_AREA) -> dict:
     h = np.asarray(h, np.float64)
     s = slope_deg(h, dx)[1:-1, 1:-1]
     lo, hi = float(h.min()), float(h.max())
-    r = M.route(h, dx)
-    a = M.accumulate(r.rcv, r.groups, np.full(h.size, dx * dx)).reshape(h.shape)
+    one, none = np.ones_like(h), np.zeros_like(h)
+    e = native.core("Erosion").Erosion(np.ascontiguousarray(h), dx, none, one, one, np.zeros(h.shape, bool), none, 1)
+    _h, la, lake, _wear, _soil = e.result()
+    a = np.exp(la)
     inner = np.zeros(h.shape, bool)
     inner[2:-2, 2:-2] = True
-    chan = (a >= channel_area) & inner & ~r.lake
+    chan = (a >= channel_area) & inner & ~np.isfinite(lake)
     area_km2 = inner.sum() * dx * dx / 1e6
     dd = float(chan.sum() * dx / 1000.0 / max(area_km2, 1e-9))
-    # slope to the receiver along channels, binned by log area, then a straight-line fit in log-log
-    hf = h.ravel()
-    sl = (hf - hf[r.rcv]) / np.maximum(r.dist, 1e-9)
+    # the steepest way down along channels, binned by log area, then a straight-line fit in log-log
+    q = np.pad(h, 1, mode="edge")
+    sl = np.max([(h - q[1 + j : 1 + j + h.shape[0], 1 + i : 1 + i + h.shape[1]]) / (dx * np.hypot(i, j)) for j in (-1, 0, 1) for i in (-1, 0, 1) if i or j], axis=0).ravel()
     c = chan.ravel() & (sl > 1e-4)
     theta = float("nan")
     if c.sum() > 50:
@@ -65,3 +67,12 @@ def spectrum_band_power(h: np.ndarray, dx: float, lo_wavelength: float, hi_wavel
     k = np.hypot(*np.meshgrid(kx, ky))
     m = (k >= 1.0 / hi_wavelength) & (k <= 1.0 / lo_wavelength)
     return float(F[m].sum())
+
+
+def direction_bias(h: np.ndarray, dx: float) -> tuple[float, float]:
+    """How much more slopes face four and eight ways of the compass than the ways between: a grid shows here. Surveyed land has 0.01
+    to 0.07 and 0.003 to 0.04 (tests/terrain/test_erosion.py)."""
+    gy, gx = np.gradient(np.asarray(h, np.float64), dx)
+    g = np.hypot(gx, gy)[2:-2, 2:-2]
+    t = np.arctan2(gy, gx)[2:-2, 2:-2][g > 0.03]
+    return float(abs(np.exp(4j * t).mean())), float(abs(np.exp(8j * t).mean()))

@@ -76,7 +76,7 @@ VERBS: tuple[Verb, ...] = (
     Verb("Simulate", "FX", "Solvers and the node network (Graph); a selected node's settings show in the sidebar",
          ("Graph",), "Simulation"),
     Verb("Terrain", "Layout", "The terrain bench: a big shot, the map card (plan, side, height, flow) and the "
-                              "terrain Graph with its Build panel", ("Graph",), "World"),
+                              "terrain Graph with the Terrain page", ("Graph",), "World"),
     Verb("Layout", "Layout", "Lay out a big set: the object list beside the shot, the map a key away (Ctrl+M)",
          group="Layout"),
     Verb("Light", "Layout", "Light the shot: presets (studio, real world, epic, magical), lamps, sky and exposure "
@@ -102,7 +102,7 @@ DRAWERS = {
     "Curves": ("bottom", "Animation curves of the selected object's keyed values"),
     "Agent": ("side", "What agents did on this scene, one undoable row per script"),
     "Render": ("side", "The scene's render settings: size, samples, light paths, colour and output"),
-    "Build": ("side", "The terrain's build and export: tile size, near detail, Build into a field model, Export"),
+    "Terrain": ("side", "Pick a landform or a real place, shape and paint it, change its settings, build and export it"),
     "Lighting": ("side", "The shot's light: presets, lamps, sky or HDRI, sweep and exposure"),
     "Cameras": ("side", "The shot's cameras: ready shots, lenses, rigs, shake, cuts, takes, guides and the views beside this one"),
     "Person": ("side", "People: their body, age, clothes, hair, moves, poses, face and lines"),

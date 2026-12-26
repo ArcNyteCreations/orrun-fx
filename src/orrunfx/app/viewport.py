@@ -806,14 +806,15 @@ class ViewportControls:
         setattr(self, f"show_{what}", bool(on))
         self.update()
 
-    def frame_all(self) -> None:
-        """Frame the tank, the objects, the characters and the displayed geometry together."""
+    def frame_all(self, near: float = 1.0) -> None:
+        """Frame the tank, the objects, the characters and the displayed geometry together; ``near`` under 1 goes closer than where a ball round it all fits."""
         b = self.scene_bounds()
         if b is not None and self.shader_check:
             rb = SC.bounds(self.shader_spheres())
             b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
         if b is not None:
             if self.camera.frame(*b):
+                self.camera.distance *= near
                 self._framed()
         self.update()
 

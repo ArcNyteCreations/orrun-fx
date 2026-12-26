@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..core import native
+
 TAU = 6.283185307179586
 PI = 3.141592653589793
 HALF_PI = 1.5707963267948966
@@ -137,36 +139,19 @@ def quintic(t):
     return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 
 
-def _cr(p0, p1, p2, p3, t):
-    """Catmull-Rom between p1 and p2."""
-    return p1 + 0.5 * t * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
+def layers(grids, cubic, gx, gy) -> list[np.ndarray]:
+    """Grids of one size (each ``grid[iy, ix]``) read at the same fractional grid coordinates, held at the border: Catmull-Rom
+    where ``cubic`` says so, else straight between samples."""
+    gx, gy = np.broadcast_arrays(np.asarray(gx, np.float64), np.asarray(gy, np.float64))
+    a = np.stack([np.asarray(g, np.float64) for g in grids])
+    out = native.core("land_layers").land_layers(a, [bool(c) for c in cubic], np.ascontiguousarray(gx).ravel(), np.ascontiguousarray(gy).ravel())
+    return [o.reshape(gx.shape) for o in out]
 
 
 def bicubic(grid: np.ndarray, gx, gy) -> np.ndarray:
     """Catmull-Rom sample of ``grid[iy, ix]`` at fractional grid coordinates (clamped at the borders)."""
-    n_y, n_x = grid.shape
-    gx = np.clip(np.asarray(gx, np.float64), 0.0, n_x - 1.0)
-    gy = np.clip(np.asarray(gy, np.float64), 0.0, n_y - 1.0)
-    x0 = np.minimum(np.floor(gx), n_x - 2).astype(np.int64)
-    y0 = np.minimum(np.floor(gy), n_y - 2).astype(np.int64)
-    tx = gx - x0
-    ty = gy - y0
-    xs = [np.clip(x0 + d, 0, n_x - 1) for d in (-1, 0, 1, 2)]
-    rows = []
-    for d in (-1, 0, 1, 2):
-        yy = np.clip(y0 + d, 0, n_y - 1)
-        rows.append(_cr(grid[yy, xs[0]], grid[yy, xs[1]], grid[yy, xs[2]], grid[yy, xs[3]], tx))
-    return _cr(rows[0], rows[1], rows[2], rows[3], ty)
+    return layers([grid], [True], gx, gy)[0]
 
 
 def bilinear(grid: np.ndarray, gx, gy) -> np.ndarray:
-    n_y, n_x = grid.shape
-    gx = np.clip(np.asarray(gx, np.float64), 0.0, n_x - 1.0)
-    gy = np.clip(np.asarray(gy, np.float64), 0.0, n_y - 1.0)
-    x0 = np.minimum(np.floor(gx), n_x - 2).astype(np.int64)
-    y0 = np.minimum(np.floor(gy), n_y - 2).astype(np.int64)
-    tx = gx - x0
-    ty = gy - y0
-    a = grid[y0, x0] + (grid[y0, x0 + 1] - grid[y0, x0]) * tx
-    b = grid[y0 + 1, x0] + (grid[y0 + 1, x0 + 1] - grid[y0 + 1, x0]) * tx
-    return a + (b - a) * ty
+    return layers([grid], [False], gx, gy)[0]

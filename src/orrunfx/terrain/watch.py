@@ -14,6 +14,7 @@ import json
 import threading
 from typing import Callable
 
+from ..core import progress
 from .core import Terrain
 
 
@@ -122,13 +123,26 @@ class TerrainWatch:
                 if t.key() != self._key:
                     continue  # superseded before it started
             try:
-                pv = self.make(t)
-            except Exception as exc:  # shown in the Build panel
+                with progress.reporting(None, lambda t=t: t.key() != self._key):
+                    pv = self._look(t)
+            except progress.Stopped:
+                continue
+            except Exception as exc:  # shown on the Terrain page
                 self.error = str(exc)
                 continue
             with self._lock:
                 if t.key() == self._key:
                     self.preview = pv
+
+    def _look(self, t: Terrain):
+        """The map's preview of ``t``; while the land is being worked out, a first look at it."""
+        if not t.solved():
+            q = self.make(t.draft())
+            q.key, q.rough = t.key(), True
+            with self._lock:
+                if q.key == self._key:
+                    self.preview = q
+        return self.make(t)
 
 
 def _cook(graph: dict, node: str) -> dict:

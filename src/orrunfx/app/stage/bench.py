@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass, field
 from PySide6.QtCore import QRect
 
 EDGES = ("right", "bottom")
-SIDE = ("Find", "Lens", "Render", "Agent", "Build", "Lighting", "Flesh", "Cameras", "Person")  # in the sidebar, never in a frame
+SIDE = ("Find", "Lens", "Render", "Agent", "Terrain", "Lighting", "Flesh", "Cameras", "Person")  # in the sidebar, never in a frame
 PIN_MIN_W = 1600  # below this window width nothing pins (bible: at 1366 x 768 the graph is the floating drawer)
 SHOT_FLOOR = 0.60  # the shot's least share of the window with a frame pinned
 PIN_DEFAULT = {"right": 0.38, "bottom": 0.36}  # the frame's share of the window width (right) or height (bottom)
@@ -171,7 +171,7 @@ class Bench:
 # Shipped benches. Verbs not listed are pure Stage: nothing pinned, the object's settings in the sidebar.
 DEFAULT_BENCHES: dict[str, Bench] = {
     "Simulate": Bench("bottom", PIN_DEFAULT["bottom"], [["Graph", "Spreadsheet", "Curves"]], ["Graph"], []),
-    "Terrain": Bench("bottom", 0.34, [["Graph", "Spreadsheet"]], ["Graph"], [], page="Build",
+    "Terrain": Bench("bottom", 0.34, [["Graph", "Spreadsheet"]], ["Graph"], [], page="Terrain",
                      map_card=True),
     "Animate": Bench("bottom", PIN_DEFAULT["bottom"], [["Timeline"], ["Curves"]], ["Timeline", "Curves"], [0.58]),
     "Render": Bench(floating=["Timeline"], page="Render"),

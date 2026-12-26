@@ -82,6 +82,7 @@ from ..core import attach as AT
 from ..core import groups as GR
 from ..core import nodegraph as G
 from ..core import params as P
+from ..core import progress
 from ..core.commands import PRESETS, CommandError, Engine
 from ..core.effect_presets import EFFECTS
 from ..core.window_presets import WINDOWS
@@ -645,7 +646,7 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "bake": "Baking to frame {end}", "bake_node": "Baking {name}", "clear_node_bake": "Deleting the bake of {name}",
               "add_shape": "Adding a shape", "place_object": "Placing it", "transform_object": "Moving it", "duplicate_object": "Duplicating it", "combine_objects": "Cutting it", "join_objects": "Joining them",
               "transform_objects": "Moving them", "duplicate_objects": "Duplicating them", "attach_object": "Attaching it", "detach_object": "Detaching it",
-              "remove_object": "Deleting it", "rename_object": "Renaming it", "terrain_build": "Building the terrain", "set_fabric": "Changing the fabric", "object_look": "Changing its look", "object_collides": "Changing what it stops",
+              "remove_object": "Deleting it", "rename_object": "Renaming it", "terrain_build": "Building the terrain", "terrain_start": "Laying the land", "terrain_draw": "Shaping the land", "terrain_add": "Changing the land", "set_fabric": "Changing the fabric", "object_look": "Changing its look", "object_collides": "Changing what it stops",
               "show_object": "Showing or hiding it", "activate_object": "Selecting it", "key_object": "Keying it", "build": "Updating the scene",
               "create_camera": "Adding a camera", "set_render_settings": "Changing the render settings",
               "create_zone": "Adding a zone", "create_effect": "Adding an effect", "effect_at_hits": "Looking for hits", "find_hits": "Looking for hits", "crack_along": "Drawing a crack", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
@@ -1757,7 +1758,7 @@ class MainWindow(QMainWindow):
         self.render_dock = self._dock("Render", "render_still", self.render_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.render_dock)
         self.render_dock.hide()
-        # terrain: the Terrain board's Build panel (tile size, near detail, build, export), beside the Lens
+        # terrain: the Terrain bench's page (tile size, near detail, build, export), beside the Lens
         from .terrain_panel import TerrainBuildPanel
 
         from .land_draw import MapLook, Pen
@@ -1768,7 +1769,12 @@ class MainWindow(QMainWindow):
         self.land_pen.things_of = self._things_of
         self.land_look = MapLook(lambda: self.engine.scene.graph, lambda: self.terrain_watch.terrain, self._things_level)
         self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch, pen=self.land_pen)
-        self.build_dock = self._dock("Build", "mesh_grid", self.terrain_panel, Qt.RightDockWidgetArea)
+        self._land_key = ""  # of the ground whose first look was shown
+        self._land_held: dict | None = None  # the graph whose land was cancelled
+        self.terrain_panel.begin = lambda: self.edit_mode.set_mode("land")
+        self.terrain_panel.inspect = self._node_in_lens
+        self.terrain_panel.cancel = self.stop_land
+        self.build_dock = self._dock("Terrain", "terrain", self.terrain_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.build_dock)
         self.build_dock.hide()
         # lighting: the Light verb's presets, lamps, world and exposure (docs/plans/lighting.md)
@@ -6391,6 +6397,12 @@ class MainWindow(QMainWindow):
             self._update_undo_buttons()
             self._scene_changed(self.slider.value())
         self.land_pen.settled()
+        if name == "terrain_draw" and isinstance(result, dict):
+            self.land_pen.drew(result["node"])
+        if name == "terrain_start" and isinstance(result, dict) and result.get("build"):
+            self._frame_when_seen = result["build"]
+        if name == "terrain_build":
+            self._land_held = None
         from ..paint.commands import PAINT_COMMANDS, PAINT_READS
 
         if name in PAINT_COMMANDS and name not in PAINT_READS:  # Paint mode's strokes and layers changed the field
@@ -7192,7 +7204,8 @@ class MainWindow(QMainWindow):
             self._frame_when_seen = None
         elif node in (getattr(v.overlay_field, "node", None), getattr(v.overlay_display, "label", None)):
             self._frame_when_seen = None
-            self.frame_all()
+            wide = self.engine.scene.graph["nodes"][node]["type"] == "terrain_to_field"  # wide and low: it fits from nearer than a ball round it does
+            v.frame_all(0.62 if wide else 1.0)
 
     def _added_several(self, keys: list[str]) -> None:
         self.ops.set_picked(keys)
@@ -8445,7 +8458,9 @@ class MainWindow(QMainWindow):
 
             # a fine paint cook lets a newer change's quick picture through
             with quick.giving_way(lambda: jobs.between("paint-quick"), wanted):
-                return looked_up()
+                self._land_first(jobs, g, frame)
+                with progress.reporting(lambda d, t, m: jobs.tell(self.terrain_panel.working, d, t, m), lambda: jobs.waiting("flags") or self._land_held is g):
+                    return looked_up()
 
         def looked_up():
             try:
@@ -8495,6 +8510,48 @@ class MainWindow(QMainWindow):
         if not jobs.sync:
             self._paint_idle.start()
 
+    def _land_first(self, jobs, g: dict, frame: float) -> None:
+        """On the geometry thread: a changed land shows coarsely at once, while its fine ground is worked out."""
+        node = g.get("display")
+        if jobs.sync or g["nodes"].get(node, {}).get("type") != "terrain_to_field":
+            return
+        from .field_store import live_field, shown_live
+
+        key = self.engine.node_key(node, frame, g)
+        if key == self._land_key:
+            return
+        jobs.tell(self.terrain_panel.working, 0, 0, "A first look")
+        try:
+            f = self.engine.rough_ground(node, frame, g)
+            live = None if f is None else shown_live(f, node) or live_field(node, f, False)
+        except Exception:  # noqa: BLE001 - no first look: the ground itself comes, or says what is wrong
+            return
+        self._land_key = key
+        if live is not None and not jobs.waiting("flags"):
+            jobs.tell(self._land_rough, live)
+
+    def _land_rough(self, live) -> None:
+        if self.engine.scene.graph.get("display") != live.node:
+            return
+        self.viewport.overlay_field = live
+        self.land_pen.seen()
+        self._frame_first()
+        self.viewport.update()
+
+    def _node_in_lens(self, node: str) -> None:
+        """Pick ``node`` in the Graph and show all its settings."""
+        if node in self.engine.scene.graph["nodes"]:
+            self.node_view.select_node(node)
+            self._on_graph_node(node)
+            self.toggle_drawer("Lens", True)
+
+    def stop_land(self) -> None:
+        """Cancel in the Terrain panel: the quick look stays until something changes."""
+        self._land_held = self.engine.scene.graph
+        self.terrain_panel.rested()
+        self.node_view.set_cooking(())
+        self.notice("Stopped. The quick look stays; change anything, or press Build, to work it out")
+
     def _ready_quick_paint(self) -> None:
         """With nothing else to do: be ready for the next change to all of a painted object."""
         engine, g, frame = self.engine, self.engine.scene.graph, float(self.slider.value())
@@ -8539,6 +8596,8 @@ class MainWindow(QMainWindow):
             self.paint_mode.shown_now()
             return
         status, display, live, err, templates, template_fields, effects, others, drawn_at = result
+        self.terrain_panel.rested()
+        self.land_pen.seen()
         self.viewport.overlay_frame = drawn_at
         if err:
             self._log("error", f"field view: {err}", {})
@@ -10215,7 +10274,7 @@ class MainWindow(QMainWindow):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
-                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
+                "Terrain": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
                 "Cameras": getattr(self, "cameras_dock", None),
                 "Flesh": getattr(self, "flesh_dock", None),
                 "Person": getattr(self, "person_dock", None),

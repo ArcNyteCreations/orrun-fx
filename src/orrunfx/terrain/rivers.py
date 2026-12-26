@@ -1,0 +1,334 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Rivers: the ``river`` stage (docs/TERRAIN.md "Rivers").
+
+A drawn line is where the river goes; it winds along it by itself. The bends grow the way real ones do (Howard and Knutson 1984:
+a bend moves its bank outwards by its own curve and by the curves upstream of it, less the farther they are), and where
+two of them meet the river cuts through and leaves the old bend behind as a crooked lake. The channel is laid into the land
+at full resolution: a deep side at the outer bank, a bar of gravel at the inner one, a level floor beside it, and water that only
+ever falls. With ``source`` "land" the rivers are the largest ones the erosion found.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from .fmath import bicubic, smoothstep
+from .noise import fbm
+from .shapes import Path, TerrainError, densify, parse_points
+
+SOURCES = ("drawn", "land")
+DEFAULTS: dict[str, Any] = {
+    "source": "drawn", "points": "", "count": 6, "least": 2.0,  # land: how many rivers, and the km2 a stream drains to be one
+    "width": 30.0, "mouth": 1.0,  # m across; how many times wider at its end
+    "depth": 2.5, "bank": 1.2,  # m of water, and from the water up to the floor beside it
+    "bends": 0.6, "old_bends": True, "floor": 260.0, "side": 220.0, "slope": 28.0,  # floor: m of level ground across; side: m over which it meets low ground; slope: degrees a side cut into a hill stands at
+    "water": True, "seed": 1,
+}  # fmt: skip
+_CACHE: OrderedDict = OrderedDict()
+_LOCK = threading.Lock()
+_BUSY: dict[str, threading.Lock] = {}
+
+
+@dataclass
+class Reach:
+    """One river, or one old bend of it."""
+
+    path: Path
+    half: np.ndarray  # half the width at every point of the path
+    level: np.ndarray  # the water's height there
+    bend: np.ndarray  # -1 to 1: how hard it turns left
+    valley: Path | None  # what the level floor lies along
+    floor: tuple[float, float, float, np.ndarray] | None  # that floor's height as a grid: x0, y0, cell, heights
+    age: float = 0.0  # 0: the river; to 1: an old bend, silted up
+
+
+def curvature(P: np.ndarray) -> np.ndarray:
+    d1 = np.gradient(P, axis=0)
+    d2 = np.gradient(d1, axis=0)
+    return (d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]) / np.maximum((d1 * d1).sum(1), 1e-12) ** 1.5
+
+
+def _even(P: np.ndarray, step: float) -> np.ndarray:
+    s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+    q = np.linspace(0.0, s[-1], max(int(round(s[-1] / step)) + 1, 4))
+    return np.stack([np.interp(q, s, P[:, 0]), np.interp(q, s, P[:, 1])], -1)
+
+
+def wander(P: np.ndarray, width: float, bends: float, seed: int, reach: float) -> tuple[np.ndarray, list[tuple[np.ndarray, float]]]:
+    """The line after its bends have grown, and the bends it cut off on the way (each with its age, 0 new to 1 old).
+    It stays within about ``reach`` metres of the line it was given."""
+    from scipy.signal import lfilter
+
+    if bends <= 0 or len(P) < 4:
+        return P, []
+    step = 0.6 * width
+    first, last = P[0].copy(), P[-1].copy()
+    more = 28.0 * width  # bends drift down the river: they begin above its start and leave past its end
+    a, b = P[0] - P[min(3, len(P) - 1)], P[-1] - P[max(len(P) - 4, 0)]
+    P = np.concatenate([[first + a / max(np.linalg.norm(a), 1e-9) * more], P, [last + b / max(np.linalg.norm(b), 1e-9) * more]])
+    guide = Path(P)
+    P = _even(P, step)
+    ends = P[0].copy(), P[-1].copy()
+    n = np.gradient(P, axis=0)
+    n = np.stack([-n[:, 1], n[:, 0]], -1) / np.maximum(np.linalg.norm(n, axis=1), 1e-9)[:, None]
+    s = np.arange(len(P)) * step
+    P = P + n * (0.8 * width * fbm(s, np.zeros_like(s), seed, 9.0 * width, 3, salt=211))[:, None]
+    keep = np.exp(-step / (1.6 * width))  # how much of an upstream curve is still felt a point later (bends come out some 13 widths long)
+    old: list[tuple[np.ndarray, float]] = []
+    loose = np.zeros(0)
+    turns = int(round(190 * bends))
+    for k in range(turns):
+        C = np.clip(curvature(P) * width, -0.7, 0.7)
+        C = np.convolve(np.pad(C, 2, mode="edge"), [0.1, 0.2, 0.4, 0.2, 0.1], mode="valid")
+        felt = lfilter([1.0 - keep], [1.0, -keep], C)
+        go = -C + 2.5 * felt
+        t = np.gradient(P, axis=0)
+        n = np.stack([t[:, 1], -t[:, 0]], -1) / np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]  # outwards of a left turn
+        d, _s = guide.near(P[:, 0], P[:, 1])
+        hold = smoothstep(reach, 0.55 * reach, d) if reach > 0 else 1.0
+        along = np.minimum(np.arange(len(P)), np.arange(len(P))[::-1]) / 8.0
+        if k % 4 == 0 or len(loose) != len(P):  # some of the ground gives way sooner: no two bends are alike
+            loose = np.clip(1.0 + 1.3 * fbm(P[:, 0], P[:, 1], seed, 22.0 * width, 3, salt=239), 0.15, 1.9)
+        P = P + n * (0.3 * width * loose * go * np.maximum(hold, 0.02) * np.clip(along, 0.0, 1.0))[:, None]
+        P[0], P[-1] = ends
+        P = _even(P, step)
+        if k % 3 == 0:
+            P, cut = _cut_off(P, 1.35 * width, step)
+            old += [(c, k) for c in cut]  # type: ignore[misc]
+    # the last wiggles come off
+    for _ in range(2):
+        P[1:-1] = 0.25 * P[:-2] + 0.5 * P[1:-1] + 0.25 * P[2:]
+    i, j = (int(np.argmin(np.hypot(*(P - q).T))) for q in (first, last))
+    if j - i < 4:
+        return np.stack([first, last]), []
+    P = P[i : j + 1]
+    n = np.arange(len(P))[:, None] * step / (6.0 * width)
+    P = P + (first - P[0]) * np.exp(-n) + (last - P[-1]) * np.exp(-n[::-1])
+    here = Path(np.stack([first, last]) if len(P) < 4 else P)
+    return P, [(c, 1.0 - k / turns) for c, k in old if here.near(c[:, 0], c[:, 1])[0].min() < 6.0 * width]
+
+
+def _cut_off(P: np.ndarray, near: float, step: float) -> tuple[np.ndarray, list[np.ndarray]]:
+    """Where the river comes back to itself it takes the short way."""
+    from scipy.spatial import cKDTree
+
+    apart = int(4 * near / step)
+    out = []
+    while True:
+        pairs = cKDTree(P).query_pairs(near, output_type="ndarray")
+        pairs = pairs[np.abs(pairs[:, 1] - pairs[:, 0]) > apart] if len(pairs) else pairs
+        if not len(pairs):
+            return P, out
+        i, j = np.sort(pairs[np.argmax(np.abs(pairs[:, 1] - pairs[:, 0]))])
+        out.append(P[i : j + 1].copy())
+        P = np.concatenate([P[: i + 1], P[j:]])
+
+
+def _falls(z: np.ndarray, s: np.ndarray) -> np.ndarray:
+    """A level that never rises along the way, as even as the land allows."""
+    z = np.minimum.accumulate(z)
+    from scipy.ndimage import gaussian_filter1d
+
+    k = max(len(z) / 40.0, 1.0)
+    return np.minimum.accumulate(gaussian_filter1d(z, k, mode="nearest")) - 1e-4 * s
+
+
+def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed: int) -> list[Reach]:
+    w = float(s["width"])
+    P = densify(line, max(w * 0.5, 0.5)) if widths is None else line
+    base = Path(P)
+    vx, vy = base.points[:, 0], base.points[:, 1]
+    # the floor lies as low as the land across it does, wherever the line was drawn
+    t = np.gradient(base.points, axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
+    off = np.linspace(-0.5, 0.5, 9)[:, None] * max(float(s["floor"]), 2 * w)
+    z = np.quantile(ground(vx - t[:, 1] * off, vy + t[:, 0] * off), 0.3, axis=0)
+    floor = _falls(z, base.s)
+    level = floor - float(s["bank"])
+    belt = max(0.5 * float(s["floor"]) - w, w) if widths is None else 0.0  # a narrow valley leaves no room for loops
+    Q, old = (wander(base.points, w, float(s["bends"]), seed, belt) if widths is None else (base.points, []))
+    path = Path(Q)
+    _d, on = base.near(path.points[:, 0], path.points[:, 1])
+    frac = path.s / path.length
+    half = 0.5 * w * (1.0 + (float(s["mouth"]) - 1.0) * frac) if widths is None else 0.5 * np.interp(on, base.s, widths)
+    lv = np.minimum.accumulate(np.interp(on, base.s, level))
+    C = curvature(path.points)
+    k = np.ones(5) / 5
+    bend = np.clip(np.convolve(np.pad(C, 2, mode="edge"), k, mode="valid") * w * 2.0, -1.0, 1.0)
+    out = [Reach(path, half, lv, bend, base, _level_floor(base, floor, 0.5 * float(s["floor"]) + float(s["side"]) if widths is None else 7.0 * w, w))]
+    if s["old_bends"]:
+        for loop, age in old[-14:]:
+            if len(loop) < 10:
+                continue
+            o = Path(loop)
+            _d, on = base.near(o.points[:, 0], o.points[:, 1])
+            z = float(np.interp(on, base.s, level).mean())
+            ends = np.clip(np.minimum(o.s, o.length - o.s) / (2.0 * w), 0.25, 1.0)
+            out.append(Reach(o, 0.42 * w * ends, np.full(len(o.s), z - 0.35 * age * float(s["depth"])), np.clip(curvature(o.points) * 2 * w, -1, 1), None, None, 0.2 + 0.8 * age))
+    return out
+
+
+def _level_floor(path: Path, z: np.ndarray, reach: float, w: float) -> tuple[float, float, float, np.ndarray]:
+    """A river's floor falls along it; inside a bend, where two stretches of it are as near, the one height runs into the other."""
+    from scipy.ndimage import gaussian_filter
+
+    pad = 2.0 * reach + 20.0 * w
+    lo, hi = path.points.min(0) - pad, path.points.max(0) + pad
+    cell = max(0.5 * w, reach / 24.0, float((hi - lo).max()) / 1500.0)
+    nx, ny = (max(int(np.ceil(v / cell)) + 1, 4) for v in hi - lo)
+    X, Y = np.meshgrid(lo[0] + np.arange(nx) * cell, lo[1] + np.arange(ny) * cell)
+    _d, at = path.near(X, Y)
+    return float(lo[0]), float(lo[1]), cell, gaussian_filter(np.interp(at, path.s, z), max(0.3 * reach / cell, 0.8), mode="nearest")
+
+
+def found(solved, extent, count: int, least_km2: float) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The land's own rivers, largest first: (points downstream, m^2 drained at each)."""
+    from scipy.ndimage import gaussian_filter1d
+
+    a = solved.log_area
+    ny, nx = a.shape
+    c = solved.cell
+    i0, j0 = int((extent[0] - solved.x0) / c), int((extent[1] - solved.y0) / c)
+    lo, taken = np.log(max(least_km2, 1e-3) * 1e6), np.zeros(a.shape, bool)
+    from scipy.ndimage import maximum_filter
+
+    top = (a == maximum_filter(a, 3)) & (a > lo)
+    out = []
+    ends = np.argwhere(top[1:-1, 1:-1]) + 1
+    ends = ends[np.argsort(-a[ends[:, 0], ends[:, 1]])]
+    for y, x in ends[:4000]:
+        if len(out) >= count:
+            break
+        if taken[y, x]:
+            continue
+        way, here = [(y, x)], a[y, x]
+        while True:  # upstream: the neighbour that brings the most
+            ys, xs = slice(max(y - 1, 0), y + 2), slice(max(x - 1, 0), x + 2)
+            b = np.where((a[ys, xs] < here - 1e-9) & ~taken[ys, xs], a[ys, xs], -np.inf)
+            k = int(np.argmax(b))
+            if not np.isfinite(b.flat[k]) or b.flat[k] < lo:
+                break
+            y, x = ys.start + k // b.shape[1], xs.start + k % b.shape[1]
+            if b.flat[k] < here - 1.6 and len(way) > 3 and b.flat[k] < lo + 0.7:
+                break
+            here = a[y, x]
+            way.append((y, x))
+            if y in (0, ny - 1) or x in (0, nx - 1):
+                break
+        W = np.asarray(way[::-1], float)
+        r = 5
+        for yy, xx in way:
+            taken[max(yy - r, 0) : yy + r + 1, max(xx - r, 0) : xx + r + 1] = True
+        if len(W) * c < 12 * c or not ((W[:, 1] >= i0) & (W[:, 1] <= nx - i0) & (W[:, 0] >= j0) & (W[:, 0] <= ny - j0)).any():
+            continue
+        P = np.stack([solved.x0 + W[:, 1] * c, solved.y0 + W[:, 0] * c], -1)
+        A = np.exp(np.maximum.accumulate(a[W[:, 0].astype(int), W[:, 1].astype(int)]))
+        out.append((gaussian_filter1d(P, 2.0, axis=0, mode="nearest"), A))
+    return out
+
+
+def lay_out(key: str, s: dict, solved, extent, ground) -> list[Reach]:
+    """The rivers of a stage, worked out once. ``ground(x, y)`` gives the land's height before it."""
+    with _LOCK:
+        busy = _BUSY.setdefault(key, threading.Lock())
+    try:
+        with busy:  # the map and the picture ask at the same time: one works it out
+            with _LOCK:
+                if key in _CACHE:
+                    _CACHE.move_to_end(key)
+                    return _CACHE[key]
+            return _lay_out(key, s, solved, extent, ground)
+    finally:
+        with _LOCK:
+            _BUSY.pop(key, None)
+
+
+def _lay_out(key: str, s: dict, solved, extent, ground) -> list[Reach]:
+    s = {**DEFAULTS, **s}
+    out: list[Reach] = []
+    if s["source"] == "land":
+        w = float(s["width"])
+        for i, (P, A) in enumerate(found(solved, extent, int(s["count"]), float(s["least"]))):
+            wide = np.clip(w * np.sqrt(A / 2.0e7), 0.12 * w, 1.6 * w)
+            out += _reaches(P, wide, {**s, "bends": 0.0}, ground, int(s["seed"]) + i)
+    else:
+        P = parse_points(str(s["points"]))
+        if len(P) == 1:
+            raise TerrainError("a river needs two points or more")
+        if len(P) > 1:
+            out = _reaches(P, None, s, ground, int(s["seed"]))
+    with _LOCK:
+        _CACHE[key] = out
+        while len(_CACHE) > 12:
+            _CACHE.popitem(last=False)
+    return out
+
+
+def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0) -> np.ndarray:
+    """The land with its rivers in it. Adds the water to ``layers`` (and what the river drains, wear and gravel)."""
+    s = {**DEFAULTS, **s}
+    bank, deep, side = float(s["bank"]), float(s["depth"]), max(float(s["side"]), 1.0)
+    floor = float(s["floor"])
+    # the level ground first, for all of them
+    for r in reaches:
+        if r.valley is None or r.floor is None:
+            continue
+        w = float(r.half.max()) * 2.0
+        # a found river has a floor of its own size
+        wide = 0.5 * (floor if s["source"] == "drawn" else min(floor, 5.0 * w))
+        soft = side if s["source"] == "drawn" else min(side, 4.0 * w)
+        gx0, gy0, gc, gz = r.floor
+        z = bicubic(gz, np.clip((np.asarray(x, np.float64) - gx0) / gc, 0.0, gz.shape[1] - 1.0), np.clip((np.asarray(y, np.float64) - gy0) / gc, 0.0, gz.shape[0] - 1.0))
+        stands = float(np.tan(np.radians(float(s["slope"]))))
+        d, _at = r.valley.near(x, y, 1.3 * wide + max(soft, float(np.max(h - z, initial=0.0)) / (0.6 * stands)))
+        edge = wide * (0.25 * fbm(x, y, int(s["seed"]), max(14.0 * w, 60.0), 2, salt=223)) if wide > 0 else 0.0
+        on = smoothstep(wide + soft, wide, np.where(np.isfinite(d), d - edge, np.inf)) * strength
+        old = 0.35 * bank * fbm(x, y, int(s["seed"]), max(1.8 * w, 6.0), 3, salt=227)  # swells and swales of former beds
+        # a hill it cuts into keeps a side that stands, however high the hill is; low ground runs into the floor
+        away = np.where(np.isfinite(d), np.maximum(d - edge - wide, 0.0), 1e9)
+        steep = stands * (1.0 + 0.45 * fbm(x, y, int(s["seed"]), max(24.0 * w, 200.0), 2, salt=233))
+        wall = z + steep * away * away / (away + 0.3 * soft)
+        k = 0.12 * soft * stands  # worn round where the old slope begins
+        t = np.clip(0.5 + 0.5 * (h - wall) / k, 0.0, 1.0)
+        h = np.where(h > z, h + strength * (np.maximum(np.minimum(h - (h - wall) * t - k * t * (1.0 - t), h), z) - h), h + on * (z - h)) + on * old
+        for k in ("water", "shore"):  # the lakes there were on it are drained
+            if k in layers:
+                layers[k] = np.where(on > 0.3, -np.inf, layers[k])
+    for r in sorted(reaches, key=lambda q: -q.age):
+        w = float(r.half.max()) * 2.0
+        reach = 2.6 * w + 12.0
+        d, at, left = r.path.side(x, y, reach)
+        near = np.isfinite(d)
+        if not near.any():
+            continue
+        D, S = np.where(near, d, reach), at
+        half = np.interp(S, r.path.s, r.half)
+        ragged = 0.10 * half * fbm(x, y, int(s["seed"]), max(1.3 * w, 2.0), 3, salt=229)
+        half = np.maximum(half + ragged, 0.05)
+        z = np.interp(S, r.path.s, r.level)
+        inner = np.interp(S, r.path.s, r.bend) * left  # 1: the inner side of a bend, -1: the outer
+        u = D / half
+        d_here = deep * np.clip(half / (0.5 * float(s["width"])), 0.3, 1.5) * (1.0 - 0.9 * r.age)
+        # in the water: deepest toward the outer bank
+        bed = z - d_here * np.clip(1.0 - u * u, 0.0, None) * (1.0 - 0.75 * inner * np.minimum(u, 1.0))
+        # beside it: a cut bank outside, a bar of gravel inside
+        rise = np.where(inner > 0, 0.55 - 0.48 * np.minimum(inner * 1.6, 1.0), 0.55 + 0.6 * -inner)
+        up = z + np.maximum(D - half, 0.0) * rise
+        cut = np.where(u < 1.0, bed, up)
+        top = h - cut
+        k = 0.25 * bank + 0.05
+        t = np.clip(0.5 + 0.5 * top / k, 0.0, 1.0)  # the bank's edge is worn round
+        lower = h - top * t - k * t * (1.0 - t)
+        h = np.where(near, h + (lower - h) * strength * smoothstep(reach, 0.6 * reach, D), h)
+        gravel = np.where(near, smoothstep(z + 0.8 * bank, z + 0.15 * bank, h) * smoothstep(half + 1.4 * w, half + 0.5 * w, D), 0.0)
+        layers["bed"] = np.maximum(layers.get("bed", 0.0), gravel * (1.0 - 0.6 * r.age))
+        layers["to_water"] = np.minimum(layers.get("to_water", np.inf), np.where(near, np.maximum(D - half, 0.0), np.inf))
+        if s["water"]:
+            wet = near & (D < half + 0.8 * w)
+            layers["water"] = np.where(wet, np.maximum(layers["water"], np.where(h < z, z, -np.inf)), layers["water"])
+    return h

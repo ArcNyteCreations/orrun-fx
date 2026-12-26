@@ -314,6 +314,11 @@ def maps(material: str, res: int = 1024) -> Maps:
         return _maps(material, int(res), None if f is None else str(f["diff"].parent))
 
 
+def mean_colour(material: str) -> np.ndarray:
+    """The material's colour on average, linear light."""
+    return srgb_decode(maps(material).ca[-1][0, 0, :3] / 255.0)
+
+
 @functools.lru_cache(maxsize=24)
 def _maps(material: str, res: int, where: str | None) -> Maps:
     m = _made_of(material)
