@@ -46,6 +46,15 @@ Arc's knight picture (2026-12-25, 6:33 PM Pacific, sent to the armor thread). Th
 - **A shot starts on the body its fit ended on.** The coat's shot was refused: 690 crossings, because its body had none of the give the cloth had pressed in. A fit keeps
   that give now (about 130 KB), and the shot's body goes over to its own within half a second. Limit for the first frame: 99 % of the cloth, since a free hem still swings.
 - **Mail starts past its lock** where it is laid out over other clothes; there, and only there, the lock eases until the next stage of the fit.
+- **Skin may pass skin.** The first step of a walk and a sit stopped the solver, because the body met itself on the way there. That is no fault of the cloth: the
+  body's own crossings are let be now, and the cloth still stops at every bit of skin.
+- **Cloth slides while the body moves.** Gripped by the skin, the shoulders stayed stretched after the arms came down (6.1 %). The skin is slippery (0.1) during
+  the move and grips again after it: 4.1 %.
+- **A new piece goes round what hangs.** The knight stopped at its belt, which was laid through the folds of the tabard. Belts are laid round the folds, other pieces move out
+  until they cut through nothing.
+- **Buttons that open.** Tried in the solver for the first time, a front held by its buttons froze the whole coat: a shut snap's two triangles collided with each other.
+  And letting go rounded its strength to zero, which the solver refuses. Both cured, with a test that opens a coat.
+- **Interfacing.** The first coat's front stood up in a ridge that hid its buttons. Tailors stiffen that strip and the collar from inside; so do we now.
 - **Pleats** rest folded in bending only. Their size is the flat cloth's: a fold that opens towards the hem had squeezed 160 triangles flat.
 - **Old scenes and the numpy fallback** are not tested (Arc, 2026-12-25): "we dont need to test old scenes, and we need to stop testing the fallback".
 - **Stopping a fitting** is a button in the app, not a command for agents: their calls wait in line behind the fitting.

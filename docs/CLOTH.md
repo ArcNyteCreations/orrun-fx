@@ -342,6 +342,7 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | kind `scarf` | A wide tube round the neck that falls in folds on the shoulders, over a cloak too; not with a hood. Words: scarf, snood |
 | `collar: stand` or `shirt`, `cuffs: band` or `turned`, `pockets` | Collars, cuffs, patch pockets |
 | `pleats: knife` or `box` on a skirt | A kilt, a box-pleated skirt. The pleats start already folded |
+| `interfacing` (width) | The strip along a closed front that is stiffened from inside, as tailors do it, so the front lies flat: 8 cm unless you say so, 0 for none |
 | `quilt` (channel width), `binding` (a fabric) | Padded channels with their stitches; a tape round every open edge |
 | a cape with `around` and `hood` | A cloak round the shoulders, gathered into a neckband |
 
