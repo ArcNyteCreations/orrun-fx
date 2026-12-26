@@ -25,6 +25,7 @@ PIECES = {
     "coat": [COAT], "layers": LAYERS, "jacket": [JACKET],
     "tabard": [{**TOP, "name": "shirt", "cuffs": "band"}, {**TOP, "name": "tabard", "sides": "open", "sleeves": "none", "length": "knee"}, {"kind": "belt"}],
     "kilt": [{"kind": "skirt", "pleats": "knife"}], "box": [{"kind": "skirt", "pleats": "box"}],
+    "cape": [{"kind": "top", "length": "calf"}, {"kind": "cape", "length": "knee"}],
     "cloak": [{"kind": "cape", "around": True, "hood": True, "length": "ankle"}],
 }  # fmt: skip
 

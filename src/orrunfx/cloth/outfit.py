@@ -644,7 +644,7 @@ def block(o: Outfit, p: Piece, f: Frame) -> Block:
     neck_half = {"round": 0.08, "v": 0.08, "boat": 0.12}[p.neckline] * o.body.height / 1.75
     base = f.neck_base()
     if base is not None:  # the opening clears the neck where it meets the shoulders, or the whole garment hangs from it
-        neck_half = max(neck_half, base + 0.022)
+        neck_half = max(neck_half, base + (0.022 if p.collar == "none" else 0.034))  # a collar has to go round the neck's foot, closed
     sleeves = p.sleeves != "none"
     # shoulder point: with sleeves just past the body's edge, so the cap sits on the arm; without, just
     # inside it, so the shoulder seam does not catch on the arm while it closes
@@ -1324,7 +1324,7 @@ def build(o: Outfit, f: Frame | None = None) -> tuple[list[AnimatedBox], Built]:
             tailor.belted(f, prof, out)
             tailor.tops(o, over, f, prof, out, under)
     for p in sorted((p for p in o.pieces if p.kind == "cape"), key=lambda p: p.length != "shoulder"):  # a coif goes under a cloak
-        if p.around:
+        if p.around or f.neck_base() is not None:  # (a cape pinned in place stands off a real person's back)
             tailor.cloak(o, p, f, prof, out, f.skin)
         else:
             _cape(o, p, f, prof, out, f"{o.name}_torso")

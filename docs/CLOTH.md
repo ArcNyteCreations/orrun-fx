@@ -345,7 +345,7 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | `pleats: knife` or `box` on a skirt | A kilt, a box-pleated skirt. The pleats start already folded |
 | `interfacing` (width) | The strip along a closed front that is stiffened from inside, as tailors do it, so the front lies flat: 8 cm unless you say so, 0 for none |
 | `quilt` (channel width), `binding` (a fabric) | Padded channels with their stitches; a tape round every open edge |
-| a cape with `around` and `hood` | A cloak round the shoulders, gathered into a neckband |
+| a cape with `around` and `hood` | A cloak round the shoulders, gathered into a neckband. A plain cape on a person from the app is cut the same way, with less of the front covered |
 
 **Arm room.** Many motions swing a hand right through the hip. A dressed person's arms are therefore held a little further out, just
 enough for the cloth between arm and body: the clothes set how far (`arm_room` on the character, in metres; "Arm room" under Sewn outfit in the
@@ -384,7 +384,7 @@ off the mesh itself:
   (`Frame.waist_quarter`, the cut's convex hull) rather than onto a box.
 - **Anchors** (torso, waist, pelvis, neck) are boxes that fit inside every cut over their span (85 % of
   the largest), so they never touch the cloth. They only carry what hangs from the body (a waistband's
-  slide, a cape's pins); the mesh itself is what the cloth rests on.
+  slide); the mesh itself is what the cloth rests on.
 - **Arms** are followed, not assumed straight (`fit.trace_limb`): from the upper arm the mesh is cut
   across the arm's own direction every centimetre, the next centre is the middle of that cut, and the
   direction turns with the centres, so the trace goes round a bent elbow and stops at the fingers. That

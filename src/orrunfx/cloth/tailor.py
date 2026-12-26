@@ -416,7 +416,8 @@ def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) 
 
 
 def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
-    """A cloak all round the shoulders, open down the front, gathered into a neckband that a clasp holds shut, with or without a hood.
+    """A cloak all round the shoulders, open down the front, gathered into a neckband that a clasp holds shut, with or without a hood. A plain
+    cape is the same with less of the front covered.
     Nothing pins it: it hangs from the neck and rests on the shoulders."""
     mat = p.material or O.DEFAULT_SHEET["cape"]
     sc = o.body.height / 1.75
@@ -447,7 +448,7 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
             z_top = max(z_top, float(np.max(z[near] + (r[near] + 0.02 - r_top) / math.tan(lean))))
     slant = (z_top - z_hem) / math.cos(lean)
     slant = min(slant, (f.z_shoulder - z_hem) + 0.16 * sc)  # as long as it will hang, not as far as the cone reaches
-    rho_t, half = r_top / k, math.radians(140.0)
+    rho_t, half = r_top / k, math.radians(140.0 if p.around else 110.0)
     rho_b = rho_t + slant
     phi = k * half
     m = 16
