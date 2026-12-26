@@ -651,7 +651,7 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "create_camera": "Adding a camera", "set_render_settings": "Changing the render settings",
               "create_zone": "Adding a zone", "create_effect": "Adding an effect", "effect_at_hits": "Looking for hits", "find_hits": "Looking for hits", "crack_along": "Drawing a crack", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
               "library_place": "Adding from the library",
-              "new_person": "Making {name}", "change_person": "Changing {name}", "character_outfit": "Dressing {name}", "character_hair": "Doing {name}'s hair",
+              "new_person": "Making {name}", "change_person": "Changing {name}", "character_outfit": "Dressing {name}", "character_armor": "Fitting {name}'s armor", "armor_to_objects": "Copying the plates", "character_hair": "Doing {name}'s hair",
               "character_facial_hair": "Doing {name}'s beard and brows", "character_motion": "Moving {name}", "character_pose": "Posing {name}",
               "character_walk_to": "Walking {name} there", "character_turn_to": "Turning {name}", "character_sit_on": "Sitting {name} down",
               "character_stand_up": "Standing {name} up", "character_look_at": "Turning {name}'s eyes", "face_expression": "Changing {name}'s face",
@@ -5537,7 +5537,8 @@ class MainWindow(QMainWindow):
                 (0, "Change a person's age or body", "Age, build, height, face and skin tone"), (1, "Change a person's clothes", "Ready outfits, colors and fabrics"),
                 (2, "Change a person's hair or beard", "Styles, length, curl, color, beard and brows"),
                 (3, "Make a person walk, sit or move", "Ready motions and poses, walk there, sit there, look there"),
-                (4, "Change a person's face or give them a line", "Expressions, blinking and speech"))],
+                (4, "Change a person's face or give them a line", "Expressions, blinking and speech"),
+                (5, "Put armor on a person", "Ready plate armors, metals and the shape of each piece"))],
             Entry("Add cloth sheet", "Object", lambda: self.add_object("garment"), hint="A square of cloth that falls and drapes over what collides"),
             *[Entry(f"Add {t['label'].lower()} node", "Node", lambda k=k: self.add_node(k), "Tab", hint=str(t.get("help") or "").split("\n")[0][:140])
               for k, t in (self.node_view.node_types or {}).items() if not k.startswith("__") and k not in ("rigid_box", "fluid_block", "breakable")],

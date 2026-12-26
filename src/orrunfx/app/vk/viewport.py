@@ -798,7 +798,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             st = State(bias=-4.0, cull=st.cull, depth_test=st.depth_test, depth_write=st.depth_write)
         for name, c in cloth.items():
             pts = np.ascontiguousarray(c["points"], np.float32)
-            nrm = self._vertex_normals("cloth:" + name, c["points"], c["triangles"])
+            nrm = c["normals"] if c.get("normals") is not None else self._vertex_normals("cloth:" + name, c["points"], c["triangles"])
             for panel, fabric, ids in c["panels"]:
                 tris = np.ascontiguousarray(c["triangles"][ids], np.uint32)
                 if not tris.size:
@@ -809,8 +809,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     rgb = self._colour(base, "cloth", name, selected=True)
                 else:
                     rgb = self._colour(base, "cloth", name)
-                self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts),
-                           **(self._film_look(name) or self._film_material(fabric, "cotton")))
+                film = self._film_look(name) or self._film_material(fabric, "cotton")
+                if film and not self._film_look(name) and panel in (c.get("rough") or {}):  # an armor's metal says how smooth it is
+                    film = {**film, "rough": c["rough"][panel]}
+                self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts), **film)
             for fpts, ftris, frgb in c.get("fasteners", ()):
                 if not len(ftris):
                     continue

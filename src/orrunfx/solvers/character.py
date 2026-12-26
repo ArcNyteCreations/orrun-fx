@@ -94,6 +94,7 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     from splatchar.flesh.pose import world_from_spec
 
     from ..character import hairdo
+    from ..character.armory import under_helm
     from ..character.face import find, plays, turned, weights_at
 
     face = find(c.package)
@@ -106,7 +107,7 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     if plays(c) and (w := weights_at(c, face, t)).any():
         points = np.array(points)
         points[face.ids] += turned(face, face.moves(w), ch.body, ch.skeleton, world).astype(points.dtype)
-    got = hairdo.grow(c.package, c.hairstyle)
+    got = hairdo.grow(c.package, under_helm(c.armor, c.hairstyle, c.package))
     if got is None:
         return points, None
     head = list(ch.skeleton.joints).index("c_head")
@@ -114,25 +115,44 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     return points, hairdo.Mover(got, ch.skeleton.bind[head], still=True).pose(world[head], points - at, ch.body.points, at).segments()
 
 
+def worn_pose(c: Character, euler: dict, made=None) -> dict:
+    """The pose ``euler`` as the character can take it in its armor (``made``, when it is at hand): with the arms clear of
+    the breastplate."""
+    if not c.armor:
+        return euler
+    from ..character.armory import with_room
+
+    return with_room(c.package, c.armor, c.outfit, load_character(c), euler, made)
+
+
+def worn_pose_at(c: Character, t: float, made=None) -> dict:
+    """``pose_at``, as the character can take it in its armor."""
+    return worn_pose(c, pose_at(c, t), made)
+
+
 def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, np.ndarray] | None:
-    """The outfit in a pose shown live: (its pieces as the viewports' cloth, the skin points hidden under it), or None.
+    """The outfit and the armor in a pose shown live: (their pieces as the viewports' cloth, the skin points hidden under
+    them), or None. ``euler``: as it is drawn (``worn_pose``).
     ``root`` as in ``live_head``."""
     from splatchar.flesh.pose import world_from_spec
 
-    from ..character import wardrobe
+    from ..character import armory, wardrobe
 
-    if not c.outfit:
-        return None
-    try:
-        outfit = wardrobe.make(c.package, c.outfit)
-    except (OSError, ValueError, KeyError, TypeError, IndexError):  # the cooked frame says why
-        return None
-    if outfit is None:
+    def made(make, *what):
+        try:
+            return make(c.package, *what)
+        except (OSError, ValueError, KeyError, TypeError, IndexError):  # the cooked frame says why
+            return None
+
+    outfit = made(wardrobe.make, c.outfit) if c.outfit else None
+    armor = made(armory.make, c.armor, c.outfit) if c.armor else None
+    if outfit is None and armor is None:
         return None
     world, root = world_from_spec(load_character(c), euler), root_at(c, t) if root is None else root
     if root is not None:
         world = np.einsum("ab,jbc->jac", root_matrix(root), world)
-    return outfit.pose(world, np.asarray(c.position, float)).cloth(c.name), outfit.hidden
+    at = np.asarray(c.position, float)
+    return armory.dressed(c.name, None if outfit is None else outfit.pose(world, at), None if armor is None else armor.pose(world, at))
 
 
 def first_boxes(scene: Scene, origin) -> np.ndarray:
@@ -561,6 +581,8 @@ class _Run:
     hair: Any = None  # character.hairdo.Mover of a person
     outfit: Any = None  # character.wardrobe.Outfit it wears
     outfit_error: str = ""  # why it can't
+    armor: Any = None  # character.armory.Armor it wears
+    armor_error: str = ""  # why it can't
     outfit_near: list | None = None  # per piece: the skin points next to it and their shares
 
 
@@ -817,9 +839,10 @@ class CharacterSolver:
 
     def _grow_hair(self, run: _Run, gravity) -> None:
         from ..character import hairdo
+        from ..character.armory import under_helm
 
         c = run.obj
-        got = hairdo.grow(c.package, c.hairstyle) if run.face is not None else None
+        got = hairdo.grow(c.package, under_helm(c.armor, c.hairstyle, c.package)) if run.face is not None else None
         if got is None:
             return
         run.hair = hairdo.Mover(got, run.ch.skeleton.bind[self._head(run)], self.fps, gravity, self.device)
@@ -848,9 +871,15 @@ class CharacterSolver:
 
     @staticmethod
     def _dress(run: _Run) -> None:
-        from ..character import wardrobe
+        from ..character import armory, wardrobe
 
         run.outfit, run.outfit_error, run.outfit_near = None, "", None
+        run.armor, run.armor_error = None, ""
+        if run.obj.armor:
+            try:
+                run.armor = armory.make(run.obj.package, run.obj.armor, run.obj.outfit)
+            except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+                run.armor_error = str(e) or type(e).__name__
         try:
             run.outfit = wardrobe.make(run.obj.package, run.obj.outfit)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
@@ -881,6 +910,15 @@ class CharacterSolver:
         """Why the character can't wear the outfit it was given ("" when it can)."""
         return self._run(name).outfit_error
 
+    def armor(self, name: str):
+        """The character's armor now (``character.armory.ArmorPose``), or None. Plates go with the skeleton alone."""
+        run = self._run(name)
+        return None if run.armor is None else run.armor.pose(run.world, run.offset)
+
+    def armor_error(self, name: str) -> str:
+        """Why the character can't wear the armor it was given ("" when it can)."""
+        return self._run(name).armor_error
+
     @staticmethod
     def _with_face(run: _Run, points: np.ndarray, part: float = 1.0) -> np.ndarray:
         """The skin with this frame's face on it (``part`` of the way from the last frame's)."""
@@ -897,7 +935,7 @@ class CharacterSolver:
 
         from ..character.face import plays, turned, weights_at
 
-        world = world_from_spec(run.ch, pose_at(run.obj, t))
+        world = world_from_spec(run.ch, worn_pose_at(run.obj, t, run.armor))
         root = root_at(run.obj, t)
         run.world_before = run.world
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)

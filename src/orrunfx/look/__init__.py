@@ -689,6 +689,8 @@ LIBRARY: dict[str, Material] = {
             "leather", (0.30, 0.18, 0.11), 0.45, coat_weight=0.2, coat_roughness=0.3
         ),
         _metal("steel", (0.56, 0.57, 0.58), 0.3),
+        # plate armor by its finish; each piece brings its metal's colour and roughness (character/armor.py)
+        *(_metal(f"armor_{n}", (0.66, 0.67, 0.69), r) for n, r in (("polished", 0.16), ("satin", 0.32), ("hammered", 0.26), ("worn", 0.34))),
         _metal("sheet_steel", (0.62, 0.64, 0.68), 0.3),
         _metal("spring_steel", (0.55, 0.56, 0.58), 0.18),  # ground and polished, as a blade
         _metal("aluminium", (0.91, 0.92, 0.92), 0.25),
