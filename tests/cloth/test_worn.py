@@ -279,7 +279,7 @@ def test_a_shot_starts_on_the_body_its_fit_ended_on(engine, still):
     skin, base = W.gloved_body(rest, faces, rest)
     used, new = np.unique(base[40:], return_inverse=True)  # the fit left 40 triangles out
     now = skin[used].copy()
-    now[100:300] += [0.0, 0.01, 0.0]
+    now[100:300] += [0.0, 0.0002, 0.0]  # (further, and the pushed skin folds over: those triangles are left out)
     r["fit"]["flesh"] = W._flesh(skin, base, used, now, new.reshape(-1, 3))
     W.check_outfits(engine.scene)
     times, frames = np.arange(25) / 24.0, np.repeat(skin[None], 25, 0)
