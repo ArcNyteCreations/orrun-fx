@@ -4784,6 +4784,64 @@
   ],
   "params": {}
  },
+ "hang_along@1": {
+  "inputs": [
+   "curve",
+   "things"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "along": true,
+   "by": "count",
+   "count": 8,
+   "distance": 0.5,
+   "drop": 0.0,
+   "hang": "things",
+   "margin": 0.06,
+   "random_size": 0.0,
+   "random_turn": 0.0,
+   "seed": 0,
+   "size": 1.0,
+   "uneven": 0.0
+  }
+ },
+ "hanging_cable@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry",
+   "curve"
+  ],
+  "params": {
+   "by": "sag",
+   "end": [
+    2.0,
+    0.0,
+    2.5
+   ],
+   "end_on": "",
+   "gusts": 0.5,
+   "kind": "rope",
+   "length": 4.5,
+   "link_length": 0.0,
+   "link_width": 0.0,
+   "points": 64,
+   "sag": 0.4,
+   "seed": 0,
+   "sides": 10,
+   "start": [
+    -2.0,
+    0.0,
+    2.5
+   ],
+   "start_on": "",
+   "thickness": 0.02,
+   "weight": 0.0,
+   "wind": 0.0,
+   "wind_way": 90.0
+  }
+ },
  "hits@1": {
   "inputs": [],
   "outputs": [
@@ -7650,6 +7708,31 @@
    "seed": 0
   }
  },
+ "reference_image@1": {
+  "inputs": [],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "axis_aligned": false,
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "cyclic": false,
+   "depth": "default",
+   "frame_offset": 0,
+   "frames": 1000,
+   "offset_x": -0.5,
+   "offset_y": -0.5,
+   "opacity": 1.0,
+   "picture": "",
+   "side": "both",
+   "size": 2.0,
+   "start_frame": 0
+  }
+ },
  "repeat_begin@1": {
   "inputs": [
    "geometry",
@@ -9670,6 +9753,37 @@
   }
  },
  "transform_geometry@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "group": "",
+   "pivot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rotate": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "translate": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "transform_geometry@2": {
   "inputs": [
    "geometry"
   ],

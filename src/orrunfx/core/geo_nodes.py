@@ -16,7 +16,7 @@ from ..scene.scene import RigidBox
 from . import native, rows, spill
 from . import params as P
 from .geometry import CLASSES, MAX_SPILL_ELEMENTS, Geometry, GeometryError, _check_size, pattern_mask
-from .nodegraph import Bundle, GraphError, Socket, node
+from .nodegraph import NODE_VERSIONS, Bundle, GraphError, Socket, node
 from .params import ParamSpec
 
 GEO_IN = Socket("geometry", "geometry")
@@ -589,6 +589,33 @@ def _transform_geometry(ctx, inputs, p):
         M = instances.matrices(g)
         M[:, :3, :3] = R @ np.diag(scale) @ M[:, :3, :3]
         g = instances.place(g, M, m)
+    return {"geometry": g}
+
+
+_TRANSFORM = NODE_VERSIONS["transform_geometry"][1]
+
+
+@node("transform_geometry", "Transform Geometry", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT], version=2,
+      upgrade=dict, params=_TRANSFORM.params, defaults=_TRANSFORM.defaults)  # (the same settings; version 1 leaves the normals of corners and faces as they were)
+def _transform_geometry_v2(ctx, inputs, p):
+    """Move, rotate and scale points (all, or a point group). N and v turn with them, on points, corners and faces."""
+    whole = _need(inputs, ctx)
+    g = _transform_geometry(ctx, inputs, p)["geometry"]
+    m = whole.select("point", p["group"])
+    R = _rotation(p["rotate"])
+    scale = np.asarray(p["scale"], dtype=np.float64)
+    away = R @ np.diag(np.where(scale == 0, 0.0, 1.0 / np.where(scale == 0, 1.0, scale)))
+    for cls in ("point", "vertex", "prim"):
+        has = [k for k in ("v", "N") if (cls, k) != ("point", "v") and whole.has_attrib(cls, k) and whole.read(cls, k).shape[1:] == (3,)]
+        if not has:
+            continue
+        moved = m if cls == "point" else m[whole.vertex_point]
+        if cls == "prim":  # a face turns when all its corners do
+            left = np.bincount(whole.vertex_prim(), ~moved, minlength=whole.count("prim"))
+            moved = left == 0
+        for k in has:
+            a = native.transform_points(whole.read(cls, k), away if k == "N" else R, mask=moved)
+            g.attribs[cls][k] = native.unit_rows(a, moved) if k == "N" else a
     return {"geometry": g}
 
 

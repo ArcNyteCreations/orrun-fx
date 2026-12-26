@@ -77,6 +77,7 @@ class Raster:
         self._frame_obj = None
         self._matcap = None
         self._matcap_key = None
+        self._smooth = None  # the sampler of reference pictures
         self._empty = None
         self._no_paint: tuple | None = None  # what the field pass binds for a field without paint
         self.sampler = device.create_sampler(
@@ -101,6 +102,7 @@ class Raster:
                 "bg": ("raster.slang", "bg_vs", "bg_fs"), "grid": ("raster.slang", "grid_vs", "grid_fs"),
                 "mesh": ("raster.slang", "mesh_vs", "mesh_fs"), "sheet": ("raster.slang", "mesh_vs", "sheet_fs"),
                 "sheet_traced": ("raster.slang", "mesh_vs", "sheet_traced_fs"),
+                "picture": ("raster.slang", "picture_vs", "picture_fs"),
                 "outline": ("raster.slang", "bg_vs", "outline_fs"),
                 "sheets_over": ("raster.slang", "bg_vs", "sheets_over_fs"), "line": ("raster.slang", "line_vs", "line_fs"),
                 "sphere": ("raster.slang", "sphere_vs", "sphere_fs"),
@@ -353,6 +355,37 @@ class Raster:
 
     def fullscreen(self, prog: str, state: State, blocks: dict | None = None, d: dict | None = None) -> None:
         self._draw(prog, state, 3, d or {}, blocks)
+
+    def picture(self, name: str, image: np.ndarray, corners, opacity: float, depth: str) -> None:
+        """A reference picture ((h, w, 4) uint8, kept under ``name`` while it is the same array) between four corners in the world. ``depth``: default
+        (hidden by what is in front), front (over everything) or back (behind everything)."""
+        spy = self.spy
+
+        def make():
+            a = np.ascontiguousarray(image, np.uint8)
+            levels = [a]
+            while max(levels[-1].shape[:2]) > 1:  # smaller copies: a big picture seen small does not shimmer
+                b = levels[-1]
+                h, w = max(1, b.shape[0] // 2), max(1, b.shape[1] // 2)
+                q = b[: 2 * h, : 2 * w] if min(b.shape[:2]) > 1 else np.broadcast_to(b[: max(1, 2 * h), : max(1, 2 * w)], b[: 2 * h, : 2 * w].shape)
+                r = q.reshape(h, q.shape[0] // h, w, q.shape[1] // w, 4).astype(np.uint16)
+                levels.append(np.ascontiguousarray((r.sum((1, 3)) // (r.shape[1] * r.shape[3])).astype(np.uint8)))
+            t = self.dev.create_texture(format=spy.Format.rgba8_unorm, width=a.shape[1], height=a.shape[0], mip_count=len(levels),
+                                        usage=spy.TextureUsage.shader_resource | spy.TextureUsage.copy_destination)
+            for i, b in enumerate(levels):
+                t.copy_from_numpy(b, 0, i)
+            return (t,)
+
+        tex = self.kept(f"picture_{name}", (image,), make)[0]
+        if self._smooth is None:
+            linear, edge = spy.TextureFilteringMode.linear, spy.TextureAddressingMode.clamp_to_edge
+            self._smooth = self.dev.create_sampler(min_filter=linear, mag_filter=linear, mip_filter=linear, max_anisotropy=8,
+                                                   address_u=edge, address_v=edge, address_w=edge)
+        solid = opacity >= 0.999 and depth == "default"
+        state = ON_TOP if depth == "front" else State(blend=True, depth_write=solid, normals=False, bias=0.0 if depth == "back" else 1.0)
+        self._draw("picture", state, 6, {}, {"PictureIn": {
+            "image": tex, "lin": self._smooth, "corner": [spy.float4(*_f4(c, 1.0)) for c in np.asarray(corners, float)],
+            "how": spy.float4(float(opacity), float(depth == "back"), 0.0, 0.0)}})
 
     def grid(self, centre, extent: float, minor, major, fade: float) -> None:
         self._draw("grid", OVERLAY, 6, {"centre": centre, "extra": (extent, fade, 0, 0), "tint": minor,

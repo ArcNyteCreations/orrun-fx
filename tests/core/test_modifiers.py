@@ -47,7 +47,7 @@ def _sums():
 def test_channels_from_before_keep_their_exact_numbers():
     """120 random channels with the old modifiers; the file was written by the code before the new ones came (4cbc09d2)."""
     was = json.loads((Path(__file__).parents[1] / "data" / "anim" / "modifiers-before-41.json").read_text())
-    assert _sums() == pytest.approx(was, rel=1e-12, abs=1e-12)
+    assert _sums() == pytest.approx(was, rel=1e-10, abs=1e-10)  # Windows' own sin and exp differ in the 12th digit
 
 
 # -- A2: lag and spring ------------------------------------------------------------------------------------------------------

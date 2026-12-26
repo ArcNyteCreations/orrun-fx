@@ -104,15 +104,21 @@ def children(data: dict | None, name: str, deep: bool = False) -> list[str]:
 
 def loops(data: dict | None, name: str, to: str) -> bool:
     """Whether hanging ``name`` on ``to``, or aiming it there, would make a loop."""
-    todo, seen = [to], set()
+    todo, seen = [to], set()  # a cable hangs on what holds its ends (placing_nodes), and that on its own parents
     while todo:
         k = todo.pop()
         if k == name:
             return True
         if k not in seen:
             seen.add(k)
-            todo += needs(data, k)
+            todo += [*needs(data, k), *cable_ends(data, k)]
     return False
+
+
+def cable_ends(data: dict | None, name: str) -> list[str]:
+    end = SO.end_of(data, name) if data else None
+    n = data["nodes"][base_of(data, end)] if data and end else {}
+    return [n["params"][on] for on in ("start_on", "end_on") if n["params"].get(on)] if n.get("type") == "hanging_cable" else []
 
 
 # -- matrices ----------------------------------------------------------------------------------------------------------
@@ -189,6 +195,8 @@ def chain(data: dict, node: str) -> list[str]:
     links, seen, out = data["links"], {node}, [node]
     while True:
         t = G.type_for(data["nodes"][node])
+        if t.name == SO.HANG:  # it is placed as itself; the cable it reads is another object
+            return out
         order = {s.name: i for i, s in enumerate(t.inputs)}
         wires = sorted((order.get(e["in"], 99), e["from"]) for e in links if e["to"] == node)
         if not wires or wires[0][1] in seen:

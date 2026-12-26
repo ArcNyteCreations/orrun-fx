@@ -136,6 +136,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "list_groups", "combine_objects", "join_objects",
                 # aim at, travel along, trail behind (docs/CONSTRAINTS.md)
                 "add_constraint", "set_constraint", "remove_constraint", "object_constraints"),
+    # let things fall and settle, drop piles, reference pictures, ropes, cables and chains (docs/PLACING.md)
+    "placing": ("settle_objects", "drop_copies", "add_reference_pictures", "hang_cable", "hang_on_cable"),
     # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
     "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)

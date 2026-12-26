@@ -436,7 +436,18 @@ set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)   # an
 ```
 
 `create_effect(kind="flock")` is a flock on a path: the node `flock` steers particles round each other, things to avoid, goals and leaders (`docs/EFFECTS.md`, Flocks). To put another shape on each boid, disconnect the dart from `fx["nodes"]["copies"]` and connect yours to its `things`; its setting `face` says which side of the shape is the front.
+### Piles, reference pictures and cables
 
+`settle_objects` lets objects fall until they lie still and leaves them there: real contact, so nothing floats or overlaps. Put things roughly over a table and settle them, instead of working out heights. `drop_copies` makes a pile from a few objects. Check `still`, `gap` and `overlap` in the reply. `add_reference_pictures` stands pictures round a place to model against. `hang_cable` and `hang_on_cable` string ropes, cables and chains, with lanterns or washing. More: `docs/PLACING.md`.
+
+```python
+basket = library_place(ref="prop:wicker_basket_01", position=[0, 0, 0])["nodes"][0]
+apple = library_place(ref="prop:food_apple_01", position=[1, 0, 0])["nodes"][0]
+drop_copies([apple], count=12, on=basket, random_size=0.1)
+line = hang_cable([-3, 0, 3], [3, 0, 3.2], kind="rope", sag=0.4)
+hang_on_cable(line["id"], hang="bulbs", count=10)
+add_reference_pictures({"front": "refs/front.png", "side": "refs/side.png"}, height=1.8)
+```
 Sparks, dust or an explosion where things hit each other: `effect_at_hits(kind="sparks", of="sword", against="shield")` plays the shot, finds each hit's frame and place, and sets the effect off there. After changing the shot, `find_hits(node=...)` refreshes its Hits node. `crack_along(name="wall", points=[[x, y, z], ...])` draws the line a breakable breaks along.
 
 ### Taps, hoses and drains

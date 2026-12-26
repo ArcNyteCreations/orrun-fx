@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Geometry nodes and the geometry commands agents use (describe_geometry, get_geometry)."""
 
+import numpy as np
 import pytest
 
 from orrunfx.core import nodegraph as G
@@ -190,3 +191,35 @@ def test_an_empty_objects_wire_is_empty_geometry():
 
     g = bundle_to_geometry(None)
     assert g.count("point") == 0
+
+
+def test_transform_geometry_turns_the_normals_of_corners_and_faces():
+    from orrunfx.core.nodegraph import Ctx, node_type
+
+    g = G.Graph(G.empty())
+    ball = g.evaluate(g.add_node("sphere_mesh", None, {}))["geometry"].copy()
+
+    P = np.asarray(ball.P)
+
+    def faces(geo):
+        q = np.asarray(geo.P)[geo.vertex_point]
+        a = geo.prim_start[:-1]
+        n = np.cross(q[a + 1] - q[a], q[a + 2] - q[a])
+        return n / np.linalg.norm(n, axis=1, keepdims=True)
+
+    n = faces(ball)
+    ball.set_attrib("prim", "N", n)
+    ball.set_attrib("vertex", "N", n[ball.vertex_prim()])
+    ball.set_group("point", "top", P[:, 2] > 0)
+    t = node_type("transform_geometry")
+    assert t.version == 2
+    for group in ("", "top"):
+        p = {**t.defaults, "rotate": (70.0, -20.0, 130.0), "scale": (1.0, 2.0, 0.5), "group": group}
+        out = t.cook(Ctx("t"), {"geometry": ball}, p)["geometry"]
+        moved = np.ones(len(n), bool) if not group else np.bincount(ball.vertex_prim(), P[ball.vertex_point][:, 2] <= 0) == 0
+        assert moved.any()
+        want = faces(out)
+        np.testing.assert_allclose(np.asarray(out.read("prim", "N"))[moved], want[moved], atol=1e-6)
+        np.testing.assert_allclose(np.asarray(out.read("prim", "N"))[~moved], n[~moved], atol=1e-6)
+    old = node_type("transform_geometry", 1).cook(Ctx("t"), {"geometry": ball}, p)["geometry"]
+    np.testing.assert_allclose(np.asarray(old.read("prim", "N")), n)  # as shipped

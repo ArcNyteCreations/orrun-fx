@@ -135,6 +135,12 @@ def test_rendered_film_preview_gets_the_whole_shot(app):
     core, _cut = core_scene(sc)
     assert len(core.meshes) == len(sc.meshes)  # the moving view: same boxes
     assert _same_key(rv.scene_spec(w.viewport, 64, 48)[0], key)  # nothing changed: same scene
+    n = w.engine.add_shape("field_sphere", "Ball", {"radius": 0.1})
+    w.engine.object_look(n["id"], colour=[0.8, 0.1, 0.1])
+    w._refresh_scene()
+    app.processEvents()
+    key = rv.scene_spec(w.viewport, 64, 48)[0]
+    assert _same_key(rv.scene_spec(w.viewport, 64, 48)[0], key)  # nor with a colour of its own: it would start over at every frame
     box = w.engine.scene.rigid_boxes[0].name
     w.viewport.hidden = set(w.viewport.hidden or ()) | {box}
     key2, make2, _, _ = rv.scene_spec(w.viewport, 64, 48)

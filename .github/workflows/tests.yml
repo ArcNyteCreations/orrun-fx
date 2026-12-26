@@ -445,6 +445,9 @@ jobs:
         shard: ${{ fromJSON(needs.where.outputs.winshards) }}
     env:
       QT_QPA_PLATFORM: offscreen
+      LP_NUM_THREADS: "2"  # as on Linux: several test processes share the machine
+      ORRUNFX_SIMKIT_CACHE: ${{ github.workspace }}/.shader-cache/simkit
+      ORRUN_SHADER_CACHE: ${{ github.workspace }}/.shader-cache/render
       VPY: python  # what native-core installs into
       # quarantined tests skip only on PRs and in the queue; main, the nightly and hand runs still run them (as
       # documented: until 2026-12-20 every event skipped them, so the 21 quarantined tests ran nowhere)
@@ -517,6 +520,32 @@ jobs:
         run: python -m pip install -e ./packages/splatchar -e ".[dev]"
       - uses: ./.github/actions/native-core  # the compiled core, required: every test runs on it (docs/NATIVE_CORE.md)
         if: needs.where.outputs.code == 'true'
+      - name: The installer's lavapipe (GitHub's Windows machines have no Vulkan driver)
+        # rigid bodies and breakables run on Vulkan only; without a driver 455 tests would skip here (2026-12-25).
+        # The PC's runner hides Vulkan on purpose (below).
+        if: needs.where.outputs.code == 'true' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          for i in 1 2 3; do python -m orrunfx.components.cli install mesa-lavapipe && break; [ "$i" = 3 ] && exit 1; sleep 20; done
+          python -m orrunfx.components.cli env | tr -d '\r' | grep '^ORRUNFX_LAVAPIPE_ICD=' | tee -a "$GITHUB_ENV"
+      - name: Register that lavapipe with the Vulkan loader (the runner is elevated)
+        # an elevated process's Vulkan loader ignores the app's VK_ADD_DRIVER_FILES (a security rule), so name the
+        # ICD in the loader's system list, as windows-app does (users run the app without admin rights)
+        if: needs.where.outputs.code == 'true' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name $env:ORRUNFX_LAVAPIPE_ICD -Value 0 -PropertyType DWord -Force | Out-Null
+          Get-ItemProperty -Path $key
+      - name: Compiled shaders (saved each night by ui-stress.yml; only read here)
+        # no processor type in the key: Mesa keeps nothing on disk on Windows, Slang's own output fits every machine
+        if: needs.where.outputs.code == 'true' && runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .shader-cache
+          key: shaders-v2-${{ runner.os }}--read
+          restore-keys: shaders-v2-${{ runner.os }}-
       - name: Warp kernel cache
         if: needs.where.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -915,6 +944,22 @@ jobs:
       - name: Mesa lavapipe (the rigid solver's contact sounds run on Vulkan)
         if: runner.os == 'Linux'
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && for i in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y -o Acquire::Retries=3 mesa-vulkan-drivers libvulkan1 && break; [ "$i" = 3 ] && exit 1; sleep 30; done
+      - name: The installer's lavapipe (Windows, whose machine has no Vulkan driver)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for i in 1 2 3; do python -m orrunfx.components.cli install mesa-lavapipe && break; [ "$i" = 3 ] && exit 1; sleep 20; done
+          python -m orrunfx.components.cli env | tr -d '\r' | grep '^ORRUNFX_LAVAPIPE_ICD=' | tee -a "$GITHUB_ENV"
+      - name: Register that lavapipe with the Vulkan loader (the runner is elevated)
+        # an elevated process's Vulkan loader ignores the app's VK_ADD_DRIVER_FILES (a security rule), so name the
+        # ICD in the loader's system list, as windows-app does (users run the app without admin rights)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name $env:ORRUNFX_LAVAPIPE_ICD -Value 0 -PropertyType DWord -Force | Out-Null
+          Get-ItemProperty -Path $key
       - name: Fetch Steam Audio
         run: orrunfx-audio fetch-steam-audio
       - name: Audio tests (with the slow million-triangle checks)

@@ -196,6 +196,14 @@
    "scale": "optional",
    "translate": "optional"
   },
+  "add_reference_pictures": {
+   "at": "optional",
+   "background": "optional",
+   "distance": "optional",
+   "height": "optional",
+   "opacity": "optional",
+   "pictures": "required"
+  },
   "add_seam": {
    "a": "required",
    "a_edge": "required",
@@ -1785,6 +1793,25 @@
    "replace": "optional",
    "resolution": "optional"
   },
+  "drop_copies": {
+   "at": "optional",
+   "bounciness": "optional",
+   "count": "optional",
+   "damping_rotation": "optional",
+   "damping_translation": "optional",
+   "density": "optional",
+   "frame": "optional",
+   "friction": "optional",
+   "iterations": "optional",
+   "objects": "required",
+   "on": "optional",
+   "random_size": "optional",
+   "seconds": "optional",
+   "seed": "optional",
+   "shape": "optional",
+   "spread": "optional",
+   "substeps": "optional"
+  },
   "dump_ui": {
    "at": "optional",
    "max_lines": "optional"
@@ -2415,6 +2442,31 @@
    "move": "optional",
    "name": "optional",
    "objects": "optional"
+  },
+  "hang_cable": {
+   "end": "optional",
+   "end_on": "optional",
+   "frame": "optional",
+   "kind": "optional",
+   "length": "optional",
+   "name": "optional",
+   "sag": "optional",
+   "start": "optional",
+   "start_on": "optional",
+   "thickness": "optional"
+  },
+  "hang_on_cable": {
+   "cable": "required",
+   "count": "optional",
+   "distance": "optional",
+   "drop": "optional",
+   "hang": "optional",
+   "hide": "optional",
+   "objects": "optional",
+   "random_turn": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "uneven": "optional"
   },
   "import_body": {
    "bump": "optional",
@@ -3924,6 +3976,20 @@
    "output": "required",
    "source": "required",
    "target": "required"
+  },
+  "settle_objects": {
+   "bake_to_keyframes": "optional",
+   "bounciness": "optional",
+   "damping_rotation": "optional",
+   "damping_translation": "optional",
+   "density": "optional",
+   "frame": "optional",
+   "friction": "optional",
+   "iterations": "optional",
+   "objects": "required",
+   "seconds": "optional",
+   "shape": "optional",
+   "substeps": "optional"
   },
   "show_object": {
    "object": "required",

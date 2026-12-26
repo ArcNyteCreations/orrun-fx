@@ -1640,6 +1640,11 @@ class Graph:
             return True
         if any(len({repr(_K.value(k)) for k in keys}) > 1 for keys in n.get("anim", {}).values()):
             return True
+        if t.name == "hanging_cable":
+            from .placing_nodes import holder_moves
+
+            if holder_moves(self, node_id):
+                return True
         if not self.data.get("props"):
             return False
         from .attach import moves
@@ -2498,6 +2503,7 @@ from . import particle_nodes  # noqa: E402,F401  (forces and particle operators:
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
+from . import placing_nodes  # noqa: E402,F401  (registers reference pictures and hanging cables: docs/PLACING.md)
 from . import nurbs_nodes  # noqa: E402,F401  (registers Field NURBS Surface)
 from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
 from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
