@@ -1186,8 +1186,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.shading, self._film, self._mesh_state = "solid", None, State()
         bare: frozenset = frozenset()  # what draws nothing
         try:
+            worn = {n: c["of"] for n, c in self.cloth().items() if c.get("of")}
             for alone in self.outlined_each:
-                self._alone = alone
+                self._alone = alone | {n for n, of in worn.items() if of in alone}  # the line goes round clothes and armor too
                 before = R.draws
                 if self.show_bodies:
                     self._draw_boxes()
@@ -1204,7 +1205,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     if m is not None and m.label in self._alone and len(m.tris):
                         self._mesh(m.points, O.shading_normals(m), m.tris, base=(1.0, 1.0, 1.0), keep=(f"outlined_{i}", (m.points, m.tris)))
                 if R.draws == before:
-                    bare |= self._alone
+                    bare |= alone
         finally:
             self._alone, self.shading, self._film, self._mpm_lives, self._mesh_state = None, mode, film, lives, state
             R.end()

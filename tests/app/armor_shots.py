@@ -97,6 +97,8 @@ def page(path: Path, scene) -> None:
     settle(3)
     w.show_person_tab(5)
     w.person_panel.pick("Man")
+    settle(3)
+    w.viewport.frame_object("Man")
     settle(8)
     w.grab().save(str(path))
     w.close()
