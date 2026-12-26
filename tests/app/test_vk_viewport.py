@@ -41,23 +41,6 @@ def _rgb(img) -> np.ndarray:
     return a[:, : img.width() * 3].reshape(img.height(), img.width(), 3).astype(int)
 
 
-def _quat_z_to(n):
-    n = np.asarray(n, np.float64)
-    q = np.concatenate([1.0 + n[:, 2:3], -n[:, 1:2], n[:, 0:1], np.zeros((len(n), 1))], axis=1)
-    flip = q[:, 0] < 1e-6
-    q[flip] = (0.0, 1.0, 0.0, 0.0)
-    return q / np.linalg.norm(q, axis=1, keepdims=True)
-
-
-def _store(centres, normals, radius, rgb, positions="f32", rot=None, scale=None):
-    from orrunfx.core.splatstore import SplatStore
-
-    k = len(centres)
-    scale = np.tile(np.float32([radius, radius, 0.0]), (k, 1)) if scale is None else scale
-    return SplatStore.pack(centres, scale, _quat_z_to(normals) if rot is None else rot,
-                           np.tile(np.float32(rgb), (k, 1)), np.ones(k, np.float32), positions=positions)
-
-
 def test_camera_matrices():
     eye = np.array([1.0, -2.0, 1.5])
     p = look_at(eye, (0.0, 0.0, 0.0)) @ np.array([0.0, 0.0, 0.0, 1.0])
@@ -92,7 +75,7 @@ def test_renders_scene_and_any_size_off_screen(vk_app):
     vp.close()
 
 
-def test_renders_character_mesh_and_surfels_side_by_side(vk_app):
+def test_renders_a_character_mesh(vk_app):
     from types import SimpleNamespace
 
     from orrunfx.app.worker import Snapshot
@@ -100,61 +83,14 @@ def test_renders_character_mesh_and_surfels_side_by_side(vk_app):
     c = np.array([[x, y, z] for x in (-0.2, 0.2) for y in (-0.2, 0.2) for z in (0.8, 1.2)], np.float32)
     quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     tris = np.array([t for a, b, cc, d in quads for t in ((a, b, cc), (a, cc, d))], np.int32)
-    rng = np.random.default_rng(0)
-    n = rng.normal(size=(3000, 3)).astype(np.float32)
-    n /= np.linalg.norm(n, axis=1, keepdims=True)
-    sf = _store(n * 0.2 + np.float32([0, 0, 1.0]), n, 0.03, (0.9, 0.3, 0.2))
-    vp = _view(size=(600, 300))
-    vp.set_shading("solid")
-    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
-    vp.character_show = "compare"
-    vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": c, "triangles": tris},
-                                                        "surfels": sf, "source": "core"}}))
-    vp.frame_all()
-    a = _rgb(vp.render_to_image(600, 300))
-    left, right = a[150, 150], a[150, 450]
-    assert abs(left[0] - left[2]) < 40 and left[0] > 60  # clay
-    assert right[0] > right[1] + 40  # the surfels' red albedo
-    assert np.abs(a[8:60, 10:200] - a[8:60, 10:11]).max() > 60  # Compare's label is drawn in the frame
-    vp.close()
-
-
-@pytest.mark.parametrize("positions", ["f32", "q16"])
-def test_splat_records_decode_on_the_gpu(vk_app, positions):
-    from types import SimpleNamespace
-
-    from orrunfx.app.worker import Snapshot
-
-    q_face = _quat_z_to(np.array([[0.0, -1.0, 0.0]]))[0]
-    turn = np.array([np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4)])
-
-    def mul(a, b):
-        w1, x1, y1, z1 = a
-        w2, x2, y2, z2 = b
-        return np.array([w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
-                         w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2])
-
-    rot = np.array([mul(q_face, turn)])
-    extra = np.float32([[5.0, 5.0, 5.0], [-5.0, -5.0, -5.0]])
-    centres = np.concatenate([np.float32([[0.0, 0.0, 1.0]]), extra])
-    rots = np.concatenate([rot, np.tile(rot, (2, 1))])
-    scales = np.float32([[0.3, 0.05, 0.0], [0.01, 0.01, 0.0], [0.01, 0.01, 0.0]])
-    store = _store(centres, None, 0, (0.9, 0.1, 0.1), positions, rot=rots, scale=scales)
     vp = _view(size=(300, 300))
     vp.set_shading("solid")
     vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
-    vp.character_show = "surfels"
-    vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": None, "surfels": store, "source": "core"}}))
-    vp.set_view("front")
-    vp.camera.target = np.array([0.0, 0.0, 1.0])
-    vp.camera.distance = 3.0
-    a = _rgb(vp.render_to_image(300, 300))
+    vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": c, "triangles": tris}, "source": "core"}}))
+    vp.frame_all()
+    middle = _rgb(vp.render_to_image(300, 300))[150, 150]
+    assert abs(middle[0] - middle[2]) < 40 and middle[0] > 60  # clay
     vp.close()
-    mask = (a[..., 0] - a[..., 2]) > 60
-    ys, xs = np.nonzero(mask)
-    assert len(ys) > 20
-    assert np.ptp(ys) > 3 * np.ptp(xs)  # sigma 0.3 up, 0.05 across
-    assert abs(ys.mean() - 150) < 15 and abs(xs.mean() - 150) < 15
 
 
 def _fluid_view(shading):
@@ -488,7 +424,7 @@ def test_character_shows_its_files_colours(vk_app):
     vp = _view(size=(400, 300))
     vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
     vp.character_show = "mesh"
-    vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": pts, "triangles": tris}, "surfels": None,
+    vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": pts, "triangles": tris},
                                                         "source": "core", "look": look}}))
     vp.camera.yaw, vp.camera.pitch = -np.pi / 2, 0.0
     vp.frame_all()

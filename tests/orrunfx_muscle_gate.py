@@ -90,7 +90,7 @@ def arm_gate(
     from orrunfx.character.core.stub import stub_arm
 
     th = {**ARM_THRESHOLDS, **(thresholds or {})}
-    ch = stub_arm(splats=False)
+    ch = stub_arm()
     field = MuscleField(ch)
     t0 = time.perf_counter()
     relaxed = _jiggle(ch, field, settings, 0.0, swing_deg, move_s, hold_s, device)

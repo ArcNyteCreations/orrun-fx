@@ -178,8 +178,7 @@ class CreatePanel(QWidget):
         t = _label("Make a character", "title")
         t.setAlignment(Qt.AlignHCenter)
         el.addWidget(t)
-        self.empty_text = _label("Start from the base body, shape it here, and both the Poly and Splat outputs "
-                                 "follow. A character package imported as a body cannot be reshaped.",
+        self.empty_text = _label("Start from the base body and shape it here. A character package imported as a body cannot be reshaped.",
                                  "faint", wrap=True)  # fmt: skip
         self.empty_text.setAlignment(Qt.AlignHCenter)
         el.addWidget(self.empty_text)
@@ -395,7 +394,7 @@ class CreatePanel(QWidget):
             w = g.takeAt(0).widget()
             if w is not None:
                 w.deleteLater()
-        head = ("", "Mesh LOD", "Surfels", "Binding", "Skin sim")
+        head = ("", "Mesh LOD", "Skin sim")
         for c, h in enumerate(head):
             g.addWidget(_label(h, "section"), 0, c)
         rows = [t for t in self.tiers.get("tiers", []) if t.get("tier") in TIER_LABELS]
@@ -403,9 +402,7 @@ class CreatePanel(QWidget):
             name = _label(t.get("label") or TIER_LABELS[t["tier"]], "title" if t["tier"] == current else "dim")
             name.setToolTip(t.get("note", ""))
             g.addWidget(name, r, 0)
-            surfels = t.get("surfels")
-            for c, val in enumerate((t.get("mesh_lod"), f"{surfels:,}" if isinstance(surfels, int) else surfels,
-                                     t.get("binding"), t.get("sim")), start=1):  # fmt: skip
+            for c, val in enumerate((t.get("mesh_lod"), t.get("sim")), start=1):
                 g.addWidget(_label("" if val is None else str(val), "" if t["tier"] == current else "faint"), r, c)
         note = next((t.get("note", "") for t in rows if t.get("tier") == current), "")
         self.tier_note.setText(note)
@@ -467,8 +464,6 @@ class NewCharacterDialog(QDialog):
         v.setContentsMargins(16, 14, 16, 14)
         v.setSpacing(10)
         v.addWidget(_label("New character", "title"))
-        v.addWidget(_label("One body feeds both outputs: the posed mesh (Poly) and the posed surfels (Splat).",
-                           "faint", wrap=True))
         g = QGridLayout()
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(6)
@@ -495,8 +490,6 @@ class NewCharacterDialog(QDialog):
         self.seed.setRange(0, 1_000_000)
         self.seed.setValue(1)
         field(4, "Seed", self.seed)
-        self.output = self._segments((("mesh", "Posed mesh"), ("surfels", "Posed surfels")), "mesh")
-        field(5, "Final render", self.output.box)
         v.addLayout(g)
         self.error = _label("", "faint")
         v.addWidget(self.error)
@@ -551,7 +544,7 @@ class NewCharacterDialog(QDialog):
 
     def values(self) -> tuple[str, dict]:
         start = self.start.value()
-        opts = {"tier": self.tier.value(), "output": self.output.value()}
+        opts = {"tier": self.tier.value()}
         if start == "random":
             opts["seed"] = self.seed.value()
         if start == "preset" and self.preset.currentData():

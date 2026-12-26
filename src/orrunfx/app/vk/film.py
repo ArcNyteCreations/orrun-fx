@@ -145,7 +145,7 @@ class FilmPass:
             self.shadow_n = shadow_n
 
     # -- the frame ----------------------------------------------------------------------------------------------
-    def render(self, enc, vp, x0: int, w: int, h: int, what) -> None:
+    def render(self, enc, vp, x0: int, w: int, h: int) -> None:
         """Draw Lit for the view at (x0, 0, w, h) of the frame (the widget's targets, which the raster pass is
         drawing into: it is ended here and begun again, loading what is there)."""
         import slangpy as spy
@@ -208,8 +208,7 @@ class FilmPass:
             # 1. shadow map: everything that casts
             R.begin_targets(enc, [], self.t["shadow"])
             R.set_camera(light_view, light_proj, centre + L * radius * 2.0, L)
-            view_widget._film_draw(prog="depth", state=State(bias=2.0), what=tuple(x for x in what if x == "mesh"),
-                                   shadow_dir=-L)
+            view_widget._film_draw(prog="depth", state=State(bias=2.0), shadow_dir=-L)
             grains = view_widget.grain_points()
             for gpts, gradius, _ in grains:
                 R.spheres(gpts, None, gradius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="sphere_shadow",
@@ -229,7 +228,7 @@ class FilmPass:
                 tank_model[:3, :3] = np.diag((hi - lo) / 2)
                 tank_model[:3, 3] = (lo + hi) / 2
                 self._glass(tank_model, "front", 0.6)
-            view_widget._film_draw(prog="lit", state=State(normals=False), what=what, look=self.look)
+            view_widget._film_draw(prog="lit", state=State(normals=False), look=self.look)
             for gpts, gradius, rgb in grains:  # rough (0.9) in the rng slot: sphere_lit_fs reads extra.z
                 R.spheres(gpts, None, gradius, rgb, rgb, (0, 0, 1), rng=(0.9, 1.0), prog="sphere_lit",
                           state=State(normals=False))

@@ -1033,8 +1033,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         import_character for InsideOut characters;
         character (package: the root USD layer of a character package from new_character or import_body; keys:
         [{time, pose: {joint: [x, y, z] degrees}}] to animate the skeleton, none = rest pose; tier hero |
-        background | crowd | far; flesh: solver settings to override; position;
-        output mesh | surfels, the final look) -
+        background | crowd | far; flesh: solver settings to override; position) -
         bones, muscles, fat and sliding skin, read back with char_skin and cached by export_cache;
         snap (a, a_where, b, b_where: two points that join, e.g. a garment's "panel:edge:k" or a strap's
         "end", b may be a hardware piece; engage_time in s, or omit it and the snap shuts when its halves

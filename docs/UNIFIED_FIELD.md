@@ -17,7 +17,8 @@ memory and on disk) and the time of each conversion. Nothing in the app uses it.
 - **Reference objects.** `hard`: a 1 x 0.6 x 0.4 m box with a chamfered 12 cm bore (hard surface). `smooth`:
   two balls blended together (organic). Each is meshed at 256 and 512 cells along its longest side.
 - **What is made.** Quads from the narrow-band mesher (`fields/mesh.py`), split into triangles; one splat per
-  triangle (bound with the character core's `bind`, packed into `SplatStore`);
+  triangle, packed into `SplatStore` (the rows for `SplatSet`, the character's old bound splats, were measured before
+  that code was taken out on 2026-12-26);
   1M particles filling the object (a `Geometry` wire with P, v, Cd, pscale, age, id, and a point stream folder);
   20,000 straight 16-point fibres on its surface (`hair.Strands`, `fibre_gaussians`, the store's hair block);
   gas voxels 4 mesh cells wide over its inside (`gas.TileGrid` with every solver field, and a VDB file).
@@ -25,7 +26,7 @@ memory and on disk) and the time of each conversion. Nothing in the app uses it.
   brick diagonal of the surface) are what U1 would store for the object. For each surface form, "break even"
   is that form's bytes divided by the bricks (or their voxels): the cost at which a brick store is no bigger.
 - **Gate.** `tests/unified/test_baseline.py` checks the measured sizes against the layouts other docs give by
-  hand (184 B SplatSet, 32/26 B SplatStore, 82 B hair Gaussian, 96 B particle, 4 B per gas field) and that
+  hand (32/26 B SplatStore, 82 B hair Gaussian, 96 B particle, 4 B per gas field) and that
   every per-area and per-brick number is the row's bytes over the same counts.
 - **Machine.** The numbers below are from a 4-CPU cloud container with no GPU and the compiled core on
   (2026-12-14). Bytes do not depend on the machine; seconds do. Raw results: `docs/unified/u0/*.json`.

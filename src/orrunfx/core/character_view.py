@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the viewports draw for characters: the posed mesh and the posed surfels of each one.
+"""What the viewports draw for characters: the posed mesh of each one.
 
 Gathered on the worker thread into each frame's snapshot, so the viewports only draw arrays.
 Two sources, the same shape for both:
 
 - a **character** object (``scene.characters``, the shared character core): its solver gives the
-  skin (``skin`` / ``skin_faces``) and the surfels (``surfels``) at the current frame;
+  skin (``skin`` / ``skin_faces``) at the current frame;
 - a **character package** imported as a body (``mesh_collider`` with a USD ``source``): its collision
-  mesh, posed with UsdSkel at the nearest authored time code. It has no surfels.
+  mesh, posed with UsdSkel at the nearest authored time code.
 """
 
 from __future__ import annotations
@@ -18,8 +18,7 @@ import numpy as np
 
 from .limits import index32
 
-# Each entry: {"mesh": {"points": (P,3) f4, "triangles": (T,3) i4} | None,
-#              "surfels": core.splatstore.SplatStore | None, "source": "core" | "package"}
+# Each entry: {"mesh": {"points": (P,3) f4, "triangles": (T,3) i4} | None, "source": "core" | "package"}
 # An imported body with its file's textures also has "look" (character.body_look.BodyLook), and a character wearing a skin
 # (character.skin_look.SkinLook); "look_error" says why one could not be drawn.
 # One that wears a ready outfit has "outfit" (its pieces as cloth_view's entries) and "hidden" ((P,) points under it), or
@@ -144,7 +143,7 @@ def gather(engine) -> dict[str, dict]:
     previews = getattr(engine, "character_preview", None) or {}
     skins = _skins(engine)
     for c in getattr(scene, "characters", []) or []:
-        entry = {"mesh": None, "surfels": None, "source": "core"}
+        entry = {"mesh": None, "source": "core"}
         if c.name in previews:  # a creator slider being dragged: the grown skeleton's preview, drawn at once
             entry["mesh"] = previews[c.name]
             entry["source"] = "preview"
@@ -172,10 +171,6 @@ def gather(engine) -> dict[str, dict]:
                 entry["hair"] = solver.hair(c.name) if hasattr(solver, "hair") else None
             except Exception:  # noqa: BLE001 - hair that can't be posed isn't drawn
                 pass
-            try:  # the compact store (32 bytes a splat): the GL viewport decodes its records on the GPU
-                entry["surfels"] = solver.splat_store(c.name) if hasattr(solver, "splat_store") else None
-            except Exception:  # noqa: BLE001
-                pass
         out[c.name] = entry
     for m in scene.mesh_colliders:
         if not m.source:
@@ -186,35 +181,15 @@ def gather(engine) -> dict[str, dict]:
             continue
         k = int(np.clip(np.searchsorted(body.times, max(0.0, t - m.hold), side="right") - 1, 0, len(body.times) - 1))
         pts = (body.frames[k] + np.asarray(m.position, float)).astype(np.float32)
-        out[m.name] = {"mesh": {"points": pts, "triangles": index32(body.triangles, "body triangles")}, "surfels": None,
+        out[m.name] = {"mesh": {"points": pts, "triangles": index32(body.triangles, "body triangles")},
                        "source": "package"}  # fmt: skip
     return out
 
 
-def surfel_arrays(store) -> dict[str, np.ndarray]:
-    """A SplatStore's splats decoded for drawing on the CPU (the viewport without OpenGL): ``centres``,
-    ``normals`` (each splat's local z), ``radii`` (mean of its two disc axes) and ``albedo``, float32."""
-    parts = [b.unpack() for b in store.blocks()]
-    if not parts:
-        z = np.zeros((0, 3), np.float32)
-        return {"centres": z, "normals": z, "radii": np.zeros(0, np.float32), "albedo": z}
-    u = {k: np.concatenate([p[k] for p in parts]) for k in ("center", "scale", "rot", "color")}
-    w, x, y, z = u["rot"].T
-    normals = np.stack([2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)], axis=1)
-    return {"centres": u["center"], "normals": normals.astype(np.float32),
-            "radii": u["scale"][:, :2].mean(axis=1), "albedo": u["color"]}
-
-
 def bounds(characters: dict[str, dict]) -> tuple[np.ndarray, np.ndarray] | None:
     pts = [c["mesh"]["points"] for c in characters.values() if c.get("mesh")]
-    pts += [b.points() for c in characters.values() if c.get("surfels") for b in c["surfels"].blocks()]
     pts = [p for p in pts if len(p)]
     if not pts:
         return None
     allp = np.concatenate(pts)
     return allp.min(0), allp.max(0)
-
-
-def shows(mode: str) -> tuple[tuple[str, ...], ...]:
-    """The views a show mode splits the viewport into, each a tuple of what it draws."""
-    return {"mesh": (("mesh",),), "surfels": (("surfels",),), "compare": (("mesh",), ("surfels",))}[mode]

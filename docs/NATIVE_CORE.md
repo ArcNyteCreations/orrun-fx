@@ -401,8 +401,7 @@ activation onto chunk relevance.
 
 ## Compact splats
 
-A `SplatSet` keeps each splat in float64: binding, rotation, scales, opacity, albedo, roughness,
-specular and a normal, 184 bytes. Ten billion of those would be 1.8 TB. `core/splatstore.py` keeps world-space
+Splats kept as plain float64 arrays (binding, rotation, scales, opacity, albedo and shading) take 184 bytes each. Ten billion of those would be 1.8 TB. `core/splatstore.py` keeps world-space
 splats in 32 bytes (float32 positions) or 26 bytes (16-bit positions in the chunk's box), 5.75x to 7x less:
 
 | Field | Encoding | Bytes |
@@ -418,8 +417,7 @@ splats in 32 bytes (float32 positions) or 26 bytes (16-bit positions in the chun
 `SplatStore.pack(...)` sorts each block in Z-order (`morton_order`) into CHUNK-row chunks, the same chunks as
 `lod.SplatLOD` level 0, so its 16-bit positions are bit for bit what `lod.quantize` gives the renderer. Hair
 fibres (kind 3) are a block of their own, with the renderer's five hair parameters as float16 beside them.
-Positions are never float16. `from_splatset(splats, rest, posed)` poses a SplatSet with its own `pose`
-and packs the result; the SplatSet and its binding format are not changed. `store.lod()` builds a SplatLOD from
+Positions are never float16. `store.lod()` builds a SplatLOD from
 the packed splats. Sims never read the store.
 
 The round-trip gate (`tests/core/test_splatstore.py`): rotation within 0.3 degrees (worst case about 0.28),
@@ -436,19 +434,8 @@ point (about one scale in 2^40).
 
 ### Who reads the store
 
-- **Character solver:** `CharacterSolver.splat_store(name)` packs the posed skin splats (float32 positions).
-  The Z-order is found once, at the first pose, and kept: a skin hardly reorders as it moves, and sorting every
-  frame would cost more than packing. Each block's `order` maps a stored splat back to its SplatSet row.
-  `surfels(name)` (float arrays) stays for scripts and MCP.
-- **Viewport:** `character_view.gather` hands the store on in `Snapshot.characters[name]["surfels"]`. The GL
-  viewport uploads each block's 20-byte records and positions as they are, and the surfel shader decodes them:
-  smallest-three rotation, float16 log scales and albedo (GL reads half floats), 16-bit positions through a
-  buffer texture of chunk boxes. A splat is drawn as an ellipse on its two axes, one sigma across. The
-  QPainter fallback decodes on the CPU (`character_view.surfel_arrays`). A live sim in another process sends
-  the store over shared memory like any other array.
-- **Frame cache:** `CacheRecorder.record` writes each character's store as `splats/<name>/<block>.<array>`
-  (records as (n, 20) uint8). `cache.read_splats(path, frame, name)` reads one back as a SplatStore, without
-  the character core.
+The splat view of a field (`unified/views.py`, `Splats.store()`), for export. Characters no longer have a splat skin, and
+frame caches no longer hold splats (2026-12-26); those in older caches are skipped.
 
 ## Copy-on-write geometry
 

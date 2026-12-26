@@ -14,7 +14,7 @@ from orrunfx.character.core.package import publish, read_character
 
 @pytest.fixture(scope="module")
 def arm():
-    return anatomy_arm(splats=False)
+    return anatomy_arm()
 
 
 @pytest.fixture(scope="module")

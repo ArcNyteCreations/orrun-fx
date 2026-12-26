@@ -26,9 +26,9 @@ BODY = ("height", "shoulder_width", "chest", "waist", "hips", "belly", "arm_leng
         "thigh", "neck", "hand_size")  # fmt: skip
 FACE = ("face_width", "face_length", "jaw_width", "chin", "brow", "eye_spacing", "eye_size", "nose_length",
         "nose_width", "nose_projection", "mouth_width", "lips", "ears")  # fmt: skip
-TIERS = [{"tier": "hero", "mesh_lod": 0, "surfels": 400_000, "binding": "sheet", "sim": "full", "label": "Hero",
+TIERS = [{"tier": "hero", "mesh_lod": 0, "sim": "full", "label": "Hero",
           "note": "Close-ups: full skin and fat sim"},
-         {"tier": "background", "mesh_lod": 2, "surfels": 40_000, "binding": "rigid", "sim": "off",
+         {"tier": "background", "mesh_lod": 2, "sim": "off",
           "label": "Background", "note": "Crowds and mid shots: no skin sim"}]  # fmt: skip
 
 
@@ -69,11 +69,10 @@ class FakeCreateEngine(Engine):
     def character_tiers(self, name=""):
         return {"tiers": TIERS, "character": {"tier": self.tiers.get(name, "hero"), "outputs": {}, "settings": {}}}
 
-    def new_character(self, name, tier="hero", preset="", seed=-1, spread=1.0, position=None, output="mesh",
+    def new_character(self, name, tier="hero", preset="", seed=-1, spread=1.0, position=None,
                       out_dir=""):
-        self.calls.append(("new_character", {"name": name, "tier": tier, "preset": preset, "seed": seed,
-                                             "output": output}))  # fmt: skip
-        self._chars().append(Character(name=name, package="", output=output, tier=tier))
+        self.calls.append(("new_character", {"name": name, "tier": tier, "preset": preset, "seed": seed}))
+        self._chars().append(Character(name=name, package="", tier=tier))
         self.values[name] = {}
         self.tiers[name] = tier
         return {"name": name}
@@ -100,7 +99,7 @@ class FakeCreateEngine(Engine):
         out = []
         for i in range(count):
             n = f"{prefix}{i + 1:02d}"
-            self._chars().append(Character(name=n, package="", output="mesh", tier=tier))
+            self._chars().append(Character(name=n, package="", tier=tier))
             self.values[n] = {"height": (ranges or {}).get("height", [0, 0])[0]}
             self.tiers[n] = tier
             out.append({"name": n, "seed": seed + i, "tier": tier, "sliders": self.values[n],
@@ -148,7 +147,7 @@ def window(app, undrawn_water):
 
 def test_character_workspace_is_first_in_the_group():
     chars = [w for w in WS.WORKSPACES if w.group == "character"]
-    assert chars[0].name == "Character" and chars[0].pipeline is None
+    assert chars[0].name == "Character"
     assert "Create" in chars[0].docks and chars[0].shortcut == "Ctrl+2"
 
 
@@ -162,7 +161,7 @@ def test_real_engine_grows_a_character_end_to_end(app, tmp_path, monkeypatch):
     try:
         assert w.can_create and w.act_new_character.isEnabled()
         w.set_workspace("Character")
-        w.new_character("ada", tier="hero", output="mesh")
+        w.new_character("ada", tier="hero")
         wait(app, lambda: not w.busy and w.create_name == "ada")
         p = w.create_panel
         assert {"height", "leg_length", "hand_size", "head_width"} <= set(p.rows)
@@ -192,7 +191,7 @@ def test_new_character_fills_the_create_area(app, window):
     assert w.can_create and set(CREATE_COMMANDS) <= set(dir(w.engine))
     w.set_workspace("Character")
     assert w.create_dock.isVisible() and w.character_dock.isVisible() and not w.params_dock.isVisible()
-    w.new_character("hero1", tier="hero", output="mesh")
+    w.new_character("hero1", tier="hero")
     wait(app, lambda: not w.busy and w.create_name == "hero1")
     assert calls(w, "new_character")[0]["name"] == "hero1"
     p = w.create_panel
@@ -287,8 +286,7 @@ def test_new_character_dialog_checks_the_name(app):
     d.tier.buttons["background"].setChecked(True)
     d.start.buttons["random"].setChecked(True)
     d.seed.setValue(7)
-    d.output.buttons["surfels"].setChecked(True)
-    assert d.values() == ("kestrel", {"tier": "background", "output": "surfels", "seed": 7})
+    assert d.values() == ("kestrel", {"tier": "background", "seed": 7})
     d.start.buttons["preset"].setChecked(True)
     assert d.preset.isEnabled() and d.values()[1]["preset"] == "tall_lean"
 
@@ -318,7 +316,7 @@ def test_the_skin_page_sets_the_nodes(app, tmp_path, monkeypatch):
     w.show()
     try:
         w.set_workspace("Character")
-        w.new_character("ada", tier="hero", output="mesh")
+        w.new_character("ada", tier="hero")
         wait(app, lambda: not w.busy and w.create_name == "ada")
         w.create_panel.show_page("Skin")
         s = w.create_panel.skin

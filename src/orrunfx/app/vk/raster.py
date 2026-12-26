@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The viewport's raster layer on Vulkan: meshes, thick lines, sphere sprites, surfels, the backdrop, the ground
+"""The viewport's raster layer on Vulkan: meshes, thick lines, sphere sprites, the backdrop, the ground
 grid and the traced field view, recorded into one render pass (SlangPy render pipelines, shaders in
 ``shaders/raster.slang`` and ``shaders/field_view.slang``).
 
@@ -106,7 +106,6 @@ class Raster:
                 "outline": ("raster.slang", "bg_vs", "outline_fs"),
                 "sheets_over": ("raster.slang", "bg_vs", "sheets_over_fs"), "line": ("raster.slang", "line_vs", "line_fs"),
                 "sphere": ("raster.slang", "sphere_vs", "sphere_fs"),
-                "surfel": ("raster.slang", "surfel_vs", "surfel_fs"),
                 "field": ("field_view.slang", "box_vs", "field_fs"),
                 "sky": ("film.slang", "film_full_vs", "sky_fs"), "ground": ("film.slang", "ground_vs", "ground_fs"),
                 "lit": ("film.slang", "film_mesh_vs", "lit_fs"), "depth": ("film.slang", "film_mesh_vs", "depth_fs"),
@@ -187,11 +186,9 @@ class Raster:
 
     def _empty_bufs(self):
         if self._empty is None:
-            spy = self.spy
             self._empty = {
                 "f3": self.static_buffer(np.zeros((1, 3))), "u": self.static_buffer(np.zeros(1), np.uint32),
                 "f": self.static_buffer(np.zeros(1)), "f4": self.static_buffer(np.zeros((2, 4))),
-                "raw": self.dev.create_buffer(size=64, usage=spy.BufferUsage.shader_resource),
             }
         return self._empty
 
@@ -314,8 +311,8 @@ class Raster:
         dd = cur["D"]
         full: dict[str, Any] = {"model": np.eye(4), "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),
                 "extra": (0, 0, 0, 0), "centre": (0, 0, 0, 0), "first": 0, "indexed": 0, "stripes": 0, "flags": 0,
-                "chunk": 1, "lighting_override": 0, "alpha": 1.0, "fine": 0.0, "pos": e["f3"], "nrm": e["f3"],
-                "idx": e["u"], "val": e["f"], "rec": e["raw"], "boxes": e["f4"],
+                "lighting_override": 0, "alpha": 1.0, "fine": 0.0, "pos": e["f3"], "nrm": e["f3"],
+                "idx": e["u"], "val": e["f"],
                 "copies": 0, "place": e["f4"], "which": e["u"], "grown": e["f"], "tone": e["f4"]}
         full.update(d)
         for k, v in full.items():
@@ -323,7 +320,7 @@ class Raster:
                 dd[k] = spy.float4x4(np.asarray(v, np.float32))
             elif k in ("base", "tint", "foam", "extra", "centre"):
                 dd[k] = spy.float4(*_f4(v, 1.0 if k in ("base", "tint") else 0.0))
-            elif k in ("first", "chunk", "lighting_override"):
+            elif k in ("first", "lighting_override"):
                 dd[k] = int(v)
             elif k in ("indexed", "stripes", "flags", "copies"):
                 dd[k] = int(v)
@@ -472,30 +469,6 @@ class Raster:
             d["val"], d["indexed"] = self.buffer(values), 1
         st = state or State(blend=alpha < 1.0, depth_write=alpha >= 1.0)
         self._draw(prog, st, 6 * len(pos), d, blocks)
-
-    def surfels(self, block, override=None, alpha: float = 1.0, shrink: float = 1.0) -> None:
-        """One SplatBlock of the compact store (core/splatstore), records decoded in the shader."""
-        n = len(block)
-        if not n:
-            return
-        quantized = block.positions is None
-        pos = np.ascontiguousarray(block.q if quantized else block.positions)
-        rec = np.ascontiguousarray(block.records).view(np.uint8).ravel()
-        head = pos.view(np.uint8).ravel()
-        pad = (-len(head)) % 4
-        raw = np.concatenate([head, np.zeros(pad, np.uint8), rec])
-        raw = np.concatenate([raw, np.zeros((-len(raw)) % 4, np.uint8)])
-        b = self.dev.create_buffer(data=raw.view(np.uint32), usage=self.spy.BufferUsage.shader_resource)
-        self._frame_keep.append(b)
-        d = {"rec": b, "first": len(head) + pad, "flags": int(quantized), "chunk": int(max(1, block.chunk)),
-             "extra": (float(shrink), 0, 0, 0), "alpha": alpha,
-             "centre": (*(override or (0.0, 0.0, 0.0)), 1.0 if override else 0.0)}
-        if quantized:
-            boxes = np.zeros((len(block.lo), 2, 4), np.float32)
-            boxes[:, 0, :3], boxes[:, 1, :3] = block.lo, block.hi
-            d["boxes"] = self.buffer(boxes.reshape(-1, 4), cols=4)
-        st = State(blend=alpha < 1.0, depth_write=alpha >= 1.0)
-        self._draw("surfel", st, 6 * n, d)
 
     # -- the field view ------------------------------------------------------------------------------------------
     def _field_textures(self, packed: dict):

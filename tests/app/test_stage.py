@@ -371,8 +371,8 @@ def test_render_says_what_it_shows_and_the_status_names_the_job(stage, app):
     w._stage_verb("Render")
     assert st.hint.isVisible() and st._note == "Render preview · film look"
     w.notice("Saved", 50)  # a passing message returns to the standing Render line
-    QTest.qWait(150)
-    assert st.hint.isVisible() and "Render preview" in st.hint_label.text()
+    # (where the renderer can't start, the window's own 12 s notice about it may land in between)
+    wait_until(lambda: st.hint.isVisible() and "Render preview" in st.hint_label.text(), 20.0, pump=app.processEvents)
     w._stage_verb("Model")
     w.send("create_object", kind="rigid_box", name="boxz", position=[0, 0, 1], half_extents=[0.1] * 3)
     assert "Adding boxz" in st.status_text, "the status names the job, never a bare Working"

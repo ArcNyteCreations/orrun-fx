@@ -6,11 +6,11 @@ Same data API and controls as the GL and software viewports (``ViewportControls`
 device (``VkSurfaceWidget``) and shown on a native swapchain, or read back where there is none:
 
 - the raster layer (``raster.Raster``): backdrop, ground grid, rigid boxes and broken pieces, sheets, characters
-  and cloth, splats, particles, smoke and debris, the displayed node's mesh, its wires and points, handles,
+  and cloth, particles, smoke and debris, the displayed node's mesh, its wires and points, handles,
   selection, seams and arrangement points, in each view mode's look (Solid with Studio / MatCap / Flat, Wire,
   X-ray, Heatmap, Color, Debug);
 - field nodes traced from their brick stores in every mode (``shaders/field_view.slang``, the GL field pass's march);
-- 2D overlays (Compare's labels, Shader Check's names, the field tool's live dimensions) painted into one layer
+- 2D overlays (Shader Check's names, the field tool's live dimensions) painted into one layer
   and composited in the same frame: Qt can't draw over the native window.
 
 Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking and packing brick stores).
@@ -129,12 +129,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def set_snapshot(self, snap) -> None:
         self.snapshot = snap
-        self.update_compare_labels()
         self.update()
 
     def resizeEvent(self, e):  # noqa: N802
         super().resizeEvent(e)
-        self.update_compare_labels()
 
     def set_film_quality(self, msaa: int | None = None, shadow: int | None = None) -> None:
         """Preferences > Viewport: MSAA samples and shadow map size for Lit."""
@@ -159,10 +157,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.film_preview = bool(on)
         if self._rendered is not None:
             self._rendered.set_film_preview(self.film_preview)
-        self.update()
-
-    def update_compare_labels(self) -> None:
-        """Compare's labels are drawn in the frame's 2D layer (no Qt widgets over the native window)."""
         self.update()
 
     def device_lost(self) -> None:
@@ -210,19 +204,19 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             main.centred = False
         k = self._frame_scale
         try:
-            for i, (x0, y0, w, h, what, cam) in enumerate(self.panes()):  # one view, Compare's two halves, or several cameras
+            for i, (x0, y0, w, h, cam) in enumerate(self.panes()):  # one view, or several cameras
                 px0, pw = round(x0 * k), max(1, round(w * k))
                 self.pane_y, ph = (0, height) if h >= self.height() else (round(y0 * k), max(1, round(h * k)))
                 eyes = cam.eyes() if i == 0 and hasattr(cam, "eyes") else ()
                 if eyes:  # red cyan glasses: the left eye's picture, then the right one's, then both in one
                     self.camera = eyes[0]
-                    self._paint_pane(enc, px0, pw, ph, what)
+                    self._paint_pane(enc, px0, pw, ph)
                     R.end()
                     left = self._glasses().keep(enc, col)
                     R.begin(enc, col, nrm, dep)
                     cam = eyes[1]
                 self.camera = cam
-                self._paint_pane(enc, px0, pw, ph, what)
+                self._paint_pane(enc, px0, pw, ph)
                 if eyes:
                     R.end()
                     self._glasses().both_eyes(enc, col, left, (px0, self.pane_y, pw, ph))
@@ -235,12 +229,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._last_raster = R
         return col
 
-    def _paint_pane(self, enc, x0: int, w: int, h: int, what: str) -> None:
+    def _paint_pane(self, enc, x0: int, w: int, h: int) -> None:
         self.raster.set_viewport(x0, w, self.pane_y, h)
         if self.shading == "lit":
-            self._paint_lit(enc, x0, w, h, what)
+            self._paint_lit(enc, x0, w, h)
             return
-        vp, eye = self._paint_opaque(w, h, what)
+        vp, eye = self._paint_opaque(w, h)
         if self.shading == "solid" and (self.cavity or self.outline):
             self._solid_fx(enc, x0, w, h)
         self._camera_fx(enc, x0, w, h)
@@ -327,7 +321,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             mode = 2
         return mode
 
-    def _paint_opaque(self, w, h, what):
+    def _paint_opaque(self, w, h):
         """Backdrop and everything solid; returns (view-projection, eye) for the overlays."""
         R = self.raster
         eye, view, proj, _, _ = self._camera(w, h)
@@ -347,12 +341,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._edges_only = True
                 self._mesh_state = State(blend=True, depth_test=False, depth_write=False, wire=True)
                 self._set_veil(1.0 - VM.XRAY_EDGE_ALPHA, flat=True)
-                self._paint_meshes(vp, eye, light, what)
+                self._paint_meshes(vp, eye, light)
                 self._edges_only = False
                 self._mesh_state = see
                 self._set_veil(1.0 - VM.XRAY_ALPHA, flat=False)
-                self._paint_meshes(vp, eye, light, what)
-                self._paint_points(view, proj, vp, eye, light, what)
+                self._paint_meshes(vp, eye, light)
+                self._paint_points(view, proj, vp, eye, light)
             finally:
                 self._edges_only = False
                 self._mesh_state = OPAQUE
@@ -361,17 +355,17 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             try:
                 self._edges_only = True
                 self._mesh_state = State(wire=True)
-                self._paint_meshes(vp, eye, light, what)
+                self._paint_meshes(vp, eye, light)
             finally:
                 self._edges_only = False
                 self._mesh_state = OPAQUE
-            self._paint_points(view, proj, vp, eye, light, what)
+            self._paint_points(view, proj, vp, eye, light)
         else:
-            self._paint_meshes(vp, eye, light, what)
-            self._paint_points(view, proj, vp, eye, light, what)
+            self._paint_meshes(vp, eye, light)
+            self._paint_points(view, proj, vp, eye, light)
         return vp, eye
 
-    def _paint_meshes(self, vp, eye, light, what):
+    def _paint_meshes(self, vp, eye, light):
         if self.show_bodies:
             self._draw_boxes()
             self._draw_pieces()
@@ -379,13 +373,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._draw_rebar()
             self._draw_sheets()
             self._draw_seas()
-        self._draw_characters(what, surfels=False)
+        self._draw_characters()
         self._draw_cloth()
         self._draw_shader_check()
         self._draw_overlay_faces()
         self._draw_mpm_surfaces()
 
-    def _paint_points(self, view, proj, vp, eye, light, what):
+    def _paint_points(self, view, proj, vp, eye, light):
         if self.show_particles:
             self._draw_particles(view, light)
             self._draw_mpm(view, light)
@@ -393,8 +387,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._draw_sand_grains(view, light)  # (part of the material's look, not its particles)
         if self.show_bodies:
             self._draw_debris(view, light)
-        if "surfels" in what:
-            self._draw_characters(what, meshes=False)
 
     def _set_veil(self, veil: float, flat: bool) -> None:
         self._veil, self._veil_flat = veil, flat
@@ -498,7 +490,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                                                                     usage=spy.TextureUsage.render_target)
         R.end()
         R.begin(enc, away, nrm, dep)
-        self._paint_opaque(width, height, self.panes()[0][4])
+        self._paint_opaque(width, height)
         R.end()
         R.begin(enc, col, nrm, dep, load=True)
         self._draw_pictures("back", "default")
@@ -722,44 +714,28 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
                            base=self._colour(_gamma(rgb), "water", name), rough=rough, metallic=0.0)
 
-    def _draw_characters(self, what, surfels=True, meshes=True):
+    def _draw_characters(self):
         away = self.undrawn
         chars = {n: c for n, c in self.characters().items() if n not in away}
         if self.flesh_layers:  # the Flesh verb: under the skin
-            if meshes:
-                self._draw_flesh()
+            self._draw_flesh()
             chars = {n: c for n, c in chars.items() if self.flesh_layers.get(n, {}).get("skin", True)}
-        ghosts = {n for n, c in chars.items() if "surfels" in what and not c.get("surfels") and c.get("mesh")}
-        if meshes and ("mesh" in what or ghosts):
-            for name, c in chars.items():
-                m = c.get("mesh")
-                if not m or not len(m["triangles"]) or ("mesh" not in what and name not in ghosts):
-                    continue
-                pts, tris = m["points"], m["triangles"]
-                nrm = self._vertex_normals("char:" + name, pts, tris)
-                base = _rgb("char.clay")
-                if name in ghosts:
-                    base = tuple(0.5 * b for b in base)
-                elif name == self.selected:
-                    base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
-                own = {}
-                look = c.get("look")
-                if look is not None and self._own_colours("character", name):  # its file's colours, solid parts only
-                    tris = look.live(tris)
-                    veil = 0.5 if name in ghosts else 0.25 if name == self.selected else 0.0
-                    own = {"rgb": look.rgb, "tint": (*(_rgb("char.clay") if name in ghosts else _rgb("active")), veil)}
-                self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
-                           **own, **self._film_material("clay"),
-                           base=self._colour(base, "character", name, selected=name == self.selected,
-                                             dim=0.5 if name in ghosts else 1.0))
-        if "surfels" in what and surfels:
-            mode = self.shading
-            for name, c in chars.items():
-                flat = self.mode_colour("character", name)
-                store = c.get("surfels")
-                for block in store.blocks() if store else ():
-                    self.raster.surfels(block, override=flat, alpha=VM.XRAY_ALPHA if mode == "xray" else 1.0,
-                                         shrink=VM.WIRE_POINT if mode == "wire" else 1.0)
+        for name, c in chars.items():
+            m = c.get("mesh")
+            if not m or not len(m["triangles"]):
+                continue
+            pts, tris = m["points"], m["triangles"]
+            nrm = self._vertex_normals("char:" + name, pts, tris)
+            base = _rgb("char.clay")
+            if name == self.selected:
+                base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
+            own = {}
+            look = c.get("look")
+            if look is not None and self._own_colours("character", name):  # its file's colours, solid parts only
+                tris = look.live(tris)
+                own = {"rgb": look.rgb, "tint": (*_rgb("active"), 0.25 if name == self.selected else 0.0)}
+            self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
+                       **own, **self._film_material("clay"), base=self._colour(base, "character", name, selected=name == self.selected))
 
     def _draw_flesh(self) -> None:
         """What lies under the skin of the characters the Flesh panel looks into, and the part being edited lit up."""
@@ -1228,7 +1204,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     self._draw_boxes()
                     self._draw_pieces()
                     self._draw_sheets()
-                self._draw_characters({"mesh"}, surfels=False)
+                self._draw_characters()
                 self._draw_cloth()
                 self._draw_mpm_surfaces()
                 traced = self.traced_field()
@@ -1379,7 +1355,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 for name, rec in snap.mpm.items()
                 if name not in self.undrawn and len(rec[0]) and name not in surf]
 
-    def _film_draw(self, prog: str, state, what, look=None, shadow_dir=None) -> None:
+    def _film_draw(self, prog: str, state, look=None, shadow_dir=None) -> None:
         """The scene's surfaces through a film program: "depth" (the shadow map) or "lit" (HDR)."""
         plastic = look.material("plastic").roughness if look is not None else 0.5
         self._film = (prog, state, plastic, 0.0)
@@ -1391,7 +1367,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._draw_sheets()
                 self._draw_seas()
             self._film = (prog, state, look.material("clay").roughness if look is not None else 0.5, 0.0)
-            self._draw_characters(what, surfels=prog == "lit")
+            self._draw_characters()
             self._draw_cloth()
             self._film = (prog, state, 0.5, 0.0)
             self._draw_overlay_faces()
@@ -1400,14 +1376,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         finally:
             self._film = None
 
-    def _paint_lit(self, enc, x0: int, w: int, h: int, what) -> None:
+    def _paint_lit(self, enc, x0: int, w: int, h: int) -> None:
         """Lit (film.py), then the thin overlays drawn over the film frame."""
         from .film import FilmPass
 
         if self._film_pass is None:
             self._film_pass = FilmPass(self.raster)
         self._film_pass.look = self.render_look()
-        self._film_pass.render(enc, self, x0, w, h, what)
+        self._film_pass.render(enc, self, x0, w, h)
         self._camera_fx(enc, x0, w, h)
         R = self.raster
         eye, view, proj, _, _ = self._camera(w, h)
@@ -1558,7 +1534,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     # -- the 2D layer ------------------------------------------------------------------------------------------
     def _overlay_2d(self) -> bool:
-        return bool(len(self.views()) > 1 or self.looking_through() or self.side_cameras or self.camera_names() or MK.labels(self.scene, self.snapshot, self.unseen) or self.shader_check or self.field_label
+        return bool(self.looking_through() or self.side_cameras or self.camera_names() or MK.labels(self.scene, self.snapshot, self.unseen) or self.shader_check or self.field_label
                     or self.rendered_status() or (self.picture_ratio is not None and self.picture_ratio()))
 
     def rendered_status(self) -> str | None:
@@ -1578,16 +1554,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         p.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, text)
 
     def _paint_2d(self, enc, col, width: int) -> None:
-        """Compare's labels, Shader Check's names and the field tool's tag: GPU text (vk/text.py: hinted glyphs from
+        """Shader Check's names and the field tool's tag: GPU text (vk/text.py: hinted glyphs from
         Qt's own rasteriser at device pixels), drawn by the same label code as the other viewports' QPainter."""
         if not self._overlay_2d():
             return
         from .text import GpuText, TextPainter
 
         p = TextPainter(width / max(1, self.width()))
-        views = self.views()
-        if len(views) > 1:
-            self._paint_compare(p, views)
         self.paint_cameras(p)
         if self.shader_check:
             self._label_shader_check(p, self.height())
@@ -1601,27 +1574,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             text = self._text = GpuText(self.device)
         text.draw(enc, col, p)
 
-    def _paint_compare(self, p, views) -> None:
-        """Compare: a divider and, over each half, which output it shows (or why it is empty)."""
-        h = self.height()
-        bold, small = QFont(self.font()), QFont(self.font())
-        bold.setWeight(QFont.Weight.DemiBold)
-        x1 = views[1][0]
-        p.fillRect(QRectF(x1 - 1, 0, 2, h), QColor(TOKENS["bg.app"]))
-        for (x0, w, _), (token, title, sub) in zip(views, self.compare_texts(views), strict=True):
-            p.setFont(bold)
-            p.setPen(QColor(TOKENS[token]))
-            p.drawText(QRectF(x0 + 12, 10, w - 24, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, title)
-            p.setFont(small)
-            p.setPen(QColor(TOKENS["vp.label"]))
-            p.drawText(QRectF(x0 + 12, 28, w - 24, 36), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, sub)
-
     def _label_shader_check(self, painter, h):
         f = QFont(self.font())
         f.setPointSizeF(max(7.5, f.pointSizeF() - 1))
         painter.setFont(f)
         painter.setPen(QColor(TOKENS["vp.label"]))
-        for x0, w, _ in self.views():
+        for x0, w in (self.view_span(),):
             _, view, proj, _, _ = self._camera(max(1, w), h)
             vp = proj @ view
             for name, c, r in self.shader_spheres():

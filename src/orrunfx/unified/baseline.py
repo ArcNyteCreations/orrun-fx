@@ -2,8 +2,7 @@
 """U0: the baseline the unified material field has to beat (docs/UNIFIED_FIELD.md).
 
 One reference object, a field model, is turned into every element kind Orrun FX uses today, with today's own
-code: quads and triangles (the narrow-band mesher), splats (the character core's bound ``SplatSet`` and the compact
-``SplatStore``), particles (a ``Geometry`` wire), strands (``hair.Strands`` and their hair Gaussians), gas
+code: quads and triangles (the narrow-band mesher), splats (the compact ``SplatStore``), particles (a ``Geometry`` wire), strands (``hair.Strands`` and their hair Gaussians), gas
 voxels (the sparse ``TileGrid``) and the streamed folders on disk (``orrunfx.stream/1``, meshstream, VDB).
 For each it records the bytes per element, in memory and on disk, and the seconds each conversion took.
 
@@ -74,10 +73,6 @@ def folder_bytes(path: Path) -> int:
     return int(sum(f.stat().st_size for f in Path(path).rglob("*") if f.is_file()))
 
 
-def _arrays_bytes(obj, names) -> int:
-    return int(sum(np.asarray(getattr(obj, k)).nbytes for k in names if getattr(obj, k) is not None))
-
-
 def _quat_z_to(n: np.ndarray) -> np.ndarray:
     """wxyz rotations taking +z to the unit normals ``n`` (as ``splatstore.from_surfels``)."""
     q = np.concatenate([1.0 + n[:, 2:3], -n[:, 1:2], n[:, 0:1], np.zeros((len(n), 1))], axis=1)
@@ -129,8 +124,6 @@ def measure(obj: str = "hard", resolution: int = 256, particles: int = 1_000_000
     if folder is None:
         with tempfile.TemporaryDirectory(prefix="orrunfx-u0-") as tmp:
             return measure(obj, resolution, particles, fibres, fibre_points, gas_cell, tmp, seed)
-    from ..character.core.splats import SplatSet, bind, pose
-
     from ..core import meshstream, native, stream
     from ..core.geometry import Geometry
     from ..core.lod import HAIR_KIND
@@ -183,14 +176,6 @@ def measure(obj: str = "hard", resolution: int = 256, particles: int = 1_000_000
     scale = np.column_stack([sigma, sigma, np.zeros_like(sigma)])
     albedo = np.clip(0.5 + 0.1 * rng.standard_normal((len(T), 3)), 0, 1)
     opacity = np.ones(len(T))
-    ss, t = _timed(bind, V, T, cen, rot, scale, opacity, albedo, roughness=np.full(len(T), 0.5),
-                   specular=np.full(len(T), 0.5), normal=np.tile([0.0, 0.0, 1.0], (len(T), 1)))
-    rep.conv("triangles", "bound splats (SplatSet)", t, len(T), "bind, one splat per triangle")
-    ss_bytes = _arrays_bytes(ss, [k for k in SplatSet.__dataclass_fields__ if k not in ("kernel", "extra")])
-    rep.row("splats", "SplatSet (bound, float64)", len(ss), ss_bytes, area_cm2=area_cm2, element="splat")
-    _, t = _timed(pose, V, V, ss)
-    rep.conv("bound splats", "world splats (pose)", t, len(ss), "per frame for skin")
-    del ss
     for pos in ("f32", "q16"):
         st, t = _timed(SplatStore.pack, cen, scale, rot, albedo, opacity, positions=pos)
         rep.conv("world splats", f"SplatStore {pos}", t, len(st))

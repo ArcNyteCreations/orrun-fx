@@ -644,8 +644,6 @@ def _characters(b: _Builder) -> None:
             if c.get("look_error"):
                 b.notes.append(f"{name}: drawn without its own look ({c['look_error']})")
             b.mesh(name, m["points"], m["triangles"], b.material(CHARACTER_MATERIAL))
-        elif c.get("surfels") is not None:
-            b.notes.append(f"{name}: surfels only (splats are import/export only); not rendered")
 
 
 def _character_bricks(b: _Builder, name: str, bricks: dict) -> None:

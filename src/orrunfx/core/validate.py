@@ -419,7 +419,6 @@ def check_character(c) -> None:
     if not isinstance(c.package, str) or not c.package.strip():
         raise ValueError(f"character {c.name!r} needs a package: the path of its root USD layer")
     check_choice(c.tier, CHARACTER_TIERS, "character tier")
-    check_choice(c.output, ("mesh", "surfels"), "character output")
     if c.solver != "character":
         raise ValueError(f"character {c.name!r} is solved by the character solver")
     if not isinstance(c.flesh, dict):

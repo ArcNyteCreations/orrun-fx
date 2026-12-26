@@ -30,7 +30,7 @@ class Snapshot:
     gas_volume: dict | None = None
     stats: dict = field(default_factory=dict)
     step_ms: float = 0.0
-    characters: dict = field(default_factory=dict)  # name -> posed mesh and surfels (character_view.gather)
+    characters: dict = field(default_factory=dict)  # name -> posed mesh (character_view.gather)
     cloth: dict = field(default_factory=dict)  # name -> cloth mesh by panel (cloth_view.gather)
     hair: dict = field(default_factory=dict)  # name -> simulated fibres as (segments (2K, 3), rgb (K, 3))
     joints: np.ndarray | None = None  # world points of joint bonds that still hold (M, 3)

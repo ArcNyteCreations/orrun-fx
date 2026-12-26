@@ -496,7 +496,7 @@ def objects_by_keys(r, w):
 
 
 def a_window(r, w):
-    op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
+    op = r.choice(["resize", "workspace", "workspace_key", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
                    "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
@@ -782,8 +782,6 @@ def a_window(r, w):
             if r.random() < 0.2:
                 w.bevel_every_edge(r.choice(["chamfer", "round", "chamfer_inside", "fillet"]))
             w.set_tool("select")
-    elif op == "show":  # mesh, surfels or compare, in any workspace
-        w.show_buttons[r.choice(list(w.show_buttons))].click()
     elif op == "prop":  # File > Import Textured Prop with a small textured glTF (no dialog: the path is given)
         w.import_prop(str(_test_prop()))
     elif op == "scene_file":  # File > Import Scene File: a moving box and a camera (no dialog: the path is given)

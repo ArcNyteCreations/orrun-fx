@@ -112,7 +112,7 @@ class Playblast(QObject):
             QTimer.singleShot(0, self, self._step)
 
     def _posed(self, frame: int) -> dict:
-        """Every character posed for ``frame`` by the live flesh process (the skin only; surfels stay cooked)."""
+        """Every character posed for ``frame`` by the live flesh process (the skin only)."""
         from ..core.liveflesh import HOLD, shared
         from ..solvers.character import activation_at, live_head, live_outfit, place_points, rig_flesh, root_at, worn_pose
         from .rig_controls import _flesh_device
@@ -129,7 +129,7 @@ class Playblast(QObject):
                                        activation_at(c, t, fps, wait=False) or None)
             pts = place_points(pts, c.position, root_at(c, t))
             pts, hair = live_head(c, t, euler, pts)
-            out[c.name] = {"mesh": {"points": pts, "triangles": tris}, "surfels": None, "source": "playblast", "hair": hair,
+            out[c.name] = {"mesh": {"points": pts, "triangles": tris}, "source": "playblast", "hair": hair,
                            "outfit": live_outfit(c, t, euler)}
         self.posed = [c.name for c in chars]
         return out

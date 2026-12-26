@@ -236,7 +236,7 @@ CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_prese
                 "import_body", *SKIN_EDITS)
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
 # Stage: panels with no drawer that a workspace opens beside the shot (the rest: Window menu)
-STAGE_PANELS = {"Character": ("Character", "Create"), "Poly": ("Character",), "Splat": ("Character",)}
+STAGE_PANELS = {"Character": ("Character", "Create"), "Poly": ("Character",)}
 LAYOUTS = ("stage",)  # Stage is the only layout (Classic removed Dec 13)
 
 
@@ -793,7 +793,6 @@ class MainWindow(QMainWindow):
         self.render_view: RenderView | None = None  # Render > View Render, made when first opened
         self.story_window = None  # Render > Story, made when first opened
         self._fitting = False
-        self.character_show = "mesh"  # how characters show in the viewport: mesh, surfels or compare
         self.character_info: dict[str, dict] = {}  # what import_character told us, by character name
         # character creation (W3) needs the creation commands of the shared character core
         self.can_create = all(hasattr(self.engine, c) for c in CREATE_COMMANDS)
@@ -913,7 +912,7 @@ class MainWindow(QMainWindow):
         self._preview_run = 0
         self.cut_mode = CutMode(self)  # the live cutter and Edit Bevel; last in, so its keys win while it is live
         self._update_undo_buttons()
-        self._show_pipeline()
+        self._show_character_page()
         self._fill_create()
         self._build_shelf()
         self._hint_areas = {self.viewport: "viewport", self.node_view.viewport(): "nodes", self.slider: "timeline",
@@ -1061,7 +1060,7 @@ class MainWindow(QMainWindow):
                                      "stays as it is, our skeleton and skin weights are fitted to it, and its textures "
                                      "come along")
         self.act_new_character = A("New Character…", self.new_character, "Ctrl+Shift+N", "outliner_ob_armature",
-                                   tip="Make a character from the base body: shape it, then use it as Poly or Splat")
+                                   tip="Make a character from the base body: shape it, dress it and pose it")
         self.act_new_character.setEnabled(self.can_create)
         A("Next Workspace", lambda: self.set_workspace(WS.neighbour(self.workspace, 1)), "Ctrl+PgDown")
         A("Previous Workspace", lambda: self.set_workspace(WS.neighbour(self.workspace, -1)), "Ctrl+PgUp")
@@ -1510,11 +1509,6 @@ class MainWindow(QMainWindow):
             b.setText(name)
             b.setObjectName("tab")
             b.setCheckable(True)
-            if ws.pipeline:  # character workspaces wear their pipeline's colour
-                b.setProperty("pipeline", ws.pipeline)
-                b.setIcon(icon(ws.icon, WS.PIPELINES[ws.pipeline]["token"], WS.PIPELINES[ws.pipeline]["token"]))
-                b.setIconSize(QSize(14, 14))
-                b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             keys = f"  ({ws.shortcut})" if ws.shortcut else ""
             b.setToolTip(f"{name} workspace{keys}: {ws.hint}" if ws.enabled else ws.hint)
             b.setEnabled(ws.enabled)
@@ -1708,11 +1702,10 @@ class MainWindow(QMainWindow):
         self.params_dock.setMaximumWidth(460)
         self.splitDockWidget(self.outliner_dock, self.params_dock, Qt.Vertical)
 
-        # character: one character, its two outputs (Poly and Splat workspaces share it)
+        # character: which one, and what it is made of
         self.character_panel = CharacterPanel()
         self.character_panel.importRequested.connect(self.import_character)
         self.character_panel.characterPicked.connect(self._on_character_picked)
-        self.character_panel.finalOutputChanged.connect(self.set_final_output)
         self.character_dock = self._dock("Character", "outliner_ob_armature", self.character_panel,
                                          Qt.RightDockWidgetArea)
         self.splitDockWidget(self.outliner_dock, self.character_dock, Qt.Vertical)
@@ -2597,22 +2590,6 @@ class MainWindow(QMainWindow):
         self.view_row = hd.add(join(buttons))
         hd.add(icon_button("zoom_all", "Frame all  (F)", self.frame_all))
         hd.lay.addSpacing(10)
-        # character workspaces: which pipeline you are in, and how characters show
-        self.pipe_chip = QLabel("")
-        self.pipe_chip.setObjectName("pipeChip")
-        hd.add(self.pipe_chip)
-        self.show_buttons: dict[str, QToolButton] = {}
-        shows = QButtonGroup(self)
-        shows.setExclusive(True)
-        buttons = []
-        for key, icon_name, label, tip in WS.SHOW_MODES:
-            b = icon_button(icon_name, tip, checkable=True, text=label)
-            b.clicked.connect(lambda _=False, k=key: self.set_character_show(k))
-            shows.addButton(b)
-            buttons.append(b)
-            self.show_buttons[key] = b
-        self.show_buttons["mesh"].setChecked(True)
-        self.show_row = hd.add(join(buttons))
         hd.stretch()
         self.display_buttons: dict[str, QToolButton] = {}
         buttons = []
@@ -3654,16 +3631,13 @@ class MainWindow(QMainWindow):
     # groups that fold, most optional first
     def _fold_rules(self):
         return {
-            "viewport": ("show_text", self.display_row, self.shading_row, self.view_row),
+            "viewport": (self.display_row, self.shading_row, self.view_row),
             "timeline": (self.rate_label, self.time_label, "autocook_text", self.timeline_menus,
                          *(() if self.transport_row.isHidden() else (self.range_labels,))),  # hidden: the bottom arm has them
         }
 
     def _set_folded(self, what, hide: bool) -> None:
-        if what == "show_text":
-            for b in self.show_buttons.values():
-                b.setToolButtonStyle(Qt.ToolButtonIconOnly if hide else Qt.ToolButtonTextBesideIcon)
-        elif what == "autocook_text":
+        if what == "autocook_text":
             self.autocook_btn.setToolButtonStyle(Qt.ToolButtonIconOnly if hide else Qt.ToolButtonTextBesideIcon)
         else:
             for wdg in what if isinstance(what, list) else [what]:
@@ -5048,8 +5022,8 @@ class MainWindow(QMainWindow):
         return [d for d in self.docks() if getattr(d, "pinned", False)]
 
     def set_workspace(self, name: str) -> None:
-        """Switch to a workspace: its saved layout (or its default areas), its pipeline and how
-        characters show. The scene, selection, camera and frame stay as they are."""
+        """Switch to a workspace: its saved layout (or its default areas). The scene, selection,
+        camera and frame stay as they are."""
         if name not in WORKSPACE_DOCKS:
             return
         was = self.workspace
@@ -5110,9 +5084,7 @@ class MainWindow(QMainWindow):
             self.loop_btn.setChecked(True)
             self.realtime_btn.setChecked(True)
         ws = WS.BY_NAME[name]
-        if ws.show:
-            self.set_character_show(ws.show)
-        self._show_pipeline()
+        self._show_character_page()
         self.status_left.setText(ws.hint)
         if stage:
             self._stage_apply()
@@ -5136,38 +5108,9 @@ class MainWindow(QMainWindow):
         self.resizeDocks([self.spreadsheet_dock], [max(200, self.height() // 4)], Qt.Vertical)
         QTimer.singleShot(50, self.node_view, self.node_view.frame_all)
 
-    @property
-    def pipeline(self) -> str | None:
-        """"poly" or "splat" in a character workspace, otherwise None."""
-        return WS.BY_NAME[self.workspace].pipeline
-
-    def _show_pipeline(self) -> None:
-        p = self.pipeline
-        if p:
-            info = WS.PIPELINES[p]
-            self.pipe_chip.setText(info["label"].upper())
-            self.pipe_chip.setToolTip(f"{info['label']} workspace: characters as their {info['output'].lower()}, "
-                                      f"for {info['uses']}")
-            self.pipe_chip.setProperty("pipeline", p)
-            self.pipe_chip.style().unpolish(self.pipe_chip)
-            self.pipe_chip.style().polish(self.pipe_chip)
-        self.pipe_chip.setVisible(bool(p))
-        self.show_row.setVisible(bool(p) or bool(self.characters()))
+    def _show_character_page(self) -> None:
         self._fit_headers()
-        self.character_panel.set_pipeline(p)
-        self._mark_outliner_outputs()
         self._place_viewport_hint()
-
-    def set_character_show(self, mode: str) -> None:
-        """How characters show in the viewport: "mesh", "surfels" or "compare" (side by side, one camera)."""
-        if mode not in self.show_buttons:
-            return
-        self.character_show = mode
-        self.show_buttons[mode].setChecked(True)
-        self.viewport.character_show = mode
-        self.viewport.update_compare_labels()
-        self.viewport.update()
-        self._mark_outliner_outputs()
 
     # -- characters --------------------------------------------------------------------------------
     def characters(self) -> list[dict]:
@@ -5176,26 +5119,20 @@ class MainWindow(QMainWindow):
         out = []
         for c in getattr(self.engine.scene, "characters", []) or []:  # the shared character core
             out.append({"name": c.name, "source": getattr(c, "package", ""), "core": True,
-                        "output": getattr(c, "output", "mesh"), "tier": getattr(c, "tier", "")})  # fmt: skip
+                        "tier": getattr(c, "tier", "")})  # fmt: skip
         for m in self.engine.scene.mesh_colliders:
             if not m.source:
                 continue
             info = self.character_info.get(m.name, {})
             out.append({"name": m.name, "source": m.source, **{k: info[k] for k in
-                        ("triangles", "frames", "version", "skinned", "surfels") if k in info}})  # fmt: skip
+                        ("triangles", "frames", "version", "skinned") if k in info}})  # fmt: skip
         snap = getattr(self.viewport, "snapshot", None)
         drawn = getattr(snap, "characters", None) or {}
         for c in out:  # what the latest frame actually carries wins
             g = drawn.get(c["name"]) or {}
             if g.get("mesh"):
                 c["triangles"] = len(g["mesh"]["triangles"])
-            if g.get("surfels"):
-                c["surfels"] = len(g["surfels"])
         return out
-
-    def set_final_output(self, name: str, output: str) -> None:
-        """Which output a character renders for finals: "mesh" or "surfels" (a core character's setting)."""
-        self.send("set_param", name=name, param="output", value=output)
 
     def import_character(self, path: str | None = None) -> None:
         """Import a character package (asks for it when path is None)."""
@@ -5235,7 +5172,7 @@ class MainWindow(QMainWindow):
             self.create_panel.new_btn.setText("Import character…   Ctrl I")
             self.create_panel.empty_text.setText(
                 "Character creation arrives with the shared character core. Until then, import a character "
-                "package (Ctrl+I); it shows in the Poly and Splat workspaces.")
+                "package (Ctrl+I); it shows in the Poly workspace.")
 
     def _worn_at(self, frame: int, names) -> dict:
         """What characters wear at a frame, by the skin nodes."""
@@ -5320,20 +5257,6 @@ class MainWindow(QMainWindow):
         """Background characters drawn from slider ranges (create_character_batch), one undo step."""
         self._send_create("create_character_batch", **args)
 
-    def _mark_outliner_outputs(self) -> None:
-        """In the outliner, each character lists both outputs; the one you are looking at is lit."""
-        if not hasattr(self, "outliner"):
-            return
-        lit = {"mesh": {"poly"}, "surfels": {"splat"}, "compare": {"poly", "splat"}}[self.character_show]
-        for out in self._list_rows():
-            p = out.data(0, Qt.UserRole + 1)
-            if p:
-                on = p in lit
-                ready = out.data(0, Qt.UserRole + 2)
-                colour = WS.PIPELINES[p]["token"] if on and ready else "text.faint" if ready else "text.disabled"
-                out.setIcon(0, icon(WS.PIPELINES[p]["icon"], colour))
-                out.setForeground(0, QColor(TOKENS["text" if on and ready else "text.faint"]))
-
     def _build_viewport_hint(self, parent: QWidget) -> QFrame:
         """A card over the viewport in a character workspace with no character yet."""
         card = QFrame(parent)
@@ -5366,15 +5289,10 @@ class MainWindow(QMainWindow):
         card = getattr(self, "viewport_hint", None)
         if card is None:
             return
-        p = self.pipeline
-        show = bool(p) and not self.characters()
+        show = self.workspace == "Poly" and not self.characters()
         if show:
-            info = WS.PIPELINES[p]
-            self.viewport_hint_title.setText(f"{info['label']}: no character yet")
-            self.viewport_hint_text.setText(
-                f"The {info['label']} workspace shows characters as their {info['output'].lower()}, for "
-                f"{info['uses']}. Import a character package; the same body feeds both the Poly and Splat "
-                "workspaces, so you never import it twice.")
+            self.viewport_hint_title.setText("No character yet")
+            self.viewport_hint_text.setText("Make one on the Character page, or import a character package.")
             card.adjustSize()
             vp = self.viewport
             card.move(max(8, (vp.width() - card.width()) // 2), 24)  # top centre: the scene stays in view
@@ -5630,10 +5548,8 @@ class MainWindow(QMainWindow):
                            lambda k=key, v=not on: self.set_display(k, v)))
         e += [Entry(f"{w.name} workspace", "Workspace", lambda n=w.name: self.set_workspace(n), w.shortcut,
                     enabled=w.enabled, hint=w.hint) for w in WS.WORKSPACES]
-        e += [Entry(f"Show characters as {label.lower()}", "View", lambda k=key: self.set_character_show(k),
-                    hint=tip) for key, _, label, tip in WS.SHOW_MODES if key != self.character_show]
         e.append(Entry("Import character…", "File", self.import_character, "Ctrl+I",
-                       hint="A character package: both the Poly and the Splat output come from its body"))
+                       hint="A character package: a body that can be posed"))
         e.append(Entry("Import body…", "File", lambda: self.import_body(),
                        hint="A finished body mesh as a posable character, its shape unchanged"))
         e.append(Entry("New character…", "File", lambda: self.new_character(), "Ctrl+Shift+N", enabled=self.can_create,
@@ -6671,9 +6587,8 @@ class MainWindow(QMainWindow):
         self.status_right.setText(f"cached 0–{self.last_cooked}   ")
         if self.selected and getattr(self, "live_label", None) is not None:
             self._fill_live(self.selected, snap)
-        counts = tuple(sorted((n, bool(g.get("mesh")), bool(g.get("surfels")))
-                              for n, g in (snap.characters or {}).items()))  # fmt: skip
-        if counts != getattr(self, "_drawn_characters", ()):  # an output appeared or went: show it
+        counts = tuple(sorted((n, bool(g.get("mesh"))) for n, g in (snap.characters or {}).items()))
+        if counts != getattr(self, "_drawn_characters", ()):  # a character appeared or went: show it
             self._drawn_characters = counts
             self._refresh_scene()
 
@@ -6730,7 +6645,7 @@ class MainWindow(QMainWindow):
         if moving:
             group("Animated Colliders", moving, "anim")
         chars = self.characters()
-        if chars:  # each character lists its two outputs, so one body visibly feeds both pipelines
+        if chars:
             g = QTreeWidgetItem(["Characters", ""])
             g.setForeground(0, QColor(TOKENS["text.dim"]))
             g.setFlags(Qt.ItemIsEnabled)
@@ -6744,15 +6659,6 @@ class MainWindow(QMainWindow):
                 g.addChild(it)
                 if c["name"] == self.selected:
                     it.setSelected(True)
-                for p, ready in (("poly", True), ("splat", bool(c.get("surfels")))):
-                    info = WS.PIPELINES[p]
-                    out = QTreeWidgetItem([info["output"], ""])
-                    out.setData(0, Qt.UserRole + 1, p)
-                    out.setData(0, Qt.UserRole + 2, ready)
-                    out.setFlags(Qt.ItemIsEnabled)
-                    out.setToolTip(0, f"{info['label']} output, for {info['uses']}" if ready else
-                                   f"{info['label']} output: arrives with the shared character core")
-                    it.addChild(out)
                 it.setExpanded(True)
             g.setExpanded(True)
         own = [c.name for c in scene.field_colliders if not c.name.endswith(SO.COLLIDER)]  # not a Collides switch's
@@ -6834,7 +6740,7 @@ class MainWindow(QMainWindow):
             self.viewport.selected = None
         self.character_panel.set_characters(chars)
         self._fill_create(self.create_name)
-        self._show_pipeline()
+        self._show_character_page()
         self._refresh_pattern()
         self._fill_props()
 

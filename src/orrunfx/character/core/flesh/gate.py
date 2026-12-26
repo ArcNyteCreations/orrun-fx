@@ -103,7 +103,7 @@ def run_gate(
     that spacing (metres) instead of on the arm's mesh points."""
     th = {**THRESHOLDS, **(thresholds or {})}
     s = settings or FleshSettings()
-    ch = stub_arm(rings=rings, segments=segments, splats=False)
+    ch = stub_arm(rings=rings, segments=segments)
     sol = FleshSolver(s)
     from .solver import mesh_edges
 
@@ -230,7 +230,7 @@ def write_cache(result: dict, path: str, name: str = "StubArm", rings: int = 29,
 
     from .. import conventions as C
 
-    ch = stub_arm(name, rings=rings, segments=segments, splats=False)
+    ch = stub_arm(name, rings=rings, segments=segments)
     st = Usd.Stage.CreateNew(str(path))
     UsdGeom.SetStageMetersPerUnit(st, C.METERS_PER_UNIT)
     UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.z)

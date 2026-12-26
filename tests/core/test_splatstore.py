@@ -8,7 +8,7 @@ import pytest
 
 from orrunfx.core import native
 from orrunfx.core.lod import HAIR_KIND, SplatLOD, quantize
-from orrunfx.core.splatstore import SplatStore, from_splatset, roundtrip_error
+from orrunfx.core.splatstore import SplatStore, roundtrip_error
 
 
 # the gate (docs/NATIVE_CORE.md "Compact splats")
@@ -87,20 +87,13 @@ def test_roundtrip_error_gate(mode):
     assert np.array_equal(u["scale"][::3, 2], np.zeros(len(u["scale"][::3]), np.float32))  # surfels stay flat
 
 
-def test_memory_per_splat_against_splatset():
+def test_memory_per_splat():
     n = 300_000
     p, s, r, c, o = _splats(n, seed=2)
     f32 = SplatStore.pack(p, s, r, c, o)
     q16 = SplatStore.pack(p, s, r, c, o, positions="q16")
     assert f32.bytes_per_splat == 32.0
     assert q16.bytes_per_splat <= 26.0 + 24 * 8 / n
-    from orrunfx.character.core.splats import SplatSet
-
-    ss = SplatSet(np.zeros((n, 3), np.int64), np.zeros((n, 3)), np.zeros(n), np.zeros((n, 4)), np.zeros((n, 3)),
-                  np.zeros(n), np.zeros((n, 3)), np.zeros(n), np.zeros(n), np.zeros((n, 3)))
-    full = sum(v.nbytes for v in vars(ss).values() if isinstance(v, np.ndarray)) / n
-    assert full == 184.0  # the number the plan was made from
-    assert full / f32.bytes_per_splat >= 5.75
 
 
 def test_material_shell_kind_and_hair_kept_apart():
@@ -151,46 +144,6 @@ def test_store_chunks_match_lod_quantize():
     packed = quantize(sel)
     assert np.array_equal(packed["q"], store.surface.q)
     assert np.array_equal(packed["lo"], store.surface.lo) and np.array_equal(packed["hi"], store.surface.hi)
-
-
-# -- converter --------------------------------------------------------------------------------------------
-def _body():
-    """A bumpy 12 x 12 sheet as a stand-in body, and splats bound to it with the character core's own bind()."""
-    from orrunfx.character.core.splats import bind
-
-    g = np.linspace(0, 1, 12)
-    x, y = np.meshgrid(g, g)
-    pts = np.stack([x.ravel(), y.ravel(), 0.05 * np.sin(5 * x.ravel()) * np.cos(3 * y.ravel())], 1)
-    quads = [(i * 12 + j, i * 12 + j + 1, (i + 1) * 12 + j) for i in range(11) for j in range(11)]
-    tris = np.array(quads)
-    rng = np.random.default_rng(8)
-    n = 2000
-    t = rng.integers(0, len(tris), n)
-    bary = rng.dirichlet([1, 1, 1], n)
-    pos = np.einsum("nk,nki->ni", bary, pts[tris[t]]) + rng.normal(0, 1e-3, (n, 1)) * [0, 0, 1]
-    q = rng.normal(size=(n, 4))
-    sc = np.exp(rng.uniform(np.log(2e-4), np.log(5e-3), (n, 3)))
-    sc[:, 2] = 0
-    ss = bind(pts, tris[t], pos, q, sc, rng.uniform(0.2, 1, n), rng.uniform(0, 1, (n, 3)))
-    return pts, ss
-
-
-@pytest.mark.parametrize("posed", [False, True])
-def test_from_splatset_leaves_binding_alone_and_matches_pose(posed):
-    from orrunfx.character.core.splats import pose
-
-    pts, ss = _body()
-    before = {k: v.copy() for k, v in vars(ss).items() if isinstance(v, np.ndarray)}
-    moved = pts * [1.1, 0.95, 1.0] + [0.2, 0, 0.1] if posed else None
-    store = from_splatset(ss, pts, moved, material=np.full(len(ss), 7), shell=np.ones(len(ss), int))
-    for k, v in before.items():
-        assert np.array_equal(getattr(ss, k), v), k  # the binding is untouched
-    pos, rot, sc, _, _ = pose(pts, pts if moved is None else moved, ss)
-    err = roundtrip_error(store, pos.astype(np.float32), sc, rot, ss.albedo, ss.opacity)
-    for k, limit in GATE.items():
-        assert err[k] <= limit, (k, err[k])
-    u = store.unpack()
-    assert (u["material"] == 7).all() and (u["shell"] == 1).all() and (u["scale"][:, 2] == 0).all()
 
 
 # -- LOD and render tolerance -----------------------------------------------------------------------------
@@ -255,23 +208,3 @@ def test_render_within_tolerance(mode):
                    "scale": s, "opacity": o, "color": c})
     got = _render(SplatStore.pack(p, s, r, c, o, positions=mode, chunk=256).unpack())
     assert np.abs(got - ref).max() / ref.max() < 0.005
-
-
-# -- plain arrays (frame cache) ------------------------------------------------------------------------------
-@pytest.mark.parametrize("mode", ["f32", "q16"])
-def test_arrays_keep_every_byte(mode):
-    from orrunfx.core.splatstore import from_arrays, to_arrays
-
-    n = 3000
-    p, s, r, c, o = _splats(n, seed=9)
-    kind = np.where(np.arange(n) % 7 == 0, HAIR_KIND, 0)
-    hair = np.where((kind == HAIR_KIND)[:, None], np.float32(0.4), np.float32(np.nan)) * np.ones((n, 5), np.float32)
-    store = SplatStore.pack(p, s, r, c, o, kind=kind, hair=hair, positions=mode, chunk=256)
-    back = from_arrays(to_arrays(store))
-    for a, b in zip(store.blocks(), back.blocks(), strict=True):
-        assert a.records.tobytes() == b.records.tobytes() and b.chunk == 256
-        assert np.array_equal(a.points(), b.points())
-        assert (a.hair is None) == (b.hair is None)
-    assert back.nbytes == store.nbytes  # nothing but the order map is dropped
-    with pytest.raises(ValueError):
-        from_arrays({"surface.records": np.zeros((2, 20), np.uint8)})  # no positions

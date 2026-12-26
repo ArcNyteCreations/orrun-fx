@@ -40,7 +40,7 @@ def page(empty, package, monkeypatch):
     """The page with Man on it. The flesh isn't rebuilt after each edit: that takes half a minute without a graphics card."""
     w = empty
     monkeypatch.setattr(w, "_scene_changed", lambda frame: None)
-    w.send("create_object", kind="character", name="Man", package=package, tier="far", output="mesh")
+    w.send("create_object", kind="character", name="Man", package=package, tier="far")
     go(w)
     w.person_panel.pick("Man")
     return w
@@ -389,7 +389,7 @@ def test_a_set_height_stays_with_a_new_age(page, monkeypatch):
 
 def test_an_answer_goes_to_who_it_was_asked_for(page, package, monkeypatch):
     w, p, said, sent = page, page.person_panel, [], []
-    w.send("create_object", kind="character", name="Bob", package=package, tier="far", output="mesh")
+    w.send("create_object", kind="character", name="Bob", package=package, tier="far")
     go(w)
     monkeypatch.setattr(w, "notice", lambda text, *a: said.append(text))
     monkeypatch.setattr(w, "send", lambda c, **a: sent.append((c, a)))

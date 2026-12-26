@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compact splats: 32 bytes a splat instead of about 184 (docs/NATIVE_CORE.md "Compact splats").
 
-a character core ``SplatSet`` keeps every splat in float64: its binding (triangle, barycentric, offset), local
-rotation, scales, opacity, albedo, roughness, specular and a normal, about 184 bytes. That is right for the
-body that owns it, but a town of ten billion splats can't be held that way. ``SplatStore`` keeps world-space
-splats in chunks of CHUNK rows, sorted in Z-order so a chunk is compact in space:
+Splats in plain float64 arrays (place, rotation, scales, opacity, albedo and shading) take about 184 bytes
+each, and a town of ten billion splats can't be held that way. ``SplatStore`` keeps world-space splats in chunks of CHUNK rows, sorted in Z-order so a chunk is compact in space:
 
 =================  =====================================================  =======
 field              encoding                                               bytes
@@ -27,7 +25,6 @@ What it costs in accuracy (``roundtrip_error``; the gate is tests/core/test_spla
 0.3 degrees (about 0.28 worst case), scales within 0.4 % (sigma from 0.12 um to 3 km; 0.8 % below that), albedo within float16's 1 part in 2048,
 opacity within 1/510, positions within half a step of the chunk box (q16) or exact (f32 from float32 input).
 
-The binding format of the character core stays as it is: ``from_splatset`` poses a SplatSet and packs the result.
 Solvers never read this store; it is what the renderer, the viewport and the stream read.
 """
 
@@ -199,67 +196,6 @@ def from_surfels(centres, normals, radii, albedo, opacity=None, positions: str =
     scale[:, :2] = r if r.shape[1] == 2 else r[:, :1]
     op = np.ones(len(n), np.float32) if opacity is None else opacity
     return SplatStore.pack(centres, scale, q, albedo, op, positions=positions, chunk=chunk)
-
-
-# -- plain arrays: the frame cache and the store file ----------------------------------------------------------
-_BLOCKS = ("surface", "hair")
-
-
-def to_arrays(store: SplatStore) -> dict[str, np.ndarray]:
-    """The store as named plain arrays (records as (n, 20) uint8), for the frame cache.
-    The order map is a conversion aid and is left out, so a store read back draws in stored order."""
-    out: dict[str, np.ndarray] = {"chunk": np.array([store.blocks()[0].chunk if store.blocks() else CHUNK], np.int64)}
-    for name in _BLOCKS:
-        b = getattr(store, name)
-        if b is None:
-            continue
-        out[f"{name}.records"] = b.records.view(np.uint8).reshape(len(b), RECORD_BYTES)
-        for k in ("positions", "q", "lo", "hi", "hair"):
-            v = getattr(b, k)
-            if v is not None:
-                out[f"{name}.{k}"] = v
-    return out
-
-
-def from_arrays(arrays: dict) -> SplatStore:
-    """``to_arrays`` back (also reads what the frame cache or ``load`` gives)."""
-    chunk = int(np.asarray(arrays.get("chunk", [CHUNK])).ravel()[0])
-    blocks = {}
-    for name in _BLOCKS:
-        rec = arrays.get(f"{name}.records")
-        if rec is None:
-            blocks[name] = None
-            continue
-        rec = np.ascontiguousarray(rec, np.uint8).reshape(-1, RECORD_BYTES).view(native.SPLAT_RECORD).reshape(-1)
-        kw = {k: np.asarray(arrays[f"{name}.{k}"]) for k in ("positions", "q", "lo", "hi", "hair") if f"{name}.{k}" in arrays}
-        b = SplatBlock(rec, chunk, **kw)
-        if (b.positions is None) == (b.q is None) or (b.q is not None and (b.lo is None or b.hi is None)):
-            raise ValueError(f"{name} block needs float32 positions, or q with chunk boxes lo and hi")
-        n = len(rec)
-        if len(b.positions if b.positions is not None else b.q) != n:
-            raise ValueError(f"{name} block: positions and records differ in length")
-        if b.q is not None and not len(b.lo) == len(b.hi) == -(-n // chunk):
-            raise ValueError(f"{name} block: {n} rows in chunks of {chunk} need {-(-n // chunk)} chunk boxes")
-        if b.hair is not None and len(b.hair) != n:
-            raise ValueError(f"{name} block: hair parameters and records differ in length")
-        blocks[name] = b
-    return SplatStore(blocks["surface"], blocks["hair"])
-
-
-def from_splatset(splats, rest_points, posed_points=None, material=None, shell=None, kind=None, hair=None,
-                  positions: str = "f32", chunk: int = CHUNK) -> SplatStore:
-    """Pack a character core SplatSet posed on ``posed_points`` (rest pose when None). The SplatSet is not changed:
-    its binding stays the character's own format, and this store is a world-space copy for drawing. ``kind``
-    defaults to ``splats.extra["kind"]`` (else 0, surface); hair fibres need kind HAIR_KIND and their (n, 5)
-    ``hair`` parameters (a "gaussian" SplatSet may be hair or fuzz, so the kernel alone doesn't say)."""
-    from ..character.core.splats import pose  # the package that defines SplatSet
-
-    rest = np.asarray(rest_points, dtype=np.float64)
-    pos, rot, scale, _cov, _stretch = pose(rest, rest if posed_points is None else posed_points, splats)
-    if kind is None:
-        kind = np.asarray(splats.extra["kind"]) if "kind" in splats.extra else None
-    return SplatStore.pack(pos, scale, rot, splats.albedo, splats.opacity, material, shell, kind, hair=hair,
-                           positions=positions, chunk=chunk)
 
 
 def roundtrip_error(store: SplatStore, points, scale, rot, color, opacity) -> dict:

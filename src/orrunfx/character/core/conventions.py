@@ -19,8 +19,7 @@ REST_POSE = "A-pose"  # Anny's rest pose: arms down about 45 degrees, feet on Z 
 TIME_CODES_PER_SECOND = 24.0
 
 # Layers of a package, weakest first. The root layer sublayers them strongest first.
-LAYERS = ("geo", "rig", "anatomy", "splats", "looks")
-BINARY_LAYERS = {"splats": "usdc"}  # v0.2: written as binary crate files
+LAYERS = ("geo", "rig", "anatomy", "looks")
 
 # Prim layout under the root /<Name> (a SkelRoot)
 GEO = "Geo"
@@ -33,11 +32,6 @@ JOINTS = "Joints"  # degrees of freedom and limits, one Scope per joint
 ORGANS = "Organs"  # soft volumes under the muscles, one Scope each
 LIGAMENTS = "Ligaments"  # passive bands between bones (joint limits), one Scope each
 FAT = "Fat"  # the field body's fat layer: default, per-owner thickness, skin blend
-SPLATS = "Splats"
-SKIN_SPLATS = "Skin"  # 2D Gaussian surfels lying in the skin (ParticleField + surflet kernel)
-FUZZ_SPLATS = "Fuzz"  # full 3D Gaussians for vellus hair, fuzz, eyelashes (ParticleField3DGaussianSplat)
-KERNEL_SURFEL = "surfel"
-KERNEL_GAUSSIAN = "gaussian"
 LOOKS = "Looks"
 
 # Namespaces. InsideOut's attributes keep their names where we share a meaning,
@@ -47,29 +41,10 @@ IO = "insideout"
 
 MAX_INFLUENCES = 8  # skin weights per vertex, same cap as InsideOut
 
-# Splat binding primvars on the ParticleField3DGaussianSplat prim
-BIND_TRIANGLE = "primvars:splatchar:bind:triangle"  # int3, body point indices
-BIND_BARY = "primvars:splatchar:bind:barycentric"  # float3, sums to 1
-BIND_OFFSET = "primvars:splatchar:bind:offset"  # float, metres along the rest normal
-BIND_ORIENT = "primvars:splatchar:bind:localOrientation"  # quatf, in the triangle frame
-BIND_SCALE = "primvars:splatchar:bind:localScale"  # float3, metres, in the triangle frame
-# v0.2: how a splat prim is bound. "triangle" (v0.1, default when absent) or "sheet" (field-riding)
-BIND_MODE = "splatchar:bind:mode"
-BIND_MODE_TRIANGLE = "triangle"
-BIND_MODE_SHEET = "sheet"
-BIND_PARTICLES = "primvars:splatchar:bind:particles"  # int[], elementSize K, skin sheet particle ids
-BIND_WEIGHTS = "primvars:splatchar:bind:weights"  # float[], elementSize K, sum to 1
-BIND_REST_DELTA = "primvars:splatchar:bind:restDelta"  # float3, rest position minus weighted rest centroid
-BIND_REST_ORIENT = "primvars:splatchar:bind:restOrientation"  # quatf, world rest frame, z = rest normal
 SKIN_SHEET = "SkinSheet"  # /<Name>/Geo/SkinSheet: Points prim, the skin particles (v0.2)
 SHEET_EDGES = "primvars:splatchar:sheet:edges"  # int2[], constant: neighbour pairs
 SHEET_FAT_DEPTH = "primvars:splatchar:sheet:fatDepth"  # float, vertex: rest depth in the field, metres
 SHEET_PINNED = "primvars:splatchar:sheet:pinned"  # bool, vertex
-ALBEDO = "primvars:splatchar:albedo"  # color3f, linear ACEScg
-ROUGHNESS = "primvars:splatchar:roughness"  # float, 0..1
-SPECULAR = "primvars:splatchar:specular"  # float, 0..1 (F0 scale, 0.5 = 4% skin default)
-NORMAL = "primvars:splatchar:normal"  # float3, unit, in the triangle frame
-MELANIN = "primvars:splatchar:melanin"  # float, InsideOut's layered skin model
 
 # Body model the package was built from. The file is always metres, Z up, -Y front,
 # A-pose; a model with other units or axes (MHR is centimetres, Y up) is converted on load.

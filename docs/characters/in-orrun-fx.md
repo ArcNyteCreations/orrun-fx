@@ -14,15 +14,13 @@ The commands for a character in the scene are the `char_body` group ([`character
 
 ## The character in the scene (M2)
 
-`create_object("character", name, package=..., keys=[...], tier=..., flesh={...}, position=[...],
-output="mesh")` adds an `orrunfx.scene.scene.Character`:
+`create_object("character", name, package=..., keys=[...], tier=..., flesh={...}, position=[...])` adds an `orrunfx.scene.scene.Character`:
 
 - `package`: the root USD layer of a character package.
 - `keys`: `[{time, pose: {joint: [x, y, z] degrees}}]`, joint-local XYZ Euler on top of the rest pose,
   blended smoothly; none = rest pose.
 - `tier`: `hero` (full sim), `background` (fewer substeps), `crowd` (skinned field, no dynamics) or
   `far` (plain skinning): `FleshSettings.preset` levels. `flesh` overrides single settings.
-- `output`: the final look, `mesh` or `surfels`. Both stay available.
 
 ### A finished body mesh as a character
 
@@ -64,12 +62,10 @@ also advanced at each frame's end so a cached frame holds that frame's skin. Res
 | --- | --- |
 | `skin(name)` | skin particles and normals (P, 3), world metres |
 | `skin_mesh(name)` | the skin as a triangle mesh on the body mesh's topology: points (V, 3), triangles (T, 3) |
-| `surfels(name)` | posed skin surfels: centres, normals, radii (N, 2), albedo, opacity |
-| `stats()["characters"][name]` | frame, tier, output, particles, triangles, surfels, slide, energy |
+| `stats()["characters"][name]` | frame, tier, particles, triangles, slide, energy |
 
 For a skin-sheet character (meshless skin, MHR with `binding="sheet"`) `skin_mesh` skins the body mesh
-and moves each vertex by its nearest sheet particles' offset from their skinned anchors. The Poly
-track's mesh carried by the sheet (`orrunfx.character.core.polymesh`) replaces that when it lands.
+and moves each vertex by its nearest sheet particles' offset from their skinned anchors.
 
 `export_cache` writes each character's skin as an animated USD Mesh (`customData orrunfx = "character"`).
 

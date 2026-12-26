@@ -137,11 +137,9 @@ def test_package_skinning_matches_mhr_skinning(mini_assets):
 
 def test_mhr_package_validates(mini_assets, tmp_path):
     from orrunfx.character.core.package import publish
-    from orrunfx.character.core.surfels import seed_surfels
 
     m = M.MHRModel.load(mini_assets)
     ch = m.character("Mini")
-    ch.splats = seed_surfels(ch.body.points, m.faces, 500)
     pub = publish(ch, tmp_path / "out", note="mini")
     errors = [i for i in validate_path(pub.path) if i.severity == "error"]
     assert not errors, errors

@@ -46,7 +46,7 @@ def girl(tmp_path_factory):
 @pytest.fixture
 def scene(girl):
     e = Engine()
-    e.create_object("character", "Girl", package=girl[0], tier="far", output="mesh")
+    e.create_object("character", "Girl", package=girl[0], tier="far")
     return e
 
 

@@ -1,22 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field-riding skin: surfels bound to a sheet of skin particles, not to mesh triangles.
+"""Field-riding skin: a sheet of skin particles, not mesh triangles.
 
 The skin is a sheet of P particles with no faces. Each particle has a rest
 position on the target shape (MHR's rest surface, or any body), a rest normal
 (the field gradient), an anchor that follows the skeleton (linear blend skinning
 weights), and neighbours for the sheet's own springs. The fat and skin solver
-(phase 3) moves the particles over the combined field of bones, muscles and fat;
-this module only needs the particles' posed positions and normals.
-
-Surfels bind to the K particles nearest them at rest, with Gaussian weights. To
-pose them, the local deformation gradient of the sheet is fitted from those
-neighbours (moving least squares, tangent plane only, normal from the field), and
-then used exactly as the triangle binding uses a triangle's gradient: positions
-follow the weighted centroid plus the gradient times the rest offset, and surfel
-axes are stretched by the gradient and laid in the posed tangent plane. On a flat
-patch any affine deformation is reproduced exactly; on a curved one, offsets along
-the normal keep their length (skin stretches in its plane, not in thickness), so a
-strong shear of a tightly curved patch is matched to a fraction of a millimetre.
+moves the particles over the combined field of bones, muscles and fat.
 
 ``ride`` is a numpy reference for the sheet itself, enough for spikes and tests:
 each particle is held at its rest depth in the field and pulled along the surface
@@ -25,12 +14,10 @@ toward its anchor. The Warp solver in ``orrunfx.character.core.flesh`` is the re
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
-from .splats import matrix_to_quat, quat_to_matrix
-from .surfels import sample_surface, triangle_areas
 
 K_NEIGHBOURS = 8
 EDGE_NEIGHBOURS = 8  # phase 3's Jacobi XPBD wants 8 to 10
@@ -48,6 +35,31 @@ class SkinSheet:
 
     def __len__(self) -> int:
         return len(self.rest)
+
+
+def triangle_areas(points: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    p = np.asarray(points, np.float64)[tris]
+    return 0.5 * np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
+
+
+def sample_surface(
+    points: np.ndarray, tris: np.ndarray, n: int, rng: np.random.Generator
+) -> tuple[np.ndarray, np.ndarray]:
+    """n area-weighted samples: (triangle index (n,), barycentric (n, 3)). Stratified per triangle
+    (each gets floor or ceil of its share), so density is even with no Poisson clumping across triangles."""
+    area = triangle_areas(points, tris)
+    share = area / area.sum() * n
+    count = np.floor(share).astype(np.int64)
+    rest = n - count.sum()
+    if rest > 0:
+        frac = share - count
+        extra = rng.choice(len(tris), size=rest, replace=False, p=frac / frac.sum())
+        count[extra] += 1
+    tri = np.repeat(np.arange(len(tris)), count)
+    r1, r2 = rng.random(len(tri)), rng.random(len(tri))
+    s = np.sqrt(r1)
+    bary = np.stack([1 - s, s * (1 - r2), s * r2], 1)
+    return tri, bary
 
 
 def _vertex_normals(points: np.ndarray, tris: np.ndarray) -> np.ndarray:
@@ -131,129 +143,8 @@ def seed_sheet(
     return SkinSheet(rest, nrm, knn_edges(rest, nrm), ji, jw)
 
 
-# ---------------------------------------------------------------- surfels on the sheet
-@dataclass
-class SheetSplats:
-    """Surfels bound to sheet particles. Rest-space values, like ``SplatSet`` but with particle binding."""
-
-    particles: np.ndarray  # (N, K) particle ids
-    weights: np.ndarray  # (N, K) sum to 1
-    rest_delta: np.ndarray  # (N, 3) rest position minus the weighted rest centroid
-    rest_orientation: np.ndarray  # (N, 4) wxyz, world rest frame (z = rest normal)
-    local_scale: np.ndarray  # (N, 3) metres, z = 0
-    opacity: np.ndarray
-    albedo: np.ndarray
-    roughness: np.ndarray | None = None
-    specular: np.ndarray | None = None
-    extra: dict[str, np.ndarray] = field(default_factory=dict)
-    kernel: str = "surfel"
-    normal: np.ndarray | None = None  # (N, 3) unit shading normal in the surfel's own frame; None = (0, 0, 1)
-
-    def __len__(self) -> int:
-        return len(self.particles)
-
-
-def bind_to_sheet(
-    sheet: SkinSheet,
-    positions: np.ndarray,
-    normals: np.ndarray,
-    scales: np.ndarray,
-    opacity: np.ndarray,
-    albedo: np.ndarray,
-    spin: np.ndarray | None = None,
-    k: int = K_NEIGHBOURS,
-    **kw,
-) -> SheetSplats:
-    """Bind rest surfels (positions, normals, scales) to their k nearest same-side particles."""
-    from scipy.spatial import cKDTree
-
-    pos = np.asarray(positions, np.float64)
-    nrm = np.asarray(normals, np.float64)
-    d, ids = cKDTree(sheet.rest).query(pos, k)
-    h = np.maximum(d[:, -1:], 1e-9) * 0.8  # wide enough that every surfel sees several particles
-    w = np.exp(-0.5 * (d / h) ** 2)
-    same = np.einsum("nki,ni->nk", sheet.rest_normals[ids], nrm) > 0.0  # same sheet only
-    few = same.sum(1) < 3  # sharp spots (finger tips, ear rims): keep every neighbour
-    same[few] = True
-    w *= same
-    w /= w.sum(1, keepdims=True)
-    centroid = np.einsum("nk,nki->ni", w, sheet.rest[ids])
-    # the surfel's rest normal is the sheet's (weighted particle normals), so posing at rest is the identity
-    nrm = np.einsum("nk,nki->ni", w, sheet.rest_normals[ids])
-    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
-    # rest frame: z = normal, x = any tangent, then spun about z
-    ref = np.where(np.abs(nrm[:, :1]) < 0.9, np.array([[1.0, 0, 0]]), np.array([[0, 1.0, 0]]))
-    t = np.cross(ref, nrm)
-    t /= np.linalg.norm(t, axis=1, keepdims=True)
-    if spin is not None:
-        b0 = np.cross(nrm, t)
-        t = np.cos(spin)[:, None] * t + np.sin(spin)[:, None] * b0
-    b = np.cross(nrm, t)
-    R = np.stack([t, b, nrm], -1)
-    return SheetSplats(
-        ids,
-        w,
-        pos - centroid,
-        matrix_to_quat(R),
-        np.asarray(scales, np.float64),
-        np.asarray(opacity, np.float64),
-        np.asarray(albedo, np.float64),
-        **kw,
-    )
-
-
 def _tangent(v: np.ndarray, n: np.ndarray) -> np.ndarray:
     return v - np.einsum("...i,...i->...", v, n)[..., None] * n
-
-
-def sheet_gradient(sheet: SkinSheet, posed: np.ndarray, posed_normals: np.ndarray, s: SheetSplats):
-    """Per surfel: (posed centroid, deformation gradient F (N,3,3), rest normal, posed normal).
-
-    F is the least-squares map of the neighbours' rest tangent offsets to their posed tangent offsets,
-    plus rest normal -> posed normal (from the field), so it carries stretch and shear but not the
-    curvature of the sheet."""
-    w = s.weights
-    X = sheet.rest[s.particles]
-    x = np.asarray(posed, np.float64)[s.particles]
-    n0 = np.einsum("nk,nki->ni", w, sheet.rest_normals[s.particles])
-    n1 = np.einsum("nk,nki->ni", w, np.asarray(posed_normals, np.float64)[s.particles])
-    n0 /= np.maximum(np.linalg.norm(n0, axis=1, keepdims=True), 1e-12)
-    n1 /= np.maximum(np.linalg.norm(n1, axis=1, keepdims=True), 1e-12)
-    Xc = np.einsum("nk,nki->ni", w, X)
-    xc = np.einsum("nk,nki->ni", w, x)
-    dX = _tangent(X - Xc[:, None], n0[:, None])
-    dx = _tangent(x - xc[:, None], n1[:, None])
-    A = np.einsum("nk,nki,nkj->nij", w, dx, dX) + np.einsum("ni,nj->nij", n1, n0)
-    B = np.einsum("nk,nki,nkj->nij", w, dX, dX) + np.einsum("ni,nj->nij", n0, n0)
-    # guard against degenerate neighbourhoods: a tiny ridge term scaled to the neighbourhood
-    spread = np.einsum("nk,nki,nki->n", w, X - Xc[:, None], X - Xc[:, None])[:, None, None]
-    lam = 1e-9 * spread + 1e-16  # only matters when the neighbours are (nearly) collinear
-    T0 = np.eye(3) - np.einsum("ni,nj->nij", n0, n0)
-    T10 = np.einsum("nij,njk->nik", np.eye(3) - np.einsum("ni,nj->nij", n1, n1), T0)
-    F = np.einsum("nij,njk->nik", A + lam * T10, np.linalg.inv(B + lam * T0))
-    return xc, F, n0, n1
-
-
-def pose_sheet_splats(sheet: SkinSheet, posed: np.ndarray, posed_normals: np.ndarray, s: SheetSplats):
-    """Posed surfels: (positions, orientations wxyz, scales, stretch = sqrt of local area ratio)."""
-    xc, F, n0, n1 = sheet_gradient(sheet, posed, posed_normals, s)
-    pos = xc + np.einsum("nij,nj->ni", F, s.rest_delta)
-    R0 = quat_to_matrix(s.rest_orientation)
-    uv = np.einsum("nij,njk->nik", F, R0[:, :, :2] * s.local_scale[:, None, :2])
-    uv = _tangent(np.swapaxes(uv, 1, 2), n1[:, None]).swapaxes(1, 2)  # lie in the field's tangent plane
-    U, _, Vt = np.linalg.svd(uv, full_matrices=False)
-    axes = np.einsum("nij,njk->nik", U, Vt)
-    nz = np.cross(axes[:, :, 0], axes[:, :, 1])
-    flip = np.einsum("ni,ni->n", nz, n1) < 0
-    axes[flip, :, 1] *= -1
-    nz[flip] *= -1
-    rot = np.stack([axes[:, :, 0], axes[:, :, 1], nz], -1)
-    sc = np.stack([np.linalg.norm(uv[:, :, 0], axis=1), np.linalg.norm(uv[:, :, 1], axis=1), np.zeros(len(uv))], -1)
-    T0 = R0[:, :, :2]
-    a0 = np.linalg.norm(np.cross(T0[:, :, 0], T0[:, :, 1]), axis=1)
-    FT = np.einsum("nij,njk->nik", F, T0)
-    a1 = np.linalg.norm(np.cross(FT[:, :, 0], FT[:, :, 1]), axis=1)
-    return pos, matrix_to_quat(rot), sc, np.sqrt(a1 / np.maximum(a0, 1e-12))
 
 
 # ---------------------------------------------------------------- numpy reference sheet

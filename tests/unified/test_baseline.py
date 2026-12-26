@@ -34,7 +34,6 @@ def test_every_kind_is_measured(result):
 
 def test_bytes_agree_with_the_documented_layouts(result):
     """Second method: the per-element sizes other docs give by hand."""
-    assert _row(result, "splats", "SplatSet")["bytes_per_element"] == 184  # NATIVE_CORE.md
     assert _row(result, "splats", "SplatStore (f32")["bytes_per_element"] == pytest.approx(32, abs=0.5)
     assert _row(result, "splats", "SplatStore (q16")["bytes_per_element"] == pytest.approx(26, abs=0.5)
     assert _row(result, "strands", "HairSplats")["bytes_per_element"] == 82  # HAIR.md
@@ -51,7 +50,7 @@ def test_surface_kinds_compare_per_area_and_per_brick(result):
     assert b["bricks"] > 0 and b["voxels"] == 512 * b["bricks"]
     assert b["bricks"] <= b["mesher_band_bricks"]  # the mesher samples a wider band than the surface needs
     surface = [r for r in result["rows"] if "bytes_per_cm2" in r]
-    assert len(surface) == len(b["break_even_bytes_per_voxel"]) >= 6
+    assert len(surface) == len(b["break_even_bytes_per_voxel"]) >= 5
     for r in surface:
         key = f"{r['kind']}: {r['form']}"
         assert b["break_even_bytes_per_voxel"][key] == pytest.approx(r["bytes"] / b["voxels"])

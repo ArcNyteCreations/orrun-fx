@@ -34,7 +34,7 @@ def package(tmp_path_factory):
 @pytest.fixture
 def scene(package):
     e = Engine()
-    e.create_object("character", "Ann", package=package("girl"), tier="far", output="mesh", position=[1.0, 0.5, 0.0])
+    e.create_object("character", "Ann", package=package("girl"), tier="far", position=[1.0, 0.5, 0.0])
     return e
 
 
@@ -205,7 +205,7 @@ def test_a_body_that_is_not_a_person(scene, monkeypatch):
 @pytest.mark.parametrize("who", list(PEOPLE))
 def test_walk_to_arrives_and_faces(package, who):
     e = Engine()
-    e.create_object("character", "Ann", package=package(who), tier="far", output="mesh", position=[1.0, 0.5, 0.0])
+    e.create_object("character", "Ann", package=package(who), tier="far", position=[1.0, 0.5, 0.0])
     got = e.character_walk_to("Ann", [-1.0, 1.5], facing=[-1.0, -4.0])
     Q, a, b = played(e)
     assert np.linalg.norm(a.pel[-1, :2] - [-1.0, 1.5]) < 0.03
@@ -246,7 +246,7 @@ def test_facing_is_from_where_they_stop_and_the_short_way(scene):
 
 
 def test_who_and_what_they_would_walk_through(scene, package):
-    scene.create_object("character", "Bob", package=package("girl"), tier="far", output="mesh", position=[1.0, -1.5, 0.0])
+    scene.create_object("character", "Bob", package=package("girl"), tier="far", position=[1.0, -1.5, 0.0])
     scene.create_object("rigid_box", "Wall", half_extents=[1.0, 0.02, 1.0], position=[1.0, -3.0, 1.0])
     assert scene.character_walk_to("Ann", [1.0, -5.0], gait="run")["in_the_way"] == ["Bob", "Wall"]
 
@@ -260,14 +260,14 @@ def test_by_way_of_the_far_side_they_go_round_too(scene):
 
 def test_up_from_a_high_stool(package):
     e = Engine()
-    e.create_object("character", "Ann", package=package("man"), tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package("man"), tier="far")
     e.create_object("rigid_box", "Stool", half_extents=[0.2, 0.2, 0.39], position=[0.0, -1.5, 0.39])
     e.character_sit_on("Ann", "Stool", seconds=0.5)
     assert e.character_stand_up("Ann")["feet_off_mm"] < 10
 
 
 def test_walk_up_to_a_person(scene, package):
-    scene.create_object("character", "Bob", package=package("man"), tier="far", output="mesh", position=[1.0, -3.0, 0.0])
+    scene.create_object("character", "Bob", package=package("man"), tier="far", position=[1.0, -3.0, 0.0])
     got = scene.character_walk_to("Ann", "Bob", distance=0.8)
     assert abs(got["at"][1] + 2.2) < 0.03 and abs(got["facing"]) < 3
 
@@ -309,7 +309,7 @@ def test_sit_on_a_chair_and_up_again(scene, turn):
 @pytest.mark.parametrize("who", ["man", "old"])
 def test_adults_sit_down_all_the_way(package, who):
     e = Engine()
-    e.create_object("character", "Ann", package=package(who), tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package(who), tier="far")
     e.create_object("rigid_box", "Box", half_extents=[0.3, 0.3, 0.225], position=[0.0, -1.5, 0.225])
     e.character_sit_on("Ann", "Box", seconds=0.5)
     _Q, a, b = played(e)

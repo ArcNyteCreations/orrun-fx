@@ -67,11 +67,8 @@ TOKENS = {
     "state.asleep": "#a8a8a8",  # a sleeping sim, drawn as a hollow circle
     "state.live": "#ff5a36",  # the red dot: only the Rendered view and a live render
     "state.agent": "#9fb8ff",  # an AI agent is acting
-    # character pipelines (orrun-fx): the Poly and Splat workspaces, their tabs, output cards and outliner rows
+    # characters
     "pipe.poly": "#5fd4b4",
-    "pipe.splat": "#f59ac8",
-    "pipe.poly.soft": "rgba(95, 212, 180, 0.10)",
-    "pipe.splat.soft": "rgba(245, 154, 200, 0.10)",
     "flesh.muscles": "#a8463f",  # the Flesh verb's layers: muscle and bone under a character's skin
     "flesh.bones": "#e6dcc4",
     "flesh.fat": "#f0d48c",
@@ -91,7 +88,6 @@ TOKENS = {
     # Check's spheres and the groom brush. Each preset derives them from its text roles (STAGE_INK); the Light
     # appearance swaps them for dark ink, while the glass keeps its light text (Gamma phase 5)
     "vp.tank": "#c2c2c2", "vp.tank.back": "#a8a8a8", "vp.matte": "#000000", "vp.label": "#c2c2c2", "vp.cursor": "#e6e6e6",
-    "vp.poly": "#5fd4b4", "vp.splat": "#f59ac8",  # Compare's view titles (the pipeline colours)
     # displayed and template geometry (display / template node flags)
     "geo.display": "#a7b6c9",  # faces of the displayed node
     "geo.wire": "#1f2a36",  # its edges
@@ -308,13 +304,12 @@ THEME = {"name": "classic", "appearance": "dark"}
 # straight on it) and, in Stage, the glass (LIGHT_GLASS). frost_alpha keeps text on either glass at 4.5:1.
 # "system" follows the computer's dark/light setting.
 STAGE_INK = {"vp.tank": "text.dim", "vp.tank.back": "text.faint", "vp.label": "text.dim", "vp.cursor": "text",
-             "vp.poly": "pipe.poly", "vp.splat": "pipe.splat", "vp.wire": "text.dim"}
+             "vp.wire": "text.dim"}
 LIGHT_STAGE = {
     # a mid, cool studio (owner 2026-12-14: the first pale one was far too bright and hid the floor grid)
     "vp.top": "#a9b3bc", "vp.bottom": "#8d98a2",
     "vp.grid": "#7a8590", "vp.grid.major": "#5f6b76",
     "vp.tank": "#1f282f", "vp.tank.back": "#36424c", "vp.label": "#0b1218", "vp.cursor": "#05090c",
-    "vp.poly": "#04362b", "vp.splat": "#5a0f39",
     "vp.wire": "#1f282f", "vp.heat.nodata": "#5c6066",
     "geo.points": "#0b3f66", "geo.template": "#4a2290",  # node overlays: the pale defaults vanish on a light stage
 }
@@ -373,8 +368,7 @@ LIGHT_GLASS = {
     "state.cooking": "#8f4700", "state.stale": "#4a5c6d", "state.asleep": "#4a5c6d", "state.cached": "#044a2b",
     "state.warning": "#574100", "state.error": "#8c1611", "state.live": "#b0300c", "state.agent": "#2b3f9a",
     "solver.rigid": "#5b2bb0", "solver.fluid": "#00628f", "solver.gas": "#8f4300", "solver.cloth": "#7e4a00",
-    "pipe.poly": "#05604b", "pipe.splat": "#8a1d5a",
-    "pipe.poly.soft": "rgba(5, 96, 75, 0.12)", "pipe.splat.soft": "rgba(138, 29, 90, 0.12)",
+    "pipe.poly": "#05604b",
     "rig.room": "#4c5d6d", "rig.near": "#8a5200", "rig.limit": "#b02818", "rig.onion.before": "#006a85",
     "rig.onion.after": "#8a2a84", "rig.muscle": "#9a4114",
     "rig.pin": "#1b6b3c", "rig.ghost": "#6a3fc0", "ghost.ok": "#1b6b3c", "ghost.off": "#a83a0c", "ghost.open": "#4c5d6d",
@@ -385,7 +379,7 @@ LIGHT_GLASS = {
 # ink on the stage, checked on both ends of its gradient in both appearances (tests/app/test_gamma_appearance.py);
 # they are part of CONTRAST_PAIRS, so the custom-colours page warns about them too
 STAGE_PAIRS = [(fg, bg, need) for fg, need in (("vp.label", 4.5), ("vp.tank", 3.0), ("vp.cursor", 3.0),
-                                               ("vp.wire", 3.0), ("vp.poly", 4.5), ("vp.splat", 4.5))
+                                               ("vp.wire", 3.0))
                for bg in ("vp.top", "vp.bottom")]
 
 
@@ -394,7 +388,7 @@ STAGE_PAIRS = [(fg, bg, need) for fg, need in (("vp.label", 4.5), ("vp.tank", 3.
 # large or bold labels and for non-text UI parts such as focus rings.
 CONTRAST_PAIRS = [
     (fg, bg, 4.5)
-    for fg in ("text", "text.dim", "text.faint", "active", "solver.rigid", "solver.fluid", "solver.gas", "pipe.poly", "pipe.splat",
+    for fg in ("text", "text.dim", "text.faint", "active", "solver.rigid", "solver.fluid", "solver.gas", "pipe.poly",
                "state.cooking", "state.cached", "state.warning", "state.error")
     for bg in ("bg.app", "bg.panel", "bg.raised", "bg.input", "bg.tool", "bg.card")
 ] + [
@@ -570,20 +564,9 @@ QToolButton#tab {{ background: {t["bg.tab"]}; border: none; color: {t["text.dim"
 QToolButton#tab:hover {{ color: {t["text"]}; }}
 QToolButton#tab:checked {{ background: {t["bg.tab.active"]}; color: {t["text.hi"]}; }}
 QToolButton#tab:disabled {{ color: {t["text.disabled"]}; }}
-QToolButton#tab[pipeline="poly"]:checked {{ border-bottom: 2px solid {t["pipe.poly"]}; padding-bottom: 3px; }}
-QToolButton#tab[pipeline="splat"]:checked {{ border-bottom: 2px solid {t["pipe.splat"]}; padding-bottom: 3px; }}
 QFrame#tabGroup {{ background: {t["border"]}; max-width: 1px; min-width: 1px; margin: 7px 6px 5px 6px; }}
 QLabel#tabGroupLabel {{ color: {t["text.faint"]}; font-size: {t["size.xs"]}px; padding: 0 2px 6px 0; }}
-QLabel#pipeChip {{ border-radius: {r}px; padding: 1px 6px; font-size: {t["size.xs"]}px; font-weight: 600; }}
-QLabel#pipeChip[pipeline="poly"] {{ color: {t["pipe.poly"]}; background: {t["pipe.poly.soft"]}; }}
-QLabel#pipeChip[pipeline="splat"] {{ color: {t["pipe.splat"]}; background: {t["pipe.splat.soft"]}; }}
 
-/* character area: one output card per pipeline, the lit one belongs to the workspace you are in */
-QFrame#outputCard {{ background: {t["bg.raised"]}; border: 1px solid transparent; border-left: 3px solid {t["border.strong"]};
-    border-radius: {r}px; }}
-QFrame#outputCard[lit="true"][pipeline="poly"] {{ border-left-color: {t["pipe.poly"]}; background: {t["bg.hover"]}; }}
-QFrame#outputCard[lit="true"][pipeline="splat"] {{ border-left-color: {t["pipe.splat"]}; background: {t["bg.hover"]}; }}
-QLabel#cardTitle {{ font-weight: 600; }}
 QFrame#emptyState {{ background: {t["bg.raised"]}; border-radius: {ra}px; }}
 QFrame#viewportHint {{ background: rgba(22, 22, 22, 0.82); border: 1px solid {t["border"]}; border-radius: {ra}px; }}
 

@@ -648,8 +648,7 @@ class Character:
     ``package`` is the character package's root USD layer (made by new_person, new_character
     or import_body). ``keys`` animate the skeleton (none: it stands in its rest pose); the
     skin and fat follow with slide, sag and jiggle. ``tier`` "hero" runs the full field and skin sim,
-    "background" fewer substeps, "crowd" the skinned field without dynamics, "far" plain skinning. ``flesh`` overrides single solver settings. ``position`` moves the whole character. ``output`` picks the final look,
-    the posed mesh or the posed surfels; both stay available. One way: other objects do not push it.
+    "background" fewer substeps, "crowd" the skinned field without dynamics, "far" plain skinning. ``flesh`` overrides single solver settings. ``position`` moves the whole character. One way: other objects do not push it.
     ``blend`` is how poses go between keys: "limits" (format 3 on: every key is a whole pose, a joint a key
     leaves out is at rest; in the joints' degrees of freedom, kept inside the body's limits), "channels"
     (format 4 on: each joint goes between the keys that name it, so one limb's keys can be retimed on their
@@ -668,7 +667,6 @@ class Character:
     tier: str = "hero"
     flesh: dict[str, Any] = field(default_factory=dict)
     position: Vec3 = (0.0, 0.0, 0.0)
-    output: str = "mesh"  # the final look: "mesh" (Cycles, Substance, cloth) or "surfels" (splat renderer)
     # in-betweens: "limits" (whole poses: a joint a key leaves out is at rest), "channels" (per joint, format 4: a
     # character turns to it, losslessly, the first time one limb's keys are edited on their own) or "euler"
     blend: str = "limits"

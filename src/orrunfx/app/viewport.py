@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtWidgets import QWidget
 
 from . import character_view as CV
 from ..core.character_view import shown_triangles
@@ -299,8 +299,6 @@ class ViewportControls:
         # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
         self.arrange_points: list[dict] = []
         self.on_arrange = None  # on_arrange(point name)
-        self.character_show = "mesh"  # mesh, surfels or compare (two views side by side, one camera)
-        self._compare_labels: list[QLabel] = []
         # how the scene is shaded (Z pie, header buttons): lit (film look), solid (fast studio light) or debug
         self.shading = "lit"
         self.film = None
@@ -555,20 +553,19 @@ class ViewportControls:
 
     # -- views: one, or two side by side in Compare ------------------------------------------
     def panes(self) -> list[tuple]:
-        """(x, y, width, height, what it draws, camera) for each view: the main one (or Compare's two halves), then a view for
+        """(x, y, width, height, camera) for each view: the main one, then a view for
         each camera beside it: one stands on the right, two stack there, three fill a square."""
         side = self._sides()
         if self.looking_through():
             self.camera.inset = (0.0, 0.0, 0.0, 0.0) if side else self.picture_room()
         if not side:
-            return [(x0, 0, w, max(1, self.height()), what, self.camera) for x0, w, what in self.views()]
+            return [(0, 0, max(1, self.width()), max(1, self.height()), self.camera)]
         X, Y, W, H = self._view_area()
         x, h = W // 2, H // 2
         main = {1: (0, 0, x, H), 2: (0, 0, x, H), 3: (0, 0, x, h)}[len(side)]
         spots = [main] + {1: [(x, 0, W - x, H)], 2: [(x, 0, W - x, h), (x, h, W - x, H - h)],
                           3: [(x, 0, W - x, h), (0, h, x, H - h), (x, h, W - x, H - h)]}[len(side)]  # fmt: skip
-        what = CV.shows(self.character_show)[0]
-        return [(X + a, Y + b, w, k, what, c) for (a, b, w, k), c in zip(spots, (self.camera, *side), strict=True)]
+        return [(X + a, Y + b, w, k, c) for (a, b, w, k), c in zip(spots, (self.camera, *side), strict=True)]
 
     def _view_area(self) -> tuple[int, int, int, int]:
         """(x, y, width, height) several views share: what pinned panels leave of the widget."""
@@ -577,8 +574,8 @@ class ViewportControls:
         return (r.x(), 0, r.width(), r.y() + r.height()) if r is not None and r.width() > 200 and r.height() > 150 else (0, 0, W, H)
 
     def _sides(self) -> list:
-        """The cameras beside the main view: none in Compare, in Rendered (it traces one view) or while a tool needs the whole view."""
-        if not self.side_cameras or self.shading == "rendered" or len(CV.shows(self.character_show)) > 1 or self.one_view():
+        """The cameras beside the main view: none in Rendered (it traces one view) or while a tool needs the whole view."""
+        if not self.side_cameras or self.shading == "rendered" or self.one_view():
             return []
         return list(self.side_cameras)[:3]
 
@@ -589,7 +586,7 @@ class ViewportControls:
         return h // 2 if n == 3 else h
 
     def pane_at(self, pos) -> tuple:
-        """The view under a point of the widget: (x, y, width, height, what, camera)."""
+        """The view under a point of the widget: (x, y, width, height, camera)."""
         panes = self.panes()
         for p in panes:
             if p[0] <= pos.x() < p[0] + p[2] and p[1] <= pos.y() < p[1] + p[3]:
@@ -688,13 +685,13 @@ class ViewportControls:
             return
         panes = self.panes()
         ink = QColor(TOKENS["vp.label"])
-        for x, y, w, h, _what, cam in panes:
+        for x, y, w, h, cam in panes:
             if hasattr(cam, "pose"):
                 paint_frame(p, cam, w, h, x, y)
-        for x, y, w, h, _what, _cam in panes[1:] if self._sides() else ():
+        for x, y, w, h, _cam in panes[1:] if self._sides() else ():
             p.fillRect(QRectF(x - 1, y, 2, h), QColor(TOKENS["bg.app"]))
             p.fillRect(QRectF(x, y - 1, w, 2), QColor(TOKENS["bg.app"]))
-        x, y, w, h, _what, cam = panes[0]
+        x, y, w, h, cam = panes[0]
         ratio = self.picture_ratio() if self.picture_ratio is not None and len(panes) == 1 and not self.looking_through() else None
         if ratio:
             outline(p, *self.view_picture(ratio), QColor(TOKENS["vp.label"]), 0.45)
@@ -704,32 +701,20 @@ class ViewportControls:
                 p.setPen(ink)
                 p.drawText(QRectF(x + float(xy[0][0]) + 8, y + float(xy[0][1]) - 18, 220, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, name)
 
-    def views(self) -> list[tuple[int, int, tuple[str, ...]]]:
-        """(x, width, what it draws) for the main view, or for Compare's two halves."""
+    def view_span(self) -> tuple[int, int]:
+        """(left edge, width) of the main view."""
         w = max(1, self.width())
-        parts = CV.shows(self.character_show)
         if self._sides():
             x, _y, w, _h = self._view_area()
-            return [(x, w // 2, parts[0])]
-        if len(parts) == 1:
-            return [(0, w, parts[0])]
-        half = w // 2
-        return [(0, half, parts[0]), (half, w - half, parts[1])]
-
-    def view_at(self, x: float) -> tuple[int, int]:
-        """(left edge, width) of the view under pixel column x."""
-        for x0, vw, _ in self.views():
-            if x < x0 + vw:
-                return x0, vw
-        x0, vw, _ = self.views()[-1]
-        return x0, vw
+            return x, w // 2
+        return 0, w
 
     def characters(self) -> dict:
         snap = self.snapshot
         chars = snap.characters if snap is not None and getattr(snap, "characters", None) else {}
         live = getattr(self, "live_characters", None)  # the Pose tool's live flesh replaces the cooked frame
-        if live:  # only the mesh: a cooked entry keeps its surfels
-            chars = {**chars, **{n: {**chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
+        if live:
+            chars = {**chars, **{n: {**chars.get(n, {}), "mesh": c["mesh"], "source": c["source"]}
                                  for n, c in live.items()}}
             for n, c in live.items():
                 if c.get("outfit"):  # the skin under the clothes isn't drawn
@@ -744,49 +729,6 @@ class ViewportControls:
         cooked = (getattr(snap, "hair", None) if snap is not None else None) or {}
         hair = {**cooked, **{n: c["hair"] for n, c in live.items() if "hair" in c}}
         return [h for n, h in hair.items() if h is not None and n not in self.unseen]
-
-    def update_compare_labels(self) -> None:
-        """Labels over each half in Compare: which output it shows, or why it is empty."""
-        views = self.views()
-        compare = len(views) > 1
-        if compare and not self._compare_labels:
-            for _ in range(2):
-                lab = QLabel(self)
-                lab.setObjectName("compareLabel")
-                lab.setAttribute(Qt.WA_TransparentForMouseEvents)
-                self._compare_labels.append(lab)
-            self._compare_divider = QWidget(self)
-            self._compare_divider.setStyleSheet(f"background: {TOKENS['bg.app']};")
-            self._compare_divider.setAttribute(Qt.WA_TransparentForMouseEvents)
-        for lab in self._compare_labels:
-            lab.setVisible(compare)
-        if hasattr(self, "_compare_divider"):
-            self._compare_divider.setVisible(compare)
-        if not compare:
-            return
-        texts = self.compare_texts(views)
-        for lab, (x0, vw, _), (token, title, sub) in zip(self._compare_labels, views, texts, strict=True):
-            lab.setText(f"<span style='color:{TOKENS[token]}; font-weight:600'>{title}</span>"
-                        f"<br><span style='color:{TOKENS['vp.label']}'>{sub}</span>")
-            lab.adjustSize()
-            lab.move(x0 + 12, 10)
-            lab.raise_()
-        self._compare_divider.setGeometry(views[1][0] - 1, 0, 2, self.height())
-        self._compare_divider.raise_()
-
-    def compare_texts(self, views) -> list[tuple[str, str, str]]:
-        """(colour token, title, detail) over each half in Compare: which output it shows, or why it is empty."""
-        chars = self.characters()
-        texts = []
-        for _x0, _vw, what in views:
-            if "mesh" in what:
-                n = sum(len(c["mesh"]["triangles"]) for c in chars.values() if c.get("mesh"))
-                texts.append(("vp.poly", "POLY  ·  posed mesh", f"{n:,} triangles" if n else "no mesh yet"))
-            else:
-                n = sum(len(c["surfels"]) for c in chars.values() if c.get("surfels"))
-                texts.append(("vp.splat", "SPLAT  ·  posed surfels",
-                              f"{n:,} surfels" if n else "no surfels yet: a dim mesh stands in until the character core makes them"))
-        return texts
 
     def character_bounds(self):
         return CV.bounds(self.characters())
@@ -969,7 +911,7 @@ class ViewportControls:
         self.update()
 
     def _ray(self, pos):
-        x0, y0, vw, vh, _what, cam = self.pane_at(pos)  # in Compare each half is its own view of the same camera
+        x0, y0, vw, vh, cam = self.pane_at(pos)
         return cam.ray(pos.x() - x0, pos.y() - y0, max(1, vw), max(1, vh))
 
     def follow_handles(self) -> None:
@@ -996,7 +938,7 @@ class ViewportControls:
         if not self.handles:
             return None
         self.follow_handles()
-        x0, y0, vw, vh, _what, cam = self.pane_at(pos)
+        x0, y0, vw, vh, cam = self.pane_at(pos)
         return HV.pick(self.handles, cam, max(1, vw), max(1, vh), pos.x() - x0, pos.y() - y0)
 
     def cancel_handle_drag(self) -> bool:
@@ -1123,10 +1065,10 @@ class ViewportControls:
             self.on_spot(*self.thing_at(e.position()))
             return
         if e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier and e.modifiers() & Qt.ControlModifier and self.on_focus_pick \
-                and hasattr(self.pane_at(e.position())[5], "pose") and not self.one_view():
+                and hasattr(self.pane_at(e.position())[4], "pose") and not self.one_view():
             at = self.surface_at(e.position())
             if at is not None:
-                self.on_focus_pick(at, self.pane_at(e.position())[5])
+                self.on_focus_pick(at, self.pane_at(e.position())[4])
             return
         if e.button() == Qt.LeftButton and not alt:
             hit = self._handle_at(e.position())
@@ -1136,7 +1078,7 @@ class ViewportControls:
                 g, part = hit
                 g.hot = part
                 pane = self.pane_at(e.position())
-                drag = HV.Drag(g, part, pane[5], max(1, pane[3]), self._ray(e.position()),
+                drag = HV.Drag(g, part, pane[4], max(1, pane[3]), self._ray(e.position()),
                                (e.position().x(), e.position().y()))
                 self._handle_drag = (drag, None, e.position(), e.position())
                 self.setFocus()  # so Esc reaches us
@@ -1909,7 +1851,7 @@ class ViewportControls:
     def empty_at(self, pos) -> str | None:
         """The empty whose mark is within a few pixels of a screen point."""
         best, name = 9.0, None
-        x0, _y, w, h, _what, cam = self.pane_at(pos)
+        x0, _y, w, h, cam = self.pane_at(pos)
         at = np.array([pos.x() - x0, pos.y() - _y])
         for k, M, size, show in self.empties:
             if k in MK.locked(self.scene) or not isinstance(show, str) and show.image is not None and not show.seen(M, cam):
@@ -1934,7 +1876,7 @@ class ViewportControls:
         pts = self.object_corners(name)
         if pts is None:
             return None
-        x0, w, _ = self.views()[0]
+        x0, w = self.view_span()
         return screen_rect(self.camera, pts, w, self.view_height(), x0)
 
     def _keep_anchor(self, name, o, d) -> None:
@@ -1967,7 +1909,7 @@ class ViewportControls:
         held = getattr(self, "_anchor", None)
         if held is not None and held[0] == name:
             at = at + held[1]
-        x0, w, _ = self.views()[0]
+        x0, w = self.view_span()
         xy, z = self.camera.project(np.asarray([at], float), max(1, w), self.view_height())
         if len(z) == 0 or z[0] <= 0.01 or not np.isfinite(xy).all():
             return None
@@ -2051,12 +1993,10 @@ class Viewport(ViewportControls, QWidget):
 
     def set_snapshot(self, snap) -> None:
         self.snapshot = snap
-        self.update_compare_labels()
         self.update()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self.update_compare_labels()
 
     # -- drawing --------------------------------------------------------------------------
     def paintEvent(self, _):
@@ -2067,24 +2007,20 @@ class Viewport(ViewportControls, QWidget):
         g.setColorAt(0, QColor(TOKENS["vp.top"]))
         g.setColorAt(1, QColor(TOKENS["vp.bottom"]))
         p.fillRect(self.rect(), g)
-        for x0, w, what in self.views():
-            p.save()
-            p.setClipRect(x0, 0, w, h)
-            p.translate(x0, 0)
-            if self.show_grid:
-                self._draw_grid(p, w, h)
-            tank = self.show_tank and self.scene is not None and self.scene.tank is not None
-            if tank:
-                self._draw_tank(p, w, h, back=True)
-            self._draw_contents(p, w, h, what)
-            if tank:
-                self._draw_tank(p, w, h, back=False)
-            self._draw_overlay(p, w, h)
-            for pts, tone, alpha, *_ in [*self.camera_lines(), *self.object_marks()]:
-                c = QColor(TOKENS[tone])
-                c.setAlphaF(alpha)
-                self._segments(p, np.asarray(pts), w, h, c, 1.0)
-            p.restore()
+        w = max(1, self.width())
+        if self.show_grid:
+            self._draw_grid(p, w, h)
+        tank = self.show_tank and self.scene is not None and self.scene.tank is not None
+        if tank:
+            self._draw_tank(p, w, h, back=True)
+        self._draw_contents(p, w, h)
+        if tank:
+            self._draw_tank(p, w, h, back=False)
+        self._draw_overlay(p, w, h)
+        for pts, tone, alpha, *_ in [*self.camera_lines(), *self.object_marks()]:
+            c = QColor(TOKENS[tone])
+            c.setAlphaF(alpha)
+            self._segments(p, np.asarray(pts), w, h, c, 1.0)
         self.paint_cameras(p)
         self.paint_field_label(p)
         p.end()
@@ -2247,7 +2183,7 @@ class Viewport(ViewportControls, QWidget):
             p.setPen(QPen(col, 1.2))
             self._line(p, corners[a], corners[b], w, h)
 
-    def _draw_contents(self, p, w, h, what=("mesh",)):
+    def _draw_contents(self, p, w, h):
         items: list[tuple[float, int, Any]] = []  # (depth, kind, payload) drawn back to front
         snap = self.snapshot
         mode = self.shading
@@ -2275,9 +2211,8 @@ class Viewport(ViewportControls, QWidget):
                 hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
                 for t in ids[visible[ids]]:
                     items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))
-        for name, c in self.characters().items():  # characters: triangles (kind 2) or surfels (kind 3)
-            ghost = "surfels" in what and not c.get("surfels")  # no surfels yet: a dim mesh stands in
-            if ("mesh" in what or ghost) and c.get("mesh"):
+        for name, c in self.characters().items():  # characters: triangles (kind 2)
+            if c.get("mesh"):
                 pts3 = c["mesh"]["points"]
                 tris = c["mesh"]["triangles"]
                 xy, z = self.camera.project(pts3, w, h)
@@ -2289,19 +2224,11 @@ class Viewport(ViewportControls, QWidget):
                     facing[:] = True
                 front = facing & (z[tris] > 0.01).all(1)
                 nn = n[front] / np.maximum(np.linalg.norm(n[front], axis=1, keepdims=True), 1e-12)
-                shade = self.solid_shade(nn, 0.35, 1.0) * (0.5 if ghost else 1.0)
+                shade = self.solid_shade(nn, 0.35, 1.0)
                 depth = (centre[front] - eye) @ fwd
                 rgb = self.mode_colour("character", name)
                 for t, s_, d in zip(tris[front], shade, depth, strict=True):
                     items.append((d, 2, (xy[t], s_, name == self.selected, rgb)))
-            if "surfels" in what and c.get("surfels"):
-                sf = CV.surfel_arrays(c["surfels"])
-                xy, z = self.camera.project(sf["centres"], w, h)
-                lit = self.solid_shade(sf["normals"], 0.45, 1.0)
-                flat = self.mode_colour("character", name)
-                albedo = np.broadcast_to(np.array(flat), sf["albedo"].shape) if flat else sf["albedo"]
-                for i in range(len(xy)):
-                    items.append((z[i], 3, (xy[i], z[i], float(sf["radii"][i]), albedo[i] * lit[i])))
         fluid_hidden = self.scene is not None and any(b.name in self.undrawn for b in self.scene.liquid_bodies)
         dots, dot_size = VM.water_dots(snap, self.heat_quantity if mode == "heatmap" else "")
         if self.show_particles and not fluid_hidden and len(dots):
@@ -2400,17 +2327,6 @@ class Viewport(ViewportControls, QWidget):
                     p.setPen(QPen(QColor(TOKENS["active"]) if sel and kind == 2 else col, 0.6))
                 p.drawPolygon(face)
                 p.setPen(Qt.NoPen)
-            elif kind == 3:  # a surfel, as a round splat facing the camera
-                xy, z, radius3, rgb = payload
-                if z <= 0.01:
-                    continue
-                r = max(0.8, radius3 * s / z)
-                if mode == "wire":
-                    p.setBrush(wire_col)
-                    r = max(0.8, r * VM.WIRE_POINT)
-                else:
-                    p.setBrush(QColor.fromRgbF(*np.clip(rgb[:3], 0, 1), 0.9 * alpha))
-                p.drawEllipse(QPointF(*xy), r, r)
             elif kind == 4:  # smoke and fire: grey puffs, warming to flame orange
                 xy, z, dens, heat, k = payload
                 if z <= 0.01:

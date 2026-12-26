@@ -1,34 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Workspaces: named layouts of the window, each tuned for one kind of work.
 
-A workspace is data, not code: which areas it opens, which property tabs come first, how a character
-shows in the viewport, and a colour that tells you where you are. The main window reads this table;
+A workspace is data, not code: which areas it opens, which property tabs come first. The main window reads this table;
 adding a workspace means adding a row (see docs/WORKSPACES.md).
-
-Characters have two first-class pipelines on one shared core (docs/characters/orrun-fx-merge-plan.md):
-the **Poly** workspace works on the posed mesh (Orrun Render, Paint on UDIM maps, cloth colliders) and the **Splat**
-workspace on the posed surfels (splat renderer, Paint on surfels, field modeling). The body, its shape, pose,
-skin and fat sim are the same object in both, so switching never copies or converts anything; it only
-changes what you look at and which tools are at hand.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-
-# How a character can show in the viewport.
-SHOW_MODES = (("mesh", "outliner_ob_mesh", "Mesh", "Show characters as their posed polygon mesh"),
-              ("surfels", "outliner_ob_pointcloud", "Surfels", "Show characters as their posed splat surfels"),
-              ("compare", "split_horizontal", "Compare",
-               "Mesh and surfels side by side with one camera, to check the two outputs agree"))  # fmt: skip
-
-PIPELINES = {
-    "poly": {"label": "Poly", "token": "pipe.poly", "icon": "outliner_ob_mesh", "output": "Posed mesh",
-             "uses": "Orrun Render finals, Paint (UDIM maps), cloth colliders"},
-    "splat": {"label": "Splat", "token": "pipe.splat", "icon": "outliner_ob_pointcloud", "output": "Posed surfels",
-              "uses": "splat renderer, Paint (surfels), field modeling"},
-}  # fmt: skip
-
 
 @dataclass(frozen=True)
 class Workspace:
@@ -37,8 +16,6 @@ class Workspace:
     hint: str  # one line: what the workspace is for (tab tooltip and status bar)
     docks: tuple[str, ...]  # areas open until the user rearranges them (then their layout is kept)
     group: str = "scene"  # tabs are grouped: "scene", "character" or "shot"
-    pipeline: str | None = None  # "poly" or "splat" for the character workspaces
-    show: str | None = None  # how characters show on entering (None: keep the current choice)
     enabled: bool = True
     shortcut: str = ""  # direct key, besides Ctrl+PgUp / Ctrl+PgDn
 
@@ -50,13 +27,8 @@ WORKSPACES: tuple[Workspace, ...] = (
               "Make characters: shape the body and face, pick hero or background, make background batches",
               ("Outliner", "Character", "Create"), group="character", shortcut="Ctrl+2"),
     Workspace("Poly", "outliner_ob_mesh",
-              "Characters as polygon meshes: the posed mesh for Orrun Render finals, Paint and cloth colliders",
-              ("Outliner", "Character", "Properties"), group="character", pipeline="poly", show="mesh",
-              shortcut="Ctrl+3"),
-    Workspace("Splat", "outliner_ob_pointcloud",
-              "Characters as splats: the posed surfels for the splat renderer, the painter and field modeling",
-              ("Outliner", "Character", "Properties"), group="character", pipeline="splat", show="surfels",
-              shortcut="Ctrl+4"),
+              "Characters: the posed mesh for final renders, Paint and cloth colliders",
+              ("Outliner", "Character", "Properties"), group="character", shortcut="Ctrl+3"),
     Workspace("Groom", "particle_data",
               "Hair and fur: comb, part, lengthen, thin, puff, clump and smooth with brushes on the skin",
               ("Outliner", "Properties"), group="character", shortcut="Ctrl+9"),

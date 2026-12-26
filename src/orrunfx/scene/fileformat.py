@@ -16,7 +16,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 52
+FORMAT_VERSION = 54
 
 
 class FormatError(ValueError):
@@ -603,6 +603,15 @@ def _v51_to_v52(d: dict) -> dict:
     return d
 
 
+def _v53_to_v54(d: dict) -> dict:
+    """Format 54: characters have no ``output`` any more; the posed mesh is what is drawn and rendered. (Finals never rendered
+    the other choice, posed surfels.)"""
+    for c in _list(d, "characters"):
+        if isinstance(c, dict):
+            c.pop("output", None)
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -653,6 +662,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     **{v: ("nothing: the number was never used", lambda d: d) for v in range(47, 50)},
     50: ("characters' plate armor (none in older files)", _v50_to_v51),
     51: ("the old particle fluid becomes Water", _v51_to_v52),
+    52: ("nothing: the number was never used", lambda d: d),
+    53: ("characters are always drawn as their mesh (the splat skin is gone)", _v53_to_v54),
 }
 
 

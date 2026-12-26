@@ -31,7 +31,6 @@ CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_prese
                 "import_body", *SKIN_EDITS)  # fmt: skip
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
 TIERS = ("hero", "background", "crowd", "far")
-OUTPUTS = ("mesh", "surfels")
 
 
 def characters_dir() -> Path:
@@ -128,7 +127,7 @@ class CreatorCommands(SkinCommands):
 
         g = genome if genome is not None else self._genome(name)
         c = self._creator_obj(name)
-        return {"name": name, "package": c.package, "tier": c.tier, "output": c.output, "grown": True,
+        return {"name": name, "package": c.package, "tier": c.tier, "grown": True,
                 "sex": g.sex, "height_cm": round(100.0 * g.skeleton().stature, 2), "sliders": describe(g)}
 
     @property
@@ -149,14 +148,13 @@ class CreatorCommands(SkinCommands):
     # -- reads ----------------------------------------------------------------------------------------------------
     def character_sliders(self, name: str) -> dict[str, Any]:
         """The Create area's sliders for a character made in the creator: id, label, panel (body or face), range
-        and value in population SDs (0 = the average of its sex), the measure in cm; plus its sex, height, tier
-        and output. A character imported from a package (no genome) has no sliders."""
+        and value in population SDs (0 = the average of its sex), the measure in cm; plus its sex, height and tier. A character imported from a package (no genome) has no sliders."""
         try:
             return self._creator_state(name)
         except Exception as e:  # noqa: BLE001 - a package without a genome
             if "no genome" in str(e):
                 c = self._creator_obj(name)
-                return {"name": name, "package": c.package, "tier": c.tier, "output": c.output, "grown": False,
+                return {"name": name, "package": c.package, "tier": c.tier, "grown": False,
                         "sliders": [], "note": str(e)}
             raise
 
@@ -167,7 +165,7 @@ class CreatorCommands(SkinCommands):
         return {"presets": presets()}
 
     def character_tiers(self, name: str = "") -> dict[str, Any]:
-        """What each tier makes (mesh detail, surfels, skin binding, flesh sim) and the character's tier."""
+        """What each tier makes (mesh detail, flesh sim) and the character's tier."""
         from .core.create.tiers import describe_tiers
 
         out: dict[str, Any] = {"tiers": describe_tiers()}
@@ -177,7 +175,7 @@ class CreatorCommands(SkinCommands):
 
     # -- edits ----------------------------------------------------------------------------------------------------
     def new_character(self, name: str, tier: str = "hero", preset: str = "", seed: int = -1, sex: float = 0.5,
-                      output: str = "mesh", position: list | None = None, people: Any = "human",
+                      position: list | None = None, people: Any = "human",
                       age: float = 30.0) -> dict[str, Any]:  # fmt: skip
         """Make a character grown from anatomy: sex 0 (female) .. 1 (male); seed >= 0 draws a person from the
         population (stature and every skeleton trait), else the average body of that sex; preset (a body preset
@@ -189,8 +187,6 @@ class CreatorCommands(SkinCommands):
 
         if tier not in TIERS:
             raise _err(f"tier must be one of {TIERS}")
-        if output not in OUTPUTS:
-            raise _err(f"output must be one of {OUTPUTS}")
         if name in self.scene.object_names():
             raise _err(f"object {name!r} already exists")
         s = float(np.clip(sex, 0.0, 1.0))
@@ -206,7 +202,7 @@ class CreatorCommands(SkinCommands):
         if who and who["shape"]:
             g = solve(g, who["shape"])["genome"]
         path = build_package(name, g)
-        self.create_object("character", name, package=path, tier=tier, output=output,
+        self.create_object("character", name, package=path, tier=tier,
                            position=list(position or [0.0, 0.0, 0.0]))
         if who:
             self._dress(name, people, max(seed, 0), 1.0 if seed >= 0 else 0.0, float(age))
@@ -251,7 +247,7 @@ class CreatorCommands(SkinCommands):
             raise _err(f"{Path(path).name}: {e}") from None
         except (ValueError, OSError) as e:
             raise _err(f"{Path(path).name}: {e}") from None
-        self.create_object("character", name, package=package, tier=tier, output="mesh",
+        self.create_object("character", name, package=package, tier=tier,
                            position=list(position or [0.0, 0.0, 0.0]))  # fmt: skip
         self._creator_label(f"import body {name}")
         return {"name": name, "package": package, **report}
@@ -285,24 +281,13 @@ class CreatorCommands(SkinCommands):
         self._creator_publish(name, r["genome"], f"preset {preset} on {name}")
         return {**self._creator_state(name, r["genome"]), "error": r["error"]}
 
-    def set_character_outputs(self, name: str, output: str = "", tier: str = "") -> dict[str, Any]:
-        """The character's final look (output: mesh or surfels) and/or its tier (hero, background, crowd, far).
-        One undo step."""
-        if output and output not in OUTPUTS:
-            raise _err(f"output must be one of {OUTPUTS}")
-        if tier and tier not in TIERS:
+    def set_character_outputs(self, name: str, tier: str) -> dict[str, Any]:
+        """The character's tier (hero, background, crowd, far). One undo step."""
+        if tier not in TIERS:
             raise _err(f"tier must be one of {TIERS}")
-        if not (output or tier):
-            raise _err("give output and/or tier")
         self._creator_obj(name)
-        if output:
-            self.set_param(name, "output", output)
-        if tier:
-            self.set_param(name, "tier", tier)
-        c = self._creator_obj(name)
-        if output and tier and len(self._undo) > 1:  # both in one step
-            self._undo.pop()
-        return {"name": name, "output": c.output, "tier": c.tier}
+        self.set_param(name, "tier", tier)
+        return {"name": name, "tier": tier}
 
     def reroll_character(self, name: str, seed: int = -1) -> dict[str, Any]:
         """Draw a new person of the same sex from the population (seed < 0: the next seed). One undo step."""

@@ -217,7 +217,7 @@ def self_test(report_path: str) -> int:
         from ..character.core.flesh.solver import FleshSettings, FleshSolver
         from ..character.core.stub import stub_arm
 
-        ch = stub_arm(splats=False)
+        ch = stub_arm()
         sol = FleshSolver(FleshSettings())
         sol.build(ch, "cpu")
         for _ in range(2):

@@ -176,7 +176,7 @@ def main(out: Path) -> int:
     for i, (name, opts, sliders) in enumerate(BODIES):
         step(f"new {name}")
         t0 = time.perf_counter()
-        win.new_character(name, tier="hero", output="mesh", position=[0.7 * i, 0.0, 0.0], **opts)
+        win.new_character(name, tier="hero", position=[0.7 * i, 0.0, 0.0], **opts)
         idle()
         if sliders:
             win.edit_sliders(name, sliders, final=True)

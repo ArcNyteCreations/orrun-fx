@@ -60,7 +60,7 @@ def test_a_body_still_builds_without_scipy(monkeypatch):
     from orrunfx.character.core.flesh import folds
     from orrunfx.character.core.flesh.solver import FleshSettings, FleshSolver
 
-    ch = anatomy_arm(splats=False)
+    ch = anatomy_arm()
     for there in (True, False):
         monkeypatch.setattr(folds, "available", lambda there=there: there)
         s = FleshSolver(FleshSettings.preset("crowd"))

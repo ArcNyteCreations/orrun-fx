@@ -28,7 +28,7 @@ def package(tmp_path_factory):
 def recording(package, motion="walk", shake=SHAKE, seconds=3.0):
     """A ready motion (100STYLE, a free recording) with shake put on every joint; the engine and the motion before the shake."""
     e = Engine()
-    e.create_object("character", "Ann", package=package, tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package, tier="far")
     e.character_motion("Ann", motion, frame=0, seconds=seconds)
     c = e.scene.find("Ann")
     lim = M._limits(c)

@@ -1,5 +1,5 @@
 {
- "api": "1.47",
+ "api": "1.48",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2102,7 +2102,6 @@
   "new_character": {
    "age": "optional",
    "name": "required",
-   "output": "optional",
    "people": "optional",
    "position": "optional",
    "preset": "optional",
@@ -3102,8 +3101,7 @@
   },
   "set_character_outputs": {
    "name": "required",
-   "output": "optional",
-   "tier": "optional"
+   "tier": "required"
   },
   "set_character_skin": {
    "frame": "optional",

@@ -12,11 +12,9 @@ other's files::
         geo.usda                body mesh in metres, Z up, A-pose rest; collision proxy
         rig.usda                UsdSkel skeleton, skin weights (up to 8 per point)
         anatomy.usda            muscles; fat thickness on the body
-        splats.usdc             splat prims with binding and material primvars (binary since v0.2)
         looks.usda              appearance sources (optional)
 
-Unlike InsideOut we write through Pixar's USD library (usd-core), which we need
-anyway for the splat schema.
+Unlike InsideOut we write through Pixar's USD library (usd-core).
 """
 
 from __future__ import annotations
@@ -30,14 +28,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdSkel, UsdVol, Vt
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdSkel, Vt
 
 from ...core.limits import index32
 from . import conventions as C
 from .anatomy import BODY_PLANS, Dof, FatLayer, JointSpec, Ligament, Muscle, Organ, frustum_volume
-from .sheet import SheetSplats, SkinSheet
+from .sheet import SkinSheet
 from .skeleton import Skeleton, prim_name
-from .splats import SplatSet, rest_world
 
 
 # ---------------------------------------------------------------- data model
@@ -49,7 +46,7 @@ class Body:
     joint_indices: np.ndarray | None = None  # (P, k), k <= 8
     joint_weights: np.ndarray | None = None  # (P, k)
     fat_thickness: np.ndarray | None = None  # (P,) metres
-    uvs: np.ndarray | None = None  # face-varying, only to read UDIM sources; splats never need them
+    uvs: np.ndarray | None = None  # face-varying, only to read UDIM sources
 
 
 @dataclass
@@ -58,14 +55,12 @@ class Character:
     body: Body
     skeleton: Skeleton
     muscles: list[Muscle] = field(default_factory=list)
-    splats: SplatSet | SheetSplats | None = None  # skin surfels, bound to triangles or to the skin sheet
-    fuzz: SplatSet | None = None  # 3D Gaussians for hair and fuzz
     body_model: str = "custom"  # mhr, anny, stub or custom
     measurements: dict[str, float] = field(default_factory=dict)  # height_cm, mass_kg, ... (InsideOut's)
     source: str = ""
     joint_specs: list[JointSpec] = field(default_factory=list)  # degrees of freedom and limits
     body_plan: str = "human"  # human: checked against population data; creature: structural rules only
-    sheet: SkinSheet | None = None  # v0.2 field-riding skin particles (needed by sheet-bound splats)
+    sheet: SkinSheet | None = None  # v0.2 field-riding skin particles
     organs: list[Organ] = field(default_factory=list)  # soft volumes under the muscles
     ligaments: list[Ligament] = field(default_factory=list)  # passive bands that set joint limits
     fat_layer: FatLayer | None = None  # fat over the field body; None = the default layer
@@ -96,14 +91,12 @@ def topology_hash(body: Body) -> str:
 
 
 def fingerprint(ch: Character) -> dict:
-    """What animation and splat bindings depend on."""
+    """What animation and caches depend on."""
     return {
         "topology": topology_hash(ch.body),
         "points": len(ch.body.points),
         "joints": list(ch.skeleton.joints),
         "muscles": [m.name for m in ch.muscles],
-        "splats": len(ch.splats) if ch.splats is not None else 0,
-        "fuzz": len(ch.fuzz) if ch.fuzz is not None else 0,
         "sheet": len(ch.sheet) if ch.sheet is not None else 0,
     }
 
@@ -111,7 +104,7 @@ def fingerprint(ch: Character) -> dict:
 def breaking_changes(old: dict, new: dict) -> list[str]:
     out = []
     if old.get("topology") != new["topology"]:
-        out.append("body topology changed: splat bindings, caches and weights will not line up")
+        out.append("body topology changed: caches and weights will not line up")
     gone = [j for j in old.get("joints", []) if j not in new["joints"]]
     if gone:
         out.append(f"{len(gone)} joints removed or renamed: {', '.join(gone[:5])}" + (" ..." if len(gone) > 5 else ""))
@@ -121,7 +114,7 @@ def breaking_changes(old: dict, new: dict) -> list[str]:
     if lost:
         out.append(f"{len(lost)} muscles removed or renamed: {', '.join(lost[:5])}")
     if old.get("sheet") and old["sheet"] != new.get("sheet"):
-        out.append("skin sheet particles changed: sheet-bound splats and skin caches will not line up")
+        out.append("skin sheet particles changed: skin caches will not line up")
     return out
 
 
@@ -174,12 +167,6 @@ def _write_geo(ch: Character, path: Path):
     if ch.sheet is not None:
         _write_sheet_geo(st, ch)
     st.GetRootLayer().Save()
-
-
-def layer_file(layer: str) -> str:
-    """File name of a layer: text USD, except the splats, which are binary (v0.2): hundreds of thousands of
-    splats as text are slow to load and several times larger."""
-    return f"{layer}.{C.BINARY_LAYERS.get(layer, 'usda')}"
 
 
 def _write_sheet_geo(st: Usd.Stage, ch: Character):
@@ -391,103 +378,9 @@ def _write_anatomy(ch: Character, path: Path):
     st.GetRootLayer().Save()
 
 
-def _pv(prim, name: str, type_name, value):
-    pv = UsdGeom.PrimvarsAPI(prim).CreatePrimvar(name.removeprefix("primvars:"), type_name, UsdGeom.Tokens.vertex)
-    pv.Set(value)
-
-
-def sheet_rest_world(sheet: SkinSheet, s: SheetSplats) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """World-space rest (positions, orientations wxyz, scales) of sheet-bound splats."""
-    centroid = np.einsum("nk,nki->ni", s.weights, sheet.rest[s.particles])
-    return centroid + s.rest_delta, np.asarray(s.rest_orientation, np.float64), np.asarray(s.local_scale, np.float64)
-
-
-def _wxyz_to_vt(q: np.ndarray) -> Vt.QuatfArray:
-    # Vt quaternion arrays are laid out (x, y, z, w) in memory
-    return Vt.QuatfArray.FromNumpy(np.ascontiguousarray(np.roll(np.asarray(q, np.float32), -1, axis=1)))
-
-
-def _write_splat_prim(st: Usd.Stage, ch: Character, s: SplatSet | SheetSplats, name: str):
-    path = f"/{ch.root}/{C.SPLATS}/{name}"
-    sheet_mode = isinstance(s, SheetSplats)
-    if sheet_mode and ch.sheet is None:
-        raise ValueError("sheet-bound splats need the character's skin sheet (Character.sheet)")
-    if s.kernel == C.KERNEL_SURFEL:
-        prim = UsdVol.ParticleField.Define(st, path).GetPrim()
-        for api in (
-            UsdVol.ParticleFieldPositionAttributeAPI,
-            UsdVol.ParticleFieldOrientationAttributeAPI,
-            UsdVol.ParticleFieldScaleAttributeAPI,
-            UsdVol.ParticleFieldOpacityAttributeAPI,
-            UsdVol.ParticleFieldKernelGaussianSurfletAPI,
-            UsdVol.ParticleFieldSphericalHarmonicsAttributeAPI,
-        ):
-            api.Apply(prim)
-    elif s.kernel == C.KERNEL_GAUSSIAN:
-        prim = UsdVol.ParticleField3DGaussianSplat.Define(st, path).GetPrim()
-    else:
-        raise ValueError(f"unknown splat kernel {s.kernel!r}")
-    if sheet_mode:
-        pos, rot, scl = sheet_rest_world(ch.sheet, s)
-    else:
-        pos, rot, scl = rest_world(ch.body.points, s)
-    prim.GetAttribute("positions").Set(Vt.Vec3fArray.FromNumpy(pos.astype(np.float32)))
-    prim.GetAttribute("orientations").Set(_wxyz_to_vt(rot))
-    prim.GetAttribute("scales").Set(Vt.Vec3fArray.FromNumpy(scl.astype(np.float32)))
-    prim.GetAttribute("opacities").Set(Vt.FloatArray.FromNumpy(s.opacity.astype(np.float32)))
-    # degree-0 radiance is a flat-lit preview for viewers that cannot relight
-    prim.GetAttribute("radiance:sphericalHarmonicsDegree").Set(0)
-    prim.GetAttribute("radiance:sphericalHarmonicsCoefficients").Set(
-        Vt.Vec3fArray.FromNumpy(s.albedo.astype(np.float32))
-    )
-    r = 3 * scl.max(1, keepdims=True)
-    lo, hi = (pos - r).min(0), (pos + r).max(0)
-    UsdGeom.Boundable(prim).CreateExtentAttr(Vt.Vec3fArray([Gf.Vec3f(*lo.tolist()), Gf.Vec3f(*hi.tolist())]))
-    V = Sdf.ValueTypeNames
-    _custom(prim, f"{C.NS}:kernel", V.Token, s.kernel)
-    _pv(prim, C.ALBEDO, V.Color3fArray, Vt.Vec3fArray.FromNumpy(s.albedo.astype(np.float32)))
-    for attr, arr in ((C.ROUGHNESS, s.roughness), (C.SPECULAR, s.specular)):
-        if arr is not None:
-            _pv(prim, attr, V.FloatArray, Vt.FloatArray.FromNumpy(np.asarray(arr, np.float32)))
-    for k, v in s.extra.items():
-        _pv(prim, f"primvars:{C.NS}:{k}", V.FloatArray, Vt.FloatArray.FromNumpy(np.asarray(v, np.float32)))
-    _pv(prim, C.BIND_SCALE, V.Float3Array, Vt.Vec3fArray.FromNumpy(s.local_scale.astype(np.float32)))
-    if s.normal is not None:  # shading normal in the binding's local frame (triangle or surfel frame)
-        _pv(prim, C.NORMAL, V.Float3Array, Vt.Vec3fArray.FromNumpy(np.asarray(s.normal, np.float32)))
-    if sheet_mode:
-        _custom(prim, C.BIND_MODE, V.Token, C.BIND_MODE_SHEET)
-        K = s.particles.shape[1]
-        for attr, tn, arr in (
-            (C.BIND_PARTICLES, V.IntArray, Vt.IntArray.FromNumpy(s.particles.astype(np.int32).ravel())),
-            (C.BIND_WEIGHTS, V.FloatArray, Vt.FloatArray.FromNumpy(s.weights.astype(np.float32).ravel())),
-        ):
-            pv = UsdGeom.PrimvarsAPI(prim).CreatePrimvar(attr.removeprefix("primvars:"), tn, UsdGeom.Tokens.vertex, K)
-            pv.Set(arr)
-        _pv(prim, C.BIND_REST_DELTA, V.Float3Array, Vt.Vec3fArray.FromNumpy(s.rest_delta.astype(np.float32)))
-        _pv(prim, C.BIND_REST_ORIENT, V.QuatfArray, _wxyz_to_vt(s.rest_orientation))
-        prim.CreateRelationship(f"{C.NS}:bind:sheet").SetTargets([Sdf.Path(f"/{ch.root}/{C.GEO}/{C.SKIN_SHEET}")])
-        return
-    _custom(prim, C.BIND_MODE, V.Token, C.BIND_MODE_TRIANGLE)
-    _pv(prim, C.BIND_TRIANGLE, V.Int3Array, Vt.Vec3iArray.FromNumpy(index32(s.triangle, "splat triangles")))
-    _pv(prim, C.BIND_BARY, V.Float3Array, Vt.Vec3fArray.FromNumpy(s.barycentric.astype(np.float32)))
-    _pv(prim, C.BIND_OFFSET, V.FloatArray, Vt.FloatArray.FromNumpy(s.offset.astype(np.float32)))
-    _pv(prim, C.BIND_ORIENT, V.QuatfArray, _wxyz_to_vt(s.local_orientation))
-    prim.CreateRelationship(f"{C.NS}:bind:body").SetTargets([Sdf.Path(f"/{ch.root}/{C.GEO}/{C.BODY}")])
-
-
-def _write_splats(ch: Character, path: Path):
-    st = _new_layer_stage(path, ch.root, "Splat character splats bound to the skin")
-    UsdGeom.Scope.Define(st, f"/{ch.root}/{C.SPLATS}")
-    if ch.splats is not None:
-        _write_splat_prim(st, ch, ch.splats, C.SKIN_SPLATS)
-    if ch.fuzz is not None:
-        _write_splat_prim(st, ch, ch.fuzz, C.FUZZ_SPLATS)
-    st.GetRootLayer().Save()
-
-
 def _write_root(ch: Character, path: Path, layers: list[str], version: str):
     st = _new_layer_stage(path, ch.root, f"Splat character package {version}")
-    st.GetRootLayer().subLayerPaths = [f"./{layer_file(n)}" for n in reversed(layers)]  # strongest first
+    st.GetRootLayer().subLayerPaths = [f"./{n}.usda" for n in reversed(layers)]  # strongest first
     prim = st.OverridePrim(f"/{ch.root}")
     S = Sdf.ValueTypeNames.String
     _custom(prim, f"{C.NS}:format", S, C.FORMAT)
@@ -552,9 +445,6 @@ def publish(
     if ch.muscles or ch.joint_specs or ch.organs or ch.ligaments or ch.fat_layer or ch.body.fat_thickness is not None:
         _write_anatomy(ch, tmp / "anatomy.usda")
         layers.append("anatomy")
-    if ch.splats is not None or ch.fuzz is not None:
-        _write_splats(ch, tmp / layer_file("splats"))
-        layers.append("splats")
     root_file = f"{slug(ch.name)}.usda"
     _write_root(ch, tmp / root_file, layers, version)
     tmp.rename(vdir)  # a half-written version never appears under its real name
@@ -566,7 +456,7 @@ def publish(
             "note": note,
             "breaking": breaking,
             "fingerprint": fp,
-            "files": sorted([root_file] + [layer_file(n) for n in layers]),
+            "files": sorted([root_file] + [f"{n}.usda" for n in layers]),
         }
     )
     vt = char_dir / "versions.json.tmp"
@@ -587,10 +477,6 @@ def open_stage(path: str | Path) -> Usd.Stage:
     if stage is None:
         raise FileNotFoundError(path)
     return stage
-
-
-def _vt_to_wxyz(a) -> np.ndarray:
-    return np.roll(np.asarray(a, np.float64).reshape(-1, 4), 1, axis=1)
 
 
 def read_sheet(stage: Usd.Stage) -> SkinSheet | None:
@@ -627,80 +513,6 @@ def read_sheet(stage: Usd.Stage) -> SkinSheet | None:
         fat_depth=None if depth is None else depth.astype(np.float64),
         pinned=None if pinned is None else pinned.astype(bool),
     )
-
-
-def read_splats(stage: Usd.Stage, name: str = C.SKIN_SPLATS) -> tuple[SplatSet | SheetSplats, np.ndarray]:
-    """(splats, rest points they bind to) from an opened package; name is Skin or Fuzz.
-
-    Triangle-bound splats come with the rest body points, sheet-bound ones (v0.2) with the rest
-    sheet particles."""
-    root = stage.GetDefaultPrim()
-    prim = stage.GetPrimAtPath(root.GetPath().AppendPath(f"{C.SPLATS}/{name}"))
-    body = UsdGeom.Mesh(stage.GetPrimAtPath(root.GetPath().AppendPath(f"{C.GEO}/{C.BODY}")))
-
-    def get(name):
-        a = prim.GetAttribute(name)
-        v = a.Get() if a else None
-        return None if v is None else np.asarray(v)
-
-    rough, spec, nrm = get(C.ROUGHNESS), get(C.SPECULAR), get(C.NORMAL)
-    known = {C.ROUGHNESS, C.SPECULAR, C.NORMAL, C.ALBEDO}
-    extra = {
-        a.GetName().removeprefix(f"primvars:{C.NS}:"): np.asarray(a.Get(), np.float64)
-        for a in prim.GetAttributes()
-        if a.GetName().startswith(f"primvars:{C.NS}:")
-        and ":bind:" not in a.GetName()
-        and a.GetName() not in known
-        and a.GetTypeName() == Sdf.ValueTypeNames.FloatArray
-        and a.HasValue()
-    }
-    known = {C.ROUGHNESS, C.SPECULAR, C.NORMAL, C.ALBEDO}
-    extra = {
-        a.GetName().removeprefix(f"primvars:{C.NS}:"): np.asarray(a.Get(), np.float64)
-        for a in prim.GetAttributes()
-        if a.GetName().startswith(f"primvars:{C.NS}:")
-        and ":bind:" not in a.GetName()
-        and a.GetName() not in known
-        and a.GetTypeName() == Sdf.ValueTypeNames.FloatArray
-        and a.HasValue()
-    }
-    kernel = prim.GetAttribute(f"{C.NS}:kernel").Get() or C.KERNEL_GAUSSIAN
-    mode = prim.GetAttribute(C.BIND_MODE).Get() or C.BIND_MODE_TRIANGLE
-    common = {
-        "extra": extra,
-        "local_scale": get(C.BIND_SCALE).astype(np.float64),
-        "opacity": get("opacities").astype(np.float64),
-        "albedo": get(C.ALBEDO).astype(np.float64),
-        "roughness": None if rough is None else rough.astype(np.float64),
-        "specular": None if spec is None else spec.astype(np.float64),
-        "kernel": str(kernel),
-    }
-    if mode == C.BIND_MODE_SHEET:
-        pv = UsdGeom.PrimvarsAPI(prim)
-        k = pv.GetPrimvar(C.BIND_PARTICLES.removeprefix("primvars:")).GetElementSize()
-        sheet = read_sheet(stage)
-        if sheet is None:
-            raise ValueError("sheet-bound splats but the package has no Geo/SkinSheet")
-        s = SheetSplats(
-            particles=get(C.BIND_PARTICLES).astype(np.int64).reshape(-1, k),
-            weights=get(C.BIND_WEIGHTS).astype(np.float64).reshape(-1, k),
-            rest_delta=get(C.BIND_REST_DELTA).astype(np.float64),
-            rest_orientation=_vt_to_wxyz(prim.GetAttribute(C.BIND_REST_ORIENT).Get()),
-            normal=None if nrm is None else nrm.astype(np.float64),
-            **common,
-        )
-        return s, sheet.rest
-    if mode != C.BIND_MODE_TRIANGLE:
-        raise ValueError(f"unknown binding mode {mode!r}")
-    s = SplatSet(
-        triangle=get(C.BIND_TRIANGLE).astype(np.int64),
-        barycentric=get(C.BIND_BARY).astype(np.float64),
-        offset=get(C.BIND_OFFSET).astype(np.float64),
-        local_orientation=_vt_to_wxyz(prim.GetAttribute(C.BIND_ORIENT).Get()),
-        normal=None if nrm is None else nrm.astype(np.float64),
-        **common,
-    )
-    return s, np.asarray(body.GetPointsAttr().Get(), np.float64)
 
 
 def _skeleton_from_stage(stage: Usd.Stage) -> tuple[Skeleton, list[str]]:
@@ -855,14 +667,6 @@ def read_character(path: str | Path | Usd.Stage) -> Character:
         for o, c in zip(g(fprim, f"{a}:rowOwners", []), g(fprim, f"{a}:rowCounts", []), strict=True):
             fat_layer.by_row[str(o)] = [float(v) for v in flat[at : at + c]]
             at += c
-    splats = fuzz = None
-    for name in (C.SKIN_SPLATS, C.FUZZ_SPLATS):
-        if stage.GetPrimAtPath(rp.AppendPath(f"{C.SPLATS}/{name}")):
-            s, _ = read_splats(stage, name)
-            if name == C.SKIN_SPLATS:
-                splats = s
-            else:
-                fuzz = s
     measurements = {
         a.GetName().rpartition(":")[2]: float(a.Get())
         for a in root.GetAttributes()
@@ -873,8 +677,6 @@ def read_character(path: str | Path | Usd.Stage) -> Character:
         body=body,
         skeleton=sk,
         muscles=muscles,
-        splats=splats,
-        fuzz=fuzz,
         body_model=str(g(root, C.BODY_MODEL, "custom")),
         measurements=measurements,
         source=str(g(root, f"{C.NS}:source", "")),

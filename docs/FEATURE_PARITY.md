@@ -140,7 +140,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Crowds (agents, states, terrain adaptation) | Thousands of animated characters | **Add** later, small: characters now live in Orrun FX and family batches already make background people, so a background-crowd node (batch, cheap tier, motion from a clip library) is cheap to add. Full agent brains stay out | 5 |
 | Filaments and vorticles | Vortex-based smoke detail | **Covered** by vortex particle flow maps | 3 |
 | Lightning, fireworks | Procedural effects | **Covered** (lightning in phase 5) | 5 |
-| Gaussian splats: create, animate, relight, simulate (H22) | Point-based captured scenes | **Built** in part for characters (surfels on the skin sheet, relightable splat material, Splat Painter). **Add**: import any splat scene (PLY, SPZ, glTF `KHR_gaussian_splatting`, USD `ParticleField3DGaussianSplat`) as collider or background, export the same formats so Houdini 22, Blender 5.3 and Nuke 17 open ours, simulate splat points with MPM | 2 to 5 |
+| Gaussian splats: create, animate, relight, simulate (H22) | Point-based captured scenes | **Add** (splats are import and export only; the characters' splat skin and its painter were taken out on 2026-12-26): import any splat scene (PLY, SPZ, glTF `KHR_gaussian_splatting`, USD `ParticleField3DGaussianSplat`) as collider or background, export the same formats so Houdini 22, Blender 5.3 and Nuke 17 open ours, simulate splat points with MPM | 2 to 5 |
 | Magical FX recipes (H22) | Learning recipes for spells | **Covered** by the spell preset library; recipes also go into the agent skill | 5 |
 
 ## 9. Houdini: pipeline (TOPs, Solaris, Copernicus, ML)

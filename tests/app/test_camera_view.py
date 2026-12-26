@@ -124,8 +124,8 @@ def test_views_beside_and_zooming_the_frame(shot):
     go(w)
     assert [c.name for c in v.side_cameras] == ["Wide"]
     assert len(v.panes()) == (2 if v.shading != "rendered" else 1)
-    x, y, pw, ph, _what, cam = v.panes()[1]
-    assert v.pane_at(QPointF(x + 5, y + 5))[5] is cam
+    x, y, pw, ph, cam = v.panes()[1]
+    assert v.pane_at(QPointF(x + 5, y + 5))[4] is cam
     undo = len(w.engine.get_history()["undo"])
     v.on_view_zoom(1.5)
     assert w.engine.scene.render.viewing["fill"] == pytest.approx(1.32) and len(w.engine.get_history()["undo"]) == undo

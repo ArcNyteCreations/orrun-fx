@@ -30,7 +30,7 @@ def knight(man):
 @pytest.fixture
 def scene(man):
     e = Engine()
-    e.create_object("character", "Man", package=man, tier="far", output="mesh")
+    e.create_object("character", "Man", package=man, tier="far")
     e.character_outfit("Man", "villager")
     return e
 

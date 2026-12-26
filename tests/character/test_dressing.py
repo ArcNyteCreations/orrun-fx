@@ -29,7 +29,7 @@ def people(tmp_path_factory):
 def scene(people):
     e = Engine()
     for n, package in people.items():
-        e.create_object("character", n, package=package, tier="far", output="mesh")
+        e.create_object("character", n, package=package, tier="far")
     return e
 
 
@@ -263,7 +263,7 @@ def test_clothes_come_along_in_a_live_pose(people):
     from orrunfx.solvers.character import live_outfit, pose_at
 
     e = Engine()
-    e.create_object("character", "Kid", package=people["Kid"], tier="far", output="mesh", position=[0.5, 0.0, 0.0])
+    e.create_object("character", "Kid", package=people["Kid"], tier="far", position=[0.5, 0.0, 0.0])
     e.character_outfit("Kid", "villager")
     e.character_motion("Kid", "stand", seconds=1)
     e.step(5)

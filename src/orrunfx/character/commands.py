@@ -46,7 +46,7 @@ class CharacterCommands:
         st = solver.stats()["characters"][name]
         out = {"name": name, "frame": st["frame"], "time": st["frame"] / solver.fps, "points": len(pts), "particles": st["particles"],
                "bounds": [pts.min(0).tolist(), pts.max(0).tolist()], "max_slide_m": st["max_slide_m"],
-               "triangles": st["triangles"], "surfels": st["surfels"]}  # fmt: skip
+               "triangles": st["triangles"]}  # fmt: skip
         if points:
             out["points"] = pts.round(6).tolist()
         return out

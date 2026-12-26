@@ -150,7 +150,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Armature: bones, bone collections, display, inverse kinematics | Partial | Rig mode has bones, chains, mirror, IK and FK. Bone collections and display options Missing. Home: Rig bench, Data tray. |
 | Armature: pose library | Partial | `char_rig_save_pose` and `char_rig_apply_pose` for characters. |
 | Lattice | Have | Field Lattice Deform (Bezier FFD of a field, docs/FIELD_MODELING.md "Deforms"). |
-| Point cloud | Partial | Geometry points and splats. Splat workspace exists (`WORKSPACES.md`). |
+| Point cloud | Partial | Geometry points and splats. Splats are import and export only. |
 | Curves (hair) | Have | Hair, fur and groom (`HAIR.md`). Home: Groom bench. |
 | Speaker | Different | Sound engine (`AUDIO.md`, `SOUND.md`) with sound materials. |
 | Grease Pencil | Undecided | 2D drawing in 3D. No sign of it in the repo. |

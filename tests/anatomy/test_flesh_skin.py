@@ -23,7 +23,7 @@ def test_round_cone_distance():
 def test_numpy_reference_matches_muscle_field():
     from orrunfx.character.core.muscles import MuscleField
 
-    ch = stub_arm(splats=False)
+    ch = stub_arm()
     world = pose_at(ch, 1.0, 90.0, 20.0, 0.5)
     pf = MuscleField(ch).at_pose(world)
     p = F.Primitives.from_rows(pf.primitives())
@@ -34,7 +34,7 @@ def test_numpy_reference_matches_muscle_field():
 
 
 def test_shortening_muscle_bulges():
-    ch = stub_arm(splats=False)
+    ch = stub_arm()
     rest = F.posed_primitives(ch)
     flexed = F.posed_primitives(ch, pose_at(ch, 1.0, 110.0, 0.0, 0.5))
     b = np.array([o.startswith("biceps") for o in rest.owner])
@@ -58,7 +58,7 @@ def _eval(x: wp.array(dtype=wp.vec3), a: wp.array(dtype=wp.vec3), b: wp.array(dt
 
 @pytest.mark.parametrize("normal_blend", [0.0, 0.01])
 def test_warp_field_matches_numpy_reference(normal_blend):
-    ch = stub_arm(splats=False)
+    ch = stub_arm()
     p = F.posed_primitives(ch, pose_at(ch, 1.0, 90.0, 20.0, 0.5))
     rng = np.random.default_rng(1)
     x = ch.body.points + rng.normal(0, 0.01, ch.body.points.shape)
@@ -89,7 +89,7 @@ def test_warp_field_matches_numpy_reference(normal_blend):
 
 
 def _solver(**kw):
-    ch = stub_arm(splats=False)
+    ch = stub_arm()
     sol = FleshSolver(FleshSettings(**kw))
     sol.build(ch, "cpu")
     return ch, sol
@@ -153,7 +153,7 @@ def test_device_skinning_matches_numpy_lbs():
 
 def test_row_culling_matches_all_rows():
     """Each particle evaluates only nearby field rows; the result matches evaluating every row."""
-    ch = stub_arm(splats=False)
+    ch = stub_arm()
     out = []
     for margin in (0.03, 10.0):  # 10 m keeps every row
         sol = FleshSolver(FleshSettings(cull_margin=margin, max_slack=1.0))
@@ -183,7 +183,7 @@ def _sheet_arm():
     from orrunfx.character.core.muscles import triangles
     from orrunfx.character.core.sheet import seed_sheet
 
-    ch = stub_arm(splats=False)
+    ch = stub_arm()
     ch.sheet = seed_sheet(ch.body.points, triangles(ch.body), 0.01, ch.body.joint_indices, ch.body.joint_weights)
     return ch
 
@@ -304,9 +304,8 @@ def test_neck_plug_holds_its_rim_on_the_full_body():
 
     from orrunfx.character.core.flesh.implants import Implant, capped_cylinder_np
     from orrunfx.character.core.full_body import zanatomy_body
-    from orrunfx.character.core.sheet import seed_sheet
+    from orrunfx.character.core.sheet import seed_sheet, triangle_areas
     from orrunfx.character.core.skinning import axis_angle, rotate_about_joint, world_transforms
-    from orrunfx.character.core.surfels import triangle_areas
 
     imp = Implant.load(Path(__file__).parents[1] / "data" / "neck_plug_implant.json")
     ch = zanatomy_body()

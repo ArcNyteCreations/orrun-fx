@@ -409,7 +409,7 @@ class RigControls:
         mesh = self.flesh.mesh
         vp = self.w.viewport
         if mesh is not None:
-            vp.live_characters = {self.name: {"mesh": mesh, "surfels": None, "source": "pose", "hair": mesh.get("hair"),
+            vp.live_characters = {self.name: {"mesh": mesh, "source": "pose", "hair": mesh.get("hair"),
                                               "outfit": mesh.get("outfit")}}
         self._set_ghost_meshes(self.flesh.ghosts if self.onion else [])
         vp.update()

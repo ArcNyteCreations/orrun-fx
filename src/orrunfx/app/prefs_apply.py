@@ -191,8 +191,6 @@ class Link:
                 self.w.setStyleSheet(T.stylesheet())
             self.w.show_mouse_hints(getattr(self.w, "hint_area", "viewport"))
             self.w.viewport.update()
-            if hasattr(self.w.viewport, "update_compare_labels"):
-                self.w.viewport.update_compare_labels()  # their colours live in the labels' HTML
 
     def _unhook_scheme(self, *_):
         if self._scheme_hook is not None:

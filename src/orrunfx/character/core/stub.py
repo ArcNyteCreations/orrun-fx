@@ -14,7 +14,6 @@ import numpy as np
 from .anatomy import Muscle
 from .package import Body, Character
 from .skeleton import Skeleton
-from .splats import SplatSet
 
 SHOULDER = np.array([0.18, 0.0, 1.42])
 ARM_DIR = np.array([np.sin(np.radians(45)), 0.0, -np.cos(np.radians(45))])  # A-pose: 45 degrees down
@@ -37,7 +36,7 @@ def stub_skeleton() -> Skeleton:
     )
 
 
-def stub_arm(name: str = "StubArm", rings: int = 29, segments: int = 16, splats: bool = True) -> Character:
+def stub_arm(name: str = "StubArm", rings: int = 29, segments: int = 16) -> Character:
     sk = stub_skeleton()
     length = UPPER + LOWER
     # tube around the arm axis
@@ -98,27 +97,4 @@ def stub_arm(name: str = "StubArm", rings: int = 29, segments: int = 16, splats:
     ch = Character(
         name, body, sk, muscles, body_model="stub", measurements={"height_cm": 175.0}, source="splatchar stub arm"
     )
-    if splats:
-        ch.splats = splats_on_triangles(points, quads)
     return ch
-
-
-def splats_on_triangles(points: np.ndarray, quads: np.ndarray, offset: float = 0.0005) -> SplatSet:
-    """One surfel at the centre of each triangle of a quad mesh, lying in the skin."""
-    tris = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
-    p = points[tris]
-    area = 0.5 * np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
-    size = np.sqrt(area) * 0.6
-    n = len(tris)
-    return SplatSet(
-        triangle=tris,
-        barycentric=np.full((n, 3), 1 / 3),
-        offset=np.full(n, offset),
-        local_orientation=np.tile([1.0, 0, 0, 0], (n, 1)),
-        local_scale=np.stack([size, size, np.zeros(n)], 1),
-        opacity=np.full(n, 0.95),
-        albedo=np.tile([0.56, 0.38, 0.30], (n, 1)),
-        roughness=np.full(n, 0.45),
-        specular=np.full(n, 0.5),
-        extra={"melanin": np.full(n, 0.2), "hemoglobin": np.full(n, 0.5)},
-    )

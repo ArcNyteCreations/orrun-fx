@@ -15,7 +15,7 @@ from orrunfx.character.core.stub import stub_arm
 
 @pytest.fixture(scope="module")
 def arm():
-    return anatomy_arm(splats=False)
+    return anatomy_arm()
 
 
 def errors(ch):

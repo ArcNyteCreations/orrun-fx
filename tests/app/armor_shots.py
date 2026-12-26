@@ -37,7 +37,7 @@ def main(out: Path) -> int:
         print(f"VK_SHOT {path.stem} " + base64.b64encode(small.read_bytes()).decode(), flush=True)
 
     def scene(e, name: str, finish: str, motion: str) -> None:
-        e.create_object("character", "Man", package=man, tier="far", output="mesh")
+        e.create_object("character", "Man", package=man, tier="far")
         outfit, colours = CLOTHES.get(name, ("villager", None))
         e.character_outfit("Man", outfit, colours=colours)
         e.character_armor("Man", name.replace("_", " "), settings={"finish": finish} if finish else None)

@@ -14,7 +14,7 @@ from orrunfx.character.core.stub import stub_arm
 
 @pytest.fixture(scope="module")
 def arm():
-    ch = stub_arm(splats=False)
+    ch = stub_arm()
     return ch, MuscleField(ch)
 
 
