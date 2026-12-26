@@ -425,7 +425,8 @@ def _v44_to_v45(d: dict) -> dict:
     """Format 45: what a lamp has on it (``lighting.lights[]``: gel, pattern, flaps, photometric file, how much it lights by kind of
     surface, whether the camera sees it, portal) and ``lighting.blockers``. Older files have none; an older build would leave them out.
     ``cast_shadow`` does what it says in renders now. Older files stored it while nothing read it: they are lit as they were."""
-    lights = (d.get("lighting") or {}).get("lights")
+    lighting = d.get("lighting")
+    lights = lighting.get("lights") if isinstance(lighting, dict) else None
     for li in lights if isinstance(lights, list) else ():
         if isinstance(li, dict) and li.get("cast_shadow") is False:
             li["cast_shadow"] = True

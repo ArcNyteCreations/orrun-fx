@@ -5,6 +5,16 @@ with it which seeds failed and why. Under xdist this runs in the controller, whi
 
 from __future__ import annotations
 
+import pytest
+from orrunfx_windows import free_windows_made_here
+
+
+@pytest.fixture(autouse=True)
+def _free_new_windows():
+    """A window left over slows every later theme switch on the worker: it took 6 to 8 minutes in the merge queue
+    behind these sessions, half a minute alone (2026-12-25)."""
+    yield from free_windows_made_here()
+
 
 def pytest_runtest_logreport(report):
     import os
