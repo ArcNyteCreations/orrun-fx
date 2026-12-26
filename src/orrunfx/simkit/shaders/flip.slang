@@ -144,6 +144,19 @@ struct TapSim
     int flows, room, n_places, n_held;
 };
 
+// Liquid that cools and hardens (flip/heat.py)
+struct HeatSim
+{
+    float* p;        // 2 per particle: enthalpy [J/kg], when it set [s] (under 0: it has not)
+    float* saved;    // the call's copy
+    int64_t* acc;    // HACC per cell: enthalpy, temperature, set mass, conductivity, conductivity x temperature
+    float* f;        // HF per cell: 0..2 the particles' mean temperature, conductivity and their product, 3 the free surface's
+                     // area there [1/m], 4 how full (walls counted back), 5 how much thicker it is
+    float melt, latent, c_s, c_l, k_s, k_l, air, conv, emis, touch, set_at, start, time, still;
+};
+static const int HACC = 5, HF = 6;
+static const float KELVIN = 1000.0;  // temperatures are added up in these
+
 struct FlipSim
 {
     float* x;            // 3 per particle
@@ -200,6 +213,8 @@ struct FlipSim
     int sheet_by_mass;   // cloth meets the water at a point as one mass (see fl_p2g_sheet); 0: scenes before format 22
     int n_flow;          // shapes water comes in or goes out through
     TapSim* tap;
+    HeatSim* heat;       // when has_heat
+    int has_heat;
 };
 
 extension FlipSim
@@ -253,6 +268,8 @@ void claim(FlipSim s, int3 b)
     for (int c = 0; c < 64 * ACC; c++) s.acc[int(slot) * 64 * ACC + c] = 0;
     if (s.n_sed > 0)
         for (int c = 0; c < 64 * SACC; c++) s.sed->acc[int(slot) * 64 * SACC + c] = 0;
+    if (s.has_heat != 0)
+        for (int c = 0; c < 64 * HACC; c++) s.heat->acc[int(slot) * 64 * HACC + c] = 0;
     s.vals[e] = slot;
 }
 
@@ -770,6 +787,12 @@ void fl_p2g(uint3 t: SV_DispatchThreadID)
     }
 }
 
+// how much of a cell is set metal
+float set_share(FlipSim s, int ci)
+{
+    return s.has_heat != 0 && ci >= 0 ? float(double(s.heat->acc[HACC * ci + 2]) / double(s.mscale)) / s.rho_dx3 : 0.0;
+}
+
 // the water on face a of cell ci, in cells full
 float face_mass(FlipSim s, int ci, int a) { return float(double(s.acc[ACC * ci + 2 * a]) / double(s.mscale)) / s.rho_dx3; }
 
@@ -859,6 +882,12 @@ void fl_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         {
             u = h.vel[a];
             uo = u;
+            ff |= 1u << a;
+        }
+        else if (max(set_share(s, ci), set_share(s, cell_nbr(s, ci, 2 * a))) >= 0.5)  // set metal is a wall
+        {
+            u = 0.0;
+            uo = 0.0;
             ff |= 1u << a;
         }
         s.u[3 * ci + a] = u;
@@ -1560,6 +1589,7 @@ void fl_project(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 
 float fill(FlipSim s, int ci) { return ci >= 0 ? s.vis[VIS * ci + 24] : 0.0; }
 bool centre_solid(FlipSim s, int ci) { return ci >= 0 && (s.fflag[ci] & (1u << 6)) != 0u; }
+float thicker(FlipSim s, int ci) { return s.has_heat != 0 && ci >= 0 ? s.heat->f[HF * ci + 5] : 1.0; }
 int nbr2(FlipSim s, int ci, int d, int e) { int n = cell_nbr(s, ci, d); return n < 0 ? -1 : cell_nbr(s, n, e); }
 static const int EA[3] = { 0, 0, 1 };  // the edge's two axes: xy, xz, yz
 static const int EB[3] = { 1, 2, 2 };
@@ -1606,14 +1636,14 @@ void fl_vis_w(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     if (bi >= int(s.counts[C_PREV])) return;
     int ci = bi * 64 + int(lt.x);
     float* g = s.vis + VIS * ci;
-    for (int a = 0; a < 3; a++) g[18 + a] = centre_solid(s, ci) ? 0.0 : 2.0 * fill(s, ci);
+    for (int a = 0; a < 3; a++) g[18 + a] = centre_solid(s, ci) ? 0.0 : 2.0 * fill(s, ci) * thicker(s, ci);
     for (int e = 0; e < 3; e++)
     {
         int c[4] = { ci, cell_nbr(s, ci, 2 * EA[e]), cell_nbr(s, ci, 2 * EB[e]), nbr2(s, ci, 2 * EA[e], 2 * EB[e]) };
         float sum = 0.0;
         int wet = 0;
         for (int k = 0; k < 4; k++)
-            if (!centre_solid(s, c[k])) { sum += fill(s, c[k]); wet++; }
+            if (!centre_solid(s, c[k])) { sum += fill(s, c[k]) * thicker(s, c[k]); wet++; }
         g[21 + e] = wet > 0 ? sum / float(wet) * (wet < 4 ? 2.0 : 1.0) : 0.0;
     }
 }
@@ -2384,6 +2414,13 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
     if (i >= s.n) return;
     uint fl = s.flag[i];
     if (fl == DEAD) return;
+    if (s.has_heat != 0 && s.heat->p[2 * i + 1] >= 0.0)  // set
+    {
+        st3(s.v, i, float3(0.0));
+        for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
+        s.flag[i] = LIQUID;
+        return;
+    }
     float dt = pc.dt;
     float3 x = ld3(s.x, i), v = ld3(s.v, i);
     bool was = fl == SPRAY, drop;  // (drop: too little water round it to be water)
@@ -2455,12 +2492,199 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
     {
         fl = DEAD;
         v = float3(0.0);
+        if (s.has_heat != 0) s.heat->p[2 * i] = s.heat->start;  // (it may come in again)
         ((Atomic<uint>*)(s.counts + C_DEAD)).add(1u);
     }
     st3(s.x, i, x);
     st3(s.v, i, v);
     s.flag[i] = fl;
     atomic_max_f((Atomic<uint>*)(s.counts + C_SPEED), length(v));
+}
+
+// --- heat (flip/heat.py) -------------------------------------------------------------------------------------------------
+
+float conductivity_of(HeatSim h, float e) { return lerp(h.k_s, h.k_l, clamp(e / h.latent, 0.0, 1.0)); }
+float temp_of(HeatSim h, float e) { return h.melt + (e < 0.0 ? e / h.c_s : max(e - h.latent, 0.0) / h.c_l); }
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_heat_p2g(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n || s.flag[i] != LIQUID) return;
+    HeatSim h = *s.heat;
+    float mass = s.rho_dx3 * 0.125, e = h.p[2 * i];
+    float T = temp_of(h, e), k = conductivity_of(h, e);
+    float q[HACC] = { e / h.latent, T / KELVIN, h.p[2 * i + 1] >= 0.0 ? 1.0 : 0.0, k / h.k_s, k / h.k_s * T / KELVIN };
+    float3 g = (ld3(s.x, i) - origin(s)) * s.inv_dx - 0.5;
+    int3 base = int3(floor(g - 0.5));
+    Stencil st = Stencil(s, base);
+    float3 w0, w1, w2;
+    weights(g - float3(base), w0, w1, w2);
+    for (int c = 0; c < 27; c++)
+    {
+        int3 o = int3(c % 3, (c / 3) % 3, c / 9);
+        int ci = st.cell(s, base + o);
+        if (ci < 0) continue;
+        float w = mass * wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+        for (int j = 0; j < HACC; j++) atomic_add_fixed((Atomic<int64_t>*)(s.heat->acc + HACC * ci + j), w * q[j], s.mscale);
+    }
+}
+
+// the cells' means; first (off 0) also how full they are and how thick the liquid in them is
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_heat_cells(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    HeatSim h = *s.heat;
+    double m = double(max(s.acc[ACC * ci + 6], int64_t(1)));
+    float* f = h.f + HF * ci;
+    int64_t* a = h.acc + HACC * ci;
+    f[0] = float(double(a[1]) / m) * KELVIN;
+    f[1] = float(double(a[3]) / m) * h.k_s;
+    f[2] = float(double(a[4]) / m) * h.k_s * KELVIN;
+    if (pc.off != 0) return;
+    // how full: what particles beside a wall spread into it is counted back, as for viscosity
+    float v = s.phi[ci];
+    if ((s.fflag[ci] & (1u << 6)) == 0u)
+        for (int d = 0; d < 6; d++)
+        {
+            int k = cell_nbr(s, ci, d);
+            if (k >= 0 && (s.fflag[k] & (1u << 6)) != 0u) v += s.phi[k];
+        }
+    f[4] = clamp(v / 0.85, 0.0, 1.0);  // (particles are never quite even: a full cell must not look like a surface)
+    // solid grains in the liquid: Krieger and Dougherty's 2.5 for round ones, packed tight at the share that sets, times the
+    // steep rise of slowly stirred metal, whose grains stick together (exp(16) for the solid share gives honey at 0.4)
+    float solid = 1.0 - clamp(float(double(a[0]) / m), 0.0, 1.0);
+    f[5] = exp(16.0 * min(solid, 0.5)) * pow(max(1.0 - solid / (1.0 - h.set_at / h.latent), 1.0e-3), -1.25);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_heat_area(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    int ci = bi * 64 + int(lt.x);
+    float* f = s.heat->f + HF * ci;
+    f[3] = 0.0;
+    float ph = s.phi[ci];
+    if (ph <= 1.0e-4 || (s.fflag[ci] & (1u << 6)) != 0u) return;
+    float3 grad = float3(0.0);
+    for (int d = 0; d < 6; d++)
+    {
+        int n = cell_nbr(s, ci, d);
+        float fn = n < 0 ? 0.0 : ((s.fflag[n] & (1u << 6)) != 0u ? f[4] : s.heat->f[HF * n + 4]);
+        grad[d >> 1] += (d & 1) != 0 ? fn : -fn;
+    }
+    // 2 f |grad f| adds up to the surface's area across it, and lies where the liquid does; per volume of liquid
+    f[3] = f[4] * length(grad) * s.inv_dx / ph;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_heat_zero(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    FlipSim s = *pc.s;
+    int bi = int(group_flat(gid));
+    if (bi >= int(s.counts[C_PREV])) return;
+    for (int k = 0; k < HACC; k++) s.heat->acc[HACC * (bi * 64 + int(lt.x)) + k] = 0;
+}
+
+// the heat the walls a particle touches take [W/m^2 / (W/m^2 K)]: its temperature over theirs, wall by wall
+float touching(FlipSim s, HeatSim h, float3 x, float T)
+{
+    float near = 0.5 * s.dx, sum = 0.0;
+    if (s.has_ground != 0 && x.z < s.ground_z + near) sum += T - h.air;
+    if (s.n_box > 0)
+    {
+        BvhQuery q = bvh_query_aabb(*s.box_bvh, x, x);
+        int k;
+        while (q.next(k))
+        {
+            int o = k * BOX;
+            float4 qr = float4(s.boxes[o + 3], s.boxes[o + 4], s.boxes[o + 5], s.boxes[o + 6]);
+            if (box_sdf(s, k, quat_inv_rot(qr, x - float3(s.boxes[o], s.boxes[o + 1], s.boxes[o + 2]))).x < near) sum += T - h.air;
+        }
+    }
+    for (int j = 0; j < s.n_parts; j++)
+    {
+        int o = j * PART;
+        if (!(s.parts[o + 22] > 0.0)) continue;  // no temperature: it takes none
+        float4 qr = float4(s.parts[o + 3], s.parts[o + 4], s.parts[o + 5], s.parts[o + 6]);
+        float3 lp = quat_inv_rot(qr, x - float3(s.parts[o], s.parts[o + 1], s.parts[o + 2]));
+        if (any(lp < float3(s.parts[o + 16], s.parts[o + 17], s.parts[o + 18]))
+            || any(lp > float3(s.parts[o + 19], s.parts[o + 20], s.parts[o + 21]))) continue;
+        float4 dg = brick_query(*s.bricks, int(s.parts[o + 13]), lp);
+        if (dg.x < s.parts[o + 14] + near && dot(dg.yzw, dg.yzw) > 1.0e-12) sum += T - s.parts[o + 22];
+    }
+    return sum;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_heat_g2p(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n || s.flag[i] == DEAD) return;
+    HeatSim h = *s.heat;
+    float3 x = ld3(s.x, i);
+    float e = h.p[2 * i], T = temp_of(h, e), dt = pc.dt;
+    float side = 0.5 * s.dx, mass = s.rho_dx3 * 0.125, was = e;
+    if (s.flag[i] == LIQUID)
+    {
+        float3 g = (x - origin(s)) * s.inv_dx - 0.5;
+        int3 base = int3(floor(g - 0.5));
+        Stencil st = Stencil(s, base);
+        float3 w0, w1, w2;
+        weights(g - float3(base), w0, w1, w2);
+        float T_ = 0.0, k_ = 0.0, kT = 0.0, area = 0.0;
+        for (int c = 0; c < 27; c++)
+        {
+            int3 o = int3(c % 3, (c / 3) % 3, c / 9);
+            int ci = st.cell(s, base + o);
+            if (ci < 0) continue;
+            float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+            float* f = h.f + HF * ci;
+            T_ += w * f[0]; k_ += w * f[1]; kT += w * f[2]; area += w * f[3];
+        }
+        // Each pair of particles that share a cell trades heat by their temperatures and the mean of their conductivities
+        // (what one gives the other gets). Over the B-splines to the cells and back that spreads heat by dx^2 / 4 times its rate
+        e += dt * 4.0 / s.density * s.inv_dx * s.inv_dx * 0.5 * (conductivity_of(h, e) * (T_ - T) + kT - k_ * T);
+        e -= dt * area / s.density * (h.conv * (T - h.air) + h.emis * 5.670374e-8 * (T * T * T * T - h.air * h.air * h.air * h.air));
+    }
+    else  // a drop in the air
+        e -= dt * 4.836 * side * side / mass * (h.conv * (T - h.air) + h.emis * 5.670374e-8 * (T * T * T * T - h.air * h.air * h.air * h.air));
+    // each particle within half a cell of a wall stands for a side of its own cube of it
+    float to = touching(s, h, x, T);
+    if (to != 0.0)
+    {
+        float cool = dt * side * side * h.touch / mass, cap = min(h.c_s, h.c_l);
+        e -= to * cap * (1.0 - exp(-cool / cap));
+    }
+    float at = h.p[2 * i + 1];
+    if (at < 0.0 && e < h.set_at && s.flag[i] == LIQUID && length(ld3(s.v, i)) < h.still) at = h.time;
+    else if (at >= 0.0 && e > 1.2 * h.set_at) at = -1.0;  // melted again
+    h.p[2 * i] = any(isnan(e)) ? was : e;
+    h.p[2 * i + 1] = at;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_heat_save(uint3 t: SV_DispatchThreadID)
+{
+    int i = int(t.x) + pc.off;
+    HeatSim h = *pc.s.heat;
+    if (i < pc.s.n) { h.saved[2 * i] = h.p[2 * i]; h.saved[2 * i + 1] = h.p[2 * i + 1]; }
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_heat_load(uint3 t: SV_DispatchThreadID)
+{
+    int i = int(t.x) + pc.off;
+    HeatSim h = *pc.s.heat;
+    if (i < pc.s.n) { h.p[2 * i] = h.saved[2 * i]; h.p[2 * i + 1] = h.saved[2 * i + 1]; }
 }
 
 // --- once per call ---------------------------------------------------------------------------------------------

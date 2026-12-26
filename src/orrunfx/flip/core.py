@@ -51,7 +51,7 @@ SUBMIT = 4  # most substeps in one submit
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<36Q10iQ26fQifQ2iQ"
+INFO_FMT = "<36Q10iQ26fQifQ2iQQi4x"
 VIS, TEN = 25, 6  # flip.slang: floats per cell for viscosity and surface tension
 SACC, SFL, SMAT = 14, 19, 4  # flip.slang: per cell and per material of the MPM material in the water
 WATER_VISCOSITY = 1.0e-3  # Pa s, 20 C: the drag on grains
@@ -141,6 +141,7 @@ class FlipCore:
         self._sed_solid = False
         self.ocean = None  # open water round this one: flip/ocean.py's OceanTank or flip/patches.py's Patches
         self.taps = None  # water coming in and going out (flip/taps.py)
+        self.heat = None  # liquid that cools and hardens (flip/heat.py)
         self.least_rate = 0.0  # substeps a second at least
         self._idle: tuple | None = None  # (boxes, cloth points, grains) told that there is no water round them
         self.box_speed = 0.0
@@ -175,6 +176,8 @@ class FlipCore:
             if had:
                 full[:had] = old[name].reshape(had, w)
             self.write(name, full)
+        if self.heat is not None:
+            self.heat.fit()
         self._drop_recordings()
         self._write_info()
 
@@ -190,6 +193,8 @@ class FlipCore:
                     part = np.concatenate([part, self.read(name).reshape(self.n, -1)[len(x):]])
                 self.bufs[name].copy_from_numpy(part.view(np.uint8).ravel())
         self.max_speed = float(np.max(np.linalg.norm(v, axis=1))) if len(v) else 0.0
+        if self.heat is not None:
+            self.heat.reset()
         want = len(blocks_of(x, self.origin, self.dx))
         self._alloc_pool(max(self.cap, 2 * want + 64))
         self._clear_table()
@@ -221,6 +226,8 @@ class FlipCore:
                 b["mg_info"].copy_from_numpy(np.frombuffer(struct.pack("<8Q", *info, 0, 0), np.uint8).copy())
             if self.taps is not None:
                 self.taps.fit_cells()
+            if self.heat is not None:
+                self.heat.fit()
             for name in ("sed_acc", "sed_f"):
                 b.pop(name, None)  # made again, at this size, when there is material in the water
             self._drop_recordings()
@@ -256,7 +263,8 @@ class FlipCore:
                           math.cos(wall), math.sin(wall),
                           self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, self.still_drag,
                           self._addr(b.get("mg_info")), int(self.sheet_by_mass),
-                          len(self.taps.flows) if self.taps is not None else 0, self._addr(b.get("tap_info")))
+                          len(self.taps.flows) if self.taps is not None else 0, self._addr(b.get("tap_info")),
+                          self._addr(b.get("heat_info")), 1 if self.heat is not None else 0)
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -560,6 +568,8 @@ class FlipCore:
             else:
                 self.mesh.record_build(rec, self.bufs["mesh_pts"], self.bufs["mesh_tri"], self.n_tris)
         self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box, 4 * self.n_sheet, 3 * self.n_sed))
+        if self.heat is not None:
+            self.heat.record_save(rec)
         return self._keep("start", rec)
 
     def _walls_now(self) -> None:
@@ -595,11 +605,15 @@ class FlipCore:
             if self.taps is not None:
                 self.taps.record_out(rec, h)
             self._per_particle(rec, "fl_p2g", h)
+            if self.heat is not None:
+                self.heat.record_in(rec, h)
             if self.n_sheet:
                 self._per_particle(rec, "fl_p2g_sheet", h, self.n_sheet)
             if self.n_sed:
                 self._per_particle(rec, "fls_p2g", h, self.n_sed)
             self._cells(rec, "fl_faces", h, C_GRID)
+            if self.heat is not None:
+                self.heat.record_flow(rec, h)
             if self.n_sed:
                 self._cells(rec, "fls_faces", h, C_GRID)
                 for off in (0, 1, 2) if self.fill_pores else ():
@@ -652,6 +666,8 @@ class FlipCore:
             self._write_info()
         if self.taps is not None:
             self.taps.begin(dt, k)
+        if self.heat is not None:
+            self.heat.write()
         while True:
             start = self._start()
             start.submit()
@@ -682,6 +698,8 @@ class FlipCore:
         self.last_substeps = k
         self._last_dt = float(dt)
         self.calls += 1
+        if self.heat is not None:
+            self.heat.time += dt
         if self.taps is not None:
             self.taps.end(dt, k)
         if self.ocean is not None:
@@ -691,6 +709,8 @@ class FlipCore:
     def _undo_call(self) -> None:
         rec = self.rp.record()
         self._per_particle(rec, "fl_load", 0.0)
+        if self.heat is not None:
+            self.heat.record_load(rec)
         rec.end()
         rec.submit()
         rec.free()
@@ -750,6 +770,8 @@ class FlipCore:
 
     def before_checkpoint(self) -> None:
         self.ckpt = {name: self.read(name) for name, _ in STATE}
+        if self.heat is not None:
+            self.heat.before_checkpoint()
 
     def after_restore(self) -> None:
         if 4 * self.n > self.bufs["flag"].size:  # saved by a run whose water had grown
@@ -759,6 +781,8 @@ class FlipCore:
         self._drop_recordings()
         self._mesh_built = False
         self._idle = None
+        if self.heat is not None:
+            self.heat.after_restore()
         self._alloc_pool(self.cap)
         self._clear_table()
 
