@@ -1,19 +1,12 @@
 # syntax=docker/dockerfile:1
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Prebuilt RunPod images for Orrun FX GPU jobs: one recipe, a shared base, two images.
+# Prebuilt RunPod image for Orrun FX GPU jobs.
 #
-#   --target orrunfx    ghcr.io/toraech/orrun-fx-gpu-runner   sims, renders, the app's GPU tests
-#   --target splatchar  ghcr.io/toraech/splatchar-gpu-runner  the same, plus torch, gsplat and the
-#                                                             MHR body assets for character jobs
-#
-# Two images, not one (Tora, 12 December 2026): Orrun FX jobs never pull the character extras
-# (about 5 GB). The character image is built FROM the Orrun FX one, so every layer below
-# "splatchar" is byte-identical in both: a pod host that has one image pulls only the difference.
+#   --target orrunfx    ghcr.io/arcnytecreations/orrun-fx-gpu-runner   sims, renders, the app's GPU tests
 #
 # A pod goes from "started" to "running the job" in a minute or two instead of installing
-# everything at boot. The images hold only third-party, open-source software (and MHR's
-# Apache-2.0 assets); Orrun FX itself is checked out by each job.
-# Built and pushed by .github/workflows/gpu-image.yml (both targets, one workflow).
+# everything at boot. The image holds only third-party, open-source software; Orrun FX itself is checked out by each job.
+# Built and pushed by .github/workflows/gpu-image.yml.
 
 ARG CUDA_VERSION=12.8.1
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cu128
@@ -54,65 +47,15 @@ RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -q -U pip setuptools 
 
 WORKDIR /
 
-# ---- orrunfx: Orrun FX's runtime and dev dependencies, plus the character core's (numpy, Warp, USD)
+# ---- orrunfx: Orrun FX's runtime and dev dependencies
 FROM base AS orrunfx
 COPY pyproject.toml /tmp/req/orrunfx.toml
-COPY packages/splatchar/pyproject.toml /tmp/req/splatchar.toml
 RUN /opt/venv/bin/python - <<'PY' > /tmp/req/req.txt
 import tomllib
 o = tomllib.load(open("/tmp/req/orrunfx.toml", "rb"))["project"]
-s = tomllib.load(open("/tmp/req/splatchar.toml", "rb"))["project"]
-print("\n".join(sorted(set(o["dependencies"] + o["optional-dependencies"]["dev"] + s["dependencies"]))))
+print("\n".join(sorted(set(o["dependencies"] + o["optional-dependencies"]["dev"]))))
 PY
 RUN cat /tmp/req/req.txt \
     && /opt/venv/bin/pip install -q --no-cache-dir -r /tmp/req/req.txt \
     && rm -rf /tmp/req \
     && /opt/venv/bin/python -c "import warp, newton, pxr; print('warp', warp.__version__)"
-
-# ---- gsplat-build: compiles gsplat's CUDA kernels once. Only the wheel leaves this stage, so
-# nvcc and the CUDA devel layers (about 4 GB) never reach a pod.
-FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu24.04 AS gsplat-build
-ARG TORCH_INDEX
-# cards pods use: A100 8.0, 30xx 8.6, 4090/L40S 8.9, H100 9.0, 5090 12.0
-ARG TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0;12.0+PTX"
-ARG GSPLAT_VERSION=1.5.3
-ENV DEBIAN_FRONTEND=noninteractive PIP_DISABLE_PIP_VERSION_CHECK=1
-RUN apt-get -o Acquire::Retries=5 update -qq && apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
-      python3 python3-venv python3-dev build-essential git \
-    && rm -rf /var/lib/apt/lists/*
-RUN python3 -m venv /opt/build \
-    && /opt/build/bin/pip install -q -U pip setuptools wheel ninja \
-    && /opt/build/bin/pip install -q --no-cache-dir torch --index-url "$TORCH_INDEX" \
-    && mkdir /wheels \
-    && /opt/build/bin/python -c "import torch; print(torch.__version__)" > /wheels/torch-version.txt \
-    && cat /wheels/torch-version.txt
-RUN TORCH_CUDA_ARCH_LIST="$TORCH_CUDA_ARCH_LIST" MAX_JOBS=4 \
-      /opt/build/bin/pip wheel -q --no-cache-dir --no-deps --no-build-isolation --no-binary gsplat \
-        "gsplat==$GSPLAT_VERSION" -w /wheels
-# its own layer, so a failed check never throws away the 25-minute kernel build above
-RUN /opt/build/bin/pip install -q /wheels/gsplat-*.whl \
-    && /opt/build/bin/python -c "from gsplat import csrc; print('gsplat kernels', csrc.__file__)"
-
-# ---- splatchar: the Orrun FX image plus everything the character jobs need
-FROM orrunfx AS splatchar
-ARG TORCH_INDEX
-COPY --from=gsplat-build /wheels /tmp/wheels
-# PyTorch first, the exact build gsplat was compiled against, so nothing later pulls another one.
-RUN /opt/venv/bin/pip install -q --no-cache-dir "torch==$(cat /tmp/wheels/torch-version.txt)" torchvision \
-      --index-url "$TORCH_INDEX" \
-    && /opt/venv/bin/pip install -q --no-cache-dir /tmp/wheels/gsplat-*.whl \
-    && rm -rf /tmp/wheels
-
-# Body model: Meta's MHR (Apache-2.0) and its LOD 1 assets (about 700 MB), read via MHR_ASSETS.
-ENV MHR_ASSETS=/opt/mhr-assets
-RUN /opt/venv/bin/pip install -q --no-cache-dir mhr \
-    && mkdir -p "$MHR_ASSETS" && cd "$MHR_ASSETS" && /opt/venv/bin/mhr-download-assets --lod 1 --dest "$MHR_ASSETS"
-
-# Every splatchar extra (look, splat, spike, mcp, dev and any a phase adds). Rebuilt when the
-# character pyproject changes; the heavy layers above are not.
-COPY packages/splatchar/pyproject.toml /tmp/splatchar.toml
-RUN /opt/venv/bin/python -c "import tomllib; p=tomllib.load(open('/tmp/splatchar.toml','rb'))['project']; print('\n'.join(sorted(set(p['dependencies']+[d for ds in p.get('optional-dependencies',{}).values() for d in ds]))))" > /tmp/req.txt \
-    && cat /tmp/req.txt \
-    && /opt/venv/bin/pip install -q --no-cache-dir -r /tmp/req.txt --extra-index-url "$TORCH_INDEX" \
-    && rm /tmp/req.txt /tmp/splatchar.toml \
-    && /opt/venv/bin/python -c "import torch, warp, gsplat, mhr, pxr; from gsplat import csrc; print('torch', torch.__version__, 'cuda', torch.version.cuda)"

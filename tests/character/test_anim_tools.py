@@ -10,7 +10,6 @@ import time
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 
 from orrunfx_testing import check_speed
 
@@ -23,8 +22,8 @@ G, FPS = 9.81, 24.0
 
 @pytest.fixture(scope="module")
 def biped(tmp_path_factory):
-    from splatchar.package import publish
-    from splatchar.rig import build_plan
+    from orrunfx.character.core.package import publish
+    from orrunfx.character.core.rig import build_plan
 
     return str(publish(build_plan("biped").character, str(tmp_path_factory.mktemp("biped")), note="biped").path)
 
@@ -781,7 +780,7 @@ def test_many_live_characters_keep_their_in_betweens(engine, biped):
 
 
 def test_a_mid_drag_solve_keeps_up_with_the_hand(biped):
-    from splatchar.rig import fullbody as FB
+    from orrunfx.character.core.rig import fullbody as FB
 
     lim = rig_limits(biped)
     q = np.zeros(lim.D)

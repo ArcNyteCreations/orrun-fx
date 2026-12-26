@@ -195,7 +195,7 @@ def ice_thickness(surface_temperature: float, seconds: float) -> float:
 def _surface_tiles(f: FieldModel, st, lo_d: float, hi_d: float) -> list:
     """Band tiles that hold any point whose distance to ``f`` is within [lo_d, hi_d] (tested at tile centres,
     so whole tiles are skipped cheaply)."""
-    from splatchar.model.band import SPAN
+    from .core.band import SPAN
 
     lo, hi = f.bounds()
     keys = st.tiles_near(lo - hi_d - SPAN * st.cell, hi + hi_d + SPAN * st.cell)
@@ -214,7 +214,7 @@ def ice_coat(f: FieldModel, name: str, thickness: float, cell: float = 0.002, wa
     """``f`` coated in ice ``thickness`` thick [m] (where water reached it: ``water`` = (points (N, 3), masses
     (N,)) caps it at the ice that water makes, spread over ``spread`` metres of surface). Returns the field and
     stats (tiles, band bytes, thickest)."""
-    from splatchar.model.band import BandStore
+    from .core.band import BandStore
 
     from ..destruction.materials import structural
 
@@ -269,7 +269,7 @@ def solid_from_points(points: np.ndarray, masses: np.ndarray, density: float, na
                       spacing: float | None = None) -> tuple[FieldModel, dict]:
     """A solid part from frozen liquid particles: the mass ``masses.sum()`` at ``density`` (the solid's), the
     surface where the spread-out particles hold exactly that volume. Returns the field and stats."""
-    from splatchar.model.band import SPAN, BandStore
+    from .core.band import SPAN, BandStore
 
     x = np.asarray(points, np.float64).reshape(-1, 3)
     m = np.asarray(masses, np.float64).reshape(-1)

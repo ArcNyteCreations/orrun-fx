@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 pytest.importorskip("warp")
-pytest.importorskip("splatchar")
 
 from orrunfx.character import grown_bench as B  # noqa: E402
 from orrunfx.character import grown_hand as G  # noqa: E402
@@ -38,7 +37,7 @@ def test_skin_covers_every_bone_at_rest(model):
 
 
 def test_trait_change_regrows_bones_live(member):
-    from splatchar.grown import GrownHand, hand_params
+    from orrunfx.character.core.grown import GrownHand, hand_params
 
     p = G.member_params(member)
     GrownHand.grow(p)

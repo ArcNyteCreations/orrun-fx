@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar.model.band")
+pytest.importorskip("orrunfx.fields.core.band")
 
 from orrunfx.core import nodegraph as G
 from orrunfx.core.commands import CommandError, Engine

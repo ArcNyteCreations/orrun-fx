@@ -159,7 +159,7 @@ def hue(v: np.ndarray, degrees: float, saturation: float, brightness: float) -> 
 
 def cells(samples, t: dict) -> np.ndarray:
     """3D cells about a jittered point a grid cell: 0 at the point (distance), 0 on the cracks (edges), or a shade a cell."""
-    from splatchar.paint.noise import _hash3
+    from .core.noise import _hash3
 
     scale, rnd, seed = float(t["scale"]), float(t["random"]), int(t["seed"])
     out = np.zeros(len(samples))
@@ -186,7 +186,7 @@ def drips(samples, t: dict) -> np.ndarray:
     Space across the way down is cut into cells of a few widths; each may hold a line of runs one under the other, that
     starts at its own height. A run is as wide as it is whichever way the wall faces, and shows only on surfaces that
     something could run down."""
-    from splatchar.paint.noise import _hash3
+    from .core.noise import _hash3
 
     down = np.asarray(t["direction"], np.float64)
     down = down / max(np.linalg.norm(down), 1e-12)

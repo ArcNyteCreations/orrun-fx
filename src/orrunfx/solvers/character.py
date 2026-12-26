@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Character solver: anatomical characters (packages/splatchar) inside an Orrun FX simulation.
+"""Character solver: anatomical characters (``orrunfx.character.core``) inside an Orrun FX simulation.
 
-Each character owns a :class:`splatchar.flesh.solver.FleshSolver`: the anatomy field (bones, muscles,
+Each character owns a :class:`orrunfx.character.core.flesh.solver.FleshSolver`: the anatomy field (bones, muscles,
 fat), the skin sheet sliding over it and any rigid implants. The skeleton follows the character's pose
 keys; the solver runs one flesh frame per scene frame, at the scene's frame rate, with the flesh
 solver's own substeps (fat jiggle and skin slide are stiff, and they never couple back).
@@ -91,7 +91,7 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     """What the live flesh leaves out: (``points`` placed in the scene, with the face of time ``t`` on them; the hair, brows and lashes as
     viewport segments or None). The hair rides the head and does not swing: nothing is simulated.
     ``root``: where the Pose tool has the body (None: where its keys do)."""
-    from splatchar.flesh.pose import world_from_spec
+    from ..character.core.flesh.pose import world_from_spec
 
     from ..character import hairdo
     from ..character.armory import under_helm
@@ -134,7 +134,7 @@ def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, n
     """The outfit and the armor in a pose shown live: (their pieces as the viewports' cloth, the skin points hidden under
     them), or None. ``euler``: as it is drawn (``worn_pose``).
     ``root`` as in ``live_head``."""
-    from splatchar.flesh.pose import world_from_spec
+    from ..character.core.flesh.pose import world_from_spec
 
     from ..character import armory, wardrobe
 
@@ -286,7 +286,7 @@ def _channels_at(c: Character, t: float, lim) -> dict[str, np.ndarray]:
         lim = rig_limits(c.package)
         if lim is None:
             return out
-    from splatchar.rig import control
+    from ..character.core.rig import control
 
     q = _key_dofs(lim, _Pose({j: a for j, (a, _b, _w) in spans.items()}))
     qb = _key_dofs(lim, _Pose({j: b for j, (_a, b, _w) in spans.items()}))
@@ -313,7 +313,7 @@ class _Pose:
 def _limited_blend(lim, a, b, w: float) -> dict[str, np.ndarray]:
     """Euler of every joint with degrees of freedom: the keys blended in DOF space, projected into limits.
     Keyed frames go the same way, so a key the rig cannot make exactly (or past a limit) does not pop."""
-    from splatchar.rig import control
+    from ..character.core.rig import control
 
     qa = _key_dofs(lim, a)
     q = qa if w <= 0.0 else (1.0 - w) * qa + w * _key_dofs(lim, b)
@@ -340,7 +340,7 @@ def pose_dofs(lim, pose: dict) -> np.ndarray:
     """``control.dofs_of`` of a key pose ({joint: [x, y, z]}), kept on ``lim`` by the pose's values."""
     from collections import OrderedDict
 
-    from splatchar.rig import control
+    from ..character.core.rig import control
 
     memo = lim.__dict__.setdefault("_orrun_key_dofs", OrderedDict())
     sig = _pose_sig(pose)
@@ -361,7 +361,7 @@ def warm_pose_dofs(lim, poses: list[dict]) -> np.ndarray:
     """(N, D) ``pose_dofs`` of many key poses, the ones not kept yet worked out in one batch (an import's keys)."""
     from collections import OrderedDict
 
-    from splatchar.rig import control
+    from ..character.core.rig import control
 
     memo = lim.__dict__.setdefault("_orrun_key_dofs", OrderedDict())
     sigs = [_pose_sig(p) for p in poses]
@@ -392,7 +392,7 @@ def _dof_joint_names(lim) -> list[str]:
 
 MOTION_TAIL = 12  # frames worked out past the last key (the body settles); later frames hold the last
 _MOTION: dict = {}  # (package, file time, keys, muscle keys, fps) -> (names, (T, M) activations)
-_ACTIVATION: dict = {}  # (package, file time) -> splatchar Activation
+_ACTIVATION: dict = {}  # (package, file time) -> its Activation
 _MOTION_LOCK = threading.Lock()
 
 
@@ -454,8 +454,8 @@ def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list
         hit = _MOTION.get(sig)
         if hit is not None:
             return hit
-        from splatchar.rig import control
-        from splatchar.rig.activation import Activation
+        from ..character.core.rig import control
+        from ..character.core.rig.activation import Activation
 
         act = _ACTIVATION.get(pkg)
         if act is None:
@@ -489,8 +489,8 @@ def rig_limits(package: str):
     with _LIMITS_LOCK:  # the sim thread and the UI ask for it; build each once
         lim = _LIMITS.pop(key, None)
         if lim is None:
-            from splatchar.package import read_character
-            from splatchar.rig.limits import JointLimits
+            from ..character.core.package import read_character
+            from ..character.core.rig.limits import JointLimits
 
             lim = JointLimits(read_character(path))
         _LIMITS[key] = lim  # most recently used last
@@ -505,10 +505,10 @@ _LIMITS: dict = {}
 
 
 def load_character(c: Character):
-    """The splatchar Character of a scene character, read from its package (cached by path and file time)."""
+    """The Character of a scene character, read from its package (cached by path and file time)."""
     import os
 
-    from splatchar.package import read_character
+    from ..character.core.package import read_character
 
     path = os.path.abspath(c.package)
     key = (path, os.path.getmtime(path))
@@ -529,7 +529,7 @@ def check_character(c: Character) -> dict:
     import os
 
     if not os.path.isfile(c.package):
-        raise ValueError(f"character {c.name!r}: no package at {c.package!r} (make one with char_create_mhr_character)")
+        raise ValueError(f"character {c.name!r}: no package at {c.package!r} (make one with new_character)")
     try:
         ch = load_character(c)
     except Exception as e:  # noqa: BLE001 - any read failure is the package's fault, report it
@@ -539,7 +539,7 @@ def check_character(c: Character) -> dict:
         unknown = sorted(set(k.pose) - joints)
         if unknown:
             raise ValueError(f"character {c.name!r}: no joints named {unknown[:5]} in {ch.name}")
-    from splatchar.flesh.solver import FleshSettings
+    from ..character.core.flesh.solver import FleshSettings
 
     try:
         if c.tier == "tissue":
@@ -565,7 +565,7 @@ def _skin_count(ch) -> int:
 @dataclass
 class _Run:
     obj: Character
-    ch: Any  # splatchar's Character
+    ch: Any  # the character core's Character
     flesh: Any  # and its FleshSolver
     frame: int = 0
     offset: np.ndarray = field(default_factory=lambda: np.zeros(3))
@@ -691,7 +691,7 @@ class CharacterSolver:
         self._activity_reset()
 
     def build(self, scene: Scene, device: str) -> None:
-        from splatchar.flesh.solver import FleshSettings, FleshSolver
+        from ..character.core.flesh.solver import FleshSettings, FleshSolver
 
         from ..character.face import find as find_face
 
@@ -931,7 +931,7 @@ class CharacterSolver:
         return out
 
     def _pose(self, run: _Run, t: float) -> None:
-        from splatchar.flesh.pose import world_from_spec
+        from ..character.core.flesh.pose import world_from_spec
 
         from ..character.face import plays, turned, weights_at
 
@@ -1007,7 +1007,7 @@ class CharacterSolver:
 
     @staticmethod
     def _skinned_body(run: _Run, world) -> np.ndarray:
-        from splatchar.skinning import lbs
+        from ..character.core.skinning import lbs
 
         body = run.ch.body
         if body.joint_indices is None or world is None:
@@ -1163,7 +1163,7 @@ class CharacterSolver:
         if posed is None:
             z = np.zeros((0, 3))
             return {"centres": z, "normals": z, "radii": np.zeros((0, 2)), "albedo": z, "opacity": np.zeros(0)}
-        from splatchar.splats import quat_to_matrix
+        from ..character.core.splats import quat_to_matrix
 
         pos, quat, scale, s = posed
         return {"centres": pos, "normals": quat_to_matrix(quat)[:, :, 2], "radii": scale[:, :2],
@@ -1200,13 +1200,13 @@ class CharacterSolver:
         s = run.ch.splats
         if s is None or len(s) == 0:
             return None
-        from splatchar.splats import SplatSet, pose
+        from ..character.core.splats import SplatSet, pose
 
         pts = run.flesh.points()
         if isinstance(s, SplatSet):
             pos, quat, scale = pose(run.ch.body.points, pts, s)[:3]
         else:
-            from splatchar.sheet import pose_sheet_splats
+            from ..character.core.sheet import pose_sheet_splats
 
             pos, quat, scale, _ = pose_sheet_splats(run.ch.sheet, pts, run.flesh.normals(), s)
         return pos + run.offset, quat, scale, s

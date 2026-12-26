@@ -38,8 +38,8 @@ def ref():
 @pytest.fixture(scope="module")
 def body():
     """(package, one in seven of its smooth skin's triangles as points ``values`` reads)."""
-    from splatchar.grown.creator import random_genome
-    from splatchar.package import read_character
+    from orrunfx.character.core.grown.creator import random_genome
+    from orrunfx.character.core.package import read_character
 
     from orrunfx.character.creator_commands import build_package
 

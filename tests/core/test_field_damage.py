@@ -13,7 +13,7 @@ from orrunfx_testing import assert_fast
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.fields import damage as D
 
-pytest.importorskip("splatchar.model")
+pytest.importorskip("orrunfx.fields.core")
 
 
 def _plate(e: Engine, size=(1.0, 0.02, 1.0), res=128) -> None:
@@ -40,7 +40,7 @@ def _capsule(p, a, b, r):
 
 # -- the field core ---------------------------------------------------------------------------------------------
 def test_cuts_are_exact_near_the_surface_and_never_overestimate_far_away():
-    from splatchar.model.recipe import Recipe
+    from orrunfx.fields.core.recipe import Recipe
 
     rng = np.random.default_rng(1)
     cuts = [[*a, *(a + rng.normal(size=3) * 0.05), r] for a, r in zip(rng.uniform(-0.4, 0.4, (300, 3)),
@@ -49,7 +49,7 @@ def test_cuts_are_exact_near_the_surface_and_never_overestimate_far_away():
                root="d")  # fmt: skip
     p = rng.uniform(-0.55, 0.55, (40_000, 3))
     cut = np.min([_capsule(p, np.array(c[:3]), np.array(c[3:6]), c[6]) for c in cuts], axis=0)
-    from splatchar.model import sdf
+    from orrunfx.fields.core import sdf
 
     box = sdf.box(p, [1, 1, 1])
     true = np.maximum(box, -cut)
@@ -61,7 +61,7 @@ def test_cuts_are_exact_near_the_surface_and_never_overestimate_far_away():
 
 
 def test_dents_push_in_by_their_depth_and_keep_a_valid_distance_bound():
-    from splatchar.model.recipe import Recipe
+    from orrunfx.fields.core.recipe import Recipe
 
     dents = [[0, 0.5, 0, 0, -1, 0, 0.1, 0.03], [0.12, 0.5, 0, 0, -1, 0, 0.08, 0.02]]
     r = Recipe(nodes={"b": {"kind": "box", "size": [1, 1, 1]}, "d": {"kind": "damage", "child": "b", "dents": dents}},
@@ -82,7 +82,7 @@ def test_dents_push_in_by_their_depth_and_keep_a_valid_distance_bound():
 
 
 def test_bad_damage_is_refused_with_a_reason():
-    from splatchar.model.recipe import RecipeError, check_node
+    from orrunfx.fields.core.recipe import RecipeError, check_node
 
     nodes = {"b": {"kind": "box", "size": [1, 1, 1]}}
     for bad, words in (({"cuts": [[0, 0, 0, 1, 1, 1, 0]]}, "radius"), ({"dents": [[0, 0, 0, 0, 0, 0, 1, 0.1]]}, "direction"),
@@ -191,7 +191,7 @@ def test_fs1_gate_a_thousand_bullet_holes_and_fifty_dents():
     """FS1 gate: 1,000 holes and 50 dents on a hull plate cost under 50 MB; re-meshing it at 256 cells takes
     under 3 s; every hole clear of the others is the bullet's size within half a cell (9 mm holes are 2.2 cells
     across: dual contouring keeps features of two cells and more)."""
-    from splatchar.model.recipe import _cut_grid, _dent_grid
+    from orrunfx.fields.core.recipe import _cut_grid, _dent_grid
 
     e = Engine()
     _plate(e, size=(1.0, 0.02, 1.0), res=256)
@@ -214,7 +214,7 @@ def test_fs1_gate_a_thousand_bullet_holes_and_fifty_dents():
     tree = cKDTree(xz)
     gap, _ = tree.query(xz, 2)
     dents = np.array([d["at"] for d in edits if d["kind"] == "dent"])[:, [0, 2]]
-    from splatchar.model.recipe import DENT_REACH
+    from orrunfx.fields.core.recipe import DENT_REACH
 
     # rims of neighbouring holes do not touch, and the plate around it is flat (not in a dent)
     clear = (gap[:, 1] > 2 * 0.0045 + 4 * cell) & (cKDTree(dents).query(xz)[0] > DENT_REACH * 0.04 + 0.0045)

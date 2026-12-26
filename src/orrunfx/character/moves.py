@@ -5,7 +5,7 @@ A motion here is an ``Acting``: per frame, what each part of the person does and
 hips are, which way they face, the lean of the trunk, the directions of upper arms, forearms and hands, where the ball of
 each foot is and whether it stands. ``carry`` makes one from a captured clip in the measures of the character's own body,
 ``now`` reads one off the pose a character is in, ``join``, ``walk``, ``turn`` and ``sit`` make new ones, and ``fit`` turns
-it into poses inside the body's joint limits (``splatchar.rig.control.solve_frames``). Metres, Z up, facing -Y, in the
+it into poses inside the body's joint limits (``orrunfx.character.core.rig.control.solve_frames``). Metres, Z up, facing -Y, in the
 character's own space (its ``position`` not counted). Left is index 0."""
 
 from __future__ import annotations
@@ -13,11 +13,13 @@ from __future__ import annotations
 import dataclasses
 import json
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+
+from .arm_room import _joined, _turned, aimed, limited, steady
 
 DATA = Path(__file__).parent / "data" / "motions"
 SIDES = ("l", "r")
@@ -102,7 +104,7 @@ def rz(a) -> np.ndarray:
 
 def _least_turn(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """(F, 3, 3) the least turns taking directions ``a`` to ``b``."""
-    from splatchar.rig.retarget import _turn_many
+    from .core.rig.retarget import _turn_many
 
     return _turn_many(a, b)
 
@@ -276,6 +278,16 @@ class Body:
             q[0, k] = 10.0
             j = self.ix["l_ball"]
             self.toes = float(np.sign((lim.world(q)[0][0, j] @ self.R0[j].T @ [0.0, -1.0, 0.0])[2])) or 1.0
+
+    @cached_property
+    def room(self):
+        """What keeps the arms out of the trunk (``arm_room.ArmRoom``); None for a character without a skin."""
+        from .arm_room import ArmRoom
+
+        try:
+            return ArmRoom(self.lim)
+        except ValueError:
+            return None
 
     def pair(self, joint: str) -> np.ndarray:
         return self.t0[[self.ix[f"l_{joint}"], self.ix[f"r_{joint}"]]]
@@ -906,8 +918,8 @@ def fit(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(poses (F, D) degrees, roots (F, 4) x, y, z, yaw in degrees, which feet stand (F, 2)) of the character doing ``a``. ``first``: (the pose it is in
     before, frames over which what is left of it goes)."""
-    from splatchar.rig.control import Goal, solve_frames
-    from splatchar.rig.retarget import pelvis_drop
+    from .core.rig.control import Goal, solve_frames
+    from .core.rig.retarget import pelvis_drop
 
     lim, F, ix = b.lim, len(a), b.ix
     G = lambda j, chain, weight=1.0, offset=(0.0, 0.0, 0.0): Goal(
@@ -1013,22 +1025,42 @@ def fit(
         go([G(c, 2, 1.0, base + lead @ face), G(c, 2, 0.7, base + lead @ top)], [t + 0.15 * on, t + 0.15 * crown], 12)
     even({"c_neck", "c_head"}, 0.8)
     # shoulders, arms and hands
-    for k, s in enumerate(SIDES):
-        s3, sh = ix["c_spine3"], ix[f"{s}_uparm"]
-        rw, t = lim.world(Q, joints=[sh])
-        axis = rw[:, s3] @ (b.R0[s3].T @ Z)
-        go([G(f"{s}_uparm", 1)], [t[:, sh] + np.clip(a.lift[:, k], -0.02, 0.07)[:, None] * axis], 6)
-        t = lim.world(Q, joints=[sh])[1]
-        upper, fore, hand, thumb = turn(a.upper[:, k]), turn(a.fore[:, k]), turn(a.hand[:, k]), turn(a.thumb[:, k])
-        elbow = t[:, sh] + b.arm * upper
+    out_by = np.zeros((F, 2, 3, 3))  # how far each upper arm, forearm and whole arm is turned out of the trunk
+    costs_of: list = [None, None]
+    starts: list = [None, None]
+
+    def arm(k, at=None, cost=None):
+        """Solve an arm (of the frames ``at``)."""
+        nonlocal Q
+        s = SIDES[k]
+        t = lim.world(Q, joints=[ix[f"{s}_uparm"]])[1]
+        upper, fore, hand, thumb = (turn(v[:, k]) for v in (a.upper, a.fore, a.hand, a.thumb))
+        elbow = t[:, ix[f"{s}_uparm"]] + b.arm * upper
         wrist = elbow + b.forearm * fore
+        if out_by[:, k].any():  # the elbow goes out, the hand stays where it was as far as the trunk lets it
+            elbow += b.arm * (np.einsum("fab,fb->fa", _turned(out_by[:, k, 0]), upper) - upper)
+            to = _turned(out_by[:, k, 1]) @ aimed(fore, wrist - elbow)
+            fore, hand, thumb = (np.einsum("fab,fb->fa", to, x) for x in (fore, hand, thumb))
+            whole = _turned(out_by[:, k, 2])
+            sh = t[:, ix[f"{s}_uparm"]]
+            elbow = sh + np.einsum("fab,fb->fa", whole, elbow - sh)
+            fore, hand, thumb = (np.einsum("fab,fb->fa", whole, x) for x in (fore, hand, thumb))
+            wrist = elbow + b.forearm * fore
         w0, m0, i0 = (b.t0[ix[f"{s}_{n}"]] for n in ("wrist", "middle1", "index1"))
         hx = _unit(m0 - w0)
         hy = _across(i0 - m0, hx)
         thumb = _across(thumb, hand)
         ind = (i0 - w0) @ hx, (i0 - w0) @ hy
-        go([G(f"{s}_lowarm", 1, 0.6), G(f"{s}_wrist", 2), G(f"{s}_middle1", 3, 0.3), G(f"{s}_index1", 3, 0.6)],
-           [elbow, wrist, wrist + b.palm * hand, wrist + ind[0] * hand + ind[1] * thumb], 24)  # fmt: skip
+        return go([G(f"{s}_lowarm", 1, 0.6), G(f"{s}_wrist", 2), G(f"{s}_middle1", 3, 0.3), G(f"{s}_index1", 3, 0.6)],
+                  [elbow, wrist, wrist + b.palm * hand, wrist + ind[0] * hand + ind[1] * thumb], 24, at, cost)  # fmt: skip
+
+    for k, s in enumerate(SIDES):
+        s3, sh = ix["c_spine3"], ix[f"{s}_uparm"]
+        rw, t = lim.world(Q, joints=[sh])
+        axis = rw[:, s3] @ (b.R0[s3].T @ Z)
+        go([G(f"{s}_uparm", 1)], [t[:, sh] + np.clip(a.lift[:, k], -0.02, 0.07)[:, None] * axis], 6)
+        starts[k] = Q.copy()
+        costs_of[k] = arm(k)
         if a.fist[:, k].any():
             bend = {}
             for f in ("index", "middle", "ring", "pinky"):
@@ -1036,7 +1068,44 @@ def fit(
                     if (n := b.dof.get((f"{s}_{f}{i + 1}", "flexion"))) is not None:
                         bend[n] = deg * a.fist[:, k]
             Q = _set(lim, Q, bend)
-    even({f"{s}_{n}" for s in SIDES for n in ("clavicle", "uparm", "lowarm", "wrist")}, 0.8)
+    even({f"{s}_{n}" for s in SIDES for n in ARMS}, 0.8)
+
+    def jumps(k):
+        """The most the elbow or the wrist changes its speed from one frame to the next, in metres a frame."""
+        j = [ix[f"{SIDES[k]}_lowarm"], ix[f"{SIDES[k]}_wrist"]]
+        t = lim.world(Q, joints=j)[1][:, j]
+        return float(np.linalg.norm(np.diff(t, 2, axis=0), axis=-1).max()) if F > 2 else 0.0
+
+    solved = Q.copy()
+    even_to = [0.0, 0.0]
+    best: list = [None, None]  # per arm (how far it is in, its angles)
+    hit = [0, 1]
+    for turn_ in range(ROOM_TRIES + 1 if b.room is not None and ROOM_TRIES else 0):
+        more, inside = b.room.turns(Q, turn_ > 0, tuple(hit))  # what an elbow can't do, the whole arm does
+        for k in tuple(hit):
+            mine = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{SIDES[k]}_" and j[2:] in ARMS]
+            bad, jump = float((inside[:, k] ** 2).sum()), jumps(k)
+            even_to[k] = even_to[k] or max(1.5 * jump, 0.015)
+            if best[k] is None or (bad < best[k][0] and jump < even_to[k]):  # an arm that jumps is worse than one that touches
+                best[k] = bad, mine, Q[:, mine].copy()
+            if inside[:, k].max() < 0.002:
+                hit.remove(k)
+        if not hit or turn_ == ROOM_TRIES:
+            break
+        for k in hit:
+            was = out_by[:, k].copy()
+            for i in range(3):
+                out_by[:, k, i] = limited(_joined(steady(more[:, k, i], fps), out_by[:, k, i]))
+            # from halfway to the pose the first solve found: at that pose itself frames stay stuck at a limit, and the
+            # arm jumps between them and the others
+            new = np.flatnonzero(np.abs(out_by[:, k] - was).max((1, 2)) > 1e-5)
+            mine = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{SIDES[k]}_" and j[2:] in ARMS]
+            Q[np.ix_(new, mine)] = 0.5 * (starts[k] + solved)[np.ix_(new, mine)]
+            costs_of[k] = arm(k, new, costs_of[k])
+        even({f"{SIDES[k]}_{n}" for k in hit for n in ARMS}, 0.8)
+    for _bad, mine, q in filter(None, best):  # (each joint keeps its own limits, so the arms can come from different rounds)
+        solved[:, mine] = q
+    Q = solved
     # hands meant for something near the floor: knees bend until they get there
     t = lim.world(Q, joints=[ix["l_wrist"], ix["r_wrist"]])[1][:, [ix["l_wrist"], ix["r_wrist"]], 2] + root[:, 2:3]
     sink = (np.clip((0.55 * b.leg - a.low) / (0.2 * b.leg), 0.0, 1.0) * np.maximum(t - a.low, 0.0)).max(1)
@@ -1213,6 +1282,8 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, firs
 
 MISS = 0.006  # metres
 TRIES = 7  # rounds of finding places the feet can stand
+ARMS = ("clavicle", "uparm", "lowarm", "wrist")
+ROOM_TRIES = 4  # rounds of turning the arms out of the trunk
 LEGS = ("upleg", "lowleg", "talocrural", "subtalar", "ball")
 
 

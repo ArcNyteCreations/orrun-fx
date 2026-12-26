@@ -20,8 +20,6 @@ from orrunfx.components import manifest
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "orrunfx"
-# workspace packages count too: once the app imports them, what they download is Orrun FX's download
-PACKAGES = [ROOT / "packages" / "splatchar" / "src" / "splatchar"]
 NETWORK = re.compile(r"\burlopen\(|\burlretrieve\(|\brequests\.(get|post|Session)\b|\bhttpx\.|"
                      r"\bhf_hub_download\(|\bsnapshot_download\(|\bfrom_pretrained\(|\bhttp\.client\b|\bwget\b|\bcurl\s+-|"  # curl the command (curl -fsSL ...), not hair curl
                      r"git\+https://|\bgit clone\b")
@@ -57,16 +55,16 @@ def _imported_downloaders(p: Path, mod: str, downloading: set[str]) -> list[str]
 
 def downloading_modules() -> dict[str, list[str]]:
     hits = {}
-    for p in sorted(p for d in (SRC, *PACKAGES) for p in d.rglob("*.py")):
+    for p in sorted(SRC.rglob("*.py")):
         lines = [f"{i}: {ln.strip()}" for i, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
                  if NETWORK.search(ln) and not ln.lstrip().startswith("#")]
         if lines:
-            base = next(d for d in (SRC, *PACKAGES) if p.is_relative_to(d)).parent
+            base = SRC.parent
             mod = ".".join(p.relative_to(base).with_suffix("").parts)
             hits[mod.removesuffix(".__init__")] = lines
     direct = set(hits)
-    for p in sorted(p for d in (SRC, *PACKAGES) for p in d.rglob("*.py")):
-        base = next(d for d in (SRC, *PACKAGES) if p.is_relative_to(d)).parent
+    for p in sorted(SRC.rglob("*.py")):
+        base = SRC.parent
         mod = ".".join(p.relative_to(base).with_suffix("").parts).removesuffix(".__init__")
         if mod not in direct and (lines := _imported_downloaders(p, mod, direct)):
             hits[mod] = lines

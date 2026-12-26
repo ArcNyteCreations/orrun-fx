@@ -1,6 +1,8 @@
 # Field modeling (spike)
 
-Status: 12 December 2026, spike. Code in `src/splatchar/model/`, commands `model_*` on the CLI and MCP server, experiments in `scripts/field_spike.py`. The research that led here is [research/field-modeling.md](research/field-modeling.md).
+> Taken out on 2026-12-26 (owner): the `model_*` commands, the splat export of models and the experiment scripts. This page keeps the method and the measurements.
+
+Status: 12 December 2026, spike. Code in `src/orrunfx/fields/core/`, commands `model_*` on the CLI and MCP server, experiments in `scripts/field_spike.py`. The research that led here is [research/field-modeling.md](research/field-modeling.md).
 
 A field model is a **recipe**: named shapes and operations in a tree, saved as `.splatmodel.json` with an undoable edit history. The recipe is the source of truth. Meshes, surfels and pictures are all made from it at whatever resolution is asked for, and none of them can have flipped normals, holes or broken booleans, because the field is always one closed solid.
 

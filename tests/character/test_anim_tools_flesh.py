@@ -15,7 +15,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("scipy")
 
 from orrunfx.character import motion as M

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Deform nodes: Simple Deform (bend, twist, taper, stretch), Wave, Lattice, Texture Displace and Shrinkwrap.
 
-Each is a domain warp on the field (splatchar ``deform`` kind), so the result stays a distance bound and the
+Each is a domain warp on the field (the field core's ``deform`` kind), so the result stays a distance bound and the
 whole chain stays editable. Bend and twist angles cover the input's length along the axis, as in Blender's
 Simple Deform; the lattice box fits the input's bounds. docs/FIELD_MODELING.md "Deforms".
 """

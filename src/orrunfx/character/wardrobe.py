@@ -198,7 +198,7 @@ class Body:
 def body_of(package: str) -> Body:
     """The body a package's clothes are cut from. For a person it is the whole surface their base layer was cut from, too:
     it is worked out again here and not kept or drawn."""
-    from splatchar.package import read_character
+    from .core.package import read_character
 
     from ..core.character_view import vertex_normals
     from ..scene.usd_character import triangulate
@@ -824,7 +824,7 @@ class Outfit:
         return out
 
     def __post_init__(self):
-        from splatchar.bodyrig.weights import strongest
+        from .core.bodyrig.weights import strongest
 
         self.strong = [strongest(np.asarray(p.weights, float)) for p in self.pieces]
 
@@ -979,7 +979,7 @@ def _body(package: str, _stamp: int) -> Body:
 
 @lru_cache(maxsize=12)
 def _make(package: str, stamp: int, settings: str) -> Outfit:
-    from splatchar.package import read_character
+    from .core.package import read_character
 
     from ..core.character_view import vertex_normals
 

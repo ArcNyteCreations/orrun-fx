@@ -38,7 +38,7 @@ def painted(vk):
 
 
 def test_g7_presets_write_what_each_app_wants(painted, tmp_path):
-    from splatchar.paint.exr import read_exr
+    from orrunfx.paint.core.exr import read_exr
 
     from orrunfx.core.commands import CommandError
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compact splats (core/splatstore.py): the pack kernels, the round-trip error gate,
-memory per splat, hair kept apart, the splatchar converter, LOD and a small render against the originals."""
+memory per splat, hair kept apart, the character core converter, LOD and a small render against the originals."""
 
 
 import numpy as np
@@ -94,7 +94,7 @@ def test_memory_per_splat_against_splatset():
     q16 = SplatStore.pack(p, s, r, c, o, positions="q16")
     assert f32.bytes_per_splat == 32.0
     assert q16.bytes_per_splat <= 26.0 + 24 * 8 / n
-    from splatchar.splats import SplatSet
+    from orrunfx.character.core.splats import SplatSet
 
     ss = SplatSet(np.zeros((n, 3), np.int64), np.zeros((n, 3)), np.zeros(n), np.zeros((n, 4)), np.zeros((n, 3)),
                   np.zeros(n), np.zeros((n, 3)), np.zeros(n), np.zeros(n), np.zeros((n, 3)))
@@ -155,8 +155,8 @@ def test_store_chunks_match_lod_quantize():
 
 # -- converter --------------------------------------------------------------------------------------------
 def _body():
-    """A bumpy 12 x 12 sheet as a stand-in body, and splats bound to it with splatchar's own bind()."""
-    from splatchar.splats import bind
+    """A bumpy 12 x 12 sheet as a stand-in body, and splats bound to it with the character core's own bind()."""
+    from orrunfx.character.core.splats import bind
 
     g = np.linspace(0, 1, 12)
     x, y = np.meshgrid(g, g)
@@ -177,7 +177,7 @@ def _body():
 
 @pytest.mark.parametrize("posed", [False, True])
 def test_from_splatset_leaves_binding_alone_and_matches_pose(posed):
-    from splatchar.splats import pose
+    from orrunfx.character.core.splats import pose
 
     pts, ss = _body()
     before = {k: v.copy() for k, v in vars(ss).items() if isinstance(v, np.ndarray)}

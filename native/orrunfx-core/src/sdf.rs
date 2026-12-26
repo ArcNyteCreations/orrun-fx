@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Field recipes (splatchar.model.recipe) evaluated natively: the primitive SDF tree the brick build samples.
+//! Field recipes (orrunfx.fields.core.recipe) evaluated natively: the primitive SDF tree the brick build samples.
 //!
 //! Python compiles a recipe into a flat program (orrunfx/unified/sdf_native.py `compile_model`): one JSON
 //! node per recipe node, children by index, transforms as the recipe's own rotation matrices, and the

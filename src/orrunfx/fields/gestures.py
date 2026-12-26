@@ -8,7 +8,7 @@ joins the two shapes (or the shape's own corner radius), a slot adds a capsule c
 cut splits a box node into two that can be pulled on their own. Everything stays editable in the parameters,
 the handles and by agents, and each gesture is one undo step (the Engine commands in fields/commands.py).
 
-This is the graph-side twin of ``splatchar.model.gesture`` (which edits a bare recipe by pixel); the edge
+This is the graph-side twin of ``orrunfx.fields.core.gesture`` (which edits a bare recipe by pixel); the edge
 analysis (``edge_at``) and the polarity walk are shared with it.
 """
 
@@ -25,12 +25,9 @@ SHAPES = ("field_box", "field_sphere", "field_cylinder", "field_capsule", "field
 
 
 def _gesture():
-    try:
-        from splatchar.model import gesture
+    from .core import gesture
 
-        return gesture
-    except ImportError as e:  # pragma: no cover - splatchar ships with orrun-fx
-        raise FieldError("field gestures need the splatchar package") from e
+    return gesture
 
 
 def node_of(graph: dict, shape: str) -> str:
@@ -54,7 +51,7 @@ def hit(f: FieldModel, origin, direction) -> tuple[np.ndarray, str]:
 
 
 def _frame(p: dict) -> np.ndarray:
-    from splatchar.model import sdf
+    from .core import sdf
 
     return sdf.rotation_matrix(p.get("rotation", (0.0, 0.0, 0.0)))
 
@@ -201,7 +198,6 @@ def slot(f: FieldModel, a_ray: tuple, b_ray: tuple, width: float, depth: float) 
     deep into the surface, round-ended and round-bottomed like a ball end mill cuts it: the Field Box
     parameters of the cutter (centre on the surface, rotation, size, corner radius = half the width). The box
     reaches as far above the surface as below, so it always opens the slot to the outside."""
-    _gesture()  # fail early without splatchar
     if not (width > 0 and depth > 0):
         raise FieldError("width and depth must be positive")
     pa, _ = hit(f, *a_ray)

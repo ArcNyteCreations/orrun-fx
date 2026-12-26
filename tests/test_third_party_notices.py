@@ -72,7 +72,7 @@ def test_overrides_name_packages_in_the_lock():
 
 
 def test_what_this_environment_would_ship_passes_the_audit(tmp_path):
-    """The app's installed requirements (without a frozen app: orrunfx[zozo] + splatchar, recursively) all have
+    """The app's installed requirements (without a frozen app: orrunfx[zozo] + the character core, recursively) all have
     an allowed licence and a licence text; the notices file names each one with its licence."""
     items = notices.python_items(POL, None) + notices.component_items(None) + notices.extra_items(POL)
     assert len(items) > 10

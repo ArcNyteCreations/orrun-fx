@@ -6,7 +6,7 @@ the skin (melanin and blood mottle). This patch gives both, without a render:
 
 - **skin colour** per texel: the member's base skin through ``skin_maps.values_at`` (the same region and mottle
   layers the stores are baked from) on flat skin, its diffuse albedo from the layered skin model
-  (``splatchar.family.skin_optics``, linear sRGB under D65). Skin values are smooth over a millimetre (the stores'
+  (``orrunfx.character.skin_optics``, linear sRGB under D65). Skin values are smooth over a millimetre (the stores'
   skin tiles are 0.5 mm), so they are made on a coarse grid and interpolated; the renderer's relief-to-colour
   coupling (``recipe.colour_coupling``) is applied per pixel;
 - **diffuse light** through the relief's normals low-passed over ``sss_mm`` (subsurface light rounds off relief
@@ -79,7 +79,7 @@ def albedo(values: np.ndarray, px: int, h: np.ndarray | None = None) -> np.ndarr
     relief ``h`` (px, px; mm) the renderer's relief-to-colour coupling (``recipe.colour_coupling``: furrows hold
     more melanin over less visible blood) is applied, interpolated between its no-relief and full-coupling ends."""
     from scipy.ndimage import zoom
-    from splatchar.family import skin_optics as so
+    from orrunfx.character import skin_optics as so
 
     from .. import recipe as R
 

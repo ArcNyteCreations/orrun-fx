@@ -23,7 +23,6 @@ def main() -> int:
     print("oidn install exit", r.returncode, flush=True)
     sys.path[:0] = [
         str(ROOT / "src"),
-        str(ROOT / "packages/splatchar/src"),
         str(ROOT / "experimental/orrun-render/src"),
     ]
     os.environ["PYTHONPATH"] = os.pathsep.join(sys.path[:3] + [os.environ.get("PYTHONPATH", "")])

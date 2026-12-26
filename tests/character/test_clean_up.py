@@ -50,13 +50,14 @@ def off(c, lim, true) -> float:
 
 
 def slide(c, lim, true) -> float:
-    """Millimetres a foot slides between landing and leaving, by when it stood in the recording: its part that moves least."""
+    """Millimetres a foot slides between landing and leaving, by when it stood in the recording: its part that moves least.
+    Not the two frames at either end: under the shake nothing can tell to the frame when a foot lifts."""
     now, worst = M.sample(c, true.frames, lim), 0.0
     on = M.contacts_of(c, lim, true)
     for f in M.feet(lim):
         for a, b in M.runs(on[f.joint]):
-            if b - a >= 4:
-                p = now.joints[a + 1 : b][:, f.ids, :2]
+            if b - a >= 6:
+                p = now.joints[a + 2 : b - 1][:, f.ids, :2]
                 worst = max(worst, float(np.linalg.norm(p - np.median(p, axis=0), axis=2).max(0).min()))
     return 1000.0 * worst
 

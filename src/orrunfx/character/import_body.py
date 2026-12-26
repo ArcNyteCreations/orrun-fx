@@ -2,7 +2,7 @@
 """A finished body mesh as a posable character (docs/plans/import-body-rig.md).
 
 ``build_character`` keeps every point of the mesh and puts our skeleton, joint limits, bones, muscles, ligaments and
-organs in it: joints and skin weights are measured from the mesh (``splatchar.bodyrig``), limits are shifted to its own
+organs in it: joints and skin weights are measured from the mesh (``orrunfx.character.core.bodyrig``), limits are shifted to its own
 rest pose and bones sized to it (``skeleton.attach_to_body``). The mesh file itself is only read; the character
 package holds its points, in metres with Z up."""
 
@@ -88,7 +88,7 @@ def on_the_bones(r, log=None):
     report says so."""
     import dataclasses
 
-    from splatchar.bodyrig.register import shortest_arc
+    from .core.bodyrig.register import shortest_arc
 
     from ..flesh.fit import arm_joints
 
@@ -122,10 +122,10 @@ def on_the_bones(r, log=None):
 def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None) -> tuple[AttachedBody, dict]:
     """Our skeleton (with every attachment) and weights on a body in metres, Z up, facing -Y; ``points`` is held, not
     copied. ``template``: a schema skeleton of our anatomical body (made when None)."""
-    from splatchar.bodyrig import rig_mesh
+    from .core.bodyrig import rig_mesh
 
     if template is None:
-        from splatchar.full_body import zanatomy_body
+        from .core.full_body import zanatomy_body
 
         template = from_character(zanatomy_body(ligaments=False))
     r = on_the_bones(rig_mesh(points, faces, log=log), log)
@@ -148,7 +148,7 @@ def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None) -> 
 
 def bones_inside(att: AttachedBody, skin: np.ndarray, faces: np.ndarray, joints=None) -> float:
     """Share of the bone points under ``skin`` at rest (all bones, or those riding ``joints``)."""
-    from splatchar.bodyrig.mesh import Surface
+    from .core.bodyrig.mesh import Surface
 
     got = att.skeleton.attachment_points(kinds=("bone",))
     p = np.concatenate([x for n, x in got.items() if joints is None or n.split(":")[1] in joints])
@@ -160,14 +160,14 @@ def bones_inside(att: AttachedBody, skin: np.ndarray, faces: np.ndarray, joints=
 
 
 def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
-    """(splatchar ``Character``, report) of an upright body mesh."""
+    """(the character core's ``Character``, report) of an upright body mesh."""
     import dataclasses
 
-    from splatchar.full_body import zanatomy_body
-    from splatchar.package import Body
-    from splatchar.rig.autoligament import grow_ligaments_for
-    from splatchar.rig.biarticular import fit_two_joint_for
-    from splatchar.rig.collar import SHARE
+    from .core.full_body import zanatomy_body
+    from .core.package import Body
+    from .core.rig.autoligament import grow_ligaments_for
+    from .core.rig.biarticular import fit_two_joint_for
+    from .core.rig.collar import SHARE
 
     ch = zanatomy_body(name=name, ligaments=False)
     att, report = rig_body(points, faces, from_character(ch), log=log)
@@ -207,7 +207,7 @@ def free_fists(ch) -> list[str]:
     all three finger joints, and ``fit_two_joint_for`` gives them just enough reach for the first two. Each gets the
     fibre share that is at full stretch in a fist, so bending the wrist as well still opens the fingers. Changes
     ``ch.muscles``; returns the names."""
-    from splatchar.rig.limits import FIBRE_MAX, JointLimits
+    from .core.rig.limits import FIBRE_MAX, JointLimits
 
     lim = JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
     paths = lim._paths_from([
@@ -297,8 +297,8 @@ def _import_package(path: str | Path, source: str | Path, name: str, out_root: P
     """Read a mesh file, rig it and publish it as a character package: (root layer, report). ``look`` also brings its
     textures and materials (``body_look``); a file whose look can't be read still imports, and the report says why.
     ``source``: the file the user picked, which ``path`` may be a converted copy of."""
-    from splatchar.bodyrig import inside_out
-    from splatchar.package import publish
+    from .core.bodyrig import inside_out
+    from .core.package import publish
 
     from . import body_look
 

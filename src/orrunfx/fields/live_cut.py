@@ -78,7 +78,7 @@ class LiveCut:
     def opened(cls, graph: dict, cutter: str, extent: float = 0.0) -> LiveCut:
         """An existing cutter (a Field Outline node), live again. ``extent``: the longest side of the part it was drawn
         on, which tells how far a cutter from before version 2 stands past the face."""
-        from splatchar.model import sdf
+        from .core import sdf
 
         n = graph["nodes"].get(cutter)
         if n is None or n["type"] != "field_outline":
@@ -121,7 +121,7 @@ class LiveCut:
 
     def params(self) -> dict:
         """The Field Outline node's parameters."""
-        from splatchar.model.gesture import _euler_xyz
+        from .core.gesture import _euler_xyz
 
         lift = self.low if self.mode in ("join", "make") else self.lift  # a raised top is a pocket's, not a boss's root
         t = self.depth + lift

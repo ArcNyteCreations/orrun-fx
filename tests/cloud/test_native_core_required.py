@@ -17,7 +17,6 @@ WORKFLOWS = ROOT / ".github/workflows"
 
 # Workflows that install the app and don't use the action, and why that is right.
 OTHER_WAY = {
-    "char-ci.yml": "packages/splatchar's own tests: no app",
     "components.yml": "checks the component list's links",
     "components-clean-install.yml": "downloads and starts outside tools",
     "windows-app.yml": "builds its own wheel into the installer and fails when the built app lacks it",

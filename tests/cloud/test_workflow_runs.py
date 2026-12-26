@@ -158,7 +158,7 @@ def test_pod_install_picks_up_new_dev_dependencies():
     # pods fail on a dependency added in between (pyyaml, December 2026).
     text = next(p for p in WORKFLOWS if p.name == "gpu-tests.yml").read_text(encoding="utf-8")
     assert "--no-deps" not in text
-    assert '/opt/venv/bin/python\n            "$VPY" -m pip install -q -e ./packages/splatchar -e ".[dev]"' in text
+    assert '/opt/venv/bin/python\n            "$VPY" -m pip install -q -e ".[dev]"' in text
 
 
 def test_gpu_tests_on_the_pc_use_python_3_13():

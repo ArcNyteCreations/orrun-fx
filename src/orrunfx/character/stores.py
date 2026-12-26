@@ -564,14 +564,14 @@ def eye_parts(src: CharacterSource, cell: float = CELLS["eye"]) -> list[Part]:
 
 # -- the anatomy body under the skin ----------------------------------------------------------------------------------
 class Anatomy:
-    """The neutral anatomy body (Z-Anatomy bones, muscles and organs on MHR, ``splatchar.full_body``) carried onto
+    """The neutral anatomy body (Z-Anatomy bones, muscles and organs on MHR, ``orrunfx.character.core.full_body``) carried onto
     the member: a point of the member's body reads the neutral field at itself minus the displacement of the
     nearest skin from the species' neutral mesh (so a taller or heavier member's bones and muscles follow its
     skin)."""
 
     def __init__(self, src: CharacterSource, neutral_points: np.ndarray):
-        from splatchar.body import BodyField
-        from splatchar.full_body import zanatomy_body
+        from .core.body import BodyField
+        from .core.full_body import zanatomy_body
 
         self.src = src
         self.disp = src.mesh_points - np.asarray(neutral_points, np.float64)
@@ -594,7 +594,7 @@ class Anatomy:
         return np.nonzero(sel)[0]
 
     def sdf(self, p: np.ndarray, rows: np.ndarray | None = None) -> np.ndarray:
-        from splatchar.body import _fold
+        from .core.body import _fold
 
         f = self.body.inner
         return _fold(self.neutral(p), f.a, f.b, f.ra, f.rb, f.k, rows)
@@ -602,7 +602,7 @@ class Anatomy:
     def tissue(self, p: np.ndarray) -> np.ndarray:
         """``TISSUE`` code at points: bone, organ, muscle, else fat."""
         q = self.neutral(p)
-        from splatchar.body import _fold
+        from .core.body import _fold
 
         f = self.body.inner
         out = np.full(len(q), TISSUE["fat"], np.float64)
@@ -640,7 +640,7 @@ def deep_store(an: Anatomy, name: str, cell: float, rows=None, box=None, extra=N
 def hand_extra(src: CharacterSource, side: str, nail_list: list[Nail], vein_list) -> callable:
     """Veins (round tubes on their centre lines) and nail beds (a 0.8 mm layer of dermis under each plate) of one
     hand, as (distance, tissue code)."""
-    from splatchar.muscles import round_cone_sdf
+    from .core.muscles import round_cone_sdf
 
     vs = [v for v in vein_list if v.name.startswith(f"{side}_")]
     ns = [nl for nl in nail_list if nl.side == side]
@@ -1098,7 +1098,7 @@ def build(src: CharacterSource, parts: tuple[str, ...] = ALL_PARTS,
     an = None
     if any(k in parts for k in ("teeth", "tongue", "deep", "hand_deep")):
         if neutral_points is None:
-            from splatchar.family import human_species
+            from .core.family import human_species
 
             neutral_points = human_species().base
         an = Anatomy(src, neutral_points)
@@ -1156,9 +1156,9 @@ def _teeth_store(an: Anatomy, src: CharacterSource, cell: float) -> B.BrickStore
     import json as _json
     from importlib import resources
 
-    from splatchar.muscles import round_cone_sdf
+    from .core.muscles import round_cone_sdf
 
-    data = _json.loads(resources.files("splatchar").joinpath("data/zanatomy_mhr.json").read_text())
+    data = _json.loads(resources.files("orrunfx.character.core").joinpath("data/zanatomy_mhr.json").read_text())
     chains = []
     for _joint, rows in data["bones"].items():
         for r in rows:

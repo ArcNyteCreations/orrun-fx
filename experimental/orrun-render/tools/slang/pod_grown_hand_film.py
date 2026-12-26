@@ -81,7 +81,6 @@ def main() -> None:
     sys.path[:0] = [
         str(ROOT / "src"),
         str(ROOT / "experimental/orrun-render/src"),
-        str(ROOT / "packages/splatchar/src"),
     ]
     import numpy as np
     from orrunfx.character import grown_bench, recipe_maps as RM, stores as S
@@ -93,7 +92,7 @@ def main() -> None:
     from orrunrender.skin import PRESETS
     from orrunrender.slang.film import FilmRenderer
     from orrunrender.display import to_display
-    from splatchar.preview import write_png
+    from orrunfx.character.core.preview import write_png
 
     OUT.mkdir(exist_ok=True)
     src = grown_bench.founder()

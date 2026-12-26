@@ -12,7 +12,6 @@ import pytest
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.scene import fileformat
 
-pytest.importorskip("splatchar")
 
 DAB = {"kind": "sphere", "centre": [0.5, 0.5, 0.5], "radius": 0.3}
 

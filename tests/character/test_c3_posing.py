@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 pytest.importorskip("warp")
-pytest.importorskip("splatchar")
 pytest.importorskip("orrunrender")
 
 from orrunrender.bench import c3_posing as C3  # noqa: E402

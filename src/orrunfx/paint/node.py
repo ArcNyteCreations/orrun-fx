@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Painting a field (P1): ``paint_field`` evaluates a layer stack on a field's brick tiles and returns the painted
-store; the Field Paint node (``field_paint``) wraps it. The stack is data in the node (splatchar's layer JSON), so
+store; the Field Paint node (``field_paint``) wraps it. The stack is data in the node (the paint core's layer JSON), so
 every cook re-evaluates it on whatever comes in: a bigger hull upstream gets the same paint, named-feature masks
 re-resolve, strokes are dab lists in world space (no per-texel arrays to lose)."""
 
@@ -21,7 +21,7 @@ MAX_STACK_CHARS = 20_000_000  # paint layers keep their strokes (a Sculpt Layer'
 def parse(text) -> list:
     """The node's stack (JSON list, bottom first) as Layer and Folder objects; ValueError says what is wrong.
 
-    Items: fill layers (splatchar's layer dicts), ``{"kind": "paint", ..., "strokes": [...]}`` (paint.strokes)
+    Items: fill layers (the paint core's layer dicts), ``{"kind": "paint", ..., "strokes": [...]}`` (paint.strokes)
     and ``{"kind": "folder", "name", "opacity", "enabled", "masks", "layers": [...]}``. A mask may be a
     ``generator`` (paint.generators), expanded here."""
     if isinstance(text, str):
@@ -40,7 +40,7 @@ def parse(text) -> list:
 
 
 def _parse_items(data: list, where: str, count: list, depth: int) -> list:
-    from splatchar.paint.layers import Mask, layer_from_dict
+    from .core.layers import Mask, layer_from_dict
 
     from .generators import expand_masks
     from .stack import DEPTH, Folder
@@ -172,7 +172,7 @@ def _check(ly, i) -> None:
         if "text" in spec and (not isinstance(spec["text"], dict) or not str(spec["text"].get("text", ""))):
             raise ValueError(f"layer {i}: a text fill needs its text")
         if "grooves" in spec:
-            from splatchar.paint.noise import groove_spec
+            from .core.noise import groove_spec
 
             if not isinstance(spec["grooves"], dict):
                 raise ValueError(f"layer {i}: grooves is a dict (pattern, axis, pitch, ...)")
