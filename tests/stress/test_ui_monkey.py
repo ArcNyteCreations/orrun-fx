@@ -112,6 +112,31 @@ def _no_sites(monkeypatch):
     monkeypatch.setattr(sources, "web", lambda words, limit: ([], {}))
 
 
+@pytest.fixture(autouse=True)
+def _coarse_water(monkeypatch):
+    """The sim process gets water of 2 cm cells at the finest. A small tap brings its own 7.5 mm cells to a whole tank:
+    2.3 million particles, and without a graphics card one frame of them takes five minutes and more, so a run that met
+    both got nothing done in ``settle``'s time (2026-12-25). What the window shows and edits stays as it is."""
+    from orrunfx.core.livesim import SimProcess
+
+    send = SimProcess._request
+
+    def coarse(b: dict) -> dict:
+        return {**b, "cell": max(b.get("cell") or 0.02, 0.02)}
+
+    def request(self, msg):
+        if msg[0] == "load" and msg[1]:
+            d = dict(msg[1])
+            d["liquid_bodies"] = [coarse(b) for b in d.get("liquid_bodies") or []]
+            if graph := d.get("graph"):
+                d["graph"] = {**graph, "nodes": {n: {**v, "params": coarse(v["params"])} if v["type"] == "liquid_body" else v
+                                                 for n, v in graph["nodes"].items()}}
+            msg = (msg[0], d, *msg[2:])
+        return send(self, msg)
+
+    monkeypatch.setattr(SimProcess, "_request", request)
+
+
 @pytest.fixture
 def window(app):
     w = MainWindow(end_frame=24)
