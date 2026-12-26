@@ -803,6 +803,7 @@ class MainWindow(QMainWindow):
         self.photo_window = None  # View > Match Photo, made when first opened
         self.hand_window: Any = None  # and their hands (hand_window.py)
         self.breath_window: Any = None  # how they breathe (breath_window.py)
+        self.creature_window: Any = None  # makes any mesh posable, and moves a creature's joints (creature_window.py)
         self.driver_window: Any = None  # what moves what on a person, and the skin's own shapes (driver_window.py)
         self.head_window: Any = None  # the face of a person (head_window.py), made when first opened
         self.match_window = None  # File > Match Points, made when first opened
@@ -1087,6 +1088,9 @@ class MainWindow(QMainWindow):
                                  tip="A finished body mesh (OBJ, glTF, USD, FBX or Alembic) in as a posable character: its shape "
                                      "stays as it is, our skeleton and skin weights are fitted to it, and its textures "
                                      "come along")
+        self.act_make_posable = A("Make It Posable…", lambda: self.show_creature(), None, "armature_data",
+                                  tip="Bones for an animal, a creature or any shape: a ready skeleton is laid in it. A rigged file keeps "
+                                      "its own bones and motions")
         self.act_new_character = A("New Character…", self.new_character, "Ctrl+Shift+N", "outliner_ob_armature",
                                    tip="Make a character from the base body: shape it, then use it as Poly or Splat")
         self.act_new_character.setEnabled(self.can_create)
@@ -1531,7 +1535,7 @@ class MainWindow(QMainWindow):
         self.export_menu = EX.build_menu(self, self)
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.export_menu,
                                        None, self.act_new_character,
-                                       self.act_import_scene, self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
+                                       self.act_import_scene, self.act_import_character, self.act_import_body, self.act_make_posable, self.act_import_prop, self.act_import_scan,
                                        self.act_match_points, self.act_match_photo, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search, None, self.act_preferences])
         self._build_scene_menus(menu)
@@ -5847,6 +5851,8 @@ class MainWindow(QMainWindow):
                        hint="A character package: both the Poly and the Splat output come from its body"))
         e.append(Entry("Import body…", "File", lambda: self.import_body(),
                        hint="A finished body mesh as a posable character, its shape unchanged"))
+        e.append(Entry("Make it posable: bones for an animal or a creature…", "File", lambda: self.show_creature(),
+                       hint="Lay a ready skeleton in any mesh, or bring a rigged file in with its own bones and motions"))
         e.append(Entry("New character…", "File", lambda: self.new_character(), "Ctrl+Shift+N", enabled=self.can_create,
                        hint="Make a character from the base body and shape it in the Character workspace"
                        if self.can_create else "Arrives with the shared character core"))
@@ -6431,6 +6437,8 @@ class MainWindow(QMainWindow):
             self.breath_window.pick(self.breath_window.name)
         if self.driver_window is not None and self.driver_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
             self.driver_window.reload()
+        if self.creature_window is not None and self.creature_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
+            self.creature_window.on_done(name, result)
         if changes_scene(name) or name in ("undo", "redo", "new_scene", "load_scene"):
             self.sound.refresh()
         if name in STRIP_COMMANDS and name not in STRIP_READS:
@@ -6678,6 +6686,15 @@ class MainWindow(QMainWindow):
             self.driver_window = DriverWindow(self)
         people = [c.name for c in self.engine.scene.characters]
         self.driver_window.open(name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None))
+
+    def show_creature(self, name: str | None = None, source: str = "") -> None:
+        """The floating window that makes a mesh posable; ``source``: the mesh ("node:<id>")."""
+        from .creature_window import CreatureWindow
+
+        if self.creature_window is None:
+            self.creature_window = CreatureWindow(self)
+        people = [c.name for c in self.engine.scene.characters]
+        self.creature_window.open(name or (self.selected if self.selected in people else None), source)
 
     def show_hand(self, side: str | None = None) -> None:
         """The floating window for the hands of whoever is posed; the pose controls go on for it."""
@@ -7965,6 +7982,8 @@ class MainWindow(QMainWindow):
             self.breath_window.pick(name)
         if self.driver_window is not None and self.driver_window.isVisible():
             self.driver_window.pick(name)
+        if self.creature_window is not None and self.creature_window.isVisible():
+            self.creature_window.pick(name if any(c.name == name for c in self.engine.scene.characters) else None)
         self._mark_rows()  # picked elsewhere: the list lights it
 
     # -- properties ------------------------------------------------------------------------------
@@ -9018,7 +9037,7 @@ class MainWindow(QMainWindow):
         # while this runs, so never read self.engine.scene twice here
         scene = self.engine.scene
         graph = scene.graph
-        rig = self.rig.gizmos()  # Pose tool on a selected character: its controls replace node handles
+        rig = (self.creature_window.gizmos() if self.creature_window is not None else []) or self.rig.gizmos()  # Pose tool on a selected character: its controls replace node handles
         node = self.handle_target(graph) if self.handles_on and not rig and not self._brushing() else None
         gizmos, names, active, t = [], [], None, None
         if node is not None:
@@ -9534,6 +9553,8 @@ class MainWindow(QMainWindow):
 
         if getattr(gizmo, "rig", False):
             return self.rig.on_drag(gizmo, part, args, final)
+        if getattr(gizmo, "creature", False):
+            return self.creature_window.on_drag(part, args, final)
         if getattr(gizmo, "light", False):
             return self._on_light_handle(gizmo, part, args, final)
         frame = float(self.slider.value())

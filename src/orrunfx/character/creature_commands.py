@@ -122,8 +122,9 @@ class CreatureCommands:
 
     def fit_creature(self, name: str, template: str = "", muscles: bool | None = None) -> dict[str, Any]:
         """Work a creature's skin, limits and muscles out again with its joints where they were moved to. ``template``: start over with
-        another ready skeleton instead. Poses stay. One undo step."""
+        another ready skeleton instead. Poses stay, but for joints the new one doesn't have. One undo step."""
         from .core.package import read_character
+        from .core.rig.plans import expand_mirrors
         from .core.rig.plans import template as plan_of
 
         c, kept = self._creature_of(name)
@@ -140,8 +141,10 @@ class CreatureCommands:
             raise _err(f"{name}: {e}") from None
         rig = {k: v for k, v in c.rig.items() if k != "creature" and not (template and k in ("weights", "weight_locks"))}
         fields: dict[str, Any] = {"package": package, "rig": rig}
-        if template and template != kept["template"]:
-            fields["keys"] = []  # the old skeleton's poses name joints that are gone
+        if template and template != kept["template"]:  # joints the new skeleton has no more take their keys along
+            gone = {j["name"] for j in expand_mirrors(kept["joints"])} - {j["name"] for j in expand_mirrors(plan.joints)}
+            fields["keys"] = [{"time": k.time, "pose": {j: v for j, v in k.pose.items() if j not in gone}, "root": k.root} for k in c.keys]
+            fields["channels"] = {k: v for k, v in c.channels.items() if k.rsplit(".", 1)[0] not in gone}
         self._tools_write(f"fit {name}", c, **fields)
         return {"name": name, "package": package, "template": template or kept["template"]}
 

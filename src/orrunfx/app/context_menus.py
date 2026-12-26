@@ -196,6 +196,8 @@ class ContextMenus:
             for mode, word, art in (("edit", "Edit Mode", "vertexsel"), ("sculpt", "Sculpt Mode", "sculptmode_hlt"), ("paint", "Paint Mode", "tpaint_hlt")):
                 if shape:
                     self.row(m, word, lambda mode=mode: w.edit_mode.set_mode(mode), art)
+            if key in SO.records(w.engine.scene.graph or {}):
+                self.row(m, "Make It Posable…", lambda: w.show_creature(source=f"node:{SO.end_of(w.engine.scene.graph, key)}"), "armature_data", "Lay a skeleton in this shape")
             self.put(m, w.act_props)
         self.put(m, None, w.act_duplicate, w.act_rename, w.act_key, w.attach_menu, w.group_menu)
         if kind == "shape" and w.ops.others():
@@ -410,6 +412,7 @@ class ContextMenus:
         w, r = self.win, self.win.rig
         self.row(m, "Paint Skin Weights", lambda: w.weights.toggle(True), "brush_data", "Which bones carry which skin, blue to red, with a brush")
         self.row(m, "Shapes and Drivers…", lambda: w.show_drivers(r.name), "pose_hlt", "Shapes added to the skin, and what moves by itself when something else does")
+        self.row(m, "Joints and Motions…", lambda: w.show_creature(r.name), "armature_data", "A creature's joints, to move, and the motions a rigged file brought")
 
     def pose_joint(self, part: str | None, at: QPoint) -> None:
         """One joint of the body being posed, picked on the body or in the joint list; None: the body."""
