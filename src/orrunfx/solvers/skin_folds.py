@@ -18,6 +18,7 @@ NEXT = 0.03  # [m] surfaces this close at rest are layers of one skin
 HANDS = 0.78  # at rest the arms stand out from the body: this far out along their reach and on is hand
 THIN = 0.035  # [m] parts thinner than this keep their shape
 CUFF = 0.03  # the arm reaches this much further into its mitten, so nothing slips in between
+BETWEEN = 10  # places on the way from one frame to the next where crossing skin is looked for
 ROUNDS = 2
 EVEN = 12  # rounds of evening out the direction
 FLESH = 2.0e5  # [Pa/m] how hard soft flesh pushes back: about 8 kPa stiff and 4 cm deep
@@ -104,35 +105,61 @@ def _give(
     )
 
 
+@wp.func
+def _cuts(p: wp.vec3, q: wp.vec3, a: wp.vec3, b: wp.vec3, c: wp.vec3) -> bool:
+    """Whether the edge p q goes through the triangle; as near as touching counts."""
+    n = wp.cross(b - a, c - a)
+    dp, dq = wp.dot(p - a, n), wp.dot(q - a, n)
+    if dp * dq > 0.0:
+        return False
+    h = p
+    if dp != dq:
+        h = p + (q - p) * (dp / (dp - dq))
+    tol = -1.0e-3 * wp.dot(n, n)
+    return (
+        wp.dot(wp.cross(b - a, h - a), n) >= tol
+        and wp.dot(wp.cross(c - b, h - b), n) >= tol
+        and wp.dot(wp.cross(a - c, h - c), n) >= tol
+    )
+
+
+@wp.kernel
+def _crossing(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), tris: wp.array(dtype=wp.vec3i), some: wp.array(dtype=wp.int32),
+              out: wp.array(dtype=wp.int32)):  # fmt: skip
+    i = some[wp.tid()]
+    t = tris[i]
+    m = x[t[0]]  # worked out from here, so that a long way from the origin costs no accuracy
+    a, b, c = x[t[0]] - m, x[t[1]] - m, x[t[2]] - m
+    room = wp.vec3(1.0e-5)
+    query = wp.mesh_query_aabb(mesh, wp.min(a, wp.min(b, c)) + m - room, wp.max(a, wp.max(b, c)) + m + room)
+    j = int(0)
+    while wp.mesh_query_aabb_next(query, j):
+        o = tris[j]
+        joined = False
+        for k in range(3):
+            if o[k] == t[0] or o[k] == t[1] or o[k] == t[2]:
+                joined = True
+        if joined:
+            continue
+        d, e, f = x[o[0]] - m, x[o[1]] - m, x[o[2]] - m
+        if (_cuts(a, b, d, e, f) or _cuts(b, c, d, e, f) or _cuts(c, a, d, e, f)
+                or _cuts(d, e, a, b, c) or _cuts(e, f, a, b, c) or _cuts(f, d, a, b, c)):  # fmt: skip
+            out[i] = 1
+            out[j] = 1
+
+
 def _crossed(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
     """The points of triangles that cut through another triangle, one of the two touching ``near`` (V,)."""
-    from scipy.spatial import KDTree
-
-    x = np.asarray(x, np.float32).astype(float)
-    mid = x[tris].mean(1)
-    size = np.linalg.norm(x[tris] - mid[:, None], axis=2).max(1)
     some = np.flatnonzero(near[tris].any(1))
     hit = np.zeros(len(x), bool)
     if not len(some):
         return hit
-    lists = KDTree(mid).query_ball_point(mid[some], size[some] + np.percentile(size, 99.9))
-    i, j = np.repeat(some, [len(q) for q in lists]), np.concatenate([np.asarray(q, int) for q in lists])
-    ok = ~(tris[i][:, :, None] == tris[j][:, None, :]).any((1, 2))
-    i, j = i[ok], j[ok]
-    cut = np.zeros(len(i), bool)
-    for one, two in ((i, j), (j, i)):
-        a, b, c = (x[tris[two, k]] for k in range(3))
-        n = np.cross(b - a, c - a)
-        for k in range(3):
-            p, q = x[tris[one, k]], x[tris[one, (k + 1) % 3]]
-            dp, dq = ((p - a) * n).sum(1), ((q - a) * n).sum(1)
-            over = dp * dq <= 0
-            h = p + (q - p) * (dp / np.where(dp == dq, 1.0, dp - dq))[:, None]
-            tol = -1e-3 * (n * n).sum(1)  # as near as touching counts
-            cut |= over & np.all(
-                [(np.cross(w - v, h - v) * n).sum(1) >= tol for v, w in ((a, b), (b, c), (c, a))], axis=0
-            )
-    hit[tris[np.concatenate([i[cut], j[cut]])].ravel()] = True
+    p = wp.array(np.asarray(x, np.float32), dtype=wp.vec3, device="cpu")
+    mesh = wp.Mesh(p, wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))
+    out = wp.zeros(len(tris), dtype=wp.int32, device="cpu")
+    wp.launch(_crossing, dim=len(some), inputs=[mesh.id, p, wp.array(tris.astype(np.int32), dtype=wp.vec3i, device="cpu"),
+              wp.array(some.astype(np.int32), dtype=wp.int32, device="cpu"), out], device="cpu")  # fmt: skip
+    hit[tris[out.numpy() > 0].ravel()] = True
     return hit
 
 
@@ -283,5 +310,11 @@ def parted(
     kept = tris[shut[tris].max(1) == 0]
     soft = moved > 0.1 * room
     soft &= out_x < (HANDS - 2 * CUFF) * out_x.max()  # the wrist lies in its mitten: let go, it would cut through it
-    soft &= ~_crossed(out[0], kept, soft)  # skin that already cuts through skin where the run starts can't be let go
+    # Skin that cuts through skin somewhere on the way can't be let go: the solver lets held skins cross, but not one that gives.
+    held = _crossed(out[0], kept, soft)
+    for x, y in zip(out[:-1], out[1:], strict=True):
+        if soft.any() and np.abs(y - x).max() > 1e-5:
+            for u in range(1, BETWEEN + 1):
+                held |= _crossed(x + (y - x) * (u / BETWEEN), kept, soft & ~held)
+    soft &= ~(held | (near @ held.astype(float) > 0))  # and the skin right beside it
     return out.astype(np.asarray(frames).dtype), kept, soft

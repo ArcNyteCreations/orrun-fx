@@ -96,3 +96,18 @@ def test_skin_hidden_under_base_clothes_is_left_out():
     top = (kept >= len(rest)) & (kept < len(rest) + n)
     x = out[0][kept[top.all(1)]]
     assert not (np.abs(x[:, :, :2]) < 0.15).all((1, 2)).any()  # and the skin under it is not met
+
+
+def test_skin_cut_through_on_the_way_is_held():
+    rest, tris, half = two(0.3)
+    shut, _, _ = two(0.004)
+    spike = np.array([[0.05, 0.05, 0.5], [0.06, 0.05, 0.6], [0.05, 0.06, 0.6]])
+    down = spike - [0, 0, 1.0]  # from over both to under both, between two frames
+    tris = np.concatenate([tris, [[len(rest), len(rest) + 1, len(rest) + 2]]])
+    frames = np.stack([np.concatenate([rest, spike]), np.concatenate([shut, spike]), np.concatenate([shut, down])])
+    _, kept, soft = F.parted(frames, tris, frames[0], 0.012)
+    n = 21 * 21
+    assert soft[:n].any()
+    x = frames[2] * 0.45 + frames[1] * 0.55
+    crossed = F._crossed(x, kept, np.ones(len(x), bool))
+    assert crossed.any() and not soft[crossed].any()
