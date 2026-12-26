@@ -40,6 +40,22 @@ def make(e, who: str) -> str:
     return package
 
 
+def where(s) -> dict:
+    """The body parts whose skin is crossed, by the joint that moves that skin most, with how many triangles each has."""
+    from collections import Counter
+
+    import numpy as np
+    from scipy.spatial import KDTree
+
+    from orrunfx.solid.checks import crossings
+
+    tri = np.asarray(s.model.tri)[crossings(s.nodes, s.model.tri, which=True)]
+    if not len(tri):
+        return {}
+    near = KDTree(s.rest).query(np.asarray(s.model.x)[tri].mean(1))[1]
+    return dict(Counter(s.character.skeleton.joints[j] for j in s.W[near].argmax(1)).most_common(6))
+
+
 def one(who: str, quality: str, shot: str, frames: int) -> None:
     import numpy as np
 
@@ -52,7 +68,9 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
     make(e, who)
     if shot not in ("poses", "setup"):
         e.character_motion(who, shot, seconds=frames / e.scene.settings.fps)
-    e.flesh_setup(who, quality="draft" if quality == "rough" else quality)
+    e.flesh_setup(who, quality="draft" if quality == "rough" else "final" if quality == "fine" else quality)
+    if quality == "fine":
+        e.flesh_set(who, settings={"substeps": 48})
     if quality == "rough":  # only to see that the script runs, on a processor
         e.flesh_set(who, settings={"cell": 0.02, "substeps": 4, "newton": 1, "cg": 10})
     print(f"SETUP {who} {quality} {time.perf_counter() - t:.0f} s", flush=True)
@@ -75,7 +93,7 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
         seen.append(x)
         rig.append(s.anchors())
         if f % 2 == 0:
-            rows.append({"frame": f, **judge(s.model, s.nodes), **shown(s.rest, s.faces, x)})
+            rows.append({"frame": f, **judge(s.model, s.nodes), **shown(s.rest, s.faces, x), "where": where(s)})
             print("FRAME", who, shot, json.dumps(rows[-1]), flush=True)
     worst = {k: max((r[k] for r in rows), key=abs) for k in MARKED}
     # a skin that shakes jumps back and forth between frames far more than the skeleton's own skin does
@@ -89,7 +107,7 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
           "misses": [k for k in MARKED if abs(worst[k]) > MARKS[k]]}), flush=True)  # fmt: skip
 
 
-def main() -> None:
+def main(short: bool = False) -> None:
     if sys.argv[1:2] == ["ONE"]:
         one(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]))
         return
@@ -97,12 +115,12 @@ def main() -> None:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "ORRUNFX_CHARACTER_DIR": keep.name, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "packages/splatchar/src")])}
     failed, results = [], []
     for who in BODIES:
-        for shot in SHOTS:
-            for quality in ("final",) if shot != "walk" else ("final", "draft"):
+        for shot in ("walk", "run") if short else SHOTS:
+            for quality in ("final", "fine") if short else ("final",) if shot != "walk" else ("final", "draft"):
                 log = Path(keep.name) / "log.txt"
                 with log.open("w", encoding="utf-8") as f:
                     try:
-                        code = subprocess.run([sys.executable, __file__, "ONE", who, quality, shot, "48"], env=env, timeout=1200, stdout=f,
+                        code = subprocess.run([sys.executable, __file__, "ONE", who, quality, shot, "16" if short else "48"], env=env, timeout=2400, stdout=f,
                                               stderr=subprocess.STDOUT).returncode
                     except subprocess.TimeoutExpired:
                         code = "too slow"
