@@ -82,3 +82,17 @@ def test_a_body_without_arms_keeps_its_shape():
     rest, tris = slab(0.0)
     out, t, r = F.mittens(rest[None], tris, np.zeros_like(rest))
     assert out.shape[1] == len(rest) and len(t) == len(tris)
+
+
+def test_skin_hidden_under_base_clothes_is_left_out():
+    rest, tris, half = two(0.3)
+    shut, _, _ = two(0.004)
+    skin, ts = slab(-0.008)  # the body under a waistband that covers it
+    tris = np.concatenate([tris, ts + len(rest)])
+    out, kept, _ = F.parted(np.stack([np.concatenate([rest, skin]), np.concatenate([shut, skin])]), tris, np.concatenate([rest, skin]), 0.012)
+    n = 21 * 21
+    inner = (np.abs(rest[:n, :2]) < 0.1).all(1)
+    assert (out[1][half : half + n, 2] - out[1][:n, 2])[inner].min() > 0.010  # the waistband gives way
+    top = (kept >= len(rest)) & (kept < len(rest) + n)
+    x = out[0][kept[top.all(1)]]
+    assert not (np.abs(x[:, :, :2]) < 0.15).all((1, 2)).any()  # and the skin under it is not met
