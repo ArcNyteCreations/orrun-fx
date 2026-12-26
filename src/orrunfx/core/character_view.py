@@ -152,7 +152,7 @@ def gather(engine) -> dict[str, dict]:
             continue
         if solver is not None:
             try:
-                pts, _ = solver.skin(c.name)
+                pts, _ = solver.skin_mesh(c.name)
                 faces = solver.skin_faces(c.name)
                 if faces is not None:
                     entry["mesh"] = {"points": np.asarray(pts, np.float32),

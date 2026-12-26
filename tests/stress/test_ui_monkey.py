@@ -1628,7 +1628,7 @@ def a_pose(r, w):
 
 def a_late_results(r, w):
     """Ask a worker for something, then make the answer stale before it lands (issue 388's pattern): pose with the
-    live flesh and at once turn the tool off, move the selection or switch the flesh off; or toggle a flag and
+    live skin and at once turn the tool off, move the selection or switch the skin off; or toggle a flag and
     scrub at once so a geometry job is overtaken. A result must land on the GUI thread or be dropped, never
     reach what is gone (app/ui_results.py; ORRUNFX_CHECK_THREADS raises on a delivery off the GUI thread)."""
     from PySide6.QtWidgets import QApplication
@@ -1667,7 +1667,7 @@ def a_late_results(r, w):
 
 def a_dope(r, w):
     """Animate a character (A7): Dope Sheet key moves, copies, mirrored pastes and deletes, several keys moved,
-    stretched and deleted at once, onion skins, live flesh, the pose library (blended, and other bodies'); a limb's
+    stretched and deleted at once, onion skins, live skin, the pose library (blended, and other bodies'); a limb's
     keys on their own, muscle channels (Lens, Dope Sheet, effort from motion), skin ghosts and playblasts."""
     chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
     if not chars:
@@ -3390,7 +3390,7 @@ def test_every_window_added_filled_in_and_undone(app, window, errors):
 
 
 def test_late_worker_results_never_reach_what_is_gone(app, window, errors):
-    """Issue 388's pattern as a burst: live flesh and geometry jobs overtaken by the tool turning off, the selection
+    """Issue 388's pattern as a burst: live skin and geometry jobs overtaken by the tool turning off, the selection
     moving and scrubbing, again and again, with the character imported (a_late_results)."""
     if not HAVE_USD:
         pytest.skip("the test character is a USD package")

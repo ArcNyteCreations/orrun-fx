@@ -7,8 +7,7 @@ server. Phases M0, M2 and M3 of [the merge plan](orrun-fx-merge-plan.md).
 
 `orrunfx.character.core` holds the body: skeleton, joint limits and posing, muscles, fat and skin, packages, body
 sliders. `orrunfx.fields.core` is the field modeler and `orrunfx.paint.core` the paint layers. They came from the
-separate package `splatchar`, which is gone since 2026-12-26. The app's self-test builds the stub arm and runs two
-frames of its skin and fat sim on the CPU.
+separate package `splatchar`, which is gone since 2026-12-26. The app's self-test poses the stub arm and checks its skin on the CPU.
 
 The commands for a character in the scene are the `char_body` group ([`character/commands.py`](../../src/orrunfx/character/commands.py)).
 
@@ -19,8 +18,8 @@ The commands for a character in the scene are the `char_body` group ([`character
 - `package`: the root USD layer of a character package.
 - `keys`: `[{time, pose: {joint: [x, y, z] degrees}}]`, joint-local XYZ Euler on top of the rest pose,
   blended smoothly; none = rest pose.
-- `tier`: `hero` (full sim), `background` (fewer substeps), `crowd` (skinned field, no dynamics) or
-  `far` (plain skinning): `FleshSettings.preset` levels. `flesh` overrides single settings.
+- `tier`: `hero`, `background`, `crowd` or `far` is how fine the skin is drawn; the skin follows the skeleton. `tissue` gives
+  the character simulated muscle, fat and skin instead ([FLESH.md](../FLESH.md)), and `flesh` holds its settings.
 
 ### A finished body mesh as a character
 
@@ -54,18 +53,14 @@ its skin gets weights, fingers included. How it works and what was measured:
   full; the other views show one colour per mesh point. How it was checked:
   [the plan](../plans/import-body-textures.md).
 
-`orrunfx.solvers.character.CharacterSolver` runs one `FleshSolver` per character, one flesh frame per
-scene frame. It is time-driven (`advance_to`), so it never slows the other solvers' substeps, and it is
+`orrunfx.solvers.character.CharacterSolver` holds one body per character: skin the skeleton carries (`PlainSkin`), or simulated
+flesh for the `tissue` tier. It is time-driven (`advance_to`), so it never slows the other solvers' substeps, and it is
 also advanced at each frame's end so a cached frame holds that frame's skin. Results:
 
 | Call | Returns |
 | --- | --- |
-| `skin(name)` | skin particles and normals (P, 3), world metres |
 | `skin_mesh(name)` | the skin as a triangle mesh on the body mesh's topology: points (V, 3), triangles (T, 3) |
 | `stats()["characters"][name]` | frame, tier, particles, triangles, slide, energy |
-
-For a skin-sheet character (meshless skin, MHR with `binding="sheet"`) `skin_mesh` skins the body mesh
-and moves each vertex by its nearest sheet particles' offset from their skinned anchors.
 
 `export_cache` writes each character's skin as an animated USD Mesh (`customData orrunfx = "character"`).
 

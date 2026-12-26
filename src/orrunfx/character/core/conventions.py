@@ -41,10 +41,7 @@ IO = "insideout"
 
 MAX_INFLUENCES = 8  # skin weights per vertex, same cap as InsideOut
 
-SKIN_SHEET = "SkinSheet"  # /<Name>/Geo/SkinSheet: Points prim, the skin particles (v0.2)
-SHEET_EDGES = "primvars:splatchar:sheet:edges"  # int2[], constant: neighbour pairs
-SHEET_FAT_DEPTH = "primvars:splatchar:sheet:fatDepth"  # float, vertex: rest depth in the field, metres
-SHEET_PINNED = "primvars:splatchar:sheet:pinned"  # bool, vertex
+
 
 # Body model the package was built from. The file is always metres, Z up, -Y front,
 # A-pose; a model with other units or axes (MHR is centimetres, Y up) is converted on load.

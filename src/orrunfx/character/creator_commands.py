@@ -30,7 +30,8 @@ CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_prese
                 "create_character_batch", "reroll_character", "promote_character", "publish_character",
                 "import_body", *SKIN_EDITS)  # fmt: skip
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
-TIERS = ("hero", "background", "crowd", "far")
+TIERS = {"hero": "close-ups: the skin's detail as it was made", "background": "people behind the action",
+         "crowd": "people far behind the action", "far": "distant people"}
 
 
 def characters_dir() -> Path:
@@ -165,10 +166,11 @@ class CreatorCommands(SkinCommands):
         return {"presets": presets()}
 
     def character_tiers(self, name: str = "") -> dict[str, Any]:
-        """What each tier makes (mesh detail, flesh sim) and the character's tier."""
-        from .core.create.tiers import describe_tiers
+        """What each tier is for and the character's tier: how fine its skin is drawn."""
+        from .skin_look import TIER_MM
 
-        out: dict[str, Any] = {"tiers": describe_tiers()}
+        out: dict[str, Any] = {"tiers": [{"tier": t, "label": t.capitalize(), "note": note, "finest_mm": TIER_MM.get(t)}
+                                         for t, note in TIERS.items()]}
         if name:
             out["character"] = {"name": name, "tier": self._creator_obj(name).tier}
         return out
@@ -186,7 +188,7 @@ class CreatorCommands(SkinCommands):
         from .core.grown.creator import Genome, apply_preset, random_genome, solve
 
         if tier not in TIERS:
-            raise _err(f"tier must be one of {TIERS}")
+            raise _err(f"tier must be one of {tuple(TIERS)}")
         if name in self.scene.object_names():
             raise _err(f"object {name!r} already exists")
         s = float(np.clip(sex, 0.0, 1.0))
@@ -231,7 +233,7 @@ class CreatorCommands(SkinCommands):
         from .import_body import import_package
 
         if tier not in TIERS:
-            raise _err(f"tier must be one of {TIERS}")
+            raise _err(f"tier must be one of {tuple(TIERS)}")
         name = name or Path(path).stem
         if name in self.scene.object_names():
             raise _err(f"object {name!r} already exists")
@@ -282,9 +284,9 @@ class CreatorCommands(SkinCommands):
         return {**self._creator_state(name, r["genome"]), "error": r["error"]}
 
     def set_character_outputs(self, name: str, tier: str) -> dict[str, Any]:
-        """The character's tier (hero, background, crowd, far). One undo step."""
+        """The character's tier (hero, background, crowd, far): how fine its skin is drawn. One undo step."""
         if tier not in TIERS:
-            raise _err(f"tier must be one of {TIERS}")
+            raise _err(f"tier must be one of {tuple(TIERS)}")
         self._creator_obj(name)
         self.set_param(name, "tier", tier)
         return {"name": name, "tier": tier}
@@ -304,7 +306,7 @@ class CreatorCommands(SkinCommands):
     def promote_character(self, name: str, tier: str = "hero") -> dict[str, Any]:
         """Set a character's tier (a background character promoted to hero). One undo step."""
         if tier not in TIERS:
-            raise _err(f"tier must be one of {TIERS}")
+            raise _err(f"tier must be one of {tuple(TIERS)}")
         c = self._creator_obj(name)
         self.set_param(name, "tier", tier)
         return {"name": name, "tier": tier, "package": c.package}
@@ -339,7 +341,7 @@ class CreatorCommands(SkinCommands):
         if not 1 <= int(count) <= 32:
             raise _err("count must be 1..32")
         if tier not in TIERS:
-            raise _err(f"tier must be one of {TIERS}")
+            raise _err(f"tier must be one of {tuple(TIERS)}")
         ranges = {str(k): sorted(float(x) for x in v) for k, v in dict(ranges or {}).items()}
         unknown = set(ranges) - {s[0] for s in SLIDERS}
         if unknown:

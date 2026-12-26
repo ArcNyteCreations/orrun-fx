@@ -394,7 +394,6 @@ def main(argv=None) -> dict:
     ap.add_argument("--px", type=int, default=256)
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--device", default="cpu")
-    ap.add_argument("--solver", default="flesh", choices=("flesh", "lbs"))
     a = ap.parse_args(argv)
     from orrunfx.character import recipe_maps as RM
 
@@ -411,7 +410,7 @@ def main(argv=None) -> dict:
         "build_s": round(time.perf_counter() - t1, 1),
     }
     t1 = time.perf_counter()
-    ps = cp.pose(W, a.solver, device=a.device)
+    ps = cp.pose(W)
     res["pose"] = {
         "seconds": round(time.perf_counter() - t1, 1),
         "contact_left_mm": round(ps.residual * 1e3, 4),
@@ -453,7 +452,7 @@ def main(argv=None) -> dict:
                 )
         half, _ = P.clench(src, ch, "l", curl=0.5)
         cp2 = P.CharacterPose(src, ch, cp.surface, cp.keep, cp.tris, cp.shell)
-        cp2.pose(half, a.solver, device=a.device)
+        cp2.pose(half)
         res["pores"] = pores_fixed(src, cp, bs, xf, {"fist": fist, "half": cp.shell.posed.copy()}, device=a.device)
     res["total_s"] = round(time.perf_counter() - t0, 1)
     a.out.mkdir(parents=True, exist_ok=True)

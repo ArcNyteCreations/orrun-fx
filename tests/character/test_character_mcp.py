@@ -141,41 +141,9 @@ def test_the_skin_follows_the_pose_and_the_place(tmp_path):
                     keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}])
     e.build()
     solver = e.sim.solvers["character"]
-    rest = solver.skin("a")[0].copy()
+    rest = solver.skin_mesh("a")[0].copy()
     assert rest[:, 0].min() > 0.9  # position moved the whole character 1 m along x
     e.step(8)
-    moved = np.linalg.norm(solver.skin("a")[0] - rest, axis=1)
+    moved = np.linalg.norm(solver.skin_mesh("a")[0] - rest, axis=1)
     assert moved.max() > 0.05 and np.median(moved) < moved.max()  # the forearm moved, the upper arm less
     assert solver.stats()["characters"]["a"]["triangles"] > 0
-
-
-def test_a_skin_sheet_character_still_gives_a_mesh(tmp_path):
-    """Meshless skin (sheet particles): skin_mesh carries the body mesh with the sheet, so the cache and
-    colliders always get triangles on the body's own topology."""
-    from orrunfx.character.core.package import publish
-    from orrunfx.character.core.sheet import seed_sheet
-    from orrunfx.character.core.stub import stub_arm
-
-    from orrunfx.scene.usd_character import triangulate
-
-    ch = stub_arm("SheetArm")
-    tris = triangulate(ch.body.face_counts, ch.body.face_indices)
-    ch.sheet = seed_sheet(ch.body.points, tris, 0.01, ch.body.joint_indices, ch.body.joint_weights)
-    path = str(publish(ch, str(tmp_path)).path)
-    e = Engine()
-    e.new_scene()
-    e.set_settings(device="cpu")
-    e.create_object("character", "s", package=path,
-                    keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}])
-    e.build()
-    solver = e.sim.solvers["character"]
-    rest, t = solver.skin_mesh("s")
-    assert len(rest) == len(ch.body.points) and t.shape[1] == 3
-    assert np.abs(rest - ch.body.points).max() < 2e-3  # at rest the carried mesh sits on the body
-    e.start_recording()
-    e.step(8)
-    posed, _ = solver.skin_mesh("s")
-    assert np.linalg.norm(posed - rest, axis=1).max() > 0.05
-    info = e.char_skin("s")
-    assert info["particles"] == len(ch.sheet) and info["points"] == len(ch.body.points)
-    assert e.export_cache(path=str(tmp_path / "c.usda"))["frames"] == 9

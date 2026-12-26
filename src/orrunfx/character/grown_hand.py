@@ -383,10 +383,8 @@ class GrownHandPose(P.CharacterPose):
         return np.stack(out)
 
     def member_points(
-        self, world: np.ndarray, solver: str = "anatomy", device: str | None = None, contact: bool | None = None
-    ) -> tuple:
-        if solver != "anatomy":
-            raise ValueError(f"a grown hand is posed by its anatomy, not {solver!r}")
+        self, world: np.ndarray, contact: bool | None = None
+    ) -> tuple[np.ndarray, dict]:
         from .core.grown.skin import clear_bones
 
         m = self.model
@@ -462,13 +460,13 @@ class GrownHandPose(P.CharacterPose):
         full[on] = m.to_world(m.hand.keep_off_bones(x, self._hw, least=SKIN + 0.00005))
         return full
 
-    def pose(self, world: np.ndarray, solver: str = "anatomy", contact: bool = True, device: str | None = None):
+    def pose(self, world: np.ndarray, contact: bool = True):
         if self.rest_inside is None:  # the forearm past the shell (cap and seam) takes no part in contact
             faces = np.asarray(self.surface.faces, np.int64)
             far = self.model.to_hand(self.surface.points)[:, 0] < SHELL_REACH - 0.004
             self.rest_inside = P.inside_other_skin(self.surface.points, faces) | far
         self.crease = contact  # member_points (called by CharacterPose.pose) skips the crease pass with it
-        ps = super().pose(world, solver, contact, device)
+        ps = super().pose(world, contact)
         if contact and self.shell.subdiv is None and ps.closed is not None:
             # the shell's own contact passes run on its cropped (open) sheet, which has no inside: a last pass on
             # the whole closed skin catches what relaxing left in other skin

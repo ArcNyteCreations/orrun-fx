@@ -97,7 +97,7 @@ def body_points(scene, sim=None, extra=None) -> tuple[np.ndarray, list[str], lis
             names.append(c.name)
             continue
         try:
-            p, _ = solver.skin(c.name)
+            p, _ = solver.skin_mesh(c.name)
             pts.append(np.asarray(p, float))
             names.append(c.name)
         except Exception:  # noqa: BLE001

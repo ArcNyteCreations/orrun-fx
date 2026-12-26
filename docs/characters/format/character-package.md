@@ -41,7 +41,6 @@ Status: draft, 12 December 2026 (v0.2 adds field-riding skin: the skin sheet; v0
 | `/<Name>/Geo/Body` (rig layer) | `SkelBindingAPI` | `skel:skeleton`, identity `geomBindTransform`, `jointIndices` and `jointWeights` with up to 8 influences per point, summing to 1 |
 | `/<Name>/Anatomy/Muscles/<muscle>` | `Scope` | See Muscles below |
 | `/<Name>/Anatomy/Joints/<joint>` | `Scope` | Optional. Degrees of freedom and limits, see Joints below |
-| `/<Name>/Geo/SkinSheet` | `Points`, purpose `guide` | v0.2 field-riding skin particles, see Skin sheet below |
 | `/<Name>/Anatomy/Organs/<organ>` | `Scope` | Optional. Soft volumes under the muscles, see Organs below |
 | `/<Name>/Anatomy/Fat` | `Scope` | Optional. Fat layer of the field body, see Fat below |
 
@@ -119,23 +118,13 @@ The body's outer surface is every field row grown by its fat thickness, all blen
 | `splatchar:fat:rowOwners`, `:rowCounts`, `:rowThickness` | string[], int[], float[] | Optional, written by shape fitting: thickness per field row of a part, in row order |
 | `splatchar:fat:skinBlend` | float | Smooth-union radius of the outer surface, metres |
 
-## Skin sheet (v0.2)
+## Skin sheet (v0.2, no longer read or written)
 
-Skin can ride the anatomy field instead of a mesh. The skin is a sheet of particles with no faces: the fat and skin solver holds each one at its rest fat depth on the combined field of bones, muscles and fat, lets it slide along the surface, and pulls it back toward its rest point (its skinned anchor pushed to that depth) so painted detail does not drift. The body mesh is then only the target shape the sheet was seeded from, and the source of collision proxies and previews.
-
-`/<Name>/Geo/SkinSheet` is a `Points` prim:
-
-| Attribute | Type | Meaning |
-| --- | --- | --- |
-| `points`, `normals` | point3f[], normal3f[] (vertex) | Rest particle positions and unit rest normals (the field gradient) |
-| `primvars:splatchar:sheet:edges` | int2[], constant | Neighbour pairs for the sheet's springs: rest k-nearest neighbours (k = 8), symmetrised, never across sheets; rest lengths come from the rest points |
-| `primvars:splatchar:sheet:fatDepth` | float, vertex | Rest signed distance to the muscle and bone field, metres (optional) |
-| `primvars:splatchar:sheet:pinned` | bool, vertex | Particles the solver must not move (optional) |
-| `SkelBindingAPI` (rig layer) | | Anchor skin weights, up to 8 per particle, like the body |
+Packages from before 26 December 2026 may hold `/<Name>/Geo/SkinSheet`, a `Points` prim for a skin simulation that is gone. It is ignored.
 
 ## Versions
 
-`versions.json` has `format`, `formatVersion`, `character` and a list of `versions`. Each entry records number, version, date, note, files, breaking changes and a fingerprint: body topology hash, point count, joint names, muscle names and the sheet particle count. A new version is breaking if the topology changes (bindings and weights would no longer line up), a joint or muscle is removed or renamed, or joint order changes. Breaking versions are refused unless allowed.
+`versions.json` has `format`, `formatVersion`, `character` and a list of `versions`. Each entry records number, version, date, note, files, breaking changes and a fingerprint: body topology hash, point count, joint names and muscle names. A new version is breaking if the topology changes (bindings and weights would no longer line up), a joint or muscle is removed or renamed, or joint order changes. Breaking versions are refused unless allowed.
 
 ## MHR bodies
 

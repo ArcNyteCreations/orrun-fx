@@ -9,9 +9,8 @@ so it rides the skin and never swims.
 
 What moves the sheet, in order:
 
-1. **The rig and the flesh.** Joint world matrices (``hand_pose`` makes a fist; any rig pose works) drive the
-   member's XPBD fat-and-skin solver (``orrunfx.character.core.flesh``, settled at the pose) on the member mesh. ``solver="lbs"``
-   is the solver's own skinning-only mode (no field), for poses where flesh doesn't matter.
+1. **The rig.** Joint world matrices (``hand_pose`` makes a fist; any rig pose works) drive the
+   member mesh by its skin weights.
 2. **The smooth skin.** The posed member vertices go through the same interpolating Loop surface C1 bakes the
    stores from (``SkinSurface.moved``), here ``SHEET_LEVELS`` deep: about 1.1 mm triangles on the hands, 2 mm on
    the body. Its points are on the limit surface itself, so the rest sheet lies on the stores' skin (within the
@@ -236,39 +235,27 @@ class CharacterPose:
         return cls(src, character, surf, keep, tris, sh)
 
     # -- posing ---------------------------------------------------------------------------------------------------
-    def member_points(self, world: np.ndarray, solver: str = "flesh", device: str | None = None) -> tuple:
-        """The member mesh's vertices at joint world matrices ``world``: the settled XPBD flesh (``flesh``) or the
-        solver's skinning-only mode (``lbs``). Returns (points (V, 3), report)."""
+    def member_points(self, world: np.ndarray) -> tuple[np.ndarray, dict]:
+        """The member mesh's vertices (V, 3) at joint world matrices ``world``, and a report."""
         ch = self.character
         if ch is None:
             raise ValueError(
                 "this pose has no Character: build it with character= (orrunfx.character.core.family.export.member_character)"
             )
-        if solver == "lbs":
-            from .core.skinning import lbs
+        from .core.skinning import lbs
 
-            b = ch.body
-            return lbs(b.points, ch.skeleton, b.joint_indices, b.joint_weights, world), {"solver": "lbs"}
-        if solver != "flesh":
-            raise ValueError(f"solver {solver!r}: flesh or lbs")
-        from .core.flesh.pose import pose_skin
-
-        r = pose_skin(ch, world, device=device or "cpu")
-        return np.asarray(r.points, np.float64), {
-            "solver": "flesh",
-            "frames": int(r.frames),
-            "settled": bool(r.settled),
-        }
+        b = ch.body
+        return lbs(b.points, ch.skeleton, b.joint_indices, b.joint_weights, world), {"solver": "lbs"}
 
     def sheet_points(self, member_points: np.ndarray) -> np.ndarray:
         """The whole sheet (all its vertices) for posed member vertices: the interpolating surface through them."""
         return self.surface.moved(member_points)
 
     def pose(
-        self, world: np.ndarray, solver: str = "flesh", contact: bool = True, device: str | None = None
+        self, world: np.ndarray, contact: bool = True
     ) -> PosedSheet:
-        """Pose the sheet (rig -> flesh -> smooth skin -> contact) and the shell with it."""
-        mp, rep = self.member_points(world, solver, device)
+        """Pose the sheet (rig -> smooth skin -> contact) and the shell with it."""
+        mp, rep = self.member_points(world)
         full = self.sheet_points(mp)
         push = np.zeros(len(full))
         res, it = 0.0, 0

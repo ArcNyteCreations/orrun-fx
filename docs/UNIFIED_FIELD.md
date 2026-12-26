@@ -550,7 +550,7 @@ on one view as geometry.
 - **Posing is a deform view** (agreed with the renderer and the modelling track): the store holds the rest pose,
   and `Skin` (linear blend skinning from rest and posed bone matrices, weights per point or from a custom channel
   of the store), `Shell` (a posed tetrahedral skin shell: each point bound once to its rest tet by
-  barycentrics, normals by the tet's deformation gradient; for characters driven by the XPBD skin sheet) or
+  barycentrics, normals by the tet's deformation gradient; for characters) or
   `Affine` moves a view after it is made: splats, meshes, particles and strands alike. Static
   objects never pay for it. **Instances** are the same step: an assembly's view makes each referenced store's
   view once and places a copy per instance. **Edit layers** are resolved first, so a view never reads them half
@@ -688,7 +688,7 @@ on one view as geometry.
 - **Posing is a deform view** (agreed with the renderer and the modelling track): the store holds the rest pose,
   and `Skin` (linear blend skinning from rest and posed bone matrices, weights per point or from a custom channel
   of the store), `Shell` (a posed tetrahedral skin shell: each point bound once to its rest tet by
-  barycentrics, normals by the tet's deformation gradient; for characters driven by the XPBD skin sheet) or
+  barycentrics, normals by the tet's deformation gradient; for characters) or
   `Affine` moves a view after it is made: splats, meshes, particles and strands alike. Static
   objects never pay for it. **Instances** are the same step: an assembly's view makes each referenced store's
   view once and places a copy per instance. **Edit layers** are resolved first, so a view never reads them half

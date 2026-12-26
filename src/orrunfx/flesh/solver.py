@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """One character's tissue, stepped a frame at a time: the character solver's "tissue" tier (docs/plans/flesh-sim.md).
 
-It answers like ``orrunfx.character.core.flesh.solver.FleshSolver``: ``set_pose`` says where the rig is at the end of the frame,
+It answers like ``orrunfx.character.core.skinning.PlainSkin``: ``set_pose`` says where the rig is at the end of the frame,
 ``step_frame`` gets there, ``points`` is the character's own skin. Skin the tissue does not reach (head, hands, feet)
 follows the rig as usual."""
 

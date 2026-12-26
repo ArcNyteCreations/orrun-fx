@@ -209,7 +209,7 @@ class DressCommands(ArmorCommands):
         keys = [replace(x, root=(*(k * v for v in x.root[:3]), x.root[3])) if x.root is not None else x for x in c.keys]
         off: dict[str, Any] = {}
         if spec.age < P.ADULT and c.tier == "tissue":  # simulated flesh is for grown-ups: back to what they had before it
-            off = {"tier": "far", "flesh": {}, "activation": c.activation, **c.flesh.get("before", {})}
+            off = {"tier": "far", "activation": c.activation, **c.flesh.get("before", {}), "flesh": {}}
         self._tools_write(f"{name} changed", c, **off, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
         return {"name": name, "package": package, "age": spec.age, "sex": spec.sex, "base_layer": spec.base_layer,
                 **{q: report[q] for q in ("height_m", "points", "look") if q in report}}  # fmt: skip

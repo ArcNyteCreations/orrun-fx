@@ -26,10 +26,8 @@ BODY = ("height", "shoulder_width", "chest", "waist", "hips", "belly", "arm_leng
         "thigh", "neck", "hand_size")  # fmt: skip
 FACE = ("face_width", "face_length", "jaw_width", "chin", "brow", "eye_spacing", "eye_size", "nose_length",
         "nose_width", "nose_projection", "mouth_width", "lips", "ears")  # fmt: skip
-TIERS = [{"tier": "hero", "mesh_lod": 0, "sim": "full", "label": "Hero",
-          "note": "Close-ups: full skin and fat sim"},
-         {"tier": "background", "mesh_lod": 2, "sim": "off",
-          "label": "Background", "note": "Crowds and mid shots: no skin sim"}]  # fmt: skip
+TIERS = [{"tier": "hero", "finest_mm": None, "label": "Hero", "note": "Close-ups"},
+         {"tier": "background", "finest_mm": 2.0, "label": "Background", "note": "Crowds and mid shots"}]
 
 
 class FakeCreateEngine(Engine):

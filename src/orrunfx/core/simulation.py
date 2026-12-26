@@ -258,10 +258,10 @@ class Simulation:
             else:
                 s.build(crack_dust.with_domain(scene) if name == "gas" else scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
-        if any(r.source == "character" and r.target == "cloth" for r in rules) and any(c.tier == "tissue" for c in scene.characters):
+        if any(r.source == "character" and r.target == "cloth" for r in rules):
             cloth = solvers["cloth"]
             for part in getattr(cloth, "parts", {"": cloth}).values():
-                if hasattr(part, "press_on"):  # the cloth presses into the simulated flesh, frame by frame
+                if hasattr(part, "press_on"):  # the cloth meets skins that move, frame by frame
                     part.press_on(solvers["character"])
         if any(c.tier == "tissue" for c in scene.characters):
             flesh: Any = solvers["character"]

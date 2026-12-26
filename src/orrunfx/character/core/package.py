@@ -33,7 +33,6 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdSkel, Vt
 from ...core.limits import index32
 from . import conventions as C
 from .anatomy import BODY_PLANS, Dof, FatLayer, JointSpec, Ligament, Muscle, Organ, frustum_volume
-from .sheet import SkinSheet
 from .skeleton import Skeleton, prim_name
 
 
@@ -60,7 +59,6 @@ class Character:
     source: str = ""
     joint_specs: list[JointSpec] = field(default_factory=list)  # degrees of freedom and limits
     body_plan: str = "human"  # human: checked against population data; creature: structural rules only
-    sheet: SkinSheet | None = None  # v0.2 field-riding skin particles
     organs: list[Organ] = field(default_factory=list)  # soft volumes under the muscles
     ligaments: list[Ligament] = field(default_factory=list)  # passive bands that set joint limits
     fat_layer: FatLayer | None = None  # fat over the field body; None = the default layer
@@ -97,7 +95,6 @@ def fingerprint(ch: Character) -> dict:
         "points": len(ch.body.points),
         "joints": list(ch.skeleton.joints),
         "muscles": [m.name for m in ch.muscles],
-        "sheet": len(ch.sheet) if ch.sheet is not None else 0,
     }
 
 
@@ -113,8 +110,6 @@ def breaking_changes(old: dict, new: dict) -> list[str]:
     lost = [m for m in old.get("muscles", []) if m not in new["muscles"]]
     if lost:
         out.append(f"{len(lost)} muscles removed or renamed: {', '.join(lost[:5])}")
-    if old.get("sheet") and old["sheet"] != new.get("sheet"):
-        out.append("skin sheet particles changed: skin caches will not line up")
     return out
 
 
@@ -164,33 +159,7 @@ def _write_geo(ch: Character, path: Path):
     UsdGeom.Imageable(proxy).CreatePurposeAttr(UsdGeom.Tokens.proxy)
     _custom(proxy, f"{C.IO}:collider", Sdf.ValueTypeNames.Bool, True)
     _custom(proxy, f"{C.IO}:proxyOf", Sdf.ValueTypeNames.String, C.BODY)
-    if ch.sheet is not None:
-        _write_sheet_geo(st, ch)
     st.GetRootLayer().Save()
-
-
-def _write_sheet_geo(st: Usd.Stage, ch: Character):
-    sh = ch.sheet
-    pts = UsdGeom.Points.Define(st, f"/{ch.root}/{C.GEO}/{C.SKIN_SHEET}")
-    p = np.asarray(sh.rest, np.float32)
-    pts.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(p))
-    pts.CreateNormalsAttr(Vt.Vec3fArray.FromNumpy(np.asarray(sh.rest_normals, np.float32)))
-    pts.SetNormalsInterpolation(UsdGeom.Tokens.vertex)
-    pts.CreateExtentAttr(Vt.Vec3fArray([Gf.Vec3f(*p.min(0).tolist()), Gf.Vec3f(*p.max(0).tolist())]))
-    UsdGeom.Imageable(pts).CreatePurposeAttr(UsdGeom.Tokens.guide)  # simulation data, not drawn
-    api = UsdGeom.PrimvarsAPI(pts)
-    V = Sdf.ValueTypeNames
-    api.CreatePrimvar(C.SHEET_EDGES.removeprefix("primvars:"), V.Int2Array, UsdGeom.Tokens.constant).Set(
-        Vt.Vec2iArray.FromNumpy(np.asarray(sh.edges, np.int32))
-    )
-    if sh.fat_depth is not None:
-        api.CreatePrimvar(C.SHEET_FAT_DEPTH.removeprefix("primvars:"), V.FloatArray, UsdGeom.Tokens.vertex).Set(
-            Vt.FloatArray.FromNumpy(np.asarray(sh.fat_depth, np.float32))
-        )
-    if sh.pinned is not None:
-        api.CreatePrimvar(C.SHEET_PINNED.removeprefix("primvars:"), V.BoolArray, UsdGeom.Tokens.vertex).Set(
-            Vt.BoolArray([bool(b) for b in sh.pinned])
-        )
 
 
 def _write_rig(ch: Character, path: Path):
@@ -218,21 +187,6 @@ def _write_rig(ch: Character, path: Path):
         )
         api.CreateJointWeightsPrimvar(False, k).Set(
             Vt.FloatArray.FromNumpy(np.asarray(b.joint_weights, np.float32).ravel())
-        )
-    if ch.sheet is not None:  # sheet anchors follow the skeleton too
-        sh = ch.sheet
-        sp = st.OverridePrim(f"/{ch.root}/{C.GEO}/{C.SKIN_SHEET}")
-        sapi = UsdSkel.BindingAPI.Apply(sp)
-        sapi.CreateSkeletonRel().SetTargets([skel.GetPath()])
-        sapi.CreateGeomBindTransformAttr(Gf.Matrix4d(1))
-        k = sh.joint_indices.shape[1]
-        if k > C.MAX_INFLUENCES:
-            raise ValueError(f"{k} influences per sheet particle, at most {C.MAX_INFLUENCES}")
-        sapi.CreateJointIndicesPrimvar(False, k).Set(
-            Vt.IntArray.FromNumpy(index32(sh.joint_indices, "joint indices", ravel=True))
-        )
-        sapi.CreateJointWeightsPrimvar(False, k).Set(
-            Vt.FloatArray.FromNumpy(np.asarray(sh.joint_weights, np.float32).ravel())
         )
     st.GetRootLayer().Save()
 
@@ -479,42 +433,6 @@ def open_stage(path: str | Path) -> Usd.Stage:
     return stage
 
 
-def read_sheet(stage: Usd.Stage) -> SkinSheet | None:
-    """The skin sheet (v0.2) of an opened package, or None."""
-    root = stage.GetDefaultPrim()
-    prim = stage.GetPrimAtPath(root.GetPath().AppendPath(f"{C.GEO}/{C.SKIN_SHEET}"))
-    if not prim:
-        return None
-    pts = UsdGeom.Points(prim)
-    pv = UsdGeom.PrimvarsAPI(prim)
-
-    def get(name):
-        p = pv.GetPrimvar(name.removeprefix("primvars:"))
-        v = p.Get() if p else None
-        return None if v is None else np.asarray(v)
-
-    binding = UsdSkel.BindingAPI(prim)
-    ind, wts = binding.GetJointIndicesPrimvar(), binding.GetJointWeightsPrimvar()
-    rest = np.asarray(pts.GetPointsAttr().Get(), np.float64)
-    if ind and ind.Get() is not None:
-        k = ind.GetElementSize()
-        ji = np.asarray(ind.Get(), np.int64).reshape(-1, k)
-        jw = np.asarray(wts.Get(), np.float64).reshape(-1, k)
-    else:
-        ji, jw = np.zeros((len(rest), 1), np.int64), np.ones((len(rest), 1))
-    depth, pinned = get(C.SHEET_FAT_DEPTH), get(C.SHEET_PINNED)
-    edges = get(C.SHEET_EDGES)
-    return SkinSheet(
-        rest=rest,
-        rest_normals=np.asarray(pts.GetNormalsAttr().Get(), np.float64),
-        edges=np.zeros((0, 2), np.int64) if edges is None else edges.astype(np.int64).reshape(-1, 2),
-        joint_indices=ji,
-        joint_weights=jw,
-        fat_depth=None if depth is None else depth.astype(np.float64),
-        pinned=None if pinned is None else pinned.astype(bool),
-    )
-
-
 def _skeleton_from_stage(stage: Usd.Stage) -> tuple[Skeleton, list[str]]:
     """(skeleton, joint paths) of a package."""
     root = stage.GetDefaultPrim()
@@ -684,7 +602,6 @@ def read_character(path: str | Path | Usd.Stage) -> Character:
         body_plan=str(g(root, C.BODY_PLAN, "human")),
         muscle_segments=int(g(root, C.MUSCLE_SEGMENTS, 10)),
         muscle_tolerance=float(g(root, C.MUSCLE_TOLERANCE, 0.0)),
-        sheet=read_sheet(stage),
         organs=organs,
         ligaments=ligaments,
         fat_layer=fat_layer,

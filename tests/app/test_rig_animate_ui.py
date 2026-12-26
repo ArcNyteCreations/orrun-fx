@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Anatomical rig A7: animating in the window (Dope Sheet, onion skins, pose library, live flesh)."""
+"""Anatomical rig A7: animating in the window (Dope Sheet, onion skins, pose library, live skin)."""
 
 import os
 import time

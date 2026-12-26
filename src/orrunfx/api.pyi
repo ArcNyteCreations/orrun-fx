@@ -101,8 +101,9 @@ def create_object(kind: str, name: str, **params) -> dict:
     import_character for InsideOut characters;
     character (package: the root USD layer of a character package from new_character or import_body; keys:
     [{time, pose: {joint: [x, y, z] degrees}}] to animate the skeleton, none = rest pose; tier hero |
-    background | crowd | far; flesh: solver settings to override; position) -
-    bones, muscles, fat and sliding skin, read back with char_skin and cached by export_cache;
+    background | crowd | far: how fine its skin is drawn; position) -
+    its skin follows its skeleton (flesh_setup gives it simulated muscle, fat and skin), read back with char_skin and
+    cached by export_cache;
     snap (a, a_where, b, b_where: two points that join, e.g. a garment's "panel:edge:k" or a strap's
     "end", b may be a hardware piece; engage_time in s, or omit it and the snap shuts when its halves
     come within distance; release_time opens it again; zozo);
@@ -169,8 +170,7 @@ def set_coupling(source: str, target: str, mode: str = 'lagged') -> list[dict]:
     Couple two solvers. mode: one_way, lagged (two-way, one step late), field (source's moving air blows on
     the target, e.g. gas -> cloth) or strong (not yet). rigid or anim -> gas: bodies push the smoke (one_way),
     and the smoke pushes back on rigid bodies (lagged). Characters: character -> liquid and character -> cloth
-    (one_way) keep water and clothes outside the skin; character -> cloth (lagged) also lets tight clothes press
-    into the skin and drag it along (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it.
+    (one_way) keep water and clothes outside the skin; clothes also press into simulated flesh (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it.
 
     [group: scene; changes the scene (undoable)]
     """
@@ -378,7 +378,7 @@ def bake(end: int, path: str = '', fresh: bool = False, memory_limit_gb: float =
 def export_cache(path: str, hero: bool = False) -> dict:
     """
     Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, water as points, each character's
-    simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
+    skin as an animated mesh, cloth as meshes with its
     stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
     UVs) and its fabric surfels, for close-up renders (bigger files).
 
@@ -4770,7 +4770,7 @@ def character_presets() -> dict[str, Any]:
 
 def character_tiers(name: str = '') -> dict[str, Any]:
     """
-    What each tier makes (mesh detail, flesh sim) and the character's tier.
+    What each tier is for and the character's tier: how fine its skin is drawn.
 
     [group: char_body; reads only]
     """
@@ -4823,7 +4823,7 @@ def apply_character_preset(name: str, preset: str, amount: float = 1.0) -> dict[
 
 def set_character_outputs(name: str, tier: str) -> dict[str, Any]:
     """
-    The character's tier (hero, background, crowd, far). One undo step.
+    The character's tier (hero, background, crowd, far): how fine its skin is drawn. One undo step.
 
     [group: char_body; changes the scene (undoable)]
     """

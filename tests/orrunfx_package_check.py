@@ -13,7 +13,6 @@ from pxr import Usd, UsdGeom, UsdSkel
 from orrunfx.character.core import conventions as C
 from orrunfx.character.core.anatomy import PROFILES
 from orrunfx.character.core.issues import Issue
-from orrunfx.character.core.package import read_sheet
 from orrunfx.character.core.skeleton import anny_joint_names
 
 
@@ -155,28 +154,7 @@ def validate_stage(stage: Usd.Stage) -> list[Issue]:
         else:
             out.extend(check_character(ch))
 
-    # the skin sheet
-    if stage.GetPrimAtPath(rp.AppendPath(f"{C.GEO}/{C.SKIN_SHEET}")):
-        _check_sheet(stage, rp, err)
     return out
-
-
-def _check_sheet(stage, rp, err):
-    """Unit normals, edges between two existing particles, weights that sum to 1."""
-    path = rp.AppendPath(f"{C.GEO}/{C.SKIN_SHEET}")
-    sheet = read_sheet(stage)
-    n = len(sheet)
-    if len(sheet.rest_normals) != n or (np.abs(np.linalg.norm(sheet.rest_normals, axis=1) - 1) > 1e-3).any():
-        err("sheet_normals", path, "every sheet particle needs a unit rest normal")
-    e = sheet.edges
-    if len(e) == 0:
-        err("sheet_edges", path, "the skin sheet has no edges")
-    elif e.min() < 0 or e.max() >= n or (e[:, 0] == e[:, 1]).any():
-        err("sheet_edges", path, "sheet edges must join two different, existing particles")
-    if (np.abs(sheet.joint_weights.sum(1) - 1) > 1e-3).any():
-        err("sheet_weights", path, "sheet anchor skin weights must sum to 1")
-    if sheet.fat_depth is not None and len(sheet.fat_depth) != n:
-        err("sheet_fat_depth", path, "fatDepth needs one value per particle")
 
 
 def validate_path(path) -> list[Issue]:

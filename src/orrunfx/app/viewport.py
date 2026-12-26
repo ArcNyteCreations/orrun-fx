@@ -712,7 +712,7 @@ class ViewportControls:
     def characters(self) -> dict:
         snap = self.snapshot
         chars = snap.characters if snap is not None and getattr(snap, "characters", None) else {}
-        live = getattr(self, "live_characters", None)  # the Pose tool's live flesh replaces the cooked frame
+        live = getattr(self, "live_characters", None)  # the Pose tool's live skin replaces the cooked frame
         if live:
             chars = {**chars, **{n: {**chars.get(n, {}), "mesh": c["mesh"], "source": c["source"]}
                                  for n, c in live.items()}}

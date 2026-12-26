@@ -3,7 +3,7 @@
 
 The Pose tool toggle (controls on the body), Key pose, Rest pose, Mirror and Flip; Whole body and Fill in-betweens (how a
 drag and a key behave); the In-between slider, filling, baking and holding a joint; the Physics ghost with what it says
-at this frame and Accept; Onion skins (how many keys each side) and Live flesh; Playblast; the muscles of the joint picked last (key an activation by hand, effort from
+at this frame and Accept; Onion skins (how many keys each side) and Live skin; Playblast; the muscles of the joint picked last (key an activation by hand, effort from
 the motion); motion capture (read a BVH file, map its limbs onto this body, import keys); the body's pose library (save, apply with a blend slider, remove; other bodies' poses cross over); and the joints nearest their limits, each with its cause
 in plain words. The section only builds widgets and calls the
 window's RigControls; the work lives there and in the engine's char_rig_* commands.
@@ -54,7 +54,7 @@ def fill(window, name: str, obj: dict) -> None:
     top.addStretch(1)
     second.addStretch(1)
     _body(panel, rig, tool)
-    looks, more = _row(panel), _row(panel)  # onion skins and live flesh; how many onion keys
+    looks, more = _row(panel), _row(panel)  # onion skins and live skin; how many onion keys
     for key, state, act in (("onion", rig.onion, rig.set_onion), ("flesh", rig.flesh_on, rig.set_flesh)):
         b = QPushButton(NAMES[key])
         b.setObjectName(f"rig_{key}")

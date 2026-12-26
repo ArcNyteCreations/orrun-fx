@@ -394,7 +394,7 @@ class CreatePanel(QWidget):
             w = g.takeAt(0).widget()
             if w is not None:
                 w.deleteLater()
-        head = ("", "Mesh LOD", "Skin sim")
+        head = ("", "Finest skin detail")
         for c, h in enumerate(head):
             g.addWidget(_label(h, "section"), 0, c)
         rows = [t for t in self.tiers.get("tiers", []) if t.get("tier") in TIER_LABELS]
@@ -402,8 +402,8 @@ class CreatePanel(QWidget):
             name = _label(t.get("label") or TIER_LABELS[t["tier"]], "title" if t["tier"] == current else "dim")
             name.setToolTip(t.get("note", ""))
             g.addWidget(name, r, 0)
-            for c, val in enumerate((t.get("mesh_lod"), t.get("sim")), start=1):
-                g.addWidget(_label("" if val is None else str(val), "" if t["tier"] == current else "faint"), r, c)
+            finest = t.get("finest_mm")
+            g.addWidget(_label("As made" if finest is None else f"{finest:g} mm", "" if t["tier"] == current else "faint"), r, 1)
         note = next((t.get("note", "") for t in rows if t.get("tier") == current), "")
         self.tier_note.setText(note)
         self.tier_note.setVisible(bool(note))

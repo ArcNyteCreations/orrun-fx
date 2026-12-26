@@ -620,7 +620,7 @@ def outfit_pieces(scene) -> dict[str, dict[str, tuple[str, tuple, float | None]]
 
 
 def _skin_prim(w, name: str, ident: str, frames: list[dict], faces) -> None:
-    """A character's skin: an animated Mesh with the body's faces, or Points for a meshless skin sheet."""
+    """A character's skin: an animated Mesh with the body's faces, or Points in bakes from before 2026-12-26 that had none."""
     from .usd_out import custom
 
     pr = w.prim(f"/World/{ident}", "Mesh" if faces is not None else "Points", custom(orrunfx="character", character=name))

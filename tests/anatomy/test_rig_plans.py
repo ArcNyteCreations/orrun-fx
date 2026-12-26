@@ -7,7 +7,7 @@ import json
 
 import numpy as np
 import pytest
-from orrunfx_plan_gate import limb_flesh, plan_report
+from orrunfx_plan_gate import plan_report
 
 from orrunfx.character.core.anatomy_rules import _closed, fast_winding_number, winding_number
 from orrunfx.character.core.muscles import triangles
@@ -141,12 +141,3 @@ def test_fast_winding_matches_exact():
     w0, w1 = winding_number(q, p, t), fast_winding_number(q, p, t)
     assert np.abs(w0 - w1).max() < 0.05
     assert ((w0 > 0.5) == (w1 > 0.5)).all()
-
-
-def test_creature_leg_flesh():
-    """Fat and skin over a quadruped's foreleg: jiggles after a dead stop, settles, no jitter.
-    Slide-not-stretch is 0.63 here against the human arm's 0.6; phase A2 owns that target, so
-    this phase holds it at 0.75."""
-    r = limb_flesh("quadruped", thresholds={"max_stretch_ratio": 0.75})
-    print(r["metrics"])
-    assert r["passed"], (r["checks"], r["metrics"])

@@ -11078,7 +11078,7 @@ class MainWindow(QMainWindow):
             self.photo_window.results.close()
         if self.render_view is not None:
             self.render_view.release()
-        self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
+        self.rig.shutdown()  # the Pose tool's live skin thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()
         self.stop_agent_link()

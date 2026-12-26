@@ -41,7 +41,7 @@ def test_fat_sits_between_inner_and_outer(body):
     out = np.array([0.0, -1.0, 0.0])  # the biceps faces forward
     p = body.project((0.5 * (a + b) + 0.05 * out)[None])
     assert abs(body.sdf(p)[0]) < 1e-4
-    assert 0.003 < body.fat_depth(p)[0] < 0.03
+    assert 0.003 < (body.inner_sdf(p) - body.sdf(p))[0] < 0.03
     assert body.inner_sdf(p)[0] > 0
 
 

@@ -285,7 +285,7 @@ def play(scene, frames: int, nodes: tuple[str, ...] = ()) -> list[Thing]:
                 cuts.append(cuts_of(r))
                 motion.note(scene, _Frame(f, bodies[-1]))
             for name in people:
-                people[name].append(np.asarray(person.skin(name)[0], np.float32).copy())
+                people[name].append(np.asarray(person.skin_mesh(name)[0], np.float32).copy())
     out: list[Thing] = []
     still = np.repeat(np.eye(4)[None], frames + 1, 0)
     if bodies and bodies[0].size:

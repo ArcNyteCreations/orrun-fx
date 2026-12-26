@@ -88,8 +88,8 @@ The tier is set when the character is made and can be changed later.
 
 | | Hero | Background |
 | --- | --- | --- |
-| Skin and fat sim (core tiers) | `hero`: 200k-particle skin sheet, full anatomy, jiggle (about 30 ms a frame on a 4090) | `background`: 20k particles on the light anatomy (about 6 ms). Far away it drops to `crowd` (skinned field) or `far` (plain skinning), chosen by distance to the camera |
-| Mesh | MHR LOD 1 mesh carried by the skin sheet, 4K UDIM bake, Cycles skin shader with SSS | a lower LOD mesh, 1K textures, a shared skin material per family or crowd |
+| Skin | follows the skeleton, drawn at full detail; or simulated muscle, fat and skin after **Set up flesh** ([FLESH.md](FLESH.md)) | follows the skeleton, drawn no finer than 2 mm (3 for a crowd, 4 far away) |
+| Mesh | MHR LOD 1 mesh, 4K UDIM bake, Cycles skin shader with SSS | a lower LOD mesh, 1K textures, a shared skin material per family or crowd |
 | Look | its own concept fit and hand painting | variations of a family or crowd look (smart materials, tone and detail varied by seed) |
 | Made | one at a time, by hand | one, or **in batches** |
 

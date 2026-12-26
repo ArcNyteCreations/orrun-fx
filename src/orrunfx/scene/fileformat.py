@@ -605,10 +605,16 @@ def _v51_to_v52(d: dict) -> dict:
 
 def _v53_to_v54(d: dict) -> dict:
     """Format 54: characters have no ``output`` any more; the posed mesh is what is drawn and rendered. (Finals never rendered
-    the other choice, posed surfels.)"""
+    the other choice, posed surfels.) The older skin and fat simulation is gone: skin follows the skeleton unless the
+    character has simulated flesh (tier ``tissue``), so the older one's settings are dropped."""
     for c in _list(d, "characters"):
         if isinstance(c, dict):
             c.pop("output", None)
+            flesh = c.get("flesh")
+            if c.get("tier") != "tissue":
+                c["flesh"] = {}
+            elif isinstance(flesh, dict) and isinstance(flesh.get("before"), dict):  # what flesh_remove goes back to
+                flesh["before"].pop("flesh", None)
     return d
 
 
@@ -663,7 +669,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     50: ("characters' plate armor (none in older files)", _v50_to_v51),
     51: ("the old particle fluid becomes Water", _v51_to_v52),
     52: ("nothing: the number was never used", lambda d: d),
-    53: ("characters are always drawn as their mesh (the splat skin is gone)", _v53_to_v54),
+    53: ("characters are drawn as their mesh and their skin follows the skeleton (no splat skin, no older skin and fat simulation)", _v53_to_v54),
 }
 
 

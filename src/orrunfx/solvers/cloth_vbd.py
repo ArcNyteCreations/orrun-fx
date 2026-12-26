@@ -304,7 +304,6 @@ class ClothSolver:
             tri_ids = index32(tris, "collider triangles", ravel=True)
             mesh = newton.Mesh(frames[0].astype(np.float32), tri_ids, is_solid=False)
             b.add_shape_mesh(-1, mesh=mesh, cfg=newton.ModelBuilder.ShapeConfig(mu=mu), label=mc.name)
-        self.live_skins: set[str] = set()  # characters whose skin comes in at every handover (coupling/flesh.py)
         if "character" in sources:  # a character that holds still (rule character -> cloth)
             two_way = any(r["source"] == "character" and r["target"] == self.name and r.get("mode") == "lagged"
                           for r in scene.coupling)
@@ -313,10 +312,7 @@ class ClothSolver:
             for c in scene.characters:
                 if self.takes_live(c):
                     continue
-                if self._meets_live(c, two_way):
-                    self.live_skins.add(c.name)
-                    continue
-                if two_way:
+                if two_way and c.tier == "tissue":
                     raise ValueError(f"cloth pressing on character {c.name!r} needs the unified cloth solver")
                 if moves_until(c) > 0.0:
                     raise ValueError(f"character {c.name!r} moves; cloth on a moving character needs the zozo backend")
@@ -443,10 +439,6 @@ class ClothSolver:
     def _mirror_names(self) -> list[str]:
         mirrored = {i for ids in self.mirror_ids.values() for i in ids}
         return [n for n, i in self.body_of.items() if i in mirrored]
-
-    def _meets_live(self, character, two_way: bool) -> bool:
-        """Whether this solver takes the character's skin as it moves, instead of a still mesh."""
-        return False
 
     def _mirror_pieces(self, b, scene: Scene, sources: set) -> None:
         """Breakable pieces of a coupled rigid solver, as kinematic mirrors with their real convex shapes, in

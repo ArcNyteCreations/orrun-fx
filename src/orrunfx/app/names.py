@@ -64,7 +64,7 @@ RIG: dict[str, Any] = {  # posing a character on the body (rig_controls, rig_len
     "room": "room",
     "onion": "Onion skins",
     "onion_tip": "Show the poses of the keys before (cyan) and after (magenta) this frame: faint bones, and the "
-                 "posed skin when Live flesh is on",
+                 "posed skin when Live skin is on",
     "onion_count": "Keys each side",
     "onion_count_tip": "How many keys before and after this frame the onion skins show",
     "muscles": "Muscles",

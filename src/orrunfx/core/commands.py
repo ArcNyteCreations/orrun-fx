@@ -1033,8 +1033,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         import_character for InsideOut characters;
         character (package: the root USD layer of a character package from new_character or import_body; keys:
         [{time, pose: {joint: [x, y, z] degrees}}] to animate the skeleton, none = rest pose; tier hero |
-        background | crowd | far; flesh: solver settings to override; position) -
-        bones, muscles, fat and sliding skin, read back with char_skin and cached by export_cache;
+        background | crowd | far: how fine its skin is drawn; position) -
+        its skin follows its skeleton (flesh_setup gives it simulated muscle, fat and skin), read back with char_skin and
+        cached by export_cache;
         snap (a, a_where, b, b_where: two points that join, e.g. a garment's "panel:edge:k" or a strap's
         "end", b may be a hardware piece; engage_time in s, or omit it and the snap shuts when its halves
         come within distance; release_time opens it again; zozo);
@@ -1317,7 +1318,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                     raise CommandError(str(e)) from None
             self._checkpoint(f"set {name}.{param}")
             if isinstance(obj, Character) and param == "tier" and value != obj.tier and "tissue" in (value, obj.tier):
-                obj.flesh = {}  # simulated flesh has settings of its own names: neither solver knows the other's
+                obj.flesh = {}  # settings belong to simulated flesh alone
             setattr(obj, param, value)
             self._invalidate()
             return self.get_object(name)
@@ -1971,8 +1972,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         """Couple two solvers. mode: one_way, lagged (two-way, one step late), field (source's moving air blows on
         the target, e.g. gas -> cloth) or strong (not yet). rigid or anim -> gas: bodies push the smoke (one_way),
         and the smoke pushes back on rigid bodies (lagged). Characters: character -> liquid and character -> cloth
-        (one_way) keep water and clothes outside the skin; character -> cloth (lagged) also lets tight clothes press
-        into the skin and drag it along (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it."""
+        (one_way) keep water and clothes outside the skin; clothes also press into simulated flesh (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it."""
         _check(V.check_choice, mode, V.COUPLING_MODES, "coupling mode")
         known = (*G.SOLVER_KINDS, *SCENE_SOLVERS)
         for k in (source, target):
@@ -3759,7 +3759,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
         """Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, water as points, each character's
-        simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
+        skin as an animated mesh, cloth as meshes with its
         stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
         UVs) and its fabric surfels, for close-up renders (bigger files)."""
         if not self.recorder or not self.recorder.frames:

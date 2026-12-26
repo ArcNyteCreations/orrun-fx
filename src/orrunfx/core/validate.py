@@ -18,7 +18,7 @@ from typing import Any
 from . import params as P
 
 SOLVERS = ("rigid", "liquid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather", "force")
-CHARACTER_TIERS = ("hero", "background", "crowd", "far", "tissue")  # FleshSettings.preset levels; tissue = orrunfx.flesh
+CHARACTER_TIERS = ("hero", "background", "crowd", "far", "tissue")  # how fine the skin is drawn; tissue = simulated flesh
 CLOTH_BACKENDS = ("auto", "vbd", "zozo", "nedo")
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 MAX_NAME = 128
@@ -423,6 +423,8 @@ def check_character(c) -> None:
         raise ValueError(f"character {c.name!r} is solved by the character solver")
     if not isinstance(c.flesh, dict):
         raise ValueError(f"character {c.name!r}: flesh holds solver settings by name")
+    if c.flesh and c.tier != "tissue":
+        raise ValueError(f"character {c.name!r} has no simulated flesh to set: use flesh_setup first")
     from ..character.hairdo import settings_of
 
     from ..character.armor import settings_of as armor_of

@@ -30,7 +30,7 @@ def fist(member):
 def posed(member, fist):
     src, ch = member
     cp = P.CharacterPose.build(src, ch, region=C3.hand_region(src), levels=1, shell_map=ShellMap)
-    ps = cp.pose(fist[0], "lbs")
+    ps = cp.pose(fist[0])
     return cp, ps
 
 
@@ -81,7 +81,7 @@ def test_contact_flattens_skin_against_skin(member, fist):
 
     surf = SkinSurface.from_mesh(src.mesh_points, src.mesh_faces, 1)
     cp = P.CharacterPose(src, ch, surf, np.arange(len(surf.points)), surf.faces, None)
-    full = cp.sheet_points(cp.member_points(fist[0], "lbs")[0])
+    full = cp.sheet_points(cp.member_points(fist[0])[0])
     tris = np.asarray(surf.faces, np.int64)
     before, _ = P.penetration(full, tris)
     v, push, res, it = P.resolve_contact(full, tris)
@@ -124,7 +124,7 @@ def test_wrinkles_deepen_on_the_compressed_side(member, posed):
 def test_rest_pose_is_the_rest_shell(member):
     src, ch = member
     cp = P.CharacterPose.build(src, ch, region=C3.hand_region(src), levels=1, shell_map=ShellMap)
-    ps = cp.pose(ch.skeleton.bind, "lbs")
+    ps = cp.pose(ch.skeleton.bind)
     assert np.abs(ps.verts - cp.shell.rest).max() < 1e-9
     assert np.allclose(cp.shell.wrinkle_gains(), 1.0)
     assert cp.shell.keep_in is None and cp.shell.keep_out is None
@@ -142,7 +142,7 @@ def test_pores_stay_in_rest_space(member, posed, fist, tmp_path):
     bs = C3.to_render(st, tmp_path / "finger")
     fist_v = cp.shell.posed.copy()
     cp2 = P.CharacterPose(src, ch, cp.surface, cp.keep, cp.tris, cp.shell)
-    cp2.pose(P.clench(src, ch, "l", curl=0.5)[0], "lbs")
+    cp2.pose(P.clench(src, ch, "l", curl=0.5)[0])
     half_v = cp.shell.posed.copy()
     try:
         r = C3.pores_fixed(src, cp, bs, xf, {"fist": fist_v, "half": half_v})

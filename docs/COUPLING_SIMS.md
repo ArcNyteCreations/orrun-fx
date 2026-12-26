@@ -75,21 +75,12 @@ On the gas's own steps, in the tiles the gas has awake (`gas/mixture.py`; the si
 | Smoke blown at a pool from 12 cm stays out | under 1 % (without the coupling: over 30 %) |
 | A resumed run equals a straight one | bit for bit |
 
-## Clothes on flesh
-`character -> cloth` with mode `lagged` (`set_coupling`): tight clothes press into a character's skin and drag it along,
-and the skin pushes back (`coupling/flesh.py`). It needs the unified cloth solver, which `auto` picks for such a scene.
-With `one_way` the clothes only follow the skin. Either way the character may move: before, that needed ZOZO.
+## Clothes on a character
+`character -> cloth` (`set_coupling`): the clothes follow the character's skin, still or moving. The unified cloth solver,
+which `auto` picks for a moving character, looks at the skin several times a frame, so it meets the skin on its way through
+the frame, not once at its end.
 
-- The flesh runs by its own substeps, so the cloth meets the skin on its way through a frame, not once at its end.
-- A steady pressure sinks the skin by pressure x fat thickness / 10 kPa (about 2 mm under a 3 kPa bra band with 6 mm of
-  fat). How the skin jiggles is unchanged.
-- The skin feels at most 8 kPa. What a garment presses beyond that is left out and reported in the scene stats
-  (`cloth_pressure_capped`), next to the force on the skin (`cloth_force_n`).
+- Skin that follows the skeleton is not pushed back: `one_way` and `lagged` give the same skin.
+- With simulated flesh ([FLESH.md](FLESH.md)), `lagged` lets tight clothes press into the skin.
 
-### Gates (`tests/coupling/test_flesh.py`)
-| Gate | Limit |
-|---|---|
-| Force on the flesh equals the force on the cloth | 1 % |
-| Pressure cap | 8 kPa |
-| Depth under a steady pressure | 10 % |
-| With nothing pressing, the skin moves as it does without cloth | 1e-12 m (mesh skins), 1e-6 m (sheets) |
+Test: `tests/coupling/test_moving_skin.py`.

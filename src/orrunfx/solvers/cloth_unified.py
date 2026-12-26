@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 SUBSTEPS = 24
 TEAR_SUBSTEPS = 4  # cloth steps between two looks at what has torn
 ASIDE = np.array([0.0, 0.0, -1.0e5])  # where the points no rip has used yet wait [m]
-SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving simulated skin (press_on)
+SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving skin (press_on)
 
 
 def _gas_sampler():
@@ -126,10 +126,12 @@ class UnifiedClothSolver(ClothSolver):
         self._piece_meshes: dict = {}
         self._piece_index: dict = {}
         self._shape_imp_left = None
-        self._skins: Any = None  # the character solver whose simulated flesh this cloth presses on (press_on)
+        self._skins: Any = None  # the character solver whose moving skins this cloth meets (press_on)
 
     def takes_live(self, c) -> bool:
-        return c.tier == "tissue"
+        from .character import skin_moves
+
+        return skin_moves(c)
 
     def build(self, scene: Scene, device: str) -> None:
         why = scene_refusal(scene, self.name)
@@ -377,15 +379,6 @@ class UnifiedClothSolver(ClothSolver):
             self._imp_acc = np.zeros_like(got)
         self._imp_acc += got
 
-    def _meets_live(self, character, two_way: bool) -> bool:
-        # no flesh to press on a crowd or far character, but its skin still moves only with its keys
-        from ..character.core.flesh.solver import FleshSettings
-
-        sim = FleshSettings.preset(character.tier, **character.flesh).mode == "sim"
-        from .character import moves_until
-
-        return sim and (two_way or moves_until(character) > 0.0)
-
     # -- bodies under the cloth (coupling/body.py) -----------------------------------------------------------------
     def _push_mesh(self, rebuild: bool, surf=None) -> None:
         pts0, tri0 = self._static_mesh
@@ -422,9 +415,9 @@ class UnifiedClothSolver(ClothSolver):
         self._push_mesh(rebuild=new)
 
     def press_on(self, characters) -> None:
-        """Cloth on simulated flesh (solvers/character.py ``flesh_ahead``, ``press_flesh``): every frame the cloth meets the
-        skin on its way to where the flesh solver has it at the frame's end, and what the cloth pressed on it goes into the
-        flesh's next frame."""
+        """Cloth on skin that moves (solvers/character.py ``flesh_ahead``, ``press_flesh``): every frame the cloth meets the
+        skin on its way to where the character solver has it at the frame's end, and what the cloth pressed on it goes into
+        simulated flesh's next frame."""
         self._skins, self._skin_frame, self._skin_way = characters, -1, {}
 
     def _skin_move(self, dt: float) -> None:
