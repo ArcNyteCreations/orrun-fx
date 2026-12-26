@@ -11,8 +11,6 @@ from orrunrender.principled import Principled
 from orrunrender.scene import uv_sphere
 from orrunrender.shell import ShellMap
 
-pytestmark = pytest.mark.slow  # five minutes on a processor, nearly all of it the film program being compiled
-
 GREY = np.array([0.5, 0.4, 0.3])  # linear, at rest
 RED = np.array([0.7, 0.2, 0.1])  # ... with the first set all in
 BLUE = np.array([0.2, 0.3, 0.6])  # ... with the second

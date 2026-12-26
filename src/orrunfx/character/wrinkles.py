@@ -92,7 +92,7 @@ BOXES = {
     "lips_U": (0.500, 0.555, 0.481, 0.513, 0.007),
 }
 # Character Creator's own picture of each region: (file, channel of the left side, of the right side)
-MASKS = {
+MASKS: dict[str, tuple[str, int, int]] = {
     "blink": ("wm1_msk_01", 0, 1), "browRaiseInner": ("wm1_msk_01", 2, 3), "browRaiseOuter": ("wm1_msk_02", 0, 1),
     "chinRaise": ("wm1_msk_02", 2, 3), "jawOpen": ("wm1_msk_03", 0, 0), "purse_D": ("wm1_msk_03", 1, 2),
     "squintInner": ("wm1_msk_04", 1, 2), "browsDown": ("wm2_msk_01", 0, 1), "browsLateral": ("wm2_msk_01", 2, 3),
@@ -170,7 +170,12 @@ def region(rule: Rule, uv: np.ndarray, masks: dict | None = None) -> np.ndarray:
     if masks is not None:
         from ..unified.colour import bilinear
 
-        file, ch = SPLIT_MASKS[name][rule.side == "R"] if name in SPLIT_MASKS else (MASKS[name][0], MASKS[name][1 + (rule.side == "R")])
+        right = int(rule.side == "R")
+        if name in SPLIT_MASKS:
+            file, ch = SPLIT_MASKS[name][right]
+        else:
+            file, *sides = MASKS[name]
+            ch = sides[right]
         return bilinear(masks[file][..., ch : ch + 1], uv)[:, 0] / 255.0
     u, v = np.asarray(uv, np.float64).T
     if rule.side == "R":

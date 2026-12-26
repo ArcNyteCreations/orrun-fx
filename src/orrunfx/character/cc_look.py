@@ -554,11 +554,12 @@ def _creases(m: Material, s: Settings, folder: Path, finish_one) -> tuple[Any, l
 
         got = {name: picture(what) for name, what in (("basecolor", "Diffuse"), ("normal", "Normal"), ("roughness", "Roughness"))}
         flows.append(None if (flow := picture("Flow")[1]) is None else flow[..., 0].copy())
-        if any(im is None for _path, im in got.values()):
+        have = {name: im for name, (_path, im) in got.items() if im is not None}
+        if len(have) < len(got):
             notes += [*images.notes, f"{m.name}: wrinkle set {k} left out, it needs its colour, normal and roughness pictures"]
             skins.append(None)
             continue
-        skin = replace(m, colour=got["basecolor"][1][..., :3], normal=got["normal"][1][..., :3], mapped=True, rough_mapped=True,
+        skin = replace(m, colour=have["basecolor"][..., :3], normal=have["normal"][..., :3], mapped=True, rough_mapped=True,
                        normal_scaled=False, tinted=False)  # fmt: skip
         finish_one(skin, replace(s, images=_Seen({**s.images, **{a: path for a, (path, _im) in got.items()}})), images)
         skins.append(skin)

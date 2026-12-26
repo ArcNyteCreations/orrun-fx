@@ -1163,6 +1163,8 @@ def a_benches(r, w):
         else:
             p.set_expression()
             p.unsay_btn.click()
+            p.crease_at.setCurrentIndex(r.randrange(p.crease_at.count()))
+            r.choice([p.crease, p.crease_one, p.crease_curve]).setValue(r.randint(0, 1000))
     elif op == "group":
         st.tab_buttons[r.choice(list(st.tab_buttons))].click()
     elif op == "pin":

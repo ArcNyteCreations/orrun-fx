@@ -6,6 +6,7 @@ the page shows is read back from the scene after each command; a refusal is show
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -38,9 +39,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..character import body_look
 from ..character.acting_commands import ACT_EDITS
 from ..character.dressing import DRESS_EDITS
 from ..character.perform import PERFORM_COMMANDS, PERFORM_READS
+from ..character.wrinkles import REGIONS, settings_of
 from .stage.gamma_style import caps_font
 from .theme import TOKENS
 from .widgets import PropPanel, colour_dialog
@@ -134,6 +137,7 @@ class PersonPanel(QWidget):
         self._shown: tuple = ()
         self._pieces: dict[str, tuple[QCheckBox, QPushButton, QComboBox]] = {}
         self._was: dict[str, Any] = {}  # the body as it is
+        self.wrinkles = settings_of(None)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 4, 8, 4)
         outer.setSpacing(8)
@@ -563,6 +567,18 @@ class PersonPanel(QWidget):
         self.line.textChanged.connect(lambda _t: self._say_ready())
         self.voice.textChanged.connect(lambda _t: self._say_ready())
         fv.addWidget(box)
+        self.creases = PropPanel("Moving wrinkles")
+        cg = self._grid()
+        self.crease, _ = self._slider(cg, "Strength", "How strongly the skin creases as the face moves. Seen in Rendered view and in renders",
+                                      0, 2, self._creases_all)  # fmt: skip
+        self.crease_at = self._combo(REGIONS)
+        self._row(cg, "Region", self.crease_at, "The part of the face the two below are for")
+        self.crease_one, _ = self._slider(cg, "Its strength", "Times the strength of all", 0, 2, lambda: self._creases_at("regions", self.crease_one))
+        self.crease_curve, _ = self._slider(cg, "Its curve", "Above 1 its creases come later in the move, below 1 sooner", 0.25, 2,
+                                            lambda: self._creases_at("curves", self.crease_curve))  # fmt: skip
+        self.crease_at.currentIndexChanged.connect(lambda _i: self._show_region())
+        self.creases.body_layout.addLayout(cg)
+        fv.addWidget(self.creases)
         v.addWidget(self.face_page)
         v.addStretch(1)
         return w
@@ -998,6 +1014,21 @@ class PersonPanel(QWidget):
             self.lines.addItem(it)
         self.lines.setVisible(bool(c.speech))
         self.unsay_btn.setVisible(bool(c.speech))
+        self._show_creases(c)
+
+    def _show_creases(self, c) -> None:
+        look = body_look.reopen(str(Path(c.package).parent / body_look.FOLDER))
+        self.creases.setVisible(look is not None and bool(look.creases))
+        self.wrinkles = settings_of(c.wrinkles)
+        self._put(self.crease, self.wrinkles["strength"])
+        self._show_region()
+
+    def _show_region(self) -> None:
+        was, self._loading = self._loading, True
+        r = self.crease_at.currentData()
+        self._put(self.crease_one, self.wrinkles["regions"][r])
+        self._put(self.crease_curve, self.wrinkles["curves"][r])
+        self._loading = was
 
     # -- what the window tells the page ----------------------------------------------------------------------------------
     def on_done(self, name: str, result) -> None:
@@ -1153,6 +1184,12 @@ class PersonPanel(QWidget):
     def set_expression(self) -> None:
         self.send("face_expression", self.expression.currentText(), expression=self.expression.currentData(), frame=self.win.slider.value(),
                   amount=self._value(self.express))  # fmt: skip
+
+    def _creases_all(self) -> None:
+        self.send("character_wrinkles", "Setting the wrinkles", strength=self._value(self.crease))
+
+    def _creases_at(self, what: str, s: QSlider) -> None:
+        self.send("character_wrinkles", "Setting the wrinkles", **{what: {self.crease_at.currentData(): self._value(s)}})
 
     def blink(self) -> None:
         self.send("face_blink", "Blinking", start=self.win.slider.range_in, end=self.win.slider.range_out)
