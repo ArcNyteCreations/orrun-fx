@@ -22,6 +22,8 @@ import warp as wp
 SOLVER_MODULES = (
     "orrunfx.solvers.cloth_vbd",
     "orrunfx.solvers.character",
+    "orrunfx.character.core.flesh.muscle_sim",
+    "orrunfx.character.core.flesh.solver",
     "orrunfx.coupling.coupler",
     "orrunfx.destruction.crumple",
     "orrunfx.hair.fur",

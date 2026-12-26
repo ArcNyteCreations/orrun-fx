@@ -932,9 +932,7 @@ def fit(
             mine = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{SIDES[k]}_" and j[2:] in ARMS]
             bad, jump = float((inside[:, k] ** 2).sum()), jumps(k)
             even_to[k] = even_to[k] or max(1.5 * jump, 0.015)
-            if best[k] is None or (
-                bad < best[k][0] and jump < even_to[k]
-            ):  # an arm that jumps is worse than one that touches
+            if best[k] is None or (bad < best[k][0] and jump < even_to[k]):  # an arm that jumps is worse than one that touches
                 best[k] = bad, mine, Q[:, mine].copy()
             if inside[:, k].max() < 0.002:
                 hit.remove(k)
@@ -951,9 +949,7 @@ def fit(
             Q[np.ix_(new, mine)] = 0.5 * (starts[k] + solved)[np.ix_(new, mine)]
             costs_of[k] = arm(k, new, costs_of[k])
         even({f"{SIDES[k]}_{n}" for k in hit for n in ARMS}, 0.8)
-    for _bad, mine, q in filter(
-        None, best
-    ):  # (each joint keeps its own limits, so the arms can come from different rounds)
+    for _bad, mine, q in filter(None, best):  # (each joint keeps its own limits, so the arms can come from different rounds)
         solved[:, mine] = q
     Q = solved
     # hands meant for something near the floor: knees bend until they get there
