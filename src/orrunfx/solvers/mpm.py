@@ -79,8 +79,8 @@ def fill(scene: Scene, b: MpmBody, spacing: float) -> np.ndarray:
     return x @ _rotate(b.rotation).T + 0.5 * (np.asarray(b.lo, np.float64) + np.asarray(b.hi, np.float64))
 
 
-def pour(scene: Scene, b: MpmBody, spacing: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(when, where, velocity) of everything a pour gives (mpm/pour.py)."""
+def pour(scene: Scene, b: MpmBody, spacing: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """(when, where, velocity, how dense beside the material at rest) of everything a pour gives (mpm/pour.py)."""
     from ..core.validate import MAX_PARTICLES
     from ..coupling.forces import _rotate, at_frame
     from ..mpm.pour import births
@@ -211,7 +211,7 @@ class MpmSolver:
             m = M.resolve(b.material, **{k: getattr(b, k) for k in M.OVERRIDES})
             v = None
             if b.flow == "inflow":
-                when, x, v = pour(scene, b, spacing)
+                when, x, v, dense = pour(scene, b, spacing)
                 self._pours[b.name] = (when, x, v, len(recs))
             else:
                 x = fill(scene, b, spacing)
@@ -220,14 +220,15 @@ class MpmSolver:
                 raise ValueError(f"MPM body {b.name!r} starts below the MPM domain {dom.name!r}'s kill height "
                                  f"({dom.kill_below} m)")
             slot = len(recs)
-            recs.append(M.record(m, spacing ** 3))
+            recs.append(M.record(m, spacing ** 3, closes=v is not None))
             waves.append(M.wave_speed(m))
             hard.append(m.kind in M.SNOW_KINDS)
             mats.append(m)
             xs.append(x)
             vs.append(v if v is not None else np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape))
             slots.append(np.full(len(x), slot, np.uint32))
-            plast.append(M.plastic_starts(m, x, int(b.seed)))
+            starts = M.plastic_starts(m, x, int(b.seed))
+            plast.append(starts if v is None else M.poured_starts(m, starts, dense))
             self.spans[b.name] = (n0, n0 + len(x))
             n0 += len(x)
         self.materials = mats

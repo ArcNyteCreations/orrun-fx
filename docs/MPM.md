@@ -78,6 +78,10 @@ them. Hencky elasticity as sand; the yield surface in Kirchhoff stress is
   ln J_p, so the stress does not jump (no energy from nothing). The softening strain scales with the cell, as (3 cm / cell)^0.4 (crack band, Bazant and Oh
   1983; the power is measured on a 4090: 1 gave a half-cell block four times tougher, MPM's B-splines spread a
   crack over more than one cell). Loosening stops 0.1 in ln Jp past the start, so blown-apart snow does not lose all hardening.
+- **Coming apart (poured snow only):** what `ln J_p` cannot hold of an opening is remembered (as a cohesion below 0), and the snow
+  carries no stress until it has closed up by that much, as sand's volume correction does (Tampubolon et al. 2017). A pour thinner
+  than its opening starts apart by its share. Without it a heap stood as thin as it had fallen (about a seventh of the snow's
+  density) and its surface was shreds. Snow that is there from the start is unchanged.
 - **Strength scatter:** natural snow's strength varies by about 30 % over centimetres; each 4 cm region's p0
   (and so its tension) is scaled by `exp(0.3 n - 0.045)`, n a hashed standard normal (`plastic_starts`), so a
   block that breaks breaks into clods, not sand (snow look round 1, Gus).
