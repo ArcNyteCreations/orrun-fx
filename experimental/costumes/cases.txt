@@ -1,3 +1,1 @@
---who woman --only knight --minutes 90
---who woman --only layers,mail --minutes 50
---who man,child --only layers --minutes 40
+--who woman --only knight --minutes 100
