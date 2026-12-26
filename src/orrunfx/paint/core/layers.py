@@ -241,12 +241,18 @@ def load_map(src, srgb: bool = False) -> np.ndarray:
 
             img = read_rgb(path).astype(np.float64)
         else:
-            from PIL import Image
+            from PySide6.QtGui import QImage, QImageReader
 
-            im = Image.open(path)
-            a = np.asarray(im)
-            scale = 65535.0 if a.dtype == np.uint16 or im.mode.startswith("I;16") else 255.0
-            img = a.astype(np.float64) / scale
+            if QImageReader(path).imageFormat() in (QImage.Format.Format_Grayscale8, QImage.Format.Format_Grayscale16):
+                from ...terrain.images import read_grey
+
+                img = read_grey(path)
+            else:
+                from ..surface import read_image
+
+                img = read_image(path)
+                if (img[..., 3] == 1.0).all():
+                    img = img[..., :3]
             if img.ndim == 2:
                 img = img[..., None]
             if srgb and img.shape[2] >= 3:

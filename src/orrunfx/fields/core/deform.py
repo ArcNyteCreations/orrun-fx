@@ -183,10 +183,9 @@ def _pixels(n: dict) -> np.ndarray:
     else:
         key = str(n["path"])
         if key not in _PIXELS:
-            from PIL import Image
+            from ...terrain.images import read_grey
 
-            im = Image.open(key).convert("F")
-            a = np.asarray(im, np.float64)
+            a = read_grey(key)
             _PIXELS[key] = a / max(float(a.max()), 1e-12)
         a = _PIXELS[key]
     if a.ndim != 2 or min(a.shape) < 2:
