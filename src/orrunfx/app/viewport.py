@@ -388,14 +388,14 @@ class ViewportControls:
             self._stream_poll = None
         return "pending" if pending else "done"
 
-    # Rendered is Orrun Render's: only once it has registered (view_modes.register_renderer, gate R8)
+    # Rendered is Orrastra Render's: only once it has registered (view_modes.register_renderer, gate R8)
     SHADINGS = ("wire", "solid", "xray", "heatmap", "color", "debug", "lit", "rendered")
 
     def set_shading(self, mode: str) -> None:
         if mode not in self.SHADINGS:
             raise ValueError(f"unknown shading {mode!r}")
         if mode == "rendered" and VM.renderer() is None:
-            raise ValueError("Rendered needs Orrun Render, which is not part of the app yet")
+            raise ValueError("Rendered needs Orrastra Render, which is not part of the app yet")
         if mode == "lit" and getattr(self, "ready", False) and self.film is None:
             mode = "solid"  # no float render targets on this GPU
         was, renderer = self.shading, VM.renderer()

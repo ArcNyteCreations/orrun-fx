@@ -111,7 +111,7 @@ def write_gltf(path, verts, tris, binary=False, node=None):
 
 @pytest.mark.parametrize("binary", [False, True])
 def test_a_gltf_cube_reads_z_up_with_its_node_transform(tmp_path, binary):
-    # glTF is Y up: a cube lifted 3 along glTF's +Y sits 3 up in Orrun FX's Z; its node scales it by 2
+    # glTF is Y up: a cube lifted 3 along glTF's +Y sits 3 up in Orrastra's Z; its node scales it by 2
     node = {"name": "root", "translation": [0, 3, 0], "scale": [2, 2, 2], "children": [1]}
     src = write_gltf(tmp_path / ("cube.glb" if binary else "cube.gltf"), CUBE_V, cube_tris(), binary, node)
     v, f = H.read_mesh(src)

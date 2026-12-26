@@ -1,6 +1,6 @@
 # Feature parity checklist: Houdini FX, Nuke, Blender
 
-This maps what the reference tools do to the Orrun FX roadmap, so nothing important is missed. It is built from the tools' **public documentation and release notes only** (links at the end). No binaries were inspected.
+This maps what the reference tools do to the Orrastra roadmap, so nothing important is missed. It is built from the tools' **public documentation and release notes only** (links at the end). No binaries were inspected.
 
 Garment features (Marvelous Designer) have their own checklist, [GARMENT_PARITY.md](GARMENT_PARITY.md), kept by the cloth work, and are not repeated here. Texture painting (Substance 3D Painter, for meshes and splats) has its own checklist too, [PAINTER_PARITY.md](PAINTER_PARITY.md).
 
@@ -11,10 +11,10 @@ Garment features (Marvelous Designer) have their own checklist, [GARMENT_PARITY.
 | **Covered** | Already in [ROADMAP.md](ROADMAP.md) or built. The phase is named. |
 | **Add** | Missing from the roadmap. Added here, with the phase it belongs in. |
 | **Better** | We plan to beat the reference, and say how. |
-| **Blender** | Blender's compositor does this; Orrun FX hands it clean renders. Since 12 December 2026 this mark is used for compositing only. |
+| **Blender** | Blender's compositor does this; Orrastra hands it clean renders. Since 12 December 2026 this mark is used for compositing only. |
 | **Skip** | Not needed for the film or the product. |
 
-**Scope rule (Tora, 12 December 2026):** compositing stays in Blender; everything else lives in Orrun FX. Modeling and sculpting come from field modeling (phases F1 to F8, [FIELD_MODELING.md](FIELD_MODELING.md)), rigging and keyframe animation from the rig track, hair from the hair and fur track, materials, lights and cameras from the shared look module, and final frames from Orrun Render once it passes its hero gate. Until a track lands, its step still runs in Blender over USD, and Cycles stays the final renderer until Orrun Render is promoted. Cycles also stays a reference renderer in CI.
+**Scope rule (Tora, 12 December 2026):** compositing stays in Blender; everything else lives in Orrastra. Modeling and sculpting come from field modeling (phases F1 to F8, [FIELD_MODELING.md](FIELD_MODELING.md)), rigging and keyframe animation from the rig track, hair from the hair and fur track, materials, lights and cameras from the shared look module, and final frames from Orrastra Render once it passes its hero gate. Until a track lands, its step still runs in Blender over USD, and Cycles stays the final renderer until Orrastra Render is promoted. Cycles also stays a reference renderer in CI.
 
 Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blender 5.0 to 5.3 (5.2 LTS July 2026, 5.3 November 2026). Re-audited 12 December 2026: see [section 13](#13-re-audit-december-2026-calls-we-got-wrong-or-that-changed).
 
@@ -22,7 +22,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 ## 1. Houdini: procedural core (SOPs, attributes, HDAs)
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Procedural node graph with lazy cooking | Every step is a node; only dirty nodes re-cook | **Covered** (core cook engine) | 1 |
 | Attributes on points, prims, vertices, detail | Any data on any element, flowing between nodes | **Covered**: typed point / vertex / prim / detail attributes ([GEOMETRY.md](GEOMETRY.md)) | 2 |
@@ -45,7 +45,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 ## 2. Houdini: dynamics core (DOPs)
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | DOP network with objects, solvers, relationships | All sims share one container | **Covered**: shared scene, clock and coupler | 1 |
 | Multiple Solver / solver interleaving | Several solvers advancing together | **Covered**: scheduler with per-solver substeps | 1 |
@@ -58,23 +58,23 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 ## 3. Houdini: Vellum (cloth, hair, soft bodies, grains)
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Vellum cloth with stitch, weld, pin, attach constraints | XPBD cloth | **Covered** (VBD / NeDO cloth, pins, attachments) | 2 |
 | Vellum Drape | Fit a garment onto a body before the shot | **Covered** by the cloth checklist (pattern and sewing) | 2 |
 | Plasticity, breaking constraints, tearing | Cloth that deforms permanently or rips | **Add**: plasticity and tear thresholds on cloth constraints | 2 |
 | Pressure and balloons | Inflated soft shapes | **Add** (pressure constraint) | 2 |
-| Hair and strands | Curves with bend and twist | **Building** (docs/HAIR.md): groom fields and every creature appendage kind (H1), fibre solver with a ghost rest shape (H2), groom brushes in the viewport (H3), Cycles hair over USD with Principled Hair as a yardstick (H4), splat hair for Orrun Render (H5: capsule Gaussians with pigment built; hair BSDF next in the renderer), creatures (H6a: raise/piloerection, tendril curl, vanes that turn with the rachis; H6b: overlapping scales that never pass through each other), hair-hair friction and volume (H7a), hair on the shared sim clock with real air drag and gas wind (H7b), cloth over hair one way (H7c) and two way on VBD cloth (H7c-2), singeing in hot gas and wet hair from the fluid solver (H7d) | 2, 5 |
+| Hair and strands | Curves with bend and twist | **Building** (docs/HAIR.md): groom fields and every creature appendage kind (H1), fibre solver with a ghost rest shape (H2), groom brushes in the viewport (H3), Cycles hair over USD with Principled Hair as a yardstick (H4), splat hair for Orrastra Render (H5: capsule Gaussians with pigment built; hair BSDF next in the renderer), creatures (H6a: raise/piloerection, tendril curl, vanes that turn with the rachis; H6b: overlapping scales that never pass through each other), hair-hair friction and volume (H7a), hair on the shared sim clock with real air drag and gas wind (H7b), cloth over hair one way (H7c) and two way on VBD cloth (H7c-2), singeing in hot gas and wet hair from the fluid solver (H7d) | 2, 5 |
 | Tetrahedral soft bodies | Volume-preserving jelly, flesh | **Add**: tet soft bodies via VBD | 2 |
 | Muscles and tissue (Otis, Vellum muscles; H22 sliding layers, velocity blending) | Muscle, fat and skin layers driven by a skeleton | **Built** in part: the character package's XPBD skin and fat sim over an anatomical body (docs/characters/flesh.md). **Add**: layers that slide over each other and velocity blending (H22 Otis), impact flesh for injured characters | 2 to 4 |
 | Grains | Particle sand and gravel with friction | **Built** as MPM Lite sand (Drucker-Prager, [MPM.md](MPM.md)); gravel as separate grains: **Add** | 4 |
 | Vellum fluids | Small-scale PBD liquids | **Skip**; FLIP and MPM cover it | n/a |
 | Rest-shape blending and target animation | Blend cloth toward animated shapes | **Add**: soft targets on cloth and soft bodies | 2 |
-| ML deformer (trained on sims) | Fast learned deformation for many shots | **In progress**: Orrun Drape, our own small drape network trained on our ZOZO sims (instant garment preview, ZOZO for finals; [NEURAL_CLOTH.md](NEURAL_CLOTH.md)). Training on your own sims comes in phase N4 | 5 |
+| ML deformer (trained on sims) | Fast learned deformation for many shots | **In progress**: Orrastra Drape, our own small drape network trained on our ZOZO sims (instant garment preview, ZOZO for finals; [NEURAL_CLOTH.md](NEURAL_CLOTH.md)). Training on your own sims comes in phase N4 | 5 |
 
 ## 4. Houdini: RBD and destruction
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Voronoi fracture (3x faster in H22) | Break meshes into pieces | **Covered** (Voronoi pre-fracture) | 2 |
 | RBD Material Fracture (concrete, glass, wood) | Fracture styles that look like the material | **Built**: concrete chunks with crumbs, radial glass shards, wood splinters along the grain, stone slabs ([DESTRUCTION.md](DESTRUCTION.md)) | 2 |
@@ -91,7 +91,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 ## 5. Houdini: pyro (smoke, fire, explosions)
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Sparse Pyro solver | Only active voxels are simulated | **Covered**: sparse grid on dynamic NanoVDB | 3 |
 | Combustion: fuel, temperature, flame, burn | Classic fire model | **Covered** | 3 |
@@ -107,7 +107,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 ## 6. Houdini: FLIP, oceans and whitewater
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | FLIP solver with narrow band | Liquid particles only near the surface | **Covered** (FLIP / APIC, then adaptive phase-field FLIP) | 4 |
 | Viscosity, surface tension | Thick or small-scale liquids | **Covered** ([LIQUID.md](LIQUID.md)) | 4 |
@@ -121,7 +121,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 ## 7. Houdini: MPM (H20.5 to H22)
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | MPM solver: snow, mud, sand, metal, jelly, concrete | One solver for many materials | **Built** for sand, snow, mud and jelly (MPM Lite on the Slang/Vulkan sim kit, [MPM.md](MPM.md)); metal and concrete with Mixed MPM: **Add** | 4 |
 | MPM surface tension, colliders, activation, continuous emission (H21) | Production features around MPM | Colliders **built** (rigid two-way, animated, field, character skin, cloth); surface tension, activation, emission: **Add** | 4 |
@@ -131,13 +131,13 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 ## 8. Houdini: particles, crowds, other FX
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | POPs: source, forces, attract, spin, collide, kill, stream | General particles | **Add**: particle solver with the same operators as nodes (sparks, embers, rain, magic) | 3 |
 | Advect particles by volumes | Embers riding smoke | **Covered** through `FieldSampler` | 3 |
 | Sprites and instancing on particles | Render cards or copies on points | **Add** (instancing to USD point instancers) | 3 |
 | Flocking and steering | Birds, swarms | **Add** small: flock node for magic swarms | 5 |
-| Crowds (agents, states, terrain adaptation) | Thousands of animated characters | **Add** later, small: characters now live in Orrun FX and family batches already make background people, so a background-crowd node (batch, cheap tier, motion from a clip library) is cheap to add. Full agent brains stay out | 5 |
+| Crowds (agents, states, terrain adaptation) | Thousands of animated characters | **Add** later, small: characters now live in Orrastra and family batches already make background people, so a background-crowd node (batch, cheap tier, motion from a clip library) is cheap to add. Full agent brains stay out | 5 |
 | Filaments and vorticles | Vortex-based smoke detail | **Covered** by vortex particle flow maps | 3 |
 | Lightning, fireworks | Procedural effects | **Covered** (lightning in phase 5) | 5 |
 | Gaussian splats: create, animate, relight, simulate (H22) | Point-based captured scenes | **Built** in part for characters (surfels on the skin sheet, relightable splat material, Splat Painter). **Add**: import any splat scene (PLY, SPZ, glTF `KHR_gaussian_splatting`, USD `ParticleField3DGaussianSplat`) as collider or background, export the same formats so Houdini 22, Blender 5.3 and Nuke 17 open ours, simulate splat points with MPM | 2 to 5 |
@@ -145,22 +145,22 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 ## 9. Houdini: pipeline (TOPs, Solaris, Copernicus, ML)
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | TOPs / PDG: task graphs, wedging, farm | Run many jobs with dependencies | **Covered**: wedging, batch caching, render farm | 2 to 3 |
-| Solaris / LOPs (USD stage editing) | Layout, lighting and look dev in USD | **Add**: shot cameras, lights and materials in Orrun FX through the shared look module (UI phase U5), written to clean USD layers any USD tool opens | 2 to 3 |
-| Karma renderer | Production renderer | **Better**: Orrun Render, our own splat-and-mesh path tracer, takes over finals once it passes its hero gate and Tora promotes it. Until then finals render in Cycles through `orrunfx-blender` ([RENDERING.md](RENDERING.md)) | 3 to 5 |
+| Solaris / LOPs (USD stage editing) | Layout, lighting and look dev in USD | **Add**: shot cameras, lights and materials in Orrastra through the shared look module (UI phase U5), written to clean USD layers any USD tool opens | 2 to 3 |
+| Karma renderer | Production renderer | **Better**: Orrastra Render, our own splat-and-mesh path tracer, takes over finals once it passes its hero gate and Tora promotes it. Until then finals render in Cycles through `orrunfx-blender` ([RENDERING.md](RENDERING.md)) | 3 to 5 |
 | Copernicus (GPU image and texture nodes) | 2D GPU compositing and texture work | **Add**, narrower: the built-in painter (poly and splat, Substance-class) needs GPU texture nodes for masks, generators, blur, curvature and bakes. Build those as a 2D node set shared by the painter and the flipbook; full compositing stays out | 3 |
-| ML training nodes (ML Deformer, Neural Point Surface); ONNX inference over 2 GB, SAM2 masks, MoGe depth (H22) | Train and run models inside the app | **Add**, sooner: an ONNX inference node (runs our own shipped models, such as the neural cloth trained on our ZOZO drapes) and "train from my sims" nodes. **In progress**: Orrun Drape, `orrunfx-drape gen/train` ([NEURAL_CLOTH.md](NEURAL_CLOTH.md)); its network runs on numpy, so it needs no ONNX runtime. SAM2-style masks help the painter's region masks | 2 to 5 |
-| APEX / KineFX rigging | Procedural rigging | **Add**: the rig track builds anatomical rigs for humans and creatures in Orrun FX, with skeleton keying, curves, mocap import and retargeting. Characters already carry their own skeleton (MHR); rigs from other tools still come in as UsdSkel | 3 |
+| ML training nodes (ML Deformer, Neural Point Surface); ONNX inference over 2 GB, SAM2 masks, MoGe depth (H22) | Train and run models inside the app | **Add**, sooner: an ONNX inference node (runs our own shipped models, such as the neural cloth trained on our ZOZO drapes) and "train from my sims" nodes. **In progress**: Orrastra Drape, `orrunfx-drape gen/train` ([NEURAL_CLOTH.md](NEURAL_CLOTH.md)); its network runs on numpy, so it needs no ONNX runtime. SAM2-style masks help the painter's region masks | 2 to 5 |
+| APEX / KineFX rigging | Procedural rigging | **Add**: the rig track builds anatomical rigs for humans and creatures in Orrastra, with skeleton keying, curves, mocap import and retargeting. Characters already carry their own skeleton (MHR); rigs from other tools still come in as UsdSkel | 3 |
 | Theme editor, searchable preferences, rich tooltips (H22) | UI polish | **Covered** in [UI_DESIGN.md](UI_DESIGN.md); **Add** user themes and searchable prefs | 2 |
 | Visual ramp and colour picker editing (H22) | Edit ramps in place | **Add**: ramp widget used by every node with a ramp | 2 |
 
-## 10. Nuke: what Orrun FX needs from compositing
+## 10. Nuke: what Orrastra needs from compositing
 
-Blender's compositor is the compositor (Nuke also works). Orrun FX only needs to hand it clean data and to review sims well.
+Blender's compositor is the compositor (Nuke also works). Orrastra only needs to hand it clean data and to review sims well.
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Multi-channel EXR with AOVs | Separate passes for comp | **Covered** through Cycles render; **Add** sim AOVs (velocity, temperature, ID, depth) in our export | 3 |
 | Deep compositing | Mix volumes and geometry per depth sample | **Add**: deep EXR export from Cycles setup scripts for smoke shots | 3 |
@@ -176,10 +176,10 @@ Blender's compositor is the compositor (Nuke also works). Orrun FX only needs to
 
 ## 11. Blender: what to use, what to take, what to beat
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
-| Modeling, sculpting, UV, rigging, character animation | General 3D | **Add** in Orrun FX: field modeling F1 to F8 (UVs in F6, sculpting in F8), the rig track (rigging and keyframe animation), the hair and fur track. Blender files still import over USD meanwhile | 2 to 4 |
-| Cycles and EEVEE rendering | Final frames | **Better**: Orrun Render (real-time path tracing, one look for viewport and final) after promotion; Cycles until then and as the CI reference. Lit is the fallback for weak GPUs | 1 to 5 |
+| Modeling, sculpting, UV, rigging, character animation | General 3D | **Add** in Orrastra: field modeling F1 to F8 (UVs in F6, sculpting in F8), the rig track (rigging and keyframe animation), the hair and fur track. Blender files still import over USD meanwhile | 2 to 4 |
+| Cycles and EEVEE rendering | Final frames | **Better**: Orrastra Render (real-time path tracing, one look for viewport and final) after promotion; Cycles until then and as the CI reference. Lit is the fallback for weak GPUs | 1 to 5 |
 | Geometry Nodes with simulation zones; XPBD Solver node for cloth and hair (5.2 LTS, experimental); volume-grid building blocks for custom fluids (5.3) | Node-based procedural sims | **Better**: GPU solvers, intersection-free ZOZO cloth and real coupling. Blender now has node cloth, so ours must win on contact, garments and coupling, not on simply having nodes. Borrow zones and grid building blocks for custom solvers | 2 |
 | Bundles and closures (5.0) | Struct-like sockets; pass a sub-graph as a value | **Have**: bundle wires, Function Input, Use Function and Repeat Function ([VALUES.md](VALUES.md)) | - |
 | Volume grid nodes, Advect Grid (5.0) | VDB grids in nodes | **Covered** (NanoVDB nodes) | 3 |
@@ -197,7 +197,7 @@ Blender's compositor is the compositor (Nuke also works). Orrun FX only needs to
 
 None of the three tools has a dedicated space toolkit; Houdini artists build nebulae from pyro and noise, and Blender users rely on add-ons. This is a place to lead.
 
-| Feature | What it is | Orrun FX | Phase |
+| Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Volumetric nebulae | Emission, reflection and dark nebulae as volumes | **Better**: dedicated generator with emission channels and palettes, optional solver pass for shock fronts | 3 |
 | Planet atmospheres | Limb glow, sunsets, alien skies | **Add**: physically based atmosphere shell, Mie-based colours for non-Earth air | 3 |
@@ -209,13 +209,13 @@ None of the three tools has a dedicated space toolkit; Houdini artists build neb
 
 ## 13. Re-audit, December 2026: calls we got wrong or that changed
 
-Houdini 22, Blender 5.2 LTS and 5.3, and Marvelous Designer 2026.1 all shipped after or during the first pass, and Orrun FX's own scope grew (characters, the painter, a renderer track). Every **Skip**, **Blender** and **Better** call was checked again. The changed rows are updated in place above; new items are below.
+Houdini 22, Blender 5.2 LTS and 5.3, and Marvelous Designer 2026.1 all shipped after or during the first pass, and Orrastra's own scope grew (characters, the painter, a renderer track). Every **Skip**, **Blender** and **Better** call was checked again. The changed rows are updated in place above; new items are below.
 
 **Calls that changed** (now in the tables above): muscles and tissue (built in part), crowds (Skip to Add, small), Gaussian splats (built in part, plus interchange formats), Copernicus (Skip to Add, narrower, for the painter), ML nodes (sooner, with ONNX inference), APEX/KineFX (Add retargeting), Karma (note on the experimental renderer), Geometry Nodes and Blender cloth (still Better, with the bar raised now that Blender has node cloth).
 
 **New items found in the latest releases**
 
-| Feature | Where | Orrun FX | Phase |
+| Feature | Where | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Implicit surfaces: colliders, domains and sources from math shapes with booleans | Houdini 22 | **Add**: reuse the character package's exact SDF field ops as light colliders and sim domains for every solver | 2 to 3 |
 | Pyro Block workflow with ready configure examples (fire, fireball, candle, billowy smoke, plume, dry ice) | Houdini 22 | **Add** to the smoke and fire work: one pyro block node plus these starting presets | 3 |
@@ -227,7 +227,7 @@ Houdini 22, Blender 5.2 LTS and 5.3, and Marvelous Designer 2026.1 all shipped a
 | UI: themeable new skin, OKHSL colour editor and palette recipes, ramp preset gallery, number rolling with arrow keys, panes that follow the network, F11 full screen, spreadsheet panning | Houdini 22 | **Add** to the UI polish work; user themes were already Add | 2 |
 | Online asset libraries hosted remotely | Blender 5.2 | **Add**: presets, materials and spells can come from a remote library, downloaded on demand through the Components window | 3 |
 | Compositor effects stack (bloom, grain, vignette, chromatic aberration) | Blender 5.3 | **Blender** (compositing is Blender's one job); our flipbook may borrow a light version for review | n/a |
-| Project system: project root, path templates, per-project colour management (ACES 1.3 or 2.0) and asset libraries | Blender 5.3 | **Add**: an Orrun FX project folder with the same idea, so shots, caches and Blender files share one root and one colour setup | 3 |
+| Project system: project root, path templates, per-project colour management (ACES 1.3 or 2.0) and asset libraries | Blender 5.3 | **Add**: an Orrastra project folder with the same idea, so shots, caches and Blender files share one root and one colour setup | 3 |
 | OpenTimelineIO in the Video Sequencer | Blender 5.3 | **Covered**: our sound assembly already writes OTIO, so Blender's sequencer can take it as well as DaVinci Resolve | n/a |
 | Native splat import (PLY, SPZ, glTF), rudimentary relighting | Blender 5.3 | **Covered** by the splat row above: we export formats Blender reads, and keep film-quality relighting as our lead | 2 to 5 |
 | Brush pinching, seam rip with fraying, variable fold angle, saveable toolbars | Marvelous Designer 2026.1 | **Add**: see GARMENT_PARITY.md and the cloth editing work | 2 |

@@ -105,7 +105,7 @@ def _write(folder: Path, stem: str, arr, exr: bool, linear: bool, udim: int, siz
 def _obj(path: Path, em, udim: int, mtl: str | None = None) -> None:
     """The quads as OBJ: v, vt (v up; scaled by udim), vn, faces."""
     uv = np.stack([em.UV[:, 0], 1.0 - em.UV[:, 1]], 1) * udim
-    lines = ["# Orrun FX paint export"]
+    lines = ["# Orrastra paint export"]
     if mtl:
         lines += [f"mtllib {mtl}", "usemtl painted"]
     lines += [f"v {p[0]:.6f} {p[1]:.6f} {p[2]:.6f}" for p in em.P]

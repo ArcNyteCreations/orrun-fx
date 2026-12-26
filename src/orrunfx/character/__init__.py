@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Anatomical characters in Orrun FX.
+"""Anatomical characters in Orrastra.
 
 - ``core``: the body itself (skeleton, joint limits and posing, muscles, fat and skin, packages, body sliders).
 - ``commands``: the commands (and MCP tools) for a character in the scene, in the ``char_body`` group.

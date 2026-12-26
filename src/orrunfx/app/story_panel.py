@@ -160,7 +160,7 @@ class StoryWindow(QWidget):
         self.strip.selected = self.selected
         self.painter.show(self.version, self.now, e.path, fresh)
         self._settings()
-        self.setWindowTitle(f"{e.path.stem if e.path else 'New story'} – Story – Orrun FX")
+        self.setWindowTitle(f"{e.path.stem if e.path else 'New story'} – Story – Orrastra")
         empty = not self.now.cards
         self.view.hint = "" if not empty else "Put your shots here.\n\nAdd Shot takes saved scenes, videos and pictures. You can drop files on this window too."
         if empty:
@@ -205,7 +205,7 @@ class StoryWindow(QWidget):
         b("export", "Save Story As  (Ctrl+Shift+S): it saves itself from then on", self.save_as)
         top.addSpacing(12)
         b("add", "Add saved scenes, videos and pictures as cards", self.add_files, "Add Shot")
-        self.scene_btn = b("scene", "Add the scene that is open in Orrun FX, as it was last saved", self.add_open_scene, "Add This Scene")
+        self.scene_btn = b("scene", "Add the scene that is open in Orrastra, as it was last saved", self.add_open_scene, "Add This Scene")
         b("window", "Add a card with words on a plain background", self.add_title, "Title")
         b("text", "Write over the picture, from the playhead on", self.add_text, "Text")
         b("console", "Write what is said, from the playhead on", self.add_subtitle, "Subtitle")

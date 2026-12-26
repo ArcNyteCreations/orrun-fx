@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Voice conversion: keep the actor's performance (timing, pitch contour, emotion), change who it sounds like.
 
-Two engines, each run as a subprocess in its own Python so its PyTorch stack stays out of Orrun FX:
+Two engines, each run as a subprocess in its own Python so its PyTorch stack stays out of Orrastra:
 
 * ``humaneness`` (default): LAION's Humaneness Voice Converter (Chatterbox S3Gen flow, 0.3B, CC BY 4.0, credit
   "LAION" in the film's credits; bundled Chatterbox parts MIT). Built to keep the emotion of the performance; English

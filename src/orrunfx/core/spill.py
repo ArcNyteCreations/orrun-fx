@@ -19,7 +19,7 @@ numpy, the Rust core, the node cache writer and pickling all see an ordinary arr
   use, and big RAM arrays handed out but not yet written count as used (their pages commit later).
 
 Settings: ``ORRUNFX_SPILL=0`` never spills; ``ORRUNFX_SPILL=force`` spills every array of ``min_bytes`` or more
-(tests); ``ORRUNFX_SPILL_DIR`` (default the user's cache folder, ``.../orrun-fx/spill``: never ``/tmp``, which is
+(tests); ``ORRUNFX_SPILL_DIR`` (default the user's cache folder, ``.../orrastra/spill``: never ``/tmp``, which is
 RAM on many Linux systems); ``ORRUNFX_SPILL_RESERVE_GB`` (RAM kept free, default the larger of 2 GB and a tenth
 of RAM); ``ORRUNFX_SPILL_MIN_MB`` (default 64: smaller arrays stay in RAM). Nothing here imports Qt or Warp.
 """
@@ -36,6 +36,8 @@ import time
 from pathlib import Path
 
 import numpy as np
+
+from ..folders import app_dir
 
 MIN_BYTES = 64 << 20
 MIN_FREE_DISK = 2 << 30
@@ -82,7 +84,7 @@ def spill_dir() -> Path:
         base = Path.home() / "Library" / "Caches"
     else:
         base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "orrun-fx" / "spill"
+    return app_dir(base) / "spill"
 
 
 def _read_int(path: Path) -> int | None:

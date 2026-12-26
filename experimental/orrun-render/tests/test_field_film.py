@@ -36,7 +36,7 @@ def test_bc6h_is_the_same_file_as_u1s():
     ours = Path(B.__file__).read_text()
     theirs = REPO / "src" / "orrunfx" / "unified" / "bc6h.py"
     if not theirs.exists():
-        pytest.skip("Orrun FX source not next to the renderer")
+        pytest.skip("Orrastra source not next to the renderer")
     assert ours == theirs.read_text()
 
 

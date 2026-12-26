@@ -22,7 +22,7 @@ bucket gives the very same nodes as ``PointLOD.build`` (tests/core/test_stream.p
 ``view(points)`` builds in the background, once per array (an array's buffer never changes after a node made
 it: copy-on-write), for the viewport. ``save``/``open`` keep a streamed LOD in a folder: ``meta.json`` (format
 ``orrunfx.stream/1``, written last, so a folder without it is an unfinished build) and raw little-endian
-files that numpy alone can map, so Orrun Render can read it without importing Orrun FX. The same format holds
+files that numpy alone can map, so Orrastra Render can read it without importing Orrastra. The same format holds
 splat streams (meta ``kind`` "splats", below) and the unified field's brick stores (``kind`` "bricks",
 ``orrunfx.unified.bricks``), which ``open_lod`` refuses.
 

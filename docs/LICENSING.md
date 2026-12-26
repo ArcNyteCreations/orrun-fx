@@ -1,6 +1,6 @@
 # Licensing: what ships, under which licence, and how we keep it right
 
-Orrun FX is **GPL-3.0-or-later** (`LICENSE`) with one **additional permission under GPLv3 section 7**
+Orrastra is **GPL-3.0-or-later** (`LICENSE`) with one **additional permission under GPLv3 section 7**
 (`LICENSE-CUDA-EXCEPTION.txt`): you may combine it with NVIDIA's CUDA libraries. The character core
 (`src/orrunfx/character/core`) carries the same licence and permission.
 
@@ -69,7 +69,7 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
    cut that measures imported bodies (Apache-2.0),
    Anny skeleton (CC0-1.0), Z-Anatomy-derived chains (CC-BY-SA-4.0, attribution kept). CC-BY-SA-4.0 is one-way
    compatible with GPLv3. The NOTICE ships in the app.
-8. **Anatomy inside Orrun FX** (`src/orrunfx/flesh/data/NOTICE.md`): bones and muscles from BodyParts3D (CC-BY-4.0)
+8. **Anatomy inside Orrastra** (`src/orrunfx/flesh/data/NOTICE.md`): bones and muscles from BodyParts3D (CC-BY-4.0)
    and six trunk muscles from Z-Anatomy (CC-BY-SA-4.0, attribution kept), in two files so each keeps its own licence.
    The NOTICE ships in the app.
 
@@ -84,9 +84,9 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 12. **Stars and the Moon** (`experimental/orrun-render/src/orrunrender/data`): the Moon from NASA's CGI Moon Kit (public domain);
    `stars.npz`: positions, brightness and colours from the d3-celestial
    catalogue (BSD-3-Clause, Olaf Frohn). The `NOTICE.md` beside it holds the licence and ships in the app.
-13. **Ready motions** (`src/orrunfx/character/data/motions/shelf.*`, same NOTICE): walks, runs and standing idles from 100STYLE
-   (CC-BY-4.0, credited); actions from the CMU Graphics Lab Motion Capture Database, free for all uses, commercial products
-   included, but the motion data itself may not be resold, converted or not. So nobody may sell the shelf file on its own.
+13. **Ready motions** (`src/orrunfx/character/data/motions/shelf.*` and `going.npz`, same NOTICE): walks, runs and standing idles from 100STYLE
+   (CC-BY-4.0, credited); actions, and people starting, turning, stopping and running, from the CMU Graphics Lab Motion Capture Database, free for all uses, commercial products
+   included, but the motion data itself may not be resold, converted or not. So nobody may sell these files on their own.
    The hug is ours.
 
 ### Components downloaded after install (not in the installer)
@@ -103,7 +103,7 @@ not part of the installer's notices; `components.toml` records each licence and 
 
 ## Corresponding source
 
-- **Orrun FX and splatchar:** this repository at the release tag (`v<version>`), linked from the release page.
+- **Orrastra and splatchar:** this repository at the release tag (`v<version>`), linked from the release page.
 - **GPL and LGPL parts we ship unmodified:** pedalboard, praat-parselmouth, PyAV's FFmpeg with x264 and x265, PySide6/shiboken6 and Qt, the
   PyInstaller bootloader. Their exact versions are in `THIRD_PARTY_NOTICES.txt` and the release SBOM; their
   source is on PyPI (sdists), the projects' repositories, and `download.qt.io` for Qt. On request (a GitHub

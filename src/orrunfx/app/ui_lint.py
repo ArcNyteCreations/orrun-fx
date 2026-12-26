@@ -18,7 +18,7 @@ APP = Path(__file__).resolve().parent
 GRID = {0, *SPACING}
 SMALL_WORDS = {"a", "an", "and", "at", "by", "for", "from", "in", "into", "of", "on", "or", "per", "the",
                "to", "vs", "with"}  # fmt: skip
-BRANDS = {"orrun-fx", "orrunfx"}  # written in lower case on purpose
+BRANDS = {"orrunfx"}  # written in lower case on purpose
 HEX = re.compile(r"(?<![\w&])#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
 FONT_CSS = re.compile(r"font-size:\s*(\d+)px")
 SPACING_CALLS = {"setSpacing", "setContentsMargins", "setHorizontalSpacing", "setVerticalSpacing"}

@@ -34,7 +34,7 @@ What stays from the earlier Blender-based direction:
   saved toolbars, the Z shading menu, a lit preview while a sim cooks. Its look and docked layout are replaced by
   Gamma.
 
-**Not used:** the Blender name and logo (trademarks of the Blender Foundation). orrun-fx keeps its own name and
+**Not used:** the Blender name and logo (trademarks of the Blender Foundation). Orrastra keeps its own name and
 wordmark and says it is not affiliated with the Blender Foundation (Help, About).
 
 Other rules still hold:
@@ -310,7 +310,7 @@ viewport; a second bar beside the main L other than the active verb's tool fly-o
 
 - **Glass blur cost** during a heavy sim, measured in the app (the plain-tint fallback is there).
 - **View modes** beyond phase 7: Heatmap's pressure, stress and cook time (the solvers don't send them yet);
-  Rendered waits for the owner to promote Orrun Render (gate R8). See "Viewport shading" below.
+  Rendered waits for the owner to promote Orrastra Render (gate R8). See "Viewport shading" below.
 
 ### Viewport shading
 
@@ -329,11 +329,11 @@ at least 0.12 apart from both in OKLab; Color's fluid is periwinkle `vp.color.fl
 | **X-ray** | seeing inside | surfaces at 35% with nothing writing depth, so inner parts, colliders and emitters show; hidden edges drawn faint first; the selection stays on top |
 | **Heatmap** | reading a quantity | speed, heat, smoke or temperature (Z menu > Heatmap Options, or click the scale) on viridis, perceptual and colour-blind safe; objects without the quantity are a flat grey; while on, the bottom arm shows the quantity, min, ramp and max (max = 99th percentile, so one runaway particle doesn't flatten the ramp). Temperature shows what the sims left on models (`thermal.py`: per-vertex surface heat from gas and hot liquid, degrees C; plan `docs/plans/sim-heat-map.md`). Pressure, stress and cook time join once the solvers send them |
 | **Color** | telling touching objects apart | flat, unlit colour per object (shades of its solver's colour) or per solver (Z menu > Color Options), from the solver.* tokens |
-| **Rendered** | the final look, live | Orrun Render's real-time path tracing (TRACKS.md, gate R8). Only the hook exists: `view_modes.register_renderer` hands the view to the renderer, and the button shows only once a renderer has registered. The app never imports the renderer |
+| **Rendered** | the final look, live | Orrastra Render's real-time path tracing (TRACKS.md, gate R8). Only the hook exists: `view_modes.register_renderer` hands the view to the renderer, and the button shows only once a renderer has registered. The app never imports the renderer |
 
 Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Lights, sky,
 floor, exposure and material roughness come from the shared look (`orrunfx.look`, see [LOOK.md](LOOK.md)), the same
-data the Cycles export (`orrunfx-blender --look studio`) and Orrun Render read; only water colour and the shadow
+data the Cycles export (`orrunfx-blender --look studio`) and Orrastra Render read; only water colour and the shadow
 map size stay in the Vulkan view's `film_look`.
 
 ![Lit viewport](screenshots/app-lit-layout.png)
@@ -372,7 +372,7 @@ The view-mode leg shows only modes that work today: Solid (MatCap is one of its 
 Wire, X-ray, Heatmap, Color and Rendered are their own planned build phase (owner, 2026-12-14): Wire draws edges
 and points only; X-ray shows surfaces at about 35 % so inner parts show; Heatmap colours by one chosen quantity
 (speed, pressure, heat, stress, cook time) with a colour-blind-safe ramp and a scale in the bottom arm; Color gives
-each object (or solver) a flat, unlit colour. Rendered is the renderer track's own work (Orrun Render's real-time
+each object (or solver) a flat, unlit colour. Rendered is the renderer track's own work (Orrastra Render's real-time
 viewport path tracing, docs/handoff/TRACKS.md): this phase only adds its button and the hook, shown once the owner
 promotes the renderer into the app. Each joins the
 leg only when it works in the GL and the software viewport, with a golden image and a monkey-test action, and none
@@ -412,7 +412,7 @@ The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`,
 
 ## Reference study: studio tool layouts
 
-Studied from public documentation, December 2026. Images are linked, not copied, and orrun-fx keeps its own visual design.
+Studied from public documentation, December 2026. Images are linked, not copied, and Orrastra keeps its own visual design.
 
 **Houdini** ([main window](https://www.sidefx.com/docs/houdini/basics/ui.html), [screenshot](https://www.sidefx.com/docs/houdini/images/ui/main_window.jpg), [desktops and panes](https://www.sidefx.com/docs/houdini/basics/panes.html), [networks](https://www.sidefx.com/docs/houdini/network/index.html))
 - Main menus, then a **shelf** of one-click tools across the top. The shelf builds node setups for you, so beginners never need to touch the network.
@@ -432,9 +432,9 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 - The outliner is top-right, properties bottom-right, and the timeline bottom.
 - Tool shelf on the viewport's left (T), sidebar on its right (N).
 
-**What orrun-fx takes from this (in our own visual style):**
+**What Orrastra takes from this (in our own visual style):**
 
-| Convention | orrun-fx version | When |
+| Convention | Orrastra version | When |
 | --- | --- | --- |
 | Shelf of one-click tools | A **preset strip** above the viewport: Floating boxes, Dam break, Heavy splash; Cloth drape and Pod crash shown as coming. Thumbnails come with the preset browser | **Done** (milestone 2) |
 | In-viewport tool and display strips | Rails on the viewport's left (Persp, Front, Side, Top, Frame) and right (Grid, Tank, Points, Bodies). Move, pin and cut tools join the left rail with the tools that need them; drawn icons replace the text labels later | **Done** (milestone 2) |

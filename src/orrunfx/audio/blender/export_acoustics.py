@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Export a Blender scene for the Orrun FX acoustics baker. Runs inside Blender; needs only bpy and numpy.
+"""Export a Blender scene for the Orrastra acoustics baker. Runs inside Blender; needs only bpy and numpy.
 
     blender -b set.blend --python export_acoustics.py -- --out set_acoustics.npz [--frame 101]
 
@@ -10,7 +10,7 @@ What it writes (the ``AcousticScene`` .npz format):
 * every visible, renderable mesh (modifiers applied, world space, metres) as triangles;
 * a label per triangle saying what it is made of, from the first of these that is set:
   object ``orrun_acoustic``, material ``orrun_acoustic``, object ``orrun_preset``, material ``orrun_preset``
-  (the sim-ready tags), the material's name, the object's name. Orrun FX resolves labels to acoustic
+  (the sim-ready tags), the material's name, the object's name. Orrastra resolves labels to acoustic
   materials (``concrete``, ``carpet``, ...) and reports any that fell back to ``generic``;
 * sources: Speaker objects, and objects with a truthy ``orrun_sound_source`` property;
 * listeners: cameras, and objects with a truthy ``orrun_listener`` property.

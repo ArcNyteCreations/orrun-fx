@@ -19,6 +19,10 @@ CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/), https://doi.org/10.528
   uses and may be included in commercial products, but the motion data itself may not be resold, even in converted form.
 - `hug`: made for this project.
 
+**`motions/going.npz`** (made by the same script): whole takes of people starting, walking, turning, running and stopping, as joint places
+only, resampled. The ways of walking are from 100STYLE (CC-BY-4.0, as above), the plain walks, turns and runs from the CMU Graphics Lab
+Motion Capture Database, under the same terms as above: free for all uses, but the motion data itself may not be resold.
+
 **`../ages.py`**: median heights from the CDC 2000 growth charts (US National Center for Health Statistics, public domain,
 https://www.cdc.gov/growthcharts/cdc-data-files.htm); head share of the height from Domljan et al., Applied Sciences 14 (2024) 7185,
 https://doi.org/10.3390/app14167185 (CC BY 4.0). Only the numbers named there are used. Outfits and hairstyles are made by our own

@@ -1,6 +1,6 @@
 """FR3 reference test: a field prop against Cycles rendering the prop's original mesh and textures.
 
-The judges' ask after FR2 (``judges/2026-12-14/field-renders``): the same prop, camera and lights in Orrun Render
+The judges' ask after FR2 (``judges/2026-12-14/field-renders``): the same prop, camera and lights in Orrastra Render
 from the U1 brick store and in Cycles from the source glTF (its mesh and 2048^2 textures), at three distances,
 compared with a perceptual metric (FLIP) over the whole frame and over an edge-only mask, plus a pass/fail check
 for isolated dark pixels on edges (the FR2 "edge specks"). PSNR is not used: it can't see a periodic weave.

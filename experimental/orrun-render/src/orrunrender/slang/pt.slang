@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The FR1 path tracer core of Orrun Render (experimental/orrun-render/src/orrunrender/render.py, render_kernel)
+// The FR1 path tracer core of Orrastra Render (experimental/orrun-render/src/orrunrender/render.py, render_kernel)
 // in Slang, for scenes of field instances under a sun and a constant sky: pinhole camera with the padded,
 // Owen-scrambled Sobol sampler, sun next-event estimation with MIS, Principled BSDF v2 or Lambert, FR2/FR3 tiles,
 // Russian roulette from bounce 3, accumulation. One source for Vulkan (SPIR-V) and D3D12 (DXIL).
