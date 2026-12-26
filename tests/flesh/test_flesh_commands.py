@@ -18,7 +18,7 @@ def engine(monkeypatch, tmp_path):
     from orrunfx.solvers import character
 
     monkeypatch.setattr(character, "load_character", lambda c: SimpleNamespace(muscles=[]))
-    monkeypatch.setattr(setup, "refusal", lambda ch: None)
+    monkeypatch.setattr(setup, "refusal", lambda ch, package="": None)
     monkeypatch.setattr(setup, "_key", lambda ch: "key")
     monkeypatch.setattr(setup, "prepare", lambda ch, package, settings, log=None: None)
     e = Engine()

@@ -869,7 +869,7 @@ def _damage(ctx, inputs, p):
               "liquid_until": ParamSpec("Liquid until", "s", 0.0, 600.0, 0.0, 20.0, 0.1, 2,
                                         help="0: the drops output holds the drops melted so far. Above 0: it holds "
                                              "every drop up to this time on every frame, each with its birth time, "
-                                             "so a Liquid From Points node can pour them into the fluid solver")},
+                                             "so a Liquid From Points node can pour them into the liquid solver")},
       defaults={"heat": "[]", "cell": 0.002, "material": "", "start_temperature": 293.15, "liquid_until": 0.0},
       time_dependent=True,
       summary="Melts where heat is applied, {cell} cells")  # fmt: skip
@@ -877,7 +877,7 @@ def _melt(ctx, inputs, p):
     """Melting (FS2): heat takes material off the part through a thin band of correction tiles over the exact
     shape (memory follows the melted surface only), at the speed the heat can melt the part's material. The
     metal taken away leaves as liquid drops of the same mass (the drops output: points with mass, time and
-    temperature) for the fluid solver."""
+    temperature) for the liquid solver."""
     from ..destruction.materials import structural
     from ..fields import melt as M
 
@@ -1136,8 +1136,8 @@ _HARD_MEMO: dict = {}
       defaults={"points": "[]", "material": "aluminium", "cell": 0.002}, time_dependent=True,
       summary="{material} set solid from the liquid")  # fmt: skip
 def _harden(ctx, inputs, p):
-    """Liquid that cooled and set becomes a solid part (FS3): poured metal that froze in the fluid solver (a
-    fluid with Hardens as set) keeps the shape it set in, with its mass at the solid's density (metal shrinks
+    """Liquid that cooled and set becomes a solid part (FS3): poured metal that froze in the liquid solver (a
+    liquid with Hardens as set) keeps the shape it set in, with its mass at the solid's density (metal shrinks
     as it sets). Points come from the wire (mass, and frozen = the time each set) or from the Frozen liquid
     rows; only those frozen by this frame count. Tagged with the material for Field to Physical."""
     import json

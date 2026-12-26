@@ -302,7 +302,7 @@ picking its own numbers:
 | `reduction` | 1e-4 | 1e-5 | sums, norms, dot products, atomics (the order of float additions differs) |
 | `solver` | 0 | 1e-3 | a few steps of a sim that is not chaotic (rigid bodies): about a millimetre |
 
-Chaotic sims (SPH liquid, smoke, cloth contact) diverge particle by particle, so compare what the shot
+Chaotic sims (Water, smoke, cloth contact) diverge particle by particle, so compare what the shot
 depends on (volume, water level, where bodies end up), as `tests/physics/test_cpu_gpu.py` does. To run one
 test on every device, parametrise it with `devices()` and start it with `device = on_device(device)`: the
 CUDA case is a `gpu` test that runs with `--gpu` and skips without CUDA
@@ -326,7 +326,7 @@ A Hypothesis failure prints the shortest input that breaks the rule and a
 References live in `tests/golden/images/<platform>/`. The viewport render must
 match pixel for pixel on the platform that made it. Simulated shots allow a
 tiny fraction of pixels to differ (CPUs round floats slightly differently and
-SPH is chaotic); moving a box by 1 cm already fails them. On a failure the new
+water is chaotic); moving a box by 1 cm already fails them. On a failure the new
 render and a red diff image go to `tests/golden/_out/` (uploaded by CI). When a
 change is intended:
 

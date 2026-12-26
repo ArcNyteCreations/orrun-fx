@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Smoke out of any shape, aimed blasts and trails (gas/shape.py): the two engines agree, and what comes out is where it should be."""
+"""Smoke out of any shape, aimed blasts and trails (gas/shape.py): what comes out is where it should be (test_vk_twin.py holds the engine to the old solver)."""
 
 import json
 
@@ -10,7 +10,7 @@ from orrunfx.core.commands import CommandError, Engine
 from orrunfx.flip.shapes import Shape
 from orrunfx.gas import shape as S
 from orrunfx.gas.presets import aimed, turned_to
-from orrunfx.gas.settings import CAPSULES, GRID, Channel, GasSettings, Source
+from orrunfx.gas.settings import CAPSULES, Channel, GasSettings, Source
 from orrunfx.scene.scene import GasSource, Scene
 
 
@@ -37,28 +37,6 @@ def _solver(sources, dx=0.04):
     b = VkGasSolver(st, [Channel("density"), Channel("temperature", decay=0.6, threshold=0.5)])
     b.sources = sources
     return st, b
-
-
-def test_both_engines_read_the_shapes_alike(vulkan):
-    from orrunfx.gas.solver import GasSolver
-
-    s, f = _cylinder(skin=0.05)
-    turn = tuple(np.array([0.0, np.sin(0.4), 0.0, np.cos(0.4)]))
-    paths = S.capsules(np.array([[-0.3, 0, 0.5], [0.2, 0.2, 0.9]]), np.array([[-0.1, 0.1, 0.7], [0.4, 0.2, 0.8]]), np.array([0.05, 0.08]))
-    src = [Source(shape=GRID, field=f, size=S.extent(s), transform=(0.02, 0.0, 0.3, *turn), values={"density": 1.0, "temperature": 80.0},
-                  speed=1.5, spread=30.0, noise=0.4, seed=2),
-           Source(shape=CAPSULES, field=paths, values={"density": 0.7})]
-    st, b = _solver(src)
-    a = GasSolver(st, [Channel("density"), Channel("temperature", decay=0.6, threshold=0.5)], device="cpu")
-    a.sources = src
-    try:
-        for _ in range(4):
-            assert a.step(1 / 48)["active_tiles"] == b.step(1 / 48)["active_tiles"]
-        for name in ("density", "temperature", "u", "v", "w"):
-            x, y = a.grid.dense(name), b.grid.dense(name)
-            assert np.abs(x).max() > 0.01 and np.abs(x - y).max() <= 1e-4 * np.abs(x).max() + 1e-6, name
-    finally:
-        b.close()
 
 
 def test_a_blast_goes_its_way(vulkan):
@@ -179,7 +157,6 @@ def test_flying_pieces_leave_smoke_and_still_ones_none(vulkan):
 
 
 def test_trails_go_on_where_they_were_when_time_is_caught_up(vulkan):
-    from orrunfx.gas.settings import CAPSULES
 
     """Steps caught up on lie in the past, one after the other, not all at the present."""
     e = Engine()

@@ -66,9 +66,8 @@ class ForceSolver:
                     part.set_forces(self.field)
                 else:
                     self.deaf.append(f"{name}: {type(part).__name__}")
-        for name in ("fluid", "metal"):
-            if name in solvers:
-                self.deaf.append(name)
+        if "metal" in solvers:
+            self.deaf.append("metal")
         if self.deaf:
             log.warning("force objects are not felt by %s", ", ".join(self.deaf))
         self.advance_to(0.0)
@@ -109,9 +108,6 @@ class ForceSolver:
 
     def step(self, dt: float) -> None:
         self.advance_to(self.time + dt)
-
-    def graph_safe(self) -> bool:
-        return False
 
     # -- rigid bodies (Coupler) ----------------------------------------------------------------------------------------
     def set_colliders(self, source: str, colliders) -> None:
@@ -250,7 +246,7 @@ def wanted(scene: Scene, solvers) -> bool:
     """Whether any of the scene's simulations feels a force that is on (if none does, nothing about them changes: the
     rigid solver, for one, takes other steps when it is coupled to something)."""
     on = [f for f in getattr(scene, "forces", ()) if f.on]
-    if any(getattr(f, sim) for f in on for name, sim in SIMS.items() if name in solvers) or {"fluid", "metal"} & set(solvers):
+    if any(getattr(f, sim) for f in on for name, sim in SIMS.items() if name in solvers) or "metal" in solvers:
         return bool(on)
     return "rigid" in solvers and _solids_feel(scene)
 

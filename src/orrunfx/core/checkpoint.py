@@ -190,7 +190,6 @@ def restore(sim, arrays: dict[str, np.ndarray], scalars: dict[str, Any], keep=()
             _set(sim, path, new)
     except (AttributeError, TypeError, ValueError, IndexError, KeyError) as e:  # frozen settings differ, ...
         raise CheckpointError(f"the checkpoint does not fit this simulation: {e}") from None
-    sim.scheduler.graph = None  # record the frame graph again, from the restored buffers
     _after_restore(_roots(sim))
     wp.synchronize_device(sim.device)
 

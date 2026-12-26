@@ -78,9 +78,9 @@ def index() -> tuple[dict, ...]:
 _STOP = frozenset("a an and are as at be by can do for from how i in into is it its make me my of on or so that "
                   "the then this to up use want what when with you".split())
 # words agents use for things the API names otherwise (the search adds these; it never removes the word itself)
-_ALSO = {"box": ("rigid", "object"), "float": ("coupling", "fluid", "density"), "sink": ("coupling", "density"),
+_ALSO = {"box": ("rigid", "object"), "float": ("coupling", "water", "density"), "sink": ("coupling", "density"),
          "fix": ("health",), "broken": ("health",), "wrong": ("health",), "problem": ("health",),
-         "water": ("fluid", "tank", "tap"), "liquid": ("fluid", "tap"),
+         "water": ("liquid", "tank", "tap"), "liquid": ("water", "tap"),
          "hose": ("tap",), "drain": ("tap",), "pump": ("tap",), "faucet": ("tap",), "pour": ("tap",), "inflow": ("tap",), "outflow": ("tap",),
          "wire": ("connect",), "link": ("connect",), "picture": ("image", "render"), "screenshot": ("image", "capture"),
          "photo": ("render",), "look": ("image",), "see": ("image",), "cloth": ("garment", "pattern"),

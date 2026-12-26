@@ -7,19 +7,18 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.core import nodegraph as G
-from orrunfx.gas.grid import HI_Y, LO_Y, LO_Z
-from orrunfx.gas.solver import GasSettings, GasSolver
+from orrunfx.gas.settings import GasSettings
+from orrunfx.gas.tiles import HI_Y, LO_Y, LO_Z
 from orrunfx.scene.scene import Scene
 
-wp.config.quiet = True
 
+def _solver(runner, closed, wind=(0.0, 0.0, 0.0), dx=0.05):
+    from orrunfx.gas.vk import VkGasSolver
 
-def _solver(closed, wind=(0.0, 0.0, 0.0), dx=0.05, cfl_dt=1 / 48):
-    s = GasSolver(GasSettings(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=dx, vorticity=0.0, closed=closed, wind=wind,
-                              scalar_advection="conservative"), device="cpu")
+    s = VkGasSolver(GasSettings(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=dx, vorticity=0.0, closed=closed, wind=wind,
+                              scalar_advection="conservative"), runner=runner)
     s.grid.set_tiles(np.ones(s.grid.tiles_shape, bool))
     x = (np.indices(s.grid.shape).transpose(1, 2, 3, 0) + 0.5) * dx
     blob = np.exp(-((x - [0.4, 0.4, 0.2]) ** 2).sum(-1) / 0.01).astype(np.float32)
@@ -28,10 +27,10 @@ def _solver(closed, wind=(0.0, 0.0, 0.0), dx=0.05, cfl_dt=1 / 48):
     return s, float(blob.sum()), float(blob.max())
 
 
-def test_smoke_leaves_only_through_open_sides_and_never_goes_negative():
+def test_smoke_leaves_only_through_open_sides_and_never_goes_negative(gas_runner):
     """Floor and side walls closed, open top and open x ends, a side wind: mass only ever falls (it leaves through
     the top or the downwind end), never grows, and values stay in [0, start peak]."""
-    s, m0, peak = _solver(LO_Y | HI_Y | LO_Z, wind=(0.5, 0.0, 0.0))
+    s, m0, peak = _solver(gas_runner, LO_Y | HI_Y | LO_Z, wind=(0.5, 0.0, 0.0))
     last = m0
     for _ in range(96):
         s.step(1 / 48)
@@ -43,8 +42,8 @@ def test_smoke_leaves_only_through_open_sides_and_never_goes_negative():
     assert last < m0 * 0.999, "no smoke left through the open top"
 
 
-def test_fast_wind_is_substepped_and_carries_the_smoke():
-    s, m0, _ = _solver(LO_Z, wind=(6.0, 0.0, 0.0))
+def test_fast_wind_is_substepped_and_carries_the_smoke(gas_runner):
+    s, m0, _ = _solver(gas_runner, LO_Z, wind=(6.0, 0.0, 0.0))
     s.step(1 / 24)  # 6 m/s * 1/24 s = 5 voxels: must substep
     assert s.last_flux_substeps >= 5
     d = s.grid.dense("density")

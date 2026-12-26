@@ -14,8 +14,6 @@ from orrunfx.core import nodegraph as G
 from orrunfx.core import zones as Z
 from orrunfx.core.geometry import Geometry
 
-pytest.importorskip("warp")
-
 
 @pytest.fixture(autouse=True)
 def _fresh_cache(tmp_path, monkeypatch):
@@ -42,14 +40,14 @@ def particles(P, v=None):
 
 
 # -- gas -----------------------------------------------------------------------------------------------------
-def smoke_solver():
+def smoke_solver(runner):
     """A gas solver with a few steps of a hot puff in it, its source then switched off."""
-    from orrunfx.gas.solver import GasSettings, GasSolver, Source
-    from orrunfx.gas.sources import SPHERE
+    from orrunfx.gas.settings import SPHERE, GasSettings, Source
+    from orrunfx.gas.vk import VkGasSolver
 
     # wide enough that the awake tiles never reach its open sides: the solver has no box, the microsolver chain
     # (a dense volume) has, and they agree while the smoke stays inside it
-    s = GasSolver(GasSettings(lo=(-0.96, -0.96, 0.0), hi=(0.96, 0.96, 1.6), dx=0.04, closed=16))
+    s = VkGasSolver(GasSettings(lo=(-0.96, -0.96, 0.0), hi=(0.96, 0.96, 1.6), dx=0.04, closed=16), runner=runner)
     s.sources.append(Source(shape=SPHERE, transform=(0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.0), size=(0.12, 0.12, 0.12),
                             values={"density": 1.0, "temperature": 400.0}, velocity=(0.3, 0.0, 0.5)))
     for _ in range(3):
@@ -72,8 +70,8 @@ def dense(geo: Geometry, name: str, shape) -> np.ndarray:
     return out
 
 
-def test_microsolver_chain_matches_the_gas_solver():
-    s = smoke_solver()
+def test_microsolver_chain_matches_the_gas_solver(gas_runner):
+    s = smoke_solver(gas_runner)
     geo = as_geometry(s)
     shape = s.grid.shape
     ctx = G.Ctx("n", frame=4.0, fps=24.0)
@@ -91,25 +89,28 @@ def test_microsolver_chain_matches_the_gas_solver():
     assert GN.gas_mask(geo).sum() == GN.gas_mask(want).sum()
 
 
-def test_emit_matches_the_solver_emitter():
-    from orrunfx.gas.solver import GasSettings, GasSolver, Source
-    from orrunfx.gas.sources import SPHERE
+def test_emit_matches_the_solver_emitter(gas_runner):
+    from orrunfx.gas.settings import SPHERE, GasSettings, Source
+    from orrunfx.gas.vk import VkGasSolver
 
     g = run("gas_volume", Geometry(), center=(0.0, 0.0, 0.5), size=(1.0, 1.0, 1.0), voxel=0.05, walls="open")
     g = run("gas_emit", g, center=(0.1, 0.0, 0.4), size=(0.3, 0.3, 0.3), density=2.0, temperature=0.0)
     vol = GN.Volume.of(g, "t")
-    s = GasSolver(GasSettings(lo=tuple(vol.origin), hi=tuple(vol.origin + vol.size * vol.dx), dx=0.05, closed=0))
+    s = VkGasSolver(GasSettings(lo=tuple(vol.origin), hi=tuple(vol.origin + vol.size * vol.dx), dx=0.05, closed=0),
+                    runner=gas_runner)
     s.sources.append(Source(shape=SPHERE, transform=(0.1, 0.0, 0.4, 0.0, 0.0, 0.0, 1.0), size=(0.15,) * 3,
                             values={"density": 2.0}))
     s.update_tiles()
-    s._emit(1 / 24)
+    pl = s.r.plan()
+    s._emit(pl, 1 / 24)
+    pl.run()
     want = GN.Volume.of(g, "t").points(s)
     assert np.allclose(dense(g, "density", vol.size), dense(want, "density", vol.size), atol=1e-6)
     total = float(np.asarray(g.read("point", "density")).sum()) * 0.05**3
     assert total == pytest.approx(2.0 * 4 / 3 * math.pi * 0.15**3, rel=0.08)
 
 
-def test_gas_rides_through_a_simulation_zone_and_rises():
+def test_gas_rides_through_a_simulation_zone_and_rises(vulkan):
     g = G.Graph()
     vol = g.add_node("gas_volume", "vol", {"size": (1.0, 1.0, 2.0), "voxel": 0.05})
     b, e = g.add_node("sim_begin", "sb"), g.add_node("sim_end", "se")
@@ -131,10 +132,8 @@ def test_gas_rides_through_a_simulation_zone_and_rises():
     assert heights[1] > heights[0] + 0.02  # hot smoke climbs
 
 
-def test_project_removes_divergence():
-    from orrunfx.gas.solver import GasSolver  # noqa: F401  (imports warp kernels)
-
-    s = smoke_solver()
+def test_project_removes_divergence(gas_runner):
+    s = smoke_solver(gas_runner)
     geo = as_geometry(s)
     rng = np.random.default_rng(1)
     m = GN.gas_mask(geo)
@@ -143,17 +142,18 @@ def test_project_removes_divergence():
     geo.set_attrib("point", "vel", vel)
 
     def div(g):
-        vol = GN.Volume.of(g, "t")
-        sol = vol.solver(g)
-        sol._walls()
-        return np.abs(sol.divergence()).max()
+        with GN.Volume.of(g, "t").solver(g) as sol:
+            pl = sol.r.plan()
+            sol._walls(pl)
+            pl.run()
+            return np.abs(sol.divergence()).max()
 
     before = div(geo)
     after = div(run("gas_project", geo, tolerance=1e-6, iterations=500))
     assert after < before * 1e-2
 
 
-def test_diffuse_keeps_mass_and_dissipate_fades_exactly():
+def test_diffuse_keeps_mass_and_dissipate_fades_exactly(vulkan):
     g = run("gas_volume", Geometry(), center=(0.0, 0.0, 1.0), size=(1.6, 1.6, 1.6), voxel=0.05, walls="open")
     g = run("gas_emit", g, center=(0.0, 0.0, 1.0), size=(0.2, 0.2, 0.2), temperature=0.0)
     total = float(np.asarray(g.read("point", "density")).sum())
@@ -181,7 +181,7 @@ def test_gas_volume_keeps_other_geometry_and_checks_names():
         run("gas_advect", pts)
 
 
-def test_gas_survives_bake_files(tmp_path):
+def test_gas_survives_bake_files(tmp_path, vulkan):
     g = run("gas_volume", Geometry(), size=(0.8, 0.8, 0.8), voxel=0.05)
     g = run("gas_emit", g, center=(0.0, 0.0, 1.0), size=(0.2, 0.2, 0.2))
     Z.write_frame(str(tmp_path), "b", 3, {"geometry": g})
@@ -192,7 +192,7 @@ def test_gas_survives_bake_files(tmp_path):
     run("gas_advect", back)  # the read-back gas still cooks
 
 
-def test_emit_from_particles_puts_smoke_round_each():
+def test_emit_from_particles_puts_smoke_round_each(vulkan):
     pts = particles([[0.0, 0.0, 0.5], [0.3, 0.0, 0.5]])
     g = run("gas_volume", pts, center=(0.0, 0.0, 0.5), size=(1.0, 1.0, 1.0), voxel=0.05)
     g = run("gas_emit", g, source="particles", size=(0.2, 0.2, 0.2), temperature=0.0)
@@ -240,7 +240,7 @@ def test_fan_blows_only_in_its_cone():
     assert v[0][2] > 0 and np.allclose(v[1:], 0)
 
 
-def test_forces_push_the_gas_faces_and_skip_it_when_asked():
+def test_forces_push_the_gas_faces_and_skip_it_when_asked(vulkan):
     g = run("gas_volume", Geometry(), size=(0.8, 0.8, 0.8), voxel=0.05)
     g = run("gas_emit", g, center=(0.0, 0.0, 1.0), size=(0.2, 0.2, 0.2))
     m = GN.gas_mask(g)
@@ -329,7 +329,7 @@ def test_attract_pulls_to_the_nearest_goal_point():
     assert np.allclose(v, [[0.4, 0, 0], [-0.6, -0.2, 0]])
 
 
-def test_particles_follow_the_gas_flow():
+def test_particles_follow_the_gas_flow(vulkan):
     g = run("gas_volume", particles([[0.0, 0.0, 1.0]], [[0, 0, 0]]), size=(1.0, 1.0, 1.0), voxel=0.05)
     g = run("gas_emit", g, center=(0.0, 0.0, 1.0), size=(0.6, 0.6, 0.6), velocity=(1.0, 0.0, 0.0))
     out = run("particle_follow_gas", g, grip=1000.0)
@@ -337,7 +337,7 @@ def test_particles_follow_the_gas_flow():
     assert np.asarray(out.read("point", "v"))[m][0] == pytest.approx([1.0, 0, 0], abs=1e-3)
 
 
-def test_step_particles_leaves_the_gas_alone():
+def test_step_particles_leaves_the_gas_alone(vulkan):
     g = run("gas_volume", particles([[0.0, 0.0, 1.0]], [[1.0, 0, 0]]), size=(0.8, 0.8, 0.8), voxel=0.05)
     g = run("gas_emit", g, center=(0.0, 0.0, 1.0), size=(0.2, 0.2, 0.2))
     out = run("particle_step", g)
@@ -360,7 +360,7 @@ def test_every_n5_node_tells_its_story():
 
 
 # -- review fixes ----------------------------------------------------------------------------------------------
-def test_diffuse_keeps_mass_against_a_floor_and_tile_edges():
+def test_diffuse_keeps_mass_against_a_floor_and_tile_edges(vulkan):
     g = run("gas_volume", Geometry(), center=(0.0, 0.0, 0.4), size=(0.8, 0.8, 0.8), voxel=0.05, walls="floor")
     g = run("gas_emit", g, center=(0.0, 0.0, 0.05), size=(0.3, 0.3, 0.3), temperature=0.0)
     total = float(np.asarray(g.read("point", "density")).sum())
@@ -368,7 +368,7 @@ def test_diffuse_keeps_mass_against_a_floor_and_tile_edges():
     assert float(np.asarray(d.read("point", "density")).sum()) == pytest.approx(total, rel=1e-5)
 
 
-def test_emit_from_particles_leaves_other_voxels_and_pushes():
+def test_emit_from_particles_leaves_other_voxels_and_pushes(vulkan):
     pts = particles([[0.0, 0.0, 0.5]])
     g = run("gas_volume", pts, center=(0.0, 0.0, 0.5), size=(1.0, 1.0, 1.0), voxel=0.05)
     g = run("gas_emit", g, center=(0.3, 0.3, 0.5), size=(0.2, 0.2, 0.2), density=0.0, temperature=-1200.0, mode="add")
@@ -380,7 +380,7 @@ def test_emit_from_particles_leaves_other_voxels_and_pushes():
     assert w[np.linalg.norm(P - [0.0, 0.0, 0.5], axis=1) < 0.05].max() == pytest.approx(2.0)
 
 
-def test_vortex_steers_gas_like_particles():
+def test_vortex_steers_gas_like_particles(vulkan):
     """A force that mixes velocity components (Vortex steers along its tangent) gives a gas face the same change
     as a particle sitting on that face with the same flow."""
     g = run("gas_volume", Geometry(), center=(0.0, 0.0, 1.0), size=(1.0, 1.0, 1.0), voxel=0.05)
@@ -398,7 +398,7 @@ def test_vortex_steers_gas_like_particles():
     assert vel[row][1] == pytest.approx(pv[1], abs=0.01)
 
 
-def test_follow_gas_leaves_particles_outside_the_smoke_alone_and_samples_sparse_gas():
+def test_follow_gas_leaves_particles_outside_the_smoke_alone_and_samples_sparse_gas(vulkan):
     g = run("gas_volume", particles([[0.0, 0.0, 1.0], [80.0, 0.0, 1.0]], [[0, 0, 5.0], [0, 0, 5.0]]),
             center=(40.0, 0.0, 1.0), size=(100.0, 2.0, 2.0), voxel=0.05)
     g = run("gas_emit", g, center=(0.0, 0.0, 1.0), size=(0.4, 0.4, 0.4), velocity=(1.0, 0.0, 0.0))

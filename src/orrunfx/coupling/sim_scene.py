@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 
 SOLID = ("rigid", "anim", "field", "character")
-WATER = ("liquid", "fluid")
+WATER = ("liquid",)
 # pair -> the solvers on its two sides
 PAIRS = {
     "sand_water": (("mpm",), WATER),
@@ -39,7 +39,7 @@ def allowed(scene, rules: list) -> list:
 
 def present(scene) -> set[str]:
     """The solvers a scene's objects need."""
-    has = {"mpm": scene.mpm_bodies, "liquid": scene.liquid_bodies, "fluid": scene.fluids, "gas": scene.gas_domains,
+    has = {"mpm": scene.mpm_bodies, "liquid": scene.liquid_bodies, "gas": scene.gas_domains,
            "rigid": scene.rigid_boxes or scene.breakables, "anim": scene.animated_boxes, "field": scene.field_colliders,
            "character": scene.characters, "cloth": scene.garments or scene.straps or scene.hardware, "hair": scene.hair}
     return {k for k, v in has.items() if v}

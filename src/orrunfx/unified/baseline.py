@@ -275,15 +275,16 @@ def _any_perp(n: np.ndarray) -> np.ndarray:
 
 
 def _gas(f, lo, hi, dx: float, rep: _Report) -> dict:
-    import warp as wp
-
-    setattr(wp.config, "quiet", True)  # noqa: B010 (warp.config has no stubs)
-    from ..gas.grid import TILE, TILE_VOXELS
-    from ..gas.solver import GasSettings, GasSolver
+    from ..gas.settings import GasSettings
+    from ..gas.tiles import TILE, TILE_VOXELS
     from ..gas.vdb import grids_from_tilegrid, vdb_bytes
+    from ..gas.vk import VkGasSolver
+    from ..simkit.device import need_sim_device
+
+    dev = need_sim_device("The gas measurements")
 
     pad = 2 * TILE * dx
-    sol, t = _timed(GasSolver, GasSettings(lo=tuple(lo - pad), hi=tuple(hi + pad), dx=dx, closed=0), device="cpu")
+    sol, t = _timed(VkGasSolver, GasSettings(lo=tuple(lo - pad), hi=tuple(hi + pad), dx=dx, closed=0), None, dev)
     g = sol.grid
     tiles = _cells(g.tiles_shape)
     centre = g.origin + (tiles + 0.5) * TILE * dx
@@ -299,13 +300,13 @@ def _gas(f, lo, hi, dx: float, rep: _Report) -> dict:
     swirl = np.column_stack([-(p[:, 1] - p[:, 1].mean()), p[:, 0] - p[:, 0].mean(), np.ones(nvox)]) * dens[:, None]
     for name, values in (("density", dens), ("temperature", (293.15 + 400.0 * dens).astype(np.float32)),
                          ("u", swirl[:, 0]), ("v", swirl[:, 1]), ("w", swirl[:, 2])):
-        arr = g.fields[name].numpy().reshape(-1, TILE_VOXELS)
+        arr = g.field_numpy(name).copy().reshape(-1, TILE_VOXELS)
         # g._active: the slot of each active tile, in active_tiles() order
         arr[g._active] = np.asarray(values, np.float32).reshape(-1, TILE_VOXELS)
-        g.fields[name].assign(arr.reshape(-1))
+        g.set_field(name, arr.reshape(-1))
     fields = sorted(g.fields)  # before the VDB export adds its scratch field
-    per_voxel = sum(wp.types.type_size_in_bytes(a.dtype) for a in g.fields.values())
-    allocated = sum(a.size * wp.types.type_size_in_bytes(a.dtype) for a in g.fields.values())
+    per_voxel = 4 * len(g.fields)  # float32 or int32 each
+    allocated = per_voxel * g.capacity * TILE_VOXELS
     rep.row("gas", f"TileGrid solver state ({len(g.fields)} fields)", nvox, per_voxel * nvox, element="voxel",
             note=f"{allocated / nvox:.0f} B per active voxel allocated with slack; index {g.index_bytes()} B")
     grids = grids_from_tilegrid(g, {"density": "density", "temperature": "temperature", "velocity": "vel"})

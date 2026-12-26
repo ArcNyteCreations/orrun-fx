@@ -152,6 +152,19 @@ def look_still(name: str, image) -> "os.PathLike | None":
     return path
 
 
+def still_water(solver, x, v, h: float, mass: float, density: float = 1000.0):
+    """Water particles that stay as given, for a hair solver to read (what ``LiquidSolver.liquid_field`` hands it)."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from orrunfx.coupling.liquid import CoreLiquid
+    from orrunfx.simkit.prims import buffer
+
+    bufs = {k: buffer(solver.sim.dev, 12 * len(a), np.ascontiguousarray(a, np.float32)) for k, a in (("x", x), ("v", v))}
+    return CoreLiquid(SimpleNamespace(n=len(x), bufs=bufs), h, mass, density)
+
+
 def fbx():
     """The "fbx" of a parametrized test that reads one: skipped without the compiled core, which holds the reader."""
     import pytest

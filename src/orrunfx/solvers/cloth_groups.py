@@ -128,8 +128,10 @@ class ClothGroups:
                 out += list(r) if r is not None else []
         return out
 
-    def set_relevance(self, levels, policy: str = "freeze") -> bool:
-        return any([s.set_relevance(levels, policy) for s in self._each() if hasattr(s, "set_relevance")])
+    def set_relevance(self, levels, policy: str = "freeze") -> None:
+        for s in self._each():
+            if hasattr(s, "set_relevance"):
+                s.set_relevance(levels, policy)
 
     # -- coupling (the Coupler checks these by class, so they are written out) ---------------------------------------
     def set_colliders(self, source: str, colliders) -> None:

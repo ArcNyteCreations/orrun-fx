@@ -121,7 +121,7 @@ class EntrainmentSettings:
     rate: float = 4000.0  # bubbles per second per particle at full trapped-air and energy scores
     ta_min: float = 3.0  # m/s of folding motion below which no air is caught
     ta_max: float = 20.0
-    ke_min: float = 0.5  # J/kg (v^2/2): water slower than 1 m/s does not trap air (and SPH settling stays silent)
+    ke_min: float = 0.5  # J/kg (v^2/2): water slower than 1 m/s does not trap air (and a settling pool stays silent)
     ke_max: float = 8.0
     surface_fraction: float = 0.75  # a particle with fewer neighbours than this fraction of the interior is at the surface
     excitation: float = 0.01  # initial wall displacement as a fraction of the radius (Longuet-Higgins: ~0.01)
@@ -129,8 +129,80 @@ class EntrainmentSettings:
     seed: int = 0
 
 
+REFERENCE_SPACING = 0.04  # m: the particle spacing the bubble rate is set for
+
+
+def entrainment_at(spacing: float, seed: int = 0) -> EntrainmentSettings:
+    """The settings for particles ``spacing`` m apart. Air is caught at the surface, in a layer about one particle deep: this
+    keeps bubbles per unit of surface the same whatever the particle size. Finer liquids still resolve more folding."""
+    cfg = EntrainmentSettings(seed=seed)
+    cfg.rate *= (spacing / REFERENCE_SPACING) ** 2
+    return cfg
+
+
+class Particles:
+    """One frame of a liquid's particles, as :class:`BubbleRecorder` reads them."""
+
+    def __init__(self, spacing: float, extent: np.ndarray, device: str):
+        wp.init()
+        self.h, self.device = 2.0 * spacing, device
+        dims = [int(np.clip(np.ceil(e / self.h), 8, 128)) for e in extent]
+        self.grid = wp.HashGrid(*dims, device=device)
+        self.n, self.x, self.v = 0, None, None
+
+    def set(self, x: np.ndarray, v: np.ndarray):
+        self.n = len(x)
+        self.x = wp.array(x.astype(np.float32), dtype=wp.vec3, device=self.device)
+        self.v = wp.array(v.astype(np.float32), dtype=wp.vec3, device=self.device)
+
+
+def liquid_top(x: np.ndarray, lo: np.ndarray, hi: np.ndarray, spacing: float) -> float | None:
+    """Height of the liquid under an object's footprint (None if there is hardly any there)."""
+    m = (x[:, 0] >= lo[0]) & (x[:, 0] <= hi[0]) & (x[:, 1] >= lo[1]) & (x[:, 1] <= hi[1])
+    if m.sum() < 5:
+        return None
+    return float(np.percentile(x[m, 2], 95)) + 0.5 * spacing
+
+
+class WaterRecorder:
+    """Bubbles of the simulation's Water (solvers/liquid.py), which can pour in, drain and fall away while it runs."""
+
+    def __init__(self, water, seed: int = 0, device: str = "cpu"):
+        self.water, self.cfg, self.device = water, entrainment_at(2 * water.particle_radius(), seed), device
+        self.spacing = 2 * water.particle_radius()
+        self._body = np.zeros((0, 3))  # the water without its spray
+        self._parts: Particles | None = None
+        self._rec: BubbleRecorder | None = None
+
+    @property
+    def bubbles(self) -> Bubbles:
+        return Bubbles() if self._rec is None else self._rec.bubbles
+
+    def record(self, time: float, dt: float) -> None:
+        x, v, flags = self.water.positions(), self.water.velocities(), self.water.flags()
+        self._body = x[flags == 0]
+        x, v = x[flags < 2], v[flags < 2]  # the others are gone or not in yet
+        if len(x) < 8:
+            return
+        if self._parts is None or self._rec is None:
+            self._parts = Particles(self.spacing, np.ptp(x, axis=0) + 4 * self.spacing, self.device)
+            self._rec = BubbleRecorder(self._parts, self.cfg)
+        self._parts.set(x, v)
+        self._rec._interior = None  # the interior neighbour count of this frame
+        self._rec.record(time, dt)
+
+    def top(self, middle, half: float, was_in: bool) -> float:
+        """The water's height under a body (its middle and half its width), -inf with none there. One that ``was_in`` water may
+        have pushed it aside for a moment: then the water round it counts."""
+        for wide in (1.0, 3.0) if was_in else (1.0,):
+            z = liquid_top(self._body, middle - wide * half, middle + wide * half, self.spacing)
+            if z is not None:
+                return z
+        return -np.inf
+
+
 class BubbleRecorder:
-    """Turns an SPH fluid's motion into bubbles, one frame at a time. Call ``record(time, dt)`` after each frame."""
+    """Turns a liquid's motion into bubbles, one frame at a time. Call ``record(time, dt)`` after each frame."""
 
     def __init__(self, fluid, settings: EntrainmentSettings | None = None):
         self.fluid = fluid

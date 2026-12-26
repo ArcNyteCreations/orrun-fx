@@ -125,7 +125,7 @@ class FleshCommands:
         ch = load_character(c)
         on = c.tier == "tissue"
         s = TissueSettings.of(c.flesh if on else {})
-        out: dict[str, Any] = {"name": name, "on": on, "refusal": setup.refusal(ch), "settings": s.to_dict(),
+        out: dict[str, Any] = {"name": name, "on": on, "refusal": setup.refusal(ch, c.package), "settings": s.to_dict(),
                                "quality": next((q for q, v in QUALITY.items() if abs(v["cell"] - s.cell) < 1e-6), "custom"),
                                "sliders": {k: round(slider_at(k, getattr(s, v[1])), 3) for k, v in SLIDERS.items()}}
         fit = setup.folder(c.package) / f"fit-{setup._key(ch)}.npz"
@@ -160,7 +160,7 @@ class FleshCommands:
             raise _err(f"quality is one of {', '.join(QUALITY)}")
         c = self._flesh_character(name)
         ch = load_character(c)
-        why = setup.refusal(ch)
+        why = setup.refusal(ch, c.package)
         if why:
             raise _err(f"{name} can't have simulated muscle and skin: {why}")
         on = c.tier == "tissue"

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The gas engine (gas/vk.py, Slang on Vulkan) against the Warp solver of the microsolver nodes
-(gas/solver.py): same settings and sources, step for step. Float order differs (fixed-tree reductions vs Warp's), so fields agree to float rounding
-and the pressure solve takes the same number of iterations."""
+"""The gas engine (gas/vk.py, Slang on Vulkan) against the answers of the Warp solver it replaced, saved before that solver
+was removed (tests/data/gas): same settings and sources, step for step. Float order differs, so fields agree to float
+rounding and the pressure solve takes the same number of iterations. Don't write the files again from the engine they check."""
 
 from __future__ import annotations
 
@@ -10,37 +10,48 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from orrunfx.gas import shape as S
 from orrunfx.gas.combustion import flame_decay
-from orrunfx.gas.settings import BOX, SPHERE, Channel, GasSettings, Source
-from orrunfx.gas.solver import GasSolver
+from orrunfx.gas.settings import BOX, CAPSULES, GRID, SPHERE, Channel, GasSettings, Source
 from orrunfx.gas.tiles import HI_Z, LO_Z
+from orrunfx.scene.scene import GasSource, Scene
 
 ALL = 63
+DATA = Path(__file__).parents[1] / "data" / "gas"
 
 vk = pytest.importorskip("orrunfx.gas.vk")
 pytestmark = pytest.mark.usefixtures("vulkan")
 
 
-def _pair(st: GasSettings, channels, sources):
-    a = GasSolver(st, [Channel(**vars(c)) for c in channels], device="cpu")
-    b = vk.VkGasSolver(st, [Channel(**vars(c)) for c in channels])
-    for s in (a, b):
-        s.sources = [Source(**vars(x)) for x in sources]
-    return a, b
+def _tolerance(cpu: float) -> float:
+    """A graphics card rounds differently, and smoke grows that: Warp on a 4080 differed from Warp on the processor by up
+    to 1.8e-4 of the peak in a fire of a few steps, and the Vulkan solver on that card by the same amounts."""
+    from orrunfx.core.vulkan_backend import is_cpu_adapter
+    from orrunfx.simkit.device import sim_device
+
+    return cpu if is_cpu_adapter(sim_device().info.adapter_name, 0) else max(cpu, 3e-4)
 
 
-def _compare(a, b, steps: int, names, dt=1 / 48, tol=2e-5):
+def _check(s, name: str, tol: float = 2e-5) -> None:
+    """Step ``s`` as the Warp solver was stepped for the answers called ``name`` and hold it to them."""
+    tol = _tolerance(tol)
     try:
-        for _ in range(steps):
-            ia, ib = a.step(dt), b.step(dt)
-            assert ia["active_tiles"] == ib["active_tiles"]
-            assert abs(ia["pressure_iterations"] - ib["pressure_iterations"]) <= 1
-        for name in names:
-            da, db = a.grid.dense(name), b.grid.dense(name)
-            scale = max(float(np.abs(da).max()), 1e-6)
-            assert np.abs(da - db).max() <= tol * scale + 1e-6, name
+        with np.load(DATA / "twin_answers.npz") as want:
+            for tiles, iterations in want[f"{name}|steps"]:
+                got = s.step(1 / 48)
+                assert got["active_tiles"] == tiles and abs(got["pressure_iterations"] - iterations) <= 1
+            for key in [k for k in want.files if k.startswith(name + "|") and not k.endswith("|steps")]:
+                a = want[key]
+                assert np.abs(a).max() > 0.01, key
+                assert np.abs(a - s.grid.dense(key.split("|")[1])).max() <= tol * np.abs(a).max() + 1e-6, key
     finally:
-        b.close()
+        s.close()
+
+
+def _smoke(st: GasSettings, sources, runner):
+    s = vk.VkGasSolver(st, [Channel("density"), Channel("temperature", decay=0.6, threshold=0.5)], runner=runner)
+    s.sources = sources
+    return s
 
 
 SMOKE = Source(shape=SPHERE, transform=(0, 0, 0.15, 0, 0, 0, 1), size=(0.12,) * 3,
@@ -48,10 +59,9 @@ SMOKE = Source(shape=SPHERE, transform=(0, 0, 0.15, 0, 0, 0, 1), size=(0.12,) * 
 
 
 @pytest.mark.parametrize("advection", ["conservative", "maccormack"])
-def test_smoke_column_matches_warp(advection):
+def test_smoke_column_matches_warp(advection, gas_runner):
     st = GasSettings(lo=(-0.5, -0.5, 0), hi=(0.5, 0.5, 1.5), dx=0.04, scalar_advection=advection)
-    a, b = _pair(st, [Channel("density"), Channel("temperature", decay=0.6, threshold=0.5)], [SMOKE])
-    _compare(a, b, 10, ("density", "temperature", "u", "v", "w"))
+    _check(_smoke(st, [SMOKE], gas_runner), f"column {advection}")
 
 
 def test_fire_with_turbulence_and_a_box_source_matches_warp():
@@ -66,14 +76,9 @@ def test_fire_with_turbulence_and_a_box_source_matches_warp():
                         values={"fuel": 1.0, "temperature": 700.0}, velocity=(0.0, 0.0, 0.5), seed=9)]
     s.reactions.append(vk.VkCombustion())
     s.forces.append(vk.VkTurbulence(strength=4.0, size=0.2, seed=5))
-    # A graphics card rounds differently, and a fire grows that: Warp on a 4080 differs from Warp on the processor by up
-    # to 1.8e-4 over these steps, and the Vulkan solver on that card by the same amounts, field by field
-    from orrunfx.core.vulkan_backend import is_cpu_adapter
-    from orrunfx.simkit.device import sim_device
-
-    tol = 2e-5 if is_cpu_adapter(sim_device().info.adapter_name, 0) else 3e-4
+    tol = _tolerance(2e-5)
     try:
-        with np.load(Path(__file__).parents[1] / "data" / "gas" / "fire_answers.npz") as want:
+        with np.load(DATA / "fire_answers.npz") as want:
             for tiles, iterations in want["steps"]:
                 got = s.step(1 / 48)
                 assert got["active_tiles"] == tiles and abs(got["pressure_iterations"] - iterations) <= 1
@@ -83,12 +88,22 @@ def test_fire_with_turbulence_and_a_box_source_matches_warp():
         s.close()
 
 
-@pytest.mark.parametrize(("closed", "wind"), [(ALL & ~HI_Z, (0.0, 0.0, 0.0)), (LO_Z, (0.4, 0.0, 0.0))],
-                         ids=["closed_walls", "wind"])
-def test_walls_and_wind_match_warp(closed, wind):
+@pytest.mark.parametrize(("name", "closed", "wind"), [("closed_walls", ALL & ~HI_Z, (0.0, 0.0, 0.0)), ("wind", LO_Z, (0.4, 0.0, 0.0))])
+def test_walls_and_wind_match_warp(name, closed, wind, gas_runner):
     # A box closed on every side with wind blowing into the walls has no solution (the Warp twin's pressure solve
     # stalls too), so walls and wind are two cases: closed except the top, then floor only with a cross wind.
     st = GasSettings(lo=(-0.3, -0.3, 0), hi=(0.3, 0.3, 0.6), dx=0.03, closed=closed, scalar_advection="conservative",
                      wind=wind)
-    a, b = _pair(st, [Channel("density"), Channel("temperature", decay=0.6, threshold=0.5)], [SMOKE])
-    _compare(a, b, 6, ("density", "u", "w"))
+    _check(_smoke(st, [SMOKE], gas_runner), name)
+
+
+def test_shapes_match_warp(gas_runner):
+    """Smoke out of a sampled cylinder and out of two capsules."""
+    cylinder = GasSource("s", shape="cylinder", size=(0.2, 0.2, 0.1), skin=0.05)
+    paths = S.capsules(np.array([[-0.3, 0, 0.5], [0.2, 0.2, 0.9]]), np.array([[-0.1, 0.1, 0.7], [0.4, 0.2, 0.8]]), np.array([0.05, 0.08]))
+    src = [Source(shape=GRID, field=S.of_source(Scene(), cylinder), size=S.extent(cylinder), noise=0.4, seed=2,
+                  transform=(0.02, 0.0, 0.3, 0.0, np.sin(0.4), 0.0, np.cos(0.4)), values={"density": 1.0, "temperature": 80.0},
+                  speed=1.5, spread=30.0),
+           Source(shape=CAPSULES, field=paths, values={"density": 0.7})]
+    st = GasSettings(lo=(-0.6, -0.6, 0), hi=(0.6, 0.6, 1.2), dx=0.04, scalar_advection="conservative", buoyancy=0.0, vorticity=0.0)
+    _check(_smoke(st, src, gas_runner), "shapes", tol=1e-4)

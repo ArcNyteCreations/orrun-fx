@@ -1026,7 +1026,7 @@ def _grain_way(b: _Builder, name: str, pos) -> np.ndarray | tuple[float, float, 
 
 
 def _liquid(b: _Builder) -> None:
-    snap, sc = b.shot.snap, b.shot.scene
+    snap = b.shot.snap
     from ..core.character_view import vertex_normals
     from ..solvers.liquid import CAPS, FOAM, FOAM_COLOUR, RIVER, SEA, body_of
     from ..solvers.weather import owner
@@ -1042,24 +1042,6 @@ def _liquid(b: _Builder) -> None:
             white = name.endswith(CAPS)
             b.mesh(name, pts, tris, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(DEEP_WATER),
                    normals=vertex_normals(pts, tris))
-    pts = getattr(snap, "points", None)
-    fluids = getattr(sc, "fluids", ())
-    if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):
-        return
-    total = int(getattr(snap, "points_total", 0) or len(pts))
-    if total > len(pts):
-        b.notes.append(f"liquid: surface from {len(pts):,} of {total:,} particles (the view's share; "
-                       "render headless or raise ORRUNFX_VIEW_POINTS for all)")
-    spacing = float(fluids[0].spacing) * (max(total / len(pts), 1.0) ** (1 / 3))
-    from ..mpm.surface import points_store
-
-    try:
-        store = points_store(np.asarray(pts, np.float32), spacing, name=fluids[0].name)
-    except Exception as e:  # noqa: BLE001 - no GPU for the surface: the render goes on without the liquid
-        b.notes.append(f"liquid: no surface ({type(e).__name__}: {e})")
-        return
-    if store is not None:
-        b.field(fluids[0].name, store, b.material(WATER))
 
 
 def volume_grids(vol: dict) -> dict:

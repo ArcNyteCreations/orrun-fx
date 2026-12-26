@@ -96,9 +96,9 @@ def test_a_checkpoint_of_another_scene_is_refused():
 @pytest.mark.usefixtures("vulkan")
 def test_a_solver_out_of_process_is_not_checkpointed():
     sim = _preset("fluid_tank_gate")()
-    sim.solvers["fluid"].checkpointable = False
-    assert K.supports(sim) == ["fluid"]
-    with pytest.raises(K.CheckpointError, match="fluid"):
+    sim.solvers["liquid"].checkpointable = False
+    assert K.supports(sim) == ["liquid"]
+    with pytest.raises(K.CheckpointError, match="liquid"):
         K.snapshot(sim)
 
 

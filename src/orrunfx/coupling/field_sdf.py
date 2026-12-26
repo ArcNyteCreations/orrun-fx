@@ -73,15 +73,6 @@ def field_push(
 
 
 @wp.kernel
-def k_field_push(
-    x: wp.array[wp.vec3], v: wp.array[wp.vec3], r: float, mu: float, count: int,
-    vols: wp.array[wp.uint64], xf: wp.array[wp.transform], qd: wp.array[wp.spatial_vector],
-    lo: wp.array[wp.vec3], hi: wp.array[wp.vec3], band: wp.array[float],
-):
-    field_push(wp.tid(), x, v, r, mu, count, vols, xf, qd, lo, hi, band)
-
-
-@wp.kernel
 def k_field_push_free(
     x: wp.array[wp.vec3], v: wp.array[wp.vec3], inv_mass: wp.array[float], radius: wp.array[float], skin: float,
     mu: float, count: int, vols: wp.array[wp.uint64], xf: wp.array[wp.transform], qd: wp.array[wp.spatial_vector],

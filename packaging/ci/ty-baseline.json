@@ -129,10 +129,6 @@
  "src/orrunfx/fields/physical.py": 7,
  "src/orrunfx/fields/sim_damage.py": 6,
  "src/orrunfx/gas/grid.py": 5,
- "src/orrunfx/gas/ops.py": 12,
- "src/orrunfx/gas/pressure.py": 8,
- "src/orrunfx/gas/solver.py": 1,
- "src/orrunfx/gas/sources.py": 4,
  "src/orrunfx/gas/vdb.py": 5,
  "src/orrunfx/gate.py": 1,
  "src/orrunfx/gates/contact_sheet.py": 1,
@@ -167,6 +163,5 @@
  "src/orrunfx/solvers/field_collider.py": 8,
  "src/orrunfx/solvers/gas.py": 4,
  "src/orrunfx/solvers/hair.py": 1,
- "src/orrunfx/solvers/metal_shell.py": 8,
- "src/orrunfx/solvers/sph_fluid.py": 69
+ "src/orrunfx/solvers/metal_shell.py": 8
 }

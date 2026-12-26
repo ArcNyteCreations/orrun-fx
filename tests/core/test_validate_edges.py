@@ -7,7 +7,6 @@ other tests, but nothing checked the exact answer or message."""
 from __future__ import annotations
 
 import math
-from types import SimpleNamespace
 
 import pytest
 
@@ -40,7 +39,7 @@ def test_check_vec_returns_floats():
 
 def test_check_choice_name_int_device_messages():
     assert V.check_choice("rigid", V.SOLVERS, "solver") == "rigid"
-    with pytest.raises(ValueError, match=r"unknown solver 'x'; choose from \['anim', 'character', 'cloth', 'field', 'fluid', 'force', 'gas', 'hair', 'metal', 'rigid', 'weather'\]"):
+    with pytest.raises(ValueError, match=r"unknown solver 'x'; choose from \['anim', 'character', 'cloth', 'field', 'force', 'gas', 'hair', 'liquid', 'metal', 'rigid', 'weather'\]"):
         V.check_choice("x", V.SOLVERS, "solver")
     with pytest.raises(ValueError, match="unknown solver"):
         V.check_choice(1, V.SOLVERS, "solver")
@@ -89,16 +88,4 @@ def test_check_object_params_names_the_bad_key_and_checks_values():
 def test_params_validate_refuses_an_unknown_kind():
     with pytest.raises(KeyError):
         P.validate("fluid_blok", "lo", (0, 0, 0))
-    P.validate("fluid_block", "not_a_param", object())  # unknown params of a known kind pass
-
-
-@pytest.mark.parametrize(("lo", "hi", "spacing", "n"), [
-    ((0, 0, 0), (0.1, 0.1, 0.1), 0.1, 1),
-    ((0, 0, 0), (0.2, 0.1, 0.1), 0.1, 2),
-    ((0, 0, 0), (0.3, 0.2, 0.1), 0.1, 6),
-    ((0, 0, 0), (0.05, 1, 1), 0.1, 0),
-    ((0, 0, 0), (0.29999, 0.1, 0.1), 0.1, 2),
-    ((1, 2, -3), (1.3, 2.2, -2.9), 0.1, 6),  # lo away from the origin: only the size counts
-])
-def test_particle_estimate_matches_the_lattice(lo, hi, spacing, n):
-    assert V.particle_estimate(SimpleNamespace(lo=lo, hi=hi, spacing=spacing)) == n
+    P.validate("liquid_body", "not_a_param", object())  # unknown params of a known kind pass

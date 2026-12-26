@@ -93,7 +93,6 @@ _MOVE = (  # from here to there (core/move_nodes.py)
 # node type -> its handles. Add an entry when a node gets a position, size or direction worth dragging.
 HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "rigid_box": (_move("position"), _turn("rotation", ("position",)), _box_centre("position", "half_extents", half=True, frame="rotation")),
-    "fluid_block": (_box_corners(),),
     "tank": (_box_corners(),),
     "liquid_body": (_box_corners(frame="rotation"), _turn("rotation", ("lo", "hi"), mean=True)),
     "mpm_body": (_box_corners(frame="rotation"), _turn("rotation", ("lo", "hi"), mean=True)),

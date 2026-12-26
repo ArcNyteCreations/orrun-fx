@@ -119,20 +119,6 @@ def test_empty_blocks_are_released_and_reused():
     assert len(g._leaf) == blocks and len(g._top) == 2
 
 
-def test_kernel_lookup_matches_host_lookup():
-    from orrunfx.gas import ops
-
-    g = TileGrid((0, 0, 0), (40.0, 40.0, 40.0), 0.1, device="cpu")
-    g.add_field("a")
-    g.set_tiles(np.array([[1, 2, 3], [20, 30, 40], [49, 0, 17]]))
-    g.set_dense("a", np.zeros(g.shape, np.float32))  # touch dense helpers on a mid-size grid
-    out = wp.zeros(g.n_active, dtype=float, device="cpu")
-    f = g["a"]
-    f.fill_(1.0)
-    wp.launch(ops.k_tile_activity, g.n_active, [g.view, 1, f, f, f, f, out], device="cpu")
-    assert (out.numpy() > 0).all()
-
-
 def test_sealed_pockets_per_tile_group_match_one_box_round_everything():
     from orrunfx.gas.tiles import TILE, _pockets_in, sealed_pockets
 

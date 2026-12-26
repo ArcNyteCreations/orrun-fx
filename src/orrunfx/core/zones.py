@@ -527,7 +527,7 @@ def split(geo: Geometry | None, objs: Bundle | None, over: str, attribute: str, 
     if over == "object":
         b = objs or Bundle()
         out = []
-        for f in ("rigid_boxes", "breakables", "fluids", "tanks", "gas_domains", "gas_sources", "hair", "mpm_domains",
+        for f in ("rigid_boxes", "breakables", "tanks", "gas_domains", "gas_sources", "hair", "mpm_domains",
                   "mpm_bodies", "liquid_bodies", "weathers", "forces"):
             for x in getattr(b, f):
                 makers = tuple(m for m in b.makers if m[0] == getattr(x, "name", None))
@@ -757,6 +757,7 @@ def write_frame(folder: str, bake_id: str, frame: int, out: dict) -> int:
 
 
 def read_frame(folder: str, bake_id: str, frame: int, node_id: str = "bake") -> dict:
+    from ..scene.fileformat import _v51_to_v52
     from ..scene.scene import GasDomain, GasSource, HairObject, RigidBox, Scene, Tank
     from .nodecache import BadFile, read_file
 
@@ -767,12 +768,14 @@ def read_frame(folder: str, bake_id: str, frame: int, node_id: str = "bake") -> 
     except (OSError, BadFile, KeyError, ValueError) as e:
         raise GraphError(f"node {node_id!r}: frame {frame} of its bake is not on disk any more ({e}); "
                          f"bake again or delete the bake") from None
-    s = Scene.from_dict({k: d.get(k, []) for k in ("rigid_boxes", "breakables", "fluids", "gas_domains",
+    if d.get("fluids"):  # baked before the Water took over from the old particle fluid
+        d = _v51_to_v52(d)
+    s = Scene.from_dict({k: d.get(k, []) for k in ("rigid_boxes", "breakables", "gas_domains",
                                                    "gas_sources", "hair", "mpm_domains", "mpm_bodies",
                                                    "liquid_bodies", "weathers", "forces")})
     tanks = tuple(Tank(**{k: tuple(v) if isinstance(v, list) else v for k, v in t.items()}) for t in d.get("tanks", []))
     _ = (GasDomain, GasSource, HairObject, RigidBox)
-    b = Bundle(tuple(s.rigid_boxes), tuple(s.fluids), tanks, tuple(tuple(m) for m in d.get("makers", [])),
+    b = Bundle(tuple(s.rigid_boxes), tanks, tuple(tuple(m) for m in d.get("makers", [])),
                tuple(s.breakables), tuple(s.gas_domains), tuple(s.gas_sources), tuple(s.hair), tuple(s.mpm_domains),
                tuple(s.mpm_bodies), tuple(s.liquid_bodies), tuple(s.weathers), tuple(s.forces))
     return {"geometry": g, "objects": b}

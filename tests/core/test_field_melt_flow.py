@@ -13,8 +13,7 @@ from orrunfx.core.commands import CommandError, Engine
 from orrunfx.destruction.materials import structural
 from orrunfx.fields import melt as M
 from orrunfx.fields.model import FieldError, FieldModel
-from orrunfx.scene.scene import Tank
-from orrunfx.solvers.sph_fluid import _free_spot, plan_births
+from orrunfx.flip.taps import Drops
 
 ALU = structural("aluminium")
 STEEL = structural("steel")
@@ -28,29 +27,21 @@ def top_z(f, x=0.0, y=0.0, lo=-0.02, hi=0.03):
 
 
 # -- drops into the fluid solver ---------------------------------------------------------------------------------
-def test_births_keep_the_mass_and_spread_big_drops():
-    """Rows of any mass become whole particles whose total mass is the rows' total within half a particle, in
-    time order; a row worth several particles spreads them a spacing apart, inside the tank."""
+def test_drops_keep_the_mass_and_spread_big_ones():
+    """Drops of any size become whole particles that hold what the drops do within half a particle, in time order; a drop
+    worth several particles is a ball of them as big as it."""
     rng = np.random.default_rng(1)
-    rows = np.c_[rng.uniform(0, 2, 300), rng.uniform(0.1, 0.5, (300, 3)), rng.uniform(0, 3e-4, 300)]
-    rows[5, 4] = 5e-3  # one big drop (about 11 particles)
-    mass = 4.5e-4
-    t, p = plan_births(rows, mass, 0.004, Tank((0, 0, 0), (0.6, 0.6, 0.6)))
-    assert abs(len(t) * mass - rows[:, 4].sum()) <= 0.5 * mass + 1e-12
-    assert np.all(np.diff(t) >= 0) and np.all((p > 0) & (p < 0.6))
-    big = p[np.isclose(t, rows[5, 0])]
-    assert len(big) >= 10
-    gaps = np.linalg.norm(big[:, None] - big[None], axis=2) + np.eye(len(big))
-    assert gaps.min() >= 0.004 - 1e-9
-
-
-def test_a_particle_born_on_another_moves_to_a_free_spot():
-    live = np.array([[0.3, 0.3, 0.3]])
-    lo, hi = np.zeros(3), np.ones(3)
-    q = _free_spot(np.array([0.3, 0.3, 0.3]), live, 0.004, lo, hi)
-    assert q is not None and np.linalg.norm(q - live[0]) >= 0.6 * 0.004
-    far = _free_spot(np.array([0.5, 0.5, 0.5]), live, 0.004, lo, hi)
-    assert np.allclose(far, [0.5, 0.5, 0.5])
+    dx = 0.008
+    one = dx**3 / 8  # m^3, a particle
+    rows = np.c_[rng.uniform(0, 2, 300), rng.uniform(0.1, 0.5, (300, 3)), rng.uniform(0, 0.7 * one, 300)]
+    rows[5, 4] = 200 * one  # one big drop
+    d = Drops(rows, dx)
+    assert abs(len(d.x) * one - rows[:, 4].sum()) <= 0.5 * one + 1e-15
+    assert np.all(np.diff(d.born) >= 0) and d.by(-0.1) == 0 and d.by(2.0) == len(d.x) and 0 < d.by(1.0) < len(d.x)
+    big = d.x[np.isclose(d.born, rows[5, 0])] - rows[5, 1:4]
+    r = np.linalg.norm(big, axis=1)
+    radius = (3 * 200 * one / (4 * np.pi)) ** (1 / 3)
+    assert 199 <= len(big) <= 201 and 0.9 * radius < r.max() <= radius * 1.002
 
 
 def pour_engine(seconds=1.0):
@@ -63,24 +54,25 @@ def pour_engine(seconds=1.0):
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
-def test_melted_steel_pours_into_the_fluid_solver_with_the_same_mass():
-    """The gate's balance carried into the liquid: the fluid solver's liquid mass equals the metal melted within
+def test_melted_steel_pours_into_the_water_solver_with_the_same_mass():
+    """The gate's balance carried into the liquid: the liquid solver's mass equals the metal melted within
     2%, it pours in over the burn (not all at once), falls and lands on the tank floor without blowing up."""
     e = pour_engine(2.0)
     got = e.field_pour("melt", seconds=2.0)
     melted = e.field_melt_report("melt", frame=48)["melted_kg"]
     assert got["liquid_kg"] == pytest.approx(melted, rel=1e-9) and melted > 5e-3
     e.step(24)
-    mid = e.get_scene_stats()["fluid"]
+    mid = e.get_scene_stats()["liquid"]
     e.step(48)
-    end = e.get_scene_stats()["fluid"]
-    assert 0 < mid["emitted"] < end["emitted"] and end["to_emit"] == 0
-    assert end["liquid_mass"] == pytest.approx(melted, rel=0.02)
-    x = e.sim.solvers["fluid"].positions()
+    end = e.get_scene_stats()["liquid"]
+    assert 0 < mid["mass"] < end["mass"]
+    assert end["mass"] == pytest.approx(melted, rel=0.02)
+    x = e.sim.solvers["liquid"].positions()
     assert np.all(np.isfinite(x)) and x[:, 2].max() < 0.05  # landed (fell from 0.38 m)
-    with pytest.raises(CommandError, match="one"):
-        e.field_pour("melt")  # the scene's fluid solver already holds this liquid
+    with pytest.raises(CommandError, match="already has a liquid"):
+        e.field_pour("melt")  # the scene's liquid solver already holds this metal
 
 
 def test_pour_needs_a_tank_and_a_melt_node():

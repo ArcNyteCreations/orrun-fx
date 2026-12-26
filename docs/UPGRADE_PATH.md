@@ -11,7 +11,7 @@ How Orrun FX keeps up as the technology under it changes, without breaking artis
 | UI toolkit | Qt 6 (PySide6) | Qt minor releases twice a year | Pin the PySide6 version in each installer; move up once per minor release after the UI monkey and screenshot tests pass |
 | Python | 3.12 and 3.13 | A new CPython every October | Support the two newest CPython versions that Warp, Newton and PySide6 all support. The installer embeds one |
 | Scene data | OpenUSD (usd-core), our `.orrun` files | USD releases each quarter; new schemas (Gaussian splats arrived in 26.03) | Write standard USD schemas where they exist and keep our own attributes namespaced, so new USD versions read old caches |
-| Solvers | ZOZO (our own build), VBD, SPH, XPBD | Better published methods each year (SIGGRAPH, papers with code) | A new solver joins as an extra backend next to the old one, must pass every gate shot the old one passes, and becomes the default only when it is better on those shots |
+| Solvers | ZOZO (our own build), VBD, FLIP water, XPBD | Better published methods each year (SIGGRAPH, papers with code) | A new solver joins as an extra backend next to the old one, must pass every gate shot the old one passes, and becomes the default only when it is better on those shots |
 | AI models | Third-party models listed in `components.toml`, then our own small models | Better open models every few months; licences change | See "Models" below |
 | Agent protocol | MCP 2.x | The MCP spec keeps growing (images, streaming, tasks) | The server reports its version; tools are added, never silently changed (see "Promises") |
 

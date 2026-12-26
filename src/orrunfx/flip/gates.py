@@ -64,14 +64,14 @@ def box_record(centre, half, vel=(0, 0, 0), feels: bool = False, body: int = 0) 
 
 def tank_boxes(lo, hi, wall: float = 0.1) -> np.ndarray:
     """An open-top tank lo .. hi: floor and four walls ``wall`` thick, outside the box. The walls reach down
-    through the floor, so no wall's bottom face lies along the floor's top (a particle in that seam would be pushed
-    from one into the other)."""
+    through the floor, and floor and walls overlap at every edge: a face that ended where the next one starts would
+    leave a seam, and a particle pushed out of one's end would land in the other and fall out along it."""
     lo, hi = np.asarray(lo, float), np.asarray(hi, float)
     c, h, w = (lo + hi) / 2, (hi - lo) / 2, wall
     zc, zh = (lo[2] - 2 * w + hi[2]) / 2, (hi[2] - lo[2] + 2 * w) / 2
-    walls = [((c[0], c[1], lo[2] - w), (h[0], h[1], w)),
+    walls = [((c[0], c[1], lo[2] - w), (h[0] + 2 * w, h[1] + 2 * w, w)),
              ((lo[0] - w, c[1], zc), (w, h[1] + 2 * w, zh)), ((hi[0] + w, c[1], zc), (w, h[1] + 2 * w, zh)),
-             ((c[0], lo[1] - w, zc), (h[0], w, zh)), ((c[0], hi[1] + w, zc), (h[0], w, zh))]
+             ((c[0], lo[1] - w, zc), (h[0] + 2 * w, w, zh)), ((c[0], hi[1] + w, zc), (h[0] + 2 * w, w, zh))]
     return np.stack([box_record(p, e) for p, e in walls])
 
 

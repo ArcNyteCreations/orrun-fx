@@ -150,7 +150,7 @@ def test_scrub_a_key_setting_on_a_near_node(view, app):
     QTest.mousePress(view.viewport(), Qt.LeftButton, pos=at)
     QTest.mouseMove(view.viewport(), at + QPoint(40, 0))
     QTest.mouseRelease(view.viewport(), Qt.LeftButton, pos=at + QPoint(40, 0))
-    spec = view.node_types["fluid_block"]["params"][name]
+    spec = view.node_types["liquid_body"]["params"][name]
     assert got and got[0][:2] == ("water", name)
     assert got[0][2] == pytest.approx(it.node["params"][name] + 10 * spec["step"])
     # a click without a drag types; Return keeps it, inside the limits

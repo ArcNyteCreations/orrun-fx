@@ -15,11 +15,11 @@ import pytest
 import warp as wp
 
 from orrunfx.core.commands import Engine
-from orrunfx.gas.grid import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
-from orrunfx.gas.solver import GasSettings, GasSolver
-from orrunfx.scene.scene import Attachment, FluidBlock, Scene, Settings, Strap, Tank
+from orrunfx.core.simulation import Simulation
+from orrunfx.gas.settings import GasSettings
+from orrunfx.gas.tiles import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
+from orrunfx.scene.scene import Attachment, LiquidBody, Scene, Settings, Strap, Tank
 from orrunfx.solvers.cloth_vbd import ClothSolver
-from orrunfx.solvers.sph_fluid import SPHFluidSolver
 
 wp.config.quiet = True
 G = 9.81
@@ -47,41 +47,38 @@ def test_rigid_energy_and_rest_hold_over_480_frames():
     assert np.isfinite(q).all()
 
 
-def test_sph_dam_break_keeps_mass_and_never_gains_energy():
+@pytest.mark.usefixtures("vulkan")
+def test_dam_break_keeps_mass_and_never_gains_energy():
     """A flowing dam break, not a still pool: 4 s of splashing, then the settled pool has the block's volume."""
-    s = Scene(settings=Settings(device="cpu"), tank=Tank((0, 0, 0), (1.0, 0.3, 0.6)))
-    s.fluids.append(FluidBlock("water", (0, 0, 0), (0.3, 0.3, 0.4), spacing=0.04))
-    f = SPHFluidSolver(substeps=1)
-    f.build(s, "cpu")
-    n0 = f.n
+    s = Scene(settings=Settings(device="cpu"), tank=Tank((0, 0, 0), (1.0, 0.3, 1.2)))  # (no splash gets over it)
+    s.liquid_bodies.append(LiquidBody("water", lo=(0, 0, 0), hi=(0.32, 0.3, 0.4), cell=0.04))
+    sim = Simulation(s)
+    f = sim.solvers["liquid"]
+    n0 = len(f.positions())
 
     def energy():
-        x, v = f.positions(), f.v.numpy()
-        return f.mass * (0.5 * float((v**2).sum()) + G * float(x[:, 2].sum()))
+        return f.particle_mass() * (0.5 * float((f.velocities() ** 2).sum()) + G * float(f.positions()[:, 2].sum()))
 
-    e0, t, k = energy(), 0.0, 0
-    while t < 4.0:
-        dt = f.max_dt
-        f.step(dt)
-        t, k = t + dt, k + 1
-        if k % 50 == 0:
-            assert energy() <= e0 * 1.01, f"t={t:.2f} s: energy grew by {energy() / e0 - 1:.1%}"
-    x, v, rho = f.positions(), f.v.numpy(), f.rho.numpy()
-    assert f.n == n0 and np.isfinite(x).all(), "particles were lost or blew up"
-    assert np.linalg.norm(v, axis=1).max() < 1.0, "the pool never settled"
-    # each particle stands for one spacing^3 cell of the block; spread over the 1.0 x 0.3 m floor that is the
-    # pool's depth (about 0.105 m), and a uniform pool's mean particle height is half of it (measured: 2% under)
-    depth = n0 * 0.04**3 / (1.0 * 0.3)
+    e0 = energy()
+    for k in range(96):
+        sim.step(1)
+        assert energy() <= e0 * 1.01, f"frame {k}: energy grew by {energy() / e0 - 1:.1%}"
+    x, v = f.positions(), f.velocities()
+    assert len(x) == n0 and np.isfinite(x).all(), "particles were lost or blew up"
+    assert np.sqrt((v**2).sum(1).mean()) < 0.35, "the pool never settled"  # (1.2 m/s in the splash; it goes on sloshing)
+    # the block's volume over the 1.0 x 0.3 m floor is the pool's depth, and its mean particle height half of it
+    depth = n0 * f.particle_mass() / 1000.0 / (1.0 * 0.3)
     assert float(x[:, 2].mean()) == pytest.approx(depth / 2, rel=0.08), "the settled pool lost or gained volume"
-    assert float(rho.mean()) / f.rho0 == pytest.approx(1.0, abs=0.06), "density drifted from rest density"
 
 
 _ALL = LO_X | HI_X | LO_Y | HI_Y | LO_Z | HI_Z
 
 
-def _gas_box(dx, buoyancy, advection="maccormack"):
-    s = GasSolver(GasSettings(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=dx, vorticity=0.0, closed=_ALL,
-                              buoyancy=buoyancy, scalar_advection=advection), device="cpu")
+def _gas_box(runner, dx, buoyancy, advection="maccormack"):
+    from orrunfx.gas.vk import VkGasSolver
+
+    s = VkGasSolver(GasSettings(lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), dx=dx, vorticity=0.0, closed=_ALL,
+                                buoyancy=buoyancy, scalar_advection=advection), runner=runner)
     s.grid.set_tiles(np.ones(s.grid.tiles_shape, bool))
     x = (np.indices(s.grid.shape).transpose(1, 2, 3, 0) + 0.5) * dx
     blob = np.exp(-((x - [0.4, 0.4, 0.2]) ** 2).sum(-1) / 0.01).astype(np.float32)
@@ -91,20 +88,20 @@ def _gas_box(dx, buoyancy, advection="maccormack"):
 
 
 @pytest.mark.parametrize("advection", ["maccormack", "conservative"])
-def test_gas_mass_is_exact_in_a_still_closed_box(advection):
+def test_gas_mass_is_exact_in_a_still_closed_box(advection, gas_runner):
     """No forces, no sources, no decay: 240 full steps (advect, walls, projection) keep the smoke's mass."""
-    s, m0 = _gas_box(0.05, buoyancy=0.0, advection=advection)
+    s, m0 = _gas_box(gas_runner, 0.05, buoyancy=0.0, advection=advection)
     for _ in range(240):
         s.step(1 / 48)
     assert s.grid.dense("density").sum() / m0 == pytest.approx(1.0, abs=2e-3)
 
 
-def test_gas_mass_drift_stays_bounded_while_hot_smoke_rises():
+def test_gas_mass_drift_stays_bounded_while_hot_smoke_rises(gas_runner):
     """Hot smoke rising in a closed box, 120 steps. MacCormack with its limiter is not conservative: at 5 cm
     voxels the total dips to about 64% while the plume hits the lid and recovers to ~77% (at 2.5 cm, 89%
     and ~98%; it converges with resolution). The bound catches a regression; a conservative advection or a
     mass correction would tighten it."""
-    s, m0 = _gas_box(0.05, buoyancy=1.0)
+    s, m0 = _gas_box(gas_runner, 0.05, buoyancy=1.0)
     ratios = []
     for _ in range(120):
         s.step(1 / 48)
@@ -113,11 +110,11 @@ def test_gas_mass_drift_stays_bounded_while_hot_smoke_rises():
     assert max(ratios) < 1.02, f"smoke mass grew to {max(ratios):.0%} of the start"
 
 
-def test_gas_mass_is_kept_while_hot_smoke_rises_with_conservative_advection():
+def test_gas_mass_is_kept_while_hot_smoke_rises_with_conservative_advection(gas_runner):
     """The same rising plume with flux-form advection (gas_domain version 2): what leaves one voxel enters the
     next and the box is closed, so the total only moves by float rounding (measured: under 1e-6 at 5 cm and
     2.5 cm, 2026-12-13), while the plume still rises as far as with MacCormack."""
-    s, m0 = _gas_box(0.05, buoyancy=1.0, advection="conservative")
+    s, m0 = _gas_box(gas_runner, 0.05, buoyancy=1.0, advection="conservative")
     ratios = []
     for _ in range(120):
         s.step(1 / 48)

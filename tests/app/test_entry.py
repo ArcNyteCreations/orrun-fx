@@ -54,7 +54,7 @@ def test_self_test_passes_and_reports(tmp_path, no_installed_components, vulkan)
         assert w["viewport"] == "VulkanViewport"
 
 
-def test_self_test_reports_failures(tmp_path, monkeypatch):
+def test_self_test_reports_failures(tmp_path, monkeypatch, vulkan):
     import orrunfx.core.commands as C
 
     monkeypatch.setattr(C.Engine, "step", lambda *a, **k: 1 / 0)

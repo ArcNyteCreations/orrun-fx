@@ -22,7 +22,7 @@ from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch
 from ..gas.coupling import GasField
 from ..gas.settings import ADVECTION, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source, burning_channels
 from ..gas.shape import capsules, extent, of_source, trail
-from ..gas.sources import BOX, CAPSULES, GRID, SPHERE
+from ..gas.settings import BOX, CAPSULES, GRID, SPHERE
 from ..coupling.forces import _rotate as _euler
 from ..scene.scene import GasDomain, GasSource, Scene
 
@@ -405,7 +405,7 @@ class GasDomainSolver:
         speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
         return Regions(lo[None], hi[None], np.array([speed]))
 
-    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+    def set_relevance(self, levels, policy: str = "freeze") -> None:
         """Dormant: freeze (policy freeze or catch_up) or step as a proxy. Between frames."""
         dormant = levels is not None and len(levels) > 0 and int(levels[0]) == 0
         self._policy = policy
@@ -419,7 +419,6 @@ class GasDomainSolver:
             self.missed += self._acc  # time of skipped proxy frames: caught up in CFL steps, not one big step
             self._acc = 0.0
             self._plan_frame()  # the coming frame already steps the new way
-        return False  # never part of a frame graph (graph_safe is False)
 
     def catch_up(self, budget: float) -> float:
         """Relevant again after catch_up: simulate up to ``budget`` seconds of the time it missed, in CFL steps
@@ -578,9 +577,6 @@ class GasDomainSolver:
             self._mirror = m = (key, wg)
         wg = m[1]
         return GasField(wg.view, wg["u"], wg["v"], wg["w"], wg["temperature"] if "temperature" in wg.fields else None)
-
-    def graph_safe(self) -> bool:
-        return False  # tiles wake and sleep between steps (host bookkeeping)
 
     # -- read-out --------------------------------------------------------------
     def stats(self) -> dict:

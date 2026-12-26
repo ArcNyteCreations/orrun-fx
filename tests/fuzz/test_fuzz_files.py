@@ -209,9 +209,16 @@ def test_atomic_save_keeps_old_file_on_failure(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("bad", ["abc", None, 5, [[0, 0, 0]], [[0, 0, 0, 0, "x"]], [[0, 0, 0, 0, -1.0]]])
-def test_hand_edited_fluid_emit_is_refused_clearly(bad):
-    """Found by test_hand_edited_json on Windows (issue 301): a broken ``emit`` crashed validation."""
+def test_hand_edited_drops_are_refused_clearly(bad):
+    """Found by test_hand_edited_json on Windows (issue 301): broken rows of poured drops crashed validation."""
     d = json.loads(GOOD)
-    fluid = d["fluids"][0]
-    fluid["emit"] = bad
+    d["liquid_bodies"][0] |= {"flow": "drops", "drops": bad}
     _load_bytes(json.dumps(d).encode())  # a CommandError (scene unchanged), never an InternalError
+
+
+@pytest.mark.parametrize("key", ["lo", "hi", "velocity", "rotation", "cell", "flip", "most_steps", "ground", "material", "flow", "anim"])
+@pytest.mark.parametrize("bad", [None, "abc", [1.0], {"a": 1}, float("nan")], ids=repr)
+def test_hand_edited_water_is_refused_clearly(key, bad):
+    d = json.loads(GOOD)
+    d["liquid_bodies"][0][key] = bad
+    _load_bytes(json.dumps(d).encode())

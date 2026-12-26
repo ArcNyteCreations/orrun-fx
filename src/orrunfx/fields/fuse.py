@@ -11,8 +11,8 @@ The seam never grows past half the thinner part's thickness (there is no more me
 heat-conduction length of the joint, not a weld-pool simulation: the parts are taken to stay at their
 temperatures while they touch.
 
-**Hardening.** Liquid that froze (the fluid solver pins a particle once it has given up half its latent heat;
-solvers/sph_fluid.py) becomes a solid part of the same mass at the solid's density, so metal shrinks as it
+**Hardening.** Liquid that froze (the liquid solver pins a particle once it has given up half its latent heat;
+flip/heat.py) becomes a solid part of the same mass at the solid's density, so metal shrinks as it
 hardens: the particles are spread on a grid, and the surface is placed where the solid holds exactly that
 volume. The shape lives in the same thin band tiles as melting (8 x 8 x 8 vertex tiles, only where the solid is).
 

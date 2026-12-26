@@ -30,25 +30,26 @@ def engine():
 
 
 def test_graph_description(engine):
+    engine.set_coupling("rigid", "liquid", "lagged")
     g = engine.describe_graph()
     ids = [n["id"] for n in g["nodes"]]
-    assert ids == ["light", "neutral", "heavy", "water", "tank", "rigid_solver", "fluid_solver", "output"]
+    assert ids == ["light", "neutral", "heavy", "water", "tank", "rigid_solver", "liquid_solver", "output"]
     coupling = [e for e in g["edges"] if "mode" in e]
-    assert coupling == [{"from": "rigid_solver", "out": "coupled out", "to": "fluid_solver", "in": "coupled in",
+    assert coupling == [{"from": "rigid_solver", "out": "coupled out", "to": "liquid_solver", "in": "coupled in",
                          "mode": "lagged", "fixed": False}]
     # the tank feeds both solvers; every object feeds its own solver
-    assert {e["to"] for e in g["edges"] if e["from"] == "tank"} == {"rigid_solver", "fluid_solver"}
+    assert {e["to"] for e in g["edges"] if e["from"] == "tank"} == {"rigid_solver", "liquid_solver"}
     pos = {n["id"]: n["pos"] for n in g["nodes"]}
     assert pos["light"][0] < pos["rigid_solver"][0] < pos["output"][0]
     heavy = next(n for n in g["nodes"] if n["id"] == "heavy")
     assert heavy["object"] == "heavy" and heavy["socket_types"] == {"objects": "objects"}
 
 
-def test_fluid_only_graph():
+def test_water_only_graph():
     e = Engine()
     e.new_scene(preset="dam_break", spacing=0.1)
     ids = [n["id"] for n in e.describe_graph()["nodes"]]
-    assert "rigid_solver" not in ids and "fluid_solver" in ids
+    assert "rigid_solver" not in ids and "liquid_solver" in ids
 
 
 # -- widget --------------------------------------------------------------------------------
@@ -77,16 +78,15 @@ def test_selecting_a_node_selects_its_object(view):
 
 
 def test_draw_a_coupling_wire(view, engine):
-    engine.remove_coupling("rigid", "fluid")
     view.set_graph(engine.describe_graph())
     added = []
     view.linkAdded.connect(lambda *a: added.append(a))
-    src = view.items_by_id["fluid_solver"].socket_pos("coupled out", False)
+    src = view.items_by_id["liquid_solver"].socket_pos("coupled out", False)
     dst = view.items_by_id["rigid_solver"].socket_pos("coupled in", True)
     QTest.mousePress(view.viewport(), Qt.LeftButton, pos=view.mapFromScene(src))
     QTest.mouseMove(view.viewport(), view.mapFromScene(dst))
     QTest.mouseRelease(view.viewport(), Qt.LeftButton, pos=view.mapFromScene(dst))
-    assert added == [("fluid_solver", "coupled out", "rigid_solver", "coupled in")]
+    assert added == [("liquid_solver", "coupled out", "rigid_solver", "coupled in")]
 
 
 def drag(view, a, b):
@@ -99,11 +99,11 @@ def test_wires_only_join_matching_sockets(view):
     msgs, added = [], []
     view.message.connect(msgs.append)
     view.linkAdded.connect(lambda *a: added.append(a))
-    heavy, solver = view.items_by_id["heavy"], view.items_by_id["fluid_solver"]
+    heavy, solver = view.items_by_id["heavy"], view.items_by_id["liquid_solver"]
     drag(view, heavy.socket_pos("objects", False), solver.socket_pos("coupled in", True))
     assert not added and "carries objects" in msgs[-1]
     drag(view, heavy.socket_pos("objects", False), solver.socket_pos("objects", True))
-    assert added == [("heavy", "objects", "fluid_solver", "objects")]
+    assert added == [("heavy", "objects", "liquid_solver", "objects")]
     drag(view, solver.socket_pos("objects", True), heavy.socket_pos("objects", False))
     assert len(added) == 1 and "Drag from an output" in msgs[-1]
 
@@ -147,7 +147,7 @@ def browse(menu):
 
 def test_add_menu_lists_every_node_type(view, engine):
     titles = browse(view.add_menu())
-    assert "Rigid Box" in titles and "Fluid Block" in titles
+    assert "Rigid Box" in titles
     view.node_types = engine.describe_node_types()
     asked = []
     view.addRequested.connect(lambda t, pos: asked.append((t, pos)))
@@ -195,7 +195,7 @@ def wait(app, cond, timeout=300):
 
 
 @pytest.fixture
-def window(app, vulkan):
+def window(app, undrawn_water):
     w = MainWindow(end_frame=48)
     w.resize(1400, 900)
     w.show()
@@ -209,18 +209,20 @@ def test_window_node_editor_edits_the_scene(app, window):
     assert len(window.node_view.items_by_id) == 8
     window.select("neutral")
     assert window.node_view.items_by_id["neutral"].isSelected()
+    window.add_coupling("rigid", "liquid")
+    wait(app, lambda: not window.busy)
     edge = next(e for e in window.node_view.edges if "mode" in e.edge)
     window.node_view.select_object(None)
     edge.setSelected(True)
     window.delete_selected()  # X on a selected coupling wire removes the coupling
     wait(app, lambda: not window.busy)
     assert window.engine.scene.coupling == []
-    window.add_coupling("rigid", "fluid")
+    window.add_coupling("rigid", "liquid")
     wait(app, lambda: not window.busy)
     assert len(window.engine.scene.coupling) == 1
-    window.add_node("fluid_block")
+    window.add_node("liquid_body")
     wait(app, lambda: not window.busy)
-    assert "fluid1" in window.engine.scene.object_names() and "fluid1" in window.node_view.items_by_id
+    assert "water1" in window.engine.scene.object_names() and "water1" in window.node_view.items_by_id
 
 
 def shown(window, cls):
@@ -300,7 +302,7 @@ def test_framing_keeps_node_words_readable(app):
 def test_a_wire_to_a_port_that_went_is_hidden_not_an_error(view):
     """A subnet that loses a port is laid out again before its old wires are dropped: that wire must not raise
     (the UI monkey found this: KeyError in socket_pos, then the node view drifted from the engine)."""
-    wire = next(e for e in view.edges if e.edge["to"] == "fluid_solver")
+    wire = next(e for e in view.edges if e.edge["to"] == "liquid_solver")
     wire.edge = {**wire.edge, "in": "a port that is gone"}
     wire.update_path()
     assert not wire.isVisible()

@@ -196,7 +196,7 @@ def test_a_filling_works_out_gas_at_every_voxel():
     assert np.allclose(vol.glow_rgb.blocks[..., 0], 0.59) and vol.absorption_color == pytest.approx((0.1, 0.2, 0.3))
 
 
-def test_gas_made_with_nodes_takes_a_filling(engine):
+def test_gas_made_with_nodes_takes_a_filling(vulkan, engine):
     engine.create_node("gas_volume", "gas", {})
     engine.create_node("gas_emit", "smoke", {})
     engine.connect("gas", "geometry", "smoke", "geometry")

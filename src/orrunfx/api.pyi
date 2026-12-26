@@ -83,7 +83,7 @@ def create_object(kind: str, name: str, **params) -> dict:
     glass|wood|stone), seed, impact (world point) + impact_focus, grain, detail, strength (x the material's),
     glue on|off, anchored on|off, velocity, density (0 = material's); shape "mesh" with source (OBJ/USD/glTF)
     or points + triangles breaks a modeled closed solid);
-    fluid_block (lo, hi, spacing, density, viscosity);
+    liquid_body (water: lo, hi, cell, density, viscosity, velocity; molten metal with material and temperature in K);
     garment (panels: [{name, outline: [[u, v], ...], position, rotation, wrap_radius, material, curves:
     [[edge, c1u, c1v, c2u, c2v], ...] for Bézier edges, holes: [[u, v, size], ...], folds:
     [[u0, v0, u1, v1, degrees], ...] fold lines, darts: [[edge, at, width, depth], ...] wedges sewn shut,
@@ -152,7 +152,7 @@ def set_param(name: str, param: str, value: Any) -> dict:
 
 def translate_object(name: str, offset: list[float]) -> dict:
     """
-    Move an object's start (rigid box position, gas source centre, or both corners of a fluid block or gas
+    Move an object's start (rigid box position, gas source centre, or both corners of a body of water or gas
     domain) by offset (x, y, z), in one undo step.
 
     [group: scene; changes the scene (undoable)]
@@ -169,7 +169,7 @@ def set_coupling(source: str, target: str, mode: str = 'lagged') -> list[dict]:
     """
     Couple two solvers. mode: one_way, lagged (two-way, one step late), field (source's moving air blows on
     the target, e.g. gas -> cloth) or strong (not yet). rigid or anim -> gas: bodies push the smoke (one_way),
-    and the smoke pushes back on rigid bodies (lagged). Characters: character -> fluid and character -> cloth
+    and the smoke pushes back on rigid bodies (lagged). Characters: character -> liquid and character -> cloth
     (one_way) keep water and clothes outside the skin; character -> cloth (lagged) also lets tight clothes press
     into the skin and drag it along (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it.
 
@@ -384,7 +384,7 @@ def get_scene_stats() -> dict:
 def sim_health() -> dict:
     """
     Is the simulation healthy right now? Returns verdict (ok, warning, problem or not built), a list of issues
-    (object, what is wrong, measured value, limit, and a hint for the fix) and per-solver numbers: fluid
+    (object, what is wrong, measured value, limit, and a hint for the fix) and per-solver numbers: water
     compression, speeds and leaks; rigid bodies through the floor, out of the tank, inside each other or too
     fast; cloth overstretched, open seams or through the floor; NaN in any solver. Cheap: call it after step.
 
@@ -421,7 +421,7 @@ def bake(end: int, path: str = '', fresh: bool = False, memory_limit_gb: float =
 
 def export_cache(path: str, hero: bool = False) -> dict:
     """
-    Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, fluid as points, each character's
+    Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, water as points, each character's
     simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
     stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
     UVs) and its fabric surfels, for close-up renders (bigger files).
@@ -2533,9 +2533,9 @@ def field_acid(node: str, at: list | None = None, direction: list | None = None,
 
 def field_pour(node: str, seconds: float = 5.0, spacing: float = 0.004, density: float = 7000.0, viscosity: float = 0.05, name: str | None = None) -> dict:
     """
-    Pour what a Field Melt node melts into the fluid solver: its drops up to ``seconds`` become a Liquid
-    From Points node (particles of ``spacing`` m, liquid ``density`` kg/m^3), each entering at the time it
-    melted with the same mass. The scene needs a tank (the liquid's floor and walls) and holds one fluid.
+    Pour what a Field Melt node melts into the liquid solver: its drops up to ``seconds`` become a Liquid
+    From Points node (particles ``spacing`` m apart, liquid ``density`` kg/m^3), each entering at the time it
+    melted with the same mass. The scene needs a tank (the liquid's floor and walls) and no other water.
     One undo step.
 
     [group: fields; changes the scene (undoable)]
@@ -2555,9 +2555,9 @@ def field_heat_from_sim(node: str, seconds: float = 2.0, every: float = 0.5, wri
 def field_harden_from_sim(node: str | None = None, seconds: float = 5.0, write: bool = True) -> dict:
     """
     Simulate the shot (a private copy; the scene does not move) for ``seconds`` and keep the liquid that
-    froze: the fluid must harden (a Fluid Block or Liquid From Points with Hardens as set and a Temperature).
+    froze: the liquid must harden (a Liquid or Liquid From Points with Hardens as set and a Temperature).
     Every particle that set, with its mass and the time it set, goes into a Field From Liquid node (``node``,
-    made after the fluid when left out), which turns them into a solid part frame by frame. One undo step.
+    made after the liquid when left out), which turns them into a solid part frame by frame. One undo step.
 
     [group: fields; changes the scene (undoable)]
     """
@@ -3789,7 +3789,7 @@ def change_person(name: str, age: float | str | None = None, sex: str = '', weig
     other choices as ``new_person`` takes them; what isn't given stays, the shirt's and shorts' colours included. A new body is made; the outfit, ready made or sewn, is cut to it (then call
     fit_outfit for a sewn one), and hair,
     animation, face and lines are kept, with the steps of a walk scaled to the new legs. A height given before is kept
-    only while the age stays. A beard goes when they get too young for one. About 15 s, and one to three minutes more
+    only while the age stays. A beard goes when they get too young for one, and simulated flesh under 18. About 15 s, and one to three minutes more
     for the look. One undo step.
 
     [group: people; changes the scene (undoable)]

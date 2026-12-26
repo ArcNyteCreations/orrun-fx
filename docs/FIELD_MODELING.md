@@ -227,18 +227,13 @@ too: its tiles go to the GPU as two 3D textures (an index box of tile slots and 
 the shader samples them trilinearly (one band per traced field).
 
 **FS2 follow-ups: liquid, fire, acid.**
-- *Melted metal pours into the fluid solver.* Field Melt's new **Liquid until** (s) makes its drops output hold
+- *Melted metal pours into the liquid solver.* Field Melt's new **Liquid until** (s) makes its drops output hold
   every drop up to that time on every frame, each with its birth time (its own run, so the field on screen is not
-  reset). The new **Liquid From Points** node (`fluid_emitter`) turns points with mass and birth into a fluid
-  whose particles enter the SPH solver at their birth times: each drop adds its mass to a running total and a
-  particle is born each time the total passes one particle's mass, so the liquid equals the melt within half a
-  particle; a drop worth several particles spreads them a spacing apart; a particle that would be born on a live
-  one moves to the nearest free spot (or waits a frame). The solver keeps buffers for every particle the run will
-  have and launches over the live ones; a frame with births asks the scheduler to record its frame graph again.
-  For that run part-drops wait between frames instead of leaving as one small drop per tile per frame (the
-  drops-so-far output keeps its old behaviour). Command
-  `field_pour(node, seconds)` wires it up. Measured: 20 g of steel melted by a 10 kW torch becomes 20 g of
-  liquid (within 0.2%) that pours in over the burn and lands on the tank floor.
+  reset). The new **Liquid From Points** node (`liquid_points`) turns points with mass and birth into liquid that
+  falls into the Water at those times ([LIQUID.md](LIQUID.md), "Liquids that harden"): what a drop has over whole
+  particles goes to the next, so the liquid equals the melt within half a particle, and a drop worth several particles
+  is a ball of them. For that run part-drops wait between frames instead of leaving as one small drop per tile per
+  frame (the drops-so-far output keeps its old behaviour). Command `field_pour(node, seconds)` wires it up.
 - *Fire melts parts.* `GasHeat` reads the gas solver's temperature next to the wall (the hottest voxel within one
   voxel) and heats it by convection plus the flame's radiation, q = h (T_gas - T_wall) + e sigma (T_gas^4 -
   T_wall^4), h = 25 W/m^2 K and e = 0.1 (a flame tens of cm thick is optically thin; the solver's hottest gas
@@ -255,7 +250,7 @@ the shader samples them trilinearly (one band per traced field).
   makes no drops or grains. Command `field_acid`. Measured: a bath eats every wetted face by acid_rate x
   strength x time and nothing above the level; sprayed for 8 s, aluminium goes deeper than steel, steel
   goes its acid_rate x time (within 15%), and titanium barely marks.
-- Not yet: the fluid solver holds one liquid (a melt and a water tank cannot share a scene), and eroded grains
+- Not yet: the liquid solver holds one liquid (a melt and a water tank cannot share a scene), and eroded grains
   stay points (no sediment solver). Cooling and freezing came with FS3.
 
 **FS3 (built): welds, hardening, ice, morphs** (`fields/fuse.py`, tests/core/test_field_fuse.py).
@@ -267,15 +262,10 @@ the shader samples them trilinearly (one band per traced field).
   while they touch (no weld pool). Materials gained `conductivity` [W/(m K)]. Measured: two 2 cm steel plates in
   a T, 0.5 mm apart, at 1,500 K for 2 s mesh as one closed piece whose seam lies on its circle within one cell;
   at 600 K the gap stays open.
-- *Hot liquid cools and sets.* A Fluid Block or Liquid From Points with **Hardens as** (a metal, or ice for
-  water) and a **Temperature** carries enthalpy per particle in the SPH solver (latent heat holds it at the
-  melting point while it freezes). Heat moves between particles by Cleary and Monaghan's SPH conduction; a
-  particle short of neighbours (walls count as full) is open to the air by its share of a flat surface's
-  shortfall and loses heat by convection and radiation there; particles on the floor and walls lose it by
-  contact (W/(m^2 K), walls at the air temperature). A particle that has given up half its latent heat is solid
-  and stays where it set, a wall for the liquid still moving. Measured: a 12 mm aluminium pool on a 600 W/(m^2 K)
-  floor (Biot 0.04) is half set at the lumped energy balance's time within 10%, and its latent heat is gone at
-  t1 + t2 within 10% of L.
+- *Hot liquid cools and sets.* Water or Liquid From Points with **Hardens as** (a metal, or ice for water) and a
+  **Temperature** carries heat per particle, gives it to the air, the floor, the walls and moulds, thickens as it nears
+  setting, and sets where it lies ([LIQUID.md](LIQUID.md), "Liquids that harden"). Measured: a 12 mm aluminium pool on a
+  600 W/(m^2 K) floor (Biot 0.04) is half set at the lumped energy balance's time.
 - *Set liquid becomes a part.* **Field From Liquid** (`field_harden`) turns frozen particles (wired points with
   mass and `frozen` time, or the rows `field_harden_from_sim(node, seconds)` writes after simulating a private
   copy of the shot) into a solid part frame by frame: the particles are spread on a grid (cubic spline, two
@@ -301,7 +291,7 @@ the shader samples them trilinearly (one band per traced field).
 tests/core/test_field_collider.py).
 - A **Field Collider** scene object (Simulate > Use Field As Collider on the selected field node, or the command
   `field_collider(node, part, cell, thickness, friction, temperature, position)`) names a graph node (and
-  optionally one Field Material part). Liquid, smoke and cloth collide with it by default (rules field -> fluid,
+  optionally one Field Material part). Liquid, smoke and cloth collide with it by default (rules field -> liquid,
   gas, cloth, one way, unless the scene sets its own); cloth then uses the VBD backend (ZOZO does not read
   fields yet). It is placed by `position`/`rotation` or animated by `keys` like an animated box.
 - The part's signed distance is sampled once into a sparse NanoVDB volume (`wp.Volume`, 8^3-voxel tiles: a
@@ -313,15 +303,13 @@ tests/core/test_field_collider.py).
 - **Changes while the shot plays.** The node is read again at every frame. When only root damage changed (holes
   and dents added or taken away), only the tile groups round those edits are refilled; anything else samples
   the part again into a new volume. Cloth that slept on the part wakes when it changes.
-- **Liquid** (`k_field_push`): particles kept `radius + thickness` out, leaving with the part's velocity and a
-  Coulomb slide. **Moulds:** a part with a `temperature` takes heat from liquid within half a spacing of its
-  skin at the fluid's wall contact coefficient (`contact`), as the tank walls do, so poured metal sets against
-  a field mould. **Smoke** (`gas_rasterize_fields`): cells whose centre is inside are solid, faces take the part's
+- **Liquid**: the Water's cells read the part's distance and velocity, and particles stay out of it.
+  **Moulds:** a part with a `temperature` takes heat from liquid that touches it at the liquid's contact coefficient
+  (`contact`), as the tank walls do, so poured metal sets against a field mould. **Smoke** (`gas_rasterize_fields`): cells whose centre is inside are solid, faces take the part's
   velocity. **Cloth** (`k_field_push_free`): every free vertex is pushed out to its own radius + thickness after
   each substep.
 - Measured (4-core CPU container): a 200-cutter slab sampled at 3 mm; water resting on it never goes inside by
-  more than half the 4 mm skin; per fluid step the field costs 0.37 ms against 1.74 ms for the same part as a
-  triangle mesh collider (3,000 particles at rest on it); a 6 cm bullet hole that appears at frame 6 lets the
+  more than half the 4 mm skin; a 6 cm bullet hole that appears at frame 6 lets the
   water through: frame 6 is simulated with it open (one local refill, no full resample); 4 mm cells on a 200-hole plate
   read the exact distance to a quarter cell at 98% of band points (within a cell at the sharp rims).
 - Not yet: rigid bodies against fields (the Newton solver needs an SDF shape: next), ZOZO cloth, welds from the

@@ -80,6 +80,26 @@ def test_a_light_crate_floats_at_its_draft(vulkan):
     sim.close()
 
 
+def test_foam_dropped_in_a_pool_floats_on_it(vulkan):
+    """A foam block (30 kg/m^3), far lighter than the water it lands on, is slowed by it and floats: the water once
+    threw it out at 40 m/s, as it pushed on it like on a wall."""
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import LiquidBody, RigidBox, Scene, Tank
+
+    s = Scene()
+    s.tank = Tank((-0.3, -0.3, 0), (0.3, 0.3, 0.9))
+    s.liquid_bodies.append(LiquidBody("pool", lo=(-0.3, -0.3, 0), hi=(0.3, 0.3, 0.3), cell=0.03))
+    s.rigid_boxes.append(RigidBox("foam", (0, 0, 0.6), (0.06, 0.06, 0.06), 30.0))
+    sim = Simulation(s)
+    zs = []
+    for _ in range(96):
+        sim.step(1)
+        zs.append(float(sim.solvers["rigid"].body_transforms()[0][2]))
+    assert max(zs[12:]) < 0.5, max(zs[12:])  # and bobs down to rest, nearly all of it above the water (0.3 m)
+    assert np.mean(zs[-24:]) == pytest.approx(0.365, abs=0.015) and np.ptp(zs[-24:]) < 0.09, (np.mean(zs[-24:]), np.ptp(zs[-24:]))
+    sim.close()
+
+
 def _level(c, where) -> float:
     """Height where the phase field, averaged over the cells ``where`` picks (by |centre|), crosses 0.5."""
     cells, phi = c.read_phi()

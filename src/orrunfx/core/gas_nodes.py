@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Gas microsolver nodes: smoke and heat built from parts inside a simulation zone (node networks N5).
 
-The gas solver (``gas.solver.GasSolver``) is a fixed chain of steps: emit, advect, buoyancy, vorticity, walls,
-pressure projection, dissipation. These nodes are those steps one by one, on the same Warp kernels, so a
+The gas solver (``gas.vk.VkGasSolver``) is a fixed chain of steps: emit, advect, buoyancy, vorticity, walls,
+pressure projection, dissipation. These nodes are those steps one by one, on the same Vulkan kernels, so a
 network can reorder them, leave some out, run one twice, or put forces and particle operators between them
 (a spell's smoke that a vortex spins and sparks ride on). Wired Emit, Advect, Buoyancy, Vorticity, Project,
 Dissipate in a simulation zone gives what the gas solver gives for the same settings (tests check it).
@@ -29,6 +29,8 @@ solver's grid from the points, runs its kernels, and writes the points back.
 from __future__ import annotations
 
 import math
+import threading
+from contextlib import contextmanager
 
 import numpy as np
 
@@ -102,19 +104,26 @@ class Volume:
         g.set_attrib("detail", "gas_channels", [" ".join(self.channels)], type="string")
 
     # -- points -> solver -> points ----------------------------------------------------------------------
+    @contextmanager
     def solver(self, g: Geometry, **settings):
-        """A ``GasSolver`` holding the gas points' values (tiles as the points have them)."""
-        from ..gas.solver import Channel, GasSettings, GasSolver
+        """The gas engine holding the gas points' values (tiles as the points have them), for the length of a ``with``."""
+        from ..gas.settings import Channel, GasSettings
+        from ..gas.vk import VkGasSolver
 
         hi = self.origin + self.size * self.dx
         s = GasSettings(
             lo=tuple(self.origin), hi=tuple(hi), dx=self.dx, closed=self.closed, wind=(0.0, 0.0, 0.0), **settings
         )
         chans = [Channel(c, threshold=0.5 if c == "temperature" else 1.0e-3) for c in self.channels]
-        sol = GasSolver(s, chans)
+        with _ENGINE_LOCK:
+            sol = VkGasSolver(s, chans, runner=_runner())
+            self._fill(g, sol)
+            yield sol
+
+    def _fill(self, g: Geometry, sol) -> None:
         m = gas_mask(g)
         if not m.any():
-            return sol
+            return
         ijk = np.asarray(g.read("point", "voxel"), dtype=np.int64)[m] if g.has_attrib("point", "voxel") else None
         if ijk is None or ijk.ndim != 2 or ijk.shape[1] != 3:
             raise GeometryError("gas points need a 3-int 'voxel' attribute (made by the gas nodes)")
@@ -133,7 +142,6 @@ class Volume:
         for c in self.channels:
             if g.has_attrib("point", c):
                 _put(sol.grid, c, idx, np.asarray(g.read("point", c), dtype=np.float64)[m])
-        return sol
 
     def points(self, sol) -> Geometry:
         grid = sol.grid
@@ -184,17 +192,29 @@ def _one(v):
     return a[0] if len(a) else ""
 
 
-def _put(grid, name: str, idx: np.ndarray, values: np.ndarray) -> None:
-    import warp as wp
+_ENGINE_LOCK = threading.Lock()  # one thread at a time records with the runner
+_RUNNERS: list = []
 
-    f = grid.fields[name]
-    host = f.numpy().copy()
+
+def _runner():
+    """The gas nodes' runner: they share it, since each one made builds every gas kernel (seconds)."""
+    from ..gas.vk import Runner
+    from ..simkit.device import need_sim_device
+
+    dev = need_sim_device("The gas nodes")
+    if not _RUNNERS or _RUNNERS[0].dev is not dev:
+        _RUNNERS[:] = [Runner(dev)]
+    return _RUNNERS[0]
+
+
+def _put(grid, name: str, idx: np.ndarray, values: np.ndarray) -> None:
+    host = grid.field_numpy(name).copy()
     host[idx] = values.astype(host.dtype)
-    grid.fields[name] = wp.array(host, dtype=f.dtype, device=grid.device)
+    grid.set_field(name, host)
 
 
 def _get(grid, name: str) -> np.ndarray:
-    return grid.fields[name].numpy()
+    return grid.field_numpy(name)
 
 
 def _in(inputs, ctx) -> Geometry:
@@ -364,64 +384,39 @@ def _gas_emit(ctx, inputs, p):
     """Puts smoke, heat and a push into the gas from a sphere, a box or round every particle (the solver's
     emitter kernels, coverage smoothed over a voxel). Opens the tiles under the shape. In a simulation zone it
     emits every step; ``add`` mode scales by the step."""
-    import warp as wp
-
-    from ..gas.solver import Source
-    from ..gas.sources import BOX, SPHERE, field_on, k_emit_scalar, k_emit_velocity
+    from ..gas.settings import BOX, SPHERE, Source
 
     g = _in(inputs, ctx)
     vol = Volume.of(g, ctx.node_id)
-    sol = vol.solver(g)
-    grid = sol.grid
-    dt = _step(ctx)
     amounts = {"density": float(p["density"]), "temperature": float(p["temperature"])}
     amounts = {k: a for k, a in amounts.items() if k in vol.channels and a != 0.0}
     size = np.asarray(p["size"], dtype=np.float64)
-    if p["source"] == "particles":
-        pts = g.P[~gas_mask(g)] if g.count("point") else np.zeros((0, 3))
-        push = [float(x) for x in p["velocity"]]
-        _emit_points(vol, sol, np.asarray(pts, dtype=np.float64), float(size[0]) / 2.0, amounts, p["mode"], dt, push)
+    push = tuple(float(x) for x in p["velocity"])
+    with vol.solver(g) as sol:
+        if p["source"] == "particles":
+            pts = g.P[~gas_mask(g)] if g.count("point") else np.zeros((0, 3))
+            _emit_points(vol, sol, np.asarray(pts, dtype=np.float64), float(size[0]) / 2.0, amounts, p["mode"], _step(ctx), push)
+            return {"geometry": vol.write(g, sol)}
+        shape = SPHERE if p["source"] == "sphere" else BOX
+        half = (size[0] / 2.0,) * 3 if shape == SPHERE else tuple(size / 2.0)
+        src = Source(
+            shape=shape,
+            transform=(*[float(x) for x in p["center"]], 0.0, 0.0, 0.0, 1.0),
+            size=half,
+            values=amounts,
+            velocity=push,
+            mode=0 if p["mode"] == "max" else 1,
+            noise=float(p["noise"]),
+            noise_size=float(p["noise_size"]),
+            seed=int(p["seed"]),
+        )
+        have, new = sol.grid.active_tiles(), sol.grid.tiles_in_box(*src.bounds(), pad=1)
+        sol.grid.set_tiles(np.unique(np.concatenate([have, new]), axis=0).astype(np.int32) if len(have) else new)
+        sol.sources, sol.time = [src], float(ctx.time)
+        plan = sol.r.plan()
+        sol._emit(plan, _step(ctx))
+        plan.run()
         return {"geometry": vol.write(g, sol)}
-    shape = SPHERE if p["source"] == "sphere" else BOX
-    half = (size[0] / 2.0,) * 3 if shape == SPHERE else tuple(size / 2.0)
-    src = Source(shape=shape, transform=(*[float(x) for x in p["center"]], 0.0, 0.0, 0.0, 1.0), size=half)
-    lo, hi = src.bounds()
-    have = grid.active_tiles()
-    new = grid.tiles_in_box(lo, hi, pad=1)
-    grid.set_tiles(np.unique(np.concatenate([have, new]), axis=0).astype(np.int32) if len(have) else new)
-    xf = wp.transform(wp.vec3(*src.transform[:3]), wp.quat(*src.transform[3:]))
-    wsize = wp.vec3(*src.size)
-    freq = 1.0 / max(float(p["noise_size"]), 1e-4)
-    mode = 0 if p["mode"] == "max" else 1
-    t = float(ctx.time)
-    for name, amount in amounts.items():
-        wp.launch(
-            k_emit_scalar,
-            grid.threads,
-            [grid.view, grid[name], shape, xf, wsize, amount, mode, dt, float(p["noise"]), freq, int(p["seed"]), t, field_on(src, sol.device)],
-            device=sol.device,
-        )
-    if any(p["velocity"]):
-        wp.launch(
-            k_emit_velocity,
-            grid.threads,
-            [
-                grid.view,
-                grid["u"],
-                grid["v"],
-                grid["w"],
-                shape,
-                xf,
-                wsize,
-                wp.vec3(*[float(x) for x in p["velocity"]]),
-                wp.vec3(0.0),
-                0.0,
-                0.0,
-                field_on(src, sol.device),
-            ],
-            device=sol.device,
-        )
-    return {"geometry": vol.write(g, sol)}
 
 
 def _emit_points(
@@ -471,7 +466,7 @@ def _emit_points(
             np.add.at(f, idx, amount * cov * dt)
         _put(grid, name, np.arange(len(f)), f)
     if push is not None and any(push):
-        c = np.zeros(grid.fields["u"].shape[0])
+        c = np.zeros(len(_get(grid, "u")))
         np.maximum.at(c, idx, cov)
         for a, name in enumerate(("u", "v", "w")):
             f = _get(grid, name).astype(np.float64)
@@ -506,13 +501,15 @@ def _gas_advect(ctx, inputs, p):
     the active tiles to where the gas is (tiles holding gas plus one round them)."""
     g = _in(inputs, ctx)
     vol = Volume.of(g, ctx.node_id)
-    sol = vol.solver(
-        g, maccormack=bool(p["sharp"]), scalar_advection="conservative" if p["keep_mass"] else "maccormack"
-    )
-    sol.update_tiles()
-    if sol.grid.threads:
-        sol._advect(_step(ctx))
-    return {"geometry": vol.write(g, sol)}
+    keep = bool(p["keep_mass"])
+    with vol.solver(g, maccormack=bool(p["sharp"]), scalar_advection="conservative" if keep else "maccormack") as sol:
+        sol.update_tiles()
+        if sol.grid.threads:
+            dt = _step(ctx)
+            plan = sol.r.plan()
+            sol._advect(plan, dt, sol.passes(dt) if keep else 0)
+            plan.run()
+        return {"geometry": vol.write(g, sol)}
 
 
 @node(
@@ -558,40 +555,15 @@ def _gas_advect(ctx, inputs, p):
 )
 def _gas_buoyancy(ctx, inputs, p):
     """Hot gas rises and heavy smoke sinks: the solver's buoyancy (exact ideal-gas lift, not Boussinesq)."""
-    import warp as wp
-
-    from ..gas import ops
-
     g = _in(inputs, ctx)
     vol = Volume.of(g, ctx.node_id)
-    sol = vol.solver(g)
-    grid = sol.grid
-    if grid.threads:
-        temp = grid["temperature"] if "temperature" in vol.channels else grid["tmp_a"]
-        dens = grid["density"] if "density" in vol.channels else grid["tmp_b"]
-        if "temperature" not in vol.channels:
-            temp.zero_()
-        if "density" not in vol.channels:
-            dens.zero_()
-        wp.launch(
-            ops.k_buoyancy,
-            grid.threads,
-            [
-                grid.view,
-                temp,
-                dens,
-                grid["u"],
-                grid["v"],
-                grid["w"],
-                wp.vec3(*[float(x) for x in p["gravity"]]),
-                max(float(p["ambient"]), 1.0),
-                float(p["lift"]),
-                float(p["weight"]),
-                _step(ctx),
-            ],
-            device=sol.device,
-        )
-    return {"geometry": vol.write(g, sol)}
+    look = {"gravity": tuple(float(x) for x in p["gravity"]), "ambient": float(p["ambient"])}
+    with vol.solver(g, buoyancy=float(p["lift"]), smoke_weight=float(p["weight"]), **look) as sol:
+        if sol.grid.threads:
+            plan = sol.r.plan()
+            sol._lift(plan, _step(ctx))
+            plan.run()
+        return {"geometry": vol.write(g, sol)}
 
 
 @node(
@@ -623,44 +595,14 @@ def _gas_buoyancy(ctx, inputs, p):
 )
 def _gas_vorticity(ctx, inputs, p):
     """Vorticity confinement (Fedkiw, Stam and Jensen 2001): adds back the swirls numerical smoothing eats."""
-    import warp as wp
-
-    from ..gas import ops
-
     g = _in(inputs, ctx)
     vol = Volume.of(g, ctx.node_id)
-    sol = vol.solver(g)
-    grid = sol.grid
-    if grid.threads and float(p["strength"]) > 0.0:
-        if p["everywhere"]:
-            grid["conf_mask"].fill_(1.0)
-        else:
-            sol._confinement_mask()
-        wp.launch(
-            ops.k_curl,
-            grid.threads,
-            [grid.view, grid["u"], grid["v"], grid["w"], grid["cx"], grid["cy"], grid["cz"], grid["cmag"]],
-            device=sol.device,
-        )
-        wp.launch(
-            ops.k_confine,
-            grid.threads,
-            [
-                grid.view,
-                grid["cx"],
-                grid["cy"],
-                grid["cz"],
-                grid["cmag"],
-                grid["conf_mask"],
-                grid["u"],
-                grid["v"],
-                grid["w"],
-                float(p["strength"]),
-                _step(ctx),
-            ],
-            device=sol.device,
-        )
-    return {"geometry": vol.write(g, sol)}
+    with vol.solver(g, vorticity=float(p["strength"])) as sol:
+        if sol.grid.threads:
+            plan = sol.r.plan()
+            sol._swirl(plan, _step(ctx), bool(p["everywhere"]))
+            plan.run()
+        return {"geometry": vol.write(g, sol)}
 
 
 @node(
@@ -697,9 +639,7 @@ def _gas_diffuse(ctx, inputs, p):
     """Spreads channels (or, for ``vel``, the flow: viscosity) to the neighbouring voxels. Explicit steps, as
     many a step as it needs to stay stable; nothing flows out of the active tiles or through walls (zero-flux
     edges), so the total is kept."""
-    import warp as wp
-
-    from ..gas import ops
+    from ..gas.vk import MAX_SUBSTEPS
 
     g = _in(inputs, ctx)
     vol = Volume.of(g, ctx.node_id)
@@ -712,23 +652,24 @@ def _gas_diffuse(ctx, inputs, p):
             names.append(w)
         else:
             raise GeometryError(f"the gas has no channel {w!r}; it has {', '.join(vol.channels + ['vel'])}")
-    sol = vol.solver(g)
-    grid = sol.grid
     a_total = float(p["rate"]) * _step(ctx) / (vol.dx * vol.dx)
-    if grid.threads and a_total > 0.0 and names:
-        sub = max(1, math.ceil(a_total / (1.0 / 6.0)))
-        if sub > 1000:
-            raise GeometryError(
-                f"rate {p['rate']} m²/s needs {sub} passes a step at {vol.dx} m voxels; lower it or use bigger voxels"
-            )
-        a = a_total / sub
-        k = ops.k_diffuse
-        tmp = grid["tmp_c"]
-        for name in names:
-            for _ in range(sub):
-                wp.launch(k, grid.threads, [grid.view, grid[name], tmp, a], device=sol.device)
-                wp.copy(grid[name], tmp)
-    return {"geometry": vol.write(g, sol)}
+    sub = max(1, math.ceil(a_total / (1.0 / 6.0)))
+    if sub > 1000 and names and gas_mask(g).any():
+        raise GeometryError(
+            f"rate {p['rate']} m²/s needs {sub} passes a step at {vol.dx} m voxels; lower it or use bigger voxels"
+        )
+    with vol.solver(g) as sol:
+        grid = sol.grid
+        if grid.threads and a_total > 0.0:
+            plan = sol.r.plan()
+            for name in names:
+                for i in range(sub):
+                    if i and i % MAX_SUBSTEPS == 0:
+                        plan.run()
+                    plan.add("gas_diffuse", grid.threads, grid.addr, p=(grid[name], grid["tmp_c"]), s=(a_total / sub,))
+                    sol._swap(name, "tmp_c")
+            plan.run()
+        return {"geometry": vol.write(g, sol)}
 
 
 @node(
@@ -770,38 +711,15 @@ def _gas_diffuse(ctx, inputs, p):
 def _gas_project(ctx, inputs, p):
     """The pressure projection: solves for the pressure that removes the flow's divergence (multigrid
     preconditioned CG, the solver's own), so gas swirls round instead of squeezing, and walls stop flow."""
-    import warp as wp
-
-    from ..gas import ops
-
     g = _in(inputs, ctx)
     vol = Volume.of(g, ctx.node_id)
-    sol = vol.solver(g, pressure_tolerance=float(p["tolerance"]), pressure_iterations=int(p["iterations"]))
-    grid = sol.grid
-    if grid.threads:
-        d, n = sol.device, grid.threads
-        sol._walls()
-        grid["expansion"].zero_()
-        wp.launch(
-            ops.k_divergence,
-            n,
-            [grid.view, grid["kind"], grid["u"], grid["v"], grid["w"], grid["expansion"], 0, grid["rhs"]],
-            device=d,
-        )
-        sol.pressure.solve(grid["kind"], grid["rhs"], grid["pressure"])
-        wp.launch(
-            ops.k_subtract_gradient,
-            n,
-            [grid.view, grid["kind"], grid["pressure"], grid["u"], grid["v"], grid["w"]],
-            device=d,
-        )
-        wp.launch(
-            ops.k_enforce_solid,
-            n,
-            [grid.view, grid["kind"], grid["su"], grid["sv"], grid["sw"], grid["u"], grid["v"], grid["w"]],
-            device=d,
-        )
-    return {"geometry": vol.write(g, sol)}
+    with vol.solver(g, pressure_tolerance=float(p["tolerance"]), pressure_iterations=int(p["iterations"])) as sol:
+        if sol.grid.threads:
+            plan = sol.r.plan()
+            sol._walls(plan)
+            sol._project(plan)
+            plan.run()
+        return {"geometry": vol.write(g, sol)}
 
 
 @node(
@@ -823,23 +741,20 @@ def _gas_project(ctx, inputs, p):
 )
 def _gas_dissipate(ctx, inputs, p):
     """Fades channels toward zero (exponentially, the solver's decay), so thin smoke goes and tiles free up."""
-    import warp as wp
-
-    from ..gas import ops
-
     g = _in(inputs, ctx)
     vol = Volume.of(g, ctx.node_id)
     names = [w for w in p["channels"].replace(",", " ").split()]
     for w in names:
         if w not in vol.channels:
             raise GeometryError(f"the gas has no channel {w!r}; it has {', '.join(vol.channels)}")
-    sol = vol.solver(g)
-    grid = sol.grid
-    if grid.threads and float(p["rate"]) > 0.0:
-        factor = math.exp(-float(p["rate"]) * _step(ctx))
-        for w in names:
-            wp.launch(ops.k_dissipate, grid.threads, [grid.view, grid[w], factor], device=sol.device)
-    return {"geometry": vol.write(g, sol)}
+    with vol.solver(g) as sol:
+        grid = sol.grid
+        if grid.threads and names and float(p["rate"]) > 0.0:
+            plan = sol.r.plan()
+            for w in names:
+                plan.add("gas_scale", grid.threads, grid.addr, p=(grid[w],), s=(math.exp(-float(p["rate"]) * _step(ctx)),))
+            plan.run()
+        return {"geometry": vol.write(g, sol)}
 
 
 # -- reading the gas at points (particles that follow the smoke, forces on the faces) ----------------------------

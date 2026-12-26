@@ -82,7 +82,7 @@ def test_solid_and_material_show_the_paint(painted):
     vp = VulkanViewport()
     vp.resize(320, 240)
     vp.show()
-    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
     vp.show_grid = False
     vp.camera.target, vp.camera.distance, vp.camera.pitch = np.array([0.0, 0.0, 1.0]), 2.2, 1.2
 

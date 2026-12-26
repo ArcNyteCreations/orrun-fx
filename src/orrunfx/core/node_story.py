@@ -169,7 +169,7 @@ def output_counts(value: Any) -> dict[str, int]:
     from .nodegraph import Bundle
 
     if isinstance(value, Bundle):
-        n = sum(len(getattr(value, f)) for f in ("rigid_boxes", "fluids", "tanks", "breakables", "gas_domains",
+        n = sum(len(getattr(value, f)) for f in ("rigid_boxes", "tanks", "breakables", "gas_domains",
                                                   "gas_sources", "hair", "mpm_domains", "mpm_bodies",
                                                   "liquid_bodies", "weathers", "forces"))
         pieces = sum(int(getattr(b, "pieces", 0) or 0) for b in value.breakables)

@@ -9,12 +9,12 @@ Code: `src/orrunfx/gas/` (engine) and `src/orrunfx/solvers/gas.py` (the adapter 
 ### The engine
 
 The engine runs on the **simkit** (Slang compute on Vulkan, `gas/vk.py` + `simkit/shaders/gas.slang`), so smoke and
-fire need a Vulkan graphics driver, and the app says so where there is none. The Warp engine it was ported from is gone
-from scenes. Its solver (`gas/solver.py`, `grid.py`, `ops.py`, `pressure.py`) stays for the microsolver nodes
-(`core/gas_nodes.py`), which still run on it, and shares the host side (`gas/tiles.py`: tiles, sleep and wake;
-`gas/settings.py`). `tests/gas/test_vk_twin.py` checks the two step for step (smoke columns with both advection schemes,
-closed walls, wind) and holds fire with turbulence to the Warp engine's saved answers: fields agree to float rounding
-and the pressure solve takes the same number of iterations. Each step records every kernel into one
+fire need a Vulkan graphics driver, and the app says so where there is none. The microsolver nodes
+(`core/gas_nodes.py`) run its steps one at a time. The host side (tiles, sleep and wake) is `gas/tiles.py`. The Warp
+engine it was ported from is gone; `tests/gas/test_vk_twin.py` (smoke columns with both advection schemes, closed walls,
+wind, shapes, fire with turbulence) and `test_gas_nodes.py` (every node and setting) hold this one to the answers that
+engine gave, saved in `tests/data/gas`: fields agree to float rounding and the pressure solve takes the same number of
+iterations. Each step records every kernel into one
 command buffer; the conjugate-gradient loop runs on the GPU in blocks of 4 guarded iterations (a flag stops the
 rest once converged), so a step reads back one flag, not every residual. Cloth that reads the gas's wind
 gets a Warp copy of the velocity per gas step (`velocity_field`).
@@ -228,12 +228,12 @@ its speed (0.996 of the target). Leapfrogging rings still merge: flow maps stay 
 | Part | What it does | File |
 | --- | --- | --- |
 | Sparse tile grid | Space is cut into 8 x 8 x 8 voxel tiles; only tiles with smoke, heat, fuel or a source hold memory. A tile is exactly an OpenVDB leaf node, so export is a copy. Tiles wake ahead of the gas and sleep behind it every step. | `gas/grid.py` |
-| Advection | Velocity: second-order Runge-Kutta back-trace plus a MacCormack correction with a limiter, or flow maps (scripts and gates only, see above). Smoke, heat, fuel and flame (Gas Domain and Pyro Preset version 2, `advection: conservative`): finite volume, each face's flux upwind plus a limited Lax-Wendroff correction (Sweby, MC limiter), substepped to a total Courant number under 0.9. What leaves one voxel enters the next, so a plume keeps its mass to float rounding, with no overshoots or negative smoke. Version 1 nodes and scenes before format 6 keep the MacCormack back-trace for scalars too (sharper, but a rising plume lost up to a third of its smoke at 5 cm voxels). | `gas/ops.py` |
-| Forces | Ideal-gas buoyancy from the exact density deficit dT / (T_ambient + dT), in real kelvin (the usual Boussinesq dT / T_ambient makes a 2000 K flame rise at 7 g; this stays under 1 g), smoke weight, vorticity confinement masked to where smoke or heat is, and moving curl-noise turbulence where it is hot. | `gas/ops.py`, `gas/combustion.py` |
+| Advection | Velocity: second-order Runge-Kutta back-trace plus a MacCormack correction with a limiter, or flow maps (scripts and gates only, see above). Smoke, heat, fuel and flame (Gas Domain and Pyro Preset version 2, `advection: conservative`): finite volume, each face's flux upwind plus a limited Lax-Wendroff correction (Sweby, MC limiter), substepped to a total Courant number under 0.9. What leaves one voxel enters the next, so a plume keeps its mass to float rounding, with no overshoots or negative smoke. Version 1 nodes and scenes before format 6 keep the MacCormack back-trace for scalars too (sharper, but a rising plume lost up to a third of its smoke at 5 cm voxels). | `gas/vk.py` |
+| Forces | Ideal-gas buoyancy from the exact density deficit dT / (T_ambient + dT), in real kelvin (the usual Boussinesq dT / T_ambient makes a 2000 K flame rise at 7 g; this stays under 1 g), smoke weight, vorticity confinement masked to where smoke or heat is, and moving curl-noise turbulence where it is hot. | `gas/vk.py`, `gas/combustion.py` |
 | Combustion | Fuel burns above an ignition temperature as a first-order reaction (exact per step, never burns more than there is), releasing heat, soot, visible flame with its own lifetime, and expansion that the pressure solve turns into billowing and blast. | `gas/combustion.py` |
-| Pressure | Conjugate gradients with a multigrid V-cycle preconditioner (MGPCG) on the sparse tiles: about 7 to 10 iterations whatever the grid size. Coarse levels are sparse tile grids too. A pocket of gas walled in on every side (between wreck pieces, or a fully closed box) gets one open-air voxel, so expanding fire in it can never make the solve run to NaN. | `gas/pressure.py` |
-| Boundaries | Closed sides are walls, open sides let gas leave; the outer layer of the active region is open air (pressure 0), so the solve and the velocity update always see the same faces. | `gas/ops.py` |
-| Sources | Spheres and boxes (posable, so they can ride on rigid bodies), "max" or "add" emission, moving Perlin noise, start and end frames. | `gas/sources.py` |
+| Pressure | Conjugate gradients with a multigrid V-cycle preconditioner (MGPCG) on the sparse tiles: about 7 to 10 iterations whatever the grid size. Coarse levels are sparse tile grids too. A pocket of gas walled in on every side (between wreck pieces, or a fully closed box) gets one open-air voxel, so expanding fire in it can never make the solve run to NaN. | `gas/vk.py` |
+| Boundaries | Closed sides are walls, open sides let gas leave; the outer layer of the active region is open air (pressure 0), so the solve and the velocity update always see the same faces. | `gas/vk.py` |
+| Sources | Spheres and boxes (posable, so they can ride on rigid bodies), "max" or "add" emission, moving Perlin noise, start and end frames. | `gas/vk.py` |
 | VDB export | Pure numpy OpenVDB writer (format 224): density, temperature and velocity in one file per frame; checked voxel by voxel against the OpenVDB library inside Blender. A matching reader loads our caches back. | `gas/vdb.py` |
 
 Everything runs on the RTX GPU or the CPU from the same kernels. Kernels only gather (no float atomics), so
@@ -266,8 +266,8 @@ on evenly spread handovers, and when it needs more than the handovers it asks th
 
 ### Reusing it (storms, clouds, spells)
 
-`GasSolver` takes a list of named channels (`Channel`), and lists of reactions, extra forces and collider
-rasterizers. A storm solver is a `GasSolver` with humidity and cloud-water channels, a condensation
+`VkGasSolver` takes a list of named channels (`Channel`), and lists of reactions, extra forces and collider
+rasterizers. A storm solver is a `VkGasSolver` with humidity and cloud-water channels, a condensation
 reaction and a large-scale wind force; nothing in the grid, advection or pressure code changes.
 
 ## Scene objects
@@ -346,7 +346,7 @@ implemented from the paper only.
 | Particle Flow Maps / Vortex Particle Flow Maps (Georgia Tech, 2024-2025) | Vortex detail that survives hundreds of frames | Papers ([PFM site](https://pfm-gatech.github.io/pfm-website)); code licences not stated | From the papers only |
 | Cirrus: adaptive hybrid particle-grid flow maps (2025) | 8^3-tile adaptive grids on one RTX 4090, 512 x 512 x 2048 effective | [github.com/wang-mengdi/Cirrus](https://github.com/wang-mengdi/Cirrus), no licence file | Ideas only (our tiles match its 8^3 layout) |
 | Fluid Simulation on Neural Flow Maps (2023) | Compressed long-range flow maps | [neural_flow_maps_code](https://github.com/yitongdeng-projects/neural_flow_maps_code), no licence file | Ideas only |
-| MGPCG (McAdams, Sifakis and Teran 2010) | Multigrid-preconditioned CG for large Poisson solves | Paper | Built (`gas/pressure.py`) |
+| MGPCG (McAdams, Sifakis and Teran 2010) | Multigrid-preconditioned CG for large Poisson solves | Paper | Built (`gas/vk.py`) |
 | fVDB (NVIDIA, 2024) | Sparse convolutions on VDB grids for learned upres | Apache-2.0 ([developer.nvidia.com/fvdb](https://developer.nvidia.com/fvdb)) | Candidate for learned upres, trained on our own sims |
 | neural-vfx (2026) | Low-res GPU sim plus learned detail, 2D demo | MIT, no weights; author calls it a tech demo | Reference only |
 | tinyvdb (2026) | Header-only VDB read/write with Python wheels | Apache-2.0 | Not needed: our own writer covers export |

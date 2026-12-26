@@ -11,7 +11,7 @@ from orrunfx.unified import baseline
 
 
 @pytest.fixture(scope="module")
-def result():
+def result(vulkan):
     return baseline.measure("hard", resolution=40, particles=5000, fibres=200)
 
 

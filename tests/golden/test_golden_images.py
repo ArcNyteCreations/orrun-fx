@@ -25,6 +25,7 @@ from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.core.flow_cells import cells_of  # noqa: E402
 
 HERE = Path(__file__).parent
 GOLDEN = HERE / "images"
@@ -33,7 +34,7 @@ SIZE = (320, 240)
 PLATFORM = {"linux": "linux", "win32": "windows", "darwin": "macos"}.get(sys.platform, sys.platform)
 TOLERANCE = {"max_channel_diff": 48, "max_bad_fraction": 0.01}  # cross-platform only
 # Simulated shots: CPUs with different vector units can round the last bit of a float
-# differently, and SPH is chaotic, so a few particles may land a pixel away. A real change
+# differently, and water is chaotic, so a few particles may land a pixel away. A real change
 # (a box in another place, a different splash) moves far more than this.
 SHOT_TOLERANCE = {"max_channel_diff": 32, "max_bad_fraction": 0.002}
 TEXT_BOX = (0, SIZE[1] - 80, 80, SIZE[1])  # axis gizmo labels: font rendering differs between machines
@@ -126,6 +127,13 @@ def _sim_snapshot(preset: str, frames: int):
     return e.scene, snapshot(e)
 
 
+def _water(g) -> dict:
+    """Water as the dots view shows it (its flow, cell by cell), from 0 to 2 m/s."""
+    v = np.zeros_like(g)
+    v[:, 0] = np.linspace(0, 2, len(g))
+    return {"liquid_surfaces": {"water": None}, "flows": {"water": cells_of(g, v, 0.1)}}
+
+
 # -- software viewport: the render itself ---------------------------------------------------------------
 def test_viewport_still_frame(app, request):
     """Fixed, hand-made frame: catches any change in how the viewport draws."""
@@ -137,7 +145,7 @@ def test_viewport_still_frame(app, request):
                              indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
     bodies = np.array([[b.position[0], b.position[1], b.position[2] - 0.2, 0, 0, 0.3826834, 0.9238795]
                        for b in scene.rigid_boxes], np.float32)
-    snap = Snapshot(10, 10 / 24, points=g, speeds=np.linspace(0, 2, len(g)).astype(np.float32), bodies=bodies)
+    snap = Snapshot(10, 10 / 24, **_water(g), bodies=bodies)
     compare("viewport_still_frame", render_software(scene, snap), request)
 
 
@@ -154,7 +162,7 @@ def _view_mode_frame():
     gas = np.stack(np.meshgrid(np.linspace(0.3, 0.7, 6), np.linspace(0.2, 0.4, 3), np.linspace(0.6, 0.9, 5),
                                indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
     heat = np.linspace(0, 1, len(gas)).astype(np.float32)
-    snap = Snapshot(10, 10 / 24, points=g, speeds=np.linspace(0, 2, len(g)).astype(np.float32), bodies=bodies,
+    snap = Snapshot(10, 10 / 24, **_water(g), bodies=bodies,
                     gas_points=gas, gas_density=(1 - heat) * 0.8, gas_heat=heat, gas_voxel=0.06)
     return scene, snap
 

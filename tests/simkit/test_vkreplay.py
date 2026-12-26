@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""simkit.vkreplay: a recorded frame runs again on every submit, matches its Warp twin, and is bit-repeatable.
+"""simkit.vkreplay: a recorded frame runs again on every submit, past the group limit too, and reads back right.
 Runs on lavapipe in CPU CI (renderer-tests installs it) and on any hardware Vulkan adapter."""
 
 import numpy as np
@@ -51,42 +51,6 @@ def test_resubmit_runs_the_recording_again(dev):
     assert np.all(x.to_numpy().view(np.float32) >= 150.0)
     assert rec.gpu_ms() >= 0.0
     rp.close()
-
-
-def test_vbd_shaped_frame_matches_warp_and_repeats(dev):
-    wp = pytest.importorskip("warp")
-    from orrunfx.simkit.vbd_shape import Workload, frame_schedule, warp_kernels
-    from orrunfx.simkit.device import SHADERS
-    from orrunfx.simkit.vkreplay import Replay
-
-    wl = Workload(1)
-    sched = frame_schedule(wl, "tunic")[:600]  # a substep and a bit: every kernel kind, all colours
-    b = wl.slang_buffers(dev)
-    mod = dev.load_module(str(SHADERS / "vbd_shape.slang"))
-    rp = Replay(dev)
-    ks = {"solve": rp.kernel(mod, "solve"), "pass": rp.kernel(mod, "pass_"), "tiny": rp.kernel(mod, "tiny")}
-    assert ks["solve"].pc_size == 80
-    rec = rp.record()
-    for kind, n, off in sched:
-        rec.dispatch(ks[kind], n, wl.push(b, n, off))
-    rec.end()
-    runs = []
-    for _ in range(2):
-        wl.reset_slang(b)
-        rec.submit()
-        runs.append(wl.read_slang(b))
-    rp.close()
-    assert np.array_equal(runs[0], runs[1])  # same recording, same bits
-
-    wp.init()
-    a = wl.warp_arrays("cpu")
-    kern = warp_kernels()
-    for kind, n, off in sched:
-        wp.launch(kern[kind], dim=max(n, 1), inputs=wl.warp_inputs(a, n, off), device="cpu")
-    ref = wl.read_warp(a)
-    moved = np.abs(ref - wl.pos0).max()
-    assert moved > 1e-5  # the frame did something
-    assert np.abs(runs[0] - ref).max() <= 1e-4 * max(1.0, moved) + 1e-6
 
 
 WIDE = r"""

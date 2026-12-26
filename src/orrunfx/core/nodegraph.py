@@ -39,7 +39,7 @@ from ..anim import curve as _C
 from ..anim import keys as _K
 from ..coupling.forces import lengths
 from ..coupling.sim_scene import PAIRS
-from ..scene.scene import (Breakable, FluidBlock, ForceObject, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
+from ..scene.scene import (Breakable, ForceObject, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            TAP_FLOWS, Tank, Weather)
 from . import animation as A
 from . import instances, scene_view
@@ -53,8 +53,8 @@ COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
 _MOTION = ("friction", "bounce", "spin", "move_damping", "turn_damping", "asleep")
 ADDED_OLD = {("terrain_to_field", "crags"): 0.0, ("terrain_to_field", "stones"): 0.0}  # what a file without the parameter gets where that is not the default: it looks as it did
-ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_transform": ("pivot",), "rigid_box": ("sound_material", "rotation", *_MOTION), "fluid_block": ("velocity", *_HEAT_PARAMS),
-                "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
+ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_transform": ("pivot",), "rigid_box": ("sound_material", "rotation", *_MOTION),
+                "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
                                                              "active_from", "spots", "cracks", "fissure", *_MOTION), "sculpt_layer": ("gens",),
@@ -67,7 +67,8 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
                                 "foam_rise", "foam_most", "foam_spray", "foam_bubbles", "step_cells", "most_steps",
                                 "surface_radius", "surface_smooth", "surface_detail", "flow", "flow_rate",
                                 "roughness", "map_cell", "on", "model", "rotation", "attach_to", "litres", "speed",
-                                "push_out", "inherit", "spread", "grow", "skin", "least_steps"),
+                                "push_out", "inherit", "spread", "grow", "skin", "least_steps", "velocity", *_HEAT_PARAMS),
+                "liquid_points": _HEAT_PARAMS,
                 "gas_domain": ("pad", "max_tiles", "flame_brightness", "time_scale", "min_steps", "gravity_scale",
                                "flame_vorticity", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_tint"),
                 "pyro_preset": ("aim", "blast", "blast_spread", "trails"),
@@ -83,7 +84,7 @@ ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_tr
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
 SWITCHES = (("liquid_body", "on"), ("force", "on"), ("mpm_body", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
-SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
+SOLVER_KINDS = ("rigid", "liquid", "gas", "hair", "mpm")
 
 
 class GraphError(ValueError):
@@ -95,14 +96,13 @@ class GraphError(ValueError):
 # ---------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Bundle:
-    """What an ``objects`` wire carries: any mix of rigid bodies, fluids and colliders.
+    """What an ``objects`` wire carries: any mix of rigid bodies, liquids and colliders.
 
     Items are never changed in place; nodes build new ones with ``dataclasses.replace``.
     ``makers`` records which node made each object, so an error or a UI can point at it.
     """
 
     rigid_boxes: tuple[RigidBox, ...] = ()
-    fluids: tuple[FluidBlock, ...] = ()
     tanks: tuple[Tank, ...] = ()
     makers: tuple[tuple[str, str], ...] = ()
     breakables: tuple[Breakable, ...] = ()  # solids that break (destruction); rigid solver
@@ -116,17 +116,16 @@ class Bundle:
     forces: tuple[ForceObject, ...] = ()  # wind, vortex, magnet (force solver)
 
     def objects(self) -> tuple:
-        return (*self.rigid_boxes, *self.breakables, *self.fluids, *self.gas_domains, *self.gas_sources, *self.hair,
+        return (*self.rigid_boxes, *self.breakables, *self.gas_domains, *self.gas_sources, *self.hair,
                 *self.mpm_domains, *self.mpm_bodies, *self.liquid_bodies, *self.weathers, *self.forces)
 
-    def map(self, box: Callable | None = None, fluid: Callable | None = None, tank: Callable | None = None,
+    def map(self, box: Callable | None = None, tank: Callable | None = None,
             breakable: Callable | None = None, domain: Callable | None = None,
             source: Callable | None = None, mpm_domain: Callable | None = None,
             mpm_body: Callable | None = None, liquid: Callable | None = None,
             weather: Callable | None = None, force: Callable | None = None) -> Bundle:
         return Bundle(
             tuple(box(b) for b in self.rigid_boxes) if box else self.rigid_boxes,
-            tuple(fluid(f) for f in self.fluids) if fluid else self.fluids,
             tuple(tank(t) for t in self.tanks) if tank else self.tanks,
             self.makers,
             tuple(breakable(b) for b in self.breakables) if breakable else self.breakables,
@@ -146,7 +145,7 @@ class Bundle:
         return Bundle(*(tuple(x for b in bundles for x in getattr(b, f)) for f in _BUNDLE_FIELDS))
 
 
-_BUNDLE_FIELDS = ("rigid_boxes", "fluids", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair",
+_BUNDLE_FIELDS = ("rigid_boxes", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair",
                   "mpm_domains", "mpm_bodies", "liquid_bodies", "weathers", "forces")
 assert _BUNDLE_FIELDS == tuple(f.name for f in fields(Bundle))
 
@@ -177,8 +176,8 @@ class NodeType:
     defaults: dict[str, Any]
     cook: Callable
     help: str = ""
-    makes: str | None = None  # "rigid_box" | "fluid_block": the node makes one object named after its id
-    solver: str | None = None  # "rigid" | "fluid" for solver nodes
+    makes: str | None = None  # "rigid_box" | "liquid_body": the node makes one object named after its id
+    solver: str | None = None  # "rigid" | "liquid" for solver nodes
     time_dependent: bool = False  # its result changes with the frame even with no keys (a simulation node)
     version: int = 1  # a behaviour change ships as a new version; old scenes keep the old one (docs/SCENE_FORMAT.md)
     upgrade: Callable | None = None  # params of version - 1 -> params of this version
@@ -344,45 +343,20 @@ def _rigid_box(ctx, inputs, p):
     return {"objects": Bundle(rigid_boxes=(box,), makers=((ctx.node_id, ctx.node_id),))}
 
 
-def _heat(p) -> dict:
-    """The heat a liquid carries (FS3): none unless it hardens as a material and starts hot."""
-    m = p.get("material", "none")
-    if m == "none" or float(p.get("temperature", 0.0)) <= 0.0:
-        return {}
-    return {"material": m, "temperature": float(p["temperature"]), "ambient": float(p["ambient"]),
-            "convection": float(p["convection"]), "emissivity": float(p["emissivity"]),
-            "contact": float(p["contact"])}
-
-
-@node("fluid_block", "Fluid Block", "source", "geometry", outputs=[OBJ_OUT], makes="fluid_block",
-      params=P.SPECS["fluid_block"],
-      defaults={"lo": (0.0, 0.0, 0.0), "hi": (0.5, 0.5, 0.3), "spacing": 0.04, "density": 1000.0,
-                "viscosity": 0.01, "velocity": (0.0, 0.0, 0.0), **P.HEAT_DEFAULTS},
-      summary="A block of liquid, particles {spacing} apart, {density}")  # fmt: skip
-def _fluid_block(ctx, inputs, p):
-    """A box of fluid particles, named after the node. With Hardens as and a Temperature it is molten metal (or
-    water) that cools and sets solid where it comes to rest."""
-    _check_box(ctx, p["lo"], p["hi"])
-    f = FluidBlock(ctx.node_id, p["lo"], p["hi"], p["spacing"], p["density"], p["viscosity"],
-                   p.get("velocity", (0.0, 0.0, 0.0)), **_heat(p))
-    return {"objects": Bundle(fluids=(f,), makers=((ctx.node_id, ctx.node_id),))}
-
-
-@node("fluid_emitter", "Liquid From Points", "source", "geometry", inputs=[Socket("geometry", "geometry")],
-      outputs=[OBJ_OUT], makes="fluid_block", params=P.SPECS["fluid_emitter"],
-      defaults={"spacing": 0.004, "density": 7000.0, "viscosity": 0.05, "velocity": (0.0, 0.0, 0.0),
-                **P.HEAT_DEFAULTS},
-      summary="Liquid on the incoming points, {spacing} apart, {density}")  # fmt: skip
-def _fluid_emitter(ctx, inputs, p):
+@node("liquid_points", "Liquid From Points", "source", "geometry", inputs=[Socket("geometry", "geometry")],
+      outputs=[OBJ_OUT], makes="liquid_body", params=P.SPECS["liquid_points"],
+      defaults={"cell": 0.008, "density": 7000.0, "viscosity": 0.005, "velocity": (0.0, 0.0, 0.0), **P.HEAT_DEFAULTS},
+      summary="Liquid on the incoming points, {cell} cells, {density}")  # fmt: skip
+def _liquid_points(ctx, inputs, p):
     """Liquid that pours in over time: each input point (melted metal drops from Field Melt with its Liquid
-    until set, or any points with mass and birth) enters the fluid solver at its birth time (s) as particles of
-    the same total mass. Named after the node; one fluid per fluid solver."""
+    until set, or any points with mass and birth) enters the liquid solver at its birth time (s) as a drop of
+    the same mass. Named after the node. With Hardens as and a Temperature it cools and sets solid where it lies."""
     import numpy as np
 
     g = inputs.get("geometry")
     n = g.count("point") if g is not None else 0
     rows, lo = (), (0.0, 0.0, 0.0)
-    if n:  # no points yet (nothing melted by then) is an emitter with nothing to pour, not an error
+    if n:  # no points yet (nothing melted by then) is liquid with nothing to pour, not an error
         have = g.attribs["point"]
         if "mass" not in have:
             raise GraphError(f"node {ctx.node_id!r}: the points need a mass attribute (kg), such as a Field Melt "
@@ -394,11 +368,8 @@ def _fluid_emitter(ctx, inputs, p):
             raise GraphError(f"node {ctx.node_id!r}: mass must be 0 or more and birth finite")
         rows = tuple(tuple(float(v) for v in r) for r in np.column_stack([birth, pts, mass]))
         lo = tuple(float(v) for v in pts[0])
-    # a block smaller than one particle seeds none: every particle comes from the rows
-    hi = tuple(v + 0.5 * p["spacing"] for v in lo)
-    f = FluidBlock(ctx.node_id, lo, hi, p["spacing"], p["density"], p["viscosity"], p["velocity"], emit=rows,
-                   **_heat(p))
-    return {"objects": Bundle(fluids=(f,), makers=((ctx.node_id, ctx.node_id),))}
+    b = LiquidBody(ctx.node_id, lo=lo, hi=tuple(v + p["cell"] for v in lo), flow="drops", drops=rows, **p)
+    return {"objects": Bundle(liquid_bodies=(b,), makers=((ctx.node_id, ctx.node_id),))}
 
 
 _BREAKABLE_DEFAULTS = {
@@ -514,8 +485,6 @@ def _transform(ctx, inputs, p):
 
     return {"objects": _need(inputs, "objects", ctx).map(
         box=lambda b: replace(b, position=pt(b.position), half_extents=size(b.half_extents)),
-        fluid=lambda f: replace(f, lo=pt(f.lo), hi=pt(f.hi), spacing=f.spacing * s,
-                                emit=tuple((r[0], *pt(r[1:4]), r[4] * s ** 3) for r in f.emit)),
         tank=lambda k: replace(k, lo=pt(k.lo), hi=pt(k.hi)),
         breakable=lambda b: replace(places_moved(b, t, s), position=pt(b.position), half_extents=size(b.half_extents),
                                     scale=b.scale * s, impact=None if b.impact is None else pt(b.impact)),
@@ -528,6 +497,7 @@ def _transform(ctx, inputs, p):
         mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi), **({} if b.flow == "body" or s == 1.0 else {
             "velocity": size(b.velocity), "speed": b.speed * s, "push_out": b.push_out * s, "litres": b.litres * s**3})),
         liquid=lambda b: replace(b, **_turned_box(b, pt, s), cell=b.cell * s, velocity=size(b.velocity),
+                                 drops=tuple((r[0], *pt(r[1:4]), r[4] * s**3) for r in b.drops),
                                  **({} if s == 1.0 else {"speed": b.speed * s, "push_out": b.push_out * s, "grow": b.grow * s,
                                                          "litres": b.litres * s**3})),
         weather=lambda w: replace(w, lo=pt(w.lo), hi=pt(w.hi), cell=w.cell * s, ground_center=pt(w.ground_center),
@@ -553,7 +523,7 @@ def _array(ctx, inputs, p):
     if src.tanks or src.gas_domains or src.mpm_domains:
         raise GraphError(f"node {ctx.node_id!r}: a tank, gas domain or MPM domain cannot be copied; wire it around "
                          "the Array")
-    boxes, fluids, breakables, gas, mpm, liquid, forces, makers = [], [], [], [], [], [], [], list(src.makers)
+    boxes, breakables, gas, mpm, liquid, forces, makers = [], [], [], [], [], [], list(src.makers)
     used = {o.name for o in src.objects()}
 
     def name(n: str, i: int) -> str:
@@ -571,16 +541,15 @@ def _array(ctx, inputs, p):
     for i in range(p["count"]):
         off = tuple(c * i for c in p["offset"])
         boxes += [replace(b, name=name(b.name, i), position=_add(b.position, off)) for b in src.rigid_boxes]
-        fluids += [replace(f, name=name(f.name, i), lo=_add(f.lo, off), hi=_add(f.hi, off),
-                           emit=tuple((r[0], *_add(r[1:4], off), r[4]) for r in f.emit)) for f in src.fluids]
         breakables += [replace(places_moved(b, off), name=name(b.name, i), position=_add(b.position, off),
                                impact=None if b.impact is None else _add(b.impact, off)) for b in src.breakables]
         gas += [replace(g, name=name(g.name, i), center=_add(g.center, off)) for g in src.gas_sources]
         mpm += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off)) for b in src.mpm_bodies]
-        liquid += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off))
+        liquid += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off),
+                           drops=tuple((r[0], *_add(r[1:4], off), r[4]) for r in b.drops))
                    for b in src.liquid_bodies]
         forces += [replace(f, name=name(f.name, i), position=_add(f.position, off)) for f in src.forces]
-    return {"objects": Bundle(tuple(boxes), tuple(fluids), (), tuple(makers), tuple(breakables),
+    return {"objects": Bundle(tuple(boxes), (), tuple(makers), tuple(breakables),
                               gas_sources=tuple(gas), mpm_bodies=tuple(mpm), liquid_bodies=tuple(liquid), forces=tuple(forces))}
 
 
@@ -609,10 +578,17 @@ def _randomize(ctx, inputs, p):
       params={"density": P.SPECS["rigid_box"]["density"]}, defaults={"density": 1000.0},
       summary="Every object weighs {density}")
 def _set_density(ctx, inputs, p):
-    """Give every object on the wire the same density."""
+    """Give every solid object on the wire the same density."""
     return {"objects": _need(inputs, "objects", ctx).map(box=lambda b: replace(b, density=p["density"]),
-                                                         fluid=lambda f: replace(f, density=p["density"]),
                                                          breakable=lambda b: replace(b, density=p["density"]))}
+
+
+@node("set_density", "Set Density", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
+      params={"density": P.SPECS["rigid_box"]["density"]}, defaults={"density": 1000.0}, version=2, upgrade=dict,
+      summary="Every object weighs {density}")
+def _set_density_v2(ctx, inputs, p):
+    """Give every object on the wire the same density, water too."""
+    return {"objects": _set_density(ctx, inputs, p)["objects"].map(liquid=lambda b: replace(b, density=p["density"]))}
 
 
 _FRACTURE_PARAMS = ("pieces", "style", "seed", "impact", "impact_focus", "detail")
@@ -963,7 +939,8 @@ _LIQUID_DEFAULTS = {f: getattr(LiquidBody("x"), f) for f in P.SPECS["liquid_body
       summary="[A {shape} of water, {cell} cells{?flow==body}][Water comes in through a {shape}{?flow==inflow}][Water goes out through a {shape}{?flow==outflow}]")
 def _liquid_body(ctx, inputs, p):
     """A body of water filling a box (or the ball inside it), named after the node, for the Liquid Solver. No domain
-    box: the grid follows the water; floors and walls are colliders (tank, boxes, field models, the ground)."""
+    box: the grid follows the water; floors and walls are colliders (tank, boxes, field models, the ground). With Hardens as
+    and a Temperature it is molten metal (or water, as ice) that cools and sets solid where it comes to rest."""
     _check_box(ctx, p["lo"], p["hi"])
     if p["attach_to"] and p["flow"] not in TAP_FLOWS:
         raise GraphError(f"node {ctx.node_id!r}: only an inflow or outflow can ride on a box")
@@ -1014,9 +991,6 @@ def _solver(kind):
 node("rigid_solver", "Rigid Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="rigid",
      help="Simulates the rigid bodies and breakable solids wired into it; tanks wired in are its colliders.",
      summary="Simulates the rigid bodies wired into it")(_solver("rigid"))
-node("fluid_solver", "Fluid Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="fluid",
-     help="Simulates the fluids wired into it; tanks wired in are its colliders.",
-     summary="Simulates the liquids wired into it")(_solver("fluid"))
 node("gas_solver", "Gas Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="gas",
      help="Simulates smoke and fire: one gas domain and the gas sources wired into it. Couple a rigid solver "
           "into it so bodies push the smoke (one_way) and the smoke pushes back (lagged).",
@@ -1078,7 +1052,6 @@ class Cooked:
 
     tank: Tank | None = None
     rigid_boxes: list[RigidBox] = field(default_factory=list)
-    fluids: list[FluidBlock] = field(default_factory=list)
     breakables: list[Breakable] = field(default_factory=list)
     gas_domains: list[GasDomain] = field(default_factory=list)
     gas_sources: list[GasSource] = field(default_factory=list)
@@ -1100,7 +1073,6 @@ class Cooked:
         scene.tank = self.tank
         scene.sim_scene = dict(self.sim_scene) if self.sim_scene else None
         scene.rigid_boxes = list(self.rigid_boxes)
-        scene.fluids = list(self.fluids)
         scene.gas_domains = list(self.gas_domains)
         scene.gas_sources = list(self.gas_sources)
         scene.hair = list(self.hair)
@@ -1963,7 +1935,7 @@ class Graph:
         names: dict[str, Any] = {}
         for kind, s in by_kind.items():
             b: Bundle = s["bundle"]
-            groups = {"rigid": (*b.rigid_boxes, *b.breakables), "fluid": b.fluids,
+            groups = {"rigid": (*b.rigid_boxes, *b.breakables),
                       "gas": (*b.gas_domains, *b.gas_sources), "hair": b.hair,
                       "mpm": (*b.mpm_domains, *b.mpm_bodies), "liquid": b.liquid_bodies,
                       "weather": b.weathers, "force": b.forces}
@@ -2001,7 +1973,7 @@ class Graph:
                 elif isinstance(o, ForceObject):
                     res.forces.append(self._play_keys(o, res))
                 else:
-                    (res.rigid_boxes if kind == "rigid" else res.fluids).append(o)
+                    res.rigid_boxes.append(o)
             for t in (b.tanks if kind not in ("gas", "hair", "weather", "force") else ()):  # the gas has no tank (its domain is its box)
                 if t not in tanks:
                     tanks.append(t)
@@ -2400,9 +2372,6 @@ def graph_from_scene(scene: Scene) -> dict:
     graph_breakables = [b for b in scene.breakables if b.shape == "box"]
     for b in graph_breakables:
         g.add_node("breakable", b.name, breakable_params(b), [0.0, 0.0])
-    for f in scene.fluids:
-        g.add_node("fluid_block", f.name, {"lo": f.lo, "hi": f.hi, "spacing": f.spacing, "density": f.density,
-                                           "viscosity": f.viscosity, "velocity": f.velocity}, [0.0, 0.0])
     for d in scene.gas_domains:
         sides = next((k for k, v in _SIDES.items() if set(v) == set(d.closed)), "ground")
         g.add_node("gas_domain", d.name, {**{f: getattr(d, f) for f in P.SPECS["gas_domain"]}, "sides": sides}, [0.0, 0.0])
@@ -2418,7 +2387,8 @@ def graph_from_scene(scene: Scene) -> dict:
             g.nodes[nid]["params"]["material"] = "snow"
         else:
             g.add_node("mpm_body", b.name, vals, [0.0, 0.0])
-    for b in getattr(scene, "liquid_bodies", []):
+    waters = [b for b in scene.liquid_bodies if b.flow != "drops"]  # (drops come from other nodes' points)
+    for b in waters:
         g.add_node("liquid_body", b.name, {f: getattr(b, f) for f in P.SPECS["liquid_body"]}, [0.0, 0.0])
         if b.anim:
             g.nodes[b.name]["anim"] = copy.deepcopy(b.anim)
@@ -2431,16 +2401,16 @@ def graph_from_scene(scene: Scene) -> dict:
     tank = g.add_node("tank", free("tank"), {"lo": scene.tank.lo, "hi": scene.tank.hi}, [0.0, 0.0]) if scene.tank else None
     gas = (*scene.gas_domains, *scene.gas_sources)
     mpm = (*getattr(scene, "mpm_domains", []), *getattr(scene, "mpm_bodies", []))
-    liquid = tuple(getattr(scene, "liquid_bodies", []))
+    liquid = tuple(waters)
     weather = tuple(getattr(scene, "weathers", []))
     forces = tuple(getattr(scene, "forces", []))
-    kinds = [k for k, objs in (("rigid", [*scene.rigid_boxes, *graph_breakables]), ("fluid", scene.fluids), ("gas", gas),
+    kinds = [k for k, objs in (("rigid", [*scene.rigid_boxes, *graph_breakables]), ("gas", gas),
                                ("mpm", mpm), ("liquid", liquid), ("weather", weather), ("force", forces))
              if objs or any(k in (r["source"], r["target"]) for r in scene.coupling)]
     solver = {k: g.add_node(f"{k}_solver", free(f"{k}_solver"), pos=[0.0, 0.0]) for k in kinds}
     # fresh source nodes into their solver: valid by construction, so skip connect()'s checks,
     # which scan every wire and made building a 10k-object graph quadratic
-    for objs, k in (([*scene.rigid_boxes, *graph_breakables], "rigid"), (scene.fluids, "fluid"), (gas, "gas"),
+    for objs, k in (([*scene.rigid_boxes, *graph_breakables], "rigid"), (gas, "gas"),
                     (mpm, "mpm"), (liquid, "liquid"), (weather, "weather"), (forces, "force")):
         g.links.extend({"from": o.name, "out": "objects", "to": solver[k], "in": "objects"} for o in objs)
     if kinds:

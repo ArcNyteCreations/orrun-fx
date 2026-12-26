@@ -9,24 +9,25 @@ bpy = pytest.importorskip("bpy")
 
 from orrunfx.core.cache import CacheRecorder  # noqa: E402
 from orrunfx.render import blender_scene as bs  # noqa: E402
-from orrunfx.scene.scene import FluidBlock, RigidBox, Scene, Tank  # noqa: E402
+from orrunfx.scene.scene import LiquidBody, RigidBox, Scene, Tank  # noqa: E402
 
 
 class FakeSim:
     def __init__(self, scene):
         self.scene, self.frame = scene, 0
         g = np.mgrid[0.1:0.5:0.05, 0.1:0.3:0.05, 0.02:0.15:0.05].reshape(3, -1).T.astype(np.float32)
-        fluid = type("F", (), {"positions": lambda s: g + np.float32(0.01 * self.frame)})()
+        fluid = type("F", (), {"positions": lambda s: g + np.float32(0.01 * self.frame),
+                                "flags": lambda s: np.zeros(len(g), np.uint32)})()
         rigid = type("R", (), {"body_transforms": lambda s: np.array(
             [[0.3, 0.2, 0.4 - 0.02 * self.frame, 0, 0, 0, 1], [0.15, 0.1, 0.1, 0, 0, 0.38268, 0.92388]], np.float32)})()
-        self.solvers = {"rigid": rigid, "fluid": fluid}
+        self.solvers = {"rigid": rigid, "liquid": fluid}
 
 
 @pytest.fixture(scope="module")
 def cache(tmp_path_factory):
     s = Scene(tank=Tank((0, 0, 0), (0.6, 0.4, 0.5)))
     s.rigid_boxes += [RigidBox("crate", (0.3, 0.2, 0.4), (0.05, 0.05, 0.05)), RigidBox("plank", (0.15, 0.1, 0.1), (0.08, 0.02, 0.02))]
-    s.fluids.append(FluidBlock("water", (0, 0, 0), (0.6, 0.4, 0.2), spacing=0.05))
+    s.liquid_bodies.append(LiquidBody("water", lo=(0, 0, 0), hi=(0.6, 0.4, 0.2), cell=0.05))
     sim, rec = FakeSim(s), CacheRecorder()
     for f in range(4):
         sim.frame = f
@@ -66,7 +67,7 @@ def test_build_and_render(cache, tmp_path):
 
 def test_cache_without_tank_frames_the_fluid(tmp_path):
     s = Scene(tank=None)
-    s.fluids.append(FluidBlock("water", (0, 0, 0), (0.6, 0.4, 0.2), spacing=0.05))
+    s.liquid_bodies.append(LiquidBody("water", lo=(0, 0, 0), hi=(0.6, 0.4, 0.2), cell=0.05))
     sim, rec = FakeSim(s), CacheRecorder()
     sim.solvers.pop("rigid")
     rec.record(sim)

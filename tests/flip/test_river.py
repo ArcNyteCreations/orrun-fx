@@ -49,13 +49,16 @@ def test_a_river_falls_and_carries_a_crate(vulkan):
     for f in range(120):
         s.step()
         c = liq.c
+        at = np.asarray(s.solvers["rigid"]._poses()[0])[0, :3]
+        if f >= 48 and 2.3 < at[0] < 4.9:  # in the pool, before the weir: its middle over the water round it
+            x, d = c.read("x"), np.abs(c.read("x")[:, :2] - at[:2]).max(1)
+            near = (c.read("flag") == 0) & (d > 0.25) & (d < 0.7)
+            over.append(at[2] - np.percentile(x[near, 2], 95) - DX / 4)
         if f >= 84:
             x, v, k = c.read("x"), c.read("v"), c.read("flag") < 2
             on = k & (np.abs(x[:, 0] + 0.6) < 0.4)
             mine = v[on, 0].sum() * DX**3 / 8 / 0.8
             xc, _ = river.flood.centres()
-            at = np.asarray(s.solvers["rigid"]._poses()[0])[0, :3]
-            over.append(at[2] - river.height(at[None, :2], 0.0)[0])
             m = river.now[np.abs(xc + 0.6) < 0.4]
             flows.append((mine, (m[..., 3] * m[..., 1]).sum(1).mean() * river.flood.dx))
     full, wide = np.mean(flows, 0)
@@ -64,7 +67,7 @@ def test_a_river_falls_and_carries_a_crate(vulkan):
     held = river.volume(o.tiles(), o.floor[o.on], o.size).sum()
     assert liq.stats()["particles"] * DX**3 / 8 == pytest.approx(held, rel=0.2)  # (no more than the river has there)
     assert at[0] > 2.3 and abs(at[1]) < 0.9
-    assert np.mean(over) == pytest.approx(0.04, abs=0.15)  # (it sinks 0.16 m of its 0.4; the fall's waves toss it)
+    assert len(over) > 24 and np.mean(over) == pytest.approx(0.04, abs=0.06)  # (it sinks 0.16 m of its 0.4)
     drawn = liq.sea_meshes()
     assert drawn and all(np.isfinite(p).all() and len(t) for p, t in drawn.values())
 

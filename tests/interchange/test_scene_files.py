@@ -29,7 +29,7 @@ def _sim(e, frames=4):
     e.set_tank(lo=[-1.0, -1.0, 0.0], hi=[1.0, 1.0, 1.0])
     e.create_object("rigid_box", "crate", position=[0.0, 0.0, 0.4], half_extents=[0.1, 0.2, 0.1])
     e.create_object("metal_sheet", "flag", position=[0.5, 0.0, 0.8], size=[0.4, 0.3], welded="none")
-    e.create_object("fluid_block", "water", lo=[-0.9, -0.9, 0.0], hi=[-0.5, -0.5, 0.3], spacing=0.05)
+    e.create_object("liquid_body", "water", lo=[-0.9, -0.9, 0.0], hi=[-0.5, -0.5, 0.3], cell=0.05)
     e.start_recording()
     e.step(frames)
 

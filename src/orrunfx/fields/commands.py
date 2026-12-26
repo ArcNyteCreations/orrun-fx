@@ -318,9 +318,9 @@ class FieldCommands:
 
     def field_pour(self, node: str, seconds: float = 5.0, spacing: float = 0.004, density: float = 7000.0,
                    viscosity: float = 0.05, name: str | None = None) -> dict:
-        """Pour what a Field Melt node melts into the fluid solver: its drops up to ``seconds`` become a Liquid
-        From Points node (particles of ``spacing`` m, liquid ``density`` kg/m^3), each entering at the time it
-        melted with the same mass. The scene needs a tank (the liquid's floor and walls) and holds one fluid.
+        """Pour what a Field Melt node melts into the liquid solver: its drops up to ``seconds`` become a Liquid
+        From Points node (particles ``spacing`` m apart, liquid ``density`` kg/m^3), each entering at the time it
+        melted with the same mass. The scene needs a tank (the liquid's floor and walls) and no other water.
         One undo step."""
         from ..core import nodegraph as G
 
@@ -329,21 +329,21 @@ class FieldCommands:
             raise _err("seconds must be above 0 and at most 600")
         if self.scene.tank is None:
             raise _err("the liquid needs a tank to land in (set_tank first)")
-        if self.scene.fluids:
-            raise _err(f"the scene already has a fluid ({self.scene.fluids[0].name!r}); the fluid solver takes one")
+        if self.scene.liquid_bodies:
+            raise _err(f"the scene already has a liquid ({self.scene.liquid_bodies[0].name!r}); melted metal does not mix with it")
 
         def change(g: G.Graph):
             g.set_param(node, "liquid_until", float(seconds))
             out = name or g.unique_id(f"{node}_liquid")
-            g.add_node("fluid_emitter", out, {"spacing": spacing, "density": density, "viscosity": viscosity})
+            g.add_node("liquid_points", out, {"cell": 2 * spacing, "density": density, "viscosity": viscosity})
             g.connect(node, "drops", out, "geometry")
-            g.connect(out, "objects", self._ensure_solver(g, "fluid"), "objects")
+            g.connect(out, "objects", self._ensure_solver(g, "liquid"), "objects")
             return out
 
         made = self._edit(f"pour {node}", change)
-        f = next((x for x in self.scene.fluids if x.name == made), None)
-        rows = len(f.emit) if f is not None else 0
-        kg = float(sum(r[4] for r in f.emit)) if f is not None else 0.0
+        f = next((x for x in self.scene.liquid_bodies if x.name == made), None)
+        rows = len(f.drops) if f is not None else 0
+        kg = float(sum(r[4] for r in f.drops)) if f is not None else 0.0
         return {"node": made, "drops": rows, "liquid_kg": kg}
 
     def field_heat_from_sim(self, node: str, seconds: float = 2.0, every: float = 0.5, write: bool = True) -> dict:
@@ -521,9 +521,9 @@ class FieldCommands:
 
     def field_harden_from_sim(self, node: str | None = None, seconds: float = 5.0, write: bool = True) -> dict:
         """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and keep the liquid that
-        froze: the fluid must harden (a Fluid Block or Liquid From Points with Hardens as set and a Temperature).
+        froze: the liquid must harden (a Liquid or Liquid From Points with Hardens as set and a Temperature).
         Every particle that set, with its mass and the time it set, goes into a Field From Liquid node (``node``,
-        made after the fluid when left out), which turns them into a solid part frame by frame. One undo step."""
+        made after the liquid when left out), which turns them into a solid part frame by frame. One undo step."""
         import json
 
         from ..core import nodegraph as G
@@ -531,46 +531,41 @@ class FieldCommands:
 
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 600:
             raise _err("seconds must be above 0 and at most 600")
-        hot = [f for f in self.scene.fluids if f.material not in ("", "none") and f.temperature > 0]
-        if not hot:
-            raise _err("no fluid in the scene hardens: set Hardens as and a Temperature on the fluid first")
-        fluid = hot[0]
+        liquid = next((b for b in self.scene.liquid_bodies if b.hot), None)
+        if liquid is None:
+            raise _err("no liquid in the scene hardens: set Hardens as and a Temperature on the liquid first")
         if node is not None:
             g = self.scene.graph
             if node not in g["nodes"] or g["nodes"][node]["type"] != "field_harden":
                 raise _err(f"{node!r} is not a Field From Liquid node (create_node field_harden)")
         scene = type(self.scene).from_dict(self.scene.to_dict())
         sim = Simulation(scene)
-        sph = next((s for s in sim.solvers.values() if hasattr(s, "freeze_times")), None)
-        if sph is None or not getattr(sph, "heat", False):
-            raise _err("the fluid solver did not take the fluid's heat")
         fps = float(scene.settings.fps)
         for _ in range(max(1, int(round(seconds * fps)))):
             sim.step()
-        tf = sph.freeze_times()
-        done = np.isfinite(tf)
-        x = sph.positions().astype(np.float64)[done]
-        rows = [[*(round(float(v), 6) for v in p), float(sph.mass), round(float(t), 4)]
-                for p, t in zip(x, tf[done], strict=True)]
+        h = sim.solvers["liquid"].hardening()
+        done = np.isfinite(h.set)
+        rows = [[*(round(float(v), 6) for v in p), float(h.mass), round(float(t), 4)]
+                for p, t in zip(h.x[done], h.set[done], strict=True)]
         text = json.dumps(rows)
-        stats = {"frozen": int(done.sum()), "liquid": int((~done).sum()), "frozen_kg": float(done.sum() * sph.mass),
-                 "liquid_kg": float((~done).sum() * sph.mass),
-                 "mean_temperature_k": float(sph.temperatures().mean()) if sph.n else 0.0}
+        stats = {"frozen": int(done.sum()), "liquid": int((~done).sum()), "frozen_kg": float(done.sum() * h.mass),
+                 "liquid_kg": float((~done).sum() * h.mass),
+                 "mean_temperature_k": float(h.temperature.mean()) if len(h.x) else 0.0}
         if not write or not rows:
             return {"node": node, "written": False, **stats}
         if len(text) > HARDEN_TEXT_MAX:
             raise _err(f"the frozen liquid is {len(text):,} characters, over {HARDEN_TEXT_MAX:,}: use a bigger "
-                       "particle spacing or fewer seconds")
-        material = fluid.material
+                       "cell or fewer seconds")
+        material = liquid.material
 
         def change(g: G.Graph):
-            out = node or g.unique_id(f"{fluid.name}_solid")
+            out = node or g.unique_id(f"{liquid.name}_solid")
             if node is None:
                 g.add_node("field_harden", out, {"material": material})
             g.set_param(out, "points", text)
             return out
 
-        made = self._edit(f"harden {fluid.name}", change)
+        made = self._edit(f"harden {liquid.name}", change)
         return {"node": made, "written": True, **stats}
 
 

@@ -519,7 +519,7 @@ def test_red_on_main_sees_every_workflow_including_files_that_never_start():
         _run(3, "tests", "success", 30),
         _run(4, "tests", "failure", 60),  # older than the green one
         _run(5, "gpu-tests", "failure", 10, event="pull_request", branch="x"),  # a PR: not main
-        _run(6, "look-test", "failure", 10, event="workflow_dispatch"),  # hand-run experiment
+        _run(6, "pyro-look", "failure", 10, event="workflow_dispatch"),  # hand-run experiment
         _run(7, "ui-stress", "failure", 12),
         _run(8, "mutation", "failure", 13, event="workflow_dispatch", actor={"login": "github-actions[bot]"}),  # nightly.yml
         _run(14, "slang-render", "failure", 13, event="workflow_dispatch", actor={"login": "someone"}),  # a thread's check

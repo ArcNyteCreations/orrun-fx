@@ -171,7 +171,7 @@ class DressCommands(ArmorCommands):
         other choices as ``new_person`` takes them; what isn't given stays, the shirt's and shorts' colours included. A new body is made; the outfit, ready made or sewn, is cut to it (then call
         fit_outfit for a sewn one), and hair,
         animation, face and lines are kept, with the steps of a walk scaled to the new legs. A height given before is kept
-        only while the age stays. A beard goes when they get too young for one. About 15 s, and one to three minutes more
+        only while the age stays. A beard goes when they get too young for one, and simulated flesh under 18. About 15 s, and one to three minutes more
         for the look. One undo step."""
         from ..cloth.outfit_file import outfit_data, put_on
         from . import person as P
@@ -211,7 +211,10 @@ class DressCommands(ArmorCommands):
         keys = [replace(x, root=(*(k * v for v in x.root[:3]), x.root[3])) if x.root is not None else x for x in c.keys]
         sewn = next((r for r in self.scene.outfits if r["character"] == name and r["spec"]), None)
         clothes = None if sewn is None else outfit_data(self.scene, sewn)
-        self._tools_write(f"{name} changed", c, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
+        off: dict[str, Any] = {}
+        if spec.age < P.ADULT and c.tier == "tissue":  # simulated flesh is for grown-ups: back to what they had before it
+            off = {"tier": "far", "flesh": {}, "activation": c.activation, **c.flesh.get("before", {})}
+        self._tools_write(f"{name} changed", c, **off, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
         notes: list[str] = []
         if sewn is not None and clothes is not None:  # what they wear is cut again for the new body, and has to be fitted to it
             try:

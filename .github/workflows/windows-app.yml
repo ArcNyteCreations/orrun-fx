@@ -179,6 +179,9 @@ jobs:
             $r = Get-Content selftest-lavapipe.json | ConvertFrom-Json
             $r.checks.simkit | ConvertTo-Json -Depth 5
             if (-not $r.checks.simkit.ok -or $r.checks.simkit.result.skipped) { throw "simkit did not run on the bundled lavapipe" }
+            # the starter tank: water and a crate, both on Vulkan (the step above skips it)
+            $r.checks.simulate | ConvertTo-Json -Depth 5
+            if (-not $r.checks.simulate.ok -or $r.checks.simulate.result.skipped) { throw "the starter tank did not play on the bundled lavapipe" }
             # rc.1: a PC with no GPU still gets pictures (render_picture, the app's one off-screen render call) and
             # the Vulkan viewport, both on the bundled lavapipe (this runner has no GPU)
             $r.checks.render | ConvertTo-Json -Depth 5

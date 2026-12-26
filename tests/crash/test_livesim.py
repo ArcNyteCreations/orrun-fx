@@ -15,6 +15,11 @@ pytestmark = pytest.mark.timeout(600)
 END = 5
 
 
+def water(snap) -> np.ndarray:
+    """The cells a frame's water is in and how fast it goes there: any particle elsewhere changes them."""
+    return np.concatenate([np.column_stack([f["cells"], f["velocity"]]) for f in snap.flows.values()])
+
+
 def _engine() -> Engine:
     e = Engine()
     e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
@@ -22,22 +27,22 @@ def _engine() -> Engine:
 
 
 @pytest.fixture(scope="module")
-def reference():
-    """Fluid points and rigid transforms of every frame, run in this process."""
+def reference(vulkan):
+    """How the water goes and the rigid transforms of every frame, run in this process."""
     e = _engine()
     e.build()
     out = []
     for _ in range(END):
         e.step(1)
         s = snapshot(e)
-        out.append((s.points.copy(), None if s.bodies is None else s.bodies.copy()))
+        out.append((water(s), None if s.bodies is None else s.bodies.copy()))
     return out
 
 
 def _same(snaps, ref, start=0) -> None:
     for i, s in enumerate(snaps):
         p, b = ref[start + i]
-        assert np.array_equal(s.points, p), f"frame {start + i + 1} points differ"
+        assert np.array_equal(water(s), p), f"frame {start + i + 1}: the water differs"
         assert (b is None and s.bodies is None) or np.array_equal(s.bodies, b)
 
 
@@ -47,7 +52,7 @@ def test_frames_match_the_same_run_in_process(reference, monkeypatch):
     monkeypatch.setenv("ORRUNFX_LIVESIM_INLINE", "0")  # every array through shared memory, as in big scenes
     seen = []
     with SimProcess(_engine().scene, reserve=0) as sim:
-        assert sim.snapshot.frame == 0 and sim.snapshot.points is not None
+        assert sim.snapshot.frame == 0 and sim.snapshot.flows
         snaps = sim.step(END, on_frame=seen.append)
         assert [s.frame for s in snaps] == list(range(1, END + 1)) and len(seen) == END
         _same(snaps, reference)

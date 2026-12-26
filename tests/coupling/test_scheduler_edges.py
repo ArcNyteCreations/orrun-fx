@@ -13,8 +13,8 @@ class Log(list):
 
 
 class Stepped:
-    def __init__(self, name, substeps, log, max_dt=None, safe=True):
-        self.name, self.substeps, self.log, self.safe = name, substeps, log, safe
+    def __init__(self, name, substeps, log, max_dt=None):
+        self.name, self.substeps, self.log = name, substeps, log
         if max_dt is not None:
             self.max_dt = max_dt
         self.resets = 0
@@ -24,9 +24,6 @@ class Stepped:
 
     def reset(self):
         self.resets += 1
-
-    def graph_safe(self):
-        return self.safe
 
 
 class Timed(Stepped):
@@ -133,41 +130,6 @@ def test_reset_resets_every_solver_and_the_clock():
     log = Log()
     s = sched([Timed("k", log), Stepped("a", 2, log)], log)
     s.step_frame()
-    s.graph = object()
     s.reset()
-    assert (s.frame, s.time, s.graph) == (0, 0.0, None)
+    assert (s.frame, s.time) == (0, 0.0)
     assert [x.resets for x in s.solvers.values()] == [1, 1]
-
-
-def test_graphs_only_when_every_solver_is_safe_and_none_is_timed():
-    log = Log()
-    assert sched([Stepped("a", 2, log)], log, graphs=True).graphs is True
-    assert sched([Stepped("a", 2, log)], log, graphs=False).graphs is False
-    assert sched([Stepped("a", 2, log), Stepped("b", 2, log, safe=False)], log, graphs=True).graphs is False
-    assert sched([Stepped("a", 2, log), Timed("k", log)], log, graphs=True).graphs is False
-    s = sched([Stepped("b", 2, log)], log, graphs=True)
-    s.solvers["c"] = type("NoFlag", (), {"substeps": 2})()
-    assert s.can_graph() is False  # a solver that does not say it is safe is not
-
-
-def test_failed_recording_rewinds_and_steps_directly(monkeypatch):
-    import orrunfx.coupling.scheduler as S
-
-    class Boom:
-        def __enter__(self):
-            raise RuntimeError("no capture on CPU")
-
-        def __exit__(self, *a):
-            return False
-
-    monkeypatch.setattr(S.wp, "ScopedCapture", Boom)
-    log = Log()
-    s = sched([Stepped("a", 2, log)], log, graphs=True)
-    s.step_frame()  # frame 0 always direct
-    assert s.graphs is True and s.frame == 1
-    s.step_frame()  # recording fails: rewind, redo frames 0 and 1 directly
-    assert s.graphs is False and s.frame == 2 and s.time == pytest.approx(2 / 24)
-    assert s.solvers["a"].resets == 1 and s.graph_frames == 0
-    assert sum(1 for x in log if x[0] == "step") == 2 * 3  # frame 0, then frames 0 and 1 again
-    s.step_frame()
-    assert s.frame == 3

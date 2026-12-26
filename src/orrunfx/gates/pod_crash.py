@@ -5,7 +5,7 @@
 
 An integration shot of every solver that exists now, run in two passes:
 
-1. **Hull and liquid** (Newton rigid bodies + SPH, coupled two-way through the coupler). The pod is a bed
+1. **Hull and liquid** (rigid bodies and water, coupled two-way through the coupler). The pod is a bed
    with walls, end caps and a canopy resting on it: separate pieces that fly as one while the pod falls (in
    free fall nothing pushes them apart) and break apart when it hits the ground and skids into a rock. The
    pod is full of cryo liquid, which slops out when the hull opens. The glass canopy is pre-fractured into
@@ -127,7 +127,7 @@ PROXY_FLOOR = 0.06  # the proxy starts this far above the pilot's lowest point; 
 
 # -- pass 1: hull and liquid -----------------------------------------------------------------------
 def hull_scene(shot: Shot, device: str | None = None):
-    from ..scene.scene import Breakable, FluidBlock, RigidBox, Scene, Settings, Tank
+    from ..scene.scene import Breakable, LiquidBody, RigidBox, Scene, Settings, Tank
 
     s = Scene(settings=Settings(fps=FPS_A, device=device, repeatable=True))
     s.tank = Tank((-3.5, -4.5, 0.0), (14.0, 4.5, 4.0))
@@ -148,8 +148,7 @@ def hull_scene(shot: Shot, device: str | None = None):
     m = 0.03
     lo = o + (-L + m, -W + m, 0.01)
     hi = o + (L - m, W - m, shot.liquid_depth)
-    s.add(FluidBlock("cryo_liquid", tuple(map(float, lo)), tuple(map(float, hi)), shot.spacing, 1050.0, 0.02, shot.velocity))
-    s.coupling = [{"source": "rigid", "target": "fluid", "mode": "lagged"}]
+    s.add(LiquidBody("cryo_liquid", lo=tuple(map(float, lo)), hi=tuple(map(float, hi)), cell=2 * shot.spacing, density=1050.0, viscosity=0.02, velocity=shot.velocity))
     if shot.pyro:
         _add_pyro(s, shot)
     return s
@@ -217,7 +216,7 @@ def run_hull(shot: Shot, device: str | None = None, log=print, gas_dir: Path | N
         gas_frames.append(_gas_frame(sim.solvers["gas"]))
         _write_gas(sim.solvers["gas"], gas_dir, 0)
     q = [sim.solvers["rigid"].body_transforms().copy()]
-    x = [sim.solvers["fluid"].positions().copy()]
+    x = [sim.solvers["liquid"].positions().copy()]
     t0 = time.time()
     for f in range(frames):
         sim.step(1)
@@ -226,13 +225,13 @@ def run_hull(shot: Shot, device: str | None = None, log=print, gas_dir: Path | N
             raise RuntimeError(f"pass 1 went unstable at frame {f + 1}: {bad}")
         q.append(sim.solvers["rigid"].body_transforms().copy())
         if (f + 1) % 2 == 0:  # liquid only at the shot's 24 fps
-            x.append(sim.solvers["fluid"].positions().copy())
+            x.append(sim.solvers["liquid"].positions().copy())
             if "gas" in sim.solvers:
                 gas_frames.append(_gas_frame(sim.solvers["gas"]))
                 _write_gas(sim.solvers["gas"], gas_dir, (f + 1) // 2)
         if (f + 1) % 24 == 0:
             log(f"  pass 1: {(f + 1) / FPS_A:.1f} s simulated in {time.time() - t0:.0f} s")
-    fl = sim.solvers["fluid"]
+    water = sim.solvers["liquid"]
     rigid = sim.solvers["rigid"]
     names = [b.name for b in scene.rigid_boxes]
     half = [list(b.half_extents) for b in scene.rigid_boxes]
@@ -249,7 +248,7 @@ def run_hull(shot: Shot, device: str | None = None, log=print, gas_dir: Path | N
     st = rigid.stats().get("breakables", {})
     return {
         "names": names, "half": np.array(half), "q": np.array(q)[:, : len(names)], "liquid": np.array(x, np.float32),
-        "spacing": fl.spacing, "tank": (scene.tank.lo, scene.tank.hi), "device": sim.device, "particles": fl.n,
+        "spacing": shot.spacing, "tank": (scene.tank.lo, scene.tank.hi), "device": sim.device, "particles": len(water.positions()),
         "shards": shards, "glue": {k: (v["broken"], v["bonds"]) for k, v in st.items()},
         "gas": gas_frames, "gas_ambient": float(scene.gas_domains[0].ambient) if scene.gas_domains else 0.0,
     }  # fmt: skip

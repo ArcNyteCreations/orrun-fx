@@ -218,7 +218,7 @@ class FibreSolver:
         self.air_field = None  # the gas solver whose moving air it feels, set by set_air_field
         self.cloth = None  # a cloth mesh the fibres stay clear of (hair/cloth_contact.ClothContact)
         self.heat = None  # fibre temperature and char in hot gas (hair/heat.Heat), made on the first hot field
-        self.liquid = None  # water the fibres get wet in (coupling.liquid.LiquidField), set by set_liquid_field
+        self.liquid = None  # water the fibres get wet in (coupling.liquid.CoreLiquid), set by set_liquid_field
         self.wet = None  # per point wetness (hair/wet.Wet), made when water first comes
         self.dry_time = 1200.0  # s for wet hair to dry in air
         hc = self.p.hair_contact
@@ -332,7 +332,7 @@ class FibreSolver:
         return (u * (w**0.75 * dry)[:, None]).astype(np.float32)  # with its grip, as forces.slang's fibre_wind
 
     def set_liquid_field(self, liquid) -> None:
-        """Get wet in a particle liquid (``coupling.liquid.LiquidField``), or None out of it (wet hair dries)."""
+        """Get wet in a particle liquid (``coupling.liquid.CoreLiquid``), or None out of it (wet hair dries)."""
         self.liquid = liquid
         if liquid is not None and self.wet is None:
             self.wet = self._make_wet()

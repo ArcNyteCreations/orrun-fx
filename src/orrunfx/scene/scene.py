@@ -226,34 +226,6 @@ class Breakable:
 
 
 @dataclass
-class FluidBlock:
-    """Axis-aligned block of fluid filled with particles at the given spacing."""
-
-    name: str
-    lo: Vec3
-    hi: Vec3
-    spacing: float = 0.04
-    density: float = 1000.0
-    viscosity: float = 0.01
-    velocity: Vec3 = (0.0, 0.0, 0.0)  # initial velocity of every particle (fluid in a moving vessel)
-    solver: str = "fluid"
-    # liquid that enters later (melted metal from a Field Melt node): rows (time s, x, y, z, mass kg); each row
-    # becomes as many particles as its mass makes, from that time on (a block smaller than a particle + rows =
-    # an emitter only). Added with a default (no rows), so older files load unchanged.
-    emit: tuple = ()
-    # hot liquid that cools and hardens (FS3, solvers/sph_fluid.py): a structural material that melts ("none" = the
-    # liquid never freezes) and its start temperature [K] (0 = no heat); heat leaves through the free surface to
-    # air at ambient [K] by convection [W/(m^2 K)] and radiation (emissivity), and by contact [W/(m^2 K)] into
-    # the tank walls and floor (at ambient). Added with defaults (no heat), so older files load unchanged.
-    material: str = "none"
-    temperature: float = 0.0
-    ambient: float = 293.15
-    convection: float = 10.0
-    emissivity: float = 0.3
-    contact: float = 2000.0
-
-
-@dataclass
 class Panel:
     """A flat pattern piece. Outline points are (u, v) in metres, in order around the piece.
 
@@ -681,7 +653,7 @@ class HairObject:
     hair_volume: float = 0.0
     hair_squash: float = 0.25
     represents: float = 1.0  # real hairs per simulated guide: scales what the hair pushes on other solvers
-    dry_time: float = 1200.0  # s for wet hair to dry in air (H7d, fluid -> hair "field")
+    dry_time: float = 1200.0  # s for wet hair to dry in air (H7d, water -> hair "field")
     fur: int = 0  # render fibres made from the guides each frame for the viewport and renders (H8); 0 = guides only
     cloth_rests_on_hair: bool = False  # two-way VBD cloth collides with the hair's volume (Hair Object v2 sets it)
     groom: str = ""  # key of the cooked groom (fibres + body) in memory (hair/cooked.py); a regroom changes it
@@ -1048,7 +1020,8 @@ class MpmBody:
 LIQUID_SHAPES = ("box", "sphere", "cylinder", "model")
 RIVER_FLOWS = ("spring", "drain", "rain", "lake")
 TAP_FLOWS = ("inflow", "outflow")
-FLOWS = ("body", *RIVER_FLOWS, *TAP_FLOWS)  # what a water is: a body, part of a river, or full water coming in or going out
+# what a water is: a body, part of a river, full water coming in or going out, or drops that fall in one by one
+FLOWS = ("body", *RIVER_FLOWS, *TAP_FLOWS, "drops")
 
 
 @dataclass
@@ -1093,7 +1066,14 @@ class LiquidBody:
     out; at 0 an inflow gives what its speed carries through the shape (at rest: it keeps the shape full) and an outflow
     takes all that enters it. Water comes in at ``velocity`` (the world's axes) plus ``speed`` along the shape's own Z plus
     ``push_out`` away from its surface plus ``inherit`` times the shape's own motion, spread over a cone of ``spread``
-    degrees. ``least_steps`` is the fewest steps a frame. ``anim`` holds an inflow's or outflow's keyframes."""
+    degrees. ``least_steps`` is the fewest steps a frame. ``anim`` holds an inflow's or outflow's keyframes.
+
+    "drops" are points that each fall in at their own time (melted metal: the Liquid From Points node): ``drops`` holds a row
+    (seconds, x, y, z, kg) for each, and all of them come in at ``velocity``.
+
+    With a ``material`` that melts (a structural material's name) and a ``temperature`` [K] the liquid is hot: it cools by
+    ``convection`` [W/(m^2 K)] and radiation (``emissivity``) into air of ``ambient`` kelvin and by ``contact`` [W/(m^2 K)] into
+    what it touches, thickens, and sets solid where it lies (flip/heat.py)."""
 
     name: str
     shape: str = "box"
@@ -1152,6 +1132,18 @@ class LiquidBody:
     skin: bool = False
     least_steps: int = 0
     anim: dict = field(default_factory=dict)
+    drops: tuple = ()
+    material: str = "none"
+    temperature: float = 0.0
+    ambient: float = 293.15
+    convection: float = 10.0
+    emissivity: float = 0.3
+    contact: float = 2000.0
+
+    @property
+    def hot(self) -> bool:
+        """Whether it carries heat."""
+        return self.material not in ("", "none") and self.temperature > 0
 
 
 WEATHER_FALL = ("none", "rain", "snow", "clouds")
@@ -1398,7 +1390,6 @@ class Scene:
     rigid_boxes: list[RigidBox] = field(default_factory=list)
     breakables: list[Breakable] = field(default_factory=list)
     metal_sheets: list[MetalSheet] = field(default_factory=list)
-    fluids: list[FluidBlock] = field(default_factory=list)
     garments: list[Garment] = field(default_factory=list)
     straps: list[Strap] = field(default_factory=list)
     hardware: list[Hardware] = field(default_factory=list)
@@ -1465,7 +1456,6 @@ class Scene:
             RigidBox: self.rigid_boxes,
             Breakable: self.breakables,
             MetalSheet: self.metal_sheets,
-            FluidBlock: self.fluids,
             Garment: self.garments,
             Strap: self.straps,
             Hardware: self.hardware,
@@ -1552,7 +1542,6 @@ class Scene:
             rigid_boxes=[RigidBox(**fix(b)) for b in data.get("rigid_boxes", [])],
             breakables=[breakable_from_dict(b) for b in data.get("breakables", [])],
             metal_sheets=[MetalSheet(**{k: _tup(v) for k, v in x.items()}) for x in data.get("metal_sheets", [])],
-            fluids=[FluidBlock(**fix(f)) for f in data.get("fluids", [])],
             garments=[garment_from_dict(g) for g in data.get("garments", [])],
             straps=[
                 Strap(**{**fix(x), **{k: tuple(tuple(q) for q in x.get(k, ())) for k in ("path", "holes")}})  # ty: ignore[invalid-argument-type]
@@ -1568,7 +1557,8 @@ class Scene:
             gas_sources=[GasSource(**fix(x)) for x in data.get("gas_sources", [])],
             mpm_domains=[MpmDomain(**fix(x)) for x in data.get("mpm_domains", [])],
             mpm_bodies=[MpmBody(**fix(x)) for x in data.get("mpm_bodies", [])],
-            liquid_bodies=[LiquidBody(**fix(x)) for x in data.get("liquid_bodies", [])],
+            liquid_bodies=[LiquidBody(**{**fix(x), "drops": tuple(tuple(r) for r in x.get("drops", ()))})  # ty: ignore[invalid-argument-type]
+                           for x in data.get("liquid_bodies", [])],
             weathers=[Weather(**fix(x)) for x in data.get("weathers", [])],
             forces=[ForceObject(**fix(x)) for x in data.get("forces", [])],
             characters=[character_from_dict(x) for x in data.get("characters", [])],
