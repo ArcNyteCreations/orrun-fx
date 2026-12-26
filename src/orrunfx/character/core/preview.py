@@ -3,7 +3,7 @@
 
 It draws bones, muscles (as tubes through their round cones) and the skin with a
 z-buffer and two lights, orthographic, and writes PNG with the standard library.
-It is a checking tool, not the splat renderer: gsplat does that.
+It is a checking tool, not a renderer.
 """
 
 from __future__ import annotations

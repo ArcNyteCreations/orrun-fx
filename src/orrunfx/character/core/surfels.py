@@ -10,7 +10,7 @@ mean spacing, bound to its triangle in rest space (``splats.SplatSet``).
 picture: it samples points on the (posed) surface and adds up the surfels
 around each one, giving the accumulated opacity (holes) and the colour the
 splats reconstruct there (smearing). It needs no GPU and no camera, so the
-stretch gate runs in CI; gsplat renders on a GPU add the pictures.
+stretch gate runs in CI.
 """
 
 from __future__ import annotations
