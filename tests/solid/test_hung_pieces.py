@@ -124,7 +124,9 @@ def test_strap_and_buckle_keep_their_momentum(run):
 def test_layers_pressed_to_a_hair_still_move_and_never_cross(run, sheet_speed):
     """A strap and a sheet 20 um apart, both thrown down at 2 m/s, or at each other: they never cross, and going the
     same way both set off at once. Held back to a share of the gap in every direction, as OGC's ball does, both froze
-    in mid-air while the body the strap was riveted to moved off (the cloth gate's torso turning back at 1.3 s)."""
+    in mid-air while the body the strap was riveted to moved off (the cloth gate's torso turning back at 1.3 s). And
+    the plane between two edges this close must have both ends of each on their own side: from closest points rounded near
+    1 m it did not, and edges 9 um apart crossed."""
     from orrunfx.solid.checks import crossings
 
     s = scene("steel", held=False)

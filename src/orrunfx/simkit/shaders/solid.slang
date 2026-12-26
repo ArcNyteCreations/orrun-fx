@@ -1055,24 +1055,63 @@ void sd_recentre(uint3 tid: SV_DispatchThreadID)
 // apart. A convex primitive lies wholly behind the plane through its closest point, so while every corner stays on its
 // side the two cannot meet, and moving away or along is free. The ball holds for whatever is not in the lists.
 static const float GAP_FLOOR = 2.0e-5;  // m: float positions near 1 m are good to 1e-7
-float plane_limit(Solid* s, float3 own, float3 other, float3 p0, float3 dp)
+// own, other: the pair's corners from the vertex's place at xd (nearby, so exact in float; a closest point worked out near
+// 1 m is off by 0.1 um, which turns the plane between layers 10 um apart far enough for an edge's end to stand behind
+// it). own_n, other_n: how many corners; gap: from the other's closest point to the own; face: a sharper direction
+// where the pair has one (the triangle's normal, the edges' cross product), or 0.
+float plane_limit(Solid* s, float3 own[3], int own_n, float3 other[3], int other_n, float3 gap, float3 face, float3 off, float3 dp)
 {
-    float3 n = own - other;
-    float d = length(n);
+    float d = length(gap);
     if (d < 1e-12) return 0.0;
-    n = n / d;
+    float3 n = gap / d;
+    float l = length(face);
+    if (l > 0.0)
+    {
+        face = face * ((dot(face, gap) < 0.0 ? -1.0 : 1.0) / l);
+        if (dot(face, n) > 0.9) n = face;
+    }
+    float lo = 1e30, hi = -1e30;
+    for (int i = 0; i < own_n; i++) lo = min(lo, dot(own[i], n));
+    for (int i = 0; i < other_n; i++) hi = max(hi, dot(other[i], n));
+    float free = lo - hi;
+    if (free < 0.5 * d)  // no plane to be had between them: the ball, which needs none
+    {
+        float A = dot(dp, dp), B = dot(off, dp), r = s.gamma * d, C = min(dot(off, off) - r * r, 0.0);
+        return A < 1e-20 ? 1.0 : clamp((sqrt(max(B * B - A * C, 0.0)) - B) / A, 0.0, 1.0);
+    }
     float g = dot(dp, n);
     if (g >= 0.0) return 1.0;
     // several searches a substep may each take most of the gap: stop closing where rounding could finish the job
-    float go = min(s.gamma * d, max(0.0, 0.5 * (d - GAP_FLOOR)));
-    return clamp((dot(p0 - own, n) + go) / -g, 0.0, 1.0);
+    float go = min(s.gamma * free, max(0.0, 0.5 * (free - GAP_FLOOR)));
+    return clamp((dot(off, n) - lo + go) / -g, 0.0, 1.0);
 }
 
-float3 on_tri(Solid* s, int t, float3 p)
+// point p and triangle t, as seen from c0; tri_side: the vertex that moves is the triangle's
+float tri_limit(Solid* s, int t, float3 p, float3 c0, bool tri_side, float3 off, float3 dp)
 {
-    float3 a = ld(s.xd, s.tri[3 * t]), b = ld(s.xd, s.tri[3 * t + 1]), c = ld(s.xd, s.tri[3 * t + 2]);
-    float2 bc = closest_point_to_triangle(a, b, c, p);
-    return bc.x * a + bc.y * b + (1.0 - bc.x - bc.y) * c;
+    float3 one[3], tri[3];
+    for (int k = 0; k < 3; k++) { one[k] = p - c0; tri[k] = ld(s.xd, s.tri[3 * t + k]) - c0; }
+    float2 bc = closest_point_to_triangle(tri[0] - one[0], tri[1] - one[0], tri[2] - one[0], float3(0.0));
+    float w = 1.0 - bc.x - bc.y;
+    float3 gap = -(bc.x * (tri[0] - one[0]) + bc.y * (tri[1] - one[0]) + w * (tri[2] - one[0]));
+    float3 face = min(min(bc.x, bc.y), w) > 0.0 ? cross(tri[1] - tri[0], tri[2] - tri[0]) : float3(0.0);
+    if (tri_side) return plane_limit(s, tri, 3, one, 1, -gap, face, off, dp);
+    return plane_limit(s, one, 1, tri, 3, gap, face, off, dp);
+}
+
+// edges e (the moving vertex's) and f, as seen from c0
+float edge_limit(Solid* s, int e, int f, float3 c0, float3 off, float3 dp)
+{
+    float3 a[3], b[3];
+    for (int k = 0; k < 2; k++) { a[k] = ld(s.xd, s.edge[2 * e + k]) - c0; b[k] = ld(s.xd, s.edge[2 * f + k]) - c0; }
+    a[2] = a[1];
+    b[2] = b[1];
+    float3 sc = closest_point_edge_edge(a[0], a[1], b[0], b[1], 1e-12);
+    float3 u = a[1] - a[0], v = b[1] - b[0];
+    float3 gap = (a[0] - b[0]) + sc.x * u - sc.y * v, face = cross(u, v);
+    bool inside = min(sc.x, sc.y) > 0.0 && max(sc.x, sc.y) < 1.0;
+    if (!inside || dot(face, face) < 1e-6 * dot(u, u) * dot(v, v)) face = float3(0.0);
+    return plane_limit(s, a, 2, b, 2, gap, face, off, dp);
 }
 
 float free_way(Solid* s, int v, float3 p0, float3 dp)
@@ -1094,28 +1133,18 @@ float free_way(Solid* s, int v, float3 p0, float3 dp)
         if (g < 0.0) t = min(t, clamp((dot(off, n) + w[3]) / -g, 0.0, 1.0));
     }
     if (s_self(s) == 0) return t;
-    for (int j = 0; j < s.vt_n[v]; j++) t = min(t, plane_limit(s, c0, on_tri(s, s.vt[s.lists * v + j], c0), p0, dp));
+    for (int j = 0; j < s.vt_n[v]; j++) t = min(t, tri_limit(s, s.vt[s.lists * v + j], c0, c0, false, off, dp));
     for (int j = s.vadj_ptr[v]; j < s.vadj_ptr[v + 1]; j++)
     {
         if ((s.vadj_kind[j] >> 2) != K_TRI) continue;
         int tr = s.vadj[j];
         for (int k = 0; k < s.tv_n[tr]; k++)
-        {
-            float3 p = ld(s.xd, s.tv[s.lists * tr + k]);
-            t = min(t, plane_limit(s, on_tri(s, tr, p), p, p0, dp));
-        }
+            t = min(t, tri_limit(s, tr, ld(s.xd, s.tv[s.lists * tr + k]), c0, true, off, dp));
     }
     for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
     {
         int e = s.vedge[j];
-        float3 xa = ld(s.xd, s.edge[2 * e]), xb = ld(s.xd, s.edge[2 * e + 1]);
-        for (int k = 0; k < s.ee_n[e]; k++)
-        {
-            int f = s.ee[s.lists * e + k];
-            float3 xc = ld(s.xd, s.edge[2 * f]), xe = ld(s.xd, s.edge[2 * f + 1]);
-            float3 sc = closest_point_edge_edge(xa, xb, xc, xe, 1e-12);
-            t = min(t, plane_limit(s, xa + sc.x * (xb - xa), xc + sc.y * (xe - xc), p0, dp));
-        }
+        for (int k = 0; k < s.ee_n[e]; k++) t = min(t, edge_limit(s, e, s.ee[s.lists * e + k], c0, off, dp));
     }
     return t;
 }

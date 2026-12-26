@@ -317,6 +317,8 @@ class SolidCore:
         m = self.m
         n, nt, big = m.n, len(m.tri), max(m.n, len(m.tri), len(self.edges), 1)
         rec = self.rp.record()
+        if self.cmesh is not None:  # the gradient looks for the body: its tree must be there
+            self.cmesh.record_build(rec, self.b["cmesh_pts"], self.b["cmesh_tri"], self.n_cmesh)
         rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, 0, 0, big))
         rec.dispatch(self.k["nt_grad"], n, self._push(h, 0, 0, n))
         rec.dispatch(self.k["nt_tri"], nt, self._push(h, 0, 0, nt))
