@@ -33,6 +33,7 @@ import time
 
 import numpy as np
 
+from ....core.limits import index32
 from ..skinning import axis_angle
 from ..stub import ARM_DIR, SHOULDER, UPPER, stub_arm
 from . import field as F
@@ -240,8 +241,8 @@ def write_cache(result: dict, path: str, name: str = "StubArm", rings: int = 29,
     root = UsdGeom.Xform.Define(st, f"/{ch.root}")
     st.SetDefaultPrim(root.GetPrim())
     mesh = UsdGeom.Mesh.Define(st, f"/{ch.root}/{C.GEO}/{C.BODY}")
-    mesh.CreateFaceVertexCountsAttr(Vt.IntArray.FromNumpy(ch.body.face_counts.astype(np.int32)))
-    mesh.CreateFaceVertexIndicesAttr(Vt.IntArray.FromNumpy(ch.body.face_indices.astype(np.int32)))
+    mesh.CreateFaceVertexCountsAttr(Vt.IntArray.FromNumpy(index32(ch.body.face_counts, "face counts")))
+    mesh.CreateFaceVertexIndicesAttr(Vt.IntArray.FromNumpy(index32(ch.body.face_indices, "face indices")))
     mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
     pts = mesh.CreatePointsAttr()
     for f, x in enumerate(frames):
