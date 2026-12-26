@@ -147,3 +147,15 @@ def test_imported_character_draws_in_the_window(app):
         assert hi[2] == pytest.approx(1.5, abs=1e-4)
     finally:
         w.close()
+
+
+def test_the_dots_view_draws_the_main_view_where_it_is_picked(app, monkeypatch):
+    import copy
+
+    v = make_viewport(app)
+    v.side_cameras = [copy.deepcopy(v.camera)]
+    seen = []
+    monkeypatch.setattr(v, "_draw_contents", lambda p, w, h: seen.append((round(p.transform().dx()), w)))
+    v.grab()
+    assert seen[-1] == v.view_span() and v.view_span()[1] == 400
+    v.close()

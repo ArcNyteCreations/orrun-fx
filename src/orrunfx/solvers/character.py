@@ -773,7 +773,9 @@ class CharacterSolver:
                     run.frame += 1
                     self._pose(run, run.frame / self.fps)
                     run.flesh.step_frame()
-                self._ran_ahead = True
+                    if run.hair is not None:
+                        run.hair.step(run.world[self._head(run)])
+                self._ran_ahead = at + 1
             elif run.frame > at and name in self._skin_was:  # asked again for the same frame
                 now = self._skin_was[name]
             self._skin_was[name] = now
@@ -916,7 +918,9 @@ class CharacterSolver:
         """Run flesh frames until each character has reached time ``t`` (whole frames, at the scene's fps)."""
         target = math.floor(t * self.fps + FPS_TOLERANCE)
         self._target = target
-        moved, self._ran_ahead = self._ran_ahead, False
+        moved = 0 < self._ran_ahead <= target  # not before the frame that was run ahead is really here
+        if moved:
+            self._ran_ahead = 0
         for run in self.runs:
             if run.obj.name in self.frozen or run.obj.name in self._behind:
                 continue  # dormant off screen, or catching up between frames (catch_up)
@@ -945,7 +949,7 @@ class CharacterSolver:
     # -- activity regions (core/activity.py) ------------------------------------------------------------
     def _activity_reset(self) -> None:
         self.frozen: set[str] = set()  # characters dormant off screen: their flesh is not run, its frame waits
-        self._ran_ahead = False  # flesh_ahead has run a frame the others have not seen yet
+        self._ran_ahead = 0  # the frame flesh_ahead has run that the others have not seen yet
         self._skin_was: dict[str, np.ndarray] = {}
         self._behind: set[str] = set()  # relevant again under catch_up, still running the frames they missed
         self._policy = "freeze"

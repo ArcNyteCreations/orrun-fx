@@ -2007,7 +2007,10 @@ class Viewport(ViewportControls, QWidget):
         g.setColorAt(0, QColor(TOKENS["vp.top"]))
         g.setColorAt(1, QColor(TOKENS["vp.bottom"]))
         p.fillRect(self.rect(), g)
-        w = max(1, self.width())
+        x0, w = self.view_span()
+        p.save()
+        p.setClipRect(x0, 0, w, h)
+        p.translate(x0, 0)
         if self.show_grid:
             self._draw_grid(p, w, h)
         tank = self.show_tank and self.scene is not None and self.scene.tank is not None
@@ -2021,6 +2024,7 @@ class Viewport(ViewportControls, QWidget):
             c = QColor(TOKENS[tone])
             c.setAlphaF(alpha)
             self._segments(p, np.asarray(pts), w, h, c, 1.0)
+        p.restore()
         self.paint_cameras(p)
         self.paint_field_label(p)
         p.end()

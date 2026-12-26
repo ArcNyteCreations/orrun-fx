@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -77,6 +79,30 @@ def test_the_cloth_sees_the_same_skin_as_everyone(package):
         finally:
             sim.close()
     np.testing.assert_array_equal(*skins)
+
+
+def test_only_the_cloth_sees_the_frame_run_ahead(package):
+    """Water and boxes keep this frame's skin until the next one is really here, and the hair goes with every frame."""
+    s = arm_scene(package, keys=[PoseKey(0.0, LEVEL), PoseKey(0.4, RAISED)])
+    s.straps, s.coupling = [], []
+    sim = Simulation(s)
+    try:
+        so, heads = sim.solvers["character"], []
+        run, fps = so.runs[0], so.fps
+        run.hair = SimpleNamespace(step=lambda head: heads.append(np.array(head)))
+        so._head = lambda r: 0
+        now = so.mesh.points.numpy().copy()
+        for at in (0.0, 0.5 / fps):
+            so.flesh_ahead(at)
+            so.advance_to(at)
+            np.testing.assert_array_equal(so.mesh.points.numpy(), now)
+        so.advance_to(1.0 / fps)
+        assert np.abs(so.mesh.points.numpy() - now).max() > 1e-3
+        np.testing.assert_allclose(so.mesh.points.numpy(), so.skin_mesh("arm")[0], atol=1e-6)
+        assert len(heads) == 1
+        run.hair = None
+    finally:
+        sim.close()
 
 
 def test_only_cloth_presses_on_characters():
