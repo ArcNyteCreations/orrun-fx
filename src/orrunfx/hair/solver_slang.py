@@ -12,7 +12,7 @@ from __future__ import annotations
 import contextlib
 import struct
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -358,11 +358,10 @@ class SlangFibreSolver(FibreSolver):
                            v=None if self.wet is None else self.wet.phi.buf.b, rows=int(self.wet is not None))
 
     def _take_liquid(self) -> None:
-        """The liquid's particles now, on this device (the SPH solver is on Warp; the FLIP water is here already)."""
-        liq: Any = self.liquid
+        """The liquid's particles now, on this device (the water is here already)."""
+        core: Any = cast(Any, self.liquid).core
         lq: Any = self.sim.liquid
-        core = getattr(liq, "core", None)
-        if core is not None and getattr(core, "ocean", None) is not None:  # it keeps spare particles that are no water
+        if getattr(core, "ocean", None) is not None:  # it keeps spare particles that are no water
             pos, vel, gone = core.read("x"), core.read("v"), core.read("flag") == 2
             pos[gone] = np.column_stack([1e6 + np.arange(int(gone.sum())) % 65536, np.zeros((int(gone.sum()), 2))])
             if lq is None or lq.n != core.n or lq.x is core.bufs["x"]:
@@ -373,19 +372,9 @@ class SlangFibreSolver(FibreSolver):
                 lq.x.copy_from_numpy(pos.view(np.uint8).ravel())
                 lq.v.copy_from_numpy(vel.view(np.uint8).ravel())
             return
-        if core is not None:
-            x, v = core.bufs["x"], core.bufs["v"]
-            if lq is None or lq.n != core.n or lq.x is not x or lq.v is not v:
-                self.sim.liquid = SimpleNamespace(n=core.n, x=x, v=v, grid=HashGrid(self.sim.rp, 64, 64, 64, core.n))
-            return
-        x, v = liq.x.numpy().astype(np.float32), liq.v.numpy().astype(np.float32)
-        if lq is None or lq.n != len(x):
-            dev = self.sim.dev
-            self.sim.liquid = SimpleNamespace(n=len(x), x=buffer(dev, x.nbytes, x), v=buffer(dev, v.nbytes, v),
-                                              grid=HashGrid(self.sim.rp, 64, 64, 64, len(x)))
-        elif len(x):
-            lq.x.copy_from_numpy(x)
-            lq.v.copy_from_numpy(v)
+        x, v = core.bufs["x"], core.bufs["v"]
+        if lq is None or lq.n != core.n or lq.x is not x or lq.v is not v:
+            self.sim.liquid = SimpleNamespace(n=core.n, x=x, v=v, grid=HashGrid(self.sim.rp, 64, 64, 64, core.n))
 
     def step(self, dt: float) -> None:
         """Advance ``dt`` seconds in ``substeps`` substeps."""

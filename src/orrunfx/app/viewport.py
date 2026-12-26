@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """First viewport: a software-drawn 3D view of the shared scene.
 
-It draws the tank, rigid boxes and fluid particles from the latest
+It draws the tank, rigid boxes and particles from the latest
 snapshot with an orbit camera. It is a stand-in until the GPU (Slang)
 viewport arrives; the camera and drawing API stay the same.
 
@@ -859,12 +859,13 @@ class ViewportControls:
         if self.scene.tank is not None:
             lo.append(np.array(self.scene.tank.lo, float))
             hi.append(np.array(self.scene.tank.hi, float))
-        elif self.scene.rigid_boxes or self.scene.fluids:
+        elif self.scene.rigid_boxes or self.scene.liquid_bodies:
             # each box by the ball round it: right however it is turned, and never a view from inside it
             pts = [np.array(b.position) + s * float(np.linalg.norm(b.half_extents)) / 3**0.5 for b in self.scene.rigid_boxes for s in (-1, 1)]
-            pts += [np.array(f.lo) for f in self.scene.fluids] + [np.array(f.hi) for f in self.scene.fluids]
-            lo.append(np.min(pts, 0) - 0.1)
-            hi.append(np.max(pts, 0) + 0.1)
+            pts += [np.array(c) for b in self.scene.liquid_bodies if b.flow != "drops" for c in (b.lo, b.hi)]
+            if pts:
+                lo.append(np.min(pts, 0) - 0.1)
+                hi.append(np.max(pts, 0) + 0.1)
         cb = self.character_bounds()
         clb = ClothV.bounds(self.cloth())
         if clb is not None:
@@ -2301,13 +2302,12 @@ class Viewport(ViewportControls, QWidget):
                 albedo = np.broadcast_to(np.array(flat), sf["albedo"].shape) if flat else sf["albedo"]
                 for i in range(len(xy)):
                     items.append((z[i], 3, (xy[i], z[i], float(sf["radii"][i]), albedo[i] * lit[i])))
-        fluid_hidden = self.scene is not None and any(f.name in self.undrawn for f in self.scene.fluids)
-        if self.show_particles and not fluid_hidden and snap is not None and snap.points is not None and len(snap.points):
-            off = self.ghost_offset(self.scene.fluids[0].name) if self.scene is not None and self.scene.fluids else None
-            pts, z = self.camera.project(snap.points + (off if off is not None else 0.0), w, h)
-            sp = snap.speeds if snap.speeds is not None else np.zeros(len(pts))
+        fluid_hidden = self.scene is not None and any(b.name in self.undrawn for b in self.scene.liquid_bodies)
+        dots, dot_size = VM.water_dots(snap, self.heat_quantity if mode == "heatmap" else "")
+        if self.show_particles and not fluid_hidden and len(dots):
+            pts, z = self.camera.project(dots, w, h)
             for i in range(len(pts)):
-                items.append((z[i], 0, (pts[i], z[i], sp[i], i)))
+                items.append((z[i], 0, (pts[i], z[i], i)))
         gas_hidden = self.scene is not None and any(d.name in self.undrawn for d in getattr(self.scene, "gas_domains", ()))
         if self.show_particles and not gas_hidden and snap is not None and snap.gas_points is not None \
                 and len(snap.gas_points):
@@ -2336,27 +2336,27 @@ class Viewport(ViewportControls, QWidget):
         items.sort(key=lambda it: -it[0])
         fluid = QColor(TOKENS["solver.fluid"])
         s = 0.5 * h / math.tan(0.5 * self.camera.fov)
-        radius = 0.4 * (self.scene.fluids[0].spacing if self.scene and self.scene.fluids else 0.04)
+        radius = 0.8 * dot_size
         zs = [it[0] for it in items if it[1] == 0]
         znear, zfar = (min(zs), max(zs)) if zs else (0.0, 1.0)
         p.setPen(Qt.NoPen)
         part_rgb = gas_rgb = None  # Heatmap and Color: one colour per particle or gas point, worked out at once
         if mode == "heatmap":
             nodata = np.array(VM.nodata_colour())
-            if snap is not None and snap.points is not None:
+            if len(dots):
                 part_rgb = VM.heat_rgb(heat_vals["particles"], heat_rng or (0.0, 1.0)) if "particles" in heat_vals else \
-                    np.broadcast_to(nodata, (len(snap.points), 3))
+                    np.broadcast_to(nodata, (len(dots), 3))
             if snap is not None and snap.gas_points is not None:
                 gas_rgb = VM.heat_rgb(heat_vals["gas"], heat_rng or (0.0, 1.0)) if "gas" in heat_vals else \
                     np.broadcast_to(nodata, (len(snap.gas_points), 3))
         elif mode == "color":
-            if snap is not None and snap.points is not None:
-                part_rgb = np.broadcast_to(np.array(VM.object_colour("fluid", 0, self.color_by)), (len(snap.points), 3))
+            if len(dots):
+                part_rgb = np.broadcast_to(np.array(VM.object_colour("fluid", 0, self.color_by)), (len(dots), 3))
             if snap is not None and snap.gas_points is not None:
                 gas_rgb = np.broadcast_to(np.array(VM.object_colour("gas", 0, self.color_by)), (len(snap.gas_points), 3))
         for _, kind, payload in items:
             if kind == 0:
-                xy, z, speed, k = payload
+                xy, z, k = payload
                 if z <= 0.01:
                     continue
                 r = max(1.0, radius * s / z)
@@ -2374,14 +2374,7 @@ class Viewport(ViewportControls, QWidget):
                     p.drawEllipse(QPointF(*xy), r, r)
                     p.setPen(Qt.PenStyle.NoPen)
                     continue
-                t = min(1.0, speed / 1.5)  # faster particles glow lighter, like foam
-                col = QColor.fromRgbF(
-                    min(1.0, (fluid.redF() + (1 - fluid.redF()) * t * 0.8) * shade),
-                    min(1.0, (fluid.greenF() + (1 - fluid.greenF()) * t * 0.8) * shade),
-                    min(1.0, (fluid.blueF() + (1 - fluid.blueF()) * t * 0.5) * shade),
-                    (0.28 + 0.4 * t) * alpha,
-                )
-                p.setBrush(col)
+                p.setBrush(_rgba(np.array([fluid.redF(), fluid.greenF(), fluid.blueF()]) * shade, 0.6 * alpha))
                 p.drawEllipse(QPointF(*xy), r, r)
             elif kind in (2, 5):  # a character triangle (clay) or a cloth triangle (its fabric's colour)
                 if kind == 5:

@@ -170,7 +170,7 @@ class DressCommands(ArmorCommands):
         """Make person ``name`` older, younger, heavier or otherwise different: ``age`` in years or by name (``list_ages``), the
         other choices as ``new_person`` takes them; what isn't given stays, the shirt's and shorts' colours included. A new body is made; the outfit is cut to it, and hair,
         animation, face and lines are kept, with the steps of a walk scaled to the new legs. A height given before is kept
-        only while the age stays. A beard goes when they get too young for one. About 15 s, and one to three minutes more
+        only while the age stays. A beard goes when they get too young for one, and simulated flesh under 18. About 15 s, and one to three minutes more
         for the look. One undo step."""
         from . import person as P
         from .hairdo import BEARD_AGE
@@ -207,7 +207,10 @@ class DressCommands(ArmorCommands):
             hair.pop("beard_length", None)
         layers = [{**ly, "channels": _rescaled(ly["channels"], k)} for ly in c.layers]
         keys = [replace(x, root=(*(k * v for v in x.root[:3]), x.root[3])) if x.root is not None else x for x in c.keys]
-        self._tools_write(f"{name} changed", c, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
+        off: dict[str, Any] = {}
+        if spec.age < P.ADULT and c.tier == "tissue":  # simulated flesh is for grown-ups: back to what they had before it
+            off = {"tier": "far", "flesh": {}, "activation": c.activation, **c.flesh.get("before", {})}
+        self._tools_write(f"{name} changed", c, **off, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
         return {"name": name, "package": package, "age": spec.age, "sex": spec.sex, "base_layer": spec.base_layer,
                 **{q: report[q] for q in ("height_m", "points", "look") if q in report}}  # fmt: skip
 

@@ -98,7 +98,11 @@ def self_test(report_path: str) -> int:
                     "frozen": bool(getattr(sys, "frozen", False)), "checks": {}}
     ok = True
 
+    only = [c for c in os.environ.get("ORRUNFX_SELFTEST_ONLY", "").split(",") if c]  # these checks alone (clean-machine test)
+
     def check(name, fn):
+        if only and name not in only:
+            return
         nonlocal ok
         t = time.perf_counter()
         try:
@@ -125,21 +129,30 @@ def self_test(report_path: str) -> int:
         assert float(out[0, 0]) == 2.0
         return {"compiled": native.available(), "version": native.version()}
 
+    def skip_without_vulkan(e: RuntimeError) -> dict:
+        """Skipped where no Vulkan driver can be had: a dev checkout on a machine with none (the app ships lavapipe),
+        or an elevated process, where the loader ignores the bundled lavapipe (CI registers it and checks again)."""
+        from ..core.vulkan_backend import ELEVATED
+
+        if "no Vulkan device" in str(e) and (not getattr(sys, "frozen", False) or ELEVATED in str(e)):
+            return {"skipped": str(e)}
+        raise e
+
     def tank(device: str):
-        """The starter tank; the water alone where no Vulkan driver works (its crate needs one)."""
+        """The starter tank (its water and its crate need a Vulkan driver)."""
         from ..core.commands import Engine
-        from ..simkit.device import sim_device
 
         e = Engine()
         e.new_scene(preset="fluid_tank_gate", spacing=0.1, device=device)
-        try:
-            sim_device()
-        except Exception:  # no usable GPU driver, whatever it says
-            for b in list(e.scene.rigid_boxes):
-                e.remove_object(b.name)
         return e
 
     def simulate():
+        from ..simkit.device import sim_device
+
+        try:
+            sim_device()
+        except RuntimeError as e:
+            return skip_without_vulkan(e)
         e = tank("cpu")
         # the clean-machine test plays a starter scene for longer (ORRUNFX_SELFTEST_FRAMES=60)
         stats = e.step(max(1, int(os.environ.get("ORRUNFX_SELFTEST_FRAMES", "2"))))
@@ -247,13 +260,7 @@ def self_test(report_path: str) -> int:
         try:
             return smoke.run()
         except RuntimeError as e:
-            from ..core.vulkan_backend import ELEVATED
-
-            # a dev checkout on a machine with no Vulkan at all (the app ships lavapipe), or an elevated process,
-            # where the loader ignores the bundled lavapipe (CI runs the check again without admin rights)
-            if "no Vulkan device" in str(e) and (not getattr(sys, "frozen", False) or ELEVATED in str(e)):
-                return {"skipped": str(e)}
-            raise
+            return skip_without_vulkan(e)
 
     def render():
         """A picture through the app's one off-screen render call (orrunrender.slang.render_picture) on the

@@ -196,7 +196,7 @@ def test_500_channels_by_2000_keys_scroll_at_60_fps(app):
     assert_fast(per, 1 / 60, "one Dope Sheet frame at 500 x 2,000 keys")
 
 
-@pytest.mark.usefixtures("vulkan")
+@pytest.mark.usefixtures("undrawn_water")
 def test_window_moves_keys_on_two_nodes_as_one_undo_step(app):
     from orrunfx.app.main_window import MainWindow
 

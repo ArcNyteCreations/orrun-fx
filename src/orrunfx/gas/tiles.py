@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Host side of the sparse tiled gas grid, shared by the gas engine (``gas.vk``) and the
-microsolver nodes' Warp grid (``grid.TileGrid``): which 8 x 8 x 8 tiles are active, which slot each one holds, and the device index of them: a hash of
-the active tiles' coordinates and a table of each slot's 26 neighbours (docs/SPARSE_SOLVERS.md "Gas tile index").
+"""Host side of the sparse tiled gas grid, shared by the gas engine (``gas.vk``) and the Warp grid cloth
+reads (``grid.TileGrid``): which 8 x 8 x 8 tiles are active, which slot each one holds, and the device index of them:
+a hash of the active tiles' coordinates and a table of each slot's 26 neighbours (docs/SPARSE_SOLVERS.md "Gas tile index").
 No GPU code in here; an engine subclass keeps the fields and implements the hooks ``_grow_fields``,
 ``_zero_slots`` and ``_upload``. See ``grid.py`` for the layout.
 """

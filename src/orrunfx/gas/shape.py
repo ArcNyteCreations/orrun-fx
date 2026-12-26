@@ -2,7 +2,7 @@
 """Shapes smoke and fire come out of that are not a plain ball or box: a cylinder, a field model, the painted parts of a
 My Map, a layer under any of these' surfaces, and the trails of things that fly.
 
-Each is one array of floats the emission kernels read (``shape_sdf`` in gas.slang and gas/sources.py):
+Each is one array of floats the emission kernels read (``shape_sdf`` in gas.slang):
 
 * a **grid** of distances over the shape's box, in its own frame: points along x, y, z, their spacing along each, two
   spare, then the distances [m], x fastest;

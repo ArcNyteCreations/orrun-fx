@@ -86,14 +86,15 @@ def test_water_poured_on_the_arm_stays_outside_the_skin(package):
     e.set_settings(device="cpu")
     e.set_tank(lo=[0.0, -0.3, 1.0], hi=[0.9, 0.3, 1.9])
     e.create_object("character", "arm", package=package, keys=[{"time": 0.0, "pose": LEVEL}])
-    e.create_object("fluid_block", "water", lo=[0.3, -0.06, 1.52], hi=[0.5, 0.06, 1.6], spacing=0.015)
-    e.set_coupling("character", "fluid", "one_way")
+    e.create_object("liquid_body", "water", lo=[0.3, -0.06, 1.52], hi=[0.5, 0.06, 1.6], cell=0.015)
+    e.set_coupling("character", "liquid", "one_way")
     e.build()
     sim = e.sim
     hit = False
     for _ in range(12):
         e.step(1)
-        x = sim.solvers["fluid"].positions()
+        x = sim.solvers["liquid"].positions()
+        x = x[(x[:, 0] > 0.2) & (x[:, 0] < 0.73)]  # beside the arm: past its open ends there is no inside
         d = signed_distance(sim.solvers["character"], x)
         assert d.min() > -0.002, d.min()  # nothing leaks into the arm
         hit |= bool((d < 0.02).any())
@@ -145,9 +146,9 @@ def test_the_shot_ahead_for_zozo(package):
 def test_coupling_rules_for_characters_are_checked():
     e = Engine()
     with pytest.raises(CommandError, match="one_way"):
-        e.set_coupling("character", "fluid", "lagged")
+        e.set_coupling("character", "liquid", "lagged")
     with pytest.raises(CommandError, match="rigid -> character"):
-        e.set_coupling("fluid", "character", "one_way")
+        e.set_coupling("liquid", "character", "one_way")
     assert {"source": "character", "target": "cloth", "mode": "one_way"} in e.set_coupling("character", "cloth", "one_way")
 
 

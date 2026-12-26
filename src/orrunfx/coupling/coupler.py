@@ -38,6 +38,16 @@ def sum_batches(batches: list[ForceBatch], out: ForceBatch | None = None) -> For
         wp.copy(out.torque, first.torque)
     for b in batches[1:]:
         wp.launch(_add_batch, b.force.shape[0], [b.force, b.torque, out.force, out.torque], device=out.force.device)
+    heavy = [b.added_mass.numpy() for b in batches if b.added_mass is not None]
+    if heavy:  # the inertia a body gets from all of them (water, a sheet it holds)
+        total = np.zeros(out.force.shape[0], np.float32)
+        for m in heavy:
+            total[: len(m)] += m
+        if out.added_mass is None:
+            out.added_mass = wp.zeros(len(total), dtype=float, device=out.force.device)
+        out.added_mass.assign(total)
+    else:
+        out.added_mass = None
     return out
 
 
@@ -52,7 +62,7 @@ class CouplingMode(str, Enum):
 @dataclass(frozen=True)
 class CouplingRule:
     source: str  # solver providing colliders (e.g. "rigid")
-    target: str  # solver receiving them (e.g. "fluid")
+    target: str  # solver receiving them (e.g. "liquid")
     mode: CouplingMode = CouplingMode.LAGGED
 
     @classmethod

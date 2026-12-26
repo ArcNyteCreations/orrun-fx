@@ -134,7 +134,7 @@ def test_add_menu_and_messages_in_stage(stage, app):
     w = stage
     assert w.add_menu in [b.menu() for b in w.stage.view_menus.values()], "Add is a menu in the view, as in Blender"
     words = [a.text() for a in w.add_menu.actions()]
-    assert {"Rigid Box", "Fluid Block", "Metal Sheet", "Breakable Wall", "Smoke and Fire"} <= set(words)
+    assert {"Rigid Box", "Water", "Metal Sheet", "Breakable Wall", "Smoke and Fire"} <= set(words)
     w.set_tool("add")  # Shift+A: Stage has no status bar, the hint line says what the tool wants
     assert w.stage.hint.isVisible() and "box" in w.stage.hint_label.text()
 

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The gas engine on the sims' Vulkan device (``simkit/shaders/gas.slang``): the same solver as ``gas.solver``
-(Warp), step for step and kernel for kernel. That one runs the microsolver nodes (core/gas_nodes.py) and nothing
-else until the off-Warp plan moves them too (sims/off-warp/PLAN.md). No Warp in here.
+"""The gas engine on the sims' Vulkan device (``simkit/shaders/gas.slang``): a fixed chain of steps (``VkGasSolver.step``),
+which the gas nodes (core/gas_nodes.py) also run one at a time. docs/PYRO.md describes the methods. No Warp in here.
 
 Tile bookkeeping is the shared host code (``gas.tiles``). A step is planned on the host as a list of dispatches,
 each with its own argument record in an arena, recorded into one command buffer and submitted. The host reads
@@ -464,7 +463,7 @@ class Level:
 
 
 class VkPressure:
-    """MGPCG on a VkGrid (``gas.pressure.PressureSolver`` on the GPU).
+    """Conjugate gradients with a multigrid V-cycle preconditioner (MGPCG) on a VkGrid.
 
     ``operator``: the kernels that apply the matrix and take its residual, and the buffers they read past the usual
     ones (from p4 on). A solver whose matrix differs from the plain 7-point one on the diagonal (weather's air of
@@ -737,11 +736,13 @@ class VkTurbulence:
 
 
 class VkGasSolver:
-    """``gas.solver.GasSolver`` on the sim device: same settings, channels, sources and step."""
+    """A sparse gas on the sim device: named channels (smoke, heat, fuel), sources, reactions, forces and colliders."""
 
-    def __init__(self, settings: GasSettings, channels: list[Channel] | None = None, dev=None):
+    def __init__(self, settings: GasSettings, channels: list[Channel] | None = None, dev=None, runner: Runner | None = None):
+        """``runner``: one to share, which stays open when this closes."""
         self.s = settings
-        self.r = Runner(dev)
+        self._shared = runner is not None
+        self.r = runner if runner is not None else Runner(dev)
         self.lost: dict[str, float] = {}  # channel sums put to sleep with their tiles (value x m^3), see update_tiles
         self.budget_hit = False  # the max_tiles budget stopped the gas spreading at least once
         self.device = "vulkan"
@@ -829,7 +830,8 @@ class VkGasSolver:
         self.ckpt = {name: a for name, a in self.ckpt.items() if _is_state(name.removeprefix("fine_"))}
 
     def close(self) -> None:
-        self.r.close()
+        if not self._shared:
+            self.r.close()
 
     # -- checkpoints (core/checkpoint.py walks numpy arrays and numbers, not sim-device buffers) -------------------
     def before_checkpoint(self) -> None:
@@ -988,6 +990,12 @@ class VkGasSolver:
         self._moved += c
         return min(MAX_SUBSTEPS, max(1, math.ceil(c / max(self.s.courant, 1e-3))))
 
+    def passes(self, dt: float) -> int:
+        """``flux_substeps`` with no most: the gas nodes take as many as fast gas asks for."""
+        g = self.grid
+        fastest = float(self._tile_values(2, [g["u"], g["v"], g["w"]]).max()) * dt / g.dx
+        return max(1, math.ceil(fastest / max(self.s.courant, 1e-3)))
+
     # -- step -------------------------------------------------------------------
     def step(self, dt: float) -> dict:
         if self.flow_map:
@@ -1026,15 +1034,7 @@ class VkGasSolver:
             self._fine_air(pl, dt)
         if conservative:
             sub = self.flux_substeps(dt, pl)
-        self._advect_velocity(pl, dt)
-        if conservative:
-            self._advect_scalars_flux(pl, sub, dt)
-        else:
-            for c in self.channels.values():
-                self._advect_field(pl, c.name, 3, dt, c.nonneg, g["tmp_c"])
-                pl.add("gas_copy", n, g.addr, p=(g["tmp_c"], g[c.name]))
-        for name in ("u", "v", "w"):
-            g.fields[name], g.fields[name + "2"] = g.fields[name + "2"], g.fields[name]
+        self._advect(pl, dt, sub if conservative else 0)
         if conservative:
             cg = self.cg
             for c in self.channels.values():
@@ -1340,6 +1340,20 @@ class VkGasSolver:
         for axis, name in enumerate(("u", "v", "w")):
             self._advect_field(pl, name, axis, dt, False, g[name + "2"])
 
+    def _advect(self, pl: Plan, dt: float, sub: int) -> None:
+        """Carry the velocity and every channel along the flow: the channels in ``sub`` steps that keep their totals, or
+        (0) each looking back along the flow as the velocity does."""
+        g = self.grid
+        self._advect_velocity(pl, dt)
+        if sub:
+            self._advect_scalars_flux(pl, sub, dt)
+        else:
+            for c in self.channels.values():
+                self._advect_field(pl, c.name, 3, dt, c.nonneg, g["tmp_c"])
+                pl.add("gas_copy", g.threads, g.addr, p=(g["tmp_c"], g[c.name]))
+        for name in ("u", "v", "w"):
+            self._swap(name, name + "2")
+
     @property
     def by_mass(self) -> bool:
         """Channels move and mix by mass, not volume (GasSettings.light_gas; all of them fit one dispatch)."""
@@ -1367,7 +1381,9 @@ class VkGasSolver:
             for q in range(len(some)):
                 g.add_field(f"flux_{q}")
             below = sum(int(c != "mass" and self.channels[c].nonneg) << q for q, c in enumerate(some))
-            for _ in range(sub):
+            for step in range(sub):
+                if step and step % MAX_SUBSTEPS == 0:
+                    pl.run()  # (a submit that runs too long loses the graphics card)
                 src = [g[c] for c in some]
                 dst = [g[f"flux_{q}"] for q in range(len(some))]
                 pad = [src[0]] * (6 - len(some))
@@ -1383,6 +1399,15 @@ class VkGasSolver:
         self.last_flux_substeps = sub
 
     def _forces(self, pl: Plan, dt: float, scalar_dt: float | None = None) -> None:
+        self._lift(pl, dt)
+        self._swirl(pl, dt)
+        for f in self.forces:
+            f(self, pl, dt)
+        if self.s.subgrid == "deardorff" or self.s.molecular:
+            self._subgrid(pl, dt, scalar_dt)
+
+    def _lift(self, pl: Plan, dt: float) -> None:
+        """Hot gas rises, heavy smoke sinks."""
         g, s, n = self.grid, self.s, self.grid.threads
         if "temperature" in self.channels or "density" in self.channels:
             temp = g["temperature"] if "temperature" in self.channels else g["tmp_a"]
@@ -1393,10 +1418,14 @@ class VkGasSolver:
                 pl.add("gas_fill", n, g.addr, p=(dens,), s=(0.0,))
             pl.add("gas_buoyancy", n, g.addr, p=(temp, dens, g["u"], g["v"], g["w"]),
                    s=(*s.gravity, max(s.ambient, 1.0), 0.0 if s.light_gas else s.buoyancy, s.smoke_weight, dt))
+
+    def _swirl(self, pl: Plan, dt: float, everywhere: bool = False) -> None:
+        """Vorticity confinement, where there is smoke or heat (clear air stays calm) or ``everywhere``."""
+        g, s, n = self.grid, self.s, self.grid.threads
         fire = s.flame_vorticity if "temperature" in self.channels else 0.0
         if s.vorticity > 0.0 or fire > 0.0:
             names = [c for c in ("density", "temperature", "flame") if c in self.channels]
-            if not names:
+            if everywhere or not names:
                 pl.add("gas_fill", n, g.addr, p=(g["conf_mask"],), s=(1.0,))
             else:
                 pl.add("gas_mask", n, g.addr, p=(g[names[0]], g[names[1]] if len(names) > 1 else g[names[0]],
@@ -1406,10 +1435,6 @@ class VkGasSolver:
             pl.add("gas_curl", n, g.addr, p=(g["u"], g["v"], g["w"], g["cx"], g["cy"], g["cz"], g["cmag"]))
             pl.add("gas_confine", n, g.addr, p=(g["cx"], g["cy"], g["cz"], g["cmag"], g["conf_mask"], g["u"], g["v"],
                                                 g["w"]), s=(1.0 if fire > 0.0 else s.vorticity, dt))
-        for f in self.forces:
-            f(self, pl, dt)
-        if s.subgrid == "deardorff" or s.molecular:
-            self._subgrid(pl, dt, scalar_dt)
 
     def _subgrid(self, pl: Plan, dt: float, scalar_dt: float | None = None) -> None:
         """Deardorff eddy viscosity (gas.slang): velocity diffuses with nu_t, heat, smoke and fuel with

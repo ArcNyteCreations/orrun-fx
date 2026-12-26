@@ -144,7 +144,7 @@ def wait(app, cond, timeout=300):
 
 
 @pytest.fixture
-def window(app, vulkan):
+def window(app, undrawn_water):
     w = MainWindow(end_frame=48)
     w.resize(1400, 900)
     w.show()

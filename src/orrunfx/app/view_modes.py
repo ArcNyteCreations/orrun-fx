@@ -36,7 +36,7 @@ WIRE_POINT = 0.3  # particles in Wire: this share of their radius
 
 # quantity -> (word, unit, tip). Only what the solvers send today; pressure, stress and cook time need solver output
 HEAT_QUANTITIES = {
-    "speed": ("Speed", "m/s", "Fluid particles by how fast they move"),
+    "speed": ("Speed", "m/s", "Water by how fast it moves"),
     "heat": ("Heat", "", "Smoke and fire by temperature (0 cold, 1 flame)"),
     "smoke": ("Smoke", "", "Smoke by its density"),
     "temperature": ("Temperature", "\u00b0C", "Heat or cold the sims leave on models, hot liquid and gas, in degrees C"),
@@ -193,13 +193,14 @@ def nodata_colour(tokens: dict | None = None) -> tuple:
 
 # -- heatmap values ----------------------------------------------------------------------------------------
 def heat_values(snap, quantity: str) -> dict:
-    """What carries ``quantity`` in this frame: {"particles": values per fluid particle, "gas": values per gas
+    """What carries ``quantity`` in this frame: {"particles": values per particle of a hot liquid, "gas": values per gas
     point}; a part without the quantity is left out (it draws in the no-data grey)."""
     out = {}
     if snap is None:
         return out
-    if quantity == "speed" and getattr(snap, "speeds", None) is not None and getattr(snap, "points", None) is not None:
-        out["particles"] = np.asarray(snap.speeds, float)
+    if quantity == "speed":
+        cells = speed_cells(snap)
+        return out if cells is None else {"particles": cells[1]}
     if quantity == "temperature":
         _temperature_values(snap, out)
         return out
@@ -212,8 +213,27 @@ def heat_values(snap, quantity: str) -> dict:
     return out
 
 
+def speed_cells(snap) -> tuple | None:
+    """How fast the water goes, cell by cell of its flow (core/flow_cells.py): (centres (N, 3) [m], speeds (N,) [m/s], cell [m]),
+    or None where there is no water."""
+    flows = [f for name in getattr(snap, "liquid_surfaces", None) or {} if (f := snap.flows.get(name)) is not None]
+    if not flows:
+        return None
+    at = np.concatenate([(f["cells"] + 0.5) * f["cell"] for f in flows]).astype(np.float32)
+    return at, np.concatenate([np.linalg.norm(f["velocity"], axis=1) for f in flows]).astype(float), max(f["cell"] for f in flows)
+
+
+def water_dots(snap, quantity: str = "") -> tuple:
+    """(centres (N, 3), radius [m]) of the dots that stand for the water where its surface is not drawn: a hot liquid's own
+    particles, else its flow's cells, which are what carries a speed (as many as ``heat_values`` gives "particles")."""
+    if snap is not None and getattr(snap, "points", None) is not None and quantity != "speed":
+        return snap.points, snap.points_size
+    cells = speed_cells(snap) if snap is not None else None
+    return (np.zeros((0, 3), np.float32), 0.0) if cells is None else (cells[0], 0.5 * cells[2])
+
+
 def _temperature_values(snap, out: dict) -> None:
-    """Degrees C of fluid particles ("particles"), gas voxels ("gas") and every model's samples ("model:<key>")."""
+    """Degrees C of a hot liquid's particles ("particles"), gas voxels ("gas") and every model's samples ("model:<key>")."""
     k = 273.15
     if getattr(snap, "temps", None) is not None:
         out["particles"] = np.asarray(snap.temps, float) - k

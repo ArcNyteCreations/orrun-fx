@@ -248,3 +248,33 @@ def test_what_wakes_sleeping_water(vulkan):
     liq.c.run(1 / 24)
     v = liq.c.read("v")[liq.c.read("flag") < 2]
     assert v[:, 0].max() < 2.2  # the hose's own 2 m/s, not all its way in one step
+
+
+def test_metal_poured_where_a_drain_took_set_metal_is_hot_again(vulkan):
+    """A particle a drain took comes in again as new: at the pour's heat, not cold or set."""
+    hot = {"material": "aluminium", "temperature": 1000.0, "density": 2375.0}
+    s, liq = _sim(LiquidBody("pool", lo=(-0.1, -0.1, 0.0), hi=(0.1, 0.1, 0.1), cell=0.02, ground=False, **hot),
+                  LiquidBody("sink", lo=(-0.2, -0.2, -0.1), hi=(0.2, 0.2, 0.2), cell=0.02, flow="outflow", ground=False),
+                  _tap(at=(0.0, 0.0, 1.0), speed=1.0, **hot), gravity=(0.0, 0.0, 0.0))
+    heat = liq.c.heat
+    cold = np.zeros_like(heat.state())  # all of the pool has cooled and set
+    heat._put(cold)
+    _run(s, 6)
+    live = liq.c.read("flag") < 2
+    assert live.any() and (heat.state()[live, 1] < 0).all() and heat.state()[live, 0].min() > 0.9 * heat.start
+
+
+def test_drops_wait_while_the_water_stands_still_out_of_view(vulkan):
+    """Water frozen off screen goes on from where it stopped: its drops come one after another then, not all at once."""
+    drops = tuple((k / FPS, 0.0, 0.0, 1.0, 1000 * 0.02**3) for k in range(24))  # a cell of water each
+    s, liq = _sim(LiquidBody("melt", lo=(0, 0, 0), hi=(0.1, 0.1, 0.1), cell=0.02, flow="drops", drops=drops, ground=False))
+    _run(s, 6)
+    before = _litres(liq)
+    liq.set_relevance(np.array([0], np.int8))
+    _run(s, 12)
+    assert _litres(liq) == before
+    liq.set_relevance(np.array([2], np.int8))
+    _run(s, 1)
+    assert _litres(liq) <= before + 2.1 * 0.02**3 * 1e3
+    _run(s, 17)
+    assert _litres(liq) == pytest.approx(24 * 0.02**3 * 1e3, rel=0.05)

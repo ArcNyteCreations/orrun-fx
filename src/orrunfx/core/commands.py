@@ -69,7 +69,6 @@ from ..scene.scene import (
     Breakable,
     Character,
     FieldCollider,
-    FluidBlock,
     Garment,
     LiquidBody,
     Weather,
@@ -140,7 +139,6 @@ from .view_commands import VIEW_COMMANDS, VIEW_READS, ViewCommands
 KINDS = {
     "rigid_box": RigidBox,
     "breakable": Breakable,
-    "fluid_block": FluidBlock,
     "garment": Garment,
     "strap": Strap,
     "hardware": Hardware,
@@ -187,17 +185,17 @@ def _kind_of(obj) -> str:
     return next(k for k, cls in OBJECT_KINDS.items() if isinstance(obj, cls))
 
 
-GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas", "mpm_domain": "mpm",
+GRAPH_SOLVER = {"rigid_box": "rigid", "gas_domain": "gas", "gas_source": "gas", "mpm_domain": "mpm",
                 "mpm_body": "mpm", "liquid_body": "liquid", "weather": "weather", "force": "force"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
-SCENE_SOLVERS = ("cloth", "anim", "character", "metal", "liquid")  # solvers whose coupling rules live in the scene, not the graph
+SCENE_SOLVERS = ("cloth", "anim", "character", "metal")  # solvers whose coupling rules live in the scene, not the graph
 CLOTH_KINDS = ("garment", "strap", "hardware", "animated_box", "mesh_collider", "snap", "character", "metal_sheet")  # scene objects outside the node graph (for now)
 _BUILDERS = {
     "garment": garment_from_dict, "animated_box": animated_box_from_dict, "hardware": hardware_from_dict,
     "mesh_collider": mesh_collider_from_dict, "character": character_from_dict,
 }  # fmt: skip
 PRESETS = {**presets.PRESETS, **places.PLACES}  # simulation templates, then finished places
-TANK_SOLVERS = ("rigid", "fluid")  # solvers a tank is wired into (the gas has its own domain box)
+TANK_SOLVERS = ("rigid", "liquid")  # solvers a tank is wired into (the gas has its own domain box)
 UNDO_LIMIT = 200
 
 
@@ -916,7 +914,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if preset is not None:
             _check(V.check_choice, preset, PRESETS, "preset")
         if "spacing" in options:
-            _check(P.validate, "fluid_block", "spacing", options["spacing"])
+            _check(P.validate, "liquid_body", "cell", options["spacing"])
         if "seed" in options:
             _check(V.check_int, options["seed"], "seed", 0, V.MAX_SEED)
         if "device" in options:
@@ -999,10 +997,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                     g.connect(tanks[0], "objects", liq, "objects")
                 return
             if not any(g.solver_node(k) for k in TANK_SOLVERS):
-                for k in TANK_SOLVERS:  # a tank shows up once it reaches a solver
-                    self._ensure_solver(g, k)
+                self._ensure_solver(g, "rigid")  # a tank shows up once it reaches a solver
             tank = g.add_node("tank", g.unique_id("tank"), {"lo": lo, "hi": hi})
-            for k in (*TANK_SOLVERS, "liquid"):  # water holds to a tank too, when there is water
+            for k in TANK_SOLVERS:
                 if g.solver_node(k):
                     g.connect(tank, "objects", g.solver_node(k), "objects")
 
@@ -1018,7 +1015,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         glass|wood|stone), seed, impact (world point) + impact_focus, grain, detail, strength (x the material's),
         glue on|off, anchored on|off, velocity, density (0 = material's); shape "mesh" with source (OBJ/USD/glTF)
         or points + triangles breaks a modeled closed solid);
-        fluid_block (lo, hi, spacing, density, viscosity);
+        liquid_body (water: lo, hi, cell, density, viscosity, velocity; molten metal with material and temperature in K);
         garment (panels: [{name, outline: [[u, v], ...], position, rotation, wrap_radius, material, curves:
         [[edge, c1u, c1v, c2u, c2v], ...] for Bézier edges, holes: [[u, v, size], ...], folds:
         [[u0, v0, u1, v1, degrees], ...] fold lines, darts: [[edge, at, width, depth], ...] wedges sewn shut,
@@ -1103,7 +1100,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             g.connect(name, "objects", self._ensure_solver(g, GRAPH_SOLVER.get(kind, "rigid")), "objects")
 
         def verify(cooked: G.Cooked):
-            if name not in [o.name for o in (*cooked.rigid_boxes, *cooked.breakables, *cooked.fluids,
+            if name not in [o.name for o in (*cooked.rigid_boxes, *cooked.breakables,
                                              *cooked.gas_domains, *cooked.gas_sources, *cooked.mpm_domains,
                                              *cooked.mpm_bodies, *cooked.liquid_bodies, *cooked.weathers, *cooked.forces)]:
                 raise G.GraphError(f"{name!r} would not reach the Output; check the solver's wiring")
@@ -1331,7 +1328,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=True)
     def translate_object(self, name: str, offset: list[float]) -> dict:
-        """Move an object's start (rigid box position, gas source centre, or both corners of a fluid block or gas
+        """Move an object's start (rigid box position, gas source centre, or both corners of a body of water or gas
         domain) by offset (x, y, z), in one undo step."""
         obj = self._find(name)
         if not isinstance(offset, (list, tuple)) or len(offset) != 3 or not all(V.is_number(v) for v in offset):
@@ -1974,7 +1971,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def set_coupling(self, source: str, target: str, mode: str = "lagged") -> list[dict]:
         """Couple two solvers. mode: one_way, lagged (two-way, one step late), field (source's moving air blows on
         the target, e.g. gas -> cloth) or strong (not yet). rigid or anim -> gas: bodies push the smoke (one_way),
-        and the smoke pushes back on rigid bodies (lagged). Characters: character -> fluid and character -> cloth
+        and the smoke pushes back on rigid bodies (lagged). Characters: character -> liquid and character -> cloth
         (one_way) keep water and clothes outside the skin; character -> cloth (lagged) also lets tight clothes press
         into the skin and drag it along (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it."""
         _check(V.check_choice, mode, V.COUPLING_MODES, "coupling mode")
@@ -1986,12 +1983,12 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             raise CommandError("a solver cannot be coupled to itself")
         if source == "character" and mode != "one_way" and not (target == "cloth" and mode == "lagged"):
             raise CommandError("only cloth presses on characters: couple character -> cloth with mode lagged or one_way, "
-                               "character -> fluid with mode one_way")
+                               "character -> liquid with mode one_way")
         if target == "character" and (source != "rigid" or mode != "lagged"):
             raise CommandError("only rigid bodies land on characters: couple rigid -> character with mode lagged "
-                               "(the skin pushes the boxes; for fluid or cloth use character -> fluid / cloth)")
+                               "(the skin pushes the boxes; for water or cloth use character -> liquid / cloth)")
         if source in SCENE_SOLVERS or target in SCENE_SOLVERS:
-            # cloth and animated colliders are not graph nodes yet: their rules live in the scene
+            # cloth, characters and animated colliders are not graph nodes yet: their rules live in the scene
             self._checkpoint(f"couple {source} → {target}")
             rules = [r for r in self.scene.coupling if (r["source"], r["target"]) != (source, target)]
             self.scene.coupling = rules + [{"source": source, "target": target, "mode": mode}]
@@ -3762,7 +3759,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
-        """Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, fluid as points, each character's
+        """Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, water as points, each character's
         simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
         stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
         UVs) and its fabric surfels, for close-up renders (bigger files)."""
@@ -4018,7 +4015,7 @@ def _cooks(graph: dict | None) -> dict:
     return {k: v for k, v in (without(graph) or {}).items() if k not in ("objects", "display", "templates", "sets", "props")}
 
 
-_SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
+_SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
              "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene", "weathers", "forces")  # fmt: skip
 

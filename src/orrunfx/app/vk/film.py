@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Lit on Vulkan: the viewport's film look (``shaders/film.slang``), the GL viewport's ``gl_film`` ported.
 
-Per view: a shadow map from the key light (everything that casts: meshes, the traced field, particles as
-spheres), the opaque scene in linear HDR (cyclorama sky, shadowed ground, PBR surfaces, the far tank walls), the
-liquid as a screen-space surface (sphere depths and thickness, bilateral smoothing, then shading with refraction
-and absorption, on the GPU in compute), the near tank walls, then AgX into the frame's 8-bit target with the
+Per view: a shadow map from the key light (everything that casts: meshes, the traced field, grains as spheres),
+the opaque scene in linear HDR (cyclorama sky, shadowed ground, PBR surfaces, the far tank walls), clouds, falling
+drops, smoke and fire over it, the near tank walls, then AgX into the frame's 8-bit target with the
 scene's depth (so selection, wires and handles drawn after still hide behind things). Small views render at 2x
 and average down; at 1x a light FXAA stands in. Lights, sky, floor and exposure come from the scene's Look
 (``orrunfx.look``), the data the renderer reads too.
@@ -21,8 +20,6 @@ from .geometry import look_at
 from .raster import State, film_block_defaults, vk_proj
 
 # viewport-only settings (linear light, before AgX); the widget's film_look holds msaa / shadow / supersample
-WATER_ABSORB = (6.0, 2.2, 1.2)  # per metre: red goes first, so deep water turns blue-green
-WATER_SCATTER = (0.06, 0.22, 0.30)
 SUPERSAMPLE_MAX_PX = 2560 * 1440
 
 
@@ -69,7 +66,6 @@ class FilmPass:
         self.size = (0, 0)
         self.shadow_n = 0
         self.t = {}
-        self._kernels = {}
         from .night_view import NightPass
 
         self.night = NightPass(raster)
@@ -138,47 +134,15 @@ class FilmPass:
                 return dev.create_texture(format=fmt, width=w, height=h, usage=U.shader_resource | extra)
 
             self.t.update(
-                hdr=tex(spy.Format.rgba16_float, U.render_target),
+                hdr=tex(spy.Format.rgba16_float, U.unordered_access | U.render_target),
                 nrm=tex(spy.Format.rgba16_float, U.render_target),
                 depth=tex(spy.Format.d32_float, U.depth_stencil),
-                comp=tex(spy.Format.rgba16_float, U.unordered_access | U.render_target),
-                fz=tex(spy.Format.r32_float, U.render_target | U.unordered_access),
-                fthick=tex(spy.Format.r32_float, U.render_target | U.unordered_access),
-                fblur=tex(spy.Format.r32_float, U.unordered_access),
-                fblur2=tex(spy.Format.r32_float, U.unordered_access),
-                fdepth=tex(spy.Format.d32_float, U.depth_stencil))
+                spare_depth=tex(spy.Format.d32_float, U.depth_stencil))  # bound while a pass reads ``depth``
             self.size = (w, h)
         if shadow_n != self.shadow_n:
             self.t["shadow"] = dev.create_texture(format=spy.Format.d32_float, width=shadow_n, height=shadow_n,
                                                   usage=U.depth_stencil | U.shader_resource)
             self.shadow_n = shadow_n
-
-    def _kernel(self, name: str):
-        k = self._kernels.get(name)
-        if k is None:
-            from .raster import SHADERS
-
-            prog = self.dev.load_program(str(SHADERS / "film.slang"), [name])
-            k = self._kernels[name] = (self.dev.create_compute_kernel(prog), prog)
-        return k[0]
-
-    def _dispatch(self, enc, name: str, block: str, vals: dict) -> None:
-        import slangpy as spy
-
-        w, h = self.size
-        k = self._kernel(name)
-        with enc.begin_compute_pass() as cp:
-            cur = spy.ShaderCursor(cp.bind_pipeline(k.pipeline))
-            g = cur["G"]
-            for kk, v in self.R.film_block.items():
-                g[kk] = v
-            f = cur["F"]
-            for kk, v in self.R._frame.items():
-                f[kk] = v
-            b = cur[block]
-            for kk, v in vals.items():
-                b[kk] = v
-            cp.dispatch([w, h, 1])
 
     # -- the frame ----------------------------------------------------------------------------------------------
     def render(self, enc, vp, x0: int, w: int, h: int, what) -> None:
@@ -224,7 +188,6 @@ class FilmPass:
             "inv_proj": spy.float4x4(np.linalg.inv(vk_p).astype(np.float32)),
             "zenith": f4(*zen, 0), "horizon": f4(*hor, 0), "ground": f4(*gnd, 0),
             "key_dir": f4(*L, 0), "key_col": f4(*self.key_col(), 0),
-            "absorb": f4(*WATER_ABSORB, 0), "scatter": f4(*WATER_SCATTER, 0),
             "ground_centre": f4(float(eye[0]), float(eye[1]), float(view_widget.ground_height()),
                                 max(6.0, cam.distance * 6)),
             "ground_albedo": f4(*floor.base_color, 1.0 if view_widget.show_grid else 0.0),
@@ -247,10 +210,6 @@ class FilmPass:
             R.set_camera(light_view, light_proj, centre + L * radius * 2.0, L)
             view_widget._film_draw(prog="depth", state=State(bias=2.0), what=tuple(x for x in what if x == "mesh"),
                                    shadow_dir=-L)
-            count, pradius, pts = view_widget.fluid_points()
-            if count:
-                R.spheres(pts, None, pradius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="sphere_shadow",
-                          state=State(bias=2.0))
             grains = view_widget.grain_points()
             for gpts, gradius, _ in grains:
                 R.spheres(gpts, None, gradius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="sphere_shadow",
@@ -275,35 +234,33 @@ class FilmPass:
                 R.spheres(gpts, None, gradius, rgb, rgb, (0, 0, 1), rng=(0.9, 1.0), prog="sphere_lit",
                           state=State(normals=False))
             R.end()
-            # 3. the liquid: sphere depths and thickness, smoothed, shaded over the scene into comp
-            self._fluid(enc, pts if count else None, pradius, view, proj)
-            # 3b. weather: the clouds, or the haze of falling drops; then the drops round the camera
+            # 3. weather: the clouds, or the haze of falling drops; then the drops round the camera
             mid = tuple((a + b) / 2 for a, b in zip(zen, hor, strict=True))
-            weather.draw_clouds(enc, self.t["comp"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye,
+            weather.draw_clouds(enc, self.t["hdr"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye,
                                 L, key, self.cloud_sky(), linear=True, floor=tuple(floor.base_color))
             if block["haze"] > 0.0:
-                R.begin_targets(enc, [self.t["comp"]], self.t["fdepth"], load=True)
+                R.begin_targets(enc, [self.t["hdr"]], self.t["spare_depth"], load=True)
                 R._draw("haze", State(blend=True, depth_test=False, depth_write=False), 3, {},
                         {"Z": {"depth": self.t["depth"]}})
                 R.end()
             forward = np.asarray(cam.target, float) - eye
             cone = view_cone(cam.fov, W / H)
             if weather.drops(eye, forward, cone) or weather.flashes():
-                R.begin_targets(enc, [self.t["comp"], self.t["nrm"]], self.t["depth"], load=True)
+                R.begin_targets(enc, [self.t["hdr"], self.t["nrm"]], self.t["depth"], load=True)
                 R.set_camera(view, proj, eye, L)
                 weather.draw_bolts(eye, lit=True)
                 weather.draw_falling(eye, forward, cone, lit=True)
                 R.end()
-            # 3c. smoke and fire: a volume marched over comp up to the scene's depth (gas_volume.py)
+            # 3b. smoke and fire: a volume marched over it up to the scene's depth (gas_volume.py)
             vol = view_widget.gas_volume()
             if vol is not None:
                 view_widget._gas_pass().draw(
-                    enc, vol, self.t["comp"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye, L,
+                    enc, vol, self.t["hdr"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye, L,
                     key, mid, linear=True,
                     floor=tuple(floor.base_color))
-            # 4. the near glass over comp, then AgX into the widget's target
+            # 4. the near glass over it, then AgX into the widget's target
             if tank_model is not None:
-                R.begin_targets(enc, [self.t["comp"], self.t["nrm"]], self.t["depth"], load=True)
+                R.begin_targets(enc, [self.t["hdr"], self.t["nrm"]], self.t["depth"], load=True)
                 R.set_camera(view, proj, eye, L)
                 self._glass(tank_model, "back", 1.0)
                 R.end()
@@ -314,7 +271,7 @@ class FilmPass:
         y0 = view_widget.pane_y
         R.set_viewport(x0, w, y0, h)
         R._draw("tonemap", State(depth_func="always"), 3, {},
-                {"T": {"hdr": self.t["comp"], "depth": self.t["depth"], "origin": spy.int2(x0, y0),
+                {"T": {"hdr": self.t["hdr"], "depth": self.t["depth"], "origin": spy.int2(x0, y0),
                        "size": spy.int2(w, h)}})
         R.film_block = None
 
@@ -325,42 +282,3 @@ class FilmPass:
         self._cube = (v, n)
         self.R.mesh(v, n, model=model, prog="glass", extra=(strength, 0, 0, 0),
                     state=State(blend=True, depth_write=False, cull=cull, normals=False), keep=("cube", (v, n)))
-
-    def _fluid(self, enc, pts, radius: float, view, proj) -> None:
-        import slangpy as spy
-
-        R, t = self.R, self.t
-        W, H = self.size
-        if pts is not None:
-            fl = {"scene_depth": t["depth"], "thickness": 0, "pad": spy.float3(0, 0, 0)}
-            R.begin_targets(enc, [t["fz"]], t["fdepth"])
-            R.spheres(pts, None, radius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="fluid_depth",
-                      state=State(normals=False), blocks={"FL": fl})
-            R.end()
-            R.begin_targets(enc, [t["fthick"]], t["fdepth"])
-            R.spheres(pts, None, radius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="fluid_depth",
-                      state=State(blend="add", depth_test=False, depth_write=False, normals=False),
-                      blocks={"FL": {**fl, "thickness": 1}})
-            R.end()
-            size = spy.int2(W, H)
-            plain = {"plain": 1, "world_radius": radius, "proj_scale": 0.0, "step_plain": 1.0, "size": size}
-            self._dispatch(enc, "fluid_blur", "B", {"src": t["fthick"], "dst": t["fblur"], "dir": spy.int2(1, 0),
-                                                    **plain})
-            self._dispatch(enc, "fluid_blur", "B", {"src": t["fblur"], "dst": t["fthick"], "dir": spy.int2(0, 1),
-                                                    **plain})
-            bil = {"plain": 0, "world_radius": radius, "proj_scale": float(proj[1, 1]) * H * 0.5, "step_plain": 1.0,
-                   "size": size}
-            src = t["fz"]
-            for _ in range(3):
-                self._dispatch(enc, "fluid_blur", "B", {"src": src, "dst": t["fblur"], "dir": spy.int2(1, 0), **bil})
-                self._dispatch(enc, "fluid_blur", "B", {"src": t["fblur"], "dst": t["fblur2"],
-                                                        "dir": spy.int2(0, 1), **bil})
-                src = t["fblur2"]
-            depth = t["fblur2"]
-        else:
-            enc.clear_texture_float(t["fblur2"], clear_value=spy.float4(0, 0, 0, 0))
-            depth = t["fblur2"]
-        self._dispatch(enc, "fluid_shade", "S", {
-            "scene": t["hdr"], "depth": depth, "thick": t["fthick"], "dst": t["comp"], "lin": R.sampler,
-            "size": spy.int2(W, H), "shadow_offset": max(radius * 3.0, 0.004), "pad": 0.0})
-

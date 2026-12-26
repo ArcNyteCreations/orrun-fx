@@ -46,7 +46,7 @@ class Tool:
 
 TOOLS: tuple[Tool, ...] = (
     Tool("Create", "box", "Box", "mesh_cube", "Add a rigid box (drag it onto the floor to place it)", True),
-    Tool("Create", "fluid", "Fluid", "matfluid", "Add a block of fluid in the tank"),
+    Tool("Create", "fluid", "Water", "matfluid", "Add water: a column in the tank, or a pool on the ground"),
     Tool("Create", "character", "Character", "outliner_ob_armature", "Import a character package"),
     Tool("Create", "marker", "Marker", "marker_hlt", "Add a marker at this frame  (M)"),
     Tool("Simulate", "play", "Play", "play", "Play or pause  (Space)"),

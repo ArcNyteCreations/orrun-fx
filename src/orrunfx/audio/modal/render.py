@@ -268,16 +268,17 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
         M.acoustic(m)  # unknown names fail before the sim runs
     sim = Simulation(scene, substeps=substeps)
     rigid = sim.solvers.get("rigid")
-    fluid = sim.solvers.get("fluid")
-    if rigid is None and fluid is None:
-        raise ValueError("the scene has no rigid bodies or fluid to make sound")
+    water_now = sim.solvers.get("liquid")
+    if rigid is None and water_now is None:
+        raise ValueError("the scene has no rigid bodies or water to make sound")
+    water_name = scene.liquid_bodies[0].name if water_now is not None else ""
     rec = ContactRecorder(rigid).attach() if rigid is not None else None
     bub = None
-    if fluid is not None and s.liquid:
-        from .bubbles import BubbleRecorder, EntrainmentSettings
+    if water_now is not None and s.liquid:
+        from .bubbles import WaterRecorder
 
-        bub = BubbleRecorder(fluid, EntrainmentSettings(seed=scene.settings.seed))
-    entries = []  # (time, body index, position, speed) of bodies plunging into the fluid
+        bub = WaterRecorder(water_now, scene.settings.seed, sim.device)
+    entries = []  # (time, body index, position, speed) of bodies plunging into the water
     frames = int(round(seconds * scene.settings.fps))
     dt_frame = 1.0 / scene.settings.fps
     prev_q = rigid.body_transforms().copy() if (rigid is not None and bub is not None) else None
@@ -291,11 +292,12 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
             bub.record(t_now, dt_frame)
             if prev_q is not None:
                 q = rigid.body_transforms()
-                surf = fluid.stats()["surface_height"]
                 for i, b in enumerate(scene.rigid_boxes):
+                    surf = bub.top(q[i, :3], min(b.half_extents), bool(inside[i]))
                     bottom = q[i, 2] - b.half_extents[2]
                     was = inside[i]
-                    inside[i] = bottom < surf
+                    # (out again only when clear of it: a rebound off the floor in the hole it made is no second plop)
+                    inside[i] = bottom < surf + (0.5 * min(b.half_extents) if was else 0.0)
                     vz = (q[i, 2] - prev_q[i, 2]) / dt_frame
                     if inside[i] and not was and vz < -0.2:
                         entries.append((t_now - dt_frame / 2, i, (q[i, 0], q[i, 1], surf), -vz))
@@ -315,12 +317,11 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
 
         water = bub.bubbles
         rng = np.random.default_rng(scene.settings.seed + 1)
-        fluid_name = scene.fluids[0].name
         for t, i, pos, speed in entries:
             b = scene.rigid_boxes[i]
             mass = b.density * 8 * float(np.prod(b.half_extents))
             water = water.extend(entry_bubbles(t, pos, speed, mass, 2 * min(b.half_extents), rng))
-            events.events.append(SoundEvent(float(t), "splash", b.name, fluid_name, mats[b.name], "water",
+            events.events.append(SoundEvent(float(t), "splash", b.name, water_name, mats[b.name], "water",
                                             tuple(float(v) for v in pos), (0.0, 0.0, 1.0), float(mass * speed),
                                             float(speed), 0.0))  # fmt: skip
         events.events.sort(key=lambda e: (e.time, e.a, e.b, e.kind))
@@ -329,7 +330,7 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
     masses = {b.name: b.density * 8 * float(np.prod(b.half_extents)) for b in scene.rigid_boxes}
     t2 = time.perf_counter()
     floor = None
-    if s.floor and scene.rigid_boxes and not scene.fluids:
+    if s.floor and scene.rigid_boxes and not water_name:
         xy = np.mean([b.position[:2] for b in scene.rigid_boxes], axis=0)
         z = scene.tank.lo[2] if scene.tank else 0.0
         floor = floor_model(static_name, (xy[0], xy[1], z), s, sim.device)
@@ -339,7 +340,7 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
 
         n = max([len(x) for x in stems.values()] + [int(np.ceil((water.time.max(initial=0.0) + 0.5) * s.rate))])
         stems = {k: np.pad(v, (0, n - len(v))) for k, v in stems.items()}
-        stems[scene.fluids[0].name] = render_bubbles(water, n, s.rate, s.distance, s.water_to_air, device=sim.device)
+        stems[water_name] = render_bubbles(water, n, s.rate, s.distance, s.water_to_air, device=sim.device)
         (Path(out_dir) / "bubbles.json").parent.mkdir(parents=True, exist_ok=True)
         (Path(out_dir) / "bubbles.json").write_text(json.dumps(water.to_dict()), encoding="utf-8")
     t3 = time.perf_counter()

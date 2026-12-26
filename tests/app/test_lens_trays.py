@@ -16,7 +16,7 @@ from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 from orrunfx.scene import object_props as OP  # noqa: E402
 
-KINDS = ("rigid_box", "fluid_block", "breakable", "mesh_collider", "character", "metal_sheet", "gas_domain",
+KINDS = ("rigid_box", "liquid_body", "breakable", "mesh_collider", "character", "metal_sheet", "gas_domain",
          "gas_source", "garment")
 
 

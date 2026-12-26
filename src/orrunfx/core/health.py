@@ -9,14 +9,14 @@ easy to explain and to check against a picture (contact_sheet returns both).
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 HEALTH_COMMANDS = ("sim_health",)
 
 LIMITS = {
-    "fluid_compression_warn": 0.05,  # mean density more than 5 % above rest: the fluid is squashing
-    "fluid_compression_bad": 0.15,
-    "fluid_speed_bad": 25.0,  # m/s: an exploding fluid, not a splash
+    "water_speed_bad": 60.0,  # m/s: exploding water, not a splash
     "escaped_fraction_bad": 0.01,  # share of particles outside the tank
     "body_speed_bad": 30.0,  # m/s for a rigid body
     "below_floor": 0.02,  # m under z = 0
@@ -53,30 +53,23 @@ def assess(engine) -> dict:
     lo = np.array(tank.lo) if tank is not None else None
     hi = np.array(tank.hi) if tank is not None else None
 
-    fluid = sim.solvers.get("fluid")
-    if fluid is not None and getattr(fluid, "n", 0):
-        x = fluid.positions()
-        v = np.linalg.norm(fluid.v.numpy(), axis=1)
-        rho = float(fluid.rho.numpy().mean())
-        rho0 = float(scene.fluids[0].density) if scene.fluids else 1000.0
-        comp = rho / rho0 - 1.0
-        m = {"particles": int(len(x)), "mean_density": round(rho, 2), "compression": round(comp, 4),
-             "max_speed": round(float(v.max()), 3), "mean_speed": round(float(v.mean()), 3)}  # fmt: skip
-        name = scene.fluids[0].name if scene.fluids else "fluid"
-        if sim.frame > 0 and comp > L["fluid_compression_warn"]:
-            issues.append(_issue("problem" if comp > L["fluid_compression_bad"] else "warning", name,
-                                 "the fluid is compressing (denser than water at rest)", comp,
-                                 L["fluid_compression_warn"], "raise fluid substeps or make spacing finer"))  # fmt: skip
-        if v.max() > L["fluid_speed_bad"]:
-            issues.append(_issue("problem", name, "fluid particles are moving impossibly fast (exploding)", v.max(),
-                                 L["fluid_speed_bad"], "something overlaps the fluid at the start; reset and move it"))
-        if lo is not None:
-            out = ((x < lo - 0.02) | (x > hi + 0.02)).any(1)
+    water: Any = sim.solvers.get("liquid")
+    if water is not None and water.c.n:
+        here = water.flags() < 2
+        x, v = water.positions()[here], np.linalg.norm(water.velocities()[here], axis=1)
+        top = float(v.max()) if len(v) else 0.0
+        m = {"particles": int(len(x)), "max_speed": round(top, 3), "mean_speed": round(float(v.mean()), 3) if len(v) else 0.0}
+        name = water.bodies[0].name
+        if top > L["water_speed_bad"]:
+            issues.append(_issue("problem", name, "the water is moving impossibly fast (exploding)", top, L["water_speed_bad"],
+                                 "something overlaps the water at the start; reset and move it"))
+        if lo is not None and len(x):
+            out = ((x < lo - 0.02) | (x > hi + 0.02))[:, [0, 1]].any(1) | (x[:, 2] < lo[2] - 0.02)
             m["escaped"] = int(out.sum())
             if out.mean() > L["escaped_fraction_bad"]:
-                issues.append(_issue("problem", name, "fluid has leaked out of the tank", out.mean(),
+                issues.append(_issue("problem", name, "water has leaked out of the tank", out.mean(),
                                      L["escaped_fraction_bad"], "the tank is too small or a body pushed through a wall"))
-        metrics["fluid"] = m
+        metrics["liquid"] = m
 
     rigid = sim.solvers.get("rigid")
     if rigid is not None and scene.rigid_boxes:
@@ -153,7 +146,7 @@ class HealthCommands:
 
     def sim_health(self) -> dict:
         """Is the simulation healthy right now? Returns verdict (ok, warning, problem or not built), a list of issues
-        (object, what is wrong, measured value, limit, and a hint for the fix) and per-solver numbers: fluid
+        (object, what is wrong, measured value, limit, and a hint for the fix) and per-solver numbers: water
         compression, speeds and leaks; rigid bodies through the floor, out of the tank, inside each other or too
         fast; cloth overstretched, open seams or through the floor; NaN in any solver. Cheap: call it after step."""
         return assess(self)

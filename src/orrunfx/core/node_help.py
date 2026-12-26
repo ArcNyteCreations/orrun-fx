@@ -19,10 +19,10 @@ FEEDER = {"geometry": "grid", "objects": "rigid_box", "field": "field_box",
           "layers": "paint_fill", "mask": "mask_noise", "texture": "tex_noise"}
 # example networks where the generic one would not show the node well: [(id, type, params)], [(a, out, b, in)]
 EXAMPLES: dict[str, dict] = {
-    "fluid_solver": {"nodes": [("water", "fluid_block", {}), ("fluid_solver", "fluid_solver", {}),
+    "liquid_solver": {"nodes": [("water", "liquid_body", {}), ("liquid_solver", "liquid_solver", {}),
                                ("output", "output", {})],
-                     "links": [("water", "objects", "fluid_solver", "objects"),
-                               ("fluid_solver", "state", "output", "solvers")]},
+                     "links": [("water", "objects", "liquid_solver", "objects"),
+                               ("liquid_solver", "state", "output", "solvers")]},
     "gas_solver": {"nodes": [("smoke", "gas_domain", {}), ("gas_solver", "gas_solver", {}), ("output", "output", {})],
                    "links": [("smoke", "objects", "gas_solver", "objects"), ("gas_solver", "state", "output", "solvers")]},
     "rigid_solver": {"nodes": [("crate", "rigid_box", {}), ("rigid_solver", "rigid_solver", {}),

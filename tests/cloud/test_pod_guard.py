@@ -65,7 +65,7 @@ def test_every_pod_workflow_runs_the_guard_before_starting_a_pod():
         assert text.index("orrunfx.cloud.pod_guard") < text.index("runpod start-runner"), p.name
 
 
-@pytest.mark.parametrize("name", ["pyro-look.yml", "pod-crash-gate.yml", "look-test.yml"])
+@pytest.mark.parametrize("name", ["pyro-look.yml", "pod-crash-gate.yml"])
 def test_pod_gates_do_not_start_on_branch_pushes(name):
     from pathlib import Path
 

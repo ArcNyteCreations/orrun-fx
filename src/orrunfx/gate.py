@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Phase-1 gate: rigid boxes in a fluid tank, built and run through MCP calls only.
+"""Phase-1 gate: rigid boxes in a water tank, built and run through MCP calls only.
 
     python -m orrunfx.gate [--seconds 10] [--device cuda:0] [--usd out.usda]
 
@@ -44,32 +44,36 @@ async def run_gate(seconds: float = 10.0, device: str | None = None, usd: str | 
 def check(engine, stats) -> list[tuple[str, bool, str]]:
     sim = engine.sim
     scene = engine.scene
-    fluid = sim.solvers["fluid"]
+    water = sim.solvers["liquid"]
     rigid = sim.solvers["rigid"]
-    x = fluid.positions()
-    surface = stats["fluid"]["surface_height"]
+    x = water.positions()[water.flags() == 0]
+    surface = float(np.percentile(x[:, 2], 98)) + water.particle_radius()
     z = {k: v["position"][2] for k, v in stats["rigid"]["bodies"].items()}
     he = {b.name: b.half_extents[2] for b in scene.rigid_boxes}
     lo, hi = np.array(scene.tank.lo), np.array(scene.tank.hi)
     out = []
     out.append(("light box floats (top above surface)", z["light"] + he["light"] > surface, f"top {z['light'] + he['light']:.3f} m, surface {surface:.3f} m"))
+    # as heavy as water it has no level of its own: it drifts, and one that comes up shows its top for a moment
     out.append(("neutral box stays submerged off the floor",
-                z["neutral"] - he["neutral"] > 0.05 and z["neutral"] + he["neutral"] < surface + 0.03,
+                z["neutral"] - he["neutral"] > 0.05 and z["neutral"] + 0.25 * he["neutral"] < surface,
                 f"centre {z['neutral']:.3f} m"))  # fmt: skip
     out.append(("heavy box sinks to the floor", z["heavy"] - he["heavy"] < 0.05, f"bottom {z['heavy'] - he['heavy']:.3f} m"))
     out.append(("ordering light > neutral > heavy", z["light"] > z["neutral"] > z["heavy"], json.dumps({k: round(v, 3) for k, v in z.items()})))
     inside_tank = np.all((x >= lo - 1e-4) & (x[:, :2] <= hi[:2] + 1e-4).all(1)[:, None], axis=1)
-    out.append(("no fluid leaves the tank", bool(inside_tank.all()), f"{int((~inside_tank).sum())} outside"))
+    out.append(("no water leaves the tank", bool(inside_tank.all()), f"{int((~inside_tank).sum())} outside"))
     q = rigid.body_transforms()
     inside = 0
     for i, b in enumerate([b for b in scene.rigid_boxes]):
         c, quat = q[i, :3], q[i, 3:]
         lp = _rotate_inv(quat, x - c)
-        inside += int(np.all(np.abs(lp) < np.array(b.half_extents) - 0.25 * fluid.spacing, axis=1).sum())
-    out.append(("no fluid inside rigid bodies", inside == 0, f"{inside} particles"))
-    mean_rho = stats["fluid"]["mean_density"]
-    drift = abs(mean_rho - fluid.rho0) / fluid.rho0
-    out.append(("fluid volume drift < 2%", drift < 0.02, f"mean density {mean_rho:.1f} ({drift * 100:.2f}%)"))
+        inside += int(np.all(np.abs(lp) < np.array(b.half_extents) - 0.25 * water.c.dx, axis=1).sum())
+    out.append(("no water inside rigid bodies", inside == 0, f"{inside} particles"))
+    # the level the poured water and what the boxes push aside come to
+    pool = scene.liquid_bodies[0]
+    area = float(np.prod(hi[:2] - lo[:2]))
+    aside = sum(min(b.density / pool.density, 1.0) * 8 * float(np.prod(b.half_extents)) for b in scene.rigid_boxes)
+    level = float(np.prod(np.subtract(pool.hi, pool.lo))) / area + aside / area
+    out.append(("the water keeps its volume (level within a cell)", abs(surface - level) < water.c.dx, f"{surface:.3f} m, {level:.3f} m expected"))
     return out
 
 
@@ -89,7 +93,7 @@ def main(argv=None) -> int:
     ap.add_argument("--spacing", type=float, default=0.05)
     a = ap.parse_args(argv)
     engine, stats, elapsed = asyncio.run(run_gate(a.seconds, a.device, a.usd, a.spacing))
-    print(f"device {stats['device']}, {stats['fluid']['particles']} particles, {a.seconds:g} s simulated in {elapsed:.1f} s")
+    print(f"device {stats['device']}, {stats['liquid']['particles']} particles, {a.seconds:g} s simulated in {elapsed:.1f} s")
     ok = True
     for name, passed, detail in check(engine, stats):
         ok &= passed

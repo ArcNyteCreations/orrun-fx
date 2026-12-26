@@ -117,8 +117,6 @@ def loose(scene, snap, name: str) -> np.ndarray | None:
     rec = (getattr(snap, "mpm", None) or {}).get(name)
     if rec is not None:
         return np.asarray(rec[0])
-    if any(f.name == name for f in getattr(scene, "fluids", ())) and getattr(snap, "points", None) is not None:
-        return np.asarray(snap.points)
     if any(d.name == name for d in getattr(scene, "gas_domains", ())) and getattr(snap, "gas_points", None) is not None:
         return np.asarray(snap.gas_points)
     return None

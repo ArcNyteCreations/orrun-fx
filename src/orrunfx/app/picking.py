@@ -7,6 +7,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..scene.scene import TAP_FLOWS
+from .view_modes import water_dots
 from .viewport import quat_to_matrix
 
 
@@ -49,15 +50,11 @@ def object_boxes(scene, snapshot=None, hidden=()) -> list[tuple[str, np.ndarray,
         else:
             c, R = np.array(b.position, float), quat_to_matrix(np.array(b.start_turn()))
         out.append((b.name, np.asarray(c, float), R, np.array(b.half_extents, float)))
-    pts = getattr(snapshot, "points", None)
-    for f in scene.fluids:
-        if f.name in hidden:
-            continue
-        if pts is not None and len(pts):
-            lo, hi = pts.min(0), pts.max(0)
-        else:
-            lo, hi = np.array(f.lo, float), np.array(f.hi, float)
-        out.append((f.name, (lo + hi) / 2, np.eye(3), (hi - lo) / 2))
+    waters = [b for b in getattr(scene, "liquid_bodies", ()) if b.flow == "body" and b.name not in hidden]
+    now = water_dots(snapshot)[0] if len(waters) == 1 else ()  # (bodies of one solver mix: which is where is known only for one)
+    for b in waters:
+        lo, hi = (now.min(0), now.max(0)) if len(now) else (np.array(b.lo, float), np.array(b.hi, float))
+        out.append((b.name, (lo + hi) / 2, np.eye(3), (hi - lo) / 2))
     if getattr(scene, "forces", None):  # wind, vortex, magnet: a small box where the drawing starts
         from .force_view import places
 
@@ -97,15 +94,15 @@ def rides(scene, snapshot, boxes) -> dict[str, tuple[np.ndarray, np.ndarray]]:
 
 
 def pick(scene, snapshot, o, d, hidden=()) -> str | None:
-    """Name of the nearest object the ray hits. Rigid bodies win over fluid
+    """Name of the nearest object the ray hits. Rigid bodies win over water
     when both are hit, because a body inside the water is what you aimed at."""
     best = None
+    waters = {b.name for b in getattr(scene, "liquid_bodies", ()) if b.flow == "body"}
     for name, c, R, half in object_boxes(scene, snapshot, hidden):
         t = ray_obb(o, d, c, R, half)
         if t is None:
             continue
-        is_fluid = any(f.name == name for f in scene.fluids)
-        key = (is_fluid, t)
+        key = (name in waters, t)
         if best is None or key < best[0]:
             best = (key, name)
     return best[1] if best else None

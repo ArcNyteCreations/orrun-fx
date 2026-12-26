@@ -53,7 +53,7 @@ Orrun FX words used below:
 Blender panels: Transform, Delta Transform, Relations, Collections, Instancing, Motion Paths, Visibility, Viewport
 Display, Line Art, Shading, Light Linking, Custom Properties.
 
-Orrun FX today has no single "object" with a universal transform. Each object kind (rigid_box, breakable, fluid_block,
+Orrun FX today has no single "object" with a universal transform. Each object kind (rigid_box, breakable, liquid_body,
 garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). The Lens shows them as sections
 (Transform, Material, Fracture...). There is no multi-select yet (UI_DESIGN, "Many selected").
 
@@ -235,7 +235,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Soft body | Partial | See Soft Body modifier above. |
 | Fluid domain: liquid | Have | FLIP and liquid solver (`LIQUID.md`). |
 | Fluid domain: gas, fire, smoke | Have | Gas domain with fire, buoyancy, vorticity (`PYRO.md`). |
-| Fluid flow and effector objects | Have | `fluid_emitter`, `gas_source`, colliders. |
+| Fluid flow and effector objects | Have | the Water's inflow, `liquid_points`, `gas_source`, colliders. |
 | Fluid: whitewater, foam, spray, bubbles | Partial | Listed in `FEATURE_PARITY.md` section 6. Status of each Unverified. |
 | Fluid: mesh generation, particles, cache, adaptive domain | Partial | Cache and VDB export exist. Adaptive domain Unverified. |
 | Particles: emitter | Partial | Particle Source node. |

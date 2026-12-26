@@ -267,15 +267,7 @@ def grids_from_tilegrid(grid, channels: dict[str, str], translation_offset: floa
 
 def _centred(grid, name: str, axis: int) -> np.ndarray:
     """A staggered velocity component averaged to voxel centres, as (n, 8, 8, 8) tile blocks."""
-    if hasattr(grid, "centre_component"):  # the simkit engine (gas.vk) runs its own kernel
-        return grid.centre_component(name, axis)
-    import warp as wp
-
-    from .ops import k_centre_component
-
-    out = grid.add_field("_export")
-    wp.launch(k_centre_component, grid.threads, [grid.view, grid[name], axis, out], device=grid.device)
-    return grid.tile_values("_export")
+    return grid.centre_component(name, axis)
 
 
 class _Reader:

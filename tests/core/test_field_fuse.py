@@ -178,44 +178,6 @@ def test_frozen_liquid_becomes_one_solid_of_the_same_mass_at_the_solids_density(
         U.solid_from_points(np.zeros((0, 3)), np.zeros(0), AL.density, "none")
 
 
-@pytest.mark.serial
-def test_gate_poured_aluminium_cools_and_sets_as_the_energy_balance_says():
-    """A thin pool on a cold floor: Biot number 0.04, so the lumped answer holds; the pool sets when the heat
-    the floor and walls draw has taken its superheat and latent heat."""
-    import warp as wp
-
-    from orrunfx.scene.scene import FluidBlock, Scene, Tank
-    from orrunfx.solvers.sph_fluid import SPHFluidSolver
-
-    sp, size, depth, hc, t0, ta = 0.006, 0.048, 0.012, 600.0, 1000.0, 293.15
-    s = Scene()
-    s.tank = Tank((0, 0, 0), (size, size, 0.1))
-    s.fluids.append(FluidBlock("al", (0, 0, 0), (size, size, depth), spacing=sp, density=2375.0, viscosity=0.05,
-                               material="aluminium", temperature=t0, convection=0.0, emissivity=0.0, contact=hc))
-    f = SPHFluidSolver()
-    f.build(s, "cpu")
-    x = f.x.numpy()
-    touching = sum(int((x[:, k] < 0.75 * sp).sum()) for k in range(3))
-    touching += sum(int((size - x[:, k] < 0.75 * sp).sum()) for k in range(2))
-    area, mass = touching * sp * sp, f.n * f.mass
-    t1 = mass * AL.liquid_specific_heat / (hc * area) * math.log((t0 - ta) / (AL.melting_point - ta))
-    t2 = mass * AL.latent_heat / (hc * area * (AL.melting_point - ta))
-    fps = 24.0
-    sub = max(1, math.ceil(1 / fps / f.max_dt))
-    for _ in range(int((t1 + t2) * fps) + 1):
-        for _ in range(sub):
-            f.step(1 / fps / sub)
-        f.end_frame(1 / fps)
-    tf = f.freeze_times()
-    assert np.median(tf) == pytest.approx(t1 + 0.5 * t2, rel=0.1)  # half has set when half the latent heat left
-    assert abs(float(f.e.numpy().mean())) < 0.1 * AL.latent_heat  # the latent heat is gone by t1 + t2
-    xs = f.x.numpy()
-    for _ in range(sub * 6):  # set particles stay put
-        f.step(1 / fps / sub)
-    assert np.abs(f.x.numpy()[np.isfinite(tf)] - xs[np.isfinite(tf)]).max() == 0.0
-    del wp
-
-
 # -- nodes and commands -----------------------------------------------------------------------------------
 def test_weld_morph_and_ice_nodes_play_over_the_shot():
     e = Engine()
@@ -243,12 +205,12 @@ def test_weld_morph_and_ice_nodes_play_over_the_shot():
     assert "ice" in iced.tags
 
 
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.serial
 def test_field_harden_from_sim_turns_the_set_liquid_into_a_part():
     e = Engine()
     e.set_tank([0, 0, 0], [0.048, 0.048, 0.1])
-    e.create_object("fluid_block", "al", lo=[0, 0, 0], hi=[0.048, 0.048, 0.012], spacing=0.006, density=2375.0,
-                    viscosity=0.05)
+    e.create_object("liquid_body", "al", lo=[0, 0, 0], hi=[0.048, 0.048, 0.012], cell=0.006, density=2375.0)
     e.set_node_param("al", "material", "aluminium")
     e.set_node_param("al", "temperature", 940.0)
     e.set_node_param("al", "contact", 20000.0)
@@ -258,7 +220,9 @@ def test_field_harden_from_sim_turns_the_set_liquid_into_a_part():
     assert out["written"] and out["frozen"] > 0
     f = G.Graph(e.scene.graph).evaluate(out["node"], frame=24)["field"]
     V, T, _ = mesh(f, 96)
-    assert pieces(V, T) >= 1 and closed(T)
+    e2 = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    _, sides = np.unique(e2, axis=0, return_counts=True)
+    assert np.all(sides % 2 == 0)  # no open edge (set metal is rough: it may touch itself along one, which four share)
     assert volume(V, T) == pytest.approx(out["frozen_kg"] / AL.density, rel=0.03)
     assert f.tags[out["node"]]["material"] == "aluminium"
 

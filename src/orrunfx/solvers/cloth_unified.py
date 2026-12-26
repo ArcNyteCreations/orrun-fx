@@ -533,9 +533,6 @@ class UnifiedClothSolver(ClothSolver):
             s[self._blade_shapes, 1:4] = ASIDE
         self.core.set_shapes(s)
 
-    def graph_safe(self) -> bool:
-        return False  # host work every step (it reads and writes the Newton state)
-
     def step(self, dt: float) -> None:
         self.step_many(dt, 1)
 

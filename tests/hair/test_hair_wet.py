@@ -4,10 +4,9 @@ water bridges wet neighbours, and let go as they dry."""
 
 import numpy as np
 import pytest
-import warp as wp
+from orrunfx_testing import still_water
 from scipy.spatial import cKDTree
 
-from orrunfx.coupling.liquid import LiquidField
 from orrunfx.hair import Strands
 from orrunfx.hair.solver import FibreParams, FibreSolver
 
@@ -29,18 +28,16 @@ def _patch(g=6, n=16, length=0.15, spacing=0.006) -> Strands:
                    np.zeros((S, 3), np.float32), np.arange(S, dtype=np.int64))
 
 
-def _pool(z_top: float, sp: float = 0.01):
-    """Still water filling z < z_top as a particle lattice whose SPH density is the water's own."""
+def _pool(s: FibreSolver, z_top: float, sp: float = 0.01):
+    """Still water filling z < z_top as a particle lattice whose kernel density is the water's own."""
     g = np.arange(-0.1, 0.14, sp)
     X, Y, Z = np.meshgrid(g, g, np.arange(-0.3, z_top, sp))
-    x = wp.array(np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1).astype(np.float32), dtype=wp.vec3, device="cpu")
+    x = np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1).astype(np.float32)
     h = 2 * sp
-    grid = wp.HashGrid(64, 64, 64, device="cpu")
-    grid.build(x, h)
     d = np.arange(-3, 4) * sp
     r2 = (np.stack(np.meshgrid(d, d, d), -1).reshape(-1, 3) ** 2).sum(1)
-    s = (315 / (64 * np.pi * h**9) * np.clip(h * h - r2, 0, None) ** 3).sum()
-    return LiquidField(grid.id, x, wp.zeros_like(x), h, 1000.0 / s, 1000.0), grid
+    k = (315 / (64 * np.pi * h**9) * np.clip(h * h - r2, 0, None) ** 3).sum()
+    return still_water(s, x, np.zeros_like(x), h, 1000.0 / k)
 
 
 def _tightness(s: FibreSolver) -> float:
@@ -56,7 +53,7 @@ def test_wet_hair_clumps_out_of_the_water_and_lets_go_as_it_dries():
     for _ in range(12):
         s.step(1 / 24)
     dry = _tightness(s)
-    liquid, _grid = _pool(-0.05)
+    liquid = _pool(s, -0.05)
     s.set_liquid_field(liquid)
     for _ in range(12):
         s.step(1 / 24)
@@ -87,7 +84,7 @@ def test_hair_floats_in_water():
     params = FibreParams(hold=0.0, youngs_scale=1e-2)
     air = FibreSolver(lying(), params)
     water = FibreSolver(lying(), params)
-    liquid, _grid = _pool(0.05)  # all under water
+    liquid = _pool(water, 0.05)  # all under water
     water.set_liquid_field(liquid)
     for _ in range(6):
         air.step(1 / 24)
@@ -103,7 +100,7 @@ def test_hair_dipped_in_simulated_water_gets_wet():
 
     e = Engine()
     e.set_tank([-0.3, -0.3, 0.0], [0.3, 0.3, 0.6])
-    e.create_object("fluid_block", "water", lo=[-0.3, -0.3, 0.0], hi=[0.3, 0.3, 0.25], spacing=0.02)
+    e.create_object("liquid_body", "water", lo=[-0.3, -0.3, 0.0], hi=[0.3, 0.3, 0.25], cell=0.04)
     e.create_node("sphere_mesh", "body", {"radius": 0.1, "rows": 24, "columns": 48, "center": [0, 0, 0.45]})
     e.create_node("hair_roots", "roots", {"count": 100, "seed": 1})
     e.create_node("groom_fibres", "groom", {"kind": "hair", "length": 0.25})
@@ -115,7 +112,7 @@ def test_hair_dipped_in_simulated_water_gets_wet():
     e.connect("body", "geometry", "mane", "body")
     e._edit("hair solver", lambda g: e._ensure_solver(g, "hair"))
     e.connect("mane", "objects", Graph(e.scene.graph).solver_node("hair"), "objects")
-    e.set_coupling("fluid", "hair", "field")
+    e.set_coupling("liquid", "hair", "field")
     e.step(12)
     st = e.get_scene_stats()["hair"]["objects"]["mane"]
     assert st["wet_points"] > 50 and st["max_wetness"] > 0.99

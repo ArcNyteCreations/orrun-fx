@@ -37,6 +37,16 @@ def _free_new_windows():
     yield from free_windows_made_here()
 
 
+@pytest.fixture
+def undrawn_water(vulkan, monkeypatch):
+    """For window tests that load a tank but look at the window, not the water: it is simulated, without the surface the
+    viewport would draw. On a processor each picture with water takes 2 s instead of 0.3 s, and a window draws all the time.
+    (Water in the viewport: test_vk_viewport, test_final_render, test_status_and_picture, test_snapshot_view.)"""
+    from orrunfx.solvers.liquid import LiquidSolver
+
+    monkeypatch.setattr(LiquidSolver, "surface_stores", lambda self: {})
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
     """A failed test's traceback keeps its frames, and with them its windows, models and engines, alive in
@@ -69,3 +79,10 @@ def _drop_locals(tb) -> None:
 def pytest_configure(config):
     config.addinivalue_line("markers", "shipped_defaults: an app test that keeps the shipped sim-process and "
                             "geometry-thread defaults (see _in_process_defaults)")
+
+
+@pytest.fixture
+def software_view(monkeypatch):
+    """Windows made in this test draw with the simple software view. (Set while the test runs, never when a file is
+    imported: that reached every other test of the process, whose windows then had no Vulkan view.)"""
+    monkeypatch.setenv("ORRUNFX_VIEWPORT", "software")

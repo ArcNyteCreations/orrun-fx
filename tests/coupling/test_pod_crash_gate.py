@@ -40,7 +40,7 @@ def test_pod_pieces_do_not_overlap():
 
 def test_liquid_starts_inside_the_hull():
     s = P.hull_scene(COARSE)
-    f = s.fluids[0]
+    f = s.liquid_bodies[0]
     bed = next(b for b in s.rigid_boxes if b.name == "bed")
     top = bed.position[2] + bed.half_extents[2]
     L, W, H = P.INNER

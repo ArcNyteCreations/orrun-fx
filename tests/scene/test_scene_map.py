@@ -27,7 +27,7 @@ def _town(n: int, seed: int = 1) -> list[SM.Proxy]:
     out.append(SM.Proxy("Pod", "rigid_box", SM.box([-20, -20, 0], [-18, -18, 2])))
     out.append(SM.Proxy("rubble", "breakable", SM.box([-15, -20, 0], [-14, -19, 1])))
     out.append(SM.Proxy("far rubble", "breakable", SM.box([400, 400, 0], [401, 401, 1])))
-    out.append(SM.Proxy("lake", "fluid_block", SM.box([-50, -50, -1], [50, 50, 1])))
+    out.append(SM.Proxy("lake", "liquid_body", SM.box([-50, -50, -1], [50, 50, 1])))
     return out
 
 
@@ -50,7 +50,7 @@ def test_proxy_boxes_match_the_objects_data():
         if p.kind == "rigid_box":
             np.testing.assert_allclose((p.lo + p.hi) / 2, o.position, atol=1e-9)
             np.testing.assert_allclose((p.hi - p.lo) / 2, o.half_extents, atol=1e-9)
-        elif p.kind == "fluid_block":
+        elif p.kind == "liquid_body":
             np.testing.assert_allclose(p.lo, o.lo)
             np.testing.assert_allclose(p.hi, o.hi)
 
@@ -196,7 +196,7 @@ def test_filters_by_name_type_and_height():
     assert [p.name for p in SM.matches(items, "ship")] == ["Ship"]
     assert {p.name for p in SM.matches(items, "above:100")} == {"Ship"}
     assert "Ship" not in {p.name for p in SM.matches(items, "below:100")}
-    assert {p.kind for p in SM.matches(items, "type:fluid")} == {"fluid_block"}
+    assert {p.kind for p in SM.matches(items, "type:fluid")} == {"liquid_body"}
     assert {p.kind for p in SM.matches(items, "type:rigid_box")} == {"rigid_box"}
 
 

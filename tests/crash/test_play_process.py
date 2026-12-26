@@ -8,10 +8,16 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from orrunfx.app.snapshot import snapshot  # noqa: E402
 from orrunfx.app.worker import SimWorker  # noqa: E402
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 
 pytestmark = pytest.mark.timeout(600)
+
+
+def water(snap) -> np.ndarray:
+    """The cells a frame's water is in and how fast it goes there: any particle elsewhere changes them."""
+    return np.concatenate([np.column_stack([f["cells"], f["velocity"]]) for f in snap.flows.values()])
 
 
 def _step(w, frames):
@@ -40,7 +46,7 @@ def test_play_matches_in_process_and_an_edit_starts_again_in_the_same_process():
     try:
         assert _step(w, 3)["frame"] == 3
         assert [f.frame for f in frames] == [1, 2, 3]
-        assert np.array_equal(frames[-1].points, ref.sim.solvers["fluid"].positions())
+        assert np.array_equal(water(frames[-1]), water(snapshot(ref)))
         assert e.sim is None  # the app's process never built the sim
         first = w.live
         _step(w, 1)
@@ -53,7 +59,7 @@ def test_play_matches_in_process_and_an_edit_starts_again_in_the_same_process():
         assert w.live is first and first.proc.pid == pid and frames[-1].frame == 1
         ref.translate_object("heavy", [0.05, 0.0, 0.0])
         ref.step(1)
-        assert np.array_equal(frames[-1].points, ref.sim.solvers["fluid"].positions())  # the edited scene
+        assert np.array_equal(water(frames[-1]), water(snapshot(ref)))  # the edited scene
         assert w._run("reset", {})["frame"] == 0
     finally:
         w.shutdown()

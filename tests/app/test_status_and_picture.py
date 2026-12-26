@@ -14,17 +14,17 @@ import pytest
 
 @pytest.mark.usefixtures("vulkan")
 def test_an_edit_keeps_the_water_on_screen(app, w):
-    w.load_preset("fluid_tank_gate")
+    w.load_preset("fluid_tank_gate", spacing=0.12)
     settle(app, w)
-    n = len(w.viewport.snapshot.points)
+    assert w.viewport.snapshot.liquid_surfaces
     seen, was = [], w.viewport.set_snapshot
-    w.viewport.set_snapshot = lambda s: (seen.append(0 if s is None or s.points is None else len(s.points)), was(s))
+    w.viewport.set_snapshot = lambda s: (seen.append(bool(s is not None and s.liquid_surfaces)), was(s))
     w._graph_edit("set_node_param", node="heavy", param="density", value=4000.0)
     settle(app, w)
-    assert seen and min(seen) == n, seen
+    assert seen and all(seen), seen
     w._resim = {}
-    start = replace(w.viewport.snapshot, points=None, speeds=None)
-    assert w._keep_flowing(start).points is w.viewport.snapshot.points
+    start = replace(w.viewport.snapshot, liquid_surfaces={})
+    assert w._keep_flowing(start).liquid_surfaces is w.viewport.snapshot.liquid_surfaces
 
 
 def test_ready_waits_for_the_picture(app, w, monkeypatch):

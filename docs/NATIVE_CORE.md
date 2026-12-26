@@ -161,7 +161,7 @@ scheduler, coupler and every solver (and the Orrun FX, Newton and splatchar obje
 Warp array, numpy array and plain number by its attribute path, so solvers need no checkpoint code. Arrays
 that did not change since the last checkpoint are not written again. `Engine.recover` builds the sim, cooks
 one frame and writes the last checkpoint back: the run carries on **bit for bit** as if it never stopped
-(tested on rigid bodies with sleeping islands, SPH, VBD cloth, metal sheets, gas with growing tiles, and
+(tested on rigid bodies with sleeping islands, Water, VBD cloth, metal sheets, gas with growing tiles, and
 characters). A solver that keeps its state in another process (ZOZO) sets `checkpointable = False`; such a
 sim records frames but restarts from frame 0 after a crash. An object can define `after_restore()` for state
 it derives from its arrays.
@@ -207,9 +207,8 @@ thread; baking again carries on from its last checkpoint. After a crash of the w
 moves the bake cache to the new session (`recovery.adopt_cache`), so baking again carries on there too
 (`tests/crash/test_kill_app_mid_bake.py`, on the CPU and on CUDA in `gpu-tests`; docs/handoff/KILL_TEST.md).
 
-A frame carries at most `ORRUNFX_VIEW_POINTS` (2M) fluid particles to the viewport: past it every k-th particle
-is gathered on the solver's device with its speed (`app/snapshot.fluid_view`), so a big fluid never copies all
-positions and velocities to the host each frame. Solvers and caches keep every particle.
+A frame carries at most `ORRUNFX_VIEW_POINTS` (2M) particles of a body to the viewport: past it every k-th particle.
+Solvers and caches keep every particle.
 
 ## Level of detail
 
@@ -394,7 +393,7 @@ cut into chunks of 65,536 elements (`CHUNK`), so no Warp array nears its 2^31 li
   view. A full disk keeps chunks in RAM and sets `warning`; nothing is lost.
 - **`plan_memory`**: before a big job, says whether it fits in RAM, VRAM and free disk, with a plain reason when
   it doesn't (lower the detail, simulate a smaller region, free disk).
-- **`native.morton_order`**: Z-order sort, so chunks of sorted particles are compact boxes (SPH collider
+- **`native.morton_order`**: Z-order sort, so chunks of sorted particles are compact boxes (once the particle fluid's collider
   BVH and view relevance per chunk).
 
 The sparse-solver work (docs/SPARSE_SOLVERS.md) maps its sleep flags onto chunk state and its view-driven

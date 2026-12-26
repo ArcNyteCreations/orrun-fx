@@ -14,7 +14,7 @@ clock (`coupling/scheduler.py`) and the pairs below are connected by default. A 
 | Cloth in water and against sand | both ways (in water as a porous sheet) | `solvers/liquid.py`, `solvers/mpm.py` |
 | Hair in smoke and wind | one way: it is blown | `hair/solver_slang.py` |
 | Hair in water | one way: it gets wet, floats and is carried; the water does not feel it | `hair/wet.py` |
-| Force objects (wind, vortex, magnet, push, spring...) | one way, on every solver in the table but the old SPH fluid ([FORCES.md](FORCES.md)) | `coupling/forces.py`, `solvers/forces.py` |
+| Force objects (wind, vortex, magnet, push, spring...) | one way, on every solver in the table ([FORCES.md](FORCES.md)) | `coupling/forces.py`, `solvers/forces.py` |
 | Cloth on hair | both ways with a cloth solver that takes forces | `hair/cloth_contact.py` |
 
 Cloth in water pushes on the water that is really there: each point's push is shared out by the water its neighbouring

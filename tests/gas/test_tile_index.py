@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The gas tile index (docs/plans/sims-gas-b2a.md): the hash of active tiles and each slot's 26-neighbour table
-find exactly the slots the host finds, in both engines, for stencil lookups, back-traces that leave the tile by
+find exactly the slots the host finds, in the engine and in the Warp grid cloth reads, for stencil lookups, back-traces that leave the tile by
 more than one tile, tiles far apart and the multigrid levels; and the index grows with the tiles, not the space
 between them."""
 
@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import warp as wp
 
-from orrunfx.gas.grid import GridView, TileGrid, index, voxel_of
+from orrunfx.gas.grid import GridView, TileGrid, index
 from orrunfx.gas.tiles import NBR, OFFSETS, build_hash, hash_lookup, tile_hash
 
 wp.config.quiet = True
@@ -73,7 +73,8 @@ def test_neighbour_table_follows_adds_and_removes():
 @wp.kernel
 def _probe(g: GridView, steps: wp.array(dtype=wp.vec3i), m: int, out: wp.array(dtype=wp.int32)):
     t = wp.tid()
-    n, i, j, k = voxel_of(g, t)
+    tile, v = g.slot_coord[g.active[t // 512]], t % 512
+    i, j, k = tile[0] * 8 + (v >> 6), tile[1] * 8 + ((v >> 3) & 7), tile[2] * 8 + (v & 7)
     for q in range(m):
         o = steps[q]
         out[t * m + q] = index(g, i + o[0], j + o[1], k + o[2])

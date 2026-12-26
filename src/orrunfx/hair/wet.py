@@ -2,10 +2,9 @@
 """Wet hair (docs/HAIR.md, H7d): fibres in a liquid get wet, are carried and buoyed by it, come out heavy and
 clumped, and let go again as they dry.
 
-Read only on the liquid side (``coupling.liquid.LiquidField``: the particle solver's positions, velocities and
-neighbour grid). Per fibre point and substep:
+Read only on the liquid side (``coupling.liquid.CoreLiquid``: the water's positions and velocities). Per fibre point and substep:
 
-- *Immersion* phi, the liquid's SPH density there over its rest density (0 dry air .. 1 under water), and the
+- *Immersion* phi, the density of the liquid's particles there over its rest density (0 dry air .. 1 under water), and the
   liquid's velocity there (the same kernel's weighted mean).
 - *Drag and buoyancy* under water: the thin-cylinder drag of hair/solver.py's air with water's density and
   viscosity (White's Cd = 1 + 10 Re^-2/3, implicit), and Archimedes' lift rho_w / rho_f of gravity, both times phi.

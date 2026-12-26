@@ -70,7 +70,7 @@ def fuzzy_score(query: str, text: str) -> float | None:
 SYNONYMS = {
     **dict.fromkeys(("garment", "garments", "clothes", "clothing", "shirt", "dress", "tunic", "sew", "sewing",
                      "tailor", "fabric", "textile", "outfit", "costume"), ("cloth", "pattern", "seam", "tunic", "dress")),
-    **dict.fromkeys(("water", "liquid", "ocean", "splash", "wave"), ("fluid", "splash", "dam")),
+    **dict.fromkeys(("water", "liquid", "ocean", "splash", "wave"), ("water", "splash", "dam")),
     **dict.fromkeys(("faucet", "pipe", "pour", "inflow", "sprinkler", "fountain", "emitter"), ("tap", "hose", "shower", "burst")),
     **dict.fromkeys(("outflow", "sink", "plughole", "suck", "suction", "intake"), ("drain", "pump")),
     **dict.fromkeys(("cloud", "clouds", "sky", "fog", "storm", "puddle", "puddles", "wet"), ("weather",)),

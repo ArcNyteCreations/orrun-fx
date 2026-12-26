@@ -6,11 +6,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import warp as wp
 
 pytest.importorskip("slangpy")
 
-from orrunfx.coupling.liquid import LiquidField  # noqa: E402
+from orrunfx_testing import still_water  # noqa: E402
+
 from orrunfx.hair.cloth_contact import ClothContact  # noqa: E402
 from orrunfx.hair.contact import ContactParams  # noqa: E402
 from orrunfx.hair.solver import FibreParams, FibreSolver, SdfGrid  # noqa: E402
@@ -95,15 +95,11 @@ def test_the_same_in_water():
     P = tuft().grid().reshape(-1, 3)
     lo, hi = P.min(0) - 0.03, P.max(0) + 0.03
     x = np.random.default_rng(0).uniform(lo, hi, (4000, 3)).astype(np.float32)
-    keep = {}
 
     def soak(s, f):
         if f == 0:
-            keep["x"] = pts = wp.array(x, dtype=wp.vec3, device="cpu")
-            keep["g"] = g = wp.HashGrid(64, 64, 64, device="cpu")
-            g.build(pts, 0.02)
-            v = wp.array(np.tile(np.float32([0.3, 0.1, 0.0]), (len(x), 1)), dtype=wp.vec3, device="cpu")
-            s.set_liquid_field(LiquidField(g.id, pts, v, 0.02, 1000.0 * float(np.prod(hi - lo)) / len(x), 1000.0))
+            v = np.tile(np.float32([0.3, 0.1, 0.0]), (len(x), 1))
+            s.set_liquid_field(still_water(s, x, v, 0.02, 1000.0 * float(np.prod(hi - lo)) / len(x)))
 
     s = run(FibreParams(air=1.0), soak, frames=4)
     assert np.allclose(WARP["water_wet"], s.wet.wetness(s.S, s.n), atol=1e-5) and WARP["water_wet"].max() > 0.9

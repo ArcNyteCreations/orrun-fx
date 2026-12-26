@@ -148,8 +148,8 @@ def _euler(deg) -> np.ndarray:
 def gather(engine) -> dict:
     """What is in the scene right now, as plain arrays: the one place that knows how solvers store state."""
     scene, sim = engine.scene, engine.sim
-    out = {"boxes": [], "particles": None, "speeds": None, "spacing": 0.04, "cloth": [], "colliders": [],
-           "fluid_blocks": [], "warnings": []}  # fmt: skip
+    out = {"boxes": [], "particles": None, "speeds": None, "radius": 0.0, "cloth": [], "colliders": [],
+           "water_blocks": [], "warnings": []}  # fmt: skip
     solvers = sim.solvers if sim is not None else {}
     # rigid boxes: simulated transforms when built, start poses otherwise
     rigid = solvers.get("rigid")
@@ -169,13 +169,14 @@ def gather(engine) -> dict:
             k = b.keys[0]
             out["boxes"].append((b.name, np.asarray(b.half_extents, float), np.asarray(k.position, float),
                                  _euler(getattr(k, "rotation", (0, 0, 0))), COLLIDER))  # fmt: skip
-    fluid = solvers.get("fluid")
-    if fluid is not None:
-        out["particles"] = np.asarray(fluid.positions())
-        out["speeds"] = np.linalg.norm(fluid.v.numpy(), axis=1)
-        out["spacing"] = scene.fluids[0].spacing if scene.fluids else 0.04
+    water = solvers.get("liquid")
+    if water is not None:
+        here = water.flags() < 2
+        out["particles"] = np.asarray(water.positions())[here]
+        out["speeds"] = np.linalg.norm(water.velocities()[here], axis=1)
+        out["radius"] = water.particle_radius()
     else:
-        out["fluid_blocks"] = [(f.name, np.asarray(f.lo, float), np.asarray(f.hi, float)) for f in scene.fluids]
+        out["water_blocks"] = [(b.name, np.asarray(b.lo, float), np.asarray(b.hi, float)) for b in scene.liquid_bodies if b.flow == "body"]
     cloth = solvers.get("cloth")
     if cloth is not None:
         try:
@@ -308,7 +309,7 @@ def _bounds(scene, g) -> tuple[np.ndarray, np.ndarray]:
         pts += list((_CORNERS * half) @ R.T + pos)
     if g["particles"] is not None and len(g["particles"]):
         pts += [g["particles"].min(0), g["particles"].max(0)]
-    for _, lo, hi in g["fluid_blocks"]:
+    for _, lo, hi in g["water_blocks"]:
         pts += [lo, hi]
     for _, p, _t, _c in g["cloth"] + g["colliders"] + g.get("models", []):
         if len(p):
@@ -433,7 +434,7 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
             s = float(sh[i])
             items.append((float(depth[i]), sxy[i], QColor.fromRgbF(base.redF() * s, base.greenF() * s, base.blueF() * s),
                           edge))  # fmt: skip
-    for name, flo, fhi in g["fluid_blocks"]:  # fluid not built yet: its block, see-through
+    for name, flo, fhi in g["water_blocks"]:  # water not built yet: its block, see-through
         half, pos = (fhi - flo) / 2, (fhi + flo) / 2
         world = _CORNERS * half + pos
         xy, z = cam.project(world)
@@ -450,7 +451,7 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
         xy, z = cam.project(parts[sel])
         sp = g["speeds"][sel] if g["speeds"] is not None else np.zeros(len(sel))
         fc = QColor(FLUID)
-        r_world = 0.45 * g["spacing"] * (1 + 0.6 * (len(parts) > MAX_PARTICLES))
+        r_world = g["radius"] * (1 + 0.6 * (len(parts) > MAX_PARTICLES))
         for i in np.nonzero(z > 0.01)[0]:
             t = min(1.0, float(sp[i]) / 1.5)
             col = QColor.fromRgbF(min(1.0, fc.redF() + (1 - fc.redF()) * t * 0.8),
@@ -481,13 +482,13 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
         for name, pts, _t, _c in g["cloth"]:
             if len(pts):
                 named.append((name, pts[np.argmax(pts[:, 2])]))
-        for name, flo, fhi in g["fluid_blocks"]:
+        for name, flo, fhi in g["water_blocks"]:
             named.append((name, (flo + fhi) / 2))
         for name, pts, _n, _c in g.get("models", []):
             if len(pts):
                 named.append((name, pts[np.argmax(pts[:, 2])]))
-        if parts is not None and len(parts) and scene.fluids:
-            named.append((scene.fluids[0].name, parts[np.argmax(parts[:, 2])]))
+        if parts is not None and len(parts) and scene.liquid_bodies:
+            named.append((scene.liquid_bodies[0].name, parts[np.argmax(parts[:, 2])]))
         placed: list[QRectF] = []
         for name, at in named[:60]:
             xy, z = cam.project([at])
@@ -522,9 +523,9 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
     if scene.rigid_boxes:
         counts.append(f"{len(scene.rigid_boxes)} rigid")
     if parts is not None and len(parts):
-        counts.append(f"{len(parts):,} fluid particles")
-    elif scene.fluids:
-        counts.append(f"{len(scene.fluids)} fluid (not built)")
+        counts.append(f"{len(parts):,} water particles")
+    elif g["water_blocks"]:
+        counts.append(f"{len(g['water_blocks'])} water (not built)")
     n_cloth = sum(1 for *_x, colour in g["cloth"] if colour not in (SKIN, MODEL))
     n_char = sum(1 for *_x, colour in g["cloth"] if colour == SKIN)
     shown = [m[0] for m in g.get("models", [])] + [c[0] for c in g["cloth"] if c[3] == MODEL]

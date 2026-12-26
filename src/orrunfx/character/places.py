@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial import KDTree
 
-NOT_SOLID = ("fluid_block", "gas_domain", "gas_source", "mpm_domain", "weather", "force", "hair", "garment", "strap")
+NOT_SOLID = ("liquid_body", "gas_domain", "gas_source", "mpm_domain", "weather", "force", "hair", "garment", "strap")
 CELL = 0.02  # metres between the points an object's top is read at
 LEVEL = 0.025  # metres a seat may be uneven either way
 MESH_CELLS = 96  # along a shape's longest side when it is read

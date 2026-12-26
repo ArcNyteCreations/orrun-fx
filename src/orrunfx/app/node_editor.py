@@ -2792,8 +2792,7 @@ class NodeView(QGraphicsView):
             if not sel or len(sel) == 1:
                 m.addAction("Arrange Nodes   L", self.tidy)
         extras = [a for a in m.actions() if a.text() != title]  # selection and network rows hide while typing
-        types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"},
-                                    "fluid_block": {"label": "Fluid Block", "category": "source"}}
+        types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"}}
         if kind is not None:  # a wire dropped on empty space: only nodes that take it
             m.addAction(f"Nodes that take {WIRE_HELP.get(kind, kind)}").setEnabled(False)
             types = {k: t for k, t in types.items() if any(i.get("type") == kind for i in t.get("inputs", ()))}

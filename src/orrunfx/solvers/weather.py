@@ -159,9 +159,6 @@ class WeatherSolver:
             rain, snow = np.maximum(fell[..., 0], 0.0), np.maximum(fell[..., 1], 0.0)
         self.g.step(t, rain, snow, self.celsius, self.wind, 9.0 if self.w.fall == "rain" else 10.0, 1.2)
 
-    def graph_safe(self) -> bool:
-        return False
-
     # -- what is drawn ---------------------------------------------------------------------------------------------
     def volume(self, full: bool = False, shot_time: float | None = None) -> dict | None:
         """The clouds as a volume (weather/look.py), the ready-made ones that cover the sky included (weather/cover.py);

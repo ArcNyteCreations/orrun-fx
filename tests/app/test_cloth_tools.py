@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("ORRUNFX_VIEWPORT", "software")
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -33,7 +32,7 @@ def settle(app, w, timeout=60):
 
 
 @pytest.fixture
-def window(app):
+def window(app, software_view):
     e = Engine()
     e.new_scene("cloth_gate")
     w = MainWindow(engine=e, end_frame=24)

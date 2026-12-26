@@ -424,11 +424,11 @@ air warms hair but singes nothing.
 Known limits: burning hair does not feed fuel or heat back to the gas yet. Char does not make fibres brittle, and
 singed tips do not break off.
 
-**H7d, wet hair (built).** Couple the fluid solver into the hair solver with a field wire
-(`set_coupling fluid hair field`). The particle liquid shares its positions, velocities and neighbour grid
-(`SPHFluidSolver.liquid_field()` -> `coupling.liquid.LiquidField`, read only). For every fibre point and substep,
+**H7d, wet hair (built).** Couple the liquid solver into the hair solver with a field wire
+(`set_coupling liquid hair field`). The Water shares its positions, velocities and neighbour grid
+(`LiquidSolver.liquid_field()` -> `coupling.liquid.CoreLiquid`, read only). For every fibre point and substep,
 `hair/wet.py` does the following:
-- *Immersion.* phi is the liquid's SPH density at the point over its rest density, and the water velocity is the
+- *Immersion.* phi is the density of the liquid's particles (a smooth kernel) at the point over its rest density, and the water velocity is the
   same kernel's weighted mean.
 - *Under water.* Archimedes' lift (rho_w / rho_f of gravity: keratin weighs 23% of its air weight) and the thin
   cylinder drag of the air model with water's density and viscosity, both scaled by phi.
@@ -447,7 +447,7 @@ Gates (tests/hair/test_hair_wet.py):
 - Out of the water the tips clump 3.7 times tighter than dry, with the gate at 3x.
 - Once dry, the clumps open back to the dry spacing, within 5%.
 - Soft fibres held out sideways droop under 40% as far under water as in air.
-- Slow test: hair dipped into a simulated SPH pool gets wet below the waterline and stays dry above it.
+- Slow test: hair dipped into a simulated pool gets wet below the waterline and stays dry above it.
 
 Known limits: the water is not pushed aside by the hair and does not lose the water the hair carries away.
 

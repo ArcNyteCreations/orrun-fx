@@ -950,7 +950,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _draw_mpm_surfaces(self) -> None:
         """Sand, snow and mud as their surfaces' bricks, each body in its material's colour; Lit adds the
         material's roughness and mottles it towards its second colour. Then sand's render grains over them."""
+        dotted = getattr(self.snapshot, "liquid_surfaces", None) if len(self._water_dots()[0]) else None
         for live, (rgb, rgb2, rough) in self.mpm_lives():  # (the shaders take display colours: gamma 2.2)
+            if dotted and live.node in dotted:
+                continue
             c1, c2 = _gamma(rgb), _gamma(rgb2)
             ex = self._mpm_extra(live.node)
             look = (rough, *ex["mottle"][:2], c2, (ex["f0"], ex["micro"][0], ex["glints"], ex["micro"][1]), ex["wrap"])
@@ -1366,20 +1369,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             b = (np.minimum(b[0], rb[0]), np.maximum(b[1], rb[1]))
         return b
 
-    def fluid_points(self):
-        """(count, radius, points) of the liquid for Lit (0 when hidden or none)."""
-        snap = self.snapshot
-        if not self.show_particles or snap is None or snap.points is None or not len(snap.points):
-            return 0, 0.0, None
-        if self.scene is not None and any(f.name in self.undrawn for f in self.scene.fluids):
-            return 0, 0.0, None
-        pos = snap.points
-        off = self.ghost_offset(self.scene.fluids[0].name) if self.scene is not None and self.scene.fluids else None
-        if off is not None:
-            pos = pos + off
-        spacing = self.scene.fluids[0].spacing if self.scene and self.scene.fluids else 0.04
-        return len(pos), 0.5 * spacing, np.asarray(pos, np.float32)
-
     def grain_points(self) -> list:
         """[(points, radius, colour)] of each shown MPM body (sand, snow, mud) drawn as grains: those without a surface."""
         snap = self.snapshot
@@ -1459,23 +1448,25 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.raster.spheres(pos, values, radius * k, flat or deep, foam, view[:3, :3] @ np.asarray(light),
                              mode=mode, rng=rng, alpha=alpha)
 
-    def _draw_particles(self, view, light):
+    def _water_dots(self) -> tuple:
+        """(places, radius, values) of the dots that stand for the water where numbers say more than its surface, which is not drawn
+        then: how fast it goes (Heatmap's speed), and a hot liquid's particles (Heatmap's temperature, and Debug)."""
         snap = self.snapshot
-        if snap is None or snap.points is None or not len(snap.points):
-            return
-        if self.scene is not None and any(f.name in self.undrawn for f in self.scene.fluids):
-            return
-        pos = snap.points
-        off = self.ghost_offset(self.scene.fluids[0].name) if self.scene is not None and self.scene.fluids else None
-        if off is not None:
-            pos = pos + off
-        spd = snap.speeds if snap.speeds is not None else np.zeros(len(pos))
-        if self.shading == "heatmap" and self.heat_quantity == "temperature" and "particles" in self.heat()[0]:
-            spd = np.asarray(self.heat()[0]["particles"], np.float32)  # degrees C, not m/s
-        spacing = self.scene.fluids[0].spacing if self.scene and self.scene.fluids else 0.04
-        deep = (0.18, 0.56, 0.95)
-        foam = (0.85, 0.95, 1.0) if self.shading == "debug" else deep
-        self._sprites(pos, spd, 0.5 * spacing, deep, foam, "fluid", "particles", view, light)
+        none = np.zeros((0, 3), np.float32), 0.0, np.zeros(0, np.float32)
+        if snap is None or self.shading not in ("heatmap", "debug"):
+            return none
+        if self.scene is not None and any(b.name in self.undrawn for b in self.scene.liquid_bodies):
+            return none
+        if self.shading == "debug":
+            return none if snap.points is None else (snap.points, snap.points_size, np.zeros(len(snap.points), np.float32))
+        values = self.heat()[0].get("particles")
+        return none if values is None else (*VM.water_dots(snap, self.heat_quantity), np.asarray(values, np.float32))
+
+    def _draw_particles(self, view, light):
+        dots, size, values = self._water_dots()
+        if len(dots):
+            deep = (0.18, 0.56, 0.95)
+            self._sprites(dots, values, size, deep, deep, "fluid", "particles", view, light)
 
     def _draw_mpm(self, view, light):
         """Sand, snow and mud grains, each body in its material's colour."""

@@ -4,16 +4,23 @@ the hair and the line in the video."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import numpy as np
 import pytest
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from orrunfx.character import face as F
 from orrunfx.character import hairdo as H
 from orrunfx.character import person as P
 from orrunfx.core.commands import CommandError, Engine
+from orrunfx.flesh import setup
+from orrunfx.flesh.model import TissueSettings
 from orrunfx.hair.field import MeshSurface
+from orrunfx.scene.scene import Character
+from orrunfx.solvers.character import load_character
 
 
 @pytest.fixture(scope="module")
@@ -63,6 +70,35 @@ def test_no_skin_under_the_clothes(girl):
     low, high = hip[2] - 0.25 * (hip[2] - knee[2]), shoulder[2] - 0.02
     trunk = (skin[:, 2] > low) & (skin[:, 2] < high) & (np.abs(skin[:, 0]) < 0.9 * abs(shoulder[0]))
     assert not trunk.any()
+
+
+def test_simulated_flesh_is_for_grown_ups(girl, scene):
+    """The bones and muscles are an adult's: a child is refused before anything is worked out."""
+    package = girl[0]
+    ch = load_character(scene.scene.characters[0])
+    assert "child" in setup.refusal(ch, package)
+    with pytest.raises(ValueError, match="child"):
+        setup.prepare(ch, package, TissueSettings())
+    with pytest.raises(CommandError, match="child"):
+        scene.flesh_setup("Girl")
+    assert not setup.folder(package).exists()
+
+
+def test_a_dressed_grown_up_has_a_closed_body_to_fill(girl, tmp_path):
+    """No skin is kept under the clothes, so the flesh is made in the body the person was made from."""
+    (tmp_path / "person.json").write_text(json.dumps(dataclasses.asdict(P.Spec(age=30))), encoding="utf-8")
+    ch = load_character(Character("Ann", girl[0]))  # (only the joints' names are asked of it)
+    points, faces, ji, jw, rigged = setup.surface(ch, str(tmp_path / "person.usda"))
+    edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1)
+    links = coo_matrix((np.ones(len(edges)), edges.T), shape=(len(points),) * 2)
+    size = np.bincount(connected_components(links, directed=False)[1])
+    assert size.max() > 0.9 * len(points)
+    names = list(ch.skeleton.joints)
+    np.testing.assert_allclose(jw.sum(1), 1, atol=1e-6)
+    foot = points[:, 2] < 0.03  # its weights name the character's own joints: the soles go with joints down there
+    sole = np.unique(ji[foot, jw[foot].argmax(1)])
+    assert (np.asarray(ch.skeleton.bind)[sole, 2, 3] < 0.15).all(), [names[i] for i in sole]
+    assert len(rigged.joints) == len(rigged.bind)
 
 
 @pytest.mark.parametrize("sex", P.SEXES)

@@ -107,7 +107,7 @@ def make_viewport(app, show):
     v.resize(800, 500)
     v.show()
     pts, tris = tetra()
-    v.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    v.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
     v.character_show = show
     v.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": pts, "triangles": tris},
                                                        "surfels": surfels(), "source": "core"}}))
@@ -178,7 +178,7 @@ def test_final_output_picks_between_the_two_outputs(app):
     assert not p.final_buttons["surfels"].isEnabled() and p.final_note.isVisible()
 
 
-@pytest.mark.usefixtures("vulkan")
+@pytest.mark.usefixtures("undrawn_water")
 def test_imported_character_draws_in_the_window(app):
     pytest.importorskip("pxr")
     from orrunfx.app.main_window import MainWindow

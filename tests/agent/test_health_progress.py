@@ -7,6 +7,7 @@ import asyncio
 
 from mcp import Client
 
+import numpy as np
 import pytest
 
 from orrunfx.core import progress
@@ -32,7 +33,7 @@ def test_a_good_run_is_ok_and_has_numbers():
     e.step(6)
     h = e.sim_health()
     assert h["verdict"] == "ok", h["issues"]
-    assert h["frame"] == 6 and h["solvers"]["fluid"]["particles"] > 0
+    assert h["frame"] == 6 and h["solvers"]["liquid"]["particles"] > 0
     assert set(h["solvers"]["rigid"]["bodies"]) == {"light", "neutral", "heavy"}
 
 
@@ -54,10 +55,10 @@ def test_a_body_through_the_floor_is_a_problem_with_a_hint():
 def test_leaked_fluid_is_a_problem():
     e = gate()
     e.step(1)
-    f = e.sim.solvers["fluid"]
-    x = f.x.numpy()
+    f = e.sim.solvers["liquid"]
+    x = np.array(f.c.read("x"), np.float32)
     x[: len(x) // 4, 0] += 10.0  # a quarter of the water outside the tank
-    f.x.assign(x)
+    f.c.bufs["x"].copy_from_numpy(x.view(np.uint8).ravel())
     h = e.sim_health()
     assert any("leaked" in i["what"] for i in h["issues"]) and h["verdict"] == "problem"
 

@@ -68,6 +68,16 @@ def vulkan():
         pytest.skip(f"no Vulkan device: {e}")
 
 
+@pytest.fixture(scope="session")
+def gas_runner(vulkan):
+    """One gas engine runner for small solvers to share: each one made builds every gas kernel (10 s on a processor)."""
+    from orrunfx.gas.vk import Runner
+
+    r = Runner(vulkan)
+    yield r
+    r.close()
+
+
 def pytest_addoption(parser):
     parser.addoption("--nightly", action="store_true", help="run heavy nightly tests (soak, huge scenes, agent)")
     parser.addoption("--gpu", action="store_true", help="run CUDA-only tests")

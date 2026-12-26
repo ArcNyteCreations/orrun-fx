@@ -156,8 +156,6 @@ class Simulation:
     ):
         """``preview``: a live view while working (the app), where "auto" may pick the fast NeDO cloth backend;
         False for film frames, caches and tests (see ``resolve_cloth_backend``)."""
-        from ..solvers.sph_fluid import SPHFluidSolver
-
         self.scene = scene
         if scene.garments or scene.straps:
             from ..cloth.groups import with_blades
@@ -171,16 +169,14 @@ class Simulation:
 
             solvers["anim"] = AnimatedSolver()
         if scene.rigid_boxes or scene.breakables:
-            # XPBD rigid bodies stay stable at half the fluid's substeps (gate results within 1 cm, see
+            # XPBD rigid bodies stay stable at half the full substeps (gate results within 1 cm, see
             # docs/PERFORMANCE.md) and the rigid solver is most of a frame's kernel launches.
             rs = rigid_substeps or substeps
             if scene.rigid_boxes and min(min(b.half_extents) for b in scene.rigid_boxes) < TINY_BOX:
-                # boxes under ~2 cm need the fluid's full step and handover rate, or lagged contact
+                # boxes under ~2 cm need the full step and handover rate, or lagged contact
                 # forces can spin them up (found by the extreme-settings test)
                 rs = max(rs, substeps)
             solvers["rigid"] = _rigid_solver(rs)
-        if scene.fluids:
-            solvers["fluid"] = SPHFluidSolver(substeps=substeps)
         if scene.garments or scene.straps or scene.hardware:
             from ..cloth.groups import plan as cloth_plan
 
@@ -296,7 +292,7 @@ class Simulation:
             smoky.pieces = solid.flying
         if "field" in solvers and not any(r.source == "field" for r in rules):
             # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
-            for dst in ("fluid", "gas", "cloth"):
+            for dst in ("gas", "cloth"):
                 if dst in solvers and not (dst == "cloth" and type(solvers[dst]).__name__ == "ZozoClothSolver"):
                     rules.append(CouplingRule.from_dict({"source": "field", "target": dst, "mode": "one_way"}))
         if "mpm" in solvers:
@@ -331,10 +327,7 @@ class Simulation:
             force: Any = solvers["force"]
             force.meet(scene, solvers, rules)
         self.coupler = Coupler(solvers, rules)
-        # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
-        # host after every atomic launch, which a graph cannot hold, so those step directly.
-        graphs = not (self.device.startswith("cuda") and scene.settings.repeatable)
-        self.scheduler = Scheduler(solvers, self.coupler, scene.settings.fps, sync_steps, graphs=graphs,
+        self.scheduler = Scheduler(solvers, self.coupler, scene.settings.fps, sync_steps,
                                    handovers=sim_scene.handovers(scene))
         from .activity import Activity
 
@@ -359,7 +352,7 @@ class Simulation:
         """Simulate only where it matters to these views (4x4 view-projection matrices, OpenGL clip space):
         busy regions that are out of view and cannot reach the view within ``lookahead`` seconds freeze until
         they can (docs/SPARSE_SOLVERS.md). ``always`` names solvers never frozen; ``policies`` picks what a solver's
-        dormant regions do instead of freezing (``{"gas": "proxy", "fluid": "catch_up"}``, core/activity.py). An
+        dormant regions do instead of freezing (``{"gas": "proxy"}``, core/activity.py). An
         empty list runs everything again. Ignored in repeatable runs; returns whether the views take effect."""
         return self.activity.set_views(view_projs, lookahead, always, policies)
 
@@ -386,7 +379,7 @@ class Simulation:
         return out
 
     def stats(self) -> dict:
-        out = {"frame": self.frame, "time": self.time, "device": self.device, "frame_graph": self.scheduler.graphs,
+        out = {"frame": self.frame, "time": self.time, "device": self.device,
                "activity": self.activity.stats()}
         for name, s in self.solvers.items():
             out[name] = s.stats()

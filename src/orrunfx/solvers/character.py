@@ -10,7 +10,7 @@ It is a time-driven solver (``substeps = 0``): the scheduler calls :meth:`advanc
 character catches up to that time. Other solvers do not push it (one way, like keyframed colliders).
 
 Colliders (phase M3): the simulated skin, as one Warp mesh refit every frame, is a
-:class:`MeshColliders` for fluids (rule character -> fluid, one way). Rigid bodies couple the other
+:class:`MeshColliders` for water (rule character -> liquid, one way). Rigid bodies couple the other
 way round (rule rigid -> character, lagged): the character takes their boxes and hands back contact
 forces from the skin, so a box can land and rest on a shoulder. Cloth reads the character's posed skin
 through :func:`character_frames` (ZOZO: the whole shot, deforming; VBD: a character that holds still).
@@ -547,7 +547,7 @@ def check_character(c: Character) -> dict:
             from ..flesh.setup import refusal
 
             TissueSettings.of(c.flesh)
-            why = refusal(ch)
+            why = refusal(ch, c.package)
             if why:
                 raise ValueError(f"character {c.name!r} can't have simulated muscle and skin: {why}")
         else:
@@ -759,7 +759,7 @@ class CharacterSolver:
         self.mesh.refit()
 
     def colliders(self) -> MeshColliders | None:
-        """The skin of every character, for fluids (and anything else that takes a deforming mesh)."""
+        """The skin of every character, for water (and anything else that takes a deforming mesh)."""
         if self.mesh is None:
             return None
         return MeshColliders(self.mesh, SKIN_THICKNESS, SKIN_FRICTION)
@@ -1047,7 +1047,7 @@ class CharacterSolver:
             sp.append(float(np.linalg.norm(r.flesh.velocities(), axis=1).max(initial=0.0)))
         return Regions(np.array(lo), np.array(hi), np.array(sp))
 
-    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+    def set_relevance(self, levels, policy: str = "freeze") -> None:
         """Dormant characters stop running their flesh. Relevant again, they either jump to the pose of now and
         settle in one frame (freeze: nobody saw the jump, a look-ahead before it is in view) or run the frames
         they missed, a few per frame (catch_up)."""
@@ -1058,7 +1058,7 @@ class CharacterSolver:
         self.frozen_frames += len(frozen)
         if policy == "catch_up":
             self._behind |= thawed
-            return False
+            return
         self._behind.clear()
         moved = False
         for run in self.runs:
@@ -1074,7 +1074,6 @@ class CharacterSolver:
                 moved = True
         if moved:
             self._refit()
-        return False  # time-driven: never in a frame graph
 
     def _press_again(self, run: _Run) -> None:
         """A whole frame ran outside ``SkinFlesh``: it carries on from there, with nothing pressing."""
@@ -1118,9 +1117,6 @@ class CharacterSolver:
             self.pressed.clear()
             self.press_skins()
         self._build_mesh()
-
-    def graph_safe(self) -> bool:
-        return False
 
     # -- results -----------------------------------------------------------------------------------
     def skin(self, name: str) -> tuple[np.ndarray, np.ndarray]:

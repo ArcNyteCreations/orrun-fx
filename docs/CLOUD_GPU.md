@@ -169,8 +169,8 @@ free local 4090. Nothing else waits for it.
 
 | Job | Kind | Where it runs |
 | --- | --- | --- |
-| Checks, nightly, soak, big sims (`gpu-tests`), renders up to 30 min (`look-test`) | short | the local 4090 if it is idle with no job queued for it; otherwise its own 4090 pod at once |
-| Renders over 30 min (`look-test` with render_minutes > 30) | long | the local 4090, waiting for it if busy; a pod only if it is offline or force_cloud is set |
+| Checks, nightly, soak, big sims (`gpu-tests`), renders up to 30 min (`pyro-look`) | short | the local 4090 if it is idle with no job queued for it; otherwise its own 4090 pod at once |
+| Renders over 30 min (`pod-crash-gate` with render_minutes > 30) | long | the local 4090, waiting for it if busy; a pod only if it is offline or force_cloud is set |
 
 - No cap on pods running at once: each short run starts its own. A newer commit cancels the
   older run of the same PR or of main (the cleanup job still stops its pod), so back-to-back merges

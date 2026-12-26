@@ -46,7 +46,7 @@ lists the sliders with the node each one is, `set_character_skin("mira", {"tone"
 of the body, put a skin node with that Part (`skin_tone`, `skin_freckles`, `skin_shine`...) in the chain before `skin_output`. Skin never re-runs a simulation.
 
 After stepping, call `sim_health()`: it gives a verdict (ok, warning, problem), and each issue names the
-object, what is wrong (overstretched cloth, open seams, a body through the floor, leaking or compressing fluid,
+object, what is wrong (overstretched cloth, open seams, a body through the floor, leaking water,
 NaN), the measured value, the limit and a hint for the fix. `contact_sheet` includes it. Long `step` and
 `contact_sheet` calls send progress notifications, and in the app the artist sees a progress bar.
 
@@ -56,7 +56,7 @@ contact; persp for the overall look.
 ## Units and axes
 
 - Metres, kilograms, seconds. **Z is up.** Gravity defaults to (0, 0, -9.81).
-- Density in kg/m³: water is 1000. A rigid box lighter than the fluid floats, heavier sinks.
+- Density in kg/m³: water is 1000. A rigid box lighter than the water floats, heavier sinks.
 - Frame rate defaults to 24 fps. `step(frames)` advances whole frames; solvers substep inside.
 
 ## How a scene is made
@@ -64,15 +64,15 @@ contact; persp for the overall look.
 A scene is **cooked from a node graph**:
 
 ```
-source nodes (Rigid Box, Breakable, Fluid Block, Tank)  →  modifiers (Array, Transform, Randomize, Merge, Set Density,
+source nodes (Rigid Box, Breakable, Water, Tank)  →  modifiers (Array, Transform, Randomize, Merge, Set Density,
     Fracture, Glue)
-    →  solver nodes (Rigid Solver, Fluid Solver)  →  Output
+    →  solver nodes (Rigid Solver, Liquid Solver)  →  Output
 ```
 
 - Wires carry typed data. `objects` wires carry bodies, fluids and tanks. `solver` wires go from a solver's `state` to the Output's `solvers`. `coupling` wires go from one solver's `coupled out` to another's `coupled in`.
 - A node does nothing until a path of wires reaches the Output.
 - A source node's id is the name of the object it makes. Array copies are named `name.001`, `name.002`, …
-- Coupling between solvers is what makes bodies float, sink and splash. Without a `rigid_solver → fluid_solver` coupling wire, boxes fall through the water as if it were not there.
+- Coupling between solvers is what makes them act on each other. Water, smoke and sand know by themselves what they touch: boxes float, sink and splash with no coupling wire. Wire one to change how two solvers act on each other.
 
 Two ways to build, and you can mix them:
 
@@ -100,7 +100,7 @@ Two ways to build, and you can mix them:
 ## Running and reading results
 
 - `build` makes the simulation at frame 0; `step(frames=N)` advances it and returns stats. Editing the scene resets the simulation; step again afterwards.
-- `get_scene_stats` returns, per rigid body, its `position` and velocity, and for the fluid its particle count and `surface_height`.
+- `get_scene_stats` returns, per rigid body, its `position` and velocity, and for the water its particle count, mass and top speed.
 - Particle spacing sets detail and cost: 0.1 m is a fast preview, 0.04 m is the default, 0.02 m is detailed and much slower. Preview coarse, then refine.
 - To keep results: `start_recording`, step, then `export_cache(path)` writes USD (`.usda`): rigid bodies as transforms, fluid as points, characters' skin as animated meshes, cloth with its stitches and fasteners; `hero=True` adds each garment's thick shell (hems, seam ridges, pattern UVs) and fabric surfels for close-ups.
 - `save_scene(path)` writes a `.orrun` file the app opens; `load_scene(path)` reads one.
@@ -140,9 +140,8 @@ get_scene_stats()        # light floats near the surface, neutral hovers, heavy 
 ```
 new_scene()
 set_tank(lo=[0,0,0], hi=[1.2,0.6,1.0])
-create_object(kind="fluid_block", name="water", params={"lo":[0,0,0], "hi":[1.2,0.6,0.4], "spacing":0.06})
+create_object(kind="liquid_body", name="water", params={"lo":[0,0,0], "hi":[1.2,0.6,0.4], "cell":0.06})
 create_object(kind="rigid_box", name="crate", params={"position":[0.6,0.3,0.7], "half_extents":[0.08,0.08,0.08], "density":600})
-set_coupling(source="rigid", target="fluid", mode="lagged")
 step(frames=48)
 ```
 
@@ -289,9 +288,9 @@ they are references and cannot be placed.
 ### Change how two solvers interact
 
 ```
-set_coupling(source="rigid", target="fluid", mode="lagged")   # two-way, one substep late: cheap and stable
-set_coupling(source="rigid", target="fluid", mode="one_way")  # boxes push water; water never pushes back
-remove_coupling(source="rigid", target="fluid")
+set_coupling(source="rigid", target="liquid", mode="lagged")   # two-way, one substep late: cheap and stable
+set_coupling(source="rigid", target="liquid", mode="one_way")  # boxes push water; water never pushes back
+remove_coupling(source="rigid", target="liquid")
 ```
 
 ### Destruction: solids that break
@@ -576,7 +575,7 @@ wood burned (`write=False` only reports them).
 
 - Keep objects inside the tank and above its floor at frame 0; overlapping starts explode.
 - Prefer `lagged` coupling. `strong` is reserved for heavy bodies in deep water and is not implemented yet.
-- A box with a half size under about the particle spacing barely interacts with the fluid; make it larger or the spacing smaller.
+- A box thinner than about a cell of the water barely moves it; make it larger or the cells smaller.
 - Use a fixed `seed` in settings and on Randomize nodes for repeatable shots, and `set_settings(params={"repeatable": True})` before recording a cache you need to match exactly later. Scenes run in fast mode by default, which is several times quicker on the GPU but not bit-identical run to run.
 - When something looks wrong, read `describe_graph` warnings and `graph_status` before changing numbers.
 

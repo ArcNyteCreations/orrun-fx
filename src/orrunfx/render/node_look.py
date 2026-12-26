@@ -358,7 +358,7 @@ TYPE_ICON = {
     "breakable": "crack", "glue": "glue", "randomize": "dice", "attribute_randomize": "dice",
     "set_density": "dice", "copy_to_points": "copy", "array": "copy", "field_array": "copy",
     "field_radial": "copy", "field_copy_to_points": "copy", "scatter": "points", "objects_to_points": "points",
-    "fluid_block": "wave", "fluid_emitter": "wave", "transform": "move", "transform_geometry": "move",
+    "liquid_points": "wave", "transform": "move", "transform_geometry": "move",
     "field_transform": "move", "geometry_move": "move", "field_move": "move", "gas_domain": "smoke", "gas_source": "smoke", "pyro_preset": "smoke", "weather": "smoke",
     "output": "out", "attribute_create": "tag", "attribute_delete": "tag", "attribute_promote": "tag",
     "group_create": "tag", "field_to_mesh": "mesh.field", "sound_material": "tag",

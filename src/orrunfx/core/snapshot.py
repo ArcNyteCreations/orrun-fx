@@ -6,10 +6,8 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Any
 
 import numpy as np
-import warp as wp
 
 from ..destruction.cuts import cuts_of, rubble
 from .commands import Engine
@@ -20,9 +18,9 @@ from . import character_view, cloth_view
 class Snapshot:
     frame: int
     time: float
-    points: np.ndarray | None = None  # fluid particle positions (N, 3); every k-th of them past VIEW_POINTS
-    speeds: np.ndarray | None = None  # particle speeds (N,)
-    points_total: int = 0  # how many particles the fluid has (more than len(points) when thinned for the view)
+    # a hot liquid's particles, for the Heatmap's temperature: (N, 3), every k-th of them past VIEW_POINTS; ``temps`` their K
+    points: np.ndarray | None = None
+    points_size: float = 0.0  # their radius [m]
     bodies: np.ndarray | None = None  # rigid transforms (B, 7): position + quaternion (x, y, z, w)
     gas_points: np.ndarray | None = None  # smoky or hot voxel centres (G, 3)
     gas_density: np.ndarray | None = None  # their smoke density (G,)
@@ -57,41 +55,26 @@ class Snapshot:
     mpm_grains: dict = field(default_factory=dict)
     # water (the FLIP liquid solver): its surface as a brick store, spray as droplets in it ({first body: store})
     liquid_surfaces: dict = field(default_factory=dict)
-    # how fast those surfaces, the sand's grains and the fluids' go: name -> cells (core/flow_cells.py), for motion blur
+    # how fast those surfaces, the sand's grains go: name -> cells (core/flow_cells.py), for motion blur
     flows: dict = field(default_factory=dict)
     seas: dict = field(default_factory=dict)  # the open sea round an ocean's simulated piece: name -> (points, triangles)
     # weather (docs/WEATHER.md): the clouds as a volume (kept apart from the smoke), what falls and how wet the ground
     # is (solvers.weather.WeatherSolver.view); its snow lies in mpm_surfaces, its puddles in liquid_surfaces
     cloud_volume: dict | None = None
     weather: dict | None = None
-    # Heatmap's temperature [K]: fluid particle temperatures (N,) when the liquid carries heat, gas voxel temperatures
+    # Heatmap's temperature [K]: ``points``' when the liquid carries heat, gas voxel temperatures
     # (G,), and every model's surface samples name -> (points (S, 3), K (S,)) (thermal.py)
     temps: np.ndarray | None = None
     gas_temp: np.ndarray | None = None
     thermal: dict = field(default_factory=dict)
 
 
-# The most fluid particles a frame carries to the viewport (B19). Past it, every k-th particle is gathered on the
-# solver's device, so a big fluid never copies all its positions and velocities to the host every frame. The
+# The most particles a frame carries to the viewport (B19). Past it, every k-th particle is gathered on the
+# solver's device, so a big body of sand never copies all its positions and velocities to the host every frame. The
 # same particles are taken every frame (by index), so the view does not shimmer. Simulation and caches keep all.
 VIEW_POINTS = int(os.environ.get("ORRUNFX_VIEW_POINTS", 2_000_000))
 # The most sand render grains a frame carries (16 bytes each): grains are small, so it takes millions to read as sand
 GRAIN_POINTS = int(os.environ.get("ORRUNFX_GRAIN_POINTS", 8_000_000))
-
-
-def fluid_view(x, v, cap: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """Positions and speeds of a fluid's particles for the viewport: all of them up to ``cap`` (VIEW_POINTS),
-    else every k-th. ``x``, ``v`` are the solver's Warp arrays; the speed is taken on the device, so the host
-    gets 4 floats per drawn particle, not 6 per particle."""
-    cap = cap or VIEW_POINTS
-    n = len(x)
-    step = max(1, -(-n // cap))
-    m = -(-n // step) if n else 0
-    pos = wp.empty(m, dtype=wp.vec3, device=x.device)
-    spd = wp.empty(m, dtype=wp.float32, device=x.device)
-    if m:
-        wp.launch(_gather_view, dim=m, inputs=[x, v, step], outputs=[pos, spd], device=x.device)
-    return pos.numpy().copy(), spd.numpy().copy()  # copies: on the CPU .numpy() is a view of the buffer
 
 
 def mpm_view(m, cap: int = 0) -> tuple[dict, float]:
@@ -110,26 +93,13 @@ def mpm_view(m, cap: int = 0) -> tuple[dict, float]:
     return out, float(m.particle_radius()) * (step ** (1.0 / 3.0))
 
 
-@wp.kernel
-def _gather_view(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3), step: int,
-                 pos: wp.array(dtype=wp.vec3), spd: wp.array(dtype=wp.float32)):
-    i = wp.tid()
-    pos[i] = x[i * step]
-    spd[i] = wp.length(v[i * step])
-
-
 def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapshot:
-    """The engine's frame for the viewport; ``full``: every fluid particle (final renders), not the view's share."""
+    """The engine's frame for the viewport; ``full``: every particle (final renders), not the view's share."""
     sim = engine.sim
     if sim is None:
         characters = character_view.gather(engine)
         return Snapshot(0, 0.0, characters=characters, cloth=cloth_view.gather(engine) | character_view.outfits(characters))
     s = Snapshot(sim.frame, sim.time, stats=sim.stats(), step_ms=step_ms)
-    if "fluid" in sim.solvers:
-        f: Any = sim.solvers["fluid"]  # an SPHFluidSolver
-        s.points, s.speeds = fluid_view(f.x, f.v, cap=len(f.x) if full else 0)
-        s.points_total = len(f.x)
-        s.flows |= _fluid_flow(engine, s, f)
     if "rigid" in sim.solvers:
         s.bodies = sim.solvers["rigid"].body_transforms().copy()
         s.cuts = cuts_of(sim.solvers["rigid"])
@@ -181,18 +151,6 @@ def _snow_look():
              "wrap": tuple(m.wrap)})
 
 
-def _fluid_flow(engine, s: Snapshot, f) -> dict:
-    """The flow of the fluids' particles, under the name their surface is drawn by (render/orrun.py _liquid)."""
-    from .flow_cells import SAMPLES, cells_of
-
-    fluids = getattr(engine.scene, "fluids", ())
-    if not fluids or s.points is None or not len(s.points):
-        return {}
-    k = max(1, -(-len(f.x) // SAMPLES))
-    c = cells_of(f.x[::k].numpy(), f.v[::k].numpy(), 4.0 * float(fluids[0].spacing))
-    return {} if c is None else {fluids[0].name: c}
-
-
 def _weather(s: Snapshot, w, full: bool) -> None:
     s.weather = {**w.view(s.time), "snow_look": _snow_look()}
     s.cloud_volume = w.volume(full, float(s.time))
@@ -213,17 +171,19 @@ def _thermal(engine: Engine, s: Snapshot, sim, full: bool) -> None:
     liquid that carries heat); a scene without either has nothing to show and costs nothing."""
     from .. import thermal as T
 
-    fluid = sim.solvers.get("fluid")
-    hot_liquid = fluid is not None and getattr(fluid, "heat", False)
+    water = sim.solvers.get("liquid")
+    hot_liquid = water is not None and getattr(water, "heat", None) is not None
     gas = T.GasLookup.from_volume(s.gas_volume)
     if not hot_liquid and gas is None:
         engine.__dict__.pop("_thermal_state", None)
         return
     liquid = None
     if hot_liquid:
-        k = max(1, -(-len(fluid.x) // (len(fluid.x) if full else VIEW_POINTS)))  # the stride fluid_view took
-        s.temps = np.asarray(fluid.temperatures()[::k], np.float32)
-        liquid = (s.points, s.temps, 2.0 * float(getattr(fluid, "spacing", 0.04)))
+        h = water.hardening()
+        k = 1 if full else max(1, -(-len(h.x) // VIEW_POINTS))
+        s.points, s.temps = h.x[::k].astype(np.float32), h.temperature[::k].astype(np.float32)
+        s.points_size = float(water.particle_radius())
+        liquid = (s.points, s.temps, 4.0 * s.points_size)
     if gas is not None and s.gas_points is not None and len(s.gas_points):
         s.gas_temp = (gas.ambient + gas.at(s.gas_points)).astype(np.float32)
     models: dict = {}

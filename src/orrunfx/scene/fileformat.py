@@ -16,7 +16,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 51
+FORMAT_VERSION = 52
 
 
 class FormatError(ValueError):
@@ -478,6 +478,131 @@ def _v46_to_v47(d: dict) -> dict:
     return d
 
 
+# what one liquid solver's bodies must have in common (solvers/liquid.py ONE_WATER)
+_ONE_WATER = ("density", "flip", "viscosity", "tension", "contact_angle", "foam", "foam_life", "foam_speed", "foam_rise", "foam_most",
+              "foam_spray", "foam_bubbles", "step_cells", "most_steps", "surface_radius", "surface_smooth", "surface_detail",
+              "least_steps", "material", "temperature", "ambient", "convection", "emissivity", "contact")
+
+
+def _fluid_as_water(f: dict, water: dict | None) -> dict:
+    """The old particle fluid's settings as the Water's. ``water``: the scene's own water, which it joins."""
+    out = {k: v for k, v in f.items() if k not in ("spacing", "emit", "solver")}
+    if isinstance(f.get("spacing"), (int, float)):  # 8 particles a cell: two along each side
+        out["cell"] = min(max(2.0 * f["spacing"], 0.002), 2.0)
+    if isinstance(f.get("viscosity"), (int, float)) and f["viscosity"] <= 0.02:
+        out["viscosity"] = 0.0  # the old solver needed that much to stay calm: it stood for water
+    if water is not None:  # (what the water leaves at its default is left there here too)
+        out = {k: v for k, v in out.items() if k not in _ONE_WATER} | {
+            k: v for k, v in water.items() if k in (*_ONE_WATER, "cell", "ground", "kill_height")}
+    return out
+
+
+def _fluid_joins(f: dict, waters: list[dict]) -> bool:
+    """Whether the scene's own waters can share their solver with an old fluid: not a sea or a river, and not metal and water."""
+    if any(w.get("flow", "body") in ("spring", "drain", "rain", "lake") or (w.get("ocean_wind") or 0) for w in waters):
+        return False
+
+    def metal(b):
+        return (b.get("material") or "none") if (b.get("temperature") or 0) else "none"
+
+    return all(metal(w) == metal(f) for w in waters)
+
+
+# what a Liquid Solver meets with no rule of its own (solvers/liquid.py default_rules)
+_WATER_MEETS = {("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way")}
+
+
+def _v51_to_v52(d: dict) -> dict:
+    """Format 52: ``fluids`` and the old particle fluid (SPH) are gone; the Water simulates every liquid, melted metal too
+    (``liquid_bodies[].drops`` and its heat settings). A file's fluid becomes Water in the same place with the same detail, and
+    its Fluid Solver the Liquid Solver. It moves differently when it is simulated again. A fluid that cannot share a solver with
+    the file's own water (a sea, a river, metal beside water) stays as a bypassed node. Its coupling rules are the Water's; those
+    that say what the Water does by itself are left out. Coupling rules of the Water with the other solvers of the node graph
+    become wires there."""
+    waters = [b for b in _list(d, "liquid_bodies") if isinstance(b, dict)]
+    fluids = [f for f in _list(d, "fluids") if isinstance(f, dict)]
+    d.pop("fluids", None)
+    if fluids:
+        d["liquid_bodies"] = [*waters, *(
+            {**_fluid_as_water(f, waters[0] if waters else None), "solver": "liquid",
+             **({"flow": "drops", "drops": f["emit"]} if f.get("emit") else {})} for f in fluids if _fluid_joins(f, waters))]
+    graph = d.get("graph")
+    nodes = graph.get("nodes") if isinstance(graph, dict) else None
+    if not isinstance(graph, dict) or not isinstance(nodes, dict):
+        graph, nodes = {}, {}
+    kinds = {k: n.get("type") for k, n in nodes.items() if isinstance(n, dict)}
+    links = [e for e in _list(graph, "links") if isinstance(e, dict)]
+
+    # -- coupling
+    def ends(r: dict) -> tuple:
+        """(source, target, mode) of a rule or of a coupling wire (solver names)."""
+        if r.get("out") == "coupled out" and r.get("in") == "coupled in":
+            a, b = (str(kinds.get(r.get(side))).removesuffix("_solver") for side in ("from", "to"))
+        else:
+            a, b = r.get("source"), r.get("target")
+        return a, b, r.get("mode", "lagged")
+
+    rules = [r for r in _list(d, "coupling") if isinstance(r, dict)]
+    said = [ends(r) for r in (*rules, *links)]
+    own = bool(waters) or "liquid_body" in kinds.values()  # the file's water keeps what it meets
+    special = not own and any(b == "fluid" and (a, mode) not in _WATER_MEETS for a, b, mode in said)
+    taken = {b for a, b, _mode in said if a == "liquid"}
+
+    def stays(r: dict) -> bool:
+        a, b, _mode = ends(r)
+        return special if b == "fluid" else a != "fluid" or b not in taken
+
+    if isinstance(d.get("coupling"), list):
+        d["coupling"] = [{**r, **{k: "liquid" for k in ("source", "target") if r.get(k) == "fluid"}} for r in rules if stays(r)]
+        if special and d.get("field_colliders") and not any(a == "field" for a, _b, _mode in said):
+            d["coupling"].append({"source": "field", "target": "liquid", "mode": "one_way"})  # (walls it met without a rule)
+    links = [e for e in links if stays(e)]
+    if not nodes:
+        return d
+
+    # -- nodes
+    mine = [n.get("params") or {} for n in nodes.values() if isinstance(n, dict) and n.get("type") == "liquid_body"]
+    water = mine[0] if mine else None
+    for key, t in kinds.items():
+        n = nodes[key]
+        if t in ("fluid_block", "fluid_emitter"):
+            old = n.get("params") or {}
+            n["type"], n["version"] = ("liquid_body" if t == "fluid_block" else "liquid_points"), 1
+            joins = _fluid_joins(old, mine)
+            as_water = _fluid_as_water(old, water if joins else None)
+            if t == "fluid_block":
+                n["params"] = {"shape": "box", "flip": 0.9, "ground": True, "kill_height": -100.0, "seed": 0, **as_water}
+            else:
+                n["params"] = {k: v for k, v in as_water.items() if k in _fluid_as_water(old, None)}
+            if not joins:
+                n["flags"] = {**(n.get("flags") or {}), "bypass": True}
+            for moving in ("anim", "expr", "curves"):  # the detail cannot change on the way
+                if isinstance(n.get(moving), dict):
+                    n[moving].pop("spacing", None)
+        elif t in ("set_density", "objects_to_points") and not own and {"fluid_block", "fluid_emitter"} & set(kinds.values()):
+            n["version"] = 2  # they took the old fluid, and take Water from version 2 on
+    for key in [k for k, t in kinds.items() if t == "fluid_solver"]:
+        solver = next((k for k, t in kinds.items() if t == "liquid_solver"), None)
+        if solver is None:
+            nodes[key]["type"], nodes[key]["version"] = "liquid_solver", 1
+            kinds[key] = "liquid_solver"
+            continue
+        del nodes[key], kinds[key]  # its fluid and walls go to the Liquid Solver there is
+        for e in links:
+            e.update({side: solver for side in ("from", "to") if e.get(side) == key})
+        links = [e for i, e in enumerate(links) if e not in links[:i]]
+    of = {t: k for k, t in reversed(kinds.items())}
+    for r in _list(d, "coupling"):  # what the Water touches is a wire between solver nodes now, as for the other solvers
+        pair = (r.get("source"), r.get("target")) if isinstance(r, dict) else ()
+        at = [of.get(f"{k}_solver") for k in pair if k in ("rigid", "liquid", "gas", "hair", "mpm")]
+        if "liquid" in pair and len(at) == 2 and all(at):
+            wire = {"from": at[0], "out": "coupled out", "to": at[1], "in": "coupled in", "mode": r.get("mode", "lagged")}
+            if not any({**e, "mode": wire["mode"]} == wire for e in links):
+                links.append(wire)
+    graph["links"] = links
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -527,6 +652,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     46: ("rigid bodies, breakables, hair and smoke each run on their one solver (the old engines are gone)", _v46_to_v47),
     **{v: ("nothing: the number was never used", lambda d: d) for v in range(47, 50)},
     50: ("characters' plate armor (none in older files)", _v50_to_v51),
+    51: ("the old particle fluid becomes Water", _v51_to_v52),
 }
 
 

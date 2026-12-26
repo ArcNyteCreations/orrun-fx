@@ -29,7 +29,7 @@ def wait(app, cond, timeout=300):
 
 
 @pytest.fixture
-def window(app, vulkan):
+def window(app, undrawn_water):
     w = MainWindow(end_frame=48)
     w.resize(1400, 900)
     w.show()
@@ -63,10 +63,9 @@ def test_quat_identity():
 
 def test_scene_loads_into_outliner_and_viewport(window):
     top = [window.outliner.topLevelItem(i).text(0) for i in range(window.outliner.topLevelItemCount())]
-    assert top == ["Rigid Bodies", "Fluids", "Colliders"]
+    assert top == ["Rigid Bodies", "Water", "Colliders"]
     assert window.outliner.topLevelItem(0).childCount() == 3
-    assert window.coupling_list.count() == 1
-    assert window.viewport.snapshot is not None and window.viewport.snapshot.points is not None
+    assert window.viewport.snapshot is not None and window.viewport.snapshot.frame == 0
 
 
 def test_step_play_and_scrub(app, window):
@@ -178,9 +177,10 @@ def test_undo_redo_from_the_window(app, window):
     wait(app, lambda: not window.busy)
     assert window.undo_btn.isEnabled() and "heavy.density" in window.undo_btn.toolTip()
     window.undo()
+    wait(app, lambda: "Undid" in window.notice_label.text())  # (it goes after 5 s, simulating the tank again can take longer)
     wait(app, lambda: not window.busy)
     assert window.engine.get_param("heavy", "density") == 3000.0
-    assert window.redo_btn.isEnabled() and "Undid" in window.notice_label.text()
+    assert window.redo_btn.isEnabled()
     window.redo()
     wait(app, lambda: not window.busy)
     assert window.engine.get_param("heavy", "density") == 2200.0

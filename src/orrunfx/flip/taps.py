@@ -10,6 +10,8 @@ particles as it is due, evenly out of its shape; any other takes all that enters
 
 New water goes into spare particles, so the arrays grow only when those run out. All random numbers come from counters: a run
 that is resumed goes on bit for bit from the few numbers kept here (``state``, ``free``, ``calls``).
+
+Drops (melted metal, any points with a mass and a time) fall in as well: ``Drops`` makes each the particles its mass is worth.
 """
 
 from __future__ import annotations
@@ -64,6 +66,36 @@ class Flow:
         self.out, self.at, self.shape, self.seed = bool(out), at, shape, int(seed)
 
 
+class Drops(Flow):
+    """Water that comes in as drops: ``rows`` of (seconds, x, y, z, m^3), each a ball of particles at rest but for ``velocity``.
+    What a drop has over whole particles goes to the next, so together they come in to a particle."""
+
+    def __init__(self, rows, dx: float, velocity=(0.0, 0.0, 0.0), seed: int = 0):
+        from .shapes import Shape
+
+        rows = np.asarray(rows, np.float64).reshape(-1, 5)
+        rows = rows[np.argsort(rows[:, 0], kind="stable")]
+        done = np.floor(np.cumsum(rows[:, 4]) * 8.0 / dx**3 + 0.5).astype(np.int64)
+        many = np.diff(done, prepend=0)
+        which = np.repeat(np.arange(len(rows)), many)
+        n = len(which)
+        rng = np.random.default_rng([int(seed), 0xD209])
+        way = rng.normal(size=(n, 3))
+        way /= np.maximum(np.linalg.norm(way, axis=1), 1e-12)[:, None]
+        # a ball as big as the drop's particles; one alone stays where the drop is
+        radius = np.where(many[which] > 1, np.cbrt(3.0 / (4.0 * math.pi) * many[which] * dx**3 / 8.0), 0.0)
+        self.x = rows[which, 1:4] + way * (radius * np.cbrt(rng.uniform(size=n)))[:, None]
+        self.born = rows[which, 0]
+        self.velocity = np.asarray(velocity, np.float64)
+        here = {"middle": rows[0, 1:4] if len(rows) else np.zeros(3), "turn": np.array([0.0, 0.0, 0.0, 1.0]), "half": np.full(3, dx),
+                "on": True, "rate": None, "velocity": self.velocity, "speed": 0.0, "push": 0.0, "inherit": 0.0, "spread": 0.0}
+        super().__init__(False, lambda t: here, lambda half: Shape("box", half), seed)
+
+    def by(self, t: float) -> int:
+        """How many particles have come by ``t``."""
+        return int(np.searchsorted(self.born, t, side="right"))
+
+
 class Taps:
     """Joins ``core`` to its ``flows``. ``most``: particles there may be."""
 
@@ -84,6 +116,7 @@ class Taps:
 
     def reset(self) -> None:
         self.time, self.calls = 0.0, 0
+        self.late = 0.0  # seconds the water stood frozen out of view: what still has to fall comes that much later
         self.free = max(self.core.n - len(self.core._x0[0]), 0)  # (the core keeps what it has grown to)
         self.speed = 0.0  # the fastest water about to come in, or shape about to move
         self.state = np.zeros((len(self.flows), STATE))
@@ -155,7 +188,12 @@ class Taps:
             spin = u / size * 2.0 * math.atan2(size, float(was_rot @ rot)) / dt if size > 1e-12 else np.zeros(3)
             r = SimpleNamespace(q=q, mid=mid, rot=rot, was=was, was_rot=was_rot, v=v, spin=spin, half=half, kind=OFF, rate=0.0, mouth=None)
             moving = float(np.linalg.norm(v)) + float(np.linalg.norm(spin)) * float(np.linalg.norm(half))
-            if q["on"]:
+            if isinstance(f, Drops):
+                many = max(f.by(self.time - self.late + dt) - int(s[0]), 0)
+                need += many
+                if many:
+                    fast = max(fast, float(np.linalg.norm(f.velocity)) + dt * float(np.linalg.norm(c.gravity)))
+            elif q["on"]:
                 if f.out:
                     r.kind, r.rate = (TAKES_ALL, 0.0) if q["rate"] is None else (TAKES, max(float(q["rate"]), 0.0))
                 else:
@@ -263,8 +301,8 @@ class Taps:
             if r.kind == TAKES:
                 due = np.floor(s[1] + r.rate * per * h * np.arange(k + 1))
                 t[:, 13] = np.diff(due)
-            if r.mouth is not None:
-                x, step = self._births(i, r, dt, h, k)
+            if r.mouth is not None or isinstance(self.flows[i], Drops):
+                x, step = self._births(i, r, dt, h, k) if r.mouth is not None else self._falls(i, r, dt, h, k)
                 born.append(x)
                 step_of.append(step)
         step = np.concatenate(step_of) if step_of else np.zeros(0, np.int64)
@@ -370,6 +408,19 @@ class Taps:
         g = np.asarray(c.gravity)
         return np.column_stack([x + v * age + 0.5 * g * age**2, v + g * age]), step
 
+    def _falls(self, i: int, r, dt: float, h: float, k: int):
+        """``_births`` of drops: each comes in at the first substep that starts once it is there."""
+        f, s, T = self.flows[i], self.state[i], self.time
+        assert isinstance(f, Drops)
+        first = int(s[0])
+        due = slice(first, max(f.by(T - self.late + dt - h), first))  # (one born during the last substep comes in at the next call's first)
+        r.after = (float(due.stop), 0.0, T + dt - h)
+        born = np.maximum(f.born[due] + self.late, T - self._last_step)  # (older: they were there before the shot began)
+        step = np.clip(np.ceil((born - T) / h - 1e-9), 0, k - 1).astype(np.int64)
+        age = np.maximum(T + step * h - born, 0.0)[:, None]
+        g = np.asarray(self.core.gravity)
+        return np.column_stack([f.x[due] + f.velocity * age + 0.5 * g * age**2, f.velocity + g * age]), step
+
     def rewind(self) -> None:
         """The call's counts back to its start."""
         self._now.b["count"].copy_from_numpy(np.zeros(32, np.uint8))
@@ -409,7 +460,7 @@ class Taps:
     def _keep(self, dt: float, h: float) -> None:
         for i, (s, r) in enumerate(zip(self.state, self._now.call.rows, strict=True)):
             self.was_on[i] = bool(r.q["on"])
-            if r.mouth is not None:
+            if hasattr(r, "after"):
                 s[0], s[1], s[2] = r.after
             else:
                 s[1] = (s[1] + r.rate * 8.0 / self.core.dx**3 * dt) % 1.0 if r.kind == TAKES else 0.0
@@ -423,6 +474,10 @@ class Taps:
         """Whether sleeping water has to wake for a tap or drain at ``t``: one pours, or was moved, turned on or resized since."""
         for i, f in enumerate(self.flows):
             q, s = f.at(t), self.state[i]
+            if isinstance(f, Drops):
+                if f.by(t - self.late) > int(s[0]):
+                    return True
+                continue
             if not q["on"]:
                 continue
             still = bool(s[3]) and np.allclose(q["middle"], s[4:7], atol=1e-9) and abs(float(np.dot(q["turn"], s[7:11]))) > 1.0 - 1e-12 \

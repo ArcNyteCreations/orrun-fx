@@ -74,7 +74,7 @@ def fill(win, key: str, under=None) -> str | None:
 
 
 def _simulated(scene) -> bool:
-    return any(getattr(scene, k, None) for k in ("rigid_boxes", "breakables", "fluids", "garments", "straps", "liquid_bodies", "gas_domains", "mpm_bodies", "hair"))
+    return any(getattr(scene, k, None) for k in ("rigid_boxes", "breakables", "garments", "straps", "liquid_bodies", "gas_domains", "mpm_bodies", "hair"))
 
 
 def _physics(win, key: str) -> PropPanel:

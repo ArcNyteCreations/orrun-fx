@@ -299,6 +299,16 @@ def test_what_the_review_found(people, scene, tmp_path):
     assert "Kid_coat" in text and "displayColor" in text
 
 
+def test_simulated_flesh_goes_when_they_become_a_child(scene, people, monkeypatch):
+    c = _who(scene, "Man")
+    c.tier, c.flesh = "tissue", {"cell": 0.008, "before": {"tier": "far", "flesh": {}, "activation": c.activation}}
+    monkeypatch.setattr(P, "build", lambda *a, **k: (people["Kid"], {}))  # (a body that is made already)
+    scene.change_person("Man", age=9, look=False)
+    assert (_who(scene, "Man").tier, _who(scene, "Man").flesh) == ("far", {})
+    scene.undo()
+    assert _who(scene, "Man").tier == "tissue"
+
+
 def test_change_person_keeps_what_was_not_said(scene, monkeypatch):
     from orrunfx.scene.scene import PoseKey
 
