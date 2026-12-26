@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -95,18 +95,24 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
 
     from ..character import hairdo
     from ..character.armory import under_helm
-    from ..character.face import find, plays, turned, weights_at
+    from ..character import breath
+    from ..character.face import find, moves_at, turned
 
     face = find(c.package)
-    if face is None:
+    if face is None and not breath.settings(c):
         return points, None
     ch = load_character(c)
     world, root = world_from_spec(ch, euler), root_at(c, t) if root is None else root
     if root is not None:
         world = np.einsum("ab,jbc->jac", root_matrix(root), world)
-    if plays(c) and (w := weights_at(c, face, t)).any():
+    swell = breath.skin_moves(c, ch, world, t)
+    if swell is not None:
+        points = np.array(points + swell, points.dtype)
+    if face is None:
+        return points, None
+    if (moves := moves_at(c, face, ch, t)) is not None:
         points = np.array(points)
-        points[face.ids] += turned(face, face.moves(w), ch.body, ch.skeleton, world).astype(points.dtype)
+        points[face.ids] += turned(face, moves, ch.body, ch.skeleton, world).astype(points.dtype)
     got = hairdo.grow(c.package, under_helm(c.armor, c.hairstyle, c.package))
     if got is None:
         return points, None
@@ -115,19 +121,23 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     return points, hairdo.Mover(got, ch.skeleton.bind[head], still=True).pose(world[head], points - at, ch.body.points, at).segments()
 
 
-def worn_pose(c: Character, euler: dict, made=None) -> dict:
-    """The pose ``euler`` as the character can take it in its armor (``made``, when it is at hand): with the arms clear of
-    the breastplate."""
-    if not c.armor:
-        return euler
-    from ..character.armory import with_room
+def worn_pose(c: Character, euler: dict, t: float, made=None, root=None) -> dict:
+    """The pose ``euler`` of time ``t`` as it is drawn: with the breath on it, and as the character can take it in its armor
+    (``made``, when it is at hand), with the arms clear of the breastplate; then its bone constraints. ``root`` as in ``live_head``."""
+    from ..character import breath, constraints
 
-    return with_room(c.package, c.armor, c.outfit, load_character(c), euler, made)
+    if breath.settings(c):
+        euler = breath.posed(c, load_character(c), euler, t)
+    if c.armor:
+        from ..character.armory import with_room
+
+        euler = with_room(c.package, c.armor, c.outfit, load_character(c), euler, made)
+    return constraints.held(c, load_character(c), euler, t, root) if constraints.works(c) else euler
 
 
 def worn_pose_at(c: Character, t: float, made=None) -> dict:
-    """``pose_at``, as the character can take it in its armor."""
-    return worn_pose(c, pose_at(c, t), made)
+    """``pose_at`` as it is drawn (``worn_pose``)."""
+    return worn_pose(c, pose_at(c, t), t, made)
 
 
 def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, np.ndarray | None] | None:
@@ -148,11 +158,23 @@ def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, n
     armor = made(armory.make, c.armor, c.outfit) if c.armor else None
     if outfit is None and armor is None:
         return None
-    world, root = world_from_spec(load_character(c), euler), root_at(c, t) if root is None else root
+    ch = load_character(c)
+    world, root = world_from_spec(ch, euler), root_at(c, t) if root is None else root
     if root is not None:
         world = np.einsum("ab,jbc->jac", root_matrix(root), world)
     at = np.asarray(c.position, float)
-    return armory.dressed(c.name, None if outfit is None else outfit.pose(world, at), None if armor is None else armor.pose(world, at))
+    return armory.dressed(c.name, None if outfit is None else outfit.pose(world, at, _breathing(c, ch, outfit, world, t)), None if armor is None else armor.pose(world, at))
+
+
+def _breathing(c: Character, ch, outfit, world, t: float):
+    """What the breath does to each piece of the outfit, for ``Outfit.pose``; None without breathing."""
+    from ..character import breath
+
+    d = breath.skin_moves(c, ch, world, t)
+    if d is None:
+        return None
+    near = outfit.near(ch.body.points)
+    return lambda i: np.einsum("nk,nkc->nc", near[i][1], d[near[i][0]])
 
 
 def first_boxes(scene: Scene, origin) -> np.ndarray:
@@ -214,7 +236,9 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
     Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
     when the caller has them. Live in-betweens and layers (format 28) are included."""
-    if not (getattr(c, "live", None) or getattr(c, "layers", None) or getattr(c, "rig", None)):
+    from ..character.travel import ever_led
+
+    if not (getattr(c, "live", None) or getattr(c, "layers", None) or ever_led(c)):
         return base_pose_at(c, t, lim)
     from ..character.motion import played_pose
 
@@ -582,6 +606,8 @@ class _Run:
     face: Any = None  # character.face.Face of a package that has one
     face_now: np.ndarray | None = None  # this frame's moves of its points, on top of the skinned skeleton (world axes)
     face_before: np.ndarray | None = None  # the frame before's
+    swell_now: np.ndarray | None = None  # what this frame's breath does to the skin, where the flesh isn't simulated (character/breath.py)
+    swell_before: np.ndarray | None = None  # the frame before's
     hair: Any = None  # character.hairdo.Mover of a person
     outfit: Any = None  # character.wardrobe.Outfit it wears
     outfit_error: str = ""  # why it can't
@@ -925,10 +951,13 @@ class CharacterSolver:
 
     @staticmethod
     def _with_face(run: _Run, points: np.ndarray, part: float = 1.0) -> np.ndarray:
-        """The skin with this frame's face on it (``part`` of the way from the last frame's)."""
-        if run.face_now is None and (part >= 1.0 or run.face_before is None):
+        """The skin with this frame's breath and face on it (``part`` of the way from the last frame's)."""
+        swells = [(d, k) for d, k in ((run.swell_now, part), (run.swell_before, 1.0 - part)) if d is not None and k > 0.0]
+        if not swells and run.face_now is None and (part >= 1.0 or run.face_before is None):
             return points
         out = np.array(points)
+        for d, k in swells:
+            out += (k * d).astype(out.dtype)
         for move, k in ((run.face_now, part), (run.face_before, 1.0 - part)):
             if move is not None and k > 0.0:
                 out[run.face.ids] += (k * move).astype(out.dtype)
@@ -937,18 +966,21 @@ class CharacterSolver:
     def _pose(self, run: _Run, t: float) -> None:
         from ..character.core.flesh.pose import world_from_spec
 
-        from ..character.face import plays, turned, weights_at
+        from ..character import breath
+        from ..character.face import moves_at, turned
 
         world = world_from_spec(run.ch, worn_pose_at(run.obj, t, run.armor))
         root = root_at(run.obj, t)
         run.world_before = run.world
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
+        if run.obj.tier == "tissue":  # the simulated trunk swells from within
+            run.flesh.set_breath(breath.amounts(run.obj, run.ch, t))
+        else:
+            run.swell_before, run.swell_now = run.swell_now, breath.skin_moves(run.obj, run.ch, run.world, t)
         run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
         run.face_before, run.face_now = run.face_now, None
-        if run.face is not None and plays(run.obj):
-            w = weights_at(run.obj, run.face, t)
-            if w.any():
-                run.face_now = turned(run.face, run.face.moves(w), run.ch.body, run.ch.skeleton, run.world)
+        if run.face is not None and (moves := moves_at(run.obj, run.face, run.ch, t)) is not None:
+            run.face_now = turned(run.face, moves, run.ch.body, run.ch.skeleton, run.world)
         if run.obj.tier == "tissue":
             self._boxes_now(run)
 
@@ -1248,7 +1280,11 @@ class CharacterSolver:
 
 
 def moves_until(c: Character) -> float:
-    """Seconds up to which the character's keys or layers move it; 0 when it stands still."""
+    """Seconds up to which the character's keys, layers or breath move it; 0 when it stands still, inf when it breathes."""
+    from ..character import breath
+
+    if breath.settings(c):
+        return math.inf
     from ..anim.curve import channel_parts
     from ..anim.keys import frame
 
@@ -1264,10 +1300,14 @@ def moves_until(c: Character) -> float:
     return last
 
 
+BREATHED = 20.0  # [s]
+
+
 def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     """A character's simulated skin through its whole shot, for cloth that needs the body ahead of time
     (ZOZO takes moving colliders as keyframes): (times (K,), frames (K, V, 3), triangles (T, 3), friction).
-    Runs from 0 to the last key plus ``after`` seconds (the skin settling); one frame if it never moves."""
+    Runs from 0 to the last key plus ``after`` seconds (the skin settling); one frame if it never moves. A shot has no end of its
+    own, so a breath is followed for ``BREATHED`` seconds, or as long as the keys go."""
     import copy
 
     from ..scene.scene import Scene
@@ -1280,6 +1320,8 @@ def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     try:
         solver.build(scene, device)
         last = moves_until(c)
+        if last == math.inf:
+            last = max(moves_until(replace(c, rig={})), BREATHED)
         n = int(math.ceil((last + after) * fps)) if last > 0 else 0
         frames = [solver.skin_mesh(c.name)[0]]
         for f in range(1, n + 1):

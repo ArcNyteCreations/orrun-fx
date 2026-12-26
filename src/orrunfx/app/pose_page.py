@@ -13,6 +13,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QGridLayout,
@@ -27,17 +28,19 @@ from PySide6.QtWidgets import (
 )
 
 from ..character import controls as CT
-from ..character import rig_settings as RS
-from . import rig_lens
+from . import bone_panel, rig_lens
+from .joint_tree import JointTree, Row
 from .names import RIG as NAMES
+from .rig_controls import side_token
 from .theme import TOKENS
 
 HAND_WORDS = {"thumb": "Thumb", "index": "Index", "middle": "Middle", "ring": "Ring", "pinky": "Little"}
 LIMIT_WORDS = {"warn": ("Warn", "Past what this body can do, the control turns red; the pose stays as you made it"),
                "stop": ("Stop", "Poses are kept inside what this body can do"), "off": ("Off", "No limits and no warnings")}  # fmt: skip
-WAY_WORDS = {"turn": ("Turn", "From key to key every joint turns: the hand swings in an arc and moves with the body (FK)"),
-             "drag": ("Hold in space", "From key to key the hand or foot goes straight there and stays put when the body moves: a hand "
-                                       "on a table, a foot on a pedal (IK). Nothing moves at the frame you switch")}  # fmt: skip
+LEAD_WORDS = {0.0: ("Its joints (FK)", "Turn the shoulder, elbow and wrist one by one: the hand swings in an arc and moves with the body"),
+              1.0: ("Its {end} (IK)", "Drag the box round it: the {end} goes straight from key to key and stays where it is when the body moves, "
+                                      "a hand on a table, a foot on a pedal. Nothing moves at the frame you switch")}  # fmt: skip
+FOLLOWS = {"world": "The world", "root": "The hips", "c_spine3": "The chest", "c_head": "The head"}
 LOOKS = {"": "Usual shape", "ring": "Ring", "body": "Wide ring", "box": "Box", "dot": "Dot", "diamond": "Diamond", "cross": "Cross", "arrow": "Arrow"}
 COLOURS = {"": "By side", "#4cc6e0": "Cyan", "#f5a82e": "Amber", "#5fd38a": "Green", "#d77ad0": "Pink", "#7fb3ff": "Blue"}
 MAP_H = 210
@@ -173,6 +176,9 @@ class PosePage(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         outer.addWidget(self.scroll, 1)
+        self.joints = JointTree()  # kept from one building of the page to the next, with what is open in it
+        self.joints.picked.connect(lambda j: self.win.rig.pick(j), Qt.ConnectionType.QueuedConnection)  # (the page is built anew by it)
+        self.joints.asked.connect(self._joint_menu)
         self.reload()
 
     # ---------------------------------------------------------------- building
@@ -180,13 +186,16 @@ class PosePage(QWidget):
         """Show the selected character: built anew when what there is to show changed, else only the numbers."""
         name, obj = self._thing()
         rig = self.win.rig
-        about = (name, rig.on, rig.part, repr(obj.get("rig")) if obj else "", obj.get("limits") if obj else "", rig.name if rig.lim is not None else None)
+        about = (name, rig.on, rig.part, repr(obj.get("rig")) if obj else "", obj.get("limits") if obj else "", rig.name if rig.lim is not None else None,
+                 tuple(sorted(rig.led.items())), tuple(sorted(rig.follows.items())), tuple(rig.root4) if rig.part == "master" else ())
         if about == self._about and name is not None and self._typing():
             self.follow()
             return
         at = self.scroll.verticalScrollBar().value() if self._about and self._about[0] == name else 0
         self._about = about
         self.turn_rows, self.sliders = {}, {}
+        self.joints.setParent(self)
+        self.joints.hide()
         page = QWidget()
         page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lay = QVBoxLayout(page)
@@ -201,10 +210,13 @@ class PosePage(QWidget):
             self._tools()
             if rig.on and rig.name == name and rig.lim is not None:
                 self._map(obj)
+                if rig.part == "master":
+                    self._whole()
                 self._joint(obj)
                 self._hand()
                 self._foot()
-                self._travel(obj)
+                self._leads(obj)
+                self._constraints()
                 self._limits(obj)
             else:
                 self.lay.addWidget(_faint("Switch the controls on to pose the body with the mouse or by numbers."))
@@ -252,8 +264,9 @@ class PosePage(QWidget):
             b.setEnabled(rig.on)
         self._row(self.on_btn, acts[0])
         self._row(*acts[1:])
-        self._row(_button("Head window", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.show_head(rig.name or self.win.selected), "rig_head"),
-                  _button("Hand window", "The hands in a window of their own: a dot on every knuckle, sliders and ready shapes", lambda: self.win.show_hand(), "rig_hands"))
+        self._row(_button("Head…", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.show_head(rig.name or self.win.selected), "rig_head"),
+                  _button("Hands…", "The hands in a window of their own: a dot on every knuckle, sliders and ready shapes", lambda: self.win.show_hand(), "rig_hands"),
+                  _button("Breathing…", "How they breathe, on top of any pose: asleep to gasping, held breaths, sighs", lambda: self.win.show_breath(rig.name or self.win.selected), "rig_breath"))
 
     def _map(self, obj: dict) -> None:
         rig, lim = self.win.rig, self.win.rig.lim
@@ -268,6 +281,9 @@ class PosePage(QWidget):
         self.map.fill({j: (float(p[i]) / tall, float(p[2] - low) / tall) for j, p in at.items()}, rig.bones, rig.part, rig.controls)
         self.map.picked.connect(rig.pick)
         self.lay.addWidget(self.map)
+        self.joints.fill(self._joint_rows(obj), rig.part, shut=[j for j in rig.info if CT.bare(j)[1] in ("wrist", "hand")])
+        self.lay.addWidget(self.joints)
+        self.joints.show()
         groups = [*dict.fromkeys(c.group for c in rig.info.values()), *obj.get("rig", {}).get("groups", {})]
         hidden = set(obj.get("rig", {}).get("hidden", ()))
         grid = QGridLayout()
@@ -285,6 +301,34 @@ class PosePage(QWidget):
         every_ = _button("Show all", "Show every control again", lambda: self._setup(hidden=[]), "rig_show_all")
         every_.setEnabled(bool(hidden))
         self._row(only, every_)
+
+    def _joint_rows(self, obj: dict) -> list[Row]:
+        """The body's joints, each under the one it hangs from: from the hips up and out."""
+        rig = self.win.rig
+        up, locks = dict(rig.bones_all), obj.get("rig", {}).get("locks", {})
+        kids: dict[str | None, list[str]] = {}
+        held = obj.get("rig", {}).get("constraints", {})
+        for j in rig.info:
+            kids.setdefault(up.get(j), []).append(j)
+        out: list[Row] = []
+
+        def add(j: str, parent: str | None) -> None:
+            limb = next((k for k, js in rig.limbs.items() if j == js[-1]), None)
+            mark = "" if limb is None else "IK" if rig.led[limb] >= 0.999 else "FK" if rig.led[limb] <= 0.001 else f"{round(100 * rig.led[limb])}% IK"
+            if any(not x.get("mute") for x in held.get(j, ())):
+                mark = f"{mark} constrained".strip()
+            if locks.get(j):
+                mark = f"{mark} locked".strip()
+            out.append(Row(j, rig.info[j].label, parent, side_token(j), j not in rig.controls, mark))
+            for k in kids.get(j, ()):
+                add(k, j)
+
+        for j in kids.get(None, ()):
+            add(j, None)
+        return out
+
+    def _joint_menu(self, joint: str, at) -> None:
+        self.win.menus.pose_joint(joint, at)
 
     def _show_group(self, g: str, on: bool) -> None:
         now = set(self._thing()[1].get("rig", {}).get("hidden", ()))
@@ -316,17 +360,10 @@ class PosePage(QWidget):
 
     def _joint(self, obj: dict) -> None:
         rig, lim = self.win.rig, self.win.rig.lim
-        pick = _combo("rig_joint", "The joint to turn")
-        pick.addItem("Pick a joint", None)
-        for c in sorted(rig.info.values(), key=lambda c: (CT.GROUPS.index(c.group), c.label)):
-            pick.addItem(c.label, c.joint)
-        pick.setCurrentIndex(max(0, pick.findData(rig.part)))
-        pick.activated.connect(lambda _i: pick.currentData() and rig.pick(pick.currentData()))
-        self.lay.addWidget(_head("Joint"))
-        self._row(pick, stretch=False)
         own = rig.info.get(rig.part)
+        self.lay.addWidget(_head(own.label if own is not None else "Joint"))
         if own is None:
-            self.lay.addWidget(_faint("Click a control on the body or a dot above. A second click on the body holds that joint in place."))
+            self.lay.addWidget(_faint("Click a control on the body, a dot or a name above. A second click on the body holds that joint in place."))
             return
         card = CT.on_card(lim, own.turns)
         grid = QGridLayout()
@@ -436,19 +473,111 @@ class PosePage(QWidget):
             row.append(b)
         self._row(*row)
 
-    def _travel(self, obj: dict) -> None:
+    def _leads(self, obj: dict) -> None:
+        """What leads the arm or leg in hand, how much, and what its hand goes along with."""
         rig = self.win.rig
-        limb = next((k for k, js in RS.limbs(rig.lim).items() if rig.part in js or (rig.part in rig.info and rig.info[rig.part].turns in js)), None)
+        own = rig.info.get(rig.part)
+        limb = rig.limb_of(rig.part) or (rig.limb_of(own.turns) if own else None)
         if limb is None:
             return
-        self.lay.addWidget(_head(f"Between keys, the {CT.SIDES[limb[0]].lower()} {limb[2:]}"))
-        frame = float(self.win.slider.value())
-        now = RS.way_at(obj.get("rig", {}), limb, frame * self._per_frame())
-        self._choice(WAY_WORDS, now, "way", lambda way: self.win._graph_edit("limb_travel", name=rig.name, limb=limb, way=way, frame=float(self.win.slider.value())))
+        side, end = CT.SIDES[limb[0]].lower(), "hand" if limb.endswith("arm") else "foot"
+        led = rig.led[limb]
+        self.lay.addWidget(_head(f"What leads the {side} {limb[2:]}"))
+        self._choice({k: (w.format(end=end), tip.format(end=end)) for k, (w, tip) in LEAD_WORDS.items()}, led, "lead", lambda v: rig.lead(limb, v))
+        tip = f"How much of each from here on: 0 its joints (FK), 100 its {end} (IK)"
+        s = QSlider(Qt.Orientation.Horizontal)
+        s.setObjectName("rig_lead_blend")
+        s.setRange(0, 100)
+        s.setValue(round(100 * led))
+        s.setToolTip(tip)
+        s.setAccessibleName(tip)
+        s.sliderReleased.connect(lambda: rig.lead(limb, s.value() / 100.0))
+        s.valueChanged.connect(lambda v: None if s.isSliderDown() else rig.lead(limb, v / 100.0))
+        ease = _button("Ease in", "Go there gradually from the key before, instead of at this frame", lambda: rig.lead(limb, led, ease=True), "rig_lead_ease")
+        self._row(QLabel("FK"), s, QLabel("IK"), ease, stretch=False)
+        self._stretch(obj, limb)
+        if led <= 0.0:
+            return
+        follows = _combo("rig_follows", f"What the {side} {end} goes along with, from this frame on")
+        for key, word in self.followed(limb).items():
+            follows.addItem(word, key)
+        follows.setCurrentIndex(max(0, follows.findData(rig.follows[limb])))
+        follows.activated.connect(lambda _i: rig.lead(limb, follows=follows.currentData()))
+        self._row(QLabel("Goes along with"), follows, stretch=False)
+
+    def _stretch(self, obj: dict, limb: str) -> None:
+        """Arms and legs that become longer than they are, for a cartoon or a creature: off, as bodies are, until it is asked for."""
+        from ..character import constraints as CO
+
+        most = float(obj.get("rig", {}).get("limbs", {}).get(limb, {}).get("stretch", 1.0))
+        send = lambda **kw: self.win._graph_edit("limb_ik", name=self.win.rig.name, limb=limb, frame=float(self.win.slider.value()), **kw)  # noqa: E731
+        may = QCheckBox("May stretch")
+        may.setObjectName("rig_stretch")
+        may.setAccessibleName("May stretch")
+        may.setToolTip("Longer than it is when its hand or foot is led out of reach. Real arms and legs don't: leave this off for them")
+        may.setChecked(most > 1.0)
+        may.clicked.connect(lambda on: send(stretch=2.0 if on else 1.0))
+        row = [may]
+        if most > 1.0:
+            for name, tip, v, key in (("rig_stretch_most", "How many times its length it may become", most, "stretch"),
+                                      ("rig_stretch_now", "How many times its length it is, keyed at this frame",
+                                       CO.stretch_at(self.win.engine.scene.find(self.win.rig.name), limb, float(self.win.slider.value()) * self._per_frame()), "length")):  # fmt: skip
+                b = self._number(name, tip, lambda v, key=key: send(**{key: v}))
+                b.setSuffix(" ×")
+                b.setSingleStep(0.1)
+                with QSignalBlocker(b):
+                    b.setRange(1.0 if key == "stretch" else 0.1, 10.0 if key == "stretch" else most)
+                    b.setDecimals(2)
+                    b.setValue(v)
+                b.setPrefix("up to " if key == "stretch" else "now ")
+                b.setFixedWidth(92)
+                row.append(b)
+        self._row(*row)
+
+    def followed(self, limb: str) -> dict[str, str]:
+        """What a hand or foot can go along with here, in words."""
+        rig, scene = self.win.rig, self.win.engine.scene
+        out = {k: w for k, w in FOLLOWS.items() if k == "world" or k in rig.lim.sk.joints}
+        for other, js in rig.limbs.items():
+            if other != limb and other[2:] == limb[2:]:
+                out[js[-1]] = f"The other {'hand' if limb.endswith('arm') else 'foot'}"
+        from ..core import scene_objects as SO
+
+        if scene.graph is not None:
+            out |= {f"object:{k}": SO.label(scene.graph, k) for k in SO.records(scene.graph) if k != rig.name}
+        now = rig.follows.get(limb, "world")
+        return out if now in out else {**out, now: CT.label(now) if not now.startswith("object:") else now[7:]}
+
+    def _whole(self) -> None:
+        """Where the ring on the ground has the whole person."""
+        rig = self.win.rig
+        self.lay.addWidget(_head("The whole person"))
+        self.lay.addWidget(_faint("Drag the ring on the ground: its arrows slide them, the ring turns them, the arrow beside it lifts them."))
+        boxes = []
+        for i, (key, word) in enumerate((("x", "X "), ("y", "Y "), ("z", "Z "), ("turn", "Turn "))):
+            b = self._number(f"rig_whole_{key}", f"The whole person: {'turn' if key == 'turn' else key}", None)
+            b.setRange(-1e4, 1e4)
+            b.setPrefix(word)
+            b.setSuffix("°" if key == "turn" else " m")
+            b.setDecimals(1 if key == "turn" else 3)
+            b.setFixedWidth(92)
+            b.setValue(float(rig.root4[i]))
+            b.valueChanged.connect(lambda v, key=key: rig.carry_to(**{key: float(v)}))
+            boxes.append(b)
+        self._row(*boxes[:3])
+        self._row(boxes[3])
 
     def _per_frame(self) -> float:
         c = self.win.engine.scene.find(self.win.rig.name)
         return float(c.fps) / float(self.win.engine.scene.settings.fps) if c is not None else 1.0
+
+    def _constraints(self) -> None:
+        """What the picked bone follows, points at or keeps to, on top of its keys."""
+        rig = self.win.rig
+        joint = rig.joint_of(rig.part) if rig.part else None
+        if joint in rig.lim.sk.joints:
+            self.lay.addWidget(_head("Constraints"))
+            bone_panel.section(self.win, joint, self.lay)
 
     def _limits(self, obj: dict) -> None:
         self.lay.addWidget(_head("At the body's limits"))

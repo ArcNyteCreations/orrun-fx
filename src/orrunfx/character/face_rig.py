@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The face as an animator moves it (docs/RIG_MODE.md, "The head window"): dots on the brows, lids, eyes, nose, cheeks, lips and jaw,
+"""The face as an animator moves it (docs/POSING.md, "The head window"): dots on the brows, lids, eyes, nose, cheeks, lips and jaw,
 each moving the face shapes under it, and ready shapes of the mouth for talking.
 
 A dot goes from -1 to 1 across (towards the person's left) and up. ``put`` turns that into face shapes, ``read`` finds where a dot

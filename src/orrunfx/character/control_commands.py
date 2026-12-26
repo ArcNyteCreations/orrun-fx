@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Commands for the posing controls (docs/RIG_MODE.md): turn one joint, shape a hand, roll a foot, say how a limb travels between
-keys, and lock, group, hide and dress the controls. The Pose page and the turn rings in the view send these."""
+"""Commands for the posing controls (docs/POSING.md): turn one joint, shape a hand, roll a foot, say what leads a limb
+(its hand or its joints), and lock, group, hide and dress the controls. The Pose page and the turn rings in the view send these."""
 
 from __future__ import annotations
 
@@ -8,11 +8,15 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from . import constraints as CO
 from . import controls as CT
 from . import rig_settings as RS
+from .bone_commands import BONE_COMMANDS, BONE_READS, BoneCommands
 
-CONTROL_COMMANDS = ("list_controls", "pose_joint", "pose_hand", "pose_foot", "limb_travel", "rig_setup")
-CONTROL_READS = ("list_controls",)
+CONTROL_COMMANDS = ("list_controls", "pose_joint", "pose_hand", "pose_foot", "limb_ik", "limb_aim", "rig_setup", "character_breathing", "breathing_at",
+                    *BONE_COMMANDS)  # fmt: skip
+SNAP = 1e-3  # frames
+CONTROL_READS = ("list_controls", "breathing_at", *BONE_READS)
 
 
 def _err(msg: str):
@@ -31,7 +35,7 @@ def _number(what: str, v, lo: float, hi: float) -> float:
     return x
 
 
-class ControlCommands:
+class ControlCommands(BoneCommands):
     """Mixed into Engine beside AnimTools."""
 
     if TYPE_CHECKING:
@@ -48,8 +52,9 @@ class ControlCommands:
         """The posing controls of character ``name`` in plain words, by ``group`` (Body, Head, Left arm, Left hand...): each
         control's ``joint``, ``label``, and per degree of freedom its ``label``, what its low and high ends mean, its ``angle`` at
         ``frame``, the ``range`` a body like this has and whether it is ``locked``. Also the ``hands`` as they are (curl of each
-        finger and spread, 0 to 1), the ``feet`` (degrees rolled from heel to toe), the ready ``hand_shapes``, how each limb
-        ``travels``, and the rig's own setup."""
+        finger and spread, 0 to 1), the ``feet`` (degrees rolled from heel to toe), the ready ``hand_shapes``, per arm and leg how much its hand or
+        foot leads it (``led``: 0 by its joints, FK; 1 by its hand, IK), what that ``follows`` and where the ``aim`` of its elbow or
+        knee is, and the rig's own setup."""
         c, lim, s = self._tools_on(name)
         f = _number("frame", frame, 0.0, 1e6) * s
         q, _root = self._tools_state(c, lim, f)
@@ -66,7 +71,8 @@ class ControlCommands:
         return {"name": name, "frame": float(frame), "groups": groups, "hidden": c.rig.get("hidden", []),
                 "hands": {s: CT.read_hand(lim, q, s) for s in "lr" if CT.has_hand(lim, s)},
                 "feet": {s: round(CT.read_roll(lim, q, s), 2) for s in "lr" if CT.has_foot(lim, s)},
-                "hand_shapes": list(CT.SHAPES), "travels": {k: RS.way_at(c.rig, k, f) for k in RS.limbs(lim)}, "limits": c.limits, "rig": c.rig}  # fmt: skip
+                "hand_shapes": list(CT.SHAPES), "limbs": self._limbs(c, lim, f, q, _root), "limits": c.limits,
+                "rig": {k: v for k, v in c.rig.items() if k not in ("tracks", "shapes")}}  # fmt: skip
 
     # -- posing ---------------------------------------------------------------------------------------------------
     def pose_joint(
@@ -84,6 +90,7 @@ class ControlCommands:
         if not have:
             raise _err(f"no joint {joint!r} that turns; there is {', '.join(dict.fromkeys(j for j, _d in lim.dofs))}")
         q, root = self._tools_state(c, lim, f)
+        q0 = q.copy()
         if set(angles) <= {"X", "Y", "Z"}:
             if len(have) != 3:
                 raise _err(f"{CT.label(joint)} turns only by {', '.join(have)}")
@@ -99,6 +106,9 @@ class ControlCommands:
                 if d not in have:
                     raise _err(f"{CT.label(joint)} has no {d!r}; it has {', '.join(have)}")
                 q[have[d]] = _number(d, x, -720.0, 720.0)
+        from .travel import kept
+
+        q = kept(c, lim, f, q0, q, root, joint=joint)  # hands and feet that lead their limb stay while the body turns
         return self._control_key(f"turn {CT.label(joint).lower()} of {name}", c, lim, f, q, root, live, frame)
 
     def pose_hand(self, name: str, side: str, shape: str = "", curl: Any = None, spread: float | None = None, frame: float = 0.0,
@@ -145,26 +155,110 @@ class ControlCommands:
         return {"name": c.name, "frame": float(frame), "keys": n, "pose": lim.as_pose(q)}
 
     # -- setting the rig up ---------------------------------------------------------------------------------------
-    def limb_travel(self, name: str, limb: str, way: str, frame: float = 0.0) -> dict[str, Any]:
-        """How an arm or leg of character ``name`` ("l_arm", "r_arm", "l_leg", "r_leg") goes from key to key, from ``frame`` on:
-        "turn" (every joint turns, the hand swings in an arc with the body) or "drag" (the hand or foot goes straight there and
-        does not move with the body: a hand on a table, a foot on a pedal; Blender's IK). The pose at ``frame`` is keyed as it
-        is, so nothing moves there. One undo step."""
-        c, lim, s = self._tools_on(name)
-        f = _number("frame", frame, 0.0, 1e6) * s
+    def _limbs(self, c, lim, f: float, q, root) -> dict[str, dict]:
+        from ..solvers.character import root_matrix
+        from . import travel as T
+
+        out = {}
+        M = root_matrix(root)
+        for limb, js in RS.limbs(lim).items():
+            aim = M[:3, :3] @ T.aim_point(lim, q, js, RS.aim_of(c.rig, limb)) + M[:3, 3] + np.asarray(c.position, float)
+            out[limb] = {"led": round(T.led_at(c, limb, f), 4), "follows": RS.follow_at(c.rig, limb, f), "aim": [round(float(x), 5) for x in aim],
+                         "stretch": float(c.rig.get("limbs", {}).get(limb, {}).get("stretch", 1.0)), "length": round(CO.stretch_at(c, limb, f), 4)}  # fmt: skip
+        return out
+
+    def _limb(self, lim, limb: str) -> tuple[str, str, str]:
         have = RS.limbs(lim)
         if limb not in have:
             raise _err(f"limb: one of {', '.join(have) or 'none on this body'}, got {limb!r}")
-        if way not in RS.WAYS:
-            raise _err(f"way: 'turn' or 'drag', got {way!r}")
-        rows = [r for r in c.rig.get("limbs", {}).get(limb, []) if r[0] < f - 1e-3]
-        rig = {**c.rig, "limbs": {**c.rig.get("limbs", {}), limb: [*rows, [f, way]]}}
+        return have[limb]
+
+    def limb_ik(self, name: str, limb: str, led: float | None = None, follows: str | None = None, frame: float = 0.0,
+                ease: bool = False, stretch: float | None = None, length: float | None = None) -> dict[str, Any]:  # fmt: skip
+        """What leads an arm or leg of character ``name`` ("l_arm", "r_arm", "l_leg", "r_leg") from ``frame`` on. ``led`` 0: its joints
+        (FK; from key to key every joint turns, the hand swings in an arc and moves with the body). 1: its hand or foot (IK; it goes
+        straight from key to key and stays where it is while the body moves, a hand on a table, a foot on a pedal). In between: that
+        much of each; ``ease`` goes there gradually from the key before instead of at ``frame``. ``follows``: what a leading hand goes
+        along with: "world", a joint ("root", "c_spine3", "c_head", "r_wrist"...) or "object:<name>" of the scene. ``stretch`` (1 to 10):
+        how many times its length the limb may become when its hand is led out of reach; 1, a real arm, is the usual. ``length`` keys how many
+        times its length it is at ``frame`` (needs ``stretch``). The pose at ``frame`` is keyed as it is, so nothing moves there. One undo step."""
+        from ..anim import keys as K
+        from ..anim.curve import channel_parts
+        from . import follow as FO
+        from . import travel as T
+
+        c, lim, s = self._tools_on(name)
+        f = _number("frame", frame, 0.0, 1e6) * s
+        self._limb(lim, limb)
+        q, root = self._tools_state(c, lim, f)
+        rig = dict(c.rig)
+        fields: dict[str, Any] = {"rig": rig}
+        if led is not None:
+            v, p = _number("led", led, 0.0, 1.0), T.CHANNEL + limb
+            old = c.channels.get(p)
+            rows = [x for x in (channel_parts(old)[0] if old else ()) if abs(K.frame(x) - f) > SNAP]
+            if not any(K.frame(x) < f for x in rows) and f > SNAP:
+                rows.append(K.make(0.0, T.led_at(c, limb, 0.0), "constant"))
+            if ease:  # the key before lets go gradually
+                last = max((x for x in rows if K.frame(x) < f), key=K.frame, default=None)
+                rows = [K.make(K.frame(x), K.value(x), "ease") if x is last else x for x in rows]
+            fields["channels"] = {**c.channels, p: K.check(sorted([*rows, K.make(f, v, "constant")], key=K.frame))}
+        if stretch is not None:
+            rig["limbs"] = {**rig.get("limbs", {}), limb: {**rig.get("limbs", {}).get(limb, {}), "stretch": _number("stretch", stretch, 1.0, 10.0)}}
+        if length is not None:
+            most, p = rig.get("limbs", {}).get(limb, {}).get("stretch", 1.0), CO.STRETCH + limb
+            v = _number("length", length, 0.1, 10.0)
+            if v > most:
+                raise _err(f"length: this limb stretches to {most:g} times its length; set stretch first")
+            old = [x for x in (channel_parts(c.channels[p])[0] if p in c.channels else ()) if abs(K.frame(x) - f) > SNAP]
+            channels = fields.get("channels", c.channels)
+            fields["channels"] = {**channels, p: K.check(sorted([*old, K.make(f, v, "ease")], key=K.frame))}
+        if follows is not None:
+            try:
+                FO.check(self.scene, c, lim, limb, str(follows))
+            except ValueError as e:
+                raise _err(f"follows: {e}") from None
+            one = dict(rig.get("limbs", {}).get(limb, {}))
+            one["follow"] = [*(r for r in one.get("follow", ()) if r[0] < f - SNAP), [f, str(follows)]]
+            rig["limbs"] = {**rig.get("limbs", {}), limb: one}
+        what = f"{limb} of {name} " + ("led by its hand" if (T.led_at(c, limb, f) if led is None else led) >= 0.5 else "led by its joints")
         if c.keys:
-            q, root = self._tools_state(c, lim, f)
-            self._tools_key(f"{way} {limb} of {name}", c, lim, f, q, root, rig=rig)
+            self._tools_key(what, c, lim, f, q, root, **fields)
         else:
-            self._tools_write(f"{way} {limb} of {name}", c, rig=rig)
-        return {"name": name, "limb": limb, "way": way, "frame": float(frame)}
+            self._tools_write(what, c, **fields)
+        return {"name": name, "frame": float(frame), "limb": limb, **self._limbs(c, lim, f, q, root)[limb]}
+
+    def limb_aim(self, name: str, limb: str, to: list | None = None, turn: float | None = None, frame: float = 0.0,
+                 live: bool = False) -> dict[str, Any]:  # fmt: skip
+        """Point the elbow or knee of a limb of character ``name`` at ``frame`` and key the pose: the hand or foot stays where it is and
+        as it faces. ``to`` [x, y, z] metres in the scene (the aim control then sits that far out), or ``turn`` degrees round the line
+        from shoulder to hand. One undo step."""
+        from ..solvers.character import root_matrix
+        from . import travel as T
+
+        c, lim, s = self._tools_on(name)
+        f = _number("frame", frame, 0.0, 1e6) * s
+        js = self._limb(lim, limb)
+        if (to is None) == (turn is None):
+            raise _err("give to or turn")
+        q, root = self._tools_state(c, lim, f)
+        rig, far = dict(c.rig), RS.aim_of(c.rig, limb)
+        if to is not None:
+            if len(to) != 3:
+                raise _err("to: [x, y, z]")
+            M = root_matrix(root)
+            p = M[:3, :3].T @ (np.array([_number("to", x, -1e5, 1e5) for x in to]) - np.asarray(c.position, float) - M[:3, 3])
+        else:
+            d, way = T.bend(lim, q, js)
+            p = lim.world(q[None])[1][0, lim.sk.index(js[0])] + CT.about(way, _number("turn", turn, -360.0, 360.0)) @ d
+        q, far1 = T.aimed(lim, q, js, p)
+        if to is not None and abs(far1 - far) > 1e-3:
+            rig["limbs"] = {**rig.get("limbs", {}), limb: {**rig.get("limbs", {}).get(limb, {}), "aim": round(far1, 4)}}
+        if not lim.allowed(q):
+            q = np.asarray(lim.project(q), float).reshape(-1)
+        part = "elbow" if limb.endswith("arm") else "knee"
+        n = self._tools_key(f"aim the {CT.SIDES[limb[0]].lower()} {part} of {name}", c, lim, f, q, root, live=bool(live), rig=rig)
+        return {"name": name, "frame": float(frame), "keys": n, "limb": limb, **self._limbs(c, lim, f, q, root)[limb]}
 
     def rig_setup(self, name: str, locks: dict | None = None, order: dict | None = None, groups: dict | None = None,
                   hidden: list | None = None, look: dict | None = None, limits: str = "") -> dict[str, Any]:  # fmt: skip
@@ -198,3 +292,79 @@ class ControlCommands:
             fields["limits"] = limits
         self._tools_write(f"set up the rig of {name}", c, **fields)
         return {"name": name, "rig": c.rig, "limits": c.limits}
+
+    # -- breathing (character/breath.py) ----------------------------------------------------------------------------
+    def breathing_at(self, name: str, frame: float = 0.0) -> dict[str, Any]:
+        """How character ``name`` breathes at ``frame``: whether it is ``on``, the ``effort`` that shows then (0 asleep, 0.25 calm, 0.5
+        working, 0.75 winded, 1 gasping) and its ``word``, ``breaths`` a minute, ``litres`` in the lungs over the usual rest, whether
+        they are ``speaking``; its settings, with each of effort, speed, depth and chest as set at that frame, and the frames each is
+        ``keyed`` at."""
+        from ..anim.curve import channel_parts
+        from ..anim.keys import frame as key_frame
+        from . import breath as B
+
+        c, lim, s = self._tools_on(name)
+        t = _number("frame", frame, 0.0, 1e6) * s / float(c.fps)
+        now = {k: usual for k, (usual, _lo, _hi) in B.PLAIN.items()} | dict.fromkeys(B.SWITCHES, False) | c.rig.get("breath", {})
+        now |= {k: round(B.dial(c, k, t), 4) for k in B.DIALS}
+        now["holds"] = [[a / s, b / s, k] for a, b, k in now.get("holds", ())]
+        now["sighs"] = [x / s for x in now.get("sighs", ())]
+        keyed = {k: [key_frame(x) / s for x in channel_parts(c.channels[B.CHANNEL + k])[0]] for k in B.DIALS if B.CHANNEL + k in c.channels}
+        out = {"name": name, "frame": float(frame), "on": now.pop("on"), "settings": now, "keyed": keyed}
+        tr = B.track(c, B.height(lim.ch))
+        if tr is not None:
+            litres, _e = tr.litres(t)
+            e = tr.effort(t)
+            out |= {"effort": round(e, 3), "word": B.word(e), "breaths": round(B.rate(e) * B.dial(c, "speed", t), 1),
+                    "litres": round(litres, 3), "speaking": tr.speaking(t) > 0.5}  # fmt: skip
+        return out
+
+    def character_breathing(self, name: str, on: bool | None = None, effort: float | None = None, speed: float | None = None,
+                            depth: float | None = None, chest: float | None = None, frame: float = 0.0, key: bool = False,
+                            unkey: list | None = None, uneven: float | None = None, body: float | None = None,
+                            face: float | None = None, running: bool | None = None, tiring: float | None = None,
+                            hands: bool | None = None, holds: list | None = None, sighs: list | None = None) -> dict[str, Any]:  # fmt: skip
+        """Make character ``name`` breathe on top of any pose or motion: ribs, belly, collarbones, back, muscles, fat and clothes move,
+        and hard breathing opens the mouth and the nostrils. What is left out stays; changing anything switches it ``on`` unless you say
+        false. ``effort``: 0 asleep, 0.25 calm, 0.5 working, 0.75 winded, 1 gasping. ``speed`` (0.25 to 4 times), ``depth`` (0 to 3 times),
+        ``chest`` (-1 all belly, 0 as people do, 1 all chest). ``key`` keys these four at ``frame`` instead of setting them for the whole
+        shot; one that has keys always gets a key; ``unkey`` ["effort", ...] takes its keys off. ``uneven`` 0 to 1: how much one breath
+        differs from the next. ``body``, ``face`` (0 to 3 times): how much shows there. ``running``: how hard they have been running
+        raises the effort, and rest lowers it again; ``tiring`` makes that quicker (1 as in life: about a minute). ``hands``: the hands
+        rest on something and stay there. ``holds`` [[start frame, end frame, "full" or "empty"], ...] where the breath is held, ``sighs``
+        [frame, ...]. Breathing gives way to speech: in before a line, out while it is said. One undo step."""
+        from ..anim import keys as K
+        from ..anim.curve import channel_parts
+        from . import breath as B
+
+        c, _lim, s = self._tools_on(name)
+        f = _number("frame", frame, 0.0, 1e6) * s
+        b, channels = dict(c.rig.get("breath", {})), dict(c.channels)
+        for k in unkey or ():
+            if k not in B.DIALS:
+                raise _err(f"unkey: one of {', '.join(B.DIALS)}, got {k!r}")
+            if B.CHANNEL + k in channels:
+                b[k] = B.dial(c, k, f / float(c.fps))
+                del channels[B.CHANNEL + k]
+        for k, v in (("effort", effort), ("speed", speed), ("depth", depth), ("chest", chest)):
+            if v is None:
+                continue
+            _usual, lo, hi = B.DIALS[k]
+            v, p = _number(k, v, lo, hi), B.CHANNEL + k
+            if key or p in channels:
+                old = channels.get(p)
+                keep = [x for x in (channel_parts(old)[0] if old else ()) if abs(K.frame(x) - f) > 1e-6]
+                new = K.check(sorted([*keep, K.make(f, v, "ease")], key=K.frame))
+                channels[p] = dict(old, keys=new) if isinstance(old, dict) else new
+            else:
+                b[k] = v
+        for k, v in (("uneven", uneven), ("body", body), ("face", face), ("tiring", tiring), ("running", running), ("hands", hands), ("sighs", None if sighs is None else [_number("sighs", x, 0, 1e6) * s for x in sighs])):  # fmt: skip
+            if v is not None:
+                b[k] = v
+        if holds is not None:
+            if not all(isinstance(h, list | tuple) and len(h) == 3 for h in holds):
+                raise _err("holds: [[start frame, end frame, 'full' or 'empty'], ...]")
+            b["holds"] = [[_number("holds", h[0], 0, 1e6) * s, _number("holds", h[1], 0, 1e6) * s, h[2]] for h in holds]
+        b["on"] = True if on is None else bool(on)
+        self._tools_write(f"{'breathing' if b['on'] else 'no breathing'}: {name}", c, rig={**c.rig, "breath": b}, channels=channels)
+        return self.breathing_at(name, frame)

@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QApplication, QComboBox, QDockWidget, QDoubleSpinBox, QMenu, QPushButton, QSlider, QToolButton)  # fmt: skip
 
 from orrunfx_testing import wait_until  # noqa: E402
+from orrunfx.app.joint_tree import JointTree  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
 from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
@@ -1616,7 +1617,8 @@ def a_pose(r, w):
     if g is None:
         return
     op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel", "pin", "tween", "live", "bake",
-                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page", "head", "hand"])
+                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page", "head", "hand", "breath",
+                   "lead", "lead", "joints"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
         part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
@@ -1656,6 +1658,24 @@ def a_pose(r, w):
         elif c is not None:
             c.setValue(r.uniform(-90, 90))
             c.editingFinished.emit()
+    elif op == "lead":  # hands and feet (IK), their aims, and the ring on the ground
+        limb = r.choice(sorted(w.rig.led) or [None])
+        if limb is not None and r.random() < 0.5:
+            w.rig.lead(limb, r.choice([0.0, 0.4, 1.0]), r.choice([None, *w.pose_page.followed(limb)]), r.random() < 0.3)
+        elif w.rig.extra:
+            part = r.choice(sorted(w.rig.extra))
+            g.hot = part
+            for i in range(r.randint(1, 3)):
+                turn = part.endswith(":turn")
+                w._on_handle(g, part, {"by": r.uniform(-90, 90) if turn else [r.uniform(-0.4, 0.4) for _ in range(3)]}, i == 2)
+            if w.rig.dragging:
+                w._cancel_handle(g)
+    elif op == "joints":  # the list of joints: search it, pick in it, close a row
+        w.pose_page.reload()
+        for t in w.pose_page.findChildren(JointTree):
+            t.find.setText(r.choice(["", "", "left", "thumb", "nothing like it"]))
+            it = t.items[r.choice(list(t.items))]
+            t.tree.setCurrentItem(it) if r.random() < 0.7 else it.setExpanded(not it.isExpanded())
     elif op == "head":  # the face in its own window: a dot, a slider, a ready face, a mouth, blinks
         w.show_head()
         h = w.head_window
@@ -1690,6 +1710,21 @@ def a_pose(r, w):
                 h.tiles[r.choice(list(h.tiles))].click()
             else:
                 h.close()
+    elif op == "breath":
+        w.show_breath()
+        h = w.breath_window
+        if h.got:
+            buttons = [h.on, h.running, h.hands, h.hold_full, h.hold_empty, h.sigh, h.end, h.off, *h.words.values(), *h.keys.values()]
+            k = r.random()
+            if k < 0.45:
+                s = h.sliders[r.choice(list(h.sliders))]
+                s.setValue(r.randint(s.minimum(), s.maximum()))
+            elif k < 0.9:
+                b = r.choice(buttons)
+                if b.isEnabled():
+                    b.click()
+            else:
+                r.choice([h._usual, h.reload, h.close])()
     elif op == "cancel":
         w._cancel_handle(g)
     elif op == "pin" and parts:  # click a joint: pin it, or let it go

@@ -34,6 +34,8 @@ DOT_PX = 7.0
 ROUND_PX = 62.0  # the turn rings of the picked joint
 TURN = "turn:"  # parts of the turn rings: "turn:joint:degree of freedom"
 FREE = "turn:free"
+GRIP, AIM = "ik:", "aim:"  # a limb's box round its hand or foot, which leads it, and what its elbow or knee points at
+MASTER, MASTER_TURN, MASTER_LIFT = "master", "master:turn", "master:lift"  # the ring on the ground that carries the whole person
 NEAR = 0.35  # margin below which a control turns amber (orrunfx.character.core.rig.control.WARN)
 LIMIT = 0.05  # and red
 
@@ -86,7 +88,7 @@ class RigGizmo:
     @property
     def desc(self) -> dict:
         p = self.ctl.positions
-        o = p[self.hot] if self.hot in p else (np.mean(list(p.values()), 0) if p else np.zeros(3))
+        o = p[self.hot] if self.hot in p else self.ctl.extra[self.hot] if self.hot in self.ctl.extra else (np.mean(list(p.values()), 0) if p else np.zeros(3))
         return {"kind": "rig", "name": self.name, "origin": np.asarray(o, float).tolist()}
 
     @desc.setter
@@ -116,6 +118,7 @@ class RigGizmo:
         for j in ctl.controls:
             if j in pos:
                 out += self._control(j, held, camera, h)
+        out += self._leading(camera, h)
         for j in held - set(ctl.controls):  # what holds without a control of its own: the sole of a foot
             if j in pos:
                 out.append(HV.Shape("", "rig.pin", dots=np.array([pos[j]]), dot=BOX_PX * 0.55))
@@ -147,15 +150,58 @@ class RigGizmo:
         o, R = ctl.outlines.get(j), ctl.facing.get(j)
         fine = j in ctl.fine
         width = 4.0 if m <= LIMIT else 1.6 if fine else 2.6
+        there = 1.0
+        if (limb := ctl.limb_of(j)) is not None:  # led by its hand, its rings step back
+            there = 1.0 - 0.75 * ctl.led[limb]
+            width *= 1.0 - 0.45 * ctl.led[limb]
         if o is None or R is None:
-            return [*out, HV.Shape(j, tok, lines=HV.circle(c, f, RING_PX * px, 32), width=width)]
+            return [*out, HV.Shape(j, tok, lines=HV.circle(c, f, RING_PX * px, 32), width=width, alpha=there)]
         grow = max(1.0, (DOT_PX * 0.6 if fine else RING_PX) * px / max(o.size, 1e-6))  # from far away still big enough to hit
         mid = o.centre @ R.T
         lines = c + mid + (o.lines @ R.T - mid) * grow
         behind = (lines.mean(1) - c - mid) @ f > 0.02 * o.size
-        for part, alpha in ((lines[~behind], 1.0), (lines[behind], 0.35)):
+        for part, alpha in ((lines[~behind], there), (lines[behind], 0.35 * there)):
             if len(part):
                 out.append(HV.Shape(j, tok, lines=part.reshape(-1, 3), width=width, alpha=alpha))
+        return out
+
+    def _leading(self, camera, h: int) -> list[HV.Shape]:
+        """What leads a limb by its hand or foot: a box round it, bold when it does and faint when the joints do, and the diamond its
+        elbow or knee points at. And the ring on the ground that carries the whole person."""
+        ctl, out = self.ctl, []
+        for limb, o in ctl.grips.items():
+            if GRIP + limb not in ctl.extra:
+                continue
+            led, js = ctl.led[limb], ctl.limbs[limb]
+            c, R = ctl.extra[GRIP + limb], ctl.facing[ctl.faces[limb]]
+            m = ctl.room.get(js[1], 1.0)
+            tok = side_token(js[-1]) if m >= NEAR else token_for(m)
+            grow = max(1.0, BOX_PX * HV.world_per_px(camera, c, h) / o.size)
+            out.append(HV.Shape(GRIP + limb, tok, lines=(c + ((o.lines - o.centre) * grow) @ R.T).reshape(-1, 3),
+                                width=1.2 + 2.0 * led, alpha=0.3 + 0.7 * led))  # fmt: skip
+            if AIM + limb in ctl.extra:
+                p, elbow = ctl.extra[AIM + limb], ctl.positions[js[1]]
+                size = max(0.022 * ctl.tall, 6.0 * HV.world_per_px(camera, p, h))
+                tips = p + size * np.array([[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0], [0, 0, 1.3], [0, 0, -1.3]], float)
+                edges = [(0, 1), (1, 2), (2, 3), (3, 0), *((a, b) for a in range(4) for b in (4, 5))]
+                out.append(HV.Shape("", tok, lines=np.array([elbow, p]), width=1.0, alpha=0.4 * led))
+                out.append(HV.Shape(AIM + limb, tok, lines=np.array([tips[i] for e in edges for i in e]), width=2.2, alpha=0.3 + 0.7 * led))
+        if MASTER in ctl.extra:
+            c, z = ctl.extra[MASTER], np.array([0.0, 0.0, 1.0])
+            r = 0.3 * ctl.tall
+            Y = ctl.root[:3, :3]
+            ways = [Y @ np.array(w, float) for w in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))]
+            heads = []
+            for i, w in enumerate(ways):
+                side, tip = np.cross(z, w), c + w * r * 1.32
+                heads += [c + w * r * 1.12, tip, tip - 0.1 * r * (w - side), tip, tip, tip - 0.1 * r * (w + side)] if i != 3 else [
+                    c + w * r * 1.12 + side * 0.12 * r, c + w * r * 1.42, c + w * r * 1.42, c + w * r * 1.12 - side * 0.12 * r]  # fmt: skip
+            out.append(HV.Shape(MASTER, "rig.middle", lines=np.array(heads), width=2.6))
+            out.append(HV.Shape(MASTER_TURN, "rig.middle", lines=HV.circle(c, z, r), width=2.2, alpha=0.8))
+            up = c + ways[1] * r * 0.9
+            tip = up + z * 0.35 * r
+            out.append(HV.Shape(MASTER_LIFT, "rig.middle", width=2.2, alpha=0.8, lines=np.array(
+                [up, tip, tip, tip + 0.1 * r * (ways[2] - z), tip, tip - 0.1 * r * (ways[2] + z)])))  # fmt: skip
         return out
 
     # -- turn rings -----------------------------------------------------------------------------------------------
@@ -188,6 +234,15 @@ class RigGizmo:
     def part_desc(self, part: str) -> dict:
         """What the mouse holds on to when ``part`` is dragged."""
         ctl = self.ctl
+        if part in (MASTER, MASTER_TURN, MASTER_LIFT):
+            o = ctl.extra[MASTER].tolist()
+            if part == MASTER_TURN:
+                return {"kind": "rotate", "name": self.name, "origin": o, "axes": {part: [0.0, 0.0, 1.0]}, "angles": {part: float(ctl.root4[3])}}
+            if part == MASTER:
+                return {"kind": "rig", "name": self.name, "origin": o, "normal": [0.0, 0.0, 1.0]}
+            return {"kind": "length", "name": self.name, "origin": o, "tip": o, "axis": [0.0, 0.0, 1.0]}
+        if part in ctl.extra:
+            return {"kind": "rig", "name": self.name, "origin": ctl.extra[part].tolist()}
         if not part.startswith(TURN):
             return self.desc
         o = np.asarray(ctl.positions[ctl.part], float).tolist()
@@ -236,10 +291,20 @@ class RigControls:
         self.facing: dict[str, np.ndarray] = {}  # how each joint stands turned in the scene
         self.fine: set[str] = set()  # small controls: fingers, toes, collarbones
         self.along: dict[str, np.ndarray] = {}  # which way the bone of each control runs, for the rings round limbs
+        self.limbs: dict[str, tuple[str, str, str]] = {}  # the arms and legs that a hand or foot can lead (character/travel.py)
+        self.led: dict[str, float] = {}  # how much it does at this frame: 0 their joints (FK), 1 the hand (IK)
+        self.follows: dict[str, str] = {}  # and what it goes along with then
+        self.grips: dict = {}  # the box round each hand and foot
+        self.faces: dict[str, str] = {}  # the joint that says how it is turned
+        self.extra: dict[str, np.ndarray] = {}  # where those boxes, the aims and the ring on the ground are
+        self.far: dict[str, float] = {}  # how many forearms out each aim sits
+        self._by_grip = False  # the drag under way began on a box
+        self.tall = 1.75
         self.locks: list[int] = []  # degrees of freedom no control turns
         self.quiet: set[str] = set()  # groups whose controls are hidden
         self.turns: dict[str, str] = {}  # control -> the joint above it that turns for it
         self.bones: list[tuple[str, str]] = []
+        self.bones_all: list[tuple[str, str]] = []  # those of hidden groups too
         self.dragging = False
         self._start: dict[str, np.ndarray] = {}
         self._rings_now: tuple[str, list[dict]] | None = None
@@ -249,6 +314,7 @@ class RigControls:
         self.ghost_poses: list[tuple[str, dict, float]] = []  # (token, euler, key time) for the skin ghosts
         self.part: str | None = None  # the control picked last
         self.joint: str | None = None  # and the joint that turns for it (the Muscles section lists its muscles)
+        self._ring0: dict[str, float] = {}  # where each turn ring stood when the drag began
         self.face_try: dict[str, float] = {}  # face shapes the head window is trying, not keyed yet
         self.flesh_on = True
         self.flesh: LiveFlesh | None = None
@@ -376,11 +442,13 @@ class RigControls:
         self.fine = {c.joint for c in every if c.shape == "dot"}
         self.outlines = CS.outlines(lim, self.look)
         self.turns = {c.joint: self._turner(lim, c.joint, c.turns) for c in every}
-        self.bones = []
+        self.bones, self.bones_all = [], []
         for c in every:  # from each control to the nearest one above it
             up = int(lim.parents[lim.sk.index(c.joint)])
             while up >= 0 and lim.sk.joints[up] not in self.info:
                 up = int(lim.parents[up])
+            if up >= 0:
+                self.bones_all.append((c.joint, lim.sk.joints[up]))
             if up >= 0 and c.group not in self.quiet:
                 self.bones.append((c.joint, lim.sk.joints[up]))
         self.hips = _hips(lim) if self.whole else None
@@ -388,9 +456,18 @@ class RigControls:
             self.controls.insert(0, self.hips)
         if self.hips:
             self.turns[self.hips] = self.hips
+        from ..character import rig_settings as RS
+        from ..character import travel as T
         from ..character.anim_tools import held_joints
 
         c = self.w.engine.scene.find(name)
+        self.limbs, self.tall = RS.limbs(lim), max(float(np.ptp(lim.bind[:, 2, 3])), 1e-3)
+        self.grips = CS.grips(lim)
+        self.faces = {limb: lim.sk.joints[T._limb_of(lim, js).face] for limb, js in self.limbs.items()}
+        f = self.time() * float(c.fps) if c is not None else 0.0
+        self.led = {limb: T.led_at(c, limb, f) if c is not None else 0.0 for limb in self.limbs}
+        self.follows = {limb: RS.follow_at(rig, limb, f) for limb in self.limbs}
+        self.far = {limb: RS.aim_of(rig, limb) for limb in self.limbs}
         self._standing = held_joints(c, lim, self.time() * float(c.fps), self.q, self._root4_at(self.time())) if c is not None else []
         rest = control.reach(lim, np.zeros(lim.D))  # joints that rest at a range end (knee, jaw) are fine there
         self.rest_room = {j: v["margin"] for j, v in rest.items()}
@@ -462,6 +539,7 @@ class RigControls:
 
         lim = self.lim
         R, t = lim.world(np.stack([np.asarray(self.q, float), np.zeros(lim.D)]))
+        R, t = self._constrained(R, t)
         t = self._place(t[0])
         self.positions = {n: t[i] for i, n in enumerate(lim.sk.joints)}
         self.facing = {n: self.root[:3, :3] @ R[0, i] for i, n in enumerate(lim.sk.joints)}
@@ -481,6 +559,7 @@ class RigControls:
                 i = lim.sk.index(j)
                 self.along[j] = self.root[:3, :3] @ R[0, i] @ R[1, i].T @ np.array([0.0, 0.0, 1.0])
         self._rings_now = None
+        self._place_leads()
         r = control.reach(lim, self.q)
         # room left counts only what the pose used up: a joint no tighter than at rest shows full room
         self.margin = {j: v["margin"] for j, v in r.items()}  # the true room left, for the hint line
@@ -494,6 +573,50 @@ class RigControls:
         if hand is not None and hand.isVisible():
             hand.reload()
         self._show_flesh()
+
+    def _constrained(self, R: np.ndarray, t: np.ndarray):
+        """The joints as the bone constraints leave them, so that the controls sit on the body."""
+        from ..character import constraints as CO
+
+        c = self.w.engine.scene.find(self.name) if self.name else None
+        if c is None or not CO.works(c):
+            return R, t
+        M = np.tile(np.eye(4), (R.shape[1], 1, 1))
+        M[:, :3, :3], M[:, :3, 3] = R[0], t[0]
+        try:
+            M = CO.constrained(c, self.lim, M, self.time(), self.root4)
+        except ValueError:
+            return R, t
+        R, t = R.copy(), t.copy()
+        R[0], t[0] = M[:, :3, :3] / np.maximum(np.linalg.norm(M[:, :3, :3], axis=1, keepdims=True), 1e-9), M[:, :3, 3]
+        return R, t
+
+    def limb_of(self, joint: str | None) -> str | None:
+        """The arm or leg that ``joint`` is one of the three joints of."""
+        return next((limb for limb, js in self.limbs.items() if joint in js), None)
+
+    def joint_of(self, part: str) -> str | None:
+        """The joint a control stands for: a box its hand or foot, an aim its elbow or knee."""
+        if part.startswith((GRIP, AIM)):
+            return self.limbs[part.partition(":")[2]][2 if part.startswith(GRIP) else 1]
+        if part.startswith("turn:"):
+            return self.part if self.part in self.positions else None
+        return part if part in self.positions else None
+
+    def _place_leads(self) -> None:
+        from ..character import controls as CT
+        from ..character import travel as T
+
+        self.extra = {}
+        for limb, js in self.limbs.items():
+            if CT.group(js[-1]) in self.quiet:
+                continue
+            face = self.faces[limb]
+            self.extra[GRIP + limb] = self.positions[face] + self.grips[limb].centre @ self.facing[face].T
+            if self.led[limb] > 0.01:
+                self.extra[AIM + limb] = self._place(T.aim_point(self.lim, self.q, js, self.far[limb]))
+        if "Body" not in self.quiet:
+            self.extra[MASTER] = np.array([*(self.root4[:2] + self.offset[:2]), self.offset[2] + max(self.root4[2], 0.0)])
 
     # ---------------------------------------------------------------- live flesh
     def _show_flesh(self) -> None:
@@ -566,10 +689,15 @@ class RigControls:
         return f"{text} · {why}" if why else text
 
     def held(self) -> set[str]:
-        """The joints a whole-body drag keeps where they are."""
+        """The joints a drag keeps where they are: what stands or is pinned, and the hands and feet that lead their limb."""
+        led = {js[-1] for js in self.limbs.values() if self._leads(js[-1]) and self.pins.get(js[-1], True)}
         if not self.whole:
-            return set()
-        return {j for j in self._standing if self.pins.get(j, True)} | {j for j, on in self.pins.items() if on}
+            return led
+        return led | {j for j in self._standing if self.pins.get(j, True)} | {j for j, on in self.pins.items() if on}
+
+    def _leads(self, joint: str) -> bool:
+        """Whether this hand or foot leads its limb and stays put in the world."""
+        return any(joint == js[-1] and self.led[limb] >= 0.5 and self.follows[limb] == "world" for limb, js in self.limbs.items())
 
     def click(self, joint: str) -> None:
         """A click on a joint picks it: its turn rings and its card show. A click on the picked one pins it where it is, or lets
@@ -585,7 +713,7 @@ class RigControls:
         joint = next((f.joint for f in feet(self.lim) if joint in [ids[i] for i in f.ids]), joint)
         if self.whole and joint in self.positions:
             on = joint not in self.held()
-            if on == (joint in self._standing):
+            if on == (joint in self._standing or self._leads(joint)):
                 self.pins.pop(joint, None)
             else:
                 self.pins[joint] = on
@@ -698,26 +826,29 @@ class RigControls:
     def _keep_held(self, q, joint: str) -> np.ndarray:
         """``q`` with the hands and feet that hold put back where they were and facing as they did, when what turned is the body
         they hang from. A turned knee or elbow moves its own foot or hand: that is what was asked for."""
-        from ..character.rig_settings import limbs
-        from ..character.travel import reach
+        from ..character.travel import hand_at, reach
 
-        lim = self.lim
-        ends = {}  # what holds -> the joints of its limb, the hand or foot last
-        for j in self.held():
-            limb = next((js for js in limbs(lim).values() if j == js[-1] or _below(lim, j, js[-1])), None)
-            if limb is None:
-                has = {int(k) for k in lim._dof_joint}
-                own = [lim.sk.joints[i] for i in _ups(lim, lim.sk.index(j)) if i in has][:2]
-                limb = (*reversed(own), j)
-            if joint not in limb and _below(lim, limb[0], joint):
-                ends[limb[-1]] = limb
-        if not ends:
+        lim, held = self.lim, self.held()
+        for j in held:  # what is no hand or foot of an arm or leg with three joints: a paw, a pinned toe
+            if any(j == js[-1] or _below(lim, j, js[-1]) for js in self.limbs.values()):
+                continue
+            has = {int(k) for k in lim._dof_joint}
+            limb = (*reversed([lim.sk.joints[i] for i in _ups(lim, lim.sk.index(j)) if i in has][:2]), j)
+            if len(limb) == 3 and joint not in limb and _below(lim, limb[0], joint):
+                E = hand_at(lim, self._q0, limb)
+                q = reach(lim, q, limb, E[:3, 3], E[:3, :3])
+        also = {limb for limb, js in self.limbs.items() if any(j == js[-1] or _below(lim, j, js[-1]) for j in held)}
+        return self._led(q, joint=joint, also=also)
+
+    def _led(self, q, **how) -> np.ndarray:
+        """``q`` with the hands and feet that lead their limb where they were when the drag began, or along with what they follow."""
+        from ..character.travel import kept
+
+        c = self._character()
+        if c is None:
             return q
-        R, t = lim.world(self._q0[None])
-        for j, limb in ends.items():
-            i = lim.sk.index(j)
-            q = reach(lim, q, limb, t[0, i], R[0, i])
-        return q
+        but = {*how.pop("but", ()), *(limb for limb, js in self.limbs.items() if not self.pins.get(js[-1], True))}
+        return kept(c, self.lim, self.time() * float(c.fps), self._q0, q, self._r0, self.root4, but=but, **how)
 
     def on_drag(self, gizmo, part: str, args: dict, final: bool) -> None:
         from ..character.core.rig import control
@@ -732,11 +863,30 @@ class RigControls:
                 self._turn(part, args, final)
             return
 
-        if part not in self.positions or self.lim is None:
+        if self.lim is None:
             return
+        limb = part.partition(":")[2] if part.startswith((GRIP, AIM)) else self.limb_of(part)
+        aims = part.startswith(AIM) or (limb is not None and self.led[limb] >= 0.5 and part == self.limbs[limb][1])
+        if part in self.extra or part in (MASTER_TURN, MASTER_LIFT):
+            if part.startswith(MASTER):
+                return self._carry(part, args, final)
+            if args.get("click"):
+                return self.pick(self.limbs[limb][1 if aims else 2])
+            if not aims:  # its box is dragged: that is its hand
+                if not self.dragging:
+                    self._grip0 = np.asarray(self.extra[part], float).copy()
+                    self._by_grip = True
+                args = {**args, "by": np.asarray(args["to"], float) - self._grip0} if "to" in args else args
+                args.pop("to", None)
+                part = self.limbs[limb][2]
         if args.get("click"):
             self.click(part)
             return
+        if aims:
+            return self._aim(limb, part, args, final)
+        if part not in self.positions:
+            return
+        leads = limb is not None and part == self.limbs[limb][2] and (self.led[limb] >= 0.5 or self._by_grip)
         self.part, self.joint = part, self.turns.get(part, part)
         if not self.dragging:
             self.dragging = True
@@ -748,13 +898,18 @@ class RigControls:
         # mid-drag a few warm-started steps per mouse move keep the redraw quick (each move starts where the
         # last ended, so the hand keeps up); the release solves fully before it keys
         iters = RELEASE_ITERS if final else DRAG_ITERS
-        if self._pull is not None:
+        if leads and not self.whole:  # the hand goes there, the body stays
+            self.q = self._lead(limb, self._q0, self._unplace(to))
+        elif self._pull is not None:
             from ..character.motion import turn
 
             back = turn(self._r0[3])
             r = self._pull.move((to - self.offset - self._r0[:3]) @ back, iters)
             self.q = r.q
             self._set_root(self._r0 + [*(back @ r.shift), 0.0])
+            self.q = self._led(self.q, but={limb} - {None})
+            if leads:
+                self.q = self._lead(limb, self.q)
         else:
             chain = 2 if part in self.ends else 1
             goal = control.Goal(part, tuple(self._unplace(to)), chain=chain)
@@ -762,9 +917,84 @@ class RigControls:
         self._update()
         self.w.notice(self.hint(part), 4000)
         if final:
-            self.dragging, self._pull = False, None
+            self.dragging, self._pull, self._by_grip = False, None, False
             self.key()
         self.w.viewport.update()
+
+    def _lead(self, limb: str, q, to=None) -> np.ndarray:
+        """``q`` with the hand of ``limb`` at ``to`` (skeleton space; None: where it is), facing as when the drag began and with its elbow
+        still pointing at its aim."""
+        from ..character import travel as T
+        from ..solvers.character import root_matrix
+
+        js = self.limbs[limb]
+        M = np.linalg.inv(self.root) @ root_matrix(self._r0)
+        facing = M[:3, :3] @ T.hand_at(self.lim, self._q0, js)[:3, :3]
+        aim = M[:3, :3] @ T.aim_point(self.lim, self._q0, js, self.far[limb]) + M[:3, 3]
+        return T.reach(self.lim, q, js, T.hand_at(self.lim, q, js)[:3, 3] if to is None else to, facing, aim)
+
+    def _begin(self) -> None:
+        self.dragging, self._pull = True, None
+        self._start = {k: np.asarray(v, float).copy() for k, v in (*self.positions.items(), *self.extra.items())}
+        self._q0, self._r0 = np.asarray(self.q, float).copy(), self.root4.copy()
+
+    def _aim(self, limb: str, part: str, args: dict, final: bool) -> None:
+        """The elbow or knee is pointed somewhere else; the hand or foot stays where it is."""
+        from ..character import travel as T
+
+        js = self.limbs[limb]
+        self.part, self.joint = js[1], js[0]
+        if not self.dragging:
+            self._begin()
+        to = np.asarray(args["to"], float) if "to" in args else self._start[part] + np.asarray(args.get("by", (0.0,) * 3), float)
+        self.q, far = T.aimed(self.lim, self._q0, js, self._unplace(to))
+        if part.startswith(AIM):
+            self.far[limb] = far
+        self._update()
+        self.w.notice(f"{nice(js[1])} aim", 4000)
+        if final:
+            self.dragging = False
+            if part.startswith(AIM):
+                self.w._graph_edit("limb_aim", name=self.name, limb=limb, to=[float(x) for x in to], frame=float(self.w.slider.value()), live=self.live)
+            else:
+                self.key()
+        self.w.viewport.update()
+
+    def _carry(self, part: str, args: dict, final: bool) -> None:
+        """The ring on the ground: the whole person goes along as it stands."""
+        if args.get("click"):
+            self.part = MASTER
+            self._card()
+            return
+        self.part = MASTER
+        if not self.dragging:
+            self._begin()
+        r = self._r0.copy()
+        if part == MASTER_TURN:
+            r[3] += float(args.get("by", 0.0))
+        else:
+            by = np.asarray(args["to"], float) - self._start[MASTER] if "to" in args else np.asarray(args.get("by", (0.0,) * 3), float)
+            r[:3] += by * ([0, 0, 1] if part == MASTER_LIFT else [1, 1, 0])
+        self._set_root(r)
+        self._update()
+        self.w.notice(f"{self.name} · {r[0]:.2f}, {r[1]:.2f}, {r[2]:.2f} m · {r[3]:.0f}°", 4000)
+        if final:
+            self.dragging = False
+            self.key()
+        self.w.viewport.update()
+
+    def carry_to(self, **to: float) -> None:
+        """Typed numbers for the whole person: x, y, z in metres, turn in degrees."""
+        r = self.root4.copy()
+        for k, v in to.items():
+            r[("x", "y", "z", "turn").index(k)] = v
+        self._set_root(r)
+        self._update()
+        self.key()
+
+    def lead(self, limb: str, led: float | None = None, follows: str | None = None, ease: bool = False) -> None:
+        """Say what leads an arm or leg from this frame on, and what its hand goes along with."""
+        self.w._graph_edit("limb_ik", name=self.name, limb=limb, led=led, follows=follows, frame=float(self.w.slider.value()), ease=ease)
 
     def _begin_pull(self, part: str):
         from ..character.core.rig import fullbody as FB
@@ -778,7 +1008,7 @@ class RigControls:
             self.q = self._q0
             self._set_root(self._r0)
             self._update()
-        self.dragging, self.tweening, self._pull = False, False, None
+        self.dragging, self.tweening, self._pull, self._by_grip = False, False, None, False
 
     # ---------------------------------------------------------------- Pose panel actions
     def key(self) -> None:
@@ -1355,7 +1585,7 @@ class LiveFlesh:
             if act_at[0] is not None:
                 from ..solvers.character import worn_pose
 
-                euler = worn_pose(act_at[0], euler)
+                euler = worn_pose(act_at[0], euler, act_at[1], root=root)
             try:
                 pts, tris, ms = proc.pose(build, euler, _activation(*act_at))
             except FleshError as e:

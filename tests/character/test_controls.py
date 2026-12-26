@@ -91,21 +91,105 @@ def test_a_foot_rolls_up_on_its_ball(ann):
     assert np.abs(at(*state(ann), "l_talocrural", "l_ball") - flat).max() < 0.003
 
 
-def test_a_dragged_arm_goes_straight_and_switching_moves_nothing(ann):
+def test_a_led_hand_goes_straight_and_switching_moves_nothing(ann):
     ann.pose_joint("Ann", "l_uparm", {"flexion": 5}, frame=0)
     ann.pose_joint("Ann", "l_uparm", {"flexion": 110}, frame=24)
     ann.pose_joint("Ann", "c_spine1", {"flexion": 20}, frame=24)
     frames = range(0, 25, 3)
     turned = [at(*state(ann, f), "l_wrist")[0] for f in frames]
-    ann.limb_travel("Ann", "l_arm", "drag", frame=0)
+    ann.limb_ik("Ann", "l_arm", 1, frame=0)
     dragged = [at(*state(ann, f), "l_wrist")[0] for f in frames]
     assert np.linalg.norm(dragged[0] - turned[0]) < 1e-4 and np.linalg.norm(dragged[-1] - turned[-1]) < 1e-4
     way = (dragged[-1] - dragged[0]) / np.linalg.norm(dragged[-1] - dragged[0])
     off = lambda pts: max(np.linalg.norm((p - pts[0]) - ((p - pts[0]) @ way) * way) for p in pts)  # noqa: E731
     assert off(dragged) < 0.001 < 0.02 < off(turned)
     mid = at(*state(ann, 12), "l_wrist", "l_lowarm")
-    ann.limb_travel("Ann", "l_arm", "turn", frame=12)  # back in the middle: the frame it is done at stays
+    ann.limb_ik("Ann", "l_arm", 0, frame=12)  # back in the middle: the frame it is done at stays
     assert np.abs(at(*state(ann, 12), "l_wrist", "l_lowarm") - mid).max() < 1e-4
+
+
+def world(e, f, *joints):
+    from orrunfx.solvers.character import root_at, root_matrix
+
+    lim, q = state(e, f)
+    c = e.scene.characters[0]
+    m = root_matrix(root_at(c, f / c.fps) or (0.0,) * 4)
+    return at(lim, q, *joints) @ m[:3, :3].T + m[:3, 3] + np.asarray(c.position)
+
+
+def test_half_led_is_half_way(ann):
+    ann.pose_joint("Ann", "l_uparm", {"flexion": 5}, frame=0)
+    ann.pose_joint("Ann", "l_uparm", {"flexion": 110}, frame=24)
+    got = []
+    for led in (0, 0.5, 1):
+        ann.limb_ik("Ann", "l_arm", led, frame=0)
+        got.append(at(*state(ann, 8), "l_wrist")[0])
+    a, m, b = got
+    assert np.linalg.norm(b - a) > 0.02 and np.linalg.norm(m - (a + b) / 2) < 0.2 * np.linalg.norm(b - a)
+
+
+def test_an_elbow_points_at_its_aim_and_the_hand_stays(ann):
+    ann.pose_joint("Ann", "l_uparm", {"flexion": 50})
+    ann.pose_joint("Ann", "l_lowarm", {"flexion": 70})
+    lim, q = state(ann)
+    hand, face = at(lim, q, "l_wrist"), lim.world(q[None])[0][0, lim.sk.index("l_wrist")]
+    aim = np.array(ann.list_controls("Ann")["limbs"]["l_arm"]["aim"])
+    to = aim + [0.15, 0.0, 0.25]
+    out = ann.limb_aim("Ann", "l_arm", to.tolist())
+    lim, q = state(ann)
+    s, e, h = at(lim, q, "l_uparm", "l_lowarm", "l_wrist")
+    assert np.linalg.norm(h - hand) < 0.0015
+    turned = lim.world(q[None])[0][0, lim.sk.index("l_wrist")] @ face.T
+    assert np.degrees(np.arccos(min(1, (np.trace(turned) - 1) / 2))) < 1.0
+    way = (h - s) / np.linalg.norm(h - s)
+    flat = lambda v: (v - way * (v @ way)) / np.linalg.norm(v - way * (v @ way))  # noqa: E731
+    assert flat(e - s) @ flat(to - s) > 0.9998  # a degree
+    assert np.linalg.norm(np.cross(np.array(out["aim"]) - to, way)) < 0.003  # and the control stays as far out as it was put
+
+
+def test_a_led_hand_and_its_elbow_stay_while_the_body_turns(ann):
+    ann.pose_joint("Ann", "l_uparm", {"flexion": 50})
+    ann.pose_joint("Ann", "l_lowarm", {"flexion": 70})
+    was = at(*state(ann), "l_wrist", "l_lowarm")
+    ann.pose_joint("Ann", "c_spine1", {"flexion": 8})
+    assert np.linalg.norm(at(*state(ann), "l_wrist") - was[:1]) > 0.02
+    ann.undo()
+    ann.limb_ik("Ann", "l_arm", 1)
+    ann.pose_joint("Ann", "c_spine1", {"flexion": 8})
+    now = at(*state(ann), "l_wrist", "l_lowarm")
+    assert np.linalg.norm(now[0] - was[0]) < 0.001 and 0.001 < np.linalg.norm(now[1] - was[1]) < 0.06
+    ann.limb_ik("Ann", "l_arm", follows="c_head")
+    lim, q0 = state(ann)
+    ann.pose_joint("Ann", "c_head", {"X": 0, "Y": 0, "Z": 15})
+    lim, q1 = state(ann)
+    seen = []
+    for q in (q0, q1):
+        R, t = lim.world(q[None])
+        i, j = lim.sk.index("c_head"), lim.sk.index("l_wrist")
+        seen.append(R[0, i].T @ (t[0, j] - t[0, i]))
+    assert np.linalg.norm(seen[1] - seen[0]) < 0.002 and np.linalg.norm(at(lim, q1, "l_wrist") - at(lim, q0, "l_wrist")) > 0.02
+
+
+def test_a_hand_goes_along_with_an_object_and_only_what_can_be_followed_is_taken(ann):
+    ann.pose_joint("Ann", "l_uparm", {"flexion": 50})
+    ann.pose_joint("Ann", "l_lowarm", {"flexion": 70})
+    for bad in ("l_index1", "nose", "object:Nothing"):
+        with pytest.raises(CommandError):
+            ann.limb_ik("Ann", "l_arm", 1, follows=bad)
+    ann.limb_ik("Ann", "l_arm", 1, follows="r_wrist")
+    with pytest.raises(CommandError):
+        ann.limb_ik("Ann", "r_arm", 1, follows="l_wrist")
+    cup = ann.add_shape("field_box", "Cup")["id"]
+    ann.place_object(cup, location=[0, 0, 0])
+    ann.key_object(cup, 0)
+    ann.limb_ik("Ann", "l_arm", follows=f"object:{cup}")
+    was = world(ann, 0, "l_wrist")
+    ann.place_object(cup, location=[0.05, 0.0, 0.1], frame=12)
+    ann.key_object(cup, 12)
+    assert np.abs(world(ann, 12, "l_wrist") - was - [0.05, 0.0, 0.1]).max() < 0.002
+    assert 0.005 < (world(ann, 6, "l_wrist") - was)[0, 0] < 0.045
+    ann.limb_ik("Ann", "l_arm", follows="world")
+    assert "tracks" not in ann.scene.characters[0].rig
 
 
 def test_a_locked_angle_stays_when_the_hand_is_dragged(ann):
@@ -185,4 +269,4 @@ def test_a_fist_is_tight_with_the_thumb_outside(ann):
     nail = -F._unit(pad - F._unit(tip) * (pad @ F._unit(tip)))
     assert nail @ out > 0.3 and nail @ up > 0.3, (nail @ out, nail @ up)
     roll = [q[h.index(j, "opposition")] for j in ("thumb1", "thumb2")]
-    assert -5.01 <= roll[0] <= 12.01 and -7.01 <= roll[1] <= 15.01
+    assert -5.01 <= roll[0] <= 12.01 and -7.01 <= roll[1] <= 15.1

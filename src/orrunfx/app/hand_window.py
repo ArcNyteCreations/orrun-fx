@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The hand window (docs/RIG_MODE.md, "The hand window"): a person's hand, posed by hand.
+"""The hand window (docs/POSING.md, "The hand window"): a person's hand, posed by hand.
 
 It floats over the app and stays open while you work. On the left the person's own hand with a dot on every knuckle: drag one down to
 bend it, sideways to spread the finger. On the right a slider for all fingers, each finger, the spread and the wrist; below, ready

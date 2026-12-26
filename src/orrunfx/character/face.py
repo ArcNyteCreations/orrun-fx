@@ -157,3 +157,20 @@ def weights_at(c, face: Face, t: float) -> np.ndarray:
         a, b = AL.affine(c.layers, p, f)
         out[p[len(CHANNEL):]] = a * v + b
     return face.vector(out)
+
+
+def moves_at(c, face: Face, ch, t: float) -> np.ndarray | None:
+    """(len(ids), 3) moves at rest of the face at ``t`` seconds, with what breathing hard does to it; None when it is still."""
+    from . import breath
+
+    more = breath.face_weights(c, ch, t)
+    if not (plays(c) or more) and not breath.settings(c):
+        return None
+    w = weights_at(c, face, t)
+    for n, v in more.items():
+        if n in face.index:
+            w[face.index[n]] = max(w[face.index[n]], v) if n == "jawOpen" else min(1.0, w[face.index[n]] + v)
+    nose = breath.nostrils(c, ch, face, t)
+    if not w.any():
+        return nose
+    return face.moves(w) if nose is None else face.moves(w) + nose

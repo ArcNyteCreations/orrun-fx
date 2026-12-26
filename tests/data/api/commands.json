@@ -1,5 +1,5 @@
 {
- "api": "1.47",
+ "api": "1.50",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -67,6 +67,15 @@
    "kind": "optional",
    "light": "optional",
    "name": "optional"
+  },
+  "add_bone_constraint": {
+   "bone": "optional",
+   "frame": "optional",
+   "joint": "required",
+   "name": "required",
+   "target": "optional",
+   "type": "required",
+   "values": "optional"
   },
   "add_constraint": {
    "frame": "optional",
@@ -538,6 +547,14 @@
    "garment": "required",
    "panel": "required"
   },
+  "bone_constraints": {
+   "joint": "optional",
+   "name": "required"
+  },
+  "breathing_at": {
+   "frame": "optional",
+   "name": "required"
+  },
   "brick_edit": {
    "blend": "optional",
    "brush": "required",
@@ -726,6 +743,25 @@
    "pieces": "optional",
    "settings": "optional",
    "without": "optional"
+  },
+  "character_breathing": {
+   "body": "optional",
+   "chest": "optional",
+   "depth": "optional",
+   "effort": "optional",
+   "face": "optional",
+   "frame": "optional",
+   "hands": "optional",
+   "holds": "optional",
+   "key": "optional",
+   "name": "required",
+   "on": "optional",
+   "running": "optional",
+   "sighs": "optional",
+   "speed": "optional",
+   "tiring": "optional",
+   "uneven": "optional",
+   "unkey": "optional"
   },
   "character_face": {
    "frame": "optional",
@@ -1057,6 +1093,9 @@
    "camera": "required",
    "frame": "required"
   },
+  "delete_face_expression": {
+   "expression": "required"
+  },
   "delete_keyframe": {
    "component": "optional",
    "frame": "required",
@@ -1278,6 +1317,13 @@
    "frame": "optional",
    "name": "required",
    "seconds": "optional"
+  },
+  "face_mouth": {
+   "amount": "optional",
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "shape": "required"
   },
   "face_shapes": {
    "frame": "optional",
@@ -1990,6 +2036,24 @@
    "size": "optional",
    "what": "required"
   },
+  "limb_aim": {
+   "frame": "optional",
+   "limb": "required",
+   "live": "optional",
+   "name": "required",
+   "to": "optional",
+   "turn": "optional"
+  },
+  "limb_ik": {
+   "ease": "optional",
+   "follows": "optional",
+   "frame": "optional",
+   "led": "optional",
+   "length": "optional",
+   "limb": "required",
+   "name": "required",
+   "stretch": "optional"
+  },
   "list_ages": {},
   "list_armors": {},
   "list_assets": {},
@@ -1999,6 +2063,10 @@
   },
   "list_character_motions": {},
   "list_character_poses": {},
+  "list_controls": {
+   "frame": "optional",
+   "name": "required"
+  },
   "list_effects": {},
   "list_face_expressions": {},
   "list_fastener_styles": {},
@@ -2585,6 +2653,30 @@
    "relative": "optional",
    "to": "required"
   },
+  "pose_foot": {
+   "frame": "optional",
+   "live": "optional",
+   "name": "required",
+   "roll": "required",
+   "side": "required"
+  },
+  "pose_hand": {
+   "curl": "optional",
+   "frame": "optional",
+   "live": "optional",
+   "name": "required",
+   "shape": "optional",
+   "side": "required",
+   "spread": "optional"
+  },
+  "pose_joint": {
+   "angles": "required",
+   "frame": "optional",
+   "joint": "required",
+   "live": "optional",
+   "name": "required",
+   "order": "optional"
+  },
   "pose_key": {
    "frame": "required",
    "live": "optional",
@@ -2631,6 +2723,12 @@
   },
   "redo": {},
   "remove_blocker": {
+   "name": "required"
+  },
+  "remove_bone_constraint": {
+   "constraint": "required",
+   "frame": "optional",
+   "keep": "optional",
    "name": "required"
   },
   "remove_bricks": {
@@ -2927,6 +3025,15 @@
    "keys": "required",
    "node": "required"
   },
+  "rig_setup": {
+   "groups": "optional",
+   "hidden": "optional",
+   "limits": "optional",
+   "locks": "optional",
+   "look": "optional",
+   "name": "required",
+   "order": "optional"
+  },
   "rig_snap": {
    "feature": "required",
    "frame": "optional",
@@ -2985,6 +3092,12 @@
    "path": "optional",
    "type": "required",
    "version": "optional"
+  },
+  "save_face_expression": {
+   "expression": "required",
+   "frame": "optional",
+   "name": "required",
+   "overwrite": "optional"
   },
   "save_people": {
    "data": "required",
@@ -3100,6 +3213,14 @@
   "set_blocker": {
    "**": "optional",
    "name": "required"
+  },
+  "set_bone_constraint": {
+   "constraint": "required",
+   "fit": "optional",
+   "frame": "optional",
+   "index": "optional",
+   "name": "required",
+   "values": "optional"
   },
   "set_brick_frames": {
    "frames": "required",

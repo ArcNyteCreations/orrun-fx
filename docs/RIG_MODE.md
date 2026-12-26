@@ -5,7 +5,7 @@ dragging, keyed on the Timeline, and dropped into physics with the same joints. 
 design doc (Decisions section wins) and `judges/2026-12-14/hands-on-modeling/` in the project files. Code:
 `src/orrunfx/rig/` (engine), `app/rig_mode.py` and `app/rig_panel.py` (Stage).
 
-Posing a character (whole-body drags, live in-betweens, the physics ghost) is in
+Posing a person (controls, IK and FK, hands, face, breathing) is in [POSING.md](POSING.md); keys (whole-body drags, live in-betweens, the physics ghost) is in
 [ANIMATION.md](ANIMATION.md#animating-a-character).
 
 ## Nodes

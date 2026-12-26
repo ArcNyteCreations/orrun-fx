@@ -178,7 +178,9 @@ def nearest_support(poly: np.ndarray, p: np.ndarray) -> np.ndarray:
 
 def _forward(lim):
     """Forward kinematics of one pose, several times quicker than ``JointLimits.world`` (which is built for batches):
-    ``f(q) -> rotations (J, 3, 3), positions (J, 3), world axis of each degree of freedom (D, 3)``."""
+    ``f(q) -> rotations (J, 3, 3), positions (J, 3), world axis of each degree of freedom (D, 3)``. ``f(q, joints)``
+    fills in only those (a chain from the root, in order)."""
+    from .collar import arms, raised
     f = lim.__dict__.get("_forward_one")
     if f is not None:
         return f
@@ -192,15 +194,27 @@ def _forward(lim):
     of = [[int(k) for k in np.flatnonzero(lim._dof_joint == j)] for j in range(lim.J)]
     parents = [int(p) for p in lim.parents]
 
-    def f(q):
+    def f(q, only=None):
         a = np.radians(np.asarray(q, float))
         turn = np.eye(3) + np.sin(a)[:, None, None] * K + (1.0 - np.cos(a))[:, None, None] * K2
         R, t, ax = np.empty((lim.J, 3, 3)), np.empty((lim.J, 3)), np.empty((lim.D, 3))
-        for j, p in enumerate(parents):
+        before = {}  # what a collarbone that rises with its arm puts in front of the two
+        for arm in arms(lim.sk):
+            if only is not None and arm.u not in only:
+                continue
+            own = np.array(rest_R)
+            for j in (arm.c, arm.u):
+                for k in of[j]:
+                    own[j] = own[j] @ turn[k]
+            up = raised(lim.sk, own)
+            if up is not own:
+                before |= {j: up[j] @ own[j].T for j in (arm.c, arm.u)}
+        for j in range(lim.J) if only is None else only:
+            p = parents[j]
             if p < 0:
                 r, t[j] = rest_R[j], rest_t[j]
             else:
-                r, t[j] = R[p] @ rest_R[j], t[p] + R[p] @ rest_t[j]
+                r, t[j] = R[p] @ (before[j] @ rest_R[j] if j in before else rest_R[j]), t[p] + R[p] @ rest_t[j]
             for k in of[j]:
                 ax[k] = r @ axis[k]
                 r = r @ turn[k]

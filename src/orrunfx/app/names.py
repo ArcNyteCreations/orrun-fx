@@ -121,7 +121,7 @@ DOPE: dict[str, Any] = {  # the Dope Sheet (scene_dope.py)
     "summary": "Summary",
     "physics": "Physics",
     "physics_says": {"air": "in the air: {state}", "ground": "on the ground: {state}"},
-    "groups": {"path": "Body path", "muscles": "Muscles"},
+    "groups": {"path": "Body path", "muscles": "Muscles", "controls": "Hands, feet and constraints", "breathing": "Breathing", "face": "Face"},
     "parts": {"rx": "X", "ry": "Y", "rz": "Z", "x": "X", "y": "Y", "z": "Z", "yaw": "Turn", "pose": "Rest pose"},
     "empty": "No keys yet: pose the character and Key pose",
     "crowded": "Two keys would land on the same frame: move or scale less",

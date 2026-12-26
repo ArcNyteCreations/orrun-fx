@@ -243,6 +243,8 @@ class Drag:
         o = np.asarray(d["origin"], float)
         f, _, _ = self.camera.basis()
         eye = np.eye(3)
+        if "normal" in d:  # a gizmo that says itself what it slides on
+            return "plane", o, np.asarray(d["normal"], float)
         if k in ("move", "scale") and p in H.AXES:
             return "line", o, eye[H.AXES.index(p)]
         if k == "move" and p in PLANE_AXIS:

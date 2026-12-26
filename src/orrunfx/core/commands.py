@@ -815,7 +815,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             self._report = {**self._report, "cooked": [], "reused": []}
         self._report = {**self._report, "broken": broken}
         self.last_broken = broken
-        if _sim_changed(old, scene):
+        if _sim_changed(old, scene) or self._follow_objects():
             self._invalidate()
         elif self.sim is not None:
             self.sim.scene = attach.for_sim(scene)
@@ -3955,6 +3955,15 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self.sim = None
         if getattr(self, "motion", None) is not None:
             self.motion.clear()
+        self._follow_objects()
+
+    def _follow_objects(self) -> bool:
+        """The hands that follow objects know where those are now; answers whether any moved."""
+        if not any(c.rig.get("limbs") or c.rig.get("tracks") or c.rig.get("constraints") for c in self.scene.characters):
+            return False
+        from ..character.follow import refresh
+
+        return refresh(self)
 
     def _ensure_sim(self) -> Simulation:
         if self.sim is None:

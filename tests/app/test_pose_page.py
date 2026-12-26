@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Pose page and the turn rings, by click and by drag (docs/RIG_MODE.md): each control reaches the pose that plays."""
+"""The Pose page and the turn rings, by click and by drag (docs/POSING.md): each control reaches the pose that plays."""
 
 import os
 
@@ -11,7 +11,7 @@ pytest.importorskip("PySide6")
 pytest.importorskip("pxr")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QPushButton, QSlider  # noqa: E402
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QPushButton, QSlider, QWidget  # noqa: E402
 
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.app.rig_controls import FREE  # noqa: E402
@@ -284,11 +284,123 @@ def test_a_knuckle_dragged_on_the_picture_bends_and_spreads(w, app):
     h.close()
 
 
-def test_travel_limits_and_looks(w, app):
+def _drag(w, app, part, by):
+    """Drag one of the controls on the body as the mouse does, in steps."""
+    g = w.rig.gizmos()[0]
+    for i in (1, 2, 3):
+        w.rig.on_drag(g, part, {"by": [x * i / 3 for x in by]}, i == 3)
+    settle(w, app, lambda: True)
+
+
+def test_a_hand_leads_its_arm(w, app):
+    from orrunfx.character.travel import led_at
+
+    r = w.rig
+    was_whole = r.whole
+    r.set_whole(False)
+    r.pick("l_wrist")
+    find(w, QPushButton, "lead_1.0").click()
+    settle(w, app, lambda: led_at(ann(w), "l_arm", 0.0) == 1.0 and r.led["l_arm"] == 1.0)
+    assert {"ik:l_arm", "aim:l_arm", "ik:r_arm", "master"} <= set(r.extra) and "aim:r_arm" not in r.extra
+    shapes = {s.part: s for s in r.gizmos()[0].shapes(w.viewport.camera, 600)}
+    assert shapes["ik:l_arm"].width > 2 * shapes["ik:r_arm"].width and shapes["ik:l_arm"].alpha > 2 * shapes["ik:r_arm"].alpha
+    assert shapes["l_uparm"].width < shapes["r_uparm"].width
+    hand, body = r.positions["l_wrist"].copy(), r.positions["c_head"].copy()
+    _drag(w, app, "ik:l_arm", [0.0, -0.15, 0.2])  # the box takes the hand along, and only the arm
+    assert np.linalg.norm(r.positions["l_wrist"] - hand - [0.0, -0.15, 0.2]) < 0.002 and np.linalg.norm(r.positions["c_head"] - body) < 1e-6
+    hand, elbow = r.positions["l_wrist"].copy(), r.positions["l_lowarm"].copy()
+    _drag(w, app, "aim:l_arm", [0.1, 0.0, 0.25])  # the elbow turns to its aim, the hand stays
+    assert np.linalg.norm(r.positions["l_wrist"] - hand) < 0.002 < 0.02 < np.linalg.norm(r.positions["l_lowarm"] - elbow)
+    r.edit(lambda q: q + 10.0 * (np.arange(len(q)) == r.lim._index["c_spine1", "flexion"]), "c_spine1")  # and when the back bends
+    r.end_edit()
+    settle(w, app, lambda: True)
+    assert np.linalg.norm(r.positions["l_wrist"] - hand) < 0.002 < 0.02 < np.linalg.norm(r.positions["c_head"] - body)
+    r.set_whole(True)
+    _drag(w, app, "root", [0.0, 0.0, -0.08])  # and when the hips go down
+    assert np.linalg.norm(r.positions["l_wrist"] - hand) < 0.002
+    r.pick("l_wrist")
+    box = find(w, QComboBox, "follows")
+    box.setCurrentIndex(box.findData("c_head"))
+    box.activated.emit(box.currentIndex())
+    settle(w, app, lambda: r.follows["l_arm"] == "c_head")
+    blend = find(w, QSlider, "lead_blend")
+    blend.setValue(40)
+    settle(w, app, lambda: abs(r.led["l_arm"] - 0.4) < 1e-6)
+    r.lead("l_arm", 0.0)
+    settle(w, app, lambda: r.led["l_arm"] == 0.0)
+    assert "aim:l_arm" not in r.extra
+    r.set_whole(was_whole)
+
+
+def test_the_right_click_rows_change_what_leads_an_arm(w, app):
+    from PySide6.QtCore import QPoint
+
+    r = w.rig
+    row = lambda text: next(a for a in w.menus.menu.actions() if a.text() == text)  # noqa: E731
+    w.menus.pose_joint("r_wrist", QPoint(300, 200))
+    row("Led by Its Hand (IK)").trigger()
+    settle(w, app, lambda: r.led["r_arm"] == 1.0)
+    w.menus.pose_joint("r_wrist", QPoint(300, 200))
+    along = row("Goes Along With").menu()
+    next(a for a in along.actions() if a.text() == w.pose_page.followed("r_arm")["root"]).trigger()
+    settle(w, app, lambda: r.follows["r_arm"] == "root")
+    w.menus.pose_joint("r_wrist", QPoint(300, 200))
+    row("Led by Its Joints (FK)").trigger()
+    settle(w, app, lambda: r.led["r_arm"] == 0.0)
+    w.menus.menu.close()
+
+
+def test_the_ring_on_the_ground_carries_the_whole_person(w, app):
+    r = w.rig
+    before = {k: v.copy() for k, v in r.positions.items()}
+    _drag(w, app, "master", [0.3, -0.2, 0.5])  # on the ground: it does not lift
+    assert max(np.linalg.norm(r.positions[k] - v - [0.3, -0.2, 0.0]) for k, v in before.items()) < 1e-6
+    g = r.gizmos()[0]
+    r.on_drag(g, "master:turn", {"by": 90.0}, True)
+    settle(w, app, lambda: True)
+    r.on_drag(g, "master:lift", {"by": [0.0, 0.0, 0.25]}, True)
+    settle(w, app, lambda: True)
+    assert r.root4 == pytest.approx([0.3, -0.2, 0.25, 90.0], abs=1e-6)
+    r.on_drag(g, "master", {"click": True}, True)
+    app.processEvents()
+    find(w, QDoubleSpinBox, "whole_x").setValue(0.0)
+    settle(w, app, lambda: abs(r.root4[0]) < 1e-9)
+    r.carry_to(x=0.0, y=0.0, z=0.0, turn=0.0)
+
+
+def test_the_joint_list_opens_finds_and_picks(w, app, monkeypatch):
+    r = w.rig
+    r.pick("l_uparm")
+    app.processEvents()
+    t = w.pose_page.joints
+    assert t.tree.currentItem().text(0) == "Left shoulder" and set(t.items) == set(r.info)
+    path = lambda it: [it.text(0), *(path(it.parent()) if it.parent() else [])]  # noqa: E731
+    assert path(t.items["l_index2"])[-1] == "Hips" and "Left elbow" in path(t.items["l_index2"])
+    assert not t.items["l_wrist"].isExpanded() and t.items["l_uparm"].isExpanded()
+    it = t.items["l_lowarm"]
+    t.tree.scrollToItem(it)
+    app.processEvents()
+    QTest.mouseClick(t.tree.viewport(), Qt.MouseButton.LeftButton, pos=t.tree.visualItemRect(it).center())
+    app.processEvents()
+    assert r.part == "l_lowarm"
+    r.pick("l_index2")  # picked on the body, it opens in the list
+    app.processEvents()
+    assert t.items["l_wrist"].isExpanded() and t.tree.currentItem() is t.items["l_index2"]
+    t.find.setText("knee")
+    assert {j for j, i in t.items.items() if not i.isHidden() and "knee" in i.text(0).lower()} == {"l_lowleg", "r_lowleg"} and t.items["l_wrist"].isHidden()
+    t.find.setText("")
+    assert not t.items["l_wrist"].isHidden()
+    r.lead("l_arm", 1.0)
+    settle(w, app, lambda: r.led["l_arm"] == 1.0)
+    assert t.items["l_wrist"].text(1) == "IK" and t.items["r_wrist"].text(1) == "FK"
+    asked = []
+    monkeypatch.setattr(w.menus, "show", lambda m, at: asked.append([a.text() for a in m.actions() if a.text()]))
+    t.asked.emit("l_wrist", QPoint(5, 5))
+    assert "Led by Its Hand (IK)" in asked[0] and len(asked[0]) <= 14, asked
+
+
+def test_limits_and_looks(w, app):
     w.rig.pick("l_wrist")
-    find(w, QPushButton, "way_drag").click()
-    settle(w, app, lambda: ann(w).rig.get("limbs"))
-    assert ann(w).rig["limbs"]["l_arm"][0][1] == "drag"
     find(w, QPushButton, "limits_stop").click()
     settle(w, app, lambda: ann(w).limits == "stop")
     box = find(w, QComboBox, "look_shape")
@@ -302,3 +414,72 @@ def test_nobody_selected_says_what_to_do(w, app):
     w.select(None)
     w.pose_page.reload()
     assert w.pose_page.who.text() == "Pose" and [b.text() for b in w.pose_page.findChildren(QPushButton)][-1] == "Make a person"
+
+
+def test_constraints_on_the_picked_bone(w, app):
+    from PySide6.QtCore import QPoint
+
+    r = w.rig
+    rows = lambda: ann(w).rig.get("constraints", {})  # noqa: E731
+    goal = w.engine.add_empty("Goal", at=[0.3, -0.35, 1.25])["id"]
+    w._refresh_scene()
+    w.select("Ann")
+    r.set_on(True)
+    r.pick("l_wrist")
+    menu = find(w, QPushButton, "constrain").menu()
+    move = next(a.menu() for a in menu.actions() if a.text() == "Move and turn")
+    next(a for a in move.actions() if a.text() == "Copy Location").trigger()
+    settle(w, app, lambda: "l_wrist" in rows() and w.pose_page.findChild(QComboBox, "bone_copy_location_target"))
+    page, was = w.pose_page, r.positions["l_wrist"].copy()
+    assert page.findChild(QLabel, "errorReason").text() == "Choose a target"
+    box = page.findChild(QComboBox, "bone_copy_location_target")
+    box.setCurrentIndex(box.findData(goal))
+    box.activated.emit(box.currentIndex())
+    settle(w, app, lambda: rows()["l_wrist"][0].get("target") == goal and np.linalg.norm(r.positions["l_wrist"] - was) > 1e-3)
+    assert np.allclose(r.positions["l_wrist"], [0.3, -0.35, 1.25], atol=1e-5)  # the control goes with the body
+    n = page.findChild(QDoubleSpinBox, "bone_copy_location_influence")
+    n.setValue(0.5)
+    n.editingFinished.emit()
+    settle(w, app, lambda: rows()["l_wrist"][0].get("influence") == 0.5)
+    assert np.allclose(r.positions["l_wrist"], 0.5 * (was + [0.3, -0.35, 1.25]), atol=1e-4)
+    page.findChild(QCheckBox, "bone_copy_location_on").click()
+    settle(w, app, lambda: rows()["l_wrist"][0].get("mute"))
+    assert np.allclose(r.positions["l_wrist"], was, atol=1e-5)
+    w.menus.pose_joint("c_head", QPoint(300, 200))  # and by right click, for another bone
+    add = next(a.menu() for a in w.menus.menu.actions() if a.text() == "Add Constraint")
+    point = next(a.menu() for a in add.actions() if a.text() == "Point and reach")
+    next(a for a in point.actions() if a.text() == "Damped Track").trigger()
+    settle(w, app, lambda: "c_head" in rows())
+    w.menus.menu.close()
+    for cid in ("copy_location", "damped_track"):
+        w.send("remove_bone_constraint", name=ann(w).name, constraint=cid)
+    settle(w, app, lambda: not rows())
+
+
+def test_every_kind_of_constraint_has_its_rows(w, app):
+    from orrunfx.app import bone_panel as BP
+    from orrunfx.rig import bone_constraints as BC
+
+    assert {t for kinds in BP.MENU.values() for t in kinds} == set(BC.TYPES) == set(BP.MAIN)
+    for t in BC.TYPES:
+        values = {s: (row[1] if not isinstance(row[1], tuple) else list(row[1])) for s, row in {**BC.FIELDS[t], **BC.COMMON}.items()}
+        one = BP._One(w, w.rig.name, {"id": t, "type": t, "joint": "l_wrist", "label": BC.LABELS[t], "values": values, "keyed": [], "problem": ""}, 0, 1)
+        shown = {o.objectName().removeprefix(f"bone_{t}_") for o in one.findChildren(QWidget)}
+        for s in BC.FIELDS[t]:
+            assert any(k == s or k.startswith(f"{s}_") for k in shown) or s in BP.PAIRS, (t, s, shown)
+        one.deleteLater()
+
+
+def test_an_arm_may_stretch_when_asked(w, app):
+    r = w.rig
+    r.pick("l_wrist")
+    assert w.pose_page.findChild(QDoubleSpinBox, "rig_stretch_now") is None  # off to begin with
+    far = lambda: np.linalg.norm(r.positions["l_wrist"] - r.positions["l_lowarm"])  # noqa: E731
+    was = far()
+    w.pose_page.findChild(QCheckBox, "rig_stretch").click()
+    settle(w, app, lambda: w.pose_page.findChild(QDoubleSpinBox, "rig_stretch_now") is not None)
+    w.pose_page.findChild(QDoubleSpinBox, "rig_stretch_now").setValue(1.5)
+    settle(w, app, lambda: far() > 1.01 * was)
+    assert abs(far() / was - 1.5) < 1e-3
+    w.pose_page.findChild(QCheckBox, "rig_stretch").click()
+    settle(w, app, lambda: abs(far() / was - 1.0) < 1e-3)

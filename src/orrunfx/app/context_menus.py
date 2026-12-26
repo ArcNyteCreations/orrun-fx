@@ -12,6 +12,7 @@ from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QWidget, QWidgetAction
 
 from ..core import scene_objects as SO
+from . import bone_panel as BP
 from . import object_marks as MK
 from .icons import icon
 from .loose_objects import is_lamp
@@ -398,11 +399,17 @@ class ContextMenus:
     # -- Pose mode ------------------------------------------------------------------------------------
     def pose(self, pos: QPointF, at: QPoint) -> None:
         """A control on a body, or the body when the click is beside them all."""
-        from .rig_controls import RigGizmo, nice
+        from .rig_controls import RigGizmo
 
         w, r = self.win, self.win.rig
         got = w.viewport._handle_at(pos)
-        part = got[1] if got is not None and isinstance(got[0], RigGizmo) and got[1] in r.positions else None
+        self.pose_joint(r.joint_of(got[1]) if got is not None and isinstance(got[0], RigGizmo) else None, at)
+
+    def pose_joint(self, part: str | None, at: QPoint) -> None:
+        """One joint of the body being posed, picked on the body or in the joint list; None: the body."""
+        from .rig_controls import nice
+
+        w, r = self.win, self.win.rig
         if part is not None:
             r.part, r.joint = part, r.turns.get(part, part)  # picked, and its pin left alone
             w._fill_props()
@@ -410,6 +417,10 @@ class ContextMenus:
         m = self.new(nice(part) if part else f"{w.ops.label(r.name)}: Pose", "outliner_ob_armature")
         self.row(m, "Insert Keyframe", r.key, "keyframe_hlt", "Key the pose at this frame")
         if part is not None:
+            if (limb := r.limb_of(part)) is not None:
+                self.leads(m, limb)
+            if (joint := r.joint_of(part)) in r.lim.sk.joints:
+                self.sub(m, "Add Constraint", None, lambda s, joint=joint: BP.fill_add(w, s, joint))
             now = r.hold_state()
             self.sub(m, "On This Step", "pinned", lambda s: [self.row(s, word, lambda k=k: r.set_hold(k), on=k == now) for k, word in RIG["hold_states"].items()])
             if r.whole:
@@ -428,6 +439,17 @@ class ContextMenus:
         self.sub(m, "Edit Person", "person", self.fill_person)
         self.row(m, "Leave Pose Mode", lambda: r.set_on(False))
         self.show(m, at)
+
+    def leads(self, m, limb: str) -> None:
+        """What leads an arm or leg: its hand or foot, or its joints."""
+        r = self.win.rig
+        end, led = "Hand" if limb.endswith("arm") else "Foot", r.led[limb]
+        self.row(m, f"Led by Its {end} (IK)", lambda: r.lead(limb, 1.0), None, f"The {end.lower()} stays where it is while the body moves", led >= 0.5)
+        self.row(m, "Led by Its Joints (FK)", lambda: r.lead(limb, 0.0), None, f"The {end.lower()} moves with the body", led < 0.5)
+        if led > 0.0:
+            page = self.win.pose_page
+            self.sub(m, "Goes Along With", None, lambda s: [self.row(s, word, lambda k=k: r.lead(limb, follows=k), on=k == r.follows[limb])
+                                                            for k, word in page.followed(limb).items()])  # fmt: skip
 
     def save_pose(self) -> None:
         name = DLG.ask_name(self.win, "Save Pose", "Name", go="Save")

@@ -1,0 +1,77 @@
+# Posing a person: the controls on the body
+
+Select a person, then the Pose tool (or right-click, Pose Mode). Everything here works on people made in the app and on imported ones
+(Character Creator's, say), and every control has a command, named in brackets. Keys, in-betweens, layers and pins are in
+[ANIMATION.md](ANIMATION.md#animating-a-character).
+
+## Controls on the body
+
+Every joint that turns has a ring around the body where it bends: blue on the left, orange on the right, green in the middle. Drag a ring
+to pull that joint along, or pick it and use the coloured turn rings. The Pose page has the same joint by numbers: a slider for each way it
+turns, with what each end means, typed X, Y and Z in any order (`pose_joint`), a lock per way it turns, and the control's shape, size and
+colour. Groups (Body, Head, Left arm...) are shown, hidden or shown alone with their buttons (`rig_setup`).
+
+- **Limits.** "Warn" (the usual) shows in red what a body can't do and changes nothing. "Stop" keeps every pose inside. "Off" says nothing.
+  Turning one joint never moves another.
+- **The ring on the ground** carries the whole person, its arc turns them, its arrow lifts them.
+- **Feet** roll from heel to toe with one slider; toes stay where they stand (`pose_foot`).
+
+## Hand or joints
+
+Each arm and leg is led either by its joints or by its hand or foot. The one that leads is drawn bold, the other thin.
+
+- **Its joints (FK):** you turn shoulder, elbow and wrist. From key to key the hand swings in an arc, and it moves with the body. Right for
+  walking, waving, throwing.
+- **Its hand or foot (IK):** you place the box around the hand. It stays there while the body moves and goes straight from key to key.
+  Right for a hand on a table or a foot on a pedal. The diamond in front of the elbow or knee is its aim: drag it to turn the elbow without
+  moving the hand (`limb_aim`).
+
+Switch on the Pose page ("What leads the left arm"), or right-click the arm (`limb_ik`). Nothing moves at the frame you switch at. The slider
+gives a bit of both; "Ease in" goes there from the key before. **Goes along with** says what a leading hand stays with: the world, the
+hips, chest or head, the other hand, or an object of the scene, so a hand on a steering wheel follows the car.
+
+**May stretch** lets an arm or leg become longer than it is when its hand is led out of reach, or as long as you key it. It is off, because real
+arms don't; it is there for cartoons and creatures.
+
+## Bone constraints
+
+What a bone does on top of its keys: a hand that stays on a cup, a head that looks at someone, a knee that turns only so far. Pick the bone,
+then Pose page > Constraints > Add constraint, or right-click the bone. They are Blender's, with the same settings and the same results: Copy
+Location, Rotation, Scale and Transforms, Limit Location, Rotation, Scale and Distance, Maintain Volume, Transformation, Inverse Kinematics,
+Spline IK, Damped, Locked and plain Track To, Stretch To, Clamp To, Child Of, Armature, Floor, Follow Path, Pivot, Shrinkwrap and Action
+(`add_bone_constraint`, `set_bone_constraint`, `remove_bone_constraint`, `bone_constraints`).
+
+- The **target** is an object, a bone of the same body, or another person, or one of their bones. Moving targets are followed frame by frame.
+- They work from top to bottom. The arrow moves one up; the box switches it off for now; the diamond keys its influence.
+- A bone's **Y runs along it, X is the axis it bends about**, whatever program the skeleton came from. A head and a chest face along Z.
+- **Apply** keys the pose it makes at this frame and removes it. A move off the joint or a stretch can't be kept in joint angles, so that part goes.
+- The body, clothes, armor and things held in the hand all follow the constrained bones. Two people can't both follow each other.
+- Curves and surfaces count as they are at the start of the shot; they move and turn with their object, but a curve whose points are animated
+  is not followed.
+
+Not built: Blender's Geometry Attribute constraint, and those for camera tracking (Camera Solver, Follow Track, Object Solver) and Alembic
+caches (Transform Cache).
+
+## The joint list
+
+All joints as a list that opens and closes, each under the one it hangs from, in the colours of the controls. Type to search. A click picks
+the joint, a right click has the same menu as on the body. The mark at the end says IK, FK, locked or constrained.
+
+## The head window
+
+Pose page, "Head...". Dots on brows, lids, eyes, nose, cheeks, lips and jaw, on a picture of the person's own face; drag one and both sides
+move, or one side only. Below: sliders for every face shape the person has, ready expressions with a strength, mouth shapes for talking, and
+your own saved ones. It keys the frame you are on (`face_expression`, `face_shapes`, `face_mouth`).
+
+## The hand window
+
+Pose page, "Hands...". A picture of the hand with a dot on every knuckle, sliders for curl per finger, spread and thumb, and ready shapes
+(Relaxed, Flat, Fist, Point, Grip...), on one hand or both (`pose_hand`).
+
+## Breathing
+
+Pose page, "Breathing...". On top of any pose or motion: ribs, belly, collarbones and back move, muscles, fat and clothes with them, and hard
+breathing opens the mouth and nostrils. One slider, Effort, goes from asleep through calm, working and winded to gasping; it can be keyed, so
+somebody can run out of breath and calm down again. "From how hard they have been running" does that by itself. Speed, depth, chest or
+belly, held breaths and sighs are there too. Breathing gives way to speech: in before a line, out while it is said (`character_breathing`,
+`breathing_at`). The numbers behind it and their sources are at the top of `src/orrunfx/character/breath.py`.

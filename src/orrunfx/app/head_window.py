@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The head window (docs/RIG_MODE.md, "The head window"): a person's face, moved by hand, by ready expressions and by speech.
+"""The head window (docs/POSING.md, "The head window"): a person's face, moved by hand, by ready expressions and by speech.
 
 It floats over the app and stays open while you work. On the left the person's own face from the front with a dot on every part that
 moves; on the right a slider for every face shape; below, expressions as pictures of this very face with a strength, and what talking

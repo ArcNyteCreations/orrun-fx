@@ -151,6 +151,7 @@ class TissueModel:
                 v = np.asarray(shapes[s_.title() + n][0], float)
                 self.elbows[s_.title() + n] = (f"{s_} {part}", v[np.linalg.norm(v - k["elbow"], axis=1) < ELBOW])
         self._solid(shapes)
+        self.shape, self.swell = self.x, None  # what the tissue wants to be now; how a breath changes that
 
     def _own(self, parts: dict):
         """Per piece: its muscle's own firmness, strength and size."""
@@ -190,14 +191,44 @@ class TissueModel:
                 n += len(v)
         self.bone_pts, self.bone_tris, self.bone_of = (np.concatenate(k) for k in (pts, tris, of)) if n else (np.zeros((0, 3)), np.zeros((0, 3), int), np.zeros(0, int))
 
-    def pose(self, world) -> tuple[np.ndarray, np.ndarray]:
-        """(every node as the bones carry it, the solid bones' points) for the rig's joint matrices."""
+    # -- breathing (character/breath.py) -----------------------------------------------------------------------------------
+    def breathes(self, swell) -> None:
+        """Get ready to breathe. ``swell``: ``breath.Swell`` of the body. The ribs carry their nodes, and every piece of the trunk
+        takes the shape it has with that much air as its shape at rest, so muscles and fat go along without being strained."""
+        arms = self.carry[:, [i for i, p in enumerate(PARTS) if p.endswith(("humerus", "forearm", "hand"))]].sum(1)
+        self.swell = swell.at(self.x, arms)
+        on = np.abs(self.swell).max((1, 2)) > 1e-6
+        self.air_tet, self.air_tri = np.flatnonzero(on[self.tet].any(1)), np.flatnonzero(on[self.tri].any(1))
+        e = self._edges(self.x, self.air_tet)
+        self.air_vol = np.linalg.det(e)
+        p = self.m.tet_p[self.air_tet].astype(float)
+        self.air_own, self.air_size = e @ p[:, :9].reshape(-1, 3, 3), p[:, 9]  # a grown muscle's own wish stays on top
+
+    def _edges(self, x, w) -> np.ndarray:
+        t = self.tet[w]
+        return np.stack([x[t[:, k]] - x[t[:, 0]] for k in (1, 2, 3)], 2)
+
+    def breathe(self, air) -> None:
+        """Take the rest shape with ``air`` (litres in the chest, in the belly); ``SolidCore.set_rest`` tells the solver."""
+        assert self.swell is not None
+        self.shape = self.x + self.swell @ np.asarray(air, float)
+        e, m = self._edges(self.shape, self.air_tet), self.m
+        det = np.linalg.det(e)
+        if (det <= 0).any():
+            raise ValueError("this breath is deeper than the body can take; lower how much it moves the body")
+        m.tet_p[self.air_tet, :9] = (np.linalg.inv(e) @ self.air_own).reshape(-1, 9)
+        m.tet_p[self.air_tet, 9] = self.air_size * det / self.air_vol
+        m.tri_p[self.air_tri, :5] = _sheet(self.shape[self.tri[self.air_tri]], 0.0)[:, :5]
+
+    def pose(self, world, air=(0.0, 0.0)) -> tuple[np.ndarray, np.ndarray]:
+        """(every node as the bones carry it, the solid bones' points) for the rig's joint matrices and the ``air`` breathed in."""
+        rest = self.x if self.swell is None else self.x + self.swell @ np.asarray(air, float)
         B = self.bones(world)
         self.down = sum(self.carry[:, i, None] * (B[p][0] @ GRAVITY) for i, p in enumerate(PARTS))
-        x = carried(self.x, self.carry, B)
+        x = carried(rest, self.carry, B)
         if len(self.rim):
             D = np.asarray(world, float) @ self.inv
-            x[self.rim] = skinned(self.x[self.rim], self.rim_w, D)
+            x[self.rim] = skinned(rest[self.rim], self.rim_w, D)
         bone = self.bone_pts.copy()
         for i in np.unique(self.bone_of):
             R, t = B[PARTS[i]]
@@ -210,13 +241,13 @@ class TissueModel:
         return self.settings.gravity * self.m.mass[:, None] * (root.T @ np.asarray(gravity, float) - self.down)
 
     def J(self, x) -> np.ndarray:
-        """Volume of every piece against its rest volume."""
+        """Volume of every piece against its rest volume, with the air it has."""
         e = lambda p: np.stack([p[self.tet[:, k]] - p[self.tet[:, 0]] for k in (1, 2, 3)], 2)  # noqa: E731
-        return np.linalg.det(e(x)) / np.linalg.det(e(self.x))
+        return np.linalg.det(e(x)) / np.linalg.det(e(self.shape))
 
     def skin_stretch(self, x) -> np.ndarray:
         ar = lambda p: np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)  # noqa: E731
-        return ar(x[self.tri]) / ar(self.x[self.tri])
+        return ar(x[self.tri]) / ar(self.shape[self.tri])
 
 
 def skinned(p, w, D) -> np.ndarray:

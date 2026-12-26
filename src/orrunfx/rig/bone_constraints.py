@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Constraints on bones: Blender's list with its settings, on any skeleton (docs/RIG_MODE.md, "Bone constraints").
+"""Constraints on bones: Blender's list with its settings, on any skeleton (docs/POSING.md, "Bone constraints").
 
 A constraint takes the matrix a bone has after its parent, its own pose and the constraints before it, and changes it. ``Pose`` runs
 them over a whole skeleton, parents and targets first; ``FIELDS`` says which settings each kind has. Matrices are 4x4 for column vectors.
@@ -99,6 +99,90 @@ def of(c: dict, name: str) -> Any:
     """A constraint's setting, or its default."""
     v = c.get(name)
     return v if v is not None else {**FIELDS[c["type"]], **COMMON}[name][1]
+
+
+KEYED = ("influence", "offset_factor", "time")
+MOST = 32  # on one bone
+
+
+class ConstraintError(ValueError):
+    """A constraint that cannot work; the message says why."""
+
+
+def checked(c) -> dict:
+    """A checked copy of a constraint, without the settings that say nothing."""
+    if not isinstance(c, dict) or c.get("type") not in FIELDS:
+        raise ConstraintError(f"a bone constraint has type one of {', '.join(TYPES)}; got {c!r}")
+    fields = {**FIELDS[c["type"]], **COMMON}
+    out: dict[str, Any] = {"type": c["type"]}
+    for k, v in c.items():
+        if k == "type":
+            continue
+        if k not in fields:
+            raise ConstraintError(f"{c['type']}: no setting {k!r}; it has {', '.join(fields)}")
+        if v is not None:
+            v = _setting(f"{c['type']}: {k}", v, *(*fields[k], 0, 0)[:4])
+            default = fields[k][1]
+            if k == "id" or v != (list(default) if isinstance(default, tuple) else default):
+                out[k] = v
+    for a, b in (("track_axis", "up_axis"), ("track_axis", "lock_axis"), ("forward_axis", "up_axis")):
+        if a in fields and b in fields and of(out, a)[-1] == of(out, b)[-1]:
+            raise ConstraintError(f"{c['type']}: {a} and {b} can't be the same axis")
+    return out
+
+
+def _setting(what: str, v, kind, default, lo, hi):
+    if isinstance(kind, tuple):
+        if v not in kind:
+            raise ConstraintError(f"{what} is one of {', '.join(kind)}; got {v!r}")
+        return v
+    if kind == "yes":
+        if not isinstance(v, bool):
+            raise ConstraintError(f"{what} is true or false; got {v!r}")
+        return v
+    if kind == "text":
+        if not isinstance(v, str) or not lo <= len(v) <= hi:
+            raise ConstraintError(f"{what} is text of at most {hi} characters; got {v!r}")
+        return v
+    if kind == "axes":
+        if not isinstance(v, str) or set(v) - set("xyz") or len(set(v)) != len(v):
+            raise ConstraintError(f"{what} is some of x, y and z, such as 'xz'; got {v!r}")
+        return "".join(a for a in "xyz" if a in v)
+    if kind == "axes3":
+        if not isinstance(v, str) or len(v) != 3 or set(v) - set("xyz"):
+            raise ConstraintError(f"{what} is three of x, y and z, such as 'xyz' or 'zzy'; got {v!r}")
+        return v
+    if kind in ("number", "maybe", "count"):
+        x = _number(what, v, lo, hi)
+        if kind == "count" and x != int(x):
+            raise ConstraintError(f"{what} is a whole number; got {v!r}")
+        return int(x) if kind == "count" else x
+    if kind in ("numbers", "limits"):
+        if not isinstance(v, list | tuple) or len(v) != 3:
+            raise ConstraintError(f"{what} is three numbers" + (", None where there is no limit" if kind == "limits" else "") + f"; got {v!r}")
+        got = [None if x is None and kind == "limits" else _number(what, x, -BIG, BIG) for x in v]
+        return None if all(x is None for x in got) else got
+    if kind == "matrix":
+        m = np.asarray(v, float) if isinstance(v, list | tuple | np.ndarray) else np.zeros(0)
+        if m.shape != (4, 4) or not np.isfinite(m).all():
+            raise ConstraintError(f"{what} is a 4x4 matrix of numbers")
+        return m.tolist()
+    if not isinstance(v, list | tuple) or len(v) > MOST or not all(isinstance(t, dict) and t.get("bone") for t in v):
+        raise ConstraintError(f"{what} is a list of {{target, bone, weight, reach}}; got {v!r}")
+    out = []
+    for t in v:
+        if set(t) - {"target", "bone", "weight", "reach"}:
+            raise ConstraintError(f"{what}: target, bone, weight and reach, got {sorted(t)}")
+        row = {"bone": str(t["bone"]), "weight": _number(f"{what} weight", t.get("weight", 1.0), 0.0, 1.0),
+               "reach": _number(f"{what} reach", t.get("reach", 0.25), 0.001, BIG)}  # fmt: skip
+        out.append({"target": str(t["target"]), **row} if t.get("target") else row)
+    return out or None
+
+
+def _number(what: str, v, lo: float, hi: float) -> float:
+    if isinstance(v, bool) or not isinstance(v, int | float | np.number) or not lo <= float(v) <= hi:
+        raise ConstraintError(f"{what} is a number from {lo:g} to {hi:g}; got {v!r}")
+    return float(v)
 
 
 # -- matrices --------------------------------------------------------------------------------------------------------------------

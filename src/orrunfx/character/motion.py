@@ -162,7 +162,9 @@ def played_pose(c, t: float, lim=None) -> dict[str, np.ndarray]:
     lim = _readable(c) if lim is None else lim
     span = _span_at(c, f) if lim is not None else None
     heads = {p.rpartition(".")[0] for p in AL.targets(c.layers) if p.rpartition(".")[2] in EULER}
-    travels = bool(c.rig.get("limbs")) and lim is not None
+    from .travel import carried, ever_led
+
+    travels = lim is not None and ever_led(c)
     if span is None and not heads and not travels:
         return out
     if span is not None:
@@ -171,8 +173,6 @@ def played_pose(c, t: float, lim=None) -> dict[str, np.ndarray]:
         e = control.euler_of(lim, got[0])
         out = {**out, **{j: np.asarray(e.get(j, (0.0, 0.0, 0.0)), float) for j in _dof_joint_names(lim)}}
     if travels:
-        from .travel import carried
-
         out = carried(c, f, lim, out)
     if heads:
         for j in sorted(heads):

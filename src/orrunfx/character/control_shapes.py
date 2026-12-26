@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """How each control of a body is drawn: a ring that goes round this person's own arm, an outline round the foot on the floor, a halo
-over the head (docs/RIG_MODE.md, "Controls on the body").
+over the head (docs/POSING.md, "Controls on the body").
 
 ``outlines(lim)`` measures the skin once and gives every control as lines in its joint's own space, so drawing one is a turn and a
 shift. ``outline(...)`` makes the same place in another shape, for a control the animator dressed differently."""
@@ -266,4 +266,50 @@ def outlines(lim, looks: dict | None = None) -> dict[str, Outline]:
     return out
 
 
-__all__ = ["Outline", "outlines"]
+def _cube(at, axes, half) -> np.ndarray:
+    k = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
+    q = at + (k * half) @ axes
+    return np.array([[q[a], q[b]] for a in range(8) for b in range(a + 1, 8) if np.abs(k[a] - k[b]).sum() == 2])
+
+
+def grips(lim) -> dict[str, Outline]:
+    """{limb: the box round its hand or foot}, in the space of the joint that faces it: what leads the limb (travel.py)."""
+    from .rig_settings import limbs
+    from .travel import _limb_of
+
+    key = ("grips", id(lim.ch.body))
+    got = _MADE.get(key)
+    if got is None or got[0] is not lim.ch.body:
+        skin, out = _Skin(lim), {}
+        for limb, js in limbs(lim).items():
+            _i, elbow, end = (lim.sk.index(j) for j in js)
+            face = _limb_of(lim, js).face
+            t = skin.t
+            if limb.endswith("arm"):  # the palm: fingers bend out of it
+                mine = {j for j in range(lim.J) if j in (end, face) or (int(lim.parents[j]) == end and not lim.sk.joints[j].endswith("1"))}
+                mid = [t[j] for j in range(lim.J) if lim.sk.joints[j] in {f"{limb[0]}_{f}1" for f in ("index", "middle", "ring", "pinky")}]
+                along = _unit(np.mean(mid, 0) - t[end]) if mid else _unit(t[end] - t[elbow])
+                ahead = _unit(np.cross(along, mid[0] - mid[-1])) if len(mid) > 1 else np.array([0.0, -1.0, 0.0])
+            else:
+                mine = {j for j in range(lim.J) if j == end or end in lim._anc[j]}
+                toe = next((t[lim.sk.index(j)] for j in (f"{limb[0]}_ball",) if j in lim.sk.joints), t[end] + [0, -0.1, 0])
+                along, ahead = _unit((toe - t[end]) * [1, 1, 0]), np.array([0.0, 0.0, 1.0])
+            ahead = _unit(ahead - along * (along @ ahead))
+            axes = np.array([np.cross(ahead, along), ahead, along])
+            pts = skin.points[np.isin(skin.owner, list(mine))]
+            if limb.endswith("leg") and len(pts):
+                pts = pts[pts[:, 2] < t[end][2] + 0.02 * skin.tall]
+            if len(pts) > 6:
+                x = (pts - t[end]) @ axes.T
+                lo, hi = np.percentile(x, 1, axis=0), np.percentile(x, 99, axis=0)
+            else:
+                lo, hi = np.full(3, -0.045 * skin.tall), np.full(3, 0.045 * skin.tall)
+            half = 0.5 * (hi - lo) + 1.5 * AIR * skin.tall
+            at = t[end] + (0.5 * (lo + hi)) @ axes
+            out[limb] = Outline("grip", (_cube(at, axes, half) - t[face]) @ skin.R[face], (at - t[face]) @ skin.R[face], float(half.max()))
+        got = (lim.ch.body, out)
+        _MADE[key] = got
+    return got[1]
+
+
+__all__ = ["Outline", "grips", "outlines"]

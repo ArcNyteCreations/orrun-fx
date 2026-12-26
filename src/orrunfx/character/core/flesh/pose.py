@@ -35,12 +35,17 @@ class PosedSkin:
     settled: bool = True
 
 
+WORLD = "@world"  # in a pose: the joints' own matrices, (J, 4, 4), instead of the angles (character/constraints.py)
+
+
 def world_from_spec(ch, pose_spec: dict | None, amount: float = 1.0) -> np.ndarray:
     """Joint world matrices for ``{joint: [x, y, z] degrees}``, scaled by ``amount`` (0 = rest)."""
     from ..skinning import euler_xyz, rotate_about_joint, world_transforms
 
     sk = ch.skeleton
     spec = pose_spec or {}
+    if WORLD in spec:
+        return np.array(spec[WORLD], np.float64)
     local = rotate_about_joint(sk, {j: euler_xyz(np.asarray(d, np.float64) * amount) for j, d in spec.items()})
     return world_transforms(sk, local)
 

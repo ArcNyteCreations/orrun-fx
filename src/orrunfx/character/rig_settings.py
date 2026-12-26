@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the animator set up on a character's rig, kept in the scene as ``Character.rig`` (scene format 56, docs/RIG_MODE.md):
+"""What the animator set up on a character's rig, kept in the scene as ``Character.rig`` (scene format 56, docs/POSING.md):
 
 ``locks``   {joint: [degree of freedom, ...]}: no control turns these
 ``order``   {joint: "XYZ"}: the order its typed X, Y, Z angles are applied in
-``limbs``   {limb: [[frame, "drag" | "turn"], ...]}: from that frame on, how the limb goes from key to key: "turn" (each joint turns, so
-            the hand swings in an arc) or "drag" (the hand or foot goes straight there and stays put when the body moves)
+``limbs``   {limb: {"follow": [[frame, what], ...], "aim": forearms}}: what a hand or foot that leads its limb (IK, travel.py) goes
+            along with from that frame on ("world", a joint, "object:<name>"), how far out the aim of its elbow or knee sits, and
+            "stretch", how many times its length it may become to get there (left out: 1, a body doesn't)
+``constraints`` {joint: [constraint, ...]}, on the pose that plays (constraints.py)
+``ik``      {joint: {"stiffness", "stretch", "limits"}}: how the bones of an Inverse Kinematics constraint's chain give way
+``tracks``  {object or "character|joint": [[x, y, z, qx, qy, qz, qw(, sizes)], ...]}: where the things it looks at are at each of the
+            character's frames; ``shapes`` {object: a name for its curve or surface}; the engine keeps both up to date (follow.py)
 ``groups``  {name: [joint, ...]}: the animator's own groups of controls, besides the body's
 ``hidden``  [group, ...]: groups whose controls are not shown
 ``look``    {joint: {"shape", "size", "colour"}}: how a control is drawn
+``breath``  how it breathes on top of any pose (character/breath.py)
 
 Only what differs from the usual is kept: {} is a rig as it comes."""
 
@@ -17,9 +23,10 @@ import re
 from typing import Any
 
 LIMB = {"arm": ("uparm", "lowarm", "wrist"), "leg": ("upleg", "lowleg", "talocrural")}
-WAYS = ("turn", "drag")
+OBJECT = "object:"
+AIM = 1.0  # forearms (shins) from the elbow (knee) to its aim
 SHAPES = ("body", "ring", "box", "dot", "diamond", "cross", "arrow")
-KEYS = ("locks", "order", "limbs", "groups", "hidden", "look")
+KEYS = ("locks", "order", "limbs", "groups", "hidden", "look", "breath", "constraints", "ik", "tracks", "shapes")
 MOST = 256
 
 
@@ -30,13 +37,17 @@ def limbs(lim) -> dict[str, tuple[str, str, str]]:
     return {k: js for k, js in out.items() if set(js) <= have}
 
 
-def way_at(rig: dict, limb: str, frame: float) -> str:
-    """How ``limb`` travels at ``frame``."""
-    now = "turn"
-    for f, way in (rig.get("limbs") or {}).get(limb, ()):
+def follow_at(rig: dict, limb: str, frame: float) -> str:
+    """What the hand or foot of ``limb`` goes along with at ``frame`` when it leads: "world", a joint, or "object:<name>"."""
+    now = "world"
+    for f, what in (rig.get("limbs") or {}).get(limb, {}).get("follow", ()):
         if f <= frame + 1e-6:
-            now = way
+            now = what
     return now
+
+
+def aim_of(rig: dict, limb: str) -> float:
+    return float((rig.get("limbs") or {}).get(limb, {}).get("aim", AIM))
 
 
 def locked_at(rig: dict, lim) -> list[int]:
@@ -64,18 +75,27 @@ def checked(v: Any) -> dict:
         out["order"] = {str(j): str(o) for j, o in v["order"].items() if o != "XYZ"}
     if v.get("limbs"):
         out["limbs"] = {}
-        for k, rows in _dict("rig limbs", v["limbs"]).items():
+        for k, one in _dict("rig limbs", v["limbs"]).items():
             if not re.fullmatch(r"[lr]_(arm|leg)", str(k)):
                 raise ValueError(f"rig limbs: l_arm, r_arm, l_leg or r_leg, got {k!r}")
+            one = _dict(f"rig limbs {k}", one)
+            if set(one) - {"follow", "aim", "stretch"}:
+                raise ValueError(f"rig limbs {k}: follow, aim and stretch, got {sorted(one)}")
             keep: list[list] = []
-            for f, way in sorted(([float(r[0]), str(r[1])] for r in rows), key=lambda r: r[0]):
-                if way not in WAYS:
-                    raise ValueError(f"rig limbs {k}: 'turn' or 'drag', got {way!r}")
+            for f, what in sorted(([float(r[0]), str(r[1])] for r in one.get("follow", ())), key=lambda r: r[0]):
                 if keep and keep[-1][0] == f:
                     keep.pop()
-                if way != (keep[-1][1] if keep else "turn"):
-                    keep.append([f, way])
-            out["limbs"][k] = keep
+                if what != (keep[-1][1] if keep else "world"):
+                    keep.append([f, what])
+            far = float(one.get("aim", AIM))
+            if not 0.05 <= far <= 20:
+                raise ValueError(f"rig limbs {k}: the aim sits 0.05 to 20 forearms out, got {far:g}")
+            most = float(one.get("stretch", 1.0))
+            if not 1.0 <= most <= 10.0:
+                raise ValueError(f"rig limbs {k}: it stretches to 1 to 10 times its length, got {most:g}")
+            row = ({"follow": keep} if keep else {}) | ({"aim": far} if abs(far - AIM) > 1e-6 else {}) | ({"stretch": most} if most > 1.0 else {})
+            if row:
+                out["limbs"][str(k)] = row
     if v.get("groups"):
         out["groups"] = {str(g): names(f"group {g}", js) for g, js in _dict("rig groups", v["groups"]).items()}
     if v.get("hidden"):
@@ -93,7 +113,33 @@ def checked(v: Any) -> dict:
             if x.get("colour") and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(x["colour"])):
                 raise ValueError(f"rig look of {j}: a colour is #rrggbb, got {x['colour']!r}")
             out["look"][str(j)] = {k: float(y) if k == "size" else str(y) for k, y in x.items() if y}
-    return {k: x for k, x in out.items() if x and (k != "limbs" or any(x.values()))}
+    if v.get("breath"):
+        from .breath import checked as breathing
+
+        out["breath"] = breathing(v["breath"])
+    if v.get("constraints"):
+        from .constraints import checked as constraints
+
+        out["constraints"] = constraints(_dict("rig constraints", v["constraints"]))
+    if v.get("ik"):
+        out["ik"] = {}
+        for j, x in _dict("rig ik", v["ik"]).items():
+            x = _dict(f"rig ik of {j}", x)
+            if set(x) - {"stiffness", "stretch", "limits"}:
+                raise ValueError(f"rig ik of {j}: stiffness, stretch and limits, got {sorted(x)}")
+            for k, most in (("stiffness", 0.99), ("stretch", 1.0)):
+                if not 0.0 <= float(x.get(k, 0.0)) <= most:
+                    raise ValueError(f"rig ik of {j}: {k} is 0 to {most:g}, got {x[k]!r}")
+            row = {k: float(x[k]) for k in ("stiffness", "stretch") if x.get(k)} | ({} if x.get("limits", True) else {"limits": False})
+            if row:
+                out["ik"][str(j)] = row
+    if v.get("shapes"):
+        out["shapes"] = {str(k): str(x) for k, x in _dict("rig shapes", v["shapes"]).items()}
+    if v.get("tracks"):
+        out["tracks"] = {str(o): [[float(x) for x in row] for row in rows] for o, rows in _dict("rig tracks", v["tracks"]).items()}
+        if any(len(row) not in (7, 10) for rows in out["tracks"].values() for row in rows):
+            raise ValueError("rig tracks: rows of x, y, z, qx, qy, qz, qw and maybe three sizes")
+    return {k: x for k, x in out.items() if x}
 
 
 def _dict(what: str, v) -> dict:
@@ -110,6 +156,11 @@ def _names(what: str, v) -> list[str]:
 
 def rescaled(rig: dict, f: float) -> dict:
     """The same with its frames ``f`` times as far along."""
-    if not rig.get("limbs"):
-        return rig
-    return {**rig, "limbs": {k: [[x * f, way] for x, way in rows] for k, rows in rig["limbs"].items()}}
+    out = dict(rig)
+    if rig.get("limbs"):
+        out["limbs"] = {k: dict(one, follow=[[x * f, what] for x, what in one.get("follow", ())]) for k, one in rig["limbs"].items()}
+    if rig.get("breath"):
+        from .breath import rescaled as breathing
+
+        out["breath"] = breathing(rig["breath"], f)
+    return out

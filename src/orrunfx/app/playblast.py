@@ -123,7 +123,7 @@ class Playblast(QObject):
         proc, device, out = shared(), _flesh_device(), {}
         chars = [c for c in eng.scene.characters if c.name not in getattr(self.w.viewport, "hidden", ())][:HOLD]
         for c in chars:
-            euler = worn_pose(c, eng.char_rig_pose(c.name, t)["euler"])
+            euler = worn_pose(c, eng.char_rig_pose(c.name, t)["euler"], t)
             flesh = rig_flesh(c.tier, c.flesh)
             pts, tris, _ms = proc.pose((c.name, c.package, tuple(c.position), flesh, device), euler,
                                        activation_at(c, t, fps, wait=False) or None)

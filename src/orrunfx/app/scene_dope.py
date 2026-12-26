@@ -52,6 +52,8 @@ INTERPS = ("smooth", "linear", "ease", "constant")
 AXIS_TOKENS = {"x": "dope.axis.x", "y": "dope.axis.y", "z": "dope.axis.z"}  # Blender's axis colours, softer
 INDENT = {"node": 4, "group": 14, "joint": 24, "chan": 34, "physics": 14, "summary": 4}
 MUSCLE = "muscle:"
+OTHERS = {"controls": ("ik:", "stretch:", "constraint:"), "breathing": ("breath:",), "face": ("face:",)}  # rows of what isn't a joint's turn
+LIMBS = {"l_arm": "Left arm", "r_arm": "Right arm", "l_leg": "Left leg", "r_leg": "Right leg"}
 DELETE_KEYS = (Qt.Key.Key_Delete, Qt.Key.Key_Backspace, Qt.Key.Key_X)
 GHOST_TOKENS = {"ok": "ghost.ok", "off": "ghost.off", "open": "ghost.open", "stale": "ghost.open"}
 SPRITE = 12  # px square a key's picture is drawn into
@@ -208,6 +210,11 @@ class DopeModel:
                 out.append((g, (top,)))
                 for j in limb["joints"]:
                     joint(j, (top, g))
+            for name, heads in OTHERS.items():
+                mine = sorted(c for c in have if c.startswith(heads))
+                if mine:
+                    g = ("group", node, name)
+                    out += [(g, (top,)), *((("chan", node, c), (top, g)) for c in mine)]
             if muscles:
                 g = ("group", node, "muscles")
                 out += [(g, (top,)), *((("chan", node, c), (top, g)) for c in muscles)]
@@ -237,6 +244,11 @@ class DopeModel:
         if node in self.bodies:
             if what.startswith(MUSCLE):
                 return what[len(MUSCLE):].replace("_", " ")
+            head, _, rest = what.partition(":")
+            if head in ("ik", "stretch"):
+                return f"{LIMBS.get(rest, rest)}, " + ("IK" if head == "ik" else "length")
+            if rest:
+                return rest.replace("_", " ").replace(".", ", ").capitalize() if head != "face" else rest
             return NAMES["parts"].get(what.rpartition(".")[2], what)
         return what.removeprefix(JOINT)
 
@@ -278,11 +290,13 @@ class DopeModel:
             return []
         if kind == "chan":
             return [self.channels[(node, what)]]
+        if kind == "group" and what in OTHERS:
+            return [c for c in self._of(node) if c.chan.startswith(OTHERS[what])]
         if kind == "group" and what in ("path", "muscles"):
             head = "root." if what == "path" else MUSCLE
             return [c for c in self._of(node) if c.chan.startswith(head)]
         joints = {what} if kind == "joint" else next((set(g["joints"]) for g in self.bodies[node].limbs if g["name"] == what), set())
-        return [c for c in self._of(node) if not c.chan.startswith(MUSCLE) and c.chan.rpartition(".")[0] in joints]
+        return [c for c in self._of(node) if ":" not in c.chan and c.chan.rpartition(".")[0] in joints]
 
     def breakdowns(self, row: Row) -> set[float]:
         """Frames where every key a row shows is a breakdown."""
@@ -385,7 +399,7 @@ class DopeModel:
             return {}
         ends = {f: to(f) if (c.node, c.chan, f) in self.selected else f for f in c.frames if f not in marks}
         rest = self.channels.get((c.node, REST))
-        if rest is not None and c.node in self.bodies and not c.chan.startswith(MUSCLE):
+        if rest is not None and c.node in self.bodies and ":" not in c.chan:
             ends.update({f: to(f) if (c.node, REST, f) in self.selected else f for f in rest.frames})
         fs, out = sorted(ends), {}
         for f in marks:
