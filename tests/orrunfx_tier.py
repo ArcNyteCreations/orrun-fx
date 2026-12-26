@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from orrunfx.cloud.pr_tier import PHASES, deselected, heavy, longest_first, module_of, module_seconds, read_map, shards
+from orrunfx.cloud.pr_tier import PHASES, at_least, deselected, heavy, longest_first, module_of, module_seconds, read_map, shards
 
 
 def _on(name: str) -> bool:
@@ -79,6 +79,8 @@ class TierPlugin:
         if not spec and not path:
             return
         durations = read_map(Path(path) if path else None)
+        if floor := os.environ.get("ORRUNFX_DURATIONS_FLOOR", ""):
+            durations = at_least(durations, read_map(Path(floor)))
         slow = {i.nodeid for i in items if "slow" in i.keywords}
         seconds = module_seconds([i.nodeid for i in items], durations, slow)
         if _on("ORRUNFX_REUSE"):  # balance what the PR left out; the rest mostly passed there and counts a little

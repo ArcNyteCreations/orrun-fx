@@ -287,6 +287,14 @@ def test_plugin_shards_run_every_test_exactly_once(tmp_path):
     assert ran == 10
 
 
+def test_a_test_skipped_when_windows_was_timed_counts_as_on_linux():
+    win = {"tests": {"tests/a.py::x": {"setup": 0.0, "call": 0.01}, "tests/a.py::y": {"call": 30.0}}}
+    linux = {"tests": {"tests/a.py::x": {"setup": 5.0, "call": 70.0}, "tests/a.py::y": {"call": 9.0}, "tests/b.py::z": {"call": 4.0}}}
+    got = pr_tier.at_least(win, linux)["tests"]
+    assert got["tests/a.py::x"] == {"setup": 5.0, "call": 70.0, "teardown": 0.0}
+    assert got["tests/a.py::y"]["call"] == 30.0 and got["tests/b.py::z"]["call"] == 4.0
+
+
 def test_longest_modules_start_first_and_stay_together():
     ids = ["tests/a.py::x", "tests/b.py::x", "tests/b.py::y", "tests/c.py::x"]
     order = pr_tier.longest_first(ids, {"tests/a.py::": 1.0, "tests/b.py::": 9.0, "tests/c.py::": 60.0})
