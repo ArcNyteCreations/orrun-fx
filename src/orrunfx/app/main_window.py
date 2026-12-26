@@ -931,7 +931,7 @@ class MainWindow(QMainWindow):
         if getattr(sys, "frozen", False) and self.prefs.get("updates.check_on_start"):
             QTimer.singleShot(4000, self, lambda: self.check_updates(manual=False))  # the installed app only, never tests
         if why := getattr(self.viewport, "fallback", ""):
-            QTimer.singleShot(1500, self, lambda: self.notice(
+            QTimer.singleShot(1500, self, lambda: self._notice_when_quiet(
                 f"Simple view: the renderer couldn't start here ({why})", 12_000))  # fmt: skip
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)
@@ -3867,6 +3867,13 @@ class MainWindow(QMainWindow):
         self._notice_timer.start(ms)
         if getattr(self, "stage", None) is not None:  # Stage has no status bar: the hint line says it
             self.stage.set_hint(text, ms)
+
+    def _notice_when_quiet(self, text: str, ms: int) -> None:
+        """``notice`` for news that can wait: it never takes the place of an answer to what was just done."""
+        if self.notice_label.text().strip():
+            QTimer.singleShot(1000, self, lambda: self._notice_when_quiet(text, ms))
+        else:
+            self.notice(text, ms)
 
     # -- commands ----------------------------------------------------------------------------
     @property

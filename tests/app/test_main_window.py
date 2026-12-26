@@ -593,3 +593,11 @@ def test_a_field_as_water_from_the_window(app, window, monkeypatch):
     wait(app, lambda: not window.busy)
     s = window.engine.scene.gas_sources[-1]
     assert (s.shape, s.model, s.end) == ("model", "jug", 3) and s.trails and len(window.engine.scene.gas_domains) == 1
+
+
+def test_news_that_can_wait_does_not_replace_an_answer(app, window):
+    """The start's "Simple view" took the place of "Undid ..." when the undo came within its first seconds."""
+    window.notice("Undid something", 1200)
+    window._notice_when_quiet("Simple view", 5000)
+    assert window.notice_label.text().strip() == "Undid something"
+    wait(app, lambda: window.notice_label.text().strip() == "Simple view", 20)
