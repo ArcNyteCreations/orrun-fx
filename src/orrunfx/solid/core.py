@@ -479,6 +479,15 @@ class SolidCore:
         self.b["kin_a"].copy_from_numpy(np.ascontiguousarray(start, np.float32).ravel())
         self.b["kin_b"].copy_from_numpy(np.ascontiguousarray(end, np.float32).ravel())
 
+    def hold(self, points: np.ndarray, v: np.ndarray) -> None:
+        """Hold the points marked in ``points`` (n,) where they are now, and no others but those without mass; ``v``: every
+        point's velocity from here on. What moves still meets the held ones."""
+        x = self.positions()
+        self.set_kinematic(x, x)
+        self.b["mass"].copy_from_numpy(np.where(points, 0.0, self.m.mass).astype(np.float32))
+        self.write_state(None, v)
+        self.coarse_again()
+
     def set_activation(self, a: np.ndarray) -> None:
         """How hard each muscle pulls, 0..1 per muscle number (``SolidModel.set_fibres``), from the next call on."""
         self.b["act"].copy_from_numpy(np.array(np.broadcast_to(a, (self.n_muscle,)), np.float32))

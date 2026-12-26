@@ -136,9 +136,12 @@ def test_a_snap_holds_with_its_stiffness(vulkan):
         sim = Simulation(s)
         try:
             c = sim.solvers["cloth"]
-            c.core.cg_iterations = 150  # the pull of one point has to reach the whole of a stiff strap (60 leave it swinging slower)
-            sim.step(36)  # until it has stopped bouncing
-            gaps[k] = c.snap_gap("clasp") - c.snaps.touch
+            sim.step(18)
+            seen = []
+            for _ in range(18):  # it still bounces a little: the middle of two whole bounces (2 pi sqrt(m / k) = 9 frames)
+                sim.step(1)
+                seen.append(c.snap_gap("clasp") - c.snaps.touch)
+            gaps[k] = sum(seen) / len(seen)
             o = c.objects["low"]
             weight = 9.81 * c.model.particle_mass.numpy()[o["start"] : o["start"] + o["count"]].sum()
         finally:

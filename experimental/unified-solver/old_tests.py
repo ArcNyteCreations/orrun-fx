@@ -21,6 +21,11 @@ ROOT = Path(__file__).resolve().parents[2]
 WHERE = ["tests/cloth", "tests/solvers/test_cloth_vbd.py", "tests/solvers/test_cloth_zozo.py", "tests/solvers/test_cloth_nedo.py",
          "tests/solvers/test_cloth_sleep.py", "tests/hair/test_hair_cloth.py", "tests/hair/test_hood_nedo.py",
          "tests/character/test_character_colliders.py", "tests/core/test_field_collider.py"]  # fmt: skip
+# the others that have cloth in them: old_tests.py elsewhere
+ELSEWHERE = ["tests/core/test_checkpoint.py", "tests/core/test_composition.py", "tests/coupling", "tests/flip/test_cloth_in_water.py",
+             "tests/gas", "tests/fuzz/test_fuzz_cloth.py", "tests/physics/test_long_run_drift.py", "tests/solvers/test_activity_policies.py",
+             "tests/destruction/test_real_shape_colliders.py", "tests/character/test_armor.py", "tests/library/test_library.py",
+             "-k", "cloth or garment or drape or strap or curtain or armor or hood or wind or presets or together"]  # fmt: skip
 
 
 PASSED = Path(__file__).with_name("passed.txt")
@@ -65,6 +70,8 @@ def one() -> int:
 
     sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests" / "cloth")]
     args = sys.argv[1:] or [*WHERE, "-m", "not bench"]
+    if args == ["elsewhere"]:
+        args = [*ELSEWHERE, "-m", "not bench"]
     return int(pytest.main(["-q", "-s", "-p", "no:cacheprovider", "--tb=short", f"--timeout={SECONDS}", *args],
                            plugins=[Swap(Path(os.environ["OLD_TESTS_LOG"]))]))  # fmt: skip
 
@@ -87,6 +94,6 @@ def main() -> None:
 if __name__ == "__main__":
     if "OLD_TESTS_LOG" in os.environ:
         sys.exit(one())
-    if len(sys.argv) == 1:  # the PC's own environment has the app, not its test tools
+    if sys.argv[1:] in ([], ["elsewhere"]):  # the PC's own environment has the app, not its test tools
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", f"{ROOT}[dev]"], check=True)
     main()  # what fails is the answer, not an error

@@ -85,3 +85,25 @@ def test_a_collider_moving_nearby_wakes_sleeping_cloth():
     assert c.asleep["c0"], "a box moving 3 m away does not wake it"
     push(0)
     assert not c.asleep["c0"]
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_garment_frozen_off_screen_waits_and_swings_on_when_seen_again():
+    s = curtains(False)
+    s.settings.cloth_backend = "unified"
+    s.settings.gravity = (0.0, 3.0, -9.81)  # sets them swinging
+    a = Simulation(s)
+    c = a.solvers["cloth"]
+    a.step(3)
+    assert len(c.regions()) == 2
+    c.set_relevance([1, 0], "freeze")  # the second is out of sight
+    first, second = (slice(o["start"], o["start"] + o["count"]) for o in c.objects.values())
+    before = pts(a)
+    going = c.frozen["c1"].copy()
+    a.step(2)
+    np.testing.assert_array_equal(pts(a)[second], before[second])
+    assert np.abs(pts(a)[first] - before[first]).max() > 5e-3
+    c.set_relevance(None)
+    np.testing.assert_array_equal(c.state_0.particle_qd.numpy()[second], going)
+    a.step(1)
+    assert np.abs(pts(a)[second] - before[second]).max() > 2e-3
