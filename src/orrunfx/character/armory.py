@@ -1275,9 +1275,37 @@ def cuirass(kit: Kit):
     back = shell(kit, tube, z0, high, wrap=180.0, front=180.0, trim=lambda z, a, x: trim(z, a + np.pi, x), grow=-kit.t - 0.0012 * k,
                  extra=lambda z, a: grow(z, a + np.pi) - 0.5 * 0.014 * k * p["waist"] * np.sin(np.clip((z - z0) / (zc - z0), 0, 1.4) / 1.4 * np.pi) ** 2)
     solids = [breast, back, *kit.rivet(breast, 0.04, only=seam)]
+    if p["emblem"] != "none":
+        solids.append(_emblem(kit, tube, z0 + 0.60 * (zn - z0), grow, relief))
     straps = _shoulder_straps(kit, breast, back)
     kit.add([*solids, *straps], Slide(CHEST), group="trunk")
     kit.memo["cuirass"] = [q for q in (breast, back, *straps) if q is not None]
+
+
+def _emblem(kit: Kit, tube: Tube, z: float, grow, relief) -> Solid | None:
+    """A thin raised shape on the breast, in the border's metal."""
+    k, p = kit.k, kit.p
+    big = 0.052 * p["emblem_size"] * k
+
+    def shape(q, a, _x):
+        """0 or more inside it, about metres from its outline."""
+        u, v = tube.at(q, a) * np.sin(a), q - z
+        ray = lambda along, beside, long, wide: (wide * (1 - np.abs(along) / long) - np.abs(beside)) * long / np.hypot(long, wide)  # noqa: E731
+        if p["emblem"] == "diamond":
+            return ray(v, u, big, 0.62 * big)
+        if p["emblem"] == "cross":
+            arm = lambda along, beside: np.minimum(big - np.abs(along), big * (0.12 + 0.26 * (along / big) ** 2) - np.abs(beside))  # noqa: E731
+            return np.maximum(arm(v, u), arm(u, v))
+        s, d = (u + v) / np.sqrt(2), (u - v) / np.sqrt(2)
+        return np.stack([ray(v, u, big, 0.17 * big), ray(u, v, 0.9 * big, 0.17 * big), ray(s, d, 0.68 * big, 0.14 * big), ray(d, s, 0.68 * big, 0.14 * big)]).max(0)
+
+    fine = replace(kit, detail=min(0.0018, 0.4 * kit.detail))
+    wrap = float(np.degrees(2.6 * big / tube.at(np.full(1, z), np.zeros(1))[0]))
+    out = shell(fine, tube, z - 1.05 * big, z + 1.05 * big, wrap=wrap, extra=grow, relief=relief, trim=shape, grow=kit.t + 0.0003 * k,
+                make=replace(kit.make(), thickness=0.0018 * k, band=0.0), edge="plain")  # fmt: skip
+    if out is not None:
+        out.parts[out.parts == PL.METAL] = PL.TRIM
+    return out
 
 
 def _shoulder_straps(kit: Kit, breast: Solid | None, back: Solid | None) -> list:
@@ -1506,9 +1534,9 @@ def helm(kit: Kit):
     style = p["style"]
     pad = 0.010 * k + kit.p["clearance"] * k
     tall = m["crown"] - c[2]
-    zlow = {"great helm": chin - 0.030 * k, "barbute": chin - 0.022 * k, "close helm": chin - 0.016 * k, "sallet": eye[2] - 0.045 * k,
+    zlow = {"great helm": chin - 0.030 * k, "cross helm": chin - 0.024 * k, "barbute": chin - 0.022 * k, "close helm": chin - 0.016 * k, "sallet": eye[2] - 0.045 * k,
             "open": eye[2] - 0.050 * k, "circlet": eye[2] + 0.012 * k}[style]  # fmt: skip
-    fine = 0.6 if style == "great helm" else 1.0  # its breath holes are small
+    fine = 0.6 if style in ("great helm", "cross helm") else 1.0  # its breath holes are small
     cols = kit.cells(2 * np.pi * 0.11 * k / fine, 40)
     cols += cols % 2
     a = 2 * np.pi * np.arange(cols) / cols  # 0 the face
@@ -1523,6 +1551,8 @@ def helm(kit: Kit):
         r2 = np.concatenate([np.full((1, cols), r[0].mean()), r, r[-1:]])
         r = np.maximum(0.25 * (r2[:-2] + r2[2:]) + 0.25 * (np.roll(r, 1, 1) + np.roll(r, -1, 1)), _ray(m["eq"], way))
     bowl = c + (r + pad)[..., None] * way
+    if style == "cross helm":  # drawn up to a blunt point
+        bowl = c + (r + pad + 0.016 * k * (np.cos(th)[:, None] ** 8))[..., None] * way
     if style == "great helm":
         rim = np.linalg.norm(bowl[-1] - c, axis=1)
         flat = c[2] + tall + pad + 0.004 * k
@@ -1542,7 +1572,7 @@ def helm(kit: Kit):
         want = np.zeros(cols) if got is None else got + pad
         down = (c[2] - z) / max(c[2] - zlow, 1e-6)
         nape = p["tail"] * 0.035 * k * down**2 * smooth((np.abs(off) - 1.5) / 1.2)
-        ease = {"great helm": 0.0, "barbute": -0.004, "close helm": -0.010}.get(style, 0.0) * k * down
+        ease = {"great helm": 0.0, "barbute": -0.004, "close helm": -0.010, "cross helm": -0.012}.get(style, 0.0) * k * down
         rim = np.maximum(np.maximum(want, 0.985 * rim), rim + ease - 0.0006 * k)
         low.append(np.concatenate([c[:2] + (rim + nape)[:, None] * round_[:, :2], np.full((cols, 1), z)], 1))
     if low:  # drawn even: a face's shape doesn't show in its helm
@@ -1582,6 +1612,9 @@ def helm(kit: Kit):
     if style == "great helm":
         slit = np.maximum(np.abs(y) - 0.0055 * k, np.abs(lat - 0.040 * k) - 0.032 * k)
         keep = np.minimum(np.minimum(keep, slit), _holes(lat, y, A, k, -0.045, 4, 6, one=False))
+    if style == "cross helm":
+        slit = np.maximum(np.abs(y) - 0.0050 * k, np.abs(lat - 0.042 * k) - 0.034 * k)
+        keep = np.minimum(np.minimum(keep, slit), _holes(lat, y, A, k, -0.055, 3, 4, one=False))
     if style == "close helm":  # the face is the visor's
         gap = np.maximum(lat - 0.088 * k - 0.010 * k * np.clip(y / (0.05 * k), -1, 1), np.maximum(y - 0.030 * k, -(y + 0.070 * k)))
         keep = np.minimum(keep, gap)
@@ -1590,6 +1623,8 @@ def helm(kit: Kit):
     relief = 0.006 * k * p["keel"] * comb**1.4 * smooth((z - eye[2] - 0.01 * k) / (0.03 * k))
     q = (x - c)[..., 0] / (0.10 * k)
     relief = relief + 0.0025 * k * _flutes(np.clip(q, -1, 1), p["flutes"]) * smooth((z - eye[2] - 0.03 * k) / (0.04 * k))
+    if style == "cross helm":  # the face comes forward to a ridge
+        relief = relief + 0.012 * k * np.maximum(1 - lat / (0.055 * k), 0) * smooth((0.06 * k - y) / (0.05 * k))
     sol = PL.plate(x, out, keep, kit.make(), closed=True, relief=relief)
     solids = [sol]
     if style != "circlet":
@@ -1600,6 +1635,15 @@ def helm(kit: Kit):
         band = np.stack([np.full(30, c[0]), np.interp(-zr, -front[upper - 1 :, 2], front[upper - 1 :, 1]) if deep > 2 else np.full(30, front[-1, 1]), zr], 1)
         ok = np.abs(band[:, 2] - eye[2]) > -1
         solids += [_bar_plate(band[ok], FRONT, 0.017 * k, 0.0016 * k + kit.t)]
+    if style == "cross helm":
+        on = x + relief[..., None] * unit(out)
+        down = on[2:-1, 0]
+        solids.append(_bar_plate(down, unit(np.gradient(down, axis=0) @ np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])), 0.016 * k, 0.0018 * k + kit.t))
+        turn = np.flatnonzero(np.abs(off) < 1.9)
+        turn = turn[np.argsort(off[turn])]
+        high = eye[2] + 0.0135 * k
+        brow_ = np.stack([[np.interp(-high, -on[2:, i, 2], on[2:, i, j]) for j in (0, 1)] + [high] for i in turn])
+        solids.append(_bar_plate(brow_, unit((brow_ - c) * [1, 1, 0]), 0.013 * k, 0.0012 * k + kit.t))
     if p["crest"] and style != "circlet":
         solids.append(_crest(kit, x, c, eye, p["crest"]))
     for sg in (1.0, -1.0):
@@ -2170,6 +2214,10 @@ def look_of(s: dict, kind: int) -> tuple[str, tuple, float]:
     if kind in (PL.STRAP, PL.LINING):
         return "leather", AR.leather_of(s["leather"]), 0.5
     metal = s["trim"] if kind in (PL.TRIM, PL.RIVET) and s["trim"] != "none" else s["metal"]
+    if metal == "leather" and kind == PL.RIVET:  # rivets are always metal
+        metal = s["metal"] if s["metal"] != "leather" else "iron"
+    if metal == "leather":
+        return "leather", AR.leather_of(s["leather"]), 0.5
     colour, rough = AR.metal_of(metal)
     more = AR.FINISHES[s["finish"]][0]
     return f"armor_{s['finish']}", tuple(colour), min(rough + more, 0.8)

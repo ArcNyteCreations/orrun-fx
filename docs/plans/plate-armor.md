@@ -83,3 +83,6 @@ Read from Blender 5.3.1 (`bpy`). Blender has no armor tool; these are the parts 
 - Arc's look at the first pictures: the shapes suit, but "they all have a weird wrist thing". The gauntlets' cuffs stood off the forearm like bells: they took
   the forearm's widest radius right at the wrist, and a loose sleeve was added to the padding. Now the cuff is a funnel that starts as flat as the wrist
   and is only as wide as the forearm's plate under it needs, and a sleeve is pressed flat there.
+- Arc's target picture (2026-12-25): a knight in worn steel. Added for it: the ready armor "wandering knight", the cross helm, emblems, and leather as a
+  plate's or a border's material. No plate cuts another at rest on the five bodies; 58 poses: 0.01 % in the middle one, 0.40 % in the worst. Not in it: mail sleeves,
+  the hood and the torn cloak (sewn clothing, another build), the sword and shield, and engraving. Eleven ready armors now.

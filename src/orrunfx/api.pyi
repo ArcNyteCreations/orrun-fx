@@ -3370,7 +3370,7 @@ def character_armor(name: str, armor: str = '', settings: dict | None = None, pi
     Put plate armor on character ``name``: a ready ``armor`` (``list_armors``; "none" takes it off; "" keeps the one worn
     and changes that). ``settings`` go over every piece, such as {"metal": "bronze", "trim": "gold", "points": 0.8};
     ``pieces`` over some, a pair or one side: {"pauldrons": {"size": 1.4}, "left pauldron": {"spikes": 3}, "helm": {"style":
-    "barbute"}}; a metal is a name or three numbers from 0 to 1. ``without`` leaves pieces out, such as ["helm"]
+    "barbute"}}; a metal is a name, "leather" or three numbers from 0 to 1. ``without`` leaves pieces out, such as ["helm"]
     ([] wears them all). ``over``: metres left for padding or mail under it; ``detail``: metres between a plate's
     points; ``arms_out``: false lets the arms hang as animated, though plates may then cut. The plates are cut to
     this body, slide at the joints and keep clear of each other. Works on any character with our own skeleton. What

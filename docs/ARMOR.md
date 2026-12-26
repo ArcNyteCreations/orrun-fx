@@ -27,7 +27,7 @@ shaped from the body, over the ready outfit when one is worn. `over` is the room
 
 | Setting | What it does |
 | --- | --- |
-| `metal`, `trim` | a named metal, or a colour as three numbers from 0 to 1; `trim` is the raised border ("none": no border) |
+| `metal`, `trim` | a named metal, "leather" (in the piece's `leather`), or a colour as three numbers from 0 to 1; `trim` is the raised border ("none": no border) |
 | `finish` | polished, satin, hammered, worn: smoothness, hammer marks, scratches and pits |
 | `edge`, `edge_size`, `trim_width`, `thickness`, `clearance` | plain, rolled or roped edges; sizes in metres |
 | `leather` | the straps and gloves |
@@ -37,11 +37,12 @@ shaped from the body, over the ready outfit when one is worn. `over` is the room
 | `guard` | the raised edge of a pauldron that guards the neck |
 | `height`, `mantle` | the gorget: how high the collar goes, how far it spreads over the shoulders |
 | `waist`, `belly` | the cuirass: how drawn in, how rounded in front |
+| `emblem`, `emblem_size` | a raised star, cross or diamond on the breast, in the border's metal or leather |
 | `length`, `flare` | fauld and tassets; `flare` also on vambraces, gauntlets and greaves |
 | `cuff`, `fingers` | gauntlets: the cuff's length, plates on the fingers or not |
 | `wrap` | cuisses and greaves: how far round the leg they go |
 | `toe` | sabatons: how pointed |
-| `style`, `visor`, `beak`, `tail`, `crest`, `horns`, `wings` | the helm: great helm, close helm, barbute, sallet, open, circlet |
+| `style`, `visor`, `beak`, `tail`, `crest`, `horns`, `wings` | the helm: great helm, cross helm (pointed, closed, a cross over the face), close helm, barbute, sallet, open, circlet |
 
 ## How it moves
 Lames at an elbow, knee or finger are parts of round surfaces about the joint's own axis, one inside the other, so they can't meet however

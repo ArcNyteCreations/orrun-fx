@@ -174,6 +174,9 @@ def test_every_armor_control_is_one_command(page):
     p.arms_out.click()
     go(w)
     assert man(w).armor["arms_out"] is False
+    change("cuirass")
+    p.armor_on.click()  # it has an emblem to pick
+    go(w)
     change("left pauldron")
     sent, seen = [], set()
     real, w.send = w.send, lambda c, **a: sent.append((c, a))

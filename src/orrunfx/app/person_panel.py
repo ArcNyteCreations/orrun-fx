@@ -54,7 +54,7 @@ KINDS = {"standing": "Standing", "hands": "Hands", "work": "Work", "feelings": "
 HAIR = (("length", "Length", "How long, by the style's own measure"), ("fringe", "Fringe", "None to cut from deep behind the hairline"),
         ("part", "Parting", "Where it is: left, middle, right"), ("wave", "Wave", "Straight to wavy"),
         ("curl", "Curl", "None to tightly coiled"), ("volume", "Volume", "How far it stands off the head"))  # fmt: skip
-ARMOR_PICKS = (("style", "Style", "The kind of helm"), ("metal", "Metal", "Of the plates"), ("finish", "Finish", "Polished, satin, hammered or worn"),
+ARMOR_PICKS = (("style", "Style", "The kind of helm"), ("emblem", "Emblem", "Raised on the breast, in the border's metal"), ("metal", "Metal", "Of the plates"), ("finish", "Finish", "Polished, satin, hammered or worn"),
                ("trim", "Border", "A raised border in another metal"), ("leather", "Leather", "Of the straps and gloves"),
                ("edge", "Edge", "Plain, rolled over a wire, or roped"))  # fmt: skip
 ARMOR_NUMBERS = {
@@ -66,7 +66,7 @@ ARMOR_NUMBERS = {
     "beak": ("Beak", "How far the visor juts out"), "tail": ("Tail", "How far it covers the neck"), "crest": ("Crest", "Its height"),
     "horns": ("Horns", "Their length"), "wings": ("Wings", "Their size"), "height": ("Collar", "How high the collar stands"),
     "mantle": ("Mantle", "How far it spreads over the shoulders"), "waist": ("Waist", "How narrow the waist is drawn"),
-    "belly": ("Belly", "How far it rounds out in front"), "length": ("Length", "How far down it goes"), "flare": ("Flare", "How far its end opens"),
+    "belly": ("Belly", "How far it rounds out in front"), "emblem_size": ("Emblem size", "How large it is"), "length": ("Length", "How far down it goes"), "flare": ("Flare", "How far its end opens"),
     "cuff": ("Cuff", "How far up the arm it goes"), "fingers": ("Fingers", "1: plates on the fingers; 0: leather glove"),
     "wrap": ("Wrap", "Front only to all round"), "toe": ("Toe", "Round to long and pointed")}  # fmt: skip
 PLACES = {"character_walk_to": "to walk to", "character_sit_on": "to sit on", "character_turn_to": "to turn to", "character_look_at": "to look at"}
@@ -598,7 +598,9 @@ class PersonPanel(QWidget):
                 self.armor_pick[k].addItem("None", "none")
             for n, rgb in shelf.items():
                 self.armor_pick[k].addItem(chip(rgb), words(n), n)
-        for k, shelf in (("finish", "finishes"), ("edge", "edges"), ("style", "helms")):
+            if k != "leather":
+                self.armor_pick[k].addItem(chip(self._armors["leathers"]["brown"]), "Leather", "leather")
+        for k, shelf in (("finish", "finishes"), ("edge", "edges"), ("style", "helms"), ("emblem", "emblems")):
             for n in self._armors[shelf]:
                 self.armor_pick[k].addItem(words(n), n)
         got = e.list_hairstyles()
