@@ -62,6 +62,15 @@ class ClothGroups:
     def _each(self):
         return [self.parts[b] for b in self.order]
 
+    @property
+    def objects(self) -> dict:
+        """Every part's objects by name (parts that keep none by name add nothing)."""
+        out: dict = {}
+        for s in self._each():
+            own = getattr(s, "objects", None)
+            out.update(own if isinstance(own, dict) else {})
+        return out
+
     def _of(self, name):
         return self._owner[name]
 

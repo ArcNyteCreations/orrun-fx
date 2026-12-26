@@ -1138,7 +1138,11 @@ def a_benches(r, w):
             p.new_name.setText(r.choice(["", "Bo", "Person 1", "é" * 40]))
         elif k < 0.4 and p.outfits.count():
             p.outfits.itemClicked.emit(p.outfits.item(r.randrange(p.outfits.count())))
-        elif k < 0.48 and p.armors.count():
+        elif k < 0.47:  # a sewn outfit: cut, stopped, taken off (the sewing itself takes minutes without a graphics card)
+            p.words.setText(r.choice(["", "a wool tunic", "zzz"]))
+            r.choice([p.describe_btn, p.refit_btn, p.strip_btn]).click()
+            p.stop_btn.click()
+        elif k < 0.52 and p.armors.count():
             if r.random() < 0.5:
                 p.armors.itemClicked.emit(p.armors.item(r.randrange(p.armors.count())))
             elif p.person() is not None and p.person().armor:

@@ -185,9 +185,9 @@ The spec:
 {"name": "kestrel", "resolution": 0.035, "motion": "still | sway",
  "body": {"height": 1.75, "chest": 0.96, "waist": 0.80, "hips": 0.98, "arm_angle": 45, "position": [0, 0]},
  "pieces": [
-   {"kind": "top", "material": "linen", "length": "waist | hip | thigh | knee | calf | ankle",
+   {"kind": "top", "name": null, "material": "linen", "length": "waist | hip | thigh | knee | calf | ankle",
     "sleeves": "none | short | elbow | long", "neckline": "round | v | boat", "fit": "fitted | regular | loose",
-    "sleeve_fit": "fitted | regular | loose | null", "collar": "none | stand", "hood": false, "flare": null},
+    "sleeve_fit": "fitted | regular | loose | null", "collar": "none | stand | shirt", "hood": false, "flare": null},
    {"kind": "skirt", "length": "knee", "fit": "regular", "rise": "low | mid | high", "flare": null},
    {"kind": "pants", "length": "thigh | knee | calf | ankle", "fit": "regular", "rise": "mid", "flare": null},
    {"kind": "cape", "length": "knee", "flare": 0.3},
@@ -196,7 +196,7 @@ The spec:
 ```
 
 Defaults: trousers are ankle length in cotton with a mid rise; a skirt sits low; everything else is hip length.
-One of each kind per outfit, and trousers and a skirt not together yet.
+Up to four tops with a name each (see [Tailoring](#tailoring)), a coif under a cloak, else one of each kind; trousers and a skirt not together yet.
 
 The mannequin is boxes (chest, waist, hips, neck, head, arms in an A-pose, legs) sized from the measurements, named
 `<name>_torso`, `<name>_waist` and so on, so the outfit can be posed or swapped for an animated character later. The
@@ -299,6 +299,79 @@ Z up, metres, a `SkelRoot` with a UsdSkel skeleton, and a collision proxy at `/<
   plus the A-pose arm angle). Pass it as an outfit spec's `body` and the patterns are drafted to that
   character. The base body measures 86 / 69 / 90 cm, arms 46 degrees down, in 0.6 s.
 
+### Sewn clothes on your people
+
+`dress("a wool tunic with long sleeves", character="Ann")` cuts the patterns to a person made in the app (Add > Person), and
+`fit_outfit("Ann")` sews them on. In the app: the Person page, Clothes, **Sewn outfit**, **Describe Outfit**. Both use ZOZO.
+
+- **Cut to the body at rest**, arms out, whatever pose the shot starts in (`cloth/outfit.py character_frame`, with `fit.mesh_frame`).
+  The shoulder line follows the slope of the person's own shoulders, and a neckline is never narrower than their neck.
+- **The fitting run** (`cloth/worn.py fit`): the outfit is sewn on the resting body and settles; then the body moves to the pose the
+  shot starts in and the clothes follow. Both shapes are kept in the scene (`Scene.outfits`), so the shot starts dressed on its first
+  frame, and a new first pose needs only the second half again. A change to a pattern, a fabric or the body makes the kept shape stale:
+  the panel says so, and a simulation asks for Fit Outfit instead of starting from a wrong shape.
+- Moving the person or giving them another place to walk from needs no new fitting. Walks, poses and lines after the first frame never do.
+- Waistbands, belts and cloaks hang from the person's own skin, not from boxes.
+- `list_worn` says who wears what and whether it is fitted, `take_off_outfit` removes it. Stop fitting in the person panel ends a run and keeps the old shape.
+- Changing the person's age or build cuts the outfit again for the new body; fit it again after that.
+- **Guides**: `arrangement_points(character)` lists the points of a person a pattern piece can be put on (`arrange_panel`, or a click in the
+  3D view while arranging). `add_body_guide` adds your own between two joints, for a tail, a bag strap or a thick coat.
+
+**In final renders** (`cloth/finish.py`) a garment's seams are closed, the sheet is smoothed (`subdivisions`, Loop's scheme, corrected so
+that it does not shrink), and it gets its thickness (`solidify`, with Blender's Thickness, Offset and Rim) and its topstitching as thread.
+`set_cloth_finish`, or "In final renders" in the sidebar, changes these; the simulated frames stay.
+
+**Where a pose closes on itself** (`solvers/skin_folds.py`). Lower the arms and the skin of the armpit shuts on the sleeve. A body that
+only does as it is told catches the cloth there and the solver never arrives, so the skins are drawn back just as far as the cloth needs, the
+flesh there is held by springs instead of fixed (`FLESH`), and the few triangles right in the crease are left out. Cloth in such a fold lies
+between two skins, out of sight. Hands wear smooth mittens while cloth is near them (the hull of the hand), so a skirt isn't caught between
+fingers.
+
+### Tailoring
+
+Each of these is a setting of a piece in an outfit's spec, and most are words Describe Outfit knows (`cloth/tailor.py` cuts them):
+
+| Setting | What it makes |
+| --- | --- |
+| several `top` pieces with a `name` each | Layers, up to four: shirt, gambeson, coat. Each goes on over those under it, from the skin out. `layer` changes the order |
+| `opening: front`, `closure`: buttons, zipper, clasp, none | Coats, doublets, jackets. `closed_to` says how far down; `buttons` how many; `button_style` which |
+| `sides: open` | A tabard: front and back joined at the shoulders |
+| `hem: ragged` | Tops, plain skirts and capes: the hem is torn into tatters, short ones and a few long rips, the same way every time. Words: ragged, torn, tattered, frayed |
+| kind `scarf` | A wide tube round the neck that falls in folds on the shoulders, over a cloak too; not with a hood. Words: scarf, snood |
+| `collar: stand` or `shirt`, `cuffs: band` or `turned`, `pockets` | Collars, cuffs, patch pockets |
+| `pleats: knife` or `box` on a skirt | A kilt, a box-pleated skirt. The pleats start already folded |
+| `interfacing` (width) | The strip along a closed front that is stiffened from inside, as tailors do it, so the front lies flat: 8 cm unless you say so, 0 for none |
+| `quilt` (channel width), `binding` (a fabric) | Padded channels with their stitches; a tape round every open edge |
+| a cape with `around` and `hood` | A cloak round the shoulders, gathered into a neckband. A plain cape on a person from the app is cut the same way, with less of the front covered |
+| `swept` | Capes: thrown back behind the shoulders, so the arms and what is worn under it stay in view. Its neckband is pinned lightly round the neck. Words: thrown back, swept back |
+| `colour` | Any piece: [red, green, blue] from 0 to 1, for its cloth or leather. Words before a piece: black, dark brown, charcoal, dark red and so on; "dark mail" darkens the metal |
+
+**With plate armor** ([ARMOR.md](ARMOR.md)) cloaks, capes and scarves go over the plates: they are cut clear of them and rest on them as they
+move. Fit the outfit again after changing the armor. As soon as anything else is in the outfit (a gambeson, mail, a tabard), all of it is worn
+beneath the plates and does not meet them.
+
+**Arm room.** Many motions swing a hand right through the hip. A dressed person's arms are therefore held a little further out, just
+enough for the cloth between arm and body: the clothes set how far (`arm_room` on the character, in metres; "Arm room" under Sewn outfit in the
+person panel). 0 turns it off, and the arms then move exactly as animated.
+
+`set_garment_trim` changes quilting, binding and mail rings later without fitting again, `list_closures` and `set_closure` open or close buttons and
+zippers during the shot, and `save_outfit` / `load_outfit` keep an outfit in an `.outfit.json` file that any person can put on: the pieces are
+cut again to whoever wears them. Keys of the file this version does not know (such as `armor`) are kept as they are.
+
+### Chainmail
+
+The fabrics **mail** (steel) and **mail_light** (aluminium). By words: chainmail, hauberk, haubergeon, byrnie, coif, chausses, "a mail skirt".
+
+- `cloth/mail.py` works out from the rings alone how European 4-in-1 mail can lie: rows of rings leaning one way and the next row the other,
+  each ring through four others. For the ordinary ring (8 mm hole, 1.5 mm wire) a row opens to 1.56 times its cut size and closes to a third of
+  it, while the rows themselves pull straight within 8 %. Nothing is fitted by hand.
+- The solver moves a sheet of the mail's weight (9.9 kg per square metre) that closes almost freely and locks where the rings do. Rows run round the
+  body, as on a real shirt. ZOZO only. Hung for a second, a 30 cm piece got 3.7 % longer across its rows and 49 % longer along them.
+- Final renders and USD draw every ring, as copies of one: each leans as far as the mail is open where it hangs. `set_garment_trim(ring_inner=,
+  ring_wire=)`, or Ring size and Ring wire in the sidebar, changes them; the hole must be 4 to 12 times the wire.
+- Limits: along and across lock apart from each other (real mail opened all the way is a little shorter), the weight stays the ordinary ring's when
+  the drawn size changes, rings of neighbouring panels meet at the seam without being linked, and the viewport shows the sheet, not the rings.
+
 ### Dressing an outfit on a character
 
 Give an outfit spec `character: <body name>` (a still mesh collider in the scene) and `dress` drafts and
@@ -314,7 +387,7 @@ off the mesh itself:
   (`Frame.waist_quarter`, the cut's convex hull) rather than onto a box.
 - **Anchors** (torso, waist, pelvis, neck) are boxes that fit inside every cut over their span (85 % of
   the largest), so they never touch the cloth. They only carry what hangs from the body (a waistband's
-  slide, a cape's pins); the mesh itself is what the cloth rests on.
+  slide); the mesh itself is what the cloth rests on.
 - **Arms** are followed, not assumed straight (`fit.trace_limb`): from the upper arm the mesh is cut
   across the arm's own direction every centimetre, the next centre is the middle of that cut, and the
   direction turns with the centres, so the trace goes round a bent elbow and stops at the fingers. That

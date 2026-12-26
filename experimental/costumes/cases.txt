@@ -1,0 +1,1 @@
+--who woman --only knight --minutes 110

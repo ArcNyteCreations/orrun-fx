@@ -146,3 +146,35 @@ def test_a_strap_let_go_swings_as_the_settled_solve_does(core_cls):
     assert settled > 0.05
     assert swing(30, 16) == pytest.approx(settled, rel=0.03)
     assert swing(30, 0) < 0.9 * settled
+
+
+@pytest.mark.parametrize("how", ["pulled", "thrown"])
+def test_a_sheet_goes_no_further_than_it_has_looked(how):
+    """Two sheets 8 mm apart, more than either looks for the other while it rests: one is pulled across by stiff springs from the first
+    step on, or thrown at the other. They must meet."""
+    x, t = grid_cloth(9, 9, 0.2, 0.2)
+    m = SolidModel()
+    m.radius = 1e-3
+    low = m.add_cloth(x, t, 0.2, 500.0, 500.0, 1e-5)
+    top = m.add_cloth(x[:, [0, 1, 2]] * (0.9, 0.9, 1.0) + (0.013, 0.007, 0.008), t, 0.2, 500.0, 500.0, 1e-5)
+    m.gravity = (0.0, 0.0, 0.0)
+    n = len(x)
+    rim = np.flatnonzero((np.abs(x[:, 0] - 0.1) > 0.099) | (np.abs(x[:, 1] - 0.1) > 0.099))
+    for i in rim:
+        m.add_pin(low + int(i))
+    if how == "pulled":
+        for i in range(n):
+            m.add_pin(top + i, target=m.x[top + i] - (0.0, 0.0, 0.05), k=200.0)
+    core = SolidCore(m)
+    try:
+        core.mode, core.slide = "newton", True
+        if how == "thrown":
+            v = np.zeros((m.n, 3), np.float32)
+            v[top:] = (0.0, 0.0, -6.0)
+            core.write_state(None, v)
+        for _ in range(12):
+            core.step(1 / 24 / 24, 1)
+            now = core.positions()
+            assert crossings(now, np.concatenate([t, t + n])) == 0
+    finally:
+        core.close()

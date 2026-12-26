@@ -334,3 +334,94 @@ def test_zozo_silk_lies_flush_on_a_lumpy_bodysuit_and_onto_the_skin_through_its_
     assert d_suit[in_hole].min() > 0.01
     assert np.median(d_skin[in_hole]) < np.median(r_over[on_suit]) - 0.0015, (np.median(d_skin[in_hole]), np.median(r_over[on_suit]))
     assert d_skin[mid].min() > 0.0005, "never through the skin"
+
+
+@pytest.mark.parametrize("beside", [0.33, 0.29])  # well clear, and so near that its inner side is within reach of the belt
+def test_a_belt_goes_round_the_folds_of_draped_cloth(beside):
+    """The coat hangs in deep folds; a belt cut to the body starts inside them. It is laid round them, flat, and the coat stays put."""
+    from orrunfx.cloth.layers import lay_over
+    from orrunfx.solvers.skin_folds import folded_over
+
+    coat, ct, ang = tube(0.17)
+    coat[:, :2] *= (1.0 + 0.2 * np.sin(9 * ang))[:, None]
+    arm, at, _ = tube(0.05, centre=(beside, 0.0))  # a sleeve beside it
+    belt, bt, turn = tube(0.18, 1.08, 1.12, h=0.013)
+    body = tube(0.14)[:2]
+    was = coat.copy()
+    sheets = [dict(name=n, positions=x, triangles=t, layers=np.full(len(x), k), resolution=0.02, offset=0.0, worn=n != "belt")
+              for k, (n, x, t) in enumerate((("coat", coat, ct), ("sleeve", arm, at), ("belt", belt, bt)))]  # fmt: skip
+
+    def cut():
+        n = np.cumsum([0, len(coat), len(arm)])
+        near = np.arange(len(coat) + len(arm) + len(belt)) >= n[2]
+        return folded_over(np.concatenate([coat, arm, belt]), np.concatenate([ct, at + n[1], bt + n[2]]), near).any()
+
+    assert cut()
+    push = lay_over(sheets, [body])
+    assert not cut() and np.array_equal(coat, was) and 0.02 < push["belt"] < 0.05
+    far = np.linalg.norm(belt[:, :2], axis=1)
+    assert far.max() < 0.23  # round the folds, not round the sleeve
+    assert np.ptp(far[np.abs(turn - turn[5]) < 1e-9]) < 1e-6  # its two edges stay one above the other
+
+
+def test_a_belt_is_laid_no_closer_than_the_solver_starts_from():
+    """Clear of the coat, but nearer than the coat's own thickness: it moves out until there is room."""
+    from orrunfx.cloth.layers import CLOSE, closest_on_triangles, lay_over
+
+    coat, ct, _ = tube(0.17)
+    belt, bt, _ = tube(0.172, 1.0, 1.25, h=0.013)  # (taller than a band, so it is not wrapped)
+    sheets = [dict(name=n, positions=x, triangles=t, layers=np.full(len(x), k), resolution=0.02, offset=0.003 * (n == "coat"), worn=n == "coat")
+              for k, (n, x, t) in enumerate((("coat", coat, ct), ("belt", belt, bt)))]  # fmt: skip
+    lay_over(sheets, [])
+    assert np.linalg.norm(belt - closest_on_triangles(belt, coat, ct), axis=1).min() >= 0.003 + CLOSE - 1e-9
+
+
+def test_a_refused_start_says_what_runs_through_what():
+    from types import SimpleNamespace as N
+
+    from orrunfx.solvers import cloth_zozo
+
+    solver = next(c for c in vars(cloth_zozo).values() if isinstance(c, type) and hasattr(c, "_nearest_pairs"))
+    flat = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    up = np.array([[0.2, 0.2, -0.5], [0.3, 0.2, 0.5], [0.2, 0.3, 0.5]])
+    t = np.array([[0, 1, 2]])
+    meshes = {"shirt": N(positions=flat, triangles=t), "belt": N(positions=up, triangles=t), "scarf": N(positions=flat + [0, 0, 2.0], triangles=t)}
+    garments = [N(name=n, contact_offset=0.0) for n in meshes]
+    said = solver._nearest_pairs(N(_carried=lambda g, m: [], bodies={}), garments, meshes)
+    assert said.startswith("shirt runs through belt (2 triangles) at (") and "scarf runs" not in said and "itself" not in said
+
+
+def test_one_garment_never_starts_nearer_to_itself_than_it_is_thick():
+    """What moves out over an armpit can come nearer to itself than it is thick, and no solver starts from that."""
+    from orrunfx.cloth.layers import CLOSE, _part
+
+    a = np.array([[0, 0, 0], [0.03, 0, 0], [0, 0.03, 0]], float)
+    tris = np.array([[0, 1, 2], [3, 4, 5]])
+    for over in ((0.0, 0.0, 0.004), (0.008, 0.007, 0.002)):  # points over points, and a corner over a face
+        x = np.concatenate([a, a + over])
+        sheet = {"positions": x, "triangles": tris, "offset": 0.003}
+        assert _part(sheet)
+        assert any(not _part(sheet) for _ in range(20))
+        assert np.ptp(x[:, 2]) > 0.006 + 0.9 * CLOSE
+    # cut into pieces finer than it is thick, and pushed together a little: back to as far apart as in the pattern, no further
+    strip = np.array([[0, 0, 0], [0.03, 0, 0], [0, 0.0064, 0], [0.03, 0.0064, 0]], float)
+    y = strip * (1.0, 0.9, 1.0)
+    sheet = {"positions": y, "triangles": np.array([[0, 1, 1 + 1], [1, 3, 2]]), "offset": 0.003, "rest": strip}
+    for _ in range(20):
+        _part(sheet)
+    assert 0.0062 < np.ptp(y[:, 1]) < 0.0066
+
+
+def test_a_belt_passes_under_a_sleeve_that_hangs_in_its_way():
+    """Where a sleeve touches the hip at the belt's height, the belt starts lower and stays tight, not wide enough to go round the arm."""
+    from orrunfx.cloth.layers import lay_over
+
+    coat, ct, _ = tube(0.17)
+    arm, at, _ = tube(0.05, 1.05, 1.5, centre=(0.21, 0.0))  # against the hip
+    belt, bt, _ = tube(0.172, 1.08, 1.12, h=0.013)
+    sheets = [dict(name=n, positions=x, triangles=t, layers=np.full(len(x), k), resolution=0.02, offset=0.0, worn=n != "belt")
+              for k, (n, x, t) in enumerate((("coat", coat, ct), ("sleeve", arm, at), ("belt", belt, bt)))]  # fmt: skip
+    push = lay_over(sheets, [])
+    assert belt[:, 2].max() < 1.05 and belt[:, 2].min() > 0.95
+    assert np.linalg.norm(belt[:, :2], axis=1).max() < 0.19
+    assert push["belt"] >= 1.08 - belt[:, 2].min() - 1e-9  # what it carries goes down with it: a buckle left behind is run through

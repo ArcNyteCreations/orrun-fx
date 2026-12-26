@@ -22,7 +22,7 @@ from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 
 LIST = 16
 REBUILT = ("vt", "tv", "ee")  # filled again before every use, so no checkpoint keeps them
-ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
+ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
            "nt_trial", "nt_energy", "nt_tri", "sd_advance")
 COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_probe")
@@ -725,6 +725,8 @@ class SolidCore:
         rec.dispatch(self.k["sd_detect"], n, self._push(h, s, 0, n))
         if self.smesh is not None and ne:
             rec.dispatch(self.k["sd_detect_edges"], ne, self._push(h, s, 0, ne))
+        if self.smesh is not None and self.planes:
+            rec.dispatch(self.k["sd_detect_tris"], nt, self._push(h, s, 0, nt))
         rec.dispatch(self.k["sd_sort"], max(n, nt), self._push(h, s, 0, max(n, nt)))
 
     def _record_newton(self, rec, h: float, s: int, n: int) -> None:

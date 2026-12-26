@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from orrunfx.cloth.describe import parse_outfit
-from orrunfx.cloth.outfit import Body, Outfit, OutfitError, Piece, build, clearance, dress, frame, outfit_schema
+from orrunfx.cloth.outfit import Body, Outfit, OutfitError, Piece, build, clearance, dress, frame, outfit_schema, validate
 from orrunfx.cloth.pattern import GAP_AT_SEAM, build_garment, euler_from_matrix, euler_matrix, mesh_panel, place, ring_points
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.scene.scene import Scene
@@ -117,14 +117,14 @@ def test_spec_round_trips_and_rejects_unknowns():
     o = Outfit.from_dict(FULL)
     assert Outfit.from_dict(o.to_dict()).to_dict() == o.to_dict()
     with pytest.raises(OutfitError, match="unknown field"):
-        Outfit.from_dict({"pieces": [{"kind": "top", "colour": "red"}]})
+        Outfit.from_dict({"pieces": [{"kind": "top", "hue": "red"}]})
     with pytest.raises(OutfitError, match="unknown piece kind"):
         Outfit.from_dict({"pieces": [{"kind": "hat"}]})
     with pytest.raises(OutfitError, match="sheet material"):
         Outfit.from_dict({"pieces": [{"kind": "top", "material": "chainmail"}]})
     with pytest.raises(OutfitError, match="belt"):
         Outfit.from_dict({"pieces": [{"kind": "top", "items": [{"kind": "pouch"}]}]})
-    with pytest.raises(OutfitError, match="one top"):
+    with pytest.raises(OutfitError, match="same name"):
         Outfit.from_dict({"pieces": [{"kind": "top"}, {"kind": "top"}]})
 
 
@@ -517,3 +517,37 @@ def test_plan_outfit_returns_the_schema_to_fill():
     assert plan["schema"]["properties"]["pieces"]["items"]["properties"]["hood"]["type"] == "boolean"
     kinds = {p["kind"]: p for p in plan["outfit"]["pieces"]}
     assert kinds["top"]["hood"] and kinds["pants"]["material"] == "denim"
+
+
+def test_a_description_says_the_colours():
+    o, said = parse_outfit("a dark brown quilted canvas gambeson, dark mail hauberk, a black wool cloak thrown back behind the shoulders with a steel clasp, "
+                           "a light linen shirt with dark stitching, a grey scarf")  # fmt: skip
+    p = {x.name or x.kind: x for x in o.pieces}
+    assert p["gambeson"].colour == (0.20, 0.13, 0.09) and p["cape"].colour == (0.07, 0.07, 0.08)
+    assert max(p["hauberk"].colour) < 0.3  # its own steel, darker
+    assert p["shirt"].colour is None  # light says how heavy it is, and the dark is the stitching's
+    assert p["cape"].swept and p["cape"].button_style == "steel_clasp" and not {"thrown", "back", "behind"} & set(said["ignored"])
+
+
+def test_a_dressed_scene_keeps_each_pieces_colour_as_the_objects_look():
+    from orrunfx.core import scene_objects as SO
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.dress("a red wool tunic, a leather belt")
+    assert SO.records(e.scene.graph)["character_top"]["look"]["colour"] == [0.66, 0.12, 0.12]
+    e.object_look("character_belt", colour=[0.0, 0.0, 1.0])
+    e.undo()
+    e.dress("a wool tunic, a leather belt")
+    assert "look" not in SO.records(e.scene.graph).get("character_top", {})
+    e.undo()
+    assert SO.records(e.scene.graph)["character_top"]["look"]["colour"] == [0.66, 0.12, 0.12]
+    with pytest.raises(Exception, match="colour"):
+        e.dress(outfit={"pieces": [{"kind": "top", "colour": [2, 0, 0]}]})
+
+
+def test_only_a_plain_cape_is_thrown_back():
+    hooded = parse_outfit("a wool cloak with a hood thrown back")[0].pieces[0]
+    assert hooded.hood and not hooded.swept  # it is the hood that lies back
+    with pytest.raises(OutfitError, match="thrown back"):
+        validate(Outfit(pieces=[Piece("cape", around=True, hood=True, swept=True)]))

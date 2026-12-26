@@ -1,5 +1,5 @@
 {
- "api": "1.49",
+ "api": "1.50",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -67,6 +67,15 @@
    "kind": "optional",
    "light": "optional",
    "name": "optional"
+  },
+  "add_body_guide": {
+   "character": "required",
+   "depth": "optional",
+   "end": "required",
+   "name": "required",
+   "points": "optional",
+   "radius": "required",
+   "start": "required"
   },
   "add_constraint": {
    "frame": "optional",
@@ -1148,6 +1157,7 @@
    "where": "required"
   },
   "dress": {
+   "character": "optional",
    "description": "optional",
    "motion": "optional",
    "name": "optional",
@@ -1670,6 +1680,10 @@
    "net": "required",
    "save": "optional"
   },
+  "fit_outfit": {
+   "again": "optional",
+   "name": "required"
+  },
   "flesh_info": {
    "name": "required"
   },
@@ -1982,12 +1996,18 @@
   "list_ages": {},
   "list_armors": {},
   "list_assets": {},
+  "list_body_guides": {
+   "character": "optional"
+  },
   "list_bricks": {},
   "list_cameras": {
    "frame": "optional"
   },
   "list_character_motions": {},
   "list_character_poses": {},
+  "list_closures": {
+   "garment": "required"
+  },
   "list_effects": {},
   "list_face_expressions": {},
   "list_fastener_styles": {},
@@ -2017,6 +2037,11 @@
   "list_views": {},
   "list_weather_presets": {},
   "list_windows": {},
+  "list_worn": {},
+  "load_outfit": {
+   "character": "required",
+   "path": "required"
+  },
   "load_scene": {
    "path": "required"
   },
@@ -2618,6 +2643,9 @@
   "remove_blocker": {
    "name": "required"
   },
+  "remove_body_guide": {
+   "name": "required"
+  },
   "remove_bricks": {
    "name": "required"
   },
@@ -2971,6 +2999,10 @@
    "type": "required",
    "version": "optional"
   },
+  "save_outfit": {
+   "name": "required",
+   "path": "required"
+  },
   "save_people": {
    "data": "required",
    "people": "required"
@@ -3101,6 +3133,22 @@
    "name": "required",
    "values": "required"
   },
+  "set_closure": {
+   "closes": "optional",
+   "closure": "optional",
+   "garment": "required",
+   "opens": "optional",
+   "start": "optional"
+  },
+  "set_cloth_finish": {
+   "garment": "required",
+   "offset": "optional",
+   "rim": "optional",
+   "solidify": "optional",
+   "stitches": "optional",
+   "subdivisions": "optional",
+   "thickness": "optional"
+  },
   "set_constraint": {
    "constraint": "required",
    "frame": "optional",
@@ -3149,6 +3197,14 @@
    "panel": "optional",
    "style": "optional",
    "to": "optional"
+  },
+  "set_garment_trim": {
+   "binding": "optional",
+   "binding_width": "optional",
+   "garment": "required",
+   "quilting": "optional",
+   "ring_inner": "optional",
+   "ring_wire": "optional"
   },
   "set_group": {
    "colour": "optional",
@@ -3478,6 +3534,9 @@
   },
   "take_from_window": {
    "node": "required"
+  },
+  "take_off_outfit": {
+   "name": "required"
   },
   "terrain_build": {
    "at": "optional",

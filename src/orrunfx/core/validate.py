@@ -133,6 +133,14 @@ def validate_scene(scene, known: set | None = None) -> None:
         from ..character.match.points import check_matches
 
         check_matches(scene.matches)
+    if getattr(scene, "outfits", None):
+        from ..cloth.worn import check_outfits
+
+        check_outfits(scene)
+    if getattr(scene, "body_guides", None):
+        from ..cloth.worn import check_guides
+
+        check_guides(scene)
     if scene.tank is not None:
         check_box(scene.tank.lo, scene.tank.hi, "tank")
     seen: set[str] = set()
@@ -419,6 +427,8 @@ def check_character(c) -> None:
         raise ValueError(f"character {c.name!r} is solved by the character solver")
     if not isinstance(c.flesh, dict):
         raise ValueError(f"character {c.name!r}: flesh holds solver settings by name")
+    if not is_number(c.arm_room) or not 0.0 <= c.arm_room <= 0.3:
+        raise ValueError(f"character {c.name!r}: arm_room is from 0 (off) to 0.3 metres")
     if c.flesh and c.tier != "tissue":
         raise ValueError(f"character {c.name!r} has no simulated flesh to set: use flesh_setup first")
     from ..character.hairdo import settings_of

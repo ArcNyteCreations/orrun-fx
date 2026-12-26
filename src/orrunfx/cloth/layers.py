@@ -19,10 +19,13 @@ from collections.abc import Sequence
 
 import numpy as np
 from scipy import sparse
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
 LAYER_CLEARANCE = 4.0e-3  # clearance between a layer and the one under it at the start [m]
 SAME_SIDE = 0.7  # cosine: a lower layer counts where its direction from the body is this close to ours
+BAND = 0.2  # a piece no taller than this that goes all round the body is a belt or sash [m]
+BESIDE = 0.08  # cloth further out than this from where a belt starts hangs beside it [m]
+OUT_STEP, MOST_STEPS = 0.006, 40  # over cloth that is draped already: how far a piece moves out where it still cuts through, and how often [m]
 SPREAD_DISTANCE = 0.06  # a push fades out over this much cloth around it [m]
 
 
@@ -105,7 +108,7 @@ def stack_layers(
 
     ``sheets``: one dict per garment with ``name``, ``positions`` (N, 3), ``triangles`` (M, 3),
     ``layers`` (N,) the layer of each vertex, ``resolution`` (edge length) and ``offset`` (its contact
-    offset). ``obstacles``: (points, triangles) of the bodies the garments are worn on.
+    offset), and ``worn`` true for one that lies as it was draped: it counts for those over it and stays put. ``obstacles``: (points, triangles) of the bodies the garments are worn on.
     Returns the largest push given to each garment [m].
     """
     moved = {s["name"]: 0.0 for s in sheets}
@@ -138,7 +141,7 @@ def stack_layers(
         reach = 1.5 * max(np.concatenate(lower_h).max(), max(float(s["resolution"]) for s in sheets))
         for s, inf in zip(sheets, info, strict=True):
             sel = np.flatnonzero(inf["layers"] == lv)
-            if not len(sel):
+            if not len(sel) or s.get("worn"):
                 continue
             x = np.asarray(s["positions"], float)
             b = _anchors(x[sel], obstacles, axis)
@@ -173,6 +176,233 @@ def stack_layers(
             s["positions"][...] = x
             moved[s["name"]] = max(moved[s["name"]], float(push.max()))
     return moved
+
+
+def _round(tris: np.ndarray, x: np.ndarray, close) -> np.ndarray:
+    """Of the triangles at a belt's height, those of the parts that lie under it: of each part that hangs together there, more than half has to be
+    ``close``. A sleeve hangs beside a belt, even where its folds touch it."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    if not len(tris):
+        return tris
+    ids, t = np.unique(tris, return_inverse=True)
+    t = t.reshape(-1, 3)
+    part = connected_components(coo_matrix((np.ones(2 * len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), shape=(len(ids), len(ids))), directed=False)[1]
+    share = np.bincount(part, close(x[ids])) / np.bincount(part)
+    return tris[share[part[t[:, 0]]] > 0.5]
+
+
+def _wrap(sheet: dict, worn: Sequence[dict]) -> float:
+    """Widen a belt or sash that lies round the body until it goes round the folds under it, as if pulled tight over them. The same step out
+    for all of it in one direction, so it stays a flat band. Returns the widest step [m]."""
+    from scipy.spatial import ConvexHull
+
+    x = np.asarray(sheet["positions"], float)
+    low, high = x[:, 2].min() - 0.02, x[:, 2].max() + 0.02
+    mid = 0.5 * (x[:, :2].min(axis=0) + x[:, :2].max(axis=0))
+    turn = np.linspace(-np.pi, np.pi, 361)
+
+    def polar(p):
+        return np.arctan2(p[:, 1] - mid[1], p[:, 0] - mid[0]), np.linalg.norm(p[:, :2] - mid, axis=1)
+
+    angle, far = polar(x)
+    near = np.array([far[np.abs((angle - t + np.pi) % (2 * np.pi) - np.pi) < 0.2].min(initial=np.inf) for t in turn])  # its inner side
+    if high - low > BAND or not np.isfinite(near).all():
+        return 0.0
+    under = []
+    for w in worn:
+        p, t = np.asarray(w["positions"], float), np.asarray(w["triangles"], int)
+        t = _round(t[((p[t][:, :, 2] > low) & (p[t][:, :, 2] < high)).any(axis=1)], p, lambda q: polar(q)[1] < np.interp(polar(q)[0], turn, near) + BESIDE)
+        p = p[np.unique(t)] if len(t) else p[:0]
+        t = np.searchsorted(np.unique(t), t)
+        under += [p, p[t].mean(axis=1), 0.5 * (p[t[:, 0]] + p[t[:, 1]]), 0.5 * (p[t[:, 1]] + p[t[:, 2]]), 0.5 * (p[t[:, 2]] + p[t[:, 0]])]
+    u = np.concatenate(under)
+    u = u[(u[:, 2] > low) & (u[:, 2] < high)]
+    if len(u) < 3:
+        return 0.0
+    corners = u[ConvexHull(u[:, :2]).vertices, :2]
+    ring = np.stack([corners, np.roll(corners, -1, axis=0)], 1)
+    ray = np.column_stack([np.cos(turn), np.sin(turn)])
+    along = ring[:, 1] - ring[:, 0]
+    across = np.column_stack([along[:, 1], -along[:, 0]])  # the hull's sides face out; a ray from inside leaves by the nearest of them
+    speed = ray @ across.T
+    reach = ((ring[:, 0] - mid) * across).sum(1)[None] / np.where(speed > 1e-12, speed, np.nan)
+    step = np.maximum(np.nanmin(reach, axis=1) + 1.5 * LAYER_CLEARANCE + float(sheet["offset"]) - near, 0.0)
+    step = np.interp(angle, turn, step)
+    x[:, :2] += step[:, None] * np.column_stack([np.cos(angle), np.sin(angle)])
+    sheet["positions"][...] = x
+    return float(step.max())
+
+
+def _girded(sheet: dict, worn: Sequence[dict]) -> float:
+    """``_wrap``, laid lower where a sleeve hangs in the way at the hip: a belt is put on under the sleeves, not round them."""
+    from ..solvers.skin_folds import folded_over
+
+    cut = np.array(sheet["positions"], float)
+    step = _wrap(sheet, worn)
+    if np.ptp(cut[:, 2]) + 0.04 > BAND or not np.ptp(np.unwrap(np.sort(np.arctan2(*(cut[:, 1::-1] - cut[:, :2].mean(axis=0)).T)))) > 5.8:
+        return step  # no belt: it is laid out as it was cut
+    first = np.array(sheet["positions"], float)
+    sheets = [sheet, *worn]
+    at = np.cumsum([0, *(len(s["positions"]) for s in sheets)])
+    tris = np.concatenate([np.asarray(s["triangles"], np.int64) + n for s, n in zip(sheets, at, strict=False)])
+    new = np.arange(at[-1]) < len(cut)
+    best: tuple[float, float, np.ndarray] | None = None
+    for down in np.arange(0.0, LOWER + 1e-9, 0.02):
+        if down:
+            sheet["positions"][...] = cut - (0.0, 0.0, down)
+            step = _wrap(sheet, worn)
+        if best is not None and step + 0.3 * down >= best[0]:
+            continue
+        if not folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new).any() and not _too_close(sheets, at).any():
+            best = (step + 0.3 * down, max(step, float(down)), np.array(sheet["positions"], float))  # the tightest: wide enough to go round the arm too is no belt
+    if best is not None:
+        sheet["positions"][...] = best[2]
+        return best[1]
+    sheet["positions"][...] = first
+    return float(np.linalg.norm(first - cut, axis=1).max())
+
+
+LOWER = 0.14  # how much lower than cut a belt is laid at most, to pass under what hangs beside it [m]
+CLOSE = 1.5e-3  # solvers keep two sheets a millimetre apart, and start from nothing closer [m]
+
+
+def _too_close(sheets: Sequence[dict], at: np.ndarray) -> np.ndarray:
+    """Which points (of all sheets, ``at``: where each begins) of what is put on now lie closer to what is worn than the solver can start from."""
+    from scipy.spatial import KDTree
+
+    close = np.zeros(at[-1], bool)
+    for s, a in zip(sheets, at, strict=False):
+        if s.get("worn"):
+            continue
+        x, t = np.asarray(s["positions"], float), np.asarray(s["triangles"], np.int64)
+        for w in (w for w in sheets if w.get("worn")):
+            y, u = np.asarray(w["positions"], float), np.asarray(w["triangles"], np.int64)
+            need = float(s["offset"]) + float(w["offset"]) + CLOSE
+            for (p, tp, q, tq), mine in (((x, t, y, u), True), ((y, u, x, t), False)):  # points and the middles of edges against triangles
+                e = np.unique(np.sort(np.concatenate([tp[:, [0, 1]], tp[:, [1, 2]], tp[:, [2, 0]]]), axis=1), axis=0)
+                spots, ends = np.concatenate([p, 0.5 * (p[e[:, 0]] + p[e[:, 1]])]), np.concatenate([np.repeat(np.arange(len(p))[:, None], 2, 1), e])
+                size = float(np.linalg.norm(q[tq] - q[tq].mean(1, keepdims=True), axis=2).max())
+                some = np.flatnonzero(KDTree(q).query(spots, distance_upper_bound=2.0 * size + need)[0] < np.inf)
+                if not len(some):
+                    continue
+                on = closest_on_triangles(spots[some], q, tq)
+                bad = np.linalg.norm(spots[some] - on, axis=1) < need
+                if mine:
+                    close[a + ends[some[bad]].ravel()] = True
+                elif bad.any():
+                    close[a + KDTree(x).query(on[bad], k=3)[1].ravel()] = True
+    return close
+
+
+def _between(p: np.ndarray, q: np.ndarray, r: np.ndarray, s: np.ndarray) -> np.ndarray:
+    """How far along edges ``p``-``q`` and ``r``-``s`` their nearest points lie: (K, 2), 0 to 1."""
+    u, v, w = q - p, s - r, p - r
+    a, b, c, d, e = ((m * n).sum(1) for m, n in ((u, u), (u, v), (v, v), (u, w), (v, w)))
+    det = a * c - b * b
+    at = np.clip(np.where(det > 1e-14, (b * e - c * d) / np.maximum(det, 1e-14), 0.0), 0.0, 1.0)
+    to = np.clip((b * at + e) / np.maximum(c, 1e-18), 0.0, 1.0)
+    return np.column_stack([np.clip((b * to - d) / np.maximum(a, 1e-18), 0.0, 1.0), to])
+
+
+def _near_itself(x: np.ndarray, tris: np.ndarray, need: float) -> tuple[np.ndarray, np.ndarray]:
+    """Where a sheet comes within ``need`` of itself, points over triangles and edges over edges: the four points of
+    each pair (K, 4) and their weights, the first side's adding up to 1 and the other's to -1."""
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
+
+    size = float(np.linalg.norm(x[tris] - x[tris].mean(1, keepdims=True), axis=2).max(initial=0.0))
+    e = np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0)
+    mid, half = 0.5 * (x[e[:, 0]] + x[e[:, 1]]), 0.5 * np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1)
+    pairs = cKDTree(mid).query_pairs(2.0 * half.max(initial=0.0) + need, output_type="ndarray")
+    i, j = pairs[np.linalg.norm(mid[pairs[:, 0]] - mid[pairs[:, 1]], axis=1) < half[pairs].sum(1) + need].T
+    keep = (e[i][:, :, None] != e[j][:, None, :]).all((1, 2))
+    i, j = i[keep], j[keep]
+    f = _between(x[e[i, 0]], x[e[i, 1]], x[e[j, 0]], x[e[j, 1]])
+    four, w = np.column_stack([e[i], e[j]]), np.column_stack([1 - f[:, 0], f[:, 0], f[:, 1] - 1, -f[:, 1]])
+    spots = np.unique(tris)
+    pairs = [np.column_stack([np.repeat(k, len(n)), n]) for k, n in zip(spots, cKDTree(x[tris].mean(1)).query_ball_point(x[spots], size + need), strict=True) if len(n)]
+    k, t = np.concatenate([np.zeros((0, 2), int), *pairs]).T.astype(int)
+    keep = (tris[t] != k[:, None]).all(1)
+    k, t = k[keep], t[keep]
+    a, u, v = x[tris[t, 0]], x[tris[t, 1]] - x[tris[t, 0]], x[tris[t, 2]] - x[tris[t, 0]]
+    d = x[k] - a
+    uu, uv, vv, du, dv = ((m * n).sum(1) for m, n in ((u, u), (u, v), (v, v), (d, u), (d, v)))
+    det = np.maximum(uu * vv - uv * uv, 1e-18)
+    b, c = (vv * du - uv * dv) / det, (uu * dv - uv * du) / det
+    inside = (b >= 0) & (c >= 0) & (b + c <= 1)  # over a side or a corner, the edges say so already
+    k, t, b, c = k[inside], t[inside], b[inside], c[inside]
+    four = np.concatenate([four, np.column_stack([k, tris[t]])])
+    w = np.concatenate([w, np.column_stack([np.ones(len(k)), b + c - 1, -b, -c])])
+    close = np.linalg.norm((x[four] * w[:, :, None]).sum(1), axis=1) < need
+    return four[close], w[close]
+
+
+def _part(sheet: dict) -> bool:
+    """Move the cloth of one garment apart where it lies closer together than it is thick: an armpit's two sides, both pushed out, a sleeve
+    pushed into folds or up the arm. Cut finer than that, it can't lie further apart than in its pattern (``rest``). Whether there was any."""
+    if not sheet["offset"]:
+        return False
+    x, need = np.array(sheet["positions"], float), 2.0 * float(sheet["offset"]) + CLOSE
+    four, w = _near_itself(x, np.asarray(sheet["triangles"], np.int64), need)
+    along = (x[four] * w[:, :, None]).sum(1)
+    d, want = np.linalg.norm(along, axis=1), np.full(len(four), need)
+    if (rest := sheet.get("rest")) is not None:
+        want = np.minimum(want, 0.99 * np.linalg.norm((np.asarray(rest, float)[four] * w[:, :, None]).sum(1), axis=1))
+    keep = d < want - 1e-5
+    if not keep.any():
+        return False
+    four, w, along, by = four[keep], w[keep], along[keep], (want - d)[keep]
+    move = (1.05 * by / (w * w).sum(1) / np.maximum(d[keep], 1e-12))[:, None] * along
+    step, count = np.zeros_like(x), np.zeros(len(x))
+    np.add.at(step, four, w[:, :, None] * move[:, None])
+    np.add.at(count, four, (w != 0).astype(float))
+    sheet["positions"][...] = x + step / np.maximum(count, 1.0)[:, None]
+    return True
+
+
+def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.ndarray]] = ()) -> dict[str, float]:
+    """:func:`stack_layers`, with more room until nothing new goes through what is worn already: draped cloth stands out in folds, and a flat
+    piece laid over their points can still cut through a fold between them. Returns the push given to each garment [m]."""
+    worn = [s for s in sheets if s.get("worn")]
+    if len(worn) in (0, len(sheets)):
+        if worn:
+            return {s["name"]: 0.0 for s in sheets}
+        out = stack_layers(sheets, obstacles)
+        for s in sheets:
+            for _ in range(MOST_STEPS):
+                if not _part(s):
+                    break
+        return out
+    bands = {s["name"]: _girded(s, worn) for s in sheets if not s.get("worn")}
+    pushed = {**stack_layers([s for s in sheets if not bands.get(s["name"])], obstacles), **{n: v for n, v in bands.items() if v}}
+    from ..solvers.skin_folds import folded_over
+
+    at = np.cumsum([0, *(len(s["positions"]) for s in sheets)])
+    tris = np.concatenate([np.asarray(s["triangles"], np.int64) + n for s, n in zip(sheets, at, strict=False)])
+    new = np.concatenate([np.full(len(s["positions"]), not s.get("worn")) for s in sheets])
+    axis = np.concatenate([s["positions"] for s in sheets]).mean(axis=0)
+    webs = [None if s.get("worn") else _neighbours(s["triangles"], len(s["positions"])) for s in sheets]
+    for _ in range(MOST_STEPS):
+        cut = folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new)
+        hit = np.bincount(tris[cut].ravel(), minlength=at[-1]) > 0
+        if not cut.any():
+            hit = _too_close(sheets, at)
+            if not hit.any() and not any([_part(s) for s in sheets if not s.get("worn")]):
+                break
+        for s, web, a in zip(sheets, webs, at, strict=False):
+            here = hit[a : a + len(s["positions"])]
+            if web is None or not here.any():
+                continue
+            rings = max(int(np.ceil(SPREAD_DISTANCE / float(s["resolution"]))), 1)
+            push = need = OUT_STEP * here
+            for _ in range(rings):
+                push = np.maximum(need, 0.05 ** (1.0 / rings) * (web @ push))
+            x = np.asarray(s["positions"], float)
+            out = x - _anchors(x, obstacles, axis)
+            s["positions"][...] = x + push[:, None] * out / np.maximum(np.linalg.norm(out, axis=1), 1e-12)[:, None]
+            pushed[s["name"]] += OUT_STEP
+    return pushed
 
 
 def vertex_layers(garment, vertex_panel: np.ndarray) -> np.ndarray:

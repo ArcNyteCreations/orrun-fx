@@ -1184,6 +1184,16 @@ float query_radius(Solid* s, int v)
     return 2.0 * s.radius + s.query + 3.0 * sp;
 }
 
+// what is outside the search is not seen, so a vertex goes no further than its share of what it has looked over. The search is a
+// vertex's: a slow one does not see a fast triangle coming, which looks for itself then (sd_detect_tris).
+bool is_fast(Solid* s, int v) { return 3.0 * length(ld(s.v, v)) * pc.h > 2.0 * s.radius + s.query; }
+
+float looked_over(Solid* s, int v)
+{
+    if (s.planes == 0 || (s_self(s) == 0 && s.n_cmesh == 0)) return 1e30;
+    return is_fast(s, v) ? query_radius(s, v) : 2.0 * s.radius + s.query;
+}
+
 bool rest_near(Solid* s, int a, int b)
 {
     if (s.rest_min <= 0.0) return false;
@@ -1200,7 +1210,7 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
     if (v >= pc.count) return;
     Solid* s = pc.s;
     float3 x = ld(s.xd, v);
-    float best = 1e30;
+    float best = looked_over(s, v);
     if (s.self_contact != 0 && s.n_tri > 0)
     {
         float R = query_radius(s, v);
@@ -1267,6 +1277,37 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
         for (int c = 0; c < 3; c++) s.body_way[4 * v + c] = way[c];
     }
     atomic_min_f((Atomic<uint>*)s.bound_key + v, best);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void sd_detect_tris(uint3 tid: SV_DispatchThreadID)
+{
+    int t = int(tid.x);
+    if (t >= pc.count || s_self(pc.s) == 0) return;
+    Solid* s = pc.s;
+    int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
+    if (!is_fast(s, a) && !is_fast(s, b) && !is_fast(s, c)) return;
+    float R = max(query_radius(s, a), max(query_radius(s, b), query_radius(s, c)));
+    float3 xa = ld(s.xd, a), xb = ld(s.xd, b), xc = ld(s.xd, c);
+    BvhQuery q = bvh_query_aabb(s.smesh.bvh, min(xa, min(xb, xc)) - R, max(xa, max(xb, xc)) + R);
+    int o;
+    float best = 1e30;
+    while (q.next(o))
+    {
+        for (int k = 0; k < 3; k++)
+        {
+            int v = s.tri[3 * o + k];
+            if (shares(a, b, c, v) || rest_near(s, a, v)) continue;
+            float3 x = ld(s.xd, v);
+            float2 bc = closest_point_to_triangle(xa, xb, xc, x);
+            float d = length(x - (bc.x * xa + bc.y * xb + (1.0 - bc.x - bc.y) * xc));
+            if (d >= 2.0 * s.radius + s.query) best = min(best, d);  // nearer: the vertex has seen it (sd_detect)
+        }
+    }
+    Atomic<uint>* bk = (Atomic<uint>*)s.bound_key;
+    atomic_min_f(bk + a, best);
+    atomic_min_f(bk + b, best);
+    atomic_min_f(bk + c, best);
 }
 
 [shader("compute")][numthreads(64, 1, 1)]

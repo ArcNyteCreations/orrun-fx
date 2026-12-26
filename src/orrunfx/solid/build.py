@@ -115,6 +115,7 @@ class SceneModel:
         self.tri_materials = host(b.tri_law, shape=(-1, 3))  # shear and area stiffness [N/m], damping
         self.edge_indices = host(b.edge, np.int32, (-1, 4))
         self.edge_length = host(b.edge_length)
+        self.edge_rest = host(b.edge_rest)  # the angle each rests at
         self.edge_law = host(b.edge_law, shape=(-1, 2))  # stiffness, damping
         self.spring_indices = host(b.spring, np.int32, (-1, 2))
         self.spring_law = host(b.spring_law, shape=(-1, 2))
@@ -143,6 +144,7 @@ class SceneBuilder:
         self.tri_law: list = []
         self.edge: list = []
         self.edge_length: list = []
+        self.edge_rest: list[float] = []
         self.edge_law: list = []
         self.spring: list = []
         self.spring_law: list = []
@@ -169,12 +171,13 @@ class SceneBuilder:
         self.tri_area += area[ok].tolist()
         self.tri_law += np.asarray(law, float).reshape(-1, 3)[ok].tolist()
 
-    def edges(self, e: np.ndarray, law) -> None:
-        """Edges that fold, at rest flat and as long as they are now."""
+    def edges(self, e: np.ndarray, law, rest=None) -> None:
+        """Edges that fold, at rest flat (or turned by the angles ``rest``) and as long as they are now."""
         x = np.asarray(self.particle_q, float)
         self.edge += e.tolist()
         self.edge_length += np.linalg.norm(x[e[:, 3]] - x[e[:, 2]], axis=1).tolist()
         self.edge_law += np.asarray(law, float).reshape(-1, 2).tolist()
+        self.edge_rest += [0.0] * len(e) if rest is None else np.asarray(rest, float).tolist()
 
     def join(self, i: int, j: int, stiffness: float, damping: float) -> None:
         self.spring.append((i, j))

@@ -150,7 +150,7 @@ def test_sleeves_follow_the_arm(body):
 
 
 def test_bad_characters_are_refused():
-    with pytest.raises(OutfitError, match="no mesh body"):
+    with pytest.raises(OutfitError, match="nobody named"):
         s = Scene()
         dress(s, Outfit.from_dict({"name": "m", "character": "nobody", "pieces": [{"kind": "skirt"}]}))
 

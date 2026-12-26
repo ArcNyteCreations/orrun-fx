@@ -15,6 +15,7 @@ and sent back. Attachments to colliders are one way: the collider drives the clo
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -22,19 +23,22 @@ import numpy as np
 
 from ..cloth import materials as mats
 from ..cloth.hardware import hardware_boxes, mesh_surface
-from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
-from ..cloth.pattern import build_garment, check_path, euler_matrix, lay_strap, nearest_in_panel, parse_point, path_at, place, strap_length, strip_mesh
+from ..cloth.closures import interfaced
+from ..cloth.layers import box_obstacle, check_layers, lay_over, vertex_layers
+from ..cloth.pattern import build_garment, check_path, euler_matrix, folded_rest, lay_strap, nearest_in_panel, parse_point, path_at, place, strap_length, strip_mesh
 from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.walkers import Walker
 from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch, moving_near
 from ..scene.scene import AnimatedBox, Attachment, Garment, RigidBox, Scene, Strap
 from ..solid.build import ACTIVE, UPRIGHT, SceneBuilder, SceneModel, host, mesh_edges, quat_of
-from ..solid.model import quat_matrix, quat_mul
+from ..solid.model import _angles, quat_matrix, quat_mul
 from ..solid.rigid import quat_from_rotvec
 
 WALL = 0.1  # half thickness of a tank's walls [m]
 SEW_DAMPING = 20.0  # 1/s, velocity damping while sewing, so closing seams do not fling fabric
 DART_STIFFNESS = 2.0e3  # N/m per dart point while sewing (as a seam's default)
+INTERFACED = 25.0  # how many times stiffer against bending cloth is with a tailor's interfacing behind it (suiting on hair canvas)
+AT_HAND = 0.05  # m: hardware nearer than this to cloth that is being put on goes where that cloth goes
 BOW = 2.0e-3  # how far a flat darted panel starts out of flat, as a share of its half size
 
 
@@ -52,6 +56,7 @@ class ClothScene:
 
     ckpt_borrowed = ("_wind",)  # the scene's force objects, shared by its solvers (core/checkpoint.py)
     model: SceneModel
+    worn_bodies: dict = {}  # people in sewn outfits (cloth_bodies.Body)
     state_0: Any  # particle_q, particle_qd, body_q, body_qd
 
     def __init__(self, name: str = "cloth", substeps: int = 24, air_drag: float = 1.0):
@@ -84,8 +89,11 @@ class ClothScene:
             self.body_of[o.name] = body
         self._mirror_pieces(b, scene, sources)
 
-        from .cloth_zozo import body_frames
+        from ..cloth.worn import starts
+        from .cloth_bodies import body_frames, character_bodies
 
+        self.starts = starts(scene)  # outfits fitted to people: their pieces start as they were draped
+        self.worn_bodies, self.bodies, self.used = {}, {}, {}
         self._walkers: dict[str, Walker] = {}  # bodies that change shape through the shot
         self._on_walkers: dict[int, str] = {}  # hold -> the walker it rides
         for mc in scene.mesh_colliders:
@@ -99,8 +107,15 @@ class ClothScene:
         if "character" in sources:  # a character that holds still (rule character -> cloth)
             from .character import character_frames
 
+            # who wears a sewn outfit is posed ahead of time, with room for the cloth in the folds of their skin
+            dressed = {r["character"] for r in scene.outfits} | set(getattr(scene, "body_frames", {}))
+            self.worn_bodies = character_bodies(scene, dressed, float(scene.settings.fps), device) if dressed else {}
+            self.bodies = {n: (w.times, w.frames, w.triangles, w.friction) for n, w in self.worn_bodies.items()}
+            self.used = {n: w.used for n, w in self.worn_bodies.items()}
+            for name, body in self.worn_bodies.items():
+                self._walkers[name] = Walker(body.times, body.frames, body.triangles, body.friction)
             for c in scene.characters:
-                if not self.takes_live(c):
+                if c.name not in self.worn_bodies and not self.takes_live(c):
                     _, frames, tris, mu = character_frames(c, float(scene.settings.fps), device)
                     b.mesh(-1, frames[-1], tris, mu)
 
@@ -124,7 +139,10 @@ class ClothScene:
                 self._hair_volumes[h.name] = (hull.points(P, *roots_centre(P[:, 0])), hull.triangles)
 
         # hardware: rigid pieces solved with the cloth; a fixed one keeps its pose, as if riveted to something solid
-        self.hardware = [h for h in scene.hardware if h.solver == self.name]
+        garments = [replace(g, sew_time=0.0) if g.name in self.starts else g for g in scene.garments if g.solver == self.name]
+        meshes = self._stacked_garments(scene, garments)
+        self.hardware = self._carried([replace(h, **self.starts[h.name]) if h.name in self.starts else h
+                                       for h in scene.hardware if h.solver == self.name], garments, meshes)
         for h in self.hardware:
             m = mats.rigid(h.material)
             body = b.body(h.position, quat_of(euler_matrix(h.rotation)))
@@ -142,8 +160,10 @@ class ClothScene:
         self._springs: list[tuple[int, int]] = []
         self._timed: list[dict] = []  # pins that let go, or follow a path (drags)
         self._spring_rest: list[float] = []  # where each seam spring ends up (a laced seam keeps its gap)
-        garments = [g for g in scene.garments if g.solver == self.name]
-        meshes = self._stacked_garments(scene, garments)
+        self._locks: list[tuple[int, int, float]] = []  # mail: from which triangle, how many, the most they stretch
+        self._slides: dict[int, np.ndarray] = {}  # hold -> how far from its place it starts, drawn there while sewing
+        self._ride_goals: dict[int, np.ndarray] = {}  # hold on a walker -> where on the body it belongs
+        self._sew_for = max((g.sew_time for g in garments), default=0.0)
         for g in garments:
             self._add_garment(b, g, meshes[g.name])
         for s in scene.straps:
@@ -207,8 +227,9 @@ class ClothScene:
             return sample(o, 0.0)
         return o.position, o.start_turn() if isinstance(o, RigidBox) else UPRIGHT
 
-    def _add_sheet(self, b, name, kind, rest_uv, flat, placed, tris, tri_mat, panel_ranges=None, edges=None, offset=0.0, item=None):
-        """Add one sheet object. ``flat`` positions give the rest shape; ``placed`` the start pose."""
+    def _add_sheet(self, b, name, kind, rest_uv, flat, placed, tris, tri_mat, panel_ranges=None, edges=None, offset=0.0, item=None, bent=None, faced=None):
+        """Add one sheet object. ``flat`` positions give the rest shape; ``placed`` the start pose; ``bent`` the shape its folds
+        rest in, if not flat; ``faced`` the points with interfacing behind them."""
         start = len(b.particle_q)
         n = len(flat)
         tears = item is not None and (item.tear > 0 or bool(item.cut_by.strip()))
@@ -240,13 +261,20 @@ class ClothScene:
                 L = float(np.linalg.norm(flat[v0 - start] - flat[v1 - start]))
                 a_sum = float(sum(area[t] for t in ts))
                 D = float(np.mean([tri_mat[t].bend * grain_scale(tri_mat[t], rest_uv[v1 - start] - rest_uv[v0 - start]) for t in ts])) if ts else 0.0
+                if faced is not None and faced[v0 - start] and faced[v1 - start]:
+                    D *= INTERFACED
                 ke.append(6.0 * D * L / a_sum if (o0 >= 0 and o1 >= 0 and a_sum > 0) else 0.0)
                 kd.append(float(np.mean([tri_mat[t].damping for t in ts])) if ts else 0.0)
                 lost = 1.0 - float(np.mean([tri_mat[t].buckle_ratio for t in ts])) if ts else 0.0
                 curve = float(np.mean([tri_mat[t].buckle_curvature for t in ts])) if ts else 0.0
                 buckling.append((lost, curve * 2.0 * a_sum / (3.0 * max(L, 1e-9))))  # what a fold turns by at that curvature
             self._buckling.append(np.array(buckling, np.float32).reshape(-1, 2))
-            b.edges(e, np.stack([ke, kd], 1))
+            rest = None
+            if bent is not None:
+                inner = (e[:, 0] >= 0) & (e[:, 1] >= 0)
+                rest = np.zeros(len(e))
+                rest[inner] = _angles(np.asarray(bent, float), e[inner] - start)
+            b.edges(e, np.stack([ke, kd], 1), rest)
         # start pose (may be curved); the rest shape stays flat
         b.particle_q[start : start + n] = np.asarray(placed, float).tolist()
         thick = max(m.thickness for m in tri_mat)
@@ -274,12 +302,16 @@ class ClothScene:
         return start
 
     def _stacked_garments(self, scene: Scene, garments: list[Garment]) -> dict:
-        """Each garment meshed and placed, higher layers pushed out clear of the lower ones."""
-        from .cloth_zozo import body_frames
+        """Each garment meshed and placed, higher layers pushed out clear of the lower ones, and what is put on now clear of what is
+        worn."""
+        from .cloth_bodies import body_frames
 
         check_layers(garments)
         meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
-        obstacles = []
+        for g in garments:
+            if g.name in self.starts:
+                meshes[g.name].positions = self._worn_start(g.name, len(meshes[g.name].positions))
+        obstacles = [(body.frames[0], body.triangles) for body in self.worn_bodies.values()]
         for mc in scene.mesh_colliders:
             if mc.solver == self.name:
                 _, frames, tris, _ = body_frames(mc)
@@ -288,16 +320,49 @@ class ClothScene:
             pos, rot = self._initial_pose(o)
             obstacles.append(box_obstacle(np.array(pos, float), o.half_extents, quat_matrix(rot)))
         sheets = [{"name": g.name, "positions": meshes[g.name].positions, "triangles": meshes[g.name].triangles,
-                   "layers": vertex_layers(g, meshes[g.name].vertex_panel), "resolution": g.resolution,
-                   "offset": g.contact_offset} for g in garments]  # fmt: skip
-        self.layer_push = stack_layers(sheets, obstacles)
+                   "rest": np.column_stack([meshes[g.name].rest, 1e3 * np.asarray(meshes[g.name].vertex_panel)]),  # (panels far from each other)
+                   "layers": vertex_layers(g, meshes[g.name].vertex_panel) + 10 * (g.name not in self.starts), "resolution": g.resolution,
+                   "offset": g.contact_offset, "worn": g.name in self.starts} for g in garments]  # fmt: skip
+        self.layer_push = lay_over(sheets, obstacles)
         return meshes
+
+    def _worn_start(self, name: str, count: int) -> np.ndarray:
+        """A fitted piece as it was draped. (Its fitting ended on the very skin the shot starts with, so it lies clear of it.)"""
+        x = self.starts[name]["points"]
+        if len(x) != count:
+            raise ValueError(f"{name!r} was cut differently since it was fitted: run Fit Outfit again")
+        return x
+
+    def _carried(self, hardware: list, garments: list[Garment], meshes: dict) -> list:
+        """The hardware, with what is put on now moved along with the cloth it lies at: a belt laid out wider takes its buckle with it."""
+        moved = [g for g in garments if g.name not in self.starts and self.layer_push.get(g.name, 0.0) > 0]
+        if not self.starts or not moved:
+            return hardware
+        cut = np.concatenate([build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners).positions for g in moved])
+        by = np.concatenate([meshes[g.name].positions for g in moved]) - cut
+        out = []
+        for h in hardware:
+            if h.name not in self.starts and not h.keys:
+                far = np.linalg.norm(cut - np.asarray(h.position, float), axis=1)
+                if far.min() < AT_HAND:
+                    h = replace(h, position=tuple((np.asarray(h.position, float) + by[far < far.min() + 0.01].mean(axis=0)).tolist()))
+            out.append(h)
+        return out
 
     def _add_garment(self, b, g: Garment, gm=None) -> None:
         if g.pressure < 0:
             raise ValueError(f"garment {g.name!r}: pressure must not be negative")
         gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
         cut_uv = gm.rest.copy()  # pattern metres as cut, for "panel@u,v" points
+        fabrics = [mats.of_panel(p) for p in g.panels]
+        lock = max(f.lock for f in fabrics)
+        if lock:
+            if any(f.lock != lock for f in fabrics):
+                raise ValueError("mail and cloth can't share one garment: cut the mail as a piece of its own")
+            if g.pressure or g.shrink_weft != 1.0 or g.shrink_warp != 1.0:
+                raise ValueError(f"garment {g.name!r}: mail has no shrink or pressure")
+            # it rests opened as far as its rings let it, and closes from there almost freely
+            gm.rest = gm.rest * np.array([(f.open_weft, f.open_warp) for f in fabrics])[np.asarray(gm.vertex_panel)]
         if g.shrink_weft != 1.0 or g.shrink_warp != 1.0:
             # the rest shape is fixed at build: the garment starts already shrunk
             gm.rest = gm.rest * np.array([g.shrink_weft, g.shrink_warp])
@@ -308,11 +373,15 @@ class ClothScene:
             lo, hi = offs[i], offs[i + 1]
             flat[lo:hi] = place(gm.rest[lo:hi], p.position, p.rotation, 0.0)
             ranges[p.name] = (lo, hi)
-        fabrics = [mats.of_panel(p) for p in g.panels]
+        bent = None
+        if any(gm.panel_folds):
+            bent = np.concatenate([folded_rest(gm.rest[lo:hi], gm.panel_folds[i]) for i, (lo, hi) in enumerate(ranges.values())])
         tri_mat = [fabrics[i] for i in gm.tri_panel]
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
+        if lock:
+            self._locks.append((len(b.tri), len(gm.triangles), 1.0 + lock))
         start = self._add_sheet(b, g.name, "garment", gm.rest, flat, self._bowed(g, gm, ranges), gm.triangles, tri_mat, ranges, edges,
-                                offset=g.contact_offset, item=g)  # fmt: skip
+                                offset=g.contact_offset, item=g, bent=bent, faced=interfaced(g, gm) if g.interfacing and not lock else None)  # fmt: skip
         rest = seam_rest(g, gm, 0.0)  # laced seams stay their gap apart
         for i, ((a, c), si) in enumerate(zip(gm.seam_pairs, gm.seam_of_pair, strict=True)):
             # critically damped seam springs: seams close without snapping the panels around
@@ -347,10 +416,12 @@ class ClothScene:
 
     def _add_strap(self, b, s: Strap) -> None:
         m = strip_mesh(s.width, strap_length(s), s.resolution, s.holes)
-        pos = lay_strap(s, m.uv)
+        pos = flat = lay_strap(s, m.uv)
+        if s.name in self.starts:
+            pos = self._worn_start(s.name, len(m.uv))
         tri_mat = [mats.sheet(s.material)] * len(m.triangles)
         edges = {"start": m.edges[0], "end": m.edges[2], "right": m.edges[1], "left": m.edges[3]}
-        self._add_sheet(b, s.name, "strap", m.uv, pos, pos, m.triangles, tri_mat, edges=edges, item=s)
+        self._add_sheet(b, s.name, "strap", m.uv, flat, pos, m.triangles, tri_mat, edges=edges, item=s)
 
     def select(self, obj: str, where: str, length: float = 0.0) -> list[int]:
         """Global particle ids for an attachment location (see Attachment.where and .length)."""
@@ -414,7 +485,8 @@ class ClothScene:
         if a.release is not None and a.release <= 0:
             raise ValueError(f"attachment {a.object} {a.where}: release must be after 0 s")
         timed = a.release is not None
-        if a.target == "world" or still_body:
+        slides = self._slide_of(a, ids)
+        if a.target == "world" or still_body or a.target in self.worn_bodies:
             if a.stiffness is None and not timed and a.target not in self._walkers:
                 for i in ids:
                     b.particle_mass[i] = 0.0
@@ -438,13 +510,35 @@ class ClothScene:
         for i in ids:
             p = np.array(b.particle_q[i], float)
             local = xf[1].T @ (p - xf[0])
-            held.append(b.hold(i, body, local, k))
+            goal = local if slides is None else slides(local)
+            held.append(b.hold(i, body, goal, k))
+            if slides is not None:
+                self._slides[held[-1]] = local - goal
             if a.target in self._walkers:
                 self._on_walkers[held[-1]] = a.target
+                self._ride_goals[held[-1]] = goal
+            if a.target in self._walkers or slides is not None:
                 continue
             self.attachment_records.append((i, body, tuple(local.tolist())))
         if timed:  # lets go at its release time
             self._timed.append({"att": held, "path": None, "release": a.release})
+
+    def _slide_of(self, a: Attachment, ids: list[int]):
+        """Where in its holder's frame an attachment's points are drawn to while the clothes are sewn (``slide_to``, ``gather``), as a
+        function of where they start there. None: they stay where they are."""
+        if a.object in self.starts or (a.slide_to is None and a.gather == 1.0) or a.target == "world":
+            return None
+        if self._sew_for <= 0:
+            raise ValueError("a sliding or gathered attachment needs a garment with a sewing time to slide in")
+        if a.slide_to is None:
+            if not 0.3 <= a.gather <= 1.0:
+                raise ValueError(f"attachment gather {a.gather} is outside 0.3 to 1.0")
+            return lambda local: local * np.array([a.gather, a.gather, 1.0])
+        if len(ids) != 1:
+            raise ValueError("slide_to moves one pinned point: attach it with 'panel:edge:k'")
+        person = next((c for c in self.scene.characters if c.name == a.target), None)
+        goal = np.asarray(a.slide_to, float) + (np.asarray(person.position, float) if person is not None else 0.0)
+        return lambda local: goal
 
     # -- SolverAdapter -------------------------------------------------------------------
     def reset(self) -> None:
@@ -752,6 +846,10 @@ class ClothScene:
             return x
         o = self.objects[name]
         return x[o["start"] : o["start"] + o["count"]]
+
+    def velocities(self, name: str) -> np.ndarray:
+        o = self.objects[name]
+        return np.asarray(self.state_0.particle_qd[o["start"] : o["start"] + o["count"]])
 
     def triangles(self, name: str) -> np.ndarray:
         return self.objects[name]["triangles"]

@@ -139,8 +139,10 @@ class CacheRecorder:
             f["points"] = water.positions()[water.flags() < 2]
         worn: dict = {}
         if "character" in sim.solvers:
+            from ..cloth.tuck import drawn
+
             ch = sim.solvers["character"]
-            f["skins"] = {r.obj.name: ch.skin_mesh(r.obj.name)[0].astype(np.float32) for r in ch.runs}
+            f["skins"] = {r.obj.name: drawn(sim, r.obj.name, ch.skin_mesh(r.obj.name)[0]).astype(np.float32) for r in ch.runs}
             if hasattr(ch, "joints"):  # the skeleton, for the USD bake's UsdSkel animation
                 f["joints"] = {r.obj.name: ch.joints(r.obj.name).astype(np.float32) for r in ch.runs}
             self.faces = {r.obj.name: ch.skin_faces(r.obj.name) for r in ch.runs}
@@ -337,10 +339,44 @@ class CacheRecorder:
                 w.attr(m, "primvars:displayColor", "color3f[]", rgb)
                 w.attr(m, "primvars:displayColor:interpolation", "uniform token", "uniform")
             g = garments.get(name)
+            if g is not None:
+                self._pattern_usd(w, x, m, g, frames[name])
             if g is not None and has_trims(g):
                 self._trims_usd(w, x, g, frames[name])
             if g is not None and getattr(self, "hero", False):
                 self._hero_usd(w, x, g, frames[name])
+
+    def _pattern_usd(self, w, parent: str, mesh: str, g, frames: list[dict]) -> None:
+        """What another program needs to finish a garment: its pattern coordinates as UVs (metres), its fabric's thickness, the
+        fabric of each face, and a mail garment's rings as copies of one ring."""
+        from scipy.spatial.transform import Rotation
+
+        from ..cloth.finish import finished
+        from ..cloth.materials import sheet
+        from ..cloth.pattern import build_garment
+        from .usd_out import custom
+
+        gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
+        if len(gm.positions) != len(frames[0]["cloth"][g.name]):
+            return  # edited since: the cloth on record is another pattern's
+        w.attr(mesh, "primvars:st", "texCoord2f[]", gm.rest, interp="vertex")
+        w.attr(mesh, "primvars:orrun:panel", "int[]", gm.tri_panel, interp="uniform")
+        w.attr(mesh, "primvars:orrunfx:thickness", "float", g.solid_thickness or max(sheet(p.material).thickness for p in g.panels))
+        if not any(sheet(p.material).lock for p in g.panels):
+            return
+        shots = [finished(g, f["cloth"][g.name]).rings for f in frames]
+        for i, (name, points, tris, metal, _) in enumerate(shots[0]):
+            at = [np.asarray(s[i][4]) for s in shots]
+            inst = w.prim(f"{parent}/rings{i}", "PointInstancer", custom(orrunfx="mail", panel=name.split(".")[0], material=metal))
+            one = w.prim(f"{inst}/ring", "Mesh")
+            _topology(w, one, tris)
+            w.attr(one, "subdivisionScheme", "uniform token", "none")
+            w.attr(one, "points", "point3f[]", points)
+            w.rel(inst, "prototypes", one)
+            w.attr(inst, "protoIndices", "int[]", np.zeros(len(at[0]), int))
+            w.attr(inst, "positions", "point3f[]", samples=[(f["frame"], a[:, :, 3]) for f, a in zip(frames, at, strict=True)])
+            w.attr(inst, "orientations", "quath[]",
+                   samples=[(f["frame"], Rotation.from_matrix(a[:, :, :3]).as_quat()) for f, a in zip(frames, at, strict=True)])
 
     def _hero_usd(self, w, parent: str, g, frames: list[dict]) -> None:
         """A garment's hero shell (Mesh "hero") and surfels (Points "Surfels", orrun:/splatchar: primvars)."""

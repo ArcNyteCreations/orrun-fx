@@ -55,6 +55,7 @@ class Swap:
         simulation._cloth_solver = lambda backend, substeps: real("unified", substeps)
         cloth_zozo.available = lambda *a, **k: (True, "swapped for the unified solver")
         cloth_zozo.has_buckling = lambda: True
+        os.environ.setdefault("ORRUNFX_ZOZO_ROOT", str(ROOT))  # what these tests ask before they run at all
 
     def pytest_runtest_logreport(self, report) -> None:
         if report.failed:

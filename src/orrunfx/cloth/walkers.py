@@ -61,6 +61,48 @@ def nearest_on_triangles(p: np.ndarray, tri: np.ndarray) -> tuple[int, np.ndarra
     return k, best[k]
 
 
+class Flesh:
+    """Soft skin of a walker: where cloth presses on it, it gives way as flesh does, and comes back when the cloth lets go. It
+    follows the push it felt a moment ago (cloth is far lighter than a body), slowly enough to stay calm between two sleeves."""
+
+    TAU = 0.04  # [s] in which it goes most of the way
+    DEEPEST = 0.03  # [m] it gives at most
+    ROUNDS = 4  # of sharing a push with the skin around it
+
+    def __init__(self, body: Walker, gives: np.ndarray, hardness: float):
+        from scipy.sparse import coo_matrix
+
+        self.ids = np.flatnonzero(gives)
+        x, t, n = body.frames[0], body.triangles, len(gives)
+        twice = np.linalg.norm(np.cross(x[t[:, 1]] - x[t[:, 0]], x[t[:, 2]] - x[t[:, 0]]), axis=1)
+        area = np.maximum(np.bincount(t.ravel(), np.repeat(twice / 6.0, 3), n), 5.0e-6)
+        i, j = t[:, [0, 1, 2, 1, 2, 0]].ravel(), t[:, [1, 2, 0, 0, 1, 2]].ravel()
+        web = coo_matrix((np.ones(len(i)), (i, j)), (n, n)).tocsr()
+        web.data[:] = 1.0
+        web = web[self.ids][:, self.ids]
+        self.web, self.many = web, np.asarray(web.sum(axis=1)).ravel()
+        self.area, self.hardness = area[self.ids], float(hardness)
+        self.at = np.zeros((len(self.ids), 3))
+        self.v = np.zeros_like(self.at)
+
+    def reset(self) -> None:
+        self.at[:] = self.v[:] = 0.0
+
+    def press(self, impulse: np.ndarray, felt: float, dt: float) -> None:
+        """``impulse`` (N, 3) [N s] the cloth gave the body's points in the last ``felt`` seconds; moves ``dt`` on."""
+        f = impulse[self.ids] / max(felt, 1e-9)
+        area = self.area
+        for _ in range(self.ROUNDS):  # force and skin spread alike, so the pressure is evened out and none is lost
+            share = 0.5 / np.maximum(self.many, 1.0)
+            f = f - (0.5 * (self.many > 0))[:, None] * f + self.web @ (f * share[:, None])
+            area = area - 0.5 * (self.many > 0) * area + self.web @ (area * share)
+        goal = f / (self.hardness * area)[:, None]
+        goal *= np.minimum(1.0, self.DEEPEST / np.maximum(np.linalg.norm(goal, axis=1), 1e-12))[:, None]
+        step = (goal - self.at) * (1.0 - np.exp(-dt / self.TAU))
+        self.at += step
+        self.v = step / dt
+
+
 class Riders:
     """Points held to a walker's skin: each keeps its place against the triangle it was nearest to at the start, and turns
     with it."""

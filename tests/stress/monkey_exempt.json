@@ -1,6 +1,8 @@
 {
  "_doc": "tests/stress/test_monkey_coverage.py: UI actions the monkey test doesn't press. 'exempt' needs a reason; 'baseline' predates the check (2026-12-13) and may only shrink.",
  "exempt": {
+  "person_panel:keep_btn": "opens a modal file dialog; tests/app/test_person_panel.py presses it with the dialog replaced",
+  "person_panel:fetch_btn": "opens a modal file dialog; tests/app/test_person_panel.py presses it with the dialog replaced",
   "person_panel:make_btn": "makes a body, 15 s to minutes; tests/app/test_person_panel.py presses it with the maker replaced",
   "person_panel:say_btn": "needs the voice and lip sync models; tests/app/test_person_panel.py presses it with the command replaced",
   "person_panel:sound_btn": "opens a modal file dialog, which blocks the monkey",

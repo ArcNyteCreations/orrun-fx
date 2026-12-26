@@ -372,6 +372,26 @@ class Garment:
     # real cloth, lower rips sooner, 0: never), and the names of boxes whose long edge cuts it, comma separated
     tear: float = 0.0
     cut_by: str = ""
+    # how a final render draws it (cloth/finish.py, format 53; older files keep the plain sheet): Blender's Solidify
+    # (thickness [m], 0 = the fabric's own; offset -1 in to 1 out; rim = rolled hems) and Subdivision Surface, and the
+    # stitches' thread
+    solidify: bool = True
+    solid_thickness: float = 0.0
+    solid_offset: float = 0.0
+    solid_rim: bool = True
+    subdivisions: int = 2
+    render_stitches: bool = True
+    # drawn on the finished cloth: quilting {"spacing" [m], "pattern": channels}, and strips bound round edges
+    # [{"panel", "edge", "width" [m], "material"}]
+    quilt: dict | None = None
+    bindings: list[dict] = field(default_factory=list)
+    # what closes it (cloth/closures.py): [{"name", "kind": buttons ("fasteners": names) or zipper ("a", "a_edge", "b", "b_edge"),
+    # "opens", "closes": [from, to] seconds or None, "first": the end that opens first}]
+    closures: list[dict] = field(default_factory=list)
+    # how wide a strip along its closures is stiffened from inside, as tailors do with interfacing [m] (0 = none)
+    interfacing: float = 0.0
+    # the rings of a mail garment (cloth/mail.py): {"inner", "wire"} [m]; None = the ordinary ring
+    rings: dict | None = None
 
 
 @dataclass
@@ -675,6 +695,8 @@ class Character:
     outfit: dict[str, Any] = field(default_factory=dict)
     # format 51 (docs/plans/plate-armor.md): the plate armor worn over it, as choices (character.armor.settings_of); {}: none
     armor: dict[str, Any] = field(default_factory=dict)
+    # format 53 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/clothed_arms.py); 0: as animated
+    arm_room: float = 0.0
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -1394,6 +1416,12 @@ class Scene:
     # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing.
     # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
     anim: dict[str, Any] | None = None
+    # Sewn outfits worn by people (format 53, cloth/worn.py): who wears which pieces, the spec they were cut from, and
+    # the draped shapes a shot starts with.
+    outfits: list[dict] = field(default_factory=list)
+    # The user's own body guides (format 53, cloth/arrange.py): {"name", "character", "start", "end" (joints), "radius",
+    # "depth", "points"}, a cylinder between two joints that panels are put on, beside the ones every body has.
+    body_guides: list[dict] = field(default_factory=list)
 
     # -- object access ----------------------------------------------------
     def _lists(self) -> dict[type, list]:
@@ -1445,6 +1473,11 @@ class Scene:
         self.attachments = [a for a in self.attachments if name not in (a.object, a.target)]
         self.snaps = [sn for sn in self.snaps if name not in (sn.a, sn.b)]  # a snap goes with either half
         self.joints = [j for j in self.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
+        self.body_guides = [x for x in self.body_guides if x.get("character") != name]
+        if self.outfits:
+            from ..cloth.worn import tidy
+
+            tidy(self)
 
     def colliders(self) -> list:
         """Objects other solvers see as colliders, in a fixed order: rigid boxes, then animated boxes."""
@@ -1515,6 +1548,8 @@ class Scene:
             compose=json.loads(json.dumps(data["compose"])) if data.get("compose") else None,
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
             anim=_anim_store(data.get("anim")),
+            outfits=json.loads(json.dumps(data["outfits"])) if data.get("outfits") else [],
+            body_guides=[dict(x) for x in data.get("body_guides", [])],
         )
 
     def save(self, path: str | Path) -> None:

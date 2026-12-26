@@ -307,7 +307,7 @@ class ClothSolver:
         self._mirror_pieces(b, scene, sources)
 
         # mesh bodies: still ones only (a deforming body needs the zozo backend)
-        from .cloth_zozo import body_frames
+        from .cloth_bodies import body_frames
 
         self._walkers: dict[str, Walker] = {}  # bodies that change shape through the shot
         self._on_walkers: dict[int, str] = {}  # attachment row -> the walker it rides
@@ -563,7 +563,7 @@ class ClothSolver:
 
     def _stacked_garments(self, scene: Scene, garments: list[Garment]) -> dict:
         """Each garment meshed and placed, higher layers pushed out clear of the lower ones."""
-        from .cloth_zozo import body_frames
+        from .cloth_bodies import body_frames
 
         check_layers(garments)
         meshes = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
@@ -600,6 +600,8 @@ class ClothSolver:
             flat[lo:hi] = place(gm.rest[lo:hi], p.position, p.rotation, 0.0)
             ranges[p.name] = (lo, hi)
         fabrics = [mats.of_panel(p) for p in g.panels]
+        if any(f.lock for f in fabrics):
+            raise ValueError(f"garment {g.name!r}: mail is simulated by ZOZO; set the scene's cloth backend to zozo")
         tri_mat = [fabrics[i] for i in gm.tri_panel]
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
         start = self._add_sheet(b, g.name, "garment", gm.rest, flat, self._bowed(g, gm, ranges), gm.triangles, tri_mat, ranges, edges,
