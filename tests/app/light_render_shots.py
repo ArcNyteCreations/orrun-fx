@@ -70,7 +70,7 @@ def splash(small: bool) -> None:
 def fire(small: bool) -> None:
     e = engine()
     e.create_pyro(preset="explosion", name="blast", detail=0.6 if small else 1.5)
-    e.step(10)
+    e.step(4)  # early, while it goes fast
     light(e, {"kind": "const", "color": (0.03, 0.04, 0.06)}, ("area", "key", {"position": [-4.0, -3.0, 5.0], "target": [0, 0, 1.2], "power": 900.0, "size": 1.5}))
     for name, blur in (("smoke_sharp", 0.0), ("smoke_blur", 0.5)):
         picture(e, name, (3.5, -5.5, 1.8), (0.0, 0.0, 1.0), small, blur=blur)
@@ -114,9 +114,28 @@ def street(small: bool) -> None:
 
 
 def interior(small: bool) -> None:
+    """A room lit by the sky through one window, and a cottage with its shutters open: few samples, no denoiser."""
+    sky = {"kind": "gradient", "zenith": (0.5, 0.7, 1.0), "horizon": (0.9, 0.95, 1.0), "ground": (0.15, 0.13, 0.1), "strength": 1.5}
+    for name in ("room_plain", "room_portals"):
+        e = engine()
+        boxes = {"back": ((0, 2.1, 1.35), (2.6, 0.1, 1.45)), "front": ((0, -2.1, 1.35), (2.6, 0.1, 1.45)), "right": ((2.6, 0, 1.35), (0.1, 2.2, 1.45)),
+                 "roof": ((0, 0, 2.8), (2.7, 2.2, 0.1)), "under": ((-2.6, 0, 0.45), (0.1, 2.2, 0.45)), "over": ((-2.6, 0, 2.45), (0.1, 2.2, 0.35)),
+                 "side_a": ((-2.6, -1.4, 1.5), (0.1, 0.8, 0.6)), "side_b": ((-2.6, 1.4, 1.5), (0.1, 0.8, 0.6)),
+                 "table": ((0.2, 0.6, 0.7), (0.8, 0.5, 0.04)), "leg_a": ((-0.45, 0.6, 0.33), (0.05, 0.4, 0.33)), "leg_b": ((0.85, 0.6, 0.33), (0.05, 0.4, 0.33)),
+                 "shelf": ((1.6, 1.8, 0.9), (0.5, 0.2, 0.9))}  # fmt: skip
+        for k, (at, half) in boxes.items():
+            e.create_object("rigid_box", k, position=list(at), half_extents=list(half))
+        e.create_node("sphere_mesh", "ball", {"radius": 0.2, "center": [0.2, 0.55, 0.94], "rows": 48, "columns": 96})
+        e.set_node_flag("ball", "display", True)
+        if name == "room_portals":
+            light(e, sky, ("area", "window", {"position": [-2.6, 0.0, 1.5], "target": [0.0, 0.0, 1.5], "size": 1.2, "portal": True}))
+        else:
+            light(e, sky)
+        picture(e, name, (1.9, -1.7, 1.5), (-0.6, 0.8, 1.05), small, fov=70.0, spp=64, denoise=False, exposure=1.5)
     e = engine()
     node = e.building_add("cottage", detail="village" if small else "hero")["nodes"]["building"]
-    light(e, {"kind": "gradient", "zenith": (0.5, 0.7, 1.0), "horizon": (0.9, 0.95, 1.0), "ground": (0.15, 0.13, 0.1), "strength": 1.5})
+    e.set_node_param(node, "open", 1.0)
+    light(e, sky)
     e.add_portals(node)
     from orrunfx.core.lighting_commands import scene_look
 
@@ -125,8 +144,8 @@ def interior(small: bool) -> None:
     eye = [p + 0.5 * d for p, d in zip(a.position, a.direction, strict=True)]
     to = [p + 3.0 * d for p, d in zip(a.position, a.direction, strict=True)]
     to[2] -= 0.4
-    for name in ("room_portals", "room_plain"):
-        if name == "room_plain":
+    for name in ("cottage_portals", "cottage_plain"):
+        if name == "cottage_plain":
             for x in ps:
                 e.remove_light(x.name)
         picture(e, name, eye, to, small, fov=75.0, spp=64, denoise=False, exposure=2.0)
@@ -136,7 +155,7 @@ def interior(small: bool) -> None:
 
 
 def timing() -> None:
-    """Three plain scenes, each rendered twice (the first compiles), the second timed."""
+    """Three plain scenes: the simulation, the view's copy of a frame and the render, each warmed up first."""
     from orrunfx.render import orrun as O
 
     def solids(e):
@@ -149,14 +168,25 @@ def timing() -> None:
         e.step(16)
 
     def water(e):
-        e.create_object("liquid_body", "water", lo=[-0.25, -0.25, 0.0], hi=[0.25, 0.25, 0.6], cell=0.02)
-        e.step(10)
+        e.create_object("liquid_body", "water", lo=[-0.25, -0.25, 0.0], hi=[0.25, 0.25, 0.6], cell=0.0125)
+        e.step(6)
+
+    from orrunfx.core.snapshot import snapshot
 
     for make in (solids, gas, water):
-        e = engine()
-        t = time.perf_counter()
-        make(e)
-        t = time.perf_counter() - t
+        ts, vs = [], []
+        for _ in range(4):  # the first compiles and warms up
+            e = engine()
+            t = time.perf_counter()
+            make(e)
+            ts.append(time.perf_counter() - t)
+            if e.sim is not None:
+                for _ in range(3 if make is water else 15):  # what the view gets of every frame while it plays
+                    e.step()
+                    t = time.perf_counter()
+                    snapshot(e)
+                    vs.append(time.perf_counter() - t)
+        t, view = sorted(ts[1:])[1], sorted(vs[len(vs) // 4:])[len(vs) * 3 // 8] if vs else 0.0
         b = time.perf_counter()
         sc, _ = O.build_scene(O.shot_from_engine(e, camera=O.ShotCamera((1.5, -4.0, 1.6), (0, 0, 0.7))), 1280, 720)
         b = time.perf_counter() - b
@@ -169,7 +199,7 @@ def timing() -> None:
                 q = time.perf_counter()
                 r.render(256, seed=k + 1)
                 s.append(time.perf_counter() - q)
-        print(f"TIME {make.__name__} simulate {t:.2f} build {b:.2f} render {min(s):.3f} s", flush=True)
+        print(f"TIME {make.__name__} simulate {t:.3f} view {1000 * view:.1f} ms build {b:.2f} render {min(s):.3f} s", flush=True)
 
 
 def git(*a: str) -> str:
@@ -195,13 +225,19 @@ def main(argv: list[str]) -> int:
             bad += 1
     if small or argv:
         return bad
+    return bad or compare()
+
+
+def compare() -> int:
+    """The timing with BASE's code and with this branch's, in turns."""
+    bad = 0
     if git("status", "--porcelain", "--untracked-files=no"):
         print("this checkout has uncommitted changes: no timing")
         return 2
     mine = git("rev-parse", "HEAD")
     git("fetch", "-q", "--depth", "1", "origin", BASE)
     try:
-        for name, sha in 3 * (("base", BASE), ("branch", mine)):
+        for name, sha in 2 * (("base", BASE), ("branch", mine), ("branch", mine), ("base", BASE)):  # both orders, so a drift counts for neither
             git("restore", f"--source={sha}", "--staged", "--worktree", "--", *CODE)
             print(f"CODE {name}", flush=True)
             bad += subprocess.run([sys.executable, __file__, "--time"], cwd=ROOT).returncode != 0

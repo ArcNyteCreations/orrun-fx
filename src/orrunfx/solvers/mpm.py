@@ -261,12 +261,10 @@ class MpmSolver:
         return {n: (a, a + int(np.searchsorted(self._pours[n][0], self.time)) if n in self._pours else e) for n, (a, e) in self.spans.items()}
 
     def _let_in(self, dt: float) -> None:
-        """What the pours give in the next ``dt`` seconds, each as far back along its way as it is early."""
+        """What the pours give in the next ``dt`` seconds, each at its own moment."""
         for name, (when, x, v, slot) in self._pours.items():
             i, j = np.searchsorted(when, (self.time, self.time + dt))
-            if j > i:  # with the fall it will have had by then taken off: the stream has no gaps from one call to the next
-                early, g = (when[i:j] - self.time)[:, None], np.asarray(self.scene.settings.gravity, np.float64)
-                self.c.wake(self.spans[name][0] + int(i), x[i:j] - (v[i:j] - 0.5 * g * early) * early, v[i:j] - g * early, slot)
+            self.c.wake(self.spans[name][0] + int(i), x[i:j], v[i:j], slot, when[i:j] - self.time)
 
     # -- coupling in ------------------------------------------------------------------------------------------------
     def set_colliders(self, source: str, colliders) -> None:

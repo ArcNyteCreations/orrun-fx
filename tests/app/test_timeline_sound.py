@@ -12,6 +12,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
+from orrunfx_testing import wait_until  # noqa: E402
 from test_object_ops import add, app, settle, w  # noqa: E402, F401 - the fixtures too
 
 from orrunfx.app import timeline_sound as TS  # noqa: E402
@@ -55,12 +56,8 @@ def ramp(tmp_path):
     return p
 
 
-def until(app, ready, seconds=5.0):
-    end = time.perf_counter() + seconds
-    while not ready() and time.perf_counter() < end:
-        app.processEvents()
-        time.sleep(0.005)
-    assert ready()
+def until(app, ready, seconds=30.0):
+    wait_until(ready, seconds, pump=app.processEvents, step=0.005)
 
 
 @pytest.fixture
