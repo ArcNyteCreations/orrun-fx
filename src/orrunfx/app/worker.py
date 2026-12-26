@@ -81,6 +81,9 @@ class SimWorker(QObject):
         # Steps sent with a cook id at or below this are abandoned between frames.
         # Written from the UI thread; a plain int write is atomic in CPython.
         self.cancelled_through = 0
+        # The newest build the window asked for (its ``ask`` number). An older one still in the queue is of a scene
+        # that has been edited since: it is passed over, so quick edits cost one build and not one each.
+        self.newest_build = 0
 
     @property
     def sim_frame(self) -> int:
@@ -302,7 +305,16 @@ class SimWorker(QObject):
         except SimError as e:
             raise RuntimeError(str(e)) from None
 
+    def ask_build(self) -> dict:
+        """The arguments of a build asked for now (from the UI thread)."""
+        self.newest_build += 1
+        return {"ask": self.newest_build}
+
     def _run(self, name: str, args: dict):
+        if name == "build" and "ask" in args:
+            if args["ask"] < self.newest_build:
+                return {"superseded": True}
+            args = {k: v for k, v in args.items() if k != "ask"}
         if self.sim_process and name in ("step", "build", "reset"):
             return self._run_live(name, args)
         if self.sim_process and self._borrowed is not None and name in RECORDER_COMMANDS:

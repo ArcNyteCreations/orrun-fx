@@ -425,7 +425,7 @@ class NodeCache:
         with self._lock:
             if stem in self._index or stem in self._pending:
                 return stem in self._index
-            stale = time.monotonic() - self._scanned > self.rescan_seconds
+            stale = time.monotonic() - self._scanned >= self.rescan_seconds
         if stale:
             self._scan()
             with self._lock:
