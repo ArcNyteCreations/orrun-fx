@@ -79,9 +79,10 @@ def grow_ligaments_for(ch, give: float = GIVE, whole_range: bool = False) -> lis
 
 
 def grow_ligaments(plan, give: float = GIVE, whole_range: bool = False) -> list[Ligament]:
-    """Capsule bands for every moving joint of a built plan's character (see the module doc). ``whole_range``: a band chosen
-    although another motion stretches it a hair further (up to 0.1 %) gets that much more slack; without it such a band can stop
-    that motion halfway."""
+    """Capsule bands for every moving joint of a built plan's character (see the module doc).
+
+    ``whole_range``: a band chosen although another motion stretches it a hair further (up to 0.1 %) gets that much
+    more slack; without it such a band can stop that motion halfway."""
     ch = plan.character
     sk = ch.skeleton
     pos = sk.bind[:, :3, 3]
