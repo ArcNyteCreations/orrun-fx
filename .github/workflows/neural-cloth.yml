@@ -1,4 +1,4 @@
-# Orrun Drape: make drape training data with ZOZO on a GPU, train the network, publish the weights.
+# Orrastra Drape: make drape training data with ZOZO on a GPU, train the network, publish the weights.
 #
 # Runs only by hand (Actions tab -> neural-cloth -> Run workflow). Like gpu-tests it uses the local
 # RTX 4090 (Tora's PC) when it is idle and otherwise starts one RunPod 4090 pod. Before starting a run,
@@ -216,7 +216,7 @@ jobs:
         run: |
           TAG="drape-${{ github.run_id }}"
           gh release create "$TAG" drape-out/* --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
-            --title "Orrun Drape weights ($TAG)" --notes "Drape network trained by run ${{ github.run_id }}. Report: drape-report.json, drape-eval.json."
+            --title "Orrastra Drape weights ($TAG)" --notes "Drape network trained by run ${{ github.run_id }}. Report: drape-report.json, drape-eval.json."
 
   cleanup:
     needs: [start, drape]

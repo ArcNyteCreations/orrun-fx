@@ -8,7 +8,7 @@
 
 The names and signatures are exactly those an agent calls inside ``run_script`` (code mode), so a script an agent
 wrote runs here unchanged (prefixed with ``api.``, or after ``from orrunfx.api import *``). Calls go to the
-orrun-fx app's open scene when the app is running with its live link on, otherwise to a private headless scene;
+Orrastra app's open scene when the app is running with its live link on, otherwise to a private headless scene;
 ``use(engine)`` picks one. Unlike run_script there is no sandbox and no single undo step: this is your own
 Python, with the same trust as any script you run. ``api.pyi`` beside this file holds the typed stubs (generated
 by ``python -m orrunfx.agent.codemode --write``).

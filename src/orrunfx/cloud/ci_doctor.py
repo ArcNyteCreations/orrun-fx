@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""CI doctor: keeps orrun-fx's GitHub Actions moving without a person (or a Claude thread) nursing it.
+"""CI doctor: keeps Orrastra's GitHub Actions moving without a person (or a Claude thread) nursing it.
 
 Run by .github/workflows/ci-doctor.yml every 15 minutes, on every push to main and at the end of every
 ``tests`` run (GitHub's cron never fired in this repo, so it can't be the only trigger; no workflow_run, see

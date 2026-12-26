@@ -2,8 +2,8 @@
 """Python tools in their own environments (Qwen3-TTS, MeanVC, Stable Audio 3...).
 
 These tools pin their own PyTorch and library versions, often ones that clash with each other and with
-Orrun FX, so each gets a private environment made by ``uv`` (Astral, MIT/Apache-2.0; itself a component
-that ships inside the installer). Orrun FX then runs the tool's Python as a subprocess (the code reads
+Orrastra, so each gets a private environment made by ``uv`` (Astral, MIT/Apache-2.0; itself a component
+that ships inside the installer). Orrastra then runs the tool's Python as a subprocess (the code reads
 ``ORRUNFX_TTS_PYTHON``, ``ORRUNFX_MEANVC_PYTHON`` ...), so nothing of theirs is imported into the app.
 
 A ``python-tool`` component can have, in this order:

@@ -159,7 +159,7 @@ def test_leg_z_menu_and_heat_scale_in_the_stage_window(app):
         win.set_color_by("solver")
         assert win.viewport.shading == "color" and not st.heat_scale.isVisible()
         assert st.heat_scale in st.focus_order() or st.heat_scale.isHidden()
-        VM.register_renderer(_FakeRenderer())  # Orrun Render arriving after the window: the leg gains Rendered
+        VM.register_renderer(_FakeRenderer())  # Orrastra Render arriving after the window: the leg gains Rendered
         try:
             assert list(st.view_buttons)[-1] == "rendered"
             st.view_buttons["rendered"].click()

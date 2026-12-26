@@ -1,6 +1,6 @@
-# orrun-fx in code mode
+# Orrastra in code mode
 
-You drive orrun-fx (simulation, field modelling, sculpt, paint, render) by writing short Python scripts. Every
+You drive Orrastra (simulation, field modelling, sculpt, paint, render) by writing short Python scripts. Every
 app command is a plain function inside `run_script`. Four tools:
 
 - `search_api(query, detail="summary", group=None)`: find commands for a job ("wire nodes", "sculpt stroke").

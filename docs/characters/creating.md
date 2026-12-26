@@ -1,6 +1,6 @@
 # Creating characters
 
-`orrunfx.character.core.create` is the backend behind the Orrun FX Character tab: it makes new hero and
+`orrunfx.character.core.create` is the backend behind the Orrastra Character tab: it makes new hero and
 background characters without Blender. It is pure numpy, and it works on a fresh install, because
 the bundled body has synthetic identity modes. With the MHR assets (`MHR_ASSETS`) it uses MHR's own
 45 identity shapes.
@@ -63,13 +63,13 @@ family siblings are redrawn through `family_set_member`. `promote` moves a membe
 its output overrides.
 
 `live.reshape` applies identity coefficients to a loaded package character in memory, carrying the
-skin sheet along. Orrun FX calls it, so sliders change a scene character live without republishing.
+skin sheet along. Orrastra calls it, so sliders change a scene character live without republishing.
 
 ## Commands
 
 `create_sliders`, `create_set_sliders`, `create_presets`, `create_apply_preset`,
 `create_save_preset`, `create_tiers`, `create_new`, `create_batch`, `create_reroll`,
-`create_promote` and `create_publish`. Orrun FX also lists them as `char_create_*`. Its own Engine
+`create_promote` and `create_publish`. Orrastra also lists them as `char_create_*`. Its own Engine
 commands for the Character tab (`character_sliders`, `set_character_sliders`, ...) build on these.
 
 ## AI

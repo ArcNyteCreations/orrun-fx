@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""AI exploratory tester: Claude drives orrun-fx through its MCP tools, trying
+"""AI exploratory tester: Claude drives Orrastra through its MCP tools, trying
 the strange workflows a real artist or agent might, and reports anything that
 breaks the engine's contract.
 
@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 MODEL = "claude-opus-5-5"
-SYSTEM = """You are an exploratory QA tester for orrun-fx, a node-based physics simulation engine
+SYSTEM = """You are an exploratory QA tester for Orrastra, a node-based physics simulation engine
 (rigid boxes, SPH fluid, coupling, undo/redo, markers, node layout, scene files, USD cache export).
 Your job is to find bugs. Use the tools like a curious, impatient artist and like a careless script:
 unusual orders of operations, undo/redo in the middle of things, extreme but allowed values, values just

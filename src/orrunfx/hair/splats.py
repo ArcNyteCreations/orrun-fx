@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Fibres as strand-aligned Gaussians: a size measure only, not an export.
 
-Orrun Render hits hair as strands (round-cone pieces of the groom's curves, renderer FR8), and splats are import
+Orrastra Render hits hair as strands (round-cone pieces of the groom's curves, renderer FR8), and splats are import
 and export only, so the old "Hair as Splats" export is gone. What stays is ``fibre_gaussians``: one Gaussian per
 fibre segment (local x = tangent, scales = half segment length, radius, radius) with a hair row per Gaussian
 (melanin, redness, roughness, radial roughness, cuticle tilt; NaN for flat fibres). The unified-field baseline

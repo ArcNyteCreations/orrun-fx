@@ -17,15 +17,15 @@ case $CMD in
     AG="--no-agents"; [ -n "$JUDGE_TEXT" ] && AG=""  # text-first judges read the screen through the live link (dump_ui)
     nohup python -m orrunfx.app $AG $SHADE $LAYOUT > $DIR/app.log 2>&1 &
     echo $! > $DIR/app.pid
-    for i in $(seq 1 60); do sleep 1; xdotool search --onlyvisible --name "orrun" >/dev/null 2>&1 && break; done
-    sleep 3; WID=$(xdotool search --onlyvisible --name "orrun" | head -1)
+    for i in $(seq 1 60); do sleep 1; xdotool search --onlyvisible --name "orrastra|orrun" >/dev/null 2>&1 && break; done
+    sleep 3; WID=$(xdotool search --onlyvisible --name "orrastra|orrun" | head -1)
     xdotool windowmove $WID 0 0 windowsize $WID 1920 1080 windowfocus $WID 2>/dev/null; sleep 3  # settle; give it keyboard focus (no window manager here)
     echo started; bash "$0" $N shot start ;;
   stop) # close like a person (window close -> closeEvent removes the autosave), then make sure it is gone
-        WID=$(xdotool search --onlyvisible --name "orrun" 2>/dev/null | head -1)
+        WID=$(xdotool search --onlyvisible --name "orrastra|orrun" 2>/dev/null | head -1)
         [ -n "$WID" ] && xdotool windowclose $WID 2>/dev/null; sleep 3
         kill $(cat $DIR/app.pid) 2>/dev/null; sleep 1
-        rm -f $DIR/home/.local/state/orrun-fx/autosave/session-*.json  # a harness stop is not a crash
+        rm -f $DIR/home/.local/state/{orrastra,orrun-fx}/autosave/session-*.json  # a harness stop is not a crash
         pkill -f "Xvfb :$N " ; echo stopped ;;
   shot)
     NAME=${1:-shot}; F=$DIR/shots/$(date +%H%M%S)-$NAME.png
@@ -55,7 +55,7 @@ PY
   key) xdotool key --delay 80 "$@"; sleep 0.6; echo ok ;;
   type) xdotool type --delay 40 "$*"; sleep 0.4; echo ok ;;
   scroll) B=4; [ "$3" = down ] && B=5; xdotool mousemove $1 $2 click --repeat ${4:-3} $B; sleep 0.5; echo ok ;;
-  resize) WID=$(xdotool search --onlyvisible --name "orrun" | head -1); xdotool windowsize $WID $1 $2; sleep 1; echo ok ;;
+  resize) WID=$(xdotool search --onlyvisible --name "orrastra|orrun" | head -1); xdotool windowsize $WID $1 $2; sleep 1; echo ok ;;
   wait) sleep $1; echo ok ;;
   *) echo "unknown command $CMD"; exit 1 ;;
 esac

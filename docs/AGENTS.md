@@ -1,6 +1,6 @@
-# Driving orrun-fx from an AI agent
+# Driving Orrastra from an AI agent
 
-Any agent that speaks MCP can drive orrun-fx: Claude, a local Hermes agent (for example Qwen 4 35B-A3B), or anything else. The full API is exposed by default.
+Any agent that speaks MCP can drive Orrastra: Claude, a local Hermes agent (for example Qwen 4 35B-A3B), or anything else. The full API is exposed by default.
 
 ## 1. Start the MCP server
 
@@ -9,12 +9,12 @@ orrunfx-mcp                      # stdio; every tool
 orrunfx-mcp --groups scene,run   # optional (gas = smoke and fire tools): load fewer tools for a small context window
 ```
 
-Groups: `scene`, `nodes`, `cloth`, `run`, `cache`, `history`, `markers`, `acoustics` (set acoustics), `foley` (foley from sim events), `voice` (dialogue, creature voices, lip-sync), `assembly` (a scene's first mix and D/M/E stems; all four in AUDIO.md), `edit` (Edit mode on field models: pick named faces, edges, corners and parts, and add Field Edit ops; `field_health` checks a field is a true distance (see FIELD_MODELING.md); see EDIT_MODE.md), `sculpt` (Sculpt mode: brush strokes into Sculpt Layers on fields and Character Bodies, by tissue, with pose correctives; see SCULPT_MODE.md; masks, face sets, gestures, trims and extracts are `sculpt_op`, `sculpt_trim`, `sculpt_extract`), `curves` (Field Splines: `curve_new`, `curve_edit`, `curve_points`; see CURVES.md), `welding` (`weld_heat_tint` beside Field Weld Bead nodes; see WELDING.md), `retopo` (Field Retopo cages, UV seams and the UV check `uv_report`; see UV_RETOPO.md), `bricks` (brick objects: bake a field into bricks, then CSG and sculpt strokes on the bricks each edit reaches, each an undo step; see BRICK_EDITS.md), `paint` (texture painting on fields, the same tools as Paint mode: fill and paint layers, folders, generator masks, 20 smart materials and the person's shelf, brush strokes with tips, mirror, pressure and the eraser, image, text and PBR-folder fills, per-object detail, `paint_describe` (the stack as text), `paint_export` with presets (glTF, USD, Unreal, Unity, Blender; EXR, UDIM), and opt-in AI texturing (`paint_ai_views`, `paint_ai_texture`); see PAINT_ON_BRICKS.md), `map` (the scene map: `scene_map` lists and draws every object as boxes and brick points from above, the side or in 3D, with Find filters such as `type:debris near:Pod` and a height slice; `map_select` and `map_fly_to` select an object and fly the artist's view there in the open app; see docs/plans/scene-map.md), `terrain` (the terrain generator: `terrain_info` says which terrain the scene shows with slope and relief numbers, `terrain_preview` writes its map picture, `terrain_build` bakes a tile into a field model (fine ground along the camera's way with `follow_camera`), `terrain_follow_view` builds it fine where a view looks from, `terrain_lay` adds snow or a ground material that lies where you then draw with `land_draw`, `terrain_export` writes EXR / PNG / OBJ / USD tiles with shared edges; see TERRAIN.md), `compose` (layers, references, payloads and brick store frames, and the USD layer export; see COMPOSITION.md), `rig` (Rig mode: bodies, hinges, pistons, gears and the rest on a field's parts, pose keys, Physical mode with motors, stall and break, skeleton export; see RIG_MODE.md), `rig_parts` (save joints as a part, fit it to another model; a ready wheel set), `vehicles` (make any model with wheels drive along a curve on any ground, hitch trailers, report speed and grip; see VEHICLES.md), `char_body`, `char_look` and `char_model` (anatomical characters: bodies, their look and field modeling; see characters/in-orrun-fx.md), `hair` (groom strokes on a Groom Strokes node, the same ones the viewport's Groom tool draws, `export_hair` to USD curves for Orrun Render and Cycles, and `bake_hair_hull` for the hair volume as a per-frame collision mesh; hair in a shot is a Hair Object node wired into a Hair Solver, blown by smoke and singed by fire after `set_coupling gas hair field`, soaked by water after `set_coupling fluid hair field`, kept under garments after `set_coupling cloth hair one_way` (`lagged` also lets the hair hold the garment up, VBD cloth); see HAIR.md). Together they are the whole API; loading fewer is only a context-size option.
+Groups: `scene`, `nodes`, `cloth`, `run`, `cache`, `history`, `markers`, `acoustics` (set acoustics), `foley` (foley from sim events), `voice` (dialogue, creature voices, lip-sync), `assembly` (a scene's first mix and D/M/E stems; all four in AUDIO.md), `edit` (Edit mode on field models: pick named faces, edges, corners and parts, and add Field Edit ops; `field_health` checks a field is a true distance (see FIELD_MODELING.md); see EDIT_MODE.md), `sculpt` (Sculpt mode: brush strokes into Sculpt Layers on fields and Character Bodies, by tissue, with pose correctives; see SCULPT_MODE.md; masks, face sets, gestures, trims and extracts are `sculpt_op`, `sculpt_trim`, `sculpt_extract`), `curves` (Field Splines: `curve_new`, `curve_edit`, `curve_points`; see CURVES.md), `welding` (`weld_heat_tint` beside Field Weld Bead nodes; see WELDING.md), `retopo` (Field Retopo cages, UV seams and the UV check `uv_report`; see UV_RETOPO.md), `bricks` (brick objects: bake a field into bricks, then CSG and sculpt strokes on the bricks each edit reaches, each an undo step; see BRICK_EDITS.md), `paint` (texture painting on fields, the same tools as Paint mode: fill and paint layers, folders, generator masks, 20 smart materials and the person's shelf, brush strokes with tips, mirror, pressure and the eraser, image, text and PBR-folder fills, per-object detail, `paint_describe` (the stack as text), `paint_export` with presets (glTF, USD, Unreal, Unity, Blender; EXR, UDIM), and opt-in AI texturing (`paint_ai_views`, `paint_ai_texture`); see PAINT_ON_BRICKS.md), `map` (the scene map: `scene_map` lists and draws every object as boxes and brick points from above, the side or in 3D, with Find filters such as `type:debris near:Pod` and a height slice; `map_select` and `map_fly_to` select an object and fly the artist's view there in the open app; see docs/plans/scene-map.md), `terrain` (the terrain generator: `terrain_info` says which terrain the scene shows with slope and relief numbers, `terrain_preview` writes its map picture, `terrain_build` bakes a tile into a field model (fine ground along the camera's way with `follow_camera`), `terrain_follow_view` builds it fine where a view looks from, `terrain_lay` adds snow or a ground material that lies where you then draw with `land_draw`, `terrain_export` writes EXR / PNG / OBJ / USD tiles with shared edges; see TERRAIN.md), `compose` (layers, references, payloads and brick store frames, and the USD layer export; see COMPOSITION.md), `rig` (Rig mode: bodies, hinges, pistons, gears and the rest on a field's parts, pose keys, Physical mode with motors, stall and break, skeleton export; see RIG_MODE.md), `rig_parts` (save joints as a part, fit it to another model; a ready wheel set), `vehicles` (make any model with wheels drive along a curve on any ground, hitch trailers, report speed and grip; see VEHICLES.md), `char_body`, `char_look` and `char_model` (anatomical characters: bodies, their look and field modeling; see characters/in-orrun-fx.md), `hair` (groom strokes on a Groom Strokes node, the same ones the viewport's Groom tool draws, `export_hair` to USD curves for Orrastra Render and Cycles, and `bake_hair_hull` for the hair volume as a per-frame collision mesh; hair in a shot is a Hair Object node wired into a Hair Solver, blown by smoke and singed by fire after `set_coupling gas hair field`, soaked by water after `set_coupling fluid hair field`, kept under garments after `set_coupling cloth hair one_way` (`lagged` also lets the hair hold the garment up, VBD cloth); see HAIR.md). Together they are the whole API; loading fewer is only a context-size option.
 
 `orrunfx-skill mcp-config` prints the server entry for your machine, ready to paste.
 
 - **Claude Desktop**: add it under `mcpServers` in `claude_desktop_config.json`.
-- **Claude Code**: `claude mcp add orrun-fx -- orrunfx-mcp` (`orrunfx-skill mcp-config --claude-code` prints the line for this install; the installed Windows app uses `orrunfx-mcp.exe` from its folder).
+- **Claude Code**: `claude mcp add orrastra -- orrunfx-mcp` (`orrunfx-skill mcp-config --claude-code` prints the line for this install; the installed Windows app uses `orrunfx-mcp.exe` from its folder).
 - **Hermes Agent**: `orrunfx-skill mcp-config --hermes` prints the block for `mcp_servers:` in Hermes' `config.yaml`. On Windows that file is `%LOCALAPPDATA%\hermes\config.yaml` (or `$HERMES_HOME`), elsewhere `~/.hermes/config.yaml`. Back it up first, then run `hermes gateway restart` so chat gateways (Discord and others) pick the tools up; `hermes -z` sees them at once.
 
 Verified 2026-12-11 on Tora's PC: Hermes Agent 0.23.6 with Qwen 4 35B-A3B (llama.cpp) read the skill, built the gate scene, stepped 48 frames and reported light floating, neutral hovering and heavy on the floor, in 7 tool turns. If your chat template rejects `reasoning_effort: medium`, set Hermes' reasoning effort to one the template supports (low or high).
@@ -37,19 +37,19 @@ docs/plans/ai-code-mode.md; the bench runs with the `agent-bench` workflow (clas
 
 ## Agents work on the scene you have open
 
-When the orrun-fx app is open, `orrunfx-mcp` does not make a scene of its own: every tool runs **inside the
+When the Orrastra app is open, `orrunfx-mcp` does not make a scene of its own: every tool runs **inside the
 app**, on the scene you are looking at. You see each change in the viewport as it happens, each call in the
 Activity log and the **Agent** panel, and an agent's edits sit on your undo history as `Agent: set heavy.density`,
 so Ctrl+Z (or *Undo last agent change* in the Agent panel) takes them back. When the agent steps the
 simulation, the viewport plays the frames.
 
-AI in orrun-fx helps when you ask and never acts on its own: the app never starts an agent. Ask it for a hint
+AI in Orrastra helps when you ask and never acts on its own: the app never starts an agent. Ask it for a hint
 or a check, or ask it to build a whole scene or outfit; both are the same tools. The Agent panel's
 *Let agents work on this scene* switch pauses every agent at once; their calls are then refused with a note
 that you paused them, and your work is untouched. `orrunfx --no-agents` starts the app without the link.
 
 How it works: the app listens on `127.0.0.1` only (a random port) and writes the port and a random token to a
-file only you can read (`%LOCALAPPDATA%\orrun-fx\live.json` on Windows, `~/.local/state/orrun-fx/live.json`
+file only you can read (`%LOCALAPPDATA%\Orrastra\live.json` on Windows, `~/.local/state/orrastra/live.json`
 elsewhere). `orrunfx-mcp` reads it, so the same config line works for Claude and Hermes. Calls join the same
 queue as your own clicks, one at a time.
 
@@ -100,12 +100,12 @@ for app views; width at most 1568 px on the long edge.
 The skill is a guide written for agents: units, how the node graph works, the rules that save time, recipes, and a reference of every tool and node generated from the code.
 
 ```
-orrunfx-skill install            # ~/.claude/skills/orrun-fx and Hermes' skills folder (see below)
-orrunfx-skill install --dir D    # D/orrun-fx/SKILL.md
+orrunfx-skill install            # ~/.claude/skills/orrastra and Hermes' skills folder (see below)
+orrunfx-skill install --dir D    # D/orrastra/SKILL.md
 orrunfx-skill print              # read it
 ```
 
-An agent that does not load skills can read the same text from the MCP resource `orrunfx://skill` (or the prompt `orrun_fx_guide`). The server's instructions tell it to.
+An agent that does not load skills can read the same text from the MCP resource `orrunfx://skill` (or the prompt `orrastra_guide`). The server's instructions tell it to.
 
 ## What agents get back
 
@@ -113,7 +113,7 @@ An agent that does not load skills can read the same text from the MCP resource 
 - A refused edit returns an error with the reason (for example `density = -5 is outside its limits [1, 50000] kg/m³`), and nothing in the scene changes. An agent can fix that one thing and retry.
 - Tool calls run one at a time against the engine, so a client that sends calls in parallel cannot corrupt the scene.
 - Live, a call returns once its change is in the app's scene (a long `step` returns when the frames are cooked).
-  If the app closes mid-session the agent is told so plainly ("the orrun-fx app stopped answering").
+  If the app closes mid-session the agent is told so plainly ("the Orrastra app stopped answering").
 
 ## Kept honest by tests
 

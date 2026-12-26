@@ -1,6 +1,6 @@
 # Terrain
 
-Orrun FX's terrain generator builds landscapes from kilometres down to a metre: a mountain range eroded by rivers,
+Orrastra's terrain generator builds landscapes from kilometres down to a metre: a mountain range eroded by rivers,
 the ravines in its slopes, the scree under its cliffs, and the snow, grass and rock on top. It lives in the node
 graph (category **Terrain**), on the **Terrain** board of the Stage, and in code mode (`terrain_*` commands). The
 result is a field model on bricks, drawn and rendered directly; polygons only when you export.

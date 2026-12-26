@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The unified field as a primitive of the Slang path tracer: Orrun Render's field_gpu.py (FR1 hits and normals,
+// The unified field as a primitive of the Slang path tracer: Orrastra Render's field_gpu.py (FR1 hits and normals,
 // FR2/FR3 tiles, FR3 sharp-edge cells) ported line for line, on hardware ray tracing. Each brick store is one
 // BLAS of level-0 brick AABBs (procedural primitives); a TLAS holds the instances. Rays are traced with inline
 // ray queries (the measurement: about 2x the RT pipeline on bricks).

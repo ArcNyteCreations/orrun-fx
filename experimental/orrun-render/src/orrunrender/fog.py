@@ -1,4 +1,4 @@
-"""Fog for the lighting system (orrun-fx docs/plans/lighting.md, "Atmosphere"): even fog, height fog and patchy
+"""Fog for the lighting system (Orrastra docs/plans/lighting.md, "Atmosphere"): even fog, height fog and patchy
 fog in a box, as an FR6 volume (``volume.Volume``), so it goes through the same delta tracking and ratio-tracked
 shadows as smoke. Light shafts ("god rays") and spot beams are what a lamp does in it: nothing is faked.
 

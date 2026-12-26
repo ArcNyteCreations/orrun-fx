@@ -279,7 +279,7 @@ def read_hair_usda(path: str | Path, default_hair=DEFAULT_HAIR) -> Strands:
     kind, basis, wrap = token("type"), token("basis"), token("wrap") or "nonperiodic"
     linear = kind == "linear"
     if not linear and (kind != "cubic" or basis != "catmullRom" or wrap != "pinned"):
-        raise ValueError(f"{path}: BasisCurves type {kind!r} basis {basis!r} wrap {wrap!r}; Orrun Render reads the "
+        raise ValueError(f"{path}: BasisCurves type {kind!r} basis {basis!r} wrap {wrap!r}; Orrastra Render reads the "
                          "hair tool's curves (cubic, catmullRom, pinned) or linear ones")
     if linear and wrap == "periodic":
         raise ValueError(f"{path}: closed (periodic) curves are not hair")

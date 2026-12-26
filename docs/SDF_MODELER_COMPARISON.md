@@ -1,4 +1,4 @@
-# Orrun FX beside other distance-field modellers
+# Orrastra beside other distance-field modellers
 
 Date: 2026-12-22. The question was whether our field modeller is at healthy parity with the others, or better.
 
@@ -18,7 +18,7 @@ Numbers are from `docs/sdf_modeler_comparison.json`, made on a 4-core machine wi
 
 Errors are the 99th percentile, in cells (1 cell = 4 mm); smaller is better.
 
-| Job | Orrun FX, baked | Blender | Orrun FX, unbaked | Time, ours / Blender |
+| Job | Orrastra, baked | Blender | Orrastra, unbaked | Time, ours / Blender |
 | --- | --- | --- | --- | --- |
 | Ball cut out of a block: surface | 0.28 | 0.25 | 0 | 0.25 s / 0.14 s |
 | Same, along the sharp rim | **0.02** | 0.24 | 0 | |
@@ -44,7 +44,7 @@ Sculpting has no match in Blender's grid nodes, so there is nothing to put besid
 
 From their own pages, read 2026-12-22. "Not listed" means just that, not that it is missing.
 
-| | Orrun FX | [SDF Modeler 0.7](https://sascha-rode.itch.io/sdf-modeler) | [MagicaCSG 0.7.6 beta](https://github.com/ephtracy/ephtracy.github.io/blob/master/magicacsg.html) | Substance 3D Modeler |
+| | Orrastra | [SDF Modeler 0.7](https://sascha-rode.itch.io/sdf-modeler) | [MagicaCSG 0.7.6 beta](https://github.com/ephtracy/ephtracy.github.io/blob/master/magicacsg.html) | Substance 3D Modeler |
 | --- | --- | --- | --- | --- |
 | Add, subtract, intersect, smooth blends | Yes | Yes | Yes | Yes |
 | Extra blends | Round, chamfer, columns, stairs, pipe, engrave, groove, tongue | Paint, push, avoid, emboss, deboss | Groove, chamfer, avoid | [Not listed](https://helpx.adobe.com/substance-3d-modeler/desktop/getting-started/glossary.html) |

@@ -1,6 +1,6 @@
 # Preferences
 
-Every user setting of Orrun FX, Blender-style: one store, versioned, applied live, with search, per-setting reset,
+Every user setting of Orrastra, Blender-style: one store, versioned, applied live, with search, per-setting reset,
 factory reset, import and export. The model is `src/orrunfx/app/prefs.py` (plain data, no Qt); what each setting
 does is `src/orrunfx/app/prefs_apply.py`; what each one is called is `src/orrunfx/app/prefs_names.py`, which moves
 into `app/names.py` when that lands (design system "Stage", phase S1). The Preferences page (a full-window page, Ctrl+,
@@ -8,7 +8,7 @@ from the title pill menu) is built on this from the Stage Lens parts in the next
 
 ## Where it is stored
 
-`prefs.json`, in `%APPDATA%\orrun-fx\` on Windows and `$XDG_CONFIG_HOME/orrun-fx/` (or `~/.config/orrun-fx/`)
+`prefs.json`, in `%APPDATA%\Orrastra\` on Windows and `$XDG_CONFIG_HOME/orrastra/` (or `~/.config/orrastra/`)
 elsewhere; `ORRUNFX_PREFS` names another file. It holds only the values that differ from the defaults, so a better
 default in a new release reaches everyone who never changed it. Each save keeps the previous file as `prefs.json.bak`.
 

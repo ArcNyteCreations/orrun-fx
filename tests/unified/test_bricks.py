@@ -443,7 +443,7 @@ def test_normal_tiles_are_in_the_facing_frame():
 
 
 def test_golden_store_for_other_readers(tmp_path):
-    """tests/data/unified/golden-bricks (``python -m orrunfx.unified.budget --golden``) is what Orrun Render's U1
+    """tests/data/unified/golden-bricks (``python -m orrunfx.unified.budget --golden``) is what Orrastra Render's U1
     reader checks itself against: the committed files read back to the committed values, and the writer still
     makes them (regenerate the folder when the format changes on purpose, and tell the renderer)."""
     from pathlib import Path
@@ -563,7 +563,7 @@ def test_bc6h_tile_channel_round_trips_a_store(tmp_path):
 
 
 def test_mesh_import_uses_the_exact_distance():
-    """Orrun Render FR3: the nearest-sample distance (up to a quarter cell off) rippled the field's normals; the
+    """Orrastra Render FR3: the nearest-sample distance (up to a quarter cell off) rippled the field's normals; the
     import's exact BVH distance matches the box's own to float precision, sign included."""
     from orrunfx.unified import meshsdf
 

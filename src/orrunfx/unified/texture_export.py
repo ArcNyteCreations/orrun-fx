@@ -521,7 +521,7 @@ def write_gltf(path: str | Path, em: ExportMesh, images: dict, surface, flags: d
     tex_index = {r: k for k, r in enumerate(roles)}
     mat, used = gltf_material(surface, {**images, **flags}, tex_index)
     doc = {
-        "asset": {"version": "2.0", "generator": "Orrun FX texture export"},
+        "asset": {"version": "2.0", "generator": "Orrastra texture export"},
         "scene": 0, "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0, "name": path.stem}],
         "meshes": [{"name": path.stem, "primitives": [{

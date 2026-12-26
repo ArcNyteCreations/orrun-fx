@@ -1,7 +1,7 @@
-"""Render an Orrun Render Scene in Mitsuba 3 (``pip install mitsuba``, BSD-3), the spectral reference.
+"""Render an Orrastra Render Scene in Mitsuba 3 (``pip install mitsuba``, BSD-3), the spectral reference.
 
 Mitsuba 3 is a research renderer built to be physically correct; its spectral variants carry real
-wavelengths, like Orrun Render's spectral mode (R2). We use it as ground truth for colour accuracy
+wavelengths, like Orrastra Render's spectral mode (R2). We use it as ground truth for colour accuracy
 (target 7) where Cycles, an RGB renderer, takes shortcuts.
 
 The scene is rebuilt one to one: the same triangles, diffuse reflectance (two-sided), emission (RGB

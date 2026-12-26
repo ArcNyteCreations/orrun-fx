@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Buckling: cloth that has started to fold bends on more easily (Marvelous Designer's buckling ratio).
 
-Upstream ZOZO has no buckling; Orrun FX's own ZOZO build adds it (packaging/zozo/buckling.patch).
+Upstream ZOZO has no buckling; Orrastra's own ZOZO build adds it (packaging/zozo/buckling.patch).
 """
 
 from dataclasses import replace
@@ -16,7 +16,7 @@ from orrunfx.solvers import cloth_zozo as Z
 from orrunfx_testing import assert_close
 
 needs_buckling = pytest.mark.skipif(
-    not Z.available()[0] or not Z.has_buckling(), reason="needs Orrun FX's ZOZO build (packaging/zozo/buckling.patch)"
+    not Z.available()[0] or not Z.has_buckling(), reason="needs Orrastra's ZOZO build (packaging/zozo/buckling.patch)"
 )
 
 

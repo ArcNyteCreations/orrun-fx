@@ -1,4 +1,4 @@
-# Review rules for orrun-fx
+# Review rules for Orrastra
 
 Used by `/code-review` and by review agents. Flag only real breaks of these rules or real bugs; no style nits.
 

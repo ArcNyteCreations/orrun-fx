@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Skin colour from what skin is made of: the six biophysical values and the colour they show.
 
-A character's skin is stored as the renderer's six values (Orrun Render ``skin.SkinParams``):
+A character's skin is stored as the renderer's six values (Orrastra Render ``skin.SkinParams``):
 melanin (volume fraction of melanosomes in the epidermis), eumelanin (its brown-black share; the rest
 is red-yellow pheomelanin), blood (volume fraction in the dermis), oxygenation, epidermis thickness (mm)
 and a scatter multiplier. CIELAB is never stored: it is derived here, for display and for the eyedropper

@@ -161,7 +161,7 @@ def _gltf_matrix(node: dict) -> np.ndarray:
 def _read_gltf(path: str, prim: str) -> tuple[np.ndarray, np.ndarray]:
     """Triangles of a glTF scene in metres, each mesh placed by its node's transform, turned Z up.
 
-    glTF is Y up by definition; Orrun FX is Z up, so the scene is turned a quarter about X ((x, y, z) to
+    glTF is Y up by definition; Orrastra is Z up, so the scene is turned a quarter about X ((x, y, z) to
     (x, -z, y)).
 
     ``prim`` names one node or mesh; empty takes every mesh in the scene.

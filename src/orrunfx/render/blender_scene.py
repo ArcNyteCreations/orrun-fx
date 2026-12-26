@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render an orrun-fx cache (.usda) in Blender Cycles. Runs inside Blender, not in orrun-fx.
+"""Render an Orrastra cache (.usda) in Blender Cycles. Runs inside Blender, not in Orrastra.
 
     blender --background --factory-startup --python blender_scene.py -- \
         --cache shot.usda --out renders/shot_#### --frames 1-48 [--samples 256] [--res 1920x1080]
@@ -100,7 +100,7 @@ def particle_radius(obj) -> float:
 
 
 def surface_nodes(spacing: float, material) -> bpy.types.NodeTree:
-    ng = bpy.data.node_groups.new("OrrunFluidSurface", "GeometryNodeTree")
+    ng = bpy.data.node_groups.new("OrrastraFluidSurface", "GeometryNodeTree")
     ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     n, link = ng.nodes, ng.links.new
@@ -384,7 +384,7 @@ def use_gpu(device: str) -> str:
             scn.cycles.device = "GPU"
             return kind
     if device == "GPU":
-        print("orrun-fx: no GPU found for Cycles, rendering on the CPU", file=sys.stderr)
+        print("Orrastra: no GPU found for Cycles, rendering on the CPU", file=sys.stderr)
     return "CPU"
 
 
@@ -449,7 +449,7 @@ def render(a: argparse.Namespace, frames: list[int]) -> list[str]:
         scn.render.filepath = path
         bpy.ops.render.render(write_still=True)
         written.append(path)
-        print(f"orrun-fx: frame {f} -> {path}", flush=True)
+        print(f"Orrastra: frame {f} -> {path}", flush=True)
     return written
 
 
@@ -458,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
         argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     a = args(argv)
     info = build(a)
-    print(f"orrun-fx: frames {info['start']}-{info['end']}, {info['fluids']} fluid(s), {info['boxes']} box(es), "
+    print(f"Orrastra: frames {info['start']}-{info['end']}, {info['fluids']} fluid(s), {info['boxes']} box(es), "
           f"Cycles on {info['device']}", flush=True)  # fmt: skip
     if not a.no_render:
         render(a, info["frames"])

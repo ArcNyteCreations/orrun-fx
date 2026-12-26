@@ -38,7 +38,7 @@ from ..library.commands import LIBRARY_CHANGES, LIBRARY_COMMANDS
 from ..mcp.live import CALL_TIMEOUT, LiveServer
 from .theme import TOKENS
 
-PAUSED = "the artist has paused agents in the orrun-fx app (Agent panel); ask them to turn agents back on"
+PAUSED = "the artist has paused agents in the Orrastra app (Agent panel); ask them to turn agents back on"
 
 # commands that only read: they never stop playback or clear the cooked frames
 READ_PREFIXES = ("get_", "describe_", "list_")
@@ -141,7 +141,8 @@ class AgentPanel(QWidget):
         lay.addWidget(self.allow)
         row = QHBoxLayout()
         self.copy_claude = QPushButton("Copy Claude setup")
-        self.copy_claude.setToolTip("Copies the `claude mcp add orrun-fx -- ...` command for Claude Code")
+        self.copy_claude.setToolTip("Copies the `claude mcp add orrastra -- ...` command for Claude Code. If you connected it "
+                                    "when the app was called Orrun FX, run `claude mcp remove orrun-fx` too")
         self.copy_claude.clicked.connect(self.copy_claude_setup)
         self.copy_hermes = QPushButton("Copy Hermes setup")
         self.copy_hermes.setToolTip("Copies the mcp_servers block for Hermes' config.yaml")

@@ -1,4 +1,4 @@
-"""Principled BSDF (v2, Blender 4 and later), ported from Cycles so a material looks the same in Orrun
+"""Principled BSDF (v2, Blender 4 and later), ported from Cycles so a material looks the same in Orrastra
 Render and in Cycles.
 
 Source: Cycles ``kernel/svm/closure.h`` (the Principled node), ``kernel/closure/bsdf_microfacet.h``,

@@ -4,7 +4,7 @@ Dec 11, 2026 · Live version: https://claude.ai/artifact/BaNZA2vW7WkDTcub8TmN7o
 
 ## Summary
 
-The pipeline is worth building as a sister tool to InsideOut and Orrun FX. It is an independent experiment that owns its whole stack, from bones to splats, and only reads InsideOut and Orrun FX for ideas and reusable code. It reuses their file conventions where that costs nothing, and picks its own body model and splat stack wherever research favors something else for splats. It targets film, cinematic and VR characters, uses free tools only, and is licensed GPL-3.0-or-later like its sister projects. As of December 2026 every layer has a working precedent: biomechanical skeletons (SKEL), muscles inferred under sliding skin (SOMA), Gaussians driven by position based dynamics (PBDyG), relightable full-body Gaussian avatars (Meta), and native rigged splats in Houdini 22. No one has stacked them into one character built from the inside out.
+The pipeline is worth building as a sister tool to InsideOut and Orrastra. It is an independent experiment that owns its whole stack, from bones to splats, and only reads InsideOut and Orrastra for ideas and reusable code. It reuses their file conventions where that costs nothing, and picks its own body model and splat stack wherever research favors something else for splats. It targets film, cinematic and VR characters, uses free tools only, and is licensed GPL-3.0-or-later like its sister projects. As of December 2026 every layer has a working precedent: biomechanical skeletons (SKEL), muscles inferred under sliding skin (SOMA), Gaussians driven by position based dynamics (PBDyG), relightable full-body Gaussian avatars (Meta), and native rigged splats in Houdini 22. No one has stacked them into one character built from the inside out.
 
 The character is five layers, each driven by the one below it:
 
@@ -41,7 +41,7 @@ The main risks are relighting quality under heavy deformation, the lack of a fil
 **Formats and coordinate conventions** (matching InsideOut's package so files stay interchangeable)
 
 - Metres, Z up, -Y front, character's left on +X, A-pose rest. Skeleton is MHR's, written as UsdSkel and converted to this frame on load.
-- Our package adds layers: `anatomy.usda` (muscle prims naming origin and insertion joint paths, profile, volume; fat thickness as a primvar on the body), `splats.usda` (an OpenUSD 26.03 `ParticleField3DGaussianSplat` prim plus binding primvars), `proxy` mesh extracted from the field and tagged `insideout:collider=true` so Orrun FX can collide cloth with a splat character.
+- Our package adds layers: `anatomy.usda` (muscle prims naming origin and insertion joint paths, profile, volume; fat thickness as a primvar on the body), `splats.usda` (an OpenUSD 26.03 `ParticleField3DGaussianSplat` prim plus binding primvars), `proxy` mesh extracted from the field and tagged `insideout:collider=true` so Orrastra can collide cloth with a splat character.
 - `versions.json` fingerprint in the same style versions each package.
 - PLY and SPZ import and export for research tools; static export to glTF `KHR_gaussian_splatting`; neither glTF nor USD defines skinned splats yet, so skinning stays in our binding primvars.
 
@@ -175,23 +175,23 @@ Build on PyTorch (gsplat for splats, Warp for simulation) with USD packages and 
 | 6. Aliens | No | Body-plan rules and validator |
 | 7. Export | No | Formats and ports |
 
-## Relationship to InsideOut and Orrun FX
+## Relationship to InsideOut and Orrastra
 
 The three projects are independent. This one is an untested experiment, so it owns all of its own work, including muscle, fat and skin simulation, and asks nothing of the others. Each project reads the others' pages and code to avoid repeating work and to borrow ideas; if splats prove better, the projects may merge later. Shared conventions keep that merge cheap. [Their briefing page](https://claude.ai/artifact/61NZNWZheMbas1gar7BVWW) has the details.
 
 **Where the work overlaps**
 
-| Area | Already in InsideOut or Orrun FX | What this project does about it |
+| Area | Already in InsideOut or Orrastra | What this project does about it |
 | --- | --- | --- |
 | Body base | Anny body baked for Blender, evaluator matched to 1e-5 m | Uses MHR instead: dense LODs and single-image fitting suit splats better; Anny stays the right choice for InsideOut's quad meshes |
 | Package format | Versioned USD package, Z up, metres, A-pose, `versions.json` fingerprint | Copies the layout and units so side-by-side tests are easy |
 | Skin look | UDIM layered skin (melanin, blood) fitted to NIST spectra | Borrows the skin model idea for per-splat parameters |
 | Anatomy | Planned lifestyle sliders; hero muscles from Z-Anatomy with Hill-type activation | Builds its own distance-field muscles and validator; compares notes |
-| Flesh simulation | Orrun FX plans tetrahedral muscle, fat and sliding skin | Builds its own fast field tier and a hero tier later; worth comparing results |
+| Flesh simulation | Orrastra plans tetrahedral muscle, fat and sliding skin | Builds its own fast field tier and a hero tier later; worth comparing results |
 | Agents | One command API with MCP in both tools | Same pattern, so one agent could drive any of them |
 | Rules | Free tools only, commercial-safe licences, GPL-3.0-or-later | Adopted unchanged |
 
-**Worth borrowing from them:** the package writer and fingerprint checks, the licence gate for AI models, InsideOut's RBF corrective solver, and Orrun FX's Warp patterns (graph replay, deterministic mode). The full list, with file pointers, is in the [InsideOut audit](research/insideout-audit.md) written before InsideOut was frozen.
+**Worth borrowing from them:** the package writer and fingerprint checks, the licence gate for AI models, InsideOut's RBF corrective solver, and Orrastra's Warp patterns (graph replay, deterministic mode). The full list, with file pointers, is in the [InsideOut audit](research/insideout-audit.md) written before InsideOut was frozen.
 
 **What they might find useful here:** the anatomy validator, distance-field muscles as a fast deformer, rest-space appearance without UVs, and relighting from a skin layer.
 
@@ -261,7 +261,7 @@ GPU check: the 4090 was idle before the run (0% use, 1 MiB used, 210 MHz, no oth
 
 **Update, film-look pass (PR 33, same day):** the renderer was the main cause of the haze. Deferred shading with culled, opaque G-buffers, shadows from the splats, skin SSS, dual-lobe specular and ACES (see `docs/appearance.md`, "Film look") cut back-of-body leak about 10x and removed blown highlights, and beat the PR 30 renderer against a Cycles path-traced reference (face close-up 24.4 vs 22.6 dB). With the same shading, the polygon twin is still closer to Cycles (26.7 dB), because the skin sheet is smoother than the mesh at the eyes and lips, and the reference is that mesh. Hero row: **polygons still lead, but by geometry detail on the face, not by shading.** Background row: unchanged. Shadows and SSS are no longer a merge blocker.
 
-What blocks a merge into Orrun FX: (1) final frames render in Blender Cycles, which can't draw splats, so the character needs a mesh export from the skin sheet (exists as the fallback path) or a splat render pass; (2) Orrun FX is Windows-first and gsplat's CUDA build on Windows is untested here; (3) Orrun FX colliders are boxes only, so a character needs an SDF collider (our field provides one); (4) shadows and SSS: done in PR 33 (film renderer). What already fits: the flesh solver follows Orrun FX's solver shape (build, step, reset, stats), and both use Warp, USD, Python 3.11+ and GPL. The plan to clear these blockers and move the core into Orrun FX is in [orrun-fx-merge-plan.md](orrun-fx-merge-plan.md).
+What blocks a merge into Orrastra: (1) final frames render in Blender Cycles, which can't draw splats, so the character needs a mesh export from the skin sheet (exists as the fallback path) or a splat render pass; (2) Orrastra is Windows-first and gsplat's CUDA build on Windows is untested here; (3) Orrastra colliders are boxes only, so a character needs an SDF collider (our field provides one); (4) shadows and SSS: done in PR 33 (film renderer). What already fits: the flesh solver follows Orrastra's solver shape (build, step, reset, stats), and both use Warp, USD, Python 3.11+ and GPL. The plan to clear these blockers and move the core into Orrastra is in [orrun-fx-merge-plan.md](orrun-fx-merge-plan.md).
 
 ## Sources
 
@@ -279,7 +279,7 @@ What blocks a merge into Orrun FX: (1) final frames render in Blender Cycles, wh
 
 * [OpenUSD v26.03 adds Gaussian splat ParticleField schemas](https://aousd.org/blog/openusd-v26-03/) (Alliance for OpenUSD)
 * [Anny: a free-to-use 3D human parametric model](https://europe.naverlabs.com/blog/anny-a-free-to-use-3d-human-parametric-model-for-all-ages/) (NAVER Labs Europe)
-* [InsideOut and Orrun FX roadmaps](https://claude.ai/artifact/61NZNWZheMbas1gar7BVWW) (sister projects' briefing)
+* [InsideOut and Orrastra roadmaps](https://claude.ai/artifact/61NZNWZheMbas1gar7BVWW) (sister projects' briefing)
 
 - [MHR: Momentum Human Rig](https://facebookresearch.github.io/MHR) (Meta; code and Apache-2.0 licence on [GitHub](https://github.com/facebookresearch/MHR))
 - [gsplat](https://github.com/nerfstudio-project/gsplat) (Apache-2.0)

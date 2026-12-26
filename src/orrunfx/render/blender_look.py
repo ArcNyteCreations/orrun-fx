@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Apply an orrun-fx Look (orrunfx.look, saved as JSON) to a Blender scene. Runs inside Blender.
+"""Apply an Orrastra Look (orrunfx.look, saved as JSON) to a Blender scene. Runs inside Blender.
 
 Uses only bpy, mathutils and the standard library, like blender_scene.py next door, so Blender's own Python
 can run it. The JSON is what ``Look.to_json()`` writes: lights, world, exposure, view transform and
@@ -112,7 +112,7 @@ def _on_lamp(lamp, o, d: dict) -> None:
         ies.mode, ies.filepath = "EXTERNAL", d["ies"]
         nt.links.new(ies.outputs["Fac"], next(n for n in nt.nodes if n.type == "EMISSION").inputs["Strength"])
     if d.get("pattern") or d.get("flap_length"):
-        print(f"blender_look: the pattern and flaps of {d['name']!r} are Orrun Render's own; Blender's lamp shines without them")
+        print(f"blender_look: the pattern and flaps of {d['name']!r} are Orrastra Render's own; Blender's lamp shines without them")
 
 
 def world(look: dict) -> bpy.types.World:
@@ -241,7 +241,7 @@ def apply(look: dict) -> dict:
     """Lights, world and colour settings from the look. Returns what it made, for logging."""
     made = lights(look)
     if look.get("blockers"):
-        print(f"blender_look: {len(look['blockers'])} blockers are Orrun Render's own; Blender's lamps shine past them")
+        print(f"blender_look: {len(look['blockers'])} blockers are Orrastra Render's own; Blender's lamps shine past them")
     world(look)
     colour(look)
     return {"lights": len(made), "world": look.get("world", {}).get("kind", "gradient")}

@@ -1,6 +1,6 @@
 # The Library
 
-One window for everything reusable, with pictures: what Orrun FX ships (lighting, smoke, fire and weather, moving clouds, terrains, rocks, scenes,
+One window for everything reusable, with pictures: what Orrastra ships (lighting, smoke, fire and weather, moving clouds, terrains, rocks, scenes,
 smart materials), the free materials of Poly Haven and ambientCG, skies, node assets, and what you saved.
 
 ## In the app
@@ -40,7 +40,7 @@ smart materials), the free materials of Poly Haven and ambientCG, skies, node as
 
 ## Where things are
 
-Your library is `%LOCALAPPDATA%\orrun-fx\library` on Windows and `~/.local/share/orrun-fx/library` on Linux
+Your library is `%LOCALAPPDATA%\Orrastra\library` on Windows and `~/.local/share/orrastra/library` on Linux
 (`ORRUNFX_LIBRARY_DIR` moves it). Each asset is a folder: `asset.json` and `v1`, `v2`, ... which never change once
 written. The index beside them is only a cache and is made again when it is missing.
 

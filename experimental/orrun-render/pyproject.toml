@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "orrunrender"
 version = "0.1.0"
-description = "Orrun Render (experimental): a GPU path tracer for the unified brick field, on Slang (Vulkan) and NVIDIA Warp"
+description = "Orrastra Render (experimental): a GPU path tracer for the unified brick field, on Slang (Vulkan) and NVIDIA Warp"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"

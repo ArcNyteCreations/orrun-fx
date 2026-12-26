@@ -1,9 +1,9 @@
-"""FR3: Orrun Render reads the U1 brick store (orrunrender.field_store) and its sharp-edge planes.
+"""FR3: Orrastra Render reads the U1 brick store (orrunrender.field_store) and its sharp-edge planes.
 
 The golden store (``tests/data/unified/golden-bricks``, written by U1's ``python -m orrunfx.unified.budget --golden``)
 holds the hard object at 48 cells with edge cells, four tile channels, a smooth subtract layer and an assembly
 placing it twice; ``expected.npz`` has what U1's own reader returns at 4000 points near the surface. The reader here
-imports no Orrun FX and must return the same."""
+imports no Orrastra and must return the same."""
 import json
 import shutil
 from pathlib import Path

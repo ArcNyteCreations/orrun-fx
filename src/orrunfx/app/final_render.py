@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render Image (F12) and Render Animation (Ctrl+F12): final renders with Orrun Render's film mode, in the app.
+"""Render Image (F12) and Render Animation (Ctrl+F12): final renders with Orrastra Render's film mode, in the app.
 
 What the viewport shows is read as one :class:`orrunfx.render.orrun.Shot` per frame (:func:`shot_from_view`): the
 cooked frame's objects, the displayed field or geometry, what is hidden, the Look Lit and Rendered use, the baked

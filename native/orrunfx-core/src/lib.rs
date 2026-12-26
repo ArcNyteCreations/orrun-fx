@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Orrun FX compiled core: CPU geometry kernels for the node graph (docs/NATIVE_CORE.md).
+//! Orrastra compiled core: CPU geometry kernels for the node graph (docs/NATIVE_CORE.md).
 //!
 //! Rules every kernel keeps:
 //! - It has a numpy twin in `orrunfx.core.native` that gives the SAME bits: same operations in the same

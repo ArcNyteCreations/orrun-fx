@@ -3,8 +3,8 @@
 
 Where things go:
 
-* the **components folder** (``ORRUNFX_COMPONENTS_HOME``, default ``%LOCALAPPDATA%\\orrun-fx\\components``
-  on Windows and ``~/.local/share/orrun-fx/components`` elsewhere) holds what setup downloads;
+* the **components folder** (``ORRUNFX_COMPONENTS_HOME``, default ``%LOCALAPPDATA%\\Orrastra\\components``
+  on Windows and ``~/.local/share/orrastra/components`` elsewhere) holds what setup downloads;
 * the **bundled folder** (``components`` beside ``orrunfx.exe``, or ``ORRUNFX_BUNDLED_COMPONENTS``) holds
   what the installer shipped; it is read only.
 
@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ..folders import app_dir
 from . import fetch
 from .manifest import Component, FileSpec, Manifest, load, platform_tokens
 
@@ -47,9 +48,9 @@ def components_home() -> Path:
     if env:
         return Path(env)
     if sys.platform.startswith("win"):
-        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "orrun-fx" / "components"
+        return app_dir(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "components"
     base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
-    return Path(base) / "orrun-fx" / "components"
+    return app_dir(base) / "components"
 
 
 def bundled_home() -> Path | None:
