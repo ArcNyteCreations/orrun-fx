@@ -533,7 +533,26 @@ _LIMITS: dict = {}
 
 
 def load_character(c: Character):
-    """The Character of a scene character, read from its package (cached by path and file time)."""
+    """The Character of a scene character: its package, with the skin weights painted on it (cached)."""
+    from ..character import weights
+
+    ch, rig = _package(c), getattr(c, "rig", None) or {}
+    if not weights.fits(ch, rig):
+        return ch
+    key = (id(ch), weights.stamp(rig))
+    out = _PAINTED.get(key)
+    if out is None or out.as_made is not ch:
+        if len(_PAINTED) > 8:
+            _PAINTED.clear()
+        out = _PAINTED[key] = weights.painted(ch, rig)
+    return out
+
+
+_PAINTED: dict = {}
+
+
+def _package(c: Character):
+    """The Character as its package has it (cached by path and file time)."""
     import os
 
     from ..character.core.package import read_character

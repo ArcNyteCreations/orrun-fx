@@ -13,6 +13,7 @@
 ``groups``  {name: [joint, ...]}: the animator's own groups of controls, besides the body's
 ``hidden``  [group, ...]: groups whose controls are not shown
 ``look``    {joint: {"shape", "size", "colour"}}: how a control is drawn
+``weights`` the skin shares painted over the body's own, and ``weight_locks`` [joint, ...] the bones no tool changes (weights.py)
 ``breath``  how it breathes on top of any pose (character/breath.py)
 
 Only what differs from the usual is kept: {} is a rig as it comes."""
@@ -26,7 +27,8 @@ LIMB = {"arm": ("uparm", "lowarm", "wrist"), "leg": ("upleg", "lowleg", "talocru
 OBJECT = "object:"
 AIM = 1.0  # forearms (shins) from the elbow (knee) to its aim
 SHAPES = ("body", "ring", "box", "dot", "diamond", "cross", "arrow")
-KEYS = ("locks", "order", "limbs", "groups", "hidden", "look", "breath", "constraints", "ik", "tracks", "shapes")
+KEYS = ("locks", "order", "limbs", "groups", "hidden", "look", "breath", "constraints", "ik", "tracks", "shapes",
+        "weights", "weight_locks")
 MOST = 256
 
 
@@ -133,6 +135,12 @@ def checked(v: Any) -> dict:
             row = {k: float(x[k]) for k in ("stiffness", "stretch") if x.get(k)} | ({} if x.get("limits", True) else {"limits": False})
             if row:
                 out["ik"][str(j)] = row
+    if v.get("weights"):
+        from .weights import checked as painted
+
+        out["weights"] = painted(v["weights"])
+    if v.get("weight_locks"):
+        out["weight_locks"] = sorted(names("weight_locks", v["weight_locks"]))
     if v.get("shapes"):
         out["shapes"] = {str(k): str(x) for k, x in _dict("rig shapes", v["shapes"]).items()}
     if v.get("tracks"):

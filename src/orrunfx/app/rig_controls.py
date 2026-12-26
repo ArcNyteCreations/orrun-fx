@@ -363,6 +363,8 @@ class RigControls:
     def set_on(self, on: bool) -> None:
         self.on = bool(on)
         self.tweening = False
+        if not self.on and self.painting():
+            self.w.weights.set_on(False)
         if not self.on:
             self._clear_flesh()
         self.w._refresh_handles()
@@ -412,7 +414,14 @@ class RigControls:
             except Exception as e:  # noqa: BLE001 - a package without a rig: say so, draw nothing
                 self.positions = {}
                 self.w.notice(f"{sel} can't be posed: {e}", 5000)
+        if self.painting():
+            return []  # the brush has the body
         return [RigGizmo(self)] if self.positions else []
+
+    def painting(self) -> bool:
+        """The skin weights of the body being posed are painted (weight_paint.py)."""
+        w = getattr(self.w, "weights", None)
+        return w is not None and w.on and w.win.selected == self.name
 
     def load(self, name: str, obj: dict | None = None) -> None:
         from ..character.core.rig import control
@@ -622,6 +631,8 @@ class RigControls:
     def _show_flesh(self) -> None:
         """Pose the body's flesh to the controls (a separate, light flesh solver; no cook). Built on a background
         thread the first time; a slow body is redrawn at most every few frames while dragging."""
+        if not self.closed and self.on and self.lim is not None and self.painting():
+            return self.w.weights.show()
         if self.closed or not (self.on and self.flesh_on and self.name and self.lim is not None):
             return
         sel = getattr(self.w, "selected", None)

@@ -437,6 +437,7 @@ class ContextMenus:
             self.sub(m, "Apply Pose", "armature_data", lambda s: [self.row(s, n, lambda n=n: r.apply_pose(n)) for n in names])
         self.put(m, None)
         self.sub(m, "Edit Person", "person", self.fill_person)
+        self.row(m, "Paint Skin Weights", lambda: w.weights.toggle(True), "brush_data", "Which bones carry which skin, blue to red, with a brush")
         self.row(m, "Leave Pose Mode", lambda: r.set_on(False))
         self.show(m, at)
 

@@ -767,6 +767,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     tris = look.live(tris)
                     veil = 0.5 if name in ghosts else 0.25 if name == self.selected else 0.0
                     own = {"rgb": look.rgb, "tint": (*(_rgb("char.clay") if name in ghosts else _rgb("active")), veil)}
+                if m.get("rgb") is not None:  # skin weights being painted
+                    own = {"rgb": m["rgb"]}
                 self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
                            **own, **self._film_material("clay"),
                            base=self._colour(base, "character", name, selected=name == self.selected,

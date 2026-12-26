@@ -52,6 +52,36 @@ Spline IK, Damped, Locked and plain Track To, Stretch To, Clamp To, Child Of, Ar
 Not built: Blender's Geometry Attribute constraint, and those for camera tracking (Camera Solver, Follow Track, Object Solver) and Alembic
 caches (Transform Cache).
 
+## Skin weights
+
+**Skin Weights** on the Pose page (also in the right-click menu of a body being posed, and in the command search) shows which skin
+follows which bone: blue follows the picked bone not at all, green half, red all the way. Pick a bone in the list, or point at the body
+and press **I**. The line under the list says which bones carry the skin under the mouse. A limb's joint stands for all the small
+twist bones along it.
+
+Drag on the body to paint. The skin moves with the pose as you paint it, so bend the joint first and brush the fold away.
+
+| Do | Mouse and keys |
+| --- | --- |
+| More, less of this bone | drag, Ctrl+drag (or **Add**, **Take away**) |
+| Bring it to an exact share | **Set**, with **Share** |
+| Even out all the bones there | Shift+drag (or **Smooth**) |
+| Size, strength | F, Shift+F and move, click to keep; [ and ] |
+| Both sides at once | X |
+| Call a stroke off, leave | Esc |
+
+The shares of a point always add up to one. A stroke stays on the skin it is joined to, so a finger's stroke never lands on the next
+finger; **Through** lifts that. **Lock this bone** keeps what a bone carries whatever is painted beside it.
+
+**This bone**: *Smooth*, *Levels* (nothing below, all above), *By distance* (the skin within reach of the bone, Blender's envelope),
+*Invert*, *Carry nothing* (Blender's Deform off: the bone it hangs from takes its skin), *As it came*. **The whole body**: *Mirror*,
+*Limit* (the strongest few bones, for games), *Clean*, *Undo all painting*.
+
+By command: `skin_weights` (what follows what), `weight_paint` (one stroke), `weight_tool` (the buttons, and `gradient` between two
+places), `rig_setup(weight_locks=...)`. Only the points that were changed are kept, in the scene, not in the person's file; the same
+person in another scene is as they came. With muscles and fat on, the flesh moves most of the skin itself and the weights carry the
+head, the hands and the feet. Clothes keep the weights they were made with.
+
 ## The joint list
 
 All joints as a list that opens and closes, each under the one it hangs from, in the colours of the controls. Type to search. A click picks

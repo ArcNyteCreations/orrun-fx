@@ -1618,7 +1618,7 @@ def a_pose(r, w):
         return
     op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel", "pin", "tween", "live", "bake",
                    "hold", "ghost", "accept", "switch", "turn", "page", "page", "page", "head", "hand", "breath",
-                   "lead", "lead", "joints"])
+                   "lead", "lead", "joints", "weights"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
         part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
@@ -1676,6 +1676,26 @@ def a_pose(r, w):
             t.find.setText(r.choice(["", "", "left", "thumb", "nothing like it"]))
             it = t.items[r.choice(list(t.items))]
             t.tree.setCurrentItem(it) if r.random() < 0.7 else it.setExpanded(not it.isExpanded())
+    elif op == "weights":  # the brush for the skin weights: a few strokes, a setting, a tool, and mostly away again
+        w.weights.toggle(True)
+        p, v = w.weights, w.viewport
+        for _ in range(r.randint(1, 3) if p.on else 0):
+            x, y = r.uniform(0.3, 0.7) * v.width(), r.uniform(0.15, 0.85) * v.height()
+            mods = r.choice([Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier])
+            QTest.mousePress(v, Qt.MouseButton.LeftButton, mods, QPoint(int(x), int(y)))
+            QTest.mouseMove(v, QPoint(int(x + r.uniform(-60, 60)), int(y + r.uniform(-60, 60))))
+            if r.random() < 0.2:
+                p.key(Qt.Key.Key_Escape, False)
+            QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=QPoint(int(x), int(y)))
+            p.key(r.choice([Qt.Key.Key_X, Qt.Key.Key_I, Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight]), False)
+        if p.on:
+            p.how = r.choice(["add", "subtract", "set", "smooth"])
+            p.pick(r.choice(p.net.joints))
+            if r.random() < 0.5:
+                p._run(*r.choice([("smooth", {"amount": 0.3}), ("mirror", {"side": r.choice("lr")}), ("limit", {"amount": 4}), ("restore", {}),
+                                  ("invert", {"joint": p.joint}), ("envelope", {"joint": p.joint})]))  # fmt: skip
+            if r.random() < 0.8:
+                p.toggle(False)
     elif op == "head":  # the face in its own window: a dot, a slider, a ready face, a mouth, blinks
         w.show_head()
         h = w.head_window

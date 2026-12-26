@@ -3032,7 +3032,8 @@
    "locks": "optional",
    "look": "optional",
    "name": "required",
-   "order": "optional"
+   "order": "optional",
+   "weight_locks": "optional"
   },
   "rig_snap": {
    "feature": "required",
@@ -3499,6 +3500,11 @@
   "skel_info": {
    "name": "required"
   },
+  "skin_weights": {
+   "at": "optional",
+   "joint": "optional",
+   "name": "required"
+  },
   "smoke_from_model": {
    "effect": "optional",
    "height": "optional",
@@ -3820,6 +3826,30 @@
    "node": "required",
    "speed": "optional",
    "use": "optional"
+  },
+  "weight_paint": {
+   "falloff": "optional",
+   "how": "optional",
+   "joint": "required",
+   "mirror": "optional",
+   "name": "required",
+   "path": "required",
+   "radius": "optional",
+   "strength": "optional",
+   "through": "optional",
+   "value": "optional"
+  },
+  "weight_tool": {
+   "amount": "optional",
+   "end": "optional",
+   "high": "optional",
+   "joint": "optional",
+   "low": "optional",
+   "name": "required",
+   "radius": "optional",
+   "side": "optional",
+   "start": "optional",
+   "tool": "required"
   },
   "weld_heat_tint": {
    "node": "required",

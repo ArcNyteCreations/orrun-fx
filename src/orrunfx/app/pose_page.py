@@ -185,17 +185,18 @@ class PosePage(QWidget):
     def reload(self) -> None:
         """Show the selected character: built anew when what there is to show changed, else only the numbers."""
         name, obj = self._thing()
-        rig = self.win.rig
-        about = (name, rig.on, rig.part, repr(obj.get("rig")) if obj else "", obj.get("limits") if obj else "", rig.name if rig.lim is not None else None,
+        rig, weights = self.win.rig, self.win.weights
+        about = (weights.on, weights.joint, name, rig.on, rig.part, repr(obj.get("rig")) if obj else "", obj.get("limits") if obj else "", rig.name if rig.lim is not None else None,
                  tuple(sorted(rig.led.items())), tuple(sorted(rig.follows.items())), tuple(rig.root4) if rig.part == "master" else ())
         if about == self._about and name is not None and self._typing():
             self.follow()
             return
-        at = self.scroll.verticalScrollBar().value() if self._about and self._about[0] == name else 0
+        at = self.scroll.verticalScrollBar().value() if self._about and self._about[2] == name else 0
         self._about = about
         self.turn_rows, self.sliders = {}, {}
-        self.joints.setParent(self)
-        self.joints.hide()
+        for tree in (self.joints, weights.tree):
+            tree.setParent(self)
+            tree.hide()
         page = QWidget()
         page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lay = QVBoxLayout(page)
@@ -208,7 +209,9 @@ class PosePage(QWidget):
         else:
             self.who.setText(name)
             self._tools()
-            if rig.on and rig.name == name and rig.lim is not None:
+            if rig.painting() and weights.net is not None:
+                weights.section(self)
+            elif rig.on and rig.name == name and rig.lim is not None:
                 self._map(obj)
                 if rig.part == "master":
                     self._whole()
@@ -220,7 +223,8 @@ class PosePage(QWidget):
                 self._limits(obj)
             else:
                 self.lay.addWidget(_faint("Switch the controls on to pose the body with the mouse or by numbers."))
-            rig_lens.fill(self.win, name, obj, self.lay)
+            if not rig.painting():
+                rig_lens.fill(self.win, name, obj, self.lay)
         self.lay.addStretch(1)
         old = self.scroll.takeWidget()
         self.scroll.setWidget(page)
@@ -267,6 +271,9 @@ class PosePage(QWidget):
         self._row(_button("Head…", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.show_head(rig.name or self.win.selected), "rig_head"),
                   _button("Hands…", "The hands in a window of their own: a dot on every knuckle, sliders and ready shapes", lambda: self.win.show_hand(), "rig_hands"),
                   _button("Breathing…", "How they breathe, on top of any pose: asleep to gasping, held breaths, sighs", lambda: self.win.show_breath(rig.name or self.win.selected), "rig_breath"))
+        paint = _button("Skin Weights", "Show which skin follows which bone, blue to red, and paint it", self.win.weights.toggle, "rig_weights", rig.painting())
+        paint.setEnabled(rig.on)
+        self._row(paint)
 
     def _map(self, obj: dict) -> None:
         rig, lim = self.win.rig, self.win.rig.lim

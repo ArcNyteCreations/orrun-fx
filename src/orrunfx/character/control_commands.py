@@ -12,11 +12,12 @@ from . import constraints as CO
 from . import controls as CT
 from . import rig_settings as RS
 from .bone_commands import BONE_COMMANDS, BONE_READS, BoneCommands
+from .weight_commands import WEIGHT_COMMANDS, WEIGHT_READS, WeightCommands
 
 CONTROL_COMMANDS = ("list_controls", "pose_joint", "pose_hand", "pose_foot", "limb_ik", "limb_aim", "rig_setup", "character_breathing", "breathing_at",
-                    *BONE_COMMANDS)  # fmt: skip
+                    *BONE_COMMANDS, *WEIGHT_COMMANDS)  # fmt: skip
 SNAP = 1e-3  # frames
-CONTROL_READS = ("list_controls", "breathing_at", *BONE_READS)
+CONTROL_READS = ("list_controls", "breathing_at", *BONE_READS, *WEIGHT_READS)
 
 
 def _err(msg: str):
@@ -35,7 +36,7 @@ def _number(what: str, v, lo: float, hi: float) -> float:
     return x
 
 
-class ControlCommands(BoneCommands):
+class ControlCommands(BoneCommands, WeightCommands):
     """Mixed into Engine beside AnimTools."""
 
     if TYPE_CHECKING:
@@ -72,7 +73,7 @@ class ControlCommands(BoneCommands):
                 "hands": {s: CT.read_hand(lim, q, s) for s in "lr" if CT.has_hand(lim, s)},
                 "feet": {s: round(CT.read_roll(lim, q, s), 2) for s in "lr" if CT.has_foot(lim, s)},
                 "hand_shapes": list(CT.SHAPES), "limbs": self._limbs(c, lim, f, q, _root), "limits": c.limits,
-                "rig": {k: v for k, v in c.rig.items() if k not in ("tracks", "shapes")}}  # fmt: skip
+                "rig": {k: v for k, v in c.rig.items() if k not in ("tracks", "shapes", "weights")}}  # fmt: skip
 
     # -- posing ---------------------------------------------------------------------------------------------------
     def pose_joint(
@@ -261,12 +262,13 @@ class ControlCommands(BoneCommands):
         return {"name": name, "frame": float(frame), "keys": n, "limb": limb, **self._limbs(c, lim, f, q, root)[limb]}
 
     def rig_setup(self, name: str, locks: dict | None = None, order: dict | None = None, groups: dict | None = None,
-                  hidden: list | None = None, look: dict | None = None, limits: str = "") -> dict[str, Any]:  # fmt: skip
+                  hidden: list | None = None, look: dict | None = None, limits: str = "",
+                  weight_locks: list | None = None) -> dict[str, Any]:  # fmt: skip
         """Set the controls of character ``name`` up; what is left out stays. ``locks`` {joint: [degree of freedom, ...]} that no
         drag turns ([] unlocks), ``order`` {joint: "XYZ"...} for typed X, Y, Z angles, ``groups`` {name: [joint, ...]} of your own
         ([] removes one), ``hidden`` [group, ...] not shown, ``look`` {joint: {"shape", "size", "colour"}} of a control ({}: as
         usual), ``limits`` "warn" (past what a body can do is shown in red, nothing is changed), "stop" (poses are kept inside) or
-        "off". One undo step."""
+        "off", ``weight_locks`` [joint, ...] whose skin weights no painting changes. One undo step."""
         c, lim, _s = self._tools_on(name)
         turns = {j: {d for k, d in CT.dofs_at(lim, j)} for j in dict.fromkeys(j for j, _d in lim.dofs)}
         for what, given in (("locks", locks), ("order", order), ("look", look)):
@@ -287,11 +289,15 @@ class ControlCommands(BoneCommands):
                 rig[k] = {j: v for j, v in {**rig.get(k, {}), **given}.items() if v}
         if hidden is not None:
             rig["hidden"] = list(hidden)
+        if weight_locks is not None:
+            if bad := [j for j in weight_locks if j not in lim.sk.joints]:
+                raise _err(f"weight_locks: no joint {bad[0]!r}")
+            rig["weight_locks"] = list(weight_locks)
         fields: dict[str, Any] = {"rig": rig}
         if limits:
             fields["limits"] = limits
         self._tools_write(f"set up the rig of {name}", c, **fields)
-        return {"name": name, "rig": c.rig, "limits": c.limits}
+        return {"name": name, "rig": {k: v for k, v in c.rig.items() if k != "weights"}, "limits": c.limits}
 
     # -- breathing (character/breath.py) ----------------------------------------------------------------------------
     def breathing_at(self, name: str, frame: float = 0.0) -> dict[str, Any]:

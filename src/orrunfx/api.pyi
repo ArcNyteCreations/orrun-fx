@@ -3580,13 +3580,13 @@ def limb_aim(name: str, limb: str, to: list | None = None, turn: float | None = 
     [group: anim; changes the scene (undoable)]
     """
 
-def rig_setup(name: str, locks: dict | None = None, order: dict | None = None, groups: dict | None = None, hidden: list | None = None, look: dict | None = None, limits: str = '') -> dict[str, Any]:
+def rig_setup(name: str, locks: dict | None = None, order: dict | None = None, groups: dict | None = None, hidden: list | None = None, look: dict | None = None, limits: str = '', weight_locks: list | None = None) -> dict[str, Any]:
     """
     Set the controls of character ``name`` up; what is left out stays. ``locks`` {joint: [degree of freedom, ...]} that no
     drag turns ([] unlocks), ``order`` {joint: "XYZ"...} for typed X, Y, Z angles, ``groups`` {name: [joint, ...]} of your own
     ([] removes one), ``hidden`` [group, ...] not shown, ``look`` {joint: {"shape", "size", "colour"}} of a control ({}: as
     usual), ``limits`` "warn" (past what a body can do is shown in red, nothing is changed), "stop" (poses are kept inside) or
-    "off". One undo step.
+    "off", ``weight_locks`` [joint, ...] whose skin weights no painting changes. One undo step.
 
     [group: anim; changes the scene (undoable)]
     """
@@ -3651,6 +3651,41 @@ def bone_constraints(name: str, joint: str = '') -> dict[str, Any]:
     The constraints on the bones of character ``name`` (or on one ``joint``), in the order they work: {id, joint, type, label,
     ``values`` of every setting, ``keyed`` settings, ``problem``: why it does nothing, or ""}. Also ``types``: every kind there is
     with its settings and what each takes.
+
+    [group: anim; reads only]
+    """
+
+def weight_paint(name: str, joint: str, path: list, radius: float = 0.03, value: float = 1.0, strength: float = 1.0, how: str = 'add', falloff: str = 'smooth', mirror: bool = False, through: bool = False) -> dict[str, Any]:
+    """
+    Paint how much of the skin of character ``name`` follows the bone ``joint``: one brush stroke along ``path`` [[x, y, z], ...] on the
+    skin of the rest pose (skin_weights tells where that is), ``radius`` metres wide. ``how``: "add" or "subtract" ``value`` (0 to 1), "set"
+    to it, or "smooth" (evens out every bone's shares there). A limb's joint stands for all the twist bones along it. ``strength`` 0 to 1 is how much of that happens in the middle of the brush,
+    ``falloff`` how it fades: smooth, linear, sharp or flat. ``mirror`` does the same on the other side. The stroke stays on the skin it
+    is connected to, so it does not jump to the next finger, unless ``through``. Every point's shares go on adding up to one; locked bones
+    keep theirs. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def weight_tool(name: str, tool: str, joint: str = '', amount: float | None = None, side: str = 'l', low: float = 0.0, high: float = 1.0, radius: float = 0.05, start: list | None = None, end: list | None = None) -> dict[str, Any]:
+    """
+    Change the skin weights of character ``name`` everywhere at once. ``tool``:
+    "smooth" evens them out (``amount`` 0 to 1; where ``joint`` has skin, or all over); "mirror" copies ``side`` ("l" or "r") onto the
+    other; "clean" drops shares below ``amount`` (default 0.01); "limit" leaves every point its ``amount`` strongest bones (default 4);
+    "levels" stretches ``joint``'s shares so that ``low`` becomes 0 and ``high`` 1, with ``amount`` as gamma; "invert" turns ``joint``'s round;
+    "envelope" gives ``joint`` the skin within ``radius`` metres of its bone, fading out at twice that; "gradient" blends ``joint``'s skin
+    from ``high`` at ``start`` to ``low`` at ``end`` (rest positions); "release" stops ``joint`` from carrying skin (Blender's Deform off) and
+    hands it to its parent; "restore" brings back how the body came (``joint``, or everything). Locked bones keep theirs. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def skin_weights(name: str, joint: str = '', at: list | None = None) -> dict[str, Any]:
+    """
+    Which bones carry the skin of character ``name``: per bone how many ``points`` follow it, their ``weight`` (all shares added
+    up), and where they lie at rest (``low``, ``high``). With ``joint`` only that bone and the twist bones along it, as one, plus its ``strongest`` points (rest
+    positions). ``at`` [x, y, z] (at rest): the shares of the skin nearest there. Also ``painted``, how many points differ from how
+    the body came, and ``locked`` bones.
 
     [group: anim; reads only]
     """

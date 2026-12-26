@@ -152,6 +152,7 @@ from .pattern_editor import PatternEditor
 from .object_ops import ObjectOps
 from .object_pick import joint_word
 from .rig_controls import RigControls
+from .weight_paint import WeightPaint
 from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .object_list import Load, ObjectList
@@ -786,6 +787,7 @@ class MainWindow(QMainWindow):
         self.loose = LooseObjects(self)  # lamps and cameras: clicked, listed, renamed and deleted like objects
         self.menus = ContextMenus(self)  # every right-click menu of the view, the list and the nodes
         self.ops = ObjectOps(self)  # G, R, S, Shift+D, I and the list, on whole objects
+        self.weights = WeightPaint(self)  # and the brush for its skin weights
         self.rig = RigControls(self)  # the Pose tool: controls on the selected character's body
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
@@ -5729,6 +5731,7 @@ class MainWindow(QMainWindow):
                 (2, "Change a person's hair or beard", "Styles, length, curl, color, beard and brows"),
                 (3, "Make a person walk, sit or move", "Ready motions and poses, walk there, sit there, look there"),
                 (5, "Put armor on a person", "Ready plate armors, metals and the shape of each piece"))],
+            Entry("Paint skin weights: which bones carry which skin", "Person", self.paint_weights, hint="Weight colors on the body, a brush, smooth, mirror, limit"),
             Entry("Breathing window: how a person breathes", "Person", lambda: self.show_breath(), hint="Asleep to gasping, held breaths, sighs, tired from running"),
             Entry("Hand window: pose a person's hands", "Person", lambda: self.show_hand(), hint="A dot on every knuckle, sliders and ready shapes"),
             Entry("Head window: change a person's face or give them a line", "Person", lambda: self.show_head(), hint="Dots and sliders on the face, expressions, talking, blinks"),
@@ -6644,6 +6647,15 @@ class MainWindow(QMainWindow):
             self.head_window = HeadWindow(self)
         people = [c.name for c in self.engine.scene.characters]
         self.head_window.open(name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None))
+
+    def paint_weights(self, name: str | None = None) -> None:
+        """The brush for the skin weights of ``name``, or of whoever is picked."""
+        people = [c.name for c in self.engine.scene.characters]
+        name = name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None)
+        if name is None:
+            return self.notice("Pick a person first: their skin weights are painted on them", 4000)
+        self.pose_character(name)
+        self.weights.toggle(True)
 
     def show_breath(self, name: str | None = None) -> None:
         """The floating window for how a person breathes."""
