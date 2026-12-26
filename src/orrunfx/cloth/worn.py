@@ -401,7 +401,7 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
     :class:`Stopped` when ``tell`` returns True. A shape sewn before is used again when only the pose changed."""
     from ..core.simulation import default_device
     from ..solvers.character import SKIN_FRICTION, character_frames
-    from ..solvers.skin_folds import parted, room_for
+    from ..solvers.skin_folds import mittens, parted, room_for
     from ..scene.scene import PoseKey
 
     c = person(scene, r)
@@ -422,7 +422,8 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
         rest = old["rest"]
         gaps = dict(old.get("gaps", {}))
     else:
-        still = (np.zeros(1), rest_frames[:1], tris, SKIN_FRICTION)
+        gloved, gloved_tris, _ = mittens(rest_frames[:1], tris, rest_frames[0])
+        still = (np.zeros(1), gloved, gloved_tris, SKIN_FRICTION)
         s = _stage(scene, r, still, None)
         sew = max((g.sew_time for g in s.garments), default=0.0)
         rest, gaps = _run(s, sew + SETTLE + MOST_SETTLE, lambda a: tell(a * half, "sewing it on"), sew + SETTLE)

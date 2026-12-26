@@ -326,7 +326,8 @@ that it does not shrink), and it gets its thickness (`solidify`, with Blender's 
 **Where a pose closes on itself** (`solvers/skin_folds.py`). Lower the arms and the skin of the armpit shuts on the sleeve. A body that
 only does as it is told catches the cloth there and the solver never arrives, so the skins are drawn back just as far as the cloth needs, the
 flesh there is held by springs instead of fixed (`FLESH`), and the few triangles right in the crease are left out. Cloth in such a fold lies
-between two skins, out of sight.
+between two skins, out of sight. Hands wear smooth mittens while cloth is near them (the hull of the hand), so a skirt isn't caught between
+fingers.
 
 ### Tailoring
 

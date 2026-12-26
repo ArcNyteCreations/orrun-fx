@@ -47,3 +47,38 @@ def test_skin_that_already_cuts_through_skin_is_not_let_go():
     x = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0.2, 0.2, -0.5], [0.3, 0.2, 0.5], [0.2, 0.3, 0.5], [3, 3, 3], [4, 3, 3], [3, 4, 3]], float)
     hit = F._crossed(x, np.arange(9).reshape(3, 3), np.ones(9, bool))
     assert hit[:6].all() and not hit[6:].any()
+
+
+def test_a_hand_wears_a_smooth_mitten():
+    from scipy.spatial import ConvexHull
+
+    def arms(bend):  # a trunk with a bar each side that ends in two fingers
+        p, t = [], []
+        for x0, x1, y in ((-0.2, 0.2, 0.0), (0.15, 0.42, 0.0), (0.38, 0.5, 0.03), (0.38, 0.5, -0.03), (-0.42, -0.15, 0.0), (-0.5, -0.38, 0.03), (-0.5, -0.38, -0.03)):
+            a, ta = slab(0.0, 9)
+            a = a * [(x1 - x0) / 0.4, 0.05, 0.2] + [(x0 + x1) / 2, y * (1 + bend * (abs(a[:, :1]) > 0)[:, 0].mean()), 0.0]
+            t.append(ta + sum(len(q) for q in p))
+            p.append(a)
+        return np.concatenate(p), np.concatenate(t)
+
+    rest, tris = arms(0.0)
+    frames = np.stack([rest, arms(0.5)[0]])
+    out, t, r = F.mittens(frames, tris, rest)
+    n = len(rest)
+    np.testing.assert_array_equal(out[:, :n], frames)
+    np.testing.assert_allclose(out[0, n:], r[n:])
+    assert out.shape[1] == len(r) == n + 2 * len(F._globe()[0])
+    for f, x in enumerate(out):
+        tip = frames[f][rest[:, 0] > 0.42]
+        e = ConvexHull(x[n:n + (len(r) - n) // 2]).equations
+        assert (tip @ e[:, :3].T + e[:, 3]).max() < 0.003  # the fingers are inside
+        tr = t[(t >= n).all(1)]
+        a, b, c = (x[tr[:, k]] for k in range(3))
+        assert np.einsum("ij,ij->i", a - x[n:].mean(0), np.cross(b - x[n:].mean(0), c - x[n:].mean(0))).sum() > 0  # facing out
+    assert not (rest[t[(t < n).all(1)]][:, :, 0] > 0.45).all(1).any()  # and the hand itself is not met
+
+
+def test_a_body_without_arms_keeps_its_shape():
+    rest, tris = slab(0.0)
+    out, t, r = F.mittens(rest[None], tris, np.zeros_like(rest))
+    assert out.shape[1] == len(rest) and len(t) == len(tris)

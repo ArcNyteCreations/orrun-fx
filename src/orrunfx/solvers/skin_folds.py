@@ -16,6 +16,7 @@ ROOM = 0.012  # [m] kept between two skins that close on each other: a sleeve an
 DEEPEST = 0.05  # [m] skins further into each other than this are left: that is a pose to fix, not a fold
 HANDS = 0.78  # at rest the arms stand out from the body: this far out along their reach and on is hand
 THIN = 0.035  # [m] parts thinner than this keep their shape
+CUFF = 0.03  # the arm reaches this much further into its mitten, so nothing slips in between
 ROUNDS = 2
 EVEN = 12  # rounds of evening out the direction
 FLESH = 2.0e5  # [Pa/m] how hard soft flesh pushes back: about 8 kPa stiff and 4 cm deep
@@ -96,6 +97,69 @@ def _crossed(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
     return hit
 
 
+def _globe(rings: int = 32, turns: int = 48) -> tuple[np.ndarray, np.ndarray]:
+    """Directions all round (N, 3) and the triangles between them, facing out."""
+    a = np.pi * np.arange(1, rings) / rings
+    b = 2.0 * np.pi * np.arange(turns) / turns
+    p = np.stack([np.repeat(np.cos(a), turns), np.outer(np.sin(a), np.cos(b)).ravel(), np.outer(np.sin(a), np.sin(b)).ravel()], 1)
+    p = np.concatenate([p, [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]]])
+    i = np.arange((rings - 1) * turns).reshape(rings - 1, turns)
+    j = np.roll(i, -1, axis=1)
+    top, end = np.full(turns, len(p) - 2), np.full(turns, len(p) - 1)
+    t = np.concatenate([np.stack([i[:-1], i[1:], j[1:]], -1).reshape(-1, 3), np.stack([i[:-1], j[1:], j[:-1]], -1).reshape(-1, 3),
+                        np.stack([top, i[0], j[0]], 1), np.stack([end, j[-1], i[-1]], 1)])  # fmt: skip
+    return p, t
+
+
+def mittens(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The body with each hand in a smooth mitten: ``(frames, triangles, rest)`` with the mittens' points after the skin's.
+
+    Cloth between fingers that close on each other or on a leg has nowhere to go, and coarse cloth can't follow a finger anyway, so
+    cloth meets the hull of the hand. A body whose arms don't stand out at ``rest`` (no hands to find) comes back as it was."""
+    from scipy.spatial import ConvexHull
+
+    frames, rest, tris = np.asarray(frames), np.asarray(rest, float), np.asarray(tris, int)
+    x = rest[:, 0] - np.median(rest[:, 0])
+    reach = np.abs(x).max()
+    used = np.zeros(len(rest), bool)
+    used[tris.ravel()] = True
+    way, round_ = _globe()
+    more, extra, base = [], [], []
+    drop = np.zeros(len(tris), bool)
+    n = len(rest)
+    for side in (1.0, -1.0):
+        ids = np.flatnonzero(used & (side * x > HANDS * reach))
+        r = rest[ids]
+        if len(ids) < 20 or np.ptp(r[:, 1:], axis=0).max() > 0.5 * reach:  # not the end of an arm
+            continue
+        mid = r.mean(0)
+        _, size, axes = np.linalg.svd(r - mid, full_matrices=False)
+        if size[2] < 1e-6:
+            continue
+        axes = axes * np.array([[1.0], [1.0], [np.sign(np.linalg.det(axes))]])
+        d = (way * size) @ axes  # spread along the hand as evenly as round it
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+
+        def glove(p: np.ndarray, r=r, mid=mid, d=d) -> np.ndarray:
+            c = p.mean(0)
+            u, _, v = np.linalg.svd((r - mid).T @ (p - c))
+            u[:, 2] *= np.sign(np.linalg.det(u @ v))
+            e = ConvexHull(p).equations
+            towards = (d @ (u @ v)) @ e[:, :3].T  # (N, faces)
+            t = np.where(towards > 1e-9, -(e[:, :3] @ c + e[:, 3]) / np.maximum(towards, 1e-9), np.inf).min(1)
+            return c + (d @ (u @ v)) * t[:, None]
+
+        base.append(glove(r))
+        more.append(np.stack([glove(np.asarray(f, float)[ids]) for f in frames]))
+        extra.append(round_ + n)
+        n += len(way)
+        drop |= (side * x[tris] > (HANDS + CUFF) * reach).all(1)
+    if not more:
+        return frames, tris, rest
+    return (np.concatenate([frames, *[m.astype(frames.dtype) for m in more]], axis=1), np.concatenate([tris[~drop], *extra]),
+            np.concatenate([rest, *base]))
+
+
 def room_for(garments) -> float:
     """The room these garments need in a fold: cloth of coarse triangles can't bend into a tight gap."""
     return max([ROOM, *(0.7 * float(g.resolution) for g in garments)])
@@ -107,13 +171,15 @@ def parted(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float =
 
     Also returns the triangles to collide with: right in the crease the skins can't be parted without turning inside out, and
     cloth between them would still be caught, so that little patch, always out of sight, is left open. And the points (V,) that are
-    drawn back at some time: there the solver lets the flesh give (``FLESH``), so a bunched sleeve can push for more."""
+    drawn back at some time: there the solver lets the flesh give (``FLESH``), so a bunched sleeve can push for more. Hands come
+    back in :func:`mittens`, whose points follow the skin's."""
     from scipy.sparse import coo_matrix
 
-    tris = np.asarray(tris, int)
+    skin = len(rest)
+    frames, tris, rest = mittens(frames, tris, rest)
     thick = _cast(_through, rest, _normals(rest, tris), tris)
     out_x = np.abs(rest[:, 0] - np.median(rest[:, 0]))
-    thin = (thick < THIN) | (out_x > HANDS * out_x.max())
+    thin = (thick < THIN) | (out_x > HANDS * out_x.max()) | (np.arange(len(rest)) >= skin)
     base = _give(rest, _normals(rest, tris), tris, room, thin)
     base[base > 0.5 * room] = np.inf  # always inside: the lining of the mouth, the backs of the eyes
     base[thin] = np.inf  # hands closing hold no cloth, and drawn in they would turn inside out
