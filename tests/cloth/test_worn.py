@@ -359,3 +359,87 @@ def test_a_cloak_goes_over_plate_armor_and_a_gambeson_under_it(engine):
     assert W.key_of(engine.scene, W.record_of(engine.scene, "Ann")) != was
     engine.dress("a quilted canvas gambeson, a wool cloak", character="Ann", resolution=0.05)
     assert not W.over_armor(engine.scene, W.record_of(engine.scene, "Ann"))
+
+
+def test_what_happens_in_the_shot_does_not_ask_for_a_new_fitting(engine, still):
+    tunic(engine)
+    engine.create_object("rigid_box", "Crate", position=[3.0, 0.0, 0.5])
+    engine.fit_outfit("Ann")
+    engine.drag("Ann_outfit_top", "front:0:2", [[0.0, 1.0, 0.0, 0.9], [1.0, 1.2, 0.0, 0.9]])
+    engine.attach("Ann_outfit_top", "front:0:4", release=1.0)
+    engine.attach("Ann_outfit_top", "back:0:4", target="Crate")
+    assert engine.list_worn()[0]["state"] == "fitted"
+    still.clear()
+    engine.fit_outfit("Ann", again=True)
+    assert still and not still[-1].attachments  # none of them is there while it is sewn
+    engine.attach("Ann_outfit_top", "front:0:6")  # held all along: that changes how it hangs
+    assert engine.list_worn()[0]["state"] == "new"
+
+
+def test_a_failed_fitting_leaves_no_stopped_simulation(engine, still, monkeypatch):
+    tunic(engine)
+
+    class Sim:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    engine.sim = Sim()
+
+    def run(*a, **k):
+        raise RuntimeError("too close")
+
+    monkeypatch.setattr(W, "_run", run)
+    with pytest.raises(CommandError, match="too close"):
+        engine.fit_outfit("Ann")
+    assert engine.sim is None
+
+
+def test_fitting_without_zozo_says_so(engine, monkeypatch):
+    from orrunfx.solvers import cloth_zozo
+
+    monkeypatch.setattr(cloth_zozo, "available", lambda: (False, "it is not installed"))
+    with pytest.raises(RuntimeError, match="needs the ZOZO cloth solver: it is not installed"):
+        W._run(Scene(), 1.0, lambda share: False)
+
+
+def test_a_name_somebody_else_wears_is_refused(engine, package):
+    engine.create_object("character", "Bea", package=package, tier="far", position=[-1.0, 0.0, 0.0])
+    tunic(engine, name="guard")
+    with pytest.raises(CommandError, match="'guard' is what 'Ann' wears"):
+        engine.dress("a wool tunic", character="Bea", name="guard")
+    with pytest.raises(CommandError, match="'guard' is what 'Ann' wears"):
+        engine.dress("a wool tunic", name="guard")
+    assert [r["character"] for r in engine.scene.outfits] == ["Ann"]
+
+
+def test_an_outfit_file_keeps_settings_and_a_moved_zipper(engine, tmp_path):
+    top = {"kind": "top", "name": "jacket", "opening": "front", "closure": "zipper"}
+    engine.dress(outfit={"name": "o", "resolution": 0.05, "pieces": [top, {"kind": "skirt"}]}, character="Ann")
+    jacket = next(g for g in engine.scene.garments if g.name == "o_jacket")
+    was = jacket.closures[0]["a_edge"]
+    p = next(q for q in jacket.panels if q.name == jacket.closures[0]["a"])
+    engine.insert_pattern_point("o_jacket", p.name, 0, 0.5)
+    engine.set_closure("o_jacket", opens=[1.0, 2.0])
+    skirt = next(g for g in engine.scene.garments if g.name == "o_skirt")
+    skirt.resolution, skirt.tear = 0.04, 1.0
+    engine.save_outfit("Ann", str(tmp_path / "a.outfit.json"))
+    engine.take_off_outfit("Ann")
+    assert not engine.scene.snaps
+    engine.load_outfit(str(tmp_path / "a.outfit.json"), "Ann")
+    jacket, skirt = (next(g for g in engine.scene.garments if g.name.endswith(n)) for n in ("_jacket", "_skirt"))
+    assert (skirt.resolution, skirt.tear) == (0.04, 1.0)
+    c = jacket.closures[0]
+    assert c["a_edge"] == was + 1 and c["opens"] == [1.0, 2.0]
+    assert set(c["snaps"]) == {n.name for n in engine.scene.snaps}
+
+
+def test_names_and_bindings_reach_every_kind_of_piece(engine):
+    pieces = [{"kind": "skirt", "name": "petticoat", "hem": "ragged"}, {"kind": "pants", "name": "hose", "binding": "leather"}]
+    for piece in pieces:
+        engine.dress(outfit={"name": "o", "resolution": 0.05, "pieces": [piece]}, character="Ann")
+        g = engine.scene.garments[0]
+        assert g.name == f"o_{piece['name']}" and bool(g.bindings) == ("binding" in piece)
+    with pytest.raises(CommandError, match="belt takes no name"):
+        engine.dress(outfit={"name": "o", "pieces": [{"kind": "belt", "name": "sash"}]}, character="Ann")

@@ -662,6 +662,11 @@ def transform_panel(garment, panel: str, matrix, about=(0.0, 0.0), offset=(0.0, 
             f.u, f.v = tr(f.u, f.v)
         if f.to is not None and f.to[0] == panel:
             f.to = (panel, *tr(f.to[1], f.to[2]))
+    for closure in getattr(garment, "closures", None) or ():  # and where buttons with an opening time go through
+        through = (closure.get("held") or {}).get("fasteners") or {}
+        for n, to in through.items():
+            if to[0] == panel:
+                through[n] = [panel, *tr(to[1], to[2])]
 
     def move(w: str) -> str:  # tacks at points inside the panel go along (edge points follow by themselves)
         if "@" in w and ":" not in w and w.partition("@")[0] == panel:

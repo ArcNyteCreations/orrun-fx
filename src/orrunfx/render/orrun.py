@@ -603,7 +603,7 @@ def _cloth(b: _Builder) -> None:
         tris = np.asarray(c["triangles"], np.int64)
         g = next((g for g in b.shot.scene.garments if g.name == name), None) if c.get("kind") == "garment" else None
         is_mail = g is not None and any(sheet(p.material).lock for p in g.panels)
-        if g is not None and (g.solidify or g.subdivisions or g.render_stitches or is_mail) and _finished_cloth(b, name, g, c):
+        if g is not None and (g.solidify or g.subdivisions or g.render_stitches or is_mail or g.quilt or g.bindings or g.closures) and _finished_cloth(b, name, g, c):
             continue
         for panel, fabric, ids in c["panels"]:
             ids = np.asarray(ids, np.int64)

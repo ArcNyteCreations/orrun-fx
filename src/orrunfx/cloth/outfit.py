@@ -269,6 +269,8 @@ def _construction(p: Piece) -> None:
         raise OutfitError(f"{what}: a ragged hem is for tops, plain skirts and capes")
     if p.around and p.kind != "cape":
         raise OutfitError(f"{what}: only a cape goes around")
+    if p.kind == "belt" and (p.name or p.binding):
+        raise OutfitError(f"{what}: a belt takes no name and no binding")
     if p.closure != "none" and p.opening == "none":
         raise OutfitError(f"{what}: a {p.closure} closure needs opening 'front'")
     if p.sides == "open" and (p.sleeves != "none" or p.opening != "none"):
@@ -905,7 +907,7 @@ def _skirt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
     back = _wrap_panel("back", outline, mat, f, False, R0, apex, h, z_top)
     seams = [Seam("front", E["side_p"], "back", E["side_n"]), Seam("front", E["side_n"], "back", E["side_p"])]
     _orient([front, back], seams)
-    g = Garment(f"{o.name}_skirt", [front, back], seams, resolution=o.resolution, sew_time=0.5)
+    g = Garment(f"{o.name}_{p.name or 'skirt'}", [front, back], seams, resolution=o.resolution, sew_time=0.5)
     out.garments.append(g)
     # waistband: the waist (all but its corners, which the side seams close) is pinned to the waist
     # and gathered in to it while sewing, like a drawstring
@@ -1060,7 +1062,7 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
     _orient(panels, seams)
     # the cloth between the legs has to fold through the gap between the thighs: coarser triangles than
     # this lock up there while the waistband draws in
-    g = Garment(f"{o.name}_pants", panels, seams, resolution=min(o.resolution, PANTS_MAX_RES), sew_time=0.8)
+    g = Garment(f"{o.name}_{p.name or 'pants'}", panels, seams, resolution=min(o.resolution, PANTS_MAX_RES), sew_time=0.8)
     for lo_b, hi_b in f.crotch_blends:  # the first that doesn't lay the cloth through itself (it depends on how the mesh's rows fall)
         for pn, rings, seat_ring, hip_ring in laid:
             pn.rings = [*rings, (L + lo_b, *seat_ring), (L + hi_b, *hip_ring)]
@@ -1100,7 +1102,7 @@ def _cape(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, torso_box: s
     top = [(rho_t * math.sin(a), apex - rho_t * math.cos(a)) for a in np.linspace(phi, -phi, n_arc + 1)]
     outline = hem + top
     panel = _wrap_panel("cape", outline, mat, f, False, R0, apex, h_c, z_top)
-    g = Garment(f"{o.name}_cape", [panel], [], resolution=o.resolution, sew_time=0.0)
+    g = Garment(f"{o.name}_{p.name or 'cape'}", [panel], [], resolution=o.resolution, sew_time=0.0)
     out.garments.append(g)
     first_top = n_arc + 1  # edges from top[0] to top[-1]
     for e in range(first_top, first_top + n_arc):
@@ -1325,9 +1327,14 @@ def build(o: Outfit, f: Frame | None = None) -> tuple[list[AnimatedBox], Built]:
     under = 0.0  # radius of the widest sleeve so far
     for p in sorted(o.pieces, key=lambda p: ORDER[p.kind]):
         if p.kind == "skirt":
-            (tailor.pleated_skirt if p.pleats != "none" else _skirt)(o, p, f, prof, out, f"{o.name}_waist")
+            if p.pleats != "none":
+                tailor.pleated_skirt(o, p, f, prof, out, f"{o.name}_waist")
+            else:
+                _skirt(o, p, f, prof, out, f"{o.name}_waist")
+                tailor.trim(out.garments[-1], p)
         elif p.kind == "pants":
             _pants(o, p, f, prof, out, f"{o.name}_waist")
+            tailor.trim(out.garments[-1], p)
         elif p.kind == "top" and not made:
             _top(o, p, f, prof, out)
             tailor.trim(out.garments[-1], p)
@@ -1343,6 +1350,7 @@ def build(o: Outfit, f: Frame | None = None) -> tuple[list[AnimatedBox], Built]:
             tailor.cloak(o, p, f, prof, out, f.skin)
         else:
             _cape(o, p, f, prof, out, f"{o.name}_torso")
+            tailor.trim(out.garments[-1], p)
     for p in o.pieces:
         if p.kind == "scarf":  # over everything
             tailor.scarf(o, p, f, out)
@@ -1470,6 +1478,9 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
         if who.outfit:
             b.notes.append(f"{who.name!r} also wears the ready outfit {who.outfit.get('outfit', '')!r}, which is not simulated and shows through; "
                            "take it off with character_outfit(outfit=\"none\")")  # fmt: skip
+    other = next((r["character"] for r in scene.outfits if r["name"] == o.name and (who is None or r["character"] != who.name)), None)
+    if other is not None:
+        raise OutfitError(f"{o.name!r} is what {other!r} wears; give this outfit another name")
     was = [r for r in scene.outfits if r["name"] == o.name or (who is not None and r["character"] == who.name)]
     room = room_worn(scene, who.name) if who is not None else None
     joined = [n for r in was for n in r.get("joined", []) if n in r["pieces"] and n in scene.object_names()]  # placed by hand

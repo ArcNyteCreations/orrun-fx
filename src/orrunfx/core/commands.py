@@ -396,6 +396,8 @@ def _guarded(mutates: bool):
                 return result
             except Exception as e:
                 scene, self.sim, self.recorder, self._undo, self._redo, self._report = state
+                if getattr(self.sim, "closed", False):  # the command stopped it before it failed: it is built again when needed
+                    self.sim = None
                 # the old scene object may have been changed in place: rebuild it from the snapshot
                 self.scene = _unfreeze(before)
                 if self.sim is not None:

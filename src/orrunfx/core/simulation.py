@@ -365,6 +365,7 @@ class Simulation:
 
     def close(self) -> None:
         """Release solver resources held outside Python (e.g. a ZOZO solver process)."""
+        self.closed = True
         for s in self.solvers.values():
             if hasattr(s, "close"):
                 s.close()

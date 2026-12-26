@@ -409,6 +409,13 @@ def test_a_coats_front_is_interfaced(people):
         u = np.abs(np.asarray(gm.rest)[name == side, 0])
         assert np.array_equal(strip[name == side], u < 0.08)
     assert not strip[(name != "front_l") & (name != "front_r")].any()
+    e.set_closure(g.name, opens=[1.0, 2.0])
+    timed = e.scene.garments[0]
+    assert np.array_equal(interfaced(timed, gm), strip)  # stiffened as it was fitted
+    before = [to[2] for to in timed.closures[0]["held"]["fasteners"].values()]
+    e.transform_panel(g.name, "front_r", scale=[1.0, 0.9])
+    now = [to[2] for to in e.scene.garments[0].closures[0]["held"]["fasteners"].values()]
+    assert np.ptp(now) == pytest.approx(0.9 * np.ptp(before))  # the buttonholes go along
     e.dress(outfit={"name": "o", "resolution": 0.03, "pieces": [{**COAT, "interfacing": 0.0}]}, character="Ann")
     assert e.scene.garments[0].interfacing == 0.0
     with pytest.raises(OutfitError, match="interfacing"):

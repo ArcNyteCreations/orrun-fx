@@ -94,11 +94,13 @@ def interfaced(g: Garment, gm) -> np.ndarray:
     lines: dict[str, list] = {}
     for c in g.closures:
         if c["kind"] == "buttons":
+            through = (c.get("held") or {}).get("fasteners", {})  # where a timed button goes through
             for f in g.fasteners:
                 if f.name in c["fasteners"]:
                     lines.setdefault(f.panel, []).append((f.u, f.v))
-                    if f.to:
-                        lines.setdefault(f.to[0], []).append((f.to[1], f.to[2]))
+                    to = f.to or through.get(f.name)
+                    if to:
+                        lines.setdefault(to[0], []).append((to[1], to[2]))
         else:
             for side in ("a", "b"):
                 lines.setdefault(c[side], []).extend(map(tuple, gm.rest[gm.panel_edges[index[c[side]]][c[f"{side}_edge"]]]))

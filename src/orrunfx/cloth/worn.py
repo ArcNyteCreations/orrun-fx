@@ -207,6 +207,12 @@ def _objects(scene, r: dict) -> list:
     return [o for o in (*scene.garments, *scene.straps, *scene.hardware) if o.name in want]
 
 
+def ties(scene, r: dict, pieces: set[str]) -> list:
+    """What holds ``pieces`` while they are sewn on. A drag, a pin that lets go and a tie to something that is not worn are the shot's."""
+    ends = {"world", r["character"], *pieces}
+    return [a for a in scene.attachments if a.object in pieces and a.target in ends and not a.path and a.release is None]
+
+
 def key_of(scene, r: dict) -> str:
     """What was sewn: every pattern, seam and tie of the outfit, and the body it is on. Colours and drawing settings
     do not count."""
@@ -224,7 +230,7 @@ def key_of(scene, r: dict) -> str:
     c = person(scene, r)
     pieces = set(r["pieces"])
     what = {"body": c.package if c else "", "pieces": [cut(o) for o in _objects(scene, r)],
-            "ties": [asdict(a) for a in scene.attachments if a.object in pieces],
+            "ties": [asdict(a) for a in ties(scene, r, pieces)],
             **({"armor": c.armor} if c and over_armor(scene, r) else {})}
     return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
@@ -369,8 +375,8 @@ def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = N
     off = np.asarray(r["at"], float)
     if np.any(off):  # the patterns lie around the person where they stood
         shift(s.garments, s.straps, s.hardware, pieces, -off)
-    s.attachments = [copy.deepcopy(a) for a in scene.attachments if a.object in pieces]
-    s.snaps = [copy.deepcopy(n) for n in scene.snaps if (n.a in pieces or n.b in pieces) and not ({n.a, n.b} & (set(r["pieces"]) - pieces)) and n.name not in timed]
+    s.attachments = [copy.deepcopy(a) for a in ties(scene, r, pieces)]
+    s.snaps = [copy.deepcopy(n) for n in scene.snaps if {n.a, n.b} <= pieces and n.name not in timed]
     s.coupling = [{"source": "character", "target": "cloth", "mode": "one_way"}]
     rec = {**r, "at": [0.0, 0.0, 0.0], "pieces": [n for n in r["pieces"] if n in pieces], "fit": {}}
     s.outfits = [rec]
@@ -496,7 +502,11 @@ def body_start(scene, r: dict, c, times: np.ndarray, raw: np.ndarray, frames: np
 
 def _run(s, seconds: float, tell: Callable[[float], Any], still_after: float | None = None) -> tuple[dict, dict]:
     from ..core.simulation import Simulation
+    from ..solvers.cloth_zozo import available
 
+    ok, why = available()
+    if not ok:  # (the cloth plan would quietly take another solver, which can't sew clothes on a person)
+        raise RuntimeError(f"fitting an outfit needs the ZOZO cloth solver: {why}")
     sim = Simulation(s)
     try:
         cloth: Any = sim.solvers["cloth"]
