@@ -3,6 +3,7 @@
 then the fine one; a stroke made while the fine paint cooks doesn't stop that cook, another whole change does. Prints
 one ``PAINT `` line (tests/app/test_paint_quick.py)."""
 
+import faulthandler
 import json
 import os
 import time
@@ -63,11 +64,12 @@ def main() -> dict:
             B.app.processEvents()
             look()
             if time.monotonic() > end:
+                faulthandler.dump_traceback(all_threads=True)  # what it was busy with
                 raise RuntimeError(f"nothing after {t} s: {views[-3:]}")
             time.sleep(0.001)
 
-    def rested():
-        until(lambda: w.geo_jobs.idle and not w._paint_idle.isActive() and not look().endswith("-quick"))
+    def rested(t=120):
+        until(lambda: w.geo_jobs.idle and not w._paint_idle.isActive() and not look().endswith("-quick"), t)
 
     def change(f, *a, **k):
         views.clear()
@@ -77,7 +79,9 @@ def main() -> dict:
         w._refresh_flags()
 
     w._refresh_flags()
-    rested()
+    # The first cook also compiles the kernels. Without a GPU, LLVM does that, and for AMD's Zen 3 (some of GitHub's
+    # machines) it takes about five times as long; Mesa keeps nothing on disk on Windows, so each run pays for it.
+    rested(500)
     out = {}
     change(e.paint_fill_region, "box", point=[0.0, 0.0, 0.1], by="flat", color=[0.8, 0.1, 0.1])
     rested()

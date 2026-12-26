@@ -24,8 +24,8 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def wait(app, cond, timeout=300):
-    wait_until(cond, timeout, pump=app.processEvents)
+def wait(app, cond, timeout=300, what=""):
+    wait_until(cond, timeout, pump=app.processEvents, what=what)
 
 
 @pytest.fixture
@@ -171,13 +171,16 @@ def test_preset_strip_loads_presets(app, window):
     assert window.scene_label.text() == "Dam break"
 
 
-def test_undo_redo_from_the_window(app, window):
+def test_undo_redo_from_the_window(app, window, monkeypatch):
     assert not window.redo_btn.isEnabled()
     window._edit("heavy", "density", None, 2200.0)
     wait(app, lambda: not window.busy)
     assert window.undo_btn.isEnabled() and "heavy.density" in window.undo_btn.toolTip()
+    said, notice = [], window.notice  # what was said, not what still shows: it goes after 5 s, and a slow machine can miss it
+    monkeypatch.setattr(window, "notice", lambda text, *a, **k: (said.append(text), notice(text, *a, **k))[1])
     window.undo()
-    wait(app, lambda: "Undid" in window.notice_label.text())  # (it goes after 5 s, simulating the tank again can take longer)
+    wait(app, lambda: any(t.startswith("Undid") for t in said), what=lambda: f"said {said}, pending {window.pending}, "
+         f"status {window.status_left.text()!r}, history {window.engine.get_history()}")
     wait(app, lambda: not window.busy)
     assert window.engine.get_param("heavy", "density") == 3000.0
     assert window.redo_btn.isEnabled()
@@ -590,3 +593,11 @@ def test_a_field_as_water_from_the_window(app, window, monkeypatch):
     wait(app, lambda: not window.busy)
     s = window.engine.scene.gas_sources[-1]
     assert (s.shape, s.model, s.end) == ("model", "jug", 3) and s.trails and len(window.engine.scene.gas_domains) == 1
+
+
+def test_news_that_can_wait_does_not_replace_an_answer(app, window):
+    """The start's "Simple view" took the place of "Undid ..." when the undo came within its first seconds."""
+    window.notice("Undid something", 1200)
+    window._notice_when_quiet("Simple view", 5000)
+    assert window.notice_label.text().strip() == "Undid something"
+    wait(app, lambda: window.notice_label.text().strip() == "Simple view", 20)

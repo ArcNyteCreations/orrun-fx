@@ -932,7 +932,7 @@ class MainWindow(QMainWindow):
         if getattr(sys, "frozen", False) and self.prefs.get("updates.check_on_start"):
             QTimer.singleShot(4000, self, lambda: self.check_updates(manual=False))  # the installed app only, never tests
         if why := getattr(self.viewport, "fallback", ""):
-            QTimer.singleShot(1500, self, lambda: self.notice(
+            QTimer.singleShot(1500, self, lambda: self._notice_when_quiet(
                 f"Simple view: the renderer couldn't start here ({why})", 12_000))  # fmt: skip
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)
@@ -3869,6 +3869,13 @@ class MainWindow(QMainWindow):
         if getattr(self, "stage", None) is not None:  # Stage has no status bar: the hint line says it
             self.stage.set_hint(text, ms)
 
+    def _notice_when_quiet(self, text: str, ms: int) -> None:
+        """``notice`` for news that can wait: it never takes the place of an answer to what was just done."""
+        if self.notice_label.text().strip():
+            QTimer.singleShot(1000, self, lambda: self._notice_when_quiet(text, ms))
+        else:
+            self.notice(text, ms)
+
     # -- commands ----------------------------------------------------------------------------
     @property
     def busy(self) -> bool:
@@ -3899,7 +3906,7 @@ class MainWindow(QMainWindow):
         st = getattr(self, "stage", None)
         if st is not None:  # answer at once: the frame says work is queued before the worker picks it up
             st.set_status("cooking", self._work_text(), self.slider.value(), self.slider.range_out)
-        self.command.emit(command, args)
+        self.command.emit(command, {**args, **self.worker.ask_build()} if command == "build" else args)
 
     def send_args(self, command: str, args: dict, origin: str = "UI") -> None:
         """``send`` for commands with an argument that clashes with send's own keywords (``origin``)."""
@@ -7674,7 +7681,19 @@ class MainWindow(QMainWindow):
         if about == getattr(self, "_props_about", None) and self._still_there() and self._typing_in(room):
             return  # the rows stay put under what is being typed; they are built again when it is taken
         held = self._hold_field(room)
-        self._build_props()
+        e = self.engine
+        scene, changes = e.scene, e.changes
+        try:
+            self._build_props()
+        except (CommandError, KeyError):
+            if e._before is None and e.scene is scene and e.changes == changes:
+                raise
+            # the command thread took what is shown out of the scene while its rows were being built (an undo, a new
+            # scene): an empty panel now, and the right one once that command is through
+            self._clear_params()
+            self._props_about = None
+            QTimer.singleShot(50, self, self._fill_props)
+            return
         for w in room.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
             if not w.testAttribute(Qt.WidgetAttribute.WA_WState_ExplicitShowHide):
                 w.show()  # now, not on a later turn of the event loop: a busy app showed an empty panel meanwhile
