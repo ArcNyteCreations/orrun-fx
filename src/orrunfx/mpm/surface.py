@@ -35,6 +35,7 @@ BUILD_BYTES = 144
 BAND_CELLS = 4.0  # unified.bricks.BAND
 PARTICLE_RADIUS_ANISO = 0.7  # spacings: the smoothed centres sit inside the outer particles (Yu-Turk shrink)
 SMOOTH = 0.5  # Yu-Turk lambda: how far each centre steps towards its neighbours' mean
+FLAKE_KERNEL = 1.3  # spacings a flake of snow that came apart reaches: only what nearly touches it joins it
 STRETCH = 3.0  # most kernel stretch (largest / smallest spread); kernels reach STRETCH^(2/3) R at most
 NEIGHBOURS = 12  # fewer within R (about 33 inside): a round kernel
 REST_CHANNEL = "rest_offset"  # a store's level-0 voxel channel: offset to the material's place at rest [m]
@@ -48,11 +49,12 @@ class ParticleSurface:
     smoothed centres the surface sits (default PARTICLE_RADIUS_ANISO; less under render grains, which then show).
     ``kernel`` (spacings): how far the smoothing reaches (default KERNEL_RADIUS; wider closes small pits).
     ``smooth`` (Yu-Turk lambda): how far centres step towards their neighbours' mean (default SMOOTH).
-    ``loose``: the particles may crowd closer than ``spacing`` (foam)."""
+    ``loose``: the particles may crowd closer than ``spacing`` (foam).
+    ``flakes``: a pour's snow (materials.record's ``closes``): what came apart as it fell is drawn as flakes and clumps."""
 
     def __init__(self, core, domain_lo, domain_hi, spacing: float, cell: float | None = None, first: int = 0,
                  count: int | None = None, aniso: bool = True, radius: float | None = None, kernel: float | None = None,
-                 smooth: float = SMOOTH, loose: bool = False):
+                 smooth: float = SMOOTH, loose: bool = False, flakes: bool = False):
         from ..unified.bricks import BAND, BRICK
 
         self.core = core
@@ -81,7 +83,10 @@ class ParticleSurface:
         self.reach = self.R * (STRETCH ** (2.0 / 3.0) if self.aniso else 1.0)
         self.xbar = buffer(core.dev, 12 * max(self.n, 1))
         self.G = buffer(core.dev, 36 * max(self.n, 1))
-        self.aargs = buffer(core.dev, 64)
+        self.flakes = bool(flakes and aniso)
+        self.size = buffer(core.dev, 4 * max(self.n, 1)) if self.flakes else self.G
+        self.plast_addr = core.bufs["plast"].device_address + 8 * self.first if self.flakes else self.x_addr
+        self.aargs = buffer(core.dev, 96)
         self.k = Kernels.get(core.rp, "mpm_surface.slang", ENTRIES)
         self.args = buffer(core.dev, 128)
         self._pts = None
@@ -134,11 +139,12 @@ class ParticleSurface:
 
     def _surf_args(self, m: int = 0, pts=None, out=None, rest=None) -> None:
         x0 = self.core.bufs["x0"].device_address + 12 * self.first
-        raw = struct.pack("<4Q i 5f Q i f 4Q 2i", self.xbar.device_address if self.aniso else self.x_addr,
+        raw = struct.pack("<4Q i 5f Q i f 4Q 2i Q", self.xbar.device_address if self.aniso else self.x_addr,
                           self.grid.info.device_address, (self.core.bufs["x"] if pts is None else pts).device_address,
                           (self._count if out is None else out).device_address, m, self.R, self.r, self.rho0,
                           self.deep, self.far, self.G.device_address, int(self.aniso), self.reach, self.x_addr, x0,
-                          (self._count if rest is None else rest).device_address, self.wide.info.device_address, int(self.loose), 0)
+                          (self._count if rest is None else rest).device_address, self.wide.info.device_address, int(self.loose),
+                          int(self.flakes), self.size.device_address)
         self.args.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
     def build_grid(self) -> None:
@@ -148,8 +154,9 @@ class ParticleSurface:
         n = max(self.n, 1)
         self.grid.record_build(rec, SimpleNamespace(device_address=self.x_addr), n, self.R)
         if self.aniso:
-            raw = struct.pack("<4Q i 3f 2i", self.x_addr, self.grid.info.device_address, self.xbar.device_address,
-                              self.G.device_address, self.n, self.R, self.smooth, STRETCH, NEIGHBOURS, 0)
+            raw = struct.pack("<4Q i 3f 2i 2Q f i", self.x_addr, self.grid.info.device_address, self.xbar.device_address,
+                              self.G.device_address, self.n, self.R, self.smooth, STRETCH, NEIGHBOURS,
+                              int(self.flakes), self.plast_addr, self.size.device_address, FLAKE_KERNEL * self.spacing, 0)
             self.aargs.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
             rec.end()
             rec.submit()
