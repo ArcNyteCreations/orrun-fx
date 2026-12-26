@@ -127,3 +127,29 @@ def test_quick_edits_build_the_last_scene_and_not_each_one(app, monkeypatch):
         w.stop()
         w.cancel_cook()
         w.close()
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_setting_changed_and_put_back_at_once_keeps_every_played_frame(app, monkeypatch):
+    """The first of the two builds is passed over, and the scene is again the one that played."""
+    monkeypatch.setenv("ORRUNFX_CHECKPOINT_SECONDS", "0")
+    monkeypatch.delenv("ORRUNFX_SIM_PROCESS", raising=False)
+    w = MainWindow(end_frame=12)
+    try:
+        w.show()
+        w.autocook_btn.setChecked(False)
+        w.send("create_object", kind="rigid_box", name="crate", position=[0.0, 0.0, 1.0], half_extents=[0.2, 0.2, 0.2])
+        w._scene_changed(0)
+        w.send("step", frames=6)
+        wait(app, lambda: not w.busy and not w.pending and 6 in w.frames)
+        for z in (2.0, 1.0):
+            w.send("set_param", name="crate", param="position", value=[0.0, 0.0, z])
+            w._scene_changed(6)
+        wait(app, lambda: not w.busy and not w.pending)
+        newest = max(w.frames)
+        assert sorted(w.frames) == list(range(newest + 1)), "no frame before the newest is missing"
+        assert newest == w.worker.sim_frame
+    finally:
+        w.stop()
+        w.cancel_cook()
+        w.close()
