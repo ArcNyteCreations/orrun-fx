@@ -41,10 +41,16 @@ def away(e, *keys: str) -> None:
         e.show_object(k, view=False, render=False)
 
 
+def timed(what: str, do) -> None:
+    t = time.perf_counter()
+    got = do()
+    print(f"{what}: {time.perf_counter() - t:.1f} s", got, flush=True)
+
+
 def basket(e, _out):
     box = prop(e, "wicker_basket_01", (0, 0, 0), 12.0)
     fruit = [prop(e, k, (2.0 + 0.3 * i, 0, 0)) for i, k in enumerate(("food_apple_01", "lemon", "yellow_onion"))]
-    print("basket", e.drop_copies(fruit, count=22, on=box, random_size=0.12, seed=2), flush=True)
+    timed("TIME basket", lambda: e.drop_copies(fruit, count=22, on=box, random_size=0.12, seed=2))
     lo, hi = e.object_box(box)
     away(e, *fruit)
     return (0.5 * (lo + hi)).tolist(), 2.0 * float(max(hi - lo)) + 0.3, 235.0, 38.0
@@ -59,10 +65,11 @@ def bench(e, _out):
     for i, k in enumerate(tools):  # roughly over the table, some over others
         x, y = (i % 5 - 2) / 5.0 * wide * 0.85, (-0.18 if i < 5 else 0.2) * deep
         keys.append(prop(e, k, (c[0] + x, c[1] + y, top + 0.05 + 0.03 * (i % 3)), 37.0 * i))
-    t = time.perf_counter()
-    print("tools", e.settle_objects(keys), f"{time.perf_counter() - t:.0f} s", flush=True)
+    timed("TIME tools", lambda: e.settle_objects(keys))
+    e.undo()
+    timed("TIME tools again", lambda: e.settle_objects(keys))
     small = [prop(e, k, (3.0 + 0.3 * i, 0, 0)) for i, k in enumerate(("food_apple_01", "wooden_spoon", "lemon"))]
-    print("clutter", e.drop_copies(small, count=9, at=[float(c[0]), float(c[1]), top + 0.2], spread=0.3 * float(min(wide, deep)), seed=5), flush=True)
+    timed("TIME clutter", lambda: e.drop_copies(small, count=9, at=[float(c[0]), float(c[1]), top + 0.2], spread=0.3 * float(min(wide, deep)), seed=5))
     away(e, *small)
     return [float(c[0]), float(c[1]), top], 1.25 * float(max(wide, deep)), 250.0, 30.0
 

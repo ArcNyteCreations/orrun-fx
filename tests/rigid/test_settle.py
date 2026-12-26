@@ -126,3 +126,38 @@ def test_solids_that_drift_go_back_to_their_places_with_the_same_momentum_and_sp
     assert (Q[0] * turn.inv()).magnitude() < 0.03
     np.testing.assert_allclose(X[n], x[n], atol=1e-6)  # what is one solid is left alone
     np.testing.assert_allclose(V[n], v[n], atol=1e-6)
+
+
+def test_a_mesh_met_before_is_not_worked_out_again(monkeypatch):
+    from scipy.spatial.transform import Rotation
+
+    P, T = boxes(((0, 0, 0), (0.4, 0.3, 0.02)), ((0.35, 0, 0.3), (0.02, 0.3, 0.3)))
+    first = S.mesh_shape(P, T)
+    hulls = S.solids(first)
+    R, t = Rotation.from_euler("xyz", (0.4, -1.1, 2.0)).as_matrix(), np.array([3.0, -2.0, 0.7])
+    there = P @ R.T + t
+    monkeypatch.setattr(S, "convex_parts", None)  # (it would fail if it were asked)
+    assert S.solids(S.mesh_shape(P, T)) == hulls
+    again = S.mesh_shape(there, T)
+    fresh = S.MeshShape(there, T)
+    q = np.random.default_rng(1).uniform(there.min(0) - 0.1, there.max(0) + 0.1, (2000, 3))
+    a, b = again.signed(q), fresh.signed(q)
+    assert np.allclose(np.abs(a), np.abs(b), atol=1e-7) and (np.sign(a) == np.sign(b)).mean() > 0.99  # (their grids lie differently)
+    assert np.allclose([again.lo, again.hi], [fresh.lo, fresh.hi])
+    for a, b in zip(S.solids(again), hulls, strict=True):
+        assert np.allclose(a.verts + a.com, (b.verts + b.com) @ R.T + t)
+        assert (a.verts @ a.planes[:, :3].T).max(0) == pytest.approx(a.planes[:, 3], abs=1e-9)
+        assert np.allclose(a.inertia, R @ b.inertia @ R.T)
+    assert isinstance(S.mesh_shape(there * [1.0, 1.0, 1.01], T), S.MeshShape)  # stretched: another thing
+
+
+def test_tiles_are_kept_for_the_next_fall(monkeypatch):
+    s = S.MeshShape(*boxes(((0, 0, 0), (1.0, 0.7, 0.05))))
+    lo, hi = np.array([-0.5, -0.5, -np.inf]), np.array([0.5, 0.5, 1.0])
+    hulls = S.tiles(s, lo, hi, 0.4, 500)
+    p = np.random.default_rng(0).uniform([-0.45, -0.45, -0.045], [0.45, 0.45, 0.045], (500, 3))
+    inside = np.any([np.all((p - h.com) @ h.planes[:, :3].T <= h.planes[:, 3] + 1e-3, axis=1) for h in hulls], axis=0)
+    assert inside.all()
+    assert max((h.verts + h.com)[:, 2].max() for h in hulls) == pytest.approx(0.05, abs=1e-3)
+    monkeypatch.setattr(S, "convex_parts", None)
+    assert S.tiles(s, lo, hi, 0.4, 500) == hulls
