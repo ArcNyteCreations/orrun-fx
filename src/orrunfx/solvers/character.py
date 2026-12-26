@@ -130,7 +130,7 @@ def worn_pose_at(c: Character, t: float, made=None) -> dict:
     return worn_pose(c, pose_at(c, t), made)
 
 
-def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, np.ndarray] | None:
+def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, np.ndarray | None] | None:
     """The outfit and the armor in a pose shown live: (their pieces as the viewports' cloth, the skin points hidden under
     them), or None. ``euler``: as it is drawn (``worn_pose``).
     ``root`` as in ``live_head``."""
